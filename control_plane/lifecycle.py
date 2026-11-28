@@ -635,14 +635,13 @@ def request_fresh_attempt_resume(
                        true
                    ) || jsonb_build_object(
                        'resumed_at', %s::float,
-                       'submitted_at', %s::float,
                        'resume_kind', %s::text
                    ),
                    version = version + 1,
                    updated_at = clock_timestamp()
              WHERE job_id = %s
             """,
-            (now, now, now, now, intent, job_id),
+            (now, now, now, intent, job_id),
         )
         log.info(
             "fresh-attempt resume job=%s intent=%s by=%s",

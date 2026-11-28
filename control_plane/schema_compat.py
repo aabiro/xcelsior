@@ -99,10 +99,13 @@ from psycopg import Connection
 # 170 records each GPU's outside use (`host_gpu_devices.outside_processes`,
 # `outside_vram_mb`), which every inventory sync writes and placement reads.
 # A database at 169 refuses that upsert.
-# 171 only removes what no serving release reads (the email copies 164 and 165
-# kept, their triggers, rows whose user is gone) and adds a key no code
-# depends on, so the floor stays at 170.
-REQUIRED_MIN_REVISION = "170"
+# 171 removes what no serving release reads (the email copies 164 and 165
+# kept, their triggers, rows whose user is gone) and drops `NOT NULL` from
+# `receipt_shares.owner_id`, which sharing a run no longer writes. A database
+# at 170 refuses that insert.
+# 172 and 173 add tables only the operator's volume checkpoint tool uses; the
+# services never touch them. 174 removes copies nothing reads.
+REQUIRED_MIN_REVISION = "171"
 REQUIRED_MAX_REVISION: str | None = None
 
 

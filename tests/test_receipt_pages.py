@@ -151,10 +151,10 @@ def test_the_owner_shares_and_unshares_a_finished_run(template_run):
     assert on.json()["shared"] is True
     with _get_pg_pool().connection() as conn:
         row = conn.execute(
-            "SELECT owner_id, source, revoked_at FROM receipt_shares WHERE job_id = %s",
+            "SELECT shared_by, source, revoked_at FROM receipt_shares WHERE job_id = %s",
             (native["job_id"],),
         ).fetchone()
-    assert row == (customer_id, "customer", None)
+    assert row[1:] == ("customer", None) and row[0], row
 
     def mine_now():
         return [
@@ -232,8 +232,7 @@ def test_a_share_goes_with_its_run():
 
     job_id = "share-gone-" + uuid.uuid4().hex[:10]
     insert = (
-        "INSERT INTO receipt_shares (job_id, owner_id, shared_by, source) "
-        "VALUES (%s, 'owner', 'owner', 'customer')"
+        "INSERT INTO receipt_shares (job_id, shared_by, source) " "VALUES (%s, 'owner', 'customer')"
     )
     with _get_pg_pool().connection() as conn:
         DatabaseOps.upsert_job(

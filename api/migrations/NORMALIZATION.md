@@ -81,7 +81,7 @@ created the table without it, so a share outlived its run when the privacy
 pipeline deleted the job, and the page guarded against that by comparing a
 copy of the job's owner (`receipt_shares.owner_id`) with the job. The owner of
 a job never changes once set, so the key alone says it; readers no longer
-read the copy, which goes in the next contract step (§7).
+read the copy, and 174 drops it (§7).
 
 The other columns 166–170 added are not live references: `benchmarks.host_id`
 and `verification_id` are run history (group b), `host_gpu_devices.pci_bus_id`
@@ -163,8 +163,7 @@ tidy-up. **Not changed; needs its own decision.**
   stale payload value back over the column. Production had no disagreement on
   2026-11-26. Since 171's release every reader lays the columns over the
   payload (`_JOB_COLUMN_OVERLAY` in `core/db.py`, the scheduler's loader, and
-  `get_next_job`, which returned the raw payload); the copies leave in the
-  next contract step (§7).
+  `get_next_job`, which returned the raw payload); 174 strips the copies (§7).
 - `payload.updated_at` is **not** a copy of `jobs.updated_at`: it is the last
   status transition, which the stuck-job reaper measures from, while the
   column is the last write of any kind. One name for two facts; it should
@@ -188,8 +187,8 @@ tidy-up. **Not changed; needs its own decision.**
   methods themselves, never from the flag. It went stale only through the
   email re-key that 164 removed.
 
-The duplicated keys leave the payload in a contract release, because the
-release still serving reads them (§7).
+The job copies left the payload in 174; the host copies wait for their own
+reader audit (§7).
 
 ## 5. Kept on purpose (snapshots)
 
@@ -229,16 +228,25 @@ Not done here: stripping the payload copies. The release before 171 reads
 `priority`, `submitted_at` and `pricing_mode` from the payload, so a copy
 removed while it still serves would be read as 0, now and `on_demand`, and its
 next save would write a spot job back as on-demand. 171's release reads the
-columns instead; the strip follows (§7).
+columns instead; 174 strips them (§7).
 
-## 7. Next contract step (the release after 171's code is live)
+## 7. Second contract step — done in 174
 
-1. `upsert_job` stops writing `priority`, `submitted_at`, `pricing_mode` and
-   `wallet_hold_id` into `jobs.payload`, the lease and attempt requeues stop
-   adding `submitted_at` to it, and a migration strips the four keys from
-   existing rows.
-2. `set_shared` stops writing `receipt_shares.owner_id`, and a migration drops
-   the column.
+1. `upsert_job` no longer writes `priority`, `submitted_at`, `pricing_mode` or
+   `wallet_hold_id` into `jobs.payload`; the resume, lease and attempt
+   requeues no longer add `submitted_at` to it; 174 strips the four keys from
+   existing rows (401 production jobs on 2026-11-27). With no copy left to
+   fall back on, `upsert_job` keeps a column whose key the job dict does not
+   carry instead of resetting it to 0, now and `on_demand`.
+2. `set_shared` no longer writes `receipt_shares.owner_id`, and 174 drops the
+   column. The runtime floor rises to 171, whose nullable column the new
+   insert needs.
+
+Ships in two deploys: the release before it writes both, so the first deploy
+holds the schema at 173 and the second runs 174.
+
+Still open:
+
 3. The column-backed keys in `hosts.payload` (`region`, `country`,
    `province`, `capabilities`, `registered_at`, the admission and availability
    states). Needs its own reader audit first: `upsert_host` merges the

@@ -1575,12 +1575,10 @@ def api_set_instance_receipt_share(job_id: str, payload: ReceiptSharePayload, re
         raise HTTPException(
             status_code=409, detail=f"This run cannot count on a public page: {view['blocker']}"
         )
-    job = get_job(job_id) or {}
     with _get_pg_pool().connection() as conn, conn.cursor(row_factory=dict_row) as cur:
         set_shared(
             cur,
             job_id=job_id,
-            owner_id=str(job.get("owner") or ""),
             shared_by=str(user.get("user_id") or user.get("customer_id") or ""),
             source="operator" if _is_platform_admin(user) else "customer",
             on=payload.shared,
