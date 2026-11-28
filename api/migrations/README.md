@@ -98,7 +98,9 @@ since spent on other content. The companion anticipated this and instructs
 the implementer to inspect the real head and renumber (§14, §22.10). This
 table is that renumbering, recorded once so no future work guesses.
 
-**Repository head: `173_volume_checkpoint_reads.py`.**
+**Repository head: `174_job_payload_copies_contract.py`.**
+
+174 is the second contract step (NORMALIZATION.md §7). It strips `priority`, `submitted_at`, `pricing_mode` and `wallet_hold_id` from `jobs.payload`, in batches of 500 that skip rows another transaction holds and then once more for those, and drops `receipt_shares.owner_id`. Every reader has laid the job columns over the payload since 171, and the code shipped with 174 no longer writes either copy; `upsert_job` keeps a column whose key the job dict does not carry, since no copy is left to supply it. The release before 174 still writes both, so it ships in two deploys: the first holds the schema at 173 (`XCELSIOR_DEPLOY_MIGRATION_TARGET=173`), the second runs 174. Downgrade writes the copies back from the columns and re-adds `owner_id` (nullable) from `jobs`. The runtime floor moves to 171: sharing a run no longer writes `owner_id`, which needs 171's nullable column.
 
 173 adds `volume_checkpoint_reads` (`bucket`, `reserved_at`, `size_bytes`): the volume checkpoint tool records each read of a checkpoint before it starts and refuses one that would pass `XCELSIOR_OBJECT_STORE_DAILY_READ_BYTES` in any 24 hours, so object-store egress stays inside the operator's budget. Downgrade drops the table. The runtime floor is unchanged: only the tool uses it.
 

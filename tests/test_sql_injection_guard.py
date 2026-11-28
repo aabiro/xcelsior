@@ -113,6 +113,9 @@ KNOWN_SAFE = {
     #        COPIED, USER_ID_TABLES, EMAIL_INDEXES and RECEIPT_SHARE_JOB tuples
     #        and 165's REFERENCES; no runtime value reaches the DDL
     "api/migrations/versions/171_user_identity_contract.py",
+    #   174: key names from the module-level COPIES tuple and fixed column
+    #        expressions; no runtime value reaches the UPDATE
+    "api/migrations/versions/174_job_payload_copies_contract.py",
 }
 
 # SQL keywords must be UPPERCASE — this is the codebase convention for all real

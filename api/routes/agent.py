@@ -1500,12 +1500,11 @@ async def api_agent_ssh_status(job_id: str, request: Request):
                            %s::jsonb,
                            true
                        ),
-                       -- **The payload is the source; the column is a
-                       -- projection.** Every other field here works that way
-                       -- (`host_id`, `status`, `priority`), and `upsert_job`
-                       -- rebuilds the column from the payload on every write —
-                       -- so a fingerprint that lived only in the column would
-                       -- be nulled by the next unrelated status update.
+                       -- The fingerprint is kept in both: `upsert_job` writes
+                       -- the column from the job dict, and readers do not lay
+                       -- this column over the payload, so one that lived only
+                       -- in the column would be nulled by the next unrelated
+                       -- status update.
                        '{host_key_fingerprint}',
                        COALESCE(to_jsonb(%s::text),
                                 COALESCE(payload, '{}'::jsonb)->'host_key_fingerprint',

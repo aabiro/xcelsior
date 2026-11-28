@@ -360,15 +360,29 @@ def pg_transaction():
 #: so a caller always sees the column. ``priority``, ``submitted_at`` and
 #: ``pricing_mode`` were read from the payload's copy until 171; the queue
 #: orders by the columns and settlement charges by ``pricing_mode``, so a copy
-#: that drifted would have queued and billed one job two ways. ``upsert_job``
-#: still writes the copies for the release before 171; the next contract step
-#: strips them (migrations/NORMALIZATION.md §7).
+#: that drifted would have queued and billed one job two ways.
 _JOB_COLUMN_OVERLAY = (
     "'job_id',job_id,'owner',owner_id,'owner_id',owner_id,"
     "'tenant_id',tenant_id,'team_id',team_id,'status',status,'host_id',host_id,"
     "'phase',phase,'desired_state',desired_state,'error_message',error_message,"
     "'exit_code',exit_code,'wallet_hold_id',wallet_hold_id,"
     "'priority',priority,'submitted_at',submitted_at,'pricing_mode',pricing_mode"
+)
+
+#: Keys ``upsert_job`` keeps out of a Postgres payload because a column holds
+#: them. A copy in the payload is a second value nothing reads, and the release
+#: before 171 read the copy, not the column; 174 strips the copies it left.
+_JOB_COLUMN_ONLY = frozenset(
+    {
+        "owner",
+        "owner_id",
+        "tenant_id",
+        "team_id",
+        "priority",
+        "submitted_at",
+        "pricing_mode",
+        "wallet_hold_id",
+    }
 )
 
 
@@ -466,10 +480,20 @@ class DatabaseOps:
                 canonical_spec_hash(execution_spec) if execution_spec is not None else None
             )
             phase = job_phase(status)
+            # **A key the dict does not carry leaves its column alone.** The
+            # payload no longer holds a copy of these (174), so a dict built
+            # without them is not a request to queue the job now at priority 0
+            # on demand: it would requeue it and bill a spot run at the
+            # on-demand rate. Defaults still apply to a new row.
+            kept = {c for c in ("priority", "submitted_at", "pricing_mode") if job.get(c) is None}
+
+            def incoming(column: str) -> str:
+                return f"jobs.{column}" if column in kept else f"EXCLUDED.{column}"
+
             conflict = (
                 "DO NOTHING"
                 if admission_spec is not None
-                else """DO UPDATE SET
+                else f"""DO UPDATE SET
                     phase = CASE WHEN jobs.status IS DISTINCT FROM EXCLUDED.status
                         THEN EXCLUDED.phase ELSE jobs.phase END,
                     desired_state = CASE
@@ -479,17 +503,18 @@ class DatabaseOps:
                             THEN 'stopped'
                         WHEN EXCLUDED.phase='pending' THEN 'running'
                         ELSE jobs.desired_state END,
-                    effective_priority = CASE WHEN jobs.priority IS DISTINCT FROM EXCLUDED.priority
-                        THEN EXCLUDED.priority ELSE jobs.effective_priority END,
+                    effective_priority = CASE
+                        WHEN jobs.priority IS DISTINCT FROM {incoming("priority")}
+                        THEN {incoming("priority")} ELSE jobs.effective_priority END,
                     queued_at = CASE WHEN EXCLUDED.phase='pending'
                         AND (jobs.status IS DISTINCT FROM EXCLUDED.status
-                             OR jobs.submitted_at IS DISTINCT FROM EXCLUDED.submitted_at)
+                             OR jobs.submitted_at IS DISTINCT FROM {incoming("submitted_at")})
                         THEN EXCLUDED.queued_at ELSE jobs.queued_at END,
                     status = EXCLUDED.status,
-                    priority = EXCLUDED.priority,
-                    submitted_at = EXCLUDED.submitted_at,
+                    priority = {incoming("priority")},
+                    submitted_at = {incoming("submitted_at")},
                     host_id = EXCLUDED.host_id,
-                    pricing_mode = EXCLUDED.pricing_mode,
+                    pricing_mode = {incoming("pricing_mode")},
                     spot_rate_micros = EXCLUDED.spot_rate_micros,
                     -- Fingerprint and host assignment always move together.
                     host_key_fingerprint = EXCLUDED.host_key_fingerprint,
@@ -522,13 +547,7 @@ class DatabaseOps:
                     pricing_mode,
                     None if spot_rate_cad is None else round(spot_rate_cad * 1_000_000),
                     host_key_fingerprint,
-                    Jsonb(
-                        {
-                            k: v
-                            for k, v in job.items()
-                            if k not in {"owner", "owner_id", "tenant_id", "team_id"}
-                        }
-                    ),
+                    Jsonb({k: v for k, v in job.items() if k not in _JOB_COLUMN_ONLY}),
                     job.get("owner_id") or job.get("owner") or None,
                     job.get("tenant_id") or job.get("owner_id") or job.get("owner") or None,
                     job.get("team_id") or None,

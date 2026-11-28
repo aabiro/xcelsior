@@ -9,8 +9,10 @@ scheduler, the API and the next save another. The next `upsert_job` then wrote
 the stale copy back over the column.
 
 Every reader now lays the columns over the payload, so the column is the one
-value; the copies are written only for the release before 171 and are
-stripped in the next contract step.
+value. Nothing writes the copies any more and 174 stripped the old ones; the
+stale copy below stands in for one the release before it wrote during a
+deploy. With no copy to fall back on, a save that does not carry a field must
+leave its column alone rather than reset it.
 """
 
 from __future__ import annotations
@@ -97,3 +99,53 @@ def test_the_next_job_is_the_columns_job(drifted_job):
     nxt = scheduler.get_next_job()
     assert nxt is not None and nxt["job_id"] == drifted_job
     assert _fields(nxt) == {**COLUMNS, "priority": top}
+
+
+def test_a_saved_job_keeps_no_copy_in_its_payload():
+    job_id = "colsrc-" + uuid.uuid4().hex[:12]
+    with _get_pg_pool().connection() as conn:
+        try:
+            DatabaseOps.upsert_job(
+                conn,
+                {"job_id": job_id, "status": "queued", "owner": "colsrc-owner", **COLUMNS},
+                backend="postgres",
+            )
+            copies = conn.execute(
+                "SELECT payload ?| ARRAY['priority','submitted_at','pricing_mode',"
+                "'wallet_hold_id','owner','owner_id'] FROM jobs WHERE job_id = %s",
+                (job_id,),
+            ).fetchone()[0]
+            job = DatabaseOps.get_job(conn, job_id, backend="postgres")
+        finally:
+            conn.execute("DELETE FROM jobs WHERE job_id = %s", (job_id,))
+    assert copies is False
+    assert _fields(job) == COLUMNS
+
+
+def test_a_save_without_the_fields_keeps_the_columns():
+    """A dict built without them is not a request to requeue the job on demand."""
+    job_id = "colsrc-" + uuid.uuid4().hex[:12]
+    with _get_pg_pool().connection() as conn:
+        try:
+            DatabaseOps.upsert_job(
+                conn,
+                {"job_id": job_id, "status": "queued", "owner": "colsrc-owner", **COLUMNS},
+                backend="postgres",
+            )
+            before = conn.execute(
+                "SELECT effective_priority, queued_at FROM jobs WHERE job_id = %s", (job_id,)
+            ).fetchone()
+            DatabaseOps.upsert_job(
+                conn,
+                {"job_id": job_id, "status": "queued", "owner": "colsrc-owner", "note": "x"},
+                backend="postgres",
+            )
+            row = conn.execute(
+                "SELECT priority, submitted_at, pricing_mode, effective_priority, queued_at"
+                " FROM jobs WHERE job_id = %s",
+                (job_id,),
+            ).fetchone()
+        finally:
+            conn.execute("DELETE FROM jobs WHERE job_id = %s", (job_id,))
+    assert dict(zip(COLUMNS, row[:3])) == COLUMNS
+    assert row[3:] == before

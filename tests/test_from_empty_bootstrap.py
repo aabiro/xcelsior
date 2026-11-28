@@ -45,7 +45,7 @@ REQUIRED_AT_HEAD = (
     "volume_object_checkpoints",
     "volume_checkpoint_reads",
 )
-EXPECTED_HEAD = "173"
+EXPECTED_HEAD = "174"
 
 
 def _admin_dsn() -> str | None:

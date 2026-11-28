@@ -687,11 +687,7 @@ def _expire_lease_row(conn: Connection, row: Any, *, lock_nowait: bool) -> dict[
                         - 'stopped_at' - 'stop_reason' - 'stopping_at'
                    ELSE COALESCE(payload, '{}'::jsonb) - 'lifecycle_intent' END)
                    || jsonb_build_object('status', %(status)s::text,
-                       'lease_expired_at', EXTRACT(EPOCH FROM clock_timestamp()))
-                   || CASE WHEN %(status)s = 'queued'
-                       THEN jsonb_build_object('submitted_at',
-                           EXTRACT(EPOCH FROM statement_timestamp()))
-                       ELSE '{}'::jsonb END,
+                       'lease_expired_at', EXTRACT(EPOCH FROM clock_timestamp())),
                version = version + 1,
                updated_at = clock_timestamp()
          WHERE job_id = %(job)s

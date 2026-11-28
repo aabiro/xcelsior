@@ -14,12 +14,14 @@ from control_plane.job_specs import canonical_spec_hash, make_execution_spec
 def admit_fixture_job(conn, job_id):
     with conn.cursor(row_factory=dict_row) as cur:
         row = cur.execute(
-            "SELECT payload,spec,owner_id,tenant_id,team_id FROM jobs WHERE job_id=%s", (job_id,)
+            "SELECT payload,spec,owner_id,tenant_id,team_id,pricing_mode FROM jobs WHERE job_id=%s",
+            (job_id,),
         ).fetchone()
         if row is None or row["spec"] is not None:
             raise ValueError("fixture approval requires a new unadmitted job")
         approved = dict(row["payload"] or {})
-        for field in ("owner_id", "tenant_id", "team_id"):
+        # Columns, not payload keys, as every reader lays them (174 left no copy).
+        for field in ("owner_id", "tenant_id", "team_id", "pricing_mode"):
             if row[field] is not None:
                 approved[field] = row[field]
         spec = make_execution_spec(approved)

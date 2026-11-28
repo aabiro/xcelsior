@@ -114,23 +114,21 @@ def share_state(conn, job_id: str) -> dict | None:
     }
 
 
-def set_shared(conn, *, job_id: str, owner_id: str, shared_by: str, source: str, on: bool) -> None:
+def set_shared(conn, *, job_id: str, shared_by: str, source: str, on: bool) -> None:
     """Turn the run's share on (again) or off. ``conn`` is a dict cursor.
 
-    ``owner_id`` is written only for the release before 171, whose page still
-    compares it with the job's owner; nothing here reads it, and the next
-    contract step drops the column (migrations/NORMALIZATION.md §7).
+    The share names only the run; whose run it is comes from ``jobs``.
     """
     if on:
         conn.execute(
-            """INSERT INTO receipt_shares (job_id, owner_id, shared_by, source)
-               VALUES (%s, %s, %s, %s)
+            """INSERT INTO receipt_shares (job_id, shared_by, source)
+               VALUES (%s, %s, %s)
                ON CONFLICT (job_id) DO UPDATE
                   SET shared_by = EXCLUDED.shared_by, source = EXCLUDED.source,
                       created_at = CASE WHEN receipt_shares.revoked_at IS NULL
                                         THEN receipt_shares.created_at ELSE now() END,
                       revoked_at = NULL""",
-            (job_id, owner_id, shared_by, source),
+            (job_id, shared_by, source),
         )
     else:
         conn.execute(

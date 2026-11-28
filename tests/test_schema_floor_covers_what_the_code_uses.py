@@ -90,6 +90,35 @@ def _application_sql() -> str:
     return "\n".join(chunks)
 
 
+def _upgrade_source(source: str) -> str:
+    """The migration without the functions only its `downgrade` reaches.
+
+    A contract step's downgrade re-adds the column its upgrade drops; that
+    column does not exist at head, so code naming the same word elsewhere does
+    not need this revision.
+    """
+    tree = ast.parse(source)
+    functions = {
+        node.name: node
+        for node in tree.body
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+    }
+    reached: set[str] = set()
+    todo = ["upgrade"]
+    while todo:
+        name = todo.pop()
+        if name in reached or name not in functions:
+            continue
+        reached.add(name)
+        todo.extend(n.id for n in ast.walk(functions[name]) if isinstance(n, ast.Name))
+    return "\n".join(
+        ast.get_source_segment(source, node) or ""
+        for node in tree.body
+        if node.__class__ not in (ast.FunctionDef, ast.AsyncFunctionDef)
+        or getattr(node, "name", None) in reached
+    )
+
+
 def _columns_added_by(source: str) -> set[str]:
     columns = set(_ADD_COLUMN_DDL.findall(source))
     columns |= {column for _table, column in _ADD_COLUMN_OP.findall(source)}
@@ -113,7 +142,7 @@ def _required_floor() -> tuple[str, str, list[str]]:
             continue
         used = sorted(
             column
-            for column in _columns_added_by(source)
+            for column in _columns_added_by(_upgrade_source(source))
             if re.search(rf"\b{re.escape(column)}\b", sql)
         )
         if used and revision > highest[0]:

@@ -406,10 +406,7 @@ def report_attempt_status(
                            to_jsonb(%(job_status)s::text),
                            true
                        )
-                   END || CASE WHEN %(job_status)s = 'queued'
-                       THEN jsonb_build_object('submitted_at',
-                           EXTRACT(EPOCH FROM statement_timestamp()))
-                       ELSE '{}'::jsonb END,
+                   END,
                    reason_code = CASE
                        WHEN %(job_status)s IN ('failed', 'terminated') THEN %(failure_code)s
                        ELSE NULL END,
