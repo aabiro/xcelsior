@@ -41,7 +41,9 @@ multipart uploads. Configure lifecycle rules for the backup prefixes and
 uncompleted multipart uploads, and verify the account's storage and
 transaction caps. A backup must exit with a failure if the provider cap
 stops the upload. Leave bulk volume copies disabled until their size,
-retention, and restore traffic also fit the budget.
+retention, and restore traffic also fit the budget: the volume checkpoint
+tool refuses to copy until `XCELSIOR_OBJECT_STORE_MAX_STORED_BYTES` and
+`XCELSIOR_OBJECT_STORE_DAILY_READ_BYTES` are set (see the volumes runbook).
 [Backblaze pricing](https://www.backblaze.com/cloud-storage/pricing)
 [Backblaze data caps](https://www.backblaze.com/docs/cloud-storage-data-caps-and-alerts)
 

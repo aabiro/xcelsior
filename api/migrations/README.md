@@ -98,7 +98,9 @@ since spent on other content. The companion anticipated this and instructs
 the implementer to inspect the real head and renumber (§14, §22.10). This
 table is that renumbering, recorded once so no future work guesses.
 
-**Repository head: `172_volume_object_checkpoints.py`.**
+**Repository head: `173_volume_checkpoint_reads.py`.**
+
+173 adds `volume_checkpoint_reads` (`bucket`, `reserved_at`, `size_bytes`): the volume checkpoint tool records each read of a checkpoint before it starts and refuses one that would pass `XCELSIOR_OBJECT_STORE_DAILY_READ_BYTES` in any 24 hours, so object-store egress stays inside the operator's budget. Downgrade drops the table. The runtime floor is unchanged: only the tool uses it.
 
 172 adds `volume_object_checkpoints`. It records a volume's verified
 checkpoint object location, byte length, SHA-256, encryption state, and

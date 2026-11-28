@@ -57,6 +57,19 @@ private scratch directory outside the export with sufficient free space.
   --export /exports/volumes --scratch /var/backups/xcelsior --apply --source-quiesced
 ```
 
+The tool reads and writes only within two byte budgets, and refuses to copy
+anything until both are set in its environment:
+
+| Variable | Purpose |
+|---|---|
+| `XCELSIOR_OBJECT_STORE_MAX_STORED_BYTES` | The most the bucket may hold, counting retained versions and unfinished multipart uploads. Checked before each upload. |
+| `XCELSIOR_OBJECT_STORE_DAILY_READ_BYTES` | The most checkpoint bytes read back from the bucket in any 24 hours: the read-back after each upload, fetches and restores. |
+
+Each read is recorded in `volume_checkpoint_reads` before it starts, so
+concurrent runs share one budget and a read that fails part way still
+counts. A restore reserves all of its volumes at once, or none. Set both
+below the provider's own caps.
+
 Use `--volume <id>` for a canary. The tool records a checkpoint only after
 reading every uploaded byte back and checking the SHA-256 digest. If the
 tool exits early, previous checkpoints remain usable. Start recovery by
@@ -69,6 +82,16 @@ host with access to the database and bucket.
 ```
 
 Inspect the verified archive and restore it to an isolated recovery export.
+To rebuild an export from the latest checkpoints, name each volume and a path
+that does not exist yet. The tool checks every archive's layout before
+extracting it and publishes the finished tree in one rename:
+
+```bash
+.venv/bin/python -m api.scripts.migrate_nfs_to_object \
+  --restore-export /exports/volumes-restored --volume "$volume_id" \
+  --scratch /var/backups/xcelsior --apply
+```
+
 For a LUKS volume, restore the matching database and Fernet key, then use
 the volume reopen procedure. Test the recovered files and snapshots from a
 separate worker before bringing the export online for tenants.
