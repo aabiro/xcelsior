@@ -43,8 +43,9 @@ REQUIRED_AT_HEAD = (
     # 091: recorded connector consent, the durable half of the OAuth front door.
     "oauth_consent_grants",
     "volume_object_checkpoints",
+    "volume_checkpoint_reads",
 )
-EXPECTED_HEAD = "172"
+EXPECTED_HEAD = "173"
 
 
 def _admin_dsn() -> str | None:

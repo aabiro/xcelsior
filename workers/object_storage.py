@@ -2,12 +2,12 @@
 
 from dataclasses import dataclass
 from contextlib import closing
-from hashlib import file_digest
+from hashlib import file_digest, sha256
 import os
 from pathlib import Path
 import re
 from tempfile import NamedTemporaryFile
-from typing import Any
+from typing import IO, Any
 from urllib.parse import urlsplit
 
 import boto3
@@ -36,7 +36,7 @@ class ObjectStoreBackend:
         self.bucket = bucket
 
     @classmethod
-    def from_env(cls) -> "ObjectStoreBackend":
+    def from_env(cls, *, single_attempt: bool = False) -> "ObjectStoreBackend":
         bucket = os.environ.get("XCELSIOR_OBJECT_STORE_BUCKET", "").strip()
         if not bucket:
             raise ObjectStorageError("XCELSIOR_OBJECT_STORE_BUCKET is required")
@@ -66,7 +66,7 @@ class ObjectStoreBackend:
                 signature_version="s3v4",
                 connect_timeout=5,
                 read_timeout=30,
-                retries={"mode": "standard", "total_max_attempts": 4},
+                retries={"mode": "standard", "total_max_attempts": 1 if single_attempt else 4},
                 request_checksum_calculation="when_required",
                 response_checksum_validation="when_required",
                 s3={"addressing_style": "path"} if endpoint else None,
@@ -104,18 +104,45 @@ class ObjectStoreBackend:
             os.link(temporary.name, destination)
         return stored
 
-    def verify(self, stored: StoredObject) -> None:
-        from hashlib import sha256
+    def download_verified(self, stored: StoredObject, destination: Path) -> None:
+        """Save the object in the one read that verifies it, so it is fetched once."""
+        with NamedTemporaryFile(dir=destination.parent) as temporary:
+            self.verify(stored, destination=temporary)
+            temporary.flush()
+            os.link(temporary.name, destination)
 
+    def verify(self, stored: StoredObject, *, destination: IO[bytes] | None = None) -> None:
         digest = sha256()
         size = 0
         response = self.client.get_object(Bucket=self.bucket, Key=stored.key)
         with closing(response["Body"]) as stream:
+            if response["ContentLength"] != stored.size_bytes:
+                raise ObjectStorageError("Object length did not match the expected length")
+            if response.get("Metadata", {}).get("sha256") != stored.sha256:
+                raise ObjectStorageError("Object SHA-256 metadata did not match")
             for chunk in stream.iter_chunks(chunk_size=8 * 1024 * 1024):
                 size += len(chunk)
+                if size > stored.size_bytes:
+                    raise ObjectStorageError("Object exceeded its expected length")
                 digest.update(chunk)
+                if destination is not None:
+                    destination.write(chunk)
         if (size, digest.hexdigest()) != (stored.size_bytes, stored.sha256):
             raise ObjectStorageError("Object read-back checksum or length did not match")
+
+    def stored_bytes(self, prefix: str) -> int:
+        """Bytes the provider bills under ``prefix``: every version and unfinished upload."""
+        params = {"Bucket": self.bucket, "Prefix": prefix}
+        versions = self.client.get_paginator("list_object_versions").paginate(**params)
+        total = sum(version["Size"] for page in versions for version in page.get("Versions", []))
+        uploads = self.client.get_paginator("list_multipart_uploads").paginate(**params)
+        for page in uploads:
+            for upload in page.get("Uploads", []):
+                parts = self.client.get_paginator("list_parts").paginate(
+                    Bucket=self.bucket, Key=upload["Key"], UploadId=upload["UploadId"]
+                )
+                total += sum(part["Size"] for page in parts for part in page.get("Parts", []))
+        return total
 
     def keys(self, prefix: str) -> list[str]:
         pages = self.client.get_paginator("list_objects_v2").paginate(
