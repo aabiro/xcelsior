@@ -153,7 +153,9 @@ def test_the_meter_names_are_written_only_in_stripe_meters():
 
 
 def test_the_seed_script_creates_the_meters_from_the_same_keys():
-    # Read, not imported: the script's own `db` import is out of date.
+    # Read as source: the rule is that no meter key is spelled out in it. That
+    # the meters are created with these keys is run in
+    # test_the_stripe_seed_script_seeds_from_the_published_rate_card.py.
     tree = ast.parse((ROOT / "api/scripts/seed_stripe_products.py").read_text())
     imported = {
         alias.name
