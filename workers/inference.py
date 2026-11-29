@@ -19,15 +19,15 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any, Optional, cast
 
+# Price per 1M tokens (input/output): the serverless meter's flat rates, one copy.
+from serverless.metering import INPUT_TOKEN_PRICE_CAD_PER_M, OUTPUT_TOKEN_PRICE_CAD_PER_M
+
 log = logging.getLogger("xcelsior.inference")
 
 # ── Configuration ─────────────────────────────────────────────────────
 
 DEFAULT_MAX_TOKENS = int(os.environ.get("XCELSIOR_INFERENCE_MAX_TOKENS", "2048"))
 DEFAULT_TIMEOUT_SEC = int(os.environ.get("XCELSIOR_INFERENCE_TIMEOUT", "120"))
-# Price per 1M tokens (input/output)
-INPUT_TOKEN_PRICE_CAD_PER_M = float(os.environ.get("XCELSIOR_INPUT_TOKEN_PRICE", "0.50"))
-OUTPUT_TOKEN_PRICE_CAD_PER_M = float(os.environ.get("XCELSIOR_OUTPUT_TOKEN_PRICE", "1.50"))
 SCALEDOWN_WINDOW_SEC = int(os.environ.get("XCELSIOR_INFERENCE_SCALEDOWN", "300"))
 
 

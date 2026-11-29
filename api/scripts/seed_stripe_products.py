@@ -37,15 +37,15 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
-# Repo root on path for the billing and core modules this script reads.
+# Repo root on path for the modules whose rates and names this script reads.
 _HERE = Path(__file__).resolve().parent
 ROOT = _HERE.parent.parent if _HERE.parent.name == "api" else _HERE.parent
-for _pkg in ("core", "billing", ""):
+for _pkg in ("api", "workers", "core", "billing", ""):
     _p = str(ROOT / _pkg) if _pkg else str(ROOT)
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-from money import MICROS_PER_CAD, micros_to_cad  # noqa: E402
+from money import MICROS_PER_CAD, cad_to_micros, micros_to_cad  # noqa: E402
 from reserved_pricing import RESERVED_TIERS_BY_KEY  # noqa: E402
 from service_tier_pricing import stripe_amount_micros  # noqa: E402
 from stripe_catalog import variant_sku  # noqa: E402
@@ -56,6 +56,7 @@ from stripe_meters import (  # noqa: E402
     EVENT_STORAGE_GB_MONTH,
     METER_VALUE_KEYS,
 )
+from volumes import VOLUME_PRICE_PER_GB_MONTH_CAD  # noqa: E402
 
 # The one tier this script writes; sync_stripe_service_tiers.py derives the rest.
 SEEDED_TIER = "standard"
@@ -69,45 +70,63 @@ CATALOG_PATH = ROOT / "billing" / "stripe_catalog.json"
 # Preset wallet top-up amounts (CAD) — applied dynamically at checkout, not a product picker.
 WALLET_TOPUP_PRESETS_CAD = [5, 10, 25, 50, 100, 250, 500]
 
-# Non-GPU platform billables (wallet-debited today; Stripe SKUs for dynamic line items).
-PLATFORM_SERVICES: list[dict] = [
-    {
-        "sku": "xcelsior-serverless-inference",
-        "name": "Xcelsior Serverless Inference",
-        "description": (
-            "Serverless GPU endpoints — billed per worker running second at the "
-            "selected GPU tier rate (Novita-aligned metering)."
-        ),
-        "product_type": "serverless",
-        "meter_event": SERVERLESS_METER_EVENT,
-        "meter_display": "Xcelsior Serverless Worker Seconds",
-        "meter_value_key": METER_VALUE_KEYS[SERVERLESS_METER_EVENT],
-    },
-    {
-        "sku": "xcelsior-persistent-storage",
-        "name": "Xcelsior Persistent Storage",
-        "description": "Persistent block volumes — $0.03 CAD per GB per month.",
-        "product_type": "volume_storage",
-        "meter_event": STORAGE_METER_EVENT,
-        "meter_display": "Xcelsior Storage GB-Months",
-        "meter_value_key": METER_VALUE_KEYS[STORAGE_METER_EVENT],
-        "rate_cad_per_gb_month": 0.03,
-    },
-    {
-        "sku": "xcelsior-serverless-input-tokens",
-        "name": "Xcelsior Serverless Input Tokens",
-        "description": "Observability / future billing — input tokens per million (reference rate).",
-        "product_type": "serverless_tokens_input",
-        "rate_cad_per_million": 0.50,
-    },
-    {
-        "sku": "xcelsior-serverless-output-tokens",
-        "name": "Xcelsior Serverless Output Tokens",
-        "description": "Observability / future billing — output tokens per million (reference rate).",
-        "product_type": "serverless_tokens_output",
-        "rate_cad_per_million": 1.50,
-    },
-]
+
+def _platform_services() -> list[dict]:
+    """Non-GPU platform billables (wallet-debited today; Stripe SKUs for line items).
+
+    The storage rate is the one volumes charge (``volumes``). The token rates are
+    the serverless meter's flat fallback (``serverless.metering``), which the
+    environment can override, so they are read here, after ``--apply`` has
+    loaded ``.env``, not when this script is imported.
+    """
+    from serverless.metering import INPUT_TOKEN_PRICE_CAD_PER_M, OUTPUT_TOKEN_PRICE_CAD_PER_M
+
+    storage_micros = cad_to_micros(VOLUME_PRICE_PER_GB_MONTH_CAD)
+    return [
+        {
+            "sku": "xcelsior-serverless-inference",
+            "name": "Xcelsior Serverless Inference",
+            "description": (
+                "Serverless GPU endpoints — billed per worker running second at the "
+                "selected GPU tier rate (Novita-aligned metering)."
+            ),
+            "product_type": "serverless",
+            "meter_event": SERVERLESS_METER_EVENT,
+            "meter_display": "Xcelsior Serverless Worker Seconds",
+            "meter_value_key": METER_VALUE_KEYS[SERVERLESS_METER_EVENT],
+        },
+        {
+            "sku": "xcelsior-persistent-storage",
+            "name": "Xcelsior Persistent Storage",
+            "description": (
+                f"Persistent block volumes — ${_cad_text(storage_micros)} CAD per GB per month."
+            ),
+            "product_type": "volume_storage",
+            "meter_event": STORAGE_METER_EVENT,
+            "meter_display": "Xcelsior Storage GB-Months",
+            "meter_value_key": METER_VALUE_KEYS[STORAGE_METER_EVENT],
+            "rate_cad_per_gb_month": VOLUME_PRICE_PER_GB_MONTH_CAD,
+        },
+        {
+            "sku": "xcelsior-serverless-input-tokens",
+            "name": "Xcelsior Serverless Input Tokens",
+            "description": (
+                "Observability / future billing — input tokens per million (reference rate)."
+            ),
+            "product_type": "serverless_tokens_input",
+            "rate_cad_per_million": INPUT_TOKEN_PRICE_CAD_PER_M,
+        },
+        {
+            "sku": "xcelsior-serverless-output-tokens",
+            "name": "Xcelsior Serverless Output Tokens",
+            "description": (
+                "Observability / future billing — output tokens per million (reference rate)."
+            ),
+            "product_type": "serverless_tokens_output",
+            "rate_cad_per_million": OUTPUT_TOKEN_PRICE_CAD_PER_M,
+        },
+    ]
+
 
 # Reserved commitment plan Products (GPU hourly rates use the reserved_* modes).
 # The discount and daily minimum come from reserved_pricing, the one schedule
@@ -271,13 +290,6 @@ def merge_into_catalog(catalog: dict, seeded: dict) -> dict:
         current["prices"] = variant["prices"] + kept
     merged["price_rows"] = sum(len(variant.get("prices", [])) for variant in variants)
     return merged
-
-
-def _cad_to_decimal_cents(rate_cad: float) -> str:
-    """Stripe unit_amount_decimal is cents as a decimal string."""
-    cents = rate_cad * 100
-    # Avoid float noise — 4 dp on rate → up to 6 dp on cents
-    return f"{cents:.4f}".rstrip("0").rstrip(".")
 
 
 def _stripe_metadata(obj) -> dict[str, str]:
@@ -447,7 +459,7 @@ def _seed_wallet_topup_presets(stripe, dry_run: bool, product_id: str) -> list[d
 def _seed_platform_services(stripe, dry_run: bool, manifest: dict) -> int:
     created = 0
     manifest["platform_services"] = []
-    for svc in PLATFORM_SERVICES:
+    for svc in _platform_services():
         sku = svc["sku"]
         existing = None if dry_run else _find_product_by_sku(stripe, sku)
         payload = {
@@ -484,37 +496,45 @@ def _seed_platform_services(stripe, dry_run: bool, manifest: dict) -> int:
                 manifest_key=f"meter_{svc['product_type']}",
                 manifest=manifest,
             )
+        # (lookup key, exact amount in micros, the Price's other fields)
+        price_plan: tuple[str, int, dict] | None = None
         if meter_id and svc.get("rate_cad_per_gb_month"):
-            lk = f"xc-{sku}-gb-month"
-            rate = svc["rate_cad_per_gb_month"]
-            if not dry_run and not _find_price_by_lookup(stripe, lk):
-                pr = stripe.Price.create(
-                    product=product_id,
-                    currency="cad",
-                    unit_amount_decimal=_cad_to_decimal_cents(rate),
-                    lookup_key=lk,
-                    nickname="Per GB-month",
-                    recurring={"interval": "month", "usage_type": "metered", "meter": meter_id},
-                    metadata={"rate_cad_per_gb_month": str(rate)},
-                )
-                entry["prices"].append({"price_id": pr.id, "lookup_key": lk})
-            elif dry_run:
-                entry["prices"].append({"price_id": f"price_DRY_{lk}", "lookup_key": lk})
+            micros = cad_to_micros(svc["rate_cad_per_gb_month"])
+            price_plan = (
+                f"xc-{sku}-gb-month",
+                micros,
+                {
+                    "nickname": "Per GB-month",
+                    "recurring": {"interval": "month", "usage_type": "metered", "meter": meter_id},
+                    "metadata": {"rate_cad_per_gb_month": _cad_text(micros)},
+                },
+            )
         elif svc.get("rate_cad_per_million"):
-            lk = f"xc-{sku}-per-million"
-            cents = int(svc["rate_cad_per_million"] * 100)
-            if not dry_run and not _find_price_by_lookup(stripe, lk):
+            micros = cad_to_micros(svc["rate_cad_per_million"])
+            price_plan = (
+                f"xc-{sku}-per-million",
+                micros,
+                {
+                    "nickname": "Per 1M tokens (reference)",
+                    "metadata": {"rate_cad_per_million": _cad_text(micros)},
+                },
+            )
+        if price_plan is not None:
+            lk, micros, price_fields = price_plan
+            existing_price = None if dry_run else _find_price_by_lookup(stripe, lk)
+            if existing_price:
+                entry["prices"].append({"price_id": existing_price.id, "lookup_key": lk})
+            elif dry_run:
+                entry["prices"].append({"price_id": f"price_DRY_{lk}", "lookup_key": lk})
+            else:
                 pr = stripe.Price.create(
                     product=product_id,
                     currency="cad",
-                    unit_amount=cents,
+                    unit_amount_decimal=_decimal_cents(micros),
                     lookup_key=lk,
-                    nickname="Per 1M tokens (reference)",
-                    metadata={"rate_cad_per_million": str(svc["rate_cad_per_million"])},
+                    **price_fields,
                 )
                 entry["prices"].append({"price_id": pr.id, "lookup_key": lk})
-            elif dry_run:
-                entry["prices"].append({"price_id": f"price_DRY_{lk}", "lookup_key": lk})
 
         manifest["platform_services"].append(entry)
         print(
