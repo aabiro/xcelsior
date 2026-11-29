@@ -14,6 +14,7 @@ worker seconds, and the drain sends the exact decimal.
 
 from __future__ import annotations
 
+import time
 import uuid
 from unittest.mock import MagicMock
 
@@ -139,6 +140,7 @@ def test_the_drain_sends_the_exact_quantity_not_a_whole_unit(monkeypatch):
             "value": 300 / 3600,
             "idempotency_key": "k1",
             "attempts": 0,
+            "created_at": time.time(),
         }
     ]
 
@@ -172,7 +174,7 @@ def test_the_drain_sends_the_exact_quantity_not_a_whole_unit(monkeypatch):
     stats = stripe_meters.drain_meter_outbox(limit=10, stripe_mod=client)
     assert stats["sent"] == 1
     payload = client.billing.MeterEvent.create.call_args.kwargs["payload"]
-    assert payload["value"] == "0.083333"
+    assert payload["hours"] == "0.083333"
 
 
 def test_the_meter_mapping_refuses_an_unknown_resource():

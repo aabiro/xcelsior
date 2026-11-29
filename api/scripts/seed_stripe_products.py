@@ -33,6 +33,13 @@ for _pkg in ("core", "billing", ""):
         sys.path.insert(0, _p)
 
 from db import _GPU_PRICING_BASE, _generate_gpu_pricing_rows  # noqa: E402
+from stripe_meters import (  # noqa: E402
+    CUSTOMER_KEY,
+    EVENT_GPU_HOUR,
+    EVENT_SERVERLESS_SECOND,
+    EVENT_STORAGE_GB_MONTH,
+    METER_VALUE_KEYS,
+)
 
 TIER_LABELS = {
     "standard": "Standard",
@@ -49,9 +56,9 @@ MODE_LABELS = {
 }
 
 WALLET_PRODUCT_SKU = "xcelsior-compute-credits"
-METER_EVENT_NAME = "xcelsior_gpu_hour"
-SERVERLESS_METER_EVENT = "xcelsior_serverless_worker_second"
-STORAGE_METER_EVENT = "xcelsior_storage_gb_month"
+METER_EVENT_NAME = EVENT_GPU_HOUR
+SERVERLESS_METER_EVENT = EVENT_SERVERLESS_SECOND
+STORAGE_METER_EVENT = EVENT_STORAGE_GB_MONTH
 MANIFEST_PATH = ROOT / "billing" / "stripe_catalog.json"
 
 # Preset wallet top-up amounts (CAD) — applied dynamically at checkout, not a product picker.
@@ -69,7 +76,7 @@ PLATFORM_SERVICES: list[dict] = [
         "product_type": "serverless",
         "meter_event": SERVERLESS_METER_EVENT,
         "meter_display": "Xcelsior Serverless Worker Seconds",
-        "meter_value_key": "seconds",
+        "meter_value_key": METER_VALUE_KEYS[SERVERLESS_METER_EVENT],
     },
     {
         "sku": "xcelsior-persistent-storage",
@@ -78,7 +85,7 @@ PLATFORM_SERVICES: list[dict] = [
         "product_type": "volume_storage",
         "meter_event": STORAGE_METER_EVENT,
         "meter_display": "Xcelsior Storage GB-Months",
-        "meter_value_key": "gb_months",
+        "meter_value_key": METER_VALUE_KEYS[STORAGE_METER_EVENT],
         "rate_cad_per_gb_month": 0.03,
     },
     {
@@ -276,8 +283,8 @@ def _ensure_gpu_meter(stripe, dry_run: bool, manifest: dict) -> str:
         display_name="Xcelsior GPU Hours",
         event_name=METER_EVENT_NAME,
         default_aggregation={"formula": "sum"},
-        customer_mapping={"type": "by_id", "event_payload_key": "stripe_customer_id"},
-        value_settings={"event_payload_key": "hours"},
+        customer_mapping={"type": "by_id", "event_payload_key": CUSTOMER_KEY},
+        value_settings={"event_payload_key": METER_VALUE_KEYS[METER_EVENT_NAME]},
     )
     print(f"  [meter] created: {meter.id}")
     manifest["gpu_meter"] = {"id": meter.id, "event_name": METER_EVENT_NAME}
@@ -345,7 +352,7 @@ def _ensure_meter(
         display_name=display_name,
         event_name=event_name,
         default_aggregation={"formula": "sum"},
-        customer_mapping={"type": "by_id", "event_payload_key": "stripe_customer_id"},
+        customer_mapping={"type": "by_id", "event_payload_key": CUSTOMER_KEY},
         value_settings={"event_payload_key": value_key},
     )
     manifest[manifest_key] = {"id": meter.id, "event_name": event_name}
