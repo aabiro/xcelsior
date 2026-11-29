@@ -1,30 +1,43 @@
 #!/usr/bin/env python3
-"""Seed Stripe Products & Prices for the Xcelsior GPU catalog.
+"""Seed the Stripe Products, standard-tier Prices and meters for Xcelsior.
 
-Creates one Stripe Product per canonical GPU variant (model × VRAM × form factor
-× high-frequency) and attaches metered hourly CAD prices for every tier × mode
-combination — matching db.py ``_GPU_PRICING_BASE`` expansion exactly.
+Stripe owns compute prices. The published rate card is the verified snapshot in
+``billing/stripe_catalog.json`` (its ``service_tier_catalog``), the same rows
+deploy imports into ``gpu_pricing``. This script reads each GPU variant's
+standard-tier Prices from that snapshot and makes sure the variant's Product,
+those Prices and the three billing meters exist in a Stripe account: to recreate
+a meter, or to rebuild a sandbox account. It never invents a rate. Premium,
+Dedicated and GPU-exclusive Prices are made from the standard ones by
+``api/scripts/sync_stripe_service_tiers.py``; run that afterwards.
 
-Idempotent: uses stable ``lookup_key`` on prices and ``metadata.xcelsior_sku`` on
-products. Re-run safe.
+Idempotent: Prices are found by ``lookup_key`` and Products by
+``metadata.xcelsior_sku``. Re-run safe.
+
+``--dry-run`` reads only the snapshot: it needs no Stripe key, never imports the
+Stripe SDK and writes nothing unless ``--manifest-out`` names a file.
+``--apply`` merges what it seeded into the snapshot and keeps every key it does
+not own (the tier catalog and the other tiers', add-on and bid Prices).
 
 Usage:
-  python3 scripts/seed_stripe_products.py --dry-run
-  python3 scripts/seed_stripe_products.py --apply
-  python3 scripts/seed_stripe_products.py --apply --mode sandbox
+  python3 api/scripts/seed_stripe_products.py --dry-run
+  python3 api/scripts/seed_stripe_products.py --dry-run --manifest-out plan.json
+  python3 api/scripts/seed_stripe_products.py --apply
+  python3 api/scripts/seed_stripe_products.py --apply --mode sandbox --manifest-out PATH
 """
 
 from __future__ import annotations
 
 import argparse
+import copy
 import json
 import os
-import re
 import sys
 import time
+from decimal import Decimal
 from pathlib import Path
+from typing import Any
 
-# Repo root on path for db imports
+# Repo root on path for the billing and core modules this script reads.
 _HERE = Path(__file__).resolve().parent
 ROOT = _HERE.parent.parent if _HERE.parent.name == "api" else _HERE.parent
 for _pkg in ("core", "billing", ""):
@@ -32,7 +45,10 @@ for _pkg in ("core", "billing", ""):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-from db import _GPU_PRICING_BASE, _generate_gpu_pricing_rows  # noqa: E402
+from money import MICROS_PER_CAD, micros_to_cad  # noqa: E402
+from reserved_pricing import RESERVED_TIERS_BY_KEY  # noqa: E402
+from service_tier_pricing import stripe_amount_micros  # noqa: E402
+from stripe_catalog import variant_sku  # noqa: E402
 from stripe_meters import (  # noqa: E402
     CUSTOMER_KEY,
     EVENT_GPU_HOUR,
@@ -41,25 +57,14 @@ from stripe_meters import (  # noqa: E402
     METER_VALUE_KEYS,
 )
 
-TIER_LABELS = {
-    "standard": "Standard",
-    "premium": "Premium",
-    "dedicated": "Dedicated",
-}
-
-MODE_LABELS = {
-    "on_demand": "On-Demand",
-    "spot": "Spot",
-    "reserved_1mo": "Reserved 1 Month",
-    "reserved_3mo": "Reserved 3 Months",
-    "reserved_1yr": "Reserved 1 Year",
-}
+# The one tier this script writes; sync_stripe_service_tiers.py derives the rest.
+SEEDED_TIER = "standard"
 
 WALLET_PRODUCT_SKU = "xcelsior-compute-credits"
 METER_EVENT_NAME = EVENT_GPU_HOUR
 SERVERLESS_METER_EVENT = EVENT_SERVERLESS_SECOND
 STORAGE_METER_EVENT = EVENT_STORAGE_GB_MONTH
-MANIFEST_PATH = ROOT / "billing" / "stripe_catalog.json"
+CATALOG_PATH = ROOT / "billing" / "stripe_catalog.json"
 
 # Preset wallet top-up amounts (CAD) — applied dynamically at checkout, not a product picker.
 WALLET_TOPUP_PRESETS_CAD = [5, 10, 25, 50, 100, 250, 500]
@@ -104,30 +109,63 @@ PLATFORM_SERVICES: list[dict] = [
     },
 ]
 
-# Reserved commitment plan products (discount tiers — GPU hourly rates use reserved_* modes).
-RESERVED_COMMITMENT_PRODUCTS: list[dict] = [
-    {
-        "sku": "xcelsior-reserved-1-month",
-        "name": "Xcelsior Reserved — 1 Month",
-        "description": "20% off on-demand GPU rates · 1-month commitment · min 4 hrs/day.",
-        "commitment_type": "1_month",
-        "discount_pct": 20,
-    },
-    {
-        "sku": "xcelsior-reserved-3-month",
-        "name": "Xcelsior Reserved — 3 Months",
-        "description": "30% off on-demand GPU rates · 3-month commitment · min 4 hrs/day.",
-        "commitment_type": "3_month",
-        "discount_pct": 30,
-    },
-    {
-        "sku": "xcelsior-reserved-1-year",
-        "name": "Xcelsior Reserved — 1 Year",
-        "description": "45% off on-demand GPU rates · 1-year commitment.",
-        "commitment_type": "1_year",
-        "discount_pct": 45,
-    },
-]
+# Reserved commitment plan Products (GPU hourly rates use the reserved_* modes).
+# The discount and daily minimum come from reserved_pricing, the one schedule
+# both reservation endpoints charge; only the Product names live here.
+_RESERVED_PRODUCT_NAMES = {
+    "1_month": ("xcelsior-reserved-1-month", "Xcelsior Reserved — 1 Month", "1-month"),
+    "3_month": ("xcelsior-reserved-3-month", "Xcelsior Reserved — 3 Months", "3-month"),
+    "1_year": ("xcelsior-reserved-1-year", "Xcelsior Reserved — 1 Year", "1-year"),
+}
+
+
+def _reserved_commitment_products() -> list[dict]:
+    plans: list[dict] = []
+    for key, (sku, name, term) in _RESERVED_PRODUCT_NAMES.items():
+        tier = RESERVED_TIERS_BY_KEY[key]
+        bits = [f"{tier['discount_pct']}% off on-demand GPU rates", f"{term} commitment"]
+        if tier["min_hours_per_day"]:
+            bits.append(f"min {tier['min_hours_per_day']} hrs/day")
+        plans.append(
+            {
+                "sku": sku,
+                "name": name,
+                "description": " · ".join(bits) + ".",
+                "commitment_type": key,
+                "discount_pct": tier["discount_pct"],
+            }
+        )
+    return plans
+
+
+RESERVED_COMMITMENT_PRODUCTS: list[dict] = _reserved_commitment_products()
+
+
+class RateCardMissing(RuntimeError):
+    """The published rate card is not there to seed from."""
+
+
+def load_rate_card(path: Path) -> dict:
+    """The published catalog snapshot; refuse one without its tier catalog."""
+    if not path.exists():
+        raise RateCardMissing(
+            f"{path} is missing. GPU prices come from Stripe through this snapshot, "
+            "which git does not track; restore your copy before seeding."
+        )
+    catalog = json.loads(path.read_text())
+    if not (catalog.get("service_tier_catalog") or {}).get("prices"):
+        raise RateCardMissing(f"{path} has no service_tier_catalog Prices to seed from")
+    return catalog
+
+
+def _decimal_cents(micros: int) -> str:
+    """Stripe's ``unit_amount_decimal`` (cents) for an exact micro-CAD amount."""
+    return format((Decimal(micros) / 10_000).normalize(), "f")
+
+
+def _cad_text(micros: int) -> str:
+    """An exact micro-CAD amount as a dollars string, for Stripe metadata."""
+    return format((Decimal(micros) / MICROS_PER_CAD).normalize(), "f")
 
 
 def _load_dotenv() -> None:
@@ -152,26 +190,6 @@ def _resolve_secret_key(mode: str) -> str:
     return os.environ.get("XCELSIOR_STRIPE_SECRET_KEY", "")
 
 
-def _slug(*parts: str) -> str:
-    raw = ":".join(parts)
-    return re.sub(r"[^a-z0-9:]+", "-", raw.lower().replace(" ", "-"))
-
-
-def _variant_key(model: str, vram: int, form_factor: str, high_freq: bool) -> str:
-    return _slug("xcelsior", model, str(vram), form_factor, "hf1" if high_freq else "hf0")
-
-
-def _price_lookup_key(
-    model: str,
-    vram: int,
-    form_factor: str,
-    high_freq: bool,
-    tier: str,
-    mode: str,
-) -> str:
-    return _slug("xc", model, str(vram), form_factor, "hf1" if high_freq else "hf0", tier, mode)
-
-
 def _product_name(model: str, vram: int, form_factor: str, high_freq: bool) -> str:
     """Customer-facing product title — canonical short GPU name."""
     name = model
@@ -188,30 +206,71 @@ def _product_description(model: str, vram: int, form_factor: str, high_freq: boo
     return " · ".join(bits)
 
 
-def _group_variants() -> dict[str, dict]:
-    """Group pricing rows by hardware variant."""
+def _group_variants(catalog: dict) -> dict[str, dict]:
+    """Each GPU variant and its published standard-tier Prices, keyed by SKU.
+
+    The amount, lookup key and nickname are the published Price's own, so a
+    re-seed recreates exactly what the rate card already charges.
+    """
     groups: dict[str, dict] = {}
-    for row in _generate_gpu_pricing_rows():
-        model, vram, form_factor, high_freq, tier, mode, rate, *_ = row
-        key = _variant_key(model, vram, form_factor, high_freq)
-        if key not in groups:
-            groups[key] = {
+    for row in catalog["service_tier_catalog"]["prices"]:
+        if row["tier"] != SEEDED_TIER:
+            continue
+        variant = row["variant"]
+        price = row["price"]
+        model = variant["gpu_model"]
+        vram = int(variant["vram_gb"])
+        form_factor = variant["form_factor"]
+        high_freq = bool(variant["high_frequency"])
+        group = groups.setdefault(
+            variant_sku(model, vram, form_factor, high_freq),
+            {
                 "model": model,
                 "vram_gb": vram,
                 "form_factor": form_factor,
                 "high_frequency": high_freq,
                 "prices": [],
-            }
-        groups[key]["prices"].append(
+            },
+        )
+        group["prices"].append(
             {
-                "tier": tier,
-                "mode": mode,
-                "rate_cad": rate,
-                "lookup_key": _price_lookup_key(model, vram, form_factor, high_freq, tier, mode),
-                "nickname": f"{TIER_LABELS[tier]} · {MODE_LABELS[mode]}",
+                "tier": SEEDED_TIER,
+                "mode": row["mode"],
+                # Refuses a Price that is not CAD per-unit or not exact in micros.
+                "unit_amount_micros": stripe_amount_micros(price),
+                "lookup_key": price["lookup_key"],
+                "nickname": price["nickname"],
             }
         )
+    for group in groups.values():
+        group["prices"].sort(key=lambda entry: entry["lookup_key"])
     return groups
+
+
+def merge_into_catalog(catalog: dict, seeded: dict) -> dict:
+    """The published catalog with what this run seeded; every other key kept.
+
+    The run owns the meters, the wallet, platform and reserved Products, each
+    GPU variant's Product and its standard-tier Prices. The tier catalog, the
+    other tiers' Prices and the add-on and bid Prices belong to
+    ``sync_stripe_service_tiers.py`` and stay as they were.
+    """
+    merged = copy.deepcopy(catalog)
+    for key, value in seeded.items():
+        if key != "gpu_variants":
+            merged[key] = value
+    variants = merged.setdefault("gpu_variants", [])
+    by_sku = {variant.get("sku"): variant for variant in variants}
+    for variant in seeded.get("gpu_variants", []):
+        current = by_sku.get(variant["sku"])
+        if current is None:
+            variants.append(variant)
+            continue
+        kept = [entry for entry in current.get("prices", []) if entry.get("tier") != SEEDED_TIER]
+        current.update({key: value for key, value in variant.items() if key != "prices"})
+        current["prices"] = variant["prices"] + kept
+    merged["price_rows"] = sum(len(variant.get("prices", [])) for variant in variants)
+    return merged
 
 
 def _cad_to_decimal_cents(rate_cad: float) -> str:
@@ -499,8 +558,9 @@ def _seed_reserved_commitments(stripe, dry_run: bool, manifest: dict) -> int:
     return created
 
 
-def _seed_gpu_catalog(stripe, dry_run: bool, manifest: dict, meter_id: str) -> tuple[int, int]:
-    groups = _group_variants()
+def _seed_gpu_catalog(
+    stripe, dry_run: bool, manifest: dict, meter_id: str, groups: dict[str, dict]
+) -> tuple[int, int]:
     created_products = 0
     created_prices = 0
     manifest["gpu_variants"] = []
@@ -563,9 +623,9 @@ def _seed_gpu_catalog(stripe, dry_run: bool, manifest: dict, meter_id: str) -> t
 
         for price_row in variant["prices"]:
             lk = price_row["lookup_key"]
-            rate = price_row["rate_cad"]
+            micros = price_row["unit_amount_micros"]
             existing_price = None if dry_run else _find_price_by_lookup(stripe, lk)
-            want_decimal = _cad_to_decimal_cents(rate)
+            want_decimal = _decimal_cents(micros)
 
             price_payload = {
                 "product": product_id,
@@ -586,7 +646,7 @@ def _seed_gpu_catalog(stripe, dry_run: bool, manifest: dict, meter_id: str) -> t
                     "gpu_model": model,
                     "tier": price_row["tier"],
                     "pricing_mode": price_row["mode"],
-                    "rate_cad_per_hr": str(rate),
+                    "rate_cad_per_hr": _cad_text(micros),
                     "vram_gb": str(vram),
                     "form_factor": ff,
                     "high_frequency": "true" if hf else "false",
@@ -597,51 +657,33 @@ def _seed_gpu_catalog(stripe, dry_run: bool, manifest: dict, meter_id: str) -> t
             if existing_price:
                 # Stripe Prices are immutable for unit amount — reprice by creating a
                 # new Price and transferring the stable lookup_key.
-                old_decimal = str(
-                    getattr(existing_price, "unit_amount_decimal", None)
-                    or (
-                        f"{int(existing_price.unit_amount)}"
-                        if getattr(existing_price, "unit_amount", None) is not None
-                        else ""
-                    )
-                )
-
-                # Normalize "0.49" vs "0.4900"
-                def _norm(d: str) -> str:
+                old_amount = getattr(existing_price, "unit_amount_decimal", None)
+                if old_amount is None:
+                    old_amount = getattr(existing_price, "unit_amount", None)
+                if old_amount is not None and Decimal(str(old_amount)) != Decimal(want_decimal):
                     try:
-                        return f"{float(d):.6f}".rstrip("0").rstrip(".")
+                        stripe.Price.modify(existing_price.id, active=False)
                     except Exception:
-                        return d
-
-                if old_decimal and _norm(old_decimal) != _norm(want_decimal):
-                    if dry_run:
-                        price_id = f"price_DRY_reprice_{lk[:30]}"
-                        created_prices += 1
-                    else:
-                        try:
-                            stripe.Price.modify(existing_price.id, active=False)
-                        except Exception:
-                            pass
-                        pr = stripe.Price.create(
-                            **price_payload,
-                            transfer_lookup_key=True,
-                        )
-                        price_id = pr.id
-                        created_prices += 1
-                        time.sleep(0.05)
-                        print(f"    [reprice] {lk}: {old_decimal} → {want_decimal} ({price_id})")
+                        pass
+                    pr = stripe.Price.create(
+                        **price_payload,
+                        transfer_lookup_key=True,
+                    )
+                    price_id = pr.id
+                    created_prices += 1
+                    time.sleep(0.05)
+                    print(f"    [reprice] {lk}: {old_amount} → {want_decimal} ({price_id})")
                 else:
                     price_id = existing_price.id
-                    if not dry_run:
-                        try:
-                            stripe.Price.modify(
-                                price_id,
-                                nickname=price_row["nickname"],
-                                metadata=price_payload["metadata"],
-                                active=True,
-                            )
-                        except Exception:
-                            pass
+                    try:
+                        stripe.Price.modify(
+                            price_id,
+                            nickname=price_row["nickname"],
+                            metadata=price_payload["metadata"],
+                            active=True,
+                        )
+                    except Exception:
+                        pass
             elif dry_run:
                 price_id = f"price_DRY_{lk[:40]}"
                 created_prices += 1
@@ -657,7 +699,9 @@ def _seed_gpu_catalog(stripe, dry_run: bool, manifest: dict, meter_id: str) -> t
                     "lookup_key": lk,
                     "tier": price_row["tier"],
                     "mode": price_row["mode"],
-                    "rate_cad_per_hr": rate,
+                    # Same float field sync_stripe_service_tiers.py writes; the
+                    # amount itself is the Price's.
+                    "rate_cad_per_hr": micros_to_cad(micros),
                     "nickname": price_row["nickname"],
                 }
             )
@@ -672,84 +716,142 @@ def _seed_gpu_catalog(stripe, dry_run: bool, manifest: dict, meter_id: str) -> t
     return created_products, created_prices
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description="Seed Stripe GPU product catalog for Xcelsior")
-    parser.add_argument(
-        "--dry-run", action="store_true", help="Print plan without Stripe API writes"
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Seed the Stripe catalog for Xcelsior from the published rate card"
     )
-    parser.add_argument("--apply", action="store_true", help="Create/update products in Stripe")
+    action = parser.add_mutually_exclusive_group(required=True)
+    action.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Print the plan; needs no Stripe key and makes no Stripe call",
+    )
+    action.add_argument(
+        "--apply", action="store_true", help="Create or update Products, Prices and meters"
+    )
     parser.add_argument(
         "--mode",
         choices=["live", "sandbox"],
         default=None,
         help="Override XCELSIOR_STRIPE_MODE from .env",
     )
-    args = parser.parse_args()
-
-    if not args.dry_run and not args.apply:
-        parser.error("Specify --dry-run or --apply")
-
-    _load_dotenv()
-    mode = args.mode or os.environ.get("XCELSIOR_STRIPE_MODE", "live").lower()
-    secret = _resolve_secret_key(mode)
-    if not secret.startswith("sk_"):
-        print(f"ERROR: No valid Stripe secret key for mode={mode}", file=sys.stderr)
-        return 1
+    parser.add_argument(
+        "--catalog",
+        type=Path,
+        default=CATALOG_PATH,
+        help="Published rate card to seed from (default: billing/stripe_catalog.json)",
+    )
+    parser.add_argument(
+        "--manifest-out",
+        type=Path,
+        default=None,
+        help=(
+            "Where to write the resulting catalog. A dry run writes nothing without it; "
+            "--apply defaults to --catalog when that catalog is for the same Stripe mode"
+        ),
+    )
+    args = parser.parse_args(argv)
 
     try:
-        import stripe as stripe_mod
-    except ImportError:
-        print("ERROR: pip install stripe", file=sys.stderr)
+        catalog = load_rate_card(args.catalog)
+        groups = _group_variants(catalog)
+    except (RateCardMissing, ValueError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+    if not groups:
+        print(f"ERROR: {args.catalog} publishes no {SEEDED_TIER}-tier Prices", file=sys.stderr)
         return 1
 
-    stripe_mod.api_key = secret
-    base_count = len(_GPU_PRICING_BASE)
-    row_count = len(_generate_gpu_pricing_rows())
-    variant_count = len(_group_variants())
+    if args.apply:
+        _load_dotenv()
+    mode = (args.mode or os.environ.get("XCELSIOR_STRIPE_MODE", "live")).lower()
 
-    print(f"Stripe mode: {mode}")
+    out: Path | None = args.manifest_out
+    if args.dry_run and out is not None and out.resolve() == args.catalog.resolve():
+        print(
+            "ERROR: a dry run would overwrite the rate card with placeholder IDs; "
+            "choose another --manifest-out",
+            file=sys.stderr,
+        )
+        return 2
+    if args.apply and out is None:
+        catalog_mode = str(catalog.get("stripe_mode") or "live").lower()
+        if catalog_mode != mode:
+            print(
+                f"ERROR: {args.catalog} is the {catalog_mode} catalog and this is a {mode} run; "
+                "pass --manifest-out so the run does not overwrite it",
+                file=sys.stderr,
+            )
+            return 2
+        out = args.catalog
+
+    stripe_mod: Any = None
+    if args.apply:
+        secret = _resolve_secret_key(mode)
+        if not secret.startswith("sk_"):
+            print(f"ERROR: No valid Stripe secret key for mode={mode}", file=sys.stderr)
+            return 1
+        try:
+            import stripe
+        except ImportError:
+            print("ERROR: pip install stripe", file=sys.stderr)
+            return 1
+        stripe.api_key = secret
+        stripe_mod = stripe
+
+    variant_count = len(groups)
+    price_count = sum(len(group["prices"]) for group in groups.values())
+    print(f"Stripe mode: {mode}" + (" (dry run: no Stripe calls)" if args.dry_run else ""))
     print(
-        f"Catalog: {base_count} base variants → {variant_count} products × 12 prices = {row_count} price rows"
+        f"Rate card: {args.catalog} — {variant_count} GPU variants, "
+        f"{price_count} {SEEDED_TIER}-tier Prices"
     )
+    print("  Premium, Dedicated and GPU-exclusive Prices come from sync_stripe_service_tiers.py.")
     print()
 
-    manifest: dict = {
+    seeded: dict = {
         "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "stripe_mode": mode,
-        "base_variants": base_count,
+        "base_variants": variant_count,
         "products": variant_count + 1,  # + wallet
-        "price_rows": row_count,
     }
 
     print("Platform meter + wallet:")
-    meter_id = _ensure_gpu_meter(stripe_mod, args.dry_run, manifest)
-    _ensure_wallet_product(stripe_mod, args.dry_run, manifest)
+    meter_id = _ensure_gpu_meter(stripe_mod, args.dry_run, seeded)
+    _ensure_wallet_product(stripe_mod, args.dry_run, seeded)
     print()
     print("Platform services (serverless, storage, tokens):")
-    plat_created = _seed_platform_services(stripe_mod, args.dry_run, manifest)
+    plat_created = _seed_platform_services(stripe_mod, args.dry_run, seeded)
     print()
     print("Reserved commitment plans:")
-    rsv_created = _seed_reserved_commitments(stripe_mod, args.dry_run, manifest)
+    rsv_created = _seed_reserved_commitments(stripe_mod, args.dry_run, seeded)
     print()
     print("GPU compute catalog (dynamic line-item SKUs — no checkout product picker):")
-    created_p, created_pr = _seed_gpu_catalog(stripe_mod, args.dry_run, manifest, meter_id)
+    created_p, created_pr = _seed_gpu_catalog(stripe_mod, args.dry_run, seeded, meter_id, groups)
 
-    MANIFEST_PATH.parent.mkdir(parents=True, exist_ok=True)
-    MANIFEST_PATH.write_text(json.dumps(manifest, indent=2) + "\n")
     print()
-    print(f"Manifest written: {MANIFEST_PATH}")
+    if out is not None:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps(merge_into_catalog(catalog, seeded), indent=2) + "\n")
+        print(f"Catalog written: {out}")
+    else:
+        print("Nothing written (pass --manifest-out to save the plan).")
 
     if args.dry_run:
         print(
             f"DRY RUN — GPU ~{created_p} products / ~{created_pr} prices; "
             f"platform +{plat_created}; reserved +{rsv_created}"
         )
-    else:
-        print(
-            f"Done — GPU {created_p} products, {created_pr} prices; "
-            f"platform {plat_created}; reserved {rsv_created}"
-        )
+        return 0
 
+    print(
+        f"Done — GPU {created_p} products, {created_pr} prices; "
+        f"platform {plat_created}; reserved {rsv_created}"
+    )
+    print()
+    print("── Next ──")
+    print("  sync_stripe_service_tiers.py makes the other tiers' Prices from these, and")
+    print("  --update-manifest-from publishes them in the catalog deploy imports.")
     print()
     print("── Stripe Dashboard polish ──")
     print("  Run the internal polish_stripe_dashboard.py --apply")
