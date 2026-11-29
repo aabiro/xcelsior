@@ -1,0 +1,63 @@
+name: Frontend (sandboxed runner)
+
+# The website and dashboard checks, on the self-hosted runner that holds no
+# credentials, while hosted Actions is blocked. `frontend.yml` keeps the hosted
+# versions (plus the production build and the browser smoke tests) behind
+# `vars.HOSTED_ACTIONS`.
+#
+# ── Why this is a separate file with no `pull_request` trigger ────────────────
+# This repository is public. `frontend.yml` runs on pull requests, and a
+# `pull_request` trigger on a workflow that targets the self-hosted runner lets
+# a fork run code on that machine. So the runner's jobs live here, push-only:
+# pushing a branch needs write access, which a fork does not have.
+# `api/scripts/ci-runner/run-runner.sh` refuses to start, and
+# `tests/test_no_fork_pr_can_reach_the_self_hosted_runner.py` fails, if one
+# appears.
+#
+# ── What it does not run ──────────────────────────────────────────────────────
+# `next build` and the Playwright smoke tests: the build is untested inside the
+# runner's 4 GB container, and the browsers need system packages the image does
+# not carry. Run them locally before a deploy.
+
+on:
+  push:
+    branches: ["**"]
+    paths:
+      - "api/frontend/**"
+      - ".github/workflows/frontend-sandboxed.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: frontend-sandboxed-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: api/frontend
+
+jobs:
+  checks:
+    name: Frontend lint, types, i18n and tests
+    runs-on: [self-hosted, sandboxed]
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: api/frontend/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - name: Every message key exists in English and French
+        run: npm run i18n:check
+      - name: Lint
+        run: npm run lint
+      - name: Type check
+        run: npx tsc --noEmit
+      - name: Unit tests
+        run: npm test

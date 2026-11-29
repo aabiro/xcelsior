@@ -1,0 +1,47 @@
+name: Wizard (sandboxed runner)
+
+# The `@xcelsior-gpu/wizard` package's build and tests, on the self-hosted
+# runner that holds no credentials. Push-only for the reason in
+# `gates-sandboxed.yml`: a `pull_request` trigger would let a fork run code on
+# that machine, and `run-runner.sh` refuses to start if one appears.
+#
+# Publishing stays a local, manual step (it needs the npm token).
+
+on:
+  push:
+    branches: ["**"]
+    paths:
+      - "api/wizard/**"
+      - ".github/workflows/wizard-sandboxed.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: wizard-sandboxed-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: api/wizard
+
+jobs:
+  checks:
+    name: Wizard build and tests
+    runs-on: [self-hosted, sandboxed]
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: api/wizard/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - name: Build (tsc)
+        run: npm run build
+      - name: Tests
+        run: npm test
