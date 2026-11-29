@@ -11,7 +11,8 @@ These tests import the script itself, so a stale import fails the suite. A dry
 run must need no Stripe key, make no Stripe call and write nothing it was not
 asked to. An apply, here against an in-memory stand-in for the Stripe SDK,
 creates each meter with the keys `stripe_meters` names and keeps the tier
-catalog the run does not own.
+catalog the run does not own. The storage and token Prices follow the rates
+volumes and the serverless meter charge: change those and the seed follows.
 """
 
 from __future__ import annotations
@@ -26,6 +27,8 @@ from typing import Any
 import pytest
 
 import stripe_meters
+import volumes
+from serverless import metering
 from stripe_catalog import price_lookup_key, variant_sku
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -295,3 +298,42 @@ def test_an_apply_seeds_meters_and_standard_prices_and_keeps_the_tier_catalog(
     counts = (len(fake.products), len(fake.prices), len(fake.meters))
     assert seed.main([*base, "--manifest-out", str(out)]) == 0
     assert (len(fake.products), len(fake.prices), len(fake.meters)) == counts, "re-run safe"
+
+
+def test_the_storage_and_token_prices_follow_the_rates_volumes_and_serverless_charge(
+    tmp_path, monkeypatch
+):
+    # Rates no copy in the script would hold, set where they are decided. The
+    # script is loaded afresh so it reads them the way a real run does.
+    monkeypatch.setattr(volumes, "VOLUME_PRICE_PER_GB_MONTH_CAD", 0.0417)
+    monkeypatch.setattr(metering, "INPUT_TOKEN_PRICE_CAD_PER_M", 0.37)
+    monkeypatch.setattr(metering, "OUTPUT_TOKEN_PRICE_CAD_PER_M", 1.11)
+    seed = _load_script()
+    catalog_path = _write_catalog(tmp_path)
+    fake = _FakeStripe()
+    monkeypatch.setitem(sys.modules, "stripe", fake)
+    monkeypatch.setattr(seed, "_load_dotenv", lambda: None)
+    monkeypatch.setattr(seed.time, "sleep", lambda _seconds: None)
+    monkeypatch.setenv("XCELSIOR_STRIPE_SANDBOX_SECRET_KEY", "sk_test_in_memory_only")
+    out = tmp_path / "sandbox_catalog.json"
+    run = ["--apply", "--mode", "sandbox", "--catalog", str(catalog_path)]
+    run += ["--manifest-out", str(out)]
+
+    assert seed.main(run) == 0
+    sent = {p.lookup_key: p for p in fake.prices if p.lookup_key.startswith("xc-xcelsior-")}
+    storage = sent["xc-xcelsior-persistent-storage-gb-month"]
+    assert (storage.unit_amount_decimal, storage.metadata) == (
+        "4.17",
+        {"rate_cad_per_gb_month": "0.0417"},
+    )
+    assert sent["xc-xcelsior-serverless-input-tokens-per-million"].unit_amount_decimal == "37"
+    assert sent["xc-xcelsior-serverless-output-tokens-per-million"].unit_amount_decimal == "111"
+    services = {s["sku"]: s for s in json.loads(out.read_text())["platform_services"]}
+    assert "$0.0417 CAD per GB" in services["xcelsior-persistent-storage"]["description"]
+
+    # A re-run finds the Prices and still records them in the catalog.
+    assert seed.main(run) == 0
+    services = {s["sku"]: s for s in json.loads(out.read_text())["platform_services"]}
+    assert services["xcelsior-persistent-storage"]["prices"] == [
+        {"price_id": storage.id, "lookup_key": storage.lookup_key}
+    ]
