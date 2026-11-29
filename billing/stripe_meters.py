@@ -17,10 +17,28 @@ from typing import Any, Callable
 
 log = logging.getLogger("xcelsior.stripe_meters")
 
-# Event names must match config/stripe_catalog.json / seed_stripe_products.py
+# The meters, and what each event must carry. `seed_stripe_products.py`
+# creates the meters from these values, so this is their one source.
 EVENT_GPU_HOUR = "xcelsior_gpu_hour"
 EVENT_SERVERLESS_SECOND = "xcelsior_serverless_worker_second"
 EVENT_STORAGE_GB_MONTH = "xcelsior_storage_gb_month"
+
+#: The payload key that names the Stripe customer (`customer_mapping`).
+CUSTOMER_KEY = "stripe_customer_id"
+
+#: The payload key each meter reads its quantity from (`value_settings`). The
+#: drain sent every quantity as `value`, which none of the meters reads, so
+#: Stripe refused every event ("Missing value in event payload for key ...").
+METER_VALUE_KEYS = {
+    EVENT_GPU_HOUR: "hours",
+    EVENT_SERVERLESS_SECOND: "seconds",
+    EVENT_STORAGE_GB_MONTH: "gb_months",
+}
+
+#: Stripe accepts an event dated at most 35 calendar days back. An older one
+#: is refused, and sending it undated would count old usage as today's, so it
+#: is skipped. An hour short of 35 days leaves room for clock skew.
+STRIPE_BACKDATE_LIMIT_SEC = 35 * 86400 - 3600
 
 # Optional test hook: when set, enqueue/drain use this instead of Postgres.
 _OUTBOX_BACKEND: Callable[..., Any] | None = None
@@ -223,14 +241,27 @@ def drain_meter_outbox(*, limit: int = 100, stripe_mod=None) -> dict[str, int]:
         return {"sent": 0, "failed": 0, "skipped": 0}
 
     sent = failed = skipped = 0
+    now = time.time()
     try:
         pool = _get_pg_pool()
         with pool.connection() as conn:
             conn.row_factory = dict_row
+            # Stripe would refuse these, whatever their attempt count.
+            aged = conn.execute(
+                """
+                UPDATE stripe_meter_event_outbox
+                   SET status = 'skipped', last_error = 'older_than_stripe_window',
+                       updated_at = %s
+                 WHERE status = 'pending' AND created_at < %s
+                """,
+                (now, now - STRIPE_BACKDATE_LIMIT_SEC),
+            ).rowcount
+            skipped += max(int(aged or 0), 0)
             # No FOR UPDATE across connection boundary — select then process.
             rows = conn.execute(
                 """
-                SELECT event_id, customer_id, event_name, value, idempotency_key, attempts
+                SELECT event_id, customer_id, event_name, value, idempotency_key, attempts,
+                       created_at
                   FROM stripe_meter_event_outbox
                  WHERE status = 'pending' AND attempts < 8
                  ORDER BY created_at ASC
@@ -246,6 +277,16 @@ def drain_meter_outbox(*, limit: int = 100, stripe_mod=None) -> dict[str, int]:
     for row in rows:
         event_id = row["event_id"]
         customer_id = row["customer_id"]
+        value_key = METER_VALUE_KEYS.get(row["event_name"])
+        if value_key is None:
+            skipped += 1
+            _mark(
+                event_id,
+                status="skipped",
+                attempts=int(row["attempts"] or 0),
+                err="unknown_meter",
+            )
+            continue
         stripe_cust = _stripe_customer_id(customer_id)
         if not stripe_cust:
             try:
@@ -276,14 +317,12 @@ def drain_meter_outbox(*, limit: int = 100, stripe_mod=None) -> dict[str, int]:
                     err="zero_quantity",
                 )
                 continue
-            # MeterEvent payload keys depend on meter config; use customer + value.
+            # Dated when it was billed, so a late send lands in the right period.
             client.billing.MeterEvent.create(
                 event_name=row["event_name"],
-                payload={
-                    "stripe_customer_id": stripe_cust,
-                    "value": value,
-                },
+                payload={CUSTOMER_KEY: stripe_cust, value_key: value},
                 identifier=str(row["idempotency_key"])[:100],
+                timestamp=int(min(float(row["created_at"]), now)),
             )
             _mark(event_id, status="sent", attempts=int(row["attempts"] or 0) + 1, err="")
             sent += 1
