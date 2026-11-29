@@ -6,6 +6,7 @@ Meter events are best-effort: failures never roll back a wallet charge.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import math
@@ -39,6 +40,16 @@ METER_VALUE_KEYS = {
 #: is refused, and sending it undated would count old usage as today's, so it
 #: is skipped. An hour short of 35 days leaves room for clock skew.
 STRIPE_BACKDATE_LIMIT_SEC = 35 * 86400 - 3600
+
+#: One customer's events for one meter within one hour go to Stripe as a single
+#: event carrying their sum; the meters only ever sum. Stripe takes one call at a
+#: time per customer per meter, so an event per billed slice could not keep up: a
+#: backlog of tens of thousands, nearly all one customer's, needed hours.
+BUNDLE_SECONDS = 3600
+
+#: The drain runs on bg-worker's single task thread, so it starts no new send
+#: after this long and leaves the rest for its next run.
+DRAIN_BUDGET_SEC = 10.0
 
 # Optional test hook: when set, enqueue/drain use this instead of Postgres.
 _OUTBOX_BACKEND: Callable[..., Any] | None = None
@@ -226,8 +237,33 @@ def _stripe_customer_id(customer_id: str) -> str:
         return ""
 
 
-def drain_meter_outbox(*, limit: int = 100, stripe_mod=None) -> dict[str, int]:
-    """Send pending meter events to Stripe. Never touches wallet balances."""
+def _resolve_stripe_customer(customer_id: str) -> str:
+    stripe_cust = _stripe_customer_id(customer_id)
+    if stripe_cust:
+        return stripe_cust
+    try:
+        from billing import get_billing_engine
+
+        return get_billing_engine().ensure_stripe_customer(customer_id) or ""
+    except Exception:
+        return ""
+
+
+def _bundle_identifier(event_name: str, customer_id: str, bucket: float, keys: list[str]) -> str:
+    """The same rows always make the same identifier, so a resend Stripe already has is
+    dropped (it keeps identifiers for at least 24 hours), and different rows never share
+    one, so a bundle the outbox limit cut short does not swallow the rest of its hour."""
+    material = "\n".join([event_name, customer_id, str(int(bucket)), *sorted(keys)])
+    return "xcb-" + hashlib.sha256(material.encode()).hexdigest()[:48]
+
+
+def drain_meter_outbox(*, limit: int = 2000, stripe_mod=None) -> dict[str, int]:
+    """Send pending meter events to Stripe. Never touches wallet balances.
+
+    One Stripe event goes per customer, meter and closed hour, carrying the sum of
+    that hour's events (see `BUNDLE_SECONDS`); the hour still open waits. Counts in
+    the result are outbox events, not Stripe calls.
+    """
     if _OUTBOX_BACKEND is not None:
         result = _OUTBOX_BACKEND("drain", limit=limit, stripe_mod=stripe_mod)
         return result if isinstance(result, dict) else {"sent": 0, "failed": 0, "skipped": 0}
@@ -241,7 +277,9 @@ def drain_meter_outbox(*, limit: int = 100, stripe_mod=None) -> dict[str, int]:
         return {"sent": 0, "failed": 0, "skipped": 0}
 
     sent = failed = skipped = 0
+    started = time.monotonic()
     now = time.time()
+    open_hour = now - now % BUNDLE_SECONDS
     try:
         pool = _get_pg_pool()
         with pool.connection() as conn:
@@ -263,82 +301,66 @@ def drain_meter_outbox(*, limit: int = 100, stripe_mod=None) -> dict[str, int]:
                 SELECT event_id, customer_id, event_name, value, idempotency_key, attempts,
                        created_at
                   FROM stripe_meter_event_outbox
-                 WHERE status = 'pending' AND attempts < 8
+                 WHERE status = 'pending' AND attempts < 8 AND created_at < %s
                  ORDER BY created_at ASC
                  LIMIT %s
                 """,
-                (limit,),
+                (open_hour, limit),
             ).fetchall()
             rows = [dict(r) for r in rows]
     except Exception as exc:
         log.warning("meter outbox drain skipped: %s", exc)
         return {"sent": 0, "failed": 0, "skipped": 0}
 
+    bundles: dict[tuple[str, str, float], list[dict]] = {}
     for row in rows:
-        event_id = row["event_id"]
-        customer_id = row["customer_id"]
-        value_key = METER_VALUE_KEYS.get(row["event_name"])
-        if value_key is None:
+        if row["event_name"] not in METER_VALUE_KEYS:
             skipped += 1
-            _mark(
-                event_id,
-                status="skipped",
-                attempts=int(row["attempts"] or 0),
-                err="unknown_meter",
-            )
+            _mark([row], status="skipped", err="unknown_meter", tried=False)
             continue
-        stripe_cust = _stripe_customer_id(customer_id)
-        if not stripe_cust:
-            try:
-                from billing import get_billing_engine
+        created = float(row["created_at"])
+        hour = created - created % BUNDLE_SECONDS
+        bundles.setdefault((row["customer_id"], row["event_name"], hour), []).append(row)
 
-                stripe_cust = get_billing_engine().ensure_stripe_customer(customer_id) or ""
-            except Exception:
-                stripe_cust = ""
+    customers: dict[str, str] = {}
+    for done, ((customer_id, event_name, hour), members) in enumerate(bundles.items()):
+        if done and time.monotonic() - started > DRAIN_BUDGET_SEC:
+            break
+        if customer_id not in customers:
+            customers[customer_id] = _resolve_stripe_customer(customer_id)
+        stripe_cust = customers[customer_id]
         if not stripe_cust:
-            skipped += 1
-            _mark(
-                event_id,
-                status="pending",
-                attempts=int(row["attempts"] or 0) + 1,
-                err="no_stripe_customer",
-            )
+            skipped += len(members)
+            _mark(members, status="pending", err="no_stripe_customer", tried=True)
+            continue
+        # The exact quantity. Rounding up to a whole unit reported every
+        # five-minute GPU slice to Stripe as a full GPU-hour.
+        value = meter_event_value(sum(float(m["value"]) for m in members))
+        if value == "0":
+            skipped += len(members)
+            _mark(members, status="skipped", err="zero_quantity", tried=False)
             continue
         try:
-            # The exact quantity. Rounding up to a whole unit reported every
-            # five-minute GPU slice to Stripe as a full GPU-hour.
-            value = meter_event_value(row["value"])
-            if value == "0":
-                skipped += 1
-                _mark(
-                    event_id,
-                    status="skipped",
-                    attempts=int(row["attempts"] or 0),
-                    err="zero_quantity",
-                )
-                continue
-            # Dated when it was billed, so a late send lands in the right period.
+            # Dated within its hour, so a late send lands in the right period.
             client.billing.MeterEvent.create(
-                event_name=row["event_name"],
-                payload={CUSTOMER_KEY: stripe_cust, value_key: value},
-                identifier=str(row["idempotency_key"])[:100],
-                timestamp=int(min(float(row["created_at"]), now)),
+                event_name=event_name,
+                payload={CUSTOMER_KEY: stripe_cust, METER_VALUE_KEYS[event_name]: value},
+                identifier=_bundle_identifier(
+                    event_name, customer_id, hour, [str(m["idempotency_key"]) for m in members]
+                ),
+                timestamp=int(min(max(float(m["created_at"]) for m in members), now)),
             )
-            _mark(event_id, status="sent", attempts=int(row["attempts"] or 0) + 1, err="")
-            sent += 1
         except Exception as exc:
-            failed += 1
-            _mark(
-                event_id,
-                status="pending",
-                attempts=int(row["attempts"] or 0) + 1,
-                err=str(exc)[:240],
-            )
-            log.warning("meter event send failed %s: %s", event_id, exc)
+            failed += len(members)
+            _mark(members, status="pending", err=str(exc)[:240], tried=True)
+            log.warning("meter event send failed (%d events): %s", len(members), exc)
+            continue
+        _mark(members, status="sent", err="", tried=True)
+        sent += len(members)
     return {"sent": sent, "failed": failed, "skipped": skipped}
 
 
-def _mark(event_id: str, *, status: str, attempts: int, err: str) -> None:
+def _mark(rows: list[dict], *, status: str, err: str, tried: bool) -> None:
     from db import _get_pg_pool
 
     now = time.time()
@@ -347,11 +369,11 @@ def _mark(event_id: str, *, status: str, attempts: int, err: str) -> None:
             conn.execute(
                 """
                 UPDATE stripe_meter_event_outbox
-                   SET status=%s, attempts=%s, last_error=%s, updated_at=%s,
+                   SET status=%s, attempts=attempts + %s, last_error=%s, updated_at=%s,
                        sent_at = CASE WHEN %s = 'sent' THEN %s ELSE sent_at END
-                 WHERE event_id=%s
+                 WHERE event_id = ANY(%s)
                 """,
-                (status, attempts, err, now, status, now, event_id),
+                (status, int(tried), err, now, status, now, [r["event_id"] for r in rows]),
             )
             conn.commit()
     except Exception as exc:

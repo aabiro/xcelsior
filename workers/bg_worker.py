@@ -84,7 +84,7 @@ def main():
     def _stripe_meter_outbox():
         from stripe_meters import drain_meter_outbox
 
-        drain_meter_outbox(limit=200)
+        drain_meter_outbox()
 
     register_task("stripe_meter_outbox", _stripe_meter_outbox, 30)
 
