@@ -9,7 +9,9 @@ explicit complete empty inventory.
 
 from __future__ import annotations
 
+import json
 import re
+import time
 from typing import Any
 
 
@@ -49,12 +51,20 @@ def _valid_outside_use(value: Any) -> bool:
     )
 
 
+def reports_outside_use(item: dict[str, Any]) -> bool:
+    """Whether the agent could list the device's processes for this report."""
+    return isinstance(item.get("outside_use"), dict)
+
+
 def outside_use_counts(item: dict[str, Any]) -> tuple[int, int]:
     """(processes, vram_mb) the agent saw on the device outside Xcelsior.
 
     Absent from the report (an agent before 2.4.0, or one that could not list
-    processes) reads as none: a device is not taken out of placement on a
-    fact its agent cannot report.
+    processes) reads as none here. When the report's conditions say the listing
+    failed, the sync keeps the device's stored counts instead of writing these
+    zeros: one failed listing must neither offer a GPU the host was last seen
+    using nor make the next report look like a new intrusion. An agent before
+    2.4.0 never reports them, so its stale counts are cleared.
     """
     use = item.get("outside_use")
     if not isinstance(use, dict):
@@ -62,7 +72,9 @@ def outside_use_counts(item: dict[str, Any]) -> tuple[int, int]:
     return int(use["processes"]), int(use["vram_mb"])
 
 
-def sync_physical_inventory(conn, *, host_id: str, inventory: list[dict]) -> bool:
+def sync_physical_inventory(
+    conn, *, host_id: str, inventory: list[dict], outside_use_unavailable: bool = False
+) -> bool:
     """Caller holds the host row; use the reservation's host/device lock order.
 
     A complete inventory is authoritative for every device it can safely
@@ -72,6 +84,10 @@ def sync_physical_inventory(conn, *, host_id: str, inventory: list[dict]) -> boo
     first complete report after its allocation is released. Every other
     device missing from the report is retired immediately, and new devices
     are added, whether or not some other GPU on the host is busy.
+
+    ``outside_use_unavailable`` is the report's ``gpu_outside_use`` condition
+    being ``"unavailable"``: the agent can list processes but this time could
+    not, so devices keep their stored outside-use counts.
     """
     validate_inventory(inventory)
     from psycopg.rows import dict_row
@@ -79,7 +95,8 @@ def sync_physical_inventory(conn, *, host_id: str, inventory: list[dict]) -> boo
     with conn.cursor(row_factory=dict_row) as cursor:
         rows = cursor.execute(
             "SELECT gpu_device_id,gpu_uuid,device_index,pci_bus_id,model,total_vram_mb,retired_at,"
-            "health FROM host_gpu_devices WHERE host_id=%s ORDER BY gpu_uuid FOR UPDATE",
+            "health,outside_processes FROM host_gpu_devices WHERE host_id=%s "
+            "ORDER BY gpu_uuid FOR UPDATE",
             (host_id,),
         ).fetchall()
         busy = {
@@ -132,8 +149,10 @@ def sync_physical_inventory(conn, *, host_id: str, inventory: list[dict]) -> boo
     for item in sorted(inventory, key=lambda record: record["gpu_uuid"]):
         # Reappearing in a complete report clears the missing-device mark;
         # nothing else writes device health. Outside use is replaced on every
-        # report; it is not an inventory change, so it bumps no generation
-        # (the reservation re-reads it under the device lock).
+        # report that could list processes and kept on one that could not; it
+        # is not an inventory change, so it bumps no generation (the
+        # reservation re-reads it under the device lock).
+        keep_counts = outside_use_unavailable and not reports_outside_use(item)
         conn.execute(
             """INSERT INTO host_gpu_devices
                 (host_id,gpu_uuid,device_index,pci_bus_id,model,total_vram_mb,allocatable_vram_mb,
@@ -147,8 +166,10 @@ def sync_physical_inventory(conn, *, host_id: str, inventory: list[dict]) -> boo
                 last_observed_at=EXCLUDED.last_observed_at,retired_at=NULL,
                 health=CASE WHEN host_gpu_devices.health='unhealthy' THEN 'unknown'
                             ELSE host_gpu_devices.health END,
-                outside_processes=EXCLUDED.outside_processes,
-                outside_vram_mb=EXCLUDED.outside_vram_mb,
+                outside_processes=CASE WHEN %s THEN host_gpu_devices.outside_processes
+                                       ELSE EXCLUDED.outside_processes END,
+                outside_vram_mb=CASE WHEN %s THEN host_gpu_devices.outside_vram_mb
+                                     ELSE EXCLUDED.outside_vram_mb END,
                 inventory_generation=EXCLUDED.inventory_generation""",
             (
                 host_id,
@@ -160,6 +181,58 @@ def sync_physical_inventory(conn, *, host_id: str, inventory: list[dict]) -> boo
                 item["total_vram_mb"],
                 *outside_use_counts(item),
                 host_id,
+                keep_counts,
+                keep_counts,
             ),
         )
+    _record_rental_intrusions(conn, host_id=host_id, rows=rows, busy=busy, inventory=inventory)
     return changed
+
+
+def _record_rental_intrusions(
+    conn, *, host_id: str, rows, busy: set[str], inventory: list[dict]
+) -> None:
+    """One SLA event when a host process appears on a GPU a renter already holds.
+
+    A GPU that was clean at the previous report and is now in outside use while
+    its allocation is still open is the host taking the card back mid-job.
+    Repeating the same report does not open another event, and neither does a
+    report after one that could not list processes (the sync kept the counts).
+    Placement already refuses a GPU whose last report showed outside use, so
+    this is only the case that starts after the rental did.
+    """
+    from reputation import PENALTY_POINTS, PenaltyType
+
+    by_uuid = {row["gpu_uuid"]: row for row in rows}
+    now = time.time()
+    for item in inventory:
+        old = by_uuid.get(item["gpu_uuid"])
+        if old is None or str(old["gpu_device_id"]) not in busy:
+            continue
+        if not reports_outside_use(item):
+            continue
+        processes, vram_mb = outside_use_counts(item)
+        if int(old.get("outside_processes") or 0) > 0 or processes <= 0:
+            continue
+        details = json.dumps(
+            {"gpu_uuid": item["gpu_uuid"], "processes": processes, "vram_mb": vram_mb}
+        )
+        conn.execute(
+            """INSERT INTO sla_violations
+                (host_id, violation_type, severity, metric_value, threshold, timestamp, details, created_at)
+               VALUES (%s, 'gpu_outside_use', 'breach', %s, 0, %s, %s, %s)""",
+            (host_id, float(processes), now, details, now),
+        )
+        conn.execute(
+            """INSERT INTO reputation_events
+                (entity_id, event_type, points_delta, reason, metadata, created_at)
+               VALUES (%s, %s, %s, %s, %s::jsonb, %s)""",
+            (
+                host_id,
+                PenaltyType.SLA_BREACH.value,
+                PENALTY_POINTS[PenaltyType.SLA_BREACH],
+                "host process used a GPU during a rental",
+                details,
+                now,
+            ),
+        )
