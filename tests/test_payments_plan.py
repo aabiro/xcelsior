@@ -214,6 +214,15 @@ class TestMeterDualWrite:
         eng.charge(cid, 1.0, job_id="j-d1", description="GPU")
         bal_after_charge = eng.get_wallet(cid)["balance_cad"]
 
+        # The drain sends closed hours only; move both events into the last one.
+        with pool.connection() as conn:
+            conn.execute(
+                "UPDATE stripe_meter_event_outbox SET created_at = created_at - 3600"
+                " WHERE customer_id = %s",
+                (cid,),
+            )
+            conn.commit()
+
         mock_stripe = MagicMock()
         mock_stripe.billing.MeterEvent.create.side_effect = RuntimeError("stripe down")
 
