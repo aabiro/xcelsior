@@ -31,11 +31,22 @@ ENV DEBIAN_FRONTEND=noninteractive
 # cannot install anything. The container built cleanly and then refused to start
 # with "Libicu's dependencies is missing for Dotnet Core 6.0", which is the kind
 # of defect only launching it finds.
+#
+# `xz-utils` because `actions/setup-node` unpacks Node into the tool cache from a
+# `.tar.xz` on some download paths; without `xz`, tar fails before npm starts.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        ca-certificates curl git jq \
+        ca-certificates curl git jq xz-utils \
         libicu74 libssl3 \
         python3.12 python3.12-venv python3-pip \
     && rm -rf /var/lib/apt/lists/*
+
+# npm's cache must live on a writable volume. Its default is `~/.npm`, which is
+# on the read-only root filesystem, so every `npm ci` here died with a bare
+# "npm error enoent" (and could not even write its own log). That one default
+# is what kept the frontend, MCP and wizard suites off this runner: with the
+# cache on the `.cache` volume, the same `npm ci` installs in seconds.
+# `actions/setup-node`'s `cache: npm` asks npm for this path, so it follows.
+ENV npm_config_cache=/home/runner/.cache/npm
 
 # `uv`, pinned, because CI must install the way `run-tests.sh` does. The previous
 # workflow pip-installed a hand-picked subset (`ruff pytest pyyaml`) and could

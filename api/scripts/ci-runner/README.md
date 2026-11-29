@@ -27,12 +27,14 @@ So the exposure is closed in two independent places.
 
 ## 1. Fork code cannot reach the runner
 
-`.github/workflows/gates-sandboxed.yml` triggers on **`push` only**. Pushing a
-branch to this repository requires write access; a fork cannot do it. There is no
-`pull_request` trigger and no `pull_request_target`.
+Every workflow that targets this runner (`runs-on: [self-hosted, sandboxed]`:
+`gates-sandboxed.yml`, `frontend-sandboxed.yml`, `wizard-sandboxed.yml` and the
+`test` job in `mcp.yml`) triggers on **`push` only**. Pushing a branch to this
+repository requires write access; a fork cannot do it. None has a
+`pull_request` or `pull_request_target` trigger.
 
-`run-runner.sh` **refuses to start** if a `pull_request` trigger appears in that
-workflow. The constraint is enforced, not remembered — which is the difference
+`run-runner.sh` **refuses to start** if a `pull_request` trigger appears in any
+of them, and `tests/test_no_fork_pr_can_reach_the_self_hosted_runner.py` fails. The constraint is enforced, not remembered — which is the difference
 between this and the twelve compromises in the internal
 `~/xcelsior-internal-docs/api/docs/review/workaround-elimination-plan.md`.
 
@@ -54,15 +56,28 @@ into the host.
 
 ## What it does *not* cover, and why that is stated everywhere
 
-The runner has no database, so it runs only the pure-parse gates: `ruff`, the
-migration ledger, the runtime-DDL guard, the env-wiring gate, the source-tree
-gate, schema discipline, the SQL-injection guard, and the migration lock
-discipline.
+The runner has no database and no docker socket, so it runs only what needs
+neither:
 
-**Not run:** the 4600-test DB suite, the compose check, pyright, the frontend and
-MCP suites, and every live gate. The workflow writes that list into its own job
-summary on every run, because a partial gate that reads as a full one is the defect
-this whole review sequence has been about.
+- Python: `ruff`, `black --check`, the pyright gate, and the pure-parse gates
+  (migration ledger, runtime-DDL guard, env wiring, source tree, schema and
+  migration-lock discipline, SQL-injection guard, workflow pinning and the rest
+  listed in `gates-sandboxed.yml`).
+- Frontend (`frontend-sandboxed.yml`): i18n check, lint, `tsc --noEmit`, unit
+  tests.
+- MCP server (`mcp.yml`, job `test`): typecheck, API contract check, tests,
+  `npm audit`, build.
+- Setup wizard (`wizard-sandboxed.yml`): build and tests.
+
+The Node suites depend on one setting in the image: `npm_config_cache` points
+at the writable `~/.cache` volume. npm's default, `~/.npm`, is on the read-only
+root, and every `npm ci` failed with a bare `npm error enoent` until it moved.
+
+**Not run:** the DB-backed suite, the compose check, image builds and scans,
+`next build` and the Playwright smoke tests, the desktop app's Rust build, and
+every live gate. `gates-sandboxed.yml` writes that list into its job summary on
+every run, because a partial gate that reads as a full one is the defect this
+whole review sequence has been about.
 
 `./run-tests.sh` locally remains the only thing that has ever run the whole suite.
 

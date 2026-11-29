@@ -1,6 +1,9 @@
 name: Gates (sandboxed runner)
 
-# The static gates, on a self-hosted runner that holds no credentials.
+# The Python gates (lint, format, pyright, the pure-parse contracts), on a
+# self-hosted runner that holds no credentials. The frontend, MCP and wizard
+# suites run on the same runner from their own workflows, each push-only for the
+# reason below: frontend-sandboxed.yml, mcp.yml, wizard-sandboxed.yml.
 #
 # ── Why there is no `pull_request` trigger ─────────────────────────────────────
 # This repository is **public**. On a public repository, a `pull_request` trigger
@@ -57,6 +60,45 @@ jobs:
           path: ~/.cache/uv
           key: ${{ steps.uv-cache.outputs.cache-primary-key }}
       - run: .venv/bin/ruff check .
+
+  format:
+    # The same directories as ci.yml's black check, which is hosted and skipped.
+    name: Python format (black)
+    runs-on: [self-hosted, sandboxed]
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Restore locked dependency downloads
+        id: uv-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/uv
+          key: uv-${{ runner.os }}-${{ runner.arch }}-py312-${{ hashFiles('uv.lock') }}
+      - run: uv sync --frozen
+      - run: .venv/bin/black --check archive/ billing/ workers/ auth/ hosts/ privacy/ api/ core/ tests/
+
+  typecheck:
+    # ci.yml's pyright job, which is hosted and skipped. The gate shells out to
+    # the venv's `pyright`, which fetches its Node runtime into ~/.cache (a
+    # writable volume here) on first use.
+    name: Python types (pyright gate)
+    runs-on: [self-hosted, sandboxed]
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Restore locked dependency downloads
+        id: uv-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/uv
+          key: uv-${{ runner.os }}-${{ runner.arch }}-py312-${{ hashFiles('uv.lock') }}
+      - run: uv sync --frozen
+      - name: Wrong-call / wrong-arg gate (pyright)
+        run: PATH="$PWD/.venv/bin:$PATH" .venv/bin/python api/scripts/pyright_gate.py
 
   static:
     name: static gates (no database, no credentials)
@@ -162,10 +204,12 @@ jobs:
           {
             echo "### Sandboxed gates"
             echo
-            echo "This job ran the pure-parse gates. Python lint is an independent required job."
+            echo "This job ran the pure-parse gates. Python lint, black and pyright are"
+            echo "separate jobs in this workflow; the frontend, MCP and wizard suites run"
+            echo "on this runner from their own workflows when their files change."
             echo
-            echo "**Not run here:** the DB-backed suite (4600+ tests), the compose"
-            echo "check, pyright, the frontend and MCP suites, and every live gate."
+            echo "**Not run here:** the DB-backed suite, the compose check, image builds"
+            echo "and scans, the desktop app's Rust build, and every live gate."
             echo "This runner has no database and no docker socket by design."
             echo
             echo "A green result here is not a green suite. \`./run-tests.sh\` locally"
