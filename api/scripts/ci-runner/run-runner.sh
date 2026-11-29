@@ -98,7 +98,7 @@ fi
 echo "fork-trigger check: ${#_sandboxed_workflows[@]} workflow(s) in $REPO target this runner, none fork-triggerable"
 
 build() {
-    local version cache_dir
+    local version context cache_dir
     # Check official release metadata before registration. The one-hour API
     # cache bounds requests; a deprecated idle listener refreshes on reconnect.
     version=$(gh api --cache 1h repos/actions/runner/releases/latest \
@@ -106,15 +106,23 @@ build() {
     [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
         echo 'Invalid official runner release version' >&2; return 1;
     }
+    # The image is also rebuilt when what goes into it changes. Keyed on the
+    # runner version alone, an edit to the Dockerfile never reached a job: the
+    # npm cache fix of 2026-11-29 was committed, and the first jobs after it
+    # still ran on an image built two weeks earlier.
+    context=$(cat "$HERE/Dockerfile" "$HERE/entrypoint.sh" | sha256sum | cut -c1-16)
     cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/xcelsior-ci"
     mkdir -p -m 0700 "$cache_dir"
     (
         flock -x 9
         installed=$(docker image inspect "$IMAGE" \
-            --format '{{index .Config.Labels "ca.xcelsior.runner.version"}}' 2>/dev/null || true)
-        if [[ "$installed" != "$version" ]]; then
-            echo "building $IMAGE with official runner $version"
-            docker build -q --build-arg "RUNNER_VERSION=$version" -t "$IMAGE" "$HERE" >/dev/null
+            --format '{{index .Config.Labels "ca.xcelsior.runner.version"}} {{index .Config.Labels "ca.xcelsior.runner.context"}}' \
+            2>/dev/null || true)
+        if [[ "$installed" != "$version $context" ]]; then
+            echo "building $IMAGE with official runner $version (context $context)"
+            docker build -q --build-arg "RUNNER_VERSION=$version" \
+                --label "ca.xcelsior.runner.context=$context" \
+                -t "$IMAGE" "$HERE" >/dev/null
         fi
     ) 9>"$cache_dir/image-update.lock"
 }
