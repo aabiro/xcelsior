@@ -4711,8 +4711,13 @@ def _descends_from_agent(pid: int) -> bool:
     return False
 
 
-def _is_outside_gpu_process(pid: int, own_containers: set[str] | None) -> bool:
-    """A compute process this agent did not start. One whose owner cannot be read counts."""
+def _is_outside_gpu_process(pid: int, own_containers: set[str] | None) -> bool | None:
+    """A compute process this agent did not start. One whose owner cannot be read counts.
+
+    None when it runs in a container and Docker could not say which containers
+    are the agent's: it may be the renter's own job, and the server records
+    outside use on a leased GPU as the host's breach.
+    """
     try:
         cgroup = _proc_text(pid, "cgroup")
     except FileNotFoundError:
@@ -4721,7 +4726,9 @@ def _is_outside_gpu_process(pid: int, own_containers: set[str] | None) -> bool:
         return True
     match = _CONTAINER_ID_IN_CGROUP.search(cgroup)
     if match:
-        return own_containers is None or match.group(1) not in own_containers
+        if own_containers is None:
+            return None
+        return match.group(1) not in own_containers
     return not _descends_from_agent(pid)
 
 
@@ -4741,7 +4748,8 @@ def gpu_outside_use() -> dict[str, dict] | None:
 
     Returns ``{gpu_uuid: {"processes": n, "vram_mb": m}}`` for the GPUs that
     have outside processes (an empty dict when none do), or None when the
-    processes cannot be listed, so a caller can tell "nothing else is on these
+    processes cannot be listed, or a container process is listed while Docker
+    cannot say whose it is, so a caller can tell "nothing else is on these
     GPUs" from "we cannot tell".
     """
     try:
@@ -4773,7 +4781,10 @@ def gpu_outside_use() -> dict[str, dict] | None:
     own_containers = _own_container_ids()
     outside: dict[str, dict] = {}
     for gpu_uuid, pid, vram_mb in rows:
-        if not _is_outside_gpu_process(pid, own_containers):
+        is_outside = _is_outside_gpu_process(pid, own_containers)
+        if is_outside is None:
+            return None
+        if not is_outside:
             continue
         entry = outside.setdefault(gpu_uuid, {"processes": 0, "vram_mb": 0})
         entry["processes"] += 1

@@ -26,7 +26,12 @@ to be upgraded before it can enforce the start policy.
 
 A clean-to-busy report on an already leased GPU is an SLA and reputation
 event. The running container continues. The next placement excludes the
-device while the reported outside compute use persists. The checks and locks
+device while the reported outside compute use persists. A report whose
+process listing failed keeps the device's last counts, so it neither offers
+a GPU the host was last seen using nor makes the next report a new event.
+When Docker cannot say which containers are the agent's, a container process
+on the GPU makes the whole listing unavailable instead of counting the
+renter's own job as the host's. The checks and locks
 depend on a cooperating host and cannot block arbitrary host administrator
 processes from opening the GPU.
 
