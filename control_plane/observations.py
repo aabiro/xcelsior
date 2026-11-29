@@ -268,7 +268,12 @@ def ingest_observation(
     if gpu_inventory is not None:
         from control_plane.physical_inventory import sync_physical_inventory
 
-        sync_physical_inventory(conn, host_id=host_id, inventory=gpu_inventory)
+        sync_physical_inventory(
+            conn,
+            host_id=host_id,
+            inventory=gpu_inventory,
+            outside_use_unavailable=(conditions or {}).get("gpu_outside_use") == "unavailable",
+        )
     # PK-coalesced: one pending reconcile per host, soonest due_at wins.
     conn.execute(
         """

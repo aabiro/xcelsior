@@ -44,6 +44,7 @@ from control_plane.scheduler.reservation import (
 )
 from control_plane.scheduler.service import SchedulerService
 from control_plane.scheduler.snapshot import read_fleet
+from reputation import PENALTY_POINTS, PenaltyType
 
 
 @pytest.fixture
@@ -456,6 +457,93 @@ def test_a_gpu_in_outside_use_is_counted_but_never_offered(fleet):
     _sync(host_id, _observed((shared, model, 0, 0), (idle, model, 0, 0)))
     host, _ = _fleet_host(host_id)
     assert host["free_gpu_count"] == 1
+
+
+def test_outside_use_that_starts_during_a_rental_is_one_sla_event(fleet):
+    """A host process that appears after the GPU was leased is a breach.
+
+    The same report again does not open a second event, and a clean report
+    does not either. Placement still refuses the next rental from the new count.
+    """
+    model = f"RTX 3060 intrusion-{_marker()}"
+    host_id = _host(fleet, models=[model])
+    gpu = f"GPU-{host_id}-0"
+    _sync(host_id, _observed((gpu, model, 0, 0)))
+    _reserve(_job(fleet, model.lower()), model.lower(), host_id)
+
+    _sync(host_id, _observed((gpu, model, 2, 700)))
+    _sync(host_id, _observed((gpu, model, 2, 700)))
+    _sync(host_id, _observed((gpu, model, 0, 0)))
+
+    with _pool.connection() as conn:
+        violations = conn.execute(
+            "SELECT violation_type, severity, metric_value FROM sla_violations WHERE host_id=%s",
+            (host_id,),
+        ).fetchall()
+        flags = conn.execute(
+            "SELECT event_type, points_delta FROM reputation_events WHERE entity_id=%s",
+            (host_id,),
+        ).fetchall()
+    assert len(violations) == 1
+    assert violations[0][0] == "gpu_outside_use"
+    assert violations[0][1] == "breach"
+    assert violations[0][2] == 2
+    assert len(flags) == 1
+    assert flags[0][0] == PenaltyType.SLA_BREACH.value
+    assert flags[0][1] == PENALTY_POINTS[PenaltyType.SLA_BREACH]
+
+
+def _unlisted(inventory):
+    """The same report from an agent whose process listing failed."""
+    return [{k: v for k, v in item.items() if k != "outside_use"} for item in inventory]
+
+
+def _report(host_id, generation, inventory, listing):
+    """One full agent observation; ``listing`` is its ``gpu_outside_use`` condition."""
+    from control_plane.observations import ingest_observation
+
+    with _pool.connection() as conn:
+        ingest_observation(
+            conn,
+            host_id=host_id,
+            session_id=f"session-{host_id}",
+            observation_generation=generation,
+            workloads=[],
+            conditions={"gpu_inventory": "reported", "gpu_outside_use": listing},
+            gpu_inventory=inventory,
+        )
+        conn.commit()
+
+
+def test_a_report_that_could_not_list_processes_keeps_the_last_outside_use(fleet):
+    """One failed nvidia-smi listing must not offer a GPU the host was last seen
+    using, nor make the next report look like a new intrusion."""
+    model = f"RTX 3060 unlisted-{_marker()}"
+    host_id = _host(fleet, models=[model])
+    gpu = f"GPU-{host_id}-0"
+    _sync(host_id, _observed((gpu, model, 0, 0)))
+    _reserve(_job(fleet, model.lower()), model.lower(), host_id)
+
+    _report(host_id, 1, _observed((gpu, model, 2, 700)), "reported")
+    _report(host_id, 2, _unlisted(_observed((gpu, model, 0, 0))), "unavailable")
+    with _pool.connection() as conn:
+        kept = conn.execute(
+            "SELECT outside_processes, outside_vram_mb FROM host_gpu_devices "
+            "WHERE host_id=%s AND gpu_uuid=%s",
+            (host_id, gpu),
+        ).fetchone()
+    assert tuple(kept) == (2, 700)
+
+    _report(host_id, 3, _observed((gpu, model, 2, 700)), "reported")
+    with _pool.connection() as conn:
+        violations = conn.execute(
+            "SELECT count(*) FROM sla_violations WHERE host_id=%s", (host_id,)
+        ).fetchone()
+        flags = conn.execute(
+            "SELECT count(*) FROM reputation_events WHERE entity_id=%s", (host_id,)
+        ).fetchone()
+    assert violations[0] == 1
+    assert flags[0] == 1
 
 
 def test_the_reservation_rereads_outside_use_under_the_device_lock(fleet):
