@@ -417,8 +417,16 @@ def test_whose_process_it_is_falls_to_outside_when_it_cannot_be_read(gpu_process
     state, procs = gpu_processes
     state["apps"] = "GPU-a, 11, 1000\nGPU-a, 12, 50\n"
     procs.update({11: _container(_OWN_CID), 12: {**_user(), "unreadable": True}})
-    state["docker_rc"] = 1  # Docker cannot say which containers are ours
-    assert worker_agent.gpu_outside_use() == {"GPU-a": {"processes": 2, "vram_mb": 1050}}
+    assert worker_agent.gpu_outside_use() == {"GPU-a": {"processes": 1, "vram_mb": 50}}
+
+
+def test_a_container_process_is_unknown_when_docker_cannot_say_whose_it_is(gpu_processes):
+    """It may be the renter's own job, and outside use on a leased GPU is the host's breach."""
+    state, procs = gpu_processes
+    state["apps"] = "GPU-a, 11, 1000\nGPU-a, 12, 50\n"
+    procs.update({11: _container(_OWN_CID), 12: _user()})
+    state["docker_rc"] = 1
+    assert worker_agent.gpu_outside_use() is None
 
 
 def test_each_observed_gpu_carries_its_outside_use(monkeypatch):
