@@ -179,7 +179,10 @@ PREFER_GVISOR = os.environ.get("XCELSIOR_PREFER_GVISOR", "true").lower() in ("1"
 #: 2.4.3: a container the agent stops and keeps, or fences, gets restart policy
 #: "no", so Docker does not start it again when its daemon restarts or the host
 #: reboots.
-VERSION = "2.4.3"
+#: 2.4.4: while Docker cannot say which containers are the agent's, a container
+#: process on a GPU makes the outside-use listing unavailable instead of
+#: counting the renter's own job as outside use.
+VERSION = "2.4.4"
 _HOST_SSH_USER_RE = re.compile(r"\A[A-Za-z0-9_.-]{1,64}\Z")
 
 
