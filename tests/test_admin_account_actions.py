@@ -48,19 +48,45 @@ def test_suspend_then_restore_shows_in_the_admin_list(member):
     assert _listed(member["email"])["is_suspended"] is False
 
 
+def _forget_deletion_request(request_id: str) -> None:
+    """Remove a deletion request this module started.
+
+    A pending request is global state: the privacy worker claims every due
+    request, so one left behind changes another suite's counts.
+    """
+    from control_plane.db import run_transaction
+
+    def _cleanup(conn):
+        conn.execute(
+            "DELETE FROM privacy_deletion_sink_status WHERE request_id = %s", (request_id,)
+        )
+        conn.execute("DELETE FROM privacy_deletion_requests WHERE request_id = %s", (request_id,))
+        conn.execute(
+            "DELETE FROM outbox_events WHERE aggregate_type = 'privacy_deletion'"
+            " AND aggregate_id = %s",
+            (request_id,),
+        )
+
+    run_transaction(_cleanup, what="test_admin_delete_cleanup")
+
+
 def test_delete_suspends_and_starts_one_deletion(member):
     r = client.post(f"/api/admin/users/{member['email']}/delete", headers=_admin_headers())
     assert r.status_code == 200, r.text
     body = r.json()
-    assert body["is_suspended"] is True
-    assert body["request_id"]
-    assert _listed(member["email"])["is_suspended"] is True
+    try:
+        assert body["is_suspended"] is True
+        assert body["request_id"]
+        assert _listed(member["email"])["is_suspended"] is True
 
-    # A double click or retry joins the same request instead of starting another.
-    again = client.post(f"/api/admin/users/{member['email']}/delete", headers=_admin_headers())
-    assert again.status_code == 200, again.text
-    assert again.json()["request_id"] == body["request_id"]
-    assert again.json()["already_existed"] is True
+        # A double click or retry joins the same request instead of starting another.
+        again = client.post(f"/api/admin/users/{member['email']}/delete", headers=_admin_headers())
+        assert again.status_code == 200, again.text
+        assert again.json()["request_id"] == body["request_id"]
+        assert again.json()["already_existed"] is True
+    finally:
+        if body.get("request_id"):
+            _forget_deletion_request(body["request_id"])
 
 
 def test_an_admin_account_cannot_be_deleted_from_the_menu(member):
