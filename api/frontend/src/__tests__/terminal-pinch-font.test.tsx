@@ -2,12 +2,15 @@ import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   attachPinchToResize,
+  attachTouchScroll,
+  holdScrollParent,
   pinchFontSize,
   storeFontSize,
   storedFontSize,
   TERMINAL_FONT_DEFAULT,
   TERMINAL_FONT_MAX,
   TERMINAL_FONT_MIN,
+  TERMINAL_FONT_PHONE,
 } from "@/components/terminal/pinch-font";
 import { WebTerminal } from "@/components/terminal/WebTerminal";
 
@@ -50,6 +53,22 @@ describe("the remembered size", () => {
     expect(storedFontSize()).toBe(TERMINAL_FONT_DEFAULT);
     window.localStorage.setItem(KEY, "200");
     expect(storedFontSize()).toBe(TERMINAL_FONT_MAX);
+  });
+
+  it("starts an upright phone at the small size, and remembers a pinch away from it", () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query.includes("max-width"),
+      media: query,
+      addEventListener() {},
+      removeEventListener() {},
+    }));
+    expect(storedFontSize()).toBe(TERMINAL_FONT_PHONE);
+    storeFontSize(TERMINAL_FONT_PHONE);
+    expect(window.localStorage.getItem(KEY)).toBeNull();
+    storeFontSize(TERMINAL_FONT_DEFAULT);
+    expect(window.localStorage.getItem(KEY)).toBe(String(TERMINAL_FONT_DEFAULT));
+    expect(storedFontSize()).toBe(TERMINAL_FONT_DEFAULT);
+    vi.unstubAllGlobals();
   });
 
   it("falls back to the default when storage is refused", () => {
@@ -116,6 +135,63 @@ describe("pinching the terminal", () => {
     expect(ev.defaultPrevented).toBe(true);
   });
 
+  it("a one-finger drag scrolls the terminal, and a tap does not", () => {
+    const outer = document.createElement("div");
+    document.body.appendChild(outer);
+    const lines = vi.fn();
+    const detach = attachTouchScroll(outer, { lineHeight: () => 10, lines });
+    touch(outer, "touchstart", [[40, 100]]);
+    const nudge = touch(outer, "touchmove", [[40, 104]]);
+    expect(nudge.defaultPrevented).toBe(false);
+    expect(lines).not.toHaveBeenCalled();
+    const drag = touch(outer, "touchmove", [[40, 134]]);
+    expect(drag.defaultPrevented).toBe(true);
+    // Finger moved down three rows: show the earlier lines above the cursor.
+    expect(lines).toHaveBeenCalledWith(-3);
+    detach();
+    lines.mockClear();
+    touch(outer, "touchstart", [[40, 100]]);
+    touch(outer, "touchmove", [[40, 40]]);
+    expect(lines).not.toHaveBeenCalled();
+  });
+
+  it("puts the page back when focusing the terminal would scroll the prompt away", () => {
+    const page = document.createElement("div");
+    page.style.overflowY = "auto";
+    Object.defineProperty(page, "clientHeight", { configurable: true, value: 100 });
+    Object.defineProperty(page, "scrollHeight", { configurable: true, value: 800 });
+    const terminal = document.createElement("div");
+    page.appendChild(terminal);
+    document.body.appendChild(page);
+    let top = 40;
+    Object.defineProperty(page, "scrollTop", {
+      configurable: true,
+      get: () => top,
+      set: (value: number) => {
+        top = value;
+        page.dispatchEvent(new Event("scroll"));
+      },
+    });
+    const detach = holdScrollParent(terminal);
+    terminal.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+    page.scrollTop = 220;
+    expect(page.scrollTop).toBe(40);
+    detach();
+    page.scrollTop = 220;
+    expect(page.scrollTop).toBe(220);
+  });
+
+  it("leaves a two-finger pinch to the font, not the scroll", () => {
+    const outer = document.createElement("div");
+    document.body.appendChild(outer);
+    const lines = vi.fn();
+    attachTouchScroll(outer, { lineHeight: () => 10, lines });
+    touch(outer, "touchstart", [[100, 100], [200, 100]]);
+    const move = touch(outer, "touchmove", [[80, 40], [220, 40]]);
+    expect(move.defaultPrevented).toBe(false);
+    expect(lines).not.toHaveBeenCalled();
+  });
+
   it("stops listening when detached", () => {
     const t = setup();
     t.detach();
@@ -142,6 +218,7 @@ vi.mock("@xterm/xterm", () => ({
       created.push(this);
     }
     loadAddon() {} focus() {} dispose() {} write() {} onData() {}
+    scrollLines() {}
     open(el: HTMLElement) { this.el = el; }
     attachCustomWheelEventHandler() {} attachCustomKeyEventHandler() {}
   },
@@ -188,6 +265,17 @@ describe("the web terminal", () => {
     const term = created[created.length - 1];
     return { socket, term, screen: term.el as HTMLElement };
   }
+
+  it("opens a narrow phone at the small size until someone pinches", async () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query.includes("max-width"),
+      media: query,
+      addEventListener() {},
+      removeEventListener() {},
+    }));
+    const { term } = await open();
+    expect(term.options.fontSize).toBe(TERMINAL_FONT_PHONE);
+  });
 
   it("opens at the size this browser last pinched to", async () => {
     window.localStorage.setItem(KEY, "9");
