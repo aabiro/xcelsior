@@ -2,10 +2,10 @@ name: CodeQL
 
 # Code scanning on the sandboxed self-hosted runner.
 #
-# CodeQL's *default* setup would run on `ubuntu-latest` (hosted Actions is
-# blocked for this account) or, pointed at a labelled runner, on
-# `pull_request` — which on a public repository lets a fork's branch reach
-# `[self-hosted, sandboxed]`. Both rule it out, so this is the advanced setup
+# CodeQL's *default* setup runs on `ubuntu-latest` (hosted Actions was
+# billing-locked for this account when this was written) or, pointed at a
+# labelled runner, on `pull_request` — which on a public repository lets a
+# fork's branch reach `[self-hosted, sandboxed]`. So this is the advanced setup
 # with the same trigger discipline as gates-sandboxed.yml: `push` requires
 # write access, and a fork cannot push here. run-runner.sh refuses to start if a
 # `pull_request` trigger appears below, and

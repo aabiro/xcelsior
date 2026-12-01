@@ -3006,7 +3006,7 @@ does not open until the previous stage's gates are green.
 **Operator residual for Track B** (never counted as complete here): flip
 `XCELSIOR_AGENT_PUBLIC_INGRESS=deny`; provision the managed PostgreSQL,
 Redis, object storage, KMS, and BigQuery resources; deploy the
-observability stack; restore GitHub Actions billing so CI gates run;
-verify the declared retrieval model mounts on the intended deployment
-host. Track A's standing residuals in **§B0.4** remain open and several
+observability stack; verify the declared retrieval model mounts on the
+intended deployment host. (GitHub Actions billing, once on this list, was
+restored on 2026-12-01.) Track A's standing residuals in **§B0.4** remain open and several
 Track B gates depend on them.

@@ -11,13 +11,11 @@ permissions:
 jobs:
   sync:
     runs-on: ubuntu-latest
-    # Hosted Actions is blocked at the account level and is not expected to
-    # be resolved. A job that fails on every push is worse than no job: it
-    # trains everyone to ignore the CI column, which is where a real failure
-    # would have to be noticed. Skipped rather than deleted — set the repo
-    # variable HOSTED_ACTIONS=enabled to bring every one of these back at
-    # once, with no diff to review.
-    if: ${{ vars.HOSTED_ACTIONS == 'enabled' }}
+    # Force-pushes main to the public xcelsior-gpu/xcelsior mirror. That
+    # reaches outside this repository, so the job also needs the repository
+    # variable ORG_MIRROR_SYNC=enabled, which is unset on purpose: read
+    # "Switches" in api/scripts/ci-runner/README.md first.
+    if: ${{ vars.HOSTED_ACTIONS == 'enabled' && vars.ORG_MIRROR_SYNC == 'enabled' }}
     steps:
       - name: Checkout Repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4

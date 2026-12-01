@@ -4,8 +4,10 @@
 Xcelsior ships six things on their own version lines. Until now only the
 platform's 1.0.0 was ever tagged, so nothing recorded which commit became which
 release, and nothing a downloader could check came with the npm packages. This
-script is the release path for every component, and it runs locally: hosted
-GitHub Actions does not run on this repository.
+script is the release path for every component, and it runs locally: a tag is
+the maintainer's decision, signed with the maintainer's key. Pushing a `v*` or
+`mcp-v*` tag can also start publishing workflows; see "Switches" in
+api/scripts/ci-runner/README.md.
 
     python3 api/scripts/release.py status
     python3 api/scripts/release.py notes wizard

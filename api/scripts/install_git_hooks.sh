@@ -95,6 +95,5 @@ fi
 echo
 echo "This is not CI. It runs the fast gates on this machine only, and"
 echo "'git push --no-verify' skips it. The full suite is still ./run-tests.sh,"
-echo "and remote verification still needs Actions billing or a runner on a host"
-echo "that does NOT hold the production key - see A1 of the internal plan"
-echo "~/xcelsior-internal-docs/api/docs/review/workaround-elimination-plan.md."
+echo "and remote verification is CI on push: ci.yml on hosted runners, and the"
+echo "push-only gates on the sandboxed runner (api/scripts/ci-runner/README.md)."

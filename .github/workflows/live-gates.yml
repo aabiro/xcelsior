@@ -48,12 +48,8 @@ jobs:
   preflight:
     name: staging is reachable and audience-bound
     runs-on: ubuntu-latest
-    # Hosted Actions is blocked at the account level and is not expected to
-    # be resolved. A job that fails on every push is worse than no job: it
-    # trains everyone to ignore the CI column, which is where a real failure
-    # would have to be noticed. Skipped rather than deleted — set the repo
-    # variable HOSTED_ACTIONS=enabled to bring every one of these back at
-    # once, with no diff to review.
+    # Hosted-runner kill switch: runs while the repository variable
+    # HOSTED_ACTIONS is `enabled`. See api/scripts/ci-runner/README.md.
     if: ${{ vars.HOSTED_ACTIONS == 'enabled' }}
     timeout-minutes: 10
     outputs:
@@ -112,12 +108,8 @@ jobs:
   refusals:
     name: scope refusals against a real server
     runs-on: ubuntu-latest
-    # Hosted Actions is blocked at the account level and is not expected to
-    # be resolved. A job that fails on every push is worse than no job: it
-    # trains everyone to ignore the CI column, which is where a real failure
-    # would have to be noticed. Skipped rather than deleted — set the repo
-    # variable HOSTED_ACTIONS=enabled to bring every one of these back at
-    # once, with no diff to review.
+    # Hosted-runner kill switch: runs while the repository variable
+    # HOSTED_ACTIONS is `enabled`. See api/scripts/ci-runner/README.md.
     if: ${{ vars.HOSTED_ACTIONS == 'enabled' }}
     needs: preflight
     timeout-minutes: 20
@@ -152,12 +144,8 @@ jobs:
   eval-baseline:
     name: eval baseline (43 total / 34 published)
     runs-on: ubuntu-latest
-    # Hosted Actions is blocked at the account level and is not expected to
-    # be resolved. A job that fails on every push is worse than no job: it
-    # trains everyone to ignore the CI column, which is where a real failure
-    # would have to be noticed. Skipped rather than deleted — set the repo
-    # variable HOSTED_ACTIONS=enabled to bring every one of these back at
-    # once, with no diff to review.
+    # Hosted-runner kill switch: runs while the repository variable
+    # HOSTED_ACTIONS is `enabled`. See api/scripts/ci-runner/README.md.
     #
     # One `if:`, not two — see the same repair in mcp.yml. Duplicate keys make
     # GitHub reject the workflow at startup, which took down every job in this

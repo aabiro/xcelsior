@@ -1,9 +1,10 @@
 # Sandboxed self-hosted Actions runner
 
-Hosted Actions remains gated by the account's billing restriction. This pool
-provides remote static checks and CodeQL on existing hardware, without exposing
-production credentials to workflow code. It does not replace the database-backed
-suite or prove application release readiness.
+This pool runs push-only checks and CodeQL on existing hardware, without
+exposing production credentials to workflow code. It was built while hosted
+Actions was billing-locked on the account (about 2026-07-21 to 2026-12-01). It
+stays because it is a security design for a public repository, not a stand-in:
+see "Switches" below for what runs hosted and what runs here.
 
 **Read the threat model before enabling it.** It is safe only as a whole; each
 piece assumes the others.
@@ -147,6 +148,32 @@ Registration files, credentials and virtual environments are never cached.
 Runner names are generated on the host so simultaneous PID-1 containers cannot
 replace one another. Database, Docker and GPU tests remain separate from this
 unprivileged runner pool.
+
+## Switches
+
+Every hosted job carries one kill switch, `vars.HOSTED_ACTIONS == 'enabled'`.
+The repository variable is `enabled` (since 2026-12-01). If hosted runners stop
+starting again, unset it: every hosted job then skips at once instead of failing
+on every push.
+
+A hosted job that reaches outside this repository needs a second switch of its
+own. `tests/test_outward_jobs_need_their_own_switch.py` fails if one does not.
+These are unset on purpose, because none of these jobs has ever completed a run
+and each one is an owner decision:
+
+| Variable | What it starts | Why it is unset |
+|---|---|---|
+| `PUBLISH_FROM_ACTIONS` | `publish.yml` on a `v*` tag: PyPI, the API and frontend images on GHCR, the Fern SDK on npm. `mcp-publish.yml` on an `mcp-v*` tag: `@xcelsior-gpu/mcp` on npm. The `release` job of `desktop-release.yml` (manual): a GitHub release, and the binaries copied to downloads.xcelsior.ca | PyPI trusted publishing and the `release` environment do not exist; the `NPM_TOKEN` secret dates from April; npm releases are published by hand with the owner's 2FA |
+| `ORG_MIRROR_SYNC` | `sync-to-org.yml` on every push to main: a force-push of main into the public `xcelsior-gpu/xcelsior` | the mirror is an empty repository; the job never succeeded |
+| `PROD_CONFORMANCE_PROBE` | `mcp-conformance.yml`, daily: the GX0 probe of mcp.xcelsior.ca, which registers OAuth clients on production | it writes to production every day |
+
+`release.py tag platform` pushes a `v*` tag and `release.py tag mcp` an
+`mcp-v*` tag. With `PUBLISH_FROM_ACTIONS` set, either push publishes.
+
+`live-gates.yml` and `desktop-release.yml`'s build job are manual
+(`workflow_dispatch`) and stay behind the kill switch only: the first tests
+staging and refuses to run without its secrets, the second builds and uploads
+workflow artifacts.
 
 ## When to throw this away
 

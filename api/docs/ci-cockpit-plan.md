@@ -5,6 +5,8 @@
 2026-08-06 because hosted Actions is blocked at the account level.
 **Portability target:** this is written to be lifted into `pixelenhance-labs`
 with two environment variables changed. See §7.
+**Update 2026-12-01:** hosted Actions is back. That is the first reason §10
+gives for this plan not being worth building.
 
 > **Nothing here is built.** This document exists so the decisions are made once,
 > in writing, before anyone opens an editor. Where a choice has a real cost, the
