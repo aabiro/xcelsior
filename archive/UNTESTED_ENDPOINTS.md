@@ -1,8 +1,8 @@
 # Untested endpoints — coverage-gap worklist
 
-_Regenerated 2026-11-27 by `scripts/regenerate_untested_endpoints.py`: a route/CLI command counts as covered when **either** its path (prefix before `{…}`) **or** its handler function name appears anywhere under `tests/`._ CLI commands require a `test_cmd_*` smoke test in `tests/test_cli*.py`._
+_Regenerated 2026-12-01 by `scripts/regenerate_untested_endpoints.py`: a route/CLI command counts as covered when **either** its path (prefix before `{…}`) **or** its handler function name appears anywhere under `tests/`._ CLI commands require a `test_cmd_*` smoke test in `tests/test_cli*.py`._
 
-**12 of 595 routes (2%)** and **0 of 46 CLI commands** (0%) have no test signal.
+**12 of 597 routes (2%)** and **0 of 46 CLI commands** (0%) have no test signal.
 
 Workflow per item: write a `TestClient` (or CLI) test → if it works, tick the box; if it 500s/throws, fix-or-delete then tick. Caveat: a few may be exercised transitively; confirm with the test.
 
@@ -539,6 +539,8 @@ Workflow per item: write a `TestClient` (or CLI) test → if it works, tick the 
 ### `routes/serverless.py` (0 untested)
 - [x] `POST /api/v1/serverless/endpoint-plans` — `api_v1_serverless_endpoint_plan`
 - [x] `POST /api/v1/serverless/endpoint-plans/{plan_id}/execute` — `api_v1_execute_serverless_endpoint_plan`
+- [x] `POST /api/v1/serverless/job-plans` — `api_prepare_serverless_job`
+- [x] `POST /api/v1/serverless/job-plans/{plan_id}/execute` — `api_execute_serverless_job`
 - [x] `GET /api/v2/inference/endpoints` — `api_inference_compat_get_endpoint`  ✓ test_untested_endpoints_coverage.py
 - [x] `POST /api/v2/inference/endpoints` — `api_inference_compat_delete_endpoint`  ✓ test_untested_endpoints_coverage.py
 - [x] `GET /api/v2/inference/endpoints/{endpoint_id}` — `api_inference_compat_endpoint_health`

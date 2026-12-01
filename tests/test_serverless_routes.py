@@ -161,7 +161,7 @@ def test_inference_plan_binds_the_request_to_an_isolated_budget(user_headers, en
     )
     assert conflict.status_code == 409, conflict.text
 
-    execute_path = f"{preview_path}/{plan_id}/execute"
+    execute_path = f"/api/v1/serverless/job-plans/{plan_id}/execute"
     assert client.post(execute_path, headers=user_headers).status_code == 409
     raw_plan = client.get(f"/api/v1/launch-plans/{plan_id}", headers=user_headers)
     assert "private test prompt" not in raw_plan.text
