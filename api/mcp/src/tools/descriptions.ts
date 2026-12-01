@@ -350,8 +350,8 @@ const DESCRIPTIONS: Record<ToolName, string> = {
 
   // ── Serverless ──────────────────────────────────────────────────────────
   list_serverless_endpoints:
-    "List the account's serverless inference endpoints and their state. Use when the user asks " +
-    "what models they can already call, or to find an endpoint_id before running a job. " +
+    "List the account's serverless inference endpoints and their state. Use to find an endpoint_id " +
+    "or set include_presets:true to discover models offered for endpoint creation with their published token rates. " +
     "Read-only and free.",
 
   create_serverless_endpoint:

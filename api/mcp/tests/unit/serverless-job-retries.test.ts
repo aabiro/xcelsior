@@ -8,6 +8,50 @@ import { registerServerlessTools } from "../../src/tools/serverless.js";
 
 afterEach(() => vi.unstubAllGlobals());
 
+async function withServerlessClient(scopes: string[], run: (client: Client) => Promise<void>) {
+  const api = new XcelsiorApiClient({ baseUrl: "https://api.example", bearer: "test", maxReadRetries: 1 });
+  const server = new McpServer({ name: "test-server", version: "1" });
+  const client = new Client({ name: "test-client", version: "1" });
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  registerServerlessTools(server, api, { scopes } as AuthUser);
+  await server.connect(serverTransport);
+  try {
+    await client.connect(clientTransport);
+    await run(client);
+  } finally {
+    await client.close();
+    await server.close();
+  }
+}
+
+describe("serverless inference discovery", () => {
+  it.each([true, false])("queries published preset prices only when requested (%s)", async (include_presets) => {
+    const endpoints = [{ endpoint_id: "my-endpoint", status: "active" }];
+    const rates = { input_price_cad_per_m: 0.15, output_price_cad_per_m: 0.45, cached_input_price_cad_per_m: 0.075 };
+    const quotes = { "owner/preset": { ...rates, token_billing: true } };
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.endsWith("/preset-token-pricing")) return Response.json({ ok: true, quotes });
+      if (url.endsWith("/endpoints")) return Response.json({ ok: true, endpoints });
+      throw new Error(`Unexpected request to ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    await withServerlessClient(["inference:read"], async (client) => {
+      const result = await client.callTool({
+        name: "list_serverless_endpoints",
+        arguments: include_presets ? { include_presets } : {},
+      });
+      expect(result.structuredContent).toEqual({
+        ok: true, endpoints,
+        ...(include_presets && { preset_prices: [{ model_ref: "owner/preset", ...rates }] }),
+      });
+      expect(fetchMock.mock.calls.map(([url]) => new URL(url).pathname)).toEqual([
+        "/api/v2/serverless/endpoints", ...(include_presets ? ["/api/v2/serverless/preset-token-pricing"] : []),
+      ]);
+    });
+  });
+});
+
 describe("serverless inference submission retries", () => {
   it.each([true, false])("only retries a submission when keyed (%s)", async (keyed) => {
     const requestId = "18a6836f-82fb-47d2-a9bf-974436324c28";
@@ -16,14 +60,7 @@ describe("serverless inference submission retries", () => {
       .mockResolvedValueOnce(Response.json({ id: "sjob-test", status: "IN_QUEUE" }));
     vi.stubGlobal("fetch", fetchMock);
 
-    const api = new XcelsiorApiClient({ baseUrl: "https://api.example", bearer: "test", maxReadRetries: 1 });
-    const server = new McpServer({ name: "test-server", version: "1" });
-    const client = new Client({ name: "test-client", version: "1" });
-    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-    registerServerlessTools(server, api, { scopes: ["inference:write"] } as AuthUser);
-    await server.connect(serverTransport);
-    try {
-      await client.connect(clientTransport);
+    await withServerlessClient(["inference:write"], async (client) => {
       const result = await client.callTool({
         name: "run_serverless_job",
         arguments: {
@@ -42,9 +79,6 @@ describe("serverless inference submission retries", () => {
       expect(result.content).toEqual([
         expect.objectContaining({ text: expect.stringContaining(keyed ? "sjob-test" : "error") }),
       ]);
-    } finally {
-      await client.close();
-      await server.close();
-    }
+    });
   });
 });

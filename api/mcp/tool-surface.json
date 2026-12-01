@@ -1664,7 +1664,12 @@
         "idempotentHint": true,
         "openWorldHint": false
       },
-      "input": {},
+      "input": {
+        "include_presets": {
+          "type": "boolean",
+          "optional": true
+        }
+      },
       "hasOutputSchema": true
     },
     {

@@ -8,6 +8,12 @@ import { TOOL_SCOPES } from "../auth/scopes.js";
 import { scopeDenial } from "../auth/denial.js";
 import type { AuthUser } from "../auth/bearer.js";
 
+type PresetTokenPrice = {
+  input_price_cad_per_m: number;
+  output_price_cad_per_m: number;
+  cached_input_price_cad_per_m: number;
+};
+
 function scopeDenied(tool: string, user: AuthUser | undefined) {
   const denial = scopeDenial(tool, user);
   return denial ? jsonText(denial) : null;
@@ -21,15 +27,28 @@ export function registerServerlessTools(
   server.registerTool(
     "list_serverless_endpoints",
     {
-      inputSchema: z.object({}),
+      inputSchema: z.object({
+        include_presets: z.boolean().default(false).describe("Also list the model presets and published token rates available when creating an endpoint."),
+      }),
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
-    async () => {
+    async ({ include_presets }) => {
       const denied = scopeDenied("list_serverless_endpoints", user);
       if (denied) return denied;
       try {
-        const data = await client.get("/api/v2/serverless/endpoints");
-        return jsonText(data);
+        const endpoints = client.get<Record<string, unknown>>("/api/v2/serverless/endpoints");
+        if (!include_presets) return jsonText(await endpoints);
+        const [data, pricing] = await Promise.all([
+          endpoints,
+          client.get<{ quotes: Record<string, PresetTokenPrice> }>("/api/v2/serverless/preset-token-pricing"),
+        ]);
+        const preset_prices = Object.entries(pricing.quotes).map(([model_ref, rates]) => ({
+          model_ref,
+          input_price_cad_per_m: rates.input_price_cad_per_m,
+          output_price_cad_per_m: rates.output_price_cad_per_m,
+          cached_input_price_cad_per_m: rates.cached_input_price_cad_per_m,
+        }));
+        return jsonText({ ...data, preset_prices });
       } catch (e) {
         return jsonText({ error: formatApiError(e) });
       }

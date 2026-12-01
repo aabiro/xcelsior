@@ -421,7 +421,15 @@ describe.runIf(enabled)("§26.4 real MCP + API + PostgreSQL + Redis", () => {
     const serverlessArgs = {
       endpoint_id: endpoint.endpoint_id ?? endpoint.endpoint?.endpoint_id,
       input: { prompt: "health check" },
+      idempotency_key: randomUUID(),
     };
+    const catalog = await call(clientA, "list_serverless_endpoints", { include_presets: true });
+    expect(catalog.endpoints).toEqual(expect.arrayContaining([
+      expect.objectContaining({ endpoint_id: serverlessArgs.endpoint_id }),
+    ]));
+    expect(catalog.preset_prices).toEqual(expect.arrayContaining([
+      expect.objectContaining({ model_ref: expect.any(String), input_price_cad_per_m: expect.any(Number) }),
+    ]));
     // The first call previews: it names the endpoint and runs nothing.
     const invocationPreview = await call(clientA, "run_serverless_job", serverlessArgs);
     expect(invocationPreview.preview).toBe(true);
@@ -430,6 +438,9 @@ describe.runIf(enabled)("§26.4 real MCP + API + PostgreSQL + Redis", () => {
     expect(invocation.error).toBeUndefined();
     expect(JSON.stringify(invocation)).toMatch(/sjob-|IN_QUEUE|enqueued/i);
     expect(invocation.approval_required).not.toBe(true);
+    const invocationReplay = await call(clientBlue, "run_serverless_job", { ...serverlessArgs, confirm: true });
+    expect(invocationReplay.id).toMatch(/^sjob-/);
+    expect(invocationReplay.id).toBe(invocation.id);
 
     // 10. Wrong scope and cross-tenant resource ids are both denied.
     const readOnlyToken = await createMachineToken(
