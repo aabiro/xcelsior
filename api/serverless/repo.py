@@ -70,6 +70,9 @@ class EndpointCreate:
     env: dict[str, Any] = field(default_factory=dict)
     lora_adapters: list[dict[str, str]] = field(default_factory=list)
     action_plan_id: str | None = None
+    spend_limit_micros: int | None = None
+    single_run: bool = False
+    single_run_rate_micros: int | None = None
 
 
 class ServerlessRepo:
@@ -98,15 +101,20 @@ class ServerlessRepo:
 
     # ── Endpoints ─────────────────────────────────────────────────────
 
-    def create_endpoint(self, spec: EndpointCreate) -> dict:
+    def create_endpoint(self, spec: EndpointCreate, *, conn=None) -> dict:
+        from psycopg.rows import dict_row
+
         now = time.time()
         endpoint_id = f"sep-{uuid.uuid4().hex[:12]}"
         status = (
             ENDPOINT_STATUS_PROVISIONING if spec.min_workers >= 1 else ENDPOINT_STATUS_SCALED_DOWN
         )
-        with self._conn() as conn:
+        with (
+            nullcontext(conn) if conn is not None else self._conn() as conn,
+            conn.cursor(row_factory=dict_row) as cursor,
+        ):
             if spec.action_plan_id:
-                existing = conn.execute(
+                existing = cursor.execute(
                     "SELECT *, spend_limit_micros::double precision / 1000000.0 AS spend_limit_cad, total_cost_micros::double precision / 1000000.0 AS total_cost_cad, unbilled_token_cost_micros::double precision / 1000000.0 AS unbilled_token_cost_cad FROM serverless_endpoints WHERE action_plan_id = %s",
                     (spec.action_plan_id,),
                 ).fetchone()
@@ -114,7 +122,7 @@ class ServerlessRepo:
                     replay = dict(existing)
                     replay["_idempotent_replay"] = True
                     return replay
-            conn.execute(
+            row = cursor.execute(
                 """
                 INSERT INTO serverless_endpoints (
                     endpoint_id, owner_id, name, mode, managed_engine,
@@ -126,7 +134,7 @@ class ServerlessRepo:
                     execution_mode, queue_timeout_sec,
                     request_timeout_sec, max_request_bytes, max_queue_size, keep_warm,
                     cache_volume_id, region, env, status, created_at, updated_at,
-                    lora_adapters, action_plan_id
+                    lora_adapters, action_plan_id, spend_limit_micros, single_run, single_run_rate_micros
                 ) VALUES (
                     %s, %s, %s, %s, %s,
                     %s, %s, %s, %s,
@@ -137,8 +145,11 @@ class ServerlessRepo:
                     %s, %s,
                     %s, %s, %s, %s,
                     %s, %s, %s, %s, %s, %s,
-                    %s, %s
+                    %s, %s, %s, %s, %s
                 )
+                RETURNING *, spend_limit_micros::double precision / 1000000.0 AS spend_limit_cad,
+                    total_cost_micros::double precision / 1000000.0 AS total_cost_cad,
+                    unbilled_token_cost_micros::double precision / 1000000.0 AS unbilled_token_cost_cad
                 """,
                 (
                     endpoint_id,
@@ -177,11 +188,13 @@ class ServerlessRepo:
                     now,
                     self._jsonb(spec.lora_adapters),
                     spec.action_plan_id,
+                    spec.spend_limit_micros,
+                    spec.single_run,
+                    spec.single_run_rate_micros,
                 ),
-            )
-        row = self.get_endpoint(endpoint_id)
-        assert row is not None
-        return row
+            ).fetchone()
+            assert row is not None
+            return dict(row)
 
     def get_endpoint(self, endpoint_id: str, *, owner_id: str | None = None) -> dict | None:
         with self._conn() as conn:
@@ -449,54 +462,47 @@ class ServerlessRepo:
         idempotency_key: str | None = None,
         webhook_url: str | None = None,
         billing_exempt: bool = False,
+        conn=None,
     ) -> dict:
-        if idempotency_key:
-            existing = self.find_job_by_idempotency(endpoint_id, idempotency_key)
-            if existing:
-                return existing
+        from psycopg.rows import dict_row
+
         now = time.time()
         job_id = f"sjob-{uuid.uuid4().hex[:12]}"
-        try:
-            with self._conn() as conn:
-                conn.execute(
-                    """
+        with (
+            nullcontext(conn) if conn is not None else self._conn() as conn,
+            conn.cursor(row_factory=dict_row) as cursor,
+        ):
+            row = cursor.execute(
+                """
                     INSERT INTO serverless_jobs (
                         job_id, endpoint_id, owner_id, status, payload,
                         idempotency_key, webhook_url, billing_exempt,
                         queued_at, created_at, updated_at
                     ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    ON CONFLICT (endpoint_id, idempotency_key) WHERE idempotency_key IS NOT NULL
+                    DO NOTHING RETURNING *
                     """,
-                    (
-                        job_id,
-                        endpoint_id,
-                        owner_id,
-                        JOB_STATUS_QUEUED,
-                        self._jsonb(payload),
-                        idempotency_key,
-                        webhook_url,
-                        bool(billing_exempt),
-                        now,
-                        now,
-                        now,
-                    ),
-                )
-        except Exception as exc:
-            if idempotency_key and self._is_idempotency_violation(exc):
-                existing = self.find_job_by_idempotency(endpoint_id, idempotency_key)
-                if existing:
-                    return existing
-            raise
-        row = self.get_job(job_id)
-        assert row is not None
-        return row
-
-    @staticmethod
-    def _is_idempotency_violation(exc: Exception) -> bool:
-        name = type(exc).__name__
-        if name == "UniqueViolation":
-            return True
-        cause = getattr(exc, "__cause__", None)
-        return cause is not None and type(cause).__name__ == "UniqueViolation"
+                (
+                    job_id,
+                    endpoint_id,
+                    owner_id,
+                    JOB_STATUS_QUEUED,
+                    self._jsonb(payload),
+                    idempotency_key,
+                    webhook_url,
+                    bool(billing_exempt),
+                    now,
+                    now,
+                    now,
+                ),
+            ).fetchone()
+            if row is None:
+                row = cursor.execute(
+                    "SELECT * FROM serverless_jobs WHERE endpoint_id=%s AND idempotency_key=%s",
+                    (endpoint_id, idempotency_key),
+                ).fetchone()
+            assert row is not None
+            return dict(row)
 
     def get_job(self, job_id: str, *, endpoint_id: str | None = None, conn=None) -> dict | None:
         with nullcontext(conn) if conn is not None else self._conn() as conn:
@@ -528,6 +534,26 @@ class ServerlessRepo:
             ).fetchone()
         return dict(row) if row else None
 
+    def single_run_billing(self, endpoint_id: str) -> dict | None:
+        with self._conn() as conn:
+            row = conn.execute(
+                """SELECT e.spend_limit_micros AS approved_max_micros,
+                          COALESCE(e.total_cost_micros, 0) AS charged_micros,
+                          EXISTS (
+                              SELECT 1 FROM serverless_workers w
+                              LEFT JOIN job_attempts a ON a.attempt_id=w.attempt_id
+                              WHERE w.endpoint_id=e.endpoint_id AND NOT w.billing_exempt
+                              AND (w.released_at IS NULL OR (a.started_at IS NOT NULL
+                                   AND NOT EXISTS (
+                                       SELECT 1 FROM billing_cycles b
+                                       WHERE b.cycle_id='serverless-settlement:'||w.worker_id
+                                   )))
+                          ) AS settlement_pending
+                   FROM serverless_endpoints e WHERE e.endpoint_id=%s AND e.single_run""",
+                (endpoint_id,),
+            ).fetchone()
+        return dict(row) if row else None
+
     def peek_next_job(self, endpoint_id: str) -> dict | None:
         with self._conn() as conn:
             row = conn.execute(
@@ -555,6 +581,8 @@ class ServerlessRepo:
                      JOIN serverless_endpoints e ON e.endpoint_id=w.endpoint_id
                     WHERE w.worker_id=%s AND w.endpoint_id=%s AND w.released_at IS NULL
                       AND w.state IN ('ready','idle') AND e.deleted_at=0
+                      AND (w.billing_exempt OR e.spend_limit_micros IS NULL
+                           OR COALESCE(e.total_cost_micros, 0) < e.spend_limit_micros)
                     FOR UPDATE OF w""",
                 (worker_id, endpoint_id),
             ).fetchone()
@@ -1179,11 +1207,25 @@ class ServerlessRepo:
             rows = conn.execute(
                 """
                 SELECT *, spend_limit_micros::double precision / 1000000.0 AS spend_limit_cad, total_cost_micros::double precision / 1000000.0 AS total_cost_cad, unbilled_token_cost_micros::double precision / 1000000.0 AS unbilled_token_cost_cad FROM serverless_endpoints
-                WHERE deleted_at = 0
-                  AND status NOT IN (%s, %s)
+                WHERE deleted_at = 0 AND (
+                    (NOT single_run AND status NOT IN (%s, %s))
+                    OR (single_run AND (
+                        EXISTS (SELECT 1 FROM serverless_jobs j
+                                WHERE j.endpoint_id=serverless_endpoints.endpoint_id
+                                  AND j.status IN (%s, %s))
+                        OR EXISTS (SELECT 1 FROM serverless_workers w
+                                   WHERE w.endpoint_id=serverless_endpoints.endpoint_id
+                                     AND w.released_at IS NULL)
+                    ))
+                )
                 ORDER BY created_at ASC
                 """,
-                (ENDPOINT_STATUS_DELETED, ENDPOINT_STATUS_ERROR),
+                (
+                    ENDPOINT_STATUS_DELETED,
+                    ENDPOINT_STATUS_ERROR,
+                    JOB_STATUS_QUEUED,
+                    JOB_STATUS_IN_PROGRESS,
+                ),
             ).fetchall()
         return [dict(r) for r in rows]
 
@@ -1634,6 +1676,13 @@ class ServerlessRepo:
                        j.status AS job_status,
                        j.payload AS job_payload,
                        j.host_id AS scheduler_host_id,
+                       j.active_attempt_id AS scheduler_attempt_id,
+                       EXISTS (
+                           SELECT 1 FROM placement_leases AS lease
+                           WHERE lease.job_id=j.job_id AND lease.attempt_id=w.attempt_id
+                             AND lease.host_id=w.host_id AND lease.status='active'
+                             AND lease.expires_at>clock_timestamp()
+                       ) AS lease_active,
                        h.payload->>'ip' AS host_ip
                 FROM serverless_workers w
                 LEFT JOIN jobs j ON j.job_id = w.scheduler_job_id

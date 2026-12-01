@@ -1056,8 +1056,8 @@
     "notes": "worker introspection for one endpoint — roster, logs and telemetry. Operator and dashboard debugging"
   },
   "GET /api/v2/serverless/preset-token-pricing": {
-    "class": "internal",
-    "notes": "dashboard helper — resolving a GitHub source and reading preset token pricing while composing an endpoint"
+    "class": "covered",
+    "notes": "list_serverless_endpoints uses this route to list available preset models and published token rates"
   },
   "GET /api/v2/serverless/workers/{worker_id}/jobs/{job_id}": {
     "class": "internal",
@@ -2123,6 +2123,14 @@
     "class": "covered",
     "notes": "MCP server calls this path"
   },
+  "POST /api/v1/serverless/job-plans": {
+    "class": "covered",
+    "notes": "run_serverless_job prepares the exact request and its spending cap for browser approval"
+  },
+  "POST /api/v1/serverless/job-plans/{plan_id}/execute": {
+    "class": "covered",
+    "notes": "run_serverless_job consumes the approved plan and recovers the same invocation on retries"
+  },
   "POST /api/v2/admin/volumes/reopen-encrypted": {
     "class": "gap",
     "notes": "P3 promotes artifacts to volumes; none of it is reachable as a tool"
@@ -2456,8 +2464,8 @@
     "notes": "an OpenAI-protocol shim over the same capability run_serverless_job already reaches. It exists so an OpenAI SDK can be pointed at the endpoint, which is a client-compatibility surface rather than a tool one."
   },
   "POST /v1/serverless/{endpoint_id}/run": {
-    "class": "covered",
-    "notes": "MCP server calls this path"
+    "class": "redundant",
+    "notes": "Reusable endpoint submission for direct API clients. run_serverless_job uses the approved job-plan route."
   },
   "POST /v1/serverless/{endpoint_id}/runsync": {
     "class": "gap",
@@ -2477,7 +2485,7 @@
   },
   "POST /v1/serverless/{endpoint_id}/{endpoint_slug}/run": {
     "class": "redundant",
-    "notes": "Slug alias of the non-slug route run_serverless_job calls."
+    "notes": "Slug alias of the reusable endpoint submission route."
   },
   "POST /v1/serverless/{endpoint_id}/{endpoint_slug}/runsync": {
     "class": "gap",

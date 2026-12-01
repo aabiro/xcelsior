@@ -94,6 +94,14 @@ paths:
     post:
       x-fern-sdk-group-name: serverless
       x-fern-sdk-method-name: executeEndpointPlan
+  /api/v1/serverless/job-plans:
+    post:
+      x-fern-sdk-group-name: serverless
+      x-fern-sdk-method-name: createJobPlan
+  /api/v1/serverless/job-plans/{plan_id}/execute:
+    post:
+      x-fern-sdk-group-name: serverless
+      x-fern-sdk-method-name: executeJobPlan
   /api/v1/spend-envelope:
     get:
       x-fern-sdk-group-name: launchPlans

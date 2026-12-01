@@ -7,24 +7,37 @@ from control_plane.job_specs import validate_execution_spec
 QUOTE_VERSION = "serverless-billing/v1"
 
 
-def capture_quote(endpoint: dict) -> dict:
+def remaining_endpoint_budget_micros(endpoint: dict) -> int | None:
+    """Return the available balance of the endpoint's cumulative spend cap."""
+    limit = endpoint.get("spend_limit_micros")
+    if limit is None:
+        return None
+    return max(0, int(limit) - int(endpoint.get("total_cost_micros") or 0))
+
+
+def capture_quote(endpoint: dict, *, conn=None) -> dict:
     from serverless.metering import get_gpu_rate_per_hour
 
     count = endpoint.get("gpu_count", 1)
-    rate = get_gpu_rate_per_hour(endpoint.get("gpu_tier", ""), endpoint.get("region", ""))
+    if endpoint.get("single_run"):
+        micros = endpoint.get("single_run_rate_micros")
+    else:
+        args = (endpoint.get("gpu_tier", ""), endpoint.get("region", ""))
+        rate = get_gpu_rate_per_hour(*args, conn=conn) if conn else get_gpu_rate_per_hour(*args)
+        micros = (
+            round(float(rate) * 1_000_000)
+            if not isinstance(rate, bool) and math.isfinite(float(rate))
+            else 0
+        )
     if (
         type(count) is not int
         or not 1 <= count <= 1024
-        or isinstance(rate, bool)
-        or not math.isfinite(float(rate))
-        or float(rate) <= 0
+        or type(micros) is not int
+        or micros <= 0
         or not endpoint.get("owner_id")
         or not endpoint.get("endpoint_id")
     ):
         raise ValueError("serverless admission requires a qualified positive customer price")
-    micros = round(float(rate) * 1_000_000)
-    if micros <= 0:
-        raise ValueError("serverless customer price is below monetary precision")
     return {
         "version": QUOTE_VERSION,
         "owner_id": str(endpoint["owner_id"]),

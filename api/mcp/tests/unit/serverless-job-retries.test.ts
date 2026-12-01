@@ -53,11 +53,11 @@ describe("serverless inference discovery", () => {
 });
 
 describe("serverless inference submission retries", () => {
-  it.each([true, false])("only retries a submission when keyed (%s)", async (keyed) => {
+  it.each([true, false])("only retries a preview when keyed (%s)", async (keyed) => {
     const requestId = "18a6836f-82fb-47d2-a9bf-974436324c28";
     const fetchMock = vi.fn<(url: string, init: RequestInit) => Promise<Response>>()
       .mockResolvedValueOnce(new Response("unavailable", { status: 503 }))
-      .mockResolvedValueOnce(Response.json({ id: "sjob-test", status: "IN_QUEUE" }));
+      .mockResolvedValueOnce(Response.json({ plan_id: requestId, preview: true }));
     vi.stubGlobal("fetch", fetchMock);
 
     await withServerlessClient(["inference:write"], async (client) => {
@@ -72,13 +72,34 @@ describe("serverless inference submission retries", () => {
       });
       expect(fetchMock, JSON.stringify(result.content)).toHaveBeenCalledTimes(keyed ? 2 : 1);
       for (const [url, init] of fetchMock.mock.calls) {
-        expect(url).toBe("https://api.example/v1/serverless/endpoint/run");
-        expect(init.body).toBe(JSON.stringify({ input: { prompt: "hello" } }));
+        expect(url).toBe("https://api.example/api/v1/serverless/job-plans");
+        expect(init.body).toBe(JSON.stringify({ endpoint_id: "endpoint", input: { prompt: "hello" } }));
         expect(new Headers(init.headers).get("idempotency-key")).toBe(keyed ? requestId : null);
       }
       expect(result.content).toEqual([
-        expect.objectContaining({ text: expect.stringContaining(keyed ? "sjob-test" : "error") }),
+        expect.objectContaining({ text: expect.stringContaining(keyed ? requestId : "error") }),
       ]);
+    });
+  });
+
+  it("executes only the plan ID even if the client repeats the input", async () => {
+    const planId = "18a6836f-82fb-47d2-a9bf-974436324c28";
+    const fetchMock = vi.fn<(url: string, init: RequestInit) => Promise<Response>>()
+      .mockResolvedValueOnce(new Response("unavailable", { status: 503 }))
+      .mockResolvedValueOnce(Response.json({ id: "sjob-test", endpoint_id: "run-endpoint" }));
+    vi.stubGlobal("fetch", fetchMock);
+    await withServerlessClient(["inference:write"], async (client) => {
+      const result = await client.callTool({
+        name: "run_serverless_job",
+        arguments: { plan_id: planId, confirm: true, input: { prompt: "changed" } },
+      });
+      expect(result.structuredContent).toMatchObject({ id: "sjob-test" });
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      for (const [url, init] of fetchMock.mock.calls) {
+        expect(url).toBe(`https://api.example/api/v1/serverless/job-plans/${planId}/execute`);
+        expect(init.body).toBe("{}");
+        expect(new Headers(init.headers).get("idempotency-key")).toBe(planId);
+      }
     });
   });
 });

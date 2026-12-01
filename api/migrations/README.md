@@ -98,7 +98,16 @@ since spent on other content. The companion anticipated this and instructs
 the implementer to inspect the real head and renumber (§14, §22.10). This
 table is that renumbering, recorded once so no future work guesses.
 
-**Repository head: `174_job_payload_copies_contract.py`.**
+**Repository head: `175_serverless_single_run.py`.**
+
+175 adds `single_run` and `single_run_rate_micros` to `serverless_endpoints`.
+Existing endpoints keep their usual worker and pricing behavior. An isolated
+run must carry its approval, positive rate, spending cap and one-worker limit.
+The migration enforces the cap on new writes immediately, then validates the
+check in a separate transaction with a lighter lock. Application rollbacks
+can retain these columns. Downgrade removes them and their check constraint.
+The runtime floor moves to 175 because endpoint listings and the reconciler
+read these fields.
 
 174 is the second contract step (NORMALIZATION.md §7). It strips `priority`, `submitted_at`, `pricing_mode` and `wallet_hold_id` from `jobs.payload`, in batches of 500 that skip rows another transaction holds and then once more for those, and drops `receipt_shares.owner_id`. Every reader has laid the job columns over the payload since 171, and the code shipped with 174 no longer writes either copy; `upsert_job` keeps a column whose key the job dict does not carry, since no copy is left to supply it. The release before 174 still writes both, so it ships in two deploys: the first holds the schema at 173 (`XCELSIOR_DEPLOY_MIGRATION_TARGET=173`), the second runs 174. Downgrade writes the copies back from the columns and re-adds `owner_id` (nullable) from `jobs`. The runtime floor moves to 171: sharing a run no longer writes `owner_id`, which needs 171's nullable column.
 

@@ -4,6 +4,7 @@ export type { ChatCompletionRequest } from "./ChatCompletionRequest.js";
 export type { DeleteEndpointCompatServerlessRequest } from "./DeleteEndpointCompatServerlessRequest.js";
 export type { DeleteEndpointServerlessRequest } from "./DeleteEndpointServerlessRequest.js";
 export type { ExecuteEndpointPlanServerlessRequest } from "./ExecuteEndpointPlanServerlessRequest.js";
+export type { ExecuteJobPlanServerlessRequest } from "./ExecuteJobPlanServerlessRequest.js";
 export type { GetEndpointCompatServerlessRequest } from "./GetEndpointCompatServerlessRequest.js";
 export type { GetEndpointHealthCompatServerlessRequest } from "./GetEndpointHealthCompatServerlessRequest.js";
 export type { GetEndpointHealthServerlessRequest } from "./GetEndpointHealthServerlessRequest.js";
@@ -17,4 +18,5 @@ export type { RevokeKeyServerlessRequest } from "./RevokeKeyServerlessRequest.js
 export type { RunJobSyncServerlessRequest } from "./RunJobSyncServerlessRequest.js";
 export type { RunServerlessRequest } from "./RunServerlessRequest.js";
 export type { ServerlessEndpointPatch } from "./ServerlessEndpointPatch.js";
+export type { ServerlessJobPlanCreate } from "./ServerlessJobPlanCreate.js";
 export type { StreamJobServerlessRequest } from "./StreamJobServerlessRequest.js";

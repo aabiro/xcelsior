@@ -9,7 +9,11 @@ import os
 import re
 import time
 import uuid
+from contextlib import nullcontext
 from typing import TYPE_CHECKING, Any
+
+from money import cad_to_micros, micros_to_cad
+from serverless.billing_authority import remaining_endpoint_budget_micros
 
 if TYPE_CHECKING:
     from serverless.repo import ServerlessRepo
@@ -51,6 +55,8 @@ def blended_billing_for_endpoint(endpoint: dict) -> bool:
     ``XCELSIOR_SERVERLESS_BLENDED_BILLING=1`` forces blended for all serverless;
     ``=0`` disables globally; unset → auto for token products only.
     """
+    if endpoint.get("single_run"):
+        return False
     mode = os.environ.get("XCELSIOR_SERVERLESS_BLENDED_BILLING", "auto").lower()
     if mode in ("0", "false", "no", "gpu_only"):
         return False
@@ -237,7 +243,7 @@ def token_pricing_quote(model_ref: str | None) -> dict[str, float]:
     }
 
 
-def get_gpu_rate_per_hour(gpu_tier: str, region: str) -> float:
+def get_gpu_rate_per_hour(gpu_tier: str, region: str, *, conn=None) -> float:
     """Lookup host/GPU offer rate — mirrors inference engine pricing."""
     if not gpu_tier:
         return 0.0
@@ -248,40 +254,41 @@ def get_gpu_rate_per_hour(gpu_tier: str, region: str) -> float:
     from db import _get_pg_pool
     from psycopg.rows import dict_row
 
-    pool = _get_pg_pool()
-    with pool.connection() as conn:
-        conn.row_factory = dict_row
-        row = conn.execute(
-            """
+    with nullcontext(conn) if conn is not None else _get_pg_pool().connection() as connection:
+        with connection.cursor(row_factory=dict_row) as cursor:
+            return _gpu_rate(cursor, gpu_tier, region)
+
+
+def _gpu_rate(cursor, gpu_tier: str, region: str) -> float:
+    row = cursor.execute(
+        """
             SELECT MIN(ask_cents_per_hour) AS price FROM gpu_offers
             WHERE gpu_model = %s AND (%s = '' OR region = %s) AND available = true
             """,
-            (gpu_tier, region, region),
-        ).fetchone()
-        if row and row.get("price"):
-            return round(float(row["price"]) / 100.0, 4)
-        row = conn.execute(
-            """
+        (gpu_tier, region, region),
+    ).fetchone()
+    if row and row.get("price"):
+        return round(float(row["price"]) / 100.0, 4)
+    row = cursor.execute(
+        """
             SELECT MIN((payload->>'cost_per_hour')::float) AS price FROM hosts
             WHERE payload->>'gpu_model' = %s AND status = 'active'
             """,
-            (gpu_tier,),
-        ).fetchone()
-        if row and row.get("price"):
-            return round(float(row["price"]), 4)
-        # A managed endpoint can exist before a matching marketplace host is
-        # online. Never turn that into free compute: fall back to the active
-        # platform on-demand catalog used for quotes and reservation checks.
-        row = conn.execute(
-            """
+        (gpu_tier,),
+    ).fetchone()
+    if row and row.get("price"):
+        return round(float(row["price"]), 4)
+    # Fall back to the active on-demand price catalog before a host is online.
+    row = cursor.execute(
+        """
             SELECT MIN(base_rate_micros)::double precision / 1000000.0 AS price FROM gpu_pricing
             WHERE gpu_model = %s AND tier = 'standard'
               AND pricing_mode = 'on_demand' AND active = true
             """,
-            (gpu_tier,),
-        ).fetchone()
-        if row and row.get("price"):
-            return round(float(row["price"]), 4)
+        (gpu_tier,),
+    ).fetchone()
+    if row and row.get("price"):
+        return round(float(row["price"]), 4)
     log.warning("No pricing data for GPU %s in %s", gpu_tier, region)
     return 0.0
 
@@ -353,6 +360,37 @@ def charge_serverless_execution(billing_engine, repo, worker, endpoint, **kwargs
         result = _charge_serverless_execution(
             billing_engine, repo, worker, endpoint, _conn=conn, _quote=quote, **kwargs
         )
+        if (
+            endpoint.get("single_run")
+            and worker.get("released_at") is not None
+            and (kwargs["period_end"] >= quote["execution_end_cap"])
+            and (
+                result.get("charged")
+                or result.get("reason")
+                in {
+                    "endpoint_budget_exhausted",
+                    "zero_amount",
+                    "zero_duration",
+                }
+            )
+        ):
+            conn.execute(
+                """INSERT INTO billing_cycles (
+                       cycle_id, job_id, customer_id, host_id, resource_type,
+                       period_start, period_end, duration_seconds, rate_per_hour,
+                       amount_micros, status, created_at
+                   ) VALUES (%s,%s,%s,%s,'serverless_gpu_settlement',%s,%s,0,0,0,'metadata',%s)
+                   ON CONFLICT (cycle_id) DO NOTHING""",
+                (
+                    f"serverless-settlement:{worker['worker_id']}",
+                    _billing_job_id(worker),
+                    endpoint["owner_id"],
+                    worker["host_id"],
+                    quote["execution_end_cap"],
+                    quote["execution_end_cap"],
+                    time.time(),
+                ),
+            )
     from control_plane.billing_effects import publish_committed_effects
 
     publish_committed_effects(notice_ids=result.pop("notification_ids", []))
@@ -443,7 +481,17 @@ def _charge_serverless_execution(
     gpu_seconds = max(0, int(math.ceil(duration_sec)))
     gpu_amount_cad = estimate_cost_cad(gpu_seconds, rate, gpu_count)
     blended_cad = blended_period_amount(gpu_amount_cad, token_cost_cad)
-    amount_cad = round(blended_cad if blended_on else gpu_amount_cad, 4)
+    if endpoint.get("single_run"):
+        requested_micros = (gpu_seconds * _quote["rate_per_gpu_micros"] * gpu_count + 3599) // 3600
+    else:
+        requested_micros = cad_to_micros(round(blended_cad if blended_on else gpu_amount_cad, 4))
+    # The caller holds the endpoint row through debit and totals update. The
+    # remaining budget is shared across its workers and cannot be spent twice.
+    remaining_micros = remaining_endpoint_budget_micros(endpoint)
+    amount_micros = (
+        requested_micros if remaining_micros is None else min(requested_micros, remaining_micros)
+    )
+    amount_cad = micros_to_cad(amount_micros)
     if blended_on and token_cost_cad > 0:
         log.info(
             "blended-meter job=%s gpu=%.6f token=%.6f charged=%.6f",
@@ -459,7 +507,7 @@ def _charge_serverless_execution(
             "amount_cad": 0.0,
             "gpu_amount_cad": gpu_amount_cad,
             "token_cost_cad": round(float(token_cost_cad or 0.0), 6),
-            "reason": "zero_amount",
+            "reason": "endpoint_budget_exhausted" if remaining_micros == 0 else "zero_amount",
         }
 
     desc = description or (
@@ -476,8 +524,6 @@ def _charge_serverless_execution(
 
     cycle_id = f"BC-slvr-{int(now)}-{uuid.uuid4().hex[:6]}"
     status = "charged" if charge_result.get("charged") else "failed"
-
-    from contextlib import nullcontext
 
     with nullcontext(_conn) as conn:
         conn.execute(
@@ -501,7 +547,7 @@ def _charge_serverless_execution(
                 rate,
                 str(endpoint.get("gpu_tier") or "serverless"),
                 "standard",
-                round(float(amount_cad) * 1_000_000),
+                amount_micros,
                 status,
                 now,
                 round(float(token_cost_cad or 0.0) * 1_000_000),
@@ -658,8 +704,9 @@ def bill_active_serverless_workers(billing_engine, *, now: float | None = None) 
                     AND w.released_at=EXTRACT(EPOCH FROM a.ended_at)::float8
                     AND NOT EXISTS (
                         SELECT 1 FROM billing_cycles b WHERE b.job_id=w.scheduler_job_id
-                        AND b.resource_type='serverless_gpu' AND b.status='charged'
-                        AND b.period_end>=LEAST(w.released_at,{billable_end_sql("a")})
+                        AND ((NOT e.single_run AND b.resource_type='serverless_gpu' AND b.status='charged'
+                              AND b.period_end>=LEAST(w.released_at,{billable_end_sql("a")}))
+                             OR (e.single_run AND b.cycle_id='serverless-settlement:'||w.worker_id))
                     ))
             )
               AND COALESCE(w.billing_exempt, FALSE) = FALSE

@@ -45,7 +45,7 @@ REQUIRED_AT_HEAD = (
     "volume_object_checkpoints",
     "volume_checkpoint_reads",
 )
-EXPECTED_HEAD = "174"
+EXPECTED_HEAD = "175"
 
 
 def _admin_dsn() -> str | None:
@@ -286,6 +286,8 @@ def test_from_empty_bootstrap_reaches_head(empty_db):
     for table, col in (
         ("billing_cycles", "token_cost_micros"),
         ("users", "max_concurrent_instances"),
+        ("serverless_endpoints", "single_run"),
+        ("serverless_endpoints", "single_run_rate_micros"),
     ):
         assert _column_exists(empty_db, table, col), f"{table}.{col} missing"
 

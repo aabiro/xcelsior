@@ -28,10 +28,12 @@ from routes._deps import (
     _serverless_owner_ids_readable,
     _serverless_scope_owner_id,
     _user_has_serverless_feature,
+    _user_team_id,
     broadcast_sse,
     otel_span,
 )
 from serverless.observability import resolve_correlation_id
+from serverless import job_plans
 from serverless.keys import create_endpoint_key, validate_key
 from serverless.limits import (
     QueueFullError,
@@ -145,6 +147,7 @@ class ServerlessEndpointCreate(BaseModel):
     managed_engine: str = "vllm"
     model_name: str = ""
     model_ref: str = ""
+    model_revision: str = Field(default="main", pattern=r"^(main|[0-9a-f]{40})$")
     image_ref: str = ""
     docker_image: str = ""
     source_type: str = ""
@@ -237,6 +240,7 @@ def _body_to_endpoint_create(
         mode=body.mode,
         managed_engine=managed,
         model_ref=model_ref,
+        model_revision=body.model_revision,
         image_ref=image_ref,
         source_type=(body.source_type or "").strip(),
         source_ref=(body.source_ref or "").strip(),
@@ -322,6 +326,11 @@ def _check_payload_size(payload: dict[str, Any], ep: dict) -> None:
         )
 
 
+def _require_reusable_endpoint(ep: dict) -> None:
+    if ep.get("single_run"):
+        raise HTTPException(409, "This endpoint is reserved for its approved inference job.")
+
+
 def _check_endpoint_budget(ep: dict) -> None:
     """Server-side spend ceiling (§4.2/§15.3, B3.2) — no per-request approval.
 
@@ -366,6 +375,7 @@ def _enqueue_serverless_job(
     webhook_url: str | None,
     billing_exempt: bool = False,
 ) -> tuple[dict, dict[str, str]]:
+    _require_reusable_endpoint(ep)
     _check_payload_size(payload, ep)
     _check_endpoint_budget(ep)
     check_queue_capacity(_repo(), endpoint_id, ep)
@@ -585,9 +595,49 @@ def _serverless_plan_principal(user: dict):
         principal_id=_canonical_owner_id(user),
         tenant_id=_effective_billing_customer_id(user),
         client_id=user.get("client_id"),
-        team_id=user.get("team_id"),
+        team_id=_user_team_id(user),
         scopes=tuple(user.get("scopes") or ()),
     )
+
+
+class ServerlessJobPlanCreate(RunJobRequest):
+    endpoint_id: str = Field(min_length=1, max_length=160)
+    max_cost_micros: int | None = Field(default=None, strict=True, ge=1, le=(1 << 53) - 1)
+
+
+@router.post("/api/v1/serverless/job-plans", tags=["Serverless"])
+def api_prepare_serverless_job(body: ServerlessJobPlanCreate, request: Request):
+    """Prepare one inference request and its wallet spending cap for approval."""
+    user = _require_auth(request)
+    _require_scope(user, *job_plans.REQUIRED_SCOPES)
+    ep = _get_endpoint_for_user(body.endpoint_id, user)
+    _require_serverless_endpoint_write(user, ep)
+    _require_reusable_endpoint(ep)
+    _check_payload_size(body.input, ep)
+    key = request.headers.get("Idempotency-Key")
+    if key:
+        try:
+            key = str(uuid.UUID(key))
+        except ValueError as exc:
+            raise HTTPException(422, "The request key must be a UUID") from exc
+    return job_plans.prepare(
+        _serverless_plan_principal(user),
+        ep,
+        payload=body.input,
+        webhook_url=validate_webhook_url(body.webhook or ""),
+        max_cost_micros=body.max_cost_micros,
+        request_key=key,
+    )
+
+
+@router.post("/api/v1/serverless/job-plans/{plan_id}/execute", tags=["Serverless"])
+def api_execute_serverless_job(plan_id: uuid.UUID, request: Request):
+    """Enqueue the approved request once and return its job and run endpoint IDs."""
+    user = _require_auth(request)
+    _require_scope(user, *job_plans.REQUIRED_SCOPES)
+    _require_serverless_feature(user=user)
+    _require_team_instance_write(user)
+    return job_plans.execute(_serverless_plan_principal(user), str(plan_id), _repo())
 
 
 @router.post("/api/v1/serverless/endpoint-plans", tags=["Serverless"])
@@ -610,9 +660,9 @@ def api_v1_serverless_endpoint_plan(body: ServerlessEndpointCreate, request: Req
     try:
         # A plan for a GPU that cannot hold the model would be approved, then
         # fail every worker boot; refuse it while the user is still deciding.
-        ServerlessService.check_gpu_fits(
-            _body_to_endpoint_create(body, principal.principal_id, env_already_encrypted=True)
-        )
+        spec = _body_to_endpoint_create(body, principal.principal_id, env_already_encrypted=True)
+        ServerlessService.validate_endpoint_spec(spec)
+        ServerlessService.check_gpu_fits(spec)
     except ValueError as e:
         raise HTTPException(400, str(e))
 
@@ -783,7 +833,7 @@ def api_serverless_list_endpoints(request: Request):
     for owner_id in sorted(_serverless_owner_ids_readable(user)):
         for ep in _svc().list_endpoints(owner_id):
             eid = str(ep.get("endpoint_id") or "")
-            if eid and eid not in seen:
+            if eid and eid not in seen and not ep.get("single_run"):
                 seen.add(eid)
                 endpoints.append(_serialize_endpoint(ep))
     return {"ok": True, "endpoints": endpoints}
@@ -805,6 +855,7 @@ def api_serverless_patch_endpoint(
     _require_scope(user, "inference:write")
     ep = _get_endpoint_for_user(endpoint_id, user)
     _require_serverless_endpoint_write(user, ep)
+    _require_reusable_endpoint(ep)
     fields = body.model_dump(exclude_none=True)
     raised = _raised_spend_fields(ep, fields)
     if raised and _launch_plan_required(user):
@@ -851,6 +902,7 @@ def api_serverless_warm_endpoint(endpoint_id: str, request: Request):
     _require_scope(user, "inference:write")
     ep = _get_endpoint_for_user(endpoint_id, user)
     _require_serverless_endpoint_write(user, ep)
+    _require_reusable_endpoint(ep)
     try:
         warm = _svc().warm_endpoint(endpoint_id)
     except WalletPreflightError as e:
@@ -910,6 +962,7 @@ def api_serverless_create_batch(endpoint_id: str, body: BatchCreateRequest, requ
         _require_scope(user, "inference:write")
     if ep is None:
         raise HTTPException(404, "Endpoint not found")
+    _require_reusable_endpoint(ep)
     if str(ep.get("mode")) != "preset":
         raise HTTPException(400, "Batch API requires a preset endpoint")
     batch = create_batch(
@@ -1315,6 +1368,7 @@ async def api_serverless_test_openai_chat(
     _require_scope(user, "inference:write")
     ep = _get_endpoint_for_user(endpoint_id, user)
     _require_serverless_endpoint_write(user, ep)
+    _require_reusable_endpoint(ep)
     _preflight_dashboard_test(ep)
     if str(ep.get("mode")) != "preset":
         raise HTTPException(400, "OpenAI proxy requires a preset (managed model) endpoint")
@@ -1369,6 +1423,7 @@ def api_serverless_create_key(endpoint_id: str, body: ApiKeyCreateRequest, reque
     user = _require_auth(request)
     ep = _get_endpoint_for_user(endpoint_id, user)
     _require_serverless_endpoint_write(user, ep)
+    _require_reusable_endpoint(ep)
     raw, row = create_endpoint_key(
         _repo(),
         str(ep["owner_id"]),
@@ -1436,6 +1491,7 @@ def api_serverless_run(
     endpoint_id: str, body: RunJobRequest, request: Request, endpoint_slug: str = ""
 ):
     _, key_row, ep = _resolve_serverless_endpoint_auth(request, endpoint_id, write=True)
+    _require_reusable_endpoint(ep)
     owner_id = str(ep["owner_id"])
     try:
         rl_headers = _run_rate_limit(key_row)
@@ -1610,11 +1666,11 @@ def api_serverless_runsync(
 def api_serverless_job_status(
     endpoint_id: str, job_id: str, request: Request, endpoint_slug: str = ""
 ):
-    _resolve_serverless_endpoint_auth(request, endpoint_id, write=False)
+    _, _, ep = _resolve_serverless_endpoint_auth(request, endpoint_id, write=False)
     job = _repo().get_job(job_id, endpoint_id=endpoint_id)
     if not job:
         raise HTTPException(404, "Job not found")
-    return {
+    response = {
         "id": job_id,
         "status": job.get("status"),
         "output": job.get("output") if job.get("output") is not None else None,
@@ -1626,6 +1682,18 @@ def api_serverless_job_status(
         "cold_start_seconds": job.get("cold_start_seconds"),
         "cost_cad": job.get("cost_cad"),
     }
+    if ep.get("single_run"):
+        from money import micros_to_cad
+
+        billing = _repo().single_run_billing(endpoint_id)
+        if billing is not None:
+            response["billing"] = {
+                **billing,
+                "settlement_pending": billing["settlement_pending"]
+                or job.get("finished_at") is None,
+            }
+            response["cost_cad"] = micros_to_cad(billing["charged_micros"])
+    return response
 
 
 @router.get("/v1/serverless/{endpoint_id}/stream/{job_id}", tags=["Serverless"])
@@ -1691,6 +1759,7 @@ async def api_serverless_openai_chat(
     endpoint_id: str, body: ChatCompletionRequest, request: Request, endpoint_slug: str = ""
 ):
     _user, key_row, _ep = _resolve_serverless_endpoint_auth(request, endpoint_id, write=True)
+    _require_reusable_endpoint(_ep)
     try:
         _run_rate_limit(key_row)
     except RateLimitExceeded as e:
@@ -1821,6 +1890,7 @@ def api_serverless_openai_embeddings(
     endpoint_id: str, body: EmbeddingRequest, request: Request, endpoint_slug: str = ""
 ):
     _user, key_row, _ep = _resolve_serverless_endpoint_auth(request, endpoint_id, write=True)
+    _require_reusable_endpoint(_ep)
     try:
         _run_rate_limit(key_row)
     except RateLimitExceeded as e:

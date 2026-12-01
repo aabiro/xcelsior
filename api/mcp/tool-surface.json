@@ -388,6 +388,14 @@
           "type": "string",
           "optional": false
         },
+        "model_revision": {
+          "type": "string",
+          "optional": true
+        },
+        "image_ref": {
+          "type": "string",
+          "optional": true
+        },
         "gpu_tier": {
           "type": "string",
           "optional": true
@@ -2158,23 +2166,23 @@
     },
     {
       "name": "run_serverless_job",
-      "version": "3.0.0",
+      "version": "4.0.0",
       "tenantClass": "tenant",
       "requiredScopes": [
         "inference:write"
       ],
-      "idempotency": "none",
-      "retry": "none",
+      "idempotency": "keyed",
+      "retry": "idempotent",
       "annotations": {
         "readOnlyHint": false,
         "destructiveHint": true,
-        "idempotentHint": false,
+        "idempotentHint": true,
         "openWorldHint": false
       },
       "input": {
         "endpoint_id": {
           "type": "string",
-          "optional": false
+          "optional": true
         },
         "input": {
           "type": "record",
@@ -2184,7 +2192,15 @@
           "type": "string",
           "optional": true
         },
+        "max_cost_micros": {
+          "type": "number",
+          "optional": true
+        },
         "idempotency_key": {
+          "type": "string",
+          "optional": true
+        },
+        "plan_id": {
           "type": "string",
           "optional": true
         },

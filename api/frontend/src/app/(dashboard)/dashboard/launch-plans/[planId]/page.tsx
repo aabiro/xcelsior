@@ -20,11 +20,19 @@ import {
   type PipelineView,
 } from "@/lib/api";
 import { PipelineGraph } from "@/components/pipelines/pipeline-graph";
+import { countryName, regionParts, useSubdivisionNames } from "@/features/serverless/region-names";
+import { useLocale } from "@/lib/locale";
 
 const CAD = new Intl.NumberFormat("en-CA", {
   style: "currency",
   currency: "CAD",
   minimumFractionDigits: 2,
+});
+const CAD_MICROS = new Intl.NumberFormat("en-CA", {
+  style: "currency",
+  currency: "CAD",
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 6,
 });
 
 function displayValue(value: unknown): string {
@@ -34,9 +42,12 @@ function displayValue(value: unknown): string {
 }
 
 export default function LaunchPlanApprovalPage() {
+  const { locale, t } = useLocale();
   const params = useParams<{ planId: string }>();
   const planId = String(params.planId || "");
   const [data, setData] = useState<LaunchPlanApprovalView | null>(null);
+  const inferredRegion = data?.plan.canonical_spec?.region;
+  const subdivisions = useSubdivisionNames(typeof inferredRegion === "string" ? [inferredRegion] : []);
   const [loading, setLoading] = useState(true);
   const [approving, setApproving] = useState(false);
   const [error, setError] = useState("");
@@ -49,7 +60,7 @@ export default function LaunchPlanApprovalPage() {
     setLoading(true);
     setError("");
     try {
-      setData(await fetchLaunchPlan(planId));
+      setData(await fetchLaunchPlan(planId, true));
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Unable to load this approval.");
     } finally {
@@ -141,6 +152,7 @@ export default function LaunchPlanApprovalPage() {
 
   const { plan } = data;
   const isEviction = plan.action_type === "evict_host_workloads";
+  const isInference = plan.action_type === "run_serverless_job";
   // The declared graph, straight off the plan the user is approving — not off
   // the run. `canonical_spec` is the hash-bound copy, so what is rendered here
   // is exactly what editing would invalidate. A plan with no spec must still
@@ -159,13 +171,21 @@ export default function LaunchPlanApprovalPage() {
         estimate_micros: Number(stage.estimate_micros ?? 0),
       }))
     : [];
+  const inferenceFields = ["endpoint_name", "model_ref", "model_revision", "gpu_model", "gpu_count", "region"];
+  const specEntries = Object.entries(spec).filter(([key]) => !isInference || inferenceFields.includes(key));
   // Stage rows once a run exists, otherwise the declared graph with no state.
   // The declared graph is the fallback rather than an empty list, so a pipeline
   // that has not started still shows what it will do.
   const graphStages =
     pipeline?.stages && pipeline.stages.length > 0 ? pipeline.stages : declaredStages;
-  const approvable = ["quoted", "awaiting_approval"].includes(plan.status);
+  const awaitingApproval = ["quoted", "awaiting_approval"].includes(plan.status);
+  const canReview = !isInference || Boolean(plan.inference_request);
+  const approvable = awaitingApproval && canReview;
   const approved = plan.status === "approved" || plan.status === "succeeded";
+  const regionName = typeof inferredRegion === "string" && inferredRegion
+    ? [countryName(regionParts(inferredRegion).country, locale), subdivisions[inferredRegion.toLowerCase()]]
+        .filter(Boolean).join(", ") || t("dash.serverless.region_other")
+    : t("dash.launch_plan.any_region");
 
   return (
     <div className="mx-auto max-w-3xl space-y-6 py-8">
@@ -187,7 +207,9 @@ export default function LaunchPlanApprovalPage() {
                 ? "Review destructive host eviction"
                 : isPipeline
                   ? "Review pipeline"
-                  : "Review compute launch"}
+                  : isInference
+                    ? t("dash.launch_plan.inference_title")
+                    : "Review compute launch"}
             </h1>
             <p className="mt-2 text-sm text-text-secondary">
               Your agent prepared this plan but cannot approve it. Approval does not execute
@@ -209,7 +231,7 @@ export default function LaunchPlanApprovalPage() {
             <div className="rounded-xl border border-border/60 p-4">
               <p className="text-xs uppercase tracking-wide text-text-muted">Maximum authorized</p>
               <p className="mt-1 text-xl font-semibold">
-                {CAD.format(Number(plan.estimate_micros || 0) / 1_000_000)}
+                {(isInference ? CAD_MICROS : CAD).format(Number(plan.estimate_micros || 0) / 1_000_000)}
               </p>
             </div>
           )}
@@ -244,16 +266,29 @@ export default function LaunchPlanApprovalPage() {
         ) : (
           <div className="mt-6 overflow-hidden rounded-xl border border-border/60">
             <div className="border-b border-border/60 bg-background/30 px-4 py-3 text-sm font-medium">
-              Canonical launch specification
+              {isInference ? t("dash.launch_plan.inference_details") : "Canonical launch specification"}
             </div>
             <dl className="divide-y divide-border/50">
-              {Object.entries(spec).map(([key, value]) => (
+              {specEntries.map(([key, value]) => (
                 <div key={key} className="grid grid-cols-[minmax(9rem,1fr)_2fr] gap-4 px-4 py-3 text-sm">
                   <dt className="text-text-muted">{key.replaceAll("_", " ")}</dt>
-                  <dd className="break-words font-mono text-xs">{displayValue(value)}</dd>
+                  <dd className="break-words font-mono text-xs">{isInference && key === "region" ? regionName : displayValue(value)}</dd>
                 </div>
               ))}
+              {isInference && typeof spec.rate_per_gpu_micros === "number" && (
+                <div className="grid grid-cols-[minmax(9rem,1fr)_2fr] gap-4 px-4 py-3 text-sm">
+                  <dt className="text-text-muted">{t("dash.launch_plan.gpu_hour_rate")}</dt>
+                  <dd className="font-mono text-xs">{CAD_MICROS.format(spec.rate_per_gpu_micros / 1_000_000)}</dd>
+                </div>
+              )}
             </dl>
+          </div>
+        )}
+
+        {plan.inference_request && (
+          <div className="mt-6 space-y-2">
+            <h2 className="text-sm font-medium">{t("dash.launch_plan.inference_request")}</h2>
+            <pre className="max-h-96 overflow-auto rounded-xl border border-border/60 p-4 text-xs">{JSON.stringify(plan.inference_request, null, 2)}</pre>
           </div>
         )}
 
@@ -276,7 +311,12 @@ export default function LaunchPlanApprovalPage() {
               Approved. Return to your agent to execute plan {plan.plan_id}.
             </div>
           )}
-          {!approvable && !approved && (
+          {awaitingApproval && !canReview && (
+            <p className="text-sm text-text-muted">
+              {t("dash.launch_plan.inference_review_access")}
+            </p>
+          )}
+          {!awaitingApproval && !approved && (
             <p className="text-sm text-text-muted">
               This plan is terminal. Ask your agent to prepare a new preview.
             </p>

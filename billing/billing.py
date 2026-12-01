@@ -1231,22 +1231,25 @@ class BillingEngine:
     def _ensure_wallet_table(self):
         pass  # Tables managed by Alembic migrations
 
-    def get_wallet(self, customer_id: str) -> dict:
+    def get_wallet(self, customer_id: str, *, conn=None) -> dict:
         """Get or create a customer wallet.
 
         Includes ``held_cad`` and ``available_cad`` (ledger − active holds)
         when the ``wallet_holds`` table is present.
         """
+        from psycopg.rows import dict_row
+
         self._ensure_wallet_table()
-        with self._conn() as conn:
-            row = conn.execute(
-                "SELECT * FROM wallets WHERE customer_id = %s",
-                (customer_id,),
-            ).fetchone()
+        with nullcontext(conn) if conn is not None else self._conn() as connection:
+            with connection.cursor(row_factory=dict_row) as cursor:
+                row = cursor.execute(
+                    "SELECT * FROM wallets WHERE customer_id = %s",
+                    (customer_id,),
+                ).fetchone()
             if not row:
                 # Create new wallet
                 now = time.time()
-                conn.execute(
+                connection.execute(
                     """INSERT INTO wallets
                        (customer_id, balance_micros, total_deposited_micros,
                         total_spent_micros, total_refunded_micros,
@@ -1273,12 +1276,12 @@ class BillingEngine:
             for base in ("balance", "total_deposited", "total_spent", "total_refunded"):
                 row[f"{base}_cad"] = micros_to_cad(row.get(f"{base}_micros") or 0)
 
-            balance = float(row.get("balance_cad") or 0)
-            held = self._active_holds_total(conn, customer_id)
+            held = self._active_holds_total(connection, customer_id)
             row["held_cad"] = held
-            row["available_cad"] = micros_to_cad(
-                max(0, cad_to_micros(balance) - cad_to_micros(held))
+            row["available_micros"] = max(
+                0, int(row.get("balance_micros") or 0) - cad_to_micros(held)
             )
+            row["available_cad"] = micros_to_cad(row["available_micros"])
             # Low-balance UX signals (warning before hard stop at zero).
             warn_at = micros_to_cad(row.get("auto_topup_threshold_micros") or 0) or float(
                 os.environ.get("XCELSIOR_LOW_BALANCE_WARN_CAD", "5.0")

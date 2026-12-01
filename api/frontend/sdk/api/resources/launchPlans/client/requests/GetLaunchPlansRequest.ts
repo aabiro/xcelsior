@@ -8,4 +8,5 @@
  */
 export interface GetLaunchPlansRequest {
     plan_id: string;
+    review_input?: boolean;
 }

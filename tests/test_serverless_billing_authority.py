@@ -62,6 +62,166 @@ def test_serverless_cannot_bill_a_corrupt_allocation_before_native_reservation(n
     assert billing.get_wallet(native.owner)["balance_cad"] == 100
 
 
+def test_endpoint_cap_bounds_debits_and_releases_capacity(native):
+    start(native)
+    billing = get_billing_engine()
+    billing.deposit(native.owner, 100)
+    allocated = backdate_execution(native, time.time() - 180)
+    endpoint_id = native.ep["endpoint_id"]
+    cap_micros = 80_037
+    with native.pool.connection() as conn:
+        conn.execute(
+            "UPDATE serverless_endpoints SET spend_limit_micros=%s WHERE endpoint_id=%s",
+            (cap_micros, endpoint_id),
+        )
+    before = billing.get_wallet(native.owner)["balance_micros"]
+    worker = native.repo.get_worker(native.wid)
+
+    for seconds in (60, 120):
+        assert charge_serverless_execution(
+            billing, native.repo, worker, native.ep, period_end=allocated + seconds, final=True
+        )["charged"]
+    rejected = charge_serverless_execution(
+        billing, native.repo, worker, native.ep, period_end=allocated + 150, final=True
+    )
+    assert not rejected["charged"] and rejected["reason"] == "endpoint_budget_exhausted"
+    assert before - billing.get_wallet(native.owner)["balance_micros"] == cap_micros
+    assert native.repo.get_endpoint(endpoint_id)["total_cost_micros"] == cap_micros
+    with native.pool.connection() as conn:
+        assert conn.execute(
+            "SELECT sum(amount_micros) FROM billing_cycles WHERE job_id=%s AND status='charged'",
+            (native.jid,),
+        ).fetchone() == (cap_micros,)
+
+    native.repo.enqueue_job(endpoint_id, native.owner, {})
+    assert native.repo.claim_next_job(endpoint_id, native.wid) is None
+    assert native.svc.warm_endpoint(endpoint_id)["state"] == "budget_exhausted"
+    assert native.svc.reconcile_endpoint(endpoint_id)["state"] == "budget_exhausted"
+    assert native.repo.get_worker(native.wid)["state"] == "draining"
+
+
+@pytest.mark.parametrize("real_gpu", [False, True], ids=["fixture", "local-gpu"])
+def test_managed_single_run_collects_its_result_and_settlement(native, real_gpu):
+    from contextlib import nullcontext
+    import json
+    import os
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    from control_plane.launch.service import Principal
+    from serverless.job_plans import prepare
+
+    endpoint_id = native.ep["endpoint_id"]
+    cap = 70_037
+    received = []
+    gpu_port = int(os.environ.get("XCELSIOR_TEST_MANAGED_GPU_PORT", "0")) if real_gpu else 0
+    if real_gpu and not gpu_port:
+        pytest.skip("Set XCELSIOR_TEST_MANAGED_GPU_PORT to a loopback Qwen3-8B-GGUF server")
+    if gpu_port:
+        native.ep["model_ref"] = "Qwen/Qwen3-8B-GGUF"
+
+    class ModelHandler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            received.append((self.path, body))
+            answer = json.dumps(
+                {
+                    "choices": [{"message": {"content": "model fixture answer"}}],
+                    "usage": {"prompt_tokens": 5, "completion_tokens": 2},
+                }
+            ).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(answer)))
+            self.end_headers()
+            self.wfile.write(answer)
+
+    upstream = nullcontext() if gpu_port else ThreadingHTTPServer(("127.0.0.1", 0), ModelHandler)
+    with upstream as worker_http:
+        if worker_http:
+            thread = threading.Thread(target=worker_http.serve_forever, daemon=True)
+            thread.start()
+        try:
+            start(native)
+            billing = get_billing_engine()
+            billing.deposit(native.owner, 100)
+            backdate_execution(native, time.time() - 120)
+            payload = {"prompt": "Say hello"}
+            if gpu_port:
+                payload = {
+                    "prompt": "Reply with only the capital of France. /no_think",
+                    "temperature": 0,
+                    "max_tokens": 20,
+                    "chat_template_kwargs": {"enable_thinking": False},
+                }
+            plan = prepare(
+                Principal(native.owner, native.owner),
+                native.ep,
+                payload=payload,
+                webhook_url=None,
+                max_cost_micros=cap,
+                request_key=None,
+            )
+            with native.pool.connection() as conn:
+                conn.execute(
+                    """UPDATE serverless_endpoints SET spend_limit_micros=%s,
+                       single_run=true, single_run_rate_micros=3600000, max_workers=1,
+                       action_plan_id=%s, model_ref=%s WHERE endpoint_id=%s""",
+                    (cap, plan["plan_id"], native.ep["model_ref"], endpoint_id),
+                )
+                conn.execute(
+                    'UPDATE hosts SET payload=payload||\'{"ip":"127.0.0.1"}\'::jsonb WHERE host_id=%s',
+                    (native.hid,),
+                )
+                conn.execute(
+                    "UPDATE jobs SET payload=payload||jsonb_build_object('http_ports',jsonb_build_object('8080',%s::int)) WHERE job_id=%s",
+                    (gpu_port or worker_http.server_port, native.jid),
+                )
+            job = native.repo.enqueue_job(endpoint_id, native.owner, payload)
+            native.svc.reconcile_endpoint(endpoint_id)
+            deadline = time.monotonic() + (90 if gpu_port else 5)
+            while time.monotonic() < deadline:
+                observed = native.repo.get_job(job["job_id"])
+                if observed["status"] in ("COMPLETED", "FAILED"):
+                    break
+                time.sleep(0.03)
+            assert observed["status"] == "COMPLETED", observed
+            content = observed["output"]["choices"][0]["message"]["content"]
+            if gpu_port:
+                assert content.strip().casefold() == "paris"
+                assert observed["output"]["usage"]["completion_tokens"] > 0
+            else:
+                assert content == "model fixture answer"
+                assert received == [
+                    (
+                        "/v1/chat/completions",
+                        {
+                            "model": native.ep["model_ref"],
+                            "messages": [{"role": "user", "content": "Say hello"}],
+                        },
+                    )
+                ]
+            assert native.repo.single_run_billing(endpoint_id)["settlement_pending"] is True
+            assert native.svc.reconcile_endpoint(endpoint_id)["state"] == "run_finished"
+            report(native, "stopped")
+            worker = native.repo.get_worker(native.wid)
+            balance = billing.get_wallet(native.owner)["balance_micros"]
+            charged = charge_serverless_execution(
+                billing, native.repo, worker, native.ep, final=True
+            )
+            assert charged["charged"]
+            assert balance - billing.get_wallet(native.owner)["balance_micros"] == cap
+            assert native.repo.single_run_billing(endpoint_id) == {
+                "approved_max_micros": cap,
+                "charged_micros": cap,
+                "settlement_pending": False,
+            }
+        finally:
+            if worker_http:
+                worker_http.shutdown()
+                thread.join(timeout=3)
+
+
 def test_serverless_expired_lease_has_no_periodic_billing_authority(native):
     start(native)
     billing = get_billing_engine()

@@ -6,6 +6,7 @@ export interface ServerlessEndpointCreate {
     managed_engine?: string | undefined;
     model_name?: string | undefined;
     model_ref?: string | undefined;
+    model_revision?: string | undefined;
     image_ref?: string | undefined;
     docker_image?: string | undefined;
     source_type?: string | undefined;
