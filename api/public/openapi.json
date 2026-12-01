@@ -122,6 +122,16 @@
               "type": "string",
               "title": "Plan Id"
             }
+          },
+          {
+            "name": "review_input",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Review Input"
+            }
           }
         ],
         "responses": {
@@ -1858,6 +1868,88 @@
           },
           "required": true
         },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/serverless/job-plans": {
+      "post": {
+        "tags": [
+          "Serverless"
+        ],
+        "summary": "Prepare Serverless Job",
+        "description": "Prepare one inference request and its wallet spending cap for approval.",
+        "operationId": "api_prepare_serverless_job_api_v1_serverless_job_plans_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ServerlessJobPlanCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/serverless/job-plans/{plan_id}/execute": {
+      "post": {
+        "tags": [
+          "Serverless"
+        ],
+        "summary": "Execute Serverless Job",
+        "description": "Enqueue the approved request once and return its job and run endpoint IDs.",
+        "operationId": "api_execute_serverless_job_api_v1_serverless_job_plans__plan_id__execute_post",
+        "parameters": [
+          {
+            "name": "plan_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Plan Id"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -4989,6 +5081,12 @@
             "title": "Model Ref",
             "default": ""
           },
+          "model_revision": {
+            "type": "string",
+            "pattern": "^(main|[0-9a-f]{40})$",
+            "title": "Model Revision",
+            "default": "main"
+          },
           "image_ref": {
             "type": "string",
             "title": "Image Ref",
@@ -5312,6 +5410,50 @@
         },
         "type": "object",
         "title": "ServerlessEndpointPatch"
+      },
+      "ServerlessJobPlanCreate": {
+        "properties": {
+          "input": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Input"
+          },
+          "webhook": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Webhook"
+          },
+          "endpoint_id": {
+            "type": "string",
+            "maxLength": 160,
+            "minLength": 1,
+            "title": "Endpoint Id"
+          },
+          "max_cost_micros": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 9007199254740991.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Cost Micros"
+          }
+        },
+        "type": "object",
+        "required": [
+          "endpoint_id"
+        ],
+        "title": "ServerlessJobPlanCreate"
       },
       "SshKeyIn": {
         "properties": {

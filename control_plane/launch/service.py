@@ -44,6 +44,7 @@ DEFAULT_TOLERANCE_BPS = 500
 ACTION_REQUIRED_SCOPES: dict[str, list[str]] = {
     "create_instance": ["instances:operate"],
     "create_serverless_endpoint": ["inference:write"],
+    "run_serverless_job": ["inference:write"],
     "evict_host_workloads": ["hosts:evict"],
     # Widening auto-top-up. Gate P1: "raising a spend cap requires approval;
     # lowering one does not." The scope is the same `billing:topup` the direct
@@ -416,7 +417,9 @@ def _plan_view(plan: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def get_owned_plan(plan_id: str, *, principal: Principal) -> dict[str, Any]:
+def get_owned_plan(
+    plan_id: str, *, principal: Principal, review_human_input: bool = False
+) -> dict[str, Any]:
     """Read a tenant-owned plan without leaking cross-tenant existence."""
     with control_plane_transaction() as conn:
         plan = plans_repo.get_plan(conn, plan_id)
@@ -443,6 +446,14 @@ def get_owned_plan(plan_id: str, *, principal: Principal) -> dict[str, Any]:
                 },
             }
         )
+        if (
+            review_human_input
+            and plan["action_type"] == "run_serverless_job"
+            and plan["status"] in ("quoted", "awaiting_approval", "approved")
+        ):
+            from serverless.job_plans import read_request
+
+            view["inference_request"] = read_request(plan)
         return {"ok": True, "plan": view}
 
 

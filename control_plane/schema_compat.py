@@ -105,7 +105,9 @@ from psycopg import Connection
 # at 170 refuses that insert.
 # 172 and 173 add tables only the operator's volume checkpoint tool uses; the
 # services never touch them. 174 removes copies nothing reads.
-REQUIRED_MIN_REVISION = "171"
+# 175 separates approved single-run inference from reusable endpoints. The
+# endpoint listing, scheduler and receipt queries read the new columns.
+REQUIRED_MIN_REVISION = "175"
 REQUIRED_MAX_REVISION: str | None = None
 
 

@@ -1189,6 +1189,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/serverless/job-plans": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Api Prepare Serverless Job
+         * @description Prepare one inference request and its wallet spending cap for approval.
+         */
+        post: operations["api_prepare_serverless_job_api_v1_serverless_job_plans_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/serverless/job-plans/{plan_id}/execute": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Api Execute Serverless Job
+         * @description Enqueue the approved request once and return its job and run endpoint IDs.
+         */
+        post: operations["api_execute_serverless_job_api_v1_serverless_job_plans__plan_id__execute_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/serverless/endpoint-plans": {
         parameters: {
             query?: never;
@@ -3435,6 +3475,11 @@ export interface components {
              */
             model_ref: string;
             /**
+             * Model Revision
+             * @default main
+             */
+            model_revision: string;
+            /**
              * Image Ref
              * @default
              */
@@ -3591,6 +3636,19 @@ export interface components {
             max_queue_size?: number | null;
             /** Keep Warm */
             keep_warm?: boolean | null;
+        };
+        /** ServerlessJobPlanCreate */
+        ServerlessJobPlanCreate: {
+            /** Input */
+            input?: {
+                [key: string]: unknown;
+            };
+            /** Webhook */
+            webhook?: string | null;
+            /** Endpoint Id */
+            endpoint_id: string;
+            /** Max Cost Micros */
+            max_cost_micros?: number | null;
         };
         /** SetActiveTeamRequest */
         SetActiveTeamRequest: {
@@ -4414,7 +4472,9 @@ export interface operations {
     };
     api_get_launch_plan_api_v1_launch_plans__plan_id__get: {
         parameters: {
-            query?: never;
+            query?: {
+                review_input?: boolean;
+            };
             header?: never;
             path: {
                 plan_id: string;
@@ -5900,6 +5960,70 @@ export interface operations {
                 "application/json": components["schemas"]["_SweepFingerprintIn"];
             };
         };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    api_prepare_serverless_job_api_v1_serverless_job_plans_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ServerlessJobPlanCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    api_execute_serverless_job_api_v1_serverless_job_plans__plan_id__execute_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                plan_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {

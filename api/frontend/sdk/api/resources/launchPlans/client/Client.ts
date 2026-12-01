@@ -200,7 +200,10 @@ export class LaunchPlansClient {
         request: XcelsiorApi.GetLaunchPlansRequest,
         requestOptions?: LaunchPlansClient.RequestOptions,
     ): Promise<core.WithRawResponse<unknown>> {
-        const { plan_id: planId } = request;
+        const { plan_id: planId, review_input: reviewInput } = request;
+        const _queryParams: Record<string, unknown> = {
+            review_input: reviewInput,
+        };
         const _authRequest: core.AuthRequest = await this._options.authProvider.getAuthRequest();
         const _headers: core.Fetcher.Args["headers"] = mergeHeaders(
             _authRequest.headers,
@@ -216,7 +219,7 @@ export class LaunchPlansClient {
             ),
             method: "GET",
             headers: _headers,
-            queryParameters: requestOptions?.queryParams,
+            queryParameters: { ..._queryParams, ...requestOptions?.queryParams },
             timeoutMs: (requestOptions?.timeoutInSeconds ?? this._options?.timeoutInSeconds ?? 60) * 1000,
             maxRetries: requestOptions?.maxRetries ?? this._options?.maxRetries,
             abortSignal: requestOptions?.abortSignal,

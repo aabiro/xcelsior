@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Request, Response
 
 from pydantic import BaseModel, Field
 
@@ -30,6 +30,7 @@ from routes._deps import (
     _effective_billing_customer_id,
     _require_auth,
     _require_scope,
+    _require_team_instance_write,
     _user_team_id,
     effective_scopes,
 )
@@ -271,10 +272,18 @@ def api_quote_launch_plan(j: JobIn, request: Request):
 
 
 @router.get("/api/v1/launch-plans/{plan_id}")
-def api_get_launch_plan(plan_id: str, request: Request):
+def api_get_launch_plan(
+    plan_id: str, request: Request, response: Response, review_input: bool = False
+):
     """Return action status only to its tenant; foreign ids remain not-found."""
     user, principal = _resolve_principal(request)
-    result = get_owned_plan(plan_id, principal=principal)
+    result = get_owned_plan(
+        plan_id, principal=principal, review_human_input=review_input and _is_human(user)
+    )
+    if "inference_request" in result["plan"]:
+        _require_scope(user, "inference:write")
+        _require_team_instance_write(user)
+        response.headers["Cache-Control"] = "private, no-store"
     if str(user.get("grant_type", "")) == "client_credentials":
         # Through `IMPLIED_SCOPES`, so a `billing:write` credential can read
         # the auto-top-up plans that now record `billing:topup`.
@@ -308,6 +317,8 @@ def api_approve_launch_plan(
     plan_view = get_owned_plan(plan_id, principal=principal)["plan"]
     required_scopes = list(plan_view.get("required_scopes") or ["instances:write"])
     _require_scope(user, *required_scopes)
+    if plan_view.get("action_type") == "run_serverless_job":
+        _require_team_instance_write(user)
     # LaunchPlanError propagates to the app-level RFC 9457 handler (B2.8).
     result = approve(
         plan_id,

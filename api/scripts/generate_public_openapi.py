@@ -124,6 +124,8 @@ CLIENT_OPERATION_ALLOWLIST = {
     ("/api/v1/launch-plans/{plan_id}/execute", "post"),
     ("/api/v1/serverless/endpoint-plans", "post"),
     ("/api/v1/serverless/endpoint-plans/{plan_id}/execute", "post"),
+    ("/api/v1/serverless/job-plans", "post"),
+    ("/api/v1/serverless/job-plans/{plan_id}/execute", "post"),
     ("/api/v1/spend-envelope", "get"),
     ("/instances/{job_id}/start", "post"),
     ("/instances/{job_id}/stop", "post"),

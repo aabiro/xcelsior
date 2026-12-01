@@ -139,6 +139,122 @@ def test_serverless_endpoint_action_plan_is_approved_and_exactly_once(user_heade
         conn.commit()
 
 
+def test_inference_plan_binds_the_request_to_an_isolated_budget(user_headers, endpoint_id):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from db import _get_pg_pool
+
+    source = {
+        "endpoint_id": endpoint_id,
+        "input": {"prompt": "private test prompt"},
+        "max_cost_micros": 38_251,
+    }
+    headers = {**user_headers, "Idempotency-Key": str(uuid.uuid4())}
+    preview_path = "/api/v1/serverless/job-plans"
+    preview = client.post(preview_path, headers=headers, json=source)
+    assert preview.status_code == 200, preview.text
+    plan_id = preview.json()["plan_id"]
+    assert preview.json()["estimate"]["approved_max_micros"] == source["max_cost_micros"]
+    assert client.post(preview_path, headers=headers, json=source).json()["plan_id"] == plan_id
+    conflict = client.post(
+        preview_path, headers=headers, json={**source, "input": {"prompt": "changed"}}
+    )
+    assert conflict.status_code == 409, conflict.text
+
+    execute_path = f"{preview_path}/{plan_id}/execute"
+    assert client.post(execute_path, headers=user_headers).status_code == 409
+    raw_plan = client.get(f"/api/v1/launch-plans/{plan_id}", headers=user_headers)
+    assert "private test prompt" not in raw_plan.text
+    review = client.get(f"/api/v1/launch-plans/{plan_id}?review_input=true", headers=user_headers)
+    assert review.status_code == 200, review.text
+    assert review.headers["Cache-Control"] == "private, no-store"
+    assert review.json()["plan"]["inference_request"] == {
+        "input": source["input"],
+        "webhook_url": None,
+    }
+    approval = client.post(f"/api/v1/launch-plans/{plan_id}/approve", headers=user_headers, json={})
+    assert approval.status_code == 200, approval.text
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        results = list(
+            pool.map(lambda _: client.post(execute_path, headers=user_headers), range(3))
+        )
+    assert all(response.status_code == 200 for response in results), [r.text for r in results]
+    invocations = [response.json() for response in results]
+    assert sum(not invocation.get("idempotent") for invocation in invocations) == 1
+    run_id, job_id = invocations[0]["endpoint_id"], invocations[0]["id"]
+    assert all(
+        (invocation["endpoint_id"], invocation["id"]) == (run_id, job_id)
+        for invocation in invocations
+    )
+    try:
+        assert run_id != endpoint_id
+        repo = ServerlessRepo()
+        assert repo.get_job(job_id, endpoint_id=run_id)["payload"] == source["input"]
+        assert repo.queue_depth(run_id) == 1
+        queued = client.get(f"/v1/serverless/{run_id}/status/{job_id}", headers=user_headers)
+        assert queued.json()["billing"] == {
+            "approved_max_micros": source["max_cost_micros"],
+            "charged_micros": 0,
+            "settlement_pending": True,
+        }
+        assert (
+            client.post(
+                f"/v1/serverless/{run_id}/run", headers=user_headers, json={"input": {}}
+            ).status_code
+            == 409
+        )
+        assert (
+            client.patch(
+                f"/api/v2/serverless/endpoints/{run_id}",
+                headers=user_headers,
+                json={"max_workers": 2},
+            ).status_code
+            == 409
+        )
+        assert (
+            client.post(
+                f"/v1/serverless/{run_id}/cancel/{job_id}", headers=user_headers
+            ).status_code
+            == 200
+        )
+        cancelled = client.get(f"/v1/serverless/{run_id}/status/{job_id}", headers=user_headers)
+        assert cancelled.json()["billing"]["settlement_pending"] is False
+    finally:
+        with _get_pg_pool().connection() as conn:
+            conn.execute("DELETE FROM serverless_jobs WHERE endpoint_id=%s", (run_id,))
+            conn.execute("DELETE FROM serverless_endpoints WHERE endpoint_id=%s", (run_id,))
+            conn.execute("DELETE FROM action_plans WHERE plan_id=%s", (plan_id,))
+
+
+def test_managed_pin_uses_the_exact_model_commit_and_image_digest(user_headers):
+    revision = "a" * 40
+    image = "vllm/vllm-openai@sha256:" + "b" * 64
+    body = {
+        "name": "test-pinned-model",
+        "model_ref": "Qwen/Qwen3-8B",
+        "model_revision": revision,
+        "image_ref": image,
+        "gpu_tier": "RTX 4090",
+        "min_workers": 0,
+    }
+    path = "/api/v2/serverless/endpoints"
+    for change in ({"image_ref": "vllm/vllm-openai:latest"}, {"startup_command": "--model other"}):
+        invalid = client.post(path, headers=user_headers, json={**body, **change})
+        assert invalid.status_code == 400, invalid.text
+    created = client.post(path, headers=user_headers, json=body)
+    assert created.status_code == 200, created.text
+    endpoint = created.json()["endpoint"]
+    endpoint_path = f"{path}/{endpoint['endpoint_id']}"
+    try:
+        spec = ServerlessRepo().get_endpoint(endpoint["endpoint_id"])
+        assert spec["model_revision"] == revision
+        assert spec["image_ref"] == image
+        assert f"--model Qwen/Qwen3-8B --revision {revision} " in spec["startup_command"]
+    finally:
+        client.delete(endpoint_path, headers=user_headers)
+
+
 def test_serverless_get_endpoint(user_headers, endpoint_id):
     r = client.get(
         f"/api/v2/serverless/endpoints/{endpoint_id}",

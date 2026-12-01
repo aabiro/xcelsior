@@ -383,15 +383,16 @@ const REHEARSALS: Record<string, Rehearsal> = {
     args: (ctx) => ({ endpoint_id: ctx.endpointId, input: { prompt: "rehearsal" } }),
     then: (r, ctx) => {
       ctx.serverlessJobId = need(pick(r, "job_id", "id", "job.job_id", "job.id"), "serverless job id", r);
+      ctx.serverlessRunEndpointId = need(r.endpoint_id, "isolated endpoint id", r);
     },
   },
   get_serverless_job_status: {
-    args: (ctx) => ({ endpoint_id: ctx.endpointId, job_id: ctx.serverlessJobId }),
+    args: (ctx) => ({ endpoint_id: ctx.serverlessRunEndpointId, job_id: ctx.serverlessJobId }),
   },
   list_serverless_endpoint_jobs: { args: (ctx) => ({ endpoint_id: ctx.endpointId }) },
   cancel_serverless_job: {
     confirm: true,
-    args: (ctx) => ({ endpoint_id: ctx.endpointId, job_id: ctx.serverlessJobId }),
+    args: (ctx) => ({ endpoint_id: ctx.serverlessRunEndpointId, job_id: ctx.serverlessJobId }),
   },
   delete_serverless_endpoint: { confirm: true, args: (ctx) => ({ endpoint_id: ctx.endpointId }) },
 
@@ -517,7 +518,7 @@ const REHEARSALS: Record<string, Rehearsal> = {
       ctx.stopJobId = need(pick(created, "job.job_id", "job_id"), "stop job id", created);
       await bringToRunning(String(ctx.stopJobId));
     },
-    args: (ctx) => ({ job_id: ctx.stopJobId }),
+    args: (ctx) => ({ job_id: ctx.stopJobId ?? ctx.jobId }),
   },
   cancel_instance: { confirm: true, args: (ctx) => ({ job_id: ctx.jobId }) },
   terminate_instance: { confirm: true, args: (ctx) => ({ job_id: ctx.trainJobId }) },
@@ -1034,7 +1035,7 @@ describe.runIf(enabled)("live rehearsal of every published tool", () => {
           const ids = requiredIds(tool);
           if (!ids.length) return;
           const args = previewArgs(tool);
-          for (const key of ids) args[key] = `missing-${marker}`;
+          for (const key of ids) args[key] = key === "plan_id" ? randomUUID() : `missing-${marker}`;
           await refused(client, tool, args, new RegExp(`${NOT_FOUND.source}|-32602|invalid`, "i"));
         }),
         60_000,

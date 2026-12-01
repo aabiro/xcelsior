@@ -397,7 +397,7 @@ describe.runIf(enabled)("§26.4 real MCP + API + PostgreSQL + Redis", () => {
     const traceChain = fixture("trace-chain", worker.job_id);
     expect(traceChain.ok, JSON.stringify(traceChain)).toBe(true);
 
-    // 9. Endpoint creation uses approval; invocation itself stays low-friction.
+    // 9. Endpoint creation and the bounded invocation use independent approvals.
     const endpointPlan = await call(clientA, "create_serverless_endpoint", {
       name: `${marker}-endpoint`,
       model_ref: "test/model",
@@ -434,13 +434,26 @@ describe.runIf(enabled)("§26.4 real MCP + API + PostgreSQL + Redis", () => {
     const invocationPreview = await call(clientA, "run_serverless_job", serverlessArgs);
     expect(invocationPreview.preview).toBe(true);
     expect(JSON.stringify(invocationPreview)).not.toMatch(/sjob-/);
-    const invocation = await call(clientA, "run_serverless_job", { ...serverlessArgs, confirm: true });
+    const executeInvocation = { plan_id: invocationPreview.plan_id, confirm: true };
+    const unapproved = await call(clientA, "run_serverless_job", executeInvocation);
+    expect(unapproved.code).toBe("approval_required");
+    await approve(invocationPreview.plan_id);
+    const invocation = await call(clientA, "run_serverless_job", executeInvocation);
     expect(invocation.error).toBeUndefined();
     expect(JSON.stringify(invocation)).toMatch(/sjob-|IN_QUEUE|enqueued/i);
     expect(invocation.approval_required).not.toBe(true);
-    const invocationReplay = await call(clientBlue, "run_serverless_job", { ...serverlessArgs, confirm: true });
+    const invocationReplay = await call(clientBlue, "run_serverless_job", executeInvocation);
     expect(invocationReplay.id).toMatch(/^sjob-/);
     expect(invocationReplay.id).toBe(invocation.id);
+    expect(invocation.endpoint_id).not.toBe(serverlessArgs.endpoint_id);
+    const queued = await call(clientBlue, "get_serverless_job_status", {
+      endpoint_id: invocation.endpoint_id, job_id: invocation.id,
+    });
+    expect(queued.billing).toMatchObject({
+      approved_max_micros: invocation.approved_max_micros,
+      charged_micros: 0,
+      settlement_pending: true,
+    });
 
     // 10. Wrong scope and cross-tenant resource ids are both denied.
     const readOnlyToken = await createMachineToken(

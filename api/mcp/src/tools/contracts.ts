@@ -200,10 +200,7 @@ const TOOL_POLICY: Record<ToolName, ToolPolicy> = {
   list_serverless_endpoints: { readOnly: true, destructive: false, audience: "customer" },
   create_serverless_endpoint: { readOnly: false, destructive: true, audience: "customer", idempotency: "keyed", version: "2.1.0" },
   should_i_run_pel_job: { readOnly: true, destructive: false, audience: "customer" },
-  // A resubmitted inference job is a new job, so replaying the call is not a
-  // no-op and must not be advertised as one. It was the only tool declaring
-  // this; six others were relying on a default that claimed the opposite.
-  run_serverless_job: { readOnly: false, destructive: true, audience: "customer", idempotency: "none", version: "3.0.0" },
+  run_serverless_job: { readOnly: false, destructive: true, audience: "customer", idempotency: "keyed", version: "4.0.0" },
   get_serverless_job_status: { readOnly: true, destructive: false, audience: "customer" },
   get_serverless_endpoint: { readOnly: true, destructive: false, audience: "customer" },
   get_serverless_endpoint_health: { readOnly: true, destructive: false, audience: "customer" },

@@ -6,6 +6,7 @@ import logging
 import math
 import os
 import re
+import threading
 import time
 import uuid
 from dataclasses import dataclass
@@ -20,6 +21,7 @@ from serverless.autoscaler import (
     workers_to_mark_draining,
     workers_to_reap,
 )
+from serverless.billing_authority import remaining_endpoint_budget_micros
 from serverless.cache import (
     attach_cache_to_endpoint_spec,
     replicate_cache_volumes,
@@ -110,6 +112,7 @@ def _preset_startup_command(
     *,
     launch_ref: str | None = None,
     http_port: int = 8080,
+    model_revision: str = "main",
 ) -> str:
     launch = (launch_ref or model_ref).strip()
     if managed_engine == "tgi":
@@ -122,12 +125,15 @@ def _preset_startup_command(
 
     task = model_task(model_ref)
     bind = f"--host 0.0.0.0 --port {int(http_port)}"
+    model_arg = f"--model {launch}"
+    if model_revision != "main":
+        model_arg += f" --revision {model_revision}"
     if task == "embed":
-        return f"--model {launch} --task embed {bind}"
+        return f"{model_arg} --task embed {bind}"
     if task == "rerank":
-        return f"--model {launch} --task score {bind}"
+        return f"{model_arg} --task score {bind}"
     cmd = (
-        f"--model {launch} --max-model-len 4096 "
+        f"{model_arg} --max-model-len 4096 "
         f"--chat-template-content-format openai --enable-prefix-caching {bind}"
     )
     if lora_adapters:
@@ -138,7 +144,7 @@ def _preset_startup_command(
         cmd += f" --enable-lora --max-loras {len(lora_adapters)} --lora-modules {modules}"
     from serverless.speculative_gate import speculative_startup_flags
 
-    spec_flags = speculative_startup_flags(model_ref)
+    spec_flags = speculative_startup_flags(model_ref) if model_revision == "main" else []
     if spec_flags:
         cmd += " " + " ".join(spec_flags)
     return cmd
@@ -179,6 +185,7 @@ class ServerlessService:
     def __init__(self, repo: ServerlessRepo | None = None):
         self.repo = repo or ServerlessRepo()
         self.dispatcher = ServerlessDispatcher(self.repo)
+        self._managed_run_slots = threading.BoundedSemaphore(8)
 
     # ── Wallet / validation ───────────────────────────────────────────
 
@@ -209,6 +216,19 @@ class ServerlessService:
         if spec.mode == "preset" and spec.managed_engine not in ALLOWED_MANAGED_ENGINES:
             raise ValueError(
                 f"managed_engine must be one of: {', '.join(sorted(ALLOWED_MANAGED_ENGINES))}"
+            )
+        if spec.model_revision != "main" and (
+            spec.mode != "preset"
+            or spec.managed_engine != "vllm"
+            or spec.startup_command
+            or spec.lora_adapters
+            or not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", spec.model_ref)
+            or not re.fullmatch(r"[0-9a-f]{40}", spec.model_revision)
+            or not re.fullmatch(r"vllm/vllm-openai@sha256:[0-9a-f]{64}", spec.image_ref)
+        ):
+            raise ValueError(
+                "A pinned model requires a Hugging Face commit and a vLLM image digest "
+                "with the managed startup command and no adapters"
             )
         if spec.mode == "custom" and not spec.image_ref:
             if (spec.source_type or "").strip().lower() != "github" or not (
@@ -302,18 +322,22 @@ class ServerlessService:
         if spec.mode == "preset" and not spec.startup_command:
             from serverless.registry_models import ensure_preset_model_local
 
-            resolved = ensure_preset_model_local(spec.model_ref)
-            if resolved.local_path:
-                spec.env.setdefault("XCELSIOR_MODEL_HF_REF", spec.model_ref)
-                spec.env["XCELSIOR_MODEL_LOCAL_PATH"] = resolved.local_path
-                if resolved.registry_id:
-                    spec.env["XCELSIOR_REGISTRY_MODEL_ID"] = resolved.registry_id
+            launch_ref = spec.model_ref
+            if spec.model_revision == "main":
+                resolved = ensure_preset_model_local(spec.model_ref)
+                launch_ref = resolved.launch_ref
+                if resolved.local_path:
+                    spec.env.setdefault("XCELSIOR_MODEL_HF_REF", spec.model_ref)
+                    spec.env["XCELSIOR_MODEL_LOCAL_PATH"] = resolved.local_path
+                    if resolved.registry_id:
+                        spec.env["XCELSIOR_REGISTRY_MODEL_ID"] = resolved.registry_id
             spec.startup_command = _preset_startup_command(
                 spec.managed_engine,
                 spec.model_ref,
                 spec.lora_adapters,
-                launch_ref=resolved.launch_ref,
+                launch_ref=launch_ref,
                 http_port=spec.http_port,
+                model_revision=spec.model_revision,
             )
         if spec.mode == "preset" and spec.managed_engine == "vllm":
             spec.env.setdefault("HF_HOME", "/xcelsior-cache/huggingface")
@@ -416,6 +440,8 @@ class ServerlessService:
         if not ep:
             return None
         if billable:
+            if remaining_endpoint_budget_micros(ep) == 0:
+                return None
             self.wallet_preflight(str(ep["owner_id"]))
 
         image = str(ep.get("image_ref") or DEFAULT_VLLM_IMAGE)
@@ -512,6 +538,8 @@ class ServerlessService:
         ep = self.repo.get_endpoint(endpoint_id)
         if not ep:
             return {"endpoint_id": endpoint_id, "state": "not_found", "workers": []}
+        if billable and remaining_endpoint_budget_micros(ep) == 0:
+            return {"endpoint_id": endpoint_id, "state": "budget_exhausted", "workers": []}
 
         max_workers = max(1, int(ep.get("max_workers") or 1))
         max_conc = max(1, int(ep.get("max_concurrency") or 1))
@@ -944,6 +972,24 @@ class ServerlessService:
             return {"endpoint_id": endpoint_id, "error": "not_found"}
 
         workers = self.repo.list_workers(endpoint_id)
+        budget_exhausted = remaining_endpoint_budget_micros(ep) == 0
+        run_job = None
+        if ep.get("single_run"):
+            jobs = self.repo.list_jobs(endpoint_id, limit=1)
+            if jobs and jobs[0]["status"] in (JOB_STATUS_QUEUED, JOB_STATUS_IN_PROGRESS):
+                run_job = jobs[0]
+            if budget_exhausted and run_job:
+                self.cancel_inflight_job(
+                    run_job["job_id"], endpoint_id, reason="approved inference budget exhausted"
+                )
+        if budget_exhausted or (ep.get("single_run") and not run_job):
+            stopped = sum(
+                bool(self.deprovision_worker(str(worker["worker_id"]))["requested"])
+                for worker in workers
+                if worker.get("released_at") is None and not worker.get("billing_exempt")
+            )
+            state = "budget_exhausted" if budget_exhausted else "run_finished"
+            return {"endpoint_id": endpoint_id, "state": state, "drained": stopped}
         now = time.time()
         expired_test_workers = 0
         for worker in workers:
@@ -976,7 +1022,13 @@ class ServerlessService:
         active = self.repo.count_active_workers(endpoint_id)
         scaled_up = 0
         while active < desired:
-            provisioned = self.provision_worker(endpoint_id)
+            try:
+                provisioned = self.provision_worker(endpoint_id)
+            except WalletPreflightError as exc:
+                if not run_job:
+                    raise
+                self.fail_job_without_worker(run_job["job_id"], error=exc.message)
+                break
             if not provisioned:
                 break
             scaled_up += 1
@@ -1025,7 +1077,10 @@ class ServerlessService:
             if w.get("state") == WORKER_STATE_BOOTING:
                 self._maybe_prepull_worker(w, ep)
 
-        dispatched = self.dispatcher.dispatch_for_endpoint(ep)
+        if ep.get("single_run"):
+            dispatch = self._dispatch_managed_run(ep) if ep.get("mode") == "preset" else None
+        else:
+            dispatch = self.dispatcher.dispatch_for_endpoint(ep)
         if scaled_up > 0 or reaped > 0 or drained > 0:
             self._broadcast(
                 "serverless_worker.scaled",
@@ -1056,8 +1111,81 @@ class ServerlessService:
             "expired_test_workers": expired_test_workers,
             "scale_down_desired_workers": scale_down_desired,
             "scale_down_cooldown": cooldown_active,
-            "dispatched_job": dispatched.get("job_id") if dispatched else None,
+            "dispatched_job": dispatch.get("job_id") if dispatch else None,
         }
+
+    def _dispatch_managed_run(self, endpoint: dict) -> dict | None:
+        # Claim only once a local slot is available. Terminal callbacks and
+        # timeout/release recovery still use the ordinary queue state machine.
+        if not self._managed_run_slots.acquire(blocking=False):
+            return None
+        try:
+            job = self.dispatcher.dispatch_for_endpoint(endpoint)
+            if not job:
+                self._managed_run_slots.release()
+                return None
+            worker = threading.Thread(
+                target=self._execute_managed_run, args=(endpoint, job), daemon=True
+            )
+            worker.start()
+            return job
+        except Exception:
+            self._managed_run_slots.release()
+            raise
+
+    def _execute_managed_run(self, endpoint: dict, job: dict) -> None:
+        from serverless.job_plans import managed_request
+        from serverless.openai_proxy import (
+            OpenAIProxyError,
+            extract_usage_from_response,
+            proxy_request,
+        )
+
+        worker_id, job_id = str(job["worker_id"]), str(job["job_id"])
+        try:
+            try:
+                row = self.repo.get_worker_job_row(worker_id)
+                if (
+                    not row
+                    or row.get("released_at") is not None
+                    or row.get("state") not in (WORKER_STATE_READY, WORKER_STATE_IDLE)
+                    or not row.get("host_id")
+                    or not row.get("attempt_id")
+                    or not row.get("lease_active")
+                    or row.get("host_id") != row.get("scheduler_host_id")
+                    or row.get("attempt_id") != row.get("scheduler_attempt_id")
+                ):
+                    raise OpenAIProxyError(503, "worker_unreachable", "worker lost its placement")
+                route, payload = managed_request(endpoint, job["payload"])
+                response = proxy_request(
+                    row,
+                    endpoint,
+                    route,
+                    json_body=payload,
+                    timeout_sec=float(endpoint["request_timeout_sec"]),
+                )
+                if response.status_code >= 400:
+                    raise OpenAIProxyError(
+                        response.status_code, "inference_failed", "worker rejected the request"
+                    )
+                output = response.json()
+                if not isinstance(output, dict):
+                    raise ValueError("invalid model response")
+                usage = extract_usage_from_response(output)
+            except Exception as exc:
+                log.warning("Managed inference failed for %s (%s)", job_id, type(exc).__name__)
+                self.worker_complete_job(worker_id, job_id, error="managed inference failed")
+                return
+            self.worker_complete_job(
+                worker_id,
+                job_id,
+                output=output,
+                input_tokens=usage.get("input_tokens", 0),
+                output_tokens=usage.get("output_tokens", 0),
+                cached_tokens=usage.get("cached_tokens", 0),
+            )
+        finally:
+            self._managed_run_slots.release()
 
     def _endpoint_needs_workers(self, ep: dict) -> bool:
         endpoint_id = str(ep["endpoint_id"])

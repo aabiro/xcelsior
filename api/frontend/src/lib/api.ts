@@ -127,12 +127,14 @@ export interface LaunchPlanApprovalView {
     version: number;
     required_scopes: string[];
     canonical_spec: Record<string, unknown>;
+    inference_request?: { input: Record<string, unknown>; webhook_url: string | null };
     job_id?: string | null;
   };
 }
 
-export function fetchLaunchPlan(planId: string): Promise<LaunchPlanApprovalView> {
-  return apiFetch(`/api/v1/launch-plans/${encodeURIComponent(planId)}`);
+export function fetchLaunchPlan(planId: string, reviewInput = false): Promise<LaunchPlanApprovalView> {
+  const review = reviewInput ? "?review_input=true" : "";
+  return apiFetch(`/api/v1/launch-plans/${encodeURIComponent(planId)}${review}`);
 }
 
 /**

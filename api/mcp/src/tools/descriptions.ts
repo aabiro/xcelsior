@@ -352,6 +352,7 @@ const DESCRIPTIONS: Record<ToolName, string> = {
   list_serverless_endpoints:
     "List the account's serverless inference endpoints and their state. Use to find an endpoint_id " +
     "or set include_presets:true to discover models offered for endpoint creation with their published token rates. " +
+    "For the GPU-time rate of a capped invocation, preview run_serverless_job. " +
     "Read-only and free.",
 
   create_serverless_endpoint:
@@ -372,12 +373,11 @@ const DESCRIPTIONS: Record<ToolName, string> = {
     "and free; it never deploys an endpoint or invokes one.",
 
   run_serverless_job:
-    "Enqueue an asynchronous inference job on an existing serverless endpoint and return a job " +
-    "handle. Use when the user wants inference from a model already deployed; create the " +
-    "endpoint first if there is none. Billing follows the endpoint's rates. Supply a new UUID " +
-    "as idempotency_key for each intended job, and reuse that UUID and the original inputs if " +
-    "the result of the submission is unknown. Do not retry without the key; an unkeyed retry can create a second billable job. " +
-    "Call it with confirm:false (the default) first to preview the endpoint. After confirming with the user, call again with confirm:true to submit the job.",
+    "Use to preview and enqueue one paid inference job from an existing endpoint. Supply its " +
+    "endpoint_id and exact input. The preview gives the GPU-time rate, maximum cost, and a dashboard " +
+    "approval link. After approval, pass plan_id with confirm:true. Reuse that same plan_id " +
+    "to recover the original submission after a timeout. Poll get_serverless_job_status with " +
+    "the endpoint_id and job id returned by execution to retrieve the result and charges.",
 
   get_serverless_endpoint:
     "Get one serverless endpoint by id: its model, scaling settings, status and URL. Use when you " +

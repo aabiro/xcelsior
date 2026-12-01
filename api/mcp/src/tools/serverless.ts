@@ -61,6 +61,8 @@ export function registerServerlessTools(
       inputSchema: z.object({
         name: z.string().min(1).max(128),
         model_ref: z.string().describe("HuggingFace model id or image ref"),
+        model_revision: z.string().regex(/^[0-9a-f]{40}$/).optional().describe("Pin the Hugging Face model to this commit. Supply a pinned vLLM image with it."),
+        image_ref: z.string().regex(/^vllm\/vllm-openai@sha256:[0-9a-f]{64}$/).optional().describe("Pinned vLLM image digest for a model revision."),
         gpu_tier: z.string().default("RTX 4090"),
         gpu_count: z.number().int().min(1).max(8).default(1),
         region: z.string().default("").describe("Omit for any region"),
@@ -133,47 +135,37 @@ export function registerServerlessTools(
     "run_serverless_job",
     {
       inputSchema: z.object({
-        endpoint_id: z.string(),
+        endpoint_id: z.string().optional().describe("Source endpoint for the preview."),
         input: z.record(z.string(), z.unknown()).default({}),
         webhook: z.string().url().optional(),
-        idempotency_key: z.string().uuid().optional().describe("Stable request UUID. Reuse the same key and exact inputs when retrying the same job."),
-        confirm: z.boolean().default(false).describe("false (the default) previews and changes nothing; true acts"),
+        max_cost_micros: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
+        idempotency_key: z.string().uuid().optional().describe("Stable UUID for retries of this preview."),
+        plan_id: z.string().uuid().optional().describe("Approved invocation plan to execute."),
+        confirm: z.boolean().default(false),
       }),
-      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     },
-    async ({ endpoint_id, input, webhook, idempotency_key, confirm }) => {
+    async ({ endpoint_id, input, webhook, max_cost_micros, idempotency_key, plan_id, confirm }) => {
       const denied = scopeDenied("run_serverless_job", user);
       if (denied) return denied;
-      if (!confirm) {
-        const target = await readPreviewTarget(
-          () => client.get(`/api/v2/serverless/endpoints/${encodeURIComponent(endpoint_id)}`),
-          `endpoint ${endpoint_id}`,
-          "list_serverless_endpoints",
-        );
-        if (!target.found) return target.result;
-        const endpoint = (target.value.endpoint ?? target.value) as Record<string, unknown>;
-        return jsonText({
-          ok: true,
-          preview: true,
-          endpoint_id,
-          name: endpoint.name ?? null,
-          status: endpoint.status ?? null,
-          message:
-            `Would run one job on ${endpoint.name ?? endpoint_id} (${endpoint.status ?? "status unknown"}), ` +
-            "billed for the work it does. Nothing has run. Call again with confirm:true.",
-        });
-      }
       try {
-        const body: Record<string, unknown> = { input };
-        if (webhook) body.webhook = webhook;
-        const data = await client.post(
-          `/v1/serverless/${encodeURIComponent(endpoint_id)}/run`,
-          body,
+        if (confirm && plan_id) {
+          return jsonText(await client.post(
+            `/api/v1/serverless/job-plans/${encodeURIComponent(plan_id)}/execute`,
+            {},
+            { idempotencyKey: plan_id, retry: "idempotent" },
+          ));
+        }
+        if (!endpoint_id) {
+          return jsonText({ ok: false, code: "endpoint_required", error: "Choose an endpoint to preview the job." });
+        }
+        return jsonText(await client.post(
+          "/api/v1/serverless/job-plans",
+          { endpoint_id, input, webhook, max_cost_micros },
           { idempotencyKey: idempotency_key, retry: idempotency_key ? "idempotent" : "none" },
-        );
-        return jsonText(data);
+        ));
       } catch (e) {
-        return jsonText({ error: formatApiError(e) });
+        return jsonText(apiProblem(e));
       }
     },
   );
