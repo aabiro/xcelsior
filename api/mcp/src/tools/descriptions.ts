@@ -374,10 +374,10 @@ const DESCRIPTIONS: Record<ToolName, string> = {
   run_serverless_job:
     "Enqueue an asynchronous inference job on an existing serverless endpoint and return a job " +
     "handle. Use when the user wants inference from a model already deployed; create the " +
-    "endpoint first if there is none. Bills per million tokens processed. Not idempotent — " +
-    "calling it twice enqueues two jobs and bills for both, so do not retry a call whose outcome " +
-    "you did not see." +
-    " Call it with confirm:false (the default) first: that previews the endpoint the job would run on, and runs nothing, and changes nothing. Then call again with confirm:true to act.",
+    "endpoint first if there is none. Billing follows the endpoint's rates. Supply a new UUID " +
+    "as idempotency_key for each intended job, and reuse that UUID and the original inputs if " +
+    "the result of the submission is unknown. Do not retry without the key; an unkeyed retry can create a second billable job. " +
+    "Call it with confirm:false (the default) first to preview the endpoint. After confirming with the user, call again with confirm:true to submit the job.",
 
   get_serverless_endpoint:
     "Get one serverless endpoint by id: its model, scaling settings, status and URL. Use when you " +

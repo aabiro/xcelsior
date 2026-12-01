@@ -2179,6 +2179,10 @@
           "type": "string",
           "optional": true
         },
+        "idempotency_key": {
+          "type": "string",
+          "optional": true
+        },
         "confirm": {
           "type": "boolean",
           "optional": true
