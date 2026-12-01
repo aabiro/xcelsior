@@ -29,8 +29,9 @@ So the exposure is closed in two independent places.
 ## 1. Fork code cannot reach the runner
 
 Every workflow that targets this runner (`runs-on: [self-hosted, sandboxed]`:
-`gates-sandboxed.yml`, `frontend-sandboxed.yml`, `wizard-sandboxed.yml` and the
-`test` job in `mcp.yml`) triggers on **`push` only**. Pushing a branch to this
+`gates-sandboxed.yml`, `wizard-sandboxed.yml`, `codeql.yml` and the `test` job
+in `mcp.yml`) triggers on **`push` only**, besides manual dispatch and
+CodeQL's weekly schedule, which nobody outside the repository can start. Pushing a branch to this
 repository requires write access; a fork cannot do it. None has a
 `pull_request` or `pull_request_target` trigger.
 
@@ -60,12 +61,9 @@ into the host.
 The runner has no database and no docker socket, so it runs only what needs
 neither:
 
-- Python: `ruff`, `black --check`, the pyright gate, and the pure-parse gates
-  (migration ledger, runtime-DDL guard, env wiring, source tree, schema and
-  migration-lock discipline, SQL-injection guard, workflow pinning and the rest
-  listed in `gates-sandboxed.yml`).
-- Frontend (`frontend-sandboxed.yml`): i18n check, lint, `tsc --noEmit`, unit
-  tests.
+- Python: the pure-parse gates (migration ledger, runtime-DDL guard, env
+  wiring, source tree, schema and migration-lock discipline, SQL-injection
+  guard, workflow pinning and the rest listed in `gates-sandboxed.yml`).
 - MCP server (`mcp.yml`, job `test`): typecheck, API contract check, tests,
   `npm audit`, build.
 - Setup wizard (`wizard-sandboxed.yml`): build and tests.
@@ -74,13 +72,23 @@ The Node suites depend on one setting in the image: `npm_config_cache` points
 at the writable `~/.cache` volume. npm's default, `~/.npm`, is on the read-only
 root, and every `npm ci` failed with a bare `npm error enoent` until it moved.
 
-**Not run:** the DB-backed suite, the compose check, image builds and scans,
-`next build` and the Playwright smoke tests, the desktop app's Rust build, and
-every live gate. `gates-sandboxed.yml` writes that list into its job summary on
-every run, because a partial gate that reads as a full one is the defect this
-whole review sequence has been about.
+**Not run here:** ruff, black and the pyright gate, the DB-backed suite, the
+compose check, image builds and scans, the frontend's checks, `next build` and
+the Playwright smoke tests, the desktop app's Rust build, and every live gate.
+`gates-sandboxed.yml` writes that list into its job summary on every run,
+because a partial gate that reads as a full one is the defect this whole review
+sequence has been about.
 
-`./run-tests.sh` locally remains the only thing that has ever run the whole suite.
+All of those except the live gates run on hosted runners (`ci.yml`,
+`frontend.yml`, `mcp.yml`, `desktop.yml`). Python lint and the frontend checks
+ran here too while hosted Actions was locked; those copies were removed on
+2026-12-01 so each check has one home. Hosted runners see pushes to main and
+pull requests, so a branch pushed without a pull request gets only what runs
+here.
+
+Until `ci.yml`'s `test` job has a Stripe catalog ("What hosted CI cannot pass
+yet", below), `./run-tests.sh` locally remains the only thing that runs the
+whole suite.
 
 ## Using it
 

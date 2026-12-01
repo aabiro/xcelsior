@@ -1,9 +1,14 @@
 name: Gates (sandboxed runner)
 
-# The Python gates (lint, format, pyright, the pure-parse contracts), on a
-# self-hosted runner that holds no credentials. The frontend, MCP and wizard
-# suites run on the same runner from their own workflows, each push-only for the
-# reason below: frontend-sandboxed.yml, mcp.yml, wizard-sandboxed.yml.
+# The pure-parse Python gates, on a self-hosted runner that holds no
+# credentials. The MCP tests and the setup wizard run on the same runner from
+# their own workflows, each push-only for the reason below: mcp.yml,
+# wizard-sandboxed.yml.
+#
+# Ruff, black and the pyright gate are not here: `ci.yml` runs them on hosted
+# runners (`lint`, `typecheck`). This file ran copies of them while hosted Actions
+# was billing-locked (about 2026-07-21 to 2026-12-01), and they were removed when
+# it came back, so each check has one home.
 #
 # ── Why there is no `pull_request` trigger ─────────────────────────────────────
 # This repository is **public**. On a public repository, a `pull_request` trigger
@@ -36,73 +41,6 @@ permissions:
   contents: read
 
 jobs:
-  lint:
-    name: Python lint
-    runs-on: [self-hosted, sandboxed]
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-      - name: Restore locked dependency downloads
-        id: uv-cache
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: ~/.cache/uv
-          key: uv-${{ runner.os }}-${{ runner.arch }}-py312-${{ hashFiles('uv.lock') }}
-      - run: uv sync --frozen
-      - name: Save successful dependency installation
-        if: steps.uv-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: ~/.cache/uv
-          key: ${{ steps.uv-cache.outputs.cache-primary-key }}
-      - run: .venv/bin/ruff check .
-
-  format:
-    # The same directories as ci.yml's black check, which is hosted and skipped.
-    name: Python format (black)
-    runs-on: [self-hosted, sandboxed]
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-      - name: Restore locked dependency downloads
-        id: uv-cache
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: ~/.cache/uv
-          key: uv-${{ runner.os }}-${{ runner.arch }}-py312-${{ hashFiles('uv.lock') }}
-      - run: uv sync --frozen
-      - run: .venv/bin/black --check archive/ billing/ workers/ auth/ hosts/ privacy/ api/ core/ tests/
-
-  typecheck:
-    # ci.yml's pyright job, which is hosted and skipped. The gate shells out to
-    # the venv's `pyright`, which runs on Node. setup-node puts a pinned one on
-    # PATH, which pyright uses as is. Without it, pyright asks `nodeenv` for the
-    # latest Node, and that failed on the first run here: nodejs.org listed
-    # 27.0.0-alpha as latest and nodeenv crashed parsing "0-alpha".
-    name: Python types (pyright gate)
-    runs-on: [self-hosted, sandboxed]
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: "22"
-      - name: Restore locked dependency downloads
-        id: uv-cache
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: ~/.cache/uv
-          key: uv-${{ runner.os }}-${{ runner.arch }}-py312-${{ hashFiles('uv.lock') }}
-      - run: uv sync --frozen
-      - name: Wrong-call / wrong-arg gate (pyright)
-        run: PATH="$PWD/.venv/bin:$PATH" .venv/bin/python api/scripts/pyright_gate.py
-
   static:
     name: static gates (no database, no credentials)
     runs-on: [self-hosted, sandboxed]
@@ -209,9 +147,9 @@ jobs:
           {
             echo "### Sandboxed gates"
             echo
-            echo "This job ran the pure-parse gates. Python lint, black and pyright are"
-            echo "separate jobs in this workflow; the frontend, MCP and wizard suites run"
-            echo "on this runner from their own workflows when their files change."
+            echo "This job ran the pure-parse gates. Python lint, black and pyright run"
+            echo "on hosted runners in ci.yml; the MCP tests and the setup wizard run on"
+            echo "this runner from their own workflows when their files change."
             echo
             echo "**Not run here:** the DB-backed suite, the compose check, image builds"
             echo "and scans, the desktop app's Rust build, and every live gate."

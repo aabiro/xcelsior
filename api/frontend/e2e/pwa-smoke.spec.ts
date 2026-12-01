@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { SITE_ASSETS } from "../src/lib/brand-assets";
 
 async function waitForActiveServiceWorker(page: Page) {
   await page.waitForFunction(async () => {
@@ -31,12 +32,17 @@ test("desktop PWA exposes manifest metadata and registers the service worker", a
       expect.objectContaining({ url: "/dashboard/billing" }),
     ]),
   );
-  expect(
-    manifest.icons.some(
-      (icon: { src?: string; purpose?: string }) =>
-        icon.src === "/xcelsior_icon_192x192.png" && icon.purpose === "maskable",
-    ),
-  ).toBe(true);
+  // The path comes from the same module as the manifest, so a moved asset
+  // cannot leave this test behind; fetching it proves the manifest does not
+  // point an installer at a 404.
+  const maskable = manifest.icons.find(
+    (icon: { src?: string; purpose?: string }) =>
+      icon.src === SITE_ASSETS.iconMaskable512 && icon.purpose === "maskable",
+  );
+  expect(maskable, "the manifest lists the maskable 512px icon").toBeTruthy();
+  const iconResponse = await request.get(maskable.src);
+  expect(iconResponse.ok(), `${maskable.src} is served`).toBeTruthy();
+  expect(iconResponse.headers()["content-type"]).toContain("image/png");
 
   await page.goto("/");
   const controlledPage = await createControlledPage(page);
