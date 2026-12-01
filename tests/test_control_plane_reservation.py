@@ -69,6 +69,7 @@ def _mkjob(fleet, *, num_gpus=1, preferred_host_id=None, owner=None, admission_f
         "gpu_model": job_id,
     }
     payload.update(admission_fields or {})
+    pricing_mode = payload.pop("pricing_mode", "on_demand")
     if preferred_host_id:
         payload["preferred_host_id"] = preferred_host_id
     if owner:
@@ -76,9 +77,9 @@ def _mkjob(fleet, *, num_gpus=1, preferred_host_id=None, owner=None, admission_f
     with _pool.connection() as conn:
         conn.execute(
             """INSERT INTO jobs (job_id, status, priority, submitted_at, payload,
-                                 phase, desired_state, queued_at, effective_priority)
-               VALUES (%s, 'queued', 0, %s, %s, 'pending', 'running', now(), 0)""",
-            (job_id, time.time(), json.dumps(payload)),
+                                 phase, desired_state, queued_at, effective_priority, pricing_mode)
+               VALUES (%s, 'queued', 0, %s, %s, 'pending', 'running', now(), 0, %s)""",
+            (job_id, time.time(), json.dumps(payload), pricing_mode),
         )
         admit_fixture_job(conn, job_id)
         fleet["jobs"].append(job_id)
