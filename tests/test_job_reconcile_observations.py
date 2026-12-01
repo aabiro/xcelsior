@@ -58,7 +58,8 @@ def placed(request):
         )
         fixture_submitted_at = time.time()
         conn.execute(
-            """INSERT INTO jobs (job_id, status, priority, submitted_at, payload, phase, desired_state, effective_priority, queued_at) VALUES (%s, 'queued', 0, %s, %s, 'pending', 'running', 0, to_timestamp(%s))""",
+            """INSERT INTO jobs (job_id, status, priority, submitted_at, payload, phase, desired_state, effective_priority, queued_at, pricing_mode)
+               VALUES (%s, 'queued', 0, %s, %s, 'pending', 'running', 0, to_timestamp(%s), %s)""",
             (
                 job_id,
                 fixture_submitted_at,
@@ -71,10 +72,15 @@ def placed(request):
                         "gpu_model": model,
                         "num_gpus": 1,
                         "vram_needed_gb": 8,
-                        **{k: v for k, v in inputs.items() if k != "cost_per_hour"},
+                        **{
+                            k: v
+                            for k, v in inputs.items()
+                            if k not in ("cost_per_hour", "pricing_mode")
+                        },
                     }
                 ),
                 fixture_submitted_at,
+                inputs.get("pricing_mode", "on_demand"),
             ),
         )
         if billable:

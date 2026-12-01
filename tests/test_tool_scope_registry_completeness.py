@@ -301,7 +301,8 @@ def _registered_tool_names() -> set[str]:
 #: history, reputation, job success) is one read model, and an agent comparing
 #: two hosts needs it per host. Customer tool under `marketplace:read`,
 #: read-only, so the customer profile publishes 91.
-EXPECTED_TOOL_TOTAL = 106
+#: **107** with `stop_instance` (2026-11-27). The customer profile publishes 86.
+EXPECTED_TOOL_TOTAL = 107
 
 #: The customer profile is what `mcp.xcelsior.ca/mcp` serves and what a
 #: directory lists. It is the total minus two exclusions, and the decomposition

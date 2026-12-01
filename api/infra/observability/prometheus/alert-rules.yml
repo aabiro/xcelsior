@@ -436,6 +436,7 @@ groups:
           owner: platform
         annotations:
           summary: The restore drill exceeded its recovery-time target
+          description: Check the latest restore drill duration and identify the slowest restore or verification step.
           runbook_url: https://github.com/aabiro/xcelsior/blob/main/api/infra/observability/RUNBOOK.md#backup-and-restore-freshness
 
       - alert: XcelsiorRestoreDrillFailedSinceLastSuccess
