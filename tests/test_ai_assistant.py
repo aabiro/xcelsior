@@ -311,6 +311,11 @@ class TestSystemPrompt:
         assert "@latest" not in prompt
         assert "authoritative worker verification" in prompt
 
+    def test_the_assistant_sends_people_to_the_one_support_address(self):
+        # partners@ was named only here; every other surface says support@.
+        for role in ("provider", "user"):
+            assert "partners@xcelsior.ca" not in build_ai_system_prompt(_user(role))
+
     def test_renter_wizard_instructions(self):
         prompt = build_ai_system_prompt(_user("user"))
         assert "RENTER ONBOARDING WIZARD" in prompt

@@ -2947,7 +2947,7 @@ THE THREE TIERS EXPLAINED:
 
 **Dedicated tier — +40% earnings premium**
 - Requirement: air-gapped or dedicated-hardware setup, no shared infrastructure, physical access controls
-- Must be pre-approved by Xcelsior — contact partners@xcelsior.ca
+- Must be pre-approved by Xcelsior — contact support@xcelsior.ca
 - Renters see: "🛡 Dedicated" badge — used by government/healthcare/finance workloads
 - Cannot be self-assigned via wizard
 
@@ -3139,7 +3139,7 @@ WHEN BROWSE FAILED OR RETURNED NO RESULTS:
   - Call `search_marketplace` with broader criteria to find alternatives.
 
 IF MARKETPLACE LOOKS UNHEALTHY:
-- Few listings total: platform may be experiencing high demand. Mention launch dates for new hardware from Xcelsior newsletter (partners@xcelsior.ca for dedicated).
+- Few listings total: platform may be experiencing high demand. Mention launch dates for new hardware from Xcelsior newsletter (support@xcelsior.ca for dedicated).
 - All listings offline: worker outage — contact support@xcelsior.ca
 
 Always offer to help them pick from whatever is available."""
