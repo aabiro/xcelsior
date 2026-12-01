@@ -96,11 +96,12 @@ services:
 
   agent-gateway:
     image: envoyproxy/envoy:v1.32-latest
-    # Render the shared secret in at start; it is never written to git.
+    # Render the shared secret in at start; it is never written to git. The
+    # image has perl but no envsubst (api/infra/envoy/render-config.pl).
     entrypoint: ["/bin/sh", "-c"]
     command:
       - >-
-        envsubst < /etc/envoy/agent-gateway.yaml > /tmp/envoy.yaml &&
+        perl /etc/envoy/render-config.pl < /etc/envoy/agent-gateway.yaml > /tmp/envoy.yaml &&
         exec /usr/local/bin/envoy -c /tmp/envoy.yaml
     environment:
       XCELSIOR_AGENT_GATEWAY_SECRET: ${XCELSIOR_AGENT_GATEWAY_SECRET:?XCELSIOR_AGENT_GATEWAY_SECRET is required}
@@ -109,6 +110,7 @@ services:
         condition: service_healthy
     volumes:
       - ../envoy/agent-gateway.yaml:/etc/envoy/agent-gateway.yaml:ro
+      - ../envoy/render-config.pl:/etc/envoy/render-config.pl:ro
       - spire-agent-socket:/run/spire/sockets:ro
     network_mode: host
     # The gateway holds no privileges of its own — it terminates TLS and

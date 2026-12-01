@@ -84,7 +84,10 @@ jobs:
         run: npx tsc --noEmit
 
   build:
-    runs-on: ubuntu-latest
+    # Not ubuntu-latest: that became Ubuntu 26.04, and Playwright 1.59 cannot
+    # install Chromium's dependencies there ("Playwright does not support
+    # chromium on ubuntu26.04-x64"). Move this on when Playwright supports it.
+    runs-on: ubuntu-24.04
     # Hosted-runner kill switch: runs while the repository variable
     # HOSTED_ACTIONS is `enabled`. See api/scripts/ci-runner/README.md.
     if: ${{ vars.HOSTED_ACTIONS == 'enabled' }}

@@ -186,6 +186,7 @@ jobs:
                    tests/test_internal_documents_are_not_tracked.py \
                    tests/test_workflow_actions_are_pinned.py \
                    tests/test_outward_jobs_need_their_own_switch.py \
+                   tests/test_agent_gateway_config_renders.py \
                    tests/test_security_policy.py \
                    tests/test_release_tool.py; do
             [ -f "$t" ] && GATES="$GATES $t"

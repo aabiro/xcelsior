@@ -21,7 +21,7 @@
 #
 # Render before use — the entrypoint substitutes ${XCELSIOR_*} from the
 # environment so the shared secret is never committed:
-#   envsubst < agent-gateway.yaml > /etc/envoy/envoy.yaml
+#   perl render-config.pl < agent-gateway.yaml > /tmp/envoy.yaml
 
 node:
   id: xcelsior-agent-gateway
