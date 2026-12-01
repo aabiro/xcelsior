@@ -175,6 +175,44 @@ and each one is an owner decision:
 staging and refuses to run without its secrets, the second builds and uploads
 workflow artifacts.
 
+## What hosted CI cannot pass yet
+
+Found the first time hosted CI ran (2026-12-01). Each is an open decision, not
+a flake, and each job fails with its reason rather than skipping.
+
+**The Stripe catalog.** `billing/stripe_catalog.json` is the suite's price
+oracle: the session fixture in `tests/conftest.py` and the from-empty bootstrap
+import it, and tests read expected prices from it. It is also a gitignored
+export of live Stripe configuration, scrubbed from history on 2026-11-11 and
+kept out by `tests/test_internal_documents_are_not_tracked.py`. A checkout does
+not have it, so `ci.yml`'s `test` job and `mcp.yml`'s `real-stack` job stop at
+their first step until CI is given a catalog. The ways to give it one:
+
+1. A synthetic test catalog: fake Stripe ids, test mode, made by a tracked
+   script and committed. Hermetic and publishes nothing live, but CI then checks
+   the code against invented prices while local runs use the real export.
+2. The real export, encrypted in the repository with `gpg --symmetric` and its
+   passphrase as an Actions secret (GitHub's documented route for secrets over
+   48 KB). CI checks exactly what local runs check; the ciphertext of a scrubbed
+   file is public, and it has to be re-encrypted whenever the catalog changes.
+3. The real export fetched from a private place (a private repository or release
+   asset) with a read-only token kept as a secret. Nothing in this repository;
+   one more credential and one more copy to refresh.
+
+`control-plane` does not price anything, so it opts out explicitly
+(`BOOTSTRAP_SKIP_CATALOG=1`, `XCELSIOR_TEST_SKIP_STRIPE_CATALOG=1`).
+
+**Full-chain migration reversibility.** `control-plane`'s last step downgrades
+head to 053 and back. Two later migrations deliberately keep their tables on
+downgrade, and the foreign keys those tables hold stop earlier downgrades:
+142's `host_observation_sessions` blocks 057 dropping `host_observations`, and
+133's `preemption_plan_victims` blocks the drop of `placement_leases`. Dropping such a
+key by hand lets the chain continue, but re-upgrading does not restore it,
+because 142 creates its table with `IF NOT EXISTS`. Either the gate narrows to
+what its comment promises (054–059 cycling on a fresh database), or those
+downgrades drop and their upgrades re-add the keys. The migration ledger, the
+production-shaped rehearsal and the concurrency gate run before it and pass.
+
 ## When to throw this away
 
 The self-hosted pool can remain in use independently of hosted Actions. Hosted

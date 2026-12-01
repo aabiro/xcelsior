@@ -135,6 +135,17 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+      - name: The Stripe compute catalog is present
+        # billing/stripe_catalog.json is the suite's price oracle and a
+        # gitignored export of live Stripe configuration (scrubbed from history
+        # on 2026-11-11), so a checkout does not have it. Until CI is given a
+        # catalog, stop here with the reason rather than fail every test at
+        # setup. See "What hosted CI cannot pass yet" in api/scripts/ci-runner/README.md.
+        run: |
+          if [ ! -f billing/stripe_catalog.json ]; then
+            echo "::error::billing/stripe_catalog.json is not in the checkout; this job waits on the owner's decision on how CI gets a Stripe catalog (api/scripts/ci-runner/README.md, \"What hosted CI cannot pass yet\")"
+            exit 1
+          fi
       - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
         with:
           enable-cache: true
@@ -153,8 +164,13 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y redis-server
       - name: Bootstrap real PostgreSQL and API
+        # The from-empty bootstrap migrates and imports the Stripe catalog, as
+        # deploy does: the journey launches an instance, and a launch with no
+        # imported price is refused. PYTHONPATH is the image's package path;
+        # without it `api` resolves to the api/ directory, not api/api.py.
         run: |
-          uv run alembic upgrade head
+          bash api/scripts/bootstrap_pg_from_empty.sh
+          export PYTHONPATH="$PWD/archive:$PWD/billing:$PWD/workers:$PWD/auth:$PWD/hosts:$PWD/privacy:$PWD/api:$PWD/core:$PWD"
           uv run uvicorn api:app --host 127.0.0.1 --port 18980 > /tmp/xcelsior-mcp-api.log 2>&1 &
           echo $! > /tmp/xcelsior-mcp-api.pid
           for attempt in $(seq 1 60); do

@@ -548,6 +548,13 @@ def stripe_compute_catalog():
 
     if (os.environ.get("XCELSIOR_DB_BACKEND") or "").lower() not in ("postgres", "dual"):
         return
+    # An explicit opt-out, never a fallback: CI's control-plane job runs only
+    # gates that price nothing (migration chain, backfills, placement
+    # concurrency), on a runner without billing/stripe_catalog.json, the
+    # gitignored live export. Its bootstrap skips the import the same way
+    # (BOOTSTRAP_SKIP_CATALOG). A missing catalog anywhere else still fails here.
+    if os.environ.get("XCELSIOR_TEST_SKIP_STRIPE_CATALOG") == "1":
+        return
     if not postgres_is_reachable():
         return
     from db import _get_pg_pool

@@ -58,11 +58,13 @@ jobs:
           XCELSIOR_AGENT_GATEWAY_SECRET: ci-placeholder
         run: docker compose -f api/infra/spire/docker-compose.spire.yml config -q
       - name: Validate Envoy agent gateway config
+        # Rendered the way docker-compose.spire.yml renders it, inside the
+        # same image, so this checks the entrypoint as well as the config.
         run: |
           docker run --rm -e XCELSIOR_AGENT_GATEWAY_SECRET=ci-placeholder \
             -v "$PWD/api/infra/envoy:/cfg:ro" \
             --entrypoint /bin/sh envoyproxy/envoy:v1.32-latest -c \
-            'envsubst < /cfg/agent-gateway.yaml > /tmp/envoy.yaml &&
+            'perl /cfg/render-config.pl < /cfg/agent-gateway.yaml > /tmp/envoy.yaml &&
              envoy --mode validate -c /tmp/envoy.yaml'
 
   # Blueprint §19.6: supply-chain and image policy. An unprivileged image
@@ -218,6 +220,11 @@ jobs:
       XCELSIOR_POSTGRES_DSN: "postgresql://xcelsior:test@localhost:5432/xcelsior_test"
       XCELSIOR_PG_DSN: "postgresql://xcelsior:test@localhost:5432/xcelsior_test"
       XCELSIOR_BG_TASKS: "false"
+      # These gates price nothing, so they run without the Stripe catalog that
+      # the `test` job waits on: the bootstrap skips its import, and so does the
+      # session fixture in tests/conftest.py. Both are explicit opt-outs.
+      BOOTSTRAP_SKIP_CATALOG: "1"
+      XCELSIOR_TEST_SKIP_STRIPE_CATALOG: "1"
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -241,12 +248,6 @@ jobs:
         env:
           PGPASSWORD: test
         run: bash api/scripts/ci_bootstrap_pg_schema.sh
-      - name: Migration reversibility gate — head → pre-Track-A (053) → head
-        # Exercises that the Track A migrations (054–059) downgrade and
-        # re-upgrade cleanly, so a production rollback can never strand.
-        run: |
-          uv run alembic downgrade 053
-          uv run alembic upgrade head
       # Track B B1.2: from-empty proves the DDL applies; this proves the
       # BACKFILLS survive real rows. Needs CREATE DATABASE, which the CI
       # postgres superuser has (locally the suite falls back to sudo).
@@ -256,6 +257,19 @@ jobs:
         run: uv run pytest tests/test_migration_from_production_snapshot.py -q
       - name: Concurrency gate — 8-replica placement stress
         run: uv run pytest tests/test_control_plane_concurrency.py -q
+      # Last, so the gates above report even when this one fails. As of
+      # 2026-12-01 it does: 142 keeps host_observation_sessions on downgrade
+      # (its fencing evidence), whose foreign key stops 057 dropping
+      # host_observations, and 133's preemption_plan_victims stops
+      # placement_leases going the same way. Whether to narrow this gate to
+      # 054–059 or rework those downgrades is open; see "What hosted CI cannot
+      # pass yet" in api/scripts/ci-runner/README.md.
+      - name: Migration reversibility gate — head → pre-Track-A (053) → head
+        # Exercises that the Track A migrations (054–059) downgrade and
+        # re-upgrade cleanly, so a production rollback can never strand.
+        run: |
+          uv run alembic downgrade 053
+          uv run alembic upgrade head
 
   test:
     runs-on: ubuntu-latest
@@ -295,6 +309,17 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
+      - name: The Stripe compute catalog is present
+        # billing/stripe_catalog.json is the suite's price oracle and a
+        # gitignored export of live Stripe configuration (scrubbed from history
+        # on 2026-11-11), so a checkout does not have it. Until CI is given a
+        # catalog, stop here with the reason rather than fail every test at
+        # setup. See "What hosted CI cannot pass yet" in api/scripts/ci-runner/README.md.
+        run: |
+          if [ ! -f billing/stripe_catalog.json ]; then
+            echo "::error::billing/stripe_catalog.json is not in the checkout; this job waits on the owner's decision on how CI gets a Stripe catalog (api/scripts/ci-runner/README.md, \"What hosted CI cannot pass yet\")"
+            exit 1
+          fi
       - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
         with:
           enable-cache: true
@@ -313,9 +338,19 @@ jobs:
         run: uv run python api/scripts/audit_route_auth.py --guarded --strict
       - name: Optional Stripe key (repository secret)
         # Uses XCELSIOR_STRIPE_SECRET_KEY only — no separate STRIPE_TEST_SECRET_KEY.
+        # The suite calls Stripe with whatever key it gets, so a live key is
+        # refused outright rather than trusted to be a test one.
+        env:
+          KEY: ${{ secrets.XCELSIOR_STRIPE_SECRET_KEY }}
         run: |
-          if [ -n "${{ secrets.XCELSIOR_STRIPE_SECRET_KEY }}" ]; then
-            echo "XCELSIOR_STRIPE_SECRET_KEY=${{ secrets.XCELSIOR_STRIPE_SECRET_KEY }}" >> "$GITHUB_ENV"
+          case "$KEY" in
+            sk_live_*|rk_live_*)
+              echo "::error::the XCELSIOR_STRIPE_SECRET_KEY secret is a live Stripe key; CI takes a test-mode key only"
+              exit 1 ;;
+          esac
+          if [ -n "$KEY" ]; then
+            echo "::add-mask::$KEY"
+            echo "XCELSIOR_STRIPE_SECRET_KEY=$KEY" >> "$GITHUB_ENV"
           fi
       - name: Verify agent signatures present
         run: |
