@@ -117,11 +117,12 @@ export function registerServerlessTools(
         endpoint_id: z.string(),
         input: z.record(z.string(), z.unknown()).default({}),
         webhook: z.string().url().optional(),
+        idempotency_key: z.string().uuid().optional().describe("Stable request UUID. Reuse the same key and exact inputs when retrying the same job."),
         confirm: z.boolean().default(false).describe("false (the default) previews and changes nothing; true acts"),
       }),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
     },
-    async ({ endpoint_id, input, webhook, confirm }) => {
+    async ({ endpoint_id, input, webhook, idempotency_key, confirm }) => {
       const denied = scopeDenied("run_serverless_job", user);
       if (denied) return denied;
       if (!confirm) {
@@ -146,7 +147,11 @@ export function registerServerlessTools(
       try {
         const body: Record<string, unknown> = { input };
         if (webhook) body.webhook = webhook;
-        const data = await client.post(`/v1/serverless/${encodeURIComponent(endpoint_id)}/run`, body);
+        const data = await client.post(
+          `/v1/serverless/${encodeURIComponent(endpoint_id)}/run`,
+          body,
+          { idempotencyKey: idempotency_key, retry: idempotency_key ? "idempotent" : "none" },
+        );
         return jsonText(data);
       } catch (e) {
         return jsonText({ error: formatApiError(e) });

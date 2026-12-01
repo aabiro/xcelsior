@@ -160,6 +160,30 @@ class TestServerlessPhase8Routes:
         assert r2.status_code == 200
         assert r1.json()["id"] == r2.json()["id"]
 
+    def test_a_retry_recovers_a_job_even_when_the_wallet_cannot_admit_new_work(
+        self, user_headers, endpoint_id, monkeypatch
+    ):
+        from serverless.service import ServerlessService, WalletPreflightError
+
+        path = f"/v1/serverless/{endpoint_id}/run"
+        headers = {**user_headers, "Idempotency-Key": uuid.uuid4().hex}
+        first = client.post(path, headers=headers, json={"input": {"prompt": "hello"}})
+        assert first.status_code == 200, first.text
+        job_id = first.json()["id"]
+        cancelled = ServerlessRepo().cancel_job(job_id, endpoint_id)
+        assert cancelled is not None and cancelled["status"] == "CANCELLED"
+
+        def reject_new_work(_owner_id):
+            raise WalletPreflightError("Insufficient wallet balance")
+
+        monkeypatch.setattr(ServerlessService, "wallet_preflight", staticmethod(reject_new_work))
+
+        retry = client.post(path, headers=headers, json={"input": {"prompt": "hello"}})
+        assert retry.status_code == 200, retry.text
+        assert retry.json() == {"id": job_id, "status": "CANCELLED"}
+        new_request = client.post(path, headers=user_headers, json={"input": {"prompt": "hello"}})
+        assert new_request.status_code == 402, new_request.text
+
     def test_rate_limit_returns_429_with_headers(self, user_headers):
         import serverless.limits as limits
 

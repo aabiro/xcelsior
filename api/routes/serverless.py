@@ -1435,13 +1435,8 @@ def api_serverless_revoke_key(endpoint_id: str, key_id: str, request: Request):
 def api_serverless_run(
     endpoint_id: str, body: RunJobRequest, request: Request, endpoint_slug: str = ""
 ):
-    user, key_row, ep = _resolve_serverless_endpoint_auth(request, endpoint_id, write=True)
+    _, key_row, ep = _resolve_serverless_endpoint_auth(request, endpoint_id, write=True)
     owner_id = str(ep["owner_id"])
-    try:
-        ServerlessService.wallet_preflight(owner_id)
-    except WalletPreflightError as e:
-        raise HTTPException(e.status_code, e.message)
-
     try:
         rl_headers = _run_rate_limit(key_row)
     except RateLimitExceeded as e:
@@ -1451,7 +1446,22 @@ def api_serverless_run(
             headers=rate_limit_headers(e.info),
         )
 
-    idem = request.headers.get("Idempotency-Key") or request.headers.get("idempotency-key")
+    # A retry can recover the accepted job even if the wallet or queue can
+    # no longer admit new work. The endpoint was authorized above.
+    idem = request.headers.get("Idempotency-Key")
+    if idem:
+        existing = _repo().find_job_by_idempotency(endpoint_id, idem)
+        if existing:
+            return JSONResponse(
+                content={"id": existing["job_id"], "status": existing["status"]},
+                headers=rl_headers,
+            )
+
+    try:
+        ServerlessService.wallet_preflight(owner_id)
+    except WalletPreflightError as e:
+        raise HTTPException(e.status_code, e.message)
+
     webhook_url = validate_webhook_url(body.webhook or "")
     try:
         job, _ = _enqueue_serverless_job(
