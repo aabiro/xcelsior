@@ -18,7 +18,14 @@ import { useMounted } from "@/hooks/useMounted";
 import { createTerminalTicket } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { Loader2, Maximize2, Minimize2, RotateCcw, X } from "lucide-react";
-import { attachPinchToResize, storeFontSize, storedFontSize, TERMINAL_FONT_DEFAULT } from "./pinch-font";
+import {
+  attachPinchToResize,
+  attachTouchScroll,
+  holdScrollParent,
+  storeFontSize,
+  storedFontSize,
+  TERMINAL_FONT_DEFAULT,
+} from "./pinch-font";
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
@@ -601,8 +608,8 @@ export function WebTerminal({ instanceId, onClose }: WebTerminalProps) {
       window.dispatchEvent(new Event("keydown"));
     });
 
-    // ── Pinch to resize the text (touch screens) ────────────────────────────
-    detachPinchRef.current = attachPinchToResize(screen, {
+    // ── Pinch to resize the text, and a one-finger drag to scroll history ──
+    const detachPinch = attachPinchToResize(screen, {
       get: () => term.options.fontSize ?? TERMINAL_FONT_DEFAULT,
       set: (size) => {
         term.options.fontSize = size;
@@ -610,6 +617,23 @@ export function WebTerminal({ instanceId, onClose }: WebTerminalProps) {
       },
       done: storeFontSize,
     });
+    const detachHold = holdScrollParent(screen);
+    const detachScroll = attachTouchScroll(screen, {
+      lineHeight: () => {
+        const canvas = screen.querySelector(".xterm-screen canvas");
+        if (canvas instanceof HTMLElement && term.rows > 0 && canvas.clientHeight > 0) {
+          return canvas.clientHeight / term.rows;
+        }
+        return (term.options.fontSize ?? TERMINAL_FONT_DEFAULT) * 1.2;
+      },
+      // Positive follows the finger upward, toward the latest line.
+      lines: (count) => term.scrollLines(count),
+    });
+    detachPinchRef.current = () => {
+      detachPinch();
+      detachScroll();
+      detachHold();
+    };
 
     // ── Resize observer ─────────────────────────────────────────────────────
     const obs = new ResizeObserver(() => _fit());
@@ -805,7 +829,7 @@ export function WebTerminal({ instanceId, onClose }: WebTerminalProps) {
           effect above; React only owns the search panel. */}
       <div
         ref={slotRef}
-        className="relative flex-1 min-h-0 overflow-hidden bg-black p-1 [&_.xterm]:h-full [&_.xterm-viewport]:overflow-y-auto"
+        className="relative flex-1 min-h-0 touch-none overflow-hidden bg-black p-1 [&_.xterm]:h-full [&_.xterm-viewport]:overflow-y-auto"
         onClick={() => termRef.current?.focus()}
       >
         {/* Ctrl+F search panel, overlay inside terminal area */}
