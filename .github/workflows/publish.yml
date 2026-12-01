@@ -11,13 +11,11 @@ jobs:
   # ── PyPI Package ────────────────────────────────────────────────────
   pypi:
     runs-on: ubuntu-latest
-    # Hosted Actions is blocked at the account level and is not expected to
-    # be resolved. A job that fails on every push is worse than no job: it
-    # trains everyone to ignore the CI column, which is where a real failure
-    # would have to be noticed. Skipped rather than deleted — set the repo
-    # variable HOSTED_ACTIONS=enabled to bring every one of these back at
-    # once, with no diff to review.
-    if: ${{ vars.HOSTED_ACTIONS == 'enabled' }}
+    # Publishes the Python package to PyPI. That reaches outside this
+    # repository, so the job also needs the repository variable
+    # PUBLISH_FROM_ACTIONS=enabled, which is unset on purpose: read "Switches"
+    # in api/scripts/ci-runner/README.md first.
+    if: ${{ vars.HOSTED_ACTIONS == 'enabled' && vars.PUBLISH_FROM_ACTIONS == 'enabled' }}
     environment: release
     permissions:
       contents: read
@@ -50,13 +48,11 @@ jobs:
   # ── Docker Image ────────────────────────────────────────────────────
   docker:
     runs-on: ubuntu-latest
-    # Hosted Actions is blocked at the account level and is not expected to
-    # be resolved. A job that fails on every push is worse than no job: it
-    # trains everyone to ignore the CI column, which is where a real failure
-    # would have to be noticed. Skipped rather than deleted — set the repo
-    # variable HOSTED_ACTIONS=enabled to bring every one of these back at
-    # once, with no diff to review.
-    if: ${{ vars.HOSTED_ACTIONS == 'enabled' }}
+    # Pushes the API and frontend images to GHCR. That reaches outside this
+    # repository, so the job also needs the repository variable
+    # PUBLISH_FROM_ACTIONS=enabled, which is unset on purpose: read "Switches"
+    # in api/scripts/ci-runner/README.md first.
+    if: ${{ vars.HOSTED_ACTIONS == 'enabled' && vars.PUBLISH_FROM_ACTIONS == 'enabled' }}
     needs: pypi
     permissions:
       contents: read
@@ -109,13 +105,11 @@ jobs:
   # ── npm SDK ─────────────────────────────────────────────────────────
   sdk:
     runs-on: ubuntu-latest
-    # Hosted Actions is blocked at the account level and is not expected to
-    # be resolved. A job that fails on every push is worse than no job: it
-    # trains everyone to ignore the CI column, which is where a real failure
-    # would have to be noticed. Skipped rather than deleted — set the repo
-    # variable HOSTED_ACTIONS=enabled to bring every one of these back at
-    # once, with no diff to review.
-    if: ${{ vars.HOSTED_ACTIONS == 'enabled' }}
+    # Publishes the Fern TypeScript SDK to npm. That reaches outside this
+    # repository, so the job also needs the repository variable
+    # PUBLISH_FROM_ACTIONS=enabled, which is unset on purpose: read "Switches"
+    # in api/scripts/ci-runner/README.md first.
+    if: ${{ vars.HOSTED_ACTIONS == 'enabled' && vars.PUBLISH_FROM_ACTIONS == 'enabled' }}
     needs: pypi
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5

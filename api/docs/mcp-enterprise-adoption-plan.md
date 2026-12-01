@@ -791,7 +791,7 @@ one that matters most for a developer-tools product anyway.
 | GCP org + project, startup program | ✅ | Vertex/Gemini API work is reachable. |
 | Gemini **Enterprise** | ❌ (Business ceiling) | X5.21 as written is out of reach; it targets Gemini Enterprise custom-MCP data stores. |
 | Verified business identity | ❌ | Gates X3 *and* X4 submission. A registered sole proprietorship is a legal entity — this is a one-time filing, not a subscription. |
-| GitHub Actions billing | ❌ | Every gate result is local. A push with no checks is not a green push. |
+| GitHub Actions billing | ✅ (restored 2026-12-01) | Hosted CI runs on every push and PR again. Gate results from 2026-07-21 to 2026-12-01 were local only. |
 
 ### Track A — closeable solo, and the only track MVP 2.0 depends on
 

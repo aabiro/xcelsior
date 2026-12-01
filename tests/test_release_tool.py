@@ -6,7 +6,8 @@ edit could break without noticing:
 
 * Tag prefixes trigger workflows. `v*` publishes the Python package, images and
   SDK; `mcp-v*` publishes `@xcelsior-gpu/mcp`. A wizard or agent tag that
-  matched either would publish the wrong thing the day hosted Actions runs.
+  matched either would publish the wrong thing once `PUBLISH_FROM_ACTIONS` is
+  set (see "Switches" in api/scripts/ci-runner/README.md).
 * A signature that is not checked is worse than none. The Bastion's escrow
   script "signed" session recordings for months while writing no signature
   (CVE-2025-59339). These tests make a tampered file and a tampered checksum

@@ -39,12 +39,8 @@ jobs:
             rust-target: x86_64-pc-windows-msvc
             label: windows
     runs-on: ${{ matrix.os }}
-    # Hosted Actions is blocked at the account level and is not expected to
-    # be resolved. A job that fails on every push is worse than no job: it
-    # trains everyone to ignore the CI column, which is where a real failure
-    # would have to be noticed. Skipped rather than deleted — set the repo
-    # variable HOSTED_ACTIONS=enabled to bring every one of these back at
-    # once, with no diff to review.
+    # Hosted-runner kill switch: runs while the repository variable
+    # HOSTED_ACTIONS is `enabled`. See api/scripts/ci-runner/README.md.
     if: ${{ vars.HOSTED_ACTIONS == 'enabled' }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -145,13 +141,11 @@ jobs:
   release:
     needs: build
     runs-on: ubuntu-latest
-    # Hosted Actions is blocked at the account level and is not expected to
-    # be resolved. A job that fails on every push is worse than no job: it
-    # trains everyone to ignore the CI column, which is where a real failure
-    # would have to be noticed. Skipped rather than deleted — set the repo
-    # variable HOSTED_ACTIONS=enabled to bring every one of these back at
-    # once, with no diff to review.
-    if: ${{ vars.HOSTED_ACTIONS == 'enabled' }}
+    # Creates a GitHub release and copies binaries to downloads.xcelsior.ca.
+    # That reaches outside this repository, so the job also needs the
+    # repository variable PUBLISH_FROM_ACTIONS=enabled, which is unset on
+    # purpose: read "Switches" in api/scripts/ci-runner/README.md first.
+    if: ${{ vars.HOSTED_ACTIONS == 'enabled' && vars.PUBLISH_FROM_ACTIONS == 'enabled' }}
     # The only job that writes: it creates the GitHub release. The workflow
     # default above is read-only.
     permissions:

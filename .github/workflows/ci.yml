@@ -4,6 +4,7 @@ on:
   pull_request:
   push:
     branches: [main]
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -18,12 +19,8 @@ permissions:
 jobs:
   lint:
     runs-on: ubuntu-latest
-    # Hosted Actions is blocked at the account level and is not expected to
-    # be resolved. A job that fails on every push is worse than no job: it
-    # trains everyone to ignore the CI column, which is where a real failure
-    # would have to be noticed. Skipped rather than deleted — set the repo
-    # variable HOSTED_ACTIONS=enabled to bring every one of these back at
-    # once, with no diff to review.
+    # Hosted-runner kill switch: runs while the repository variable
+    # HOSTED_ACTIONS is `enabled`. See api/scripts/ci-runner/README.md.
     if: ${{ vars.HOSTED_ACTIONS == 'enabled' }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -46,12 +43,8 @@ jobs:
     # Catch docker-compose.yml regressions (bad interpolation, malformed
     # service definitions) without needing a worker or live build.
     runs-on: ubuntu-latest
-    # Hosted Actions is blocked at the account level and is not expected to
-    # be resolved. A job that fails on every push is worse than no job: it
-    # trains everyone to ignore the CI column, which is where a real failure
-    # would have to be noticed. Skipped rather than deleted — set the repo
-    # variable HOSTED_ACTIONS=enabled to bring every one of these back at
-    # once, with no diff to review.
+    # Hosted-runner kill switch: runs while the repository variable
+    # HOSTED_ACTIONS is `enabled`. See api/scripts/ci-runner/README.md.
     if: ${{ vars.HOSTED_ACTIONS == 'enabled' }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -77,12 +70,8 @@ jobs:
   # inspected here rather than trusted from the Dockerfile text.
   supply-chain:
     runs-on: ubuntu-latest
-    # Hosted Actions is blocked at the account level and is not expected to
-    # be resolved. A job that fails on every push is worse than no job: it
-    # trains everyone to ignore the CI column, which is where a real failure
-    # would have to be noticed. Skipped rather than deleted — set the repo
-    # variable HOSTED_ACTIONS=enabled to bring every one of these back at
-    # once, with no diff to review.
+    # Hosted-runner kill switch: runs while the repository variable
+    # HOSTED_ACTIONS is `enabled`. See api/scripts/ci-runner/README.md.
     if: ${{ vars.HOSTED_ACTIONS == 'enabled' }}
     timeout-minutes: 30
     permissions:
@@ -175,12 +164,8 @@ jobs:
     # (it filters only the psycopg dynamic-SQL LiteralString noise). Deps +
     # pyright are pinned so the result matches local.
     runs-on: ubuntu-latest
-    # Hosted Actions is blocked at the account level and is not expected to
-    # be resolved. A job that fails on every push is worse than no job: it
-    # trains everyone to ignore the CI column, which is where a real failure
-    # would have to be noticed. Skipped rather than deleted — set the repo
-    # variable HOSTED_ACTIONS=enabled to bring every one of these back at
-    # once, with no diff to review.
+    # Hosted-runner kill switch: runs while the repository variable
+    # HOSTED_ACTIONS is `enabled`. See api/scripts/ci-runner/README.md.
     if: ${{ vars.HOSTED_ACTIONS == 'enabled' }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -192,6 +177,11 @@ jobs:
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: '3.12'
+      # pyright runs on Node. A pinned one on PATH stops pyright-python asking
+      # nodeenv for "latest", which once resolved to an alpha that crashed it.
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
       - name: Install deps + pyright (uv lockfile)
         run: uv sync --frozen
       - name: Wrong-call / wrong-arg gate (pyright)
@@ -203,12 +193,8 @@ jobs:
   # must hold on every change to the control plane.
   control-plane:
     runs-on: ubuntu-latest
-    # Hosted Actions is blocked at the account level and is not expected to
-    # be resolved. A job that fails on every push is worse than no job: it
-    # trains everyone to ignore the CI column, which is where a real failure
-    # would have to be noticed. Skipped rather than deleted — set the repo
-    # variable HOSTED_ACTIONS=enabled to bring every one of these back at
-    # once, with no diff to review.
+    # Hosted-runner kill switch: runs while the repository variable
+    # HOSTED_ACTIONS is `enabled`. See api/scripts/ci-runner/README.md.
     if: ${{ vars.HOSTED_ACTIONS == 'enabled' }}
     timeout-minutes: 30
     needs: lint
@@ -273,12 +259,8 @@ jobs:
 
   test:
     runs-on: ubuntu-latest
-    # Hosted Actions is blocked at the account level and is not expected to
-    # be resolved. A job that fails on every push is worse than no job: it
-    # trains everyone to ignore the CI column, which is where a real failure
-    # would have to be noticed. Skipped rather than deleted — set the repo
-    # variable HOSTED_ACTIONS=enabled to bring every one of these back at
-    # once, with no diff to review.
+    # Hosted-runner kill switch: runs while the repository variable
+    # HOSTED_ACTIONS is `enabled`. See api/scripts/ci-runner/README.md.
     if: ${{ vars.HOSTED_ACTIONS == 'enabled' }}
     timeout-minutes: 90
     needs: lint

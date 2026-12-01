@@ -19,9 +19,7 @@ name: Gates (sandboxed runner)
 # The runner has no docker socket, deliberately, so workflow `services:` cannot
 # start a database. Everything here therefore needs no database, no network and no
 # credentials — which is also why it is safe to run on code that has not been
-# reviewed. The DB-backed suite stays local (`./run-tests.sh`) until hosted Actions
-# billing is restored; see A1 of the internal workaround-elimination plan
-# (~/xcelsior-internal-docs/api/docs/review/workaround-elimination-plan.md).
+# reviewed. The DB-backed suite runs on hosted runners, in `ci.yml`'s `test` job.
 #
 # This is not a claim that the suite is green. It is a claim that these gates are.
 
@@ -187,6 +185,7 @@ jobs:
                    tests/test_no_payment_secrets_in_logs.py \
                    tests/test_internal_documents_are_not_tracked.py \
                    tests/test_workflow_actions_are_pinned.py \
+                   tests/test_outward_jobs_need_their_own_switch.py \
                    tests/test_security_policy.py \
                    tests/test_release_tool.py; do
             [ -f "$t" ] && GATES="$GATES $t"

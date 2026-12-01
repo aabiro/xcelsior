@@ -11,8 +11,8 @@
 # always matches a commit: uncommitted edits and stray __pycache__ never ship.
 # --push also refuses a HEAD that is not on origin/main.
 #
-# This runs from a workstation because hosted Actions is blocked on the aabiro
-# account (see the HOSTED_ACTIONS note in .github/workflows/publish.yml).
+# This runs from a workstation: no workflow publishes this image, so a push to
+# GHCR is always a deliberate step.
 #
 # Push prerequisites, once per machine:
 #   gh auth refresh -h github.com -s write:packages

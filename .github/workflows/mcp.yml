@@ -12,6 +12,7 @@ on:
       - "api/migrations/**"
       - "api/scripts/mcp_e2e_fixture.py"
       - ".github/workflows/mcp.yml"
+  workflow_dispatch:
 
 # ── Why there is no `pull_request` trigger ────────────────────────────────────
 # There was one, and it stopped every gate in this repository for weeks.
@@ -32,10 +33,10 @@ on:
 #
 # Scope, precisely: this took down ruff and the pure-parse gates, which is all
 # `gates-sandboxed.yml` ran then. The DB-backed suite, the compose check and the
-# image builds live in `ci.yml` and are dark for an unrelated reason — hosted
-# Actions is blocked at the account level, and every job there is deliberately
-# skipped behind `vars.HOSTED_ACTIONS`. The runner cannot bring those back: it
-# has no database and no docker socket.
+# image builds live in `ci.yml` and were dark at the time for an unrelated
+# reason: hosted Actions was billing-locked on the account from about
+# 2026-07-21 to 2026-12-01. The runner could not bring those back: it has no
+# database and no docker socket.
 #
 # `push` needs write access to this repository and a fork cannot push a branch
 # here, so it covers every PR raised from a branch on this repo. A fork PR gets
@@ -81,18 +82,14 @@ jobs:
 
   docker:
     runs-on: ubuntu-latest
-    # Hosted Actions is blocked at the account level and is not expected to
-    # be resolved. A job that fails on every push is worse than no job: it
-    # trains everyone to ignore the CI column, which is where a real failure
-    # would have to be noticed. Skipped rather than deleted — set the repo
-    # variable HOSTED_ACTIONS=enabled to bring every one of these back at
-    # once, with no diff to review.
+    # Hosted-runner kill switch: runs while the repository variable
+    # HOSTED_ACTIONS is `enabled`. See api/scripts/ci-runner/README.md.
     #
     # One `if:`, not two. The HOSTED_ACTIONS guard was inserted above a job
     # that already had a condition, and YAML does not merge duplicate keys —
     # GitHub rejects the whole workflow at startup, so every job in this file
-    # stopped running rather than skipping cleanly. That is precisely the
-    # outcome the comment above says it is avoiding.
+    # stopped running rather than skipping cleanly, which is worse than
+    # either a pass or a skip.
     if: >-
       ${{ vars.HOSTED_ACTIONS == 'enabled'
           && github.event_name == 'push'
@@ -106,12 +103,8 @@ jobs:
 
   real-stack:
     runs-on: ubuntu-latest
-    # Hosted Actions is blocked at the account level and is not expected to
-    # be resolved. A job that fails on every push is worse than no job: it
-    # trains everyone to ignore the CI column, which is where a real failure
-    # would have to be noticed. Skipped rather than deleted — set the repo
-    # variable HOSTED_ACTIONS=enabled to bring every one of these back at
-    # once, with no diff to review.
+    # Hosted-runner kill switch: runs while the repository variable
+    # HOSTED_ACTIONS is `enabled`. See api/scripts/ci-runner/README.md.
     if: ${{ vars.HOSTED_ACTIONS == 'enabled' }}
     timeout-minutes: 30
     services:
