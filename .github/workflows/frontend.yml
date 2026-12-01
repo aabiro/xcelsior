@@ -39,9 +39,10 @@ jobs:
           cache-dependency-path: api/frontend/package-lock.json
       - name: Install dependencies
         run: npm ci
+      - name: Every message key exists in English and French
+        run: npm run i18n:check
       - name: Lint
         run: npm run lint
-        continue-on-error: true
 
   test:
     runs-on: ubuntu-latest
@@ -121,3 +122,13 @@ jobs:
         env:
           NEXT_PUBLIC_API_URL: https://xcelsior.ca
         run: npm run test:mcp:visual
+      - name: Keep the Playwright results of a failed run
+        # Expected, actual and diff images. A screenshot baseline has to come
+        # from this runner's Chromium, so this is also where a new one comes from.
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: playwright-results
+          path: api/frontend/test-results/
+          retention-days: 14
+          if-no-files-found: ignore
