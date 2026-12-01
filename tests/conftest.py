@@ -6,7 +6,9 @@ source modules (api, scheduler, billing, etc.) directly.
 Loads .env.test so tests always use the test database and config.
 """
 
+import atexit
 import os
+import shutil
 import sys
 import tempfile
 from pathlib import Path
@@ -125,6 +127,8 @@ if os.environ.get("XCELSIOR_POSTGRES_DSN"):
 # Scheduler/serverless integration tests must never append generated host scores
 # to a tracked repository fixture.
 _TEST_STATE_DIR = tempfile.mkdtemp(prefix="xcelsior_pytest_state_")
+# Each run, and each xdist worker, removes its own directory when it exits.
+atexit.register(shutil.rmtree, _TEST_STATE_DIR, ignore_errors=True)
 os.environ["XCELSIOR_COMPUTE_SCORES_FILE"] = os.path.join(_TEST_STATE_DIR, "compute_scores.json")
 # Nor write uploaded artifacts into the source tree: unset, the local backend
 # stores them beside core/artifacts.py.
