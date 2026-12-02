@@ -250,13 +250,17 @@ ensure_service_user() {
     # tailscale up/status without root (only when tailscale is installed)
     if command -v tailscale >/dev/null 2>&1; then
         local ts_socket
-        ts_socket="$(sed -n 's/^XCELSIOR_TAILSCALE_SOCKET=//p' "$ENV_FILE" 2>/dev/null | tail -n1)"
+        ts_socket="$(_env_value XCELSIOR_TAILSCALE_SOCKET)"
         sudo tailscale ${ts_socket:+--socket="$ts_socket"} set --operator="$SERVICE_USER" >/dev/null 2>&1 || true
     fi
 }
 
 _env_value() {
-    sed -n "s/^$1=//p" "$ENV_FILE" 2>/dev/null | tail -n1
+    # Empty until install_agent writes the file. Reading a missing file is not
+    # an error to swallow: under `set -euo pipefail` sed's failure ends the
+    # whole installer, with no message, wherever the value is assigned.
+    [ -r "$ENV_FILE" ] || return 0
+    sed -n "s/^$1=//p" "$ENV_FILE" | tail -n1
 }
 
 install_privd() {
