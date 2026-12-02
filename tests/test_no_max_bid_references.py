@@ -39,17 +39,20 @@ SCAN_DIRS = (
 
 
 def test_no_max_bid_in_application_code():
-    hits: list[str] = []
-    for target in SCAN_DIRS:
-        path = ROOT / target
-        if not path.exists():
-            continue
-        cmd = ["rg", "-l", "max_bid", str(path)]
-        proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
-        if proc.returncode not in (0, 1):
-            raise RuntimeError(proc.stderr or proc.stdout)
-        for line in proc.stdout.splitlines():
-            rel = str(Path(line).resolve().relative_to(ROOT))
-            if not any(frag in rel for frag in ALLOWED_FRAGMENTS):
-                hits.append(rel)
+    # With --untracked, `git grep` searches every file .gitignore does not
+    # exclude, as ripgrep did, and needs nothing a checkout lacks.
+    proc = subprocess.run(
+        ["git", "grep", "--untracked", "-l", "max_bid", "--", *SCAN_DIRS],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode not in (0, 1):  # 1 means no match
+        raise RuntimeError(proc.stderr or proc.stdout)
+    hits = [
+        path
+        for path in proc.stdout.splitlines()
+        if not any(frag in path for frag in ALLOWED_FRAGMENTS)
+    ]
     assert not hits, "max_bid found outside allowed paths:\n" + "\n".join(sorted(hits))
