@@ -332,6 +332,21 @@ jobs:
         env:
           PGPASSWORD: test
         run: bash api/scripts/ci_bootstrap_pg_schema.sh
+      - name: PostgreSQL client tools of the service's major version
+        # The restore drill (tests/test_db_role_restore_drill.py) dumps and
+        # restores with the server's own major version, from
+        # /usr/lib/postgresql/<major>/bin. The runner's Ubuntu ships a newer
+        # client only, so this installs the one the service container runs,
+        # from the PostgreSQL project's apt repository, whose key comes with
+        # Ubuntu's postgresql-common. The version is asked of the server, so
+        # the image tag above stays the one place it is set.
+        run: |
+          major=$(( $(psql "$XCELSIOR_POSTGRES_DSN" -tAc 'SHOW server_version_num') / 10000 ))
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-common
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y -qq "postgresql-client-$major"
+          "/usr/lib/postgresql/$major/bin/pg_dump" --version
       - name: Critical route auth audit
         run: uv run python api/scripts/audit_route_auth.py --critical --strict
       - name: Guarded route auth audit
