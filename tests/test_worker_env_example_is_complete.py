@@ -91,6 +91,21 @@ NOT_WORKER_CONFIG = frozenset(
         # config directory at start and only reads it to leave an existing
         # value alone; the worker needs nothing configured for it.
         "DOCKER_CONFIG",
+        # The control plane's key for user secrets, read by security.py, which
+        # ships with the agent for its container arguments. The worker never
+        # encrypts or decrypts a secret, and a worker env file is disclosed to
+        # the host operator: the key must never be written into one.
+        "XCELSIOR_SECRETS_KEY",
+        # Keys of the environment security.py builds for the container, not
+        # variables read from the host. The worker chooses them per job.
+        "NVIDIA_DRIVER_CAPABILITIES",
+        "NVIDIA_VISIBLE_DEVICES",
+        # Read at import by security.py, used by nothing the agent runs:
+        # build_bandwidth_limit_commands is not called (the agent's upload cap
+        # is XCELSIOR_MINING_THROTTLE_MBPS) and MINING_DURATION_THRESHOLD is
+        # read by no code. Documenting them would promise an effect.
+        "XCELSIOR_CONTAINER_BW_MBPS",
+        "XCELSIOR_MINING_DURATION_SEC",
     }
 )
 
