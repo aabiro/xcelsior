@@ -104,11 +104,15 @@ def _run_installer_function(
             command.write_text(f"#!/bin/bash\n{body}\n")
             command.chmod(0o755)
         command_path = f"{bin_dir}:/usr/bin:/bin" if include_system_commands else str(bin_dir)
+        # A clean host has no ~/.xcelsior yet. Pointing the installer at an
+        # empty one keeps the developer's own worker.env from hiding a path
+        # that only breaks before the file exists (it hid one until 2026-12-02).
+        config_dir = bin_dir / "no-config-yet"
         return subprocess.run(
             ["/bin/bash", "-c", f"source {INSTALL_SH}; {function}"],
             text=True,
             capture_output=True,
-            env={**os.environ, "PATH": command_path},
+            env={**os.environ, "PATH": command_path, "XCELSIOR_CONFIG_DIR": str(config_dir)},
         )
 
 
@@ -527,3 +531,6 @@ def test_migrating_a_root_run_worker_hands_its_state_to_the_service_user(tmp_pat
         "test -e /var/lib/xcelsior/mining_response.json", ""
     )
     assert "chown -R xcelsior:xcelsior /var/lib/xcelsior\n" not in log
+    # It runs to the end before worker.env exists, as on a first install:
+    # reading the absent file used to end the installer with exit 2 and no message.
+    assert "tailscale set --operator=xcelsior\n" in log
