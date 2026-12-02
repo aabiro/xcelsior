@@ -2339,32 +2339,14 @@ class BillingEngine:
             ),
         }
 
-    def _publish_committed_charge(self, result, *, customer_id, job_id):
-        """Publish optional projections after the debit and cycle commit together."""
+    def _publish_committed_charge(self, result):
+        """Deliver durable notifications after the billing transaction commits."""
         from control_plane.billing_effects import publish_committed_effects
 
         publish_committed_effects(
             notice_ids=result.pop("notification_ids", []),
             stop_event_ids=result.pop("stop_event_ids", []),
         )
-        # Every committed debit, including a partial one, is projected with the
-        # resource and quantity its billing path recorded. GPU and storage once
-        # shared a hardcoded description that mapped both to one GPU-hour.
-        usage = result.get("meter_usage")
-        if result.get("tx_id") and usage:
-            try:
-                from stripe_meters import enqueue_metered_usage
-
-                enqueue_metered_usage(
-                    customer_id=customer_id,
-                    job_id=job_id,
-                    resource_type=usage["resource_type"],
-                    quantity=usage["quantity"],
-                    amount_cad=result.get("amount_cad", 0),
-                    tx_id=result["tx_id"],
-                )
-            except Exception as exc:
-                log.warning("committed billing meter projection pending (%s)", type(exc).__name__)
 
     def _record_low_balance_notice(self, conn, customer_id, wallet, remaining):
         """Queue one rate-limited low-balance notice under the caller's wallet lock.
@@ -3604,11 +3586,21 @@ class BillingEngine:
                 ),
             )
         if charge_result.get("tx_id") and paid_seconds > 0:
+            from stripe_meters import enqueue_metered_usage
+
             gpus = max(1, int(pricing_snapshot.get("num_gpus") or job_row.get("num_gpus") or 1))
             charge_result["meter_usage"] = {
                 "resource_type": "gpu",
                 "quantity": paid_seconds / 3600 * gpus,
             }
+            enqueue_metered_usage(
+                conn=conn,
+                customer_id=customer_id,
+                job_id=job_id,
+                tx_id=charge_result["tx_id"],
+                amount_cad=charge_result["amount_cad"],
+                **charge_result["meter_usage"],
+            )
         return {
             "job_id": job_id,
             "amount_cad": amount_cad,
@@ -3680,9 +3672,7 @@ class BillingEngine:
             conn.commit()
             if not result:
                 return {"billed": False, "reason": "below_minimum"}
-            self._publish_committed_charge(
-                result["charge_result"], customer_id=job["owner"], job_id=job_id
-            )
+            self._publish_committed_charge(result["charge_result"])
             return {"billed": bool(result["charge_result"].get("charged")), **result}
 
     def _settle_terminal_gpu_periods(self, pool):
@@ -3769,9 +3759,7 @@ class BillingEngine:
                         description_prefix="Native final billing",
                     )
                 if result:
-                    self._publish_committed_charge(
-                        result["charge_result"], customer_id=row["owner"], job_id=row["job_id"]
-                    )
+                    self._publish_committed_charge(result["charge_result"])
                     settled += int(
                         bool(result["charge_result"].get("charged")) and result["amount_cad"] > 0
                     )
@@ -3890,9 +3878,7 @@ class BillingEngine:
                     conn.commit()
 
                 billed += int(bool(charge_result.get("charged")))
-                self._publish_committed_charge(
-                    charge_result, customer_id=customer_id, job_id=job_id
-                )
+                self._publish_committed_charge(charge_result)
 
             except Exception as e:
                 errors += 1
@@ -3999,11 +3985,18 @@ class BillingEngine:
                         vcycle_id = f"VC-{int(now)}-{os.urandom(8).hex()}"
                         vstatus = "charged" if vcharge.get("charged") else "failed"
                         if vcharge.get("charged"):
+                            from stripe_meters import enqueue_metered_usage
+
                             # GB-months, the storage meter's unit ($/GB-month).
-                            vcharge["meter_usage"] = {
-                                "resource_type": "volume",
-                                "quantity": size_gb * vduration_sec / (HOURS_PER_MONTH * 3600),
-                            }
+                            enqueue_metered_usage(
+                                conn=conn,
+                                customer_id=vol_owner,
+                                job_id=vid,
+                                tx_id=vcharge["tx_id"],
+                                amount_cad=vcharge["amount_cad"],
+                                resource_type="volume",
+                                quantity=size_gb * vduration_sec / (HOURS_PER_MONTH * 3600),
+                            )
 
                         # Record the billing cycle (inside same locked transaction)
                         conn.execute(
@@ -4030,7 +4023,7 @@ class BillingEngine:
                         )
                         conn.commit()
 
-                    self._publish_committed_charge(vcharge, customer_id=vol_owner, job_id=vid)
+                    self._publish_committed_charge(vcharge)
                     volume_billed += int(bool(vcharge.get("charged")))
                 except Exception as e:
                     errors += 1

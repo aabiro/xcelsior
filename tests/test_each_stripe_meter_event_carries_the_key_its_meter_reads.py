@@ -161,6 +161,41 @@ def test_the_same_events_always_make_the_same_identifier():
     assert len(one) <= 100
 
 
+@pytest.mark.needs_db
+def test_meter_replay_returns_the_persisted_id_and_refuses_a_different_charge(outbox):
+    customer, _, _ = outbox
+    event = dict(customer_id=customer, event_name=GPU, value=0.5, idempotency_key=customer)
+    first = stripe_meters.enqueue_meter_event(**event)
+    assert first["enqueued"]
+    with _get_pg_pool().connection() as conn:
+        replay = stripe_meters.enqueue_meter_event(conn=conn, **event)
+        assert replay == first
+        with pytest.raises(ValueError, match="idempotency key"):
+            stripe_meters.enqueue_meter_event(conn=conn, **{**event, "value": 0.6})
+        assert conn.execute(
+            "SELECT event_id, value, status FROM stripe_meter_event_outbox WHERE idempotency_key=%s",
+            (customer,),
+        ).fetchall() == [(first["event_id"], 0.5, "pending")]
+
+
+@pytest.mark.needs_db
+def test_a_failed_local_acknowledgement_is_not_reported_as_sent(outbox, monkeypatch):
+    import db
+
+    _, put, rows = outbox
+    put("ack", GPU, 0.5, time.time() - 2 * HOUR)
+    pool = _get_pg_pool()
+    # First checkout selects the closed hour; the second records its acknowledgement.
+    with monkeypatch.context() as lost:
+        lost.setattr(db, "_get_pg_pool", MagicMock(side_effect=[pool, RuntimeError("lost ack")]))
+        with pytest.raises(RuntimeError, match="lost ack"):
+            _drain()
+    assert rows()["ack"] == ["pending", "", 0]
+    stats, _ = _drain()
+    assert stats == {"sent": 1, "failed": 0, "skipped": 0}
+    assert rows()["ack"][0] == "sent"
+
+
 def _tracked_python() -> list[Path]:
     listed = subprocess.run(
         ["git", "ls-files", "*.py"], cwd=ROOT, capture_output=True, text=True, check=True

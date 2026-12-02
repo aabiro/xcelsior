@@ -391,17 +391,11 @@ def charge_serverless_execution(billing_engine, repo, worker, endpoint, **kwargs
                     time.time(),
                 ),
             )
-    from control_plane.billing_effects import publish_committed_effects
-
-    publish_committed_effects(notice_ids=result.pop("notification_ids", []))
-    # This optional external dual-write cannot precede the authoritative commit.
-    if result.get("charged") and result.get("tx_id"):
-        try:
+        if result.get("charged") and result.get("tx_id"):
             from stripe_meters import enqueue_metered_usage
 
-            # Worker running seconds actually billed, not the 1 s a bare
-            # "Serverless worker" description used to be read as.
             enqueue_metered_usage(
+                conn=conn,
                 customer_id=str(endpoint.get("owner_id") or ""),
                 resource_type="serverless_gpu",
                 quantity=result["gpu_seconds"],
@@ -409,8 +403,9 @@ def charge_serverless_execution(billing_engine, repo, worker, endpoint, **kwargs
                 job_id=_billing_job_id(worker),
                 tx_id=result["tx_id"],
             )
-        except Exception as exc:
-            log.warning("serverless meter projection pending: %s", exc)
+    from control_plane.billing_effects import publish_committed_effects
+
+    publish_committed_effects(notice_ids=result.pop("notification_ids", []))
     return result
 
 
