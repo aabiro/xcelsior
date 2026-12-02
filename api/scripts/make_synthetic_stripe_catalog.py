@@ -328,6 +328,24 @@ def build_catalog() -> dict[str, Any]:
     return manifest
 
 
+def build_catalog_from_code_defaults() -> dict[str, Any]:
+    """``build_catalog`` with every ``XCELSIOR_`` setting of this shell set aside.
+
+    Some rates the seed script plans honour environment overrides: the
+    serverless token rates, which it takes from ``serverless.metering``, the
+    one module that reads them. The fixture records the code's own defaults,
+    so it is the same on every machine and ``--check`` does not depend on the
+    shell it runs in.
+    """
+    saved = {
+        name: os.environ.pop(name) for name in list(os.environ) if name.startswith("XCELSIOR_")
+    }
+    try:
+        return build_catalog()
+    finally:
+        os.environ.update(saved)
+
+
 def _compact(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
@@ -395,11 +413,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--check", action="store_true", help="fail if the fixture is stale")
     args = parser.parse_args(argv)
-    # The token Prices are the serverless meter's published reference rates,
-    # not this shell's override of them.
-    for name in ("XCELSIOR_INPUT_TOKEN_PRICE", "XCELSIOR_OUTPUT_TOKEN_PRICE"):
-        os.environ.pop(name, None)
-    text = render(build_catalog())
+    text = render(build_catalog_from_code_defaults())
     if args.check:
         if not OUTPUT.exists() or OUTPUT.read_text() != text:
             print(
