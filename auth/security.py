@@ -707,7 +707,11 @@ def build_secure_docker_args(
     if disk_quota_gb:
         args.extend(["--storage-opt", f"size={int(disk_quota_gb)}g"])
     args.extend(["--ulimit", "nofile=65535:65535"])
-    args.extend(["--ulimit", "nproc=4096:4096"])
+    # No nproc ulimit: RLIMIT_NPROC counts every process of the UID on the
+    # whole host, and batch containers run as 1000:1000, the desktop user on a
+    # host its owner also uses. With 7,000 of that user's threads running, a
+    # 4096 cap made every exec fail with EAGAIN before vLLM started
+    # (2026-12-02). --pids-limit above bounds the container's own processes.
 
     # Shared memory for ML workloads (PyTorch DataLoader, NCCL)
     args.extend(["--shm-size", "1g"])

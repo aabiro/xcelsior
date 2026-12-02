@@ -182,7 +182,9 @@ PREFER_GVISOR = os.environ.get("XCELSIOR_PREFER_GVISOR", "true").lower() in ("1"
 #: 2.4.4: while Docker cannot say which containers are the agent's, a container
 #: process on a GPU makes the outside-use listing unavailable instead of
 #: counting the renter's own job as outside use.
-VERSION = "2.4.4"
+#: 2.4.5: security.py is refreshed with the agent, carrying job containers
+#: without an nproc ulimit (it counted the host user's processes as theirs).
+VERSION = "2.4.5"
 _HOST_SSH_USER_RE = re.compile(r"\A[A-Za-z0-9_.-]{1,64}\Z")
 
 
@@ -1724,6 +1726,9 @@ def _report_agent_degraded(reason: str, *, context: str = "", level: str = "warn
 #: crash on ``import``. Must stay in sync with
 #: scripts/sign-static-agent.py::SIGNABLE / routes/static.py::_SIGNABLE.
 _SIBLING_MODULES = (
+    # Builds every job container's docker run arguments; left out until 2.4.5,
+    # so a fix to it (the nproc ulimit, 2026-12-02) never reached a host.
+    "security.py",
     "worker_image_cache.py",
     "worker_nfs.py",
     "worker_nvme_cache.py",
