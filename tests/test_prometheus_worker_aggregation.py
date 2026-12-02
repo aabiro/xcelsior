@@ -1,5 +1,6 @@
 """Worker exits must not turn authenticated compatibility calls into false zeros."""
 
+import concurrent.futures
 import json
 import os
 from pathlib import Path
@@ -244,12 +245,16 @@ def test_real_gunicorn_replacement_keeps_unscraped_worker_requests(tmp_path):
     module = tmp_path / "aggregation_fixture.py"
     module.write_text(textwrap.dedent("""
         import os
+        import time
         from api import app
         from control_plane.legacy_execution import record_use
         @app.get('/__aggregation_probe')
-        def probe(increment: bool=True):
+        async def probe(increment: bool=True, hold: float=0.0):
             if increment:
                 record_use('status_patch','requested')
+            # Blocks the event loop on purpose: a held worker cannot accept,
+            # so a request sent meanwhile has to reach the other worker.
+            time.sleep(hold)
             return {'pid':os.getpid(), 'generation':os.environ['XCELSIOR_METRICS_GENERATION_STARTED']}
     """))
     env = child_env()
@@ -310,13 +315,20 @@ def test_real_gunicorn_replacement_keeps_unscraped_worker_requests(tmp_path):
             seen.add(body["pid"])
             generations.add(body["generation"])
         assert len(seen) == 2, log_path.read_text()[-5000:]
+        # Both workers share one listening socket and the kernel may hand every
+        # connection to the same one, so sequential requests can miss a worker.
+        # A held request blocks its worker's loop; the one sent meanwhile goes
+        # to the other worker.
         counted_workers = set()
-        for _ in range(100):
-            body = json.loads(request("/__aggregation_probe"))
-            count += 1
-            counted_workers.add(body["pid"])
-            if len(counted_workers) == 2:
-                break
+        deadline = time.monotonic() + 30
+        while counted_workers != seen and time.monotonic() < deadline:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+                held = pool.submit(request, "/__aggregation_probe?hold=0.5")
+                time.sleep(0.2)
+                bodies = [request("/__aggregation_probe"), held.result()]
+            for body in map(json.loads, bodies):
+                count += 1
+                counted_workers.add(body["pid"])
         assert counted_workers == seen
         victim = min(seen)
         assert victim != process.pid
