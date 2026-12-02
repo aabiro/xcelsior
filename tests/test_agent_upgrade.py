@@ -97,12 +97,12 @@ def test_upgrade_agent_skip_when_already_at_target(fake_agent_file, monkeypatch)
     target_sha = "a" * 64
     monkeypatch.setattr(worker_agent, "_self_sha256", lambda: target_sha)
     # And min_version <= our VERSION
-    assert worker_agent.VERSION == "2.4.4"
+    assert worker_agent.VERSION == "2.4.5"
     ok = worker_agent._handle_upgrade_agent(
         {
             "url": "https://x/",
             "sha256": target_sha,
-            "min_version": "2.0.0",  # we're at 2.4.4
+            "min_version": "2.0.0",  # we're at 2.4.5
         }
     )
     # Returned True (skipped cleanly) and didn't download anything.
@@ -116,8 +116,8 @@ def test_self_sha256_matches_disk():
     assert worker_agent._self_sha256() == expected
 
 
-def test_version_bumped_to_2_4_4():
-    """Lock: the agent that never counts its renter's job as outside use ships as v2.4.4.
+def test_version_bumped_to_2_4_5():
+    """Lock: the agent that refreshes security.py with itself ships as v2.4.5.
 
     2.3.0 sent GPU identity and allocatable VRAM (Phase 0, 2026-11-22). 2.4.0
     added each GPU's outside use to the observation (2026-11-25). 2.4.1 writes a
@@ -132,8 +132,11 @@ def test_version_bumped_to_2_4_4():
     every container process, while Docker cannot say whose containers are whose;
     a leased GPU's outside use is an SLA breach, so the old count would have
     charged the host for the renter's own job (2026-11-30).
+    2.4.5 refreshes security.py with the agent, which carries the job container
+    without an nproc ulimit: batch containers run as UID 1000, and RLIMIT_NPROC
+    counted the host desktop user's threads, so every exec failed (2026-12-02).
     """
-    assert worker_agent.VERSION == "2.4.4"
+    assert worker_agent.VERSION == "2.4.5"
 
 
 def test_the_reconciler_keeps_containers_only_on_agents_that_can():
