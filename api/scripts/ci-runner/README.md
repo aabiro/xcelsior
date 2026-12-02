@@ -220,16 +220,14 @@ platform rates; the same test fails until you do.
 `control-plane` does not price anything, so it opts out explicitly
 (`BOOTSTRAP_SKIP_CATALOG=1`, `XCELSIOR_TEST_SKIP_STRIPE_CATALOG=1`).
 
-**Full-chain migration reversibility.** `control-plane`'s last step downgrades
-head to 053 and back. Two later migrations deliberately keep their tables on
+**Migration reversibility.** `control-plane`'s last step used to downgrade head
+to 053 and back. Two later migrations deliberately keep their tables on
 downgrade, and the foreign keys those tables hold stop earlier downgrades:
 142's `host_observation_sessions` blocks 057 dropping `host_observations`, and
-133's `preemption_plan_victims` blocks the drop of `placement_leases`. Dropping such a
-key by hand lets the chain continue, but re-upgrading does not restore it,
-because 142 creates its table with `IF NOT EXISTS`. Either the gate narrows to
-what its comment promises (054–059 cycling on a fresh database), or those
-downgrades drop and their upgrades re-add the keys. The migration ledger, the
-production-shaped rehearsal and the concurrency gate run before it and pass.
+133's `preemption_plan_victims` blocks the drop of `placement_leases`. The owner
+narrowed the gate to what its comment promised: on a fresh database of its own,
+upgrade to 059, downgrade to 053, upgrade to 059 again. 133 and 142 are
+unchanged, so a full-chain downgrade from head still stops at them.
 
 ## When to throw this away
 

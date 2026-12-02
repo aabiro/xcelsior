@@ -257,19 +257,24 @@ jobs:
         run: uv run pytest tests/test_migration_from_production_snapshot.py -q
       - name: Concurrency gate — 8-replica placement stress
         run: uv run pytest tests/test_control_plane_concurrency.py -q
-      # Last, so the gates above report even when this one fails. As of
-      # 2026-12-01 it does: 142 keeps host_observation_sessions on downgrade
-      # (its fencing evidence), whose foreign key stops 057 dropping
-      # host_observations, and 133's preemption_plan_victims stops
-      # placement_leases going the same way. Whether to narrow this gate to
-      # 054–059 or rework those downgrades is open; see "What hosted CI cannot
-      # pass yet" in api/scripts/ci-runner/README.md.
-      - name: Migration reversibility gate — head → pre-Track-A (053) → head
+      - name: Migration reversibility gate — Track A (054–059) cycles on a fresh database
         # Exercises that the Track A migrations (054–059) downgrade and
-        # re-upgrade cleanly, so a production rollback can never strand.
+        # re-upgrade cleanly, so a production rollback can never strand. On a
+        # database of its own at 059, not the one at head: going down from head
+        # passes through 133 and 142, which keep their tables on downgrade on
+        # purpose (fencing and preemption evidence), and their foreign keys stop
+        # the drops below them. The owner narrowed the gate to this on
+        # 2026-12-01; see api/scripts/ci-runner/README.md.
+        env:
+          PGPASSWORD: test
+          XCELSIOR_POSTGRES_DSN: "postgresql://xcelsior:test@localhost:5432/xcelsior_reversibility"
+          XCELSIOR_PG_DSN: "postgresql://xcelsior:test@localhost:5432/xcelsior_reversibility"
         run: |
+          psql -h localhost -U xcelsior -d xcelsior_test -v ON_ERROR_STOP=1 \
+            -c 'CREATE DATABASE xcelsior_reversibility'
+          uv run alembic upgrade 059
           uv run alembic downgrade 053
-          uv run alembic upgrade head
+          uv run alembic upgrade 059
 
   test:
     runs-on: ubuntu-latest
