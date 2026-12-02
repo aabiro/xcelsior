@@ -132,6 +132,16 @@ jobs:
       XCELSIOR_ALLOW_UNAUTH_AGENT: "0"
       XCELSIOR_MCP_REAL_STACK_E2E: "1"
       XCELSIOR_MCP_E2E_API_URL: http://127.0.0.1:18980
+      # As api/mcp/scripts/rehearse-live.sh runs the same journey locally:
+      # the scheduler active (unset it is paused, and every paid launch is
+      # refused with 503), one address's rate limit wide enough for the whole
+      # run, a registry name for instance snapshots, and the fixture's Python
+      # in the uv environment at the repository root (the test's default,
+      # .venv/bin/python, is resolved from api/).
+      XCELSIOR_SCHEDULER_MODE: active
+      XCELSIOR_RATE_LIMIT_REQUESTS: "100000"
+      XCELSIOR_REGISTRY_URL: registry.rehearsal.test/xcelsior
+      XCELSIOR_MCP_E2E_PYTHON: ${{ github.workspace }}/.venv/bin/python
       # billing/stripe_catalog.json is a gitignored export of live Stripe
       # configuration, so a checkout has none. The bootstrap imports this
       # synthetic catalog instead (fake ids, test mode, invented rates), made
