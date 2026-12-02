@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 from pathlib import Path
 from typing import Any
@@ -18,6 +19,13 @@ log = logging.getLogger("xcelsior.stripe_catalog")
 
 _ROOT = Path(__file__).resolve().parent
 _MANIFEST_PATH = _ROOT / "stripe_catalog.json"
+
+#: Names a catalog file to read instead of billing/stripe_catalog.json, the
+#: gitignored export of live Stripe configuration. Hosted CI has no export, so
+#: it sets this to tests/fixtures/stripe_catalog.synthetic.json (written by
+#: api/scripts/make_synthetic_stripe_catalog.py). Deploy's catalog import
+#: (run_db_migrations.py) does not read it.
+CATALOG_PATH_ENV = "XCELSIOR_STRIPE_CATALOG"
 
 _TIER_LABELS = {
     "standard": "Standard",
@@ -69,11 +77,24 @@ def variant_sku(gpu_model: str, vram_gb: int, form_factor: str, high_frequency: 
     )
 
 
+def catalog_path() -> Path:
+    """The catalog file to read: ``$XCELSIOR_STRIPE_CATALOG``, else the export.
+
+    A relative override is taken from the repository root, as CI writes it.
+    """
+    override = os.environ.get(CATALOG_PATH_ENV, "").strip()
+    if not override:
+        return _MANIFEST_PATH
+    path = Path(override)
+    return path if path.is_absolute() else _ROOT.parent / path
+
+
 def load_manifest() -> dict[str, Any]:
-    if not _MANIFEST_PATH.exists():
+    path = catalog_path()
+    if not path.exists():
         return {}
     try:
-        return json.loads(_MANIFEST_PATH.read_text())
+        return json.loads(path.read_text())
     except Exception as exc:
         log.warning("Could not load stripe catalog manifest: %s", exc)
         return {}

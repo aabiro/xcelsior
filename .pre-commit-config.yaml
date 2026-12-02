@@ -13,6 +13,10 @@ repos:
       - id: check-yaml
       - id: check-added-large-files
         args: ["--maxkb=500"]
+        # Generated text, about 1.5 MB, kept readable so a reviewer can see it
+        # holds nothing live; a test fails if it differs from its generator,
+        # api/scripts/make_synthetic_stripe_catalog.py.
+        exclude: ^tests/fixtures/stripe_catalog\.synthetic\.json$
       - id: check-merge-conflict
 
   - repo: https://github.com/astral-sh/ruff-pre-commit

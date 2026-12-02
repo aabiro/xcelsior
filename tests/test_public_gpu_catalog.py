@@ -51,7 +51,7 @@ def test_hardware_catalog_contains_only_names_and_vram():
 
 
 def test_public_hardware_matches_private_snapshot_when_available():
-    path = ROOT / "billing/stripe_catalog.json"
+    path = ROOT / "billing/stripe_catalog.json"  # the live export, not CI's synthetic one
     if not path.exists():
         pytest.skip("Private Stripe snapshot is deployment configuration")
     assert hardware_catalog(json.loads(path.read_text())) == json.loads(

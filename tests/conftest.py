@@ -540,18 +540,22 @@ def stripe_compute_catalog():
     quotes a Stripe Price, so a database without the catalog refuses them all.
     Tests never derive prices from a multiplier or contact Stripe to establish
     fixtures. Skipped when there is no database, like the other DB fixtures.
+
+    The catalog is billing/stripe_catalog.json, the gitignored live export, or
+    the file $XCELSIOR_STRIPE_CATALOG names: hosted CI, which has no export,
+    points it at tests/fixtures/stripe_catalog.synthetic.json.
     """
     import importlib.util
     import json
 
+    from stripe_catalog import CATALOG_PATH_ENV, catalog_path
     from tests._db_helpers import postgres_is_reachable
 
     if (os.environ.get("XCELSIOR_DB_BACKEND") or "").lower() not in ("postgres", "dual"):
         return
     # An explicit opt-out, never a fallback: CI's control-plane job runs only
     # gates that price nothing (migration chain, backfills, placement
-    # concurrency), on a runner without billing/stripe_catalog.json, the
-    # gitignored live export. Its bootstrap skips the import the same way
+    # concurrency). Its bootstrap skips the import the same way
     # (BOOTSTRAP_SKIP_CATALOG). A missing catalog anywhere else still fails here.
     if os.environ.get("XCELSIOR_TEST_SKIP_STRIPE_CATALOG") == "1":
         return
@@ -559,10 +563,18 @@ def stripe_compute_catalog():
         return
     from db import _get_pg_pool
 
+    path = catalog_path()
+    if not path.exists():
+        pytest.fail(
+            f"No Stripe catalog at {path}. Local runs read billing/stripe_catalog.json, "
+            f"the gitignored live export; without one, set {CATALOG_PATH_ENV}="
+            "tests/fixtures/stripe_catalog.synthetic.json, as hosted CI does.",
+            pytrace=False,
+        )
     script = Path(PROJECT_ROOT) / "api/scripts/sync_stripe_service_tiers.py"
     spec = importlib.util.spec_from_file_location("stripe_tier_test_import", script)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    manifest = json.loads((Path(PROJECT_ROOT) / "billing/stripe_catalog.json").read_text())
+    manifest = json.loads(path.read_text())
     with _get_pg_pool().connection() as conn:
         module.import_catalog(conn, manifest["service_tier_catalog"])

@@ -3,7 +3,6 @@
 import json
 import os
 from decimal import Decimal
-from pathlib import Path
 
 import pytest
 
@@ -20,11 +19,11 @@ from host_metadata import (
     normalize_region,
     platform_rate_cad,
 )
+from stripe_catalog import catalog_path
 
-# The Stripe catalog snapshot deploy imports; models and rates come from it.
-_CATALOG = json.loads(
-    (Path(__file__).resolve().parents[1] / "billing/stripe_catalog.json").read_text()
-)["service_tier_catalog"]["prices"]
+# The Stripe catalog snapshot the session imports (the live export, or the
+# synthetic one in hosted CI); models and rates come from it.
+_CATALOG = json.loads(catalog_path().read_text())["service_tier_catalog"]["prices"]
 
 
 def _standard_rate(model: str, mode: str = "on_demand") -> float:

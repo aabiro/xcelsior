@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
 
 import pytest
 
 from stripe_catalog import (
     build_invoice_line_items,
+    catalog_path,
     enrich_invoice_lines_with_catalog,
     resolve_platform_product_id,
 )
@@ -16,7 +16,7 @@ from stripe_catalog import (
 
 @pytest.fixture
 def manifest() -> dict:
-    path = Path(__file__).resolve().parents[1] / "billing" / "stripe_catalog.json"
+    path = catalog_path()
     if not path.exists():
         pytest.skip("stripe_catalog.json manifest not present")
     return json.loads(path.read_text())
