@@ -29,6 +29,12 @@ def agent(native, monkeypatch, tmp_path):
     monkeypatch.setattr(worker, "LogForwarder", mock.Mock())
     monkeypatch.setattr(worker, "_DEREGISTER_ON_EXIT", False)
     monkeypatch.setattr(worker, "_V2_JOURNAL_PATH", str(tmp_path / "attempts.json"))
+    # The fixture's GPUs are made up, so nothing outside Xcelsior uses them.
+    # Left real, the probe asks this machine's nvidia-smi: where there is none
+    # (hosted CI) every start is refused as gpu_outside_use_unavailable, and on
+    # a GPU box the answer depends on what else is running. The refusal itself
+    # is covered by tests/test_worker_gpu_occupancy_policy.py.
+    monkeypatch.setattr(worker, "gpu_outside_use", lambda: {})
     return native
 
 
