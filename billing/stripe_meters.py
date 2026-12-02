@@ -1,7 +1,8 @@
 """Stripe Billing Meters dual-write (observability only).
 
 Wallet ledger remains the system of record for real-time prepaid debit.
-Meter events are best-effort: failures never roll back a wallet charge.
+Native settlement records its meter intent in the same local transaction. Stripe
+delivery is asynchronous: a provider failure never reverses a committed charge.
 """
 
 from __future__ import annotations
@@ -127,6 +128,7 @@ RESOURCE_METER_EVENTS = {
 
 def enqueue_metered_usage(
     *,
+    conn=None,
     customer_id: str,
     resource_type: str,
     quantity: float,
@@ -134,7 +136,7 @@ def enqueue_metered_usage(
     job_id: str,
     tx_id: str,
 ) -> dict[str, Any]:
-    """Project one committed native charge with the quantity it actually billed.
+    """Record native usage on the caller's transaction when supplied.
 
     The caller knows what it billed; nothing here is inferred from a
     description. A charge for five minutes of one GPU is 1/12 GPU-hour.
@@ -146,8 +148,11 @@ def enqueue_metered_usage(
         raise ValueError(f"no Stripe meter for resource type {resource_type!r}")
     value = float(quantity)
     if not math.isfinite(value) or value <= 0:
+        if conn is not None:
+            raise ValueError("a metered debit must have a finite positive quantity")
         return {"enqueued": False, "reason": "no_quantity"}
     return enqueue_meter_event(
+        conn=conn,
         customer_id=customer_id,
         event_name=event_name,
         value=value,
@@ -169,6 +174,7 @@ def meter_event_value(value: Any) -> str:
 
 def enqueue_meter_event(
     *,
+    conn=None,
     customer_id: str,
     event_name: str,
     value: float,
@@ -189,40 +195,52 @@ def enqueue_meter_event(
     from db import _get_pg_pool
     from psycopg.rows import dict_row
 
-    now = time.time()
-    event_id = str(uuid.uuid4())
-    try:
-        pool = _get_pg_pool()
-        with pool.connection() as conn:
-            conn.row_factory = dict_row
-            conn.execute(
+    def insert(connection) -> dict[str, Any]:
+        now = time.time()
+        encoded = json.dumps(payload or {})
+        with connection.cursor(row_factory=dict_row) as cursor:
+            row = cursor.execute(
                 """
                 INSERT INTO stripe_meter_event_outbox
                     (event_id, customer_id, event_name, value, payload_json,
                      idempotency_key, status, attempts, created_at, updated_at)
                 VALUES (%s, %s, %s, %s, %s::jsonb, %s, 'pending', 0, %s, %s)
-                ON CONFLICT (idempotency_key) DO NOTHING
+                ON CONFLICT (idempotency_key) DO NOTHING RETURNING event_id
                 """,
                 (
-                    event_id,
+                    str(uuid.uuid4()),
                     customer_id,
                     event_name,
                     float(value),
-                    json.dumps(payload or {}),
+                    encoded,
                     idempotency_key,
                     now,
                     now,
                 ),
-            )
-            conn.commit()
+            ).fetchone()
+            if row is None:
+                # Read the winning row, not the UUID of an INSERT that did not happen.
+                row = cursor.execute(
+                    "SELECT event_id FROM stripe_meter_event_outbox WHERE idempotency_key=%s "
+                    "AND customer_id=%s AND event_name=%s AND value=%s AND payload_json=%s::jsonb",
+                    (idempotency_key, customer_id, event_name, float(value), encoded),
+                ).fetchone()
+                if row is None:
+                    raise ValueError("meter idempotency key does not identify this event")
         return {
             "enqueued": True,
-            "event_id": event_id,
+            "event_id": row["event_id"],
             "event_name": event_name,
             "value": float(value),
         }
+
+    if conn is not None:
+        return insert(conn)  # Only the caller may commit or roll back its debit.
+    try:
+        with _get_pg_pool().connection() as standalone:
+            return insert(standalone)
     except Exception as exc:
-        # Table may not exist yet — never break billing.
+        # Standalone projections do not own an authoritative wallet transaction.
         log.warning("meter outbox enqueue failed (non-fatal): %s", exc)
         return {"enqueued": False, "reason": str(exc)[:200]}
 
@@ -302,7 +320,7 @@ def drain_meter_outbox(*, limit: int = 2000, stripe_mod=None) -> dict[str, int]:
                        created_at
                   FROM stripe_meter_event_outbox
                  WHERE status = 'pending' AND attempts < 8 AND created_at < %s
-                 ORDER BY created_at ASC
+                 ORDER BY created_at, event_id
                  LIMIT %s
                 """,
                 (open_hour, limit),
@@ -364,17 +382,15 @@ def _mark(rows: list[dict], *, status: str, err: str, tried: bool) -> None:
     from db import _get_pg_pool
 
     now = time.time()
-    try:
-        with _get_pg_pool().connection() as conn:
-            conn.execute(
-                """
-                UPDATE stripe_meter_event_outbox
-                   SET status=%s, attempts=attempts + %s, last_error=%s, updated_at=%s,
-                       sent_at = CASE WHEN %s = 'sent' THEN %s ELSE sent_at END
-                 WHERE event_id = ANY(%s)
-                """,
-                (status, int(tried), err, now, status, now, [r["event_id"] for r in rows]),
-            )
-            conn.commit()
-    except Exception as exc:
-        log.warning("meter outbox mark failed: %s", exc)
+    # A provider acknowledgement without a durable local mark is not a successful
+    # drain. Propagate storage failures to the worker instead of reporting "sent".
+    with _get_pg_pool().connection() as conn:
+        conn.execute(
+            """
+            UPDATE stripe_meter_event_outbox
+               SET status=%s, attempts=attempts + %s, last_error=%s, updated_at=%s,
+                   sent_at = CASE WHEN %s = 'sent' THEN %s ELSE sent_at END
+             WHERE event_id = ANY(%s) AND status = 'pending'
+            """,
+            (status, int(tried), err, now, status, now, [r["event_id"] for r in rows]),
+        )

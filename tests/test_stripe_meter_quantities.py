@@ -61,6 +61,45 @@ def test_a_five_minute_gpu_slice_reports_a_twelfth_of_a_gpu_hour(captured):
     ), "a five-minute slice of one GPU is 1/12 GPU-hour, not a whole one"
 
 
+def test_a_debit_survives_postcommit_interruption_with_exactly_one_meter_event(monkeypatch):
+    import control_plane.billing_effects as effects
+
+    owner = f"meter-replay-{uuid.uuid4().hex}"
+    engine = get_billing_engine()
+    engine.deposit(owner, 100)
+    with running_instance(owner=owner, cost_per_hour=3.6, age_sec=600) as native:
+        job_id = native["job_id"]
+        with _get_pg_pool().connection() as conn:
+            end = conn.execute(
+                "SELECT EXTRACT(EPOCH FROM started_at)::float8 + 300 FROM job_attempts "
+                "WHERE job_id=%s",
+                (job_id,),
+            ).fetchone()[0]
+        before = engine.get_wallet(owner)["balance_micros"]
+        with monkeypatch.context() as interrupted:
+            interrupted.setattr(
+                effects,
+                "publish_committed_effects",
+                MagicMock(side_effect=RuntimeError("stopped after commit")),
+            )
+            with pytest.raises(RuntimeError, match="stopped after commit"):
+                engine.bill_running_period(job_id, period_end=end)
+        assert not engine.bill_running_period(job_id, period_end=end)["billed"]
+        with _get_pg_pool().connection() as conn:
+            rows = conn.execute(
+                "SELECT w.amount_micros, m.value, m.status FROM wallet_transactions w "
+                "LEFT JOIN stripe_meter_event_outbox m ON m.idempotency_key=w.tx_id "
+                "AND m.customer_id=w.customer_id AND m.event_name=%s "
+                "WHERE w.job_id=%s AND w.tx_type='charge'",
+                (stripe_meters.EVENT_GPU_HOUR, job_id),
+            ).fetchall()
+        assert len(rows) == 1
+        debit, quantity, status = rows[0]
+        assert before - engine.get_wallet(owner)["balance_micros"] == -debit > 0
+        assert quantity == pytest.approx(300 / 3600)
+        assert status == "pending"
+
+
 def test_storage_reports_gb_months_to_the_storage_meter(captured, monkeypatch):
     from volumes import VOLUME_PRICE_PER_GB_MONTH_CAD, VolumeEngine
 
