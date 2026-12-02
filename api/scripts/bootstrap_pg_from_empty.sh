@@ -30,13 +30,16 @@ else
 fi
 
 # The Stripe catalog is the only writer of gpu_pricing; every customer launch
-# quotes it. Offline: this reads billing/stripe_catalog.json, never Stripe.
+# quotes it. Offline: this reads billing/stripe_catalog.json, never Stripe, or
+# the file XCELSIOR_STRIPE_CATALOG names (hosted CI: the synthetic catalog in
+# tests/fixtures/, since a checkout has no live export).
 if [[ "${BOOTSTRAP_SKIP_CATALOG:-0}" != "1" ]]; then
-  echo "from-empty bootstrap: import Stripe compute catalog"
+  CATALOG_FILE="${XCELSIOR_STRIPE_CATALOG:-billing/stripe_catalog.json}"
+  echo "from-empty bootstrap: import Stripe compute catalog ($CATALOG_FILE)"
   DSN_ENV=XCELSIOR_POSTGRES_DSN
   [[ -z "${XCELSIOR_POSTGRES_DSN:-}" && -n "${XCELSIOR_PG_DSN:-}" ]] && DSN_ENV=XCELSIOR_PG_DSN
   [[ -z "${XCELSIOR_POSTGRES_DSN:-}" && -z "${XCELSIOR_PG_DSN:-}" ]] && DSN_ENV=DATABASE_URL
-  CATALOG=(api/scripts/sync_stripe_service_tiers.py --output billing/stripe_catalog.json --import-dsn-env "$DSN_ENV")
+  CATALOG=(api/scripts/sync_stripe_service_tiers.py --output "$CATALOG_FILE" --import-dsn-env "$DSN_ENV")
   if command -v uv >/dev/null 2>&1 && [[ -f "$ROOT/uv.lock" ]]; then
     uv run python "${CATALOG[@]}"
   else

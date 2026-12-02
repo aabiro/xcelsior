@@ -86,9 +86,9 @@ ran here too while hosted Actions was locked; those copies were removed on
 pull requests, so a branch pushed without a pull request gets only what runs
 here.
 
-Until `ci.yml`'s `test` job has a Stripe catalog ("What hosted CI cannot pass
-yet", below), `./run-tests.sh` locally remains the only thing that runs the
-whole suite.
+`ci.yml`'s `test` job runs the whole suite against a synthetic Stripe catalog
+("Hosted CI and the Stripe catalog", below); `./run-tests.sh` locally runs it
+against the real export.
 
 ## Using it
 
@@ -183,29 +183,39 @@ and each one is an owner decision:
 staging and refuses to run without its secrets, the second builds and uploads
 workflow artifacts.
 
-## What hosted CI cannot pass yet
+## Hosted CI and the Stripe catalog
 
-Found the first time hosted CI ran (2026-12-01). Each is an open decision, not
-a flake, and each job fails with its reason rather than skipping.
+Two things stopped hosted CI the first time it ran (2026-12-01). The owner
+decided both the same day.
 
 **The Stripe catalog.** `billing/stripe_catalog.json` is the suite's price
 oracle: the session fixture in `tests/conftest.py` and the from-empty bootstrap
 import it, and tests read expected prices from it. It is also a gitignored
 export of live Stripe configuration, scrubbed from history on 2026-11-11 and
 kept out by `tests/test_internal_documents_are_not_tracked.py`. A checkout does
-not have it, so `ci.yml`'s `test` job and `mcp.yml`'s `real-stack` job stop at
-their first step until CI is given a catalog. The ways to give it one:
+not have it.
 
-1. A synthetic test catalog: fake Stripe ids, test mode, made by a tracked
-   script and committed. Hermetic and publishes nothing live, but CI then checks
-   the code against invented prices while local runs use the real export.
-2. The real export, encrypted in the repository with `gpg --symmetric` and its
-   passphrase as an Actions secret (GitHub's documented route for secrets over
-   48 KB). CI checks exactly what local runs check; the ciphertext of a scrubbed
-   file is public, and it has to be re-encrypted whenever the catalog changes.
-3. The real export fetched from a private place (a private repository or release
-   asset) with a read-only token kept as a secret. Nothing in this repository;
-   one more credential and one more copy to refresh.
+Of the three ways considered (a synthetic catalog; the real export encrypted in
+the repository; the real export fetched from a private place), the owner chose
+the synthetic one. `api/scripts/make_synthetic_stripe_catalog.py` writes
+`tests/fixtures/stripe_catalog.synthetic.json`: the real export's shape, with
+`price_synthetic_…`/`prod_synthetic_…`/`mtr_synthetic_…` ids, test mode
+throughout, and rates invented from VRAM. It never reads the export or contacts
+Stripe. `ci.yml`'s `test` job and `mcp.yml`'s `real-stack` job set
+`XCELSIOR_STRIPE_CATALOG` to it, which the bootstrap, the session fixture and
+`stripe_catalog.load_manifest` read in place of the export. Local runs leave it
+unset and keep the real export. Deploy's import (`run_db_migrations.py`) does
+not read the variable.
+
+The trade: CI checks the code against invented prices. The one test that checks
+the published rates themselves skips on the synthetic catalog.
+`tests/test_the_synthetic_stripe_catalog_carries_every_key_the_code_reads.py`
+keeps the two catalogs together: the readers may read only the keys the
+generator's `REQUIRED_KEY_PATHS` declares, the synthetic catalog must carry all
+of them, and where the real export is present it must carry them too and the
+synthetic catalog must carry every key path it has. Regenerate after changing
+`hosts/gpu_catalog.json`, the tier factors, the reserved discounts or the
+platform rates; the same test fails until you do.
 
 `control-plane` does not price anything, so it opts out explicitly
 (`BOOTSTRAP_SKIP_CATALOG=1`, `XCELSIOR_TEST_SKIP_STRIPE_CATALOG=1`).

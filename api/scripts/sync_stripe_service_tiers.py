@@ -226,7 +226,17 @@ def import_catalog(conn, catalog):
 
 def update_manifest(manifest_path: Path, catalog_path: Path):
     manifest = json.loads(manifest_path.read_text())
-    catalog = json.loads(catalog_path.read_text())
+    publish_catalog(manifest, json.loads(catalog_path.read_text()))
+    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
+
+
+def publish_catalog(manifest: dict, catalog: dict) -> None:
+    """Put a verified tier catalog in a manifest, with each variant's entries.
+
+    In place. The synthetic CI catalog (make_synthetic_stripe_catalog.py) is
+    assembled through this too, so its per-variant entries are built the way
+    the real export's are.
+    """
     manifest["service_tier_catalog"] = catalog
     for variant in manifest["gpu_variants"]:
         matching = [
@@ -261,7 +271,6 @@ def update_manifest(manifest_path: Path, catalog_path: Path):
     manifest["gpu_exclusive_price_rows"] = sum(
         row["tier"] == "gpu-exclusive" for row in catalog["prices"]
     )
-    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
 
 
 def main():

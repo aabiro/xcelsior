@@ -221,7 +221,7 @@ jobs:
       XCELSIOR_PG_DSN: "postgresql://xcelsior:test@localhost:5432/xcelsior_test"
       XCELSIOR_BG_TASKS: "false"
       # These gates price nothing, so they run without the Stripe catalog that
-      # the `test` job waits on: the bootstrap skips its import, and so does the
+      # the `test` job imports: the bootstrap skips its import, and so does the
       # session fixture in tests/conftest.py. Both are explicit opt-outs.
       BOOTSTRAP_SKIP_CATALOG: "1"
       XCELSIOR_TEST_SKIP_STRIPE_CATALOG: "1"
@@ -304,22 +304,17 @@ jobs:
       XCELSIOR_SCHEDULER_URL: "http://127.0.0.1:9501"
       XCELSIOR_RATE_LIMIT_REQUESTS: "10000"
       XCELSIOR_AUTH_RATE_LIMIT_REQUESTS: "10000"
+      # The suite's price oracle. billing/stripe_catalog.json is a gitignored
+      # export of live Stripe configuration, so a checkout has none; CI reads
+      # and imports this synthetic catalog instead (fake ids, test mode,
+      # invented rates), made by api/scripts/make_synthetic_stripe_catalog.py.
+      # Local runs keep the real export.
+      XCELSIOR_STRIPE_CATALOG: tests/fixtures/stripe_catalog.synthetic.json
       # Honor pyproject timeout=180 (func_only); do not override with a lower cap.
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
-      - name: The Stripe compute catalog is present
-        # billing/stripe_catalog.json is the suite's price oracle and a
-        # gitignored export of live Stripe configuration (scrubbed from history
-        # on 2026-11-11), so a checkout does not have it. Until CI is given a
-        # catalog, stop here with the reason rather than fail every test at
-        # setup. See "What hosted CI cannot pass yet" in api/scripts/ci-runner/README.md.
-        run: |
-          if [ ! -f billing/stripe_catalog.json ]; then
-            echo "::error::billing/stripe_catalog.json is not in the checkout; this job waits on the owner's decision on how CI gets a Stripe catalog (api/scripts/ci-runner/README.md, \"What hosted CI cannot pass yet\")"
-            exit 1
-          fi
       - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
         with:
           enable-cache: true

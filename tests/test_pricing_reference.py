@@ -1,14 +1,14 @@
 """GPU rates come only from the imported Stripe catalog (``gpu_pricing``).
 
 Expected values are read from ``billing/stripe_catalog.json``, the snapshot the
-session fixture imports exactly as deploy does, never restated here.
+session fixture imports exactly as deploy does, never restated here (hosted CI
+reads and imports the synthetic catalog ``$XCELSIOR_STRIPE_CATALOG`` names).
 """
 
 from __future__ import annotations
 
 import json
 from decimal import Decimal
-from pathlib import Path
 
 import pytest
 
@@ -24,10 +24,9 @@ from pricing_reference import (
     parse_gpu_name,
 )
 from service_tier_pricing import TierPricingUnavailable
+from stripe_catalog import catalog_path
 
-_CATALOG = json.loads(
-    (Path(__file__).resolve().parents[1] / "billing/stripe_catalog.json").read_text()
-)["service_tier_catalog"]["prices"]
+_CATALOG = json.loads(catalog_path().read_text())["service_tier_catalog"]["prices"]
 _CATALOG_MODELS = sorted({row["variant"]["gpu_model"] for row in _CATALOG})
 
 
