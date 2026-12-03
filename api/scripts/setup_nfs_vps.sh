@@ -37,7 +37,9 @@ chmod 1777 "${EXPORT_BASE}"
 chown "${SSH_USER}:${SSH_USER}" "${EXPORT_BASE}" || true
 
 echo "▸ Configuring /etc/exports…"
-EXPORT_LINE="${EXPORT_BASE} ${MESH_SUBNET}(rw,sync,no_subtree_check,no_root_squash)"
+# crossmnt: each volume is its own LUKS filesystem mounted inside EXPORT_BASE.
+# Without it NFSv4 clients see the empty mount point, not the volume.
+EXPORT_LINE="${EXPORT_BASE} ${MESH_SUBNET}(rw,sync,no_subtree_check,no_root_squash,crossmnt)"
 if grep -qF "${EXPORT_BASE}" /etc/exports 2>/dev/null; then
   echo "  exports entry already present"
 else
