@@ -1645,6 +1645,13 @@ persist_deploy_inputs() {
     store_remote_deploy_hashes
 }
 
+require_local_docker_build_catalog() {
+    [[ "$DEPLOY_BUILD_API" == true && -z "${DEPLOY_RELEASE_CONFIG:-}" ]] || return 0
+    local catalog="$PROJECT_DIR/billing/stripe_catalog.json"
+    [[ -f "$catalog" && -s "$catalog" && -r "$catalog" ]] \
+        || error "Source API builds require the verified billing/stripe_catalog.json export in the release checkout. Stage it before deploying."
+}
+
 deploy_ssh_gateway_blue_green() {
     # SSH listeners bind instance ports with SO_REUSEPORT — start standby first so
     # it shares listeners, then drain the live gateway.
@@ -2158,18 +2165,31 @@ rollback() {
     # The reliable rollback is the tested path: deploy the previous commit. It
     # rebuilds, migrates (forward-only, by the expand-contract rule), and swaps
     # blue/green with health checks like any deploy. This prints exactly that.
-    local latest previous
-    latest=$(ssh_cmd "ls -t /opt/xcelsior-backups/xcelsior_*.tar.gz 2>/dev/null | head -1")
-    [[ -z "$latest" ]] && error "No backups found in /opt/xcelsior-backups"
-    previous=$(ssh_cmd "tar -xzOf '$latest' xcelsior/.deploy_hash 2>/dev/null" | tr -d '[:space:]')
-    [[ -n "$previous" ]] || error "$latest records no .deploy_hash; find the previous commit by hand"
-    warn "Not rolling back in place — see the comment above rollback() in scripts/deploy.sh."
+    local record archive marker previous
+    record=$(ssh_cmd "bash -s" << 'EOF'
+# A retry can archive a synced checkout whose promotion never finished.
+# Consult its recorded release marker, continuing to older backups as needed.
+while IFS= read -r archive; do
+    if marker=$(tar -xzOf "$archive" xcelsior/.deploy_hash 2>/dev/null) &&
+        [[ "$marker" =~ ^[0-9a-f]{40}(@[0-9]{3})?$ ]]; then
+        printf '%s\t%s\n' "$archive" "$marker"
+        exit 0
+    fi
+done < <(ls -t /opt/xcelsior-backups/xcelsior_*.tar.gz 2>/dev/null)
+exit 1
+EOF
+    ) || error "No backup records a valid deployed revision in /opt/xcelsior-backups."
+    IFS=$'\t' read -r archive marker <<< "$record"
+    previous=${marker%%@*}
+    warn "Rollback requires redeploying the recorded source through the normal release path."
     echo
-    echo "  The version before the newest deploy is ${previous:0:12} ($latest)."
-    echo "  Redeploy it through the normal path:"
+    echo "  The previous recorded release is $marker ($archive)."
+    echo "  Stage the verified Stripe catalog and redeploy the recorded source."
     echo
-    echo "    git -C \"$PROJECT_DIR\" worktree add /tmp/xcelsior-rollback ${previous}"
-    echo "    (cd /tmp/xcelsior-rollback && cp \"$PROJECT_DIR/.env\" . && ./scripts/deploy.sh)"
+    echo "    git -C \"$PROJECT_DIR\" worktree add --detach /tmp/xcelsior-rollback $previous"
+    echo "    cp \"$PROJECT_DIR/.env\" /tmp/xcelsior-rollback/.env"
+    echo "    cp \"$PROJECT_DIR/billing/stripe_catalog.json\" /tmp/xcelsior-rollback/billing/stripe_catalog.json"
+    echo "    (cd /tmp/xcelsior-rollback && ./api/scripts/deploy.sh --docker)"
     echo
     echo "  Production's .env is kept by the deploy regardless of the copied one."
     exit 1
@@ -2340,7 +2360,7 @@ ${CYAN}Usage:${NC}
   $0 --worker-test      Point local GPU worker at test API (stack must be up)
   $0 --setup            First-time server setup
   $0 --ssl              Setup SSL certificates
-  $0 --rollback         Rollback to previous backup
+  $0 --rollback         Print the previous release and redeploy commands
   $0 --health           Run health checks
   $0 --fix-infra        Repair nginx systemd + start Jaeger on prod (no full deploy)
   $0 --post-merge       Deploy main + migrations + health + post_merge_smoke.sh
@@ -2464,6 +2484,7 @@ main() {
             check_ssh
             apply_slurm_placement_policy
             detect_deploy_inputs
+            require_local_docker_build_catalog
             sync_code
             if [[ "$DEPLOY_INSTALL_NGINX" == true ]]; then
                 install_nginx_configs
@@ -2512,6 +2533,7 @@ main() {
             check_ssh
             apply_slurm_placement_policy
             detect_deploy_inputs
+            require_local_docker_build_catalog
             backup_current
             sync_code
             if [[ "$DEPLOY_INSTALL_NGINX" == true ]]; then
@@ -2575,6 +2597,7 @@ main() {
                 exit 0
             fi
 
+            require_local_docker_build_catalog
             backup_current
             sync_code
             ensure_prod_spire_enrollment
