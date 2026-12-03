@@ -23,7 +23,15 @@ export function ListingCard({ listing, onClick, spotRateCad }: ListingCardProps)
       : null;
   const region = listing.region || "Global";
   const model = listing.gpu_model || "GPU";
-  const vram = listing.vram_gb ? `${listing.vram_gb}GB` : null;
+  const placeable = listing.placeable_vram_gb;
+  // A host that shares the card with its own work grants a job less than the
+  // card, and runs its work beside the renter's: the card is not exclusive.
+  const shared = placeable != null && listing.vram_gb > 0 && placeable < listing.vram_gb;
+  const vram = !listing.vram_gb
+    ? null
+    : shared
+      ? t("dash.gpu_contract.placeable_of", { free: placeable, total: listing.vram_gb })
+      : `${listing.vram_gb}GB`;
 
   return (
     <button
@@ -49,7 +57,9 @@ export function ListingCard({ listing, onClick, spotRateCad }: ListingCardProps)
               {model}
               {vram && <span className="ml-1.5 text-text-muted font-normal">· {vram}</span>}
             </h3>
-            <p className="mt-1 text-xs text-text-muted">{t("dash.gpu_contract.whole")}</p>
+            <p className="mt-1 text-xs text-text-muted">
+              {shared ? t("dash.gpu_contract.shared", { free: placeable }) : t("dash.gpu_contract.whole")}
+            </p>
           </div>
         </div>
         {/* The host's verification, not the listing's own status flag: every

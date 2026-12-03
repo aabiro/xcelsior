@@ -182,9 +182,10 @@ def _live_priced_listings(listings: list[dict]) -> list[dict]:
                 "price_source": "standard_tier",
             }
         )
+    from control_plane.physical_inventory import attach_placeable_vram
     from host_evidence import only_placeable
 
-    return only_placeable(attach_evidence(live))
+    return attach_placeable_vram(only_placeable(attach_evidence(live)))
 
 
 def _listing_price(listing: dict) -> float:
@@ -291,11 +292,18 @@ def api_marketplace_search_v2(body: MarketplaceSearchParams):
     )
     _with_listed_price(offers)
     attach_evidence(offers)
+    from control_plane.physical_inventory import attach_placeable_vram
     from host_evidence import only_placeable
 
     # With verified-only placement on, an offer on an unverified host cannot
     # be launched, so it is not offered.
     offers = only_placeable(offers)
+    # A GPU shared with its host's own work grants less than the card's size,
+    # and placement refuses a job that asks for more: filter and sort on what
+    # one job can get, not on the card.
+    attach_placeable_vram(offers)
+    if body.min_vram_gb > 0:
+        offers = [o for o in offers if (o.get("placeable_vram_gb") or 0) >= body.min_vram_gb]
     if body.max_price_cents > 0:
         # Against the price a renter pays, not the host's ask.
         ceiling = body.max_price_cents * 10_000
@@ -312,7 +320,7 @@ def api_marketplace_search_v2(body: MarketplaceSearchParams):
         "price": lambda o: (o["rate_micros_per_hour"] is None, o["rate_micros_per_hour"] or 0),
         "reputation": lambda o: -(reputation_score(o) or 0),
         "region": lambda o: str(o.get("region") or ""),
-        "vram": lambda o: -(o.get("vram_gb") or 0),
+        "vram": lambda o: -(o.get("placeable_vram_gb") or 0),
     }
     offers.sort(key=sort_keys[body.sort_by])
     offers = offers[: body.limit]

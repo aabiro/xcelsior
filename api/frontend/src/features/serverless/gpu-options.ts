@@ -14,6 +14,8 @@ import { gpuDeployRegion, normalizeDeployRegion } from "./region-options";
 export interface DeployGpuOption {
   model: string;
   vramGb: number;
+  /** The most one job can be granted on any GPU of this model; below vramGb on a shared card. */
+  placeableVramGb: number;
   available: number;
   total: number;
   regions: string[];
@@ -41,11 +43,19 @@ export async function loadDeployGpuData(
 }
 
 export function deployGpuOptions({ gpus, inventory }: DeployGpuData): DeployGpuOption[] {
-  const rows: { model: string; vram: number; available: number; total: number; region: string }[] =
+  const rows: {
+    model: string;
+    vram: number;
+    placeable: number;
+    available: number;
+    total: number;
+    region: string;
+  }[] =
     inventory && inventory.length > 0
       ? inventory.map((row) => ({
           model: row.gpu_model,
           vram: row.vram_gb,
+          placeable: row.placeable_vram_gb ?? row.vram_gb,
           available: row.count_available,
           total: row.count_total,
           region: gpuDeployRegion(row),
@@ -53,6 +63,7 @@ export function deployGpuOptions({ gpus, inventory }: DeployGpuData): DeployGpuO
       : gpus.map((row) => ({
           model: row.gpu_model,
           vram: row.vram_gb,
+          placeable: row.placeable_vram_gb ?? row.vram_gb,
           available: row.count_available,
           total: row.count_available,
           region: gpuDeployRegion(row),
@@ -64,11 +75,13 @@ export function deployGpuOptions({ gpus, inventory }: DeployGpuData): DeployGpuO
     const option = byModel.get(row.model) ?? {
       model: row.model,
       vramGb: row.vram,
+      placeableVramGb: 0,
       available: 0,
       total: 0,
       regions: [],
     };
     option.vramGb = Math.max(option.vramGb, row.vram || 0);
+    option.placeableVramGb = Math.max(option.placeableVramGb, row.placeable || 0);
     option.available += row.available;
     option.total += row.total;
     if (row.region && !option.regions.includes(row.region)) option.regions.push(row.region);

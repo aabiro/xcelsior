@@ -6,9 +6,16 @@ import type { DeployGpuOption } from "./gpu-options";
 
 type Translate = (key: string, vars?: Record<string, string | number>) => string;
 
-/** "RTX 3060 · 12 GB · 1 free" or "RTX 2060 · 6 GB · in use". */
+/** "RTX 3060 · 12 GB · 1 free", "RTX 2060 · 6 GB · in use", or on a GPU its
+ * host shares, "RTX 3060 · 4.6 of 12 GB per job · 1 free". */
 export function deployGpuLabel(option: DeployGpuOption, t: Translate): string {
-  const vram = option.vramGb ? ` · ${Math.round(option.vramGb)} GB` : "";
+  const total = Math.round(option.vramGb);
+  const shared = option.placeableVramGb > 0 && option.placeableVramGb < option.vramGb;
+  const vram = !option.vramGb
+    ? ""
+    : shared
+      ? ` · ${t("dash.gpu_contract.placeable_of", { free: option.placeableVramGb, total })}`
+      : ` · ${total} GB`;
   const state =
     option.available > 0
       ? t("dash.serverless.gpu_free_count", { count: option.available })
