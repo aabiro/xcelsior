@@ -160,9 +160,13 @@ defers the benchmark.
   GPU unshared, as before, and the agent logs why.
 - **Broker socket.** `/run/xcelsior/gpu-broker.sock`, owned by the worker's
   service user, group `xcelsior-gpu` when that group exists (else the service
-  user's group), mode 0660. Line-delimited JSON requests: `reserve`,
-  `acquire`, `poll`, `heartbeat`, `release`, `status`. A lease is tied to the
-  client's connection: if the client dies, its lease ends.
+  user's group), mode 0660. The service user must be a member of
+  `xcelsior-gpu` to hand the socket to it, and so must every user whose
+  processes lease (`groupadd --system xcelsior-gpu; usermod -aG xcelsior-gpu
+  <user>`); a process started before its user joined keeps its old groups.
+  Line-delimited JSON requests: `reserve`, `acquire`, `poll`, `heartbeat`,
+  `release`, `status`. A lease is tied to the client's connection: if the
+  client dies, its lease ends.
 - **Client.** `workers/gpu_lease_client.py`, one file with no dependencies
   beyond the standard library, so the provider's services can vendor it.
   `with gpu_lease(cls="batch", vram_mb=6000, holder="render:job-123") as lease:`

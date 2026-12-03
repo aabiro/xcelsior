@@ -375,6 +375,17 @@ def test_a_decision_made_while_serving_a_request_reaches_the_host(tmp_path):
         srv.server_close()
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="root may give the socket to any group")
+def test_a_lease_group_the_service_user_is_not_in_still_starts_the_broker(tmp_path):
+    path = str(tmp_path / "b.sock")
+    srv = BrokerServer(GpuBroker(12288), path, group_gid=0)
+    try:
+        assert os.stat(path).st_mode & 0o777 == 0o660
+        assert os.stat(path).st_gid != 0
+    finally:
+        srv.server_close()
+
+
 # ── The host side ─────────────────────────────────────────────────────
 
 from gpu_broker import HostBroker, ProcessFacts, parse_host_config  # noqa: E402
