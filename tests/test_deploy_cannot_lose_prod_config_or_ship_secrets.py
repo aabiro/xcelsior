@@ -30,8 +30,10 @@ from __future__ import annotations
 import fnmatch
 import os
 import re
+import shlex
 import shutil
 import subprocess
+import tarfile
 from pathlib import Path
 
 import pytest
@@ -168,6 +170,84 @@ def test_a_missing_env_stops_the_deploy_where_it_is_found() -> None:
         r'if \[\[ -n "\$\{SKIP_PROD_ENV_PUSH:-\}" \]\]; then\n(.*?)\n    fi\n', body, re.S
     ).group(1)
     assert "test -f /opt/xcelsior/.env" in skip and "|| error" in skip
+
+
+@pytest.mark.parametrize(
+    ("build_api", "pinned_images", "catalog", "expected"),
+    [
+        (True, False, None, 1),
+        (True, False, "", 1),
+        (True, False, "{}", 0),
+        (True, True, None, 0),
+        (False, False, None, 0),
+    ],
+)
+def test_only_source_api_builds_require_the_catalog_in_the_checkout(
+    tmp_path: Path, build_api: bool, pinned_images: bool, catalog: str | None, expected: int
+) -> None:
+    if catalog is not None:
+        (tmp_path / "billing").mkdir()
+        (tmp_path / "billing" / "stripe_catalog.json").write_text(catalog)
+    script = _function("require_local_docker_build_catalog") + """
+error() { printf '%s\n' "$1" >&2; exit 1; }
+require_local_docker_build_catalog
+"""
+    result = _bash(
+        script,
+        env={
+            **os.environ,
+            "PROJECT_DIR": str(tmp_path),
+            "DEPLOY_BUILD_API": str(build_api).lower(),
+            "DEPLOY_RELEASE_CONFIG": "pinned images" if pinned_images else "",
+        },
+    )
+    assert result.returncode == expected, result.stderr
+    if expected:
+        assert "verified billing/stripe_catalog.json export" in result.stderr
+
+
+def test_production_docker_build_checks_the_catalog_before_backup_or_sync() -> None:
+    main = DEPLOY.read_text().split("\nmain() {\n", 1)[1]
+    for start, end in [
+        ("--quick)", "--rollback)"),
+        ("--post-merge)", "--systemd)"),
+        ('""|--docker)', "\n        *)"),
+    ]:
+        body = main.split(start, 1)[1].split(end, 1)[0]
+        gate = body.index("require_local_docker_build_catalog")
+        assert body.index("detect_deploy_inputs") < gate < body.index("sync_code"), start
+        if "backup_current" in body:
+            assert gate < body.index("backup_current"), start
+
+
+def test_rollback_finds_the_latest_backup_that_records_an_activated_release(tmp_path: Path) -> None:
+    release = "a" * 40
+    marker_file = tmp_path / ".deploy_hash"
+    older = "xcelsior_older.tar.gz"
+    recorded = "xcelsior_recorded.tar.gz"
+    newest = "xcelsior_newest.tar.gz"
+    for mtime, (name, marker) in enumerate(
+        [(older, "b" * 40), (recorded, release), (newest, None)], start=10
+    ):
+        archive = tmp_path / name
+        with tarfile.open(archive, "w:gz") as tar:
+            if marker:
+                marker_file.write_text(marker + "\n")
+                tar.add(marker_file, arcname="xcelsior/.deploy_hash")
+        os.utime(archive, (mtime, mtime))
+    script = _function("rollback").replace("/opt/xcelsior-backups", shlex.quote(str(tmp_path)))
+    script += """
+ssh_cmd() { bash -c "$1"; }
+warn() { :; }
+error() { printf '%s\n' "$1" >&2; exit 1; }
+rollback
+"""
+    result = _bash(script, env={**os.environ, "PROJECT_DIR": str(ROOT)})
+    assert result.returncode == 1  # The helper prints recovery commands and exits.
+    assert result.stderr == ""
+    assert release in result.stdout and recorded in result.stdout
+    assert older not in result.stdout and newest not in result.stdout
+    assert "./api/scripts/deploy.sh --docker" in result.stdout
 
 
 # ── No env file ships from a developer machine ────────────────────────────
