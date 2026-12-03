@@ -186,7 +186,10 @@ PREFER_GVISOR = os.environ.get("XCELSIOR_PREFER_GVISOR", "true").lower() in ("1"
 #: without an nproc ulimit (it counted the host user's processes as theirs).
 #: 2.4.6: carries xcelsior-bench 1.2.0, which judges thermal throttling by the
 #: speed it costs, so a GPU holding its own temperature target at speed passes.
-VERSION = "2.4.6"
+#: 2.4.7: with XCELSIOR_GPU_SHARING, runs the GPU broker (gpu_broker.py): the
+#: host's leased and declared work is a host workload, not outside use, and
+#: Xcelsior's jobs lease the shared GPU before they start.
+VERSION = "2.4.7"
 _HOST_SSH_USER_RE = re.compile(r"\A[A-Za-z0-9_.-]{1,64}\Z")
 
 
@@ -1739,6 +1742,8 @@ _SIBLING_MODULES = (
     "mining_response.py",
     # Not imported: the benchmark runs its source (run_compute_benchmark).
     "xcelsior_bench.py",
+    # The shared-GPU scheduler (XCELSIOR_GPU_SHARING), from 2.4.7.
+    "gpu_broker.py",
 )
 
 
@@ -3290,6 +3295,12 @@ def _v2_journal_save() -> bool:
                     else {}
                 ),
                 "pending_runtime_reports": dict(a.get("pending_runtime_reports") or {}),
+                # The shared-GPU lease it holds, so a restart adopts it as it was.
+                **(
+                    {"gpu_share": dict(a["gpu_share"])}
+                    if isinstance(a.get("gpu_share"), dict)
+                    else {}
+                ),
                 **(
                     {"serverless_health": dict(a["serverless_health"])}
                     if isinstance(a.get("serverless_health"), dict)
@@ -3443,6 +3454,7 @@ def _v2_auth_from_record(rec: dict, journal_mtime: float) -> dict:
         "interactive": bool(rec.get("interactive", False)),
         "running_report_pending": bool(rec.get("running_report_pending", False)),
         "pending_runtime_reports": dict(rec.get("pending_runtime_reports") or {}),
+        **({"gpu_share": dict(rec["gpu_share"])} if isinstance(rec.get("gpu_share"), dict) else {}),
         **({"auto_launch_token": rec["auto_launch_token"]} if rec.get("auto_launch_token") else {}),
         "resources": dict(rec.get("resources") or {}),
         "stop": threading.Event(),
@@ -3623,6 +3635,8 @@ def _v2_forget_attempt(
             _v2_cleanup_pending[auth["attempt_id"]] = auth
     if auth is not None:
         auth["stop"].set()
+        if replacement is None and _gpu_broker is not None:
+            _gpu_broker.release_job(job_id)
         forwarder = auth.pop("_log_forwarder", None)
         if forwarder is not None:
             with suppress(Exception):
@@ -4274,6 +4288,29 @@ def _handle_start_attempt(cmd: dict) -> None:
             v2_nack_command(command_id, "runtime_environment_missing", retryable=False)
             return
 
+    broker = _gpu_broker
+    if broker is not None and broker.gpu_uuid in devices:
+        from gpu_broker import BrokerError
+
+        share = _gpu_share_for(spec)
+        try:
+            granted = broker.acquire_for_job(
+                job_id,
+                cls=share["class"],
+                vram_mb=share.get("vram_mb"),
+                exclusive=share["exclusive"],
+                timeout_s=GPU_SHARE_START_WAIT_SEC,
+                cancelled=auth["stop"].is_set,
+            )
+        except BrokerError as exc:
+            log.warning("start_attempt refused on the shared GPU: %s", exc)
+            _v2_abort_claimed_start(auth, "gpu_shared_busy")
+            v2_nack_command(command_id, "gpu_shared_busy", retryable=False)
+            return
+        share["vram_mb"] = granted.vram_mb
+        share["total_vram_mb"] = broker.broker.total_vram_mb
+        auth["gpu_share"] = share
+
     if "gpu_occupancy_required" in grant:
         outside = gpu_outside_use()
         if outside is None:
@@ -4289,6 +4326,8 @@ def _handle_start_attempt(cmd: dict) -> None:
             if held:
                 log.warning("start_attempt refused: %s", describe_outside_use(held))
         if reason:
+            if broker is not None:
+                broker.release_job(job_id)
             _v2_abort_claimed_start(auth, reason)
             v2_nack_command(command_id, reason, retryable=False)
             return
@@ -4328,6 +4367,12 @@ def _handle_start_attempt(cmd: dict) -> None:
     job["_v2_fencing_token"] = auth["fencing_token"]
     job["_v2_spec_hash"] = auth.get("spec_hash") or ""
     job["_v2_container_name"] = auth["container_name"]
+    share = auth.get("gpu_share") or {}
+    if not share.get("exclusive", True) and share.get("vram_mb") and share.get("total_vram_mb"):
+        # The engine's budget, as a share of the card, so it stays inside its lease.
+        job["_gpu_memory_utilization"] = round(
+            int(share["vram_mb"]) / int(share["total_vram_mb"]), 3
+        )
     try:
         run_job(job)
     except Exception as e:
@@ -4647,6 +4692,199 @@ _BENCH_CONTAINER_LABEL = "ai.xcelsior.benchmark"
 #: ``/system.slice/docker-<id>.scope`` (systemd) and ``/docker/<id>`` (cgroupfs).
 _CONTAINER_ID_IN_CGROUP = re.compile(r"docker[-/]([0-9a-f]{64})")
 
+# ── A GPU shared with the host's own work ─────────────────────────────
+#
+# With XCELSIOR_GPU_SHARING=1 on a single-GPU host, this agent runs the GPU
+# broker (workers/gpu_broker.py): the one scheduler for the card, by the rules
+# in api/docs/shared-gpu-scheduler.md. The host's own work leases the card over
+# /run/xcelsior/gpu-broker.sock or is declared in /etc/xcelsior/gpu-broker.json;
+# either way it is a host workload, not outside use. Xcelsior's jobs take a
+# lease before their container starts. Without sharing, nothing changes: every
+# compute process the agent did not start is outside use.
+
+GPU_SHARING = os.environ.get("XCELSIOR_GPU_SHARING", "").strip().lower() in ("1", "true", "yes")
+#: How long a start waits for the host's work to yield: the batch grace and some.
+GPU_SHARE_START_WAIT_SEC = 150
+#: How long the benchmark waits for the card, held exclusively, before deferring.
+GPU_SHARE_BENCH_WAIT_SEC = 300
+_gpu_broker = None  # gpu_broker.HostBroker once sharing has started
+#: Running containers' names by full id, as last listed by `_own_container_ids`.
+_container_names: dict[str, str] = {}
+
+
+def _gpu_share_for(spec: dict) -> dict:
+    """The lease an Xcelsior job takes on a shared GPU.
+
+    A managed vLLM serverless worker shares the card within the VRAM budget the
+    server set (``gpu_share``), and the agent tells the engine that budget. Any
+    other workload runs code the host does not control and takes the card
+    exclusive of the host's work. Paid on-demand work is ``committed``: never
+    preempted by the host's work.
+    """
+    raw = spec.get("gpu_share")
+    share: dict = raw if isinstance(raw, dict) else {}
+    if str(spec.get("job_type") or "") == "serverless_worker":
+        vram_mb = share.get("vram_mb")
+        if share.get("engine") == "vllm" and type(vram_mb) is int and vram_mb > 0:
+            return {"class": "interactive", "exclusive": False, "vram_mb": vram_mb}
+        return {"class": "interactive", "exclusive": True}
+    if spec.get("spot") is True or spec.get("pricing_mode") == "spot":
+        return {"class": "spot", "exclusive": True}
+    return {"class": "committed", "exclusive": True}
+
+
+def _with_gpu_memory_budget(command, job: dict, *, serverless: bool):
+    """A managed engine's arguments with the share of the card its lease allows.
+
+    Only for a serverless engine given its flags (a list), on a shared GPU, and
+    never over a budget the endpoint set itself.
+    """
+    budget = job.get("_gpu_memory_utilization")
+    if (
+        not serverless
+        or not budget
+        or not isinstance(command, list)
+        or any(str(arg).startswith("--gpu-memory-utilization") for arg in command)
+    ):
+        return command
+    return [*command, "--gpu-memory-utilization", str(budget)]
+
+
+def _start_gpu_broker() -> None:
+    """Start sharing this host's GPU, or say why not. A failure leaves it unshared."""
+    global _gpu_broker
+    if not GPU_SHARING or _gpu_broker is not None:
+        return
+    try:
+        from gpu_broker import BrokerError, HostBroker, load_host_config
+        from nvml_telemetry import collect_gpu_inventory
+
+        gpus = collect_gpu_inventory() or []
+        if len(gpus) != 1:
+            log.warning(
+                "GPU sharing is built for single-GPU hosts; this one reports %d. Not sharing.",
+                len(gpus),
+            )
+            return
+        broker = HostBroker(
+            gpu_uuid=str(gpus[0]["gpu_uuid"]),
+            total_vram_mb=int(gpus[0]["total_vram_mb"]),
+            config=load_host_config(),
+            on_action=_on_gpu_broker_action,
+        )
+    except (BrokerError, OSError, ImportError, KeyError, TypeError, ValueError) as exc:
+        log.error("GPU sharing not started (%s); the GPU stays unshared", exc)
+        return
+    broker.start()
+    _gpu_broker = broker
+    status = broker.status()
+    log.info(
+        "GPU sharing on %s: %d MiB reserved for %d declared workload(s), %d MiB claimable",
+        broker.gpu_uuid,
+        status["reserved_mb"],
+        len(broker.declared),
+        status["claimable_vram_mb"],
+    )
+
+
+def _on_gpu_broker_action(action) -> None:
+    """Carry out what the broker decided for Xcelsior's own leases. Runs under its lock."""
+    if action.side != "xcelsior" or action.kind not in ("yield", "stop"):
+        return
+    broker = _gpu_broker
+    job_id = broker.job_of(action.lease_id) if broker is not None else None
+    if not job_id:
+        return
+    threading.Thread(
+        target=_gpu_share_stop,
+        args=(job_id, action.kind, action.detail),
+        name=f"gpu-share-{job_id[:8]}",
+        daemon=True,
+    ).start()
+
+
+def _gpu_share_stop(job_id: str, kind: str, detail: str) -> None:
+    """Stop a job's container because the shared GPU's rules asked for the card back.
+
+    A yield gets the class's grace to stop; a lease that let the grace pass is
+    killed, as spot preemption is. The exit monitor reports the outcome.
+    """
+    from gpu_broker import YIELD_GRACE_S
+
+    with _v2_attempts_lock:
+        auth = _v2_attempts.get(job_id) or {}
+        name = str(auth.get("container_name") or "")
+        share = dict(auth.get("gpu_share") or {})
+    if not name:
+        return
+    grace = int(YIELD_GRACE_S.get(str(share.get("class") or "spot"), 30.0))
+    log.warning(
+        "gpu share: %s job %s (%s): %s",
+        "stopping" if kind == "yield" else "killing",
+        job_id[:8],
+        name,
+        detail or "the card is needed",
+    )
+    command = (
+        ["docker", "stop", "-t", str(grace), name] if kind == "yield" else ["docker", "kill", name]
+    )
+    try:
+        subprocess.run(command, capture_output=True, text=True, timeout=grace + 30)
+    except (OSError, subprocess.SubprocessError) as exc:
+        log.warning("gpu share: could not stop %s: %s", name, exc)
+
+
+def _gpu_share_sync() -> None:
+    """Keep Xcelsior's leases equal to the jobs this agent holds (each observation)."""
+    broker = _gpu_broker
+    if broker is None:
+        return
+    with _v2_attempts_lock:
+        running = {
+            job_id: dict(auth.get("gpu_share") or {})
+            for job_id, auth in _v2_attempts.items()
+            if auth.get("container_started")
+        }
+        keep = set(_v2_attempts)
+    if _reverify_running.is_set():
+        keep.add("bench")
+    broker.sync_jobs(running, keep)
+
+
+def _process_facts(pid: int, vram_mb: int):
+    """What attribution needs about one GPU process: its container, name and lineage."""
+    from gpu_broker import ProcessFacts
+
+    container_id = comm = argv0 = ""
+    ancestors: list[int] = []
+    with suppress(OSError):
+        match = _CONTAINER_ID_IN_CGROUP.search(_proc_text(pid, "cgroup"))
+        container_id = match.group(1) if match else ""
+    with suppress(OSError):
+        comm = _proc_text(pid, "comm").strip()
+    with suppress(OSError):
+        argv0 = _proc_text(pid, "cmdline").split("\0", 1)[0]
+    current = pid
+    for _ in range(64):
+        try:
+            current = int(_proc_text(current, "stat").rsplit(")", 1)[1].split()[1])
+        except (OSError, IndexError, ValueError):
+            break
+        if current <= 0:
+            break
+        ancestors.append(current)
+        if current == 1:
+            break
+    return ProcessFacts(
+        pid=pid,
+        vram_mb=vram_mb,
+        container_id=container_id,
+        container_name=_container_names.get(container_id, ""),
+        comm=comm,
+        argv0=argv0,
+        ancestors=tuple(ancestors),
+    )
+
 
 def _own_container_ids() -> set[str] | None:
     """Full ids of the running containers this agent holds authority for.
@@ -4684,10 +4922,12 @@ def _own_container_ids() -> set[str] | None:
     if ps.returncode != 0:
         return None
     own = set()
+    listed: dict[str, str] = {}
     for line in ps.stdout.splitlines():
         fields = [field.strip() for field in line.split("\t")]
         fields += [""] * (7 - len(fields))
         cid, name, bench, attempt, legacy_attempt, job, legacy_job = fields[:7]
+        listed[cid] = name
         if (
             bench == "true"
             or name in names
@@ -4695,6 +4935,8 @@ def _own_container_ids() -> set[str] | None:
             or (job or legacy_job) in starting
         ):
             own.add(cid)
+    _container_names.clear()
+    _container_names.update(listed)
     return own
 
 
@@ -4786,19 +5028,34 @@ def gpu_outside_use() -> dict[str, dict] | None:
             return None
         # used_memory reads "[N/A]" where the driver will not say; the process still counts.
         rows.append((fields[0], int(fields[1]), int(fields[2]) if fields[2].isdigit() else 0))
+    broker = _gpu_broker
     if not rows:
+        if broker is not None:
+            broker.classify([])
         return {}
     own_containers = _own_container_ids()
     outside: dict[str, dict] = {}
+    shared: list = []
     for gpu_uuid, pid, vram_mb in rows:
         is_outside = _is_outside_gpu_process(pid, own_containers)
         if is_outside is None:
             return None
         if not is_outside:
             continue
+        if broker is not None and gpu_uuid == broker.gpu_uuid:
+            # On a shared GPU, a process the host leased or declared is a host
+            # workload; only the rest is outside use.
+            shared.append(_process_facts(pid, vram_mb))
+            continue
         entry = outside.setdefault(gpu_uuid, {"processes": 0, "vram_mb": 0})
         entry["processes"] += 1
         entry["vram_mb"] += vram_mb
+    if broker is not None:
+        unleased, _attributed = broker.classify(shared)
+        for proc in unleased:
+            entry = outside.setdefault(broker.gpu_uuid, {"processes": 0, "vram_mb": 0})
+            entry["processes"] += 1
+            entry["vram_mb"] += proc.vram_mb
     return outside
 
 
@@ -4856,6 +5113,13 @@ def _observation_inventory() -> tuple[list[dict] | None, dict]:
         conditions["gpu_outside_use"] = "reported"
         for item in inventory:
             item["outside_use"] = outside.get(item["gpu_uuid"]) or {"processes": 0, "vram_mb": 0}
+    broker = _gpu_broker
+    if broker is not None:
+        with suppress(Exception):
+            _gpu_share_sync()
+        for item in inventory:
+            if item["gpu_uuid"] == broker.gpu_uuid:
+                item["host_workloads"] = broker.host_workloads()
     return inventory, conditions
 
 
@@ -5318,11 +5582,31 @@ def collect_gpu_identities_for_verification() -> list[dict] | None:
 
 
 def _reverification_worker():
+    broker = _gpu_broker
     try:
+        if broker is not None:
+            # On a shared GPU the benchmark holds the card like a renter would:
+            # exclusive of the host's work, never preempted, reservations kept.
+            from gpu_broker import BrokerError
+
+            try:
+                broker.acquire_for_job(
+                    "bench",
+                    cls="committed",
+                    vram_mb=None,
+                    exclusive=True,
+                    timeout_s=GPU_SHARE_BENCH_WAIT_SEC,
+                )
+            except BrokerError as exc:
+                log.info("reverify: deferred, the shared GPU is busy: %s", exc)
+                _set_reverify_pending()
+                return
         run_verification_cycle(get_gpu_info(), get_local_versions())
     except Exception as exc:
         log.warning("scheduled reverification failed: %s", exc)
     finally:
+        if broker is not None:
+            broker.release_job("bench")
         _reverify_running.clear()
 
 
@@ -6375,6 +6659,9 @@ def run_job(job):
                 serverless=is_serverless,
             )
             extra_docker_args.extend(entrypoint_args)
+            effective_command = _with_gpu_memory_budget(
+                effective_command, job, serverless=is_serverless
+            )
         if is_interactive:
             log.info("INTERACTIVE MODE for job %s — container will stay running", job_id)
             # --- Interactive terminal UI (stdout banner + status notes) ---
@@ -9588,6 +9875,7 @@ def main():
         sys.exit(1)
 
     host_ip = get_host_ip()
+    _start_gpu_broker()
 
     # ── Step 2b: gVisor auto-install ──
     if PREFER_GVISOR:

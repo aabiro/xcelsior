@@ -97,12 +97,12 @@ def test_upgrade_agent_skip_when_already_at_target(fake_agent_file, monkeypatch)
     target_sha = "a" * 64
     monkeypatch.setattr(worker_agent, "_self_sha256", lambda: target_sha)
     # And min_version <= our VERSION
-    assert worker_agent.VERSION == "2.4.6"
+    assert worker_agent.VERSION == "2.4.7"
     ok = worker_agent._handle_upgrade_agent(
         {
             "url": "https://x/",
             "sha256": target_sha,
-            "min_version": "2.0.0",  # we're at 2.4.6
+            "min_version": "2.0.0",  # we're at 2.4.7
         }
     )
     # Returned True (skipped cleanly) and didn't download anything.
@@ -116,8 +116,8 @@ def test_self_sha256_matches_disk():
     assert worker_agent._self_sha256() == expected
 
 
-def test_version_bumped_to_2_4_6():
-    """Lock: the agent that carries xcelsior-bench 1.2.0 ships as v2.4.6.
+def test_version_bumped_to_2_4_7():
+    """Lock: the agent that can share its GPU through one broker ships as v2.4.7.
 
     2.3.0 sent GPU identity and allocatable VRAM (Phase 0, 2026-11-22). 2.4.0
     added each GPU's outside use to the observation (2026-11-25). 2.4.1 writes a
@@ -137,8 +137,11 @@ def test_version_bumped_to_2_4_6():
     counted the host desktop user's threads, so every exec failed (2026-12-02).
     2.4.6 carries xcelsior-bench 1.2.0: thermal throttling is a fault only when
     it costs speed, so a laptop holding its temperature target passes (2026-12-02).
+    2.4.7 runs the GPU broker when the host shares its GPU (XCELSIOR_GPU_SHARING):
+    the host's leased and declared work is reported as host workloads, not outside
+    use, and Xcelsior's jobs lease the GPU before they start (2026-12-02).
     """
-    assert worker_agent.VERSION == "2.4.6"
+    assert worker_agent.VERSION == "2.4.7"
 
 
 def test_the_reconciler_keeps_containers_only_on_agents_that_can():

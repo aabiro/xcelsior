@@ -55,6 +55,10 @@ _ALLOWED: dict[str, Path] = {
     "mining_response.py": _locate("workers", "mining_response.py"),
     # The benchmark the agent runs at verification; renters run the same file.
     "xcelsior_bench.py": _locate("workers", "xcelsior_bench.py"),
+    # The shared-GPU scheduler the agent runs, and the client a host's own
+    # services lease the GPU through (api/docs/shared-gpu-scheduler.md).
+    "gpu_broker.py": _locate("workers", "gpu_broker.py"),
+    "gpu_lease_client.py": _locate("workers", "gpu_lease_client.py"),
     "worker-requirements.txt": _SCRIPTS / "worker-requirements.txt",
 }
 
@@ -74,6 +78,9 @@ _SIGNABLE = frozenset(
         "hardware_isolation.py",
         "mining_response.py",
         "xcelsior_bench.py",
+        "gpu_broker.py",
+        # Not run by the agent: served so a host's own services can vendor it.
+        "gpu_lease_client.py",
         "worker-requirements.txt",
     }
 )

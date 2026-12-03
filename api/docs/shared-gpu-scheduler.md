@@ -1,6 +1,6 @@
 # Shared GPU scheduler: one owner per GPU
 
-Status: design accepted 2026-12-02; phase 1 in progress (see "Build order").
+Status: design accepted 2026-12-02; phases 1-3 built (agent 2.4.7, migration 176); see "Build order".
 
 ## The problem
 
@@ -46,12 +46,16 @@ cannot quietly take the card back.
 
 ### Classes and rank
 
-| Rank | Class | Examples | Yield grace |
-|---|---|---|---|
-| 3 | `committed` | Xcelsior on-demand instance (the renter pays wall-clock) | never preempted by provider work |
-| 2 | `interactive` | Xcelsior serverless worker; a provider's request-driven service burst | 30 s (drain in-flight requests) |
-| 1 | `batch` | provider renders and jobs; Xcelsior batch jobs | 120 s (stop at the next frame or chunk) |
-| 0 | `spot` | Xcelsior spot | 30 s notice, as spot has today |
+| Rank | Class | Examples | Yield grace | Hold |
+|---|---|---|---|---|
+| 3 | `committed` | Xcelsior on-demand work: instances and batch jobs (the renter pays wall-clock) | never preempted | none |
+| 2 | `interactive` | Xcelsior serverless worker; a provider's request-driven service burst | 30 s (drain in-flight requests) | 1,800 s |
+| 1 | `batch` | provider renders and jobs | 120 s (stop at the next frame or chunk) | 5,400 s |
+| 0 | `spot` | Xcelsior spot | 30 s notice, as spot has today | `aging_s` |
+
+The hold is how long a granted lease keeps the rank it was granted at (see
+rules 3 and 5). A request may name its own `max_hold_s`; the host config sets
+the defaults.
 
 ### Rules
 
@@ -65,27 +69,32 @@ cannot quietly take the card back.
    VRAM they leave (`claimable_vram_mb`). Xcelsior-managed engines (the vLLM
    serverless images) are not exclusive: they run with a declared memory budget
    (`--gpu-memory-utilization`) and can share.
-3. **Preempt.** If a request cannot be granted, the broker asks lower-ranked
-   granted leases to yield, lowest rank first, newest first, until the request
-   would fit. A lease is only asked if the requester's effective rank is
-   strictly higher than the victim's class rank. `committed` leases are never
-   asked to yield for provider work.
+3. **Preempt.** If a request cannot be granted, the broker asks granted
+   leases to yield, lowest rank first, newest first, until the request would
+   fit. Within its hold a lease yields only to a request whose effective rank is
+   strictly higher than the rank the lease was granted at, and of another class.
+   Past its hold it yields to any request of at least its class's rank.
+   `committed` leases and leases that cannot yield are never asked.
 4. **Aging (no starvation of the waiting side).** A waiting request's effective
    rank rises by one for every `aging_s` (default 600 s) it has waited, up to
-   rank 2. So provider batch work that has waited 10 minutes outranks a
-   serverless worker's idle hold, and after 20 minutes it can make a busy
-   serverless worker drain. Spot ages too.
-5. **Bounded holds (no starvation of the running side).** A `batch` lease lasts
-   at most `max_hold_s` (default 5,400 s, the same bound as the render chunk
-   limit), then it must be requested again and queues behind anything that has
-   aged above it. A serverless worker gives its lease back when it scales to
-   zero.
+   rank 2. A lease granted that way keeps that rank for its hold. Aging lifts a
+   request over another class only, so two renders never take turns every
+   `aging_s`.
+5. **Bounded holds (no starvation of the running side).** Past its hold a lease
+   keeps the card while nobody needs it, and yields to the next request of at
+   least its class's rank. So a render that has waited `aging_s` behind a
+   serverless worker that never scales to zero gets the card when the worker's
+   1,800 s hold ends, and keeps it for its own hold (5,400 s, the render chunk
+   bound); the worker then preempts the next fresh render at once. Worst case
+   on either side is a hold plus a grace, never forever. A lease that cannot
+   yield must declare its hold, and outrunning it is rule 6's failure.
 6. **Yield is cooperative, and visible when it fails.** A preempted Xcelsior
    lease that does not release within its grace is stopped by the agent, as spot
-   preemption is today. A preempted provider lease that does not release is
-   never killed; the broker marks it `overdue`, the agent reports the device as
-   `owner_busy`, and placement stops sending new Xcelsior work there until it
-   clears. Either way the event is recorded with who waited, for how long and on
+   preemption is today. A preempted provider lease that does not release, or one
+   that cannot yield and outruns its declared hold, is never killed; the broker
+   marks it `overdue`, the agent reports the device as `owner_busy`, and
+   placement stops sending new Xcelsior work there until it clears. A resident
+   service seen holding more than it reserved makes the device `owner_busy` too. Either way the event is recorded with who waited, for how long and on
    whom.
 7. **Committed work is protected by draining, not by killing.** A provider who
    needs the card back from a long instance sets the device to `draining`:
@@ -97,18 +106,61 @@ cannot quietly take the card back.
    any wait longer than `aging_s` is logged as a starvation warning on both
    sides.
 
+### Declared workloads (services that do not lease)
+
+A provider service that cannot be changed to lease is declared in the host
+config instead, recognised by its processes: a container name, a process name
+(`comm`, host processes only) or a command path prefix (`argv0_prefix`, host
+processes only).
+
+- `reservation`: a resident service, counted at its declared `vram_mb` always,
+  whatever it is doing. Declare its peak: what it holds above that makes the
+  device `owner_busy`.
+- `work`: a provider job that does not lease. Counted at what it holds while it
+  runs, never preempted (the broker cannot ask it), and so the one way to keep
+  Xcelsior waiting without a bound; the waiter's starvation warnings say so.
+  Beside an exclusive Xcelsior lease it is outside use: the renter was promised
+  the card less its reservations.
+
+Leasing is better on both counts, and is the upgrade path for each declared
+service.
+
 ### Benchmarks on a shared card
 
-The benchmark takes an exclusive `batch` lease at rank 3 (it does not age
-beyond that and it holds at most the benchmark's own run). Provider work yields
-for it like it would for a renter. Reservations stay, so the benchmark measures
-`allocatable_vram_mb` with them loaded, and the listing is the card minus its
-reservations. Outside use (unleased processes) still defers the benchmark.
+The benchmark takes an exclusive `committed` lease, as a renter would, and
+waits up to 300 s for it. Provider work yields for it; declared work that is
+running defers it. Reservations stay, so the benchmark measures allocatable VRAM
+with them loaded, and verification judges it against the card less its
+reservations (`host_gpu_devices.host_reserved_mb`), which is also what
+placement may give work. Outside use (undeclared, unleased processes) still
+defers the benchmark.
 
 ## Interfaces
 
-- **Broker socket.** `/run/xcelsior/gpu-broker.sock`, owned by root, group
-  `xcelsior-gpu`, mode 0660. Line-delimited JSON requests: `reserve`,
+- **Turning it on.** `XCELSIOR_GPU_SHARING=1` in the host's `worker.env`, on a
+  single-GPU host. The contract is `/etc/xcelsior/gpu-broker.json`:
+
+  ```json
+  {
+    "max_reserved_fraction": 0.5,
+    "batch_max_hold_s": 5400,
+    "interactive_max_hold_s": 1800,
+    "draining": false,
+    "declared": [
+      {"holder": "inference-service", "vram_mb": 6144,
+       "match": {"container_name": "inference-service"}},
+      {"holder": "mps", "vram_mb": 64, "match": {"comm": "nvidia-cuda-mps"}},
+      {"holder": "validation-worker", "kind": "work",
+       "match": {"argv0_prefix": "/srv/work/validation/"}}
+    ]
+  }
+  ```
+
+  `max_reserved_fraction` is at most 0.75. A config the broker refuses leaves the
+  GPU unshared, as before, and the agent logs why.
+- **Broker socket.** `/run/xcelsior/gpu-broker.sock`, owned by the worker's
+  service user, group `xcelsior-gpu` when that group exists (else the service
+  user's group), mode 0660. Line-delimited JSON requests: `reserve`,
   `acquire`, `poll`, `heartbeat`, `release`, `status`. A lease is tied to the
   client's connection: if the client dies, its lease ends.
 - **Client.** `workers/gpu_lease_client.py`, one file with no dependencies
@@ -118,19 +170,28 @@ reservations. Outside use (unleased processes) still defers the benchmark.
 - **Agent report.** Each device in the observation carries `host_workloads`
   (`{"leases": n, "vram_mb": m, "reserved_mb": r, "owner_busy": bool,
   "draining": bool}`), alongside `outside_use`.
-- **Placement.** A device whose only non-Xcelsior compute is leased host work is
-  placeable, with `allocatable_vram_mb` capped at total minus reservations. A
-  device with `owner_busy` or `draining` takes no new work.
+- **Placement.** A device whose only non-Xcelsior compute is leased or declared
+  host work is placeable, with `allocatable_vram_mb` the card less its
+  reservations (migration 176). A device with `owner_busy` or `draining` takes
+  no new work.
+- **Xcelsior's leases.** A managed vLLM serverless worker carries
+  `gpu_share: {"engine": "vllm", "vram_mb": n}` in its spec; it leases
+  `interactive`, shares the card, and the agent passes
+  `--gpu-memory-utilization n/total`. Every other workload runs code the host
+  does not control and leases exclusive: `spot` for spot, `committed` for the
+  rest. A start waits up to 150 s for the grant, then is refused
+  (`gpu_shared_busy`) and placed again.
 
 ## Build order
 
-1. Broker policy core, socket server and client, with tests. (this change)
+1. Broker policy core, socket server and client, with tests. (done)
 2. Agent: run the broker; count leased processes as host workloads; acquire a
    lease before starting an Xcelsior container on a shared device and release it
    when the container ends; report `host_workloads`. Agent version bump, signed.
+   (done: 2.4.7)
 3. Control plane: migration for the `host_workloads` columns; placement and
    evidence read them; `owner_busy` and `draining` take a device out of new
-   placement.
+   placement. (done: 176)
 4. Provider integrations: the render worker leases per chunk and checks
    `should_yield()` between frames; resident services are declared as
    reservations in the broker's host config; jobs that cannot be interrupted

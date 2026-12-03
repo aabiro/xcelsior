@@ -98,7 +98,16 @@ since spent on other content. The companion anticipated this and instructs
 the implementer to inspect the real head and renumber (§14, §22.10). This
 table is that renumbering, recorded once so no future work guesses.
 
-**Repository head: `175_serverless_single_run.py`.**
+**Repository head: `176_gpu_host_workloads.py`.**
+
+176 adds six columns to `host_gpu_devices` for a GPU its host shares with
+its own work through one broker (`api/docs/shared-gpu-scheduler.md`):
+`host_reserved_mb`, `host_workload_leases`, `host_workload_mb`,
+`host_unyielding_mb`, `owner_busy` and `gpu_draining`. All are `NOT NULL` with a default, added without a table
+rewrite; the previous release ignores them. Agent 2.4.7 reports them and every
+inventory sync writes them; placement reads `owner_busy`, `gpu_draining` and `host_unyielding_mb`.
+The runtime floor moves to 176 because that sync writes the columns.
+Downgrade drops them.
 
 175 adds `single_run` and `single_run_rate_micros` to `serverless_endpoints`.
 Existing endpoints keep their usual worker and pricing behavior. An isolated

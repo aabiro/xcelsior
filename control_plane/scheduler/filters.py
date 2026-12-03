@@ -49,6 +49,22 @@ def device_outside_use(processes: Any, vram_mb: Any = 0) -> dict[str, int] | Non
     return {"processes": count, "vram_mb": int(vram_mb or 0)}
 
 
+def device_host_busy(owner_busy: Any, draining: Any) -> str | None:
+    """Why a GPU shared with its host's own work takes no new work, or None.
+
+    The device row's ``owner_busy`` and ``gpu_draining`` (migration 176, from
+    agent 2.4.7's host broker; api/docs/shared-gpu-scheduler.md). ``owner_busy``:
+    the host's work ignored a request to yield, outran its declared hold, or a
+    resident service holds more than it reserved. ``draining``: the host asked
+    for the card back; running work finishes, nothing new starts.
+    """
+    if owner_busy:
+        return "owner_busy"
+    if draining:
+        return "draining"
+    return None
+
+
 @dataclass(frozen=True)
 class FilterReason:
     """One failed hard constraint, with remediation context."""

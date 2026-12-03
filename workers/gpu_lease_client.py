@@ -70,10 +70,20 @@ class Lease:
         return self._call({"op": "poll", "lease_id": self.lease_id})
 
     def should_yield(self) -> bool:
-        """True once the broker asks for the GPU back. Stop at the next clean point."""
+        """True once the broker asks for the GPU back. Stop at the next clean point.
+
+        If the broker goes away mid-lease (the agent restarted), the work goes
+        on unmanaged rather than failing; the next lease is managed again.
+        """
         if not self.managed:
             return False
-        return bool(self.poll().get("should_yield"))
+        try:
+            return bool(self.poll().get("should_yield"))
+        except (OSError, LeaseError, ValueError) as exc:
+            log.warning("GPU broker lost mid-lease (%s); continuing unmanaged", exc)
+            self.close()
+            self.managed = False
+            return False
 
     def wait_granted(self, timeout_s: float | None = None, interval_s: float = 1.0) -> None:
         deadline = None if timeout_s is None else time.monotonic() + timeout_s

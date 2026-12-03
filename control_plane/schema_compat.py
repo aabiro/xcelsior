@@ -107,7 +107,10 @@ from psycopg import Connection
 # services never touch them. 174 removes copies nothing reads.
 # 175 separates approved single-run inference from reusable endpoints. The
 # endpoint listing, scheduler and receipt queries read the new columns.
-REQUIRED_MIN_REVISION = "175"
+# 176 records a shared GPU's host workloads (`host_gpu_devices.host_reserved_mb`,
+# `host_workload_*`, `owner_busy`, `gpu_draining`), which every inventory sync
+# writes and placement reads. A database at 175 refuses that upsert.
+REQUIRED_MIN_REVISION = "176"
 REQUIRED_MAX_REVISION: str | None = None
 
 

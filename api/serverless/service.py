@@ -492,7 +492,10 @@ class ServerlessService:
         if cache_vol:
             volume_ids.append(cache_vol)
             volume_mounts[cache_vol] = CACHE_MOUNT
-        if str(ep.get("mode") or "") == "preset" and str(ep.get("managed_engine") or "") == "vllm":
+        managed_vllm = (
+            str(ep.get("mode") or "") == "preset" and str(ep.get("managed_engine") or "") == "vllm"
+        )
+        if managed_vllm:
             # Applied at launch, so endpoints created before this also get it.
             for key, value in managed_runtime_env(has_cache_volume=bool(cache_vol)).items():
                 endpoint_env.setdefault(key, value)
@@ -524,6 +527,13 @@ class ServerlessService:
                         "http_port": http_port,
                         "health_check_path": health_check_path,
                         "serverless_billing_quote": billing_quote,
+                        **(
+                            # A managed vLLM engine stays inside the VRAM it needs,
+                            # so it can share a GPU with its host's own work.
+                            {"gpu_share": {"engine": "vllm", "vram_mb": int(vram * 1024)}}
+                            if managed_vllm
+                            else {}
+                        ),
                     },
                     vram_needed_gb=vram,
                     priority=5,
