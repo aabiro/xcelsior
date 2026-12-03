@@ -15,6 +15,7 @@
 
 import json
 import logging
+import shutil
 import subprocess
 import threading
 import time
@@ -260,11 +261,46 @@ def cache_init():
                 }
 
 
+def _prepull_has_room(image_tag):
+    """Whether an optional pull may start now.
+
+    It may while the cache is under its cap and Docker's disk keeps room for one
+    container's whole writable quota (``XCELSIOR_CONTAINER_DISK_GB``) above the
+    disk guard's tight zone (2 x ``XCELSIOR_HOST_DISK_FLOOR_GB``, where the guard
+    starts measuring layers to stop one). A pre-pull only saves a later job a
+    wait, so it must never take the space a job needs. The image's size is
+    unknown until it is pulled, which is why this runs before every pull rather
+    than once per batch. A disk that cannot be read authorizes nothing.
+    """
+    import worker_agent  # lazy: the disk settings and Docker's root live there
+
+    if _total_cache_size_mb() >= worker_agent.IMAGE_CACHE_MAX_GB * 1024:
+        log.debug("Cache full — skipping pre-pull of %s", image_tag)
+        return False
+    try:
+        free = shutil.disk_usage(worker_agent._docker_storage_info()["root"]).free
+    except OSError:
+        log.debug("Docker's disk could not be read — skipping pre-pull of %s", image_tag)
+        return False
+    need_gb = worker_agent.CONTAINER_DISK_GB + 2 * worker_agent.HOST_DISK_FLOOR_GB
+    if free < need_gb * 1024**3:
+        log.debug(
+            "%.0f GB free on Docker's disk, a pre-pull needs %d — skipping %s",
+            free / 1024**3,
+            need_gb,
+            image_tag,
+        )
+        return False
+    return True
+
+
 def cache_prepull_popular(popular_images, max_concurrent=3):
     """Pre-pull popular images during idle time.
 
     Called from the main loop when the agent has no active work.
-    Only pulls images not already cached, respecting cache limits.
+    Only pulls images not already cached. Before every pull it checks the cache
+    cap and Docker's free disk again (`_prepull_has_room`), so a batch stops
+    where either runs out instead of where it started.
     Pulls up to max_concurrent images in parallel (serialized when jobs run).
 
     Args:
@@ -287,10 +323,6 @@ def cache_prepull_popular(popular_images, max_concurrent=3):
             if image_tag in _image_cache_index:
                 continue  # Already cached
 
-        total_mb = _total_cache_size_mb()
-        if total_mb >= worker_agent.IMAGE_CACHE_MAX_GB * 1024:
-            log.debug("Cache full — skipping pre-pull of %s", image_tag)
-            break
         to_pull.append(image_tag)
 
     if not to_pull:
@@ -302,7 +334,9 @@ def cache_prepull_popular(popular_images, max_concurrent=3):
         log.info("Pre-pulling: %s", img_tag)
         try:
             with worker_agent._image_pull_lock:
-                if worker_agent._active_containers:
+                # Pulls are serialized by this lock, so the check below sees
+                # every earlier pull of the batch already counted.
+                if worker_agent._active_containers or not _prepull_has_room(img_tag):
                     return False
                 pull = subprocess.Popen(
                     worker_agent.registry_docker_cmd("pull", img_tag),
