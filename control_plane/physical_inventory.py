@@ -10,9 +10,13 @@ explicit complete empty inventory.
 from __future__ import annotations
 
 import json
+import logging
+import math
 import re
 import time
 from typing import Any
+
+log = logging.getLogger(__name__)
 
 
 def validate_inventory(inventory: list[dict[str, Any]]) -> None:
@@ -102,6 +106,58 @@ def host_workload_values(item: dict[str, Any]) -> tuple[int, int, int, int, bool
         bool(use["owner_busy"]),
         bool(use["draining"]),
     )
+
+
+def placeable_vram_gb(allocatable_vram_mb: Any) -> float:
+    """The most VRAM one job can be granted on a device, in GB rounded down to 0.1.
+
+    ``allocatable_vram_mb`` is the card less what its host reserves for its own
+    work (a shared GPU, api/docs/shared-gpu-scheduler.md). Placement refuses a
+    job that asks for more, so a listing carries this beside the card's size.
+    Rounded down so a renter who asks for the number shown is never refused.
+    """
+    return math.floor(max(int(allocatable_vram_mb or 0), 0) * 10 / 1024) / 10
+
+
+def attach_placeable_vram(rows: list[dict]) -> list[dict]:
+    """Give each listing row ``placeable_vram_gb`` from its host's live GPUs.
+
+    The largest that any one of the host's GPUs of the row's model can grant. A
+    row whose host reports no such device, or a read that fails, keeps the
+    card's size (``vram_gb``), which is what every listing showed before.
+    """
+    from control_plane.scheduler.filters import (
+        PHYSICAL_GPU_UUID_PATTERN,
+        SCHEDULABLE_DEVICE_HEALTH,
+    )
+    from host_metadata import normalize_gpu_model
+
+    host_ids = sorted({str(r.get("host_id") or "") for r in rows} - {""})
+    best: dict[tuple[str, str], int] = {}
+    if host_ids:
+        try:
+            from db import _get_pg_pool
+            from psycopg.rows import dict_row
+
+            with _get_pg_pool().connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+                for row in cur.execute(
+                    """SELECT host_id, model, MAX(allocatable_vram_mb) AS mb
+                         FROM host_gpu_devices
+                        WHERE retired_at IS NULL AND host_id = ANY(%s)
+                          AND health = ANY(%s) AND gpu_uuid ~ %s
+                        GROUP BY host_id, model""",
+                    (host_ids, list(SCHEDULABLE_DEVICE_HEALTH), PHYSICAL_GPU_UUID_PATTERN),
+                ).fetchall():
+                    key = (str(row["host_id"]), normalize_gpu_model(str(row["model"] or "")))
+                    best[key] = max(best.get(key, 0), int(row["mb"] or 0))
+        except Exception as e:
+            log.warning("placeable VRAM read failed; listings show the card size: %s", e)
+    for row in rows:
+        mb = best.get(
+            (str(row.get("host_id") or ""), normalize_gpu_model(str(row.get("gpu_model") or "")))
+        )
+        row["placeable_vram_gb"] = placeable_vram_gb(mb) if mb is not None else row.get("vram_gb")
+    return rows
 
 
 def reports_outside_use(item: dict[str, Any]) -> bool:

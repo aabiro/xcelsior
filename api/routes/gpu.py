@@ -33,6 +33,7 @@ def api_gpu_available(request: Request, region: str | None = None):
             host_verified,
         )
         from control_plane.scheduler.snapshot import read_fleet
+        from control_plane.physical_inventory import placeable_vram_gb
 
         with _get_pg_pool().connection() as conn:
             conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
@@ -111,8 +112,13 @@ def api_gpu_available(request: Request, region: str | None = None):
                         "count_allocated": 0,
                         "count_held": 0,
                         "count_unavailable": 0,
+                        "placeable_vram_gb": 0.0,
                     },
                 )
+                # The most one job can be granted on any GPU in the row: less
+                # than the card when the host shares it with its own work.
+                placeable = placeable_vram_gb(device["allocatable_vram_mb"])
+                inventory["placeable_vram_gb"] = max(inventory["placeable_vram_gb"], placeable)
                 # These states partition physical devices. A preemption hold on
                 # an allocated GPU must not count that same GPU twice.
                 if device["allocated"]:
@@ -141,9 +147,11 @@ def api_gpu_available(request: Request, region: str | None = None):
                         "province": province,
                         "count_available": 0,
                         "price_per_hour_cad": 0,
+                        "placeable_vram_gb": 0.0,
                     },
                 )
                 gpu["count_available"] += 1
+                gpu["placeable_vram_gb"] = max(gpu["placeable_vram_gb"], placeable)
                 gpu_hosts.setdefault(key, set()).add(str(host["host_id"]))
                 current_price = gpu["price_per_hour_cad"]
                 if observed_price > 0:

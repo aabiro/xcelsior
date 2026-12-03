@@ -4096,6 +4096,8 @@ export interface MarketplaceListing {
   hostname?: string;
   gpu_model: string;
   vram_gb: number;
+  /** The most VRAM one job can be granted: less than vram_gb when the host shares the card with its own work. */
+  placeable_vram_gb?: number;
   price_per_hour_cad: number;
   price_per_hour?: number;
   status: string;
@@ -4319,6 +4321,8 @@ export interface GPUOffer {
   gpu_count_total: number;
   gpu_count_available: number;
   vram_gb: number;
+  /** The most VRAM one job can be granted: less than vram_gb when the host shares the card with its own work. */
+  placeable_vram_gb?: number;
   /** The host's own ask. Not what a launch is billed: see price_per_hour_cad. */
   ask_cents_per_hour: number;
   /** The Standard tier price a launch is billed; null when the model is unpriced. */
@@ -4510,6 +4514,8 @@ export interface ServerlessJobStatus {
 export interface GpuAvailability {
   gpu_model: string;
   vram_gb: number;
+  /** The most VRAM one job can be granted: less than vram_gb when the host shares the card with its own work. */
+  placeable_vram_gb?: number;
   region: string;
   province: string;
   count_available: number;
@@ -4529,6 +4535,8 @@ export interface GpuAvailability {
 export interface GpuInventoryRow {
   gpu_model: string;
   vram_gb: number;
+  /** The most VRAM one job can be granted: less than vram_gb when the host shares the card with its own work. */
+  placeable_vram_gb?: number;
   region: string;
   province: string;
   count_total: number;

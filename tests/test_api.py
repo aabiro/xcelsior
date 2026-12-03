@@ -2960,6 +2960,72 @@ class TestGpuAvailability:
             ("RTX 4090", 24, 1),
         ]
 
+    def test_a_gpu_shared_with_its_host_is_listed_and_searched_by_what_one_job_can_get(self):
+        """Placement grants a job at most ``allocatable_vram_mb`` (the card less the
+        host's reservations), so every listing says so and a VRAM filter uses it."""
+        from marketplace import get_marketplace_engine
+
+        _register_host("shared-3060", gpu="RTX 3060", vram=12, versions=GOOD_VERSIONS)
+        _authoritatively_admit("shared-3060")
+        _register_host("whole-4090", ip="10.0.0.2", gpu="RTX 4090", vram=24, versions=GOOD_VERSIONS)
+        _authoritatively_admit("whole-4090")
+        with scheduler._atomic_mutation() as conn:
+            conn.execute(
+                "UPDATE host_gpu_devices SET allocatable_vram_mb=4800, host_reserved_mb=7488 "
+                "WHERE host_id='shared-3060'"
+            )
+        data = client.get("/api/v2/gpu/available").json()
+        assert [(g["gpu_model"], g["vram_gb"], g["placeable_vram_gb"]) for g in data["gpus"]] == [
+            ("RTX 3060", 12, 4.6),
+            ("RTX 4090", 24, 24.0),
+        ]
+        assert [(g["gpu_model"], g["placeable_vram_gb"]) for g in data["inventory"]] == [
+            ("RTX 3060", 4.6),
+            ("RTX 4090", 24.0),
+        ]
+
+        for host_id, model, vram in (
+            ("shared-3060", "RTX 3060", 12),
+            ("whole-4090", "RTX 4090", 24),
+        ):
+            get_marketplace_engine().upsert_offer(
+                provider_id="shared-listing",
+                host_id=host_id,
+                gpu_model=model,
+                vram_gb=vram,
+                ask_cents_per_hour=12,
+                gpu_count_total=1,
+                region="ca-on",
+            )
+
+        def search(**body):
+            offers = client.post("/api/v2/marketplace/search", json=body).json()["offers"]
+            return [(o["host_id"], o["vram_gb"], o["placeable_vram_gb"]) for o in offers]
+
+        assert search(sort_by="vram") == [("whole-4090", 24, 24.0), ("shared-3060", 12, 4.6)]
+        # The card is 12 GB, but no job asking for 8 GB can be placed on it.
+        assert search(min_vram_gb=8) == [("whole-4090", 24, 24.0)]
+        assert search(min_vram_gb=4.6, gpu_model="RTX 3060") == [("shared-3060", 12, 4.6)]
+
+        token = client.post(
+            "/api/auth/register",
+            json={"email": "shared-listing@xcelsior.ca", "password": "testpass123"},
+        ).json()["access_token"]
+        client.post(
+            "/marketplace/list",
+            json={
+                "host_id": "shared-3060",
+                "gpu_model": "RTX 3060",
+                "vram_gb": 12,
+                "price_per_hour": 0.12,
+            },
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        listings = client.get("/marketplace").json()["listings"]
+        assert [(x["host_id"], x["vram_gb"], x["placeable_vram_gb"]) for x in listings] == [
+            ("shared-3060", 12, 4.6)
+        ]
+
     @pytest.mark.parametrize("state", ["unobserved", "stale", "pending", "draining", "not_ready"])
     def test_unavailable_hosts_cannot_supply_inventory(self, state):
         _register_host("not-available", gpu="RTX 4090", vram=24, versions=GOOD_VERSIONS)

@@ -178,6 +178,13 @@ defers the benchmark.
   host work is placeable, with `allocatable_vram_mb` the card less its
   reservations (migration 176). A device with `owner_busy` or `draining` takes
   no new work.
+- **Listings.** `/api/v2/gpu/available` (each row and its inventory),
+  `/api/v2/marketplace/search` and `/marketplace` carry `placeable_vram_gb`:
+  the most one job can be granted, `allocatable_vram_mb` rounded down to 0.1 GB.
+  `vram_gb` stays the card's size, because the rate card prices by it. A VRAM
+  filter and the VRAM sort use the placeable value, and the dashboard shows a
+  shared card as "4.6 of 12 GB per job" and "Shared with the host's own work"
+  in place of "Whole GPU".
 - **Xcelsior's leases.** A managed vLLM serverless worker carries
   `gpu_share: {"engine": "vllm", "vram_mb": n}` in its spec; it leases
   `interactive`, shares the card, and the agent passes
