@@ -11,6 +11,13 @@ by itself: the output is reviewed and installed on the storage host by hand.
 
 Squash options are left exactly as each setup script has them; narrowing who
 may mount and changing whose files they become are separate changes.
+
+Linux exports carry ``crossmnt``. Every managed volume is its own filesystem (a
+LUKS image) mounted inside the export base; without ``crossmnt`` an NFSv4 client
+stops at the mount point and sees the empty directory underneath, so a job's
+"volume" was a root-owned folder on the storage host's own disk. Hosts that
+mounted the base before the change keep a cached view until that mount is
+refreshed (``umount /mnt/xcelsior-nfs``; systemd's automount mounts it again).
 """
 
 from __future__ import annotations
@@ -20,7 +27,7 @@ import ipaddress
 import sys
 
 MESH = ipaddress.ip_network("100.64.0.0/10")
-LINUX_OPTS = "rw,sync,no_subtree_check,no_root_squash"
+LINUX_OPTS = "rw,sync,no_subtree_check,no_root_squash,crossmnt"
 MAC_OPTS = "-mapall=501:20 -alldirs"
 
 
