@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextvars
 import logging
 import math
 import os
@@ -1172,8 +1173,13 @@ class ServerlessService:
             if not job:
                 self._managed_run_slots.release()
                 return None
+            # A new thread starts with an empty context, so it would lose the
+            # database service the reconcile task runs under and complete the
+            # job as the process's own role, which may not write serverless rows.
             worker = threading.Thread(
-                target=self._execute_managed_run, args=(endpoint, job), daemon=True
+                target=contextvars.copy_context().run,
+                args=(self._execute_managed_run, endpoint, job),
+                daemon=True,
             )
             worker.start()
             return job
