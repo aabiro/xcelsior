@@ -650,6 +650,7 @@ def api_v1_serverless_endpoint_plan(body: ServerlessEndpointCreate, request: Req
         decide_approval,
         plan_ttl_sec,
     )
+    from serverless.cache import estimate_model_cache_storage
     from serverless.metering import pricing_for_endpoint
 
     user = _require_auth(request)
@@ -668,6 +669,9 @@ def api_v1_serverless_endpoint_plan(body: ServerlessEndpointCreate, request: Req
 
     canonical = body.model_dump()
     canonical["env"] = encrypt_env_for_storage(body.env)
+    cache_storage = estimate_model_cache_storage(spec.region) if spec.model_ref else None
+    if cache_storage is not None:
+        canonical["model_cache_storage"] = cache_storage
     canonical_json = json.dumps(canonical, sort_keys=True, separators=(",", ":"), default=str)
     canonical_hash = hashlib.sha256(canonical_json.encode()).hexdigest()
     pricing = pricing_for_endpoint(canonical)
@@ -715,6 +719,9 @@ def api_v1_serverless_endpoint_plan(body: ServerlessEndpointCreate, request: Req
             ttl_sec=plan_ttl_sec(),
         )
     plan_id = str(plan["plan_id"])
+    public_spec = dict(canonical)
+    public_spec.pop("model_cache_storage", None)
+    public_spec["env"] = redact_env_for_api(canonical["env"])
     return {
         "ok": True,
         "preview": True,
@@ -725,8 +732,13 @@ def api_v1_serverless_endpoint_plan(body: ServerlessEndpointCreate, request: Req
         # or waits for a person, instead of finding out from a refused approve.
         "approval_mode": decision.approval_mode,
         "policy": decision.as_dict(),
-        "canonical_spec": {**canonical, "env": redact_env_for_api(canonical["env"])},
-        "estimate": {**pricing, "approved_max_micros": estimate_micros, "currency": "CAD"},
+        "canonical_spec": public_spec,
+        "estimate": {
+            **pricing,
+            "approved_max_micros": estimate_micros,
+            "currency": "CAD",
+            "model_cache_storage": cache_storage,
+        },
         "availability": {"policy_valid": True},
         "approval_url": f"/dashboard/launch-plans/{plan_id}",
         "expires_at": plan["expires_at"].isoformat(),
@@ -739,6 +751,8 @@ def api_v1_execute_serverless_endpoint_plan(plan_id: str, request: Request):
     from control_plane.db import control_plane_transaction
     from control_plane.launch import action_plans as plans_repo, spend_counters
     from control_plane.launch.service import LaunchPlanError, PlanConflict, PlanNotFound
+    from host_metadata import normalize_region
+    from serverless.cache import estimate_model_cache_storage
 
     user = _require_auth(request)
     _require_serverless_feature(user=user)
@@ -761,6 +775,11 @@ def api_v1_execute_serverless_endpoint_plan(plan_id: str, request: Request):
         ).hexdigest()
         if digest != plan["canonical_args_hash"]:
             raise PlanConflict("argument_hash_mismatch", "the approved endpoint plan was altered")
+        quoted_cache = canonical.get("model_cache_storage")
+        if quoted_cache is not None and quoted_cache != estimate_model_cache_storage(
+            normalize_region(canonical.get("region"))
+        ):
+            raise PlanConflict("quote_changed", "Model cache pricing changed. Create a fresh plan")
         # A plan its envelope approved spends from that envelope's windows,
         # reserved atomically here exactly as an instance plan's execute does.
         # Endpoint plans were approved against the policy and then never

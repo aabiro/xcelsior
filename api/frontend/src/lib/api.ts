@@ -128,6 +128,11 @@ export interface LaunchPlanApprovalView {
     required_scopes: string[];
     canonical_spec: Record<string, unknown>;
     inference_request?: { input: Record<string, unknown>; webhook_url: string | null };
+    model_cache_storage?: {
+      volume_size_gb: number;
+      max_new_volumes: number;
+      monthly_micros_per_volume: number;
+    };
     job_id?: string | null;
   };
 }

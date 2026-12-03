@@ -104,9 +104,10 @@ a hardcoded placeholder would either be a lie now or stale later.
 > Xcelsior is a distributed GPU marketplace where independent hosts compete on
 > price. Connect it to your assistant to discover live GPU availability and spot
 > pricing, estimate what a job will cost before you commit, launch and monitor
-> training runs, and call serverless inference endpoints billed per token with
-> no idle cost. Everything is quoted and settled in Canadian dollars, and
-> every action is scoped, approved when destructive, and recorded.
+> training runs, and call serverless inference endpoints billed per token.
+> Endpoints can scale to zero GPU workers. Model-cache storage is billed
+> separately until the cache volume is deleted. Rates are quoted and settled in
+> Canadian dollars, and every action is scoped, approved when destructive, and recorded.
 >
 > Destructive operations — cancelling, terminating, evicting — never execute on
 > the model's say-so. They produce a server-bound action plan that a human
