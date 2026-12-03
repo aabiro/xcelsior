@@ -17,6 +17,7 @@ from control_plane.job_specs import validate_execution_spec
 from control_plane.scheduler.fairness import lock_team_policy, require_team_quota, QuotaExceeded
 from control_plane.scheduler.filters import (
     SCHEDULABLE_DEVICE_HEALTH,
+    device_host_busy,
     device_outside_use,
     evaluate_host,
     gpu_model_matches,
@@ -143,6 +144,7 @@ def create_plan(
             if is_physical_gpu_uuid(d["gpu_uuid"])
             and d["health"] in SCHEDULABLE_DEVICE_HEALTH
             and device_outside_use(d.get("outside_processes")) is None
+            and device_host_busy(d.get("owner_busy"), d.get("gpu_draining")) is None
         ]
         summarize_devices(
             host_view,

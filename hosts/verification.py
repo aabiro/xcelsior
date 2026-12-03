@@ -585,6 +585,15 @@ def check_network_quality(report: dict) -> VerificationResult:
     )
 
 
+def _less_reserved(report: dict, vram_gb: Optional[float]) -> Optional[float]:
+    """A GPU shared with its host's own work is sold, and benchmarked, less the
+    VRAM its host reserves for resident services (api/docs/shared-gpu-scheduler.md)."""
+    reserved = _num(report, "advertised_reserved_vram_gb") or 0.0
+    if not vram_gb or not reserved:
+        return vram_gb
+    return round(vram_gb - reserved, 3)
+
+
 def check_allocatable_vram(report: dict) -> VerificationResult:
     """The largest single allocation that succeeds, against the VRAM CUDA addresses.
 
@@ -600,7 +609,9 @@ def check_allocatable_vram(report: dict) -> VerificationResult:
     """
     allocatable = _num(report, "allocatable_vram_gb")
     advertised = _num(report, "advertised_vram_gb")
-    baseline = allocatable_baseline_gb(advertised, _num(report, "total_vram_gb"))
+    baseline = allocatable_baseline_gb(
+        _less_reserved(report, advertised), _less_reserved(report, _num(report, "total_vram_gb"))
+    )
     floor_pct = float(VERIFICATION_THRESHOLDS["min_allocatable_vram_pct"])
     expected = (
         f">= {floor_pct:g}% of the VRAM CUDA addresses (the listing less the driver's reservation)"
@@ -819,8 +830,8 @@ class VerificationStore:
         judged = bench_verdict(
             bench.get("sustained") if isinstance(bench.get("sustained"), dict) else None,
             _num(bench, "allocatable_vram_gb"),
-            _num(report, "advertised_vram_gb"),
-            _num(bench, "total_vram_gb"),
+            _less_reserved(report, _num(report, "advertised_vram_gb")),
+            _less_reserved(report, _num(bench, "total_vram_gb")),
         )
         bench = {**bench, "verdict": judged, "advertised_vram_gb": report.get("advertised_vram_gb")}
 
@@ -885,6 +896,14 @@ class VerificationStore:
                     ORDER BY offer_id""",
                 (host_id,),
             ).fetchall()
+            # A GPU shared with its host's own work sells the card less what the
+            # host reserves for resident services (176); the benchmark measures
+            # with them loaded.
+            shared = conn.execute(
+                """SELECT COALESCE(MAX(host_reserved_mb), 0) AS reserved_mb
+                     FROM host_gpu_devices WHERE host_id = %s AND retired_at IS NULL""",
+                (host_id,),
+            ).fetchone()
 
         def _f(raw: Any) -> Optional[float]:
             try:
@@ -896,6 +915,7 @@ class VerificationStore:
             "gpu_model": host["gpu_model"] or "",
             "vram_gb": _f(host["total_vram_gb"]),
             "gpu_count": _f(host["num_gpus"]),
+            "reserved_vram_gb": round(int((shared or {}).get("reserved_mb") or 0) / 1024, 3),
             "offers": [
                 {
                     "offer_id": o["offer_id"],
@@ -1025,6 +1045,8 @@ class VerificationEngine:
             merged["advertised_vram_gb"] = listing.get("vram_gb")
             merged["advertised_gpu_count"] = listing.get("gpu_count")
             merged["advertised_offers"] = listing.get("offers") or []
+            if listing.get("reserved_vram_gb"):
+                merged["advertised_reserved_vram_gb"] = listing["reserved_vram_gb"]
         return merged
 
     def run_verification(self, host_id: str, report: dict) -> HostVerification:

@@ -422,7 +422,8 @@ def reserve_and_bind(
     devices = conn.execute(
         """
         SELECT d.gpu_device_id, d.gpu_uuid, d.allocation_mode, d.health,
-               d.allocatable_vram_mb, d.model, d.total_vram_mb, d.outside_processes
+               d.allocatable_vram_mb, d.model, d.total_vram_mb, d.outside_processes,
+               d.owner_busy, d.gpu_draining, d.host_unyielding_mb
           FROM host_gpu_devices d
          WHERE d.host_id = %s
            AND d.retired_at IS NULL
@@ -435,6 +436,7 @@ def reserve_and_bind(
     # compatibility slot (or an unhealthy device) can never carry an offer.
     from control_plane.scheduler.filters import (
         SCHEDULABLE_DEVICE_HEALTH,
+        device_host_busy,
         device_outside_use,
         gpu_model_matches,
         is_physical_gpu_uuid,
@@ -534,6 +536,20 @@ def reserve_and_bind(
         # outside use on any one of them refuses it too.
         # Only a positive compute process count blocks a device.
         if device_outside_use(_one(row, "outside_processes", 7)) is not None:
+            continue
+        if device_host_busy(_one(row, "owner_busy", 8), _one(row, "gpu_draining", 9)):
+            continue
+        # The host's work that cannot yield holds part of a shared GPU. Work that
+        # needs the card to itself would only wait on it; work that shares it
+        # (a managed engine with a budget) must fit beside it.
+        unyielding_mb = int(_one(row, "host_unyielding_mb", 10) or 0)
+        if unyielding_mb and not isinstance(spec.get("gpu_share"), dict):
+            continue
+        if (
+            unyielding_mb
+            and requested_vram_mb
+            and int(_one(row, "allocatable_vram_mb", 4)) - unyielding_mb < requested_vram_mb
+        ):
             continue
         if requested_vram_mb and int(_one(row, "allocatable_vram_mb", 4)) < requested_vram_mb:
             continue

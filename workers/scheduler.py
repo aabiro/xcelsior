@@ -2003,11 +2003,24 @@ def submit_job(
             "health_check_path",
             "serverless_billing_quote",
         }
+        # Optional: how a managed engine shares a GPU with its host's own work
+        # (api/docs/shared-gpu-scheduler.md). Without it the worker is exclusive.
+        share = (serverless_config or {}).get("gpu_share")
         if (
             job["job_type"] != "serverless_worker"
             or not isinstance(serverless_config, dict)
-            or set(serverless_config) != allowed
+            or set(serverless_config) - {"gpu_share"} != allowed
             or not isinstance(serverless_config["serverless_billing_quote"], dict)
+            or (
+                share is not None
+                and not (
+                    isinstance(share, dict)
+                    and set(share) == {"engine", "vram_mb"}
+                    and share["engine"] == "vllm"
+                    and type(share["vram_mb"]) is int
+                    and share["vram_mb"] > 0
+                )
+            )
         ):
             raise ValueError("serverless execution requires a complete server-selected binding")
         job.update(serverless_config)

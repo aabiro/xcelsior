@@ -27,6 +27,8 @@ SIGNABLE = (
     "hardware_isolation.py",
     "mining_response.py",
     "xcelsior_bench.py",
+    "gpu_broker.py",
+    "gpu_lease_client.py",
     "worker-requirements.txt",
 )
 
@@ -45,6 +47,8 @@ _PKG_FOR_FILE = {
     "hardware_isolation.py": "workers",
     "mining_response.py": "workers",
     "xcelsior_bench.py": "workers",
+    "gpu_broker.py": "workers",
+    "gpu_lease_client.py": "workers",
 }
 
 

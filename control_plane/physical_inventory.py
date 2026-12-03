@@ -34,6 +34,7 @@ def validate_inventory(inventory: list[dict[str, Any]]) -> None:
             or uuid in uuids
             or index in indices
             or not _valid_outside_use(item.get("outside_use"))
+            or not _valid_host_workloads(item.get("host_workloads"), memory)
         ):
             raise ValueError("physical GPU inventory is incomplete or ambiguous")
         uuids.add(uuid)
@@ -48,6 +49,58 @@ def _valid_outside_use(value: Any) -> bool:
         isinstance(value, dict)
         and set(value) == {"processes", "vram_mb"}
         and all(type(value[key]) is int and 0 <= value[key] < 2**31 for key in value)
+    )
+
+
+_HOST_WORKLOAD_KEYS = {
+    "leases",
+    "vram_mb",
+    "reserved_mb",
+    "unyielding_mb",
+    "owner_busy",
+    "draining",
+}
+
+
+def _valid_host_workloads(value: Any, total_vram_mb: Any) -> bool:
+    """Absent (a GPU its host does not share, or an agent before 2.4.7) or the broker's summary.
+
+    A host cannot reserve the whole card: what is left is what it sells.
+    """
+    if value is None:
+        return True
+    return (
+        isinstance(value, dict)
+        and set(value) == _HOST_WORKLOAD_KEYS
+        and all(
+            type(value[key]) is int and 0 <= value[key] < 2**31
+            for key in ("leases", "vram_mb", "reserved_mb", "unyielding_mb")
+        )
+        and type(value["owner_busy"]) is bool
+        and type(value["draining"]) is bool
+        and type(total_vram_mb) is int
+        and value["reserved_mb"] < total_vram_mb
+    )
+
+
+def host_workload_values(item: dict[str, Any]) -> tuple[int, int, int, int, bool, bool]:
+    """(reserved_mb, leases, vram_mb, unyielding_mb, owner_busy, draining) of a shared GPU;
+    zeros when unshared.
+
+    The host's own leased and declared work on the device (agent 2.4.7,
+    api/docs/shared-gpu-scheduler.md). It is not outside use: the device stays
+    placeable, with ``allocatable_vram_mb`` the card less its reservations.
+    """
+    use = item.get("host_workloads")
+    if not isinstance(use, dict):
+        return 0, 0, 0, 0, False, False
+    return (
+        int(use["reserved_mb"]),
+        int(use["leases"]),
+        int(use["vram_mb"]),
+        int(use["unyielding_mb"]),
+        bool(use["owner_busy"]),
+        bool(use["draining"]),
     )
 
 
@@ -153,11 +206,17 @@ def sync_physical_inventory(
         # is not an inventory change, so it bumps no generation (the
         # reservation re-reads it under the device lock).
         keep_counts = outside_use_unavailable and not reports_outside_use(item)
+        reserved, leases, workload_mb, unyielding_mb, owner_busy, draining = host_workload_values(
+            item
+        )
         conn.execute(
             """INSERT INTO host_gpu_devices
                 (host_id,gpu_uuid,device_index,pci_bus_id,model,total_vram_mb,allocatable_vram_mb,
-                 health,outside_processes,outside_vram_mb,last_observed_at,inventory_generation)
-            SELECT %s,%s,%s,%s,%s,%s,%s,'unknown',%s,%s,clock_timestamp(),inventory_generation
+                 health,outside_processes,outside_vram_mb,host_reserved_mb,host_workload_leases,
+                 host_workload_mb,host_unyielding_mb,owner_busy,gpu_draining,last_observed_at,
+                 inventory_generation)
+            SELECT %s,%s,%s,%s,%s,%s,%s,'unknown',%s,%s,%s,%s,%s,%s,%s,%s,clock_timestamp(),
+                   inventory_generation
             FROM hosts WHERE host_id=%s
             ON CONFLICT(host_id,gpu_uuid) DO UPDATE SET
                 device_index=EXCLUDED.device_index,pci_bus_id=EXCLUDED.pci_bus_id,
@@ -170,6 +229,12 @@ def sync_physical_inventory(
                                        ELSE EXCLUDED.outside_processes END,
                 outside_vram_mb=CASE WHEN %s THEN host_gpu_devices.outside_vram_mb
                                      ELSE EXCLUDED.outside_vram_mb END,
+                host_reserved_mb=EXCLUDED.host_reserved_mb,
+                host_workload_leases=EXCLUDED.host_workload_leases,
+                host_workload_mb=EXCLUDED.host_workload_mb,
+                host_unyielding_mb=EXCLUDED.host_unyielding_mb,
+                owner_busy=EXCLUDED.owner_busy,
+                gpu_draining=EXCLUDED.gpu_draining,
                 inventory_generation=EXCLUDED.inventory_generation""",
             (
                 host_id,
@@ -178,8 +243,15 @@ def sync_physical_inventory(
                 item.get("pci_bus_id"),
                 item["model"],
                 item["total_vram_mb"],
-                item["total_vram_mb"],
+                # What work may be given on a shared GPU: the card less its reservations.
+                item["total_vram_mb"] - reserved,
                 *outside_use_counts(item),
+                reserved,
+                leases,
+                workload_mb,
+                unyielding_mb,
+                owner_busy,
+                draining,
                 host_id,
                 keep_counts,
                 keep_counts,
