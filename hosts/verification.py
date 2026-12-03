@@ -12,8 +12,8 @@
 #   2. cuda_readiness    — CUDA, driver and compute capability present
 #   3. pcie_bandwidth    — measured host<->device copy rate
 #   4. thermal_stability — peak temperature under the benchmark's load and,
-#                          from xcelsior-bench, how much of the sustained-load
-#                          window the GPU spent thermal- or power-fault throttled
+#                          from xcelsior-bench, whether heat cost the GPU speed
+#                          or a power fault slowed it in the sustained window
 #   5. network_quality   — loss, jitter and throughput to the scheduler
 #   6. allocatable_vram  — the largest single allocation that succeeds, against
 #                          the VRAM CUDA can address (the listing less the
@@ -57,9 +57,12 @@ from host_metadata import normalize_gpu_model
 from xcelsior_bench import (
     ALLOCATABLE_FAULT_RATIO,
     allocatable_baseline_gb,
+    MIN_SUSTAINED_CLOCK_RETENTION,
     MIN_SUSTAINED_SECONDS,
     THROTTLE_FAULT_SHARE,
+    clock_retention,
     sustained_too_short,
+    thermal_fault,
 )
 
 log = logging.getLogger("xcelsior")
@@ -106,9 +109,12 @@ VERIFICATION_THRESHOLDS = {
     # need more.
     "min_pcie_bandwidth_gbps": 2.0,
     "max_gpu_temp_celsius": 90,  # Max peak GPU temp during the benchmark load
-    # Share of xcelsior-bench's sustained window spent thermal- or power-fault
-    # throttled. The benchmark's own verdict uses the same number.
+    # Share of xcelsior-bench's sustained window spent hardware-thermal or
+    # power-fault throttled. The benchmark's own verdict uses the same number.
     "max_throttle_share_pct": THROTTLE_FAULT_SHARE * 100,
+    # Thermal throttling past that share fails only when the median clock fell
+    # under this share of the run's peak (xcelsior_bench.thermal_fault).
+    "min_sustained_clock_retention_pct": MIN_SUSTAINED_CLOCK_RETENTION * 100,
     "max_vram_deviation_pct": 5.0,  # |measured - advertised| / advertised
     # Largest allocation vs the VRAM CUDA addresses (xcelsior_bench.allocatable_baseline_gb)
     "min_allocatable_vram_pct": ALLOCATABLE_FAULT_RATIO * 100,
@@ -489,11 +495,13 @@ def check_thermal_stability(report: dict) -> VerificationResult:
     """Peak GPU temperature under load, and throttling in the sustained window.
 
     A reading of 0 or none is a sensor that did not answer, not a cool GPU. A
-    report from xcelsior-bench also carries the sustained-load phase: more than
-    ``max_throttle_share_pct`` of it thermal- or power-fault throttled fails,
-    and a sustained phase with no throttle samples is unknown. A report from an
-    agent older than the benchmark has no sustained phase and is judged on its
-    peak temperature alone.
+    report from xcelsior-bench also carries the sustained-load phase, judged
+    with the benchmark's own rule: heat that cost the GPU speed fails
+    (:func:`xcelsior_bench.thermal_fault`; a GPU holding its own temperature
+    target at speed passes), as does more than ``max_throttle_share_pct`` of
+    power-fault throttling. A sustained phase with no throttle samples is
+    unknown. A report from an agent older than the benchmark has no sustained
+    phase and is judged on its peak temperature alone.
     """
     gpu_temp = _num(report, "gpu_temp_celsius")
     max_temp = VERIFICATION_THRESHOLDS["max_gpu_temp_celsius"]
@@ -513,7 +521,11 @@ def check_thermal_stability(report: dict) -> VerificationResult:
             actual=f"{gpu_temp}°C",
         )
     limit = float(VERIFICATION_THRESHOLDS["max_throttle_share_pct"])
-    expected = f"<= {max_temp}°C, throttled <= {limit:g}% of the sustained window"
+    keep = float(VERIFICATION_THRESHOLDS["min_sustained_clock_retention_pct"])
+    expected = (
+        f"<= {max_temp}°C; heat never costs more than {100 - keep:g}% of the peak clock, "
+        f"hardware thermal or power faults <= {limit:g}% of the sustained window"
+    )
     thermal = sustained.get("thermal_throttle_share")
     power = sustained.get("power_fault_share")
     if thermal is None:
@@ -524,9 +536,11 @@ def check_thermal_stability(report: dict) -> VerificationResult:
             "the sustained-load phase took no throttle readings",
         )
     power = float(power or 0)
-    passed = gpu_temp <= max_temp and thermal * 100 <= limit and power * 100 <= limit
+    passed = gpu_temp <= max_temp and not thermal_fault(sustained) and power * 100 <= limit
+    retention = clock_retention(sustained)
+    kept = f", median clock {retention * 100:.0f}% of peak" if retention is not None else ""
     actual = (
-        f"{gpu_temp}°C peak; thermal throttling {thermal * 100:.1f}%, "
+        f"{gpu_temp}°C peak; thermal throttling {thermal * 100:.1f}%{kept}, "
         f"power faults {power * 100:.1f}% of {sustained.get('duration_s', '?')}s"
     )
     # A fault seen in a short run is still a fault; a clean short run proves nothing.

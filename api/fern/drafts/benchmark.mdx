@@ -41,7 +41,7 @@ can check a listing's numbers yourself or have someone else check them.
 | `allocatable_vram_gb` | The largest single allocation that succeeds |
 | `board_vram_gb`, `total_vram_gb` | The card's memory as `nvidia-smi` reports it (what a listing says), and the part CUDA can address after the driver's reservation |
 | `pcie_h2d_gbps`, `pcie_d2h_gbps` | Host-to-device and device-to-host copy speed |
-| `sustained` | A full-load phase, sampled every second: median and minimum SM clock, peak temperature, power, and the share of time spent throttled, by reason |
+| `sustained` | A full-load phase, sampled every second: median, minimum and peak SM clock, `clock_retention` (the median over the peak), peak temperature, power, and the share of time spent throttled, by reason |
 
 The sustained phase runs for 5 minutes by default. The other measurements are
 short.
@@ -50,8 +50,11 @@ short.
 
 The verdict is `pass`, `fail` or `unknown`. It only fails on clear faults:
 
-- the GPU slowed down for heat for more than 10% of the sustained phase
-  (`thermal_throttling`);
+- heat cost the GPU speed (`thermal_throttling`): it slowed down for heat for
+  more than 10% of the sustained phase, and either that was the hardware's
+  emergency slowdown or its median clock fell more than 15% under the highest
+  clock the run reached. A GPU that holds its own temperature target at speed,
+  as most laptops do under a long load, passes;
 - the GPU slowed down for a hardware or power-brake fault for more than 10% of
   the sustained phase (`power_throttling`);
 - with `--advertised-vram-gb`, the largest allocation was under 90% of the

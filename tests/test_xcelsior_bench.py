@@ -35,6 +35,7 @@ ROOT = Path(__file__).resolve().parents[1]
 BENCH = ROOT / "workers" / "xcelsior_bench.py"
 
 THERMAL = THROTTLE_BITS["hw_thermal"]
+SW_THERMAL = THROTTLE_BITS["sw_thermal"]
 POWER_BRAKE = THROTTLE_BITS["hw_power_brake"]
 POWER_CAP = THROTTLE_BITS["sw_power_cap"]
 
@@ -141,6 +142,57 @@ def test_a_brief_throttle_under_the_threshold_passes():
     assert verdict(summary, 11.2, 12.0)["result"] == "pass"
 
 
+def _held_at_target(n: int, throttled: int, held_mhz: int) -> list[dict]:
+    """Boost to 1905 MHz, then GPU Boost holds the temperature target at ``held_mhz``."""
+    return [
+        {
+            "sm_clock_mhz": held_mhz if i >= n - throttled else 1905,
+            "temp_c": 86.0,
+            "power_w": 80.0,
+            "throttle_bits": SW_THERMAL if i >= n - throttled else 0,
+        }
+        for i in range(n)
+    ]
+
+
+def test_a_gpu_holding_its_own_temperature_target_at_speed_passes():
+    """The RTX 2060 laptop on 2026-12-02: 58 % software thermal, median 1755 of 1905 MHz."""
+    summary = summarize_sustained(_held_at_target(300, 174, 1755), 300.0)
+    assert summary["thermal_throttle_share"] == 0.58
+    assert summary["clock_retention"] == pytest.approx(1755 / 1905, abs=1e-4)
+    result = verdict(summary, 5.5, 6.0, 5.6)
+    assert result["result"] == "pass", result
+    assert result["min_sustained_clock_retention"] == xcelsior_bench.MIN_SUSTAINED_CLOCK_RETENTION
+
+
+def test_thermal_throttling_that_costs_speed_fails():
+    """Held at 1500 of 1905 MHz is 79 %: the cooling cannot keep up, so it is a fault."""
+    summary = summarize_sustained(_held_at_target(300, 200, 1500), 300.0)
+    assert summary["clock_retention"] < xcelsior_bench.MIN_SUSTAINED_CLOCK_RETENTION
+    assert verdict(summary, 5.5, 6.0, 5.6)["faults"] == ["thermal_throttling"]
+
+
+def test_a_hardware_thermal_slowdown_fails_at_any_clock():
+    samples = _samples(300, 60, THERMAL)
+    for s in samples:
+        s["sm_clock_mhz"] = 1900
+    summary = summarize_sustained(samples, 300.0)
+    assert summary["clock_retention"] == 1.0
+    assert verdict(summary, 11.2, 12.0)["faults"] == ["thermal_throttling"]
+
+
+def test_thermal_throttling_without_clock_readings_cannot_show_it_kept_its_speed():
+    summary = summarize_sustained(_held_at_target(300, 174, 1755), 300.0)
+    summary.update(sm_clock_p50_mhz=None, sm_clock_max_mhz=None, clock_retention=None)
+    assert xcelsior_bench.thermal_fault(summary)
+
+
+def test_an_older_summary_without_per_reason_shares_keeps_the_combined_rule():
+    old = {"thermal_throttle_share": 0.58, "sm_clock_p50_mhz": 1755, "sm_clock_max_mhz": 1905}
+    assert xcelsior_bench.thermal_fault(old)
+    assert not xcelsior_bench.thermal_fault({**old, "thermal_throttle_share": 0.05})
+
+
 def test_the_board_power_limit_is_reported_but_is_not_a_fault():
     """A card at its configured power cap is working as designed; a power brake is not."""
     capped = summarize_sustained(_samples(300, 300, POWER_CAP), 300.0)
@@ -243,6 +295,9 @@ def test_the_server_thresholds_are_the_benchmark_constants():
     assert VERIFICATION_THRESHOLDS["min_allocatable_vram_pct"] == pytest.approx(
         xcelsior_bench.ALLOCATABLE_FAULT_RATIO * 100
     )
+    assert VERIFICATION_THRESHOLDS["min_sustained_clock_retention_pct"] == pytest.approx(
+        xcelsior_bench.MIN_SUSTAINED_CLOCK_RETENTION * 100
+    )
 
 
 def _report_with(sustained: dict | None) -> dict:
@@ -262,6 +317,22 @@ def test_the_server_thermal_check_fails_a_throttling_card_under_the_temperature_
 
     clean = summarize_sustained(_samples(300, 0, 0, temp=72.0), 300.0)
     assert check_thermal_stability(_report_with(clean)).passed is True
+
+
+def test_the_server_passes_a_gpu_holding_its_temperature_target_at_speed():
+    """The 2060's failing 2026-12-02 runs, now judged by the speed heat cost them."""
+    from verification import check_thermal_stability
+
+    held = summarize_sustained(_held_at_target(300, 174, 1755), 300.0)
+    report = {"gpu_temp_celsius": 86.0, "gpu_temp_samples": 300}
+    report["bench"] = {"bench_version": "1.1.0", "sustained": held}
+    result = check_thermal_stability(report)
+    assert result.passed is True, result.actual
+    assert "median clock 92% of peak" in result.actual
+
+    slowed = summarize_sustained(_held_at_target(300, 200, 1500), 300.0)
+    report["bench"] = {"bench_version": "1.1.0", "sustained": slowed}
+    assert check_thermal_stability(report).passed is False
 
 
 def test_the_server_thermal_check_is_unknown_without_throttle_samples():

@@ -184,7 +184,9 @@ PREFER_GVISOR = os.environ.get("XCELSIOR_PREFER_GVISOR", "true").lower() in ("1"
 #: counting the renter's own job as outside use.
 #: 2.4.5: security.py is refreshed with the agent, carrying job containers
 #: without an nproc ulimit (it counted the host user's processes as theirs).
-VERSION = "2.4.5"
+#: 2.4.6: carries xcelsior-bench 1.2.0, which judges thermal throttling by the
+#: speed it costs, so a GPU holding its own temperature target at speed passes.
+VERSION = "2.4.6"
 _HOST_SSH_USER_RE = re.compile(r"\A[A-Za-z0-9_.-]{1,64}\Z")
 
 
@@ -702,7 +704,7 @@ BENCH_SUSTAINED_SEC = int(os.environ.get("XCELSIOR_BENCH_SUSTAINED_SEC", "300"))
 #: (upgrade_agent skips sibling modules it does not know), so it fetches the
 #: file from the scheduler and accepts it only if it matches this.
 #: tests/test_xcelsior_bench.py keeps it equal to the file.
-BENCH_SHA256 = "34d2d1be38383c99874a1406a21839f9918f95ce944066ae2b86bf7974cd8646"
+BENCH_SHA256 = "4b240b7dd332cdd1850b9557877c09515d318e8a5b7393d634115bf76e342432"
 
 
 def _bench_source() -> str | None:
