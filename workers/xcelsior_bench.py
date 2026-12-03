@@ -29,8 +29,12 @@ published numbers come from the same code:
 It prints one JSON document (see ``SCHEMA``). Pass/fail is only for clear
 faults, everything else is evidence:
 
-- thermal or power-fault throttling for more than ``THROTTLE_FAULT_SHARE`` of
-  the sustained window;
+- heat that costs the GPU speed: a hardware thermal slowdown for more than
+  ``THROTTLE_FAULT_SHARE`` of the sustained window, or thermal throttling for
+  more than that share with the median SM clock under
+  ``MIN_SUSTAINED_CLOCK_RETENTION`` of the run's peak (see :func:`thermal_fault`);
+- power-fault throttling for more than ``THROTTLE_FAULT_SHARE`` of the
+  sustained window;
 - allocatable VRAM below ``ALLOCATABLE_FAULT_RATIO`` of the VRAM CUDA can
   address (only when ``--advertised-vram-gb`` is given; see
   :func:`allocatable_baseline_gb`).
@@ -42,8 +46,11 @@ the few hundred MiB the driver reserves for itself.
 
 Throttle reasons are NVML's ``clocksThrottleReasons`` bits. Running at the
 software power cap (0x4) is how a GPU under full load normally behaves, so it is
-reported (``power_cap_share``) but is not a fault. The fault reasons are the
-thermal slowdowns (0x20, 0x40) and the hardware slowdowns (0x8, 0x80).
+reported (``power_cap_share``) but is not a fault. Neither is the software
+thermal slowdown (0x20) on its own: it is GPU Boost holding the card at its own
+temperature target, which a laptop or a small case does under any long load. It
+counts only when it costs speed. The hardware thermal slowdown (0x40) and the
+hardware slowdowns (0x8, 0x80) are faults.
 
 Needs PyTorch with CUDA. NVML comes from ``pynvml`` when installed, otherwise
 from ``nvidia-smi``. With neither, the sustained phase has no samples and the
@@ -60,7 +67,7 @@ import subprocess
 import sys
 import time
 
-BENCH_VERSION = "1.1.0"
+BENCH_VERSION = "1.2.0"
 SCHEMA = "xcelsior-bench/1"
 
 DEFAULT_SUSTAINED_SECONDS = 300
@@ -72,6 +79,13 @@ MIN_SUSTAINED_SECONDS = 300
 #: Share of those seconds that must have produced a sample.
 MIN_SUSTAINED_SAMPLE_RATIO = 0.9
 THROTTLE_FAULT_SHARE = 0.10
+#: The median SM clock under sustained load, as a share of the highest clock the
+#: same run reached, below which thermal throttling is a fault. GPU Boost lowers
+#: clocks in small steps to hold a card at its temperature target; that costs a
+#: few per cent. The RTX 2060 laptop at its 87 °C target kept 90-93 % of its peak
+#: in every 2026-11/12 run, against 96 % when it ran cooler. A card that loses
+#: more than 15 % of its own peak is limited by its cooling, not holding a target.
+MIN_SUSTAINED_CLOCK_RETENTION = 0.85
 ALLOCATABLE_FAULT_RATIO = 0.90
 #: How far below the listing CUDA's total may sit and still be the driver's
 #: reservation, which every card has and no host can give a renter: 407 MiB of
@@ -114,6 +128,7 @@ def summarize_sustained(samples: list[dict], duration_s: float) -> dict:
         "sm_clock_p50_mhz": None,
         "sm_clock_min_mhz": None,
         "sm_clock_max_mhz": None,
+        "clock_retention": None,
         "temp_peak_c": None,
         "temp_p50_c": None,
         "power_avg_w": None,
@@ -131,6 +146,7 @@ def summarize_sustained(samples: list[dict], duration_s: float) -> dict:
         summary["sm_clock_p50_mhz"] = round(statistics.median(clocks))
         summary["sm_clock_min_mhz"] = round(min(clocks))
         summary["sm_clock_max_mhz"] = round(max(clocks))
+        summary["clock_retention"] = clock_retention(summary)
     if temps:
         summary["temp_peak_c"] = max(temps)
         summary["temp_p50_c"] = round(statistics.median(temps), 1)
@@ -152,6 +168,37 @@ def summarize_sustained(samples: list[dict], duration_s: float) -> dict:
             if any(b & bit for b in bits)
         }
     return summary
+
+
+def clock_retention(sustained: dict) -> float | None:
+    """Median SM clock under sustained load over the highest the run reached."""
+    p50 = sustained.get("sm_clock_p50_mhz")
+    peak = sustained.get("sm_clock_max_mhz")
+    if not p50 or not peak:
+        return None
+    return round(min(p50 / peak, 1.0), 4)
+
+
+def thermal_fault(sustained: dict) -> bool:
+    """True when heat cost the GPU speed during the sustained window.
+
+    A hardware thermal slowdown (0x40) for more than ``THROTTLE_FAULT_SHARE`` of
+    the window is a fault at any clock. Thermal throttling of either kind for
+    more than that share is a fault when the median clock fell under
+    ``MIN_SUSTAINED_CLOCK_RETENTION`` of the run's peak, or when the run has no
+    clock readings to show it kept its speed. A summary without the per-reason
+    shares (an older agent's) is judged on the combined share alone, as before.
+    """
+    thermal = sustained.get("thermal_throttle_share") or 0
+    by_reason = sustained.get("throttle_share_by_reason")
+    if not isinstance(by_reason, dict):
+        return thermal > THROTTLE_FAULT_SHARE
+    if (by_reason.get("hw_thermal") or 0) > THROTTLE_FAULT_SHARE:
+        return True
+    if thermal <= THROTTLE_FAULT_SHARE:
+        return False
+    retention = sustained.get("clock_retention") or clock_retention(sustained)
+    return retention is None or retention < MIN_SUSTAINED_CLOCK_RETENTION
 
 
 def sustained_too_short(sustained: dict) -> bool:
@@ -203,7 +250,7 @@ def verdict(
     if not sustained or sustained.get("thermal_throttle_share") is None:
         unknown.append("sustained_load")
     else:
-        if sustained["thermal_throttle_share"] > THROTTLE_FAULT_SHARE:
+        if thermal_fault(sustained):
             faults.append("thermal_throttling")
         if (sustained.get("power_fault_share") or 0) > THROTTLE_FAULT_SHARE:
             faults.append("power_throttling")
@@ -225,6 +272,7 @@ def verdict(
         "faults": faults,
         "unknown": unknown,
         "throttle_fault_share": THROTTLE_FAULT_SHARE,
+        "min_sustained_clock_retention": MIN_SUSTAINED_CLOCK_RETENTION,
         "allocatable_fault_ratio": ALLOCATABLE_FAULT_RATIO,
         "allocatable_baseline_gb": baseline,
     }

@@ -66,6 +66,8 @@ def test_thresholds_and_default_length(page: str, bench) -> None:
     ratio = f"{round(bench.ALLOCATABLE_FAULT_RATIO * 100)}%"
     assert flat.count(f"more than {share} of the sustained phase") == 2
     assert f"under {ratio} of the memory CUDA can address" in flat
+    lost = f"{round((1 - bench.MIN_SUSTAINED_CLOCK_RETENTION) * 100)}%"
+    assert f"median clock fell more than {lost} under the highest clock" in flat
     reserve = f"{round(bench.DRIVER_RESERVE_MAX_RATIO * 100)}%"
     assert f"within {reserve} under the listing" in flat
     seconds = bench.DEFAULT_SUSTAINED_SECONDS
