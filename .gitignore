@@ -109,6 +109,8 @@ api/docs/*
 # tidying references.
 !docs/3060-utilization-plan.md
 !api/docs/3060-utilization-plan.md
+# The rules gpu_broker.py implements; cited by its docstring.
+!api/docs/shared-gpu-scheduler.md
 !docs/placement-preference-plan.md
 !api/docs/placement-preference-plan.md
 !docs/pipeline-plan.md
