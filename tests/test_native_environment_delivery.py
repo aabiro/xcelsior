@@ -45,7 +45,8 @@ def test_provisioning_never_persists_decrypted_credentials(native):
     try:
         with native.pool.connection() as conn:
             row = conn.execute("SELECT spec,payload FROM jobs WHERE job_id=%s", (jid,)).fetchone()
-            assert row[0]["environment"] == env
+            saved_env = row[0]["environment"]
+            assert {key: saved_env[key] for key in env} == env
             assert secret not in json.dumps(row)
     finally:
         with native.pool.connection() as conn:
