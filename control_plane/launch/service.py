@@ -442,10 +442,23 @@ def get_owned_plan(
                         "registry_password",
                         "token",
                         "secret",
+                        "model_cache_storage",
                     }
                 },
             }
         )
+        if plan["action_type"] == "create_serverless_endpoint":
+            canonical = plan.get("canonical_args") or {}
+            cache_storage = canonical.get("model_cache_storage")
+            if not cache_storage and (canonical.get("model_ref") or canonical.get("model_name")):
+                from host_metadata import normalize_region
+                from serverless.cache import estimate_model_cache_storage
+
+                cache_storage = estimate_model_cache_storage(
+                    normalize_region(canonical.get("region"))
+                )
+            if cache_storage:
+                view["model_cache_storage"] = cache_storage
         if (
             review_human_input
             and plan["action_type"] == "run_serverless_job"

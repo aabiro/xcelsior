@@ -13,6 +13,7 @@ if TYPE_CHECKING:
 log = logging.getLogger("xcelsior.serverless.cache")
 
 _CACHE_NAME_RE = re.compile(r"[^a-zA-Z0-9._-]+")
+MODEL_CACHE_SIZE_GB = 50
 
 
 def cache_volume_name(model_ref: str, revision: str, region: str) -> str:
@@ -29,7 +30,7 @@ def resolve_cache_volume(
     revision: str,
     region: str,
     *,
-    size_gb: int = 50,
+    size_gb: int = MODEL_CACHE_SIZE_GB,
 ) -> str | None:
     """
     Find or provision an NFS weight-cache volume for (model_ref, revision, region).
@@ -70,6 +71,25 @@ def cache_replicate_regions() -> list[str]:
     return [r.strip() for r in raw.split(",") if r.strip()]
 
 
+def _cache_regions(primary_region: str) -> list[str]:
+    return list(dict.fromkeys([primary_region, *cache_replicate_regions()]))
+
+
+def estimate_model_cache_storage(primary_region: str) -> dict[str, int | bool]:
+    """Quote the size and recurring storage rate of any new model caches."""
+    from money import cad_to_micros
+    from volumes import VOLUME_PRICE_PER_GB_MONTH_CAD
+
+    return {
+        "volume_size_gb": MODEL_CACHE_SIZE_GB,
+        "max_new_volumes": len(_cache_regions(primary_region)),
+        "monthly_micros_per_volume": cad_to_micros(VOLUME_PRICE_PER_GB_MONTH_CAD)
+        * MODEL_CACHE_SIZE_GB,
+        "prorated": True,
+        "billed_until_deleted": True,
+    }
+
+
 def replicate_cache_volumes(
     repo: ServerlessRepo,
     owner_id: str,
@@ -77,16 +97,15 @@ def replicate_cache_volumes(
     revision: str,
     primary_region: str,
     *,
-    size_gb: int = 50,
+    size_gb: int = MODEL_CACHE_SIZE_GB,
 ) -> dict[str, str | None]:
     """
     Provision NFS weight-cache volumes in the primary region plus configured peers.
 
     Returns {region: volume_id} for all regions touched (primary included).
     """
-    regions = [primary_region] + [r for r in cache_replicate_regions() if r and r != primary_region]
     out: dict[str, str | None] = {}
-    for region in regions:
+    for region in _cache_regions(primary_region):
         out[region] = resolve_cache_volume(
             repo,
             owner_id,

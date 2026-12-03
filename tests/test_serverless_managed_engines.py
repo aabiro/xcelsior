@@ -6,7 +6,11 @@ import pytest
 
 os.environ.setdefault("XCELSIOR_ENV", "test")
 
-from serverless.cache import cache_replicate_regions, cache_volume_name
+from serverless.cache import (
+    cache_replicate_regions,
+    cache_volume_name,
+    estimate_model_cache_storage,
+)
 from serverless.github_deploy import (
     GitHubSourceError,
     apply_github_source,
@@ -70,6 +74,10 @@ class TestCacheReplication:
     def test_replicate_regions_from_env(self, monkeypatch):
         monkeypatch.setenv("XCELSIOR_SERVERLESS_CACHE_REPLICATE_REGIONS", "ca-west,ca-east")
         assert cache_replicate_regions() == ["ca-west", "ca-east"]
+
+    def test_storage_quote_counts_each_cache_region_once(self, monkeypatch):
+        monkeypatch.setenv("XCELSIOR_SERVERLESS_CACHE_REPLICATE_REGIONS", "ca-west,ca-east,ca-east")
+        assert estimate_model_cache_storage("ca-west")["max_new_volumes"] == 2
 
 
 class TestRedisRateLimits:

@@ -80,7 +80,12 @@ def test_serverless_list(user_headers):
     assert r.json().get("ok") is True
 
 
-def test_serverless_endpoint_action_plan_is_approved_and_exactly_once(user_headers):
+def test_serverless_endpoint_action_plan_is_approved_and_exactly_once(user_headers, monkeypatch):
+    from money import cad_to_micros
+    from serverless.cache import MODEL_CACHE_SIZE_GB
+    from volumes import VOLUME_PRICE_PER_GB_MONTH_CAD
+
+    monkeypatch.delenv("XCELSIOR_SERVERLESS_CACHE_REPLICATE_REGIONS", raising=False)
     payload = {
         "name": f"planned-{uuid.uuid4().hex[:8]}",
         "mode": "preset",
@@ -95,6 +100,16 @@ def test_serverless_endpoint_action_plan_is_approved_and_exactly_once(user_heade
     plan = preview.json()
     assert plan["preview"] is True
     assert plan["canonical_spec"]["env"]["HF_TOKEN"] in {"***", "[REDACTED]"}
+    assert "model_cache_storage" not in plan["canonical_spec"]
+    cache_storage = plan["estimate"]["model_cache_storage"]
+    assert cache_storage == {
+        "volume_size_gb": MODEL_CACHE_SIZE_GB,
+        "max_new_volumes": 1,
+        "monthly_micros_per_volume": cad_to_micros(VOLUME_PRICE_PER_GB_MONTH_CAD)
+        * MODEL_CACHE_SIZE_GB,
+        "prorated": True,
+        "billed_until_deleted": True,
+    }
     plan_id = plan["plan_id"]
 
     approval = client.post(
@@ -113,6 +128,18 @@ def test_serverless_endpoint_action_plan_is_approved_and_exactly_once(user_heade
     assert approved_plan["status"] == "approved"
     assert set(fetched_plan) <= set(approved_plan)
     assert isinstance(approved_plan["canonical_spec"], dict) and approved_plan["action_type"]
+    assert (
+        approved_plan["model_cache_storage"] == fetched_plan["model_cache_storage"] == cache_storage
+    )
+
+    with monkeypatch.context() as updated:
+        updated.setenv("XCELSIOR_SERVERLESS_CACHE_REPLICATE_REGIONS", "ca-west")
+        changed = client.post(
+            f"/api/v1/serverless/endpoint-plans/{plan_id}/execute",
+            headers=user_headers,
+        )
+        assert changed.status_code == 409, changed.text[:500]
+        assert changed.json()["code"] == "quote_changed"
 
     first = client.post(
         f"/api/v1/serverless/endpoint-plans/{plan_id}/execute",

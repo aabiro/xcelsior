@@ -153,6 +153,8 @@ export default function LaunchPlanApprovalPage() {
   const { plan } = data;
   const isEviction = plan.action_type === "evict_host_workloads";
   const isInference = plan.action_type === "run_serverless_job";
+  const isServerlessEndpoint = plan.action_type === "create_serverless_endpoint";
+  const modelCache = plan.model_cache_storage;
   // The declared graph, straight off the plan the user is approving — not off
   // the run. `canonical_spec` is the hash-bound copy, so what is rendered here
   // is exactly what editing would invalidate. A plan with no spec must still
@@ -209,7 +211,9 @@ export default function LaunchPlanApprovalPage() {
                   ? "Review pipeline"
                   : isInference
                     ? t("dash.launch_plan.inference_title")
-                    : "Review compute launch"}
+                    : isServerlessEndpoint
+                      ? t("dash.launch_plan.serverless_endpoint_title")
+                      : "Review compute launch"}
             </h1>
             <p className="mt-2 text-sm text-text-secondary">
               Your agent prepared this plan but cannot approve it. Approval does not execute
@@ -229,7 +233,9 @@ export default function LaunchPlanApprovalPage() {
               they are two different numbers. */}
           {!isPipeline && (
             <div className="rounded-xl border border-border/60 p-4">
-              <p className="text-xs uppercase tracking-wide text-text-muted">Maximum authorized</p>
+              <p className="text-xs uppercase tracking-wide text-text-muted">
+                {isServerlessEndpoint ? t("dash.launch_plan.first_hour_gpu_estimate") : "Maximum authorized"}
+              </p>
               <p className="mt-1 text-xl font-semibold">
                 {(isInference ? CAD_MICROS : CAD).format(Number(plan.estimate_micros || 0) / 1_000_000)}
               </p>
@@ -247,6 +253,23 @@ export default function LaunchPlanApprovalPage() {
             <p className="mt-1 text-xl font-semibold">{plan.version}</p>
           </div>
         </div>
+
+        {modelCache && (
+          <div className="mt-4 rounded-xl border border-border/60 p-4">
+            <h2 className="text-sm font-medium">{t("dash.launch_plan.model_cache_title")}</h2>
+            <p className="mt-1 text-sm text-text-secondary">
+              {t("dash.launch_plan.model_cache_storage", {
+                count: modelCache.max_new_volumes,
+                size: modelCache.volume_size_gb,
+                rate: new Intl.NumberFormat(locale === "fr" ? "fr-CA" : "en-CA", {
+                  style: "currency",
+                  currency: "CAD",
+                  maximumFractionDigits: 6,
+                }).format(modelCache.monthly_micros_per_volume / 1_000_000),
+              })}
+            </p>
+          </div>
+        )}
 
         {isPipeline && graphStages.length > 0 ? (
           <div className="mt-6">

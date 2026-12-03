@@ -357,11 +357,9 @@ const DESCRIPTIONS: Record<ToolName, string> = {
 
   create_serverless_endpoint:
     "Prepare or execute a server-bound plan to create a serverless inference endpoint for a " +
-    "model. Use when the user wants per-token inference with no idle cost, rather than renting a " +
-    "dedicated GPU — prefer this over create_instance for bursty or low-volume inference. " +
-    "confirm:false returns a preview and creates nothing; execution goes through the same plan " +
-    "approval as a GPU launch. Once created, the endpoint bills per million tokens processed and " +
-    "costs nothing while idle.",
+    "model. Use when inference is bursty or low volume. The preview shows first-hour GPU " +
+    "costs and possible recurring model-cache charges. Storage is prorated " +
+    "until the volume is deleted. Use confirm:false to preview. After approval, execute with plan_id and confirm:true.",
 
   should_i_run_pel_job:
     "Decide whether serverless inference is affordable before committing to it: estimates token " +
