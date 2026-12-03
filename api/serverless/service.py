@@ -133,6 +133,9 @@ def _preset_lmcache_env() -> dict[str, str]:
     return env
 
 
+_FORCED_CONTENT_FORMAT = "--chat-template-content-format openai"
+
+
 def _preset_startup_command(
     managed_engine: str,
     model_ref: str,
@@ -160,10 +163,10 @@ def _preset_startup_command(
         return f"{model_arg} --task embed {bind}"
     if task == "rerank":
         return f"{model_arg} --task score {bind}"
-    cmd = (
-        f"{model_arg} --max-model-len 4096 "
-        f"--chat-template-content-format openai --enable-prefix-caching {bind}"
-    )
+    # No --chat-template-content-format: vLLM's default ("auto") reads what the
+    # model's template expects. Forcing "openai" hands a template that takes
+    # string content (Qwen3's) a list it renders as an empty message.
+    cmd = f"{model_arg} --max-model-len 4096 --enable-prefix-caching {bind}"
     if lora_adapters:
         # vLLM multiplexes several LoRA adapters on one running engine;
         # requests select an adapter via the OpenAI "model" field, matching
@@ -474,6 +477,9 @@ class ServerlessService:
 
         image = str(ep.get("image_ref") or DEFAULT_VLLM_IMAGE)
         command = str(ep.get("startup_command") or "")
+        if str(ep.get("mode") or "") == "preset" and str(ep.get("managed_engine") or "") == "vllm":
+            # Endpoints created before the flag was dropped still store it.
+            command = " ".join(command.replace(_FORCED_CONTENT_FORMAT, " ").split())
         vram = float(ep.get("vram_required_gb") or 8.0)
         gpu_count = int(ep.get("gpu_count") or 1)
         gpu_model = str(ep.get("gpu_tier") or "").strip() or None

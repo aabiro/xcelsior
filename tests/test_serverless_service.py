@@ -63,7 +63,9 @@ class TestManagedEngines:
     def test_preset_startup_command_task_aware(self):
         # Chat models get the chat-tuned flags; embed/rerank get --task.
         chat = _preset_startup_command("vllm", "meta-llama/Llama-3.3-70B-Instruct")
-        assert "--chat-template-content-format openai" in chat
+        # The engine reads the content format from the model's template: forcing
+        # "openai" blanked every user message on Qwen3 (2026-12-02).
+        assert "--chat-template-content-format" not in chat
         assert "--enable-prefix-caching" in chat
         assert "--task" not in chat
         embed = _preset_startup_command("vllm", "BAAI/bge-m3")

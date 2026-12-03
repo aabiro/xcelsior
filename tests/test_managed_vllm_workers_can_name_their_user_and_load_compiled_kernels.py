@@ -32,8 +32,14 @@ def test_provisioning_a_managed_vllm_worker_delivers_the_runtime_env(native):
     with native.pool.connection() as conn:
         conn.execute(
             "UPDATE serverless_endpoints SET mode='preset', managed_engine='vllm', "
-            "cache_volume_id='vol-runtimeenvtest' WHERE endpoint_id=%s",
-            (native.ep["endpoint_id"],),
+            "cache_volume_id='vol-runtimeenvtest', vram_required_gb=6, startup_command=%s "
+            "WHERE endpoint_id=%s",
+            (
+                # As endpoints created before 2026-12-02 stored it.
+                "--model Qwen/Qwen3-4B-AWQ --max-model-len 4096 "
+                "--chat-template-content-format openai --enable-prefix-caching --port 8080",
+                native.ep["endpoint_id"],
+            ),
         )
     worker = native.svc.provision_worker(native.ep["endpoint_id"], billable=False)
     assert worker
@@ -45,6 +51,12 @@ def test_provisioning_a_managed_vllm_worker_delivers_the_runtime_env(native):
         assert env["USER"] == "xcelsior"
         assert env["TORCHINDUCTOR_CACHE_DIR"].startswith(f"{CACHE_MOUNT}/")
         assert spec["volume_mounts"] == {"vol-runtimeenvtest": CACHE_MOUNT}
+        # Forcing the openai content format blanked Qwen3's user messages.
+        assert spec["command"] == (
+            "--model Qwen/Qwen3-4B-AWQ --max-model-len 4096 --enable-prefix-caching --port 8080"
+        )
+        # A managed engine carries the budget it may share a GPU within.
+        assert spec["gpu_share"] == {"engine": "vllm", "vram_mb": 6144}
     finally:
         with native.pool.connection() as conn:
             conn.execute("DELETE FROM outbox_events WHERE aggregate_id=%s", (jid,))
