@@ -87,6 +87,34 @@ def _preset_image_for_engine(managed_engine: str) -> str:
     return MANAGED_ENGINE_IMAGES.get(managed_engine, DEFAULT_VLLM_IMAGE)
 
 
+CACHE_MOUNT = "/xcelsior-cache"
+
+
+def managed_runtime_env(*, has_cache_volume: bool) -> dict[str, str]:
+    """Where a managed engine may write, for a container with no passwd entry.
+
+    Job containers run as 1000:1000 on a read-only root, and the image has no
+    user 1000, so ``getpass.getuser()`` raises and torch's compile cache cannot
+    be named (vLLM then reports the model's architecture as "failed to be
+    inspected"). ``/tmp`` is a noexec tmpfs, so Triton and Inductor, which load
+    the kernels they compile, need their caches on the cache volume.
+    """
+    root = f"{CACHE_MOUNT}/.runtime" if has_cache_volume else "/tmp/xcelsior-runtime"
+    env = {
+        "USER": "xcelsior",
+        "LOGNAME": "xcelsior",
+        "HOME": f"{root}/home",
+        "XDG_CACHE_HOME": f"{root}/cache",
+        "VLLM_CACHE_ROOT": f"{root}/vllm",
+        "TORCHINDUCTOR_CACHE_DIR": f"{root}/torchinductor",
+        "TRITON_CACHE_DIR": f"{root}/triton",
+    }
+    if has_cache_volume:
+        env["HF_HOME"] = f"{CACHE_MOUNT}/huggingface"
+        env["HF_HUB_CACHE"] = f"{CACHE_MOUNT}/huggingface/hub"
+    return env
+
+
 def _preset_lmcache_env() -> dict[str, str]:
     """LMCache env for prefix reuse across requests (small-scale mesh)."""
     if os.environ.get("XCELSIOR_LMCACHE_ENABLED", "1").lower() not in ("1", "true", "yes"):
@@ -463,7 +491,11 @@ class ServerlessService:
         cache_vol = str(ep.get("cache_volume_id") or "").strip()
         if cache_vol:
             volume_ids.append(cache_vol)
-            volume_mounts[cache_vol] = "/xcelsior-cache"
+            volume_mounts[cache_vol] = CACHE_MOUNT
+        if str(ep.get("mode") or "") == "preset" and str(ep.get("managed_engine") or "") == "vllm":
+            # Applied at launch, so endpoints created before this also get it.
+            for key, value in managed_runtime_env(has_cache_volume=bool(cache_vol)).items():
+                endpoint_env.setdefault(key, value)
 
         scheduler_job_id = str(uuid.uuid4())
         try:
