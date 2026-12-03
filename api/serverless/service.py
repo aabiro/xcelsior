@@ -1228,7 +1228,21 @@ class ServerlessService:
                 usage = extract_usage_from_response(output)
             except Exception as exc:
                 log.warning("Managed inference failed for %s (%s)", job_id, type(exc).__name__)
-                self.worker_complete_job(worker_id, job_id, error="managed inference failed")
+                from serverless.metering import INPUT_REJECTION_STATUSES, MODEL_REJECTED_INPUT
+
+                # Only the model refusing the approved input is the customer's; anything
+                # else is a platform failure, which settlement refunds.
+                status = (
+                    exc.status_code
+                    if isinstance(exc, OpenAIProxyError) and exc.code == "inference_failed"
+                    else None
+                )
+                error = (
+                    f"{MODEL_REJECTED_INPUT} (HTTP {status})"
+                    if status in INPUT_REJECTION_STATUSES
+                    else "managed inference failed"
+                )
+                self.worker_complete_job(worker_id, job_id, error=error)
                 return
             self.worker_complete_job(
                 worker_id,

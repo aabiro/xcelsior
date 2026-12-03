@@ -2427,10 +2427,40 @@ class BillingEngine:
         original transaction with ``dedup=True``. The check runs under the
         wallet row lock, so two concurrent calls cannot both miss the key.
         """
+        credit = self.refund_micros(
+            customer_id,
+            cad_to_micros(amount_cad),
+            description=description,
+            idempotency_key=idempotency_key,
+        )
+        return {
+            "tx_id": credit["tx_id"],
+            "balance_cad": micros_to_cad(credit["balance_micros"]),
+            "dedup": credit["dedup"],
+        }
+
+    def refund_micros(
+        self,
+        customer_id: str,
+        amount_micros: int,
+        *,
+        description: str,
+        idempotency_key: str = "",
+        job_id: str = "",
+        conn=None,
+    ) -> dict:
+        """Credit a refund to a wallet, on the caller's connection when given one.
+
+        With an ``idempotency_key``, a repeat credits nothing and returns the
+        original transaction with ``dedup=True``. The check runs under the
+        wallet row lock, so two concurrent calls cannot both miss the key.
+        """
+        if type(amount_micros) is not int or amount_micros < 0:
+            raise ValueError("a refund is a non-negative whole number of micros")
         self._ensure_wallet_table()
         tx_id = f"TX-{int(time.time())}-{os.urandom(8).hex()}"
 
-        with self._conn() as conn:
+        with nullcontext(conn) if conn is not None else self._conn() as conn:
             if idempotency_key:
                 conn.execute(
                     "SELECT customer_id FROM wallets WHERE customer_id = %s FOR UPDATE",
@@ -2444,7 +2474,7 @@ class BillingEngine:
                 if existing:
                     return {
                         "tx_id": existing["tx_id"],
-                        "balance_cad": micros_to_cad(existing["balance_after_micros"]),
+                        "balance_micros": int(existing["balance_after_micros"]),
                         "dedup": True,
                     }
             row = conn.execute(
@@ -2453,30 +2483,31 @@ class BillingEngine:
                        total_refunded_micros = total_refunded_micros + %s,
                        updated_at = %s
                    WHERE customer_id = %s
-                   RETURNING balance_micros, balance_micros / 1000000.0 AS balance_cad""",
-                (cad_to_micros(amount_cad), cad_to_micros(amount_cad), time.time(), customer_id),
+                   RETURNING balance_micros""",
+                (amount_micros, amount_micros, time.time(), customer_id),
             ).fetchone()
             new_balance = (
-                micros_to_cad(row["balance_micros"])
+                int(row["balance_micros"])
                 if row and row.get("balance_micros") is not None
-                else amount_cad
+                else amount_micros
             )
             conn.execute(
                 """INSERT INTO wallet_transactions
                    (tx_id, customer_id, tx_type, amount_micros,
-                    balance_after_micros, description, created_at, idempotency_key)
-                   VALUES (%s, %s, 'refund', %s, %s, %s, %s, %s)""",
+                    balance_after_micros, description, created_at, idempotency_key, job_id)
+                   VALUES (%s, %s, 'refund', %s, %s, %s, %s, %s, %s)""",
                 (
                     tx_id,
                     customer_id,
-                    cad_to_micros(amount_cad),
-                    cad_to_micros(new_balance),
+                    amount_micros,
+                    new_balance,
                     description,
                     time.time(),
                     idempotency_key or "",
+                    job_id,
                 ),
             )
-        return {"tx_id": tx_id, "balance_cad": new_balance, "dedup": False}
+        return {"tx_id": tx_id, "balance_micros": new_balance, "dedup": False}
 
     def get_wallet_history(
         self,

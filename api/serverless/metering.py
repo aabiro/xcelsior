@@ -297,6 +297,70 @@ def _billing_job_id(worker: dict) -> str:
     return str(worker.get("scheduler_job_id") or worker.get("worker_id") or "")
 
 
+# A managed single run runs no customer code: its request is built from input that was
+# validated before approval. So when it fails, the failure is ours, unless the model
+# refused that input. Such a run is not charged; slices already debited are refunded.
+MODEL_REJECTED_INPUT = "the model rejected the request"
+INPUT_REJECTION_STATUSES = frozenset({400, 422})
+RUN_OUTCOME_PENDING = "pending"
+RUN_FAILED_ON_PLATFORM = "platform_fault"
+
+
+def single_run_failure(conn, endpoint_id: str) -> str | None:
+    """Why a single run must not be charged, ``pending`` while it is unfinished, else None."""
+    from serverless.repo import JOB_STATUS_FAILED, JOB_STATUS_IN_PROGRESS, JOB_STATUS_QUEUED
+
+    row = conn.execute(
+        "SELECT status, error FROM serverless_jobs WHERE endpoint_id=%s "
+        "ORDER BY queued_at DESC LIMIT 1",
+        (endpoint_id,),
+    ).fetchone()
+    if row is None:
+        return RUN_FAILED_ON_PLATFORM
+    if row["status"] in (JOB_STATUS_QUEUED, JOB_STATUS_IN_PROGRESS):
+        return RUN_OUTCOME_PENDING
+    if row["status"] == JOB_STATUS_FAILED and not str(row["error"] or "").startswith(
+        MODEL_REJECTED_INPUT
+    ):
+        return RUN_FAILED_ON_PLATFORM
+    return None
+
+
+def _refund_failed_single_run(billing_engine, repo, worker: dict, endpoint: dict, *, conn) -> dict:
+    """Mark this worker's charged slices refunded and credit their sum back, once."""
+    job_id = _billing_job_id(worker)
+    refunded = sum(
+        int(row["amount_micros"])
+        for row in conn.execute(
+            "UPDATE billing_cycles SET status='refunded' WHERE job_id=%s "
+            "AND resource_type='serverless_gpu' AND status='charged' RETURNING amount_micros",
+            (job_id,),
+        ).fetchall()
+    )
+    result: dict[str, Any] = {
+        "charged": False,
+        "reason": RUN_FAILED_ON_PLATFORM,
+        "gpu_seconds": 0,
+        "amount_cad": 0.0,
+        "refunded_micros": refunded,
+    }
+    if refunded <= 0:
+        return result
+    name = endpoint.get("name") or endpoint.get("endpoint_id")
+    credit = billing_engine.refund_micros(
+        str(endpoint["owner_id"]),
+        refunded,
+        description=f"Refund: {name} failed on our side, so it is not charged",
+        idempotency_key=f"serverless-platform-fault:{worker['worker_id']}",
+        job_id=job_id,
+        conn=conn,
+    )
+    repo.increment_endpoint_totals(
+        str(endpoint["endpoint_id"]), cost_cad=-micros_to_cad(refunded), conn=conn
+    )
+    return {**result, "tx_id": credit["tx_id"]}
+
+
 def last_billed_period_end(job_id: str) -> float | None:
     if not job_id:
         return None
@@ -355,23 +419,36 @@ def charge_serverless_execution(billing_engine, repo, worker, endpoint, **kwargs
         quote = require_execution_quote(conn, worker, endpoint)
         if quote is None:
             return {"charged": False, "reason": "native_running_evidence_missing"}
-        if kwargs.get("token_cost_cad") is None:
-            kwargs["token_cost_cad"] = (endpoint["unbilled_token_cost_micros"] or 0) / 1_000_000
-        result = _charge_serverless_execution(
-            billing_engine, repo, worker, endpoint, _conn=conn, _quote=quote, **kwargs
-        )
+        failure = None
+        if endpoint.get("single_run") and worker.get("released_at") is not None:
+            failure = single_run_failure(conn, str(endpoint["endpoint_id"]))
+            if failure == RUN_OUTCOME_PENDING:
+                return {"charged": False, "reason": "awaiting_run_outcome"}
+        if failure:
+            result = _refund_failed_single_run(billing_engine, repo, worker, endpoint, conn=conn)
+        else:
+            if kwargs.get("token_cost_cad") is None:
+                kwargs["token_cost_cad"] = (endpoint["unbilled_token_cost_micros"] or 0) / 1_000_000
+            result = _charge_serverless_execution(
+                billing_engine, repo, worker, endpoint, _conn=conn, _quote=quote, **kwargs
+            )
         if (
             endpoint.get("single_run")
             and worker.get("released_at") is not None
-            and (kwargs["period_end"] >= quote["execution_end_cap"])
             and (
-                result.get("charged")
-                or result.get("reason")
-                in {
-                    "endpoint_budget_exhausted",
-                    "zero_amount",
-                    "zero_duration",
-                }
+                failure
+                or (
+                    kwargs["period_end"] >= quote["execution_end_cap"]
+                    and (
+                        result.get("charged")
+                        or result.get("reason")
+                        in {
+                            "endpoint_budget_exhausted",
+                            "zero_amount",
+                            "zero_duration",
+                        }
+                    )
+                )
             )
         ):
             conn.execute(
