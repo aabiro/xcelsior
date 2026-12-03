@@ -634,7 +634,14 @@ class BrokerServer(socketserver.ThreadingUnixStreamServer):
         super().__init__(path, _Handler)
         os.chmod(path, 0o660)
         if group_gid is not None:
-            os.chown(path, -1, group_gid)
+            try:
+                os.chown(path, -1, group_gid)
+            except PermissionError:
+                # The service user is not in the group: only it and root may
+                # lease, which is safe, and the host can be fixed while it runs.
+                log.warning(
+                    "cannot give %s to gid %d: add the service user to that group", path, group_gid
+                )
         self.path = path
 
     def step(self) -> list[Action]:
