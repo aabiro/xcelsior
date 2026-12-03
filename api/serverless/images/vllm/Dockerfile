@@ -14,7 +14,7 @@ ENV HUGGINGFACE_HUB_CACHE=/xcelsior-cache/huggingface
 
 # Platform injects startup_command, e.g.:
 #   --model meta-llama/Llama-3.1-8B-Instruct --max-model-len 4096 \
-#   --chat-template-content-format openai
+#   (the chat content format is left to vLLM: it reads the model template)
 
 EXPOSE 8080
 
