@@ -92,6 +92,9 @@
     "@typescript-eslint/typescript-estree": {
       "minimatch": "^11.0.1"
     },
+    "@walletconnect/jsonrpc-ws-connection": {
+      "ws": "7.5.14"
+    },
     "axios": "^1.20.0",
     "bitcoinjs-lib": "6.1.8",
     "esbuild": "$esbuild",
@@ -99,7 +102,9 @@
     "glob": "^14.0.2",
     "postcss": "^8.5.19",
     "valibot": "^1.4.2",
-    "ws@7": "7.5.14",
-    "ws@8": "8.23.0"
+    "webpack-bundle-analyzer": {
+      "ws": "7.5.14"
+    },
+    "ws": "8.23.0"
   }
 }
