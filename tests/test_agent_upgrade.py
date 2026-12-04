@@ -97,12 +97,12 @@ def test_upgrade_agent_skip_when_already_at_target(fake_agent_file, monkeypatch)
     target_sha = "a" * 64
     monkeypatch.setattr(worker_agent, "_self_sha256", lambda: target_sha)
     # And min_version <= our VERSION
-    assert worker_agent.VERSION == "2.4.8"
+    assert worker_agent.VERSION == "2.4.9"
     ok = worker_agent._handle_upgrade_agent(
         {
             "url": "https://x/",
             "sha256": target_sha,
-            "min_version": "2.0.0",  # we're at 2.4.8
+            "min_version": "2.0.0",  # we're at 2.4.9
         }
     )
     # Returned True (skipped cleanly) and didn't download anything.
@@ -116,8 +116,8 @@ def test_self_sha256_matches_disk():
     assert worker_agent._self_sha256() == expected
 
 
-def test_version_bumped_to_2_4_8():
-    """Lock: the agent whose pre-pull checks the cache cap and free disk ships as v2.4.8.
+def test_version_bumped_to_2_4_9():
+    """Lock: the agent whose image warmer reports what it actually cached ships as v2.4.9.
 
     2.3.0 sent GPU identity and allocatable VRAM (Phase 0, 2026-11-22). 2.4.0
     added each GPU's outside use to the observation (2026-11-25). 2.4.1 writes a
@@ -143,8 +143,11 @@ def test_version_bumped_to_2_4_8():
     2.4.8 carries worker_image_cache.py, whose pre-pull checks the cache cap and
     free disk before every pull (77870bf9, 2026-12-03). That fix changed only a
     sibling module, so under 2.4.7 no host would have taken it (2026-12-04).
+    2.4.9 ends the image warmer with the count of images that landed: the tower's
+    pre-pull skipped all five for disk and the warmer still said every image was
+    cached (2026-12-04).
     """
-    assert worker_agent.VERSION == "2.4.8"
+    assert worker_agent.VERSION == "2.4.9"
 
 
 #: The sibling modules as released under this agent version. An upgrade at the
@@ -152,7 +155,7 @@ def test_version_bumped_to_2_4_8():
 #: already at that sha), so a sibling changed under an old version never reaches
 #: a host: 77870bf9 changed worker_image_cache.py alone under 2.4.7.
 SIBLINGS_RELEASED_UNDER = {
-    "version": "2.4.8",
+    "version": "2.4.9",
     "sha256": {
         "security.py": "148ffd118ddc929e796059a7afa209f859c6cc8bfc88f6b148ed33a8dce3f5a3",
         "worker_image_cache.py": "062a3ae504e7193da6221ebfcbc0317a150efe86c9c338f943a3107b8be3b5a9",

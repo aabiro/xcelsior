@@ -42,6 +42,8 @@ def host(monkeypatch):
         return SimpleNamespace(total=0, used=0, free=state.free)
 
     monkeypatch.setattr(cache, "_image_cache_index", {})
+    # The agent re-imports the same index object; keep it the same one here too.
+    monkeypatch.setattr(worker_agent, "_image_cache_index", cache._image_cache_index)
     monkeypatch.setattr(cache.subprocess, "Popen", popen)
     monkeypatch.setattr(cache.shutil, "disk_usage", disk_usage)
     monkeypatch.setattr(cache, "_get_local_images", lambda: dict(state.sizes))
@@ -87,3 +89,21 @@ def test_an_unreadable_disk_authorizes_no_prepull(host):
     host.free = None
     cache.cache_prepull_popular(["template:1"])
     assert host.pulled == []
+
+
+def test_the_warmer_reports_the_images_that_landed_not_the_ones_it_asked_for(host):
+    # The tower on 2026-12-04: 113 GB free, 120 GB needed, five catalog images.
+    host.free = 113 * GIB
+    images = [f"catalog-{n}:1" for n in range(5)]
+    cache.cache_prepull_popular(images)
+    assert host.pulled == []
+    report = worker_agent._image_warmer_report(images, 5)
+    assert "all 5 catalog images cached" not in report
+    assert "cached 0 of the 5 images it tried; 5 not pulled" in report
+
+    host.free = 10_000 * GIB
+    host.sizes = {image: 1024 for image in images}
+    cache.cache_prepull_popular(images)
+    assert worker_agent._image_warmer_report(images, 7) == (
+        "Image warmer: done — all 7 catalog images cached"
+    )
