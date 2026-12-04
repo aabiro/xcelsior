@@ -189,7 +189,10 @@ PREFER_GVISOR = os.environ.get("XCELSIOR_PREFER_GVISOR", "true").lower() in ("1"
 #: 2.4.7: with XCELSIOR_GPU_SHARING, runs the GPU broker (gpu_broker.py): the
 #: host's leased and declared work is a host workload, not outside use, and
 #: Xcelsior's jobs lease the shared GPU before they start.
-VERSION = "2.4.7"
+#: 2.4.8: carries worker_image_cache.py, whose pre-pull checks the cache cap
+#: and free disk before every pull. A change to a sibling module alone needs a
+#: new version: at the same version and agent sha the upgrade is skipped.
+VERSION = "2.4.8"
 _HOST_SSH_USER_RE = re.compile(r"\A[A-Za-z0-9_.-]{1,64}\Z")
 
 
