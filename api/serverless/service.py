@@ -188,6 +188,9 @@ _PARAMS_RE = re.compile(r"(?<![a-z0-9.])(\d+(?:\.\d+)?)b(?![a-z0-9])")
 _MOE_PARAMS_RE = re.compile(r"(?<![a-z0-9.])(\d+)x(\d+(?:\.\d+)?)b(?![a-z0-9])")
 _FOUR_BIT_TAGS = ("awq", "gptq", "int4", "4bit", "4-bit", "nf4", "bnb")
 _EIGHT_BIT_TAGS = ("fp8", "int8", "8bit", "8-bit", "w8a8")
+# Qwen's published Qwen3-8B-AWQ shards at 4da05a8 total about 5.68 GiB.
+# Reserve headroom for the managed engine's KV cache and CUDA.
+_PRESET_VRAM_FLOORS_GB = {"qwen/qwen3-8b-awq": 8.0}
 
 
 def _catalog_vram_gb(gpu_model: str) -> float | None:
@@ -298,6 +301,8 @@ class ServerlessService:
         12 GB RTX 3060s where it could never load (2026-11-25).
         """
         m = model_ref.lower()
+        if m in _PRESET_VRAM_FLOORS_GB:
+            return _PRESET_VRAM_FLOORS_GB[m]
         moe = _MOE_PARAMS_RE.search(m)
         size = _PARAMS_RE.search(m)
         if moe:
@@ -315,6 +320,12 @@ class ServerlessService:
         return max(1.0, round(params_b * bytes_per_param * 1.2, 1))
 
     @staticmethod
+    def _required_preset_vram_gb(model_ref: str, configured_vram_gb: float) -> float:
+        if configured_vram_gb <= 0:
+            return ServerlessService.estimate_vram_gb(model_ref)
+        return max(configured_vram_gb, _PRESET_VRAM_FLOORS_GB.get(model_ref.lower(), 0.0))
+
+    @staticmethod
     def check_gpu_fits(spec: EndpointCreate) -> None:
         """Refuse a preset whose GPU cannot hold the model.
 
@@ -325,7 +336,7 @@ class ServerlessService:
         """
         if spec.mode != "preset" or not (spec.gpu_tier or "").strip():
             return
-        need = spec.vram_required_gb or ServerlessService.estimate_vram_gb(spec.model_ref)
+        need = ServerlessService._required_preset_vram_gb(spec.model_ref, spec.vram_required_gb)
         have_one = _catalog_vram_gb(spec.gpu_tier)
         if have_one is None:
             return
@@ -348,8 +359,10 @@ class ServerlessService:
 
         if spec.mode == "preset" and not spec.image_ref:
             spec.image_ref = _preset_image_for_engine(spec.managed_engine)
-        if spec.mode == "preset" and spec.vram_required_gb <= 0:
-            spec.vram_required_gb = self.estimate_vram_gb(spec.model_ref)
+        if spec.mode == "preset":
+            spec.vram_required_gb = self._required_preset_vram_gb(
+                spec.model_ref, spec.vram_required_gb
+            )
         self.check_gpu_fits(spec)
         if spec.mode == "preset" and not spec.startup_command:
             from serverless.registry_models import ensure_preset_model_local
@@ -478,10 +491,15 @@ class ServerlessService:
 
         image = str(ep.get("image_ref") or DEFAULT_VLLM_IMAGE)
         command = str(ep.get("startup_command") or "")
-        if str(ep.get("mode") or "") == "preset" and str(ep.get("managed_engine") or "") == "vllm":
+        preset = ep.get("mode") == "preset"
+        managed_vllm = preset and ep.get("managed_engine") == "vllm"
+        if managed_vllm:
             # Endpoints created before the flag was dropped still store it.
             command = " ".join(command.replace(_FORCED_CONTENT_FORMAT, " ").split())
         vram = float(ep.get("vram_required_gb") or 8.0)
+        if preset:
+            # Existing endpoints and their capped clones can still store an older estimate.
+            vram = self._required_preset_vram_gb(str(ep.get("model_ref") or ""), vram)
         gpu_count = int(ep.get("gpu_count") or 1)
         gpu_model = str(ep.get("gpu_tier") or "").strip() or None
         http_port = int(ep.get("http_port") or 8080)
@@ -499,9 +517,6 @@ class ServerlessService:
         if cache_vol:
             volume_ids.append(cache_vol)
             volume_mounts[cache_vol] = CACHE_MOUNT
-        managed_vllm = (
-            str(ep.get("mode") or "") == "preset" and str(ep.get("managed_engine") or "") == "vllm"
-        )
         if managed_vllm:
             # Applied at launch, so endpoints created before this also get it.
             for key, value in managed_runtime_env(has_cache_volume=bool(cache_vol)).items():
