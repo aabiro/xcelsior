@@ -26,9 +26,15 @@ function VerifyEmailContent() {
 
     verifyEmail(token)
       .then(async () => {
+        // Signed in: go straight to account setup, as sign-up without
+        // verification does. A success card and a pass through /dashboard
+        // first only flashed two screens before the one that matters.
+        const signedIn = await login().catch(() => false);
+        if (signedIn) {
+          router.replace(`/onboarding/account?redirect=${encodeURIComponent("/dashboard")}`);
+          return;
+        }
         setStatus("success");
-        await login().catch(() => {});
-        setTimeout(() => router.push("/dashboard"), 2000);
       })
       .catch((err) => {
         setStatus("error");
@@ -48,13 +54,13 @@ function VerifyEmailContent() {
       ) : null}
       {status === "success" ? (
         <div className="site-auth-section site-auth-stack">
-          <SiteAuthHeader title={t("auth.verify_success")} subtitle={t("auth.verify_redirecting")} />
+          <SiteAuthHeader title={t("auth.verify_success")} />
           <div className="site-auth-status-icon" data-tone="success" style={{ margin: "0 auto" }}>
             <CheckCircle className="h-7 w-7" />
           </div>
-          <button type="button" onClick={() => router.push("/dashboard")} className="site-button site-button-primary site-auth-button">
-            {t("auth.verify_go_dashboard")}
-          </button>
+          <Link href="/login" className="site-button site-button-primary site-auth-button">
+            {t("auth.login_button")}
+          </Link>
         </div>
       ) : null}
       {status === "error" ? (
