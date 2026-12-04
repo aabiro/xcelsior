@@ -192,7 +192,9 @@ PREFER_GVISOR = os.environ.get("XCELSIOR_PREFER_GVISOR", "true").lower() in ("1"
 #: 2.4.8: carries worker_image_cache.py, whose pre-pull checks the cache cap
 #: and free disk before every pull. A change to a sibling module alone needs a
 #: new version: at the same version and agent sha the upgrade is skipped.
-VERSION = "2.4.8"
+#: 2.4.9: the image warmer's closing line counts the images that landed, so a
+#: batch the pre-pull skipped for disk no longer reports every image cached.
+VERSION = "2.4.9"
 _HOST_SSH_USER_RE = re.compile(r"\A[A-Za-z0-9_.-]{1,64}\Z")
 
 
@@ -5754,6 +5756,27 @@ from worker_image_cache import (  # noqa: E402
     fetch_popular_images,
 )
 
+
+def _image_warmer_report(tried, catalog_total):
+    """The warmer's closing line, from what the cache holds after its batch.
+
+    A pre-pull can be skipped (no room under the cache cap or the free-disk
+    reserve, a job starting, shutdown) or fail, and the skips log only at debug,
+    so the line counts what landed instead of assuming every pull did. On
+    2026-12-04 the tower skipped all five images for disk and still logged that
+    every catalog image was cached.
+    """
+    with _image_cache_lock:
+        cached = sum(1 for image in tried if image in _image_cache_index)
+    if cached == len(tried):
+        return f"Image warmer: done — all {catalog_total} catalog images cached"
+    return (
+        f"Image warmer: cached {cached} of the {len(tried)} images it tried; "
+        f"{len(tried) - cached} not pulled (no room under the cache cap or free-disk "
+        "reserve, a job started, or the pull failed)"
+    )
+
+
 # ── NFS Support ──────────────────────────────────────────────────────
 # Extracted to worker_nfs.py (NFS mounts + hot-mounting volumes into
 # running containers); re-imported here for existing call sites/tests.
@@ -9982,7 +10005,7 @@ def main():
                 len(catalog_images),
             )
             cache_prepull_popular(to_pull, max_concurrent=1)
-            log.info("Image warmer: done — all catalog images cached")
+            log.info(_image_warmer_report(to_pull, len(catalog_images)))
         except Exception as e:
             log.warning("Image warmer error: %s", e)
 
