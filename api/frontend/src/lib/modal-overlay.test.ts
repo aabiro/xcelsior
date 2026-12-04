@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
-const DASHBOARD_THEME = resolve(__dirname, "../components/marketing/dashboard-theme.css");
+const GLOBAL_CSS = resolve(__dirname, "../app/globals.css");
 const PORTALED_MODALS = [
   "../components/ui/dialog.tsx",
   "../components/ui/confirm-dialog.tsx",
@@ -21,12 +21,12 @@ function expectModalOverlayClass(source: string) {
 }
 
 describe("portaled modal overlay dimming", () => {
-  const dashboardCss = readFileSync(DASHBOARD_THEME, "utf8");
+  const globalCss = readFileSync(GLOBAL_CSS, "utf8");
 
   it("styles dashboard-site-modal-overlay globally (not scoped under .dashboard-shell)", () => {
-    expect(dashboardCss).toMatch(/\.dashboard-site-modal-overlay\s*\{[\s\S]*?background:\s*rgba\(0,\s*0,\s*0,\s*0\.58\)/);
-    expect(dashboardCss).toMatch(/html\.light \.dashboard-site-modal-overlay\s*\{[\s\S]*?background:\s*rgba\(0,\s*0,\s*0,\s*0\.42\)/);
-    expect(dashboardCss).not.toMatch(/\.dashboard-shell \.dashboard-site-modal-overlay/);
+    expect(globalCss).toMatch(/\.dashboard-site-modal-overlay\s*\{[\s\S]*?background:\s*rgba\(0,\s*0,\s*0,\s*0\.58\)/);
+    expect(globalCss).toMatch(/html\.light \.dashboard-site-modal-overlay\s*\{[\s\S]*?background:\s*rgba\(0,\s*0,\s*0,\s*0\.42\)/);
+    expect(globalCss).not.toMatch(/\.dashboard-shell \.dashboard-site-modal-overlay/);
   });
 
   it.each(PORTALED_MODALS)("%s portals overlay with dashboard-site-modal-overlay class", (relPath) => {

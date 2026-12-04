@@ -147,3 +147,26 @@ describe("RegisterPage password requirements", () => {
     15000,
   );
 });
+
+describe("RegisterPage legal documents", () => {
+  it("opens the terms over the form, so closing them keeps what was typed", async () => {
+    const user = userEvent.setup({ delay: null });
+    render(<RegisterPage />);
+
+    await user.type(screen.getByLabelText("Email"), "reviewer@example.com");
+    const termsLink = screen.getByRole("link", { name: "Terms of Service" });
+    expect(termsLink).toHaveAttribute("href", "/terms");
+
+    await user.click(termsLink);
+    const dialog = screen.getByRole("dialog", { name: "Terms of Service" });
+    expect(dialog).toHaveTextContent("terms.s1_title");
+
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByLabelText("Email")).toHaveValue("reviewer@example.com");
+    expect(screen.getByRole("checkbox")).not.toBeChecked();
+
+    await user.click(screen.getByRole("link", { name: "Privacy Policy" }));
+    expect(screen.getByRole("dialog", { name: "Privacy Policy" })).toHaveTextContent("privacy.s1_title");
+  });
+});

@@ -100,6 +100,22 @@ html.light {
   --edge: rgba(16, 26, 48, 0.15);
 }
 
+/* The shared Dialog dims the page wherever it opens: the dashboard and the
+   public pages (the sign-up form shows the terms in one). */
+.dashboard-site-modal-overlay {
+  z-index: 300;
+  background: rgba(0, 0, 0, 0.58);
+}
+
+html.light .dashboard-site-modal-overlay {
+  background: rgba(0, 0, 0, 0.42);
+}
+
+.dashboard-site-modal-panel {
+  background: var(--popover-solid);
+  border-color: var(--edge);
+}
+
 html.light body {
   background-color: #ffffff;
   color: #0f172a;

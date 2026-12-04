@@ -4,13 +4,12 @@ import Link from "next/link";
 import { ObfuscationSafeMailto } from "@/components/marketing/ObfuscationSafeMailto";
 import { useLocale } from "@/lib/locale";
 
-export function PrivacyContent() {
+/** `embedded` renders the text alone, for a dialog that supplies its own title. */
+export function PrivacyContent({ embedded = false }: { embedded?: boolean } = {}) {
   const { t } = useLocale();
 
-  return (
-    <div className="site-container">
-      <div className="site-rails site-section site-legal-shell">
-        <h1 className="site-section-heading site-legal-heading">{t("privacy.title")}</h1>
+  const text = (
+      <>
         <p className="site-legal-effective">{t("privacy.effective")}</p>
 
         <div className="site-legal-body">
@@ -133,6 +132,15 @@ export function PrivacyContent() {
             </p>
           </Section>
         </div>
+      </>
+  );
+  if (embedded) return text;
+
+  return (
+    <div className="site-container">
+      <div className="site-rails site-section site-legal-shell">
+        <h1 className="site-section-heading site-legal-heading">{t("privacy.title")}</h1>
+        {text}
       </div>
     </div>
   );
