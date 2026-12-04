@@ -97,12 +97,12 @@ def test_upgrade_agent_skip_when_already_at_target(fake_agent_file, monkeypatch)
     target_sha = "a" * 64
     monkeypatch.setattr(worker_agent, "_self_sha256", lambda: target_sha)
     # And min_version <= our VERSION
-    assert worker_agent.VERSION == "2.4.7"
+    assert worker_agent.VERSION == "2.4.8"
     ok = worker_agent._handle_upgrade_agent(
         {
             "url": "https://x/",
             "sha256": target_sha,
-            "min_version": "2.0.0",  # we're at 2.4.7
+            "min_version": "2.0.0",  # we're at 2.4.8
         }
     )
     # Returned True (skipped cleanly) and didn't download anything.
@@ -116,8 +116,8 @@ def test_self_sha256_matches_disk():
     assert worker_agent._self_sha256() == expected
 
 
-def test_version_bumped_to_2_4_7():
-    """Lock: the agent that can share its GPU through one broker ships as v2.4.7.
+def test_version_bumped_to_2_4_8():
+    """Lock: the agent whose pre-pull checks the cache cap and free disk ships as v2.4.8.
 
     2.3.0 sent GPU identity and allocatable VRAM (Phase 0, 2026-11-22). 2.4.0
     added each GPU's outside use to the observation (2026-11-25). 2.4.1 writes a
@@ -140,8 +140,56 @@ def test_version_bumped_to_2_4_7():
     2.4.7 runs the GPU broker when the host shares its GPU (XCELSIOR_GPU_SHARING):
     the host's leased and declared work is reported as host workloads, not outside
     use, and Xcelsior's jobs lease the GPU before they start (2026-12-02).
+    2.4.8 carries worker_image_cache.py, whose pre-pull checks the cache cap and
+    free disk before every pull (77870bf9, 2026-12-03). That fix changed only a
+    sibling module, so under 2.4.7 no host would have taken it (2026-12-04).
     """
-    assert worker_agent.VERSION == "2.4.7"
+    assert worker_agent.VERSION == "2.4.8"
+
+
+#: The sibling modules as released under this agent version. An upgrade at the
+#: same version and agent sha is skipped (and the admin rollout leaves out hosts
+#: already at that sha), so a sibling changed under an old version never reaches
+#: a host: 77870bf9 changed worker_image_cache.py alone under 2.4.7.
+SIBLINGS_RELEASED_UNDER = {
+    "version": "2.4.8",
+    "sha256": {
+        "security.py": "148ffd118ddc929e796059a7afa209f859c6cc8bfc88f6b148ed33a8dce3f5a3",
+        "worker_image_cache.py": "062a3ae504e7193da6221ebfcbc0317a150efe86c9c338f943a3107b8be3b5a9",
+        "worker_nfs.py": "a5b744def6bc7eea05a11b6ef0e8effcfe7c3f1d9540b7573236bd0890b93858",
+        "worker_nvme_cache.py": "13d7bd7dc02d1950960a5af61c7fb48b7e83f81e2dc38488752257315ebc6a93",
+        "worker_luks_volumes.py": "d717cf4a0386415bcde62ffbb55bacc6be96755ebc7b2da671ac8ad8b766d06b",
+        "hardware_isolation.py": "f6e4b207f4d7b642296c338fc5989d399ebfea22e20756995b0a8269aee5d85d",
+        "mining_response.py": "ab518f17181db045b0787ef6cd85c941048d0a5e4b8fd3f6f77af93262fde576",
+        "xcelsior_bench.py": "4b240b7dd332cdd1850b9557877c09515d318e8a5b7393d634115bf76e342432",
+        "gpu_broker.py": "c2b33684f994ad9c0d07a2af972bf65418d9e5d9842826a9a0a49b29ab079475",
+    },
+}
+
+
+def test_a_sibling_module_changes_only_under_a_new_agent_version():
+    import importlib.util
+
+    root = Path(__file__).resolve().parent.parent
+    spec = importlib.util.spec_from_file_location(
+        "sign_static_agent", root / "api" / "scripts" / "sign-static-agent.py"
+    )
+    signer = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(signer)
+    now = {
+        name: hashlib.sha256(signer.source(name).read_bytes()).hexdigest()
+        for name in worker_agent._SIBLING_MODULES
+    }
+    released = SIBLINGS_RELEASED_UNDER
+    assert (
+        worker_agent.VERSION == released["version"]
+    ), f"agent is now {worker_agent.VERSION}: record its siblings here: {now}"
+    changed = sorted(name for name in now if now[name] != released["sha256"].get(name))
+    assert not changed, (
+        f"{changed} changed under agent {worker_agent.VERSION}, which every host would skip: "
+        "bump VERSION in workers/worker_agent.py (or, if this version was never rolled out, "
+        f"keep it), re-sign, and record these hashes: {now}"
+    )
 
 
 def test_the_reconciler_keeps_containers_only_on_agents_that_can():
