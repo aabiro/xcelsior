@@ -1036,20 +1036,6 @@
   background: var(--popover-solid);
 }
 
-.dashboard-site-modal-overlay {
-  z-index: 300;
-  background: rgba(0, 0, 0, 0.58);
-}
-
-html.light .dashboard-site-modal-overlay {
-  background: rgba(0, 0, 0, 0.42);
-}
-
-.dashboard-site-modal-panel {
-  background: var(--popover-solid);
-  border-color: var(--edge);
-}
-
 .dashboard-pill {
   display: inline-flex;
   align-items: center;

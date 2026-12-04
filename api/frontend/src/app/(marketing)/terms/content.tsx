@@ -3,13 +3,12 @@
 import { ObfuscationSafeMailto } from "@/components/marketing/ObfuscationSafeMailto";
 import { useLocale } from "@/lib/locale";
 
-export function TermsContent() {
+/** `embedded` renders the text alone, for a dialog that supplies its own title. */
+export function TermsContent({ embedded = false }: { embedded?: boolean } = {}) {
   const { t } = useLocale();
 
-  return (
-    <div className="site-container">
-      <div className="site-rails site-section site-legal-shell">
-        <h1 className="site-section-heading site-legal-heading">{t("terms.title")}</h1>
+  const text = (
+      <>
         <p className="site-legal-effective">{t("terms.effective")}</p>
 
         <div className="site-legal-body">
@@ -152,6 +151,15 @@ export function TermsContent() {
             </p>
           </Section>
         </div>
+      </>
+  );
+  if (embedded) return text;
+
+  return (
+    <div className="site-container">
+      <div className="site-rails site-section site-legal-shell">
+        <h1 className="site-section-heading site-legal-heading">{t("terms.title")}</h1>
+        {text}
       </div>
     </div>
   );

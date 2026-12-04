@@ -6,7 +6,10 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { CheckCircle, Eye, EyeOff, Mail } from "lucide-react";
 import { PasswordRequirements } from "@/components/auth/password-requirements";
 import { SiteAuthAlert, SiteAuthCard, SiteAuthDivider, SiteAuthHeader } from "@/components/marketing/SiteAuthShell";
+import { Dialog } from "@/components/ui/dialog";
 import { ProviderLogo } from "@/components/ui/provider-logo";
+import { PrivacyContent } from "../privacy/content";
+import { TermsContent } from "../terms/content";
 import { normalizeAuthRedirectPath, oauthInitiate, register as apiRegister, resendVerification } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { useLocale } from "@/lib/locale";
@@ -35,6 +38,8 @@ function RegisterPageContent() {
   const [showPw, setShowPw] = useState(false);
   const [showConfirmPw, setShowConfirmPw] = useState(false);
   const [agreedToTerms, setAgreedToTerms] = useState(false);
+  // The documents open over the form: leaving the page would clear what was typed.
+  const [legalDoc, setLegalDoc] = useState<"terms" | "privacy" | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [verificationSent, setVerificationSent] = useState(false);
@@ -273,15 +278,24 @@ function RegisterPageContent() {
             </span>
             <span>
               {t("auth.register_agree_prefix")}{" "}
-              <Link href="/terms" className="site-auth-link">
+              <LegalLink href="/terms" onOpen={() => setLegalDoc("terms")}>
                 {t("footer.terms")}
-              </Link>{" "}
+              </LegalLink>{" "}
               {t("auth.register_agree_and")}{" "}
-              <Link href="/privacy" className="site-auth-link">
+              <LegalLink href="/privacy" onOpen={() => setLegalDoc("privacy")}>
                 {t("footer.privacy")}
-              </Link>
+              </LegalLink>
             </span>
           </label>
+
+          <Dialog
+            open={legalDoc !== null}
+            onClose={() => setLegalDoc(null)}
+            title={legalDoc === "privacy" ? t("footer.privacy") : t("footer.terms")}
+            maxWidth="max-w-3xl"
+          >
+            {legalDoc === "privacy" ? <PrivacyContent embedded /> : <TermsContent embedded />}
+          </Dialog>
 
           <button type="submit" className="site-button site-button-primary site-auth-button" disabled={loading || !canSubmit}>
             {loading ? t("auth.register_loading") : t("auth.register_button")}
@@ -293,6 +307,23 @@ function RegisterPageContent() {
         </p>
       </div>
     </SiteAuthCard>
+  );
+}
+
+/** A plain click opens the document in a dialog; a modified or middle click still opens the page. */
+function LegalLink({ href, onOpen, children }: { href: string; onOpen: () => void; children: React.ReactNode }) {
+  return (
+    <Link
+      href={href}
+      className="site-auth-link"
+      onClick={(e) => {
+        if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+        e.preventDefault();
+        onOpen();
+      }}
+    >
+      {children}
+    </Link>
   );
 }
 
