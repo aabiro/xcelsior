@@ -199,146 +199,71 @@ tests:
         owner: platform
         job: xcelsior-api
       exp_annotations: *id002
-- name: findings retain one stable identity throughout green blue handoff
+- name: a green-blue handoff does not look like a new finding or missing meter
   interval: 1m
   input_series:
   - series: up{job="xcelsior-api",instance="127.0.0.1:9500",replica="green"}
-    values: 1x5 0x20
+    values: 1x65 0x20
   - series: up{job="xcelsior-api",instance="127.0.0.1:9501",replica="blue"}
-    values: 0x4 1x20
+    values: 0x64 1x20
   - series: xcelsior_billing_missing_meters{job="xcelsior-api",instance="127.0.0.1:9500",replica="green"}
-    values: 2x5 stale
+    values: 2x65 stale
   - series: xcelsior_billing_missing_meters{job="xcelsior-api",instance="127.0.0.1:9501",replica="blue"}
-    values: _ _ _ _ _ 2x20
+    values: _x65 2x20
   - series: xcelsior_reconciliation_critical_findings{job="xcelsior-api",instance="127.0.0.1:9500",replica="green"}
-    values: 2x5 stale
+    values: 2x65 stale
   - series: xcelsior_reconciliation_critical_findings{job="xcelsior-api",instance="127.0.0.1:9501",replica="blue"}
-    values: _ _ _ _ _ 2x20
+    values: _x65 2x20
   alert_rule_test:
-  - eval_time: 4m
+  - {eval_time: 64m, alertname: XcelsiorUsageEvidenceMissing, exp_alerts: []}
+  - {eval_time: 68m, alertname: XcelsiorUsageEvidenceMissing, exp_alerts: []}
+  - {eval_time: 75m, alertname: XcelsiorUsageEvidenceMissing, exp_alerts: []}
+  - {eval_time: 64m, alertname: XcelsiorReconciliationCriticalFindings, exp_alerts: []}
+  - {eval_time: 68m, alertname: XcelsiorReconciliationCriticalFindings, exp_alerts: []}
+  - {eval_time: 75m, alertname: XcelsiorReconciliationCriticalFindings, exp_alerts: []}
+  - {eval_time: 68m, alertname: XcelsiorApiUnavailable, exp_alerts: []}
+- name: short telemetry loss does not resolve and re-send a new missing meter
+  interval: 1m
+  input_series:
+  # A third attempt without a meter at minute 60; the collector misses 66..70.
+  - series: xcelsior_billing_missing_meters{job="xcelsior-api",instance="127.0.0.1:9500",replica="green"}
+    values: 2x59 3x5 stale _x4 3x60
+  alert_rule_test:
+  - eval_time: 64m
     alertname: XcelsiorUsageEvidenceMissing
     exp_alerts:
-    - exp_labels:
+    - exp_labels: &usage_labels
         severity: warning
         platform: xcelsior
         component: control-plane
         owner: platform
         job: xcelsior-api
       exp_annotations: &id003
-        summary: A started attempt has no usage-meter evidence
-        description: Review the attempt age, owner and captured price. Historical proof runs with incomplete evidence
-          must stay visible; do not manufacture charges or enable repair enforcement to clear this alert.
-  - eval_time: 8m
+        summary: An attempt ended in the last hour without usage-meter evidence
+        description: Review the attempt's owner and captured price. Historical proof runs with incomplete evidence
+          must stay visible; do not manufacture charges or enable repair enforcement.
+  - eval_time: 68m
     alertname: XcelsiorUsageEvidenceMissing
     exp_alerts:
-    - exp_labels:
-        severity: warning
-        platform: xcelsior
-        component: control-plane
-        owner: platform
-        job: xcelsior-api
+    - exp_labels: *usage_labels
       exp_annotations: *id003
-  - eval_time: 15m
+  - eval_time: 75m
     alertname: XcelsiorUsageEvidenceMissing
     exp_alerts:
-    - exp_labels:
-        severity: warning
-        platform: xcelsior
-        component: control-plane
-        owner: platform
-        job: xcelsior-api
+    - exp_labels: *usage_labels
       exp_annotations: *id003
-  - eval_time: 4m
-    alertname: XcelsiorReconciliationCriticalFindings
-    exp_alerts:
-    - exp_labels:
-        severity: warning
-        platform: xcelsior
-        component: control-plane
-        owner: platform
-        job: xcelsior-api
-      exp_annotations: &id004
-        summary: Reconciliation has unresolved error or critical findings
-        description: Inspect each finding and preserve report_only repair policy; do not enable automatic repair
-          from an alert. Resolving the findings clears this.
-  - eval_time: 8m
-    alertname: XcelsiorReconciliationCriticalFindings
-    exp_alerts:
-    - exp_labels:
-        severity: warning
-        platform: xcelsior
-        component: control-plane
-        owner: platform
-        job: xcelsior-api
-      exp_annotations: *id004
-  - eval_time: 15m
-    alertname: XcelsiorReconciliationCriticalFindings
-    exp_alerts:
-    - exp_labels:
-        severity: warning
-        platform: xcelsior
-        component: control-plane
-        owner: platform
-        job: xcelsior-api
-      exp_annotations: *id004
-  - eval_time: 8m
-    alertname: XcelsiorApiUnavailable
-    exp_alerts: []
-- name: short telemetry loss does not falsely resolve billing finding
-  interval: 1m
-  input_series:
-  - series: xcelsior_billing_missing_meters{job="xcelsior-api",instance="127.0.0.1:9500",replica="green"}
-    values: 2x4 stale _ _ _ _ _ 2x20
-  alert_rule_test:
-  - eval_time: 4m
-    alertname: XcelsiorUsageEvidenceMissing
-    exp_alerts:
-    - exp_labels:
-        severity: warning
-        platform: xcelsior
-        component: control-plane
-        owner: platform
-        job: xcelsior-api
-      exp_annotations: *id003
-  - eval_time: 8m
-    alertname: XcelsiorUsageEvidenceMissing
-    exp_alerts:
-    - exp_labels:
-        severity: warning
-        platform: xcelsior
-        component: control-plane
-        owner: platform
-        job: xcelsior-api
-      exp_annotations: *id003
-  - eval_time: 12m
-    alertname: XcelsiorUsageEvidenceMissing
-    exp_alerts:
-    - exp_labels:
-        severity: warning
-        platform: xcelsior
-        component: control-plane
-        owner: platform
-        job: xcelsior-api
-      exp_annotations: *id003
-- name: real recovery resolves only after confirmation window
+- name: a new missing meter that is repaired within the hour clears after the hold
   interval: 1m
   input_series:
   - series: xcelsior_billing_missing_meters{job="xcelsior-api",instance="127.0.0.1:9501",replica="blue"}
-    values: 2x4 0x30
+    values: 2x59 3x10 2x30
   alert_rule_test:
-  - eval_time: 10m
+  - eval_time: 75m
     alertname: XcelsiorUsageEvidenceMissing
     exp_alerts:
-    - exp_labels:
-        severity: warning
-        platform: xcelsior
-        component: control-plane
-        owner: platform
-        job: xcelsior-api
+    - exp_labels: *usage_labels
       exp_annotations: *id003
-  - eval_time: 16m
-    alertname: XcelsiorUsageEvidenceMissing
-    exp_alerts: []
+  - {eval_time: 82m, alertname: XcelsiorUsageEvidenceMissing, exp_alerts: []}
 - name: disabled service does not alert
   interval: 1m
   input_series:
@@ -411,11 +336,99 @@ tests:
         device: /dev/nvme0n1p2
         fstype: ext4
       exp_annotations:
-        summary: Tower / has less than 100 GiB free and is over 85% full
+        summary: Tower / has less than 60 GiB free, half the image cache's floor
         description: 97.2% used. Inspect capacity and growth before removing data.
   - eval_time: 20m
     alertname: TowerDiskCritical
     exp_alerts: []
+# Production 2026-12-04..06: the image warmer holds / at ~110 GiB free (its
+# floor is 120 GiB), so a render's scratch took it under the old 100 GiB line.
+- name: the image cache's normal 110 GiB free, and a render using 30 GiB of it, are quiet
+  interval: 1m
+  input_series:
+  - series: node_filesystem_avail_bytes{job="tower-host",instance="tower",host="tower",mountpoint="/",device="/dev/nvme0n1p2",fstype="ext4"}
+    values: 118111600640x30 85899345920x60 118111600640x30
+  - series: node_filesystem_size_bytes{job="tower-host",instance="tower",host="tower",mountpoint="/",device="/dev/nvme0n1p2",fstype="ext4"}
+    values: 1967215263744x120
+  alert_rule_test:
+  - {eval_time: 20m, alertname: TowerDiskHigh, exp_alerts: []}
+  - {eval_time: 80m, alertname: TowerDiskHigh, exp_alerts: []}
+  - {eval_time: 110m, alertname: TowerDiskHigh, exp_alerts: []}
+# 11-29..12-03 one low-disk incident became three alerts when tower scrapes stopped.
+- name: a tower scrape gap does not split one low-disk incident
+  interval: 1m
+  input_series:
+  - series: node_filesystem_avail_bytes{job="tower-host",instance="tower",host="tower",mountpoint="/",device="/dev/nvme0n1p2",fstype="ext4"}
+    values: 48318382080x40 stale _x30 48318382080x40
+  - series: node_filesystem_size_bytes{job="tower-host",instance="tower",host="tower",mountpoint="/",device="/dev/nvme0n1p2",fstype="ext4"}
+    values: 1967215263744x40 stale _x30 1967215263744x40
+  alert_rule_test:
+  - eval_time: 30m
+    alertname: TowerDiskHigh
+    exp_alerts:
+    - exp_labels: &tower_disk
+        severity: warning
+        job: tower-host
+        instance: tower
+        host: tower
+        mountpoint: /
+        device: /dev/nvme0n1p2
+        fstype: ext4
+      exp_annotations: &tower_disk_low
+        summary: Tower / has less than 60 GiB free, half the image cache's floor
+        description: 97.5% used. Inspect capacity and growth before removing data.
+  - eval_time: 65m
+    alertname: TowerDiskHigh
+    exp_alerts:
+    - exp_labels: *tower_disk
+      exp_annotations: *tower_disk_low
+  - eval_time: 90m
+    alertname: TowerDiskHigh
+    exp_alerts:
+    - exp_labels: *tower_disk
+      exp_annotations: *tower_disk_low
+# Production 2026-12-04 13:00: / lost 14 GiB in one step (50 -> 36 GiB free of
+# 150) and stayed flat; the six-hour trend called that a fill for four hours.
+- name: a one-off write on a prod disk with room is not a fill
+  interval: 1m
+  input_series:
+  - series: node_filesystem_avail_bytes{job="prod-hetzner-host",instance="127.0.0.1:9100",host="prod-hetzner",mountpoint="/",device="/dev/sda1",fstype="ext4"}
+    values: 53687091200x120 38654705664x480
+  - series: node_filesystem_size_bytes{job="prod-hetzner-host",instance="127.0.0.1:9100",host="prod-hetzner",mountpoint="/",device="/dev/sda1",fstype="ext4"}
+    values: 161061273600x600
+  alert_rule_test:
+  - {eval_time: 200m, alertname: XcelsiorProdDiskFillsWithin24h, exp_alerts: []}
+  - {eval_time: 300m, alertname: XcelsiorProdDiskFillsWithin24h, exp_alerts: []}
+  - {eval_time: 300m, alertname: XcelsiorProdDiskHigh, exp_alerts: []}
+- name: steady growth on a nearly full prod disk still warns
+  interval: 1m
+  input_series:
+  # 28 GiB free of 150 (81% used), losing 3 GiB an hour.
+  - series: node_filesystem_avail_bytes{job="prod-hetzner-host",instance="127.0.0.1:9100",host="prod-hetzner",mountpoint="/",device="/dev/sda1",fstype="ext4"}
+    values: 30064771072-53687091x240
+  - series: node_filesystem_size_bytes{job="prod-hetzner-host",instance="127.0.0.1:9100",host="prod-hetzner",mountpoint="/",device="/dev/sda1",fstype="ext4"}
+    values: 161061273600x240
+  alert_rule_test:
+  - {eval_time: 100m, alertname: XcelsiorProdDiskFillsWithin24h, exp_alerts: []}
+  - eval_time: 180m
+    alertname: XcelsiorProdDiskFillsWithin24h
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        owner: platform
+        platform: xcelsior
+        component: control-plane
+        job: prod-hetzner-host
+        instance: 127.0.0.1:9100
+        host: prod-hetzner
+        mountpoint: /
+        device: /dev/sda1
+        fstype: ext4
+      exp_annotations:
+        summary: prod-hetzner / will fill within 24 hours at the current rate
+        description: Usage over the last 6 hours projects / to run out within a day. A sparse volume backing file
+          or a log may be growing.
+        runbook_url: https://github.com/aabiro/xcelsior/blob/main/api/infra/observability/RUNBOOK.md#prod-host-disk
 - name: critical free space pages even on a small filesystem
   interval: 1m
   input_series:

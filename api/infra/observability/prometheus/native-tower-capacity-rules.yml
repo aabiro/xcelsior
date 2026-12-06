@@ -3,17 +3,24 @@
 groups:
 - name: tower
   rules:
+  # The worker's image warmer pre-pulls until Docker's disk is down to one
+  # container's quota above the disk guard's tight zone (XCELSIOR_CONTAINER_DISK_GB
+  # + 2 x XCELSIOR_HOST_DISK_FLOOR_GB = 120 GiB by default), so ~110 GiB free is
+  # this disk's normal state, and a 100 GiB line was crossed by any render. Half
+  # the warmer's floor means something other than the cache is filling the disk
+  # (11-29..12-03 it went to 31 GiB). keep_firing_for bridges the tower's scrape
+  # gaps, which split that one incident into three alerts.
   - alert: TowerDiskHigh
     expr: |
       ((1 - node_filesystem_avail_bytes{job="tower-host",mountpoint="/"}
         / node_filesystem_size_bytes{job="tower-host",mountpoint="/"}) * 100 > 85)
-      and (node_filesystem_avail_bytes{job="tower-host",mountpoint="/"} < 100 * 1024^3)
+      and (node_filesystem_avail_bytes{job="tower-host",mountpoint="/"} < 60 * 1024^3)
     for: 15m
-    keep_firing_for: 10m
+    keep_firing_for: 1h
     labels:
       severity: warning
     annotations:
-      summary: Tower / has less than 100 GiB free and is over 85% full
+      summary: Tower / has less than 60 GiB free, half the image cache's floor
       description: '{{ $value | printf "%.1f" }}% used. Inspect capacity and growth before removing data.'
   - alert: TowerSrvDiskHigh
     expr: |

@@ -101,35 +101,35 @@ tests:
         summary: No Xcelsior API replica can be scraped
         description: Both green and blue API targets have been unreachable for two minutes. Check API readiness
           and the native Prometheus targets before restarting services.
-- name: XcelsiorWorkerCommandDeadLettered fires with native raw metrics
+- name: XcelsiorWorkerCommandDeadLettered fires when a command is newly dead-lettered
   interval: 1m
   input_series:
   - series: up{job="xcelsior-api",instance="api"}
-    values: 1x20
+    values: 1x80
   - series: xcelsior_control_plane_metrics_available{job="xcelsior-api",instance="api"}
-    values: 1x20
+    values: 1x80
   - series: xcelsior_control_plane_metrics_last_success_timestamp_seconds{job="xcelsior-api",instance="api"}
-    values: 0+60x20
+    values: 0+60x80
   - series: xcelsior_commands_dead_lettered{job="xcelsior-api",instance="api"}
-    values: 1x20
+    values: 1x59 2x21
   - series: xcelsior_queue_oldest_age_seconds{job="xcelsior-api",instance="api"}
-    values: '0x20'
+    values: '0x80'
   - series: xcelsior_reconciliation_critical_findings{job="xcelsior-api",instance="api"}
-    values: '0x20'
+    values: '0x80'
   - series: xcelsior_service_heartbeat_fresh_replicas{job="xcelsior-api",instance="api",service="scheduler"}
-    values: 1x20
+    values: 1x80
   - series: xcelsior_billing_missing_meters{job="xcelsior-api",instance="api"}
-    values: '0x20'
+    values: '0x80'
   - series: xcelsior_billing_open_terminal_meters{job="xcelsior-api",instance="api"}
-    values: '0x20'
+    values: '0x80'
   - series: xcelsior_outbox_dead_letters{job="xcelsior-api",instance="api"}
-    values: '0x20'
+    values: '0x80'
   - series: xcelsior_backup_last_success_timestamp_seconds{job="prod-hetzner-host",instance="prod"}
     values: 0+60x90
   - series: xcelsior_restore_last_success_timestamp_seconds{job="prod-hetzner-host",instance="prod"}
     values: 0+60x90
   alert_rule_test:
-  - eval_time: 5m
+  - eval_time: 65m
     alertname: XcelsiorWorkerCommandDeadLettered
     exp_alerts:
     - exp_labels:
@@ -139,37 +139,37 @@ tests:
         component: control-plane
         owner: platform
       exp_annotations:
-        summary: Worker commands exhausted delivery or failed permanently
-        description: Inspect command error codes, worker sessions and claim history. Preserve failed rows.
+        summary: A worker command exhausted delivery or failed permanently in the last hour
+        description: Inspect the new command's error code, worker session and claim history. Preserve failed rows.
 - name: XcelsiorUsageEvidenceMissing is classified independently
   interval: 1m
   input_series:
   - series: up{job="xcelsior-api",instance="api"}
-    values: 1x20
+    values: 1x80
   - series: xcelsior_control_plane_metrics_available{job="xcelsior-api",instance="api"}
-    values: 1x20
+    values: 1x80
   - series: xcelsior_control_plane_metrics_last_success_timestamp_seconds{job="xcelsior-api",instance="api"}
-    values: 0+60x20
+    values: 0+60x80
   - series: xcelsior_commands_dead_lettered{job="xcelsior-api",instance="api"}
-    values: '0x20'
+    values: '0x80'
   - series: xcelsior_queue_oldest_age_seconds{job="xcelsior-api",instance="api"}
-    values: '0x20'
+    values: '0x80'
   - series: xcelsior_reconciliation_critical_findings{job="xcelsior-api",instance="api"}
-    values: '0x20'
+    values: '0x80'
   - series: xcelsior_service_heartbeat_fresh_replicas{job="xcelsior-api",instance="api",service="scheduler"}
-    values: 1x20
+    values: 1x80
   - series: xcelsior_billing_missing_meters{job="xcelsior-api",instance="api"}
-    values: 2x20
+    values: 2x59 3x21
   - series: xcelsior_billing_open_terminal_meters{job="xcelsior-api",instance="api"}
-    values: '0x20'
+    values: '0x80'
   - series: xcelsior_outbox_dead_letters{job="xcelsior-api",instance="api"}
-    values: '0x20'
+    values: '0x80'
   - series: xcelsior_backup_last_success_timestamp_seconds{job="prod-hetzner-host",instance="prod"}
     values: 0+60x90
   - series: xcelsior_restore_last_success_timestamp_seconds{job="prod-hetzner-host",instance="prod"}
     values: 0+60x90
   alert_rule_test:
-  - eval_time: 5m
+  - eval_time: 65m
     alertname: XcelsiorUsageEvidenceMissing
     exp_alerts:
     - exp_labels:
@@ -179,10 +179,10 @@ tests:
         component: control-plane
         owner: platform
       exp_annotations:
-        summary: A started attempt has no usage-meter evidence
-        description: Review the attempt age, owner and captured price. Historical proof runs with incomplete evidence
-          must stay visible; do not manufacture charges or enable repair enforcement to clear this alert.
-  - eval_time: 5m
+        summary: An attempt ended in the last hour without usage-meter evidence
+        description: Review the attempt's owner and captured price. Historical proof runs with incomplete evidence
+          must stay visible; do not manufacture charges or enable repair enforcement.
+  - eval_time: 65m
     alertname: XcelsiorBillingInvariantViolation
     exp_alerts: []
 - name: XcelsiorBillingInvariantViolation is classified independently

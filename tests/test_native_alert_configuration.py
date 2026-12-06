@@ -161,14 +161,25 @@ def test_only_critical_alerts_page_and_only_through_telegram():
     assert telegram["send_resolved"] is True, "the page says when it is over"
     assert "{{ .Annotations.summary | html }}" in telegram["message"]
     assert receivers[configuration.DIGEST_RECEIVER] == {"name": configuration.DIGEST_RECEIVER}
+    # An event alert (a new finding) clears an hour later while the finding is
+    # still open: its page says nothing when it clears.
+    once = receivers[configuration.PAGE_ONCE_RECEIVER]
+    assert set(once) == {"name", "telegram_configs"}
+    (telegram_once,) = once["telegram_configs"]
+    assert telegram_once["bot_token"] == "synthetic-test-token" and telegram_once["chat_id"] == 123
+    assert telegram_once["send_resolved"] is False
+    assert telegram_once["message"] == telegram["message"]
 
     route = result["route"]
     assert route["receiver"] == configuration.DIGEST_RECEIVER, "warnings wait for the digest"
-    (critical,) = route["routes"]
+    first, critical = route["routes"]
+    assert first["receiver"] == configuration.PAGE_ONCE_RECEIVER
+    assert first["matchers"] == ['severity="critical"', 'notify="once"']
     assert critical["receiver"] == configuration.PAGE_RECEIVER
     assert critical["matchers"] == ['severity="critical"']
-    assert critical["repeat_interval"] == "168h", "no reminders every few hours"
-    assert "routes" not in critical
+    for page_route in (first, critical):
+        assert page_route["repeat_interval"] == "168h", "no reminders every few hours"
+        assert "routes" not in page_route
 
     assert result["inhibit_rules"][0] == original["inhibit_rules"][0]
     assert {
@@ -177,6 +188,19 @@ def test_only_critical_alerts_page_and_only_through_telegram():
         "equal": ["instance", "mountpoint"],
     } in result["inhibit_rules"]
     assert configuration.prepare_alertmanager(result) == result
+
+
+def test_a_configuration_applied_before_the_once_receiver_gains_it_from_the_page():
+    applied = configuration.prepare_alertmanager(_installed_alertmanager())
+    applied["receivers"] = [
+        r for r in applied["receivers"] if r["name"] != configuration.PAGE_ONCE_RECEIVER
+    ]
+    result = configuration.prepare_alertmanager(applied)
+    receivers = {r["name"]: r for r in result["receivers"]}
+    (telegram,) = receivers[configuration.PAGE_ONCE_RECEIVER]["telegram_configs"]
+    assert telegram["chat_id"] == 123 and telegram["send_resolved"] is False
+    (page,) = receivers[configuration.PAGE_RECEIVER]["telegram_configs"]
+    assert page["send_resolved"] is True
 
 
 def test_routes_to_receivers_it_does_not_know_stop_the_change():
@@ -215,6 +239,21 @@ def test_real_alertmanager_accepts_the_routing_and_sends_warnings_nowhere(tmp_pa
         return found.stdout.strip()
 
     assert receiver("severity=critical", "alertname=TowerHostDown") == configuration.PAGE_RECEIVER
+    assert (
+        receiver(
+            "severity=critical",
+            "notify=once",
+            "alertname=XcelsiorReconciliationCriticalFindings",
+            "platform=xcelsior",
+            "component=control-plane",
+        )
+        == configuration.PAGE_ONCE_RECEIVER
+    )
+    # notify="once" only changes how a page ends; it never makes a warning page.
+    assert (
+        receiver("severity=warning", "notify=once", "alertname=Event")
+        == configuration.DIGEST_RECEIVER
+    )
     assert (
         receiver(
             "severity=warning",

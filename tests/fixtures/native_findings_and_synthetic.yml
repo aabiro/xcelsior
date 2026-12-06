@@ -2,72 +2,134 @@ rule_files:
 - ../../api/infra/observability/prometheus/native-control-plane-rules.yml
 evaluation_interval: 1m
 tests:
-- name: an old finding backlog pages nobody, a new finding pages once
+# Dead letters, missing-meter attempts, outbox dead letters and open findings
+# are kept on purpose. Production on 2026-12-06: 1 dead letter (a host refusal
+# from 12-03), 2 missing-meter proof runs (July, October) and 2 findings about
+# them (10-25) kept three alerts firing all day, every day.
+- name: histories that never grow alert nobody, across a green-blue handoff
+  interval: 1m
+  input_series:
+  - series: xcelsior_commands_dead_lettered{job="xcelsior-api",instance="127.0.0.1:9500",replica="green"}
+    values: 1x90 stale
+  - series: xcelsior_commands_dead_lettered{job="xcelsior-api",instance="127.0.0.1:9501",replica="blue"}
+    values: _x90 1x90
+  - series: xcelsior_billing_missing_meters{job="xcelsior-api",instance="127.0.0.1:9500",replica="green"}
+    values: 2x90 stale
+  - series: xcelsior_billing_missing_meters{job="xcelsior-api",instance="127.0.0.1:9501",replica="blue"}
+    values: _x90 2x90
+  - series: xcelsior_reconciliation_critical_findings{job="xcelsior-api",instance="127.0.0.1:9500",replica="green"}
+    values: 2x90 stale
+  - series: xcelsior_reconciliation_critical_findings{job="xcelsior-api",instance="127.0.0.1:9501",replica="blue"}
+    values: _x90 2x90
+  - series: xcelsior_outbox_dead_letters{job="xcelsior-api",instance="127.0.0.1:9501",replica="blue"}
+    values: 3x180
+  alert_rule_test:
+  - {eval_time: 10m, alertname: XcelsiorWorkerCommandDeadLettered, exp_alerts: []}
+  - {eval_time: 10m, alertname: XcelsiorUsageEvidenceMissing, exp_alerts: []}
+  - {eval_time: 10m, alertname: XcelsiorReconciliationCriticalFindings, exp_alerts: []}
+  - {eval_time: 10m, alertname: XcelsiorEventDeliveryDeadLettered, exp_alerts: []}
+  - {eval_time: 95m, alertname: XcelsiorWorkerCommandDeadLettered, exp_alerts: []}
+  - {eval_time: 95m, alertname: XcelsiorUsageEvidenceMissing, exp_alerts: []}
+  - {eval_time: 95m, alertname: XcelsiorReconciliationCriticalFindings, exp_alerts: []}
+  - {eval_time: 95m, alertname: XcelsiorEventDeliveryDeadLettered, exp_alerts: []}
+  - {eval_time: 170m, alertname: XcelsiorWorkerCommandDeadLettered, exp_alerts: []}
+  - {eval_time: 170m, alertname: XcelsiorUsageEvidenceMissing, exp_alerts: []}
+  - {eval_time: 170m, alertname: XcelsiorReconciliationCriticalFindings, exp_alerts: []}
+  - {eval_time: 170m, alertname: XcelsiorEventDeliveryDeadLettered, exp_alerts: []}
+- name: a new finding pages once and clears an hour later
   interval: 1m
   input_series:
   # Two findings open for weeks, then a third at minute 60.
   - series: xcelsior_reconciliation_critical_findings{job="xcelsior-api",instance="127.0.0.1:9500",replica="green"}
     values: 2x59 3x120
   alert_rule_test:
-  - eval_time: 50m
-    alertname: XcelsiorReconciliationNewCriticalFinding
-    exp_alerts: []
-  - eval_time: 50m
+  - {eval_time: 50m, alertname: XcelsiorReconciliationCriticalFindings, exp_alerts: []}
+  - {eval_time: 62m, alertname: XcelsiorReconciliationCriticalFindings, exp_alerts: []}
+  - eval_time: 66m
     alertname: XcelsiorReconciliationCriticalFindings
     exp_alerts:
-    - exp_labels:
-        severity: warning
-        platform: xcelsior
-        component: control-plane
-        owner: platform
-        job: xcelsior-api
-      exp_annotations: &backlog
-        summary: Reconciliation has unresolved error or critical findings
-        description: Inspect each finding and preserve report_only repair policy; do not enable automatic repair
-          from an alert. Resolving the findings clears this.
-  - eval_time: 62m
-    alertname: XcelsiorReconciliationNewCriticalFinding
-    exp_alerts: []
-  - eval_time: 66m
-    alertname: XcelsiorReconciliationNewCriticalFinding
-    exp_alerts:
-    - exp_labels:
+    - exp_labels: &finding
         severity: critical
+        notify: once
         platform: xcelsior
         component: control-plane
         owner: platform
         job: xcelsior-api
       exp_annotations: &new
         summary: Reconciliation recorded a new error or critical finding
-        description: A finding opened in the last 30 minutes. Inspect it while the evidence is fresh; preserve
-          report_only repair policy.
-  # The increase leaves the 30-minute window at minute 90 and the alert is held
-  # for 30 more minutes, then it is over: one incident, one page.
+        description: A finding opened in the last hour. Inspect it while the evidence is fresh; preserve report_only
+          repair policy. It stays open until a person resolves it.
   - eval_time: 115m
-    alertname: XcelsiorReconciliationNewCriticalFinding
+    alertname: XcelsiorReconciliationCriticalFindings
     exp_alerts:
-    - exp_labels:
-        severity: critical
+    - exp_labels: *finding
+      exp_annotations: *new
+  # The rise leaves the one-hour window at minute 120 and is held 10 minutes.
+  - {eval_time: 135m, alertname: XcelsiorReconciliationCriticalFindings, exp_alerts: []}
+- name: a new dead letter, missing meter or undeliverable event is reported once, as a warning
+  interval: 1m
+  input_series:
+  - series: xcelsior_commands_dead_lettered{job="xcelsior-api",instance="127.0.0.1:9500",replica="green"}
+    values: 1x59 2x120
+  - series: xcelsior_billing_missing_meters{job="xcelsior-api",instance="127.0.0.1:9500",replica="green"}
+    values: 2x59 3x120
+  - series: xcelsior_outbox_dead_letters{job="xcelsior-api",instance="127.0.0.1:9500",replica="green"}
+    values: 0x59 1x120
+  alert_rule_test:
+  - eval_time: 65m
+    alertname: XcelsiorWorkerCommandDeadLettered
+    exp_alerts:
+    - exp_labels: &warning
+        severity: warning
         platform: xcelsior
         component: control-plane
         owner: platform
         job: xcelsior-api
-      exp_annotations: *new
-  - eval_time: 125m
-    alertname: XcelsiorReconciliationNewCriticalFinding
-    exp_alerts: []
-- name: a one-scrape dip in the finding count does not page
+      exp_annotations:
+        summary: A worker command exhausted delivery or failed permanently in the last hour
+        description: Inspect the new command's error code, worker session and claim history. Preserve failed rows.
+  - eval_time: 65m
+    alertname: XcelsiorUsageEvidenceMissing
+    exp_alerts:
+    - exp_labels: *warning
+      exp_annotations:
+        summary: An attempt ended in the last hour without usage-meter evidence
+        description: Review the attempt's owner and captured price. Historical proof runs with incomplete evidence
+          must stay visible; do not manufacture charges or enable repair enforcement.
+  - eval_time: 65m
+    alertname: XcelsiorEventDeliveryDeadLettered
+    exp_alerts:
+    - exp_labels: *warning
+      exp_annotations:
+        summary: A durable event exhausted its delivery retries in the last hour
+        description: Inspect the destination and retry history before replaying the event.
+  - {eval_time: 135m, alertname: XcelsiorWorkerCommandDeadLettered, exp_alerts: []}
+  - {eval_time: 135m, alertname: XcelsiorUsageEvidenceMissing, exp_alerts: []}
+  - {eval_time: 135m, alertname: XcelsiorEventDeliveryDeadLettered, exp_alerts: []}
+- name: a one-scrape dip in a count does not look like a new item an hour later
   interval: 1m
   input_series:
   - series: xcelsior_reconciliation_critical_findings{job="xcelsior-api",instance="127.0.0.1:9500",replica="green"}
     values: 2x29 0 2x90
+  - series: xcelsior_billing_missing_meters{job="xcelsior-api",instance="127.0.0.1:9500",replica="green"}
+    values: 2x29 0 2x90
   alert_rule_test:
-  - eval_time: 62m
-    alertname: XcelsiorReconciliationNewCriticalFinding
-    exp_alerts: []
-  - eval_time: 90m
-    alertname: XcelsiorReconciliationNewCriticalFinding
-    exp_alerts: []
+  - {eval_time: 92m, alertname: XcelsiorReconciliationCriticalFindings, exp_alerts: []}
+  - {eval_time: 95m, alertname: XcelsiorReconciliationCriticalFindings, exp_alerts: []}
+  - {eval_time: 95m, alertname: XcelsiorUsageEvidenceMissing, exp_alerts: []}
+- name: a gap in the metrics (the collector failed) is not a new item, during or an hour after
+  interval: 1m
+  input_series:
+  - series: xcelsior_reconciliation_critical_findings{job="xcelsior-api",instance="127.0.0.1:9500",replica="green"}
+    values: 2x60 stale _x15 2x90
+  - series: xcelsior_commands_dead_lettered{job="xcelsior-api",instance="127.0.0.1:9500",replica="green"}
+    values: 1x60 stale _x15 1x90
+  alert_rule_test:
+  - {eval_time: 80m, alertname: XcelsiorReconciliationCriticalFindings, exp_alerts: []}
+  - {eval_time: 130m, alertname: XcelsiorReconciliationCriticalFindings, exp_alerts: []}
+  - {eval_time: 140m, alertname: XcelsiorReconciliationCriticalFindings, exp_alerts: []}
+  - {eval_time: 130m, alertname: XcelsiorWorkerCommandDeadLettered, exp_alerts: []}
+  - {eval_time: 140m, alertname: XcelsiorWorkerCommandDeadLettered, exp_alerts: []}
 - name: a synthetic monitor that stops running is reported, a heartbeat that cannot ask GitHub is not
   interval: 1m
   input_series:

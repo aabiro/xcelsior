@@ -63,6 +63,10 @@ def prepare_prometheus(config: dict) -> dict:
 
 
 PAGE_RECEIVER = "xcelsior-page"
+# For alerts about an event rather than a state (a new finding): the alert
+# clears after an hour while the thing it reported is still open, so a
+# "resolved" message would mislead. Rules opt in with the label notify="once".
+PAGE_ONCE_RECEIVER = "xcelsior-page-once"
 DIGEST_RECEIVER = "xcelsior-digest"
 # What failed, since when, and where the runbook is. HTML is Alertmanager's
 # Telegram default parse mode, so every value is escaped.
@@ -96,10 +100,11 @@ def prepare_alertmanager(config: dict) -> dict:
     two six-week-old findings was re-sent for weeks.
 
     After: only `severity="critical"` (a person must act now) is sent, to
-    Telegram only, once when it fires and once when it resolves. Everything
+    Telegram only, once when it fires and once when it resolves; an event
+    alert labelled notify="once" is sent only when it fires. Everything
     else goes to a receiver with no integrations: it stays visible in
     Alertmanager and reaches the owner once a day through
-    api/scripts/alert_digest.py, and only if anything is firing.
+    api/scripts/alert_digest.py, and only if anything fired.
 
     Receivers and their credentials are kept as they are; the Telegram
     settings are copied, not moved, so a rollback is the route alone.
@@ -121,13 +126,17 @@ def prepare_alertmanager(config: dict) -> dict:
         known = {root.get("receiver"), source_name}
         if not _routed_receivers(root) <= known:
             raise ValueError("Routes to other receivers need review before re-routing")
-    if PAGE_RECEIVER not in receivers:
-        telegram = (receivers.get(source_name) or {}).get("telegram_configs")
+    telegram = (receivers.get(source_name) or receivers.get(PAGE_RECEIVER) or {}).get(
+        "telegram_configs"
+    )
+    for name, resolved in ((PAGE_RECEIVER, True), (PAGE_ONCE_RECEIVER, False)):
+        if name in receivers:
+            continue
         if not telegram:
             raise ValueError("Expected Telegram settings on the control-plane receiver")
-        page = {"name": PAGE_RECEIVER, "telegram_configs": deepcopy(telegram)}
+        page = {"name": name, "telegram_configs": deepcopy(telegram)}
         for setting in page["telegram_configs"]:
-            setting["send_resolved"] = True
+            setting["send_resolved"] = resolved
             setting["message"] = PAGE_MESSAGE
         result.setdefault("receivers", []).append(page)
     if DIGEST_RECEIVER not in receivers:
@@ -140,6 +149,14 @@ def prepare_alertmanager(config: dict) -> dict:
         "repeat_interval": "24h",
         "routes": [
             {
+                "receiver": PAGE_ONCE_RECEIVER,
+                "matchers": ['severity="critical"', 'notify="once"'],
+                "group_by": ["alertname", "job", "service"],
+                "group_wait": "1m",
+                "group_interval": "5m",
+                "repeat_interval": "168h",
+            },
+            {
                 "receiver": PAGE_RECEIVER,
                 "matchers": ['severity="critical"'],
                 # One message per incident: an alert that fires on several
@@ -150,7 +167,7 @@ def prepare_alertmanager(config: dict) -> dict:
                 # No reminders while it keeps firing; Alertmanager's
                 # notification log (120 h) bounds this in practice.
                 "repeat_interval": "168h",
-            }
+            },
         ],
     }
     policies = [

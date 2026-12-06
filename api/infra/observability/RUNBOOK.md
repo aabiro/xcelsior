@@ -279,6 +279,7 @@ Alerts are routed by what a person must do, not by which component fired
 | Severity | Where it goes | When |
 |---|---|---|
 | `critical`: a person must act now | the `xcelsior-page` receiver: Telegram only | once when it fires (after 1 minute of grouping), once when it resolves; no reminders while it keeps firing |
+| `critical` with `notify: once`: an event, not a state | the `xcelsior-page-once` receiver: Telegram only | once when it fires; no "resolved", since the alert clears an hour later while what it reported is still open |
 | `warning` and anything unlabelled | the `xcelsior-digest` receiver: no integrations | in the daily digest at 13:00 UTC (`api/scripts/alert_digest.py`, `xcelsior-alert-digest.timer`), and only on a day something fired |
 
 Before this, the root route pushed every alert, warnings included, to the
@@ -288,20 +289,33 @@ six-week-old billing findings kept a "critical" re-sending for weeks
 (about 275 phone notifications in the 14 days to 2026-12-06, almost none
 actionable). Rules for writing an alert:
 
-* `critical` only if someone must act now; a backlog, a count of retained rows,
-  or a degraded-but-serving state is a `warning`.
-* Alert on the change, not the standing state: a new reconciliation finding
-  pages (`XcelsiorReconciliationNewCriticalFinding`), the open backlog is in the
-  digest (`XcelsiorReconciliationCriticalFindings`).
-* Every rule needs `for:` so a single bad scrape never alerts, and an inhibit
-  rule when a bigger alert explains it.
+* `critical` only if someone must act now; a degraded-but-serving state is a
+  `warning`.
+* A count of rows that are kept on purpose (dead letters, attempts without a
+  meter, outbox dead letters, open findings) is a history: alert when it rises
+  (compare it with its own value an hour earlier), never on `> 0`. On
+  2026-12-06 one host refusal from 12-03 and two proof runs from July and
+  October kept three alerts firing all day, every day, and the standing
+  "critical findings" alert hid 11 new `terminal_attempt_container` findings on
+  2026-11-27. `tests/test_alert_thresholds_follow_their_sources.py` holds
+  every rule on these counts to this.
+* A threshold sits outside the system's normal state. The tower's image warmer
+  keeps `/` at about 110 GiB free, so `TowerDiskHigh` warns at half the warmer's
+  floor (60 GiB), not at 100 GiB, and the test above derives it from the
+  worker's defaults. A trend alert (`*FillsWithin24h`) only counts on a disk
+  that is already past its high-water mark, so a one-off write is not a fill.
+* Every rule needs `for:` so a single bad scrape never alerts,
+  `keep_firing_for:` longer than the target's usual scrape gaps so one incident
+  stays one alert, and an inhibit rule when a bigger alert explains it.
 
-The `xcelsior-page` receiver is a copy of the control-plane receiver's Telegram
-settings with its own message (what fired, since when, the instance and the
+The `xcelsior-page` and `xcelsior-page-once` receivers are copies of the
+control-plane receiver's Telegram settings with their own message (what fired, since when, the instance and the
 runbook). The original receivers stay in the file, unreferenced, so rolling
-back is restoring the route from the backup the script writes. The ntfy
-adapter below is no longer on any route; it stays installed until the owner
-retires it.
+back is restoring the route from the backup the script writes. Neither ntfy
+adapter is on any route afterwards: the root receiver `log-only` posted to
+`ntfy-relay.py` (127.0.0.1:9099), which copies every alert to Telegram as
+"🚨 [WARNING] …", and that was how tower warnings reached the phone. Both stay
+installed until the owner retires them.
 
 The digest reads Alertmanager and Prometheus on loopback and needs
 `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` in the root-only
