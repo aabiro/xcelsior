@@ -2346,6 +2346,57 @@ health_check() {
     ssh_cmd "sudo systemctl status nginx --no-pager -l | head -10" || true
 }
 
+# ── Post-deploy synthetic gate ───────────────────────────────────────
+# A deploy is not done until the customer-facing checks pass against the site
+# it just changed: sign in, the console, GPU browsing, pricing, a launch plan,
+# the wallet, MCP and serverless (api/synthetic/README.md). The same suite runs
+# every ten minutes from GitHub; here there is no next run to wait for, so one
+# failed check (after its retry) fails the deploy, alerts on Telegram at once,
+# and prints the rollback. XCELSIOR_DEPLOY_SKIP_SYNTHETIC=1 skips it, loudly.
+synthetic_gate() {
+    local label="$1"
+    if [[ "${XCELSIOR_DEPLOY_SKIP_SYNTHETIC:-0}" == "1" ]]; then
+        warn "XCELSIOR_DEPLOY_SKIP_SYNTHETIC=1 — skipping the post-deploy synthetic gate; nothing has checked the site as a customer would"
+        return 0
+    fi
+    local suite="$PROJECT_DIR/api/synthetic"
+    local results email password token chat
+    results="$(mktemp -d "${TMPDIR:-/tmp}/xcelsior-synthetic-gate.XXXXXX")"
+    email="${SYNTHETIC_EMAIL:-}"
+    password="${SYNTHETIC_PASSWORD:-}"
+    if [[ -z "$email" || -z "$password" ]] && [[ -f "$PROJECT_DIR/.env.audit" ]]; then
+        [[ -n "$email" ]] || email="$(ENV_FILE="$PROJECT_DIR/.env.audit" get_env_value AUDIT_EMAIL)"
+        [[ -n "$password" ]] || password="$(ENV_FILE="$PROJECT_DIR/.env.audit" get_env_value AUDIT_PASSWORD)"
+    fi
+    token="${XCELSIOR_TG_MONITOR_TOKEN:-}"
+    chat="${XCELSIOR_TG_CHAT_ID:-}"
+    if [[ -f "${ENV_FILE:-}" ]]; then
+        [[ -n "$token" ]] || token="$(get_env_value XCELSIOR_TG_MONITOR_TOKEN)"
+        [[ -n "$chat" ]] || chat="$(get_env_value XCELSIOR_TG_CHAT_ID)"
+    fi
+
+    log "Post-deploy synthetic gate: customer-facing checks against https://$DOMAIN"
+    if [[ ! -d "$suite/node_modules/@playwright/test" ]]; then
+        (cd "$suite" && npm ci --no-audit --no-fund --silent) || warn "Could not install the synthetic suite"
+    fi
+    # The suite's own exit status is not the verdict: the report is, so a
+    # suite that could not start fails the gate instead of passing it.
+    (
+        cd "$suite" &&
+            SYNTHETIC_EMAIL="$email" SYNTHETIC_PASSWORD="$password" \
+            SYNTHETIC_BASE_URL="https://$DOMAIN" SYNTHETIC_OUTPUT_DIR="$results" \
+            npx playwright test
+    ) || true
+    if XCELSIOR_TG_MONITOR_TOKEN="$token" XCELSIOR_TG_CHAT_ID="$chat" \
+        python3 "$SCRIPT_DIR/synthetic_alerts.py" gate --report "$results/report.json" --label "$label"; then
+        success "Post-deploy synthetic gate passed"
+        rm -rf "$results"
+        return 0
+    fi
+    warn "Report and screenshots: $results"
+    error "Post-deploy synthetic gate FAILED: this release is live and a customer-facing check fails. Roll back with: $0 --rollback"
+}
+
 # ── Main ──────────────────────────────────────────────────────────────
 print_usage() {
     cat << EOF
@@ -2497,6 +2548,7 @@ main() {
             local quick_hash
             quick_hash=$(git -C "$PROJECT_DIR" rev-parse HEAD 2>/dev/null || echo "unknown")
             ssh_cmd "echo '$quick_hash' | sudo tee /opt/xcelsior/.deploy_hash > /dev/null"
+            synthetic_gate "prod quick deploy ${quick_hash:0:8}"
             ;;
         --rollback)
             check_ssh
@@ -2546,6 +2598,7 @@ main() {
             ssh_cmd "echo '$local_hash' | sudo tee /opt/xcelsior/.deploy_hash > /dev/null"
             health_check
             bash "$SCRIPT_DIR/post_merge_smoke.sh"
+            synthetic_gate "prod post-merge ${local_hash:0:8}"
             success "Post-merge deploy + smoke complete"
             ;;
         --systemd)
@@ -2621,6 +2674,7 @@ main() {
             fi
             ssh_cmd "echo '$deployed_marker' | sudo tee /opt/xcelsior/.deploy_hash > /dev/null"
             health_check
+            synthetic_gate "prod deploy ${local_hash:0:8}"
             success "Deployment complete! Visit https://$DOMAIN"
             ;;
         *)
