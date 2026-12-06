@@ -247,6 +247,10 @@
     "class": "internal",
     "notes": "Platform-admin marketing delivery-quality diagnostics; operator observability, not a customer MCP capability."
   },
+  "GET /api/admin/ops/alerts": {
+    "class": "internal",
+    "notes": "platform admin console; operator surface, not the tool surface"
+  },
   "GET /api/admin/overview": {
     "class": "internal",
     "notes": "platform admin console; operator surface, not the tool surface"
@@ -1507,11 +1511,19 @@
     "class": "internal",
     "notes": "host admission handshake between platform and worker"
   },
+  "POST /api/admin/ops/alerts/{alert_id}/triage": {
+    "class": "internal",
+    "notes": "platform admin console; operator surface, not the tool surface"
+  },
   "POST /api/admin/reconciler/findings/{finding_id}/dismiss": {
     "class": "internal",
     "notes": "platform admin console; operator surface, not the tool surface"
   },
   "POST /api/admin/reconciler/findings/{finding_id}/enforce": {
+    "class": "internal",
+    "notes": "platform admin console; operator surface, not the tool surface"
+  },
+  "POST /api/admin/reconciler/findings/{finding_id}/write-off": {
     "class": "internal",
     "notes": "platform admin console; operator surface, not the tool surface"
   },

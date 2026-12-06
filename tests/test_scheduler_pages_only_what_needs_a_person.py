@@ -65,10 +65,23 @@ def world(monkeypatch):
         "alert",
         lambda subject, body=None: sent.append((subject, body or "")) or ["telegram"],
     )
+    recorded: list[tuple[str, dict]] = []
+
+    class Ledger:
+        """What the scheduler asks the alert ledger to keep (control_plane.ops_alerts)."""
+
+        def record_scheduler_alert(self, conn, **fields):
+            recorded.append(("record", fields))
+
+        def end_scheduler_alert(self, conn, **fields):
+            recorded.append(("end", fields))
+
+    monkeypatch.setattr(scheduler, "_record_alert_in_ledger", lambda record: record(None, Ledger()))
 
     class World:
         def __init__(self):
             self.clock, self.sent, self.requeued, self.host = clock, sent, requeued, store
+            self.ledger = recorded
 
         def minutes(self, count: int, *, reporting: bool):
             """Run the 30-second health loop for `count` minutes."""
@@ -152,3 +165,37 @@ def test_job_status_pages_host_faults_only_and_never_completions():
     assert "alert_job_failed(*alert_failed, failure_code=host_fault_code)" in body
     # The fault is decided by the same classification that guards host reputation.
     assert body.index("is_host_fault = classify_failure") < body.index("host_fault_code = str(")
+
+
+def test_every_message_is_kept_in_the_alert_ledger_as_one_episode(world):
+    """Each page is one triageable row: an outage opens it and its recovery ends it."""
+    world.minutes(16, reporting=False)
+    world.minutes(1, reporting=True)
+    scheduler.alert_job_failed("j1", "train", "rig-1", failure_code="host_disk_full")
+    scheduler.alert_job_failed("j2", "train", "rig-1", failure_code="host_disk_full")
+    opened, ended, failed = world.ledger
+    assert opened[0] == "record" and opened[1]["kind"] == "host_down"
+    assert opened[1]["subject"] == "rig-1" and "has not reported" in opened[1]["summary"]
+    # The outage started when the host went quiet, not when it was paged.
+    assert opened[1]["started_at"].timestamp() < world.clock.now - 15 * 60
+    assert ended == (
+        "end",
+        {"kind": "host_down", "subject": "rig-1", "ended_at": ended[1]["ended_at"]},
+    )
+    assert world.clock.now - 60 < ended[1]["ended_at"].timestamp() <= world.clock.now
+    assert failed[1]["kind"] == "job_failed" and failed[1]["subject"] == "rig-1:host_disk_full"
+    assert failed[1]["started_at"] == failed[1]["ended_at"], "a failure is its own whole episode"
+
+
+def test_a_ledger_that_cannot_be_written_never_stops_the_page(monkeypatch):
+    sent = []
+    monkeypatch.setattr(scheduler, "alert", lambda subject, body=None: sent.append(subject))
+    monkeypatch.setattr(scheduler, "_job_failure_alerted", {})
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("database unavailable")
+
+    monkeypatch.setattr("control_plane.db.control_plane_transaction", broken)
+    scheduler.alert_host_dead("rig-9", "192.0.2.9", 1200)
+    scheduler.alert_job_failed("j9", "train", "rig-9", failure_code="host_disk_full")
+    assert sent == ["HOST DOWN: rig-9", "JOB FAILED: train"]

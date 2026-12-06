@@ -3100,12 +3100,43 @@ def _minutes(seconds: float) -> str:
     return f"{minutes} min" if minutes < 120 else f"{minutes / 60:.1f} h"
 
 
+def _record_alert_in_ledger(record) -> None:
+    """Keep a message in the alert ledger (`ops_alerts`), so it can be triaged later.
+
+    Best effort, after the message is on its way: the ledger never stands
+    between an outage and the person who must hear about it.
+    """
+    try:
+        from control_plane import ops_alerts
+        from control_plane.db import control_plane_transaction
+
+        with control_plane_transaction() as conn:
+            record(conn, ops_alerts)
+    except Exception as exc:
+        log.warning("alert ledger: message not recorded: %s", exc)
+
+
+def _utc(epoch: float):
+    from datetime import datetime, timezone
+
+    return datetime.fromtimestamp(epoch, timezone.utc)
+
+
 def alert_host_dead(host_id, ip, down_for_sec=None):
     """A host has been unreachable for HOST_DOWN_ALERT_SEC. Sound the alarm."""
     since = f" for {_minutes(down_for_sec)}" if down_for_sec else ""
-    alert(
-        f"HOST DOWN: {host_id}",
-        f"Host {host_id} ({ip}) has not reported{since}. Its running jobs were requeued.",
+    summary = f"Host {host_id} ({ip}) has not reported{since}. Its running jobs were requeued."
+    alert(f"HOST DOWN: {host_id}", summary)
+    started = _utc(time.time() - (down_for_sec or 0))
+    _record_alert_in_ledger(
+        lambda conn, ledger: ledger.record_scheduler_alert(
+            conn,
+            kind="host_down",
+            subject=str(host_id),
+            started_at=started,
+            summary=summary,
+            labels={"host": str(host_id)},
+        )
     )
 
 
@@ -3113,6 +3144,12 @@ def alert_host_recovered(host_id, ip, down_for_sec=None):
     """The pair of a HOST DOWN: the host reports again."""
     after = f" after {_minutes(down_for_sec)}" if down_for_sec else ""
     alert(f"HOST RECOVERED: {host_id}", f"Host {host_id} ({ip}) is reporting again{after}.")
+    ended = _utc(time.time())
+    _record_alert_in_ledger(
+        lambda conn, ledger: ledger.end_scheduler_alert(
+            conn, kind="host_down", subject=str(host_id), ended_at=ended
+        )
+    )
 
 
 def alert_job_failed(job_id, job_name, host_id=None, failure_code=None):
@@ -3131,11 +3168,24 @@ def alert_job_failed(job_id, job_name, host_id=None, failure_code=None):
         return []
     _job_failure_alerted[key] = now
     reason = f" ({failure_code})" if failure_code else ""
-    return alert(
-        f"JOB FAILED: {job_name}",
+    summary = (
         f"Job {job_id} ({job_name}) failed on host {host}{reason}. "
-        "Further failures on this host for the same reason in the next 6 h are not re-sent.",
+        "Further failures on this host for the same reason in the next 6 h are not re-sent."
     )
+    sent = alert(f"JOB FAILED: {job_name}", summary)
+    at = _utc(now)
+    _record_alert_in_ledger(
+        lambda conn, ledger: ledger.record_scheduler_alert(
+            conn,
+            kind="job_failed",
+            subject=f"{key[0]}:{key[1]}",
+            started_at=at,
+            ended_at=at,
+            summary=summary,
+            labels={"host": key[0], "failure_code": key[1], "job_id": str(job_id)},
+        )
+    )
+    return sent
 
 
 # ── Phase 14: Failover ────────────────────────────────────────────────

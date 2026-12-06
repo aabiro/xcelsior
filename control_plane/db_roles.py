@@ -138,6 +138,9 @@ CONTROL_TABLES = frozenset(
         "observed_workloads",
         "reconciliation_queue",
         "reconciliation_findings",
+        # The alert ledger (177): the bg worker copies Alertmanager into it and
+        # the scheduler records its own host and job alerts.
+        "ops_alerts",
         "scheduled_tasks",
         "scheduler_shadow_decisions",
         "service_heartbeats",

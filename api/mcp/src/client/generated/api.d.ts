@@ -2063,6 +2063,14 @@ export interface components {
             /** Checksum */
             checksum?: string | null;
         };
+        /** FindingWriteOff */
+        FindingWriteOff: {
+            /**
+             * Note
+             * @default
+             */
+            note: string;
+        };
         /** GPUOfferCreate */
         GPUOfferCreate: {
             /** Host Id */
@@ -2789,6 +2797,16 @@ export interface components {
             details?: {
                 [key: string]: unknown;
             } | null;
+        };
+        /** OpsAlertTriage */
+        OpsAlertTriage: {
+            /** State */
+            state: string;
+            /**
+             * Note
+             * @default
+             */
+            note: string;
         };
         /** PasskeyAuthenticateCompleteRequest */
         PasskeyAuthenticateCompleteRequest: {

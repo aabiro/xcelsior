@@ -134,6 +134,39 @@ describe("ControlPlaneAdminPage", () => {
           }
         };
       }
+      if (url.includes("/ops/alerts")) {
+        return {
+          ok: true,
+          alerts: [
+            {
+              alert_id: "a-down",
+              source: "alertmanager",
+              alertname: "TowerHostDown",
+              severity: "critical",
+              labels: { host: "tower" },
+              summary: "Tower host is down",
+              started_at: "2026-12-05T20:42:00+00:00",
+              ended_at: "2026-12-06T06:57:00+00:00",
+              triage_state: "untriaged",
+              triage_note: null,
+              triaged_by: null,
+            },
+            {
+              alert_id: "a-gpu",
+              source: "alertmanager",
+              alertname: "TowerGPUExporterDown",
+              severity: "warning",
+              labels: { host: "tower" },
+              summary: "GPU exporter is down",
+              started_at: "2026-12-05T20:40:00+00:00",
+              ended_at: "2026-12-06T07:00:00+00:00",
+              triage_state: "explained",
+              triage_note: "inhibited by TowerHostDown",
+              triaged_by: "alertmanager",
+            },
+          ],
+        };
+      }
       if (url.includes("/oauth/clients")) {
         return {
           ok: true,
@@ -247,6 +280,82 @@ describe("ControlPlaneAdminPage", () => {
     expect(screen.getByText("check_health")).toBeInTheDocument();
     expect(screen.getByText("Activation Funnel")).toBeInTheDocument();
     expect(screen.getByText("Visited")).toBeInTheDocument();
+  });
+
+  it("shows the alert ledger's queue and records a triage only with a note", async () => {
+    render(<ControlPlaneAdminPage />);
+
+    await waitFor(() => {
+      expect(screen.getByText("Alert Ledger")).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByText("Alert Ledger"));
+
+    await waitFor(() => {
+      expect(screen.getByText("Tower host is down")).toBeInTheDocument();
+    });
+    // The queue holds only what nobody has triaged; the inhibited exporter is explained.
+    expect(screen.queryByText("GPU exporter is down")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText("all"));
+    expect(screen.getByText("inhibited by TowerHostDown")).toBeInTheDocument();
+    fireEvent.click(screen.getByText("Queue (1)"));
+
+    fireEvent.click(screen.getByText("expected"));
+    expect(screen.getByRole("alert")).toHaveTextContent("Say what it was first");
+    expect(mockApiFetch).not.toHaveBeenCalledWith(
+      "/api/admin/ops/alerts/a-down/triage",
+      expect.anything(),
+    );
+
+    fireEvent.change(screen.getByLabelText("Note for TowerHostDown"), {
+      target: { value: "planned driver window reboot" },
+    });
+    fireEvent.click(screen.getByText("expected"));
+    await waitFor(() => {
+      expect(mockApiFetch).toHaveBeenCalledWith(
+        "/api/admin/ops/alerts/a-down/triage",
+        expect.objectContaining({
+          method: "POST",
+          body: JSON.stringify({ state: "expected", note: "planned driver window reboot" }),
+        }),
+      );
+    });
+  });
+
+  it("writes off a missing-meter finding with a reason instead of dismissing it", async () => {
+    mockApiFetch.mockImplementation(async (url: string) =>
+      url.includes("/findings")
+        ? {
+            findings: [
+              {
+                finding_id: "f-missing",
+                resource_type: "attempt",
+                resource_id: "att-proof",
+                finding_type: "billing_missing_meter",
+                severity: "error",
+                summary: "attempt att-proof ran to terminal but has no usage meter",
+              },
+            ],
+          }
+        : {},
+    );
+    const prompt = vi.spyOn(window, "prompt").mockReturnValue("internal proof run");
+    render(<ControlPlaneAdminPage />);
+    await waitFor(() => {
+      expect(screen.getByText("Reconciler Findings")).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByText("Reconciler Findings"));
+    await waitFor(() => {
+      expect(screen.getByText("Write off")).toBeInTheDocument();
+    });
+    expect(screen.queryByText("Dismiss")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText("Write off"));
+    await waitFor(() => {
+      expect(mockApiFetch).toHaveBeenCalledWith(
+        "/api/admin/reconciler/findings/f-missing/write-off",
+        expect.objectContaining({ method: "POST", body: JSON.stringify({ note: "internal proof run" }) }),
+      );
+    });
+    prompt.mockRestore();
   });
 
   it("displays connected OAuth clients with revoke", async () => {

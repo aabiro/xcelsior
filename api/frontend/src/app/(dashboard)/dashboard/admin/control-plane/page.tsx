@@ -109,12 +109,19 @@ const Badge = ({
 // Main Page Component
 export default function ControlPlaneAdminPage() {
   const { user } = useAuth();
-  const [activeTab, setActiveTab] = useState<"scheduler" | "hosts" | "findings" | "tasks" | "mcp">("scheduler");
+  const [activeTab, setActiveTab] = useState<"scheduler" | "hosts" | "findings" | "alerts" | "tasks" | "mcp">("scheduler");
 
   // Data State
   const [jobs, setJobs] = useState<any[]>([]);
   const [hosts, setHosts] = useState<any[]>([]);
   const [findings, setFindings] = useState<any[]>([]);
+  // The alert ledger (control_plane/ops_alerts.py): every alert episode, kept
+  // until someone records what it was. Fetched whole and filtered here, so the
+  // 10-second poll never reads a stale view choice.
+  const [opsAlerts, setOpsAlerts] = useState<any[]>([]);
+  const [alertView, setAlertView] = useState<"untriaged" | "open" | "all">("untriaged");
+  const [triageNotes, setTriageNotes] = useState<Record<string, string>>({});
+  const [triageError, setTriageError] = useState<string | null>(null);
   const [tasks, setTasks] = useState<any[]>([]);
 
   // MCP State
@@ -157,7 +164,7 @@ export default function ControlPlaneAdminPage() {
       // page at once with no sign of why.
       // Named `*Res` rather than reusing the state names: destructuring to
       // `findings` here would shadow the `findings` state in this scope.
-      const [findingsRes, jobsRes, hostsRes, tasksRes, auditsRes, funnelRes, clientsRes] = await Promise.allSettled([
+      const [findingsRes, jobsRes, hostsRes, tasksRes, auditsRes, funnelRes, clientsRes, alertsRes] = await Promise.allSettled([
         apiFetch<{ findings?: unknown[] }>("/api/admin/reconciler/findings?status=open"),
         apiFetch<{ jobs?: unknown[] }>("/api/admin/control-plane/jobs"),
         apiFetch<{ hosts?: unknown[] }>("/hosts?active_only=false"),
@@ -165,6 +172,7 @@ export default function ControlPlaneAdminPage() {
         apiFetch<{ audits?: unknown[] }>("/api/v1/mcp/tool-audit"),
         apiFetch<{ funnel?: unknown }>("/api/v1/mcp/activation-funnel"),
         apiFetch<{ clients?: unknown[] }>("/api/oauth/clients"),
+        apiFetch<{ alerts?: unknown[] }>("/api/admin/ops/alerts?view=all&limit=300"),
       ]);
       // Settled individually: one failing panel must not blank the other three.
       if (findingsRes.status === "fulfilled") setFindings(findingsRes.value.findings || []);
@@ -174,6 +182,7 @@ export default function ControlPlaneAdminPage() {
       if (auditsRes.status === "fulfilled") setMcpAudits(auditsRes.value.audits || []);
       if (funnelRes.status === "fulfilled") setMcpFunnel(funnelRes.value.funnel || null);
       if (clientsRes.status === "fulfilled") setMcpClients(clientsRes.value.clients || []);
+      if (alertsRes.status === "fulfilled") setOpsAlerts(alertsRes.value.alerts || []);
     } catch (err) {
       console.error("Failed to fetch control plane data", err);
     } finally {
@@ -270,6 +279,58 @@ export default function ControlPlaneAdminPage() {
       // and the outer catch reports a real failure — where `if (res.ok)`
       // turned an expired session into a silent no-op button.
       await apiFetch(`/api/admin/reconciler/findings/${findingId}/dismiss`, { method: "POST" });
+      await fetchAllData();
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setActionPending(null);
+    }
+  };
+
+  const handleTriageAlert = async (alertId: string, state: string) => {
+    const note = (triageNotes[alertId] || "").trim();
+    if (state !== "untriaged" && !note) {
+      setTriageError("Say what it was first: the note is what the next person reads.");
+      return;
+    }
+    setTriageError(null);
+    setActionPending(`triage-${alertId}`);
+    try {
+      await apiFetch(`/api/admin/ops/alerts/${alertId}/triage`, {
+        method: "POST",
+        body: JSON.stringify({ state, note }),
+      });
+      setTriageNotes((notes) => ({ ...notes, [alertId]: "" }));
+      await fetchAllData();
+    } catch (err) {
+      console.error(err);
+      setTriageError(err instanceof Error ? err.message : "Triage was not recorded");
+    } finally {
+      setActionPending(null);
+    }
+  };
+
+  const untriagedAlerts = opsAlerts.filter((a) => a.triage_state === "untriaged");
+  const visibleAlerts = opsAlerts.filter((a) => {
+    if (alertView === "untriaged" && a.triage_state !== "untriaged") return false;
+    if (alertView === "open" && a.ended_at) return false;
+    if (!searchQuery) return true;
+    const q = searchQuery.toLowerCase();
+    return [a.alertname, a.summary, a.triage_note, JSON.stringify(a.labels || {})]
+      .some((v) => String(v || "").toLowerCase().includes(q));
+  });
+
+  // A missing meter cannot be dismissed (the meter sweep reopens it): it is
+  // written off with the reason, or left for the reconciler to meter.
+  const handleWriteOffFinding = async (findingId: string) => {
+    const note = (window.prompt("Why is this run never to be billed? (kept with the finding)") || "").trim();
+    if (!note) return;
+    setActionPending(`writeoff-${findingId}`);
+    try {
+      await apiFetch(`/api/admin/reconciler/findings/${findingId}/write-off`, {
+        method: "POST",
+        body: JSON.stringify({ note }),
+      });
       await fetchAllData();
     } catch (err) {
       console.error(err);
@@ -518,6 +579,25 @@ export default function ControlPlaneAdminPage() {
               {findings.length > 0 && (
                 <span className="bg-accent-gold/20 border border-accent-gold/30 text-accent-gold text-[10px] px-1.5 py-0.5 rounded-full">
                   {findings.length}
+                </span>
+              )}
+            </div>
+          </button>
+          <button
+            onClick={() => setActiveTab("alerts")}
+            className={cn(
+              "px-4 py-2 rounded-md text-sm font-semibold transition-all whitespace-nowrap",
+              activeTab === "alerts"
+                ? "bg-card text-text-primary shadow-sm border border-border"
+                : "text-text-muted hover:text-text-primary"
+            )}
+          >
+            <div className="flex items-center gap-2">
+              <AlertTriangle className={cn("h-4 w-4", activeTab === "alerts" && "text-accent-gold")} />
+              Alert Ledger
+              {untriagedAlerts.length > 0 && (
+                <span className="bg-accent-gold/20 border border-accent-gold/30 text-accent-gold text-[10px] px-1.5 py-0.5 rounded-full">
+                  {untriagedAlerts.length}
                 </span>
               )}
             </div>
@@ -1097,14 +1177,25 @@ export default function ControlPlaneAdminPage() {
                               </td>
                               <td className="p-4 text-right">
                                 <div className="flex items-center justify-end gap-2">
-                                  <Button
-                                    onClick={() => handleDismissFinding(finding.finding_id)}
-                                    variant="secondary"
-                                    size="sm"
-                                    disabled={actionPending !== null}
-                                  >
-                                    Dismiss
-                                  </Button>
+                                  {finding.finding_type === "billing_missing_meter" ? (
+                                    <Button
+                                      onClick={() => handleWriteOffFinding(finding.finding_id)}
+                                      variant="secondary"
+                                      size="sm"
+                                      disabled={actionPending !== null}
+                                    >
+                                      Write off
+                                    </Button>
+                                  ) : (
+                                    <Button
+                                      onClick={() => handleDismissFinding(finding.finding_id)}
+                                      variant="secondary"
+                                      size="sm"
+                                      disabled={actionPending !== null}
+                                    >
+                                      Dismiss
+                                    </Button>
+                                  )}
                                   <Button
                                     onClick={() => handleEnforceFinding(finding.finding_id)}
                                     variant="danger"
@@ -1148,6 +1239,123 @@ export default function ControlPlaneAdminPage() {
                               </tr>
                             )}
                           </React.Fragment>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Alert ledger: what fired, and what someone decided it was */}
+            {activeTab === "alerts" && (
+              <div className="space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <p className="text-xs text-text-muted max-w-2xl">
+                    Every alert from Alertmanager and the scheduler, kept until someone records what it was.
+                    Inhibited alerts are marked explained by the alert that caused them; silenced ones expected.
+                    Agents read the same queue with <code className="text-accent-cyan">api/scripts/alert_queue.py</code>.
+                  </p>
+                  <div className="flex gap-1 rounded-lg border border-border bg-surface p-1">
+                    {(["untriaged", "open", "all"] as const).map((view) => (
+                      <button
+                        key={view}
+                        onClick={() => setAlertView(view)}
+                        className={cn(
+                          "px-3 py-1 rounded-md text-xs font-semibold capitalize",
+                          alertView === view ? "bg-card text-text-primary border border-border" : "text-text-muted hover:text-text-primary"
+                        )}
+                      >
+                        {view === "untriaged" ? `Queue (${untriagedAlerts.length})` : view}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                {triageError && (
+                  <p className="text-xs text-accent-red" role="alert">{triageError}</p>
+                )}
+                {visibleAlerts.length === 0 ? (
+                  <Card className="flex flex-col items-center justify-center py-16 text-center text-text-muted">
+                    <CheckCircle className="h-12 w-12 text-emerald mb-3" />
+                    <p className="font-bold text-text-primary text-base">
+                      {alertView === "untriaged" ? "Nothing waiting for triage" : "No alerts in this view"}
+                    </p>
+                  </Card>
+                ) : (
+                  <div className="overflow-x-auto rounded-xl border border-border bg-surface">
+                    <table className="w-full text-left border-collapse">
+                      <thead>
+                        <tr className="bg-surface-hover/80 border-b border-border text-xs font-semibold uppercase tracking-wider text-text-muted">
+                          <th className="p-4">Alert</th>
+                          <th className="p-4">When</th>
+                          <th className="p-4">Triage</th>
+                          <th className="p-4 text-right">Record what it was</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-border/60 text-sm">
+                        {visibleAlerts.map((a) => (
+                          <tr key={a.alert_id} className="hover:bg-surface-hover/30 transition-colors align-top">
+                            <td className="p-4 max-w-md">
+                              <div className="flex items-center gap-2">
+                                <Badge variant={a.severity === "critical" ? "danger" : "warning"}>{a.severity}</Badge>
+                                <code className="text-xs text-accent-cyan font-semibold">{a.alertname}</code>
+                              </div>
+                              <p className="text-xs text-text-primary mt-1">{a.summary}</p>
+                              <p className="text-[10px] text-text-muted font-mono mt-1">
+                                {a.source} · {Object.entries(a.labels || {})
+                                  .filter(([k]) => ["instance", "host", "mountpoint", "service", "subject"].includes(k))
+                                  .map(([k, v]) => `${k}=${v}`)
+                                  .join(" ")}
+                              </p>
+                            </td>
+                            <td className="p-4 text-xs text-text-muted whitespace-nowrap">
+                              <p>{new Date(a.started_at).toLocaleString()}</p>
+                              <p>{a.ended_at ? `ended ${new Date(a.ended_at).toLocaleString()}` : <span className="text-accent-gold">firing</span>}</p>
+                            </td>
+                            <td className="p-4 text-xs">
+                              <Badge variant={a.triage_state === "untriaged" ? "warning" : a.triage_state === "noise" ? "danger" : "success"}>
+                                {a.triage_state}
+                              </Badge>
+                              {a.triage_note && <p className="text-text-secondary mt-1 max-w-xs">{a.triage_note}</p>}
+                              {a.triaged_by && <p className="text-[10px] text-text-muted mt-1">by {a.triaged_by}</p>}
+                            </td>
+                            <td className="p-4">
+                              <div className="flex flex-col items-end gap-2">
+                                <input
+                                  autoComplete="off"
+                                  type="text"
+                                  aria-label={`Note for ${a.alertname}`}
+                                  placeholder="What it was, what was done"
+                                  value={triageNotes[a.alert_id] || ""}
+                                  onChange={(e) => setTriageNotes((notes) => ({ ...notes, [a.alert_id]: e.target.value }))}
+                                  className="w-56 px-2 py-1 rounded-md bg-background border border-border text-xs text-text-primary placeholder:text-text-muted focus:outline-none focus:border-accent-cyan"
+                                />
+                                <div className="flex flex-wrap justify-end gap-1">
+                                  {(["fixed", "expected", "noise", "explained"] as const).map((state) => (
+                                    <Button
+                                      key={state}
+                                      onClick={() => handleTriageAlert(a.alert_id, state)}
+                                      variant={state === "noise" ? "danger" : "secondary"}
+                                      size="sm"
+                                      disabled={actionPending !== null}
+                                    >
+                                      {state}
+                                    </Button>
+                                  ))}
+                                  {a.triage_state !== "untriaged" && (
+                                    <Button
+                                      onClick={() => handleTriageAlert(a.alert_id, "untriaged")}
+                                      variant="outline"
+                                      size="sm"
+                                      disabled={actionPending !== null}
+                                    >
+                                      reopen
+                                    </Button>
+                                  )}
+                                </div>
+                              </div>
+                            </td>
+                          </tr>
                         ))}
                       </tbody>
                     </table>
