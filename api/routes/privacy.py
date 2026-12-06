@@ -18,6 +18,30 @@ from privacy import (
 router = APIRouter()
 
 
+def _require_own_privacy_subject(user: dict, subject: str, what: str) -> None:
+    """Refuse a consent record or privacy configuration that is not the caller's.
+
+    ``entity_id`` (consent) and ``org_id`` (privacy configuration) came from the
+    request and were used as given, so any signed-in account could read, record
+    or revoke another account's consent, and read or overwrite another
+    organisation's privacy configuration, privacy officer included. The
+    synthetic monitor's exposure sweep found it on production on 2026-12-06: an
+    id that belongs to nobody answered 200. The caller's own identifiers
+    (customer, user, email, provider) and its active team are its own; a
+    platform admin may act for anyone.
+    """
+    from routes._deps import _caller_owner_ids, _is_platform_admin, _user_team_id
+
+    if _is_platform_admin(user):
+        return
+    own = _caller_owner_ids(user)
+    team = _user_team_id(user)
+    if team:
+        own.add(team)
+    if str(subject or "").strip() not in own:
+        raise HTTPException(403, f"That {what} is not yours")
+
+
 @router.get("/api/privacy/retention-policies", tags=["Privacy"])
 def api_retention_policies(request: Request):
     """Data retention policies per privacy fair information principles."""
@@ -89,6 +113,7 @@ def api_save_privacy_config(req: PrivacyConfigRequest, request: Request):
 
     user = _require_auth(request)
     _require_scope(user, "privacy:write")
+    _require_own_privacy_subject(user, req.org_id, "organisation")
     lm = get_lifecycle_manager()
     config = PrivacyConfig(
         privacy_level=req.privacy_level,
@@ -116,6 +141,7 @@ def api_get_privacy_config(org_id: str, request: Request):
     # A named organisation's configuration, not the platform's published policy.
     user = _require_auth(request)
     _require_scope(user, "privacy:read")
+    _require_own_privacy_subject(user, org_id, "organisation")
     lm = get_lifecycle_manager()
     config = lm.get_config(org_id)
     return config.to_dict()
@@ -140,6 +166,7 @@ def api_record_consent(req: LifecycleConsentRequest, request: Request):
     # Consent asserted by an anonymous caller is not consent.
     user = _require_auth(request)
     _require_scope(user, "privacy:write")
+    _require_own_privacy_subject(user, req.entity_id, "consent record")
     lm = get_lifecycle_manager()
     consent_id = lm.record_consent(req.entity_id, req.consent_type, req.details)
     return {"ok": True, "consent_id": consent_id}
@@ -152,6 +179,7 @@ def api_revoke_consent(entity_id: str, consent_type: str, request: Request):
 
     user = _require_auth(request)
     _require_scope(user, "privacy:write")
+    _require_own_privacy_subject(user, entity_id, "consent record")
     lm = get_lifecycle_manager()
     lm.revoke_consent(entity_id, consent_type)
     return {"ok": True, "revoked": consent_type}
@@ -165,6 +193,7 @@ def api_get_consents(entity_id: str, request: Request):
     # A named entity's consent records are personal data.
     user = _require_auth(request)
     _require_scope(user, "privacy:read")
+    _require_own_privacy_subject(user, entity_id, "consent record")
     lm = get_lifecycle_manager()
     consents = lm.get_consents(entity_id)
     return {"consents": consents}
