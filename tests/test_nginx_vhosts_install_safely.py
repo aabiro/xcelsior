@@ -74,6 +74,28 @@ def test_direct_rendering_serves_tls_on_443_without_proxy_protocol(name):
 
 
 @pytest.mark.parametrize("name", rnv.VHOSTS)
+@pytest.mark.parametrize("topology", ["direct", "router"])
+def test_every_installed_vhost_answers_on_ipv6_as_well_as_ipv4(name, topology):
+    """An IPv4-only server block hands its IPv6 visitors to the default server.
+
+    hs.xcelsior.ca had no IPv6 listener while Headscale advertised its embedded
+    DERP relay on the host's IPv6 address, so DERP clients on IPv6 got the
+    default server's "tls: unrecognized name" (2026-12-05).
+    """
+    out = _directives(
+        rnv.render(_source(name), topology=topology, api_live="green", mcp_live="green")
+    )
+    ports = lambda six: sorted(
+        re.search(r"listen\s+(?:\[::\]:)?(\d+)", line).group(1)
+        for line in out
+        if line.strip().startswith("listen") and "127.0.0.1" not in line and ("[::]" in line) == six
+    )
+    assert ports(True) == ports(
+        False
+    ), f"{name} ({topology}) listens on IPv4 {ports(False)}, IPv6 {ports(True)}"
+
+
+@pytest.mark.parametrize("name", rnv.VHOSTS)
 def test_router_rendering_keeps_the_layout(name):
     src = _source(name)
     out = rnv.render(src, topology="router", api_live="green", mcp_live="green")
