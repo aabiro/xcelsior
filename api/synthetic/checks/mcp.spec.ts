@@ -9,6 +9,7 @@
 import { test, expect, json, excerpt, mask } from "../lib/api";
 import { settings } from "../lib/env";
 import type { APIRequestContext } from "@playwright/test";
+import { expectNone } from "../lib/problems";
 
 type Rpc = { result?: Record<string, unknown>; error?: { code: number; message: string } };
 
@@ -115,7 +116,7 @@ test("an agent with the account's key lists tools and reads the same facts as th
     const gpusText = await mcp.tool("list_available_gpus");
     const offered = inventory.gpus.filter((g) => g.count_available > 0).map((g) => g.gpu_model);
     const missing = offered.filter((model) => !gpusText.includes(model));
-    expect(missing, "GPUs the API offers that the MCP tool does not").toEqual([]);
+    expectNone(missing, "GPUs the API offers that the MCP tool does not");
 
     const { wallet } = await json<{ wallet: { balance_micros: number } }>(
       await session.api.get(`/api/billing/wallet/${session.customerId}`),

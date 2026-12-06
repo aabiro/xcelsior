@@ -98,7 +98,14 @@ since spent on other content. The companion anticipated this and instructs
 the implementer to inspect the real head and renumber (§14, §22.10). This
 table is that renumbering, recorded once so no future work guesses.
 
-**Repository head: `177_ops_alert_ledger.py`.**
+**Repository head: `178_ops_alerts_synthetic_source.py`.**
+
+178 lets `ops_alerts.source` be `synthetic`: the synthetic monitor posts each
+lane's check states to `POST /api/ops/synthetic/episodes`, and every outage it
+finds becomes a ledger row (`record_synthetic_episodes` in
+`control_plane/ops_alerts.py`). Control domain. The runtime floor moves to 178
+because that route writes the new source. Downgrade deletes the synthetic rows
+and restores the old check.
 
 177 adds `ops_alerts`, the operations alert ledger: one row per alert episode,
 copied from Alertmanager every minute by the bg worker's `ops_alert_ledger`

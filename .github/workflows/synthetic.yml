@@ -1,6 +1,11 @@
-# Synthetic monitor: the live site, used the way a customer uses it, from
-# outside our network, every ten minutes. What it checks and how results
-# become alerts: api/synthetic/README.md.
+# Synthetic monitor, vital lane: the live site, used the way a customer uses
+# it, from outside our network, every ten minutes. The sweep lane (every page
+# and GET route) is synthetic-sweep.yml. What each checks and how results
+# become alerts: api/synthetic/README.md; what to do: api/synthetic/RUNBOOK.md.
+#
+# This repository is public, and so is this workflow's log and summary: they
+# name checks and outcomes only. What failed and why goes to Telegram and the
+# alert ledger.
 #
 # The run stays green when a check fails. api/scripts/synthetic_alerts.py
 # decides who hears about it (two failing runs in a row, state changes only,
@@ -90,18 +95,19 @@ jobs:
           SYNTHETIC_EMAIL: ${{ secrets.SYNTHETIC_EMAIL }}
           SYNTHETIC_PASSWORD: ${{ secrets.SYNTHETIC_PASSWORD }}
           SYNTHETIC_DRILL: ${{ inputs.drill != 'none' && inputs.drill || '' }}
-        run: npx playwright test
+        run: npx playwright test --project=outside --project=console
 
       - name: Decide who hears about it
         if: ${{ always() }}
         env:
           XCELSIOR_TG_MONITOR_TOKEN: ${{ secrets.XCELSIOR_TG_MONITOR_TOKEN }}
           XCELSIOR_TG_CHAT_ID: ${{ secrets.XCELSIOR_TG_CHAT_ID }}
+          XCELSIOR_SYNTHETIC_INGEST_TOKEN: ${{ secrets.XCELSIOR_SYNTHETIC_INGEST_TOKEN }}
           VOID: ${{ steps.control.outputs.void }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           STATE: ${{ runner.temp }}/synthetic-state/state.json
         run: |
-          python3 api/scripts/synthetic_alerts.py evaluate \
+          python3 api/scripts/synthetic_alerts.py evaluate --lane vital \
             --report api/synthetic/results/report.json \
             --state-in "$STATE" --state-out "$STATE" \
             --run-url "$RUN_URL" --void "$VOID"

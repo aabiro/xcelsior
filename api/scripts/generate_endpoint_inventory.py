@@ -103,6 +103,12 @@ _AUTH_CALLS = (
     # Refuses a suspended account with 403 after the session is resolved.
     # Without it, every route that merges the full user reads as unguarded.
     "_merge_auth_user",
+    # Refuses with 403 a consent record or privacy configuration that belongs
+    # to another account (routes/privacy.py).
+    "_require_own_privacy_subject",
+    # The synthetic monitor's shared secret (routes/admin.py): 401 for any
+    # other bearer, 503 until it is configured.
+    "_require_synthetic_monitor",
 )
 
 

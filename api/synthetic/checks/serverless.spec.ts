@@ -9,6 +9,7 @@
  * starts exercising inference the moment an endpoint exists on the account.
  */
 import { test, expect, json } from "../lib/api";
+import { expectNone } from "../lib/problems";
 
 type Endpoint = { endpoint_id: string; name?: string; status?: string; model?: string; mode?: string };
 
@@ -22,7 +23,7 @@ test("the serverless catalog is open and every preset is priced", async ({ sessi
   const models = Object.entries(pricing.quotes ?? {});
   expect(models.length, "no serverless presets are offered").toBeGreaterThan(0);
   const unpriced = models.filter(([, q]) => !(q.input_price_cad_per_m > 0 && q.output_price_cad_per_m > 0)).map(([m]) => m);
-  expect(unpriced, "presets without a token price").toEqual([]);
+  expectNone(unpriced, "presets without a token price");
 });
 
 test("every running endpoint on the account returns real output", async ({ session }) => {

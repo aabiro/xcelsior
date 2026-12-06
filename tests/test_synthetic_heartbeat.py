@@ -61,10 +61,12 @@ def test_it_records_the_newest_successful_scheduled_run(tmp_path):
     textfile = tmp_path / "xcelsior_synthetic.prom"
     with github([{"updated_at": "2026-12-06T12:03:41Z", "conclusion": "success"}]) as (api, asked):
         assert heartbeat.main(["--textfile", str(textfile), "--api", api]) == 0
-    ((path, query),) = asked
-    assert path == "/repos/aabiro/xcelsior/actions/workflows/synthetic.yml/runs"
+    assert [path for path, _ in asked] == [
+        "/repos/aabiro/xcelsior/actions/workflows/synthetic.yml/runs",
+        "/repos/aabiro/xcelsior/actions/workflows/synthetic-sweep.yml/runs",
+    ], "both lanes are watched"
     # A run skipped because the switch is off, or one that crashed, is not the monitor working.
-    assert query["status"] == ["success"] and query["event"] == ["schedule"]
+    assert all(q["status"] == ["success"] and q["event"] == ["schedule"] for _, q in asked)
     values = metrics(textfile)
     assert values["xcelsior_synthetic_last_run_timestamp_seconds"] == 1796558621
     assert abs(values["xcelsior_synthetic_heartbeat_check_timestamp_seconds"] - time.time()) < 60
@@ -93,6 +95,21 @@ def test_a_workflow_that_never_succeeded_writes_only_the_check_time(tmp_path):
     values = metrics(textfile)
     assert "xcelsior_synthetic_last_run_timestamp_seconds" not in values
     assert "xcelsior_synthetic_heartbeat_check_timestamp_seconds" in values
+
+
+def test_the_quieter_lane_decides(tmp_path, monkeypatch):
+    textfile = tmp_path / "xcelsior_synthetic.prom"
+    finished = {"synthetic.yml": 2000.0, "synthetic-sweep.yml": 1000.0}
+    monkeypatch.setattr(
+        heartbeat, "last_successful_run", lambda repo, workflow, **_: finished[workflow]
+    )
+    assert heartbeat.main(["--textfile", str(textfile)]) == 0
+    assert metrics(textfile)["xcelsior_synthetic_last_run_timestamp_seconds"] == 1000
+    finished["synthetic-sweep.yml"] = None  # type: ignore[assignment]
+    assert heartbeat.main(["--textfile", str(textfile)]) == 0
+    assert (
+        metrics(textfile)["xcelsior_synthetic_last_run_timestamp_seconds"] == 1000
+    ), "kept, ageing"
 
 
 def test_the_rule_reads_the_metrics_the_heartbeat_writes():

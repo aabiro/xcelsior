@@ -2380,12 +2380,15 @@ synthetic_gate() {
         (cd "$suite" && npm ci --no-audit --no-fund --silent) || warn "Could not install the synthetic suite"
     fi
     # The suite's own exit status is not the verdict: the report is, so a
-    # suite that could not start fails the gate instead of passing it.
+    # suite that could not start fails the gate instead of passing it. The
+    # vital lane plus the sweep's critical checks (gate-sweep: every route's
+    # access, the payment webhooks), about four minutes; the sweep's warnings
+    # are left to its next scheduled run.
     (
         cd "$suite" &&
             SYNTHETIC_EMAIL="$email" SYNTHETIC_PASSWORD="$password" \
             SYNTHETIC_BASE_URL="https://$DOMAIN" SYNTHETIC_OUTPUT_DIR="$results" \
-            npx playwright test
+            npx playwright test --project=outside --project=console --project=gate-sweep
     ) || true
     if XCELSIOR_TG_MONITOR_TOKEN="$token" XCELSIOR_TG_CHAT_ID="$chat" \
         python3 "$SCRIPT_DIR/synthetic_alerts.py" gate --report "$results/report.json" --label "$label"; then

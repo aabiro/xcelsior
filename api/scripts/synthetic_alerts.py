@@ -9,7 +9,11 @@ tests/test_synthetic_alerts_*.py hold:
 * No single failure alerts. Each run already retries a failing check once;
   a check must then fail on ``fail_after_runs`` consecutive runs to go DOWN.
 * State changes only: one message when a check goes down, one when it has
-  passed ``recover_after_runs`` runs in a row. Nothing in between.
+  passed ``recover_after_runs`` runs in a row. Nothing in between, except:
+* A check that is already down and finds a new problem (a second route open,
+  a second page broken: the ``problem`` annotations of lib/problems.ts, or a
+  further test failing) on ``fail_after_runs`` runs in a row sends a WORSE
+  message naming it. A known failure never hides a new one.
 * One incident, one message. Everything that changed in a run goes in one
   message, and a check whose parent is down (console under login, login under
   site) is listed under the parent instead of alerting on its own.
@@ -21,15 +25,35 @@ tests/test_synthetic_alerts_*.py hold:
 * Everything below an alert (single failures, flaky passes, soak entries)
   goes into at most one digest a day, and only when there is something in it.
 
+* Two lanes, each its own workflow and state (``--lane``): ``vital`` runs the
+  customer journeys every ten minutes, ``sweep`` every page and GET route every
+  fifteen. A lane alerts only on its own checks; a check of the other lane in
+  its report (the sweep runs ``site`` and ``login`` too) only explains this
+  lane's failures, exactly as a parent does.
+* Severity: a ``critical`` check that goes down is a Telegram message at once,
+  with its runbook. A ``warning`` check that goes down is never a message: it
+  is recorded in the alert ledger and listed in the digest until it recovers.
+* Every run publishes the lane's check states to the alert ledger
+  (``ops_alerts``, source ``synthetic``) through POST
+  /api/ops/synthetic/episodes, so each outage is a row someone must triage.
+  A check that failed under a parent already down is recorded as explained by
+  the parent's row. The whole state is sent every run, so a run whose publish
+  failed is put right by the next.
+* The repository is public, and so are its run logs and summaries: what this
+  script prints there names checks and outcomes only. What failed and why goes
+  to Telegram and the ledger.
+
 Telegram is the delivery channel: XCELSIOR_TG_MONITOR_TOKEN and
 XCELSIOR_TG_MONITOR_CHAT_ID (falling back to XCELSIOR_TG_CHAT_ID). A message
 that cannot be delivered is kept and retried on the next run, never dropped.
+The ledger is XCELSIOR_SYNTHETIC_INGEST_URL with XCELSIOR_SYNTHETIC_INGEST_TOKEN.
 
 Commands:
   evaluate  advance the state with one scheduled run's report (exit 0 unless
             this script itself fails: alerting is its job, not the run colour)
   gate      judge a single run, as after a deploy: exit 1 and alert if any
-            check failed (there is no "next run" to wait for)
+            critical check failed (there is no "next run" to wait for); a
+            failed warning check is reported without failing the deploy
 """
 
 from __future__ import annotations
@@ -51,8 +75,10 @@ HISTORY_HOURS = 26
 OUTBOX_LIMIT = 20
 TELEGRAM_LIMIT = 4000
 TELEGRAM_API = "https://api.telegram.org"
+INGEST_URL = "https://xcelsior.ca/api/ops/synthetic/episodes"
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 MONITOR = "monitor"
+LANES = ("vital", "sweep")
 
 
 # ── Results ──────────────────────────────────────────────────────────
@@ -63,6 +89,25 @@ class Result:
     outcome: str  # "pass" | "fail" | "skip"
     flaky: bool = False
     errors: list[str] = field(default_factory=list)
+    #: What is wrong, one entry per problem, worded the same from run to run:
+    #: the failing tests' ``problem`` annotations, or the test's title when it
+    #: names none. A down check that gains one is WORSE.
+    problems: list[str] = field(default_factory=list)
+
+
+_VARYING = (
+    re.compile(r"\b\d+(?:\.\d+)?\s?(?:ms|s)\b"),  # timings
+    re.compile(r"\b[0-9a-f]{12,}\b"),  # ids and hashes
+    re.compile(r"\d{4,}"),  # counts, amounts, epochs
+)
+
+
+def problem_id(text: str) -> str:
+    """A problem as it reads every run: no timings, ids or long numbers."""
+    text = ANSI.sub("", text or "").strip()
+    for pattern in _VARYING:
+        text = pattern.sub("#", text)
+    return text[:300]
 
 
 def check_id(file: str) -> str:
@@ -106,6 +151,14 @@ def check_results(report: dict) -> dict[str, Result]:
                     result.errors.append(
                         f"{title}: {first_lines(error) or last.get('status', 'failed')}"
                     )
+                    named = [
+                        problem_id(a.get("description") or "")
+                        for a in (last.get("annotations") or test.get("annotations") or [])
+                        if a.get("type") == "problem" and a.get("description")
+                    ]
+                    for problem in named or [problem_id(title)]:
+                        if problem not in result.problems:
+                            result.problems.append(problem)
                 elif status in ("expected", "flaky"):
                     if result.outcome == "skip":
                         result.outcome = "pass"
@@ -133,7 +186,7 @@ def load_report(path: Path) -> tuple[dict[str, Result] | None, str]:
 
 @dataclass
 class Event:
-    kind: str  # "down" | "recovered"
+    kind: str  # "down" | "worse" | "recovered"
     check: str
     title: str
     detail: str = ""
@@ -204,6 +257,22 @@ def _title(config: dict, cid: str) -> str:
 
 def _parent(config: dict, cid: str) -> str | None:
     return (config.get("checks", {}).get(cid) or {}).get("parent")
+
+
+def _lane(config: dict, cid: str) -> str:
+    return (config.get("checks", {}).get(cid) or {}).get("lane") or "vital"
+
+
+def _severity(config: dict, cid: str) -> str:
+    if cid == MONITOR:
+        return "critical"
+    return (config.get("checks", {}).get(cid) or {}).get("severity") or "critical"
+
+
+def runbook(config: dict, cid: str) -> str:
+    base = config.get("runbook_url", "")
+    anchor = "the-monitor-itself" if cid == MONITOR else cid
+    return f"{base}#{anchor}" if base else ""
 
 
 def _ancestor_down(state: dict, config: dict, cid: str) -> str | None:
@@ -283,9 +352,17 @@ def advance(
         since_before = entry["down_since"]
         change = _step(entry, result.outcome, error, now, fail_after, recover_after)
         if change == "down":
+            entry["problems"] = sorted(result.problems)
+            entry["new_problems"], entry["gone_problems"] = {}, {}
             raw.append(Event("down", cid, _title(config, cid), error, entry["down_since"]))
         elif change == "recovered":
+            entry["problems"], entry["new_problems"], entry["gone_problems"] = [], {}, {}
             raw.append(Event("recovered", cid, _title(config, cid), since=since_before))
+        elif entry["status"] == "down" and result.outcome == "fail":
+            worse = _new_problems(entry, result.problems, fail_after, recover_after)
+            if worse:
+                detail = "; ".join(worse)[:600]
+                raw.append(Event("worse", cid, _title(config, cid), detail, entry["down_since"]))
 
     state["history"].append(
         {
@@ -295,6 +372,34 @@ def advance(
         }
     )
     return _notify(state, config, raw)
+
+
+def _new_problems(
+    entry: dict, problems: list[str], fail_after: int, recover_after: int
+) -> list[str]:
+    """The problems a down check has had for ``fail_after`` runs that it did not have before.
+
+    A known problem absent for ``recover_after`` runs is forgotten, so its
+    return is news again. A check that went down before this rule existed
+    takes what it fails on now as known, rather than announcing all of it.
+    """
+    current = set(problems)
+    if "problems" not in entry:
+        entry["problems"] = sorted(current)
+        entry["new_problems"], entry["gone_problems"] = {}, {}
+        return []
+    known = set(entry["problems"])
+    seen = entry.get("new_problems") or {}
+    seen = {p: seen.get(p, 0) + 1 for p in current - known}
+    gone = entry.get("gone_problems") or {}
+    gone = {p: gone.get(p, 0) + 1 for p in known - current}
+    known -= {p for p, runs in gone.items() if runs >= recover_after}
+    confirmed = sorted(p for p, runs in seen.items() if runs >= fail_after)
+    known |= set(confirmed)
+    entry["problems"] = sorted(known)
+    entry["new_problems"] = {p: runs for p, runs in seen.items() if p not in known}
+    entry["gone_problems"] = {p: runs for p, runs in gone.items() if p in known}
+    return confirmed
 
 
 def _notify(state: dict, config: dict, raw: list[Event]) -> list[Event]:
@@ -313,6 +418,11 @@ def _notify(state: dict, config: dict, raw: list[Event]) -> list[Event]:
                 continue
             entry["notified"] = True
             events.append(event)
+        elif event.kind == "worse":
+            # News only about an outage someone was told of; under a down
+            # parent the parent's outage explains it.
+            if entry.get("notified") and not ancestor:
+                events.append(event)
         else:
             if entry.get("notified"):
                 events.append(event)
@@ -354,9 +464,12 @@ def _duration(since: str | None, now: datetime) -> str:
     return f"{minutes / 60:.1f} h"
 
 
-def render(events: list[Event], now: datetime, run_url: str, label: str = "") -> str:
+def render(
+    events: list[Event], now: datetime, run_url: str, label: str = "", config: dict | None = None
+) -> str:
     tag = f" [{label}]" if label else ""
     downs = [e for e in events if e.kind == "down"]
+    worse = [e for e in events if e.kind == "worse"]
     ups = [e for e in events if e.kind == "recovered"]
     lines: list[str] = []
     if downs:
@@ -370,6 +483,21 @@ def render(events: list[Event], now: datetime, run_url: str, label: str = "") ->
             lines.append(f"Since: {human(e.since)} (first failure)")
             if e.children:
                 lines.append(f"Also failing, same cause: {', '.join(e.children)}")
+            if config and runbook(config, e.check):
+                lines.append(f"Runbook: {runbook(config, e.check)}")
+    if worse:
+        if lines:
+            lines.append("")
+        lines.append(f"Xcelsior WORSE{tag}: {', '.join(e.title for e in worse)}")
+        for e in worse:
+            lines.append("")
+            lines.append(
+                f"What: {e.title} ({e.check}), down since {human(e.since)}, "
+                "now also fails on something new (on consecutive runs)."
+            )
+            lines.append(f"New: {e.detail}")
+            if config and runbook(config, e.check):
+                lines.append(f"Runbook: {runbook(config, e.check)}")
     if ups:
         if lines:
             lines.append("")
@@ -397,31 +525,47 @@ def prune_history(state: dict, now: datetime) -> None:
     ]
 
 
-def build_digest(state: dict, config: dict, now: datetime) -> str | None:
+def build_digest(state: dict, config: dict, now: datetime, lane: str = "vital") -> str | None:
     """Yesterday's noise, in one message, or None when there was none."""
     since = now - timedelta(hours=24)
     window = [h for h in state["history"] if (parse_iso(h.get("at")) or now) >= since]
     runs = [h for h in window if not h.get("void")]
     void = len(window) - len(runs)
+    mine = lambda cid: cid == MONITOR or _lane(config, cid) == lane  # noqa: E731
     failures: dict[str, int] = {}
     flaky: dict[str, int] = {}
     for h in runs:
         for cid, outcome in (h.get("results") or {}).items():
-            if outcome == "fail":
+            if outcome == "fail" and mine(cid):
                 failures[cid] = failures.get(cid, 0) + 1
         for cid in h.get("flaky") or []:
-            flaky[cid] = flaky.get(cid, 0) + 1
-    down = [_title(config, cid) for cid, e in state["checks"].items() if e.get("status") == "down"]
+            if mine(cid):
+                flaky[cid] = flaky.get(cid, 0) + 1
+    down = [
+        (cid, e) for cid, e in state["checks"].items() if e.get("status") == "down" and mine(cid)
+    ]
+    paged = [_title(config, c) for c, _ in down if _severity(config, c) == "critical"]
+    warnings = [
+        f"{_title(config, c)} (since {human(e.get('down_since'))})"
+        for c, e in down
+        if _severity(config, c) != "critical"
+    ]
     soaked = [
         w for w in state["soak"]["would_have_sent"] if (parse_iso(w.get("at")) or now) >= since
     ]
     if not (failures or flaky or down or soaked or void):
         return None
     lines = [
-        f"Xcelsior synthetic monitor, daily digest ({len(runs)} runs in 24 h). Nothing here needs action now."
+        f"Xcelsior synthetic monitor ({lane} lane), daily digest ({len(runs)} runs in 24 h). "
+        "Nothing here needs action now unless it is an open warning."
     ]
-    if down:
-        lines.append(f"Still down (already alerted): {', '.join(down)}")
+    if paged:
+        lines.append(f"Still down (already alerted): {', '.join(paged)}")
+    if warnings:
+        lines.append(
+            "Open warnings (not paged; each is a row in the alert ledger, "
+            f"api/scripts/alert_queue.py): {', '.join(warnings)}"
+        )
     if failures:
         lines.append(
             "Failed then passed again (below the alert threshold): "
@@ -481,6 +625,64 @@ def telegram_from_env() -> tuple[str, str]:
     return token, chat
 
 
+# ── The alert ledger ─────────────────────────────────────────────────
+
+
+def ledger_payload(state: dict, config: dict, lane: str, now: datetime, run_url: str) -> dict:
+    """Every check of this lane as it stands, for POST /api/ops/synthetic/episodes."""
+    checks = []
+    names = [c for c in config.get("checks", {}) if _lane(config, c) == lane]
+    for cid in [*names, MONITOR]:
+        entry = state["checks"].get(cid)
+        if not entry:
+            continue
+        down = entry.get("status") == "down"
+        checks.append(
+            {
+                "check": f"{MONITOR}-{lane}" if cid == MONITOR else cid,
+                "title": _title(config, cid),
+                "severity": _severity(config, cid),
+                "status": "down" if down else "up",
+                "since": (entry.get("down_since") or None) if down else None,
+                "detail": (entry.get("last_error") or "")[:1000] if down else "",
+                "parent_down": _ancestor_down(state, config, cid) if down else None,
+                "runbook": runbook(config, cid),
+            }
+        )
+    return {
+        "lane": lane,
+        "observed_at": iso(now),
+        "run_url": run_url,
+        "soak": in_soak(config, now),
+        "checks": checks,
+    }
+
+
+def publish_ledger(payload: dict, *, url: str, token: str, timeout: float = 15) -> bool:
+    if not token:
+        print("ledger: XCELSIOR_SYNTHETIC_INGEST_TOKEN is not set; not recorded", file=sys.stderr)
+        return False
+    request = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode(),
+        headers={
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {token}",
+            "User-Agent": "XcelsiorSyntheticMonitor/1.0",
+            "X-Xcelsior-Synthetic": "1",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310
+            return 200 <= response.status < 300
+    except urllib.error.HTTPError as exc:
+        print(f"ledger: refused (HTTP {exc.code})", file=sys.stderr)
+    except (OSError, ValueError) as exc:
+        print(f"ledger: not reached ({type(exc).__name__})", file=sys.stderr)
+    return False
+
+
 # ── Commands ─────────────────────────────────────────────────────────
 
 
@@ -493,6 +695,7 @@ def in_soak(config: dict, now: datetime) -> bool:
 
 def evaluate(args: argparse.Namespace) -> int:
     config = json.loads(Path(args.config).read_text(encoding="utf-8"))
+    lane = args.lane
     now = (
         datetime.fromisoformat(args.now.replace("Z", "+00:00"))
         if args.now
@@ -506,6 +709,10 @@ def evaluate(args: argparse.Namespace) -> int:
     else:
         results, why = load_report(Path(args.report))
     events = advance(state, results, config, now, why_void=why)
+    # Another lane's checks ran here only to explain this lane's failures.
+    events = [e for e in events if e.check == MONITOR or _lane(config, e.check) == lane]
+    # A warning is recorded (ledger, digest), never sent.
+    events = [e for e in events if _severity(config, e.check) == "critical"]
 
     drill_checks = {cid for cid, c in config.get("checks", {}).items() if c.get("drill")}
     window = in_soak(config, now)
@@ -521,10 +728,11 @@ def evaluate(args: argparse.Namespace) -> int:
                 now,
                 args.run_url,
                 "drill" if all(e.check in drill_checks for e in live) else "",
+                config,
             )
         )
     if held:
-        text = render(held, now, args.run_url, "soak")
+        text = render(held, now, args.run_url, "soak", config)
         soaked.append(text)
         state["soak"]["would_have_sent"].append({"at": iso(now), "text": text})
 
@@ -535,7 +743,7 @@ def evaluate(args: argparse.Namespace) -> int:
     elif state["soak"]["started"] and not state["soak"]["ended"]:
         state["soak"]["ended"] = True
         to_send.append(
-            "Xcelsior synthetic monitor: the soak is over and alerts are live.\n"
+            f"Xcelsior synthetic monitor ({lane} lane): the soak is over and alerts are live.\n"
             f"Soak: {state['soak']['runs']} runs since {human(state['soak']['started'])}; "
             "would-be alerts were in the daily digests.\n"
             "From now on a message here means a customer-facing check has failed on consecutive runs."
@@ -545,7 +753,7 @@ def evaluate(args: argparse.Namespace) -> int:
     today = now.strftime("%Y-%m-%d")
     if now.hour >= int(config.get("digest_hour_utc", 13)) and state["digest_day"] != today:
         state["digest_day"] = today
-        digest = build_digest(state, config, now)
+        digest = build_digest(state, config, now, lane)
         if digest:
             to_send.append(digest)
 
@@ -559,20 +767,34 @@ def evaluate(args: argparse.Namespace) -> int:
             unsent.append(text)
     state["outbox"] = unsent[-OUTBOX_LIMIT:]
 
+    payload = ledger_payload(state, config, lane, now, args.run_url)
+    if args.dry_run:
+        recorded = False
+    else:
+        recorded = publish_ledger(
+            payload,
+            url=os.environ.get("XCELSIOR_SYNTHETIC_INGEST_URL", "").strip() or INGEST_URL,
+            token=os.environ.get("XCELSIOR_SYNTHETIC_INGEST_TOKEN", "").strip(),
+        )
+
     if args.state_out:
         Path(args.state_out).parent.mkdir(parents=True, exist_ok=True)
         Path(args.state_out).write_text(
             json.dumps(state, indent=1, sort_keys=True), encoding="utf-8"
         )
-    write_summary(args.summary, state, results, events, why, soak, soaked, restored, unsent, config)
+    write_summary(
+        args.summary, state, results, events, why, soak, held, restored, unsent, config, recorded
+    )
+    # Public log: the first line of each message only (it names checks, not causes).
     for text in to_send:
-        print(text, end="\n\n")
+        print(text.splitlines()[0])
     return 0
 
 
 def write_summary(
-    path, state, results, events, why, soak, soaked, restored, unsent, config
+    path, state, results, events, why, soak, held, restored, unsent, config, recorded=None
 ) -> None:
+    """The run's summary page. Public on a public repository: names and outcomes, no causes."""
     lines = ["## Synthetic monitor", ""]
     if not restored:
         lines.append(
@@ -585,21 +807,30 @@ def write_summary(
     if why:
         lines.append(f"**This run checked nothing:** {why}")
     if results:
-        lines += ["", "| Check | This run | State | Consecutive fails |", "|---|---|---|---|"]
+        lines += [
+            "",
+            "| Check | Severity | This run | State | Consecutive fails |",
+            "|---|---|---|---|---|",
+        ]
         for cid, r in sorted(results.items()):
             entry = state["checks"].get(cid, {})
             mark = r.outcome + (" (flaky)" if r.flaky else "")
             lines.append(
-                f"| {_title(config, cid)} (`{cid}`) | {mark} | {entry.get('status')} | {entry.get('fails', 0)} |"
+                f"| {_title(config, cid)} (`{cid}`) | {_severity(config, cid)} | {mark} "
+                f"| {entry.get('status')} | {entry.get('fails', 0)} |"
             )
-        failing = [(cid, r) for cid, r in sorted(results.items()) if r.errors]
-        if failing:
-            lines += ["", "### Failures this run", ""]
-            lines += [f"- `{cid}`: {err}" for cid, r in failing for err in r.errors]
+        lines += [
+            "",
+            "What failed and why is in the Telegram alert and the alert ledger, not here: "
+            "this page is public.",
+        ]
     if events:
         lines += ["", "### State changes", ""] + [f"- {e.kind.upper()}: {e.title}" for e in events]
-    if soaked:
-        lines += ["", "### Would have alerted (soak)", "", "```", *soaked, "```"]
+    if held:
+        lines += ["", "### Would have alerted (soak)", ""]
+        lines += [f"- {e.kind.upper()}: {e.title}" for e in held]
+    if recorded is False:
+        lines += ["", "The alert ledger was not updated this run (see the step log)."]
     if unsent:
         lines += [
             "",
@@ -618,17 +849,27 @@ def gate(args: argparse.Namespace) -> int:
     now = datetime.now(timezone.utc)
     results, why = load_report(Path(args.report))
     label = args.label or "post-deploy smoke"
+    warned: dict[str, Result] = {}
     if results is None:
         text = f"Xcelsior DEPLOY FAILED [{label}]: the smoke test could not run: {why}\nWhen: {now:%Y-%m-%d %H:%M UTC}"
         failed = True
     else:
         bad = {cid: r for cid, r in results.items() if r.outcome == "fail" and cid != "drill"}
+        warned = {c: r for c, r in bad.items() if _severity(config, c) != "critical"}
+        bad = {c: r for c, r in bad.items() if c not in warned}
         failed = bool(bad)
         lines = [
             f"Xcelsior DEPLOY FAILED [{label}]: {', '.join(_title(config, c) for c in sorted(bad))}"
         ]
         for cid, r in sorted(bad.items()):
             lines.append(f"- {_title(config, cid)}: {'; '.join(r.errors)[:400]}")
+            if runbook(config, cid):
+                lines.append(f"  Runbook: {runbook(config, cid)}")
+        if warned:
+            lines.append(
+                "Also failing (warnings, not blocking): "
+                + ", ".join(_title(config, c) for c in sorted(warned))
+            )
         lines.append(f"When: {now:%Y-%m-%d %H:%M UTC}")
         if args.run_url:
             lines.append(f"Logs: {args.run_url}")
@@ -639,15 +880,29 @@ def gate(args: argparse.Namespace) -> int:
         for cid, r in sorted(results.items()):
             print(
                 f"{'FAIL' if r.outcome == 'fail' else r.outcome.upper():5} {cid}"
+                + (f" ({_severity(config, cid)})" if r.outcome == "fail" else "")
                 + (f": {r.errors[0]}" if r.errors else "")
             )
+    token, chat = telegram_from_env()
     if not failed:
-        print(f"{label}: every check passed")
+        print(f"{label}: every critical check passed")
+        if warned:
+            note = (
+                f"Xcelsior deploy [{label}] passed, with warnings: "
+                + ", ".join(_title(config, c) for c in sorted(warned))
+                + "\n"
+                + "\n".join(
+                    f"- {_title(config, c)}: {'; '.join(r.errors)[:300]}"
+                    for c, r in sorted(warned.items())
+                )
+            )
+            print(note, file=sys.stderr)
+            if not args.dry_run:
+                deliver(note[:TELEGRAM_LIMIT], token=token, chat_id=chat)
         return 0
     print(text, file=sys.stderr)
     if not args.dry_run:
-        token, chat = telegram_from_env()
-        if not deliver(text, token=token, chat_id=chat):
+        if not deliver(text[:TELEGRAM_LIMIT], token=token, chat_id=chat):
             print("the deploy failure alert could not be delivered", file=sys.stderr)
     return 1
 
@@ -670,6 +925,7 @@ def main(argv: list[str] | None = None) -> int:
     ev.add_argument("--now", default="", help="ISO time, for tests")
     ev.add_argument("--live", action="store_true", help="ignore the soak window")
     ev.add_argument("--dry-run", action="store_true", help="print messages instead of sending them")
+    ev.add_argument("--lane", choices=LANES, default="vital", help="which lane's checks alert")
     ev.set_defaults(func=evaluate)
 
     gt = sub.add_parser("gate", help="fail (and alert) if any check failed in this one run")

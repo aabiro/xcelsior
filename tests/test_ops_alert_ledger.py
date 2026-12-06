@@ -34,8 +34,10 @@ T0 = datetime(2026, 12, 6, 12, 0, tzinfo=timezone.utc)
 @pytest.fixture
 def conn():
     with _get_pg_pool().connection() as connection:
-        # Rows other runs left open would be ended by every sync below.
-        connection.execute("DELETE FROM ops_alerts WHERE source = 'alertmanager'")
+        # Rows other runs left would be ended by every sync below, and the
+        # scheduler's tests commit theirs (job_failed): on a database the full
+        # suite has run against, those showed up here. Rolled back below.
+        connection.execute("DELETE FROM ops_alerts")
         try:
             yield connection
         finally:
@@ -295,3 +297,147 @@ def test_admins_read_the_queue_and_triage_it_over_the_api():
     finally:
         with control_plane_transaction() as tx:
             tx.execute("DELETE FROM ops_alerts WHERE alert_id = %s", (alert_id,))
+
+
+# ── The synthetic monitor (migration 178) ────────────────────────────
+
+
+def _lane(lane="vital", soak=False, **checks):
+    """One run's report, as api/scripts/synthetic_alerts.py publishes it."""
+    rows = []
+    for name, state in checks.items():
+        status, _, parent = state.partition(":")
+        rows.append(
+            {
+                "check": name,
+                "title": f"{name} title",
+                "severity": "warning" if name == "pages" else "critical",
+                "status": status,
+                "since": "2026-12-06T12:00:00Z" if status == "down" else None,
+                "detail": f"{name} observed" if status == "down" else "",
+                "parent_down": parent or None,
+                "runbook": f"https://example.invalid/RUNBOOK.md#{name}",
+            }
+        )
+    return {
+        "lane": lane,
+        "observed_at": "2026-12-06T12:10:00Z",
+        "run_url": "u",
+        "soak": soak,
+        "checks": rows,
+    }
+
+
+def _synthetic(conn):
+    return {
+        row["fingerprint"]: row
+        for row in ops_alerts.list_alerts(conn, view="all", limit=1000)
+        if row["source"] == "synthetic"
+    }
+
+
+@pytest.fixture
+def synthetic(conn):
+    conn.execute("DELETE FROM ops_alerts WHERE source = 'synthetic'")
+    return conn
+
+
+def test_a_monitor_outage_is_one_row_from_first_failure_to_recovery(synthetic):
+    conn = synthetic
+    for minute in (10, 20, 30):
+        ops_alerts.record_synthetic_episodes(
+            conn, _lane(billing="down", login="up"), T0 + timedelta(minutes=minute)
+        )
+    (row,) = _synthetic(conn).values()
+    assert (row["fingerprint"], row["severity"], row["ended_at"]) == ("billing", "critical", None)
+    assert row["alertname"] == "Synthetic: billing title"
+    assert row["started_at"].startswith("2026-12-06T12:00:00")
+    assert row["description"] == "billing observed"
+    assert row["labels"]["lane"] == "vital" and row["labels"]["runbook"].endswith("#billing")
+    assert row["triage_state"] == "untriaged"
+    ended = ops_alerts.record_synthetic_episodes(conn, _lane(billing="up"), T0 + timedelta(hours=1))
+    assert ended == {"open": 0, "ended": 1}
+    assert _synthetic(conn)["billing"]["ended_at"] is not None
+
+
+def test_a_check_failing_under_a_down_parent_is_explained_by_the_parents_row(synthetic):
+    conn = synthetic
+    ops_alerts.record_synthetic_episodes(
+        conn, _lane(login="down", console="down:login"), T0 + timedelta(minutes=10)
+    )
+    rows = _synthetic(conn)
+    assert rows["console"]["triage_state"] == "explained"
+    assert rows["console"]["explained_by"] == rows["login"]["alert_id"]
+    assert rows["login"]["triage_state"] == "untriaged"
+    # The other lane's child names a parent this lane does not report.
+    ops_alerts.record_synthetic_episodes(
+        conn, _lane("sweep", dashboard="down:login"), T0 + timedelta(minutes=15)
+    )
+    assert _synthetic(conn)["dashboard"]["explained_by"] == rows["login"]["alert_id"]
+    # Parent back, child still down: the child is the queue's again.
+    ops_alerts.record_synthetic_episodes(
+        conn, _lane(login="up", console="down"), T0 + timedelta(minutes=40)
+    )
+    assert _synthetic(conn)["console"]["triage_state"] == "untriaged"
+
+
+def test_a_lane_never_ends_the_other_lanes_rows_or_anyone_elses(synthetic):
+    conn = synthetic
+    ops_alerts.record_synthetic_episodes(conn, _lane("sweep", pages="down"), T0)
+    host = f"rig-{uuid.uuid4().hex[:6]}"
+    ops_alerts.record_scheduler_alert(
+        conn, kind="host_down", subject=host, started_at=T0, summary="down"
+    )
+    ops_alerts.record_synthetic_episodes(
+        conn, _lane("vital", billing="up"), T0 + timedelta(hours=1)
+    )
+    assert _synthetic(conn)["pages"]["ended_at"] is None
+    assert _synthetic(conn)["pages"]["severity"] == "warning"
+    assert any(
+        a["labels"].get("subject") == host for a in ops_alerts.list_alerts(conn, view="open")
+    )
+
+
+def test_the_monitor_records_its_runs_over_the_api_with_its_own_secret(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from api import app
+    from control_plane.db import control_plane_transaction
+
+    client = TestClient(app)
+    url = "/api/ops/synthetic/episodes"
+    check = f"probe-{uuid.uuid4().hex[:8]}"
+    body = _lane(**{check: "down"})
+
+    monkeypatch.delenv("XCELSIOR_SYNTHETIC_INGEST_TOKEN", raising=False)
+    assert client.post(url, json=body).status_code == 503, "not configured"
+    monkeypatch.setenv("XCELSIOR_SYNTHETIC_INGEST_TOKEN", "short")
+    assert client.post(url, json=body, headers={"Authorization": "Bearer short"}).status_code == 503
+
+    secret = "s" * 40
+    monkeypatch.setenv("XCELSIOR_SYNTHETIC_INGEST_TOKEN", secret)
+    assert client.post(url, json=body).status_code == 401
+    assert (
+        client.post(url, json=body, headers={"Authorization": "Bearer " + "t" * 40}).status_code
+        == 401
+    )
+    admin = os.environ.get("XCELSIOR_API_TOKEN") or "test-token-not-for-production"
+    assert (
+        client.post(url, json=body, headers={"Authorization": f"Bearer {admin}"}).status_code == 401
+    )
+    bad = body | {"checks": [body["checks"][0] | {"check": "Not A Check!"}]}
+    assert (
+        client.post(url, json=bad, headers={"Authorization": f"Bearer {secret}"}).status_code == 422
+    )
+    try:
+        done = client.post(url, json=body, headers={"Authorization": f"Bearer {secret}"})
+        assert done.status_code == 200, done.text
+        assert done.json() == {"ok": True, "open": 1, "ended": 0}
+        with control_plane_transaction() as tx:
+            row = tx.execute(
+                "SELECT source, severity FROM ops_alerts WHERE fingerprint = %s", (check,)
+            ).fetchone()
+        assert tuple(row.values() if isinstance(row, dict) else row) == ("synthetic", "critical")
+    finally:
+        with control_plane_transaction() as tx:
+            tx.execute("DELETE FROM ops_alerts WHERE fingerprint = %s", (check,))

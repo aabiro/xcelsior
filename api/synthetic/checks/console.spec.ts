@@ -9,6 +9,7 @@
 import { test, expect, type Page } from "@playwright/test";
 import { microsToDollars, settings } from "../lib/env";
 import { expectHealthyPage, open, watch } from "../lib/page";
+import { expectNone } from "../lib/problems";
 
 async function getJson<T>(page: Page, path: string): Promise<T> {
   const res = await page.request.get(`${settings.baseUrl}${path}`);
@@ -47,5 +48,5 @@ test("the marketplace lists what the inventory offers", async ({ page }) => {
   const text = await openHealthy(page, "/dashboard/marketplace");
   const offered = inventory.gpus.filter((g) => g.count_available > 0).map((g) => g.gpu_model);
   const missing = offered.filter((model) => !text.includes(model));
-  expect(missing, "GPUs on offer that the marketplace does not show").toEqual([]);
+  expectNone(missing, "GPUs on offer that the marketplace does not show");
 });

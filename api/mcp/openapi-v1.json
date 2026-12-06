@@ -8407,6 +8407,124 @@
         ],
         "title": "SubmitEvidenceRequest"
       },
+      "SyntheticCheckState": {
+        "properties": {
+          "check": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[a-z0-9-]+$",
+            "title": "Check"
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 200,
+            "title": "Title",
+            "default": ""
+          },
+          "severity": {
+            "type": "string",
+            "enum": [
+              "critical",
+              "warning"
+            ],
+            "title": "Severity",
+            "default": "critical"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "down",
+              "up"
+            ],
+            "title": "Status"
+          },
+          "since": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 40
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Since"
+          },
+          "detail": {
+            "type": "string",
+            "maxLength": 4000,
+            "title": "Detail",
+            "default": ""
+          },
+          "parent_down": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Down"
+          },
+          "runbook": {
+            "type": "string",
+            "maxLength": 300,
+            "title": "Runbook",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "check",
+          "status"
+        ],
+        "title": "SyntheticCheckState"
+      },
+      "SyntheticEpisodes": {
+        "properties": {
+          "lane": {
+            "type": "string",
+            "enum": [
+              "vital",
+              "sweep"
+            ],
+            "title": "Lane"
+          },
+          "observed_at": {
+            "type": "string",
+            "maxLength": 40,
+            "title": "Observed At"
+          },
+          "run_url": {
+            "type": "string",
+            "maxLength": 300,
+            "title": "Run Url",
+            "default": ""
+          },
+          "soak": {
+            "type": "boolean",
+            "title": "Soak",
+            "default": false
+          },
+          "checks": {
+            "items": {
+              "$ref": "#/components/schemas/SyntheticCheckState"
+            },
+            "type": "array",
+            "maxItems": 64,
+            "title": "Checks"
+          }
+        },
+        "type": "object",
+        "required": [
+          "lane",
+          "observed_at"
+        ],
+        "title": "SyntheticEpisodes"
+      },
       "TelemetryPayload": {
         "properties": {
           "host_id": {

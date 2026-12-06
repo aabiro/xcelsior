@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """Record when the synthetic monitor last ran, so Prometheus notices if it stops.
 
-The synthetic monitor (.github/workflows/synthetic.yml) watches production from
-GitHub's runners. This is the other half: production watches the monitor. A
-systemd timer runs this every five minutes; it asks GitHub's public API when
-the last scheduled run of the workflow finished successfully and writes that
-time to node exporter's textfile directory. The rule
-XcelsiorSyntheticMonitorSilent fires when it is over an hour old.
+The synthetic monitor watches production from GitHub's runners in two lanes,
+each its own workflow (.github/workflows/synthetic.yml, the journeys every ten
+minutes; synthetic-sweep.yml, every page and route every fifteen). This is the
+other half: production watches the monitor. A systemd timer runs this every
+five minutes; it asks GitHub's public API when the last scheduled run of each
+workflow finished successfully and writes the older of the two times to node
+exporter's textfile directory, so either lane falling silent is noticed. The
+rule XcelsiorSyntheticMonitorSilent fires when it is over an hour old.
 
 A successful run is the monitor working, whatever the site's state: the
 workflow stays green when checks fail and goes red only when the monitor
@@ -30,7 +32,7 @@ import urllib.error
 import urllib.request
 
 REPOSITORY = "aabiro/xcelsior"
-WORKFLOW = "synthetic.yml"
+WORKFLOWS = ("synthetic.yml", "synthetic-sweep.yml")
 TEXTFILE = Path("/var/lib/node_exporter/textfile_collector/xcelsior_synthetic.prom")
 USER_AGENT = "XcelsiorSyntheticHeartbeat/1.0 (+https://github.com/aabiro/xcelsior)"
 
@@ -118,16 +120,22 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--textfile", type=Path, default=TEXTFILE)
     parser.add_argument("--repository", default=REPOSITORY)
-    parser.add_argument("--workflow", default=WORKFLOW)
+    parser.add_argument(
+        "--workflow", action="append", help="a workflow file to watch (default: both lanes)"
+    )
     parser.add_argument("--api", default="https://api.github.com")
     parser.add_argument("--timeout", type=float, default=20)
     args = parser.parse_args(argv)
 
     previous = read_previous(args.textfile)
     try:
-        last_run = last_successful_run(
-            args.repository, args.workflow, api=args.api, timeout=args.timeout
-        )
+        runs = [
+            last_successful_run(args.repository, workflow, api=args.api, timeout=args.timeout)
+            for workflow in (args.workflow or WORKFLOWS)
+        ]
+        # The quieter lane decides: a lane that has never succeeded keeps the
+        # previous value, which then ages until the rule speaks.
+        last_run = None if None in runs else min(r for r in runs if r is not None)
         checked_at: float | None = time.time()
         outcome = 0
     except (OSError, ValueError, urllib.error.URLError) as exc:
@@ -140,7 +148,7 @@ def main(argv: list[str] | None = None) -> int:
         age = (time.time() - last_run) / 60
         print(f"synthetic heartbeat: last successful scheduled run finished {age:.0f} min ago")
     elif outcome == 0:
-        print("synthetic heartbeat: the workflow has no successful scheduled run yet")
+        print("synthetic heartbeat: a lane's workflow has no successful scheduled run yet")
     return outcome
 
 

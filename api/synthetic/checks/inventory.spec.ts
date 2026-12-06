@@ -9,6 +9,7 @@ import { test, expect } from "@playwright/test";
 import { json } from "../lib/api";
 import { expectHealthyPage, open, watch } from "../lib/page";
 import { settings } from "../lib/env";
+import { expectNone } from "../lib/problems";
 
 type Gpu = { gpu_model: string; vram_gb: number; count_available: number; price_per_hour_cad: number };
 type RateCard = { ok: boolean; pricing: Record<string, { vram_gb?: number; base_rate_cad: number }> };
@@ -30,7 +31,7 @@ test("the published rate card lists priced GPUs", async ({ request }) => {
   const models = Object.entries(body.pricing ?? {});
   expect(models.length, "rate card is empty").toBeGreaterThanOrEqual(5);
   const unpriced = models.filter(([, rate]) => !(rate.base_rate_cad > 0)).map(([model]) => model);
-  expect(unpriced, "rate-card models without a price").toEqual([]);
+  expectNone(unpriced, "rate-card models without a price");
 });
 
 test("the pricing page shows the live rate card", async ({ page, request }) => {
@@ -53,7 +54,7 @@ test("the GPU availability page shows the inventory, or says there is none", asy
   const offered = inventory.gpus.filter((g) => g.count_available > 0).map((g) => g.gpu_model);
   if (offered.length) {
     const missing = offered.filter((model) => !text.includes(model));
-    expect(missing, "GPUs the inventory offers that the page does not show").toEqual([]);
+    expectNone(missing, "GPUs the inventory offers that the page does not show");
   } else {
     expect(text, "no inventory, and the page does not say so").toMatch(/no gpus|none available|no .*available|sold out|check back/i);
   }

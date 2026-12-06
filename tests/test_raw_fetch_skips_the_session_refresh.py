@@ -61,6 +61,11 @@ PUBLIC_UNAUTHENTICATED = {
 
 EXEMPT = STREAMING | PUBLIC_UNAUTHENTICATED
 
+#: Not the dashboard: the synthetic monitor calls the API through Playwright's
+#: request contexts (`fetch(url, {method: "OPTIONS"})` for a CORS preflight)
+#: and must see production's raw answer, with no session refresh between.
+NOT_THE_DASHBOARD = ("api/synthetic/",)
+
 #: Raw API calls that are not streaming and have not been converted yet.
 #: Each one cannot recover an expired session. Shrink this; never extend it.
 #:
@@ -81,6 +86,8 @@ def _raw_api_fetches() -> dict[str, list[str]]:
     for path, rel in sources:
         if rel == "api/frontend/src/lib/api.ts":
             continue  # `apiFetch` itself is the one place a raw fetch belongs
+        if rel.startswith(NOT_THE_DASHBOARD):
+            continue
         text = strip_ts_comments(read_source(path))
         for line in text.splitlines():
             if re.search(r'\bfetch\(\s*[`"]/(api|v1)/', line):

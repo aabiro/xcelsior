@@ -39,15 +39,17 @@ RUN_URL = "https://github.com/aabiro/xcelsior/actions/runs/1"
 # ── Report fixtures, in Playwright's JSON reporter shape ─────────────
 
 
-def _test(status: str, error: str = "") -> dict:
+def _test(status: str, error: str = "", problems: list[str] | None = None) -> dict:
     results = []
     if status == "unexpected":
+        named = [{"type": "problem", "description": p} for p in problems or []]
         results = [
-            {"status": "failed", "error": {"message": error or "boom"}},
+            {"status": "failed", "error": {"message": error or "boom"}, "annotations": named},
             {
                 "status": "failed",
                 "error": {"message": error or "boom"},
                 "errors": [{"message": error or "boom"}],
+                "annotations": named,
             },
         ]
     elif status == "flaky":
@@ -63,9 +65,15 @@ def _test(status: str, error: str = "") -> dict:
     }
 
 
-def report(outcomes: dict[str, str], *, errors: dict[str, str] | None = None) -> dict:
+def report(
+    outcomes: dict[str, str],
+    *,
+    errors: dict[str, str] | None = None,
+    problems: dict[str, list[str]] | None = None,
+) -> dict:
     """{check: 'expected'|'unexpected'|'flaky'|'skipped'} → a report with one spec per check."""
     errors = errors or {}
+    problems = problems or {}
     suites = []
     for cid, status in outcomes.items():
         file = f"{cid}.setup.ts" if cid == "login" else f"{cid}.spec.ts"
@@ -77,7 +85,7 @@ def report(outcomes: dict[str, str], *, errors: dict[str, str] | None = None) ->
                     {
                         "title": f"{cid} works",
                         "file": file,
-                        "tests": [_test(status, errors.get(cid, ""))],
+                        "tests": [_test(status, errors.get(cid, ""), problems.get(cid))],
                     }
                 ],
             }
@@ -114,13 +122,16 @@ class Monitor:
         *,
         void: str = "",
         live: bool = False,
+        lane: str = "vital",
+        problems: dict[str, list[str]] | None = None,
         **errors,
     ) -> list[str]:
         path = self.dir / "report.json"
         if outcome is None:
             path.unlink(missing_ok=True)
         else:
-            path.write_text(json.dumps(report(outcome, errors=errors)), encoding="utf-8")
+            body = report(outcome, errors=errors, problems=problems)
+            path.write_text(json.dumps(body), encoding="utf-8")
         before = len(self.sent)
         argv = [
             "evaluate",
@@ -138,6 +149,8 @@ class Monitor:
             str(self.summary),
             "--now",
             at,
+            "--lane",
+            lane,
         ]
         if void:
             argv += ["--void", void]
@@ -280,7 +293,7 @@ def test_recovery_needs_two_passing_runs_and_says_how_long_it_was_down(monitor):
     assert monitor.run(outcomes(billing="unexpected"), at(30)) == []
     assert monitor.run(outcomes(), at(40)) == []
     (message,) = monitor.run(outcomes(), at(50))
-    assert message.startswith("Xcelsior RECOVERED: Wallet, history and quotes")
+    assert message.startswith("Xcelsior RECOVERED: Wallet, ledger, invoices and quotes")
     assert "was down for 50 min (since 2027-01-04 09:00 UTC)" in message
 
 
@@ -314,7 +327,7 @@ def test_a_site_outage_is_one_message_naming_what_failed_with_it(monitor):
     assert message.startswith("Xcelsior DOWN: Homepage and status report\n")
     assert "Also failing, same cause: GPU inventory and pricing pages, Sign-in" in message
     # Grandchildren under a down child are not announced on their own either.
-    assert "What: Plan, read back" not in message
+    assert "What: Plan, place, read back" not in message
     (recovered,) = [monitor.run(outcomes(), at(20)), monitor.run(outcomes(), at(30))][1]
     assert recovered.startswith("Xcelsior RECOVERED: Homepage and status report")
     assert "Sign-in" not in recovered
@@ -334,15 +347,15 @@ def test_when_the_parent_recovers_a_child_still_failing_is_announced(monitor):
     both = outcomes(login="unexpected", billing="unexpected")
     monitor.run(both, at(0))
     (first,) = monitor.run(both, at(10))
-    assert "Also failing, same cause: Wallet, history and quotes" in first
+    assert "Also failing, same cause: Wallet, ledger, invoices and quotes" in first
     monitor.run(outcomes(billing="unexpected"), at(20))
     (second,) = monitor.run(outcomes(billing="unexpected"), at(30))
-    assert "Xcelsior DOWN: Wallet, history and quotes" in second
+    assert "Xcelsior DOWN: Wallet, ledger, invoices and quotes" in second
     assert "Xcelsior RECOVERED: Sign-in" in second
     # And it recovers in its own message later.
     monitor.run(outcomes(), at(40))
     (third,) = monitor.run(outcomes(), at(50))
-    assert third.startswith("Xcelsior RECOVERED: Wallet, history and quotes")
+    assert third.startswith("Xcelsior RECOVERED: Wallet, ledger, invoices and quotes")
 
 
 def test_unrelated_checks_going_down_together_share_one_message(monitor):
@@ -383,7 +396,7 @@ def test_during_the_soak_alerts_are_recorded_not_sent(monitor):
     assert monitor.run(outcomes(jobs="unexpected"), at(10, DURING_SOAK)) == []
     held = monitor.saved()["soak"]["would_have_sent"]
     assert len(held) == 1 and held[0]["text"].startswith(
-        "Xcelsior DOWN [soak]: Plan, read back and cancel a launch"
+        "Xcelsior DOWN [soak]: Plan, place, read back and cancel a launch"
     )
     assert "Would have alerted (soak)" in monitor.summary.read_text(encoding="utf-8")
 
@@ -431,7 +444,9 @@ def test_the_digest_comes_once_a_day_and_only_with_something_in_it(monitor):
     monitor.run(outcomes(mcp="unexpected"), day.format("11:00"))
     monitor.run(outcomes(), day.format("12:50"))
     (digest,) = monitor.run(outcomes(), day.format("13:00"))
-    assert digest.startswith("Xcelsior synthetic monitor, daily digest (4 runs in 24 h)")
+    assert digest.startswith(
+        "Xcelsior synthetic monitor (vital lane), daily digest (4 runs in 24 h)"
+    )
     assert (
         "Failed then passed again (below the alert threshold): MCP endpoint and tool calls x1"
         in digest
@@ -449,10 +464,10 @@ def test_the_digest_lists_what_the_soak_held_back(monitor):
     monitor.run(outcomes(jobs="unexpected"), "2026-12-07T10:00:00Z")
     monitor.run(outcomes(jobs="unexpected"), "2026-12-07T10:10:00Z")
     (digest,) = monitor.run(outcomes(jobs="unexpected"), "2026-12-07T13:00:00Z")
-    assert "Still down (already alerted): Plan, read back and cancel a launch" in digest
+    assert "Still down (already alerted): Plan, place, read back and cancel a launch" in digest
     assert "1 would-be alert(s)" in digest
     assert (
-        "- 2026-12-07 10:10 UTC: Xcelsior DOWN [soak]: Plan, read back and cancel a launch"
+        "- 2026-12-07 10:10 UTC: Xcelsior DOWN [soak]: Plan, place, read back and cancel a launch"
         in digest
     )
 
@@ -574,3 +589,303 @@ def test_the_soak_end_and_thresholds_are_what_the_readme_promises():
     assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", CONFIG["soak_until"])
     readme = (ROOT / "api/synthetic/README.md").read_text(encoding="utf-8")
     assert CONFIG["soak_until"][:10] in readme
+
+
+# ── Lanes, severity, runbooks ────────────────────────────────────────
+
+
+def _sweep_lane_check(severity: str) -> str:
+    return next(
+        c for c, e in CONFIG["checks"].items() if e["lane"] == "sweep" and e["severity"] == severity
+    )
+
+
+def test_a_lane_alerts_only_on_its_own_checks(monitor):
+    sweep = _sweep_lane_check("critical")
+    assert monitor.run(outcomes(**{sweep: "unexpected"}), at(0)) == []
+    assert monitor.run(outcomes(**{sweep: "unexpected"}), at(10)) == []
+    monitor.state.unlink()  # each lane keeps its own state
+    assert monitor.run(outcomes(**{sweep: "unexpected"}), at(15), lane="sweep") == []
+    (message,) = monitor.run(outcomes(**{sweep: "unexpected"}), at(30), lane="sweep")
+    assert message.startswith(f"Xcelsior DOWN: {CONFIG['checks'][sweep]['title']}")
+
+
+def test_a_failure_under_the_other_lanes_parent_is_explained_not_sent(monitor):
+    child = next(
+        c for c, e in CONFIG["checks"].items() if e["lane"] == "sweep" and e["parent"] == "login"
+    )
+    for minute in (0, 15, 30):
+        sent = monitor.run(
+            outcomes(login="unexpected", **{child: "unexpected"}), at(minute), lane="sweep"
+        )
+        assert sent == [], "login belongs to the vital lane, which alerts on it"
+
+
+def test_a_warning_check_never_pages_but_is_listed_in_the_digest(monitor):
+    warning = _sweep_lane_check("warning")
+    for minute in (0, 15, 30, 45):
+        assert monitor.run(outcomes(**{warning: "unexpected"}), at(minute), lane="sweep") == []
+    (digest,) = monitor.run(
+        outcomes(**{warning: "unexpected"}), "2027-01-04T13:05:00Z", lane="sweep"
+    )
+    assert digest.startswith("Xcelsior synthetic monitor (sweep lane), daily digest")
+    assert f"Open warnings (not paged" in digest
+    assert CONFIG["checks"][warning]["title"] in digest
+
+
+def test_every_down_message_links_the_checks_runbook(monitor):
+    monitor.run(outcomes(billing="unexpected"), at(0))
+    (message,) = monitor.run(outcomes(billing="unexpected"), at(10))
+    assert f"Runbook: {CONFIG['runbook_url']}#billing" in message
+
+
+def test_every_check_has_a_lane_a_severity_and_a_runbook_section():
+    runbook = (ROOT / "api/synthetic/RUNBOOK.md").read_text(encoding="utf-8")
+    # The anchors GitHub gives the headings: lower case, punctuation dropped,
+    # spaces to hyphens.
+    anchors = {
+        re.sub(r"[^a-z0-9 -]", "", heading.strip().lower()).replace(" ", "-")
+        for heading in re.findall(r"^## (.+)$", runbook, re.M)
+    }
+    for cid, entry in CONFIG["checks"].items():
+        assert entry.get("lane") in alerts.LANES, cid
+        assert entry.get("severity") in ("critical", "warning"), cid
+        if entry.get("drill"):
+            continue
+        assert cid in anchors, f"api/synthetic/RUNBOOK.md has no section for {cid}"
+    assert "the-monitor-itself" in anchors
+    # A check's parent must run in its lane, or nothing explains its failures.
+    config = (ROOT / "api/synthetic/playwright.config.ts").read_text(encoding="utf-8")
+    sweep_match = re.search(r'name: "sweep", testMatch: /\(([^)]*)\)', config).group(1).split("|")
+    for cid, entry in CONFIG["checks"].items():
+        if entry["lane"] == "sweep" and entry["parent"] == "site":
+            assert "site" in sweep_match, "the sweep lane must run the site check it depends on"
+
+
+def test_every_check_file_runs_in_its_own_lane_and_nothing_runs_unconfigured():
+    # A check file no project matches never runs; a check run by the wrong
+    # lane's workflow is never alerted on (a lane alerts on its own checks).
+    config = (ROOT / "api/synthetic/playwright.config.ts").read_text(encoding="utf-8")
+    projects = {
+        name: re.compile(pattern)
+        for name, pattern in re.findall(r'name: "([a-z-]+)",\s*testMatch:\s*/(.+?)/,', config, re.S)
+    }
+    lanes = {"vital": ("outside", "login", "console"), "sweep": ("sweep", "login", "sweep-console")}
+    assert set(projects) == {"outside", "login", "console", "sweep", "sweep-console", "gate-sweep"}
+    # The deploy gate runs the vital lane and the sweep's critical checks.
+    gate = {f"{cid}.spec.ts" for cid, c in CONFIG["checks"].items() if c["lane"] == "sweep"}
+    critical = {f for f in gate if CONFIG["checks"][f.split(".")[0]]["severity"] == "critical"}
+    assert {f for f in gate if projects["gate-sweep"].search(f)} == critical
+    files = sorted(p.name for p in (ROOT / "api/synthetic/checks").glob("*.ts"))
+    for name in files:
+        cid = name.split(".", 1)[0]
+        matched = {project for project, pattern in projects.items() if pattern.search(name)}
+        assert matched, f"checks/{name} is matched by no project, so it never runs"
+        assert cid in CONFIG["checks"], f"checks/{name} has no entry in alerting.json"
+        lane = CONFIG["checks"][cid]["lane"]
+        assert matched & set(
+            lanes[lane]
+        ), f"checks/{name} is in the {lane} lane but no {lane} project runs it"
+    for cid in CONFIG["checks"]:
+        assert any(
+            f.split(".", 1)[0] == cid for f in files
+        ), f"alerting.json names {cid}, which has no file"
+
+
+# ── The alert ledger ─────────────────────────────────────────────────
+
+
+@contextmanager
+def ledger(monkeypatch: pytest.MonkeyPatch, status: int = 200):
+    """A local stand-in for POST /api/ops/synthetic/episodes."""
+    received: list[dict] = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):  # noqa: N802 - http.server API
+            assert self.headers["Authorization"] == "Bearer ingest-secret"
+            received.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+            self.send_response(status)
+            self.send_header("Content-Length", "2")
+            self.end_headers()
+            self.wfile.write(b"{}")
+
+        def log_message(self, *args):
+            pass
+
+    http = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=http.serve_forever, daemon=True).start()
+    monkeypatch.setenv("XCELSIOR_SYNTHETIC_INGEST_URL", f"http://127.0.0.1:{http.server_port}/x")
+    monkeypatch.setenv("XCELSIOR_SYNTHETIC_INGEST_TOKEN", "ingest-secret")
+    try:
+        yield received
+    finally:
+        http.shutdown()
+        http.server_close()
+
+
+def test_every_run_records_the_whole_lane_in_the_ledger(monitor, monkeypatch):
+    with ledger(monkeypatch) as received:
+        monitor.run(outcomes(login="unexpected", console="unexpected"), at(0))
+        monitor.run(outcomes(login="unexpected", console="unexpected"), at(10), login="refused 401")
+    first, second = received
+    assert first["lane"] == "vital" and first["run_url"] == RUN_URL
+    names = {c["check"] for c in second["checks"]}
+    assert {c for c, e in CONFIG["checks"].items() if e["lane"] == "vital"} <= names
+    assert not names & {c for c, e in CONFIG["checks"].items() if e["lane"] == "sweep"}
+    assert "monitor-vital" in names
+    by = {c["check"]: c for c in second["checks"]}
+    assert by["login"]["status"] == "down" and by["login"]["since"] == at(0)
+    assert "refused 401" in by["login"]["detail"]
+    assert by["console"]["parent_down"] == "login", "a child is recorded as explained by its parent"
+    assert by["billing"] == by["billing"] | {"status": "up", "since": None, "detail": ""}
+    assert by["login"]["runbook"].endswith("#login")
+
+
+def test_a_ledger_that_refuses_never_stops_the_alert(monitor, monkeypatch, capsys):
+    with ledger(monkeypatch, status=503):
+        monitor.run(outcomes(billing="unexpected"), at(0))
+        (message,) = monitor.run(outcomes(billing="unexpected"), at(10))
+    assert "Wallet" in message
+    assert "ledger: refused (HTTP 503)" in capsys.readouterr().err
+    assert "alert ledger was not updated" in monitor.summary.read_text(encoding="utf-8")
+
+
+# ── Public output ────────────────────────────────────────────────────
+
+
+def test_the_public_summary_and_log_name_checks_but_never_what_failed(monitor, capsys):
+    secret = "cust-4242 balance 23.90 body excerpt"
+    monitor.run(outcomes(billing="unexpected"), at(0), billing=secret)
+    (message,) = monitor.run(outcomes(billing="unexpected"), at(10), billing=secret)
+    assert secret in message, "the private alert says what was observed"
+    out = capsys.readouterr().out
+    summary = monitor.summary.read_text(encoding="utf-8")
+    assert secret not in out and secret not in summary
+    assert "Xcelsior DOWN: Wallet, ledger, invoices and quotes" in out
+    assert (
+        "| Wallet, ledger, invoices and quotes (`billing`) | critical | fail | down | 2 |"
+        in summary
+    )
+
+
+def test_the_public_summary_during_the_soak_names_held_alerts_only(monitor):
+    secret = "excerpt 9191"
+    for minute in (0, 10):
+        monitor.run(outcomes(jobs="unexpected"), at(minute, DURING_SOAK), jobs=secret)
+    summary = monitor.summary.read_text(encoding="utf-8")
+    assert "- DOWN: Plan, place, read back and cancel a launch" in summary
+    assert secret not in summary
+
+
+def test_the_deploy_gate_reports_warnings_without_failing_the_deploy(tmp_path, monkeypatch, capsys):
+    mon = Monitor(tmp_path, monkeypatch)
+    warning = _sweep_lane_check("warning")
+    with telegram(mon, monkeypatch):
+        assert _gate(tmp_path, outcomes(**{warning: "unexpected"})) == 0
+    (message,) = mon.sent
+    assert message.startswith("Xcelsior deploy [post-deploy smoke] passed, with warnings:")
+    assert CONFIG["checks"][warning]["title"] in message
+
+
+# ── A known failure never hides a new one ────────────────────────────
+
+PRIVACY = "customer GET /api/privacy/consent/{entity_id} → 200: refused before (403), now answers"
+ADMIN = "customer GET /api/admin/overview → 200: a admin route answered a customer"
+
+
+def _sweep(monitor, minutes: int, *found: str) -> list[str]:
+    return monitor.run(
+        outcomes(exposure="unexpected"),
+        at(minutes),
+        lane="sweep",
+        problems={"exposure": list(found)},
+    )
+
+
+def test_a_down_check_that_finds_a_new_problem_sends_worse_naming_only_it(monitor):
+    _sweep(monitor, 0, PRIVACY)
+    (down,) = _sweep(monitor, 15, PRIVACY)
+    assert down.startswith("Xcelsior DOWN")
+    assert _sweep(monitor, 30, PRIVACY) == []
+    # One run with a new hole is a blip; two in a row is news.
+    assert _sweep(monitor, 45, PRIVACY, ADMIN) == []
+    (worse,) = _sweep(monitor, 60, PRIVACY, ADMIN)
+    assert worse.startswith("Xcelsior WORSE: Every route refuses who it must")
+    assert f"New: {ADMIN}" in worse
+    assert PRIVACY not in worse
+    assert f"Runbook: {CONFIG['runbook_url']}#exposure" in worse
+    assert _sweep(monitor, 75, PRIVACY, ADMIN) == []
+
+
+def test_a_new_problem_seen_once_is_forgotten(monitor):
+    _sweep(monitor, 0, PRIVACY)
+    _sweep(monitor, 15, PRIVACY)
+    assert _sweep(monitor, 30, PRIVACY, ADMIN) == []
+    assert _sweep(monitor, 45, PRIVACY) == []
+    assert _sweep(monitor, 60, PRIVACY, ADMIN) == []  # the count started again
+
+
+def test_timings_and_ids_do_not_make_a_problem_new(monitor):
+    slow = "GET /api/status took {} ms (budget 3000 ms), request {}"
+    for minutes, ms in ((0, 3512), (10, 3720), (20, 4100), (30, 3980)):
+        sent = monitor.run(
+            outcomes(latency="unexpected", site="expected", billing="unexpected"),
+            at(minutes),
+            problems={"billing": [slow.format(ms, f"{ms:x}aa11bb22cc33")]},
+        )
+        assert not any(m.startswith("Xcelsior WORSE") for m in sent)
+
+
+def test_a_known_problem_that_went_away_is_news_when_it_returns(monitor):
+    _sweep(monitor, 0, PRIVACY, ADMIN)
+    _sweep(monitor, 15, PRIVACY, ADMIN)
+    for minutes in (30, 45):  # the admin route is fixed; the check stays down
+        assert _sweep(monitor, minutes, PRIVACY) == []
+    assert _sweep(monitor, 60, PRIVACY, ADMIN) == []
+    (worse,) = _sweep(monitor, 75, PRIVACY, ADMIN)
+    assert f"New: {ADMIN}" in worse
+
+
+def test_a_check_down_before_this_rule_takes_what_it_fails_on_now_as_known(monitor):
+    _sweep(monitor, 0, PRIVACY)
+    _sweep(monitor, 15, PRIVACY)
+    state = monitor.saved()
+    for key in ("problems", "new_problems", "gone_problems"):
+        state["checks"]["exposure"].pop(key)
+    monitor.state.write_text(json.dumps(state), encoding="utf-8")
+    for minutes in (30, 45, 60):
+        assert _sweep(monitor, minutes, PRIVACY, ADMIN) == []
+
+
+def test_a_test_with_no_named_problems_counts_as_one_by_its_title(monitor):
+    monitor.run(outcomes(billing="unexpected"), at(0))
+    monitor.run(outcomes(billing="unexpected"), at(10))
+    result = alerts.check_results(report(outcomes(billing="unexpected")))["billing"]
+    assert result.problems == ["billing works"]
+
+
+def test_a_warning_check_getting_worse_is_recorded_not_sent(monitor):
+    def pages(minutes: int, *found: str) -> list[str]:
+        return monitor.run(
+            outcomes(pages="unexpected"), at(minutes), lane="sweep", problems={"pages": list(found)}
+        )
+
+    for minutes in (0, 15, 30, 45):
+        assert (
+            pages(minutes, "/about answered 500", *(["/blog answered 500"] if minutes > 15 else []))
+            == []
+        )
+    assert "/blog answered 500" in monitor.saved()["checks"]["pages"]["problems"]
+
+
+def test_no_worse_under_a_down_parent(monitor):
+    for minutes in (0, 15):
+        _sweep(monitor, minutes, PRIVACY)
+    for minutes in (30, 45, 60):
+        sent = monitor.run(
+            outcomes(site="unexpected", exposure="unexpected"),
+            at(minutes),
+            lane="sweep",
+            problems={"exposure": [PRIVACY, ADMIN]},
+        )
+        assert not any(m.startswith("Xcelsior WORSE") for m in sent)

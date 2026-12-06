@@ -33,7 +33,13 @@ export default defineConfig({
   retries: 1,
   timeout: 60_000,
   expect: { timeout: 15_000 },
-  reporter: [["list"], ["json", { outputFile: `${settings.outputDir}/report.json` }]],
+  // The repository is public, and so are its Actions logs: in CI the console
+  // gets check names and outcomes only (lib/terse-reporter.ts). What failed and
+  // why goes to Telegram and the alert ledger, which are private.
+  reporter: [
+    process.env.CI ? ["./lib/terse-reporter.ts"] : ["list"],
+    ["json", { outputFile: `${settings.outputDir}/report.json` }],
+  ],
   use: {
     baseURL: settings.baseUrl,
     screenshot: "only-on-failure",
@@ -43,10 +49,17 @@ export default defineConfig({
     video: "off",
     extraHTTPHeaders: { "X-Xcelsior-Synthetic": "1" },
   },
+  // Two lanes, picked with --project. The vital lane (every ten minutes) is
+  // `outside` and `console`; the sweep lane (every fifteen) is `sweep` and
+  // `sweep-console`. The sweep runs `site` too, so that a site outage explains
+  // its failures instead of alerting under each. The deploy gate picks its
+  // own set (below); a run with no --project runs everything, the gate's
+  // exposure and payments twice.
   projects: [
     {
       name: "outside",
-      testMatch: /(site|tls|inventory|serverless|boundaries|jobs|billing|mcp|drill)\.spec\.ts/,
+      testMatch:
+        /(site|tls|security|inventory|signup|latency|session|jobs|billing|credentials|mcp|serverless|boundaries|drill)\.spec\.ts/,
       use: desktop,
     },
     { name: "login", testMatch: /login\.setup\.ts/, use: desktop },
@@ -56,5 +69,22 @@ export default defineConfig({
       dependencies: ["login"],
       use: { ...desktop, storageState: SESSION_FILE },
     },
+    // No whole-test retry in the sweep: its tests make hundreds of calls each,
+    // and a retry doubled the lane to fifteen minutes on 2026-12-06. Each call
+    // that fails is asked again on its own instead (lib/sweep.ts `call`), and
+    // the alerting still needs consecutive failing runs.
+    { name: "sweep", testMatch: /(site|exposure|payments|api|pages|hardening)\.spec\.ts/, retries: 0, use: desktop },
+    {
+      name: "sweep-console",
+      testMatch: /dashboard\.spec\.ts/,
+      dependencies: ["login"],
+      retries: 0,
+      use: { ...desktop, storageState: SESSION_FILE },
+    },
+    // The deploy gate (api/scripts/deploy.sh) runs the vital lane and these:
+    // the sweep's critical checks, so a deploy that opens a route or breaks a
+    // payment webhook fails before anyone relies on it. The sweep's warnings
+    // (every page, every route's health) are left to the sweep lane.
+    { name: "gate-sweep", testMatch: /(exposure|payments)\.spec\.ts/, retries: 0, use: desktop },
   ],
 });
