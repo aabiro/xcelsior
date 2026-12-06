@@ -86,12 +86,21 @@ async function cachedLogin(anon: APIRequestContext): Promise<Cached> {
 export const test = base.extend<object, { session: Session }>({
   session: [
     async ({ playwright }, use) => {
-      const anon = await playwright.request.newContext({
-        baseURL: settings.baseUrl,
-        userAgent: USER_AGENT,
-        extraHTTPHeaders: { "X-Xcelsior-Synthetic": "1" },
-      });
-      const { token, user } = await cachedLogin(anon);
+      const stranger = () =>
+        playwright.request.newContext({
+          baseURL: settings.baseUrl,
+          userAgent: USER_AGENT,
+          extraHTTPHeaders: { "X-Xcelsior-Synthetic": "1" },
+        });
+      // Signing in through `anon` left the login's session cookie in its jar,
+      // so on a fresh runner the "stranger" was the test account. A worker
+      // restarted after any failure reuses the cached token, skips the login,
+      // and its `anon` really is anonymous, so the same check answered
+      // differently within one run (the serverless catalog went 401 behind
+      // every real failure earlier in the run). The login gets its own context.
+      const signIn = await stranger();
+      const { token, user } = await cachedLogin(signIn).finally(() => signIn.dispose());
+      const anon = await stranger();
       const api = await playwright.request.newContext({
         baseURL: settings.baseUrl,
         userAgent: USER_AGENT,
