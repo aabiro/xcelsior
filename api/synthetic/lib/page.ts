@@ -1,4 +1,5 @@
 import { expect, type Page } from "@playwright/test";
+import { expectNone } from "./problems";
 
 /**
  * What a page did wrong while it loaded. Same signals as the e2e-prod
@@ -67,6 +68,7 @@ export async function brokenText(page: Page): Promise<string[]> {
     const bad: string[] = [];
     const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
     const KEY = /^[a-z][a-z0-9_]*(\.[a-z0-9_]+){2,}$/; // dashboard.billing.title
+    const HOST = /\.(ca|com|io|ai|dev|org|net|app|sh|co)$/; // docs.xcelsior.ca is a name, not a key
     for (let n = walker.nextNode(); n; n = walker.nextNode()) {
       const el = n.parentElement;
       if (!el || el.closest("script,style,code,pre,[aria-hidden=true]")) continue;
@@ -74,7 +76,7 @@ export async function brokenText(page: Page): Promise<string[]> {
       if (style.display === "none" || style.visibility === "hidden") continue;
       const text = (n.textContent ?? "").trim();
       if (!text) continue;
-      if (/\bundefined\b|\bNaN\b|\[object Object\]|Invalid Date/.test(text) || KEY.test(text)) {
+      if (/\bundefined\b|\bNaN\b|\[object Object\]|Invalid Date/.test(text) || (KEY.test(text) && !HOST.test(text))) {
         bad.push(text.slice(0, 120));
       }
     }
@@ -82,19 +84,37 @@ export async function brokenText(page: Page): Promise<string[]> {
   });
 }
 
+/**
+ * What counts as a page's heading. h3 too: a page that is one card or dialog
+ * (the launch form at /dashboard/instances/new) titles it with CardTitle, an h3.
+ */
+const HEADINGS = "h1:visible, h2:visible, h3:visible";
+
 /** The app's error boundaries, as their headings read. */
 const ERROR_BOUNDARY = /^(Dashboard Error|Something went wrong)$/;
 
 /** Assert the page is a real page: a heading, no error boundary, no broken text, no crashes. */
 export async function expectHealthyPage(page: Page, f: Findings, label: string): Promise<void> {
+  expectNone(await pageProblems(page, f, label), `${label} is not a working page`);
+}
+
+/**
+ * What is wrong with the page as loaded: the error boundary, no heading, an
+ * uncaught error, a same-origin request that failed, a CSP violation, or text
+ * that means it rendered wrong. Returned rather than asserted, so a sweep over
+ * many pages reports every broken page, not only the first.
+ */
+export async function pageProblems(page: Page, f: Findings, label: string): Promise<string[]> {
   await collectCsp(page, f);
-  const boundary = page.getByRole("heading", { name: ERROR_BOUNDARY });
-  expect(await boundary.count(), `${label} shows the error boundary instead of the page`).toBe(0);
-  await expect(page.locator("h1, h2").first(), `${label} rendered no heading`).toBeVisible();
-  expect(f.pageErrors, `${label}: uncaught page errors`).toEqual([]);
-  expect(f.failedRequests, `${label}: same-origin requests that failed`).toEqual([]);
-  expect(f.cspViolations, `${label}: CSP violations`).toEqual([]);
-  expect(await brokenText(page), `${label}: text that means it rendered wrong`).toEqual([]);
+  const out: string[] = [];
+  if (await page.getByRole("heading", { name: ERROR_BOUNDARY }).count()) out.push(`${label} shows the error boundary`);
+  if (!(await page.locator(HEADINGS).first().isVisible().catch(() => false))) out.push(`${label} rendered no heading`);
+  if (f.pageErrors.length) out.push(`${label}: page error ${f.pageErrors[0]}`);
+  if (f.failedRequests.length) out.push(`${label}: failed requests ${f.failedRequests.slice(0, 3).join(", ")}`);
+  if (f.cspViolations.length) out.push(`${label}: CSP ${f.cspViolations.slice(0, 2).join(", ")}`);
+  const broken = await brokenText(page).catch(() => [] as string[]);
+  if (broken.length) out.push(`${label}: broken text "${broken[0]}"`);
+  return out;
 }
 
 /** Load a page the way a person does: the document, then the client fetches that fill it. */
@@ -102,7 +122,7 @@ export async function open(page: Page, path: string): Promise<number> {
   // Not "networkidle": the dashboard keeps an event stream open, so the network
   // is never idle. Load, then a heading, then a short settle for client data.
   const response = await page.goto(path, { waitUntil: "load" });
-  await page.locator("h1, h2").first().waitFor({ state: "visible", timeout: 20_000 }).catch(() => {});
+  await page.locator(HEADINGS).first().waitFor({ state: "visible", timeout: 20_000 }).catch(() => {});
   await page.waitForTimeout(2_500);
   return response?.status() ?? 0;
 }

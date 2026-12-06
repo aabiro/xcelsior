@@ -84,8 +84,8 @@ def test_a_passing_suite_lets_the_deploy_finish(tmp_path):
     run = _gate(tmp_path, "pass")
     assert run.returncode == 0, run.stdout + run.stderr
     assert (
-        "ran: playwright test with audit@example.test/from-audit-file at https://xcelsior.ca"
-        in run.stdout
+        "ran: playwright test --project=outside --project=console --project=gate-sweep"
+        " with audit@example.test/from-audit-file at https://xcelsior.ca" in run.stdout
     )
     assert "ok: Post-deploy synthetic gate passed" in run.stdout
     assert "deploy continued" in run.stdout

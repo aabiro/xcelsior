@@ -2,7 +2,7 @@
 
 _Regenerated 2026-12-06 by `scripts/regenerate_untested_endpoints.py`: a route/CLI command counts as covered when **either** its path (prefix before `{…}`) **or** its handler function name appears anywhere under `tests/`._ CLI commands require a `test_cmd_*` smoke test in `tests/test_cli*.py`._
 
-**12 of 600 routes (2%)** and **0 of 46 CLI commands** (0%) have no test signal.
+**12 of 601 routes (1%)** and **0 of 46 CLI commands** (0%) have no test signal.
 
 Workflow per item: write a `TestClient` (or CLI) test → if it works, tick the box; if it 500s/throws, fix-or-delete then tick. Caveat: a few may be exercised transitively; confirm with the test.
 
@@ -69,6 +69,7 @@ Workflow per item: write a `TestClient` (or CLI) test → if it works, tick the 
 - [x] `POST /api/admin/users/{email}/unsuspend` — `api_admin_unsuspend_user`  ✓ test_admin_endpoints_coverage.py
 - [x] `GET /api/admin/verification-queue` — `api_admin_verification_queue`  ✓ test_admin_endpoints_coverage.py
 - [x] `POST /api/admin/web-push/test-notification` — `api_admin_web_push_test_notification`
+- [x] `POST /api/ops/synthetic/episodes` — `api_ops_synthetic_episodes`
 
 ### `routes/agent.py` (0 untested)
 - [x] `POST /agent/benchmark` — `api_agent_benchmark`

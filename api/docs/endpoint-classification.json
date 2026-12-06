@@ -1907,6 +1907,10 @@
     "class": "internal",
     "notes": "issues or revokes credentials (agent keys, API keys, OAuth clients, Quick Connect). A tool that mints its own credential can widen its own scopes"
   },
+  "POST /api/ops/synthetic/episodes": {
+    "class": "internal",
+    "notes": "The synthetic monitor's own ingest for the alert ledger, authenticated by XCELSIOR_SYNTHETIC_INGEST_TOKEN; never an agent tool."
+  },
   "POST /api/pricing/estimate": {
     "class": "covered",
     "notes": "MCP server calls this path"

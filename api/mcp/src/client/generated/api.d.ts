@@ -3867,6 +3867,63 @@ export interface components {
             /** Signature */
             signature: string;
         };
+        /** SyntheticCheckState */
+        SyntheticCheckState: {
+            /** Check */
+            check: string;
+            /**
+             * Title
+             * @default
+             */
+            title: string;
+            /**
+             * Severity
+             * @default critical
+             * @enum {string}
+             */
+            severity: "critical" | "warning";
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "down" | "up";
+            /** Since */
+            since?: string | null;
+            /**
+             * Detail
+             * @default
+             */
+            detail: string;
+            /** Parent Down */
+            parent_down?: string | null;
+            /**
+             * Runbook
+             * @default
+             */
+            runbook: string;
+        };
+        /** SyntheticEpisodes */
+        SyntheticEpisodes: {
+            /**
+             * Lane
+             * @enum {string}
+             */
+            lane: "vital" | "sweep";
+            /** Observed At */
+            observed_at: string;
+            /**
+             * Run Url
+             * @default
+             */
+            run_url: string;
+            /**
+             * Soak
+             * @default false
+             */
+            soak: boolean;
+            /** Checks */
+            checks?: components["schemas"]["SyntheticCheckState"][];
+        };
         /** TelemetryPayload */
         TelemetryPayload: {
             /** Host Id */

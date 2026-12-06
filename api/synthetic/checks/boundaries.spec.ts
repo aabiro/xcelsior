@@ -8,6 +8,7 @@
  * held; this keeps it holding.
  */
 import { test, expect, json } from "../lib/api";
+import { expectNone } from "../lib/problems";
 
 const b64 = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
 const PROTECTED = ["/instances", "/api/v2/serverless/endpoints", "/api/agent-keys"];
@@ -24,7 +25,7 @@ test("bad, forged, unsigned and tampered tokens are all refused with 401", async
       if (res.status() !== 401) wrong.push(`${name} ${path} → ${res.status()}`);
     }
   }
-  expect(wrong, "tokens that were not refused with 401").toEqual([]);
+  expectNone(wrong, "tokens that were not refused with 401");
 });
 
 test("another customer's wallet is refused", async ({ session }) => {

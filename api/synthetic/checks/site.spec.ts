@@ -7,6 +7,7 @@
 import { test, expect, json } from "../lib/api";
 import { expectHealthyPage, open, watch } from "../lib/page";
 import { settings } from "../lib/env";
+import { expectNone } from "../lib/problems";
 
 test("the homepage renders as a page, not an error", async ({ page }) => {
   const findings = await watch(page, settings.baseUrl);
@@ -26,7 +27,7 @@ test("the status report says every required service is operational", async ({ re
   );
   expect(Array.isArray(body.services) && body.services.length, "status lists no services").toBeTruthy();
   const down = body.services.filter((s) => s.required && s.state !== "operational").map((s) => `${s.name}: ${s.state}`);
-  expect(down, `required services not operational (verdict ${body.verdict})`).toEqual([]);
+  expectNone(down, `required services not operational (verdict ${body.verdict})`);
 });
 
 test("the API answers its liveness probe", async ({ request }) => {

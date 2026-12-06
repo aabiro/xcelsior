@@ -7,7 +7,10 @@ when it started firing until it stopped:
 * the bg worker's ``ops_alert_ledger`` task copies Alertmanager's alerts into
   it every minute (``sync_alertmanager``);
 * the scheduler records its own HOST DOWN / RECOVERED and JOB FAILED messages,
-  which never pass through Alertmanager (``record_scheduler_alert``).
+  which never pass through Alertmanager (``record_scheduler_alert``);
+* the synthetic monitor publishes every check's state after each run
+  (``record_synthetic_episodes``, migration 178), warnings included, so an
+  outage it found is a row here as well as a Telegram message.
 
 A row is ``untriaged`` until someone records what it was:
 
@@ -260,6 +263,84 @@ def end_scheduler_alert(conn, *, kind: str, subject: str, ended_at: datetime) ->
         ).rowcount
         or 0
     )
+
+
+def record_synthetic_episodes(conn, report: Mapping[str, Any], now: datetime) -> dict[str, int]:
+    """Make the ledger's rows for one monitor lane match the lane's state at `now`.
+
+    ``report`` is what ``api/scripts/synthetic_alerts.py`` sends after every run:
+    each check of the lane with ``status`` (``down`` or ``up``), when it went
+    down, what was observed, and ``parent_down`` when a parent check being down
+    explains it. Each down check's episode is opened or refreshed (its start is
+    the first failed run, so one outage stays one row); one under a parent that
+    is down is marked ``explained`` by the parent's row, as Alertmanager's
+    inhibitions are, and only while no person has triaged it; every check the
+    report lists as up has its open episode ended. Checks the report does not
+    list are left alone: the other lane reports those.
+    """
+    lane = str(report.get("lane") or "")
+    checks = list(report.get("checks") or [])
+    labels_common = {"lane": lane, "soak": "true" if report.get("soak") else "false"}
+    ids: dict[str, str] = {}
+    opened = ended = 0
+    for check in checks:
+        name = str(check["check"])
+        if check.get("status") != "down":
+            continue
+        started = _time(str(check.get("since") or report.get("observed_at") or now.isoformat()))
+        ids[name] = _upsert(
+            conn,
+            "synthetic",
+            {
+                "fingerprint": name,
+                "alertname": f"Synthetic: {check.get('title') or name}",
+                "severity": str(check.get("severity") or "critical"),
+                "labels": {
+                    **labels_common,
+                    "check": name,
+                    "runbook": str(check.get("runbook") or ""),
+                    "run_url": str(report.get("run_url") or ""),
+                },
+                "summary": f"{check.get('title') or name} failed on consecutive monitor runs",
+                "description": str(check.get("detail") or "")[:4000],
+                "started_at": started,
+            },
+            now,
+        )
+        opened += 1
+    for check in checks:
+        name = str(check["check"])
+        if name not in ids:
+            continue
+        parent = str(check.get("parent_down") or "")
+        if not parent:
+            _auto_triage(conn, ids[name], "untriaged", None, None)
+            continue
+        parent_id = ids.get(parent)
+        if parent_id is None:
+            row = conn.execute(
+                "SELECT alert_id FROM ops_alerts WHERE source = 'synthetic' AND fingerprint = %s"
+                " AND ended_at IS NULL ORDER BY started_at DESC LIMIT 1",
+                (parent,),
+            ).fetchone()
+            parent_id = (
+                str(row[0] if not isinstance(row, Mapping) else row["alert_id"]) if row else None
+            )
+        _auto_triage(conn, ids[name], "explained", f"the {parent} check is down", parent_id)
+    up = [str(c["check"]) for c in checks if c.get("status") != "down"]
+    if up:
+        ended = int(
+            conn.execute(
+                """
+                UPDATE ops_alerts
+                   SET ended_at = GREATEST(%s, started_at), last_seen_at = GREATEST(last_seen_at, %s)
+                 WHERE source = 'synthetic' AND ended_at IS NULL AND fingerprint = ANY(%s)
+                """,
+                (now, now, up),
+            ).rowcount
+            or 0
+        )
+    return {"open": opened, "ended": ended}
 
 
 def _row(row: Any) -> dict[str, Any]:

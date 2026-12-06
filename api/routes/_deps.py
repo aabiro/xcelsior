@@ -226,6 +226,12 @@ PUBLIC_PATHS = {
     # paths skip the general rate limiter, so the handler applies the auth rate
     # limit itself.
     "/api/v2/privacy/unsubscribe",
+    # The synthetic monitor's check states after each run, for the alert ledger.
+    # It runs on GitHub's runners and holds no account: the handler compares
+    # the bearer with XCELSIOR_SYNTHETIC_INGEST_TOKEN in constant time, answers
+    # 401 to anything else and 503 until the token is configured, and can only
+    # open and end `synthetic` rows in `ops_alerts`.
+    "/api/ops/synthetic/episodes",
 }
 PUBLIC_PATH_PREFIXES = (
     "/api/auth/",

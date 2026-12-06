@@ -112,7 +112,9 @@ from psycopg import Connection
 # writes and placement reads. A database at 175 refuses that upsert.
 # 177 adds the alert ledger (`ops_alerts`), which the bg worker's ledger task
 # writes and the metrics collector counts. A database at 176 has no such table.
-REQUIRED_MIN_REVISION = "177"
+# 178 lets the ledger hold the synthetic monitor's rows (source `synthetic`),
+# which the API's ingest route writes. A database at 177 refuses that insert.
+REQUIRED_MIN_REVISION = "178"
 REQUIRED_MAX_REVISION: str | None = None
 
 

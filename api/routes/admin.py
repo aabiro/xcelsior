@@ -1,11 +1,13 @@
 """Routes: admin."""
 
+import hmac
+import os
 import time
 import uuid
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 from fastapi import APIRouter, HTTPException, Query, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from routes._deps import (
     _admin_flag,
@@ -2058,6 +2060,62 @@ def api_admin_ops_alert_triage(alert_id: str, body: OpsAlertTriage, request: Req
     if alert is None:
         raise HTTPException(status_code=404, detail="Alert not found")
     return {"ok": True, "alert": alert}
+
+
+class SyntheticCheckState(BaseModel):
+    check: str = Field(..., min_length=1, max_length=64, pattern=r"^[a-z0-9-]+$")
+    title: str = Field("", max_length=200)
+    severity: Literal["critical", "warning"] = "critical"
+    status: Literal["down", "up"]
+    since: str | None = Field(None, max_length=40)
+    detail: str = Field("", max_length=4000)
+    parent_down: str | None = Field(None, max_length=64)
+    runbook: str = Field("", max_length=300)
+
+
+class SyntheticEpisodes(BaseModel):
+    lane: Literal["vital", "sweep"]
+    observed_at: str = Field(..., max_length=40)
+    run_url: str = Field("", max_length=300)
+    soak: bool = False
+    checks: list[SyntheticCheckState] = Field(default_factory=list, max_length=64)
+
+
+def _require_synthetic_monitor(request: Request) -> None:
+    """Refuse anyone but the synthetic monitor.
+
+    The monitor (api/synthetic, run by GitHub Actions) holds no account, so it
+    is authenticated by its own shared secret, XCELSIOR_SYNTHETIC_INGEST_TOKEN,
+    compared in constant time. 503 until that is configured (at least 32
+    characters), 401 for any other bearer.
+    """
+    expected = os.environ.get("XCELSIOR_SYNTHETIC_INGEST_TOKEN", "").strip()
+    if len(expected) < 32:
+        raise HTTPException(status_code=503, detail="Synthetic ingest is not configured")
+    header = request.headers.get("authorization", "")
+    given = header[7:].strip() if header.lower().startswith("bearer ") else ""
+    if not hmac.compare_digest(given.encode(), expected.encode()):
+        raise HTTPException(status_code=401, detail="Not the synthetic monitor")
+
+
+@router.post("/api/ops/synthetic/episodes", tags=["Admin"])
+def api_ops_synthetic_episodes(body: SyntheticEpisodes, request: Request):
+    """Record the synthetic monitor's check states after one run in the alert ledger.
+
+    Only the monitor may call it (`_require_synthetic_monitor`).
+    """
+    _require_synthetic_monitor(request)
+    from datetime import datetime, timezone
+
+    from control_plane.db import control_plane_transaction
+    from control_plane.ops_alerts import record_synthetic_episodes
+
+    try:
+        with control_plane_transaction() as conn:
+            result = record_synthetic_episodes(conn, body.model_dump(), datetime.now(timezone.utc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=f"Unreadable time: {exc}") from None
+    return {"ok": True, **result}
 
 
 @router.post("/api/admin/reconciler/reconcile-host/{host_id}", tags=["Admin"])
