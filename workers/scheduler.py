@@ -1460,7 +1460,9 @@ def check_hosts():
     hosts = load_hosts(active_only=False)
     results = {}
     updates = []
+    deaths = []
     alerts = []
+    recoveries = []
     revivals = []
     observed: list[str] = []
     up: list[str] = []
@@ -1500,11 +1502,19 @@ def check_hosts():
             observed.append(host_id)
             if alive:
                 up.append(host_id)
+                previous_seen = current.get("last_seen")
                 current["last_seen"] = time.time()
                 # Clear any pending death timer on revival
                 _host_first_miss.pop(host_id, None)
                 if current.get("status") == "dead":
                     revivals.append((host_id, ip))
+                if current.pop("down_alerted_at", None):
+                    down_for = (
+                        now - previous_seen
+                        if isinstance(previous_seen, (int, float)) and previous_seen > 0
+                        else None
+                    )
+                    recoveries.append((host_id, ip, down_for))
                 if current.get("status") != "draining":
                     current["status"] = "active"
             else:
@@ -1521,22 +1531,38 @@ def check_hosts():
                             grace_remaining,
                         )
                 else:
-                    # Grace exhausted → mark dead and alert (once per death).
+                    # Grace exhausted → mark dead and requeue (once per death).
                     if current.get("status") != "dead":
-                        alerts.append((host_id, ip))
+                        deaths.append((host_id, ip))
                     current["status"] = "dead"
                     down[host_id] = first_miss
+                # Page a long outage, once; its recovery is paged above. An
+                # outage older than a day when first seen here (a host retired
+                # without being removed, say) is not news.
+                if current.get("status") == "dead" and not current.get("down_alerted_at"):
+                    last_seen = current.get("last_seen")
+                    since = (
+                        last_seen
+                        if isinstance(last_seen, (int, float)) and last_seen > 0
+                        else first_miss
+                    )
+                    if HOST_DOWN_ALERT_SEC <= now - since < HOST_DOWN_ALERT_MAX_AGE_SEC:
+                        current["down_alerted_at"] = now
+                        alerts.append((host_id, ip, now - since))
             _upsert_host_row(conn, current)
 
     _record_sla_liveness(observed=observed, down=down, up=up, now=now)
 
     for host_id, ip in revivals:
         log.info("HOST REVIVED %s (%s)", host_id, ip)
-    for host_id, ip in alerts:
+    for host_id, ip in deaths:
         log.warning("HOST DEAD %s (%s)", host_id, ip)
-        alert_host_dead(host_id, ip)
         # Requeue running jobs from dead host so they get rescheduled
         _requeue_dead_host_jobs(host_id, ip)
+    for host_id, ip, down_for in alerts:
+        alert_host_dead(host_id, ip, down_for)
+    for host_id, ip, down_for in recoveries:
+        alert_host_recovered(host_id, ip, down_for)
 
     return results
 
@@ -2247,7 +2273,6 @@ def update_job_status(job_id, status, host_id=None, **kwargs):
             f"Invalid status '{status}' for job {job_id} — must be one of {VALID_STATUSES}"
         )
     alert_failed = None
-    alert_completed = None
     outbox_enqueued = False
     validated_attempt_id = kwargs.pop("_attempt_id", None)
     validated_fencing_token = kwargs.pop("_fencing_token", None)
@@ -2486,11 +2511,6 @@ def update_job_status(job_id, status, host_id=None, **kwargs):
 
         if status == "failed":
             alert_failed = (job_id, j.get("name", "?"), j.get("host_id"))
-        elif status == "completed":
-            dur = None
-            if j.get("started_at") and j.get("completed_at"):
-                dur = j["completed_at"] - j["started_at"]
-            alert_completed = (job_id, j.get("name", "?"), dur)
 
     lvl = logging.WARNING if status == "failed" else logging.INFO
     log.log(
@@ -2564,6 +2584,7 @@ def update_job_status(job_id, status, host_id=None, **kwargs):
         except Exception as exc:
             log.debug("Billing/reputation skip: %s", exc)
 
+    host_fault_code = None
     if status == "failed" and j.get("host_id"):
         # Whose fault: only a host-fault failure penalises the host or counts
         # toward de-verification. This used to pass is_host_fault=True for
@@ -2575,6 +2596,7 @@ def update_job_status(job_id, status, host_id=None, **kwargs):
         is_host_fault = classify_failure(failure_code, failure_detail) == HOST
         if is_host_fault:
             record_failed_attempt(j["host_id"], job_id, failure_code, failure_detail)
+            host_fault_code = str(failure_code or "host fault")
         try:
             re_engine = get_reputation_engine()
             updated = re_engine.record_job_failure(j["host_id"], is_host_fault=is_host_fault)
@@ -2588,10 +2610,12 @@ def update_job_status(job_id, status, host_id=None, **kwargs):
         except Exception as exc:
             log.debug("Reputation penalty skip: %s", exc)
 
-    if alert_failed:
-        alert_job_failed(*alert_failed)
-    elif alert_completed:
-        alert_job_completed(*alert_completed)
+    # Only a failure on the host's side is the operator's to act on. A renter's
+    # own crash, and control-plane conditions that fail jobs everywhere at once,
+    # are not paged here (Prometheus and the synthetic monitor cover platform
+    # outages); a completed job never was an incident.
+    if alert_failed and host_fault_code:
+        alert_job_failed(*alert_failed, failure_code=host_fault_code)
 
     try:
         from routes.instances import emit_lifecycle_log
@@ -3060,28 +3084,57 @@ def alert(subject, body=None):
     return sent
 
 
-def alert_host_dead(host_id, ip):
-    """Host died. Sound the alarm."""
+# A host is paged only when it has been unreachable this long, and its
+# recovery is paged only if its outage was. Requeueing does not wait for this:
+# jobs move after HOST_DEATH_GRACE_SEC. On 2026-11-25..12-05 every agent restart
+# and short network blip became a HOST DOWN with no message when it came back.
+HOST_DOWN_ALERT_SEC = int(os.environ.get("XCELSIOR_HOST_DOWN_ALERT_SEC", "900"))
+HOST_DOWN_ALERT_MAX_AGE_SEC = 24 * 3600
+# The same host failing jobs for the same reason is one incident.
+JOB_FAILURE_ALERT_WINDOW_SEC = 6 * 3600
+_job_failure_alerted: dict[tuple[str, str], float] = {}
+
+
+def _minutes(seconds: float) -> str:
+    minutes = max(1, int(seconds // 60))
+    return f"{minutes} min" if minutes < 120 else f"{minutes / 60:.1f} h"
+
+
+def alert_host_dead(host_id, ip, down_for_sec=None):
+    """A host has been unreachable for HOST_DOWN_ALERT_SEC. Sound the alarm."""
+    since = f" for {_minutes(down_for_sec)}" if down_for_sec else ""
     alert(
         f"HOST DOWN: {host_id}",
-        f"Host {host_id} ({ip}) is not responding to ping.",
+        f"Host {host_id} ({ip}) has not reported{since}. Its running jobs were requeued.",
     )
 
 
-def alert_job_failed(job_id, job_name, host_id=None):
-    """Job failed. Notify."""
-    alert(
+def alert_host_recovered(host_id, ip, down_for_sec=None):
+    """The pair of a HOST DOWN: the host reports again."""
+    after = f" after {_minutes(down_for_sec)}" if down_for_sec else ""
+    alert(f"HOST RECOVERED: {host_id}", f"Host {host_id} ({ip}) is reporting again{after}.")
+
+
+def alert_job_failed(job_id, job_name, host_id=None, failure_code=None):
+    """A job failed for a reason on the host's side, or exhausted its failover."""
+    host = host_id or "unknown"
+    key = (str(host), str(failure_code or "failover"))
+    now = time.time()
+    last = _job_failure_alerted.get(key)
+    if last is not None and now - last < JOB_FAILURE_ALERT_WINDOW_SEC:
+        log.warning(
+            "JOB FAILED %s on %s (%s): already alerted for this host and cause",
+            job_id,
+            host,
+            key[1],
+        )
+        return []
+    _job_failure_alerted[key] = now
+    reason = f" ({failure_code})" if failure_code else ""
+    return alert(
         f"JOB FAILED: {job_name}",
-        f"Job {job_id} ({job_name}) failed on host {host_id or 'unknown'}.",
-    )
-
-
-def alert_job_completed(job_id, job_name, duration_sec=None):
-    """Job completed. Good news for once."""
-    dur = f" in {duration_sec:.1f}s" if duration_sec else ""
-    alert(
-        f"JOB COMPLETE: {job_name}",
-        f"Job {job_id} ({job_name}) completed{dur}.",
+        f"Job {job_id} ({job_name}) failed on host {host}{reason}. "
+        "Further failures on this host for the same reason in the next 6 h are not re-sent.",
     )
 
 
