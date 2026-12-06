@@ -178,6 +178,12 @@ and each one is an owner decision:
 `release.py tag platform` pushes a `v*` tag and `release.py tag mcp` an
 `mcp-v*` tag. With `PUBLISH_FROM_ACTIONS` set, either push publishes.
 
+One outward switch is set, because the owner asked for what it starts:
+
+| Variable | What it starts | Since |
+|---|---|---|
+| `SYNTHETIC_MONITOR` | `synthetic.yml` every ten minutes: the synthetic monitor signs in to production as the test account, creates and revokes a launch plan, and sends Telegram alerts (`api/synthetic/README.md`) | `enabled` since 2026-12-06 |
+
 `live-gates.yml` and `desktop-release.yml`'s build job are manual
 (`workflow_dispatch`) and stay behind the kill switch only: the first tests
 staging and refuses to run without its secrets, the second builds and uploads

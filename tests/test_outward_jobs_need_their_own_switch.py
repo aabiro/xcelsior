@@ -31,6 +31,7 @@ OUTWARD_SWITCHES = (
     "vars.PUBLISH_FROM_ACTIONS == 'enabled'",
     "vars.ORG_MIRROR_SYNC == 'enabled'",
     "vars.PROD_CONFORMANCE_PROBE == 'enabled'",
+    "vars.SYNTHETIC_MONITOR == 'enabled'",
 )
 
 #: Actions whose only purpose is to publish or release.
@@ -47,6 +48,7 @@ OUTWARD_COMMANDS = (
     "--group publish",
     "scp ",
     "gx0_conformance.py",
+    "synthetic_alerts.py",
 )
 
 #: Every outward job that exists today. The scan must find at least these, or it
@@ -59,6 +61,7 @@ KNOWN_OUTWARD = {
     ("desktop-release.yml", "release"),
     ("sync-to-org.yml", "sync"),
     ("mcp-conformance.yml", "gx0"),
+    ("synthetic.yml", "monitor"),
 }
 
 

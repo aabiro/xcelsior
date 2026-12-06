@@ -1,0 +1,21 @@
+{
+  "_about": "How synthetic check results become alerts. Read by api/scripts/synthetic_alerts.py; the rules are in api/synthetic/README.md.",
+  "fail_after_runs": 2,
+  "recover_after_runs": 2,
+  "monitor_broken_after_runs": 3,
+  "soak_until": "2026-12-13T14:00:00Z",
+  "digest_hour_utc": 13,
+  "checks": {
+    "site": { "title": "Homepage and status report", "parent": null },
+    "tls": { "title": "TLS certificates", "parent": null },
+    "inventory": { "title": "GPU inventory and pricing pages", "parent": "site" },
+    "login": { "title": "Sign-in", "parent": "site" },
+    "console": { "title": "Signed-in dashboard", "parent": "login" },
+    "jobs": { "title": "Plan, read back and cancel a launch", "parent": "login" },
+    "billing": { "title": "Wallet, history and quotes", "parent": "login" },
+    "mcp": { "title": "MCP endpoint and tool calls", "parent": "login" },
+    "serverless": { "title": "Serverless catalog and endpoints", "parent": "login" },
+    "boundaries": { "title": "Auth and permission boundaries", "parent": "login" },
+    "drill": { "title": "Alert drill (a deliberate failure)", "parent": null, "drill": true }
+  }
+}

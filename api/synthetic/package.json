@@ -1,0 +1,16 @@
+{
+  "name": "@xcelsior-gpu/synthetic-monitor",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Checks production from outside, the way a customer uses it, on a schedule",
+  "license": "BUSL-1.1",
+  "scripts": {
+    "check": "playwright test",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.59.1",
+    "@types/node": "22.15.30",
+    "typescript": "5.9.3"
+  }
+}
