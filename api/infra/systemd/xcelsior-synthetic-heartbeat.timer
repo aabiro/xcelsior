@@ -1,0 +1,10 @@
+[Unit]
+Description=Check every five minutes that the Xcelsior synthetic monitor is still running
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+Unit=xcelsior-synthetic-heartbeat.service
+
+[Install]
+WantedBy=timers.target

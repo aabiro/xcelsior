@@ -70,19 +70,37 @@ groups:
       summary: A queued job has waited more than fifteen minutes
       description: Inspect capacity, hard placement constraints, scheduler heartbeats
         and queue reasons.
+  # The open count is a backlog, not an incident: two findings from 2026-10-25
+  # kept this firing (and re-sent to the phone every 4 h) for weeks. The
+  # backlog goes to the daily digest; a finding that is new pages once.
   - alert: XcelsiorReconciliationCriticalFindings
     expr: max by (job) (xcelsior_reconciliation_critical_findings{job="xcelsior-api"}) > 0
     for: 2m
     keep_firing_for: 10m
+    labels:
+      severity: warning
+      platform: xcelsior
+      component: control-plane
+      owner: platform
+    annotations:
+      summary: Reconciliation has unresolved error or critical findings
+      description: Inspect each finding and preserve report_only repair policy; do
+        not enable automatic repair from an alert. Resolving the findings clears this.
+  - alert: XcelsiorReconciliationNewCriticalFinding
+    expr: |
+      max by (job) (xcelsior_reconciliation_critical_findings{job="xcelsior-api"})
+        > max by (job) (xcelsior_reconciliation_critical_findings{job="xcelsior-api"} offset 30m)
+    for: 5m
+    keep_firing_for: 30m
     labels:
       severity: critical
       platform: xcelsior
       component: control-plane
       owner: platform
     annotations:
-      summary: Reconciliation found an unresolved critical inconsistency
-      description: Inspect the finding and preserve report_only repair policy; do
-        not enable automatic repair from an alert.
+      summary: Reconciliation recorded a new error or critical finding
+      description: A finding opened in the last 30 minutes. Inspect it while the
+        evidence is fresh; preserve report_only repair policy.
   - alert: XcelsiorServiceHeartbeatMissing
     expr: |
       (max by (job, service) (xcelsior_service_heartbeat_fresh_replicas{job="xcelsior-api"}) == 0)
@@ -346,3 +364,42 @@ groups:
       summary: Slurm cluster {{ $labels.cluster }} presented a host key that is not the pinned one
       description: The reconciler refused the connection. Either the cluster was re-keyed (verify the new key out of band, then re-register it) or something else answered at its address. Do not re-pin from the connection itself.
       runbook_url: https://github.com/aabiro/xcelsior/blob/main/api/infra/observability/RUNBOOK.md#slurm-reconciler
+- name: xcelsior.synthetic-monitor
+  rules:
+  # Production watches the watcher. api/scripts/synthetic_heartbeat.py writes
+  # when the last scheduled run of .github/workflows/synthetic.yml succeeded and
+  # when GitHub last answered; "silent" needs a fresh answer, so a GitHub or
+  # network fault on this host is never reported as the monitor stopping.
+  - alert: XcelsiorSyntheticMonitorSilent
+    expr: |
+      (time() - xcelsior_synthetic_last_run_timestamp_seconds{job="prod-hetzner-host"} > 3600)
+      and on (job, instance)
+      (time() - xcelsior_synthetic_heartbeat_check_timestamp_seconds{job="prod-hetzner-host"} < 900)
+    for: 10m
+    labels:
+      severity: critical
+      platform: xcelsior
+      component: control-plane
+      owner: platform
+    annotations:
+      summary: The synthetic monitor has not completed a run in over an hour
+      description: Nothing is checking the site from outside. Open the "Synthetic
+        monitor" workflow on GitHub; check that Actions is enabled, that the
+        HOSTED_ACTIONS and SYNTHETIC_MONITOR variables are "enabled", and read the
+        last run's log.
+      runbook_url: https://github.com/aabiro/xcelsior/blob/main/api/synthetic/README.md#who-watches-the-watcher
+  - alert: XcelsiorSyntheticHeartbeatStale
+    expr: |
+      (time() - xcelsior_synthetic_heartbeat_check_timestamp_seconds{job="prod-hetzner-host"} > 3600)
+      or absent(xcelsior_synthetic_heartbeat_check_timestamp_seconds{job="prod-hetzner-host"})
+    for: 30m
+    labels:
+      severity: warning
+      platform: xcelsior
+      component: control-plane
+      owner: platform
+    annotations:
+      summary: The synthetic-monitor heartbeat has not reached GitHub for an hour
+      description: Check xcelsior-synthetic-heartbeat.timer and its journal on the
+        production host. While this fires, a stopped synthetic monitor would go unnoticed.
+      runbook_url: https://github.com/aabiro/xcelsior/blob/main/api/synthetic/README.md#who-watches-the-watcher

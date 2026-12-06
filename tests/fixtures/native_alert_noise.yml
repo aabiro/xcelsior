@@ -252,20 +252,20 @@ tests:
     alertname: XcelsiorReconciliationCriticalFindings
     exp_alerts:
     - exp_labels:
-        severity: critical
+        severity: warning
         platform: xcelsior
         component: control-plane
         owner: platform
         job: xcelsior-api
       exp_annotations: &id004
-        summary: Reconciliation found an unresolved critical inconsistency
-        description: Inspect the finding and preserve report_only repair policy; do not enable automatic repair
-          from an alert.
+        summary: Reconciliation has unresolved error or critical findings
+        description: Inspect each finding and preserve report_only repair policy; do not enable automatic repair
+          from an alert. Resolving the findings clears this.
   - eval_time: 8m
     alertname: XcelsiorReconciliationCriticalFindings
     exp_alerts:
     - exp_labels:
-        severity: critical
+        severity: warning
         platform: xcelsior
         component: control-plane
         owner: platform
@@ -275,7 +275,7 @@ tests:
     alertname: XcelsiorReconciliationCriticalFindings
     exp_alerts:
     - exp_labels:
-        severity: critical
+        severity: warning
         platform: xcelsior
         component: control-plane
         owner: platform

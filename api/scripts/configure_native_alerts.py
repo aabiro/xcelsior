@@ -62,29 +62,97 @@ def prepare_prometheus(config: dict) -> dict:
     return result
 
 
+PAGE_RECEIVER = "xcelsior-page"
+DIGEST_RECEIVER = "xcelsior-digest"
+# What failed, since when, and where the runbook is. HTML is Alertmanager's
+# Telegram default parse mode, so every value is escaped.
+PAGE_MESSAGE = (
+    '{{ if eq .Status "firing" }}FIRING{{ else }}RESOLVED{{ end }}: '
+    "{{ .CommonLabels.alertname | html }}"
+    "{{ if gt (len .Alerts) 1 }} ({{ len .Alerts }} instances){{ end }}\n"
+    "{{ range .Alerts }}\n{{ .Annotations.summary | html }}"
+    "{{ with .Annotations.description }}\n{{ . | html }}{{ end }}\n"
+    'Since: {{ .StartsAt.UTC.Format "2006-01-02 15:04 UTC" }}'
+    '{{ if eq .Status "resolved" }}; resolved {{ .EndsAt.UTC.Format "2006-01-02 15:04 UTC" }}{{ end }}'
+    "{{ with .Labels.instance }}\nInstance: {{ . | html }}{{ end }}"
+    "{{ with .Annotations.runbook_url }}\nRunbook: {{ . | html }}{{ end }}\n{{ end }}"
+)
+
+
+def _routed_receivers(route: dict) -> set[str]:
+    names = {route["receiver"]} if route.get("receiver") else set()
+    for child in route.get("routes") or []:
+        names |= _routed_receivers(child)
+    return names
+
+
 def prepare_alertmanager(config: dict) -> dict:
+    """Route by what a person must do, not by which component fired.
+
+    Before: every alert reached the phone. The root route sent everything,
+    warnings included, to a webhook that pushed to ntfy; the control-plane
+    route sent each alert to ntfy *and* Telegram, and repeated warnings every
+    12 h and criticals every 4 h for as long as they fired. A backlog alert on
+    two six-week-old findings was re-sent for weeks.
+
+    After: only `severity="critical"` (a person must act now) is sent, to
+    Telegram only, once when it fires and once when it resolves. Everything
+    else goes to a receiver with no integrations: it stays visible in
+    Alertmanager and reaches the owner once a day through
+    api/scripts/alert_digest.py, and only if anything is firing.
+
+    Receivers and their credentials are kept as they are; the Telegram
+    settings are copied, not moved, so a rollback is the route alone.
+    """
     result = deepcopy(config)
-    routes = [
-        r
-        for r in result["route"].get("routes", [])
-        if {'platform="xcelsior"', 'component="control-plane"'} <= set(r.get("matchers", []))
-    ]
-    if len(routes) != 1:
-        raise ValueError("Expected the existing control-plane receiver route")
-    route = routes[0]
-    route["group_by"] = ["alertname", "job", "service"]
-    route["group_wait"] = "30s"
-    route["group_interval"] = "5m"
-    route["repeat_interval"] = "12h"
-    # Preserve more-specific existing child routes and every receiver secret.
-    critical = {
-        "receiver": route["receiver"],
-        "matchers": ['severity="critical"'],
-        "repeat_interval": "4h",
+    root = result["route"]
+    receivers = {r["name"]: r for r in result.get("receivers", [])}
+    if root.get("receiver") == DIGEST_RECEIVER:
+        source_name = None
+    else:
+        routes = [
+            r
+            for r in root.get("routes", [])
+            if {'platform="xcelsior"', 'component="control-plane"'} <= set(r.get("matchers", []))
+        ]
+        if len(routes) != 1:
+            raise ValueError("Expected the existing control-plane receiver route")
+        source_name = routes[0]["receiver"]
+        known = {root.get("receiver"), source_name}
+        if not _routed_receivers(root) <= known:
+            raise ValueError("Routes to other receivers need review before re-routing")
+    if PAGE_RECEIVER not in receivers:
+        telegram = (receivers.get(source_name) or {}).get("telegram_configs")
+        if not telegram:
+            raise ValueError("Expected Telegram settings on the control-plane receiver")
+        page = {"name": PAGE_RECEIVER, "telegram_configs": deepcopy(telegram)}
+        for setting in page["telegram_configs"]:
+            setting["send_resolved"] = True
+            setting["message"] = PAGE_MESSAGE
+        result.setdefault("receivers", []).append(page)
+    if DIGEST_RECEIVER not in receivers:
+        result.setdefault("receivers", []).append({"name": DIGEST_RECEIVER})
+    result["route"] = {
+        "receiver": DIGEST_RECEIVER,
+        "group_by": ["alertname", "job", "service"],
+        "group_wait": "1m",
+        "group_interval": "5m",
+        "repeat_interval": "24h",
+        "routes": [
+            {
+                "receiver": PAGE_RECEIVER,
+                "matchers": ['severity="critical"'],
+                # One message per incident: an alert that fires on several
+                # instances is one group, re-sent only when its set changes.
+                "group_by": ["alertname", "job", "service"],
+                "group_wait": "1m",
+                "group_interval": "5m",
+                # No reminders while it keeps firing; Alertmanager's
+                # notification log (120 h) bounds this in practice.
+                "repeat_interval": "168h",
+            }
+        ],
     }
-    children = route.setdefault("routes", [])
-    if critical not in children:
-        children.append(critical)
     policies = [
         {
             "source_matchers": ['alertname="XcelsiorApiUnavailable"'],
@@ -226,7 +294,12 @@ def main() -> int:
         paths[0]: prepare_prometheus(docs[paths[0]]),
         paths[1]: prepare_alertmanager(docs[paths[1]]),
         paths[2]: merge_rules(
-            control_plane, control_plane_source, "xcelsior.prod-host-disk", allow_new_group=True
+            merge_rules(
+                control_plane, control_plane_source, "xcelsior.prod-host-disk", allow_new_group=True
+            ),
+            control_plane_source,
+            "xcelsior.synthetic-monitor",
+            allow_new_group=True,
         ),
         paths[3]: merge_rules(
             docs[paths[3]],
