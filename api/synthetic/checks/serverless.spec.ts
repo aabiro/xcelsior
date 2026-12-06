@@ -16,7 +16,8 @@ test("the serverless catalog is open and every preset is priced", async ({ sessi
   const enabled = await json<{ enabled: boolean }>(await session.api.get("/api/v2/serverless/enabled"));
   test.skip(!enabled.enabled, "serverless is switched off for this account on purpose");
   const pricing = await json<{ quotes: Record<string, { input_price_cad_per_m: number; output_price_cad_per_m: number }> }>(
-    await session.anon.get("/api/v2/serverless/preset-token-pricing"),
+    // Signed in, as the dashboard reads it: the route requires a session.
+    await session.api.get("/api/v2/serverless/preset-token-pricing"),
   );
   const models = Object.entries(pricing.quotes ?? {});
   expect(models.length, "no serverless presets are offered").toBeGreaterThan(0);
