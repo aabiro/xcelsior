@@ -110,7 +110,9 @@ from psycopg import Connection
 # 176 records a shared GPU's host workloads (`host_gpu_devices.host_reserved_mb`,
 # `host_workload_*`, `owner_busy`, `gpu_draining`), which every inventory sync
 # writes and placement reads. A database at 175 refuses that upsert.
-REQUIRED_MIN_REVISION = "176"
+# 177 adds the alert ledger (`ops_alerts`), which the bg worker's ledger task
+# writes and the metrics collector counts. A database at 176 has no such table.
+REQUIRED_MIN_REVISION = "177"
 REQUIRED_MAX_REVISION: str | None = None
 
 

@@ -28,7 +28,8 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
-from typing import Any
+import uuid
+from typing import Any, Final
 
 from psycopg import Connection
 from psycopg.types.json import Jsonb
@@ -44,6 +45,18 @@ FINDING_ORPHANED_METER = "billing_orphaned_meter"
 # attempt that never started (reserved/lease_offered) or never consumed GPU
 # (cancelled/lost/fenced before start) is deliberately excluded.
 _BILLABLE_TERMINAL = ("succeeded", "failed", "preempted")
+#: A missing meter someone decided never to bill (an internal proof run, say).
+#: Its finding is resolved with this action and the sweep leaves the attempt
+#: alone: without it, a resolved missing-meter finding reopened on the next
+#: sweep, five minutes later, as a new finding (and a new page).
+WRITTEN_OFF = "written_off"
+#: SQL: attempt `a` has not been written off. Shared with the operational
+#: metric, so a written-off attempt is not counted as missing evidence either.
+NOT_WRITTEN_OFF: Final = (
+    "NOT EXISTS (SELECT 1 FROM reconciliation_findings w"
+    " WHERE w.resource_type = 'attempt' AND w.resource_id = a.attempt_id::text"
+    " AND w.finding_type = 'billing_missing_meter' AND w.action_taken = 'written_off')"
+)
 _TERMINAL = ("succeeded", "failed", "cancelled", "preempted", "lost", "fenced")
 
 
@@ -254,6 +267,9 @@ def reconcile_billing_meters(conn: Connection, *, limit: int = 500) -> BillingRe
            AND a.started_at IS NOT NULL
            AND a.ended_at IS NOT NULL
            AND m.meter_id IS NULL
+           AND """
+        + NOT_WRITTEN_OFF
+        + """
          ORDER BY a.ended_at ASC
          LIMIT %s
         """,
@@ -347,6 +363,38 @@ def reconcile_billing_meters(conn: Connection, *, limit: int = 500) -> BillingRe
     )
 
     return result
+
+
+def write_off_missing_meter(
+    conn: Connection, finding_id: str, *, note: str, by: str
+) -> dict[str, Any] | None:
+    """Resolve an open missing-meter finding as never to be billed, saying why and who.
+
+    For attempts nobody should pay for: an internal proof run on the
+    operator's own host, a test account. The attempt keeps no meter, the
+    sweep stops reporting it, and the finding keeps the decision
+    (``action_taken = 'written_off'``, ``action_result = {note, by}``).
+    Returns None when no open missing-meter finding has this id.
+    """
+    note, by = (note or "").strip(), (by or "").strip()
+    if not note or not by:
+        raise ValueError("a write-off needs a note saying why, and who decided it")
+    try:
+        finding_id = str(uuid.UUID(str(finding_id)))
+    except (ValueError, AttributeError, TypeError):
+        raise ValueError(f"{finding_id!r} is not a finding id") from None
+    row = conn.execute(
+        """
+        UPDATE reconciliation_findings
+           SET resolved_at = clock_timestamp(), action_taken = %s, action_result = %s
+         WHERE finding_id = %s AND finding_type = %s AND resolved_at IS NULL
+     RETURNING finding_id, resource_id, resolved_at
+        """,
+        (WRITTEN_OFF, Jsonb({"note": note, "by": by}), finding_id, FINDING_MISSING_METER),
+    ).fetchone()
+    if row is None:
+        return None
+    return {"finding_id": str(row[0]), "attempt_id": str(row[1]), "resolved_at": row[2]}
 
 
 def reconcile_billing_meters_task() -> None:

@@ -98,7 +98,15 @@ since spent on other content. The companion anticipated this and instructs
 the implementer to inspect the real head and renumber (§14, §22.10). This
 table is that renumbering, recorded once so no future work guesses.
 
-**Repository head: `176_gpu_host_workloads.py`.**
+**Repository head: `177_ops_alert_ledger.py`.**
+
+177 adds `ops_alerts`, the operations alert ledger: one row per alert episode,
+copied from Alertmanager every minute by the bg worker's `ops_alert_ledger`
+task and from the scheduler's HOST DOWN / JOB FAILED messages, `untriaged`
+until someone records `fixed`, `expected`, `noise` or `explained`
+(`control_plane/ops_alerts.py`). Control domain. The runtime floor moves to
+177 because that task and the metrics collector read it. Downgrade drops the
+table.
 
 176 adds six columns to `host_gpu_devices` for a GPU its host shares with
 its own work through one broker (`api/docs/shared-gpu-scheduler.md`):

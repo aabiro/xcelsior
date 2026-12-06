@@ -7,6 +7,7 @@ DDL moves to the separately credentialed, one-shot maintenance command.
 
 TASK_SERVICES = {
     "maintenance_heartbeat": "reconciler",
+    "ops_alert_ledger": "reconciler",  # copies Alertmanager into ops_alerts
     "billing_cycle": "billing",
     "billing_control_cycle": "api",  # fenced lifecycle and volume housekeeping
     "stripe_meter_outbox": "billing",

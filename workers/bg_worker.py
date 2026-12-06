@@ -374,6 +374,18 @@ def main():
 
     register_task("expired_agent_command_sweep", _expired_agent_command_sweep, 3600)
 
+    # 6e. The alert ledger (control_plane/ops_alerts.py): every Alertmanager
+    # alert becomes a row someone can triage, so an alert nobody acted on is
+    # still there for the next person, or agent, to look.
+    def _ops_alert_ledger():
+        from control_plane.ops_alerts import run_ledger_sync
+
+        counts = run_ledger_sync()
+        if counts["ended"]:
+            log.info("alert ledger: %d held, %d ended", counts["held"], counts["ended"])
+
+    register_task("ops_alert_ledger", _ops_alert_ledger, 60)
+
     # 7. Event snapshotting (every 15 minutes)
     def _event_snapshots():
         from events import get_snapshot_manager, get_event_store

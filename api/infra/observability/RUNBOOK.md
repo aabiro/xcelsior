@@ -55,7 +55,19 @@ User impact: work can be unbilled or final cost settlement can remain open.
 3. Use only the idempotent billing reconciler for missing meters when its
    enforcement policy is approved. Escalate open terminal meters for manual
    review.
-4. Never directly edit wallets, meter totals, or completed timestamps.
+4. An attempt nobody should pay for (an internal proof run on the owner's
+   host, a test account's smoke run) is written off, never dismissed: the meter
+   sweep reopens a dismissed missing-meter finding as a new one five minutes
+   later. The write-off keeps the reason and who decided, the sweep never meters
+   the attempt, and `xcelsior_billing_missing_meters` stops counting it:
+
+   ```bash
+   docker exec xcelsior-bg-worker-1 python api/scripts/write_off_finding.py \
+       <finding_id> --note "why it is never billed" --by <who>
+   ```
+
+   or **Write off** on the finding in the admin control-plane page.
+5. Never directly edit wallets, meter totals, or completed timestamps.
 
 ## Leases, fences, and observations
 
@@ -319,7 +331,46 @@ installed until the owner retires them.
 
 The digest reads Alertmanager and Prometheus on loopback and needs
 `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` in the root-only
-`/etc/xcelsior/alert-digest.env` (the Alertmanager page bot's values).
+`/etc/xcelsior/alert-digest.env` (the Alertmanager page bot's values). It
+applies Alertmanager's running inhibit rules to the day's alert history too, so
+the "fired and cleared" list leaves out warnings a bigger alert explained: on
+the tower outages of 2026-11-25, 12-02 and 12-04 it would have listed
+`TowerHostDown`'s exporter-down warnings (GPU, storage, Ollama) every time.
+
+### The alert ledger: triaging what fired
+
+Telegram and the digest say an alert fired; the ledger keeps it until someone
+says what it was. `ops_alerts` (migration 177, `control_plane/ops_alerts.py`)
+holds one row per episode, from when an alert started firing until it stopped:
+
+* the bg worker's `ops_alert_ledger` task copies every Alertmanager alert in
+  every minute, inhibited and silenced ones included;
+* the scheduler records its own HOST DOWN / RECOVERED (one episode per outage)
+  and JOB FAILED messages.
+
+A row is `untriaged` until someone records `fixed`, `expected`, `noise` (the
+rule must change: say which) or `explained`, with a note. The ledger marks an
+inhibited alert `explained` by the alert inhibiting it, and a silenced one
+`expected`, and changes those back if that stops while the alert is still
+firing; it never changes a person's triage. Untriaged rows are the queue:
+
+* the **Alert Ledger** tab of the admin control-plane page;
+* `GET /api/admin/ops/alerts?view=untriaged|open|all|<state>` and
+  `POST /api/admin/ops/alerts/{alert_id}/triage` (`{"state", "note"}`);
+* on the production host:
+
+  ```bash
+  docker exec xcelsior-bg-worker-1 python api/scripts/alert_queue.py list
+  docker exec xcelsior-bg-worker-1 python api/scripts/alert_queue.py triage <alert_id> \
+      --state fixed --note "what it was, what was done" --by <who>
+  ```
+
+`xcelsior_ops_alerts_untriaged` counts the queue, and the digest names it on a
+day it is sent. Nothing alerts on the queue: it is work for the next person, or
+agent, to look, not a reason to wake anyone. When the task cannot read
+Alertmanager it ends nothing and fails, which `XcelsiorScheduledTaskFailure`
+reports. A `noise` row is a rule to fix: change the rule in this repository and
+say so in the note.
 
 ### The synthetic monitor
 

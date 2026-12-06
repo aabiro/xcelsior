@@ -440,3 +440,71 @@ def test_orphaned_meter_finding_resolves_once_closed(scratch, monkeypatch):
         conn.commit()
     _run()
     assert _open_findings(attempt, FINDING_ORPHANED_METER) == 0
+
+
+def test_a_dismissed_missing_meter_reopens_but_a_written_off_one_stays_closed(scratch, monkeypatch):
+    """Production, 2026-12-06: two internal proof runs (July and October) had no
+    meter. Resolving their findings reopened each as a new finding on the next
+    sweep, which the critical-findings alert reports as new. A write-off keeps
+    the decision: no meter, no finding, not counted as missing evidence."""
+    from control_plane.billing_controller import write_off_missing_meter
+    from control_plane.operational_metrics import collect_operational_snapshot
+
+    monkeypatch.setenv("XCELSIOR_RECONCILE_ACTION_BILLING_MISSING_METER", "enforce")
+    host = _mk_host(scratch)
+    job = _mk_job(scratch)
+    attempt = _mk_attempt(scratch, job, host, status="succeeded")
+    # Enforcement metered it at creation (see above); take the meter away again.
+    with _pool.connection() as conn:
+        conn.execute("DELETE FROM usage_meters WHERE attempt_id=%s", (attempt,))
+        conn.commit()
+    monkeypatch.delenv("XCELSIOR_RECONCILE_ACTION_BILLING_MISSING_METER", raising=False)
+    _run()
+    assert _open_findings(attempt, FINDING_MISSING_METER) == 1
+
+    # A plain dismissal does not stick.
+    with _pool.connection() as conn:
+        conn.execute(
+            "UPDATE reconciliation_findings SET resolved_at=clock_timestamp()"
+            " WHERE resource_id=%s AND finding_type=%s",
+            (attempt, FINDING_MISSING_METER),
+        )
+        conn.commit()
+    _run()
+    assert _open_findings(attempt, FINDING_MISSING_METER) == 1
+    assert _all_findings(attempt, FINDING_MISSING_METER) == 2
+
+    with _pool.connection() as conn:
+        finding = conn.execute(
+            "SELECT finding_id FROM reconciliation_findings"
+            " WHERE resource_id=%s AND finding_type=%s AND resolved_at IS NULL",
+            (attempt, FINDING_MISSING_METER),
+        ).fetchone()[0]
+        missing_before = collect_operational_snapshot(conn)["billing_missing_meters"]
+        with pytest.raises(ValueError, match="note"):
+            write_off_missing_meter(conn, str(finding), note=" ", by="owner")
+        with pytest.raises(ValueError, match="not a finding id"):
+            write_off_missing_meter(conn, "nope", note="x", by="owner")
+        done = write_off_missing_meter(
+            conn, str(finding), note="internal proof run on the owner's host", by="owner"
+        )
+        assert done is not None and done["attempt_id"] == attempt
+        assert write_off_missing_meter(conn, str(finding), note="again", by="owner") is None
+        conn.commit()
+        assert collect_operational_snapshot(conn)["billing_missing_meters"] == missing_before - 1
+        conn.rollback()
+
+    monkeypatch.setenv("XCELSIOR_RECONCILE_ACTION_BILLING_MISSING_METER", "enforce")
+    _run()
+    _run()
+    assert _open_findings(attempt, FINDING_MISSING_METER) == 0
+    assert _all_findings(attempt, FINDING_MISSING_METER) == 2
+    assert (
+        _count("SELECT count(*) FROM usage_meters WHERE attempt_id=%s", attempt) == 0
+    ), "a written-off attempt is never metered, even with enforcement on"
+    note = _count(
+        "SELECT count(*) FROM reconciliation_findings WHERE resource_id=%s"
+        " AND action_taken='written_off' AND action_result->>'by'='owner'",
+        attempt,
+    )
+    assert note == 1

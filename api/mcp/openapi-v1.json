@@ -4256,6 +4256,17 @@
         ],
         "title": "FinalizeRequest"
       },
+      "FindingWriteOff": {
+        "properties": {
+          "note": {
+            "type": "string",
+            "title": "Note",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "title": "FindingWriteOff"
+      },
       "GPUOfferCreate": {
         "properties": {
           "host_id": {
@@ -6033,6 +6044,24 @@
         },
         "type": "object",
         "title": "ObservedWorkload"
+      },
+      "OpsAlertTriage": {
+        "properties": {
+          "state": {
+            "type": "string",
+            "title": "State"
+          },
+          "note": {
+            "type": "string",
+            "title": "Note",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "state"
+        ],
+        "title": "OpsAlertTriage"
       },
       "PasskeyAuthenticateCompleteRequest": {
         "properties": {

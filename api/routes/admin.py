@@ -5,6 +5,7 @@ import uuid
 from typing import Any, cast
 
 from fastapi import APIRouter, HTTPException, Query, Request
+from pydantic import BaseModel
 
 from routes._deps import (
     _admin_flag,
@@ -1927,6 +1928,18 @@ def api_admin_reconciler_dismiss(finding_id: str, request: Request):
 
     pool = _get_pg_pool()
     with pool.connection() as conn:
+        kind = conn.execute(
+            "SELECT finding_type FROM reconciliation_findings WHERE finding_id = %s",
+            (finding_id,),
+        ).fetchone()
+        if kind is not None and kind[0] == "billing_missing_meter":
+            # The meter sweep reopens it five minutes later as a new finding,
+            # which pages: dismissing one was never a decision that stuck.
+            raise HTTPException(
+                status_code=409,
+                detail="A missing-meter finding reopens on the next sweep. "
+                "Write it off (POST .../write-off with a note) or let the reconciler meter it.",
+            )
         # `RETURNING` rather than a bare UPDATE: the previous version answered
         # `{"ok": true}` whatever happened, so dismissing a mistyped id, or one
         # already resolved, looked exactly like dismissing a live finding. An
@@ -1956,6 +1969,95 @@ def api_admin_reconciler_dismiss(finding_id: str, request: Request):
             "finding_id": finding_id,
             "resolved_at": row[0].isoformat() if row[0] else None,
         }
+
+
+class FindingWriteOff(BaseModel):
+    note: str = ""
+
+
+@router.post("/api/admin/reconciler/findings/{finding_id}/write-off", tags=["Admin"])
+def api_admin_reconciler_write_off(finding_id: str, body: FindingWriteOff, request: Request):
+    """Resolve a missing-meter finding as never to be billed, with the reason recorded."""
+    user = _require_admin(request)
+    _reconciler_finding_uuid(finding_id)
+    from control_plane.billing_controller import write_off_missing_meter
+    from control_plane.db import control_plane_transaction
+
+    by = str(user.get("email") or user.get("user_id") or "admin")
+    found = None
+    try:
+        with control_plane_transaction() as conn:
+            done = write_off_missing_meter(conn, finding_id, note=body.note, by=by)
+            if done is None:
+                found = conn.execute(
+                    "SELECT finding_type, resolved_at FROM reconciliation_findings"
+                    " WHERE finding_id = %s",
+                    (finding_id,),
+                ).fetchone()
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    if done is None:
+        if found is None:
+            raise HTTPException(status_code=404, detail="Finding not found")
+        if found[1] is not None:
+            raise HTTPException(status_code=400, detail="Finding is already resolved")
+        raise HTTPException(
+            status_code=400, detail="Only a missing-meter finding can be written off"
+        )
+    return {
+        "ok": True,
+        "finding_id": done["finding_id"],
+        "attempt_id": done["attempt_id"],
+        "resolved_at": done["resolved_at"].isoformat(),
+    }
+
+
+class OpsAlertTriage(BaseModel):
+    state: str
+    note: str = ""
+
+
+def _ops_alert_uuid(alert_id: str) -> str:
+    try:
+        uuid.UUID(str(alert_id))
+    except (ValueError, AttributeError, TypeError):
+        raise HTTPException(status_code=404, detail="Alert not found") from None
+    return alert_id
+
+
+@router.get("/api/admin/ops/alerts", tags=["Admin"])
+def api_admin_ops_alerts(
+    request: Request, view: str = "untriaged", limit: int = Query(200, ge=1, le=1000)
+):
+    """The alert ledger: the triage queue (`untriaged`), `open`, one triage state, or `all`."""
+    _require_admin(request)
+    from control_plane.db import control_plane_transaction
+    from control_plane.ops_alerts import TRIAGE_STATES, list_alerts
+
+    if view not in (*TRIAGE_STATES, "open", "all"):
+        raise HTTPException(status_code=400, detail="Unknown view")
+    with control_plane_transaction() as conn:
+        alerts = list_alerts(conn, view=view, limit=limit)
+    return {"ok": True, "view": view, "alerts": alerts}
+
+
+@router.post("/api/admin/ops/alerts/{alert_id}/triage", tags=["Admin"])
+def api_admin_ops_alert_triage(alert_id: str, body: OpsAlertTriage, request: Request):
+    """Record what an alert was: fixed, expected, noise or explained, with a note."""
+    user = _require_admin(request)
+    _ops_alert_uuid(alert_id)
+    from control_plane.db import control_plane_transaction
+    from control_plane.ops_alerts import triage
+
+    by = str(user.get("email") or user.get("user_id") or "admin")
+    try:
+        with control_plane_transaction() as conn:
+            alert = triage(conn, alert_id, state=body.state, note=body.note, by=by)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    if alert is None:
+        raise HTTPException(status_code=404, detail="Alert not found")
+    return {"ok": True, "alert": alert}
 
 
 @router.post("/api/admin/reconciler/reconcile-host/{host_id}", tags=["Admin"])

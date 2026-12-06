@@ -106,6 +106,22 @@ may prepare them: write the change, test it, and hand over the exact command.
 The deploy ships the working tree, so it runs only from a clean `main` equal to
 `origin/main`.
 
+## Start operations work at the alert queue
+
+Every alert that fired is kept in the alert ledger until someone records what
+it was (`api/infra/observability/RUNBOOK.md`, "The alert ledger"). Before
+operations work on production, read the queue:
+
+```bash
+docker exec xcelsior-bg-worker-1 python api/scripts/alert_queue.py list
+```
+
+Investigate what is there. Recording a triage (`alert_queue.py triage ...
+--by <agent and task>`) is the one production write an agent may make without
+handing it over, and only for an alert it investigated, with a note that says
+what the alert was and the evidence. Everything else the investigation calls
+for is handed over as above.
+
 ## Releasing
 
 See "Releasing" in `CONTRIBUTING.md`: `api/scripts/release.py` tags each

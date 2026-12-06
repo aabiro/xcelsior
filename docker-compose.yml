@@ -228,6 +228,9 @@ x-api-environment: &api-env
   XCELSIOR_SSH_USER: ${XCELSIOR_SSH_USER:-xcelsior}
   # Observability
   OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-http://127.0.0.1:4317}
+  # The bg worker's ops_alert_ledger task copies Alertmanager's alerts into the
+  # alert ledger (control_plane/ops_alerts.py); it runs with host networking.
+  XCELSIOR_ALERTMANAGER_URL: ${XCELSIOR_ALERTMANAGER_URL:-http://127.0.0.1:9093}
   XCELSIOR_OBSERVATION_STALE_SEC: ${XCELSIOR_OBSERVATION_STALE_SEC:-300}
   XCELSIOR_SERVICE_HEARTBEAT_FRESH_SEC: ${XCELSIOR_SERVICE_HEARTBEAT_FRESH_SEC:-60}
   XCELSIOR_OUTBOX_DISPATCHER: ${XCELSIOR_OUTBOX_DISPATCHER:-true}

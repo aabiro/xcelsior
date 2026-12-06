@@ -79,6 +79,7 @@ _SNAPSHOT_COLUMNS = (
     "active_attempts",
     "active_gpu_allocations",
     "ready_hosts",
+    "ops_alerts_untriaged",
 )
 
 
@@ -109,6 +110,14 @@ billing_state AS (
               AND a.started_at IS NOT NULL
               AND a.ended_at IS NOT NULL
               AND m.meter_id IS NULL
+              AND NOT EXISTS (
+                  -- billing_controller.NOT_WRITTEN_OFF: never to be billed.
+                  SELECT 1 FROM reconciliation_findings w
+                  WHERE w.resource_type = 'attempt'
+                    AND w.resource_id = a.attempt_id::text
+                    AND w.finding_type = 'billing_missing_meter'
+                    AND w.action_taken = 'written_off'
+              )
         ) AS billing_missing_meters,
         (
             SELECT count(*)::bigint
@@ -246,7 +255,8 @@ execution_state AS (
         (SELECT count(*) FROM gpu_device_allocations WHERE status='active') AS active_gpu_allocations,
         (SELECT count(*) FROM hosts WHERE status='active' AND administrative_state='admitted'
             AND admission_state='admitted' AND availability_state='ready'
-            AND last_observed_at >= clock_timestamp() - make_interval(secs => %s)) AS ready_hosts
+            AND last_observed_at >= clock_timestamp() - make_interval(secs => %s)) AS ready_hosts,
+        (SELECT count(*) FROM ops_alerts WHERE triage_state='untriaged') AS ops_alerts_untriaged
 )
 SELECT
     queue_state.queue_depth,
@@ -274,7 +284,8 @@ SELECT
     execution_state.commands_dead_lettered,
     execution_state.active_attempts,
     execution_state.active_gpu_allocations,
-    execution_state.ready_hosts
+    execution_state.ready_hosts,
+    execution_state.ops_alerts_untriaged
 FROM queue_state
 CROSS JOIN billing_state
 CROSS JOIN lease_state
@@ -427,6 +438,13 @@ def render_operational_metrics(snapshot: Mapping[str, Any]) -> list[str]:
             "xcelsior_ready_hosts",
             "Admitted ready hosts with a recent v2 observation",
             "ready_hosts",
+        ),
+        (
+            # Read by the daily digest. Never alerted on: the queue is work to
+            # do when someone next looks, not a reason to wake anyone.
+            "xcelsior_ops_alerts_untriaged",
+            "Alert ledger episodes nobody has triaged yet (control_plane/ops_alerts.py)",
+            "ops_alerts_untriaged",
         ),
         (
             "xcelsior_queue_oldest_age_seconds",

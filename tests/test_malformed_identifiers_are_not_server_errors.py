@@ -205,3 +205,37 @@ def test_dismissing_a_real_finding_resolves_it_once(a_finding) -> None:
         f"re-dismissing an already-resolved finding returned {second.status_code}; "
         "'you already did this' and 'done' are different answers"
     )
+
+
+def test_a_missing_meter_finding_is_written_off_not_dismissed() -> None:
+    """Dismissing one never stuck (the meter sweep reopens it); the route says so."""
+    from db import _get_pg_pool
+
+    finding_id = str(uuid.uuid4())
+    with _get_pg_pool().connection() as conn:
+        conn.execute(
+            """
+            INSERT INTO reconciliation_findings
+                (finding_id, resource_type, resource_id, finding_type, severity, summary)
+            VALUES (%s, 'attempt', %s, 'billing_missing_meter', 'error', 'probe')
+            """,
+            (finding_id, str(uuid.uuid4())),
+        )
+    base = f"/api/admin/reconciler/findings/{finding_id}"
+    try:
+        refused = client.post(f"{base}/dismiss", headers=_admin_headers())
+        assert refused.status_code == 409 and "write-off" in refused.text
+        assert (
+            client.post(f"{base}/write-off", json={}, headers=_admin_headers()).status_code == 400
+        )
+        done = client.post(
+            f"{base}/write-off", json={"note": "internal proof run"}, headers=_admin_headers()
+        )
+        assert done.status_code == 200 and done.json()["resolved_at"]
+        again = client.post(f"{base}/write-off", json={"note": "x"}, headers=_admin_headers())
+        assert again.status_code == 400 and "already resolved" in again.text
+        missing = f"/api/admin/reconciler/findings/{uuid.uuid4()}/write-off"
+        assert client.post(missing, json={"note": "x"}, headers=_admin_headers()).status_code == 404
+    finally:
+        with _get_pg_pool().connection() as conn:
+            conn.execute("DELETE FROM reconciliation_findings WHERE finding_id = %s", (finding_id,))

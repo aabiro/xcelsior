@@ -46,11 +46,38 @@ CLEARED = {
     "instance": "tower:9100",
     "mountpoint": "/",
 }
+#: Production's inhibit rule for a tower outage (Alertmanager's running config).
+AM_CONFIG = """
+route: {receiver: xcelsior-digest}
+receivers: [{name: xcelsior-digest}]
+inhibit_rules:
+- source_matchers: ['alertname="TowerHostDown"']
+  target_matchers: ['alertname=~"TowerOllamaDown|TowerGPUExporterDown|TowerHealthCheckStale"']
+  equal: [host]
+- source_match: {alertname: TowerDiskCritical}
+  target_match_re: {alertname: TowerDiskHigh|TowerSrvDiskHigh}
+  equal: [instance, mountpoint]
+"""
+NOW = 1_796_558_400  # 2026-12-06 12:00 UTC
+MIN = 60
+
+
+def _firing(labels: dict, *minutes: range) -> dict:
+    """An alert that fired over the given minutes before NOW."""
+    return {"labels": labels, "times": [NOW - m * MIN for r in minutes for m in r]}
 
 
 @contextmanager
-def stack(active: list[dict], fired: list[dict], accept: bool = True):
-    seen: dict[str, list] = {"queries": [], "alert_params": [], "sent": []}
+def stack(
+    active: list[dict],
+    fired: list[dict],
+    accept: bool = True,
+    config: str | None = AM_CONFIG,
+    untriaged: int | None = None,
+):
+    seen: dict[str, list] = {"queries": [], "alert_params": [], "sent": [], "ranges": []}
+    # A bare label set fired once, an hour ago.
+    fired = [f if "times" in f else {"labels": f, "times": [NOW - 3600]} for f in fired]
 
     class Handler(BaseHTTPRequestHandler):
         def _json(self, payload, status=200):
@@ -67,16 +94,36 @@ def stack(active: list[dict], fired: list[dict], accept: bool = True):
             if url.path == "/api/v2/alerts":
                 seen["alert_params"].append(params)
                 self._json(active)
-            elif url.path == "/api/v1/query":
-                seen["queries"].append(params["query"][0])
+            elif url.path == "/api/v2/status" and config is not None:
+                self._json({"config": {"original": config}})
+            elif url.path == "/api/v1/query_range":
+                seen["ranges"].append({k: v[0] for k, v in params.items()})
                 self._json(
                     {
                         "status": "success",
                         "data": {
-                            "resultType": "vector",
-                            "result": [{"metric": m, "value": [0, "1"]} for m in fired],
+                            "resultType": "matrix",
+                            "result": [
+                                {
+                                    "metric": {
+                                        "__name__": "ALERTS",
+                                        "alertstate": "firing",
+                                        **f["labels"],
+                                    },
+                                    "values": [[moment, "1"] for moment in f["times"]],
+                                }
+                                for f in fired
+                            ],
                         },
                     }
+                )
+            elif url.path == "/api/v1/query":
+                seen["queries"].append(params["query"][0])
+                result = (
+                    [] if untriaged is None else [{"metric": {}, "value": [NOW, str(untriaged)]}]
+                )
+                self._json(
+                    {"status": "success", "data": {"resultType": "vector", "result": result}}
                 )
             else:
                 self._json({}, 404)
@@ -137,12 +184,86 @@ def test_one_message_lists_firing_warnings_cleared_warnings_and_paged_criticals(
 
 
 def test_silenced_and_inhibited_alerts_are_not_asked_for_and_criticals_are_not_counted_as_cleared():
-    with stack([], [CLEARED]) as (base, seen):
+    with stack([], [CLEARED, PAGED["labels"]]) as (base, seen):
         assert run(base) == 0
     (params,) = seen["alert_params"]
     assert params["silenced"] == ["false"] and params["inhibited"] == ["false"]
-    (query,) = seen["queries"]
-    assert 'severity!="critical"' in query and "[24h]" in query
+    (window,) = seen["ranges"]
+    # Every alert, criticals included: they are what explains a warning.
+    assert window["query"] == 'ALERTS{alertstate="firing"}'
+    assert int(window["end"]) - int(window["start"]) == 24 * 3600
+    (message,) = seen["sent"]
+    assert "TowerHostDown" not in message["text"], "a cleared critical was already paged"
+
+
+def test_a_tower_outage_lists_the_outage_and_not_the_exporters_it_took_down():
+    """Production, a tower-outage day: the digest listed every exporter-down
+    warning TowerHostDown explains, though Alertmanager had inhibited each."""
+    down = {"alertname": "TowerHostDown", "severity": "critical", "host": "tower"}
+    gpu = {"alertname": "TowerGPUExporterDown", "severity": "warning", "host": "tower"}
+    ollama = {"alertname": "TowerOllamaDown", "severity": "warning", "host": "tower"}
+    health = {"alertname": "TowerHealthCheckStale", "severity": "warning", "host": "tower"}
+    elsewhere = {"alertname": "TowerOllamaDown", "severity": "warning", "host": "laptop"}
+    fired = [
+        _firing(down, range(300, 420)),
+        # Seen four minutes before the host alert fired, cleared three after it.
+        _firing(gpu, range(296, 423)),
+        # Down only while the host was.
+        _firing(ollama, range(300, 420)),
+        # Still stale two hours after the host came back: news of its own.
+        _firing(health, range(180, 420)),
+        # Same alert on another host: TowerHostDown does not explain it.
+        _firing(elsewhere, range(350, 360)),
+    ]
+    with stack([], fired, untriaged=3) as (base, seen):
+        assert run(base) == 0
+    (message,) = seen["sent"]
+    text = message["text"]
+    assert "Fired and cleared in the last 24 h:" in text
+    assert "TowerGPUExporterDown" not in text
+    assert "- TowerOllamaDown (tower)" not in text
+    assert "- TowerHealthCheckStale (tower)" in text
+    assert "- TowerOllamaDown (laptop)" in text
+    assert text.startswith("Xcelsior alert digest: 0 warning(s) firing, 2 cleared in 24 h.")
+    assert "Alert ledger: 3 alert(s) nobody has triaged yet" in text
+
+
+def test_legacy_match_rules_are_applied_too():
+    critical = {
+        "alertname": "TowerDiskCritical",
+        "severity": "critical",
+        "instance": "t",
+        "mountpoint": "/",
+    }
+    high = {"alertname": "TowerDiskHigh", "severity": "warning", "instance": "t", "mountpoint": "/"}
+    srv = {
+        "alertname": "TowerDiskHigh",
+        "severity": "warning",
+        "instance": "t",
+        "mountpoint": "/srv",
+    }
+    fired = [
+        _firing(critical, range(60, 90)),
+        _firing(high, range(60, 90)),
+        _firing(srv, range(60, 90)),
+    ]
+    with stack([], fired) as (base, seen):
+        assert run(base) == 0
+    text = seen["sent"][0]["text"]
+    assert "TowerDiskHigh (t, /srv)" in text and "TowerDiskHigh (t, /)" not in text
+
+
+def test_unreadable_inhibit_rules_still_send_the_digest(capsys):
+    with stack([], [CLEARED], config=None) as (base, seen):
+        assert run(base) == 0
+    assert "TowerDiskHigh" in seen["sent"][0]["text"]
+    assert "cleared list unfiltered" in capsys.readouterr().err
+
+
+def test_an_untriaged_queue_alone_sends_nothing():
+    with stack([], [], untriaged=5) as (base, seen):
+        assert run(base) == 0
+    assert seen["sent"] == []
 
 
 def test_a_quiet_day_sends_nothing(capsys):
