@@ -1,0 +1,129 @@
+rule_files:
+- ../../api/infra/observability/prometheus/native-control-plane-rules.yml
+evaluation_interval: 1m
+tests:
+- name: an old finding backlog pages nobody, a new finding pages once
+  interval: 1m
+  input_series:
+  # Two findings open for weeks, then a third at minute 60.
+  - series: xcelsior_reconciliation_critical_findings{job="xcelsior-api",instance="127.0.0.1:9500",replica="green"}
+    values: 2x59 3x120
+  alert_rule_test:
+  - eval_time: 50m
+    alertname: XcelsiorReconciliationNewCriticalFinding
+    exp_alerts: []
+  - eval_time: 50m
+    alertname: XcelsiorReconciliationCriticalFindings
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        platform: xcelsior
+        component: control-plane
+        owner: platform
+        job: xcelsior-api
+      exp_annotations: &backlog
+        summary: Reconciliation has unresolved error or critical findings
+        description: Inspect each finding and preserve report_only repair policy; do not enable automatic repair
+          from an alert. Resolving the findings clears this.
+  - eval_time: 62m
+    alertname: XcelsiorReconciliationNewCriticalFinding
+    exp_alerts: []
+  - eval_time: 66m
+    alertname: XcelsiorReconciliationNewCriticalFinding
+    exp_alerts:
+    - exp_labels:
+        severity: critical
+        platform: xcelsior
+        component: control-plane
+        owner: platform
+        job: xcelsior-api
+      exp_annotations: &new
+        summary: Reconciliation recorded a new error or critical finding
+        description: A finding opened in the last 30 minutes. Inspect it while the evidence is fresh; preserve
+          report_only repair policy.
+  # The increase leaves the 30-minute window at minute 90 and the alert is held
+  # for 30 more minutes, then it is over: one incident, one page.
+  - eval_time: 115m
+    alertname: XcelsiorReconciliationNewCriticalFinding
+    exp_alerts:
+    - exp_labels:
+        severity: critical
+        platform: xcelsior
+        component: control-plane
+        owner: platform
+        job: xcelsior-api
+      exp_annotations: *new
+  - eval_time: 125m
+    alertname: XcelsiorReconciliationNewCriticalFinding
+    exp_alerts: []
+- name: a one-scrape dip in the finding count does not page
+  interval: 1m
+  input_series:
+  - series: xcelsior_reconciliation_critical_findings{job="xcelsior-api",instance="127.0.0.1:9500",replica="green"}
+    values: 2x29 0 2x90
+  alert_rule_test:
+  - eval_time: 62m
+    alertname: XcelsiorReconciliationNewCriticalFinding
+    exp_alerts: []
+  - eval_time: 90m
+    alertname: XcelsiorReconciliationNewCriticalFinding
+    exp_alerts: []
+- name: a synthetic monitor that stops running is reported, a heartbeat that cannot ask GitHub is not
+  interval: 1m
+  input_series:
+  # Last successful run at t=0 (epoch 0 in promtool time); the heartbeat asks
+  # GitHub every five minutes and gets an answer.
+  - series: xcelsior_synthetic_last_run_timestamp_seconds{job="prod-hetzner-host",instance="prod:9100"}
+    values: 0x120
+  - series: xcelsior_synthetic_heartbeat_check_timestamp_seconds{job="prod-hetzner-host",instance="prod:9100"}
+    values: 0+60x120
+  alert_rule_test:
+  - eval_time: 65m
+    alertname: XcelsiorSyntheticMonitorSilent
+    exp_alerts: []
+  - eval_time: 75m
+    alertname: XcelsiorSyntheticMonitorSilent
+    exp_alerts:
+    - exp_labels:
+        severity: critical
+        platform: xcelsior
+        component: control-plane
+        owner: platform
+        job: prod-hetzner-host
+        instance: prod:9100
+      exp_annotations:
+        summary: The synthetic monitor has not completed a run in over an hour
+        description: Nothing is checking the site from outside. Open the "Synthetic monitor" workflow on GitHub;
+          check that Actions is enabled, that the HOSTED_ACTIONS and SYNTHETIC_MONITOR variables are "enabled",
+          and read the last run's log.
+        runbook_url: https://github.com/aabiro/xcelsior/blob/main/api/synthetic/README.md#who-watches-the-watcher
+  - eval_time: 75m
+    alertname: XcelsiorSyntheticHeartbeatStale
+    exp_alerts: []
+- name: when GitHub cannot be asked, the monitor is not called silent
+  interval: 1m
+  input_series:
+  # GitHub stopped answering at minute 10: both values freeze.
+  - series: xcelsior_synthetic_last_run_timestamp_seconds{job="prod-hetzner-host",instance="prod:9100"}
+    values: 0x150
+  - series: xcelsior_synthetic_heartbeat_check_timestamp_seconds{job="prod-hetzner-host",instance="prod:9100"}
+    values: 0+60x10 600x140
+  alert_rule_test:
+  - eval_time: 120m
+    alertname: XcelsiorSyntheticMonitorSilent
+    exp_alerts: []
+  - eval_time: 120m
+    alertname: XcelsiorSyntheticHeartbeatStale
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        platform: xcelsior
+        component: control-plane
+        owner: platform
+        job: prod-hetzner-host
+        instance: prod:9100
+      exp_annotations:
+        summary: The synthetic-monitor heartbeat has not reached GitHub for an hour
+        description: Check xcelsior-synthetic-heartbeat.timer and its journal on the production host. While this
+          fires, a stopped synthetic monitor would go unnoticed.
+        runbook_url: https://github.com/aabiro/xcelsior/blob/main/api/synthetic/README.md#who-watches-the-watcher

@@ -271,13 +271,54 @@ with `platform=xcelsior,component=control-plane`; Tower rule groups are retained
 Validate both syntax and `tests/fixtures/native_control_plane_alerts.yml` using
 the installed native `promtool` before reload.
 
-That label pair routes to the `xcelsior-control-plane` receiver in the private
-native Alertmanager configuration. The primary webhook is
-`http://127.0.0.1:9103/alert`, served by `xcelsior-alert-webhook.service`.
-It forwards to the existing ntfy destination, requires an upstream receipt,
-and returns HTTP 503 on delivery failure so Alertmanager retries. Telegram is
-a separate native integration in the same receiver, with independent retries.
-The existing Tower relay and default route are preserved.
+### Who is told, and when
+
+Alerts are routed by what a person must do, not by which component fired
+(`api/scripts/configure_native_alerts.py`, `prepare_alertmanager`):
+
+| Severity | Where it goes | When |
+|---|---|---|
+| `critical`: a person must act now | the `xcelsior-page` receiver: Telegram only | once when it fires (after 1 minute of grouping), once when it resolves; no reminders while it keeps firing |
+| `warning` and anything unlabelled | the `xcelsior-digest` receiver: no integrations | in the daily digest at 13:00 UTC (`api/scripts/alert_digest.py`, `xcelsior-alert-digest.timer`), and only on a day something fired |
+
+Before this, the root route pushed every alert, warnings included, to the
+ntfy webhook; the control-plane route sent each alert to ntfy *and* Telegram,
+repeated warnings every 12 hours and criticals every 4 hours, and two
+six-week-old billing findings kept a "critical" re-sending for weeks
+(about 275 phone notifications in the 14 days to 2026-12-06, almost none
+actionable). Rules for writing an alert:
+
+* `critical` only if someone must act now; a backlog, a count of retained rows,
+  or a degraded-but-serving state is a `warning`.
+* Alert on the change, not the standing state: a new reconciliation finding
+  pages (`XcelsiorReconciliationNewCriticalFinding`), the open backlog is in the
+  digest (`XcelsiorReconciliationCriticalFindings`).
+* Every rule needs `for:` so a single bad scrape never alerts, and an inhibit
+  rule when a bigger alert explains it.
+
+The `xcelsior-page` receiver is a copy of the control-plane receiver's Telegram
+settings with its own message (what fired, since when, the instance and the
+runbook). The original receivers stay in the file, unreferenced, so rolling
+back is restoring the route from the backup the script writes. The ntfy
+adapter below is no longer on any route; it stays installed until the owner
+retires it.
+
+The digest reads Alertmanager and Prometheus on loopback and needs
+`TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` in the root-only
+`/etc/xcelsior/alert-digest.env` (the Alertmanager page bot's values).
+
+### The synthetic monitor
+
+Customer-facing flows are checked from outside every ten minutes by
+`.github/workflows/synthetic.yml` (`api/synthetic/README.md`), which alerts
+through its own Telegram bot with the same rules. Production watches it back:
+`xcelsior-synthetic-heartbeat.timer` writes when its last scheduled run
+succeeded, and `XcelsiorSyntheticMonitorSilent` (critical) fires after an hour
+without one. `XcelsiorSyntheticHeartbeatStale` (warning) fires when the timer
+itself cannot reach GitHub, so that case is never reported as the monitor
+stopping.
+
+### The ntfy adapter (unrouted)
 
 The adapter reads only `NTFY_URL` and `NTFY_TOKEN` from the root-owned mode-0600
 `/etc/xcelsior/alert-webhook.env`. The native Alertmanager file containing the
@@ -285,7 +326,7 @@ bot credential is mode 0600 and owned by its runtime user. Render secrets on the
 host; never commit that file or print full integration URLs/tokens. The
 [official configuration reference](https://prometheus.io/docs/alerting/latest/configuration/)
 documents routing and Telegram/webhook integrations. Validate with the installed
-`amtool`; native production uses Alertmanager 0.26.
+`amtool`; native production uses Alertmanager 0.28.
 
 For a bounded operator-authorized delivery test, post one synthetic alert to
 native Alertmanager, verify webhook upstream receipts and Telegram transport
@@ -316,8 +357,8 @@ Verify `node_textfile_scrape_error == 0` and both
 `prod-hetzner-host` target. `native-control-plane-rules.yml` includes separate
 missing, stale and failed-since-success alerts. A later success supersedes an
 older failure timestamp. Validate all native rule fixtures with `promtool`
-before reloading Prometheus; the configured receiver sends both webhook and
-Telegram notifications.
+before reloading Prometheus. The missing and stale alerts for the restore drill
+are warnings (digest); a failed backup or drill is critical (Telegram).
 
 ## Prod host disk
 

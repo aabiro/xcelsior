@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily digest of non-urgent Xcelsior alerts
+
+[Timer]
+OnCalendar=*-*-* 13:00:00 UTC
+Persistent=true
+Unit=xcelsior-alert-digest.service
+
+[Install]
+WantedBy=timers.target

@@ -8,6 +8,7 @@ import shutil
 import subprocess
 
 import pytest
+import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location(
@@ -104,39 +105,71 @@ def test_disk_group_can_be_installed_then_updated():
     )
 
 
-def test_routing_retains_every_destination_and_secret_and_deduplicates_replicas():
-    original = {
+def _installed_alertmanager() -> dict:
+    """The production layout before re-routing: every alert reached the phone."""
+    return {
+        "global": {"resolve_timeout": "5m"},
         "route": {
-            "receiver": "tower",
+            "receiver": "log-only",
+            "group_by": ["alertname"],
             "repeat_interval": "12h",
             "routes": [
                 {
                     "receiver": "control-plane",
                     "matchers": ['platform="xcelsior"', 'component="control-plane"'],
                     "group_by": ["alertname", "instance"],
-                    "routes": [{"receiver": "billing", "matchers": ['owner="billing"']}],
+                    "repeat_interval": "12h",
+                    "routes": [
+                        {
+                            "receiver": "control-plane",
+                            "matchers": ['severity="critical"'],
+                            "repeat_interval": "4h",
+                        }
+                    ],
                 },
-                {"receiver": "other", "matchers": ['owner="other"']},
             ],
         },
         "receivers": [
             {
+                "name": "log-only",
+                "webhook_configs": [{"url": "http://127.0.0.1:9103/alert", "send_resolved": True}],
+            },
+            {
                 "name": "control-plane",
+                "webhook_configs": [{"url": "http://127.0.0.1:9103/alert", "send_resolved": True}],
                 "telegram_configs": [{"bot_token": "synthetic-test-token", "chat_id": 123}],
-            }
+            },
         ],
         "inhibit_rules": [
             {"source_matchers": ['alertname="Existing"'], "target_matchers": ['alertname="Other"']}
         ],
     }
+
+
+def test_only_critical_alerts_page_and_only_through_telegram():
+    original = _installed_alertmanager()
     before = deepcopy(original)
     result = configuration.prepare_alertmanager(original)
     assert original == before
-    assert result["receivers"] == original["receivers"]
-    assert result["route"]["routes"][1] == original["route"]["routes"][1]
-    route = result["route"]["routes"][0]
-    assert route["group_by"] == ["alertname", "job", "service"]
-    assert route["routes"][0] == original["route"]["routes"][0]["routes"][0]
+    # Every receiver and credential is kept, so a rollback is the route alone.
+    assert result["receivers"][:2] == original["receivers"]
+    receivers = {r["name"]: r for r in result["receivers"]}
+    page = receivers[configuration.PAGE_RECEIVER]
+    assert set(page) == {"name", "telegram_configs"}, "a page goes to Telegram only, not also ntfy"
+    (telegram,) = page["telegram_configs"]
+    assert telegram["bot_token"] == "synthetic-test-token" and telegram["chat_id"] == 123
+    assert telegram["send_resolved"] is True, "the page says when it is over"
+    assert "{{ .Annotations.summary | html }}" in telegram["message"]
+    assert receivers[configuration.DIGEST_RECEIVER] == {"name": configuration.DIGEST_RECEIVER}
+
+    route = result["route"]
+    assert route["receiver"] == configuration.DIGEST_RECEIVER, "warnings wait for the digest"
+    (critical,) = route["routes"]
+    assert critical["receiver"] == configuration.PAGE_RECEIVER
+    assert critical["matchers"] == ['severity="critical"']
+    assert critical["repeat_interval"] == "168h", "no reminders every few hours"
+    assert "routes" not in critical
+
     assert result["inhibit_rules"][0] == original["inhibit_rules"][0]
     assert {
         "source_matchers": ['alertname="XcelsiorProdVolumeFull"'],
@@ -144,6 +177,54 @@ def test_routing_retains_every_destination_and_secret_and_deduplicates_replicas(
         "equal": ["instance", "mountpoint"],
     } in result["inhibit_rules"]
     assert configuration.prepare_alertmanager(result) == result
+
+
+def test_routes_to_receivers_it_does_not_know_stop_the_change():
+    config = _installed_alertmanager()
+    config["route"]["routes"].append({"receiver": "billing-team", "matchers": ['owner="billing"']})
+    with pytest.raises(ValueError, match="review"):
+        configuration.prepare_alertmanager(config)
+
+
+def test_a_control_plane_receiver_without_telegram_stops_the_change():
+    config = _installed_alertmanager()
+    del config["receivers"][1]["telegram_configs"]
+    with pytest.raises(ValueError, match="Telegram"):
+        configuration.prepare_alertmanager(config)
+
+
+def test_real_alertmanager_accepts_the_routing_and_sends_warnings_nowhere(tmp_path):
+    amtool = os.environ.get("AMTOOL") or shutil.which("amtool")
+    if not amtool:
+        pytest.skip("needs native amtool; set AMTOOL to its executable path")
+    path = tmp_path / "alertmanager.yml"
+    path.write_text(
+        yaml.safe_dump(
+            configuration.prepare_alertmanager(_installed_alertmanager()), sort_keys=False
+        )
+    )
+    subprocess.run([amtool, "check-config", str(path)], check=True, capture_output=True)
+
+    def receiver(*labels: str) -> str:
+        found = subprocess.run(
+            [amtool, "config", "routes", "test", "--config.file", str(path), *labels],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        return found.stdout.strip()
+
+    assert receiver("severity=critical", "alertname=TowerHostDown") == configuration.PAGE_RECEIVER
+    assert (
+        receiver(
+            "severity=warning",
+            "alertname=XcelsiorUsageEvidenceMissing",
+            "platform=xcelsior",
+            "component=control-plane",
+        )
+        == configuration.DIGEST_RECEIVER
+    )
+    assert receiver("alertname=Unlabelled") == configuration.DIGEST_RECEIVER
 
 
 def test_failed_validation_does_not_disclose_validator_output(monkeypatch):
@@ -231,7 +312,14 @@ def test_failed_or_old_reload_confirmation_is_not_accepted(monkeypatch, success,
         configuration.verify_reloads(100)
 
 
-@pytest.mark.parametrize("fixture", ["native_control_plane_alerts.yml", "native_alert_noise.yml"])
+@pytest.mark.parametrize(
+    "fixture",
+    [
+        "native_control_plane_alerts.yml",
+        "native_alert_noise.yml",
+        "native_findings_and_synthetic.yml",
+    ],
+)
 def test_real_prometheus_alert_scenarios(fixture):
     promtool = os.environ.get("PROMTOOL") or shutil.which("promtool")
     if not promtool:

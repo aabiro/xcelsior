@@ -1,0 +1,17 @@
+[Unit]
+Description=Send the day's non-urgent Xcelsior alerts as one Telegram message
+Documentation=https://github.com/aabiro/xcelsior/blob/main/api/infra/observability/RUNBOOK.md#native-alert-delivery
+After=network-online.target prometheus.service prometheus-alertmanager.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+DynamicUser=true
+# TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID; root-only, never in the repository.
+EnvironmentFile=/etc/xcelsior/alert-digest.env
+ExecStart=/usr/bin/python3 /opt/xcelsior/api/scripts/alert_digest.py
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+NoNewPrivileges=true
+TimeoutStartSec=120
