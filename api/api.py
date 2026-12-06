@@ -17,6 +17,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse
+from starlette.datastructures import MutableHeaders
 from starlette.middleware.base import BaseHTTPMiddleware
 
 TEMPLATES_DIR = Path(os.path.dirname(__file__)) / "templates"
@@ -1071,6 +1072,36 @@ app.add_middleware(AgentIngressMiddleware)
 from control_plane.request_context import EventRequestContextMiddleware
 
 app.add_middleware(EventRequestContextMiddleware)
+
+
+class NoSniffMiddleware:
+    """Every API answer says ``X-Content-Type-Options: nosniff``.
+
+    Outermost, so the refusals other middleware return early (401, 403, 429)
+    carry it too. Pure ASGI, so streamed answers stay streamed. A route that
+    sets the header itself keeps its own. The synthetic monitor's hardening
+    check found production's JSON without it on 2026-12-06.
+    """
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        async def send_with_nosniff(message):
+            if message["type"] == "http.response.start":
+                headers = MutableHeaders(scope=message)
+                if "x-content-type-options" not in headers:
+                    headers.append("X-Content-Type-Options", "nosniff")
+            await send(message)
+
+        await self.app(scope, receive, send_with_nosniff)
+
+
+app.add_middleware(NoSniffMiddleware)
 
 
 # ── Exception Handlers ────────────────────────────────────────────────
