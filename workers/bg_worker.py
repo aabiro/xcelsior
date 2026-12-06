@@ -74,6 +74,7 @@ def main():
         from volumes import get_volume_engine
 
         get_billing_engine().stop_jobs_for_suspended_wallets()
+        get_billing_engine().stop_jobs_over_spend_cap()
         volumes = get_volume_engine()
         volumes.cleanup_stale_volumes()
         volumes.reconcile_orphaned_attachments()

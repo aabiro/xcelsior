@@ -141,6 +141,8 @@ async function bringToRunning(jobId: string): Promise<Record<string, any>> {
 }
 
 const instanceSpec = { gpu_model: GPU, num_gpus: 1, vram_needed_gb: 8 };
+/** Every create_instance preview needs a limit; an hour outlasts the rehearsal. */
+const launchLimit = { max_minutes: 60 };
 
 /**
  * In the order they run. Later rehearsals read what earlier ones stored, so
@@ -196,7 +198,7 @@ const REHEARSALS: Record<string, Rehearsal> = {
   list_instances: { args: () => ({}) },
   create_instance: {
     confirm: true,
-    args: () => ({ name: `${marker}-instance`, ...instanceSpec, idempotency_key: randomUUID() }),
+    args: () => ({ name: `${marker}-instance`, ...instanceSpec, ...launchLimit, idempotency_key: randomUUID() }),
     then: (r, ctx) => {
       ctx.jobId = need(pick(r, "job.job_id", "job_id"), "job id", r);
       ctx.instancePlanId = pick(r, "plan_id", "plan.plan_id");
@@ -232,6 +234,21 @@ const REHEARSALS: Record<string, Rehearsal> = {
     }),
   },
   get_instance_logs: { args: (ctx) => ({ job_id: ctx.jobId }) },
+  get_instance_budget: {
+    args: (ctx) => ({ job_id: ctx.jobId }),
+    then: (r) => {
+      expect(r.capped, JSON.stringify(r).slice(0, 400)).toBe(true);
+    },
+  },
+  // Prepares an extension plan; callConfirmed approves it as the user, and the
+  // confirm applies that plan through the launch-plan execute route.
+  extend_instance_budget: {
+    confirm: true,
+    args: (ctx) => ({ job_id: ctx.jobId, add_minutes: 10, idempotency_key: randomUUID() }),
+    then: (r) => {
+      expect(r.applied, JSON.stringify(r).slice(0, 400)).toBe(true);
+    },
+  },
   get_instance_timeline: { args: (ctx) => ({ job_id: ctx.jobId }) },
   get_active_lease: { args: (ctx) => ({ job_id: ctx.jobId }) },
   explain_instance_placement: { args: (ctx) => ({ job_id: ctx.jobId }) },
@@ -513,6 +530,7 @@ const REHEARSALS: Record<string, Rehearsal> = {
       const created = await callConfirmed("create_instance", {
         name: `${marker}-stop`,
         ...instanceSpec,
+        ...launchLimit,
         idempotency_key: randomUUID(),
       });
       ctx.stopJobId = need(pick(created, "job.job_id", "job_id"), "stop job id", created);
@@ -773,6 +791,7 @@ const VARIANTS: Variant[] = [
         const r = await call("create_instance", {
           name: `${marker}-v-${pricing_mode}-${tier}`,
           ...instanceSpec,
+          ...launchLimit,
           pricing_mode,
           tier,
           idempotency_key: randomUUID(),
@@ -852,7 +871,7 @@ const VARIANTS: Variant[] = [
 const UNFUNDED: Array<{ tool: string; args: () => Args; reason: RegExp }> = [
   {
     tool: "create_instance",
-    args: () => ({ name: `${marker}-broke`, ...instanceSpec, idempotency_key: randomUUID() }),
+    args: () => ({ name: `${marker}-broke`, ...instanceSpec, ...launchLimit, idempotency_key: randomUUID() }),
     reason: /fund|balance|insufficient|top.?up|wallet|402|payment/i,
   },
   {

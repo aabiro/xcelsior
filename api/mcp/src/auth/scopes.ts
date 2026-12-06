@@ -73,6 +73,11 @@ const TOOL_SCOPE_REGISTRY = {
   cancel_instance: { allOf: ["instances:write"] },
   terminate_instance: { allOf: ["instances:write"] },
   stop_instance: { allOf: ["instances:write"] },
+  // An instance's spending limit. Reading it is an instance read; raising it
+  // authorizes more spend on that instance, so it takes the same scope as the
+  // launch that set it, and only ever prepares a plan the user approves.
+  get_instance_budget: { allOf: ["instances:read"] },
+  extend_instance_budget: { allOf: ["instances:write"] },
   should_i_run_this: { allOf: ["billing:read", "instances:read"] },
   run_training_job: { allOf: ["instances:write", "billing:read"] },
   schedule_under_budget: { allOf: ["instances:write", "gpu:read", "marketplace:read"] },

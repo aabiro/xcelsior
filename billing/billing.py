@@ -2604,7 +2604,13 @@ class BillingEngine:
     # ── Instance Lifecycle: Stop / Start / Restart / Terminate ───────
 
     _VALID_STOP_REASONS = frozenset(
-        {"user_stopped", "low_balance", "billing_suspended", "paused_low_balance"}
+        {
+            "user_stopped",
+            "low_balance",
+            "billing_suspended",
+            "paused_low_balance",
+            "spend_cap_reached",
+        }
     )
 
     def stop_instance(
@@ -2625,6 +2631,8 @@ class BillingEngine:
             stop_reason_tag = "low_balance"
         elif reason == "billing_suspended":
             stop_reason_tag = "billing_suspended"
+        elif reason == "spend_cap_reached":
+            stop_reason_tag = "spend_cap"
         else:
             stop_reason_tag = "user"
         pool = _get_pg_pool()
@@ -2700,15 +2708,23 @@ class BillingEngine:
             try:
                 from db import NotificationStore
 
+                at_cap = reason == "spend_cap_reached"
                 NotificationStore.create(
                     user_email=owner,
                     notif_type="instance_stopped",
-                    title=f"Instance stopped: {job.get('name', job_id)}",
+                    title=(
+                        f"Instance reached its spending limit: {job.get('name', job_id)}"
+                        if at_cap
+                        else f"Instance stopped: {job.get('name', job_id)}"
+                    ),
                     body=(
-                        "Your instance has been stopped. Storage continues to be billed. "
+                        "Your instance stopped at the spending limit you approved. Add to "
+                        "its budget to start it again. Storage continues to be billed."
+                        if at_cap
+                        else "Your instance has been stopped. Storage continues to be billed. "
                         "Start it again anytime."
                     ),
-                    data={"job_id": job_id},
+                    data={"job_id": job_id, **({"reason": "spend_cap_reached"} if at_cap else {})},
                 )
             except Exception:
                 pass
@@ -2728,6 +2744,38 @@ class BillingEngine:
             return out
 
         return {"stopped": False, "reason": "native_attempt_required", "job_id": job_id}
+
+    def _spend_cap_blocks_start(self, conn, job: dict) -> dict | None:
+        """A stopped instance at its spending limit cannot be started again.
+
+        Starting it would bill until the control loop noticed, which is past
+        the limit. The person adds to its budget first (an ``extend_spend_cap``
+        plan); a wallet top-up does not count.
+        """
+        from control_plane.launch import spend_cap
+
+        launch_cap = spend_cap.launch_cap_of(job.get("spec"))
+        if not launch_cap:
+            return None
+        job_id = str(job["job_id"])
+        cap = launch_cap + spend_cap.extensions_by_job(conn, [job_id]).get(job_id, 0)
+        spent = self.charged_gpu_micros(conn, job_id)
+        rate = conn.execute(
+            """SELECT rate_per_hour FROM billing_cycles
+                WHERE job_id=%s AND resource_type='gpu' AND status='charged'
+                ORDER BY period_end DESC LIMIT 1""",
+            (job_id,),
+        ).fetchone()
+        rate_cad = (
+            float((rate["rate_per_hour"] if isinstance(rate, dict) else rate[0]) or 0)
+            if rate
+            else 0.0
+        )
+        if spend_cap.should_stop(
+            spent_micros=spent, cap_micros=cap, hourly_burn_micros=cad_to_micros(rate_cad)
+        ):
+            return {"cap_micros": cap, "spent_micros": spent}
+        return None
 
     def start_instance(self, job_id: str) -> dict:
         """Queue an admitted stopped workload for a fresh placement attempt."""
@@ -2761,6 +2809,10 @@ class BillingEngine:
             admission_problem = native_admission_problem(job)
             if admission_problem:
                 return {"started": False, "reason": admission_problem, "job_id": job_id}
+
+            at_cap = self._spend_cap_blocks_start(conn, job)
+            if at_cap:
+                return {"started": False, "reason": "spend_cap_reached", "job_id": job_id, **at_cap}
 
             owner = job.get("owner") or ""
             fund = self.wallet_has_available_funds(
@@ -2838,6 +2890,15 @@ class BillingEngine:
             admission_problem = native_admission_problem(job)
             if admission_problem:
                 return {"restarted": False, "reason": admission_problem, "job_id": job_id}
+
+            at_cap = self._spend_cap_blocks_start(conn, job)
+            if at_cap:
+                return {
+                    "restarted": False,
+                    "reason": "spend_cap_reached",
+                    "job_id": job_id,
+                    **at_cap,
+                }
 
             owner = job.get("owner") or ""
             fund = self.wallet_has_available_funds(
@@ -3473,6 +3534,45 @@ class BillingEngine:
 
     # ── Auto-Billing Cycle (Running Instances) ────────────────────────
 
+    def _gpu_attempt_owed(
+        self,
+        conn,
+        job_row: dict,
+        rate_per_hour: float,
+        attempt_started: float,
+        period_end: float,
+    ) -> tuple[dict, int, int]:
+        """What one attempt owes from its start through ``period_end``.
+
+        Returns ``(pricing_snapshot, owed_micros, hourly_micros)``. The one
+        authority for the amount, shared by periodic billing and the spending
+        limit, so a limit is judged in exactly the money the bill will charge.
+        """
+        from service_tier_pricing import validate_tier_snapshot, usage_charge_micros
+
+        snapshot_row = conn.execute(
+            """SELECT a.placement_explanation->'billing_snapshot'->'service_tier_quote' AS pricing_snapshot
+                 FROM jobs j JOIN job_attempts a ON a.job_id=j.job_id
+                   AND a.attempt_id=COALESCE(%s::uuid,j.active_attempt_id)
+                WHERE j.job_id=%s AND a.host_id=%s""",
+            (job_row.get("_terminal_attempt_id"), job_row["job_id"], job_row.get("host_id") or ""),
+        ).fetchone()
+        pricing_snapshot = (snapshot_row or {}).get("pricing_snapshot") or {}
+        hourly_micros = validate_tier_snapshot(pricing_snapshot) if pricing_snapshot else None
+        # Bill the attempt cumulatively: a slice is what the attempt owes from
+        # its start through period_end, rounded once, less what it has already
+        # paid. Rounding every slice separately drifted from the meter, which
+        # rounds the whole duration once, and provider settlement refuses any
+        # job whose charges differ from its meter by a single micro. It also
+        # means an earlier unpaid shortfall is owed again by the next slice.
+        billed_seconds = period_end - attempt_started
+        if hourly_micros is not None:
+            owed_micros = usage_charge_micros(hourly_micros, billed_seconds)
+        else:
+            owed_micros = cad_to_micros(round((billed_seconds / 3600) * rate_per_hour, 4))
+            hourly_micros = cad_to_micros(rate_per_hour)
+        return pricing_snapshot, int(owed_micros), int(hourly_micros)
+
     def _bill_gpu_period(
         self,
         conn,
@@ -3518,32 +3618,9 @@ class BillingEngine:
         if duration_sec <= 0 or duration_sec < min_seconds:
             return None
 
-        pricing_snapshot = {}
-        snapshot_row = conn.execute(
-            """SELECT a.placement_explanation->'billing_snapshot'->'service_tier_quote' AS pricing_snapshot
-                 FROM jobs j JOIN job_attempts a ON a.job_id=j.job_id
-                   AND a.attempt_id=COALESCE(%s::uuid,j.active_attempt_id)
-                WHERE j.job_id=%s AND a.host_id=%s""",
-            (job_row.get("_terminal_attempt_id"), job_id, host_id),
-        ).fetchone()
-        pricing_snapshot = (snapshot_row or {}).get("pricing_snapshot") or {}
-        if pricing_snapshot:
-            from service_tier_pricing import validate_tier_snapshot, usage_charge_micros
-
-            hourly_micros = validate_tier_snapshot(pricing_snapshot)
-        else:
-            hourly_micros = None
-        # Bill the attempt cumulatively: a slice is what the attempt owes from
-        # its start through period_end, rounded once, less what it has already
-        # paid. Rounding every slice separately drifted from the meter, which
-        # rounds the whole duration once, and provider settlement refuses any
-        # job whose charges differ from its meter by a single micro. It also
-        # means an earlier unpaid shortfall is owed again by the next slice.
-        billed_seconds = period_end - attempt_started
-        if hourly_micros is not None:
-            owed_micros = usage_charge_micros(hourly_micros, billed_seconds)
-        else:
-            owed_micros = cad_to_micros(round((billed_seconds / 3600) * rate_per_hour, 4))
+        pricing_snapshot, owed_micros, _hourly = self._gpu_attempt_owed(
+            conn, job_row, rate_per_hour, attempt_started, period_end
+        )
         paid_micros = int(
             conn.execute(
                 """SELECT COALESCE(SUM(amount_micros),0)::bigint AS paid FROM billing_cycles
@@ -4670,6 +4747,118 @@ class BillingEngine:
 
         if stopped:
             log.info("ENFORCEMENT: Stopped %d jobs for suspended wallets", stopped)
+        return stopped
+
+    # ── Spending limits ───────────────────────────────────────────────
+
+    def gpu_spend_to_date(self, conn, job_row: dict, *, now: float | None = None) -> dict:
+        """GPU money a job has spent, to the second, and the rate it is spending at.
+
+        Charged periods of earlier attempts plus what the running attempt owes
+        through ``now``, computed by the same authority periodic billing uses.
+        Periodic billing charges every five minutes; this does not wait for it.
+        ``job_row`` needs ``job_id``, ``owner`` and ``host_id``; a job with no
+        running attempt reports only what has been charged.
+        """
+        from control_plane.attempt_billing import pinned_period_rate
+
+        job_id = str(job_row["job_id"])
+        now = time.time() if now is None else float(now)
+        rate_per_hour, _mode, attempt_started, end_cap = pinned_period_rate(
+            conn, job_id, str(job_row.get("owner") or ""), str(job_row.get("host_id") or "")
+        )
+        _snapshot, owed_current, hourly_micros = self._gpu_attempt_owed(
+            conn, job_row, rate_per_hour, attempt_started, min(now, end_cap)
+        )
+        earlier = conn.execute(
+            """SELECT COALESCE(SUM(amount_micros),0)::bigint AS paid FROM billing_cycles
+                WHERE job_id=%s AND resource_type='gpu' AND status='charged'
+                  AND period_end<=%s""",
+            (job_id, attempt_started),
+        ).fetchone()
+        earlier_micros = int((earlier["paid"] if isinstance(earlier, dict) else earlier[0]) or 0)
+        return {
+            "spent_micros": earlier_micros + max(0, owed_current),
+            "hourly_burn_micros": hourly_micros,
+        }
+
+    def charged_gpu_micros(self, conn, job_id: str) -> int:
+        """GPU money charged for a job so far (no running accrual)."""
+        row = conn.execute(
+            """SELECT COALESCE(SUM(amount_micros),0)::bigint AS paid FROM billing_cycles
+                WHERE job_id=%s AND resource_type='gpu' AND status='charged'""",
+            (job_id,),
+        ).fetchone()
+        return int((row["paid"] if isinstance(row, dict) else row[0]) or 0)
+
+    def stop_jobs_over_spend_cap(self, *, now: float | None = None) -> int:
+        """Stop running instances whose spending limit is about to be reached.
+
+        Runs in the 30-second billing control loop beside the suspended-wallet
+        sweep. Spend is computed live (see :meth:`gpu_spend_to_date`), and an
+        instance stops while :data:`spend_cap.STOP_MARGIN_SECONDS` of its burn
+        is still left, so the bill lands at or under the limit the person
+        approved. The limit is the launch spec's ``max_spend_micros`` plus every
+        applied ``extend_spend_cap`` plan; a wallet top-up never raises it.
+        """
+        from db import _get_pg_pool
+        from psycopg.rows import dict_row
+        from control_plane.launch import spend_cap
+
+        now = time.time() if now is None else float(now)
+        stopped = 0
+        pool = _get_pg_pool()
+        with pool.connection() as conn:
+            conn.row_factory = dict_row
+            running = conn.execute(
+                """SELECT j.job_id, j.host_id, j.spec,
+                          COALESCE(j.spec->>'owner', j.spec->>'owner_id', j.owner_id) AS owner
+                     FROM jobs j JOIN job_attempts a ON a.attempt_id=j.active_attempt_id
+                    WHERE j.status='running' AND a.status='running'
+                      AND a.started_at IS NOT NULL
+                      AND j.history_disposition IS NULL
+                      AND j.spec->>'execution_spec_version'='v1'
+                      AND (j.spec->'launch_spec') ? 'max_spend_micros'
+                    ORDER BY j.job_id""",
+            ).fetchall()
+            extensions = spend_cap.extensions_by_job(conn, [str(r["job_id"]) for r in running])
+            over: list[tuple[str, int, int]] = []
+            for job in running:
+                job_id = str(job["job_id"])
+                launch_cap = spend_cap.launch_cap_of(job["spec"])
+                if not launch_cap:
+                    continue
+                cap = launch_cap + extensions.get(job_id, 0)
+                try:
+                    spend = self.gpu_spend_to_date(conn, job, now=now)
+                except Exception as exc:
+                    # Not billable right now (no live lease, attempt changing).
+                    # Billing does not accrue without a lease either, so nothing
+                    # is spent while this is skipped.
+                    log.warning("Spend-cap check skipped job=%s: %s", job_id, exc)
+                    continue
+                if spend_cap.should_stop(
+                    spent_micros=spend["spent_micros"],
+                    cap_micros=cap,
+                    hourly_burn_micros=spend["hourly_burn_micros"],
+                ):
+                    over.append((job_id, spend["spent_micros"], cap))
+            conn.commit()
+
+        for job_id, spent, cap in over:
+            result = self.stop_instance(job_id, reason="spend_cap_reached")
+            if result.get("stopped"):
+                stopped += 1
+                log.warning(
+                    "Stopped job %s at its spending limit (spent=%d cap=%d micros)",
+                    job_id,
+                    spent,
+                    cap,
+                )
+            else:
+                log.warning("Spend-cap stop failed job=%s reason=%s", job_id, result.get("reason"))
+        if stopped:
+            log.info("ENFORCEMENT: Stopped %d jobs at their spending limit", stopped)
         return stopped
 
     # ── Time-to-Zero Depletion Projection ─────────────────────────────

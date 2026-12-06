@@ -36,14 +36,14 @@ describe("paid tier contracts (queue bidding off)",()=>{
 
   it("forwards the paid tier and exclusivity identities into a launch preview",async()=>{
     const h=harness();
-    await h.call("create_instance",{name:"paid-tier",gpu_model:"RTX 4090",tier:"premium",service_tier_price_id:"price_premium",exclusive_gpu:true,gpu_exclusive_price_id:"price_exclusive",priority:999});
+    await h.call("create_instance",{name:"paid-tier",gpu_model:"RTX 4090",max_minutes:30,tier:"premium",service_tier_price_id:"price_premium",exclusive_gpu:true,gpu_exclusive_price_id:"price_exclusive",priority:999});
     expect(h.calls).toEqual([expect.objectContaining({path:"/api/v1/launch-plans",body:expect.objectContaining({tier:"premium",gpu_exclusive_price_id:"price_exclusive"})})]);
     expect((h.calls[0] as {body:Record<string,unknown>}).body).not.toHaveProperty("priority");
   });
 
   it("queue bidding is not offered: bid fields are not forwarded",async()=>{
     const h=harness();
-    await h.call("create_instance",{name:"no-bid",gpu_model:"RTX 4090",queue_bid_units:20,queue_bid_price_id:"price_bid"});
+    await h.call("create_instance",{name:"no-bid",gpu_model:"RTX 4090",max_minutes:30,queue_bid_units:20,queue_bid_price_id:"price_bid"});
     const body=(h.calls[0] as {body:Record<string,unknown>}).body;
     expect(body).not.toHaveProperty("queue_bid_units");
     expect(body).not.toHaveProperty("queue_bid_price_id");

@@ -32,6 +32,8 @@ export interface JobIn {
     exposed_ports?: (number[] | null) | undefined;
     template_image_id?: (string | null) | undefined;
     launch_template_id?: (string | null) | undefined;
+    max_spend_micros?: (number | null) | undefined;
+    max_runtime_minutes?: (number | null) | undefined;
 }
 
 export namespace JobIn {

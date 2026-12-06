@@ -48,15 +48,11 @@ def validate_canonical_spec(spec: dict[str, Any]) -> list[Problem]:
 
     vram = float(spec.get("vram_needed_gb") or 0)
     if vram < 0:
-        problems.append(
-            Problem("vram_negative", "vram_needed_gb must be >= 0", "vram_needed_gb")
-        )
+        problems.append(Problem("vram_negative", "vram_needed_gb must be >= 0", "vram_needed_gb"))
 
     ssh_port = int(spec.get("ssh_port") or 0)
     if ssh_port < 1 or ssh_port > 65535:
-        problems.append(
-            Problem("ssh_port_invalid", "ssh_port must be 1..65535", "ssh_port")
-        )
+        problems.append(Problem("ssh_port_invalid", "ssh_port must be 1..65535", "ssh_port"))
 
     pricing_mode = str(spec.get("pricing_mode") or "")
     if pricing_mode not in ("on_demand", "spot", "reserved"):
@@ -119,6 +115,19 @@ def validate_canonical_spec(spec: dict[str, Any]) -> list[Problem]:
                     "nfs_operator_only",
                     "nfs_server, nfs_path and nfs_mount_point are operator-only; use volume_ids",
                     field,
+                )
+            )
+
+    if "max_spend_micros" in spec:
+        from control_plane.launch.spend_cap import MAX_SPEND_MICROS
+
+        cap = spec.get("max_spend_micros")
+        if not isinstance(cap, int) or isinstance(cap, bool) or not 1 <= cap <= MAX_SPEND_MICROS:
+            problems.append(
+                Problem(
+                    "max_spend_out_of_range",
+                    f"max_spend_micros must be 1..{MAX_SPEND_MICROS}",
+                    "max_spend_micros",
                 )
             )
 

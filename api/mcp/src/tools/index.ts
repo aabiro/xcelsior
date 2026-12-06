@@ -4,6 +4,7 @@ import type { AuthUser } from "../auth/bearer.js";
 import { registerDiscoveryTools } from "./discovery.js";
 import { registerBillingTools } from "./billing.js";
 import { registerComputeTools } from "./compute.js";
+import { registerBudgetTools } from "./budget.js";
 import { registerGuardrailTools } from "./guardrails.js";
 import { registerWorkflowTools } from "./workflows.js";
 import { registerServerlessTools } from "./serverless.js";
@@ -51,6 +52,7 @@ export function registerAllTools(
   registerDiscoveryTools(server, client, user);
   registerBillingTools(server, client, user);
   registerComputeTools(server, client, user);
+  registerBudgetTools(server, client, user);
   registerGuardrailTools(server, client, user);
   registerWorkflowTools(server, client, user);
   registerServerlessTools(server, client, user);

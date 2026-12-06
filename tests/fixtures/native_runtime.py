@@ -13,6 +13,7 @@ def running_instance(
     owner="alice",
     cost_per_hour=0,
     age_sec=0,
+    max_spend_micros=None,
 ):
     from psycopg.types.json import Jsonb
     from db import _get_pg_pool
@@ -48,6 +49,9 @@ def running_instance(
         "auto_launch": list(auto_launch),
         "exposed_ports": list(exposed_ports),
     }
+    if max_spend_micros:
+        # Admitted into the launch spec, as a capped launch plan admits it.
+        job_payload["max_spend_micros"] = int(max_spend_micros)
     with pool.connection() as conn:
         conn.execute(
             """INSERT INTO hosts(host_id,status,registered_at,payload,admission_state,

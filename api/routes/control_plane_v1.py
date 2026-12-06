@@ -15,7 +15,7 @@ operator request is refused rather than racing.
 from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from uuid import UUID
 import base64
 import json
@@ -30,6 +30,7 @@ from routes._deps import (
 )
 from routes.hosts import _resolve_host_id
 from routes.problem import ProblemException
+from control_plane.launch.spend_cap import MAX_RUNTIME_MINUTES, MAX_SPEND_MICROS
 
 router = APIRouter(tags=["Control plane v1"])
 
@@ -959,6 +960,65 @@ def api_v1_reconciliation_findings(
             else None
         ),
     }
+
+
+class SpendCapExtendIn(BaseModel):
+    """How much to add to an instance's spending limit: money or time, not both."""
+
+    add_micros: int | None = Field(default=None, ge=1, le=MAX_SPEND_MICROS, strict=True)
+    add_minutes: int | None = Field(default=None, ge=1, le=MAX_RUNTIME_MINUTES, strict=True)
+
+    @model_validator(mode="after")
+    def _exactly_one(self) -> "SpendCapExtendIn":
+        if (self.add_micros is None) == (self.add_minutes is None):
+            raise ValueError("give add_micros or add_minutes")
+        return self
+
+
+@router.get("/api/v1/instances/{job_id}/spend-cap")
+def api_v1_instance_spend_cap(job_id: str, request: Request):
+    """An instance's spending limit: what it may spend, has spent, and has left.
+
+    Spend is computed to the second, not as of the last five-minute charge, so
+    `remaining_seconds` is how long the instance runs before it is stopped at
+    its limit. An instance launched without a limit answers `capped: false`.
+    """
+    from control_plane.launch.spend_cap_plans import instance_status
+
+    user = _require_auth(request)
+    _require_scope(user, "instances:read")
+    _job_for_caller(request, job_id)
+    return instance_status(job_id)
+
+
+@router.post("/api/v1/instances/{job_id}/spend-cap/extend")
+def api_v1_instance_spend_cap_extend(job_id: str, body: SpendCapExtendIn, request: Request):
+    """Raise an instance's spending limit. Always an approval, never a top-up.
+
+    A person in the dashboard adds budget in one step: their click is the
+    approval and the amount is held at once. An agent gets a plan to approve,
+    the same as a launch, and executes it with
+    `POST /api/v1/launch-plans/{plan_id}/execute` once it is approved.
+    """
+    from control_plane.launch.spend_cap_plans import extend_now, preview_extension
+    from routes.action_plans import _is_human, _request_trace_id, _resolve_principal
+
+    user, principal = _resolve_principal(request)
+    _require_scope(user, "instances:write")
+    _job_for_caller(request, job_id)
+    kwargs = {
+        "principal": principal,
+        "add_micros": body.add_micros,
+        "add_minutes": body.add_minutes,
+        "trace_id": _request_trace_id(request),
+    }
+    if _is_human(user):
+        result = extend_now(
+            job_id, idempotency_key=request.headers.get("Idempotency-Key"), **kwargs
+        )
+        append_user_audit_event("user.instance.spend_cap_extended", "job", job_id, user)
+        return result
+    return preview_extension(job_id, **kwargs)
 
 
 @router.get("/api/v1/instances/{job_id}/attempts")

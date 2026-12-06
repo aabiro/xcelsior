@@ -158,6 +158,12 @@ def canonicalize(request: dict[str, Any]) -> dict[str, Any]:
         "exposed_ports": exposed_ports,
         "template_image_id": _s(request.get("template_image_id")),
     }
+    # The spending limit is bound into the spec so the approval covers it. It
+    # is present only when set: an uncapped launch hashes exactly as it did
+    # before limits existed, so no admitted job or approved plan changes hash.
+    max_spend = _int(request.get("max_spend_micros"), 0)
+    if max_spend > 0:
+        spec["max_spend_micros"] = max_spend
     return spec
 
 

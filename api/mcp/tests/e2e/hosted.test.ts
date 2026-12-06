@@ -326,7 +326,7 @@ describe("hosted Streamable HTTP MCP", () => {
     const result = await client.callTool({
       name: "create_instance",
       arguments: {
-        name: "hosted-e2e", gpu_model: "RTX 4090", confirm: false,
+        name: "hosted-e2e", gpu_model: "RTX 4090", max_minutes: 10, confirm: false,
         init_script: "secret-do-not-audit",
       },
     });
@@ -339,7 +339,7 @@ describe("hosted Streamable HTTP MCP", () => {
     expect(JSON.stringify(createAudits[0])).not.toContain("secret-do-not-audit");
     expect(createAudits[0]).toMatchObject({
       tool_name: "create_instance",
-      tool_version: "2.1.0",
+      tool_version: "3.0.0",
       tenant_id: "tenant-a",
       api_route: "/api/v1/launch-plans",
       api_status: 200,

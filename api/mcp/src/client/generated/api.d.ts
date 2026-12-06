@@ -691,6 +691,55 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/instances/{job_id}/spend-cap": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Api V1 Instance Spend Cap
+         * @description An instance's spending limit: what it may spend, has spent, and has left.
+         *
+         *     Spend is computed to the second, not as of the last five-minute charge, so
+         *     `remaining_seconds` is how long the instance runs before it is stopped at
+         *     its limit. An instance launched without a limit answers `capped: false`.
+         */
+        get: operations["api_v1_instance_spend_cap_api_v1_instances__job_id__spend_cap_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/instances/{job_id}/spend-cap/extend": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Api V1 Instance Spend Cap Extend
+         * @description Raise an instance's spending limit. Always an approval, never a top-up.
+         *
+         *     A person in the dashboard adds budget in one step: their click is the
+         *     approval and the amount is held at once. An agent gets a plan to approve,
+         *     the same as a launch, and executes it with
+         *     `POST /api/v1/launch-plans/{plan_id}/execute` once it is approved.
+         */
+        post: operations["api_v1_instance_spend_cap_extend_api_v1_instances__job_id__spend_cap_extend_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/instances/{job_id}/attempts": {
         parameters: {
             query?: never;
@@ -2421,6 +2470,10 @@ export interface components {
             template_image_id?: string | null;
             /** Launch Template Id */
             launch_template_id?: string | null;
+            /** Max Spend Micros */
+            max_spend_micros?: number | null;
+            /** Max Runtime Minutes */
+            max_runtime_minutes?: number | null;
         };
         /** LaunchPlanApproveIn */
         LaunchPlanApproveIn: {
@@ -3777,6 +3830,16 @@ export interface components {
              * @default /dashboard
              */
             redirect: string;
+        };
+        /**
+         * SpendCapExtendIn
+         * @description How much to add to an instance's spending limit: money or time, not both.
+         */
+        SpendCapExtendIn: {
+            /** Add Micros */
+            add_micros?: number | null;
+            /** Add Minutes */
+            add_minutes?: number | null;
         };
         /**
          * SpendEnvelopeIn
@@ -5363,6 +5426,72 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    api_v1_instance_spend_cap_api_v1_instances__job_id__spend_cap_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    api_v1_instance_spend_cap_extend_api_v1_instances__job_id__spend_cap_extend_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SpendCapExtendIn"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

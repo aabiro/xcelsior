@@ -106,8 +106,11 @@ const DESCRIPTIONS: Record<ToolName, string> = {
     "without a plan_id it only *prepares* a plan and returns the canonical spec, a cost " +
     "estimate, and an approval URL — nothing is allocated and nothing is billed. Execution " +
     "requires that prepared plan_id plus approval; confirm:true expresses your intent but never " +
-    "substitutes for approval. Executing starts hourly CAD billing against the wallet until the " +
-    "instance is cancelled or terminated.",
+    "substitutes for approval. Every launch needs a spending limit: max_minutes or max_spend_cad " +
+    "when preparing the plan, and the instance stops itself when it reaches that limit. Tell the " +
+    "user the limit, about how long it lasts and when the approval expires. Executing starts " +
+    "hourly CAD billing against the wallet until the limit is reached or the instance is " +
+    "cancelled or terminated.",
 
   cancel_instance:
     "Cancel a queued or running instance and stop its hourly billing. Use when the user wants to " +
@@ -134,6 +137,25 @@ const DESCRIPTIONS: Record<ToolName, string> = {
     "nothing. Then call again with confirm:true. Stopping ends hourly compute billing. Storage " +
     "billing for an allocated volume continues. A later start runs a fresh attempt from the " +
     "admitted workload, and files that lived only in the container are not restored.",
+
+  get_instance_budget:
+    "Get an instance's spending limit and how much of it is left: the limit it launched with, " +
+    "approved extensions, what it has spent, what remains, its hourly rate, and about how long " +
+    "it can still run before it stops itself. Use when the user asks how long an instance has " +
+    "left or why it stopped, or before extend_instance_budget to see how much more it needs. The " +
+    "job_id comes from list_instances or create_instance. An instance launched without a limit " +
+    "reports capped:false. Read-only and free.",
+
+  extend_instance_budget:
+    "Raise an instance's spending limit, by more running time at its rate (add_minutes) or by " +
+    "an amount (add_spend_cad). Use when an instance is about to stop at its limit and the user " +
+    "wants it to keep running; get_instance_budget says how much is left. Called without a " +
+    "plan_id it only prepares a plan and returns an approval link, the amount and when the " +
+    "approval expires; nothing changes until the user approves and you call again with " +
+    "confirm:true and that plan_id. confirm:true never substitutes for approval. Applying it " +
+    "lets the instance spend that much more GPU time, billed to the wallet, and it still stops " +
+    "itself at the new limit. It does not top up the wallet. Repeating the apply call with the " +
+    "same plan_id raises the limit once.",
 
   // ── Guardrails ──────────────────────────────────────────────────────────
   should_i_run_this:

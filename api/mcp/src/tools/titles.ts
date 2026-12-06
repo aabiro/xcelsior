@@ -39,6 +39,8 @@ const TITLES: Record<ToolName, string> = {
   cancel_instance: "Cancel instance",
   terminate_instance: "Terminate instance",
   stop_instance: "Stop instance",
+  get_instance_budget: "Get instance budget",
+  extend_instance_budget: "Extend instance budget",
   should_i_run_this: "Check whether to run a job",
   run_training_job: "Run a training job",
   schedule_under_budget: "Schedule a job under budget",

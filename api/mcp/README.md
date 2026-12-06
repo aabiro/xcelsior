@@ -152,7 +152,7 @@ those deletion credentials.
 ## Tools (v2)
 
 - **Discovery:** `list_available_gpus`, `get_spot_prices`, `get_pricing_reference`, `search_marketplace`, `list_tiers`
-- **Compute:** `list_instances`, `get_instance`, `get_instance_logs`, `create_instance`, `stop_instance`, `cancel_instance`, `terminate_instance`
+- **Compute:** `list_instances`, `get_instance`, `get_instance_logs`, `create_instance`, `stop_instance`, `cancel_instance`, `terminate_instance`, `get_instance_budget`, `extend_instance_budget`
 - **Billing:** `get_wallet_balance`, `estimate_job_cost`, `list_invoices`
 - **Guardrails:** `should_i_run_this` (estimate + wallet + optional `max_hourly_cad`)
 - **Workflows:** `run_training_job`, `schedule_under_budget`
@@ -189,6 +189,10 @@ replaces approval; execute with the returned `plan_id` after standing-policy
 or human approval. A confirmed call without a plan safely prepares a plan and
 returns `approval_required`. Host draining never evicts workloads; eviction has
 its own scope and action plan.
+
+Every `create_instance` preview needs `max_minutes` or `max_spend_cad`. The
+server binds that spending limit into the plan and stops the instance before it
+is reached; `extend_instance_budget` raises it through another approved plan.
 
 ## Stdio package (v2)
 

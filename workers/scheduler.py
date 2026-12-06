@@ -1757,6 +1757,10 @@ def submit_job(
     # against the published templates by the route. Only set when given. The
     # admin query that reads it is in api/docs/first-job-workloads.md.
     launch_template_id=None,
+    # The spending limit in micros (`control_plane.launch.spend_cap`). Part of
+    # the canonical launch spec, so only set when given: an uncapped job's spec
+    # and hash are unchanged.
+    max_spend_micros=None,
 ):
     # A caller may supply a deterministic ``job_id`` so a retried submission
     # upserts the same row instead of creating a duplicate — the launch
@@ -1830,6 +1834,7 @@ def submit_job(
             "template_image_id": source_template_id,
             "pricing_mode": pricing_mode,
             "region": region,
+            "max_spend_micros": max_spend_micros,
         }
     )
     if admitted_launch_spec is not None and launch_spec != admitted_launch_spec:

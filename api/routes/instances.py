@@ -16,6 +16,7 @@ from fastapi.responses import StreamingResponse, Response
 from pydantic import BaseModel, Field, field_validator, model_validator
 from pydantic.json_schema import SkipJsonSchema
 from routes._gpu_contract import WholeGPURequest
+from control_plane.launch.spend_cap import MAX_RUNTIME_MINUTES, MAX_SPEND_MICROS
 
 from routes._deps import (
     AUTH_REQUIRED,
@@ -416,10 +417,23 @@ class JobIn(WholeGPURequest):
     launch_template_id: str | None = Field(
         default=None, max_length=64, pattern=r"^[a-z0-9][a-z0-9_.-]{0,63}$"
     )
+    #: Spending limit: the most this instance may spend on GPU time, in integer
+    #: micros of the account currency. The approval covers it, the launch holds
+    #: it, and the instance is stopped before it is reached. Omitted: no limit.
+    max_spend_micros: int | None = Field(default=None, ge=1, le=MAX_SPEND_MICROS, strict=True)
+    #: The same limit stated as time: converted to ``max_spend_micros`` at the
+    #: quoted rate when the launch is priced. Give one or the other, not both.
+    max_runtime_minutes: int | None = Field(default=None, ge=1, le=MAX_RUNTIME_MINUTES, strict=True)
     #: Platform admins only: allow placement on a host that is not currently
     #: verified while verified-only placement is on (operator testing). Left
     #: out of the published schema: it is an operator control, not API surface.
     verification_gate_override: SkipJsonSchema[bool] = False
+
+    @model_validator(mode="after")
+    def _one_spending_limit(self) -> "JobIn":
+        if self.max_spend_micros is not None and self.max_runtime_minutes is not None:
+            raise ValueError("give max_spend_micros or max_runtime_minutes, not both")
+        return self
 
     @field_validator("image")
     @classmethod
@@ -564,8 +578,13 @@ def _wallet_preflight(
     queue_bid_units: int = 0,
     queue_bid_price_id: str | None = None,
     gpu_exclusive: bool = False,
+    hold_micros: int | None = None,
 ) -> str | None:
     """Fund gate: durable wallet hold when available balance is sufficient.
+
+    ``hold_micros`` raises the one-hour estimate to a launch's spending limit
+    when the limit is larger, so it starts only if the wallet can pay for
+    everything the person approved. A smaller limit still holds the hour.
 
     Returns the new ``hold_id`` (or None only when hold infrastructure is
     unavailable and grace allows a legacy soft pass). Raises 402/503 on
@@ -602,6 +621,12 @@ def _wallet_preflight(
         queue_bid_price_id=queue_bid_price_id,
         gpu_exclusive=gpu_exclusive,
     )
+    if hold_micros:
+        from money import micros_to_cad
+
+        # Never below the hour: admission funds one hour of the service-tier
+        # quote before a job may queue, whatever its limit.
+        hold_amount = max(hold_amount, micros_to_cad(int(hold_micros)))
     # On-demand historically required only positive balance; still reserve
     # a one-hour estimate so concurrent launches cannot oversubscribe funds.
     if pricing_mode != "spot" and available <= 0 and not in_grace:
@@ -647,6 +672,49 @@ def _wallet_preflight(
             ),
         )
     return str(result["hold_id"])
+
+
+def _direct_launch_spend_cap(
+    j: "JobIn", *, host: dict | None, tier: str, tier_quote: dict
+) -> int | None:
+    """The spending limit of a direct ``/instance`` launch, in micros, or None.
+
+    Minutes become money at the same one-hour rate the launch hold is priced
+    from, and a limit too small to do any work is refused, exactly as the
+    launch-plan path refuses it.
+    """
+    if not j.max_spend_micros and not j.max_runtime_minutes:
+        return None
+    from billing import get_billing_engine
+    from control_plane.launch import spend_cap
+    from money import cad_to_micros
+
+    hourly_micros = cad_to_micros(
+        get_billing_engine().estimate_launch_hold_cad(
+            pricing_mode=j.pricing_mode,
+            gpu_model=j.gpu_model or (host.get("gpu_model") if host else None),
+            num_gpus=j.num_gpus,
+            host=host,
+            tier=tier,
+            service_tier_price_id=tier_quote["stripe_price_id"],
+            gpu_exclusive_price_id=tier_quote["gpu_exclusive_price_id"],
+            queue_bid_units=tier_quote["queue_bid_units"],
+            queue_bid_price_id=tier_quote["queue_bid_price_id"],
+            gpu_exclusive=j.exclusive_gpu,
+        )
+    )
+    cap = j.max_spend_micros or spend_cap.cap_from_minutes(
+        hourly_micros, int(j.max_runtime_minutes or 0)
+    )
+    if spend_cap.cap_too_small(cap, hourly_micros):
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "spend_cap_too_small: the spending limit must cover at least "
+                f"{spend_cap.MIN_CAP_SECONDS // 60} minutes at this launch's rate"
+            ),
+        )
+    return cap
 
 
 # ── Image Templates ──
@@ -889,6 +957,12 @@ def api_submit_instance(j: JobIn, request: Request):
         except ValueError as exc:
             raise HTTPException(422, detail=str(exc)) from exc
 
+        max_spend_micros = _direct_launch_spend_cap(
+            j,
+            host=target_host,
+            tier=launch_tier,
+            tier_quote=tier_quote,
+        )
         hold_id = _wallet_preflight(
             customer_id,
             pricing_mode=j.pricing_mode,
@@ -903,6 +977,7 @@ def api_submit_instance(j: JobIn, request: Request):
             queue_bid_units=tier_quote["queue_bid_units"],
             queue_bid_price_id=tier_quote["queue_bid_price_id"],
             gpu_exclusive=j.exclusive_gpu,
+            hold_micros=max_spend_micros,
         )
 
         # ── Concurrent instance cap (personal or shared team pool) ──
@@ -1004,6 +1079,7 @@ def api_submit_instance(j: JobIn, request: Request):
                     j.placement_preference.model_dump() if j.placement_preference else None
                 ),
                 verification_gate_override=verification_gate_override,
+                max_spend_micros=max_spend_micros,
             )
         except Exception as exc:
             if hold_id:
@@ -2066,6 +2142,7 @@ def api_start_instance(job_id: str, request: Request):
                     "execution_authority_remains",
                     "still_attempt_owned",
                     "no_active_fenced_authority",
+                    "spend_cap_reached",
                 )
                 else 400 if detail in ("not_stopped", "not_fenced_history") else 500
             )
@@ -2132,6 +2209,7 @@ def api_restart_instance(job_id: str, request: Request):
                     "execution_authority_remains",
                     "no_active_fenced_authority",
                     "still_attempt_owned",
+                    "spend_cap_reached",
                 )
                 else 400 if detail in ("not_restartable", "not_stopped") else 500
             )

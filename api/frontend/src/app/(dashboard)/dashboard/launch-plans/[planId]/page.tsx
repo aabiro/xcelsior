@@ -7,7 +7,10 @@ import {
   AlertTriangle,
   ArrowLeft,
   CheckCircle2,
+  CirclePlus,
   Clock3,
+  Gauge,
+  Infinity as InfinityIcon,
   Loader2,
   ShieldCheck,
 } from "lucide-react";
@@ -28,12 +31,18 @@ const CAD = new Intl.NumberFormat("en-CA", {
   currency: "CAD",
   minimumFractionDigits: 2,
 });
-const CAD_MICROS = new Intl.NumberFormat("en-CA", {
+const MICROS_FORMAT: Intl.NumberFormatOptions = {
   style: "currency",
   currency: "CAD",
   minimumFractionDigits: 2,
   maximumFractionDigits: 6,
-});
+};
+const CAD_MICROS = new Intl.NumberFormat("en-CA", MICROS_FORMAT);
+const CAD_MICROS_FR = new Intl.NumberFormat("fr-CA", MICROS_FORMAT);
+
+function positiveMicros(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : null;
+}
 
 function displayValue(value: unknown): string {
   if (Array.isArray(value)) return value.join(", ");
@@ -189,6 +198,33 @@ export default function LaunchPlanApprovalPage() {
         .filter(Boolean).join(", ") || t("dash.serverless.region_other")
     : t("dash.launch_plan.any_region");
 
+  // Instance launches and budget increases say what the figure *is*, instead
+  // of the generic "Maximum authorized": an uncapped launch's estimate is one
+  // hour of use and nothing stops the instance there, so calling it a maximum
+  // told people they were approving a ceiling that did not exist.
+  const isInstanceLaunch = plan.action_type === "create_instance";
+  const isExtendSpendCap = plan.action_type === "extend_spend_cap";
+  const planMoney = locale === "fr" ? CAD_MICROS_FR : CAD_MICROS;
+  const formatPlanMicros = (micros: number) => planMoney.format(micros / 1_000_000);
+  const estimateMicros = Number(plan.estimate_micros || 0);
+  const spendCap = plan.spend_cap ?? null;
+  const capMicros = positiveMicros(spendCap?.max_spend_micros) ?? positiveMicros(spec.max_spend_micros);
+  const runwayMinutes = spendCap?.runway_minutes;
+  const hourlyBurnMicros = positiveMicros(spendCap?.hourly_burn_micros);
+  const runwayLine =
+    typeof runwayMinutes === "number" && Number.isFinite(runwayMinutes) && hourlyBurnMicros
+      ? t("dash.launch_plan.spend_limit_runway", {
+          minutes: new Intl.NumberFormat(locale === "fr" ? "fr-CA" : "en-CA", {
+            maximumFractionDigits: runwayMinutes < 10 ? 1 : 0,
+          }).format(runwayMinutes),
+          rate: formatPlanMicros(hourlyBurnMicros),
+        })
+      : null;
+  const extendJobId =
+    typeof spec.job_id === "string" && spec.job_id ? spec.job_id : (plan.job_id ?? "");
+  const extendInstanceName = typeof spec.instance_name === "string" ? spec.instance_name : "";
+  const extendAddMicros = positiveMicros(spec.add_micros) ?? estimateMicros;
+
   return (
     <div className="mx-auto max-w-3xl space-y-6 py-8">
       <Link
@@ -213,7 +249,9 @@ export default function LaunchPlanApprovalPage() {
                     ? t("dash.launch_plan.inference_title")
                     : isServerlessEndpoint
                       ? t("dash.launch_plan.serverless_endpoint_title")
-                      : "Review compute launch"}
+                      : isExtendSpendCap
+                        ? t("dash.launch_plan.extend_title")
+                        : "Review compute launch"}
             </h1>
             <p className="mt-2 text-sm text-text-secondary">
               Your agent prepared this plan but cannot approve it. Approval does not execute
@@ -226,12 +264,58 @@ export default function LaunchPlanApprovalPage() {
           </span>
         </div>
 
+        {isInstanceLaunch && (capMicros ? (
+          <div
+            data-testid="plan-spend-limit"
+            className="mt-6 rounded-xl border border-accent-cyan/40 bg-accent-cyan/5 p-4"
+          >
+            <p className="flex items-center gap-2 text-xs uppercase tracking-wide text-text-muted">
+              <Gauge className="h-4 w-4 text-accent-cyan" aria-hidden />
+              {t("dash.launch_plan.spend_limit")}
+            </p>
+            <p className="mt-1 text-2xl font-semibold">{formatPlanMicros(capMicros)}</p>
+            {runwayLine && <p className="mt-1 text-sm text-text-secondary">{runwayLine}</p>}
+            <p className="mt-2 text-sm text-text-secondary">{t("dash.launch_plan.spend_limit_stops")}</p>
+          </div>
+        ) : (
+          <div
+            data-testid="plan-no-spend-limit"
+            className="mt-6 rounded-xl border border-amber-500/40 bg-amber-500/5 p-4"
+          >
+            <p className="flex items-center gap-2 text-sm font-medium">
+              <InfinityIcon className="h-4 w-4 text-amber-400" aria-hidden />
+              {t("dash.launch_plan.no_spend_limit_title")}
+            </p>
+            <p className="mt-3 text-xs uppercase tracking-wide text-text-muted">
+              {t("dash.launch_plan.one_hour_of_use")}
+            </p>
+            <p className="mt-1 text-xl font-semibold">{formatPlanMicros(estimateMicros)}</p>
+            <p className="mt-2 text-sm text-text-secondary">{t("dash.launch_plan.no_spend_limit_body")}</p>
+          </div>
+        ))}
+
+        {isExtendSpendCap && (
+          <div
+            data-testid="plan-spend-limit-extension"
+            className="mt-6 rounded-xl border border-accent-cyan/40 bg-accent-cyan/5 p-4"
+          >
+            <p className="flex items-center gap-2 text-xs uppercase tracking-wide text-text-muted">
+              <CirclePlus className="h-4 w-4 text-accent-cyan" aria-hidden />
+              {t("dash.launch_plan.extend_amount")}
+            </p>
+            <p className="mt-1 text-2xl font-semibold">{formatPlanMicros(extendAddMicros)}</p>
+            <p className="mt-2 text-sm text-text-secondary">{t("dash.launch_plan.extend_note")}</p>
+          </div>
+        )}
+
         <div className="mt-6 grid gap-4 sm:grid-cols-3">
           {/* For a pipeline the ceiling belongs with the graph it covers —
               showing it here as well would state the same number twice, in two
               different framings, which invites the reader to wonder whether
-              they are two different numbers. */}
-          {!isPipeline && (
+              they are two different numbers. Instance launches and budget
+              increases state their figure in the panel above, for the same
+              reason. */}
+          {!isPipeline && !isInstanceLaunch && !isExtendSpendCap && (
             <div className="rounded-xl border border-border/60 p-4">
               <p className="text-xs uppercase tracking-wide text-text-muted">
                 {isServerlessEndpoint ? t("dash.launch_plan.first_hour_gpu_estimate") : "Maximum authorized"}
@@ -285,6 +369,33 @@ export default function LaunchPlanApprovalPage() {
               spentMicros={pipeline?.spent_micros}
               approved={approved}
             />
+          </div>
+        ) : isExtendSpendCap ? (
+          <div className="mt-6 overflow-hidden rounded-xl border border-border/60">
+            <div className="border-b border-border/60 bg-background/30 px-4 py-3 text-sm font-medium">
+              {t("dash.launch_plan.extend_details")}
+            </div>
+            <dl className="divide-y divide-border/50">
+              <div className="grid grid-cols-[minmax(9rem,1fr)_2fr] gap-4 px-4 py-3 text-sm">
+                <dt className="text-text-muted">{t("dash.launch_plan.extend_instance_name")}</dt>
+                <dd className="break-words">{extendInstanceName || "—"}</dd>
+              </div>
+              <div className="grid grid-cols-[minmax(9rem,1fr)_2fr] gap-4 px-4 py-3 text-sm">
+                <dt className="text-text-muted">{t("dash.launch_plan.extend_instance_id")}</dt>
+                <dd className="break-words font-mono text-xs">
+                  {extendJobId ? (
+                    <Link
+                      href={`/dashboard/instances/${encodeURIComponent(extendJobId)}`}
+                      className="text-accent-cyan hover:underline"
+                    >
+                      {extendJobId}
+                    </Link>
+                  ) : (
+                    "—"
+                  )}
+                </dd>
+              </div>
+            </dl>
           </div>
         ) : (
           <div className="mt-6 overflow-hidden rounded-xl border border-border/60">

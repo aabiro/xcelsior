@@ -16,13 +16,14 @@ the same functions, so they cannot diverge (§14, B2.7).
 from __future__ import annotations
 
 import hashlib
+import math
 import os
 from dataclasses import dataclass
 from typing import Any
 
 from control_plane.db import control_plane_transaction, run_transaction
 from control_plane.launch import action_plans as plans_repo
-from control_plane.launch import quoting, spend_counters, spend_policy
+from control_plane.launch import quoting, spend_cap, spend_counters, spend_policy
 
 # Import the functions from the submodule path directly: the package __init__
 # re-exports a `canonicalize` *function*, which shadows the same-named
@@ -43,6 +44,9 @@ DEFAULT_TOLERANCE_BPS = 500
 # without declaring one (B5.1 will drive the MCP scope check from the plan).
 ACTION_REQUIRED_SCOPES: dict[str, list[str]] = {
     "create_instance": ["instances:operate"],
+    # Raising an instance's spending limit (`control_plane.launch.spend_cap`).
+    # The same authority as the launch whose budget it grows.
+    "extend_spend_cap": ["instances:operate"],
     "create_serverless_endpoint": ["inference:write"],
     "run_serverless_job": ["inference:write"],
     "evict_host_workloads": ["hosts:evict"],
@@ -243,12 +247,50 @@ def _price_request(
     spec["exclusive_gpu"] = tier_quote["gpu_exclusive"]
 
     # 4–5. versioned quote + expected burn / worst-case authorized amount.
+    quote_ = quoting.quote_launch(spec, runway_hours=runway_hours)
+    # A limit stated as time becomes money at the quoted rate *before* the spec
+    # is hashed, so the approval binds the amount, not the minutes.
+    minutes = request.get("max_runtime_minutes")
+    if minutes and spec.get("max_spend_micros"):
+        return None, {
+            "ok": False,
+            "problems": [
+                {
+                    "code": "spend_cap_ambiguous",
+                    "field": "max_runtime_minutes",
+                    "detail": "give max_spend_micros or max_runtime_minutes, not both",
+                }
+            ],
+            "plan_id": None,
+        }
+    if minutes:
+        cap = spend_cap.cap_from_minutes(quote_.hourly_burn_micros, int(minutes))
+        if cap > 0:
+            spec["max_spend_micros"] = cap
+    cap = spec.get("max_spend_micros")
+    if cap:
+        if spend_cap.cap_too_small(cap, quote_.hourly_burn_micros):
+            return None, {
+                "ok": False,
+                "problems": [
+                    {
+                        "code": "spend_cap_too_small",
+                        "field": "max_spend_micros",
+                        "detail": (
+                            "the spending limit must cover at least "
+                            f"{spend_cap.MIN_CAP_SECONDS // 60} minutes at the quoted rate"
+                        ),
+                    }
+                ],
+                "plan_id": None,
+            }
+        quote_ = quoting.capped(quote_, cap)
     # 6. placement feasibility (read-only).
     return (
         _PricedSpec(
             spec=spec,
             spec_hash=_spec_hash(spec),
-            quote=quoting.quote_launch(spec, runway_hours=runway_hours),
+            quote=quote_,
             availability=simulate_placement(spec),
         ),
         None,
@@ -298,6 +340,9 @@ def quote(
         "policy": decision.as_dict(),
         "spec_hash": priced.spec_hash,
         "estimate": priced.quote.as_dict(),
+        "spend_cap": spend_cap.describe(
+            priced.spec.get("max_spend_micros"), priced.quote.hourly_burn_micros
+        ),
         "availability": priced.availability,
         "required_scopes": ACTION_REQUIRED_SCOPES.get(action_type, []),
     }
@@ -377,6 +422,7 @@ def preview(
         "policy": decision.as_dict(),
         "spec_hash": spec_hash,
         "estimate": quote_.as_dict(),
+        "spend_cap": spend_cap.describe(spec.get("max_spend_micros"), quote_.hourly_burn_micros),
         "availability": availability,
         "expires_at": _iso(plan["expires_at"]),
         "next_action": "approve",
@@ -447,6 +493,13 @@ def get_owned_plan(
                 },
             }
         )
+        if plan["action_type"] == "create_instance":
+            # What the person is approving, stated the way the preview stated
+            # it: the limit, the rate it was quoted at, and how long it lasts.
+            view["spend_cap"] = spend_cap.describe(
+                dict(plan.get("canonical_args") or {}).get("max_spend_micros"),
+                quoting.hourly_micros_from_version(plan.get("pricing_version")) or 0,
+            )
         if plan["action_type"] == "create_serverless_endpoint":
             canonical = plan.get("canonical_args") or {}
             cache_storage = canonical.get("model_cache_storage")
@@ -576,6 +629,26 @@ def revoke(plan_id: str, *, principal: Principal, reason: str = "") -> dict[str,
         return {"ok": True, "plan": _plan_view(updated), "idempotent": False}
 
 
+def _comparable_requote_micros(
+    plan: dict[str, Any], spec: dict[str, Any], requote: quoting.Quote
+) -> int:
+    """The re-quote, scaled to the runway the plan approved.
+
+    A capped plan's estimate is its limit, which never moves, so comparing
+    estimates would never see a rate rise: the same money would silently buy
+    less time than the person was told. Price the approved runway at the new
+    rate instead, so a rise beyond tolerance still produces a replacement plan.
+    """
+    if not spec.get("max_spend_micros"):
+        return requote.estimate_micros
+    approved_hourly = quoting.hourly_micros_from_version(plan.get("pricing_version"))
+    if not approved_hourly:
+        return requote.estimate_micros
+    return math.ceil(
+        requote.hourly_burn_micros * int(plan["estimate_micros"] or 0) / approved_hourly
+    )
+
+
 def _deterministic_job_id(plan_id: str) -> str:
     """A stable job id per plan, so a replayed execute upserts one job row."""
     return "job-" + hashlib.sha256(plan_id.encode()).hexdigest()[:12]
@@ -660,6 +733,7 @@ def _submit_from_spec(
         region=spec.get("region") or "",
         trace_id=trace_id,
         job_id=job_id,
+        max_spend_micros=spec.get("max_spend_micros") or None,
         admitted_launch_spec=spec,
     )
 
@@ -731,7 +805,7 @@ def execute(plan_id: str, *, principal: Principal) -> dict[str, Any]:
                 requote = None
             if requote is None or quoting.price_moved_beyond_tolerance(
                 int(plan["estimate_micros"] or 0),
-                requote.estimate_micros,
+                _comparable_requote_micros(plan, spec, requote),
                 int(plan["price_tolerance_bps"] or 0),
             ):
                 # Do not consume, do not charge; a replacement plan is built
@@ -773,9 +847,17 @@ def execute(plan_id: str, *, principal: Principal) -> dict[str, Any]:
                             "distributed spend policy is unavailable; refusing execution",
                             status=503,
                         ) from exc
+                hold_micros = int(plan["estimate_micros"] or 0)
+                if spec.get("max_spend_micros") and requote is not None:
+                    # Admission funds one hour of the service-tier quote before
+                    # a job may queue (`fund_tier_submission`), so a limit
+                    # shorter than an hour still holds the hour. The hold is a
+                    # reservation released when the job ends; the limit is what
+                    # can be charged.
+                    hold_micros = max(hold_micros, requote.estimate_micros)
                 hold = get_billing_engine().create_wallet_hold(
                     tenant_id,
-                    micros_to_cad(int(plan["estimate_micros"] or 0)),
+                    micros_to_cad(hold_micros),
                     idempotency_key=f"plan:{plan_id}",
                     job_id=job_id,
                     reason="launch",

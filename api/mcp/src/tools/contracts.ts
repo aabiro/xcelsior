@@ -157,12 +157,19 @@ const TOOL_POLICY: Record<ToolName, ToolPolicy> = {
   list_instances: { readOnly: true, destructive: false, audience: "customer" },
   get_instance: { readOnly: true, destructive: false, audience: "customer" },
   get_instance_logs: { readOnly: true, destructive: false, audience: "customer" },
-  create_instance: { readOnly: false, destructive: true, audience: "customer", idempotency: "keyed", version: "2.1.0" },
+  // 3.0.0: a preview without max_minutes or max_spend_cad is refused, so a
+  // caller that launched without a limit now fails (2026-12-06).
+  create_instance: { readOnly: false, destructive: true, audience: "customer", idempotency: "keyed", version: "3.0.0" },
   cancel_instance: { readOnly: false, destructive: true, audience: "customer", idempotency: "keyed" },
   terminate_instance: { readOnly: false, destructive: true, audience: "customer", idempotency: "keyed" },
   // Parks the instance. The container stays, and start runs it again. Not in
   // IRREVERSIBLE_TOOLS: cancel ends the run, terminate destroys it.
   stop_instance: { readOnly: false, destructive: true, audience: "customer", idempotency: "keyed" },
+  get_instance_budget: { readOnly: true, destructive: false, audience: "customer" },
+  // Shaped like create_instance: the preview prepares a plan, and executing an
+  // approved plan applies it exactly once (the execute route replays it).
+  // Not irreversible: stopping the instance ends the spend it authorizes.
+  extend_instance_budget: { readOnly: false, destructive: true, audience: "customer", idempotency: "keyed" },
   should_i_run_this: { readOnly: true, destructive: false, audience: "customer" },
   run_training_job: { readOnly: false, destructive: true, audience: "customer", idempotency: "keyed", version: "3.0.0" },
   schedule_under_budget: { readOnly: false, destructive: true, audience: "customer", idempotency: "keyed", openWorld: true, version: "3.0.0" },
