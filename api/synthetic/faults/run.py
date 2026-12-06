@@ -58,6 +58,7 @@ PORTS = (8899, 8898)
 _spec = importlib.util.spec_from_file_location(
     "synthetic_alerts", ROOT / "api/scripts/synthetic_alerts.py"
 )
+assert _spec is not None and _spec.loader is not None
 alerts = importlib.util.module_from_spec(_spec)
 sys.modules[_spec.name] = alerts
 _spec.loader.exec_module(alerts)
@@ -263,7 +264,7 @@ def replay_alerts(baseline_report: Path, report: Path, check: str) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n")[0])
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--only", default="", help="comma-separated fault names")
     parser.add_argument("--reuse-baseline", action="store_true")

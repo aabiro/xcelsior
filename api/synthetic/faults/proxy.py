@@ -24,6 +24,7 @@ import base64
 import json
 import os
 import re
+from typing import Any
 
 from mitmproxy import http
 
@@ -264,7 +265,7 @@ def responseheaders(flow: http.HTTPFlow) -> None:
         flow.response.stream = True
 
 
-def walk_drop(node: object, target: str) -> object:
+def walk_drop(node: Any, target: str) -> Any:
     if isinstance(node, list):
         return [
             walk_drop(x, target) for x in node if not (isinstance(x, dict) and target in x.values())
@@ -279,8 +280,8 @@ def shift_digits(text: str) -> str:
 
 
 def mcp_text(flow: http.HTTPFlow, change) -> None:
-    raw = flow.response.get_text() or ""
-    lines = raw.splitlines()
+    raw: str = flow.response.get_text() or ""
+    lines: list[str] = raw.splitlines()
     for i, line in enumerate(lines):
         payload = line[5:].strip() if line.startswith("data:") else line.strip()
         if not payload.startswith("{"):
@@ -384,9 +385,10 @@ def response(flow: http.HTTPFlow) -> None:
         flow.response.set_text((flow.response.get_text() or "").replace(upstream, local))
     if "json" not in ctype or flow.response.status_code != 200:
         return
-    body = json.loads(flow.response.get_text() or "null")
-    if not isinstance(body, dict):
+    loaded = json.loads(flow.response.get_text() or "null")
+    if not isinstance(loaded, dict):
         return
+    body: dict[str, Any] = loaded
     before = json.dumps(body)
     token = bearer(flow)
 
