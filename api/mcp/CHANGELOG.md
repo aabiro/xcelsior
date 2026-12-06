@@ -15,6 +15,16 @@ reflected here and version-bumped fails the build.
 
 ### Added
 
+- **`get_instance_budget`** (2.0.0). Reads an instance's spending limit through
+  `GET /api/v1/instances/{job_id}/spend-cap`: the limit it launched with,
+  approved extensions, what it has spent, what is left, its hourly rate, and
+  about how long it can still run before it stops itself. Read-only.
+- **`extend_instance_budget`** (2.0.0). Raises an instance's spending limit by
+  `add_minutes` or `add_spend_cad`, exactly one. Without an approved `plan_id`
+  it prepares a plan (`POST /api/v1/instances/{job_id}/spend-cap/extend`) and
+  changes nothing; `confirm:true` with the approved `plan_id` applies it through
+  `POST /api/v1/launch-plans/{plan_id}/execute`, once.
+
 - **`stop_instance`** (2.0.0). Parks a running instance through
   `POST /instances/{job_id}/stop`. The container and persistent volumes stay,
   hourly compute billing stops, and a later start runs a fresh attempt.
@@ -23,6 +33,35 @@ reflected here and version-bumped fails the build.
   destroyed).
 
 ### Breaking
+
+- **`create_instance` needs a spending limit on every launch** (**2.1.0 →
+  3.0.0**, 2026-12-06). A preview must carry `max_minutes` (1 to 43,200) or
+  `max_spend_cad` (more than 0, at most 1,000,000), and not both; without one
+  the call is refused before anything is sent. They reach the API as
+  `max_runtime_minutes` and `max_spend_micros`, the server binds the limit into
+  the plan the user approves, and the instance stops itself before it is
+  reached. The execute call (`confirm:true` with `plan_id`) is unchanged.
+  Callers that prepared plans without a limit must add one.
+
+  Why: an agent told a user "10-minute GPU smoke test, CA$0.0133" while the plan
+  it prepared authorized an hour (CA$0.08), and nothing stopped the instance at
+  ten minutes.
+
+  **No 90-day notice, by owner decision.** This departs from §3. A plan without
+  a limit authorizes spend that nobody approved, and every day it stays open is
+  a day an instance can run past what its user was told. A caller that adds
+  either input keeps working; the REST API still accepts a launch without one.
+
+  The preview result changed with it. `approval_required` was
+  `confirm && !plan_id`, a fact about the call, so a plan needing a person
+  reported `false` beside `approval_mode: "human"`; it is now true whenever
+  the plan still needs a person. `approval_url` is absolute (it was a path the
+  agent could not open), and `null` no longer fails output validation. The text
+  states the limit in CA$, about how long it lasts at the hourly rate, that the
+  instance stops itself, when the approval expires, and the link, and tells the
+  agent to say those to the user and watch the plan with
+  `get_mcp_action_status`. `spending_limit` carries the same facts in the
+  structured result.
 
 - **Twelve more tools that act preview first** (each **→ 3.0.0**,
   2026-11-25): `top_up_wallet`, `create_volume`, `attach_volume`,

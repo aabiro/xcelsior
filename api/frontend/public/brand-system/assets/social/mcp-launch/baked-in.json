@@ -1,7 +1,7 @@
 {
   "$comment": "What these images show, recorded once because pixels cannot read a file. tests/test_release_facts.py fails when a value here no longer matches its source, which means the images listed under it need re-cutting from the design canvas, then this file updating.",
   "mcpToolCount": {
-    "value": 86,
+    "value": 88,
     "source": "api/mcp/tool-surface.json",
     "images": [
       "x/header-1500x500",
@@ -11,14 +11,14 @@
     ]
   },
   "toolsListSplit": {
-    "readOnly": 55,
-    "destructive": 30,
+    "readOnly": 56,
+    "destructive": 31,
     "other": 1,
     "source": "the annotations in api/mcp/tool-surface.json",
     "images": [
       "screenshots/mcp-tools-list-1270x760"
     ],
-    "printedDate": "27 NOV 2026",
+    "printedDate": "06 DEC 2026",
     "checkedAgainstLive": "not yet: run again with --live after deploying"
   },
   "capturedOnly": {

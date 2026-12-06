@@ -231,7 +231,7 @@
     },
     {
       "name": "create_instance",
-      "version": "2.1.0",
+      "version": "3.0.0",
       "tenantClass": "tenant",
       "requiredScopes": [
         "instances:write"
@@ -308,6 +308,14 @@
         },
         "interactive": {
           "type": "boolean",
+          "optional": true
+        },
+        "max_minutes": {
+          "type": "number",
+          "optional": true
+        },
+        "max_spend_cad": {
+          "type": "number",
           "optional": true
         },
         "confirm": {
@@ -689,6 +697,49 @@
       "hasOutputSchema": true
     },
     {
+      "name": "extend_instance_budget",
+      "version": "2.0.0",
+      "tenantClass": "tenant",
+      "requiredScopes": [
+        "instances:write"
+      ],
+      "idempotency": "keyed",
+      "retry": "idempotent",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "input": {
+        "job_id": {
+          "type": "string",
+          "optional": false
+        },
+        "add_minutes": {
+          "type": "number",
+          "optional": true
+        },
+        "add_spend_cad": {
+          "type": "number",
+          "optional": true
+        },
+        "confirm": {
+          "type": "boolean",
+          "optional": true
+        },
+        "plan_id": {
+          "type": "string",
+          "optional": true
+        },
+        "idempotency_key": {
+          "type": "string",
+          "optional": true
+        }
+      },
+      "hasOutputSchema": true
+    },
+    {
       "name": "get_active_lease",
       "version": "2.0.0",
       "tenantClass": "tenant",
@@ -835,6 +886,29 @@
     },
     {
       "name": "get_instance",
+      "version": "2.0.0",
+      "tenantClass": "tenant",
+      "requiredScopes": [
+        "instances:read"
+      ],
+      "idempotency": "read",
+      "retry": "safe",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "input": {
+        "job_id": {
+          "type": "string",
+          "optional": false
+        }
+      },
+      "hasOutputSchema": true
+    },
+    {
+      "name": "get_instance_budget",
       "version": "2.0.0",
       "tenantClass": "tenant",
       "requiredScopes": [

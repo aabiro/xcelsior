@@ -321,6 +321,7 @@ describe.runIf(enabled)("§26.4 real MCP + API + PostgreSQL + Redis", () => {
       name: `${marker}-instance`,
       gpu_model: "RTX 4090",
       num_gpus: 1,
+      max_minutes: 30,
       confirm: false,
       idempotency_key: idempotency,
     });
@@ -461,7 +462,7 @@ describe.runIf(enabled)("§26.4 real MCP + API + PostgreSQL + Redis", () => {
     );
     const readOnly = await sdkClient(readOnlyToken, "real-stack-read-only");
     const denied = await call(readOnly.client, "create_instance", {
-      name: "must-not-launch", confirm: false,
+      name: "must-not-launch", max_minutes: 10, confirm: false,
     });
     expect(denied.code || denied.error).toBe("insufficient_scope");
 
@@ -489,7 +490,7 @@ describe.runIf(enabled)("§26.4 real MCP + API + PostgreSQL + Redis", () => {
 
     // 11. Expired quote produces a typed conflict and no workload.
     const expiring = await call(clientA, "create_instance", {
-      name: `${marker}-expired`, gpu_model: "RTX 4090", confirm: false,
+      name: `${marker}-expired`, gpu_model: "RTX 4090", max_minutes: 10, confirm: false,
     });
     fixture("expire", expiring.plan_id);
     await expect(approve(expiring.plan_id)).rejects.toMatchObject({ status: 409 });
@@ -498,7 +499,7 @@ describe.runIf(enabled)("§26.4 real MCP + API + PostgreSQL + Redis", () => {
     spawnSync("redis-cli", ["-u", redisUrl, "shutdown", "nosave"]);
     await expect(clientA.callTool({
       name: "create_instance",
-      arguments: { name: `${marker}-redis-down`, confirm: false },
+      arguments: { name: `${marker}-redis-down`, max_minutes: 10, confirm: false },
     })).rejects.toThrow(/unavailable|rate.limit/i);
 
     // Restart Redis for audit writes and the operator separation test.

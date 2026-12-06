@@ -6,6 +6,17 @@ import { ApiError, apiProblem, formatApiError } from "../client/errors.js";
 import { jsonText, structuredResult } from "../lib/format.js";
 import { notOnThisAccount, readPreviewTarget } from "../lib/preview-target.js";
 import { inspectSshKeyInput } from "../lib/ssh-key.js";
+import {
+  MAX_RUNTIME_MINUTES,
+  MAX_SPEND_CAD,
+  chooseLimit,
+  formatCad,
+  formatDuration,
+  planApproval,
+  runwayPhrase,
+  spendCapFacts,
+  tellTheUser,
+} from "../lib/spend-cap.js";
 import { loadConfig } from "../config.js";
 import { scopeDenial } from "../auth/denial.js";
 import type { AuthUser } from "../auth/bearer.js";
@@ -25,6 +36,69 @@ const wsBase = apiUrl.replace(/^http/, "ws");
 function scopeDenied(tool: string, user: AuthUser | undefined) {
   const denial = scopeDenial(tool, user);
   return denial ? jsonText(denial) : null;
+}
+
+/**
+ * A launch preview an agent cannot misreport.
+ *
+ * The result that prompted this carried `approval_required: false` beside
+ * `approval_mode: "human"`, no price, no expiry and a relative link, and its
+ * text said only "Review and approve this launch plan". The agent filled the
+ * gaps itself and was wrong. So the text states each fact the user has to be
+ * told: the limit, the time it buys, that the instance stops itself, when the
+ * approval expires, and a link that opens.
+ */
+function describeLaunchPreview(plan: Record<string, unknown>): Record<string, unknown> {
+  const approval = planApproval(plan);
+  const cap = spendCapFacts(plan);
+  const id = approval.planId;
+  const lines = [`Prepared launch plan ${id}. Nothing is running and nothing has been charged yet.`];
+  const runway = runwayPhrase(cap.minutes, cap.hourlyMicros);
+  if (cap.limitMicros !== null) {
+    lines.push(
+      `Spending limit: ${formatCad(cap.limitMicros)} of GPU time${runway ? `, ${runway}` : ""}. ` +
+        "The instance stops itself at this limit" +
+        (cap.stopMarginSeconds
+          ? ` (about ${cap.stopMarginSeconds} seconds early, so the bill stays within it). `
+          : ". ") +
+        "Running longer needs another approval, through extend_instance_budget.",
+    );
+  } else {
+    lines.push(
+      "Warning: the server did not confirm a spending limit on this plan. Do not tell the user " +
+        "it has one.",
+    );
+  }
+  lines.push(...approval.lines);
+
+  const facts: string[] = [];
+  if (cap.limitMicros !== null) facts.push(`the spending limit (${formatCad(cap.limitMicros)})`);
+  if (cap.minutes !== null) facts.push(`about how long it lasts (${formatDuration(cap.minutes)})`);
+  const tell = tellTheUser(facts, approval);
+  lines.push(
+    approval.needsApproval
+      ? `${tell}Then watch the plan with get_mcp_action_status (plan_id ${id}); once it is ` +
+          `approved, call create_instance with confirm:true and plan_id ${id}.`
+      : `${tell}Then call create_instance with confirm:true and plan_id ${id} to launch; ` +
+          "get_mcp_action_status shows the plan's state.",
+  );
+
+  return {
+    ...plan,
+    preview: true,
+    approval_required: approval.needsApproval,
+    approval_url: approval.approvalUrl,
+    spending_limit: cap.limitMicros === null
+      ? null
+      : {
+          amount: formatCad(cap.limitMicros),
+          max_spend_micros: cap.limitMicros,
+          approx_minutes: cap.minutes === null ? null : Math.round(cap.minutes * 10) / 10,
+          hourly_rate: cap.hourlyMicros ? `${formatCad(cap.hourlyMicros)}/hr` : null,
+          stops_itself_at_limit: true,
+        },
+    message: lines.join("\n"),
+  };
 }
 
 export function registerComputeTools(
@@ -127,6 +201,29 @@ export function registerComputeTools(
         exclusive_gpu: z.boolean().optional().describe("Optional paid GPU-only exclusivity for Standard or Premium. Included in Dedicated."),
         gpu_exclusive_price_id: z.string().max(128).optional(),
         interactive: z.boolean().default(true),
+        // Required on the preview, enforced in the handler rather than here:
+        // the execute call carries only plan_id, and the limit is already
+        // bound into the approved plan.
+        max_minutes: z
+          .number()
+          .int()
+          .min(1)
+          .max(MAX_RUNTIME_MINUTES)
+          .optional()
+          .describe(
+            "How long the instance may run, in minutes. The server turns this into a spending " +
+              "limit at the quoted hourly rate and the instance stops itself when it is reached. " +
+              "Give this or max_spend_cad when preparing a plan, never both.",
+          ),
+        max_spend_cad: z
+          .number()
+          .gt(0)
+          .max(MAX_SPEND_CAD)
+          .optional()
+          .describe(
+            "The most the instance may spend on GPU time, in CAD. The instance stops itself when " +
+              "it is reached. Give this or max_minutes when preparing a plan, never both.",
+          ),
         confirm: z.boolean().default(false),
         plan_id: z.string().min(1).max(160).optional(),
         idempotency_key: z.string().uuid().optional(),
@@ -135,11 +232,15 @@ export function registerComputeTools(
         preview: z.boolean().optional(),
         plan_id: z.string().optional(),
         approval_state: z.string().optional(),
+        approval_required: z.boolean().optional(),
         canonical_spec: z.record(z.string(), z.unknown()).optional(),
         estimate: z.record(z.string(), z.unknown()).optional(),
         availability: z.record(z.string(), z.unknown()).optional(),
-        approval_url: z.string().optional(),
-        expires_at: z.string().optional(),
+        // Null when no person has to approve (standing policy). `optional()`
+        // alone rejected that, so such a preview failed output validation.
+        approval_url: z.string().nullable().optional(),
+        expires_at: z.string().nullable().optional(),
+        spend_cap: z.record(z.string(), z.unknown()).nullable().optional(),
       }).passthrough(),
       annotations: {
         readOnlyHint: false,
@@ -152,21 +253,39 @@ export function registerComputeTools(
       const denied = scopeDenied("create_instance", user);
       if (denied) return denied;
 
-      const { confirm, plan_id, idempotency_key, ...payload } = args;
+      const { confirm, plan_id, idempotency_key, max_minutes, max_spend_cad, ...spec } = args;
       if (!confirm || !plan_id) {
+        // Before any API call: a plan without a limit is the plan that
+        // authorized an hour while the agent told the user ten minutes.
+        const limit = chooseLimit(max_minutes, max_spend_cad);
+        if (limit.kind === "missing" || limit.kind === "both") {
+          const message = limit.kind === "missing"
+            ? "Not prepared: every launch needs a spending limit. Say how long the instance may " +
+              "run (max_minutes) or how much it may spend (max_spend_cad), and tell the user that " +
+              "number. The instance stops itself at that limit, so choose what the work needs: a " +
+              "10-minute smoke test is max_minutes: 10. Nothing was sent to Xcelsior."
+            : "Not prepared: give max_minutes or max_spend_cad, not both. Only one limit is " +
+              "enforced, so choose the one you will tell the user. Nothing was sent to Xcelsior.";
+          return structuredResult({
+            ok: false,
+            preview: true,
+            error: limit.kind === "missing" ? "spend_limit_required" : "spend_limit_conflict",
+            required_one_of: ["max_minutes", "max_spend_cad"],
+            message,
+          }, message);
+        }
+        const payload = {
+          ...spec,
+          ...(limit.kind === "minutes"
+            ? { max_runtime_minutes: limit.minutes }
+            : { max_spend_micros: limit.micros }),
+        };
         try {
           const plan = await client.post<Record<string, unknown>>("/api/v1/launch-plans", payload, {
             idempotencyKey: idempotency_key,
             retry: idempotency_key ? "idempotent" : "none",
           });
-          const result = {
-            ...plan,
-            preview: true,
-            approval_required: Boolean(confirm && !plan_id),
-            message: confirm && !plan_id
-              ? "Approval is required. Approve this prepared plan, then call create_instance with confirm:true and plan_id."
-              : "Review and approve this launch plan before execution.",
-          };
+          const result = describeLaunchPreview(plan);
           return structuredResult(result, String(result.message));
         } catch (e) {
           return structuredResult({ preview: true, ...apiProblem(e) });
@@ -179,7 +298,13 @@ export function registerComputeTools(
           { confirm: true },
           { idempotencyKey: idempotency_key, retry: idempotency_key ? "idempotent" : "none" },
         );
-        return structuredResult(data, `Launch plan ${plan_id} executed.`);
+        const executedPlan = (data.plan ?? null) as Record<string, unknown> | null;
+        const cap = executedPlan ? spendCapFacts(executedPlan) : null;
+        const capLine = cap?.limitMicros
+          ? ` It stops itself at its spending limit of ${formatCad(cap.limitMicros)}` +
+            `${cap.minutes !== null ? ` (${runwayPhrase(cap.minutes, cap.hourlyMicros)})` : ""}.`
+          : "";
+        return structuredResult(data, `Launch plan ${plan_id} executed.${capLine}`);
       } catch (e) {
         return structuredResult({ ...apiProblem(e), plan_id });
       }

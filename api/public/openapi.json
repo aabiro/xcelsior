@@ -4698,6 +4698,32 @@
               }
             ],
             "title": "Launch Template Id"
+          },
+          "max_spend_micros": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 1000000000000.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Spend Micros"
+          },
+          "max_runtime_minutes": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 43200.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Runtime Minutes"
           }
         },
         "type": "object",

@@ -30,6 +30,7 @@ import type {
 import { ArtifactRetentionCard } from "@/components/instances/artifact-retention-card";
 import { DesiredObservedBadge, type ObservationStatus } from "@/components/instances/desired-observed-badge";
 import { CostMeterCard } from "@/components/instances/cost-meter-card";
+import { SpendCapCard } from "@/components/instances/spend-cap-card";
 import { ReceiptCard } from "@/components/instances/receipt-card";
 import { GpuTelemetryCard } from "@/components/instances/gpu-telemetry-card";
 import { ReceiptShareControl } from "@/components/instances/receipt-share-control";
@@ -780,6 +781,14 @@ export default function InstanceDetailPage() {
       ) : (
         <CostMeterCard instance={instance} />
       )}
+
+      <SpendCapCard
+        jobId={instance.job_id}
+        live={isLive}
+        terminal={isTerminal}
+        readOnly={readOnly}
+        status={status}
+      />
 
       {/* Spot preemption banner */}
       {showPreemptionBanner && (

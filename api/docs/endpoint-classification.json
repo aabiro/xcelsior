@@ -887,6 +887,10 @@
     "class": "covered",
     "notes": "MCP server calls this path"
   },
+  "GET /api/v1/instances/{job_id}/spend-cap": {
+    "class": "covered",
+    "notes": "get_instance_budget. The limit, spend to the second, and time left; the dashboard's budget card reads it too."
+  },
   "GET /api/v1/instances/{job_id}/timeline": {
     "class": "covered",
     "notes": "MCP server calls this path"
@@ -2086,6 +2090,10 @@
   "POST /api/v1/instances/{job_id}/retry": {
     "class": "covered",
     "notes": "MCP server calls this path"
+  },
+  "POST /api/v1/instances/{job_id}/spend-cap/extend": {
+    "class": "covered",
+    "notes": "extend_instance_budget. An agent gets a plan a person approves; a signed-in person's click is the approval and applies it."
   },
   "POST /api/v1/launch-plans": {
     "class": "covered",

@@ -114,6 +114,22 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * The spending limit an instance launch plan carries.
+ *
+ * The limit is bound into `canonical_spec.max_spend_micros`, so the approval
+ * signs it, and on a capped plan `estimate_micros` equals it: the figure the
+ * person approves is the most the instance may spend, and the instance stops
+ * itself before reaching it. `runway_minutes` is how long that lasts at the
+ * quoted rate (null for a free rate).
+ */
+export interface LaunchPlanSpendCap {
+  max_spend_micros: number;
+  hourly_burn_micros: number;
+  runway_minutes: number | null;
+  stop_margin_seconds: number;
+}
+
 export interface LaunchPlanApprovalView {
   ok: boolean;
   plan: {
@@ -133,6 +149,8 @@ export interface LaunchPlanApprovalView {
       max_new_volumes: number;
       monthly_micros_per_volume: number;
     };
+    /** `null` (or absent) on a plan with no spending limit. */
+    spend_cap?: LaunchPlanSpendCap | null;
     job_id?: string | null;
   };
 }
@@ -3019,6 +3037,63 @@ export function fetchActiveLease(jobId: string) {
 /** Tenant-scoped: a foreign job answers 404, never 403. */
 export function fetchPlacementExplanation(jobId: string): Promise<PlacementExplanation> {
   return apiFetch(`/api/v1/instances/${encodeURIComponent(jobId)}/placement-explanation`);
+}
+
+/**
+ * An instance's spending limit and how much of it is used.
+ *
+ * `cap_micros` is the launch limit plus every approved extension. The money
+ * fields are null when the instance has no limit (`capped: false`); such an
+ * instance runs until it is stopped or the wallet runs out. The instance is
+ * stopped `stop_margin_seconds` of burn before the limit, so the bill stays
+ * within it.
+ */
+export interface InstanceSpendCap {
+  ok: boolean;
+  job_id: string;
+  capped: boolean;
+  launch_cap_micros: number | null;
+  extensions_micros: number | null;
+  cap_micros: number | null;
+  spent_micros: number | null;
+  remaining_micros: number | null;
+  hourly_burn_micros: number | null;
+  remaining_seconds: number | null;
+  stop_margin_seconds: number | null;
+  running: boolean;
+  stopped_at_cap: boolean;
+}
+
+/** Exactly one of the two: an amount, or minutes at the instance's rate. */
+export type SpendCapExtension = { add_micros: number } | { add_minutes: number };
+
+export interface SpendCapExtensionResult {
+  ok: boolean;
+  /** True for a signed-in person: the limit is raised now, no approval step. */
+  applied: boolean;
+  plan_id: string;
+  spend_cap: InstanceSpendCap;
+}
+
+export function fetchInstanceSpendCap(jobId: string): Promise<InstanceSpendCap> {
+  return apiFetch(`/api/v1/instances/${encodeURIComponent(jobId)}/spend-cap`);
+}
+
+/**
+ * Raise an instance's spending limit.
+ *
+ * Answers 409 (`instance_not_capped`) for an instance with no limit and 402
+ * when the wallet cannot cover the added amount.
+ */
+export function extendInstanceSpendCap(
+  jobId: string,
+  extension: SpendCapExtension,
+): Promise<SpendCapExtensionResult> {
+  return apiFetch(`/api/v1/instances/${encodeURIComponent(jobId)}/spend-cap/extend`, {
+    method: "POST",
+    headers: { "Idempotency-Key": crypto.randomUUID() },
+    body: JSON.stringify(extension),
+  });
 }
 
 /** Copy a job's artifacts onto a durable volume, so they stop expiring. */

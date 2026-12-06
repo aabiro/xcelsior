@@ -359,6 +359,14 @@ def api_execute_launch_plan(
     """§14.3 execute. Exactly-once; a price move beyond tolerance is 409 quote_changed."""
     user, principal = _resolve_principal(request)
     _require_scope(user, "instances:write")
+    from control_plane.launch.spend_cap import EXTEND_ACTION
+
+    if get_owned_plan(plan_id, principal=principal)["plan"].get("action_type") == EXTEND_ACTION:
+        # Raising an instance's spending limit is executed like a launch: the
+        # agent that asked executes the plan the person approved.
+        from control_plane.launch.spend_cap_plans import execute_extension
+
+        return execute_extension(plan_id, principal=principal)
     # LaunchPlanError propagates to the app-level RFC 9457 handler (B2.8).
     result = execute(plan_id, principal=principal)
     if not result.get("ok") and result.get("code") == "quote_changed":

@@ -139,7 +139,7 @@ try {
   const created = parse(
     await client.callTool({
       name: "create_instance",
-      arguments: { name: `gate-journey-${Date.now()}`, vram_needed_gb: 1, num_gpus: 1 },
+      arguments: { name: `gate-journey-${Date.now()}`, vram_needed_gb: 1, num_gpus: 1, max_minutes: 30 },
     }),
   );
   jobId = String(created.job_id ?? created.id ?? "");

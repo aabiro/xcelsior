@@ -18,7 +18,7 @@ pricing call inside a control-plane transaction).
 from __future__ import annotations
 
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from money import cad_to_micros
@@ -102,6 +102,35 @@ def quote_launch(
         estimate_micros=estimate_micros,
         runway_hours=runway,
     )
+
+
+def capped(quote: Quote, max_spend_micros: int) -> Quote:
+    """The same quote with its authorization bounded by a spending limit.
+
+    The estimate a person approves *is* the limit, and the runway is how long
+    the limit lasts at the quoted rate. A free rate keeps the default runway.
+    """
+    cap = int(max_spend_micros)
+    runway = quote.runway_hours
+    if quote.hourly_burn_micros > 0:
+        runway = cap / quote.hourly_burn_micros
+    return replace(quote, estimate_micros=cap, runway_hours=runway)
+
+
+def hourly_micros_from_version(pricing_version: str | None) -> int | None:
+    """The hourly rate a ``pricing_version`` was quoted at, or None.
+
+    The version is ``{catalog}:{hourly_micros}:...`` (see :func:`quote_launch`),
+    which is what lets execute tell a moved rate from an unchanged one.
+    """
+    parts = str(pricing_version or "").split(":")
+    if len(parts) < 2:
+        return None
+    try:
+        value = int(parts[1])
+    except ValueError:
+        return None
+    return value if value > 0 else None
 
 
 def price_moved_beyond_tolerance(

@@ -1130,6 +1130,12 @@
    "params": true
   },
   {
+   "path": "/api/v1/instances/{job_id}/spend-cap",
+   "kind": "user",
+   "module": "control_plane_v1",
+   "params": true
+  },
+  {
    "path": "/api/v1/instances/{job_id}/timeline",
    "kind": "user",
    "module": "control_plane_v1",

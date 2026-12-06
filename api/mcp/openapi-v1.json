@@ -1408,6 +1408,98 @@
         }
       }
     },
+    "/api/v1/instances/{job_id}/spend-cap": {
+      "get": {
+        "tags": [
+          "Control plane v1"
+        ],
+        "summary": "Api V1 Instance Spend Cap",
+        "description": "An instance's spending limit: what it may spend, has spent, and has left.\n\nSpend is computed to the second, not as of the last five-minute charge, so\n`remaining_seconds` is how long the instance runs before it is stopped at\nits limit. An instance launched without a limit answers `capped: false`.",
+        "operationId": "api_v1_instance_spend_cap_api_v1_instances__job_id__spend_cap_get",
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Job Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/instances/{job_id}/spend-cap/extend": {
+      "post": {
+        "tags": [
+          "Control plane v1"
+        ],
+        "summary": "Api V1 Instance Spend Cap Extend",
+        "description": "Raise an instance's spending limit. Always an approval, never a top-up.\n\nA person in the dashboard adds budget in one step: their click is the\napproval and the amount is held at once. An agent gets a plan to approve,\nthe same as a launch, and executes it with\n`POST /api/v1/launch-plans/{plan_id}/execute` once it is approved.",
+        "operationId": "api_v1_instance_spend_cap_extend_api_v1_instances__job_id__spend_cap_extend_post",
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Job Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SpendCapExtendIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/instances/{job_id}/attempts": {
       "get": {
         "tags": [
@@ -5150,6 +5242,32 @@
               }
             ],
             "title": "Launch Template Id"
+          },
+          "max_spend_micros": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 1000000000000.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Spend Micros"
+          },
+          "max_runtime_minutes": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 43200.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Runtime Minutes"
           }
         },
         "type": "object",
@@ -8138,6 +8256,39 @@
         },
         "type": "object",
         "title": "SocialOAuthInitBody"
+      },
+      "SpendCapExtendIn": {
+        "properties": {
+          "add_micros": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 1000000000000.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Add Micros"
+          },
+          "add_minutes": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 43200.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Add Minutes"
+          }
+        },
+        "type": "object",
+        "title": "SpendCapExtendIn",
+        "description": "How much to add to an instance's spending limit: money or time, not both."
       },
       "SpendEnvelopeIn": {
         "properties": {

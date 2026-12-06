@@ -302,7 +302,12 @@ def _registered_tool_names() -> set[str]:
 #: two hosts needs it per host. Customer tool under `marketplace:read`,
 #: read-only, so the customer profile publishes 91.
 #: **107** with `stop_instance` (2026-11-27). The customer profile publishes 86.
-EXPECTED_TOOL_TOTAL = 107
+#: **109** with `get_instance_budget` and `extend_instance_budget` (2026-12-06).
+#: A launch now carries a spending limit the billing loop enforces; an agent
+#: reads what is left with the first and asks a person to raise it with the
+#: second, which only prepares a plan. Customer tools under `instances:read` and
+#: `instances:write`, so the customer profile publishes 88.
+EXPECTED_TOOL_TOTAL = 109
 
 #: The customer profile is what `mcp.xcelsior.ca/mcp` serves and what a
 #: directory lists. It is the total minus two exclusions, and the decomposition
