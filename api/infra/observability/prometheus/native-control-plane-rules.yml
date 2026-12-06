@@ -44,8 +44,16 @@ groups:
     annotations:
       summary: Control-plane metrics stopped refreshing
       description: Inspect the API metrics collector and database connectivity.
+  # Dead letters, missing-meter attempts, outbox dead letters and open
+  # findings are histories: the rows are kept on purpose, so a rule on "> 0"
+  # fires for as long as one old row exists. One host refusal from 2026-12-03
+  # and two proof runs from July and October kept three of these firing all
+  # day, every day. Each rule fires when its count rises, once, and clears an
+  # hour later; a gap in the metrics never looks like a rise.
   - alert: XcelsiorWorkerCommandDeadLettered
-    expr: max by (job) (xcelsior_commands_dead_lettered{job="xcelsior-api"}) > 0
+    expr: |
+      max by (job) (xcelsior_commands_dead_lettered{job="xcelsior-api"})
+        > max by (job) (xcelsior_commands_dead_lettered{job="xcelsior-api"} offset 1h)
     for: 2m
     keep_firing_for: 10m
     labels:
@@ -54,9 +62,9 @@ groups:
       component: control-plane
       owner: platform
     annotations:
-      summary: Worker commands exhausted delivery or failed permanently
-      description: Inspect command error codes, worker sessions and claim history.
-        Preserve failed rows.
+      summary: A worker command exhausted delivery or failed permanently in the last hour
+      description: Inspect the new command's error code, worker session and claim
+        history. Preserve failed rows.
   - alert: XcelsiorQueueDelayed
     expr: max by (job) (xcelsior_queue_oldest_age_seconds{job="xcelsior-api"}) > 900
     for: 5m
@@ -70,37 +78,27 @@ groups:
       summary: A queued job has waited more than fifteen minutes
       description: Inspect capacity, hard placement constraints, scheduler heartbeats
         and queue reasons.
-  # The open count is a backlog, not an incident: two findings from 2026-10-25
-  # kept this firing (and re-sent to the phone every 4 h) for weeks. The
-  # backlog goes to the daily digest; a finding that is new pages once.
+  # Two findings from 2026-10-25 kept the old "> 0" form of this rule firing
+  # (and re-sent to the phone every 4 h) for weeks. A new finding pages once,
+  # with no "resolved" message an hour later: the finding stays open until a
+  # person resolves it (notify="once" routes to a receiver that sends none).
   - alert: XcelsiorReconciliationCriticalFindings
-    expr: max by (job) (xcelsior_reconciliation_critical_findings{job="xcelsior-api"}) > 0
-    for: 2m
-    keep_firing_for: 10m
-    labels:
-      severity: warning
-      platform: xcelsior
-      component: control-plane
-      owner: platform
-    annotations:
-      summary: Reconciliation has unresolved error or critical findings
-      description: Inspect each finding and preserve report_only repair policy; do
-        not enable automatic repair from an alert. Resolving the findings clears this.
-  - alert: XcelsiorReconciliationNewCriticalFinding
     expr: |
       max by (job) (xcelsior_reconciliation_critical_findings{job="xcelsior-api"})
-        > max by (job) (xcelsior_reconciliation_critical_findings{job="xcelsior-api"} offset 30m)
+        > max by (job) (xcelsior_reconciliation_critical_findings{job="xcelsior-api"} offset 1h)
     for: 5m
-    keep_firing_for: 30m
+    keep_firing_for: 10m
     labels:
       severity: critical
+      notify: once
       platform: xcelsior
       component: control-plane
       owner: platform
     annotations:
       summary: Reconciliation recorded a new error or critical finding
-      description: A finding opened in the last 30 minutes. Inspect it while the
-        evidence is fresh; preserve report_only repair policy.
+      description: A finding opened in the last hour. Inspect it while the evidence
+        is fresh; preserve report_only repair policy. It stays open until a person
+        resolves it.
   - alert: XcelsiorServiceHeartbeatMissing
     expr: |
       (max by (job, service) (xcelsior_service_heartbeat_fresh_replicas{job="xcelsior-api"}) == 0)
@@ -130,7 +128,9 @@ groups:
       description: Preserve meter and attempt history; inspect the report-only billing
         reconciliation findings.
   - alert: XcelsiorUsageEvidenceMissing
-    expr: max by (job) (xcelsior_billing_missing_meters{job="xcelsior-api"}) > 0
+    expr: |
+      max by (job) (xcelsior_billing_missing_meters{job="xcelsior-api"})
+        > max by (job) (xcelsior_billing_missing_meters{job="xcelsior-api"} offset 1h)
     for: 2m
     keep_firing_for: 10m
     labels:
@@ -139,12 +139,14 @@ groups:
       component: control-plane
       owner: platform
     annotations:
-      summary: A started attempt has no usage-meter evidence
-      description: Review the attempt age, owner and captured price. Historical proof
+      summary: An attempt ended in the last hour without usage-meter evidence
+      description: Review the attempt's owner and captured price. Historical proof
         runs with incomplete evidence must stay visible; do not manufacture charges
-        or enable repair enforcement to clear this alert.
+        or enable repair enforcement.
   - alert: XcelsiorEventDeliveryDeadLettered
-    expr: max by (job) (xcelsior_outbox_dead_letters{job="xcelsior-api"}) > 0
+    expr: |
+      max by (job) (xcelsior_outbox_dead_letters{job="xcelsior-api"})
+        > max by (job) (xcelsior_outbox_dead_letters{job="xcelsior-api"} offset 1h)
     for: 2m
     keep_firing_for: 10m
     labels:
@@ -153,7 +155,7 @@ groups:
       component: control-plane
       owner: platform
     annotations:
-      summary: Durable event delivery exhausted retries
+      summary: A durable event exhausted its delivery retries in the last hour
       description: Inspect the destination and retry history before replaying the
         event.
 - name: xcelsior.native-database-recovery
@@ -277,8 +279,15 @@ groups:
       summary: prod-hetzner / is over 90% full
       description: '{{ $value | printf "%.1f" }}% used. Postgres, Headscale and Docker all write to /; free space before they fail.'
       runbook_url: https://github.com/aabiro/xcelsior/blob/main/api/infra/observability/RUNBOOK.md#prod-host-disk
+  # A one-off write (14 GiB on 2026-12-04, flat afterwards) projects as a fill
+  # for the six hours it stays in the window. Like the tower's rule, the trend
+  # only counts once the disk is past XcelsiorProdDiskHigh's 80%.
   - alert: XcelsiorProdDiskFillsWithin24h
-    expr: predict_linear(node_filesystem_avail_bytes{job="prod-hetzner-host",mountpoint="/"}[6h], 24 * 3600) < 0
+    expr: |
+      (predict_linear(node_filesystem_avail_bytes{job="prod-hetzner-host",mountpoint="/"}[6h], 24 * 3600) < 0)
+      and (count_over_time(node_filesystem_avail_bytes{job="prod-hetzner-host",mountpoint="/"}[6h]) >= 120)
+      and ((1 - node_filesystem_avail_bytes{job="prod-hetzner-host",mountpoint="/"}
+        / node_filesystem_size_bytes{job="prod-hetzner-host",mountpoint="/"}) > 0.80)
     for: 30m
     labels:
       severity: warning
