@@ -20,9 +20,9 @@
  *   without the capability: the tool returns the same text result it always
  *   did, which carries the link.
  *
- * On the hosted HTTP transport each request is served by a fresh, stateless
- * server, so the client's capabilities from `initialize` are not known there
- * and the prompt is skipped. Over stdio (and any stateful transport) it runs.
+ * Hosted clients that negotiate URL mode keep their MCP session so the request
+ * can arrive on the tool response stream and the reply can return in a POST.
+ * The stateless transport retains the text result for other clients.
  */
 import { randomUUID } from "node:crypto";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";

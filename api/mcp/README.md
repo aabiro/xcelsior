@@ -55,6 +55,12 @@ and press connect. The client discovers everything it needs on its own:
 
 No client secret is involved, and nothing has to be pasted by hand.
 
+When a launch needs approval, clients that support MCP URL-mode elicitation
+can show the Xcelsior approval prompt during the tool call. The prompt opens
+the dashboard, where the account owner reviews and approves the exact plan
+and spending limit. Other clients receive the approval link in the tool
+result.
+
 ### Automation path — `client_credentials`
 
 For CI, scripts, and headless agents where no human is present to consent.
