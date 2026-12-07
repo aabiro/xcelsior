@@ -6,8 +6,9 @@ consumers cannot call it, so they get a written copy:
 
 - the frontend: the Next.js build context is ``api/frontend`` alone, so it reads
   ``api/frontend/src/lib/release-facts.json``;
-- ``api/mcp/server.json``: the MCP registry reads it as published, so the
-  server's version and the npm package's version are literals in it.
+- ``api/mcp/server.json`` and ``api/mcp/server.github.json``: the MCP
+  registry reads these as published. The GitHub namespace uses the same
+  hosted metadata as the DNS namespace.
 
 Run it after changing a source (a package version, install.sh's wizard pin, or
 ``npm run surface:update``)::
@@ -31,6 +32,7 @@ import release_facts as facts  # noqa: E402
 
 FRONTEND_FACTS = ROOT / "api" / "frontend" / "src" / "lib" / "release-facts.json"
 REGISTRY_ENTRY = ROOT / "api" / "mcp" / "server.json"
+GITHUB_REGISTRY_ENTRY = ROOT / "api" / "mcp" / "server.github.json"
 
 
 def _json(data: dict) -> str:
@@ -56,9 +58,14 @@ def registry_entry(current: str) -> str:
 
 def outputs() -> dict[Path, str]:
     """Every written copy, as this script would write it now."""
+    registry = registry_entry(REGISTRY_ENTRY.read_text(encoding="utf-8"))
+    github_entry = json.loads(registry)
+    github_entry["name"] = json.loads(GITHUB_REGISTRY_ENTRY.read_text(encoding="utf-8"))["name"]
+    github_entry.pop("packages")
     return {
         FRONTEND_FACTS: frontend_facts(),
-        REGISTRY_ENTRY: registry_entry(REGISTRY_ENTRY.read_text(encoding="utf-8")),
+        REGISTRY_ENTRY: registry,
+        GITHUB_REGISTRY_ENTRY: _json(github_entry),
     }
 
 
