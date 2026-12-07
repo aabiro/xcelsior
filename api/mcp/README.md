@@ -3,8 +3,8 @@
 <img src="https://mcp.xcelsior.ca/icon.png" alt="Xcelsior logo" width="72" height="72">
 
 Find GPU capacity, launch and monitor instances, and run serverless inference
-from your MCP client. You can review an instance plan before it launches and
-get the SSH command as soon as an interactive instance is ready.
+from your MCP client. Review the launch plan before provisioning and get the
+SSH command when an interactive instance is ready.
 
 ## Connect
 
@@ -13,9 +13,10 @@ Xcelsior and review the requested permissions in the OAuth consent screen.
 
 ### VS Code
 
-Run **MCP: Add Server**, choose **HTTP**, and enter
-`https://mcp.xcelsior.ca/mcp`. VS Code can also read this configuration from
-`.vscode/mcp.json` in a workspace.
+[Install in VS Code](https://vscode.dev/redirect/mcp/install?name=io.github.aabiro%2Fxcelsior&config=%7B%22type%22%3A%22http%22%2C%22url%22%3A%22https%3A%2F%2Fmcp.xcelsior.ca%2Fmcp%22%7D)
+and follow the sign-in prompt when the server starts. You can also run
+**MCP: Add Server**, select **HTTP**, and enter the server URL, or add this
+configuration to `.vscode/mcp.json` in your workspace.
 
 ```json
 {
@@ -28,15 +29,20 @@ Run **MCP: Add Server**, choose **HTTP**, and enter
 }
 ```
 
-### Try a workload
+### Try it
 
-> Find a GPU that fits my workload and prepare an instance plan. Wait for my
-> approval before launching. Send me the SSH command when the instance is ready.
+> Show available GPUs with at least 16 GB of VRAM and compare their hourly rates.
+
+When you're ready to provision, ask your agent to prepare a launch plan for the
+GPU, image, and runtime you need. Review the hardware and spending limit before
+approving. For an interactive instance, ask your agent to watch for readiness
+and return the SSH command.
 
 Clients that support MCP URL elicitation can open the Xcelsior approval page
-during the tool call. Review the hardware and spending limit on that page.
-For interactive instances, the watch tool returns the SSH command when the
-public endpoint is ready.
+during the tool call. Other clients receive the approval link in the tool
+response.
+
+[Xcelsior MCP overview](https://xcelsior.ca/mcp)
 
 ### OAuth discovery
 
