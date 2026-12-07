@@ -656,8 +656,16 @@ def _comparable_requote_micros(
 
 
 def _deterministic_job_id(plan_id: str) -> str:
-    """A stable job id per plan, so a replayed execute upserts one job row."""
-    return "job-" + hashlib.sha256(plan_id.encode()).hexdigest()[:12]
+    """A stable job id per plan, so a replayed execute upserts one job row.
+
+    Hex from the first character. The worker and the SSH gateway both derive
+    an interactive instance's port from the id's first four characters read as
+    hex (``hosts/ssh_gateway.expected_public_ssh_port``), and agents already on
+    hosts do too. The ``job-`` prefix this once carried made every interactive
+    launch through a plan fail before its container started ("invalid literal
+    for int() with base 16: 'job-'"), and the gateway could never route one.
+    """
+    return hashlib.sha256(plan_id.encode()).hexdigest()[:12]
 
 
 def _submit_refusal(exc: Exception) -> LaunchPlanError | None:
