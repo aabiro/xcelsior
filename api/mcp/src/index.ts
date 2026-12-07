@@ -23,12 +23,14 @@ import { scopesForProfile, toolsInProfile } from "./tools/profiles.js";
 import { instrumentMcpAnalytics, shutdownMcpAnalytics } from "./analytics.js";
 import { shutdownObservability } from "./observability/setup.js";
 import { ICON_PATH, httpIcons, readIcon } from "./icon.js";
+import { ApprovalSessions, approvalSessionHeader, wantsApprovalSession } from "./lib/approval-sessions.js";
 
 const config = loadConfig();
 const SERVER_ICONS = httpIcons(config.resourceAudience);
 const PROFILE_OPTIONS = { companyKnowledge: config.companyKnowledge };
 const PROFILE_SCOPES = scopesForProfile(config.toolProfile, PROFILE_OPTIONS);
 const PROFILE_TOOLS = toolsInProfile(config.toolProfile, PROFILE_OPTIONS);
+const approvalSessions = new ApprovalSessions();
 
 function readBody(req: http.IncomingMessage): Promise<unknown> {
   return new Promise((resolve, reject) => {
@@ -123,10 +125,8 @@ async function handleMcp(
     }
     return;
   }
-  // This stateless endpoint answers each RPC through its POST response. A GET
-  // stream has no session to notify and otherwise sits idle until a proxy or
-  // deploy cuts it off, making clients report repeated SSE disconnects.
-  // Streamable HTTP explicitly allows 405 when no standalone SSE is offered.
+  // Approval prompts travel on the initiating POST's event stream. An idle
+  // standalone GET stream is unnecessary and causes reconnects on deploys.
   // Authenticate first so discovery and invalid-token challenges still work.
   if (req.method === "GET") {
     json(res, 405, { error: "method_not_allowed", message: "Send MCP messages with POST." }, {
@@ -158,36 +158,58 @@ async function handleMcp(
     return;
   }
 
-  const client = createApiClient(config.apiUrl, bearer, forwarded);
-  const mcp = createMcpServer(client, user, "streamable_http", config.toolProfile, {
-    companyKnowledge: config.companyKnowledge
-      ? { siteUrl: config.siteUrl, docsUrl: config.docsUrl }
-      : false,
-  }, SERVER_ICONS);
-  instrumentMcpAnalytics(mcp, config.posthogAnalytics, {
-    user,
-    transport: "streamable_http",
-    profile: config.toolProfile,
-  });
-  // Stateless mode: each request gets a fresh server/transport and an immediate
-  // JSON response. JSON mode also lets @posthog/mcp mint its self-encoded
-  // Mcp-Session-Id header after initialize, preserving client/session metadata
-  // across requests and replicas without server-side session storage.
-  const transport = new StreamableHTTPServerTransport({
-    sessionIdGenerator: undefined,
-    enableJsonResponse: true,
-  });
-  activeTransports.inc({ transport: "streamable_http" });
-
-  res.on("close", () => {
-    activeTransports.dec({ transport: "streamable_http" });
-    void transport.close();
-    void mcp.close();
-  });
-
-  await mcp.connect(transport);
   try {
-    await transport.handleRequest(req, res, parsedBody);
+    const sessionId = approvalSessionHeader(req.headers["mcp-session-id"]);
+    const established = sessionId ? await approvalSessions.find(sessionId, bearer, user) : undefined;
+    if (sessionId && !established) {
+      json(res, 404, {
+        jsonrpc: "2.0",
+        error: { code: -32001, message: "MCP session not found. Initialize a new session." },
+        id: null,
+      });
+      return;
+    }
+    const session = established ?? (wantsApprovalSession(parsedBody)
+      ? await approvalSessions.open(bearer, user, principalKey) : undefined);
+    // Clients without URL elicitation keep the per-request JSON transport and
+    // the approval link in the tool result. A capable client uses the SDK's
+    // stateful transport so its response can find the pending elicitation.
+    const transport = session?.transport ?? new StreamableHTTPServerTransport({
+      sessionIdGenerator: undefined,
+      enableJsonResponse: true,
+    });
+    if (session) session.active += 1;
+    activeTransports.inc({ transport: "streamable_http" });
+    res.once("close", () => {
+      activeTransports.dec({ transport: "streamable_http" });
+      if (session) {
+        session.active -= 1;
+        session.lastUsed = Date.now();
+        if (!transport.sessionId) void approvalSessions.close(session);
+      } else {
+        void transport.close();
+      }
+    });
+    if (!established) {
+      const client = createApiClient(config.apiUrl, bearer, forwarded);
+      const mcp = createMcpServer(client, user, "streamable_http", config.toolProfile, {
+        companyKnowledge: config.companyKnowledge
+          ? { siteUrl: config.siteUrl, docsUrl: config.docsUrl }
+          : false,
+      }, SERVER_ICONS);
+      instrumentMcpAnalytics(mcp, config.posthogAnalytics, {
+        user,
+        transport: "streamable_http",
+        profile: config.toolProfile,
+      });
+      await mcp.connect(transport);
+    }
+    try {
+      await transport.handleRequest(req, res, parsedBody);
+    } catch (error) {
+      if (session && !established) await approvalSessions.close(session);
+      throw error;
+    }
   } finally {
     await watchSlot.release();
   }
@@ -345,11 +367,14 @@ async function gracefulShutdown(signal: NodeJS.Signals): Promise<void> {
   log.info({ signal }, "MCP shutting down");
   let exitCode = 0;
   try {
-    if (httpServer.listening) {
-      await new Promise<void>((resolve, reject) => {
-        httpServer.close((error) => error ? reject(error) : resolve());
-      });
-    }
+    const listenerClosed = httpServer.listening
+      ? new Promise<void>((resolve, reject) => httpServer.close((error) => {
+        if (error) reject(error);
+        else resolve();
+      }))
+      : Promise.resolve();
+    // Close held prompt streams while the listener drains existing requests.
+    await Promise.all([listenerClosed, approvalSessions.drain()]);
     log.info("MCP HTTP listener drained");
     const results = await Promise.allSettled([
       shutdownMcpAnalytics().then(() => { log.info("MCP PostHog analytics flushed"); }),

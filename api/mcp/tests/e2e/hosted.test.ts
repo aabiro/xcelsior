@@ -3,6 +3,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { ElicitRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 
 const apiPort = 18869;
 const mcpPort = 18870;
@@ -16,6 +17,11 @@ let serverExit: string | null = null;
 const auditRows: unknown[] = [];
 let instanceStatus = "running";
 let cancelCalls = 0;
+const planId = "11111111-1111-4111-8111-111111111111";
+const approvalUrl = `https://example.test/dashboard/launch-plans/${planId}`;
+let earlyApproval = false;
+let executeCalls = 0;
+let approvalReads = 0;
 
 beforeAll(async () => {
   api = http.createServer(async (req, res) => {
@@ -34,11 +40,14 @@ beforeAll(async () => {
     if (req.url === "/api/auth/introspect") {
       // Only the one token the suite issues. A mock that accepts every bearer
       // would make the invalid-token challenge untestable.
-      if (req.headers.authorization !== "Bearer e2e-token") {
+      const other = req.headers.authorization === "Bearer e2e-other-token";
+      if (req.headers.authorization !== "Bearer e2e-token" && !other) {
         return send(401, { detail: "Invalid or expired token" });
       }
       return send(200, {
-      ok: true, user_id: "user-e2e", customer_id: "tenant-a", workspace_id: "tenant-a",
+      ok: true, user_id: other ? "user-other" : "user-e2e",
+      customer_id: other ? "tenant-b" : "tenant-a",
+      workspace_id: other ? "tenant-b" : "tenant-a",
       client_id: "client-e2e", subject: "client-e2e", audience: "https://mcp.test",
       scopes: ["instances:read", "instances:write", "instances:operate", "gpu:read", "billing:read", "api"],
       auth_type: "client_credentials", grant_type: "client_credentials",
@@ -72,12 +81,20 @@ beforeAll(async () => {
       });
     }
     if (req.url === "/api/v1/launch-plans") return send(200, {
-      ok: true, preview: true, plan_id: "11111111-1111-4111-8111-111111111111",
+      ok: true, preview: true, plan_id: planId,
       approval_state: "awaiting_approval", canonical_spec: body,
       estimate: { currency: "CAD", estimate_micros: 1000 },
-      availability: { feasible: true }, approval_url: "https://example.test/approve",
+      availability: { feasible: true }, approval_url: approvalUrl,
       expires_at: "2030-01-01T00:00:00Z",
     });
+    if (req.url === `/api/v1/launch-plans/${planId}`) {
+      approvalReads += 1;
+      return send(200, { ok: true, plan: { plan_id: planId, status: earlyApproval ? "approved" : "quoted" } });
+    }
+    if (req.url === `/api/v1/launch-plans/${planId}/execute`) {
+      executeCalls += 1;
+      return send(200, { ok: true, job_id: "unexpected-execution" });
+    }
     return send(404, { type: "about:blank", status: 404, code: "not_found", detail: req.url });
   });
   await new Promise<void>((resolve) => api.listen(apiPort, "127.0.0.1", resolve));
@@ -333,6 +350,8 @@ describe("hosted Streamable HTTP MCP", () => {
     expect(result.structuredContent).toMatchObject({
       preview: true, plan_id: "11111111-1111-4111-8111-111111111111",
     });
+    expect(result.structuredContent).not.toHaveProperty("approval_prompt");
+    expect(JSON.stringify(result.content)).toContain(approvalUrl);
     await new Promise((resolve) => setTimeout(resolve, 50));
     const createAudits = auditRows.filter(row => (row as { tool_name?: string }).tool_name === "create_instance");
     expect(createAudits).toHaveLength(1);
@@ -345,6 +364,72 @@ describe("hosted Streamable HTTP MCP", () => {
       api_status: 200,
     });
   });
+
+  it("opens the approval prompt over hosted HTTP and reads the actual plan status", async () => {
+    const remote = new URL(`http://127.0.0.1:${mcpPort}/mcp`);
+    const approvalClient = new Client(
+      { name: "hosted-url-elicitation-e2e", version: "1.0.0" },
+      { capabilities: { elicitation: { url: {} } } },
+    );
+    const approvalTransport = new StreamableHTTPClientTransport(remote, {
+      requestInit: { headers: { Authorization: "Bearer e2e-token" } },
+    });
+    const urls: string[] = [];
+    approvalClient.setRequestHandler(ElicitRequestSchema, async ({ params }) => {
+      expect(params.mode).toBe("url");
+      if (params.mode === "url") urls.push(params.url);
+      return { action: "accept" };
+    });
+    await approvalClient.connect(approvalTransport);
+    try {
+      const sessionId = approvalTransport.sessionId!;
+      expect(sessionId).toMatch(/^approval-/);
+      const foreign = await fetch(remote, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+          authorization: "Bearer e2e-other-token",
+          "mcp-session-id": sessionId,
+        },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 99, method: "tools/list", params: {} }),
+      });
+      expect(foreign.status).toBe(404);
+      await foreign.text();
+
+      const argumentsForPlan = { name: "approval-wire-test", gpu_model: "RTX 2060", max_minutes: 10 };
+      const pending = await approvalClient.callTool({ name: "create_instance", arguments: argumentsForPlan });
+      expect(urls).toEqual([approvalUrl]);
+      expect(pending.structuredContent).toMatchObject({
+        preview: true, approval_required: true,
+        approval_prompt: { mode: "url", action: "accept", plan_status: "quoted", approved: false },
+      });
+      earlyApproval = true;
+      const approved = await approvalClient.callTool({ name: "create_instance", arguments: argumentsForPlan });
+      expect(approved.structuredContent).toMatchObject({
+        preview: true, approval_required: false,
+        approval_prompt: { mode: "url", action: "accept", plan_status: "approved", approved: true },
+      });
+      expect(approvalReads).toBe(2);
+      expect(executeCalls).toBe(0);
+      await approvalTransport.terminateSession();
+      const expired = await fetch(remote, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+          authorization: "Bearer e2e-token",
+          "mcp-session-id": sessionId,
+        },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 100, method: "tools/list", params: {} }),
+      });
+      expect(expired.status).toBe(404);
+      await expired.text();
+    } finally {
+      earlyApproval = false;
+      await approvalClient.close();
+    }
+  }, 15_000);
 
   it("never hands auth material or debug payloads back to the model", async () => {
     // GX1's response-hygiene scanner, asserted on the wire. Both halves of the
