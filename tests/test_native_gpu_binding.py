@@ -303,6 +303,10 @@ def test_real_runner_uses_claimed_devices_and_rechecks_start_authority(agent, mo
             # The CDI probe (`_cdi_offers_gpus`): a Docker that lists no CDI
             # devices, so the request keeps the --gpus form asserted below.
             return mock.Mock(returncode=0, stdout="null", stderr="")
+        if args[:3] == ["docker", "image", "inspect"]:
+            # The batch-home probe (`batch_home_to_cover`): an image Docker
+            # cannot describe gets no home tmpfs, so the request is unchanged.
+            return mock.Mock(returncode=1, stdout="", stderr="no such image")
         if args[:2] == ["docker", "run"]:
             built.append(args)
             if fault == "authority_lost_during_start":
