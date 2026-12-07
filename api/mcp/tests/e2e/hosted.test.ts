@@ -370,7 +370,7 @@ describe("hosted Streamable HTTP MCP", () => {
     });
   });
 
-  it("opens the approval prompt over hosted HTTP and reads the actual plan status", async () => {
+  it.each(["2025-06-18", "2025-11-25"])("opens the approval prompt over hosted HTTP with protocol %s", async (protocolVersion) => {
     const remote = new URL(`http://127.0.0.1:${mcpPort}/mcp`);
     const approvalClient = new Client(
       { name: "hosted-url-elicitation-e2e", version: "1.0.0" },
@@ -379,6 +379,14 @@ describe("hosted Streamable HTTP MCP", () => {
     const approvalTransport = new StreamableHTTPClientTransport(remote, {
       requestInit: { headers: { Authorization: "Bearer e2e-token" } },
     });
+    const send = approvalTransport.send.bind(approvalTransport);
+    approvalTransport.send = (message, options) => send(
+      !Array.isArray(message) && "method" in message && message.method === "initialize"
+        ? { ...message, params: { ...message.params, protocolVersion } }
+        : message,
+      options,
+    );
+    approvalReads = 0;
     const urls: string[] = [];
     approvalClient.setRequestHandler(ElicitRequestSchema, async ({ params }) => {
       expect(params.mode).toBe("url");
