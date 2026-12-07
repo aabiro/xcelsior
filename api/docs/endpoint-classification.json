@@ -475,6 +475,10 @@
     "class": "covered",
     "notes": "get_wallet_history. The explanation behind get_wallet_balance's number."
   },
+  "GET /api/billing/webhooks/health": {
+    "class": "internal",
+    "notes": "the synthetic monitor's verdict on whether the PayPal and Wise webhooks are set up; no input, nothing an agent acts on"
+  },
   "GET /api/chat/conversations": {
     "class": "internal",
     "notes": "the platform's own assistant and support chat; exposing it as a tool would nest one agent inside another rather than add a capability"
