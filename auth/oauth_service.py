@@ -2637,6 +2637,39 @@ def revoke_session(session_token: str) -> None:
         )
 
 
+def revoke_sessions_or_raise(session_tokens: Iterable[str]) -> int:
+    """Revoke every bearer minted from these sessions, or raise.
+
+    `revoke_session` ignores a refused cache write, which suits logout. Ending
+    all of an account's sessions (account deletion, a password reset) must not
+    report success while a bearer still works, so a refused write raises here
+    and the caller fails, to be retried, instead.
+    """
+    revoked = 0
+    for token in sorted({str(t) for t in session_tokens if t}):
+        if not _cache_set_json(
+            "revoked_session",
+            token,
+            {"revoked_at": time.time()},
+            max(BROWSER_SESSION_TTL_SEC, ACCESS_TOKEN_TTL_SEC) + 3600,
+        ):
+            raise AuthCacheUnavailableError("the auth cache refused a session revocation")
+        revoked += 1
+    return revoked
+
+
+def revoke_user_sessions(email: str) -> int:
+    """End every session an account has: the bearers issued from them, then the rows.
+
+    Deleting the rows alone (`UserStore.delete_user_sessions`) ends nothing a
+    browser holds: its bearer resolves from the auth cache only, for up to
+    BROWSER_SESSION_TTL_SEC. Returns how many sessions were revoked.
+    """
+    revoked = revoke_sessions_or_raise(UserStore.list_session_tokens(email))
+    UserStore.delete_user_sessions(email)
+    return revoked
+
+
 def resolve_opaque_access_token(token: str) -> dict[str, Any] | None:
     """Resolve the exact cached bearer, including signed MCP user access tokens."""
     payload = _cache_get_json("access_token", token)

@@ -295,6 +295,27 @@ def delete_authoritative_subject(
         anonymous_email = _anonymized_email(reference)
         counts: dict[str, int] = {}
 
+        # Deleting the session rows below ends nothing a browser holds: its
+        # bearer resolves from the auth cache alone, for up to 12 hours. Every
+        # session the account has, rotated ones included, is marked revoked
+        # there first; a refused mark fails the sink, which is retried. Found
+        # by the registration canary on 2026-12-07: a deleted account's session
+        # still answered /api/auth/me three minutes after deletion completed.
+        from oauth_service import revoke_sessions_or_raise
+
+        live_sessions_revoked = revoke_sessions_or_raise(
+            str(_value(row, "token", 0))
+            for row in conn.execute(
+                """
+                SELECT token FROM sessions WHERE user_id = %s
+                UNION
+                SELECT session_token FROM oauth_refresh_tokens
+                 WHERE user_id = %s AND session_token IS NOT NULL
+                """,
+                (stored_user_id, stored_user_id),
+            ).fetchall()
+        )
+
         # Credentials and live authorization first.
         delete_statements = (
             (
@@ -613,6 +634,7 @@ def delete_authoritative_subject(
                 )
             ),
             "rows_affected": counts,
+            "live_sessions_revoked": live_sessions_revoked,
             "finance_records": "retained_under_legal_and_reconciliation_policy",
             "payment_methods_disabled": True,
         }

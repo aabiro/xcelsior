@@ -69,6 +69,7 @@ from routes.teams import _send_team_email, greeting_name, hi_line
 from oauth_service import (
     revoke_access_token,
     revoke_client_credentials_jwt,
+    revoke_user_sessions,
     ACCESS_TOKEN_TTL_SEC,
     DEVICE_CODE_INTERVAL_SEC,
     MCP_RESOURCE_AUDIENCE,
@@ -4025,7 +4026,9 @@ def api_auth_password_reset_confirm(req: PasswordResetConfirm, request: Request)
             "UPDATE users SET password_hash=%s, salt=%s, reset_token=NULL, reset_token_expires=NULL WHERE email=%s",
             (new_hash, salt, row["email"]),
         )
-        UserStore.delete_user_sessions(row["email"])
+        # A reset is how someone takes their account back: every bearer issued
+        # before it ends now, not when its 12-hour browser lifetime runs out.
+        revoke_user_sessions(row["email"])
     return {"ok": True, "message": "Password updated. Please log in again."}
 
 

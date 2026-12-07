@@ -128,9 +128,10 @@ def test_the_revocation_marker_outlives_the_credential_it_revokes():
     longest = max(oauth_service.BROWSER_SESSION_TTL_SEC, oauth_service.ACCESS_TOKEN_TTL_SEC)
     import inspect
 
-    src = inspect.getsource(oauth_service.revoke_session)
-    assert "max(BROWSER_SESSION_TTL_SEC, ACCESS_TOKEN_TTL_SEC)" in src, (
-        "revoke_session no longer derives its TTL from the longest credential "
-        f"lifetime (currently {longest}s); a shorter marker would let a revoked "
-        "session resume"
-    )
+    for writer in (oauth_service.revoke_session, oauth_service.revoke_sessions_or_raise):
+        src = inspect.getsource(writer)
+        assert "max(BROWSER_SESSION_TTL_SEC, ACCESS_TOKEN_TTL_SEC)" in src, (
+            f"{writer.__name__} no longer derives its TTL from the longest credential "
+            f"lifetime (currently {longest}s); a shorter marker would let a revoked "
+            "session resume"
+        )

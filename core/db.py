@@ -1761,6 +1761,24 @@ class UserStore:
             conn.execute("DELETE FROM oauth_refresh_tokens WHERE session_token = %s", (token,))
 
     @staticmethod
+    def list_session_tokens(email: str) -> list[str]:
+        """Every session token the account holds, including ones a refresh rotated out.
+
+        An access token names the session it was minted from, and a rotated
+        refresh token's bearers stay live until they expire, so revoking an
+        account's sessions has to reach the rotated ones too.
+        """
+        with auth_connection() as conn:
+            rows = conn.execute(
+                f"""SELECT token FROM sessions WHERE user_id = {_USER_ID_OF}
+                    UNION
+                    SELECT session_token FROM oauth_refresh_tokens
+                     WHERE user_id = {_USER_ID_OF} AND session_token IS NOT NULL""",
+                (email, email),
+            ).fetchall()
+        return [str(row["token"]) for row in rows if row["token"]]
+
+    @staticmethod
     def delete_user_sessions(email: str) -> None:
         with auth_connection() as conn:
             conn.execute(f"DELETE FROM sessions WHERE user_id = {_USER_ID_OF}", (email,))

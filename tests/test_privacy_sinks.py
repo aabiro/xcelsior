@@ -317,3 +317,53 @@ def test_retrieval_sink_deletes_conversations_and_verifier_passes(subject):
     assert retrieval.evidence["rows_deleted_or_anonymized"]["chat_conversations"] == 1
     assert verification.status == "completed"
     assert verification.evidence["residual_counts"] == {}
+
+
+def test_authority_ends_the_bearers_a_browser_holds_not_only_the_session_rows(subject):
+    """Found by the registration canary on production, 2026-12-07.
+
+    A browser's bearer resolves from the auth cache alone, so deleting the
+    session rows left a deleted account's session working for up to 12 hours.
+    """
+    import oauth_service
+
+    oauth_service.reset_auth_cache_for_tests()
+    user = UserStore.get_user(subject["email"])
+    laptop = oauth_service.issue_user_tokens(user, None)
+    phone = oauth_service.issue_user_tokens(user, None)
+    rotated = oauth_service.rotate_refresh_token(phone["refresh_token"], None)
+    bearers = [laptop["access_token"], phone["access_token"], rotated["access_token"]]
+    assert all(oauth_service.resolve_opaque_access_token(b) for b in bearers)
+
+    outcome = delete_authoritative_subject(subject["request"], {})
+
+    assert outcome.status == "completed"
+    assert outcome.evidence["live_sessions_revoked"] >= 3
+    alive = [b for b in bearers if oauth_service.resolve_opaque_access_token(b)]
+    assert not alive, f"{len(alive)} bearer(s) of a deleted account still work"
+    with _pool.connection() as conn:
+        assert not conn.execute(
+            "SELECT 1 FROM oauth_refresh_tokens WHERE user_id = %s", (subject["user_id"],)
+        ).fetchone()
+        conn.rollback()
+
+
+def test_authority_fails_rather_than_completes_when_bearers_cannot_be_ended(subject, monkeypatch):
+    import oauth_service
+
+    oauth_service.reset_auth_cache_for_tests()
+    user = UserStore.get_user(subject["email"])
+    bearer = oauth_service.issue_user_tokens(user, None)["access_token"]
+    monkeypatch.setattr(oauth_service, "_cache_set_json", lambda *a, **k: False)
+
+    with pytest.raises(oauth_service.AuthCacheUnavailableError):
+        delete_authoritative_subject(subject["request"], {})
+
+    monkeypatch.undo()
+    assert oauth_service.resolve_opaque_access_token(bearer), "nothing was half-done"
+    with _pool.connection() as conn:
+        row = conn.execute(
+            "SELECT email FROM users WHERE user_id = %s", (subject["user_id"],)
+        ).fetchone()
+        conn.rollback()
+    assert row[0] == subject["email"], "the identity was not anonymized by a failed run"
