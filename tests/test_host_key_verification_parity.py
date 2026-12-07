@@ -33,7 +33,7 @@ is indistinguishable from the response to a real interception.
 ## Why the fingerprint shape too
 
 `host_key_fingerprint.py` accepts `SHA256:` + exactly 43 unpadded-base64
-characters, and `mcp/src/tools/compute.ts` re-validates with its own regex
+characters, and `api/mcp/src/lib/instance-ssh.ts` (the MCP server's SSH details) re-validates with its own regex
 before handing the value to the model. Two independently written regexes for one
 wire format is exactly the shape that drifts: loosen one and it publishes a
 value the other would have refused, tighten one and it silently nulls a
@@ -49,7 +49,9 @@ from tests._source_tree import iter_source_files, read_source, strip_ts_comments
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
-MCP_TOOL = ROOT / "api/mcp/src/tools/compute.ts"
+#: Where the MCP server builds the SSH details every tool returns (since
+#: 9ecf63c5, `open_instance_access` and the instance tools share it).
+MCP_TOOL = ROOT / "api/mcp/src/lib/instance-ssh.ts"
 UI_COMPONENT = ROOT / "api/frontend/src/components/instances/host-key-verification.tsx"
 PY_VALIDATOR = ROOT / "hosts" / "host_key_fingerprint.py"
 
@@ -119,7 +121,7 @@ def test_both_languages_accept_exactly_the_same_fingerprint_shape():
 
     ts_match = re.search(r"/\^SHA256:\[([^\]]+)\]\{(\d+)\}\$/", ts)
     assert ts_match, (
-        "no anchored SHA256 fingerprint regex in mcp/src/tools/compute.ts. If "
+        f"no anchored SHA256 fingerprint regex in {MCP_TOOL.relative_to(ROOT)}. If "
         "validation moved, re-point this pin; if it was dropped, the tool now "
         "publishes whatever the API sends without re-checking it."
     )
