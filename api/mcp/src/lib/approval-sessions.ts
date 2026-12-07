@@ -23,9 +23,9 @@ export function approvalSessionHeader(value: string | string[] | undefined): str
 
 export function wantsApprovalSession(body: unknown): boolean {
   const request = InitializeRequestSchema.safeParse(body);
-  return request.success &&
-    request.data.params.protocolVersion >= "2025-11-25" &&
-    request.data.params.capabilities.elicitation?.url != null;
+  // Codex advertises URL elicitation explicitly on its 2025-06-18 handshake.
+  // The advertised capability determines whether that client can open a URL.
+  return request.success && request.data.params.capabilities.elicitation?.url != null;
 }
 
 /** Retain sessions only for clients that negotiated URL-mode elicitation. */
