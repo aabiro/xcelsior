@@ -89,8 +89,12 @@ def sweep() -> dict:
             "the sweep's plan; sign in and use that session's token"
         )
     approved.raise_for_status()
+    # One literal per route, so tests/test_live_gate_paths_resolve.py can check
+    # it is served: an f-string's pieces ("/api/v1/image-sweep-plans/") are not.
     executed = requests.post(
-        f"{BASE}/api/v1/image-sweep-plans/{plan_id}/execute", headers=auth(), timeout=120
+        BASE + "/api/v1/image-sweep-plans/{plan_id}/execute".format(plan_id=plan_id),
+        headers=auth(),
+        timeout=120,
     )
     if executed.status_code == 402:
         pytest.skip("wallet has no balance; a sweep launches real instances")
