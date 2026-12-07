@@ -272,7 +272,7 @@ async def request(flow: http.HTTPFlow) -> None:
         ),
         (
             "admin_route_500_for_customer",
-            browser(flow) and path.startswith("/api/admin/") and "/dashboard/admin" in referer,
+            path == "/api/admin/overview" and signed_in(flow) and not browser(flow),
             500,
             ERROR_JSON,
         ),

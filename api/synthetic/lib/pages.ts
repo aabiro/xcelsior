@@ -7,7 +7,14 @@ import { settings } from "./env";
 import { open, pageProblems, watch } from "./page";
 import type { PageEntry } from "./sweep";
 
-export type Visit = { path: string; landed: string; problems: string[]; responses: Array<{ path: string; status: number }> };
+export type Visit = {
+  path: string;
+  landed: string;
+  problems: string[];
+  responses: Array<{ path: string; status: number }>;
+  /** Every path the tab's main frame was at, in order: a bounce through /login shows here even when login sends the visitor on. */
+  visited: string[];
+};
 
 /**
  * Open `path` in a new tab of `context`, judge it, close the tab. Never throws.
@@ -23,18 +30,22 @@ export async function visit(context: BrowserContext, path: string, origin = sett
 async function visitOnce(context: BrowserContext, path: string, origin: string): Promise<Visit> {
   const page = await context.newPage();
   const responses: Visit["responses"] = [];
+  const visited: string[] = [];
   page.on("response", (res) => {
     if (res.url().startsWith(origin)) responses.push({ path: new URL(res.url()).pathname, status: res.status() });
+  });
+  page.on("framenavigated", (frame) => {
+    if (frame === page.mainFrame() && frame.url().startsWith(origin)) visited.push(new URL(frame.url()).pathname);
   });
   try {
     const findings = await watch(page, origin);
     const status = await open(page, path);
     const problems = status >= 400 || status === 0 ? [`${path} answered ${status || "nothing"}`] : [];
     problems.push(...(await pageProblems(page, findings, path)));
-    return { path, landed: new URL(page.url()).pathname, problems, responses };
+    return { path, landed: new URL(page.url()).pathname, problems, responses, visited };
   } catch (error) {
     const first = String(error instanceof Error ? error.message : error).split("\n")[0].slice(0, 160);
-    return { path, landed: "", problems: [`${path}: ${first}`], responses };
+    return { path, landed: "", problems: [`${path}: ${first}`], responses, visited };
   } finally {
     await page.close().catch(() => {});
   }

@@ -42,7 +42,10 @@ test("every dashboard page renders for a signed-in customer", async ({ context, 
         opened++;
         const result = await visit(context, path);
         broken.push(...result.problems);
-        if (result.landed.startsWith("/login")) broken.push(`${path} sent a signed-in customer to the login page`);
+        // Through /login at any point: the login page may send a signed-in
+        // visitor on to /dashboard, which hides the bounce in where it landed.
+        if (result.landed.startsWith("/login") || result.visited.some((p) => p.startsWith("/login")))
+          broken.push(`${path} sent a signed-in customer to the login page`);
         else if (result.landed && result.landed !== path) notes.push(`${path} → ${result.landed}`);
       }
     }
