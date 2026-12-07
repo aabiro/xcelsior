@@ -1,0 +1,115 @@
+"""Accounts the synthetic monitor makes to prove sign-up works, kept out of everything real.
+
+The registration canary (api/synthetic/checks/registration.spec.ts) signs up a
+new account, verifies its address, uses it and deletes it. A real sign-up sends
+a Telegram "New Signup" alert, a live-feed event, a verification email and a
+welcome email, and can send a Meta conversion event; a canary that did the same
+every few hours would page the owner, mail an address nobody reads and count
+fake sign-ups as marketing results.
+
+A sign-up is synthetic only when both hold:
+
+- the request carries ``X-Xcelsior-Synthetic-Signup`` equal to
+  ``XCELSIOR_SYNTHETIC_SIGNUP_KEY`` (a secret only the monitor and the server
+  hold; unset, no sign-up is synthetic), and
+- the address is ``synthetic-canary+<id>@example.com``, a reserved domain that
+  never receives mail, so the data says what the account is.
+
+Such an account is marked in ``users.preferences`` (``{"synthetic": true}``),
+and registration then skips the alert, the live-feed event, the welcome
+notification and the email, and hands the verification token back to the
+caller so the monitor can verify through the real endpoint. Mail to a synthetic
+address is never sent, whoever asks; Meta events are never sent for a marked
+account. An account a canary run left behind (it died before deleting it) is
+deleted by the background janitor two hours after it was made.
+"""
+
+from __future__ import annotations
+
+import hmac
+import logging
+import os
+import re
+import time
+from typing import Any
+
+log = logging.getLogger("xcelsior.synthetic_accounts")
+
+SIGNUP_KEY_ENV = "XCELSIOR_SYNTHETIC_SIGNUP_KEY"
+SIGNUP_HEADER = "X-Xcelsior-Synthetic-Signup"
+#: Shorter keys are refused: the key is the only thing between anyone and an
+#: account whose sign-up nobody is told about.
+MIN_KEY_LENGTH = 32
+#: How long a canary account may live before the janitor deletes it.
+STALE_AFTER_SECONDS = 2 * 3600
+
+_ADDRESS_RE = re.compile(r"synthetic-canary\+[a-z0-9-]{6,64}@example\.com")
+
+
+def is_synthetic_address(email: Any) -> bool:
+    """Whether ``email`` is a canary address (never deliverable: example.com)."""
+    return isinstance(email, str) and bool(_ADDRESS_RE.fullmatch(email.strip().lower()))
+
+
+def signup_is_synthetic(request: Any, email: str) -> bool:
+    """Whether this sign-up request is the monitor's: the key and a canary address."""
+    key = os.environ.get(SIGNUP_KEY_ENV, "").strip()
+    if len(key) < MIN_KEY_LENGTH or not is_synthetic_address(email):
+        return False
+    try:
+        offered = str(request.headers.get(SIGNUP_HEADER, "") or "").strip()
+    except Exception:
+        return False
+    return bool(offered) and hmac.compare_digest(offered.encode(), key.encode())
+
+
+def is_synthetic_user(user: Any) -> bool:
+    """Whether an account was made by the monitor (marked at sign-up)."""
+    if not isinstance(user, dict):
+        return False
+    prefs = user.get("preferences")
+    return isinstance(prefs, dict) and prefs.get("synthetic") is True
+
+
+def sweep_stale_accounts(now: float | None = None, limit: int = 20) -> int:
+    """Start deletion for canary accounts older than STALE_AFTER_SECONDS.
+
+    Returns how many deletion requests were started. A request that already
+    exists for the account is returned, not duplicated, by
+    ``create_deletion_request``.
+    """
+    from db import auth_connection
+    from privacy_deletion import create_deletion_request
+
+    cutoff = (now if now is not None else time.time()) - STALE_AFTER_SECONDS
+    with auth_connection() as conn:
+        rows = conn.execute(
+            """SELECT user_id, email, customer_id FROM users
+                WHERE (preferences->>'synthetic') = 'true' AND created_at < %s
+                ORDER BY created_at LIMIT %s""",
+            (cutoff, int(limit)),
+        ).fetchall()
+    started = 0
+    for row in rows:
+        email = str(row["email"] or "")
+        if not is_synthetic_address(email):
+            # Marked but not a canary address: not the monitor's, never touched.
+            log.warning("account %s is marked synthetic but its address is not", row["user_id"])
+            continue
+        try:
+            receipt = create_deletion_request(
+                user_id=str(row["user_id"]),
+                email=email,
+                customer_ids=[str(row["customer_id"] or "")],
+                idempotency_key=f"synthetic-janitor-{row['user_id']}",
+                requested_by="synthetic-janitor",
+                request_source="synthetic_janitor",
+            )
+        except Exception:
+            log.exception("could not start deletion of canary account %s", row["user_id"])
+            continue
+        if not receipt.already_existed:
+            started += 1
+    if started:
+        log.info("synthetic janitor: started deletion of %d canary account(s)", started)
+    return started

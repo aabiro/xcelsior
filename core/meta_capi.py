@@ -661,6 +661,10 @@ def track_event(
     the request's X-Marketing-Consent decides, then the account's saved choice.
     """
     try:
+        from synthetic_accounts import is_synthetic_user
+
+        if is_synthetic_user(user):
+            return  # the synthetic monitor's account is not a customer
         if not resolve_consent(user, request, consent):
             return
         capture_request_attribution(user, request)

@@ -15,7 +15,7 @@ GPUs counts as down, even when every response is a 200.
 | --- | --- | --- | --- | --- |
 | vital | `.github/workflows/synthetic.yml` | 10 min | `outside`, `console` | the journeys customers take, end to end (about a minute) |
 | sweep | `.github/workflows/synthetic-sweep.yml` | 15 min | `sweep`, `sweep-console` | every page and every GET route in the code, against what production answered when it was learned (about nine minutes) |
-| canary | `.github/workflows/synthetic-canary.yml` | 30 min | `canary` | real resources made, checked and removed on the test account (under a minute; a GPU launch every 6 h once switched on) |
+| canary | `.github/workflows/synthetic-canary.yml` | 30 min | `canary` | real resources made, checked and removed on the test account (under a minute; a GPU launch every 6 h once switched on; a new account every 3 h once its key is set) |
 
 Each lane keeps its own alert state and alerts only on its own checks. The
 sweep and the canary run `site` and `login` too, only so that a site or
@@ -63,6 +63,7 @@ sign-in outage explains their failures instead of alerting under each.
 | --- | --- | --- |
 | `volumes` (critical) | `checks/volumes.spec.ts` | A 1 GB encrypted volume is created on the test account and comes back `available`, reads back, is in the account's list, is deleted and then reads back 404. First, every `synthetic-canary-*` volume an earlier run left (older than ten minutes) is deleted; more than two is a failure (deletes are not taking). Costs under a millionth of a dollar a run. |
 | `launch` (critical) | `checks/launch.spec.ts` | A real GPU instance, end to end, the way an agent launches one: a launch plan from the console's quick-start template (`SYNTHETIC_LAUNCH_TEMPLATE`, default `ubuntu`) with a ten-minute spending limit, approved and executed; the instance reaches `running`, its boot log shows the GPU it was sold, its SSH port on the gateway answers with an SSH banner, it is terminated, and within one billing tick its receipt is final, reconciled, charged and within the limit. A failure quotes the instance's own error. An instance an earlier run left running is terminated first. **Off until the owner switches it on:** it runs only when the repository variable `SYNTHETIC_LAUNCH_GPU` names a GPU model (e.g. `RTX 2060`), every `SYNTHETIC_LAUNCH_EVERY_HOURS` hours (default 6, first half of the hour) and on every run started by hand. Costs a few cents a run and holds that provider's GPU for a few minutes. |
+| `registration` (critical) | `checks/registration.spec.ts` | A new customer, end to end: an account is signed up through `/api/auth/register` with a `synthetic-canary+<id>@example.com` address, cannot sign in before its address is verified, is verified through `/api/auth/verify-email`, reads back as itself with an empty wallet of its own, is deleted, and its session stops working within three minutes. The server's synthetic key (`XCELSIOR_SYNTHETIC_SIGNUP_KEY`, the repository secret `SYNTHETIC_SIGNUP_KEY`) with that address marks the account as the monitor's (`core/synthetic_accounts.py`): no Telegram alert, live-feed event, email or Meta event, and the verification token comes back instead of being mailed. An account a dead run left is deleted by the server two hours on. **Off until the key is set**; every `SYNTHETIC_SIGNUP_EVERY_HOURS` hours (default 3, first half of the hour) and on every run started by hand. Costs nothing. |
 
 The sweep's lists are generated from the code
 (`api/scripts/generate_synthetic_manifest.py` → `manifest/pages.json`,
@@ -71,14 +72,10 @@ deploy; `tests/test_synthetic_manifest.py` fails while the manifest is stale.
 Only GET is swept: a write probe would change production.
 
 **Not covered yet.** Paying (no card on the test account; no check creates a
-charge), creating an account (the sign-up probes stop at the refusals),
-starting a real GPU instance, and serverless output while the test account runs
-no endpoint. A launch and a serverless call cost money and need credit on the
-test wallet; a real top-up and a real sign-up today also send the owner a
-Telegram sign-up alert, a Meta conversion event and a verification email, so
-those canaries wait until the API leaves the test accounts out of tracking and
-alerts. The serverless check covers output as soon as an endpoint is running on
-the account.
+charge), and serverless output while the test account runs no endpoint. A
+top-up creates a live Stripe payment and tax calculation, so its canary waits
+on a decision about where it may pay. The serverless check covers output as
+soon as an endpoint is running on the account.
 
 ## The test account and its data
 
@@ -96,6 +93,9 @@ block whether it passed or not:
   run's client is deleted by the next run).
 * one launch plan on the second test customer, `synthetic-monitor-tenancy`,
   revoked by that customer (`tenancy`).
+* one new account per `registration` run,
+  `synthetic-canary+<id>@example.com`, deleted by the run; one a dead run left
+  is deleted by the server two hours after it was made.
 
 Every request carries the header `X-Xcelsior-Synthetic: 1` and the user agent
 `XcelsiorSyntheticMonitor/1.0`, so the traffic can be told apart from

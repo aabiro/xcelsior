@@ -60,6 +60,13 @@ def _send_team_email(
     import smtplib
     from email.mime.multipart import MIMEMultipart
     from email.mime.text import MIMEText
+    from synthetic_accounts import is_synthetic_address
+
+    if is_synthetic_address(to_email):
+        # The synthetic monitor's accounts (synthetic_accounts.py) never get
+        # mail: the domain is reserved and nobody would read it.
+        log.debug("not mailing synthetic address %s: %s", to_email, subject)
+        return
 
     cfg = ALERT_CONFIG
     if not cfg.get("email_enabled") or not cfg.get("smtp_host"):

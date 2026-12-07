@@ -86,7 +86,7 @@ export default defineConfig({
     },
     // No retry: a retry would make a second real resource. Sign-in runs too,
     // so that a sign-in outage explains the canary's failures.
-    { name: "canary", testMatch: /\/(site|volumes|launch)\.spec\.ts$/, dependencies: ["login"], retries: 0, use: desktop },
+    { name: "canary", testMatch: /\/(site|volumes|launch|registration)\.spec\.ts$/, dependencies: ["login"], retries: 0, use: desktop },
     // The deploy gate (api/scripts/deploy.sh) runs the vital lane and these:
     // the sweep's critical checks, so a deploy that opens a route, breaks a
     // payment webhook or shows a customer admin data fails before anyone

@@ -445,6 +445,15 @@ def main():
 
     register_task("privacy_deletion_requests", _privacy_deletion_requests, 30)
 
+    # Accounts the synthetic monitor made and a dead run left behind are
+    # deleted two hours on (synthetic_accounts.py).
+    def _synthetic_account_janitor():
+        from synthetic_accounts import sweep_stale_accounts
+
+        sweep_stale_accounts()
+
+    register_task("synthetic_account_janitor", _synthetic_account_janitor, 1800)
+
     # 9. Session cleanup (every hour)
     def _session_cleanup():
         from db import UserStore

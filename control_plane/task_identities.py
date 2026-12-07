@@ -37,6 +37,7 @@ TASK_SERVICES = {
     "events_archive": "projector",
     "privacy_purge": "api",
     "privacy_deletion_requests": "api",
+    "synthetic_account_janitor": "api",
     "session_cleanup": "api",
     "fintrac_check": "api",
     "job_log_cleanup": "reconciler",

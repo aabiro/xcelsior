@@ -235,6 +235,10 @@ x-api-environment: &api-env
   # (the same value as the repository secret of that name). Unset: the route
   # answers 503 and the monitor's runs are not recorded in the alert ledger.
   XCELSIOR_SYNTHETIC_INGEST_TOKEN: ${XCELSIOR_SYNTHETIC_INGEST_TOKEN:-}
+  # The registration canary's key (the repository secret SYNTHETIC_SIGNUP_KEY):
+  # with it and a synthetic-canary+<id>@example.com address, a sign-up alerts,
+  # mails and counts nobody (core/synthetic_accounts.py). Unset: none is.
+  XCELSIOR_SYNTHETIC_SIGNUP_KEY: ${XCELSIOR_SYNTHETIC_SIGNUP_KEY:-}
   XCELSIOR_OBSERVATION_STALE_SEC: ${XCELSIOR_OBSERVATION_STALE_SEC:-300}
   XCELSIOR_SERVICE_HEARTBEAT_FRESH_SEC: ${XCELSIOR_SERVICE_HEARTBEAT_FRESH_SEC:-60}
   XCELSIOR_OUTBOX_DISPATCHER: ${XCELSIOR_OUTBOX_DISPATCHER:-true}
