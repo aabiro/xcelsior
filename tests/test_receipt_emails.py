@@ -54,7 +54,7 @@ def test_the_email_says_what_the_receipt_says():
     assert "Your run completed." in message.text
     assert "Billed time · 1 h 30 min 32 s" in message.text
     assert "Rate at launch · CA$0.12/hr" in message.text
-    assert "Paid from your Xcelsior wallet · CA$0.18" in message.text
+    assert "Paid from your wallet · CA$0.18" in message.text
     assert "Run name · fine-tune" in message.text
     for body in (message.text, message.html):
         assert "https://xcelsior.example/dashboard/instances/job-1" in body
@@ -88,6 +88,30 @@ def test_failed_run_preserves_fractional_billing_and_escapes_the_email():
     assert "Credits and refunds · CA$0.0001" in message.text
     assert "<b>CUDA test</b>" not in message.html
     assert "&lt;b&gt;CUDA test&lt;/b&gt;" in message.html
+
+
+def test_a_stopped_run_with_no_debit_has_one_clear_total():
+    message = render_receipt_email(
+        {
+            "job_id": "job-3",
+            "name": "gantry-rtx2060-cuda-smoke-example",
+            "status": "terminated",
+            "gpu_model": "RTX 2060",
+            "billed_seconds": 26,
+            "rate_micros_per_hour": 80_000,
+            "total_micros": 0,
+            "wallet_debit_micros": 0,
+        },
+        "https://xcelsior.example",
+    )
+    assert "Your run was stopped." in message.text
+    assert "Run total · No charge" in message.text
+    assert "Billed time · 26 s" in message.text
+    assert "gantry-rtx2060-cuda-smoke-example" not in message.subject
+    assert message.html.index('aria-label="Run details"') < message.html.index("Run name<br>")
+    for body in (message.text, message.html):
+        assert "CA$0.00" not in body
+        assert "Paid from wallet" not in body
 
 
 def _status(job_id):
