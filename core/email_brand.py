@@ -1,0 +1,13 @@
+"""Shared design tokens for Xcelsior's sent email templates."""
+
+LEGAL_NAME = "Xcelsior Compute Inc."
+LOCKUP_LIGHT_PNG = "/site-assets/assets/png/lockup-light.png"
+NAVY = "#0a0e1a"
+SURFACE = "#0d1320"
+BORDER = "#1a2235"
+TEXT = "#e8edf5"
+TEXT_SECONDARY = "#a3b1c6"
+TEXT_MUTED = "#7e8fa0"
+CYAN = "#00d4ff"
+VIOLET = "#7c3aed"
+FONT = "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif"

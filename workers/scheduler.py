@@ -15,6 +15,7 @@ import time
 import urllib.request
 import uuid
 from contextlib import contextmanager, nullcontext
+from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from typing import TYPE_CHECKING, Any, cast
 from control_plane.contracts import require_whole_gpu_count
@@ -3003,7 +3004,7 @@ def configure_alerts(**kwargs):
     ALERT_CONFIG.update(kwargs)
 
 
-def send_email(subject, body, to_email=None):
+def send_email(subject, body, to_email=None, *, html_body=None):
     """Send an email alert. SMTP. No dependencies.
 
     If to_email is provided, sends to that address instead of the admin email.
@@ -3015,6 +3016,10 @@ def send_email(subject, body, to_email=None):
     try:
         recipient = to_email or cfg["email_to"]
         msg = MIMEText(body)
+        if html_body is not None:
+            msg = MIMEMultipart("alternative")
+            msg.attach(MIMEText(body, "plain", "utf-8"))
+            msg.attach(MIMEText(html_body, "html", "utf-8"))
         msg["Subject"] = subject
         msg["From"] = cfg["email_from"]
         msg["To"] = recipient

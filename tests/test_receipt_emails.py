@@ -8,6 +8,7 @@ run; an opted-out account is recorded as skipped and not looked at again.
 from __future__ import annotations
 
 import os
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -36,6 +37,7 @@ def test_the_email_says_what_the_receipt_says():
     receipt = {
         "job_id": "job-1",
         "name": "fine-tune",
+        "status": "completed",
         "gpu_model": "RTX 3060",
         "gpu_count": 1,
         "billed_seconds": 5432.0,
@@ -47,14 +49,44 @@ def test_the_email_says_what_the_receipt_says():
         "outstanding_micros": 0,
         "credits_micros": 0,
     }
-    subject, body = render_receipt_email(receipt, "https://xcelsior.example")
-    assert subject == "Receipt: fine-tune on RTX 3060, $0.18"
-    assert "1 h 30 min 32 s (5,432 seconds, billed by the second)" in body
-    assert "$0.12/hr, locked when you launched" in body
-    assert "In whole hours: $0.24" in body and "not what you were charged" in body
-    assert "https://xcelsior.example/dashboard/instances/job-1" in body
-    assert "https://xcelsior.example/dashboard/settings" in body
-    assert "Still to be charged" not in body
+    message = render_receipt_email(receipt, "https://xcelsior.example")
+    assert message.subject == "Your GPU run receipt"
+    assert "Your run completed." in message.text
+    assert "Billed time · 1 h 30 min 32 s" in message.text
+    assert "Rate · CA$0.12/hr" in message.text
+    assert "Run total · CA$0.18" in message.text
+    assert "Paid from your Xcelsior wallet." in message.text
+    for body in (message.text, message.html):
+        assert "https://xcelsior.example/dashboard/instances/job-1" in body
+        assert "https://xcelsior.example/dashboard/settings" in body
+        assert "CA$0.24" not in body
+        assert "Pending wallet charge" not in body
+    assert 'alt="Xcelsior"' in message.html
+
+
+def test_failed_run_preserves_fractional_billing_and_escapes_the_email():
+    message = render_receipt_email(
+        {
+            "job_id": "job-2",
+            "name": "<b>CUDA test</b>",
+            "status": "failed",
+            "gpu_model": "RTX 2060",
+            "billed_seconds": 26.5,
+            "rate_micros_per_hour": 80_000,
+            "total_micros": 589,
+            "wallet_debit_micros": 0,
+            "outstanding_micros": 589,
+            "credits_micros": 100,
+        },
+        "https://xcelsior.example/",
+    )
+    assert "Your run ended with an error." in message.text
+    assert "Billed time · 26.5 s" in message.text
+    assert "Run total · CA$0.000589" in message.text
+    assert "Pending wallet charge · CA$0.000589" in message.text
+    assert "Credits and refunds · CA$0.0001" in message.text
+    assert "<b>CUDA test</b>" not in message.html
+    assert "&lt;b&gt;CUDA test&lt;/b&gt;" in message.html
 
 
 def _status(job_id):
@@ -87,25 +119,48 @@ def started_before_the_run():
 
 
 @pytest.mark.needs_db
-def test_a_finished_run_is_emailed_once(billed_run, started_before_the_run):
+def test_a_finished_run_is_emailed_once(billed_run, started_before_the_run, monkeypatch):
+    import scheduler
+
     client, headers, customer_id, native = billed_run
     job_id = native["job_id"]
-    outbox = []
+    smtp = MagicMock()
+    monkeypatch.setattr(scheduler.smtplib, "SMTP", smtp)
+    monkeypatch.setitem(scheduler.ALERT_CONFIG, "email_enabled", True)
+    monkeypatch.setitem(scheduler.ALERT_CONFIG, "email_from", "Xcelsior <test@xcelsior.example>")
+    capture = smtp.return_value.__enter__.return_value.send_message
 
-    def send(subject, body, to):
-        outbox.append((subject, body, to))
-        return True
+    def delivered_receipts():
+        messages = [call.args[0] for call in capture.call_args_list]
+        return [
+            message
+            for message in messages
+            if any(
+                job_id in part.get_payload(decode=True).decode()
+                for part in message.walk()
+                if part.get_content_type() == "text/plain"
+            )
+        ]
 
     try:
-        send_pending_receipt_emails(send=send, limit=1000)
-        mine = [m for m in outbox if job_id in m[1]]
+        send_pending_receipt_emails(base_url="https://xcelsior.example", limit=1000)
+        mine = delivered_receipts()
         assert len(mine) == 1
         receipt = client.get(f"/api/instances/{job_id}/receipt", headers=headers).json()["receipt"]
-        assert render_receipt_email(receipt, "x")[0] == mine[0][0]
+        expected = render_receipt_email(receipt, "https://xcelsior.example")
+        delivered = mine[0]
+        assert delivered["Subject"] == expected.subject
+        assert delivered.get_content_type() == "multipart/alternative"
+        assert [part.get_content_type() for part in delivered.get_payload()] == [
+            "text/plain",
+            "text/html",
+        ]
+        for part, body in zip(delivered.get_payload(), (expected.text, expected.html), strict=True):
+            assert part.get_payload(decode=True).decode() == body
         assert tuple(_status(job_id)) == ("sent", 1)
         # A second sweep sends nothing more for this run.
-        send_pending_receipt_emails(send=send, limit=1000)
-        assert len([m for m in outbox if job_id in m[1]]) == 1
+        send_pending_receipt_emails(base_url="https://xcelsior.example", limit=1000)
+        assert len(delivered_receipts()) == 1
     finally:
         _cleanup(job_id)
 

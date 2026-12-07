@@ -30,9 +30,26 @@ import json
 import logging
 import os
 import time
+from dataclasses import dataclass
+from decimal import Decimal
+from html import escape
 from typing import Any, Callable
+from urllib.parse import quote
 
-from money import micros_to_cad
+from email_brand import (
+    BORDER,
+    CYAN,
+    FONT,
+    LEGAL_NAME,
+    LOCKUP_LIGHT_PNG,
+    NAVY,
+    SURFACE,
+    TEXT,
+    TEXT_MUTED,
+    TEXT_SECONDARY,
+    VIOLET,
+)
+from money import MICROS_PER_CAD
 
 log = logging.getLogger("xcelsior.receipt_emails")
 
@@ -65,69 +82,146 @@ def receipts_wanted(user: dict) -> bool:
     return (prefs if isinstance(prefs, dict) else {}).get(PREFERENCE_KEY, True) is not False
 
 
-def _money(micros: int | None) -> str:
+def _money(micros: int | None, *, exact: bool = False) -> str:
     if micros is None:
-        return "-"
-    return f"${micros_to_cad(int(micros)):,.2f}"
-
-
-def _rate(micros: int | None) -> str:
-    if micros is None:
-        return "varied by run"
-    value = micros_to_cad(int(micros))
-    return f"${value:.4f}".rstrip("0").rstrip(".") + "/hr" if value < 1 else f"${value:,.2f}/hr"
+        return "Unavailable"
+    amount = Decimal(micros) / MICROS_PER_CAD
+    precision = exact or 0 < abs(amount) < Decimal("0.01")
+    display = (
+        f"{amount:,.6f}".rstrip("0").rstrip(".")
+        if precision and micros % 10_000
+        else f"{amount:,.2f}"
+    )
+    return f"CA${display}"
 
 
 def _duration(seconds: float) -> str:
-    seconds = int(round(seconds))
     hours, rest = divmod(seconds, 3600)
     minutes, secs = divmod(rest, 60)
+    remainder = f"{secs:.2f}".rstrip("0").rstrip(".")
     if hours:
-        return f"{hours} h {minutes} min {secs} s"
+        return f"{int(hours)} h {int(minutes)} min {remainder} s"
     if minutes:
-        return f"{minutes} min {secs} s"
-    return f"{secs} s"
+        return f"{int(minutes)} min {remainder} s"
+    return f"{remainder} s"
 
 
-def render_receipt_email(receipt: dict, base_url: str) -> tuple[str, str]:
-    """Subject and plain-text body for one receipt."""
-    name = receipt.get("name") or receipt["job_id"]
+@dataclass(frozen=True)
+class ReceiptEmail:
+    subject: str
+    text: str
+    html: str
+
+
+def render_receipt_email(receipt: dict, base_url: str) -> ReceiptEmail:
+    """Render the same receipt in the branded HTML and plain-text alternatives."""
+    root = base_url.rstrip("/")
+    job_id = str(receipt["job_id"])
+    name = " ".join(str(receipt.get("name") or job_id).split()) or job_id
     gpu = receipt.get("gpu_model") or "GPU"
     count = int(receipt.get("gpu_count") or 1)
-    gpus = f"{count}× {gpu}" if count > 1 else gpu
+    gpus = f"{count} × {gpu}" if count > 1 else str(gpu)
+    subject = "Your GPU run receipt"
+    status = str(receipt.get("status") or "")
+    outcome = {
+        "completed": "Your run completed.",
+        "failed": "Your run ended with an error.",
+        "preempted": "Your run was interrupted.",
+        "cancelled": "Your run was cancelled.",
+        "terminated": "Your run was stopped.",
+    }.get(status, "Your run has ended.")
+    billed_time = _duration(float(receipt.get("billed_seconds") or 0))
     total = _money(receipt.get("total_micros"))
-    subject = f"Receipt: {name} on {gpus}, {total}"
-    lines = [
-        f"Your instance {name} has finished. Here is what it cost.",
-        "",
-        f"GPU:            {gpus}",
-        f"Billed time:    {_duration(float(receipt.get('billed_seconds') or 0))}"
-        f" ({float(receipt.get('billed_seconds') or 0):,.0f} seconds, billed by the second)",
-        f"Rate:           {_rate(receipt.get('rate_micros_per_hour'))}, locked when you launched",
-        f"Total:          {total}",
-    ]
-    rounded = receipt.get("hourly_rounded_micros")
-    if rounded is not None and rounded > (receipt.get("total_micros") or 0):
-        lines.append(
-            f"In whole hours: {_money(rounded)} ({receipt.get('hourly_rounded_label')}; "
-            "not what you were charged)"
-        )
-    lines.append(f"Paid from your wallet: {_money(receipt.get('wallet_debit_micros'))}")
-    if receipt.get("outstanding_micros"):
-        lines.append(
-            f"Still to be charged: {_money(receipt['outstanding_micros'])} "
-            "(the last billing cycle had not run when this was sent)"
-        )
-    if receipt.get("credits_micros"):
-        lines.append(f"Credits and refunds: {_money(receipt['credits_micros'])}")
-    lines += [
-        "",
-        f"Full receipt: {base_url}/dashboard/instances/{receipt['job_id']}",
-        "",
-        "Amounts are in Canadian dollars.",
-        f"Turn these emails off in Settings → Notifications: {base_url}/dashboard/settings",
-    ]
-    return subject, "\n".join(lines)
+    rate = receipt.get("rate_micros_per_hour")
+    rows = [("GPU", gpus), ("Billed time", billed_time)]
+    if rate is not None:
+        rows.append(("Rate", f"{_money(rate, exact=True)}/hr"))
+    pending = receipt.get("outstanding_micros") or 0
+    credits = receipt.get("credits_micros") or 0
+    debit = receipt.get("wallet_debit_micros")
+    note = ""
+    if debit is not None and not pending and not credits and debit == receipt.get("total_micros"):
+        note = "Paid from your Xcelsior wallet." if debit else "No charge for this run."
+    elif debit is not None:
+        rows.append(("Paid from wallet", _money(debit)))
+    if pending:
+        rows.append(("Pending wallet charge", _money(pending)))
+    if credits:
+        rows.append(("Credits and refunds", _money(credits)))
+
+    receipt_url = f"{root}/dashboard/instances/{quote(job_id, safe='')}"
+    settings_url = f"{root}/dashboard/settings"
+    text = "\n".join(
+        [
+            subject,
+            "",
+            outcome,
+            name,
+            "",
+            f"Run total · {total}",
+            *([note] if note else []),
+            "",
+            *(f"{label} · {value}" for label, value in rows),
+            "",
+            "View your receipt",
+            receipt_url,
+            "",
+            "Notification settings",
+            settings_url,
+        ]
+    )
+    details = "".join(
+        f'<tr><th scope="row" align="left" style="padding:9px 14px 9px 0;border-bottom:1px solid {BORDER};'
+        f'color:{TEXT_SECONDARY};font-weight:400">{escape(label)}</th>'
+        f'<td align="right" style="padding:9px 0;border-bottom:1px solid {BORDER};color:{TEXT}">'
+        f"{escape(value)}</td></tr>"
+        for label, value in rows
+    )
+    billing_note = (
+        f'<p style="margin:8px 0 0;color:{TEXT_SECONDARY};font-size:14px;line-height:1.5">{note}</p>'
+        if note
+        else ""
+    )
+    html = f"""<!doctype html>
+<html lang="en-CA" dir="ltr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="supported-color-schemes" content="dark">
+  <title>{subject}</title>
+</head>
+<body style="margin:0;padding:0;background-color:{NAVY};color:{TEXT};font-family:{FONT}">
+<div lang="en-CA" dir="ltr" style="display:none;max-height:0;overflow:hidden;opacity:0;mso-hide:all">{outcome} {escape(gpus)} · {total}</div>
+<table role="presentation" lang="en-CA" dir="ltr" width="100%" cellpadding="0" cellspacing="0" bgcolor="{NAVY}">
+  <tr><td align="center" style="padding:24px 12px">
+    <table role="presentation" width="560" cellpadding="0" cellspacing="0" bgcolor="{SURFACE}" style="width:100%;max-width:560px;border:1px solid {BORDER};border-radius:16px">
+      <tr><td style="padding:28px 24px;font-family:{FONT}">
+        <a href="{escape(root)}"><img src="{escape(root + LOCKUP_LIGHT_PNG)}" width="150" alt="Xcelsior" style="display:block;width:150px;height:auto;border:0"></a>
+        <h1 style="margin:26px 0 8px;font-size:27px;line-height:1.2;color:{TEXT};font-weight:700">{subject}</h1>
+        <p style="margin:0 0 4px;font-size:16px;line-height:1.5;color:{TEXT_SECONDARY}">{outcome}</p>
+        <p dir="auto" style="margin:0 0 24px;font-size:15px;line-height:1.5;color:{TEXT};overflow-wrap:anywhere;word-break:break-word">{escape(name)}</p>
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="{NAVY}" style="border:1px solid {BORDER};border-radius:10px">
+          <tr><td style="padding:16px 18px">
+            <p style="margin:0 0 4px;color:{TEXT_SECONDARY};font-size:14px">Run total</p>
+            <p style="margin:0;color:{TEXT};font-size:28px;line-height:1.2;font-weight:700">{total}</p>
+            {billing_note}
+          </td></tr>
+        </table>
+        <table aria-label="Billing details" width="100%" cellpadding="0" cellspacing="0" style="margin:12px 0 20px;font-family:{FONT};font-size:15px;line-height:1.45">{details}</table>
+        <table role="presentation" cellpadding="0" cellspacing="0"><tr><td bgcolor="{VIOLET}" style="border-radius:8px">
+          <a href="{escape(receipt_url)}" style="display:inline-block;padding:12px 20px;color:#ffffff;font-size:16px;line-height:20px;font-weight:600;text-decoration:none;border-radius:8px">View your receipt</a>
+        </td></tr></table>
+      </td></tr>
+      <tr><td style="border-top:1px solid {BORDER};padding:17px 24px;font-family:{FONT};font-size:13px;line-height:1.5;color:{TEXT_MUTED}">
+        {LEGAL_NAME} · <a href="{escape(settings_url)}" style="color:{CYAN};text-decoration:underline">Notification settings</a>
+      </td></tr>
+    </table>
+  </td></tr>
+</table>
+</body>
+</html>"""
+    return ReceiptEmail(subject, text, html)
 
 
 def _account_for_wallet(cur, owner_id: str) -> dict | None:
@@ -204,8 +298,15 @@ def send_pending_receipt_emails(
             # spend its retries on sends that cannot happen.
             return {"sent": 0, "failed": 0, "skipped": 0, "waiting": 0}
 
-        def send(subject: str, body: str, to: str) -> bool:
-            return bool(send_email(subject, body, to_email=to))
+        def deliver(message: ReceiptEmail, to: str) -> bool:
+            return bool(
+                send_email(message.subject, message.text, to_email=to, html_body=message.html)
+            )
+
+    else:
+
+        def deliver(message: ReceiptEmail, to: str) -> bool:
+            return send(message.subject, message.text, to)
 
     if base_url is None:
         from ai_assistant_config import BASE_URL
@@ -251,9 +352,8 @@ def send_pending_receipt_emails(
                 conn.commit()
                 continue
             conn.commit()  # the claim is visible before the email goes out
-            subject, body = render_receipt_email(receipt, base_url)
             try:
-                ok = send(subject, body, account["email"])
+                ok = deliver(render_receipt_email(receipt, base_url), account["email"])
             except Exception as exc:  # a mail outage must not stop the sweep
                 log.warning("receipt email for %s failed: %s", job_id, exc)
                 ok = False
