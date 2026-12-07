@@ -48,12 +48,11 @@ from email_brand import (
     FONT,
     LEGAL_NAME,
     LOCKUP_LIGHT_PNG,
-    NAVY,
-    SURFACE,
     TEXT,
     TEXT_MUTED,
     TEXT_SECONDARY,
     VIOLET,
+    render_email_layout,
 )
 
 log = logging.getLogger("xcelsior")
@@ -331,20 +330,7 @@ def render(issue: Issue, name: str | None, unsubscribe_link: str, mailing_addres
     )
     address = _esc(mailing_address).replace("\n", "<br/>")
 
-    body = f"""<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="utf-8"/>
-<meta name="viewport" content="width=device-width,initial-scale=1"/>
-<meta name="color-scheme" content="dark"/>
-<meta name="supported-color-schemes" content="dark"/>
-<title>{_esc(issue.subject)}</title>
-</head>
-<body style="margin:0;padding:0;background-color:{NAVY}">
-<div style="display:none;max-height:0;overflow:hidden;opacity:0;color:{NAVY}">{_esc(issue.preview)}</div>
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="{NAVY}" style="background-color:{NAVY}">
-<tr><td align="center" style="padding:24px 12px">
-<table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:600px;background-color:{SURFACE};border:1px solid {BORDER};border-radius:16px;overflow:hidden">
+    rows = f"""
 <tr><td style="padding:0">
 <a href="{root}" style="text-decoration:none"><img src="{_esc(issue.hero_image)}" width="600" alt="{_esc(issue.hero_alt)}" style="display:block;width:100%;max-width:600px;height:auto;border:0"/></a>
 </td></tr>
@@ -360,7 +346,8 @@ def render(issue: Issue, name: str | None, unsubscribe_link: str, mailing_addres
 <p style="margin:0 0 16px;font-family:{FONT};font-size:16px;line-height:1.65;color:{TEXT_SECONDARY}">Thanks for building on Xcelsior. We&#8217;ll be back next month with more.</p>
 <p style="margin:0;font-family:{FONT};font-size:16px;line-height:1.65;color:{TEXT}">&#8211; The Xcelsior Team</p>
 </td></tr>
-<tr><td bgcolor="{NAVY}" style="padding:28px 32px;background-color:{NAVY};border-top:1px solid {BORDER}">
+"""
+    footer = f"""
 <a href="{root}" style="text-decoration:none"><img src="{root}{LOCKUP_LIGHT_PNG}" width="150" alt="Xcelsior" style="display:block;border:0;width:150px;height:auto"/></a>
 <p style="margin:18px 0 0;font-family:{FONT};font-size:14px;line-height:1.6">
 <a href="{root}/dashboard" style="color:{CYAN};font-weight:600;text-decoration:underline">Open your dashboard &rarr;</a>
@@ -370,12 +357,8 @@ def render(issue: Issue, name: str | None, unsubscribe_link: str, mailing_addres
 <p style="margin:16px 0 0;font-family:{FONT};font-size:13px;line-height:1.6;color:{TEXT_MUTED}">Questions? Reply to this email or write to <a href="mailto:support@xcelsior.ca" style="color:{TEXT_SECONDARY};text-decoration:underline">support@xcelsior.ca</a>.</p>
 <p style="margin:16px 0 0;font-family:{FONT};font-size:13px;line-height:1.6;color:{TEXT_MUTED}">&copy; {time.gmtime().tm_year} {LEGAL_NAME}<br/>{address}</p>
 <p style="margin:16px 0 0;font-family:{FONT};font-size:13px;line-height:1.6;color:{TEXT_MUTED}">You&#8217;re getting this because you asked for product updates from Xcelsior. <a href="{_esc(unsubscribe_link)}" style="color:{TEXT_SECONDARY};text-decoration:underline">Unsubscribe</a> &middot; <a href="{root}/privacy" style="color:{TEXT_SECONDARY};text-decoration:underline">Privacy</a></p>
-</td></tr>
-</table>
-</td></tr>
-</table>
-</body>
-</html>"""
+"""
+    body = render_email_layout(issue.subject, issue.preview, rows=rows, footer=footer)
 
     lines = [
         f"What's new in Xcelsior: {issue.month_label}",

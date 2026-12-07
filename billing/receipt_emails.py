@@ -42,12 +42,11 @@ from email_brand import (
     FONT,
     LEGAL_NAME,
     LOCKUP_LIGHT_PNG,
-    NAVY,
-    SURFACE,
     TEXT,
     TEXT_MUTED,
     TEXT_SECONDARY,
     VIOLET,
+    render_email_layout,
 )
 from money import MICROS_PER_CAD
 
@@ -117,7 +116,7 @@ def render_receipt_email(receipt: dict, base_url: str) -> ReceiptEmail:
     """Render the same receipt in the branded HTML and plain-text alternatives."""
     root = base_url.rstrip("/")
     job_id = str(receipt["job_id"])
-    name = " ".join(str(receipt.get("name") or job_id).split()) or job_id
+    name = " ".join(str(receipt.get("name") or "").split())
     gpu = receipt.get("gpu_model") or "GPU"
     count = int(receipt.get("gpu_count") or 1)
     gpus = f"{count} × {gpu}" if count > 1 else str(gpu)
@@ -131,23 +130,30 @@ def render_receipt_email(receipt: dict, base_url: str) -> ReceiptEmail:
         "terminated": "Your run was stopped.",
     }.get(status, "Your run has ended.")
     billed_time = _duration(float(receipt.get("billed_seconds") or 0))
-    total = _money(receipt.get("total_micros"))
+    total_micros = receipt.get("total_micros")
+    total = _money(total_micros)
     rate = receipt.get("rate_micros_per_hour")
+    total_label = "Run total"
     rows = [("GPU", gpus), ("Billed time", billed_time)]
     if rate is not None:
-        rows.append(("Rate", f"{_money(rate, exact=True)}/hr"))
+        rows.append(("Rate at launch", f"{_money(rate, exact=True)}/hr"))
     pending = receipt.get("outstanding_micros") or 0
     credits = receipt.get("credits_micros") or 0
     debit = receipt.get("wallet_debit_micros")
     note = ""
-    if debit is not None and not pending and not credits and debit == receipt.get("total_micros"):
-        note = "Paid from your Xcelsior wallet." if debit else "No charge for this run."
+    if debit is not None and not pending and not credits and debit == total_micros:
+        if debit:
+            total_label = "Paid from your Xcelsior wallet"
+        else:
+            note = "No charge for this run."
     elif debit is not None:
         rows.append(("Paid from wallet", _money(debit)))
     if pending:
-        rows.append(("Pending wallet charge", _money(pending)))
+        rows.append(("Pending charge", _money(pending)))
     if credits:
         rows.append(("Credits and refunds", _money(credits)))
+    if name and name != job_id:
+        rows.append(("Run name", name))
 
     receipt_url = f"{root}/dashboard/instances/{quote(job_id, safe='')}"
     settings_url = f"{root}/dashboard/settings"
@@ -156,9 +162,8 @@ def render_receipt_email(receipt: dict, base_url: str) -> ReceiptEmail:
             subject,
             "",
             outcome,
-            name,
             "",
-            f"Run total · {total}",
+            f"{total_label} · {total}",
             *([note] if note else []),
             "",
             *(f"{label} · {value}" for label, value in rows),
@@ -166,61 +171,47 @@ def render_receipt_email(receipt: dict, base_url: str) -> ReceiptEmail:
             "View your receipt",
             receipt_url,
             "",
-            "Notification settings",
+            LEGAL_NAME,
+            "Manage receipt emails",
             settings_url,
         ]
     )
     details = "".join(
         f'<tr><th scope="row" align="left" style="padding:9px 14px 9px 0;border-bottom:1px solid {BORDER};'
         f'color:{TEXT_SECONDARY};font-weight:400">{escape(label)}</th>'
-        f'<td align="right" style="padding:9px 0;border-bottom:1px solid {BORDER};color:{TEXT}">'
+        f'<td align="right" dir="auto" style="padding:9px 0;border-bottom:1px solid {BORDER};'
+        f'color:{TEXT};overflow-wrap:anywhere;word-break:break-word;word-wrap:break-word">'
         f"{escape(value)}</td></tr>"
         for label, value in rows
     )
     billing_note = (
-        f'<p style="margin:8px 0 0;color:{TEXT_SECONDARY};font-size:14px;line-height:1.5">{note}</p>'
+        f'<p style="margin:6px 0 0;color:{TEXT_SECONDARY};font-size:15px;line-height:1.5">{note}</p>'
         if note
         else ""
     )
-    html = f"""<!doctype html>
-<html lang="en-CA" dir="ltr">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="dark">
-  <meta name="supported-color-schemes" content="dark">
-  <title>{subject}</title>
-</head>
-<body style="margin:0;padding:0;background-color:{NAVY};color:{TEXT};font-family:{FONT}">
-<div lang="en-CA" dir="ltr" style="display:none;max-height:0;overflow:hidden;opacity:0;mso-hide:all">{outcome} {escape(gpus)} · {total}</div>
-<table role="presentation" lang="en-CA" dir="ltr" width="100%" cellpadding="0" cellspacing="0" bgcolor="{NAVY}">
-  <tr><td align="center" style="padding:24px 12px">
-    <table role="presentation" width="560" cellpadding="0" cellspacing="0" bgcolor="{SURFACE}" style="width:100%;max-width:560px;border:1px solid {BORDER};border-radius:16px">
-      <tr><td style="padding:28px 24px;font-family:{FONT}">
-        <a href="{escape(root)}"><img src="{escape(root + LOCKUP_LIGHT_PNG)}" width="150" alt="Xcelsior" style="display:block;width:150px;height:auto;border:0"></a>
-        <h1 style="margin:26px 0 8px;font-size:27px;line-height:1.2;color:{TEXT};font-weight:700">{subject}</h1>
-        <p style="margin:0 0 4px;font-size:16px;line-height:1.5;color:{TEXT_SECONDARY}">{outcome}</p>
-        <p dir="auto" style="margin:0 0 24px;font-size:15px;line-height:1.5;color:{TEXT};overflow-wrap:anywhere;word-break:break-word">{escape(name)}</p>
-        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="{NAVY}" style="border:1px solid {BORDER};border-radius:10px">
-          <tr><td style="padding:16px 18px">
-            <p style="margin:0 0 4px;color:{TEXT_SECONDARY};font-size:14px">Run total</p>
-            <p style="margin:0;color:{TEXT};font-size:28px;line-height:1.2;font-weight:700">{total}</p>
-            {billing_note}
-          </td></tr>
+    html_rows = f"""
+      <tr><td style="padding:30px 24px;font-family:{FONT}">
+        <a href="{escape(root)}" style="text-decoration:none;color:{TEXT}"><img src="{escape(root + LOCKUP_LIGHT_PNG)}" width="150" alt="Xcelsior" style="display:block;width:150px;height:auto;border:0"></a>
+        <h1 style="margin:28px 0 8px;font-size:25px;line-height:1.25;color:{TEXT};font-weight:700">{subject}</h1>
+        <p style="margin:0 0 24px;font-size:16px;line-height:1.5;color:{TEXT_SECONDARY}">{outcome}</p>
+        <p style="margin:0 0 4px;color:{TEXT_SECONDARY};font-size:15px;line-height:1.5">{total_label}</p>
+        <p style="margin:0;color:{TEXT};font-size:32px;line-height:1.2;font-weight:700;overflow-wrap:anywhere">{total}</p>
+        {billing_note}
+        <table aria-label="Run details" width="100%" cellpadding="0" cellspacing="0" style="margin:20px 0 24px;table-layout:fixed;border-top:1px solid {BORDER};font-family:{FONT};font-size:15px;line-height:1.45">
+          <colgroup><col width="42%"><col width="58%"></colgroup>
+          {details}
         </table>
-        <table aria-label="Billing details" width="100%" cellpadding="0" cellspacing="0" style="margin:12px 0 20px;font-family:{FONT};font-size:15px;line-height:1.45">{details}</table>
         <table role="presentation" cellpadding="0" cellspacing="0"><tr><td bgcolor="{VIOLET}" style="border-radius:8px">
           <a href="{escape(receipt_url)}" style="display:inline-block;padding:12px 20px;color:#ffffff;font-size:16px;line-height:20px;font-weight:600;text-decoration:none;border-radius:8px">View your receipt</a>
         </td></tr></table>
       </td></tr>
-      <tr><td style="border-top:1px solid {BORDER};padding:17px 24px;font-family:{FONT};font-size:13px;line-height:1.5;color:{TEXT_MUTED}">
-        {LEGAL_NAME} · <a href="{escape(settings_url)}" style="color:{CYAN};text-decoration:underline">Notification settings</a>
-      </td></tr>
-    </table>
-  </td></tr>
-</table>
-</body>
-</html>"""
+"""
+    footer = f"""
+      <p style="margin:0;color:{TEXT_MUTED};font-size:13px;line-height:1.6">{LEGAL_NAME}</p>
+      <p style="margin:4px 0 0;font-size:13px;line-height:1.6"><a href="{escape(settings_url)}" style="color:{CYAN};text-decoration:underline">Manage receipt emails</a></p>
+"""
+    preview = f"{outcome} {gpus} · {total}"
+    html = render_email_layout(subject, preview, rows=html_rows, footer=footer)
     return ReceiptEmail(subject, text, html)
 
 

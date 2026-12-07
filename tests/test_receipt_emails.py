@@ -53,14 +53,15 @@ def test_the_email_says_what_the_receipt_says():
     assert message.subject == "Your GPU run receipt"
     assert "Your run completed." in message.text
     assert "Billed time · 1 h 30 min 32 s" in message.text
-    assert "Rate · CA$0.12/hr" in message.text
-    assert "Run total · CA$0.18" in message.text
-    assert "Paid from your Xcelsior wallet." in message.text
+    assert "Rate at launch · CA$0.12/hr" in message.text
+    assert "Paid from your Xcelsior wallet · CA$0.18" in message.text
+    assert "Run name · fine-tune" in message.text
     for body in (message.text, message.html):
         assert "https://xcelsior.example/dashboard/instances/job-1" in body
         assert "https://xcelsior.example/dashboard/settings" in body
         assert "CA$0.24" not in body
-        assert "Pending wallet charge" not in body
+        assert "Pending charge" not in body
+        assert "Manage receipt emails" in body
     assert 'alt="Xcelsior"' in message.html
 
 
@@ -83,7 +84,7 @@ def test_failed_run_preserves_fractional_billing_and_escapes_the_email():
     assert "Your run ended with an error." in message.text
     assert "Billed time · 26.5 s" in message.text
     assert "Run total · CA$0.000589" in message.text
-    assert "Pending wallet charge · CA$0.000589" in message.text
+    assert "Pending charge · CA$0.000589" in message.text
     assert "Credits and refunds · CA$0.0001" in message.text
     assert "<b>CUDA test</b>" not in message.html
     assert "&lt;b&gt;CUDA test&lt;/b&gt;" in message.html
