@@ -2,8 +2,16 @@ import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { XcelsiorApiClient } from "../client/api.js";
 import { apiProblem, formatApiError } from "../client/errors.js";
-import { jsonText } from "../lib/format.js";
+import { jsonText, structuredResult } from "../lib/format.js";
 import { waitForInstance } from "../lib/polling.js";
+import {
+  describeLaunchPreview,
+  describePipelinePreview,
+  limitInputs,
+  requireLimit,
+} from "../lib/launch-preview.js";
+import { presentPreview, type ApprovalContext } from "../lib/approval-prompt.js";
+import { LAUNCHING_STAGE_ACTIONS, MAX_RUNTIME_MINUTES, MAX_SPEND_CAD, cadToMicros } from "../lib/spend-cap.js";
 import { scopeDenial } from "../auth/denial.js";
 import type { AuthUser } from "../auth/bearer.js";
 
@@ -30,31 +38,94 @@ type SpotRow = { gpu_model?: string; rate_cad?: number; spot_cents?: number };
  * Both workflows used to POST /instance on confirm:true, so "approval applies"
  * in their descriptions was not true: an agent could launch and bill a GPU
  * without the user ever seeing the plan. Now confirm:true without an approved
- * plan_id only prepares one, exactly as create_instance does.
+ * plan_id only prepares one, exactly as create_instance does, and the preview
+ * is create_instance's: `approval_required` comes from the plan's state (it was
+ * `confirm`, a fact about the call), and the text states the limit, the time it
+ * buys, that the instance stops itself, the expiry and an absolute link.
  */
 async function prepareLaunchPlan(
   client: XcelsiorApiClient,
   spec: Record<string, unknown>,
-  opts: { tool: string; confirm: boolean; idempotencyKey?: string },
+  opts: { tool: string; idempotencyKey?: string; context: ApprovalContext },
 ) {
   try {
     const plan = await client.post<Record<string, unknown>>("/api/v1/launch-plans", spec, {
       idempotencyKey: opts.idempotencyKey,
       retry: opts.idempotencyKey ? "idempotent" : "none",
     });
-    return jsonText({
-      ...plan,
-      preview: true,
-      approval_required: opts.confirm,
-      message: opts.confirm
-        ? `Approval is required. Ask the user to approve this plan, then call ${opts.tool} ` +
-          "with confirm:true and this plan_id."
-        : `Review and approve this launch plan, then call ${opts.tool} with confirm:true and ` +
-          "this plan_id. Nothing is allocated or billed until then.",
-    });
+    return presentPreview(describeLaunchPreview(plan, opts.tool), opts.context);
   } catch (e) {
     return jsonText({ preview: true, ...apiProblem(e) });
   }
+}
+
+/** A pipeline stage as the tool takes it. */
+type StageInput = {
+  name: string;
+  action_type: string;
+  on_failure?: "halt" | "continue" | "retry";
+  max_attempts?: number;
+  estimate_micros?: number;
+  max_minutes?: number;
+  max_spend_cad?: number;
+  args?: Record<string, unknown>;
+};
+
+/**
+ * The stages as the API takes them, or why not.
+ *
+ * A stage that launches an instance carries exactly one limit: the stage's
+ * `max_minutes` or `max_spend_cad`, or the API's own `max_runtime_minutes` or
+ * `max_spend_micros` already in its args. It reaches the API in the args, where
+ * the server binds it as money and makes it the stage's estimate. A limit on a
+ * stage that launches nothing would be a limit nobody enforces, so it is
+ * refused rather than dropped.
+ */
+function stagesWithLimits(
+  stages: StageInput[],
+): { ok: true; stages: Array<Record<string, unknown>> } | { ok: false; error: string; stage: string; message: string } {
+  const out: Array<Record<string, unknown>> = [];
+  for (const stage of stages) {
+    const { max_minutes, max_spend_cad, ...rest } = stage;
+    const args = { ...(stage.args ?? {}) };
+    const given = [
+      max_minutes !== undefined,
+      max_spend_cad !== undefined,
+      args.max_runtime_minutes !== undefined && args.max_runtime_minutes !== null,
+      args.max_spend_micros !== undefined && args.max_spend_micros !== null,
+    ].filter(Boolean).length;
+    if (!LAUNCHING_STAGE_ACTIONS.has(stage.action_type)) {
+      if (max_minutes !== undefined || max_spend_cad !== undefined) {
+        return {
+          ok: false,
+          error: "spend_limit_not_applicable",
+          stage: stage.name,
+          message:
+            `Not prepared: stage "${stage.name}" (${stage.action_type}) launches no instance, so ` +
+            "max_minutes and max_spend_cad do not apply to it. Nothing was sent to Xcelsior.",
+        };
+      }
+      out.push(rest);
+      continue;
+    }
+    if (given !== 1) {
+      return {
+        ok: false,
+        error: given === 0 ? "spend_limit_required" : "spend_limit_conflict",
+        stage: stage.name,
+        message: given === 0
+          ? `Not prepared: stage "${stage.name}" launches an instance and needs a spending limit. ` +
+            "Give the stage max_minutes or max_spend_cad, and tell the user that number; the " +
+            "instance stops itself at it. Nothing was sent to Xcelsior."
+          : `Not prepared: stage "${stage.name}" has more than one spending limit. Give ` +
+            "max_minutes or max_spend_cad, not both. Nothing was sent to Xcelsior.",
+      };
+    }
+    if (max_minutes !== undefined) args.max_runtime_minutes = max_minutes;
+    if (max_spend_cad !== undefined) args.max_spend_micros = cadToMicros(max_spend_cad);
+    out.push({ ...rest, args });
+  }
+  return { ok: true, stages: out };
 }
 
 type Executed =
@@ -105,6 +176,9 @@ export function registerWorkflowTools(
         init_script: z.string().max(4096).optional(),
         pricing_mode: z.enum(["on_demand", "spot"]).default("on_demand"),
         host_id: z.string().optional(),
+        // Required on the preview, enforced in the handler: the execute call
+        // carries only plan_id, and the approved plan already holds the limit.
+        ...limitInputs(),
         confirm: z
           .boolean()
           .default(false)
@@ -121,7 +195,7 @@ export function registerWorkflowTools(
       }),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     },
-    async (args) => {
+    async (args, extra) => {
       const denied = scopeDenied("run_training_job", user);
       if (denied) return denied;
 
@@ -139,10 +213,12 @@ export function registerWorkflowTools(
       };
 
       if (!args.confirm || !args.plan_id) {
-        return prepareLaunchPlan(client, spec, {
+        const limit = requireLimit(args.max_minutes, args.max_spend_cad);
+        if (!limit.ok) return limit.result;
+        return prepareLaunchPlan(client, { ...spec, ...limit.fields }, {
           tool: "run_training_job",
-          confirm: args.confirm,
           idempotencyKey: args.idempotency_key,
+          context: { server, extra, client },
         });
       }
 
@@ -203,12 +279,19 @@ export function registerWorkflowTools(
     "schedule_under_budget",
     {
       inputSchema: z.object({
-        max_hourly_cad: z.number().positive().describe("The most to pay per GPU per hour"),
+        max_hourly_cad: z
+          .number()
+          .positive()
+          .describe(
+            "The most to pay per GPU per hour. A rate ceiling, not a total: the total is " +
+              "max_minutes or max_spend_cad.",
+          ),
         gpu_model: z.string().optional(),
         vram_needed_gb: z.number().min(0).default(0),
         num_gpus: z.number().int().min(1).max(64).default(1),
         pricing_mode: z.enum(["on_demand", "spot"]).default("spot"),
         name: z.string().min(1).max(128).optional(),
+        ...limitInputs(),
         confirm: z
           .boolean()
           .default(false)
@@ -223,7 +306,7 @@ export function registerWorkflowTools(
       }),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
     },
-    async (args) => {
+    async (args, extra) => {
       const denied = scopeDenied("schedule_under_budget", user);
       if (denied) return denied;
 
@@ -241,6 +324,11 @@ export function registerWorkflowTools(
           next_step: "Follow it with watch_instance and this job_id.",
         });
       }
+
+      // Before the search: the rate ceiling bounds the price per hour, not how
+      // long the instance runs, so the plan needs its own total limit.
+      const limit = requireLimit(args.max_minutes, args.max_spend_cad);
+      if (!limit.ok) return limit.result;
 
       try {
         const [gpuRes, spotRes] = await Promise.all([
@@ -289,6 +377,7 @@ export function registerWorkflowTools(
           num_gpus: args.num_gpus,
           pricing_mode: args.pricing_mode,
           interactive: true,
+          ...limit.fields,
         };
 
         let plan: Record<string, unknown>;
@@ -329,19 +418,9 @@ export function registerWorkflowTools(
           });
         }
 
-        return jsonText({
-          ...plan,
-          ok: true,
-          found: true,
-          preview: true,
-          selected: pick,
-          approval_required: Boolean(args.confirm),
-          message: args.confirm
-            ? "Approval is required. Ask the user to approve this plan, then call " +
-              "schedule_under_budget with confirm:true and this plan_id."
-            : "Review and approve this launch plan, then call schedule_under_budget with " +
-              "confirm:true and this plan_id. Nothing is allocated or billed until then.",
-        });
+        const preview = describeLaunchPreview(plan, "schedule_under_budget");
+        preview.result = { ...preview.result, ok: true, found: true, selected: pick };
+        return presentPreview(preview, { server, extra, client });
       } catch (e) {
         return jsonText({ error: formatApiError(e) });
       }
@@ -359,38 +438,74 @@ export function registerWorkflowTools(
               action_type: z.string().min(1).max(64),
               on_failure: z.enum(["halt", "continue", "retry"]).optional(),
               max_attempts: z.number().int().min(1).max(10).optional(),
-              estimate_micros: z.number().int().min(0).optional(),
-              args: z.record(z.string(), z.unknown()).optional(),
+              estimate_micros: z
+                .number()
+                .int()
+                .min(0)
+                .optional()
+                .describe(
+                  "What a stage that launches no instance is expected to spend, in micros. A " +
+                    "create_instance stage is estimated at its spending limit; leave this out for one.",
+                ),
+              max_minutes: z
+                .number()
+                .int()
+                .min(1)
+                .max(MAX_RUNTIME_MINUTES)
+                .optional()
+                .describe(
+                  "create_instance stages only: how long the stage's instance may run, in minutes. " +
+                    "It stops itself at that limit. Give this or max_spend_cad, never both.",
+                ),
+              max_spend_cad: z
+                .number()
+                .gt(0)
+                .max(MAX_SPEND_CAD)
+                .optional()
+                .describe(
+                  "create_instance stages only: the most the stage's instance may spend on GPU " +
+                    "time, in CAD. It stops itself at that limit. Give this or max_minutes, never both.",
+                ),
+              args: z
+                .record(z.string(), z.unknown())
+                .optional()
+                .describe("The action's own arguments. A create_instance stage needs gpu_model."),
             }),
           )
           .min(1)
           .max(20)
-          .describe("Stages in the order they must run. Each one's on_failure is fixed at approval."),
+          .describe(
+            "Stages in the order they must run. Each one's on_failure is fixed at approval. A " +
+              "stage that launches an instance (create_instance) needs max_minutes or max_spend_cad.",
+          ),
       }),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
     },
-    async ({ name, stages }) => {
+    async ({ name, stages }, extra) => {
       const denied = scopeDenied("run_pipeline", user);
       if (denied) return denied;
+      // Before any API call, as create_instance refuses a launch without one.
+      const limited = stagesWithLimits(stages as StageInput[]);
+      if (!limited.ok) {
+        return structuredResult({
+          ok: false,
+          preview: true,
+          error: limited.error,
+          stage: limited.stage,
+          required_one_of: ["max_minutes", "max_spend_cad"],
+          message: limited.message,
+        }, limited.message);
+      }
       try {
         const data = (await client.post("/api/v1/pipelines", {
           name: name ?? "pipeline",
-          stages,
+          stages: limited.stages,
         })) as Record<string, unknown>;
         // The pipeline is quoted, not approved and not running. Saying so is
         // the mechanism — an agent that reports "pipeline started" when it
         // means "pipeline awaiting approval" is the failure this phase's whole
         // approval story exists to prevent.
-        return jsonText({
-          ...data,
-          status: "awaiting_approval",
-          note:
-            "This pipeline is QUOTED and NOT YET APPROVED — nothing has run. " +
-            "Tell the user the total above is what they are approving, and " +
-            "that no stage starts until they approve it. After approval, use " +
-            "get_pipeline_status to see which stage is live; do not report any " +
-            "stage as finished until that says so.",
-        });
+        return presentPreview(describePipelinePreview(data), { server, extra, client });
       } catch (e) {
         return jsonText({ error: formatApiError(e) });
       }

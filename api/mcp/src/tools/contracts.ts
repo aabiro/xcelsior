@@ -171,8 +171,12 @@ const TOOL_POLICY: Record<ToolName, ToolPolicy> = {
   // Not irreversible: stopping the instance ends the spend it authorizes.
   extend_instance_budget: { readOnly: false, destructive: true, audience: "customer", idempotency: "keyed" },
   should_i_run_this: { readOnly: true, destructive: false, audience: "customer" },
-  run_training_job: { readOnly: false, destructive: true, audience: "customer", idempotency: "keyed", version: "3.0.0" },
-  schedule_under_budget: { readOnly: false, destructive: true, audience: "customer", idempotency: "keyed", openWorld: true, version: "3.0.0" },
+  // 4.0.0: a preview without max_minutes or max_spend_cad is refused, as for
+  // create_instance (2026-12-06).
+  run_training_job: { readOnly: false, destructive: true, audience: "customer", idempotency: "keyed", version: "4.0.0" },
+  // 4.0.0: max_hourly_cad is a rate ceiling, and a preview also needs a total
+  // limit, max_minutes or max_spend_cad (2026-12-06).
+  schedule_under_budget: { readOnly: false, destructive: true, audience: "customer", idempotency: "keyed", openWorld: true, version: "4.0.0" },
   // The one long timeout: it holds a connection open while an instance changes
   // state, so the 15s default would end every useful call.
   watch_instance: { readOnly: true, destructive: false, audience: "customer", timeoutMs: 3_600_000 },
@@ -186,7 +190,9 @@ const TOOL_POLICY: Record<ToolName, ToolPolicy> = {
   create_volume: { readOnly: false, destructive: true, audience: "customer", idempotency: "none", version: "3.0.0" },
   promote_artifact_to_volume: { readOnly: false, destructive: true, audience: "customer", idempotency: "keyed", version: "3.0.0" },
   get_promotion_status: { readOnly: true, destructive: false, audience: "customer" },
-  run_pipeline: { readOnly: false, destructive: true, audience: "customer", idempotency: "none", version: "2.2.0" },
+  // 3.0.0: a stage that launches an instance needs a limit (max_minutes or
+  // max_spend_cad on the stage, or the API fields in its args) (2026-12-06).
+  run_pipeline: { readOnly: false, destructive: true, audience: "customer", idempotency: "none", version: "3.0.0" },
   // Idempotent by the service's own contract — revoking a revoked plan returns
   // the same result marked `idempotent`. Nothing has run yet, so nothing is
   // lost, and a withdrawn plan is replaced by quoting again.
@@ -320,7 +326,9 @@ const TOOL_POLICY: Record<ToolName, ToolPolicy> = {
   // awaiting approval — the same shape as `run_pipeline`, and classified the
   // same way. Executing an approved plan *is* repeat-safe; that is the execute
   // route's `mark_consumed`, not this tool.
-  create_image_sweep: { readOnly: false, destructive: true, audience: "customer", idempotency: "none", version: "2.1.0" },
+  // 3.0.0: a preview needs a per-instance limit, max_minutes or max_spend_cad
+  // (2026-12-06).
+  create_image_sweep: { readOnly: false, destructive: true, audience: "customer", idempotency: "none", version: "3.0.0" },
   get_image_sweep: { readOnly: true, destructive: false, audience: "customer" },
   search: { readOnly: true, destructive: false, audience: "company-knowledge", openWorld: true },
   fetch: { readOnly: true, destructive: false, audience: "company-knowledge", openWorld: true },

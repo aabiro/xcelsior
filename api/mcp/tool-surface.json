@@ -172,7 +172,7 @@
     },
     {
       "name": "create_image_sweep",
-      "version": "2.1.0",
+      "version": "3.0.0",
       "tenantClass": "tenant",
       "requiredScopes": [
         "instances:write"
@@ -216,6 +216,14 @@
         },
         "interactive": {
           "type": "boolean",
+          "optional": true
+        },
+        "max_minutes": {
+          "type": "number",
+          "optional": true
+        },
+        "max_spend_cad": {
+          "type": "number",
           "optional": true
         },
         "confirm": {
@@ -2213,7 +2221,7 @@
     },
     {
       "name": "run_pipeline",
-      "version": "2.2.0",
+      "version": "3.0.0",
       "tenantClass": "tenant",
       "requiredScopes": [
         "instances:write"
@@ -2287,7 +2295,7 @@
     },
     {
       "name": "run_training_job",
-      "version": "3.0.0",
+      "version": "4.0.0",
       "tenantClass": "tenant",
       "requiredScopes": [
         "billing:read",
@@ -2342,6 +2350,14 @@
           "type": "string",
           "optional": true
         },
+        "max_minutes": {
+          "type": "number",
+          "optional": true
+        },
+        "max_spend_cad": {
+          "type": "number",
+          "optional": true
+        },
         "confirm": {
           "type": "boolean",
           "optional": true
@@ -2367,7 +2383,7 @@
     },
     {
       "name": "schedule_under_budget",
-      "version": "3.0.0",
+      "version": "4.0.0",
       "tenantClass": "tenant",
       "requiredScopes": [
         "gpu:read",
@@ -2409,6 +2425,14 @@
         },
         "name": {
           "type": "string",
+          "optional": true
+        },
+        "max_minutes": {
+          "type": "number",
+          "optional": true
+        },
+        "max_spend_cad": {
+          "type": "number",
           "optional": true
         },
         "confirm": {

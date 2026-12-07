@@ -172,18 +172,23 @@ const DESCRIPTIONS: Record<ToolName, string> = {
     "Called without a plan_id it only *prepares* a launch plan — the canonical spec, a cost " +
     "estimate and an approval URL — and nothing is allocated or billed. Executing needs that " +
     "plan_id, approved by the user; confirm:true expresses intent and never substitutes for " +
-    "approval. Executing starts hourly billing, waits up to wait_timeout_seconds for the " +
-    "instance to reach running, and returns connection details plus a log tail. Repeating the " +
-    "execute call with the same plan_id returns the same job; it never launches a second.",
+    "approval. Every launch needs a spending limit, max_minutes or max_spend_cad, when " +
+    "preparing the plan; the instance stops itself at it. Tell the user the limit, about how " +
+    "long it lasts and when the approval expires. Executing starts hourly billing, waits up to " +
+    "wait_timeout_seconds for the instance to reach running, and returns connection details " +
+    "plus a log tail. Repeating the execute call with the same plan_id returns the same job; " +
+    "it never launches a second.",
 
   schedule_under_budget:
     "Find the cheapest available GPU at or below a maximum hourly rate per GPU and prepare a " +
     "launch plan for it. Use when price is the binding constraint and the user has not picked " +
     "a specific host. Called without a plan_id it searches (read-only, free) and prepares a " +
     "plan whose quote is checked against the budget — a quote above it is withdrawn, not " +
-    "offered. Nothing is allocated or billed until the user approves the plan and you call " +
-    "again with confirm:true and that plan_id; the approved plan launches exactly the GPU and " +
-    "price it names, and repeating that call returns the same job.",
+    "offered. max_hourly_cad is a rate ceiling, not a total: preparing also needs a spending " +
+    "limit, max_minutes or max_spend_cad, and the instance stops itself at it. Nothing is " +
+    "allocated or billed until the user approves the plan and you call again with " +
+    "confirm:true and that plan_id; the approved plan launches exactly the GPU and price it " +
+    "names, and repeating that call returns the same job.",
 
   // ── Access ──────────────────────────────────────────────────────────────
   register_ssh_key:
@@ -292,7 +297,9 @@ const DESCRIPTIONS: Record<ToolName, string> = {
     + "describes work with steps that depend on each other, instead of launching each and asking "
     + "three times. Each stage declares what happens if it fails (halt, continue, or retry) and "
     + "that choice is fixed when the graph is approved. The pipeline cannot spend more than the "
-    + "quoted total: a stage that would exceed it never starts. **Returns as soon as the pipeline "
+    + "quoted total: a stage that would exceed it never starts. A stage that launches an instance "
+    + "needs a spending limit (max_minutes or max_spend_cad); that limit is its estimate, and the "
+    + "instance stops itself at it. **Returns as soon as the pipeline "
     + "is quoted, before it has run or even been approved** — say it is awaiting approval, and "
     + "check get_pipeline_status before reporting any stage as done." +
     " Not idempotent: each call creates another plan awaiting approval, so retrying a call that appeared to fail leaves two plans for the same work.",
@@ -914,7 +921,9 @@ const DESCRIPTIONS: Record<ToolName, string> = {
     "identical across nodes; that question cannot be answered from list_instances, which shows " +
     "what is running but not what is inside it. Not the tool for simply wanting several " +
     "instances — that is create_instance called N times, and it produces no record to compare " +
-    "across. Spends N times one launch: called without plan_id it only quotes the sweep and " +
+    "across. Each instance needs a spending limit, max_minutes or max_spend_cad, and stops " +
+    "itself at it; the sweep may spend N times that limit. Called without plan_id it only " +
+    "quotes the sweep and " +
     "returns a plan awaiting approval, and nothing runs until that plan is approved and this " +
     "tool is called again with plan_id and confirm:true. The approved plan carries the member " +
     "count, so approving three cannot launch sixty-four. " +

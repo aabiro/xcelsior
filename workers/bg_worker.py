@@ -65,6 +65,9 @@ def main():
 
         be = get_billing_engine()
         be.auto_billing_cycle()
+        # After the cycle's charges and final settlements: give back anything
+        # charged past a spending limit (a host slower to stop than the margin).
+        be.credit_spend_cap_overshoot()
         be.check_low_balance_and_topup()
 
     register_task("billing_cycle", _billing_cycle, 300)

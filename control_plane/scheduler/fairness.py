@@ -11,6 +11,8 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import LiteralString
 
+from control_plane.launch.spend_cap import funding_floor_sql
+
 from psycopg import sql
 from psycopg.rows import dict_row
 
@@ -39,14 +41,18 @@ _TIER_SQL = f"""LEFT JOIN LATERAL (SELECT
         CROSS JOIN LATERAL (SELECT (t.paid AND t.tier<3 AND t.bid>0 AND t.gap IS NOT NULL
             AND t.bid+cr.credit>=t.gap) IS TRUE AS promoted) pr"""
 # Funding is a placement precondition, checked against the database clock.
+# The least hold that funds a job is one definition, shared with the queue's
+# hold renewal: an hour of the quote, or what is left of a spending limit.
+_FLOOR_J = funding_floor_sql("j")
+_FLOOR_PAID = funding_floor_sql("paid")
 _FUNDED_SQL = f"""EXISTS (SELECT 1 FROM wallet_holds h WHERE h.job_id=j.job_id
             AND h.customer_id=COALESCE(j.owner_id,j.spec->>'owner') AND h.status='held'
             AND h.expires_at>EXTRACT(EPOCH FROM statement_timestamp())
-            AND h.amount_micros>=({_TIER}->>'total_rate_micros')::bigint)"""
+            AND h.amount_micros>={_FLOOR_J})"""
 # A promoted bid never passes a funded customer who bought the next tier for
 # the same capacity, even while that job is locked by another claimant. Only
 # a deferred (backed-off) paying job stops protecting its place.
-_PROTECTED_SQL = """NOT EXISTS (SELECT 1 FROM jobs paid JOIN wallet_holds ph ON ph.job_id=paid.job_id
+_PROTECTED_SQL = f"""NOT EXISTS (SELECT 1 FROM jobs paid JOIN wallet_holds ph ON ph.job_id=paid.job_id
             WHERE paid.job_id<>j.job_id AND paid.phase='pending' AND paid.desired_state='running'
               AND paid.spec->'service_tier_quote'->>'tier'=t.next_tier
               AND lower(COALESCE(paid.spec->>'gpu_model',''))=lower(COALESCE(j.spec->>'gpu_model',''))
@@ -55,7 +61,7 @@ _PROTECTED_SQL = """NOT EXISTS (SELECT 1 FROM jobs paid JOIN wallet_holds ph ON 
               AND (paid.next_schedule_at IS NULL OR paid.next_schedule_at<=statement_timestamp())
               AND ph.customer_id=COALESCE(paid.owner_id,paid.spec->>'owner') AND ph.status='held'
               AND ph.expires_at>EXTRACT(EPOCH FROM statement_timestamp())
-              AND ph.amount_micros>=(paid.spec->'service_tier_quote'->>'total_rate_micros')::bigint)"""
+              AND ph.amount_micros>={_FLOOR_PAID})"""
 
 
 def team_key_sql(alias: LiteralString = "j") -> LiteralString:

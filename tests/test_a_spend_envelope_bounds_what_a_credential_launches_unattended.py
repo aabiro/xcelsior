@@ -49,6 +49,9 @@ pytestmark = pytest.mark.needs_db
 client = TestClient(app)
 
 LAUNCH = {"name": "envelope", "gpu_model": "RTX 4090", "num_gpus": 1, "interactive": True}
+# What an agent sends: every agent launch states its limit. Sixty minutes keeps the
+# estimate at exactly one hour of burn, the amount these envelopes are sized around.
+AGENT_LAUNCH = {**LAUNCH, "max_runtime_minutes": 60}
 SCOPES = ["instances:read", "instances:write", "instances:operate"]
 
 
@@ -102,7 +105,7 @@ def account():
 
 
 def _estimate(account) -> int:
-    r = client.post("/api/v1/launch-plans/quote", json=LAUNCH, headers=account["key"])
+    r = client.post("/api/v1/launch-plans/quote", json=AGENT_LAUNCH, headers=account["key"])
     assert r.status_code == 200, r.text[:400]
     return int(r.json()["estimate"]["estimate_micros"])
 
@@ -174,7 +177,7 @@ def test_an_envelope_cannot_be_put_on_someone_elses_client(account):
 
 
 def test_without_an_envelope_every_launch_waits_for_a_person(account):
-    plan = client.post("/api/v1/launch-plans", json=LAUNCH, headers=account["key"]).json()
+    plan = client.post("/api/v1/launch-plans", json=AGENT_LAUNCH, headers=account["key"]).json()
     assert plan["approval_mode"] == "human", plan
     r = client.post(f"/api/v1/launch-plans/{plan['plan_id']}/approve", headers=account["key"])
     assert r.status_code == 409 and r.json()["code"] == "human_approval_required"
@@ -184,7 +187,7 @@ def test_a_launch_inside_the_envelope_approves_itself(account):
     estimate = _estimate(account)
     assert _set_envelope(account, daily_spend_max_micros=estimate * 3).status_code == 200
 
-    plan = client.post("/api/v1/launch-plans", json=LAUNCH, headers=account["key"]).json()
+    plan = client.post("/api/v1/launch-plans", json=AGENT_LAUNCH, headers=account["key"]).json()
     assert plan["approval_mode"] == "standing_policy", plan
     assert plan["approval_url"] is None
     r = client.post(f"/api/v1/launch-plans/{plan['plan_id']}/approve", headers=account["key"])
@@ -196,7 +199,7 @@ def test_a_launch_inside_the_envelope_approves_itself(account):
 def test_a_launch_outside_the_envelope_waits_for_a_person(account):
     estimate = _estimate(account)
     _set_envelope(account, daily_spend_max_micros=estimate * 10, per_action_max_micros=estimate - 1)
-    plan = client.post("/api/v1/launch-plans", json=LAUNCH, headers=account["key"]).json()
+    plan = client.post("/api/v1/launch-plans", json=AGENT_LAUNCH, headers=account["key"]).json()
     assert plan["approval_mode"] == "human", plan
     assert plan["approval_url"].endswith(plan["plan_id"])
     assert any("per-action" in reason for reason in plan["policy"]["reasons"])
@@ -214,7 +217,7 @@ def test_a_launch_that_would_cross_the_daily_ceiling_waits_for_a_person(account)
         hourly_limit_micros=None,
         daily_limit_micros=estimate * 2,
     )
-    plan = client.post("/api/v1/launch-plans", json=LAUNCH, headers=account["key"]).json()
+    plan = client.post("/api/v1/launch-plans", json=AGENT_LAUNCH, headers=account["key"]).json()
     assert plan["approval_mode"] == "human", plan
     assert any("daily ceiling" in reason for reason in plan["policy"]["reasons"])
 
@@ -234,7 +237,7 @@ def test_the_credential_can_remove_its_own_envelope(account):
     _set_envelope(account, daily_spend_max_micros=estimate * 3)
     r = client.delete(f"/api/v1/spend-envelopes/{account['client_id']}", headers=account["key"])
     assert r.status_code == 200 and r.json()["removed"] is True
-    plan = client.post("/api/v1/launch-plans", json=LAUNCH, headers=account["key"]).json()
+    plan = client.post("/api/v1/launch-plans", json=AGENT_LAUNCH, headers=account["key"]).json()
     assert plan["approval_mode"] == "human", plan
 
 
@@ -292,14 +295,14 @@ def test_a_quote_answers_like_a_preview_and_persists_nothing(account):
     estimate = _estimate(account)
     _set_envelope(account, daily_spend_max_micros=estimate * 3)
     before = _plan_count(account["tenant"])
-    r = client.post("/api/v1/launch-plans/quote", json=LAUNCH, headers=account["key"])
+    r = client.post("/api/v1/launch-plans/quote", json=AGENT_LAUNCH, headers=account["key"])
     assert r.status_code == 200, r.text[:300]
     body = r.json()
     assert body["plan_id"] is None and body["persisted"] is False
     assert body["approval_mode"] == "standing_policy"
     assert _plan_count(account["tenant"]) == before
 
-    plan = client.post("/api/v1/launch-plans", json=LAUNCH, headers=account["key"]).json()
+    plan = client.post("/api/v1/launch-plans", json=AGENT_LAUNCH, headers=account["key"]).json()
     assert plan["approval_mode"] == body["approval_mode"]
     assert plan["estimate"]["estimate_micros"] == body["estimate"]["estimate_micros"]
     assert plan["spec_hash"] == body["spec_hash"]

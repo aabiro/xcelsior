@@ -221,6 +221,9 @@ def prepare(
             approval_mode="human",
             ttl_sec=plan_ttl_sec(),
         )
+    from control_plane.launch.approval_notice import ask_owner
+
+    ask_owner(plan)
     return _preview_response(plan, canonical)
 
 

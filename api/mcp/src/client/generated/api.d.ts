@@ -66,7 +66,21 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * Api List Launch Plans
+         * @description The caller's workspace's plans, newest first; `status=pending` keeps the waiting ones.
+         *
+         *     A pending plan needs a person: it requires human approval, nobody has
+         *     approved or revoked it, and it has not expired. Each row says what the plan
+         *     launches or raises (`display_name`), its amount (`estimate_micros`) and, for
+         *     an instance launch or a sweep, its spending limit (`spend_cap`, per instance
+         *     for a sweep), when it expires, and the dashboard page where it is approved
+         *     (`approval_url`).
+         *
+         *     The same rules as reading one plan: the tenant is the boundary, and a
+         *     client-credentials token lists only the plans it could read one at a time.
+         */
+        get: operations["api_list_launch_plans_api_v1_launch_plans_get"];
         put?: never;
         /**
          * Api Create Launch Plan
@@ -4428,6 +4442,10 @@ export interface components {
              * @default true
              */
             interactive: boolean;
+            /** Max Spend Micros */
+            max_spend_micros?: number | null;
+            /** Max Runtime Minutes */
+            max_runtime_minutes?: number | null;
         };
         /** _UserImageCompleteIn */
         _UserImageCompleteIn: {
@@ -4521,6 +4539,38 @@ export interface operations {
                 "application/json": components["schemas"]["PlacementEvaluationIn"];
             };
         };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    api_list_launch_plans_api_v1_launch_plans_get: {
+        parameters: {
+            query?: {
+                status?: "pending" | "all";
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {

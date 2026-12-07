@@ -582,9 +582,10 @@ def _wallet_preflight(
 ) -> str | None:
     """Fund gate: durable wallet hold when available balance is sufficient.
 
-    ``hold_micros`` raises the one-hour estimate to a launch's spending limit
-    when the limit is larger, so it starts only if the wallet can pay for
-    everything the person approved. A smaller limit still holds the hour.
+    A launch with a spending limit (``hold_micros``) holds exactly that limit,
+    for as long as it can run: more than an hour when the limit is larger, and
+    less when it is smaller, because the instance stops before it can spend
+    more. Without one, the hold is the one-hour estimate.
 
     Returns the new ``hold_id`` (or None only when hold infrastructure is
     unavailable and grace allows a legacy soft pass). Raises 402/503 on
@@ -621,12 +622,13 @@ def _wallet_preflight(
         queue_bid_price_id=queue_bid_price_id,
         gpu_exclusive=gpu_exclusive,
     )
+    hold_expires_in = 3600
     if hold_micros:
-        from money import micros_to_cad
+        from control_plane.launch import spend_cap
+        from money import cad_to_micros, micros_to_cad
 
-        # Never below the hour: admission funds one hour of the service-tier
-        # quote before a job may queue, whatever its limit.
-        hold_amount = max(hold_amount, micros_to_cad(int(hold_micros)))
+        hold_expires_in = spend_cap.hold_seconds(int(hold_micros), cad_to_micros(hold_amount))
+        hold_amount = micros_to_cad(int(hold_micros))
     # On-demand historically required only positive balance; still reserve
     # a one-hour estimate so concurrent launches cannot oversubscribe funds.
     if pricing_mode != "spot" and available <= 0 and not in_grace:
@@ -650,7 +652,7 @@ def _wallet_preflight(
             customer_id,
             hold_amount,
             idempotency_key=key,
-            expires_in_sec=3600,
+            expires_in_sec=hold_expires_in,
             reason="instance_launch",
         )
     except Exception as exc:
@@ -4344,6 +4346,57 @@ class _SweepIn(BaseModel):
     gpu_model: str | None = None
     command: str | None = None
     interactive: bool = True
+    #: Spending limit of *each* member, in integer micros: every instance the
+    #: sweep launches stops before it spends more. The plan's estimate is the
+    #: member count times it. An agent must give this or ``max_runtime_minutes``;
+    #: a person in the dashboard may leave both out.
+    max_spend_micros: int | None = Field(default=None, ge=1, le=MAX_SPEND_MICROS, strict=True)
+    #: The same per-member limit stated as time, converted to money at the
+    #: member's quoted hourly rate before the plan is hashed.
+    max_runtime_minutes: int | None = Field(default=None, ge=1, le=MAX_RUNTIME_MINUTES, strict=True)
+
+    @model_validator(mode="after")
+    def _one_spending_limit(self) -> "_SweepIn":
+        if self.max_spend_micros is not None and self.max_runtime_minutes is not None:
+            raise ValueError("give max_spend_micros or max_runtime_minutes, not both")
+        return self
+
+
+def _sweep_member_cap(body: _SweepIn, hourly_micros: int) -> int | None:
+    """Each member's spending limit in micros, or None for an uncapped sweep.
+
+    Minutes become money at the same one-hour rate the sweep's estimate and each
+    member's fund gate are priced from, and a limit too small to do any work is
+    refused, exactly as a single launch refuses it.
+    """
+    if body.max_spend_micros is None and body.max_runtime_minutes is None:
+        return None
+    from control_plane.launch import spend_cap
+    from routes.problem import ProblemException
+
+    cap = body.max_spend_micros or spend_cap.cap_from_minutes(
+        hourly_micros, int(body.max_runtime_minutes or 0)
+    )
+    if cap <= 0:
+        raise ProblemException(
+            status=422,
+            code="spend_cap_unpriced",
+            detail=(
+                "a member's hourly rate could not be priced, so minutes cannot become a "
+                "limit; give max_spend_micros"
+            ),
+        )
+    if spend_cap.cap_too_small(cap, hourly_micros):
+        raise ProblemException(
+            status=422,
+            code="spend_cap_too_small",
+            detail=(
+                "each member's spending limit must cover at least "
+                f"{spend_cap.MIN_CAP_SECONDS // 60} minutes at its rate"
+            ),
+            errors=[{"code": "spend_cap_too_small", "field": "max_spend_micros"}],
+        )
+    return cap
 
 
 def _sweep_plan_principal(user: dict):
@@ -4407,6 +4460,33 @@ def api_create_image_sweep(body: _SweepIn, request: Request):
             status_code=403,
             detail="Account is suspended by security policy",
         )
+    from routes._deps import _is_interactive_human
+
+    if (
+        body.max_spend_micros is None
+        and body.max_runtime_minutes is None
+        and not _is_interactive_human(user)
+    ):
+        # The same rule as `POST /api/v1/launch-plans`: an agent's launch states
+        # its limit, and a sweep is up to sixty-four launches. A person in the
+        # dashboard may still sweep without one.
+        from routes.problem import ProblemException
+
+        raise ProblemException(
+            status=422,
+            code="spend_limit_required",
+            detail=(
+                "an agent's sweep needs a spending limit for each member: give "
+                "max_runtime_minutes or max_spend_micros"
+            ),
+            errors=[
+                {
+                    "code": "spend_limit_required",
+                    "detail": "give max_runtime_minutes or max_spend_micros",
+                    "field": "max_spend_micros",
+                }
+            ],
+        )
     customer_id = _user_image_scope_owner_id(user)
     principal = _sweep_plan_principal(user)
 
@@ -4420,19 +4500,31 @@ def api_create_image_sweep(body: _SweepIn, request: Request):
         raise HTTPException(status, f"{exc.code}: {exc.detail}") from exc
 
     from billing import get_billing_engine
+    from money import cad_to_micros
 
-    # Worst case, not a hope: the same one-hour hold the fund gate will take per
-    # member, times the members. A plan that under-quotes a bulk spend is an
-    # approval for a number nobody agreed to.
+    # Worst case, not a hope. Each member holds what it may spend: its limit,
+    # or without one the one-hour hold the fund gate takes. Times the members.
+    # A plan that under-quotes a bulk spend is an approval for a number nobody
+    # agreed to.
     per_member_cad = float(
         get_billing_engine().estimate_launch_hold_cad(
             gpu_model=body.gpu_model, num_gpus=body.num_gpus
         )
         or 0.0
     )
-    estimate_micros = int(round(per_member_cad * body.count * 1_000_000))
+    hourly_micros = cad_to_micros(per_member_cad)
+    member_cap = _sweep_member_cap(body, hourly_micros)
+    per_member_micros = member_cap if member_cap else hourly_micros
+    estimate_micros = per_member_micros * body.count
 
     canonical = body.model_dump(mode="json")
+    # The limit is bound as money, per member, and only when there is one: the
+    # minutes became micros above, so the approval covers the amount, and an
+    # uncapped sweep hashes exactly as it did before limits existed.
+    canonical.pop("max_runtime_minutes", None)
+    canonical.pop("max_spend_micros", None)
+    if member_cap:
+        canonical["max_spend_micros"] = member_cap
     canonical_hash = hashlib.sha256(
         json.dumps(canonical, sort_keys=True, separators=(",", ":"), default=str).encode()
     ).hexdigest()
@@ -4453,7 +4545,9 @@ def api_create_image_sweep(body: _SweepIn, request: Request):
             canonical_args_hash=canonical_hash,
             spec_hash=canonical_hash,
             quote_id=f"sweep:{canonical_hash[:20]}",
-            pricing_version="sweep-v1",
+            # `{catalog}:{hourly_micros}`, as a launch quote records it, so a
+            # plan read can say how long each member's limit lasts.
+            pricing_version=f"sweep-v1:{hourly_micros}",
             estimate_micros=estimate_micros,
             currency="CAD",
             price_tolerance_bps=DEFAULT_TOLERANCE_BPS,
@@ -4465,6 +4559,10 @@ def api_create_image_sweep(body: _SweepIn, request: Request):
             trace_id=_sweep_trace_id(request),
         )
 
+    from control_plane.launch.approval_notice import ask_owner
+    from control_plane.launch.plan_summary import plan_spend_cap
+
+    ask_owner(plan)
     plan_id = str(plan["plan_id"])
     return {
         "ok": True,
@@ -4472,8 +4570,13 @@ def api_create_image_sweep(body: _SweepIn, request: Request):
         "plan_id": plan_id,
         "members": body.count,
         "estimate_cad": round(estimate_micros / 1_000_000, 2),
+        "estimate_micros": estimate_micros,
+        # Each member's limit, its rate and runway, and the most all of them can
+        # spend, as the plan's own page states it. Null for a sweep without one.
+        "spend_cap": plan_spend_cap(plan),
         "approval_url": f"/dashboard/launch-plans/{plan_id}",
         "approval_state": str(plan.get("status") or "pending"),
+        "expires_at": plan["expires_at"].isoformat() if plan.get("expires_at") else None,
     }
 
 
@@ -4547,6 +4650,9 @@ def api_execute_image_sweep_plan(plan_id: str, request: Request):
             raise PlanConflict("argument_hash_mismatch", "the approved sweep plan was altered")
 
     body = _SweepIn.model_validate(canonical)
+    # The approved per-member limit, already money (the create route converted
+    # any minutes before hashing). None for a sweep a person quoted without one.
+    member_cap = body.max_spend_micros
 
     def _launch_one(image_digest: str, index: int) -> dict:
         """Fund, submit, link. Raises on failure; the sweep records the reason."""
@@ -4557,6 +4663,8 @@ def api_execute_image_sweep_plan(plan_id: str, request: Request):
             gpu_model=body.gpu_model,
             num_gpus=body.num_gpus,
             idempotency_key=f"sweep:{image_digest}:{index}",
+            # Each member holds its own limit, so the sweep holds count × limit.
+            hold_micros=member_cap,
         )
         try:
             job = submit_job(
@@ -4572,6 +4680,9 @@ def api_execute_image_sweep_plan(plan_id: str, request: Request):
                 interactive=body.interactive,
                 command=body.command,
                 owner=customer_id,
+                # Bound into the member's canonical launch spec, which the
+                # billing control loop reads to stop it before the limit.
+                max_spend_micros=member_cap,
             )
         except Exception:
             if hold_id:

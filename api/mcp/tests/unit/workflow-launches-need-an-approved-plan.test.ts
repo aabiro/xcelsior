@@ -4,6 +4,7 @@ import type { XcelsiorApiClient } from "../../src/client/api.js";
 import { registerWorkflowTools } from "../../src/tools/workflows.js";
 import { ApiError } from "../../src/client/errors.js";
 import { TOOL_SCOPES } from "../../src/auth/scopes.js";
+import { loadConfig } from "../../src/config.js";
 
 /**
  * run_training_job and schedule_under_budget launch only through an approved plan.
@@ -14,7 +15,7 @@ import { TOOL_SCOPES } from "../../src/auth/scopes.js";
  * plan, and a call with one executes that plan, nothing else.
  */
 
-type Result = { content: Array<{ text: string }> };
+type Result = { content: Array<{ text: string }>; structuredContent?: Record<string, unknown> };
 type Handler = (args: Record<string, unknown>) => Promise<Result>;
 
 function capture(tool: string, client: Partial<XcelsiorApiClient>): Handler {
@@ -31,7 +32,12 @@ function capture(tool: string, client: Partial<XcelsiorApiClient>): Handler {
   return handler;
 }
 
-const parse = (r: Result) => JSON.parse(r.content[0].text) as Record<string, any>;
+// A preview's text is its message; the structured result carries the fields.
+const parse = (r: Result) =>
+  (r.structuredContent ?? JSON.parse(r.content[0].text)) as Record<string, any>;
+const SITE = loadConfig().siteUrl;
+/** Every launch preview needs a limit. */
+const LIMIT = { max_minutes: 30 };
 
 const PLAN = {
   ok: true,
@@ -69,15 +75,15 @@ function recordingClient(extra: Partial<XcelsiorApiClient> = {}) {
 describe.each(["run_training_job", "schedule_under_budget"])("%s", (tool) => {
   const args =
     tool === "run_training_job"
-      ? { name: "t", gpu_model: "RTX 3060", num_gpus: 1, pricing_mode: "spot", wait_timeout_seconds: 30, log_tail: 5 }
-      : { name: "t", max_hourly_cad: 1, num_gpus: 1, pricing_mode: "spot" };
+      ? { name: "t", gpu_model: "RTX 3060", num_gpus: 1, pricing_mode: "spot", wait_timeout_seconds: 30, log_tail: 5, ...LIMIT }
+      : { name: "t", max_hourly_cad: 1, num_gpus: 1, pricing_mode: "spot", ...LIMIT };
 
   it("prepares a plan on preview and never posts /instance", async () => {
     const { client, posted } = recordingClient();
     const out = parse(await capture(tool, client)({ ...args, confirm: false }));
     expect(posted.map((p) => p.path)).toEqual(["/api/v1/launch-plans"]);
     expect(out.plan_id).toBe("plan_123");
-    expect(out.approval_url).toBe(PLAN.approval_url);
+    expect(out.approval_url).toBe(`${SITE}${PLAN.approval_url}`);
     expect(out.preview).toBe(true);
   });
 
@@ -135,7 +141,7 @@ describe("schedule_under_budget checks the plan's quote, not only the listing", 
       },
     } as Partial<XcelsiorApiClient>);
     const out = parse(
-      await capture("schedule_under_budget", client)({ max_hourly_cad: 1, num_gpus: 1, pricing_mode: "spot", confirm: false }),
+      await capture("schedule_under_budget", client)({ max_hourly_cad: 1, num_gpus: 1, pricing_mode: "spot", confirm: false, ...LIMIT }),
     );
     expect(posted.map((p) => p.path)).toEqual([
       "/api/v1/launch-plans",
@@ -148,7 +154,7 @@ describe("schedule_under_budget checks the plan's quote, not only the listing", 
 
   it("binds the selected GPU into the plan", async () => {
     const { client, posted } = recordingClient();
-    await capture("schedule_under_budget", client)({ max_hourly_cad: 1, num_gpus: 1, pricing_mode: "spot", confirm: false });
+    await capture("schedule_under_budget", client)({ max_hourly_cad: 1, num_gpus: 1, pricing_mode: "spot", confirm: false, ...LIMIT });
     expect(posted[0].body).toMatchObject({ gpu_model: "RTX 3060", pricing_mode: "spot" });
   });
 });
@@ -162,7 +168,7 @@ describe("schedule_under_budget reads the prices the API returns", () => {
   ])("prices %s from the feed", async (pricing_mode, hourly) => {
     const { client } = recordingClient();
     const out = parse(
-      await capture("schedule_under_budget", client)({ max_hourly_cad: 1, num_gpus: 1, pricing_mode, confirm: false }),
+      await capture("schedule_under_budget", client)({ max_hourly_cad: 1, num_gpus: 1, pricing_mode, confirm: false, ...LIMIT }),
     );
     expect(out.found).toBe(true);
     expect(out.selected.hourly_cad).toBe(hourly);
@@ -171,7 +177,7 @@ describe("schedule_under_budget reads the prices the API returns", () => {
   it("finds nothing when the listed price is above the budget", async () => {
     const { client, posted } = recordingClient();
     const out = parse(
-      await capture("schedule_under_budget", client)({ max_hourly_cad: 0.45, num_gpus: 1, pricing_mode: "on_demand", confirm: false }),
+      await capture("schedule_under_budget", client)({ max_hourly_cad: 0.45, num_gpus: 1, pricing_mode: "on_demand", confirm: false, ...LIMIT }),
     );
     expect(out.found).toBe(false);
     expect(posted).toEqual([]);

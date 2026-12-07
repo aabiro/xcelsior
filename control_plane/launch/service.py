@@ -24,6 +24,7 @@ from typing import Any
 from control_plane.db import control_plane_transaction, run_transaction
 from control_plane.launch import action_plans as plans_repo
 from control_plane.launch import quoting, spend_cap, spend_counters, spend_policy
+from control_plane.launch import approval_notice
 
 # Import the functions from the submodule path directly: the package __init__
 # re-exports a `canonicalize` *function*, which shadows the same-named
@@ -35,7 +36,12 @@ from control_plane.scheduler.snapshot import take_snapshot
 
 # Plan expiry — B18 variable. A quoted price is only honoured for this long,
 # after which the plan can no longer be approved or executed (§9.5 expiry).
-_DEFAULT_PLAN_TTL_SEC = 600
+# An hour, not ten minutes: a person approves from a notification or the
+# dashboard's list of waiting plans, not by watching the chat, and ten minutes
+# expired a plan before its owner ever saw it. Execute still re-quotes and
+# refuses a price that moved past the plan's tolerance, so a longer wait never
+# launches at a price nobody approved.
+_DEFAULT_PLAN_TTL_SEC = 3600
 # Default price tolerance (basis points) recorded on the plan; execute
 # re-quotes and refuses beyond it (§15.4).
 DEFAULT_TOLERANCE_BPS = 500
@@ -412,6 +418,7 @@ def preview(
             trace_id=trace_id,
         )
 
+    approval_notice.ask_owner(plan)
     plan_id = str(plan["plan_id"])
     return {
         "ok": True,
@@ -493,13 +500,12 @@ def get_owned_plan(
                 },
             }
         )
-        if plan["action_type"] == "create_instance":
+        if plan["action_type"] in ("create_instance", "create_image_sweep"):
             # What the person is approving, stated the way the preview stated
             # it: the limit, the rate it was quoted at, and how long it lasts.
-            view["spend_cap"] = spend_cap.describe(
-                dict(plan.get("canonical_args") or {}).get("max_spend_micros"),
-                quoting.hourly_micros_from_version(plan.get("pricing_version")) or 0,
-            )
+            from control_plane.launch.plan_summary import plan_spend_cap
+
+            view["spend_cap"] = plan_spend_cap(plan)
         if plan["action_type"] == "create_serverless_endpoint":
             canonical = plan.get("canonical_args") or {}
             cache_storage = canonical.get("model_cache_storage")
@@ -847,19 +853,26 @@ def execute(plan_id: str, *, principal: Principal) -> dict[str, Any]:
                             "distributed spend policy is unavailable; refusing execution",
                             status=503,
                         ) from exc
+                # The hold is the estimate the person approved. For a launch
+                # with a spending limit that is the limit itself, held for as
+                # long as it can run, so the wallet shows one number: the one
+                # the person was told. The control loop keeps it equal to what
+                # is left while the instance runs.
                 hold_micros = int(plan["estimate_micros"] or 0)
-                if spec.get("max_spend_micros") and requote is not None:
-                    # Admission funds one hour of the service-tier quote before
-                    # a job may queue (`fund_tier_submission`), so a limit
-                    # shorter than an hour still holds the hour. The hold is a
-                    # reservation released when the job ends; the limit is what
-                    # can be charged.
-                    hold_micros = max(hold_micros, requote.estimate_micros)
+                hold_expires_in = 3600
+                if spec.get("max_spend_micros"):
+                    hourly = (
+                        requote.hourly_burn_micros
+                        if requote is not None
+                        else quoting.hourly_micros_from_version(plan.get("pricing_version"))
+                    )
+                    hold_expires_in = spend_cap.hold_seconds(hold_micros, int(hourly or 0))
                 hold = get_billing_engine().create_wallet_hold(
                     tenant_id,
                     micros_to_cad(hold_micros),
                     idempotency_key=f"plan:{plan_id}",
                     job_id=job_id,
+                    expires_in_sec=hold_expires_in,
                     reason="launch",
                 )
                 if not hold.get("held"):

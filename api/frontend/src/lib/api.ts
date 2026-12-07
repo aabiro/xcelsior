@@ -128,6 +128,9 @@ export interface LaunchPlanSpendCap {
   hourly_burn_micros: number;
   runway_minutes: number | null;
   stop_margin_seconds: number;
+  /** A sweep's limit is per instance: how many it launches, and their total. */
+  members?: number;
+  total_max_spend_micros?: number;
 }
 
 export interface LaunchPlanApprovalView {
@@ -158,6 +161,50 @@ export interface LaunchPlanApprovalView {
 export function fetchLaunchPlan(planId: string, reviewInput = false): Promise<LaunchPlanApprovalView> {
   const review = reviewInput ? "?review_input=true" : "";
   return apiFetch(`/api/v1/launch-plans/${encodeURIComponent(planId)}${review}`);
+}
+
+/**
+ * One row of the workspace's plans: what it launches or raises, its amount,
+ * when it expires, and the page where a person decides it.
+ *
+ * `needs_person` is the server's own test (human approval, undecided, not
+ * expired). `expired` is also true for a plan that ran out of time while its
+ * stored `status` still reads `quoted` or `approved`.
+ */
+export interface LaunchPlanListRow {
+  plan_id: string;
+  action_type: string;
+  status: string;
+  approval_mode: string;
+  estimate_micros: number;
+  currency: string;
+  /** A launch's spending limit (per instance for a sweep); null when it has none or is not a launch. */
+  spend_cap: LaunchPlanSpendCap | null;
+  display_name: string;
+  job_id: string | null;
+  needs_person: boolean;
+  expired: boolean;
+  created_at: string | null;
+  expires_at: string | null;
+  decided_at: string | null;
+  approval_url: string;
+}
+
+export interface LaunchPlanList {
+  ok: boolean;
+  status: "pending" | "all";
+  plans: LaunchPlanListRow[];
+}
+
+/** How many waiting plans the dashboard reads at once (the list and the MCP page's count). */
+export const PENDING_PLANS_LIMIT = 50;
+
+/** The workspace's plans, newest first. `pending` keeps the ones waiting for a person. */
+export function fetchLaunchPlans(
+  status: "pending" | "all" = "all",
+  limit = 20,
+): Promise<LaunchPlanList> {
+  return apiFetch(`/api/v1/launch-plans?status=${status}&limit=${limit}`);
 }
 
 /**

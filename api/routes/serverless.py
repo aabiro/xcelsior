@@ -718,6 +718,9 @@ def api_v1_serverless_endpoint_plan(body: ServerlessEndpointCreate, request: Req
             approval_mode=decision.approval_mode,
             ttl_sec=plan_ttl_sec(),
         )
+    from control_plane.launch.approval_notice import ask_owner
+
+    ask_owner(plan)
     plan_id = str(plan["plan_id"])
     public_spec = dict(canonical)
     public_spec.pop("model_cache_storage", None)

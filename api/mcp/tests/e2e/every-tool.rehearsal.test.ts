@@ -270,7 +270,7 @@ const REHEARSALS: Record<string, Rehearsal> = {
   // the confirm executes that plan, not a fresh search.
   schedule_under_budget: {
     confirm: true,
-    args: () => ({ name: `${marker}-budget`, max_hourly_cad: 50, ...instanceSpec }),
+    args: () => ({ name: `${marker}-budget`, max_hourly_cad: 50, ...instanceSpec, ...launchLimit }),
     then: (r) => {
       expect(r.launched, JSON.stringify(r).slice(0, 400)).toBe(true);
       need(pick(r, "job_id", "job.job_id"), "budget job id", r);
@@ -367,7 +367,7 @@ const REHEARSALS: Record<string, Rehearsal> = {
         }),
       });
     },
-    args: (ctx) => ({ image_id: ctx.imageId, count: 2, gpu_model: GPU }),
+    args: (ctx) => ({ image_id: ctx.imageId, count: 2, gpu_model: GPU, ...launchLimit }),
     then: (r, ctx) => {
       ctx.sweepId = need(pick(r, "sweep.sweep_id", "sweep_id", "sweep.id"), "sweep id", r);
     },
@@ -418,8 +418,8 @@ const REHEARSALS: Record<string, Rehearsal> = {
     args: () => ({
       name: `${marker}-pipeline`,
       stages: [
-        { name: "prepare", action_type: "create_instance", args: { name: `${marker}-p1`, ...instanceSpec } },
-        { name: "train", action_type: "create_instance", args: { name: `${marker}-p2`, ...instanceSpec } },
+        { name: "prepare", action_type: "create_instance", ...launchLimit, args: { name: `${marker}-p1`, ...instanceSpec } },
+        { name: "train", action_type: "create_instance", ...launchLimit, args: { name: `${marker}-p2`, ...instanceSpec } },
       ],
     }),
     then: (r, ctx) => {
@@ -445,6 +445,7 @@ const REHEARSALS: Record<string, Rehearsal> = {
     args: () => ({
       name: `${marker}-train`,
       ...instanceSpec,
+      ...launchLimit,
       git_repo: "https://github.com/aabiro/xcelsior.git",
       wait_timeout_seconds: 30,
     }),
@@ -808,6 +809,7 @@ const VARIANTS: Variant[] = [
       call("run_training_job", {
         name: `${marker}-v-train-${pricing_mode}`,
         ...instanceSpec,
+        ...launchLimit,
         pricing_mode,
         git_repo: "https://github.com/aabiro/xcelsior.git",
         confirm: false,
@@ -821,6 +823,7 @@ const VARIANTS: Variant[] = [
         name: `${marker}-v-budget-${pricing_mode}`,
         max_hourly_cad: 50,
         ...instanceSpec,
+        ...launchLimit,
         pricing_mode,
         confirm: false,
       }),
@@ -879,6 +882,7 @@ const UNFUNDED: Array<{ tool: string; args: () => Args; reason: RegExp }> = [
     args: () => ({
       name: `${marker}-broke-train`,
       ...instanceSpec,
+      ...launchLimit,
       git_repo: "https://github.com/aabiro/xcelsior.git",
       wait_timeout_seconds: 30,
     }),

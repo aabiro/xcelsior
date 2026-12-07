@@ -77,6 +77,10 @@ describe("an instance launch with a spending limit", () => {
     expect(
       within(panel).getByText("The instance stops itself when it reaches this limit."),
     ).toBeInTheDocument();
+    // A stopped instance bills nothing itself; only attached volumes do.
+    expect(
+      within(panel).getByText("The limit covers GPU time. Volumes you attach are billed separately."),
+    ).toBeInTheDocument();
     expect(screen.queryByText("Maximum authorized")).toBeNull();
     expect(screen.queryByText("$0.08")).toBeNull();
     expect(screen.getByRole("button", { name: "Approve this exact plan" })).toBeInTheDocument();
@@ -91,6 +95,11 @@ describe("an instance launch with a spending limit", () => {
     expect(screen.getByText(/^Environ 10 min à 0,0798\s*\$\/h$/)).toBeInTheDocument();
     expect(
       screen.getByText("L’instance s’arrête d’elle-même lorsqu’elle atteint cette limite."),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "La limite couvre le temps GPU. Les volumes que vous associez sont facturés séparément.",
+      ),
     ).toBeInTheDocument();
   });
 });

@@ -32,7 +32,109 @@ reflected here and version-bumped fails the build.
   (that run cannot be resumed) and not `terminate_instance` (the instance is
   destroyed).
 
+- **The approval link can open from the chat client** (`create_instance`,
+  `extend_instance_budget`, `run_training_job`, `schedule_under_budget`,
+  `create_image_sweep`, `run_pipeline`). When a prepared plan needs a person
+  and the client declared URL-mode elicitation, the tool sends
+  `elicitation/create` with `mode: "url"`, the absolute approval link, and a
+  message stating the limit, about how long it lasts, that the instance stops
+  itself, what the limit does not cover, and when the approval expires. The
+  request times out after at most two minutes, never after the plan expires,
+  and is cancelled with the tool call. **"accept" is not an approval**: it
+  means the user opened the page, so the plan is read once more and its real
+  status reported; `approval_required` becomes `false` only if that status is
+  approved. Declined, cancelled, timed out, failed or unsupported, the tool
+  returns the same result as before. The result carries `approval_prompt`
+  (`mode`, `action`, and after an accept `plan_status` and `approved`) when a
+  prompt was sent. The hosted HTTP endpoint serves each request statelessly
+  and does not know the client's capabilities, so it never sends the prompt;
+  stdio does.
+- **Every launch preview says what the limit does not cover**: "The limit
+  covers GPU time; volumes you attach are billed separately."
+
 ### Breaking
+
+- **`run_training_job` needs a spending limit on every launch** (**3.0.0 →
+  4.0.0**, 2026-12-06). A preview (any call without an approved `plan_id`)
+  must carry `max_minutes` (1 to 43,200) or `max_spend_cad` (more than 0, at
+  most 1,000,000), and not both; without one the call is refused with
+  `spend_limit_required` (`spend_limit_conflict` for both) before anything is
+  sent. They reach the API as `max_runtime_minutes` and `max_spend_micros`,
+  exactly as for `create_instance`. The execute call is unchanged.
+
+  The preview now reports `approval_required` from the plan's state, not from
+  `confirm`, so a plan needing a person no longer reads `false`. Its text
+  states the limit, about how long it lasts at the hourly rate, that the
+  instance stops itself, when the approval expires and an absolute link, and
+  `spending_limit` carries the same facts.
+
+  Why: `create_instance` stopped launching without a limit and this tool, which
+  launches the same instances, kept doing it. The API now refuses an agent's
+  launch plan without a limit (`422 spend_limit_required`), so a caller that
+  omitted one would fail there instead.
+
+  **Immediate, under §3's security exception.** Leaving it in place would
+  allow an unauthorized action: spend nobody approved. An instance launched
+  without a limit runs until someone stops it, whatever the user was told, and
+  the API already refuses the plan this call used to prepare. A caller that
+  adds either input keeps working.
+
+- **`schedule_under_budget` needs a total spending limit** (**3.0.0 →
+  4.0.0**, 2026-12-06). `max_hourly_cad` stays, as a ceiling on the rate the
+  search may pick; it never limited the total. A preview must also carry
+  `max_minutes` or `max_spend_cad`, exactly one, checked before the
+  marketplace is searched. The limit, the preview fields and the text are as
+  for `run_training_job`.
+
+  Why: a budget that caps the hourly rate lets an instance run, and bill, for
+  as long as nobody stops it.
+
+  **Immediate, under §3's security exception**, for the same reason as
+  `run_training_job`: an hourly ceiling approves no total, and the API refuses
+  an agent's launch plan without a limit, so the old call already fails there.
+
+- **`create_image_sweep` needs a spending limit for each instance** (**2.1.0 →
+  3.0.0**, 2026-12-06). A preview must carry `max_minutes` or
+  `max_spend_cad`, exactly one, and it applies to every instance in the sweep.
+  They reach `POST /api/v1/image-sweeps` as `max_runtime_minutes` and
+  `max_spend_micros`. The server converts minutes to money at the member's
+  rate, binds that amount into the plan and into each member's launch spec,
+  holds it in the wallet for each member at launch, and states the plan's
+  estimate as the member count times it. The result adds `estimate_micros`,
+  `spend_cap` (the per-instance limit, `members` and
+  `total_max_spend_micros`), `expires_at` and an absolute `approval_url`, and
+  the text states the limit per instance and in total. The execute call is
+  unchanged.
+
+  Why: a sweep launches up to 64 instances from one approval, and none of them
+  had a limit; the plan's estimate was one hour of each.
+
+  **Immediate, under §3's security exception.** Leaving it in place would
+  allow an unauthorized action: sixty-four instances without a limit are
+  sixty-four open-ended bills nobody approved. The API now refuses an agent's
+  sweep without one (`422 spend_limit_required`).
+
+- **`run_pipeline` needs a spending limit on every stage that launches an
+  instance** (**2.2.0 → 3.0.0**, 2026-12-06). A `create_instance` stage takes
+  `max_minutes` or `max_spend_cad` (or `max_runtime_minutes` /
+  `max_spend_micros` in its `args`), exactly one; without one the call is
+  refused with `spend_limit_required` and the stage's name. A limit on a stage
+  that launches nothing is refused with `spend_limit_not_applicable`. The tool
+  sends the limit in the stage's `args`. The server converts minutes to money,
+  binds the amount into the approved graph, and makes it the stage's estimate,
+  so the pipeline's ceiling covers it; an `estimate_micros` that differs from
+  the limit is refused (`stage_estimate_is_not_its_limit`). Each such stage in
+  the result carries `spend_cap`, and the text states each instance's limit,
+  the total, when the approval expires and an absolute link.
+
+  Why: a pipeline's ceiling was the sum of estimates the caller typed, and the
+  instance a stage launched ran until it was stopped, whatever the ceiling
+  said.
+
+  **Immediate, under §3's security exception.** Leaving it in place would
+  allow an unauthorized action: spend past the ceiling the user approved. The
+  API now refuses an agent's pipeline whose launching stage has no limit
+  (`422 spend_limit_required`).
 
 - **`create_instance` needs a spending limit on every launch** (**2.1.0 →
   3.0.0**, 2026-12-06). A preview must carry `max_minutes` (1 to 43,200) or
@@ -47,9 +149,10 @@ reflected here and version-bumped fails the build.
   it prepared authorized an hour (CA$0.08), and nothing stopped the instance at
   ten minutes.
 
-  **No 90-day notice, by owner decision.** This departs from §3. A plan without
-  a limit authorizes spend that nobody approved, and every day it stays open is
-  a day an instance can run past what its user was told. A caller that adds
+  **Immediate, under §3's security exception.** Leaving it in place would
+  allow an unauthorized action: a plan without a limit authorizes spend nobody
+  approved, and every day it stays open is a day an instance can run past what
+  its user was told. A caller that adds
   either input keeps working; the REST API still accepts a launch without one.
 
   The preview result changed with it. `approval_required` was
@@ -61,7 +164,8 @@ reflected here and version-bumped fails the build.
   instance stops itself, when the approval expires, and the link, and tells the
   agent to say those to the user and watch the plan with
   `get_mcp_action_status`. `spending_limit` carries the same facts in the
-  structured result.
+  structured result. The URL-mode approval prompt and the GPU-time sentence
+  (under Added) ship in this same 3.0.0.
 
 - **Twelve more tools that act preview first** (each **→ 3.0.0**,
   2026-11-25): `top_up_wallet`, `create_volume`, `attach_volume`,

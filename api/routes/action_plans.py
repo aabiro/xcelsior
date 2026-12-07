@@ -12,11 +12,17 @@ already-resolved :class:`Principal` and never touches request headers.
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Literal
 
-from fastapi import APIRouter, Request, Response
+from fastapi import APIRouter, Query, Request, Response
 
 from pydantic import BaseModel, Field
 
+from control_plane.launch.plan_summary import (
+    DEFAULT_LIST_LIMIT,
+    MAX_LIST_LIMIT,
+    list_owned_plans,
+)
 from control_plane.launch.service import (
     Principal,
     approve,
@@ -229,6 +235,26 @@ def api_create_launch_plan(j: JobIn, request: Request):
     """
     user, principal = _resolve_principal(request)
     _require_scope(user, "instances:write")
+    if not _is_human(user) and j.max_spend_micros is None and j.max_runtime_minutes is None:
+        # An agent's launch states its limit, or it is not prepared: a plan
+        # without one authorizes spend with no end, which is what an agent
+        # once described to a person as "a ten-minute smoke test". A person in
+        # the dashboard may still launch without one.
+        return problem_response(
+            status=422,
+            code="spend_limit_required",
+            detail=(
+                "an agent's launch needs a spending limit: give max_runtime_minutes "
+                "or max_spend_micros"
+            ),
+            errors=[
+                {
+                    "code": "spend_limit_required",
+                    "detail": "give max_runtime_minutes or max_spend_micros",
+                    "field": "max_spend_micros",
+                }
+            ],
+        )
     result = preview(
         j.model_dump(),
         principal=principal,
@@ -271,6 +297,62 @@ def api_quote_launch_plan(j: JobIn, request: Request):
     return result
 
 
+#: The read scope that lets a client-credentials token read a plan requiring the
+#: write scope. Shared by the single-plan read and the list.
+_PLAN_READ_EQUIVALENTS = {
+    "instances:operate": "instances:read",
+    "inference:write": "inference:read",
+    "hosts:evict": "hosts:read",
+}
+
+
+def _plans_readable_by(user: dict) -> tuple[list[str] | None, bool]:
+    """Which plans the single-plan read would answer for this caller.
+
+    The list applies the read's check to every row instead of refusing the
+    whole list: ``(None, True)`` when the caller reads every plan in its
+    tenant, else the required scopes a plan must carry one of, and whether a
+    plan that requires none is readable. A client-credentials token reads a plan
+    when it holds one of the plan's scopes or that scope's read equivalent; a
+    plan that requires none takes `instances:read`; a token from before scopes
+    were recorded is not narrowed. Every other caller reads every plan.
+    """
+    if str(user.get("grant_type", "")) != "client_credentials" or not user.get("scopes"):
+        return None, True
+    held = effective_scopes(user.get("scopes"))
+    readable = held | {scope for scope, read in _PLAN_READ_EQUIVALENTS.items() if read in held}
+    return sorted(readable), "instances:read" in held
+
+
+@router.get("/api/v1/launch-plans")
+def api_list_launch_plans(
+    request: Request,
+    status: Literal["pending", "all"] = "all",
+    limit: int = Query(DEFAULT_LIST_LIMIT, ge=1, le=MAX_LIST_LIMIT),
+):
+    """The caller's workspace's plans, newest first; `status=pending` keeps the waiting ones.
+
+    A pending plan needs a person: it requires human approval, nobody has
+    approved or revoked it, and it has not expired. Each row says what the plan
+    launches or raises (`display_name`), its amount (`estimate_micros`) and, for
+    an instance launch or a sweep, its spending limit (`spend_cap`, per instance
+    for a sweep), when it expires, and the dashboard page where it is approved
+    (`approval_url`).
+
+    The same rules as reading one plan: the tenant is the boundary, and a
+    client-credentials token lists only the plans it could read one at a time.
+    """
+    user, principal = _resolve_principal(request)
+    readable, unscoped_readable = _plans_readable_by(user)
+    return list_owned_plans(
+        principal,
+        status=status,
+        limit=limit,
+        readable_scopes=readable,
+        unscoped_readable=unscoped_readable,
+    )
+
+
 @router.get("/api/v1/launch-plans/{plan_id}")
 def api_get_launch_plan(
     plan_id: str, request: Request, response: Response, review_input: bool = False
@@ -289,11 +371,7 @@ def api_get_launch_plan(
         # the auto-top-up plans that now record `billing:topup`.
         held = effective_scopes(user.get("scopes"))
         required = set(result["plan"].get("required_scopes") or ())
-        read_equivalents = {
-            "instances:operate": "instances:read",
-            "inference:write": "inference:read",
-            "hosts:evict": "hosts:read",
-        }
+        read_equivalents = _PLAN_READ_EQUIVALENTS
         accepted = required | {read_equivalents[s] for s in required if s in read_equivalents}
         if not held.intersection(accepted):
             _require_scope(user, next(iter(accepted), "instances:read"))
@@ -428,6 +506,7 @@ def api_create_pipeline(body: PipelineIn, request: Request):
     from control_plane.pipelines import (
         PipelineError,
         assert_graph_is_runnable,
+        bind_stage_spend_limits,
         canonical_graph,
         required_scopes_for_graph,
     )
@@ -447,6 +526,19 @@ def api_create_pipeline(body: PipelineIn, request: Request):
     required = required_scopes_for_graph(stages)
     for scope in required:
         _require_scope(user, scope)
+
+    # A stage that launches an instance carries a spending limit, bound as
+    # money into its args, and is estimated at that limit, so the ceiling the
+    # person approves covers everything the pipeline's instances may spend. An
+    # agent must give one; a person in the dashboard may still leave it out.
+    # Binding changes args and estimates, so the graph is hashed after it.
+    try:
+        stages, stage_spend_caps = bind_stage_spend_limits(
+            stages, principal=principal, require_limit=not _is_human(user)
+        )
+        stages, graph_hash = canonical_graph(stages)
+    except PipelineError as exc:
+        return problem_response(status=422, code=exc.code, detail=str(exc))
 
     total_micros = sum(int(s["estimate_micros"]) for s in stages)
     canonical = {"name": body.name, "stages": stages}
@@ -474,6 +566,9 @@ def api_create_pipeline(body: PipelineIn, request: Request):
             ttl_sec=plan_ttl_sec(),
         )
 
+    from control_plane.launch.approval_notice import ask_owner
+
+    ask_owner(plan)
     plan_id = str(plan["plan_id"])
     return {
         "ok": True,
@@ -488,6 +583,8 @@ def api_create_pipeline(body: PipelineIn, request: Request):
                 "on_failure": s["on_failure"],
                 "max_attempts": s["max_attempts"],
                 "estimate_micros": s["estimate_micros"],
+                # The launched instance's limit, its rate and how long it lasts.
+                **({"spend_cap": stage_spend_caps[i]} if i in stage_spend_caps else {}),
             }
             for i, s in enumerate(stages)
         ],

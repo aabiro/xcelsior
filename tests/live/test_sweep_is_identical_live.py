@@ -70,7 +70,8 @@ def sweep() -> dict:
     created = requests.post(
         f"{BASE}/api/v1/image-sweeps",
         headers=auth(),
-        json={"image_id": image_id, "count": SWEEP_SIZE},
+        # Each member stops itself at this limit; the wait below is 15 minutes.
+        json={"image_id": image_id, "count": SWEEP_SIZE, "max_runtime_minutes": 30},
         timeout=60,
     )
     if created.status_code == 402:

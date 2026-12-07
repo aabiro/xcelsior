@@ -6,6 +6,7 @@ import { ExternalLink } from "lucide-react";
 import { FadeIn } from "@/components/ui/motion";
 import { PixelField } from "@/components/ui/pixel-field";
 import { McpConnectCard } from "@/components/dashboard/mcp-connect-card";
+import { PendingApprovalsLink } from "@/components/dashboard/pending-approvals-link";
 import { SITE_ASSETS } from "@/lib/brand-assets";
 import { useLocale } from "@/lib/locale";
 
@@ -52,6 +53,7 @@ export default function McpConnectPage() {
           <p className="mx-auto mb-5 max-w-md text-center text-sm text-text-secondary">
             {t("dash.mcp.subhead")}
           </p>
+          <PendingApprovalsLink className="mb-5" />
         </FadeIn>
 
         <FadeIn delay={0.16} className="w-full">
