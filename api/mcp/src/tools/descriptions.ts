@@ -812,8 +812,9 @@ const DESCRIPTIONS: Record<ToolName, string> = {
     "At zero the platform stops running instances automatically with reason 'low_balance' — work " +
     "is interrupted, not merely billed. If auto-top-up is configured it charges first; check " +
     "get_wallet_balance for that. This projects the *balance*, not the *work*: nothing here " +
-    "estimates when a job will finish, because instances run until stopped. Treat the runway as " +
-    "'how long before it stops if nobody acts', not 'whether the job will make it'.",
+    "estimates when a job will finish. An instance also stops at its own spending limit, which " +
+    "can come first; get_instance_budget says when. Treat the runway as 'how long before it " +
+    "stops if nobody acts', not 'whether the job will make it'.",
 
   estimate_job_cost:
     "Estimate what a GPU job will cost in CAD: hourly rate and projected total for the duration, " +

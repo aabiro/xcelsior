@@ -167,3 +167,44 @@ describe("a plan that adds to an instance's budget", () => {
     expect(api.approveLaunchPlan).toHaveBeenCalledWith("plan-1", 3);
   });
 });
+
+describe("a sweep", () => {
+  const sweep = (overrides: Record<string, unknown>) =>
+    plan({
+      action_type: "create_image_sweep",
+      canonical_spec: { name: "sweep", count: 4, gpu_model: "H100" },
+      ...overrides,
+    });
+
+  it("with a limit, states the most it may spend and the limit of each instance", async () => {
+    api.fetchLaunchPlan.mockResolvedValue(
+      sweep({
+        estimate_micros: 6_000_000,
+        spend_cap: {
+          max_spend_micros: 1_500_000,
+          hourly_burn_micros: 3_000_000,
+          runway_minutes: 30,
+          stop_margin_seconds: 60,
+          members: 4,
+          total_max_spend_micros: 6_000_000,
+        },
+      }),
+    );
+    renderPage();
+
+    expect(await screen.findByText("Maximum authorized")).toBeInTheDocument();
+    expect(screen.getByTestId("plan-sweep-limit")).toHaveTextContent(
+      "Limit $1.50 per instance · 4 instances, up to $6.00",
+    );
+  });
+
+  it("without one, calls its estimate the first hour, not a maximum", async () => {
+    // One hour of each instance; nothing stops them there.
+    api.fetchLaunchPlan.mockResolvedValue(sweep({ estimate_micros: 12_000_000, spend_cap: null }));
+    renderPage();
+
+    expect(await screen.findByText("First-hour GPU estimate")).toBeInTheDocument();
+    expect(screen.queryByText("Maximum authorized")).toBeNull();
+    expect(screen.queryByTestId("plan-sweep-limit")).toBeNull();
+  });
+});

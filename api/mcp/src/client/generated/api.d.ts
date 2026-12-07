@@ -3864,9 +3864,11 @@ export interface components {
          *     Terraform file would be 500 self-approved launches.
          *
          *     The ceilings bound what the credential **authorizes**: each launch reserves
-         *     its plan's estimate (one hour of its burn rate) against the hour and the
-         *     day it was launched in. They do not meter an instance that keeps running;
-         *     the wallet does that, and stops instances when it reaches zero.
+         *     its plan's estimate against the hour and the day it was launched in, and
+         *     raising an instance's limit reserves the increase the same way. A
+         *     credential's launch must carry a spending limit, its estimate is that
+         *     limit, and the instance stops before it is reached, so what is reserved is
+         *     the most it can spend.
          */
         SpendEnvelopeIn: {
             /** Daily Spend Max Micros */

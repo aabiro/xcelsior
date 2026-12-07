@@ -8429,7 +8429,7 @@
           "daily_spend_max_micros"
         ],
         "title": "SpendEnvelopeIn",
-        "description": "Ceilings in integer micros of the account currency.\n\n`daily_spend_max_micros` is required. Without an aggregate ceiling an\nenvelope bounds each launch and nothing else, so `count = 500` in a\nTerraform file would be 500 self-approved launches.\n\nThe ceilings bound what the credential **authorizes**: each launch reserves\nits plan's estimate (one hour of its burn rate) against the hour and the\nday it was launched in. They do not meter an instance that keeps running;\nthe wallet does that, and stops instances when it reaches zero."
+        "description": "Ceilings in integer micros of the account currency.\n\n`daily_spend_max_micros` is required. Without an aggregate ceiling an\nenvelope bounds each launch and nothing else, so `count = 500` in a\nTerraform file would be 500 self-approved launches.\n\nThe ceilings bound what the credential **authorizes**: each launch reserves\nits plan's estimate against the hour and the day it was launched in, and\nraising an instance's limit reserves the increase the same way. A\ncredential's launch must carry a spending limit, its estimate is that\nlimit, and the instance stops before it is reached, so what is reserved is\nthe most it can spend."
       },
       "SshKeyIn": {
         "properties": {
