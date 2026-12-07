@@ -24,6 +24,12 @@ import {
 } from "@/lib/api";
 import { PipelineGraph } from "@/components/pipelines/pipeline-graph";
 import { countryName, regionParts, useSubdivisionNames } from "@/features/serverless/region-names";
+import {
+  CAD_MICROS,
+  formatPlanMicros as formatMicrosIn,
+  planRunway,
+  positiveMicros,
+} from "@/features/launch-plans/plan-money";
 import { useLocale } from "@/lib/locale";
 
 const CAD = new Intl.NumberFormat("en-CA", {
@@ -31,18 +37,6 @@ const CAD = new Intl.NumberFormat("en-CA", {
   currency: "CAD",
   minimumFractionDigits: 2,
 });
-const MICROS_FORMAT: Intl.NumberFormatOptions = {
-  style: "currency",
-  currency: "CAD",
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 6,
-};
-const CAD_MICROS = new Intl.NumberFormat("en-CA", MICROS_FORMAT);
-const CAD_MICROS_FR = new Intl.NumberFormat("fr-CA", MICROS_FORMAT);
-
-function positiveMicros(value: unknown): number | null {
-  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : null;
-}
 
 function displayValue(value: unknown): string {
   if (Array.isArray(value)) return value.join(", ");
@@ -204,22 +198,12 @@ export default function LaunchPlanApprovalPage() {
   // told people they were approving a ceiling that did not exist.
   const isInstanceLaunch = plan.action_type === "create_instance";
   const isExtendSpendCap = plan.action_type === "extend_spend_cap";
-  const planMoney = locale === "fr" ? CAD_MICROS_FR : CAD_MICROS;
-  const formatPlanMicros = (micros: number) => planMoney.format(micros / 1_000_000);
+  const formatPlanMicros = (micros: number) => formatMicrosIn(micros, locale);
   const estimateMicros = Number(plan.estimate_micros || 0);
   const spendCap = plan.spend_cap ?? null;
   const capMicros = positiveMicros(spendCap?.max_spend_micros) ?? positiveMicros(spec.max_spend_micros);
-  const runwayMinutes = spendCap?.runway_minutes;
-  const hourlyBurnMicros = positiveMicros(spendCap?.hourly_burn_micros);
-  const runwayLine =
-    typeof runwayMinutes === "number" && Number.isFinite(runwayMinutes) && hourlyBurnMicros
-      ? t("dash.launch_plan.spend_limit_runway", {
-          minutes: new Intl.NumberFormat(locale === "fr" ? "fr-CA" : "en-CA", {
-            maximumFractionDigits: runwayMinutes < 10 ? 1 : 0,
-          }).format(runwayMinutes),
-          rate: formatPlanMicros(hourlyBurnMicros),
-        })
-      : null;
+  const runway = planRunway(spendCap, locale);
+  const runwayLine = runway ? t("dash.launch_plan.spend_limit_runway", runway) : null;
   const extendJobId =
     typeof spec.job_id === "string" && spec.job_id ? spec.job_id : (plan.job_id ?? "");
   const extendInstanceName = typeof spec.instance_name === "string" ? spec.instance_name : "";
@@ -276,6 +260,7 @@ export default function LaunchPlanApprovalPage() {
             <p className="mt-1 text-2xl font-semibold">{formatPlanMicros(capMicros)}</p>
             {runwayLine && <p className="mt-1 text-sm text-text-secondary">{runwayLine}</p>}
             <p className="mt-2 text-sm text-text-secondary">{t("dash.launch_plan.spend_limit_stops")}</p>
+            <p className="mt-1 text-sm text-text-secondary">{t("dash.launch_plan.spend_limit_volumes")}</p>
           </div>
         ) : (
           <div

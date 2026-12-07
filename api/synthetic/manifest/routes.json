@@ -1142,6 +1142,12 @@
    "params": true
   },
   {
+   "path": "/api/v1/launch-plans",
+   "kind": "user",
+   "module": "action_plans",
+   "params": false
+  },
+  {
    "path": "/api/v1/launch-plans/{plan_id}",
    "kind": "user",
    "module": "action_plans",

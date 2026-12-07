@@ -19,7 +19,7 @@ extend its own budget that way.
 from __future__ import annotations
 
 import math
-from typing import Any
+from typing import Any, LiteralString
 
 #: How early the control loop stops an instance, in seconds of its burn. The
 #: loop runs every 30 seconds and a stop takes time to land on the host; one
@@ -36,6 +36,53 @@ MAX_SPEND_MICROS = 1_000_000 * 1_000_000
 
 #: The action type of a plan that raises an instance's limit.
 EXTEND_ACTION = "extend_spend_cap"
+
+#: How long a budget's wallet hold outlives the time the budget can run, for
+#: the wait in the queue before the instance starts. While the instance runs,
+#: the control loop keeps the hold equal to what is left and pushes its expiry
+#: out, so the money the person approved stays reserved until it is spent or
+#: the instance ends.
+HOLD_QUEUE_ALLOWANCE_SECONDS = 3600
+
+
+def hold_seconds(budget_micros: int, hourly_burn_micros: int) -> int:
+    """How long a hold for ``budget_micros`` must last: its runway plus the queue wait."""
+    runway = runway_seconds(budget_micros, hourly_burn_micros) or 0.0
+    runway = min(runway, MAX_RUNTIME_MINUTES * 60)
+    return int(math.ceil(runway)) + HOLD_QUEUE_ALLOWANCE_SECONDS
+
+
+def funding_floor_sql(job: LiteralString) -> LiteralString:
+    """The least hold that funds a queued job, as SQL over the jobs alias ``job``.
+
+    A job without a spending limit holds one hour of its service-tier quote. A
+    job with one holds what is left of its budget, which can be less than an
+    hour (a ten-minute limit holds ten minutes, not an hour), so any live hold
+    the funding path made for it counts. The amount is decided where the hold
+    is created; this is the one place the queue and the scheduler read it.
+    """
+    if job not in {"j", "paid"}:
+        raise ValueError("unsupported jobs alias")
+    return (
+        f"(CASE WHEN {job}.spec->'launch_spec'->>'max_spend_micros' IS NOT NULL THEN 1 "
+        f"ELSE ({job}.spec->'service_tier_quote'->>'total_rate_micros')::bigint END)"
+    )
+
+
+def funding_floor(job_spec: dict[str, Any] | None, uncapped_micros: int) -> int:
+    """The least hold that funds a job, read from its spec: :func:`funding_floor_sql` in Python.
+
+    The placement recheck runs under the job lock and has the spec in hand, so
+    it asks here; the queue and the scheduler's claim ask the SQL. Both say the
+    same thing: any live hold for a job with a spending limit, else
+    ``uncapped_micros`` (one hour of its tier).
+    """
+    return 1 if launch_cap_of(job_spec) is not None else int(uncapped_micros)
+
+
+def budget_left(cap_micros: int, extensions_micros: int, spent_micros: int) -> int:
+    """What a capped instance may still spend."""
+    return max(0, int(cap_micros) + int(extensions_micros) - int(spent_micros))
 
 
 def micros_for_seconds(hourly_burn_micros: int, seconds: float) -> int:

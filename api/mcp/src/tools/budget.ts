@@ -24,6 +24,8 @@ import {
   runwayPhrase,
   tellTheUser,
 } from "../lib/spend-cap.js";
+import { promptWithExpiry, type PreparedPreview, type ToolResult } from "../lib/launch-preview.js";
+import { presentPreview } from "../lib/approval-prompt.js";
 import { scopeDenial } from "../auth/denial.js";
 import type { AuthUser } from "../auth/bearer.js";
 
@@ -161,7 +163,7 @@ export function registerBudgetTools(
       }).passthrough(),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     },
-    async ({ job_id, add_minutes, add_spend_cad, confirm, plan_id, idempotency_key }) => {
+    async ({ job_id, add_minutes, add_spend_cad, confirm, plan_id, idempotency_key }, extra) => {
       const denied = scopeDenied("extend_instance_budget", user);
       if (denied) return denied;
       const retry = idempotency_key ? "idempotent" as const : "none" as const;
@@ -188,7 +190,14 @@ export function registerBudgetTools(
             choice.kind === "minutes" ? { add_minutes: choice.minutes } : { add_micros: choice.micros },
             { idempotencyKey: idempotency_key, retry },
           );
-          return describeExtensionPreview(job_id, plan, choice.kind === "minutes" ? choice.minutes : null);
+          const described = describeExtensionPreview(
+            job_id,
+            plan,
+            choice.kind === "minutes" ? choice.minutes : null,
+          );
+          return "done" in described
+            ? described.done
+            : presentPreview(described.preview, { server, extra, client });
         } catch (e) {
           const problem: Record<string, unknown> = { preview: true, ...apiProblem(e), job_id };
           const message = problem.code === "instance_not_capped"
@@ -231,12 +240,15 @@ export function registerBudgetTools(
   );
 }
 
-/** The extension preview, with the same facts a launch preview states. */
+/**
+ * The extension preview, with the same facts a launch preview states. `done`
+ * when a person's click already applied it, so there is nothing to approve.
+ */
 function describeExtensionPreview(
   jobId: string,
   plan: Record<string, unknown>,
   requestedMinutes: number | null,
-) {
+): { done: ToolResult } | { preview: PreparedPreview } {
   const addMicros = numberOrNull(plan.add_micros);
   const hourly = numberOrNull(plan.hourly_burn_micros);
   // The server's estimate at the instance's current rate; what was asked for
@@ -249,11 +261,13 @@ function describeExtensionPreview(
 
   if (plan.applied === true) {
     const status = (plan.spend_cap ?? {}) as Record<string, unknown>;
-    return structuredResult(
-      { ...plan, preview: false },
-      `Raised the spending limit on instance ${jobId}${amount ? ` by ${amount}` : ""}. ` +
-        describeBudget(jobId, { capped: true, ...status }),
-    );
+    return {
+      done: structuredResult(
+        { ...plan, preview: false },
+        `Raised the spending limit on instance ${jobId}${amount ? ` by ${amount}` : ""}. ` +
+          describeBudget(jobId, { capped: true, ...status }),
+      ),
+    };
   }
 
   const approval = planApproval(plan);
@@ -284,5 +298,10 @@ function describeExtensionPreview(
     approval_url: approval.approvalUrl,
     message: lines.join("\n"),
   };
-  return structuredResult(result, result.message);
+  const prompt = promptWithExpiry(
+    `Approve raising the spending limit on instance ${jobId}${amount ? ` by ${amount}` : ""}` +
+      `${runway ? ` (${runway})` : ""} in Xcelsior. It still stops itself at the new limit.`,
+    approval,
+  );
+  return { preview: { result, approval, prompt } };
 }

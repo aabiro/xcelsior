@@ -720,6 +720,10 @@ services:
       # the directory-reviewed surface does not change without a decision.
       XCELSIOR_MCP_COMPANY_KNOWLEDGE: ${XCELSIOR_MCP_COMPANY_KNOWLEDGE:-0}
       XCELSIOR_DOCS_URL: ${XCELSIOR_DOCS_URL:-https://docs.xcelsior.ca}
+      # The dashboard origin the MCP server builds approval links on
+      # (api/mcp/src/config.ts siteUrl). Unmapped, a staging MCP sent people to
+      # approve plans on the production dashboard, where they do not exist.
+      XCELSIOR_PUBLIC_URL: ${XCELSIOR_PUBLIC_URL:-https://xcelsior.ca}
       # Optional metadata-only MCP analytics. Prefer the dedicated name; the
       # existing browser project key/host keep both surfaces in one project.
       XCELSIOR_MCP_POSTHOG_PROJECT_API_KEY: ${XCELSIOR_MCP_POSTHOG_PROJECT_API_KEY:-${POSTHOG_PROJECT_API_KEY:-${NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN:-}}}

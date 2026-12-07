@@ -895,6 +895,10 @@
     "class": "covered",
     "notes": "MCP server calls this path"
   },
+  "GET /api/v1/launch-plans": {
+    "class": "internal",
+    "notes": "The dashboard's list of plans, so a person sees every plan waiting for their approval. An agent follows the plans it prepared one at a time (get_mcp_action_status); a list tool would show it plans other agents and people prepared in the workspace."
+  },
   "GET /api/v1/launch-plans/{plan_id}": {
     "class": "covered",
     "notes": "MCP server calls this path"

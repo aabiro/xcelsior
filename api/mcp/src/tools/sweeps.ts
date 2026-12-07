@@ -7,6 +7,8 @@ import { TOOL_SCOPES, userHasScope, describeScopeRequirement } from "../auth/sco
 import { structuredResult } from "../lib/format.js";
 import { notOnThisAccount, readPreviewTarget } from "../lib/preview-target.js";
 import { formatApiError } from "../client/errors.js";
+import { describeSweepPreview, limitInputs, requireLimit } from "../lib/launch-preview.js";
+import { presentPreview, type ToolExtra } from "../lib/approval-prompt.js";
 
 /**
  * P7's image sweep, as two tools.
@@ -22,6 +24,10 @@ import { formatApiError } from "../client/errors.js";
  * `confirm:true` it executes that approved plan. The member count lives inside
  * the plan's approved arguments and is bound by its hash, so an approval for
  * three members cannot be spent on sixty-four.
+ *
+ * Every member stops at a spending limit: the preview needs `max_minutes` or
+ * `max_spend_cad`, which applies to each instance, and the plan's estimate is
+ * the member count times it.
  */
 export function registerSweepTools(
   server: McpServer,
@@ -48,6 +54,9 @@ export function registerSweepTools(
         gpu_model: z.string().max(64).optional(),
         command: z.string().max(4000).optional(),
         interactive: z.boolean().default(true),
+        // Per member. Required on the preview, enforced in the handler: the
+        // execute call carries only plan_id, and the plan holds the limit.
+        ...limitInputs("each instance"),
         confirm: z.boolean().default(false),
         plan_id: z
           .string()
@@ -63,20 +72,26 @@ export function registerSweepTools(
           plan_id: z.string().optional(),
           members: z.number().optional(),
           estimate_cad: z.number().optional(),
-          approval_url: z.string().optional(),
+          estimate_micros: z.number().optional(),
+          // Null when the site origin is unknown; `optional()` alone rejected it.
+          approval_url: z.string().nullable().optional(),
+          expires_at: z.string().nullable().optional(),
+          spend_cap: z.record(z.string(), z.unknown()).nullable().optional(),
           approval_required: z.boolean().optional(),
           message: z.string().optional(),
         })
         .passthrough(),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
     },
-    async (args: Record<string, unknown>) => {
+    async (args: Record<string, unknown>, extra?: ToolExtra) => {
       if (!userHasScope(user?.scopes, TOOL_SCOPES.create_image_sweep)) {
         return denied("create_image_sweep");
       }
-      const { confirm, plan_id, ...payload } = args as {
+      const { confirm, plan_id, max_minutes, max_spend_cad, ...payload } = args as {
         confirm?: boolean;
         plan_id?: string;
+        max_minutes?: number;
+        max_spend_cad?: number;
         [k: string]: unknown;
       };
       try {
@@ -84,23 +99,17 @@ export function registerSweepTools(
         // conditions matter — `confirm:true` with no plan is a caller trying to
         // skip approval, and it gets a plan rather than a launch.
         if (!confirm || !plan_id) {
+          // Before any API call: up to sixty-four instances, each of which
+          // stops at this limit.
+          const limit = requireLimit(max_minutes, max_spend_cad, { perInstance: true });
+          if (!limit.ok) return limit.result;
           const plan = await client.post<Record<string, unknown>>(
             "/api/v1/image-sweeps",
-            payload,
+            { ...payload, ...limit.fields },
           );
-          return structuredResult(
-            {
-              ...plan,
-              approval_required: true,
-              message:
-                Boolean(confirm) && !plan_id
-                  ? "Approval is required. Approve this prepared plan, then call " +
-                    "create_image_sweep with confirm:true and plan_id."
-                  : `Quoted ${plan.members ?? payload.count} members at about ` +
-                    `${plan.estimate_cad ?? "?"} CAD. Nothing has launched. Approve the ` +
-                    "plan, then call again with confirm:true and plan_id.",
-            },
-            "Sweep plan prepared — approval required before anything launches.",
+          return presentPreview(
+            describeSweepPreview(plan, { imageId: payload.image_id, count: payload.count }),
+            { server, extra, client },
           );
         }
         const data = await client.post<Record<string, unknown>>(

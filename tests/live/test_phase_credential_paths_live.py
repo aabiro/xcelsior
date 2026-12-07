@@ -192,7 +192,14 @@ def test_p4_an_unapproved_pipeline_will_not_run():
             # action types: the union-of-scopes rule only has anything to say
             # when the stages do not require the same scope.
             "stages": [
-                {"name": "train", "action_type": "create_instance", "estimate_micros": 0},
+                {
+                    "name": "train",
+                    "action_type": "create_instance",
+                    # An agent's launching stage must carry a limit, and the
+                    # server makes that limit the stage's estimate.
+                    "args": {"gpu_model": "RTX 4090", "max_runtime_minutes": 10},
+                    "estimate_micros": 0,
+                },
                 {
                     "name": "serve",
                     "action_type": "create_serverless_endpoint",

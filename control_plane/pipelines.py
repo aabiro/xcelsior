@@ -106,14 +106,16 @@ def canonical_graph(stages: Iterable[dict]) -> tuple[list[dict], str]:
         max_attempts = int(stage.get("max_attempts") or 1)
         if max_attempts < 1:
             raise PipelineError("invalid_max_attempts", "max_attempts must be at least 1")
-        normalised.append({
-            "name": name,
-            "action_type": action_type,
-            "on_failure": on_failure,
-            "max_attempts": max_attempts,
-            "args": stage.get("args") or {},
-            "estimate_micros": int(stage.get("estimate_micros") or 0),
-        })
+        normalised.append(
+            {
+                "name": name,
+                "action_type": action_type,
+                "on_failure": on_failure,
+                "max_attempts": max_attempts,
+                "args": stage.get("args") or {},
+                "estimate_micros": int(stage.get("estimate_micros") or 0),
+            }
+        )
     if not normalised:
         raise PipelineError("empty_graph", "a pipeline needs at least one stage")
 
@@ -137,8 +139,14 @@ def materialise_stages(conn, plan_id: str, tenant_id: str, stages: list[dict]) -
                VALUES (%s, %s, %s, %s, %s, 'pending', %s, %s, %s)
                ON CONFLICT (plan_id, stage_index) DO NOTHING""",
             (
-                plan_id, index, tenant_id, stage["name"], stage["action_type"],
-                stage["on_failure"], stage["max_attempts"], stage["estimate_micros"],
+                plan_id,
+                index,
+                tenant_id,
+                stage["name"],
+                stage["action_type"],
+                stage["on_failure"],
+                stage["max_attempts"],
+                stage["estimate_micros"],
             ),
         )
         written += cur.rowcount or 0
@@ -165,9 +173,14 @@ def claim_next_stage(conn, plan_id: str) -> dict | None:
     if not row:
         return None
     stage = {
-        "stage_index": row[0], "name": row[1], "action_type": row[2],
-        "on_failure": row[3], "max_attempts": row[4], "attempt_count": row[5],
-        "estimate_micros": row[6], "tenant_id": row[7],
+        "stage_index": row[0],
+        "name": row[1],
+        "action_type": row[2],
+        "on_failure": row[3],
+        "max_attempts": row[4],
+        "attempt_count": row[5],
+        "estimate_micros": row[6],
+        "tenant_id": row[7],
     }
     conn.execute(
         """UPDATE pipeline_stages
@@ -349,12 +362,13 @@ def run_pipeline(
             over_budget = would_exceed_ceiling(conn, plan_id, stage, approved_micros)
             if over_budget:
                 finish_stage(
-                    conn, plan_id, stage["stage_index"],
-                    state="skipped", failure_code="budget_exceeded",
+                    conn,
+                    plan_id,
+                    stage["stage_index"],
+                    state="skipped",
+                    failure_code="budget_exceeded",
                 )
-                halt_remaining(
-                    conn, plan_id, stage["stage_index"], "budget_exceeded"
-                )
+                halt_remaining(conn, plan_id, stage["stage_index"], "budget_exceeded")
         if over_budget:
             break
 
@@ -382,14 +396,19 @@ def run_pipeline(
             # inside a bounded pipeline.
             with control_plane_transaction() as conn:
                 requeue_stage_for_retry(
-                    conn, plan_id, stage["stage_index"],
-                    failure_code=failure_code, spent_micros=spent,
+                    conn,
+                    plan_id,
+                    stage["stage_index"],
+                    failure_code=failure_code,
+                    spent_micros=spent,
                 )
             continue
 
         with control_plane_transaction() as conn:
             finish_stage(
-                conn, plan_id, stage["stage_index"],
+                conn,
+                plan_id,
+                stage["stage_index"],
                 state="succeeded" if ok else "failed",
                 result_ref=outcome.get("result_ref"),
                 failure_code=failure_code,
@@ -459,3 +478,117 @@ def assert_graph_is_runnable(stages: Iterable[dict]) -> None:
             f"no executor for {unknown}; a pipeline that cannot run its own "
             f"stages should not be approvable. Known: {sorted(known)}",
         )
+
+
+# ── Spending limits on stages that launch an instance ───────────────
+
+#: Stage action types that launch an instance. Such a stage's instance stops at
+#: a spending limit like any other launch, so the limit is bound into the stage
+#: (and so into the graph the person approves), and the stage's estimate *is*
+#: that limit: the pipeline's ceiling then covers everything its instances may
+#: spend. Mirrored by `LAUNCHING_STAGE_ACTIONS` in `api/mcp/src/lib/spend-cap.ts`.
+INSTANCE_LAUNCHING_ACTIONS = frozenset({"create_instance"})
+
+
+def _stage_label(index: int, stage: dict) -> str:
+    return f"stage {index} ({stage.get('name')!r})"
+
+
+def _limit_value(args: dict, key: str, upper: int, label: str) -> int | None:
+    """A limit from a stage's args: absent, or a positive integer within bounds."""
+    raw = args.get(key)
+    if raw is None:
+        return None
+    if not isinstance(raw, int) or isinstance(raw, bool) or not 1 <= raw <= upper:
+        raise PipelineError(
+            "spend_limit_invalid",
+            f"{label}: {key} must be an integer from 1 to {upper}",
+        )
+    return raw
+
+
+def bind_stage_spend_limits(
+    stages: list[dict], *, principal, require_limit: bool
+) -> tuple[list[dict], dict[int, dict]]:
+    """Bind each instance-launching stage's spending limit, as money, into its args.
+
+    A stage states its limit in ``args`` the way a launch request does:
+    ``max_spend_micros``, or ``max_runtime_minutes`` that the launch service
+    turns into money at the quoted rate. The stage is priced exactly as a launch
+    plan would price it (:func:`control_plane.launch.service.quote`, which
+    writes nothing), so a limit too small to do any work is refused here rather
+    than after someone approves it. The args keep only ``max_spend_micros``: the
+    approval binds the amount, not the minutes, and when a stage executor is
+    wired those args are the launch request, which ``canonicalize`` puts into
+    the instance's launch spec for the control loop to enforce.
+
+    The stage's estimate becomes the limit. A caller that stated a different
+    estimate is refused rather than corrected, because a number an agent showed
+    a person must not be swapped for another one silently.
+
+    ``require_limit`` is true for an agent's credential: an agent's launch
+    states its limit, as ``POST /api/v1/launch-plans`` requires. A person in the
+    dashboard may still quote a launching stage without one.
+
+    Returns the stages and, by index, the ``spend_cap`` description of each
+    bound limit (rate and runway) for the response; the description is not
+    part of the graph.
+    """
+    from control_plane.launch import spend_cap
+    from control_plane.launch.service import quote
+
+    bound: list[dict] = []
+    described: dict[int, dict] = {}
+    for index, stage in enumerate(stages):
+        if stage.get("action_type") not in INSTANCE_LAUNCHING_ACTIONS:
+            bound.append(stage)
+            continue
+        label = _stage_label(index, stage)
+        args = dict(stage.get("args") or {})
+        money = _limit_value(args, "max_spend_micros", spend_cap.MAX_SPEND_MICROS, label)
+        minutes = _limit_value(args, "max_runtime_minutes", spend_cap.MAX_RUNTIME_MINUTES, label)
+        if money is not None and minutes is not None:
+            raise PipelineError(
+                "spend_limit_conflict",
+                f"{label}: give args.max_spend_micros or args.max_runtime_minutes, not both",
+            )
+        if money is None and minutes is None:
+            if require_limit:
+                raise PipelineError(
+                    "spend_limit_required",
+                    f"{label} launches an instance, and an agent's launch needs a spending "
+                    "limit: give args.max_runtime_minutes or args.max_spend_micros",
+                )
+            bound.append(stage)
+            continue
+
+        priced = quote(args, principal=principal)
+        if not priced.get("ok"):
+            problems = list(priced.get("problems") or [])
+            first = str((problems[0] if problems else {}).get("code") or "")
+            details = "; ".join(
+                f"{p.get('code')}: {p.get('detail')}" for p in problems if isinstance(p, dict)
+            )
+            raise PipelineError(
+                first if first.startswith("spend_cap_") else "stage_not_priceable",
+                f"{label} cannot be priced, so its limit cannot be bound: {details}",
+            )
+        description = dict(priced.get("spend_cap") or {})
+        cap = int(description.get("max_spend_micros") or 0)
+        if cap <= 0:
+            raise PipelineError(
+                "stage_not_priceable",
+                f"{label}: the launch has no hourly rate, so its limit cannot be bound",
+            )
+        stated = int(stage.get("estimate_micros") or 0)
+        if stated and stated != cap:
+            raise PipelineError(
+                "stage_estimate_is_not_its_limit",
+                f"{label} estimates {stated} micros, but its spending limit is {cap}. A stage "
+                "that launches an instance is estimated at its limit; leave estimate_micros out.",
+            )
+        args.pop("max_runtime_minutes", None)
+        args["max_spend_micros"] = cap
+        bound.append({**stage, "args": args, "estimate_micros": cap})
+        described[index] = description
+    return bound, described

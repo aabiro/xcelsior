@@ -15,10 +15,35 @@ atomically with its effects.
 from __future__ import annotations
 
 import uuid
-from typing import Any
+from collections.abc import Sequence
+from typing import Any, LiteralString
 
 from psycopg import Connection
 from psycopg.types.json import Jsonb
+
+#: A plan waiting for a person: it needs a human approval, nobody has decided
+#: it, and it has not expired. One expression, so the list's ``pending`` filter
+#: and the ``needs_person`` mark on every row cannot disagree.
+NEEDS_PERSON_SQL: LiteralString = (
+    "(approval_mode = 'human' AND status IN ('quoted', 'awaiting_approval')"
+    " AND expires_at > clock_timestamp())"
+)
+
+#: A plan whose time ran out while it was still open. Expiry is written lazily,
+#: when someone next acts on the plan, so the stored status can still read
+#: ``quoted`` or ``approved``; this is what a reader should say instead.
+LAPSED_SQL: LiteralString = (
+    "(status IN ('quoted', 'awaiting_approval', 'approved') AND expires_at <= clock_timestamp())"
+)
+
+# What a list row needs. Not `*`: the idempotent response and approval session
+# have no business in a list, and the canonical args are read only to name the
+# plan and state its limit.
+_LIST_COLUMNS: LiteralString = (
+    "plan_id, action_type, status, approval_mode, estimate_micros, currency,"
+    " pricing_version, canonical_args, required_scopes, job_id, created_at,"
+    " expires_at, approved_at, revoked_at, consumed_at"
+)
 
 
 def _row_to_dict(cur: Any) -> dict[str, Any] | None:
@@ -102,10 +127,51 @@ def get_plan(conn: Connection, plan_id: str) -> dict[str, Any] | None:
 
 def get_plan_for_update(conn: Connection, plan_id: str) -> dict[str, Any] | None:
     """Row-locked read for execute/approve — serializes concurrent callers."""
-    cur = conn.execute(
-        "SELECT * FROM action_plans WHERE plan_id = %s FOR UPDATE", (plan_id,)
-    )
+    cur = conn.execute("SELECT * FROM action_plans WHERE plan_id = %s FOR UPDATE", (plan_id,))
     return _row_to_dict(cur)
+
+
+def list_tenant_plans(
+    conn: Connection,
+    tenant_id: str,
+    *,
+    limit: int,
+    waiting_for_person: bool = False,
+    readable_scopes: Sequence[str] | None = None,
+    unscoped_readable: bool = True,
+) -> list[dict[str, Any]]:
+    """One tenant's plans, newest first, each marked ``needs_person`` and ``lapsed``.
+
+    ``waiting_for_person`` keeps only the plans :data:`NEEDS_PERSON_SQL`
+    describes. ``readable_scopes``, when given, keeps only the plans whose
+    required scopes overlap it, and a plan that requires no scope only when
+    ``unscoped_readable``: the route uses it to list what a scoped credential
+    could read one plan at a time, and nothing more.
+    """
+    where: list[LiteralString] = ["tenant_id = %s"]
+    params: list[Any] = [tenant_id]
+    if waiting_for_person:
+        where.append(NEEDS_PERSON_SQL)
+    if readable_scopes is not None:
+        where.append("(required_scopes && %s::text[] OR (cardinality(required_scopes) = 0 AND %s))")
+        params += [sorted(set(readable_scopes)), bool(unscoped_readable)]
+    params.append(int(limit))
+    # Every piece is a LiteralString constant of this module (the type checker
+    # holds that); the caller's values travel only as parameters.
+    query: LiteralString = (
+        "SELECT "
+        + _LIST_COLUMNS
+        + ", "
+        + NEEDS_PERSON_SQL
+        + " AS needs_person, "
+        + LAPSED_SQL
+        + " AS lapsed FROM action_plans WHERE "
+        + " AND ".join(where)
+        + " ORDER BY created_at DESC, plan_id DESC LIMIT %s"
+    )
+    cur = conn.execute(query, params)
+    cols = [c.name for c in cur.description or ()]
+    return [dict(row) if isinstance(row, dict) else dict(zip(cols, row)) for row in cur.fetchall()]
 
 
 def is_expired(plan: dict[str, Any], *, now: Any = None) -> bool:

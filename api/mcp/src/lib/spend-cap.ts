@@ -25,8 +25,19 @@ export const MAX_SPEND_CAD = 1_000_000;
 
 const MICROS_PER_CAD = 1_000_000;
 
+/**
+ * Pipeline stage action types that launch an instance, and so must carry a
+ * spending limit (control_plane/pipelines.py `INSTANCE_LAUNCHING_ACTIONS`).
+ */
+export const LAUNCHING_STAGE_ACTIONS: ReadonlySet<string> = new Set(["create_instance"]);
+
 /** Plan states in which nobody needs to approve anything any more. */
 const APPROVED_STATES = new Set(["approved", "executing", "succeeded"]);
+
+/** Whether a plan in `state` has been approved (or has run since). */
+export function isApprovedState(state: unknown): boolean {
+  return APPROVED_STATES.has(String(state ?? ""));
+}
 
 export function cadToMicros(cad: number): number {
   return Math.round(cad * MICROS_PER_CAD);
@@ -126,6 +137,8 @@ export interface PlanApproval {
   needsApproval: boolean;
   approvalUrl: string | null;
   expiry: Expiry | null;
+  /** When the plan expires, in epoch milliseconds, or null when unknown. */
+  expiresAtMs: number | null;
   /** The approval and expiry sentences, ready to show. */
   lines: string[];
 }
@@ -135,6 +148,8 @@ export function planApproval(plan: Record<string, unknown>): PlanApproval {
   const needsApproval = approvalRequired(plan);
   const approvalUrl = absoluteUrl(plan.approval_url);
   const expiry = describeExpiry(plan.expires_at);
+  const parsedExpiry = typeof plan.expires_at === "string" ? Date.parse(plan.expires_at) : NaN;
+  const expiresAtMs = Number.isNaN(parsedExpiry) ? null : parsedExpiry;
   const when = expiry ? `${expiry.stamp}${expiry.relative ? ` (${expiry.relative})` : ""}` : "";
   const lines: string[] = [];
   if (needsApproval) {
@@ -158,7 +173,7 @@ export function planApproval(plan: Record<string, unknown>): PlanApproval {
     );
     if (expiry) lines.push(`The plan expires at ${when}; use it before then.`);
   }
-  return { planId, needsApproval, approvalUrl, expiry, lines };
+  return { planId, needsApproval, approvalUrl, expiry, expiresAtMs, lines };
 }
 
 /**

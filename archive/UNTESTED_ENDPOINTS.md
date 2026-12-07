@@ -2,7 +2,7 @@
 
 _Regenerated 2026-12-06 by `scripts/regenerate_untested_endpoints.py`: a route/CLI command counts as covered when **either** its path (prefix before `{…}`) **or** its handler function name appears anywhere under `tests/`._ CLI commands require a `test_cmd_*` smoke test in `tests/test_cli*.py`._
 
-**12 of 602 routes (1%)** and **0 of 46 CLI commands** (0%) have no test signal.
+**12 of 605 routes (1%)** and **0 of 46 CLI commands** (0%) have no test signal.
 
 Workflow per item: write a `TestClient` (or CLI) test → if it works, tick the box; if it 500s/throws, fix-or-delete then tick. Caveat: a few may be exercised transitively; confirm with the test.
 
@@ -18,6 +18,7 @@ Workflow per item: write a `TestClient` (or CLI) test → if it works, tick the 
 
 ### `routes/action_plans.py` (0 untested)
 - [x] `POST /api/v1/launch-plans` — `api_create_launch_plan`
+- [x] `GET /api/v1/launch-plans` — `api_list_launch_plans`
 - [x] `POST /api/v1/launch-plans/quote` — `api_quote_launch_plan`
 - [x] `GET /api/v1/launch-plans/{plan_id}` — `api_get_launch_plan`
 - [x] `POST /api/v1/launch-plans/{plan_id}/approve` — `api_approve_launch_plan`
@@ -301,6 +302,8 @@ Workflow per item: write a `TestClient` (or CLI) test → if it works, tick the 
 - [x] `GET /api/v1/instances/{job_id}/receipt` — `api_v1_instance_receipt`
 - [x] `POST /api/v1/instances/{job_id}/reconcile` — `api_v1_instance_reconcile`
 - [x] `POST /api/v1/instances/{job_id}/retry` — `api_v1_instance_retry`
+- [x] `GET /api/v1/instances/{job_id}/spend-cap` — `api_v1_instance_spend_cap`
+- [x] `POST /api/v1/instances/{job_id}/spend-cap/extend` — `api_v1_instance_spend_cap_extend`
 - [x] `GET /api/v1/instances/{job_id}/timeline` — `api_v1_instance_timeline`
 - [x] `GET /api/v1/mcp/activation-funnel` — `api_v1_mcp_activation_funnel`
 - [x] `POST /api/v1/mcp/tool-audit` — `api_v1_mcp_tool_audit`

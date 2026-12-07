@@ -11,7 +11,9 @@ The rules held here:
   uncapped spec hashes exactly as it did before limits existed;
 - minutes become money at the quoted rate, and the plan's estimate *is* the
   limit, so the approval page shows the number the person was told;
-- the launch holds the whole limit (at least the hour admission requires);
+- the launch holds exactly the limit, even under an hour, and the scheduler
+  counts that as funded; while it runs the hold is kept equal to what is left;
+- anything a slow host bills past the limit is given back to the wallet;
 - a rate rise beyond tolerance still produces a replacement plan, though the
   capped estimate itself never moves;
 - the 30-second control loop stops a running instance while a margin of its
@@ -192,9 +194,9 @@ def test_execute_holds_the_whole_limit_and_admits_it(scratch):
         launch_spec = conn.execute(
             "SELECT spec->'launch_spec' FROM jobs WHERE job_id=%s", (job_id,)
         ).fetchone()[0]
-    # Admission funds at least one hour of the tier quote; a ten-minute limit
-    # holds the hour, and a limit above an hour holds the whole limit.
-    assert int(held) == max(cap, out["estimate"]["hourly_burn_micros"])
+    # One number: the ten-minute limit the person was told, not an hour.
+    assert cap < out["estimate"]["hourly_burn_micros"]
+    assert int(held) == cap
     assert launch_spec["max_spend_micros"] == cap
 
 
@@ -453,3 +455,217 @@ def test_a_retried_add_budget_click_adds_the_amount_once(scratch):
         from control_plane.launch.spend_cap_plans import instance_status
 
         assert instance_status(native["job_id"])["cap_micros"] == 750_000
+
+
+# ── The hold is the limit, kept equal to what is left ───────────────────
+
+
+def test_the_scheduler_counts_a_hold_under_an_hour_as_funding_a_capped_job(scratch):
+    from control_plane.scheduler import fairness
+
+    p = _funded(scratch, "cap-floor")
+    out = preview(_launch(max_runtime_minutes=10), principal=p)
+    pid = out["plan_id"]
+    scratch["plans"].append(pid)
+    approve(pid, principal=p, is_human=True)
+    job_id = execute(pid, principal=p)["job"]["job_id"]
+    scratch["jobs"].append(job_id)
+    with _pool.connection() as conn:
+        funded = conn.execute(
+            f"SELECT {fairness._FUNDED_SQL} FROM jobs j WHERE j.job_id=%s", (job_id,)
+        ).fetchone()[0]
+    assert funded is True, "a ten-minute hold funds a ten-minute job"
+
+    # The placement recheck under the job lock agrees. It once demanded an hour
+    # of the tier, so a ten-minute launch was queued and never placed.
+    from control_plane.scheduler import reservation
+
+    with _pool.connection() as conn:
+        spec, owner = conn.execute(
+            "SELECT spec, owner_id FROM jobs WHERE job_id=%s", (job_id,)
+        ).fetchone()
+        held = conn.execute(
+            "SELECT max(amount_micros) FROM wallet_holds WHERE job_id=%s AND status='held'",
+            (job_id,),
+        ).fetchone()[0]
+        quote = spec["service_tier_quote"]
+        assert held < int(quote["total_rate_micros"]), "the hold is under an hour"
+        reservation._require_paid_scope(
+            conn,
+            job_id=job_id,
+            owner=owner or spec.get("owner"),
+            quote=quote,
+            num_gpus=int(quote["num_gpus"]),
+            host_exclusive=bool(quote.get("host_exclusive")),
+            exclusive_gpu=False,
+            capabilities={"gpu_uuid_binding": True, "dedicated_host": True},
+            job_spec=spec,
+        )
+        with pytest.raises(reservation.JobNotSchedulable):
+            # Without the limit in the spec, the same hold is an hour short.
+            reservation._require_paid_scope(
+                conn,
+                job_id=job_id,
+                owner=owner or spec.get("owner"),
+                quote=quote,
+                num_gpus=int(quote["num_gpus"]),
+                host_exclusive=bool(quote.get("host_exclusive")),
+                exclusive_gpu=False,
+                capabilities={"gpu_uuid_binding": True, "dedicated_host": True},
+                job_spec={},
+            )
+
+
+def test_an_uncapped_job_still_needs_an_hour_of_funding():
+    assert "total_rate_micros" in spend_cap.funding_floor_sql("j")
+    assert "max_spend_micros" in spend_cap.funding_floor_sql("paid")
+    with pytest.raises(ValueError):
+        spend_cap.funding_floor_sql("x")  # type: ignore[arg-type]
+
+
+def test_a_hold_lasts_as_long_as_its_budget_can_run():
+    # 3.6/h for 3,600,000 micros is one hour of runway, plus the queue wait.
+    assert spend_cap.hold_seconds(3_600_000, 3_600_000) == (
+        3600 + spend_cap.HOLD_QUEUE_ALLOWANCE_SECONDS
+    )
+    assert spend_cap.hold_seconds(1, 0) == spend_cap.HOLD_QUEUE_ALLOWANCE_SECONDS
+
+
+def _hold(conn, owner: str, job_id: str, amount: int, *, key: str, expires_in: float = 3600):
+    import time as _time
+
+    now = _time.time()
+    conn.execute(
+        """INSERT INTO wallet_holds (hold_id, customer_id, job_id, amount_micros, status,
+                                     idempotency_key, created_at, updated_at, expires_at)
+           VALUES (%s, %s, %s, %s, 'held', %s, %s, %s, %s)""",
+        (str(uuid.uuid4()), owner, job_id, amount, key, now, now, now + expires_in),
+    )
+
+
+def test_the_loop_keeps_a_running_instances_hold_equal_to_what_is_left(scratch, monkeypatch):
+    import time as _time
+
+    from billing import get_billing_engine
+    from tests.fixtures.native_runtime import running_instance
+
+    engine = get_billing_engine()
+    owner = _funded(scratch, "cap-fit").tenant_id
+    _recording_stops(engine, monkeypatch)
+    # 3.6/h for ten minutes: about 600,000 of a 2,000,000 limit is spent.
+    with running_instance(
+        owner=owner, cost_per_hour=3.6, age_sec=600, max_spend_micros=2_000_000
+    ) as native:
+        job_id = native["job_id"]
+        with _pool.connection() as conn:
+            _hold(conn, owner, job_id, 1_500_000, key=f"t-launch-{job_id}", expires_in=120)
+            _hold(conn, owner, job_id, 500_000, key=f"t-ext-{job_id}", expires_in=120)
+            conn.commit()
+        engine.stop_jobs_over_spend_cap()
+        with _pool.connection() as conn:
+            rows = conn.execute(
+                """SELECT idempotency_key, amount_micros, status, expires_at FROM wallet_holds
+                    WHERE job_id=%s ORDER BY created_at""",
+                (job_id,),
+            ).fetchall()
+            live = [r for r in rows if r[2] == "held"]
+            total = sum(int(r[1]) for r in live)
+            conn.execute("DELETE FROM wallet_holds WHERE job_id=%s", (job_id,))
+            conn.commit()
+    assert 1_300_000 <= total <= 1_410_000, "held money is the limit less what is spent"
+    assert [r[0] for r in live][-1] == f"t-ext-{job_id}", "the oldest hold shrinks first"
+    assert all(float(r[3]) > _time.time() + 3600 for r in live), "kept for the runway left"
+
+
+def test_every_hold_of_a_job_ends_with_it(scratch):
+    from billing import get_billing_engine
+
+    owner = _funded(scratch, "cap-end").tenant_id
+    job_id = f"cap-end-{uuid.uuid4().hex[:8]}"
+    with _pool.connection() as conn:
+        _hold(conn, owner, job_id, 100_000, key=f"t-a-{job_id}")
+        _hold(conn, owner, job_id, 50_000, key=f"t-b-{job_id}")
+        conn.commit()
+    get_billing_engine().release_wallet_hold_for_job(job_id, reason="job_cancelled")
+    with _pool.connection() as conn:
+        statuses = [
+            r[0]
+            for r in conn.execute(
+                "SELECT status FROM wallet_holds WHERE job_id=%s", (job_id,)
+            ).fetchall()
+        ]
+    assert statuses and set(statuses) == {"released"}
+
+
+def test_a_restart_may_use_the_money_held_for_its_own_budget(scratch):
+    from billing import get_billing_engine
+
+    engine = get_billing_engine()
+    owner = _funded(scratch, "cap-own", deposit_cad=1.0).tenant_id
+    job_id = f"cap-own-{uuid.uuid4().hex[:8]}"
+    with _pool.connection() as conn:
+        _hold(conn, owner, job_id, 900_000, key=f"t-own-{job_id}")
+        conn.commit()
+    assert engine.wallet_has_available_funds(owner, required_cad=0.5)["ok"] is False
+    own = engine.wallet_has_available_funds(owner, required_cad=0.5, own_job_id=job_id)
+    assert own["ok"] is True, "the money held for this instance is there for its restart"
+
+
+# ── Nobody pays past the limit they approved ────────────────────────────
+
+
+def _charged_cycle(conn, owner: str, job_id: str, amount: int) -> None:
+    import time as _time
+
+    now = _time.time()
+    conn.execute(
+        """INSERT INTO billing_cycles (cycle_id, job_id, customer_id, host_id, resource_type,
+                                       period_start, period_end, duration_seconds,
+                                       rate_per_hour, gpu_model, tier, amount_micros, status,
+                                       created_at)
+           VALUES (%s, %s, %s, '', 'gpu', %s, %s, 60, 0, '', '', %s, 'charged', %s)""",
+        (f"BC-test-{uuid.uuid4().hex}", job_id, owner, now - 60, now, amount, now),
+    )
+
+
+def test_a_charge_past_the_limit_is_given_back_once(scratch):
+    from billing import get_billing_engine
+    from tests.fixtures.native_runtime import running_instance
+
+    engine = get_billing_engine()
+    owner = _funded(scratch, "cap-over").tenant_id
+    with running_instance(
+        owner=owner, cost_per_hour=3.6, age_sec=60, max_spend_micros=650_000
+    ) as native:
+        job_id = native["job_id"]
+        with _pool.connection() as conn:
+            _charged_cycle(conn, owner, job_id, 600_000)
+            _charged_cycle(conn, owner, job_id, 80_000)  # a slow host: 30,000 past
+            conn.commit()
+        before = engine.get_wallet(owner)["balance_micros"]
+        assert engine.credit_spend_cap_overshoot() >= 1
+        engine.credit_spend_cap_overshoot()
+        after = engine.get_wallet(owner)["balance_micros"]
+        with _pool.connection() as conn:
+            conn.execute("DELETE FROM billing_cycles WHERE job_id=%s", (job_id,))
+            conn.commit()
+    assert after - before == 30_000, "exactly the overshoot, credited once"
+
+
+def test_an_uncapped_job_gets_no_credit(scratch):
+    from billing import get_billing_engine
+    from tests.fixtures.native_runtime import running_instance
+
+    engine = get_billing_engine()
+    owner = _funded(scratch, "cap-nocredit").tenant_id
+    with running_instance(owner=owner, cost_per_hour=3.6, age_sec=60) as native:
+        with _pool.connection() as conn:
+            _charged_cycle(conn, owner, native["job_id"], 5_000_000)
+            conn.commit()
+        before = engine.get_wallet(owner)["balance_micros"]
+        engine.credit_spend_cap_overshoot()
+        after = engine.get_wallet(owner)["balance_micros"]
+        with _pool.connection() as conn:
+            conn.execute("DELETE FROM billing_cycles WHERE job_id=%s", (native["job_id"],))
+            conn.commit()
+    assert after == before

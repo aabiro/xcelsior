@@ -1,7 +1,18 @@
 "use client";
 
 import { useState, useRef, useEffect } from "react";
-import { Bell, Check, CheckCheck, Trash2, Cpu, CreditCard, Shield, Server, type LucideIcon } from "lucide-react";
+import {
+  Bell,
+  Check,
+  CheckCheck,
+  Trash2,
+  Cpu,
+  CreditCard,
+  Shield,
+  ShieldCheck,
+  Server,
+  type LucideIcon,
+} from "lucide-react";
 import { useNotifications } from "@/hooks/useNotifications";
 import type { Notification } from "@/lib/api";
 import { useDesktopRuntime } from "@/lib/desktop/runtime";
@@ -13,6 +24,8 @@ const TYPE_ICONS: Record<string, LucideIcon> = {
   host: Cpu,
   billing: CreditCard,
   security: Shield,
+  // A plan waiting for this person's approval (`control_plane/launch/approval_notice.py`).
+  approval_needed: ShieldCheck,
 };
 
 function timeAgo(ts: number): string {

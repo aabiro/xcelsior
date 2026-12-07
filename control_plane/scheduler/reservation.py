@@ -130,16 +130,20 @@ def _require_paid_scope(
     host_exclusive: bool,
     exclusive_gpu: bool,
     capabilities: dict[str, Any],
+    job_spec: dict[str, Any] | None = None,
 ) -> None:
     """Revalidate a purchased tier against immutable Prices, funds and the host.
 
     Runs under the job and host locks, so a revoked capability or an expired
-    hold cannot be used by a score computed in an earlier transaction.
+    hold cannot be used by a score computed in an earlier transaction. A job
+    with a spending limit holds what is left of its budget, which can be less
+    than an hour of its tier, so any live hold funds it (as in the queue).
     """
+    from control_plane.launch.spend_cap import funding_floor
     from service_tier_pricing import validate_persisted_quote
 
     try:
-        required = validate_persisted_quote(conn, quote)
+        required = funding_floor(job_spec, validate_persisted_quote(conn, quote))
     except ValueError as exc:
         raise HostNotEligible("The funded service-tier price is invalid", reason=str(exc)) from exc
     if quote.get("num_gpus") != num_gpus or bool(quote.get("host_exclusive")) != host_exclusive:
@@ -390,6 +394,7 @@ def reserve_and_bind(
             host_exclusive=host_exclusive,
             exclusive_gpu=bool(spec.get("exclusive_gpu")),
             capabilities=locked_host.get("capabilities") or {},
+            job_spec=spec,
         )
     # A Dedicated attempt owns the physical host; nothing else may join it.
     occupied = conn.execute(

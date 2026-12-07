@@ -94,15 +94,71 @@
         "description": "§14.1 preview. Creates an action plan; no attempt/allocation/lease/hold/job.\n\nReturns the plan id, versioned estimate, current placement availability,\nexpiry, approval mode, and the next action. A confirmed launch happens\nonly after approval, through the execute endpoint (B2.5).",
         "operationId": "api_create_launch_plan_api_v1_launch_plans_post",
         "requestBody": {
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/JobIn"
               }
             }
-          },
-          "required": true
+          }
         },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "Launch plans"
+        ],
+        "summary": "Api List Launch Plans",
+        "description": "The caller's workspace's plans, newest first; `status=pending` keeps the waiting ones.\n\nA pending plan needs a person: it requires human approval, nobody has\napproved or revoked it, and it has not expired. Each row says what the plan\nlaunches or raises (`display_name`), its amount (`estimate_micros`) and, for\nan instance launch or a sweep, its spending limit (`spend_cap`, per instance\nfor a sweep), when it expires, and the dashboard page where it is approved\n(`approval_url`).\n\nThe same rules as reading one plan: the tenant is the boundary, and a\nclient-credentials token lists only the plans it could read one at a time.",
+        "operationId": "api_list_launch_plans_api_v1_launch_plans_get",
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "pending",
+                "all"
+              ],
+              "type": "string",
+              "default": "all",
+              "title": "Status"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 20,
+              "title": "Limit"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -9802,6 +9858,32 @@
             "type": "boolean",
             "title": "Interactive",
             "default": true
+          },
+          "max_spend_micros": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 1000000000000.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Spend Micros"
+          },
+          "max_runtime_minutes": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 43200.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Runtime Minutes"
           }
         },
         "type": "object",

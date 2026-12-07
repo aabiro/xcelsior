@@ -2078,7 +2078,12 @@ def submit_job(
                 "Paid service tiers require a customer and native scheduler ownership"
             )
         job["wallet_hold_id"] = fund_tier_submission(
-            owner, job["job_id"], service_tier_quote, hold_id=wallet_hold_id
+            owner,
+            job["job_id"],
+            service_tier_quote,
+            hold_id=wallet_hold_id,
+            # A new job has spent nothing, so what is left is the whole limit.
+            budget_micros=int(max_spend_micros) if max_spend_micros else None,
         )
     outbox_enqueued = False
     try:

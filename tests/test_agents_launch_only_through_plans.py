@@ -32,6 +32,8 @@ from oauth_service import (
 client = TestClient(app)
 
 LAUNCH = {"name": "plan-gate", "gpu_model": "RTX 4090", "num_gpus": 1, "interactive": True}
+#: An agent's launch plan states its spending limit (see the test below).
+AGENT_LAUNCH = {**LAUNCH, "max_runtime_minutes": 30}
 SCOPES = ["instances:read", "instances:write"]
 
 
@@ -100,9 +102,24 @@ def test_the_same_connector_token_can_still_prepare_a_plan(account):
         session_type="browser",
         audience=MCP_RESOURCE_AUDIENCE,
     )["access_token"]
-    r = client.post("/api/v1/launch-plans", json=LAUNCH, headers=_bearer(token))
+    r = client.post("/api/v1/launch-plans", json=AGENT_LAUNCH, headers=_bearer(token))
     assert r.status_code == 200, r.text[:400]
     assert r.json().get("plan_id")
+
+
+def test_an_agents_launch_without_a_spending_limit_is_not_prepared(account):
+    """A plan with no limit authorizes spend with no end; an agent's is refused."""
+    token = _issue_cached_access_token(
+        account["user"],
+        client_id=account["connector"],
+        scopes=SCOPES,
+        session_token=f"plan-gate-{uuid.uuid4().hex}",
+        session_type="browser",
+        audience=MCP_RESOURCE_AUDIENCE,
+    )["access_token"]
+    r = client.post("/api/v1/launch-plans", json=LAUNCH, headers=_bearer(token))
+    assert r.status_code == 422, r.text[:400]
+    assert r.json().get("code") == "spend_limit_required"
 
 
 def _past_the_gate(r) -> None:
@@ -158,7 +175,7 @@ def _agent_credentials(account) -> dict[str, str]:
 
 def test_an_agent_cannot_approve_its_own_plan(account):
     for label, token in _agent_credentials(account).items():
-        plan = client.post("/api/v1/launch-plans", json=LAUNCH, headers=_bearer(token))
+        plan = client.post("/api/v1/launch-plans", json=AGENT_LAUNCH, headers=_bearer(token))
         assert plan.status_code == 200, (label, plan.text[:300])
         assert plan.json().get("approval_mode") == "human", (label, plan.json())
         plan_id = plan.json()["plan_id"]
@@ -182,7 +199,7 @@ def test_an_agent_cannot_approve_its_own_plan(account):
 
 def test_the_person_in_the_dashboard_approves_an_agent_plan(account):
     token = _agent_credentials(account)["mcp connector token"]
-    plan = client.post("/api/v1/launch-plans", json=LAUNCH, headers=_bearer(token)).json()
+    plan = client.post("/api/v1/launch-plans", json=AGENT_LAUNCH, headers=_bearer(token)).json()
     approved = client.post(
         f"/api/v1/launch-plans/{plan['plan_id']}/approve",
         json={"confirmation": "approve"},

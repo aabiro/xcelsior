@@ -34,14 +34,14 @@
         "description": "§14.1 preview. Creates an action plan; no attempt/allocation/lease/hold/job.\n\nReturns the plan id, versioned estimate, current placement availability,\nexpiry, approval mode, and the next action. A confirmed launch happens\nonly after approval, through the execute endpoint (B2.5).",
         "operationId": "api_create_launch_plan_api_v1_launch_plans_post",
         "requestBody": {
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/JobIn"
               }
             }
-          },
-          "required": true
+          }
         },
         "responses": {
           "200": {

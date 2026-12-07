@@ -470,15 +470,34 @@ def validate_persisted_quote(conn, snapshot: dict[str, Any]) -> int:
 
 
 def fund_tier_submission(
-    owner: str, job_id: str, quote: dict[str, Any], *, hold_id: str | None = None
+    owner: str,
+    job_id: str,
+    quote: dict[str, Any],
+    *,
+    hold_id: str | None = None,
+    budget_micros: int | None = None,
 ) -> str:
-    """Every customer submission funds the exact quote before becoming claimable."""
+    """Every customer submission is funded before it becomes claimable.
+
+    Without a spending limit that is one hour of the quote. With one
+    (``budget_micros``, what is left of the limit) it is the budget itself,
+    even when that is less than an hour: the instance stops before it can
+    spend more, so holding the hour would reserve money the person never
+    approved spending. The scheduler reads the same floor
+    (:func:`control_plane.launch.spend_cap.funding_floor_sql`).
+    """
     from billing import get_billing_engine
+    from control_plane.launch import spend_cap
     from db import pg_connection
     from psycopg.rows import dict_row
     import time
 
-    required = validate_tier_snapshot(quote)
+    hourly = validate_tier_snapshot(quote)
+    capped = budget_micros is not None
+    if capped and int(budget_micros or 0) <= 0:
+        raise TierFundingRequired("The instance has reached its spending limit")
+    required = 1 if capped else hourly
+    hold_amount = int(budget_micros or 0) if capped else hourly
     with pg_connection() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
             prior = cur.execute(
@@ -497,7 +516,11 @@ def fund_tier_submission(
         raise TierFundingRequired("The service-tier funding hold is expired or unavailable")
     else:
         result = billing.create_wallet_hold(
-            owner, micros_to_cad(required), job_id=job_id, idempotency_key=f"service-tier:{job_id}"
+            owner,
+            micros_to_cad(hold_amount),
+            job_id=job_id,
+            idempotency_key=f"service-tier:{job_id}",
+            expires_in_sec=(spend_cap.hold_seconds(hold_amount, hourly) if capped else 3600),
         )
         if not result.get("held"):
             raise TierFundingRequired(
@@ -518,15 +541,38 @@ def fund_tier_submission(
     return hold_id
 
 
+def _budget_left_for(job_id: str, spec: dict[str, Any] | None) -> int | None:
+    """What a queued job with a spending limit may still spend; None without one.
+
+    A job requeued after a stop has already spent part of its limit, and its
+    approved extensions raised it, so its renewed hold is what is left rather
+    than the limit it launched with.
+    """
+    from billing import get_billing_engine
+    from control_plane.launch import spend_cap
+    from db import pg_connection
+
+    launch_cap = spend_cap.launch_cap_of(spec)
+    if not launch_cap:
+        return None
+    with pg_connection() as conn:
+        added = spend_cap.extensions_by_job(conn, [job_id]).get(job_id, 0)
+        spent = get_billing_engine().charged_gpu_micros(conn, job_id)
+    return spend_cap.budget_left(launch_cap, added, spent)
+
+
 def refresh_pending_tier_funding(*, scope_gpu_models=None, limit=25) -> None:
     """Renew expired queue holds without changing the accepted price or FIFO time."""
     from db import pg_connection
     from psycopg.rows import dict_row
 
+    from control_plane.launch import spend_cap
+
+    floor = spend_cap.funding_floor_sql("j")
     with pg_connection() as conn, conn.cursor(row_factory=dict_row) as cur:
         jobs = cur.execute(
-            """SELECT j.job_id,COALESCE(j.owner_id,j.spec->>'owner') AS owner,
-                      j.spec->'service_tier_quote' AS quote
+            f"""SELECT j.job_id,COALESCE(j.owner_id,j.spec->>'owner') AS owner,
+                      j.spec->'service_tier_quote' AS quote, j.spec AS spec
                  FROM jobs j WHERE j.phase='pending' AND j.desired_state='running'
                   AND jsonb_typeof(j.spec->'service_tier_quote')='object'
                   AND (next_schedule_at IS NULL OR next_schedule_at<=clock_timestamp())
@@ -535,13 +581,18 @@ def refresh_pending_tier_funding(*, scope_gpu_models=None, limit=25) -> None:
                   AND NOT EXISTS (SELECT 1 FROM wallet_holds h WHERE h.job_id=j.job_id
                        AND h.customer_id=COALESCE(j.owner_id,j.spec->>'owner')
                        AND h.status='held' AND h.expires_at>EXTRACT(EPOCH FROM clock_timestamp())
-                       AND h.amount_micros>=(j.spec->'service_tier_quote'->>'total_rate_micros')::bigint)
+                       AND h.amount_micros>={floor})
                  ORDER BY j.queued_at,j.job_id LIMIT %s""",
             (scope_gpu_models is None, [m.lower() for m in (scope_gpu_models or [])], limit),
         ).fetchall()
     for job in jobs:
         try:
-            hold_id = fund_tier_submission(job["owner"], job["job_id"], job["quote"])
+            hold_id = fund_tier_submission(
+                job["owner"],
+                job["job_id"],
+                job["quote"],
+                budget_micros=_budget_left_for(job["job_id"], job["spec"]),
+            )
             with pg_connection() as conn:
                 conn.execute(
                     "UPDATE jobs SET wallet_hold_id=%s::uuid WHERE job_id=%s AND phase='pending'",

@@ -3111,7 +3111,9 @@ def api_billing_auto_topup_plan(body: AutoTopupConfig, request: Request):
             approval_mode="human",
             ttl_sec=plan_ttl_sec(),
         )
+    from control_plane.launch.approval_notice import ask_owner
 
+    ask_owner(plan)
     plan_id = str(plan["plan_id"])
     return {
         "ok": True,

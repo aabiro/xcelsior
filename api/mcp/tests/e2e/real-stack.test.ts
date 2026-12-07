@@ -478,6 +478,7 @@ describe.runIf(enabled)("§26.4 real MCP + API + PostgreSQL + Redis", () => {
     const partial = await sdkClient(partialToken, "real-stack-partial-scope");
     const escalation = await call(partial.client, "run_training_job", {
       name: "must-not-launch", gpu_model: "RTX 4090", git_repo: "https://example.com/x.git",
+      max_minutes: 10,
     });
     expect(escalation.code || escalation.error, JSON.stringify(escalation))
       .toBe("insufficient_scope");

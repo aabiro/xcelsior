@@ -1368,12 +1368,18 @@ class BillingEngine:
             log.debug("expire_stale_wallet_holds skipped: %s", exc)
             return 0
 
-    def wallet_has_available_funds(self, customer_id: str, *, required_cad: float = 0.0) -> dict:
+    def wallet_has_available_funds(
+        self, customer_id: str, *, required_cad: float = 0.0, own_job_id: str | None = None
+    ) -> dict:
         """Fund gate for start/restart: not suspended, and available covers ``required_cad``.
 
         Available must always be positive. Start and restart pass one billing
         slice of the workload, so a resumed attempt can pay for its first
         slice instead of running it unpaid and being stopped afterwards.
+
+        ``own_job_id`` counts that job's own holds as available to it: an
+        instance with a spending limit keeps its budget held while stopped, and
+        that money is reserved for exactly this restart.
 
         Returns ``{ok, reason?, available_cad, balance_cad, held_cad, status}``.
         """
@@ -1382,6 +1388,13 @@ class BillingEngine:
         balance = float(wallet.get("balance_cad") or 0)
         available = float(wallet.get("available_cad", balance) or 0)
         held = float(wallet.get("held_cad") or 0)
+        if own_job_id:
+            own = self._job_holds_micros(own_job_id, customer_id)
+            if own:
+                available = micros_to_cad(
+                    min(cad_to_micros(balance), cad_to_micros(available) + own)
+                )
+                held = micros_to_cad(max(0, cad_to_micros(held) - own))
         if status == "suspended":
             return {
                 "ok": False,
@@ -1408,6 +1421,17 @@ class BillingEngine:
             "held_cad": held,
             "status": status,
         }
+
+    def _job_holds_micros(self, job_id: str, customer_id: str) -> int:
+        """Live holds linked to one job, in micros."""
+        with self._conn() as conn:
+            row = conn.execute(
+                """SELECT COALESCE(SUM(amount_micros), 0)::bigint AS held FROM wallet_holds
+                    WHERE job_id = %s AND customer_id = %s AND status = 'held'
+                      AND expires_at > %s""",
+                (job_id, customer_id, time.time()),
+            ).fetchone()
+        return int((row["held"] if isinstance(row, dict) else row[0]) or 0) if row else 0
 
     def resume_slice_cad(self, conn: Any, job: dict) -> float:
         """One periodic billing slice of an admitted workload, for the start gate.
@@ -1797,7 +1821,23 @@ class BillingEngine:
                         hold_id = alt["hold_id"] if isinstance(alt, dict) else alt[0]
             if not hold_id:
                 return {"released": False, "reason": "no_hold"}
-            return self.release_wallet_hold(str(hold_id), reason=reason)
+            released = self.release_wallet_hold(str(hold_id), reason=reason)
+            # A job with a spending limit can hold more than once: the launch
+            # hold, and one for each approved extension. They all end with it.
+            # Those last as long as the budget can run, so leaving one behind
+            # would keep money reserved for an instance that no longer exists.
+            with self._conn() as conn:
+                others = conn.execute(
+                    """SELECT hold_id FROM wallet_holds
+                        WHERE job_id = %s AND status = 'held' AND hold_id <> %s::uuid""",
+                    (job_id, str(hold_id)),
+                ).fetchall()
+            for other in others or []:
+                self.release_wallet_hold(
+                    str(other["hold_id"] if isinstance(other, dict) else other[0]),
+                    reason=reason,
+                )
+            return released
         except Exception as exc:
             log.debug("release_wallet_hold_for_job %s: %s", job_id, exc)
             return {"released": False, "reason": "error"}
@@ -2718,8 +2758,10 @@ class BillingEngine:
                         else f"Instance stopped: {job.get('name', job_id)}"
                     ),
                     body=(
-                        "Your instance stopped at the spending limit you approved. Add to "
-                        "its budget to start it again. Storage continues to be billed."
+                        "Your instance stopped at the spending limit you approved, and "
+                        "nothing more is charged for its GPU time. Add to its budget to "
+                        "start it again. Volumes you attached are billed separately until "
+                        "you delete them."
                         if at_cap
                         else "Your instance has been stopped. Storage continues to be billed. "
                         "Start it again anytime."
@@ -2816,7 +2858,9 @@ class BillingEngine:
 
             owner = job.get("owner") or ""
             fund = self.wallet_has_available_funds(
-                owner, required_cad=self.resume_slice_cad(conn, job)
+                owner,
+                required_cad=self.resume_slice_cad(conn, job),
+                own_job_id=str(job["job_id"]),
             )
             if not fund.get("ok"):
                 return {
@@ -2902,7 +2946,9 @@ class BillingEngine:
 
             owner = job.get("owner") or ""
             fund = self.wallet_has_available_funds(
-                owner, required_cad=self.resume_slice_cad(conn, job)
+                owner,
+                required_cad=self.resume_slice_cad(conn, job),
+                own_job_id=str(job["job_id"]),
             )
             if not fund.get("ok"):
                 return {
@@ -4818,7 +4864,7 @@ class BillingEngine:
                       AND a.started_at IS NOT NULL
                       AND j.history_disposition IS NULL
                       AND j.spec->>'execution_spec_version'='v1'
-                      AND (j.spec->'launch_spec') ? 'max_spend_micros'
+                      AND j.spec->'launch_spec'->>'max_spend_micros' IS NOT NULL
                     ORDER BY j.job_id""",
             ).fetchall()
             extensions = spend_cap.extensions_by_job(conn, [str(r["job_id"]) for r in running])
@@ -4843,6 +4889,24 @@ class BillingEngine:
                     hourly_burn_micros=spend["hourly_burn_micros"],
                 ):
                     over.append((job_id, spend["spent_micros"], cap))
+                    continue
+                # Still within its limit: keep its held money equal to what is
+                # left, so the wallet does not count spent money twice (once
+                # charged, once still held), and keep the hold alive for as
+                # long as the rest can run.
+                left = spend_cap.budget_left(cap, 0, spend["spent_micros"])
+                try:
+                    self._fit_job_holds(
+                        conn,
+                        job_id,
+                        str(job.get("owner") or ""),
+                        target_micros=left,
+                        expires_at=now
+                        + spend_cap.hold_seconds(left, int(spend["hourly_burn_micros"] or 0)),
+                        now=now,
+                    )
+                except Exception as exc:
+                    log.warning("Spend-cap hold upkeep skipped job=%s: %s", job_id, exc)
             conn.commit()
 
         for job_id, spent, cap in over:
@@ -4860,6 +4924,136 @@ class BillingEngine:
         if stopped:
             log.info("ENFORCEMENT: Stopped %d jobs at their spending limit", stopped)
         return stopped
+
+    def _fit_job_holds(
+        self,
+        conn,
+        job_id: str,
+        owner: str,
+        *,
+        target_micros: int,
+        expires_at: float,
+        now: float,
+    ) -> None:
+        """Shrink a job's live holds to ``target_micros`` and keep them until ``expires_at``.
+
+        Oldest first, so the launch hold goes before an extension's. Never
+        grows a hold: that would need a funds check, and the limit is enforced
+        by stopping the instance whatever is held.
+        """
+        rows = conn.execute(
+            """SELECT hold_id, amount_micros FROM wallet_holds
+                WHERE job_id = %s AND customer_id = %s AND status = 'held' AND expires_at > %s
+                ORDER BY created_at, hold_id FOR UPDATE""",
+            (job_id, owner, now),
+        ).fetchall()
+        holds = [
+            (
+                str(r["hold_id"] if isinstance(r, dict) else r[0]),
+                int((r["amount_micros"] if isinstance(r, dict) else r[1]) or 0),
+            )
+            for r in rows or []
+        ]
+        excess = sum(amount for _, amount in holds) - max(0, int(target_micros))
+        for hold_id, amount in holds:
+            if excess <= 0:
+                break
+            cut = min(amount, excess)
+            if cut == amount:
+                conn.execute(
+                    """UPDATE wallet_holds SET status = 'released', released_at = %s,
+                              updated_at = %s
+                        WHERE hold_id = %s::uuid AND status = 'held'""",
+                    (now, now, hold_id),
+                )
+            else:
+                conn.execute(
+                    """UPDATE wallet_holds SET amount_micros = amount_micros - %s, updated_at = %s
+                        WHERE hold_id = %s::uuid AND status = 'held'""",
+                    (cut, now, hold_id),
+                )
+            excess -= cut
+        conn.execute(
+            """UPDATE wallet_holds SET expires_at = GREATEST(expires_at, %s), updated_at = %s
+                WHERE job_id = %s AND customer_id = %s AND status = 'held' AND expires_at > %s""",
+            (expires_at, now, job_id, owner, now),
+        )
+
+    def credit_spend_cap_overshoot(self, *, since_seconds: float = 2 * 86400) -> int:
+        """Give back any GPU charge past an instance's spending limit.
+
+        The control loop stops an instance a minute of its burn before the
+        limit, but billing runs until the host confirms the stop, and charges
+        must equal the host's meter or provider settlement refuses the job. So
+        the charge is never trimmed. A host slower than the margin can carry a
+        job past its limit, and Xcelsior pays that difference instead of the
+        person who approved the limit: a refund to the wallet, linked to the
+        job, so what the person paid never exceeds what they approved.
+
+        Idempotent: the key is the job and its total overshoot so far, so a
+        repeat credits nothing and a later overshoot credits only the new part.
+        Runs after each billing cycle, over jobs charged in the last two days.
+        Returns the number of credits made.
+        """
+        from db import _get_pg_pool
+        from psycopg.rows import dict_row
+        from control_plane.launch import spend_cap
+
+        since = time.time() - float(since_seconds)
+        credits = 0
+        pool = _get_pg_pool()
+        with pool.connection() as conn:
+            conn.row_factory = dict_row
+            rows = conn.execute(
+                """SELECT j.job_id, j.spec, bc.customer_id,
+                          COALESCE(SUM(bc.amount_micros), 0)::bigint AS charged
+                     FROM billing_cycles bc JOIN jobs j ON j.job_id = bc.job_id
+                    WHERE bc.resource_type = 'gpu' AND bc.status = 'charged'
+                      AND j.spec->'launch_spec'->>'max_spend_micros' IS NOT NULL
+                      AND bc.job_id IN (SELECT job_id FROM billing_cycles
+                                         WHERE resource_type = 'gpu' AND status = 'charged'
+                                           AND created_at > %s)
+                    GROUP BY j.job_id, j.spec, bc.customer_id""",
+                (since,),
+            ).fetchall()
+            extensions = spend_cap.extensions_by_job(conn, [str(r["job_id"]) for r in rows])
+            owed: list[tuple[str, str, int, int]] = []
+            for row in rows:
+                job_id = str(row["job_id"])
+                launch_cap = spend_cap.launch_cap_of(row["spec"])
+                if not launch_cap:
+                    continue
+                overshoot = int(row["charged"]) - (launch_cap + extensions.get(job_id, 0))
+                if overshoot <= 0:
+                    continue
+                credited = conn.execute(
+                    """SELECT COALESCE(SUM(amount_micros), 0)::bigint AS credited
+                         FROM wallet_transactions
+                        WHERE job_id = %s AND tx_type = 'refund' AND idempotency_key LIKE %s""",
+                    (job_id, f"spend-cap:{job_id}:%"),
+                ).fetchone()
+                due = overshoot - int((credited or {}).get("credited") or 0)
+                if due > 0:
+                    owed.append((job_id, str(row["customer_id"]), due, overshoot))
+            conn.commit()
+        for job_id, customer_id, due, overshoot in owed:
+            try:
+                credit = self.refund_micros(
+                    customer_id,
+                    due,
+                    description=(
+                        f"Spending limit: GPU time past the limit you approved for {job_id}, "
+                        "paid by Xcelsior"
+                    ),
+                    idempotency_key=f"spend-cap:{job_id}:{overshoot}",
+                    job_id=job_id,
+                )
+                if not credit.get("dedup"):
+                    credits += 1
+                    log.warning("Credited %d micros past the spending limit of job %s", due, job_id)
+            except Exception as exc:
+                log.error("Spend-cap credit failed job=%s: %s", job_id, exc)
+        return credits
 
     # ── Time-to-Zero Depletion Projection ─────────────────────────────
 

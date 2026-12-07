@@ -17,6 +17,7 @@ from typing import Any
 from control_plane.db import control_plane_transaction
 from control_plane.launch import action_plans as plans_repo
 from control_plane.launch import quoting, spend_cap, spend_counters
+from control_plane.launch import approval_notice
 
 _JOB_SQL = """SELECT j.job_id, j.status, j.host_id, j.spec, j.active_attempt_id,
                      COALESCE(j.spec->>'owner', j.spec->>'owner_id', j.owner_id) AS owner,
@@ -128,8 +129,14 @@ def preview_extension(
     add_minutes: int | None = None,
     trace_id: str | None = None,
     quote_id: str | None = None,
+    notify_owner: bool = True,
 ) -> dict[str, Any]:
-    """Create the plan that raises an instance's limit. Nothing is applied yet."""
+    """Create the plan that raises an instance's limit. Nothing is applied yet.
+
+    A plan that waits for a person notifies its owner, unless ``notify_owner``
+    is false: :func:`extend_now` approves the plan at once for the person who
+    is already there.
+    """
     from control_plane.launch.service import (
         PlanConflict,
         PlanNotFound,
@@ -201,6 +208,8 @@ def preview_extension(
             ttl_sec=plan_ttl_sec(),
             trace_id=trace_id,
         )
+    if notify_owner:
+        approval_notice.ask_owner(plan)
     plan_id = str(plan["plan_id"])
     return {
         "ok": True,
@@ -369,6 +378,7 @@ def extend_now(
         add_minutes=add_minutes,
         trace_id=trace_id,
         quote_id=f"extend-key:{key}" if key else None,
+        notify_owner=False,
     )
     approve(preview["plan_id"], principal=principal, is_human=True)
     return execute_extension(preview["plan_id"], principal=principal)
