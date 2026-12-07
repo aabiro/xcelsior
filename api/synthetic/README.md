@@ -15,7 +15,7 @@ GPUs counts as down, even when every response is a 200.
 | --- | --- | --- | --- | --- |
 | vital | `.github/workflows/synthetic.yml` | 10 min | `outside`, `console` | the journeys customers take, end to end (about a minute) |
 | sweep | `.github/workflows/synthetic-sweep.yml` | 15 min | `sweep`, `sweep-console` | every page and every GET route in the code, against what production answered when it was learned (about nine minutes) |
-| canary | `.github/workflows/synthetic-canary.yml` | 30 min | `canary` | real resources made, checked and removed on the test account (under a minute) |
+| canary | `.github/workflows/synthetic-canary.yml` | 30 min | `canary` | real resources made, checked and removed on the test account (under a minute; a GPU launch every 6 h once switched on) |
 
 Each lane keeps its own alert state and alerts only on its own checks. The
 sweep and the canary run `site` and `login` too, only so that a site or
@@ -62,6 +62,7 @@ sign-in outage explains their failures instead of alerting under each.
 | Check | File | What a pass means |
 | --- | --- | --- |
 | `volumes` (critical) | `checks/volumes.spec.ts` | A 1 GB encrypted volume is created on the test account and comes back `available`, reads back, is in the account's list, is deleted and then reads back 404. First, every `synthetic-canary-*` volume an earlier run left (older than ten minutes) is deleted; more than two is a failure (deletes are not taking). Costs under a millionth of a dollar a run. |
+| `launch` (critical) | `checks/launch.spec.ts` | A real GPU instance, end to end, the way an agent launches one: a launch plan from the console's quick-start template (`SYNTHETIC_LAUNCH_TEMPLATE`, default `ubuntu`) with a ten-minute spending limit, approved and executed; the instance reaches `running`, its boot log shows the GPU it was sold, its SSH port on the gateway answers with an SSH banner, it is terminated, and within one billing tick its receipt is final, reconciled, charged and within the limit. A failure quotes the instance's own error. An instance an earlier run left running is terminated first. **Off until the owner switches it on:** it runs only when the repository variable `SYNTHETIC_LAUNCH_GPU` names a GPU model (e.g. `RTX 2060`), every `SYNTHETIC_LAUNCH_EVERY_HOURS` hours (default 6, first half of the hour) and on every run started by hand. Costs a few cents a run and holds that provider's GPU for a few minutes. |
 
 The sweep's lists are generated from the code
 (`api/scripts/generate_synthetic_manifest.py` → `manifest/pages.json`,

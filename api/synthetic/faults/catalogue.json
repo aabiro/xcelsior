@@ -153,6 +153,7 @@
  "cannot_be_injected": {
   "security: HSTS and the HTTP redirect": "only checked over HTTPS, and the proxy speaks plain HTTP",
   "hardening: HSTS on every host": "the same",
-  "pages: the documentation site": "docs.xcelsior.ca is opened directly, not through the proxy"
+  "pages: the documentation site": "docs.xcelsior.ca is opened directly, not through the proxy",
+  "launch: a GPU instance launched, used and stopped": "every run is a paid launch on a provider's real GPU, so the drill would launch one per fault; it is proven on production by hand instead (README, canary lane)"
  }
 }

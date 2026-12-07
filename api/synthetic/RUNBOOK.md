@@ -249,6 +249,34 @@ or delete it. "Volumes earlier runs left behind" means deletes are not taking:
 the account's `synthetic-canary-*` volumes pile up until creating hits the
 per-account limit.
 
+## launch
+
+Launch, use and stop a GPU instance (critical, canary; only while
+`SYNTHETIC_LAUNCH_GPU` is set). An instance launched through a launch plan, as
+agents launch, did not reach `running`, could not see its GPU, did not answer
+SSH on the gateway, would not terminate, or was billed wrongly. `Observed:`
+says which step and quotes the instance's own error. Customers' launches are
+failing or being billed for something else:
+
+- Not running: read the job's error (`GET /instance/{id}`, or `job_logs` on
+  the box). "invalid literal for int() with base 16" was a plan job id the
+  worker could not turn into an SSH port (fixed 2026-12-07); an image pull or a
+  read-only file system is the host or the image. "No reason recorded" with
+  the job failed seconds after its lease: read the worker's own log on the
+  host (`journalctl -u xcelsior-worker`); a launch without an image fails
+  there ("has no image specified") and reports nothing back.
+- No SSH banner: the SSH gateway on the box (`hosts/ssh_gateway.py`) routes a
+  job only on the port its id derives; check the gateway's routes and the
+  host's tunnel.
+- Billing: the receipt (`GET /api/instances/{id}/receipt`) shows the meter,
+  the cycles and the wallet debit side by side. The final slice is charged at
+  the next billing tick (every five minutes), so they differ for that long;
+  longer than that is the billing loop (`_settle_terminal_gpu_periods`).
+
+The instance is terminated in a `finally`, and its spending limit stops it at
+ten minutes regardless. To turn the check off, delete the repository variable
+`SYNTHETIC_LAUNCH_GPU`.
+
 ## The monitor itself
 
 A lane's runs have produced nothing three times in a row (the suite did not
