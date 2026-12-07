@@ -31,7 +31,7 @@ configuration to `.vscode/mcp.json` in your workspace.
 
 ### Try it
 
-> Show available GPUs with at least 16 GB of VRAM and compare their hourly rates.
+> Show available GPUs and compare their VRAM and hourly rates.
 
 When you're ready to provision, ask your agent to prepare a launch plan for the
 GPU, image, and runtime you need. Review the hardware and spending limit before
