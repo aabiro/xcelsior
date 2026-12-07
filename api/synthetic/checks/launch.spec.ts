@@ -15,7 +15,7 @@
  * it runs only when SYNTHETIC_LAUNCH_GPU names the GPU model to use (a
  * repository variable; unset, the check skips and says so), and only every
  * SYNTHETIC_LAUNCH_EVERY_HOURS hours (default 6), in the first half of the
- * hour, unless SYNTHETIC_LAUNCH_NOW=1 (a run started by hand). The spending
+ * hour, unless SYNTHETIC_CANARY_NOW=1 (a run started by hand). The spending
  * limit is the backstop: if this run dies, the platform stops the instance at
  * ten minutes. An instance an earlier run left behind is terminated first.
  */
@@ -50,7 +50,7 @@ type Receipt = {
 };
 
 function due(now = new Date()): boolean {
-  if (process.env.SYNTHETIC_LAUNCH_NOW === "1") return true;
+  if (process.env.SYNTHETIC_CANARY_NOW === "1" || process.env.SYNTHETIC_LAUNCH_NOW === "1") return true;
   return now.getUTCHours() % EVERY_HOURS === 0 && now.getUTCMinutes() < 30;
 }
 

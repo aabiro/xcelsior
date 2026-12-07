@@ -4,7 +4,11 @@
 # (a real GPU instance, launched, used and terminated) runs only when the
 # repository variable SYNTHETIC_LAUNCH_GPU names a GPU model, every
 # SYNTHETIC_LAUNCH_EVERY_HOURS hours (default 6), and on every run started by
-# hand. It costs money and holds a provider's GPU. The vital lane is
+# hand. It costs money and holds a provider's GPU. The registration check (a
+# real account, signed up, verified, used and deleted, with no alert, event or
+# email) runs when the secret SYNTHETIC_SIGNUP_KEY is set, every
+# SYNTHETIC_SIGNUP_EVERY_HOURS hours (default 3), and on every run started by
+# hand. The vital lane is
 # synthetic.yml, the sweep synthetic-sweep.yml. What each checks and how
 # results become alerts: api/synthetic/README.md; what to do:
 # api/synthetic/RUNBOOK.md.
@@ -51,7 +55,10 @@ jobs:
     env:
       SYNTHETIC_LAUNCH_GPU: ${{ vars.SYNTHETIC_LAUNCH_GPU }}
       SYNTHETIC_LAUNCH_EVERY_HOURS: ${{ vars.SYNTHETIC_LAUNCH_EVERY_HOURS }}
-      SYNTHETIC_LAUNCH_NOW: ${{ github.event_name == 'workflow_dispatch' && '1' || '' }}
+      SYNTHETIC_SIGNUP_KEY: ${{ secrets.SYNTHETIC_SIGNUP_KEY }}
+      SYNTHETIC_SIGNUP_EVERY_HOURS: ${{ vars.SYNTHETIC_SIGNUP_EVERY_HOURS }}
+      # A run started by hand runs every check that otherwise waits its turn.
+      SYNTHETIC_CANARY_NOW: ${{ github.event_name == 'workflow_dispatch' && '1' || '' }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:

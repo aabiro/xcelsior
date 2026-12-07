@@ -277,6 +277,31 @@ The instance is terminated in a `finally`, and its spending limit stops it at
 ten minutes regardless. To turn the check off, delete the repository variable
 `SYNTHETIC_LAUNCH_GPU`.
 
+## registration
+
+Sign up, verify, use and delete an account (critical, canary; only while the
+secret `SYNTHETIC_SIGNUP_KEY` is set). A new account made through the real
+endpoints could not be created, verified, signed in, read, or deleted, or the
+server took the monitor's sign-up for a real one. New customers may be unable
+to sign up:
+
+- "took the sign-up as a real one": the server's `XCELSIOR_SYNTHETIC_SIGNUP_KEY`
+  and the repository secret `SYNTHETIC_SIGNUP_KEY` differ, or the server has
+  none (it must be at least 32 characters). That run's sign-up alerted on
+  Telegram like a customer's; set the two to the same value.
+- Sign-up or verification refused: read the API's log for `/api/auth/register`
+  and `/api/auth/verify-email`; a 429 is the sign-in limit (ten attempts per IP
+  per five minutes), which a run started by hand right after another can meet.
+- An unverified account signed in: the login's verification check is broken.
+  Every account can sign in without owning its address.
+- Still signed in three minutes after deletion: the deletion workflow is not
+  running (`privacy_deletion_requests` in the background worker, every 30 s) or
+  does not revoke sessions. A customer who deleted their account is still in.
+
+A run that dies before deleting its account leaves it marked synthetic; the
+background worker's `synthetic_account_janitor` deletes it two hours later. To
+turn the check off, delete the repository secret `SYNTHETIC_SIGNUP_KEY`.
+
 ## The monitor itself
 
 A lane's runs have produced nothing three times in a row (the suite did not

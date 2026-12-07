@@ -2560,6 +2560,10 @@ def api_auth_register(body: RegisterRequest, request: Request):
         "created_at": time.time(),
     }
 
+    from synthetic_accounts import signup_is_synthetic
+
+    synthetic = signup_is_synthetic(request, email)
+
     UserStore.create_user(user)
     # Set verification fields
     UserStore.update_user(
@@ -2568,6 +2572,9 @@ def api_auth_register(body: RegisterRequest, request: Request):
             "email_verified": 0,
             "email_verification_token": verification_token,
             "email_verification_expires": verification_expires,
+            # The synthetic monitor's account (synthetic_accounts.py): nobody is
+            # alerted, mailed or counted for it.
+            **({"preferences": {"synthetic": True}} if synthetic else {}),
         },
     )
 
@@ -2577,6 +2584,19 @@ def api_auth_register(body: RegisterRequest, request: Request):
         be.deposit(customer_id, 0.0, "Account created")
     except Exception as e:
         log.debug("initial deposit creation failed: %s", e)
+
+    if synthetic:
+        # The monitor verifies through the real endpoint with this token; the
+        # key it proved it holds is what lets it have the token without mail.
+        log.info("synthetic sign-up %s: no alert, event or email", user_id)
+        return JSONResponse(
+            content={
+                "ok": True,
+                "synthetic": True,
+                "email_verification_required": True,
+                "verification_token": verification_token,
+            }
+        )
 
     broadcast_sse("user_registered", {"email": email, "user_id": user_id})
 
