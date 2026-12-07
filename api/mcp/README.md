@@ -1,65 +1,17 @@
 # Xcelsior GPU Cloud
 
-![Xcelsior](https://mcp.xcelsior.ca/icon.png)
+<img src="https://mcp.xcelsior.ca/icon.png" alt="Xcelsior logo" width="72" height="72">
 
-Use Xcelsior MCP to find GPU capacity, launch a GPU instance with an approved
-spending limit, or run serverless inference. Xcelsior reports the public SSH
-command once an interactive instance is ready for connections.
+Find GPU capacity, launch and monitor instances, and run serverless inference
+from your MCP client. You can review an instance plan before it launches and
+get the SSH command as soon as an interactive instance is ready.
 
-Requires Node.js `^20.20.0` or `>=22.22.0` (the pinned PostHog MCP beta no
-longer supports Node 18).
+## Connect
 
-## Quick start (local)
+Add `https://mcp.xcelsior.ca/mcp` as a Streamable HTTP server. Sign in to
+Xcelsior and review the requested permissions in the OAuth consent screen.
 
-```bash
-cd mcp
-npm ci
-XCELSIOR_MCP_API_URL=http://127.0.0.1:8000 npm run dev
-```
-
-Liveness: `GET http://localhost:8770/health`
-Readiness: `GET http://localhost:8770/readyz`
-MCP endpoint: `http://localhost:8770/mcp`
-
-### Compare source declarations with production
-
-```bash
-npx tsx scripts/check-live-surface.ts /path/to/private/token-file
-```
-
-The file contains a bearer token or an agent-key JSON response. The checker
-authenticates, lists tools, and compares names, annotations and output-schema
-presence with the customer registry in this checkout. It never invokes a tool
-handler or prints the token. This gives monorepo-aware coverage when a source
-scanner cannot discover the registrations; it does not prove handler behavior.
-
-## Connecting
-
-The canonical connector URL is **`https://mcp.xcelsior.ca/mcp`**.
-
-### Default path — OAuth consent (what humans use)
-
-Paste that URL into Claude, ChatGPT, Grok, Copilot Studio, Cursor, or VS Code
-and press connect. The client discovers everything it needs on its own:
-
-1. It calls `/mcp` with no credentials and gets `401` plus
-   `WWW-Authenticate: Bearer realm="xcelsior", resource_metadata="…"`.
-2. It fetches `/.well-known/oauth-protected-resource`, which names the
-   authorization server and the exact resource identifier.
-3. It identifies itself — by **CIMD** (preferred: `client_id` is an HTTPS URL
-   serving the client's own metadata), by **RFC 7591 dynamic registration** at
-   `/oauth/register`, or with the pre-provisioned public client
-   `xcelsior-connector`.
-4. You sign in and approve the requested scopes on Xcelsior's own consent
-   screen. Approval is remembered per client, per scope set, per resource, and
-   is revocable in **Settings → AI Agents**.
-5. It exchanges the code with S256 PKCE at `/oauth/token`
-   (`application/x-www-form-urlencoded`) for a ~1h access token bound to
-   `https://mcp.xcelsior.ca/mcp`, plus a 30-day refresh token.
-
-No client secret is involved, and nothing has to be pasted by hand.
-
-### VS Code configuration
+### VS Code
 
 Run **MCP: Add Server**, choose **HTTP**, and enter
 `https://mcp.xcelsior.ca/mcp`. VS Code can also read this configuration from
@@ -76,11 +28,30 @@ Run **MCP: Add Server**, choose **HTTP**, and enter
 }
 ```
 
-When a launch needs approval, clients that support MCP URL-mode elicitation
-can show the Xcelsior approval prompt during the tool call. The prompt opens
-the dashboard, where the account owner reviews and approves the exact plan
-and spending limit. Other clients receive the approval link in the tool
-result.
+### Try a workload
+
+> Find a GPU that fits my workload and prepare an instance plan. Wait for my
+> approval before launching. Send me the SSH command when the instance is ready.
+
+Clients that support MCP URL elicitation can open the Xcelsior approval page
+during the tool call. Review the hardware and spending limit on that page.
+For interactive instances, the watch tool returns the SSH command when the
+public endpoint is ready.
+
+### OAuth discovery
+
+1. The client calls `/mcp` with no credentials and gets `401` plus
+   `WWW-Authenticate: Bearer realm="xcelsior", resource_metadata="…"`.
+2. It fetches `/.well-known/oauth-protected-resource`, which names the
+   authorization server and the exact resource identifier.
+3. It identifies itself through a Client ID Metadata Document, dynamic
+   registration at `/oauth/register`, or the pre-provisioned public client
+   `xcelsior-connector`.
+4. You sign in and approve the requested scopes on Xcelsior's consent screen.
+   Approval is specific to the client, scope set, and resource. Manage it in
+   **Settings → AI Agents**.
+5. The client exchanges the code with S256 PKCE at `/oauth/token` for an
+   access token bound to `https://mcp.xcelsior.ca/mcp` and a refresh token.
 
 ### Automation path — `client_credentials`
 
@@ -228,6 +199,30 @@ npx @xcelsior-gpu/mcp
 ```
 
 Requires `XCELSIOR_ACCESS_TOKEN`. See `mcp-cli/README.md`.
+
+## Local development
+
+The server requires Node.js `^20.20.0` or `>=22.22.0`.
+
+```bash
+cd api/mcp
+npm ci
+XCELSIOR_MCP_API_URL=http://127.0.0.1:8000 npm run dev
+```
+
+The local server listens on `http://localhost:8770/mcp`. Check `/health` for
+liveness and `/readyz` for readiness.
+
+### Compare source declarations with production
+
+```bash
+npx tsx scripts/check-live-surface.ts /path/to/private/token-file
+```
+
+The file contains a bearer token or an agent-key JSON response. The checker
+compares tool names, annotations, and whether each tool declares an output
+schema with the customer registry in this checkout. It reads the tool list
+without invoking the tools.
 
 ## Production deploy
 
