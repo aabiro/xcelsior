@@ -148,13 +148,14 @@ class WiseUnknownOutcome(WiseError):
 
 def _env_flag(name: str, default: bool = False) -> bool:
     raw = os.environ.get(name)
-    if raw is None:
+    if not raw:
         return default
     return raw.strip().lower() in {"1", "true", "yes", "on"}
 
 
 def _env_cad_micros(name: str, default_cad: str) -> int:
-    raw = os.environ.get(name, default_cad)
+    # Empty is unset: compose passes every Wise setting, set or not.
+    raw = os.environ.get(name) or default_cad
     try:
         value = Decimal(str(raw))
     except (InvalidOperation, ValueError) as exc:
@@ -165,7 +166,7 @@ def _env_cad_micros(name: str, default_cad: str) -> int:
 
 
 def wise_env() -> str:
-    env = os.environ.get("XCELSIOR_WISE_ENV", "sandbox").strip().lower()
+    env = (os.environ.get("XCELSIOR_WISE_ENV") or "sandbox").strip().lower()
     if env not in _API_BASE:
         raise WiseError(
             "bad_config", "XCELSIOR_WISE_ENV must be sandbox or production", status_code=503
@@ -212,7 +213,7 @@ def daily_cap_micros() -> int:
 
 
 def cooloff_hours() -> int:
-    raw = os.environ.get("XCELSIOR_WISE_RECIPIENT_COOLOFF_HOURS", "72").strip()
+    raw = (os.environ.get("XCELSIOR_WISE_RECIPIENT_COOLOFF_HOURS") or "72").strip()
     try:
         hours = int(raw)
     except ValueError as exc:
@@ -229,7 +230,7 @@ def cooloff_hours() -> int:
 
 
 def allowed_target_currencies() -> frozenset[str]:
-    raw = os.environ.get("XCELSIOR_WISE_TARGET_CURRENCIES", "CAD,USD,EUR,GBP")
+    raw = os.environ.get("XCELSIOR_WISE_TARGET_CURRENCIES") or "CAD,USD,EUR,GBP"
     return frozenset(
         c.strip().upper() for c in raw.split(",") if re.fullmatch(r"[A-Za-z]{3}", c.strip())
     )
