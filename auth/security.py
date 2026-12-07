@@ -589,6 +589,31 @@ def container_memory_limit(host_bytes: int | None = None, share: float = 1.0) ->
     return f"{max(512, limit // (1024**2))}m"
 
 
+#: The user a batch container runs as. Its root is read-only.
+BATCH_UID = 1000
+BATCH_GID = 1000
+
+#: What a home path may be to become a tmpfs mount: absolute, no ``..``, and
+#: nothing Docker's ``--tmpfs PATH:OPTIONS`` syntax would read as a separator.
+_HOME_PATH_RE = re.compile(r"/[A-Za-z0-9._@+-]+(?:/[A-Za-z0-9._@+-]+)*")
+
+
+def batch_home_tmpfs(home: str) -> str:
+    """The ``--tmpfs`` value that gives a batch container a home it can write.
+
+    A batch container runs as BATCH_UID on a read-only root, so a home that is
+    part of the image cannot be written: Jupyter's images exit at start
+    ("Read-only file system: '/home/jovyan/.local'", 2026-12-07). A tmpfs on
+    /home is not enough, because the working directory under it is recreated
+    by root and stays unwritable; the tmpfs goes on the home itself, owned by
+    the batch user. It is bounded like the interactive /home, exec is allowed
+    (Python's user site loads compiled modules from it), and suid is not.
+    """
+    if not _HOME_PATH_RE.fullmatch(home) or ".." in home.split("/"):
+        raise ValueError(f"not a home directory a tmpfs can go on: {home!r}")
+    return f"{home}:rw,nosuid,nodev,size=1g,uid={BATCH_UID},gid={BATCH_GID},mode=0700"
+
+
 def build_secure_docker_args(
     image,
     container_name,
@@ -605,6 +630,7 @@ def build_secure_docker_args(
     gpu_device_uuids=None,
     memory_share=1.0,
     disk_quota_gb=None,
+    writable_home=None,
 ):
     """Build Docker run arguments with defense-in-depth security.
 
@@ -620,6 +646,8 @@ def build_secure_docker_args(
     - Optional GPU access (--gpus, not --privileged)
     - Fenced physical GPU UUID selection
     - Interactive mode: writable filesystem for SSH/dev use
+    - Batch mode: ``writable_home``, when given, is the image's home and gets an
+      empty, bounded tmpfs owned by the batch user (see batch_home_tmpfs)
     """
     args = ["docker", "run", "-d"]
 
@@ -665,7 +693,9 @@ def build_secure_docker_args(
 
     # Security: non-root user (batch only — interactive containers need root for CUDA)
     if not interactive:
-        args.extend(["--user", "1000:1000"])
+        args.extend(["--user", f"{BATCH_UID}:{BATCH_GID}"])
+        if writable_home:
+            args.extend(["--tmpfs", batch_home_tmpfs(writable_home)])
 
     # Security: disable Dockerfile HEALTHCHECK override (CIS 5.14)
     args.append("--no-healthcheck")

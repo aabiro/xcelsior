@@ -28,6 +28,7 @@ import base64
 import json
 import logging
 import os
+import posixpath
 import re
 import hashlib
 import secrets
@@ -36,6 +37,7 @@ import shutil
 import subprocess
 import shlex
 import sys
+import tarfile
 import tempfile
 import threading
 import time
@@ -194,7 +196,10 @@ PREFER_GVISOR = os.environ.get("XCELSIOR_PREFER_GVISOR", "true").lower() in ("1"
 #: new version: at the same version and agent sha the upgrade is skipped.
 #: 2.4.9: the image warmer's closing line counts the images that landed, so a
 #: batch the pre-pull skipped for disk no longer reports every image cached.
-VERSION = "2.4.9"
+#: 2.5.0: a batch job gets a writable home (a bounded tmpfs owned by its user)
+#: when the image's home holds only dotfiles, so Jupyter images and jobs that
+#: cache to ~ start on the read-only root (security.py changes with it).
+VERSION = "2.5.0"
 _HOST_SSH_USER_RE = re.compile(r"\A[A-Za-z0-9_.-]{1,64}\Z")
 
 
@@ -6808,6 +6813,18 @@ def run_job(job):
             return
         extra_docker_args.extend(egress_args)
 
+        writable_home = None
+        if not is_interactive:
+            writable_home = batch_home_to_cover(image, env_vars)
+            if writable_home and any(
+                str(v).split(":")[1:2] == [writable_home] for v in (volumes or [])
+            ):
+                writable_home = None  # the job mounts its own volume there
+            if writable_home:
+                log.info(
+                    "Batch home %s: an empty writable tmpfs (the root is read-only)", writable_home
+                )
+
         docker_args = build_secure_docker_args(
             image=image,
             container_name=container_name,
@@ -6823,6 +6840,7 @@ def run_job(job):
             interactive=is_interactive,
             memory_share=_memory_share(num_gpus),
             disk_quota_gb=container_disk_quota_gb(is_interactive),
+            writable_home=writable_home,
         )
         docker_args = _gpu_request_via_cdi(docker_args, authority.get("gpu_device_uuids"))
 
@@ -9383,6 +9401,119 @@ def container_disk_quota_gb(interactive: bool) -> int | None:
     if not interactive or CONTAINER_DISK_GB <= 0:
         return None
     return CONTAINER_DISK_GB if _docker_storage_info()["quota"] else None
+
+
+#: The most an image may keep in its home for a batch job to get an empty,
+#: writable one in its place: a shell's dotfiles and a tool's config, not software.
+_BATCH_HOME_SKELETON_BYTES = 1 << 20
+_BATCH_HOME_SKELETON_ENTRIES = 200
+
+
+def _image_home_is_skeleton(image: str, home: str) -> bool:
+    """Whether the image's ``home`` holds only dot-entries and empty directories.
+
+    Read from a container that is created and never started, so no code in the
+    image runs. A home the image does not have hides nothing. Anything this
+    cannot read counts as content, which leaves the home as the image has it.
+    """
+    try:
+        made = subprocess.run(
+            ["docker", "create", "--label", "xcelsior.inspect=home", "--entrypoint", "/", image],
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    if made.returncode != 0 or not made.stdout.strip():
+        return False
+    cid = made.stdout.strip()
+    proc = None
+    try:
+        proc = subprocess.Popen(
+            ["docker", "cp", f"{cid}:{home}", "-"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        assert proc.stdout is not None
+        total = entries = 0
+        top_dirs: set[str] = set()
+        try:
+            with tarfile.open(fileobj=proc.stdout, mode="r|") as tar:
+                for member in tar:
+                    parts = member.name.strip("/").split("/")[1:]
+                    if not parts:
+                        continue  # the home itself
+                    entries += 1
+                    total += max(member.size, 0)
+                    if entries > _BATCH_HOME_SKELETON_ENTRIES or total > _BATCH_HOME_SKELETON_BYTES:
+                        return False
+                    top = parts[0]
+                    if top.startswith("."):
+                        continue
+                    if len(parts) == 1 and member.isdir():
+                        top_dirs.add(top)
+                        continue
+                    return False  # a file, a link, or something inside a directory
+        except tarfile.ReadError:
+            # Nothing was streamed: the image has no such home, or cp failed.
+            proc.wait(timeout=30)
+            err = proc.stderr.read().decode("utf-8", "replace") if proc.stderr else ""
+            return "could not find the file" in err.lower() or "no such" in err.lower()
+        return proc.wait(timeout=30) == 0
+    except (OSError, subprocess.SubprocessError, tarfile.TarError):
+        return False
+    finally:
+        if proc is not None and proc.poll() is None:
+            proc.kill()
+            with suppress(Exception):
+                proc.wait(timeout=10)
+        with suppress(Exception):
+            subprocess.run(["docker", "rm", "-f", cid], capture_output=True, timeout=30)
+
+
+def batch_home_to_cover(image: str, environment: dict | None) -> str | None:
+    """The home a batch container gets a writable tmpfs over, or None to leave it.
+
+    A batch container runs as 1000:1000 on a read-only root, so an image whose
+    home is part of that root cannot write there, and anything that caches to ~
+    (pip, Hugging Face, matplotlib, Jupyter) fails. See security.batch_home_tmpfs.
+
+    The tmpfs replaces what the image keeps in its home, so it goes only over a
+    home that holds nothing a job could need (_image_home_is_skeleton). A home
+    the job's own environment names is the job's (serverless workers put theirs
+    on a cache volume), and a working directory below the home would be hidden
+    with it, so both are left as they are. So is an image that declares no
+    HOME: Docker then picks one from the image's passwd, which may be anything.
+    """
+    if environment and "HOME" in environment:
+        return None
+    try:
+        out = subprocess.run(
+            ["docker", "image", "inspect", "--format", "{{json .Config}}", image],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        config = json.loads(out.stdout) if out.returncode == 0 else None
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+    if not isinstance(config, dict):
+        return None
+    declared = [
+        str(e).split("=", 1)[1] for e in (config.get("Env") or []) if str(e).startswith("HOME=")
+    ]
+    if not declared or not declared[-1].startswith("/"):
+        return None
+    home = posixpath.normpath(declared[-1])
+    if home == "/" or home.startswith("//"):
+        return None
+    workdir = posixpath.normpath(str(config.get("WorkingDir") or "/"))
+    if workdir.startswith(home + "/"):
+        return None
+    if not _image_home_is_skeleton(image, home):
+        return None
+    return home
 
 
 def _container_writable_bytes(container_name: str) -> int | None:
