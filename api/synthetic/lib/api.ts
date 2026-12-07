@@ -1,6 +1,6 @@
 import { test as base, expect, type APIRequestContext, type APIResponse } from "@playwright/test";
 import { readFileSync, writeFileSync } from "node:fs";
-import { requireAccount, SESSION_FILE, settings } from "./env";
+import { requireAccount, requireTenantB, SESSION_FILE, settings } from "./env";
 
 export type Session = {
   /** Authenticated as the test account. */
@@ -59,28 +59,59 @@ const TOKEN_FILE = SESSION_FILE.replace(/\.json$/, "-api.json");
 
 type Cached = { token: string; user: Record<string, string> };
 
-async function cachedLogin(anon: APIRequestContext): Promise<Cached> {
+async function cachedLogin(
+  anon: APIRequestContext,
+  account: { email: string; password: string } = requireAccount(),
+  file = TOKEN_FILE,
+  who = "the test account",
+): Promise<Cached> {
   try {
-    const cached = JSON.parse(readFileSync(TOKEN_FILE, "utf8")) as Cached;
+    const cached = JSON.parse(readFileSync(file, "utf8")) as Cached;
     mask(cached.token);
     const me = await anon.get("/api/auth/me", { headers: { Authorization: `Bearer ${cached.token}` } });
     if (me.status() === 200 && ((await me.json()) as { user?: unknown }).user) return cached;
   } catch {
     // No cached session yet, or an unreadable one: sign in below.
   }
-  const { email, password } = requireAccount();
+  const { email, password } = account;
   const login = await anon.post("/api/auth/login", { data: { email, password } });
   const body = await json<{ access_token?: string; user?: Record<string, string> }>(
     login,
     200,
-    "API login as the test account",
+    `API login as ${who}`,
   );
   expect(body.access_token, "login answered 200 without an access token").toBeTruthy();
   expect(body.user?.customer_id, "login answered without a customer id").toBeTruthy();
   const cached = { token: body.access_token!, user: body.user ?? {} };
   mask(cached.token);
-  writeFileSync(TOKEN_FILE, JSON.stringify(cached), { mode: 0o600 });
+  writeFileSync(file, JSON.stringify(cached), { mode: 0o600 });
   return cached;
+}
+
+/** A second, unrelated customer: what the test account must never reach. */
+export type Tenant = { api: APIRequestContext; userId: string; customerId: string; email: string };
+
+/** Sign in as the second test customer (once per run, cached like the first). */
+export async function tenantB(playwright: { request: { newContext: (o: object) => Promise<APIRequestContext> } }): Promise<Tenant> {
+  const context = (headers: Record<string, string> = {}) =>
+    playwright.request.newContext({
+      baseURL: settings.baseUrl,
+      userAgent: USER_AGENT,
+      extraHTTPHeaders: { "X-Xcelsior-Synthetic": "1", ...headers },
+    });
+  const signIn = await context();
+  const { token, user } = await cachedLogin(
+    signIn,
+    requireTenantB(),
+    TOKEN_FILE.replace(/-api\.json$/, "-tenant-b.json"),
+    "the second test customer",
+  ).finally(() => signIn.dispose());
+  return {
+    api: await context({ Authorization: `Bearer ${token}` }),
+    userId: String(user.user_id ?? ""),
+    customerId: String(user.customer_id ?? ""),
+    email: String(user.email ?? ""),
+  };
 }
 
 export const test = base.extend<object, { session: Session }>({

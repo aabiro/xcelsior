@@ -1,18 +1,16 @@
 /**
- * dashboard — every page of the signed-in dashboard renders for a customer,
- * and the admin pages show a customer nothing.
+ * dashboard — every page of the signed-in dashboard renders for a customer.
  *
  * The list is every dashboard page in the code (manifest/pages.json). Pages
  * with an id in the path are opened at one of the account's own (an
  * instance), or at a launch plan this check creates (a quote: no hold, no
- * charge) and revokes. The admin pages are opened as the customer too: they
- * must not load any admin data (no admin API call may answer 2xx), whatever
- * they render.
+ * charge) and revokes. The admin pages, opened as the customer, are the
+ * admin-pages check's: a leak there is critical, a broken page here is not.
  *
  * Runs on the session the login check saved; skipped when sign-in broke.
  */
-import { test, expect, json } from "../lib/api";
-import { listed, pages, routes } from "../lib/sweep";
+import { test, json } from "../lib/api";
+import { listed, pages } from "../lib/sweep";
 import { sample, visit } from "../lib/pages";
 import { expectNone } from "../lib/problems";
 
@@ -53,20 +51,4 @@ test("every dashboard page renders for a signed-in customer", async ({ context, 
   }
   if (notes.length) test.info().annotations.push({ type: "redirected or not opened", description: listed(notes) });
   expectNone(broken, `${broken.length} problems on ${opened} pages: ${listed(broken, 4)}`);
-});
-
-test("the admin pages load no admin data for a customer", async ({ context }) => {
-  test.setTimeout(240_000);
-  const admin = routes
-    .filter((r) => r.kind === "admin")
-    .map((r) => new RegExp("^" + r.path.replace(/\{[^}]+:path\}/g, ".+").replace(/\{[^}]+\}/g, "[^/]+") + "$"));
-  const leaked: string[] = [];
-  for (const entry of pages.filter((p) => p.kind === "admin")) {
-    const result = await visit(context, entry.path);
-    for (const res of result.responses) {
-      if (res.status < 300 && admin.some((re) => re.test(res.path))) leaked.push(`${entry.path} loaded ${res.path} (${res.status})`);
-      if (res.status >= 500) leaked.push(`${entry.path}: ${res.path} answered ${res.status}`);
-    }
-  }
-  expectNone(leaked, "admin data or server errors on admin pages opened by a customer");
 });

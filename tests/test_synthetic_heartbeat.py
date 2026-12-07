@@ -64,7 +64,8 @@ def test_it_records_the_newest_successful_scheduled_run(tmp_path):
     assert [path for path, _ in asked] == [
         "/repos/aabiro/xcelsior/actions/workflows/synthetic.yml/runs",
         "/repos/aabiro/xcelsior/actions/workflows/synthetic-sweep.yml/runs",
-    ], "both lanes are watched"
+        "/repos/aabiro/xcelsior/actions/workflows/synthetic-canary.yml/runs",
+    ], "every lane is watched"
     # A run skipped because the switch is off, or one that crashed, is not the monitor working.
     assert all(q["status"] == ["success"] and q["event"] == ["schedule"] for _, q in asked)
     values = metrics(textfile)
@@ -99,7 +100,11 @@ def test_a_workflow_that_never_succeeded_writes_only_the_check_time(tmp_path):
 
 def test_the_quieter_lane_decides(tmp_path, monkeypatch):
     textfile = tmp_path / "xcelsior_synthetic.prom"
-    finished = {"synthetic.yml": 2000.0, "synthetic-sweep.yml": 1000.0}
+    finished = {
+        "synthetic.yml": 2000.0,
+        "synthetic-sweep.yml": 1000.0,
+        "synthetic-canary.yml": 5000.0,
+    }
     monkeypatch.setattr(
         heartbeat, "last_successful_run", lambda repo, workflow, **_: finished[workflow]
     )
@@ -126,3 +131,23 @@ def test_the_rule_reads_the_metrics_the_heartbeat_writes():
     timer = (ROOT / "api/infra/systemd/xcelsior-synthetic-heartbeat.timer").read_text()
     # The rule allows 15 minutes for a fresh check: the timer must run well inside that.
     assert "OnUnitActiveSec=5min" in timer
+
+
+def test_a_lane_that_runs_less_often_gets_its_interval_as_grace(tmp_path, monkeypatch):
+    textfile = tmp_path / "xcelsior_synthetic.prom"
+    finished = {
+        "synthetic.yml": 9000.0,
+        "synthetic-sweep.yml": 9000.0,
+        "synthetic-canary.yml": 8000.0,
+    }
+    monkeypatch.setattr(
+        heartbeat, "last_successful_run", lambda repo, workflow, **_: finished[workflow]
+    )
+    assert heartbeat.main(["--textfile", str(textfile)]) == 0
+    # The canary's run 1000 s before the others is within its 1800 s of grace.
+    assert metrics(textfile)["xcelsior_synthetic_last_run_timestamp_seconds"] == 9000
+    finished["synthetic-canary.yml"] = 5000.0
+    assert heartbeat.main(["--textfile", str(textfile)]) == 0
+    assert metrics(textfile)["xcelsior_synthetic_last_run_timestamp_seconds"] == 6800
+    for workflow in heartbeat.WORKFLOWS:
+        assert (ROOT / ".github/workflows" / workflow).exists(), workflow

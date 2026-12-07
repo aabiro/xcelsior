@@ -47,6 +47,9 @@ def _gate(tmp_path: Path, outcome: str | None, **env: str) -> subprocess.Complet
     (project / ".env.audit").write_text(
         "AUDIT_EMAIL=audit@example.test\nAUDIT_PASSWORD=from-audit-file\n"
     )
+    (project / ".env.audit-b").write_text(
+        "AUDIT_B_EMAIL=tenant-b@example.test\nAUDIT_B_PASSWORD=from-b-file\n"
+    )
     (project / ".env").write_text("XCELSIOR_TG_CHAT_ID=42\n")
     report = json.dumps(_report(outcome)) if outcome else ""
     script = f"""
@@ -62,6 +65,7 @@ error() {{ printf 'error: %s\\n' "$*"; exit 1; }}
 npm() {{ printf 'npm should not run\\n'; return 1; }}
 npx() {{
     printf 'ran: %s with %s at %s\\n' "$*" "$SYNTHETIC_EMAIL/$SYNTHETIC_PASSWORD" "$SYNTHETIC_BASE_URL"
+    printf 'tenant b: %s\\n' "$SYNTHETIC_TENANT_B_EMAIL/$SYNTHETIC_TENANT_B_PASSWORD"
     [[ -n '{report}' ]] || return 1
     printf '%s' '{report}' > "$SYNTHETIC_OUTPUT_DIR/report.json"
     [[ '{outcome}' == pass ]]
@@ -85,10 +89,13 @@ def test_a_passing_suite_lets_the_deploy_finish(tmp_path):
     assert run.returncode == 0, run.stdout + run.stderr
     assert (
         "ran: playwright test --project=outside --project=console --project=gate-sweep"
-        " with audit@example.test/from-audit-file at https://xcelsior.ca" in run.stdout
+        " --project=gate-console with audit@example.test/from-audit-file at https://xcelsior.ca"
+        in run.stdout
     )
     assert "ok: Post-deploy synthetic gate passed" in run.stdout
     assert "deploy continued" in run.stdout
+    # The tenancy check signs in as the second test customer too.
+    assert "tenant b: tenant-b@example.test/from-b-file" in run.stdout
 
 
 def test_a_failed_check_fails_the_deploy_alerts_and_names_the_rollback(tmp_path):

@@ -9,16 +9,17 @@ Every check asserts content, not only status codes: a page with no prices, a
 wallet whose ledger does not add up, or an MCP tool that answers with the wrong
 GPUs counts as down, even when every response is a 200.
 
-## Two lanes
+## Three lanes
 
 | Lane | Workflow | Every | Projects | What |
 | --- | --- | --- | --- | --- |
 | vital | `.github/workflows/synthetic.yml` | 10 min | `outside`, `console` | the journeys customers take, end to end (about a minute) |
 | sweep | `.github/workflows/synthetic-sweep.yml` | 15 min | `sweep`, `sweep-console` | every page and every GET route in the code, against what production answered when it was learned (about nine minutes) |
+| canary | `.github/workflows/synthetic-canary.yml` | 30 min | `canary` | real resources made, checked and removed on the test account (under a minute) |
 
 Each lane keeps its own alert state and alerts only on its own checks. The
-sweep runs `site` and `login` too, only so that a site or sign-in outage
-explains its failures instead of alerting under each.
+sweep and the canary run `site` and `login` too, only so that a site or
+sign-in outage explains their failures instead of alerting under each.
 
 ## What it checks
 
@@ -27,13 +28,13 @@ explains its failures instead of alerting under each.
 | Check | File | What a pass means |
 | --- | --- | --- |
 | `site` | `checks/site.spec.ts` | The homepage renders as a page (no error boundary, no same-origin 5xx, no CSP violation) and links to sign-up; `/api/status` says every required service is operational; `/healthz` answers. |
-| `tls` | `checks/tls.spec.ts` | `xcelsior.ca` and `mcp.xcelsior.ca` present valid certificates with at least 7 days left. |
+| `tls` | `checks/tls.spec.ts` | `xcelsior.ca`, `mcp.xcelsior.ca` and `docs.xcelsior.ca` present valid certificates for their own names with at least 7 days left. |
 | `security` | `checks/security.spec.ts` | Pages carry HSTS (a year or more), `frame-ancestors 'self'`, `nosniff`, a safe `Referrer-Policy`, and no version in `Server` or `X-Powered-By`; plain HTTP redirects to HTTPS; CORS lets no other origin read the API with cookies; a cross-site POST is refused by the CSRF origin check. |
 | `inventory` | `checks/inventory.spec.ts` | The public GPU inventory and rate card are well-formed and priced, `/pricing` shows the rate card, and `/gpu-availability` shows exactly what the inventory offers. |
 | `signup` | `checks/signup.spec.ts` | `/register` renders a form that can be filled in; registering an address that has an account is refused with 409; registering with `role: admin` is refused with 403. Uses the test account's own address, so no account is ever created. |
 | `latency` (warning) | `checks/latency.spec.ts` | The calls every visit makes answer within their budgets, judged on the middle of three timings. |
 | `login` | `checks/login.setup.ts` | The test account signs in through the real login form and lands on its dashboard, and the API agrees who is signed in. |
-| `session` | `checks/session.spec.ts` | A fresh sign-in sets an `xcelsior_session` cookie that is `Secure`, `HttpOnly` and `SameSite`; signing out makes the token answer 401. |
+| `session` | `checks/session.spec.ts` | A fresh sign-in sets an `xcelsior_session` cookie that is `Secure`, `HttpOnly` and `SameSite`, and returns a token; signing out makes the token answer 401; a wrong password gets 401 and no session. |
 | `console` | `checks/console.spec.ts` | Signed in: the dashboard, billing (the same balance the API holds), instances and marketplace (every GPU on offer) pages render. |
 | `jobs` | `checks/jobs.spec.ts` | A launch plan is created for an offered GPU at the advertised price, read back and revoked; the instance list holds only this account's instances; the scheduler can place every GPU the inventory offers. |
 | `billing` | `checks/billing.spec.ts` | The wallet is this account's, in integer micros, and adds up; the history is a ledger whose running balance ends at the wallet balance with no break in the chain; every invoice's subtotal and tax make its total; an hourly rate is quoted. |
@@ -48,11 +49,19 @@ explains its failures instead of alerting under each.
 | Check | File | What a pass means |
 | --- | --- | --- |
 | `exposure` (critical) | `checks/exposure.spec.ts` | Every GET route, called as a stranger, refuses as it did; every admin and machine route refuses the test account; every route with an id refuses it an id that belongs to nobody. |
-| `payments` (critical) | `checks/payments.spec.ts` | The Stripe, Stripe Connect and PayPal webhooks refuse an unsigned event with 400 (503 means the provider is not configured: payments would never be credited; 2xx means anyone could credit any wallet); the Wise webhook refuses cleanly. |
+| `payments` (critical) | `checks/payments.spec.ts` | The Stripe, Stripe Connect and PayPal webhooks refuse an unsigned event with 400 (503 means the provider is not configured: payments would never be credited; 2xx means anyone could credit any wallet); the Wise webhook refuses cleanly; and PayPal and Wise themselves say the webhook is registered here (`/api/billing/webhooks/health`: the PayPal webhook id exists, points at our URL and gets the top-up events; Wise, once configured, has a transfer subscription to our URL). |
+| `tenancy` | `checks/tenancy.spec.ts` | A second test customer (`site-audit-b@xcelsior.ca`) makes a launch plan; the test account then calls, with that customer's real ids, every customer route that refuses a stranger's id (wallet, ledger, invoices, usage, free credits, privacy consent and configuration, the plan) and must be refused everywhere; it tries to revoke the other customer's plan and must be refused, with the plan unchanged. The other customer reads the same URLs first, so a route nobody can read is listed as unproven, never passed. |
 | `api` (warning) | `checks/api.spec.ts` | Every user and public GET route answers the test account (and every public one a stranger) as it did: no 5xx, nothing that worked now refused or missing, no 15 s timeout. |
 | `pages` (warning) | `checks/pages.spec.ts` | Every page of the website (every `page.tsx`) renders: a heading, no error boundary, no uncaught error, no failing same-origin request, no CSP violation, no text like `undefined`. Pages with a parameter are opened at a real path; pages reached from an email are opened without their token and must say so. The documentation site renders. |
-| `dashboard` (warning) | `checks/dashboard.spec.ts` | The same for every signed-in page, and the admin pages, opened by the customer, load no admin data. |
-| `hardening` (warning) | `checks/hardening.spec.ts` | API and MCP answers say `nosniff`; no host names its server version; every host sends HSTS. |
+| `dashboard` (warning) | `checks/dashboard.spec.ts` | The same for every signed-in page. |
+| `admin-pages` | `checks/admin-pages.spec.ts` | Every admin page, opened by the customer, loads no admin data: no admin API call answers it 2xx (or 5xx). |
+| `hardening` (warning) | `checks/hardening.spec.ts` | API and MCP answers say `nosniff`; no host names its server version; every host sends HSTS; no host completes a TLS 1.0 or 1.1 handshake. |
+
+**Canary lane:**
+
+| Check | File | What a pass means |
+| --- | --- | --- |
+| `volumes` (critical) | `checks/volumes.spec.ts` | A 1 GB encrypted volume is created on the test account and comes back `available`, reads back, is in the account's list, is deleted and then reads back 404. First, every `synthetic-canary-*` volume an earlier run left (older than ten minutes) is deleted; more than two is a failure (deletes are not taking). Costs under a millionth of a dollar a run. |
 
 The sweep's lists are generated from the code
 (`api/scripts/generate_synthetic_manifest.py` → `manifest/pages.json`,
@@ -60,14 +69,15 @@ The sweep's lists are generated from the code
 deploy; `tests/test_synthetic_manifest.py` fails while the manifest is stale.
 Only GET is swept: a write probe would change production.
 
-**Not covered, on purpose.** Paying (no card on the test account; no check
-creates a charge), creating an account (the sign-up probes stop at the
-refusals), starting a real GPU instance, creating a volume, and serverless
-output while the test account runs no endpoint: each costs money or leaves
-something behind, so each is the owner's call. The serverless check covers
-output as soon as an endpoint is running on the account. A real cross-tenant
-probe (reading a record that belongs to a second test account, rather than to
-nobody) needs a second test tenant.
+**Not covered yet.** Paying (no card on the test account; no check creates a
+charge), creating an account (the sign-up probes stop at the refusals),
+starting a real GPU instance, and serverless output while the test account runs
+no endpoint. A launch and a serverless call cost money and need credit on the
+test wallet; a real top-up and a real sign-up today also send the owner a
+Telegram sign-up alert, a Meta conversion event and a verification email, so
+those canaries wait until the API leaves the test accounts out of tracking and
+alerts. The serverless check covers output as soon as an endpoint is running on
+the account.
 
 ## The test account and its data
 
@@ -83,6 +93,8 @@ block whether it passed or not:
   `synthetic-monitor-*`, revoked (`jobs`, `dashboard`);
 * one OAuth client, `synthetic-monitor-*`, deleted (`credentials`; a crashed
   run's client is deleted by the next run).
+* one launch plan on the second test customer, `synthetic-monitor-tenancy`,
+  revoked by that customer (`tenancy`).
 
 Every request carries the header `X-Xcelsior-Synthetic: 1` and the user agent
 `XcelsiorSyntheticMonitor/1.0`, so the traffic can be told apart from
@@ -95,6 +107,14 @@ registrations too. A vital run spends about five (the login form, the session
 check's own sign-in, the two sign-up probes, the API session, which is cached
 for the run); a sweep run one or two.
 
+**The second test customer** (`site-audit-b@xcelsior.ca`, tenant B) exists
+only so that the tenancy check has a real other customer's ids to try. It was
+provisioned like the first (`AUDIT_EMAIL=site-audit-b@xcelsior.ca` through
+`api/scripts/ensure_audit_user.py`); its credentials are the repository
+secrets `SYNTHETIC_TENANT_B_EMAIL` and `SYNTHETIC_TENANT_B_PASSWORD` and, for
+the deploy gate and the fault drill, the gitignored `.env.audit-b`
+(`AUDIT_B_EMAIL`, `AUDIT_B_PASSWORD`). It costs one more sign-in per sweep run.
+
 Re-provisioning the audit account sets a new password. Update the repository
 secret after doing that (`gh secret set SYNTHETIC_PASSWORD`), or the sign-in
 check reports the old password being refused.
@@ -105,10 +125,11 @@ check reports the old password being refused.
   hosted runners, while the repository variables `HOSTED_ACTIONS` and
   `SYNTHETIC_MONITOR` are both `enabled`.
 * **After every production deploy**, from `api/scripts/deploy.sh`, as a gate:
-  the vital lane plus the sweep's critical checks (project `gate-sweep`:
-  `exposure` and `payments`), about four minutes. A failed critical check
-  fails the deploy and alerts at once (there is no next run to wait for); a
-  failed warning is reported without failing it.
+  the vital lane plus the sweep's critical checks (projects `gate-sweep`:
+  `exposure` and `payments`, and `gate-console`: `admin-pages`), about four
+  minutes. A failed critical check fails the deploy and alerts at once (there
+  is no next run to wait for); a failed warning is reported without failing
+  it.
 * **By hand**: Actions → Synthetic monitor (or Synthetic sweep) → Run
   workflow. The vital workflow's `drill` input runs the alert drill (below).
 
@@ -123,9 +144,26 @@ cache. The settings are in `alerting.json`, what to do for each check in
   consecutive runs to be RECOVERED. A single bad run never alerts. Inside a
   run, a vital test is retried once; the sweep instead asks each failing call
   or page once more (a whole-test retry would repeat hundreds of calls).
+* **Confirmed a minute later, not a cadence later.** When a scheduled run
+  ends with a critical check one failure away from a message (DOWN or WORSE),
+  the same job waits `confirm_after_seconds` (60) and runs just those check
+  files again (`synthetic_alerts.py confirm-targets`, with the checks that
+  failed under the same parent, so the message can name them). That rerun is
+  the next run: if it fails too, the message goes out from this job, about
+  three minutes after the outage began instead of ten to fifteen. If it
+  passes, nobody hears about it and the daily digest counts one failure. The
+  rerun never counts as a run of its own in the digest. The drill keeps the
+  two scheduled runs it is meant to prove.
 * **Severity.** A `critical` check going down is a Telegram message, with its
   runbook link. A `warning` check never sends one: it is recorded in the alert
   ledger and listed in the daily digest until it passes again.
+* **Many pages at once is an outage.** A warning check with `critical_at` in
+  `alerting.json` (`pages` 5, `dashboard` 5, `api` 10) that fails on at least
+  that many distinct pages or routes at once, on 2 consecutive runs, becomes
+  critical for that outage: a DOWN message saying how many are broken, and a
+  RECOVERED message when it passes again. A page's several problems count as
+  one page. One broken page stays a ledger row; half the site broken pages
+  someone. Once critical, the outage stays critical until it recovers.
 * **State changes only.** One message when a check goes down, one when it
   recovers. Nothing in between, except:
 * **A known failure never hides a new one.** A check that is already down and
@@ -227,22 +265,31 @@ escaped, or not exercised (the monitor never made the call), and each caught
 fault is replayed through the alerting to show the message it would send.
 
 ```bash
-set -a && . ./.env.audit && set +a
-python3 api/synthetic/faults/run.py --out /tmp/fault-drill     # about 45 minutes
+set -a && . ./.env.audit && . ./.env.audit-b && set +a
+python3 api/synthetic/faults/run.py --out /tmp/fault-drill     # about two hours
+python3 api/synthetic/faults/run.py --out /tmp/fault-drill --only cert_expiring,wallet_negative
 ```
 
+Certificate faults (`"tls"` in the catalogue) need no proxy: the drill serves
+a broken certificate (expiring, for another name, self-signed, or one that
+still speaks TLS 1.1) from a local TLS server, trusted through
+`NODE_EXTRA_CA_CERTS` like a real CA, and points the TLS checks at it with
+`SYNTHETIC_TLS_HOSTS`. The baseline meets a good certificate on the same
+server, so the fault is the only change.
+
 Run it after changing a check, and add a fault to the catalogue with every new
-check. What a proxy cannot break (the TLS check, HSTS and the HTTP redirect,
-the documentation site) is listed under `cannot_be_injected`.
+check. What cannot be broken locally (HSTS and the HTTP redirect, the
+documentation site) is listed under `cannot_be_injected`.
 
 Last result, 2026-12-06: all 49 faults caught. Getting there needed two
 faults fixed (placement read the wrong fields, and the admin-data fault broke
 a call a customer's admin pages never make), and the proxy taught to stream
 event streams and to leave HTML alone. Until then, its own artifacts made the
 dashboard time out and /blog fail. A fault in a warning check (api, pages,
-dashboard, hardening, latency) is caught as a ledger row and the digest, not
-a message: a route answering who it must refuse is the exposure check's, and
-that one sends.
+dashboard, hardening, latency) that breaks one or two things is caught as a
+ledger row and the digest, not a message: a route answering who it must
+refuse is the exposure check's, and that one sends. A fault that breaks many
+pages or routes at once must be caught as a DOWN.
 
 ## Running it locally
 
@@ -269,7 +316,8 @@ A check belongs here only if its failure means customers are affected, or
 exposed, now. Add the spec under `checks/`; add it to `alerting.json` with a
 title, its lane, its severity and the parent whose failure would explain it;
 add a section to `RUNBOOK.md`; list it in its lane's project `testMatch` in
-`playwright.config.ts` (and in `gate-sweep` if it is a critical sweep check);
+`playwright.config.ts` (and in `gate-sweep` or `gate-console` if it is a
+critical sweep check);
 report what it finds with `expectNone` (`lib/problems.ts`); and add a fault for
 it to `faults/catalogue.json`. `tests/test_synthetic_alerts.py` fails until the
 config, the projects, the runbook and `checks/` agree.

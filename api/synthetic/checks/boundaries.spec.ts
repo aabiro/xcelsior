@@ -16,8 +16,12 @@ const PROTECTED = ["/instances", "/api/v2/serverless/endpoints", "/api/agent-key
 test("bad, forged, unsigned and tampered tokens are all refused with 401", async ({ session }) => {
   const forgedExpired = `${b64({ alg: "HS256", typ: "JWT" })}.${b64({ sub: "x", exp: 1 })}.c2lnbmF0dXJl`;
   const unsignedAdmin = `${b64({ alg: "none", typ: "JWT" })}.${b64({ sub: "x", exp: 9_999_999_999, is_admin: true })}.`;
-  const [h, p, s] = session.token.split(".");
-  const tampered = `${h}.${p}.${s?.[0] === "A" ? "B" : "A"}${s?.slice(1) ?? ""}`;
+  // One character changed in the middle. The account's token is opaque
+  // (no dots), so splitting it as a JWT only appended junk; and the last
+  // character of a base64 signature can differ only in padding bits, which
+  // decode to the same bytes. The middle is the token itself either way.
+  const at = Math.floor(session.token.length / 2);
+  const tampered = session.token.slice(0, at) + (session.token[at] === "A" ? "B" : "A") + session.token.slice(at + 1);
   const wrong: string[] = [];
   for (const [name, token] of Object.entries({ garbage: "garbage", forgedExpired, unsignedAdmin, tampered })) {
     for (const path of [...PROTECTED, `/api/billing/wallet/${session.customerId}`]) {
@@ -54,7 +58,9 @@ test("a revoked launch cannot be approved or executed", async ({ session }) => {
 });
 
 test("malformed and oversized requests get a clean 4xx, quickly", async ({ request }) => {
-  const malformed = await request.post("/api/auth/login", { data: "{not json", headers: { "Content-Type": "application/json" } });
+  // A Buffer is sent as it is; a string with a JSON content type is
+  // JSON-encoded by Playwright into a valid JSON string, which is not malformed.
+  const malformed = await request.post("/api/auth/login", { data: Buffer.from("{not json"), headers: { "Content-Type": "application/json" } });
   expect(malformed.status(), "malformed JSON").toBe(422);
   const missing = await request.post("/api/auth/login", { data: {} });
   expect(missing.status(), "missing fields").toBe(422);

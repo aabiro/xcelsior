@@ -41,5 +41,38 @@ def test_the_proxy_implements_exactly_the_catalogued_faults():
         re.findall(r'^\s*\(\s*"([a-z0-9_]+)",', PROXY, re.M)
     )
     implemented |= set(re.findall(r'fired\("([a-z0-9_]+)"', PROXY))
-    assert set(CATALOGUE["faults"]) <= implemented, set(CATALOGUE["faults"]) - implemented
-    assert implemented <= set(CATALOGUE["faults"]), implemented - set(CATALOGUE["faults"])
+    implemented |= set(re.findall(r'^\s*"([a-z0-9_]+)":\s*\(', PROXY, re.M))
+    proxied = {name for name, fault in CATALOGUE["faults"].items() if not fault.get("tls")}
+    assert proxied <= implemented, proxied - implemented
+    assert implemented <= proxied, implemented - proxied
+
+
+def test_every_certificate_fault_is_served_by_the_drill(tmp_path):
+    """A TLS fault is a local server with a broken certificate (run.py), not the proxy."""
+    import importlib.util
+    import ssl
+    from datetime import datetime, timezone
+
+    from cryptography import x509
+
+    spec = importlib.util.spec_from_file_location("drill_run", SYNTHETIC / "faults" / "run.py")
+    assert spec and spec.loader
+    run = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(run)
+    kinds = {fault["tls"] for fault in CATALOGUE["faults"].values() if fault.get("tls")}
+    assert kinds == {"expiring", "wrong_name", "self_signed", "old_protocol"}
+    for kind in kinds | {"good"}:
+        directory = tmp_path / kind
+        directory.mkdir()
+        ca_path, cert_path, _key = run.make_certificates(directory, kind)
+        leaf = x509.load_pem_x509_certificate(cert_path.read_bytes())
+        ca = x509.load_pem_x509_certificate(ca_path.read_bytes())
+        days = (leaf.not_valid_after_utc - datetime.now(timezone.utc)).days
+        names = leaf.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+        assert (days < 7) == (kind == "expiring"), kind
+        assert ("localhost" in names.get_values_for_type(x509.DNSName)) == (kind != "wrong_name")
+        assert (leaf.issuer == ca.subject) == (kind != "self_signed"), kind
+        # A good certificate verifies against the drill's CA for localhost.
+        if kind == "good":
+            context = ssl.create_default_context(cafile=str(ca_path))
+            assert context.cert_store_stats()["x509_ca"] == 1

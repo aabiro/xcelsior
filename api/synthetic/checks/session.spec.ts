@@ -50,3 +50,15 @@ test("a fresh sign-in sets a safe session cookie, and signing out revokes it", a
     await http.dispose();
   }
 });
+
+test("a wrong password is refused, not answered with a session", async ({ session }) => {
+  // One more sign-in attempt per run (the API counts failures too); the
+  // password can never be the account's, and the refusal must be a 401.
+  const { email } = requireAccount();
+  const res = await session.anon.post("/api/auth/login", {
+    data: { email, password: `synthetic-wrong-${Math.random().toString(36).slice(2, 12)}` },
+  });
+  const body = await res.text();
+  expect(body, "a wrong password was answered with a token").not.toMatch(/"access_token"\s*:\s*"[^"]+"/);
+  expect(res.status(), `a wrong password answered ${res.status()}`).toBe(401);
+});

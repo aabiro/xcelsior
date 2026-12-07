@@ -5,10 +5,12 @@
   "monitor_broken_after_runs": 3,
   "soak_until": "2026-12-13T14:00:00Z",
   "digest_hour_utc": 13,
+  "confirm_after_seconds": 60,
   "runbook_url": "https://github.com/aabiro/xcelsior/blob/main/api/synthetic/RUNBOOK.md",
   "lanes": {
     "vital": "every ten minutes: the journeys customers take, end to end",
-    "sweep": "every fifteen minutes: every page and every GET route, against what production answered when it was learned"
+    "sweep": "every fifteen minutes: every page and every GET route, against what production answered when it was learned",
+    "canary": "every hour: make, check and remove real resources on the test account"
   },
   "checks": {
     "site": { "title": "Homepage and status report", "parent": null, "lane": "vital", "severity": "critical" },
@@ -29,9 +31,12 @@
     "drill": { "title": "Alert drill (a deliberate failure)", "parent": null, "lane": "vital", "severity": "critical", "drill": true },
     "exposure": { "title": "Every route refuses who it must", "parent": "site", "lane": "sweep", "severity": "critical" },
     "payments": { "title": "Payment webhooks verify signatures", "parent": "site", "lane": "sweep", "severity": "critical" },
-    "api": { "title": "Every API route answers as it did", "parent": "login", "lane": "sweep", "severity": "warning" },
-    "pages": { "title": "Every public page renders", "parent": "site", "lane": "sweep", "severity": "warning" },
-    "dashboard": { "title": "Every dashboard page renders", "parent": "login", "lane": "sweep", "severity": "warning" },
-    "hardening": { "title": "Header hardening on every host", "parent": "site", "lane": "sweep", "severity": "warning" }
+    "tenancy": { "title": "One customer cannot reach another's records", "parent": "site", "lane": "sweep", "severity": "critical" },
+    "api": { "title": "Every API route answers as it did", "parent": "login", "lane": "sweep", "severity": "warning", "critical_at": 10 },
+    "pages": { "title": "Every public page renders", "parent": "site", "lane": "sweep", "severity": "warning", "critical_at": 5 },
+    "dashboard": { "title": "Every dashboard page renders", "parent": "login", "lane": "sweep", "severity": "warning", "critical_at": 5 },
+    "admin-pages": { "title": "Admin pages show a customer nothing", "parent": "login", "lane": "sweep", "severity": "critical" },
+    "hardening": { "title": "Header hardening on every host", "parent": "site", "lane": "sweep", "severity": "warning" },
+    "volumes": { "title": "Make and remove a storage volume", "parent": "login", "lane": "canary", "severity": "critical" }
   }
 }

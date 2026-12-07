@@ -49,9 +49,12 @@ export default defineConfig({
     video: "off",
     extraHTTPHeaders: { "X-Xcelsior-Synthetic": "1" },
   },
-  // Two lanes, picked with --project. The vital lane (every ten minutes) is
+  // Each pattern is anchored to a whole file name: unanchored, "pages" also
+  // matched admin-pages.spec.ts and ran it without its signed-in session.
+  // Three lanes, picked with --project. The vital lane (every ten minutes) is
   // `outside` and `console`; the sweep lane (every fifteen) is `sweep` and
-  // `sweep-console`. The sweep runs `site` too, so that a site outage explains
+  // `sweep-console`; the canary lane (every hour) is `canary`, the checks that
+  // make and remove real resources. The sweep and the canary run `site` too, so that a site outage explains
   // its failures instead of alerting under each. The deploy gate picks its
   // own set (below); a run with no --project runs everything, the gate's
   // exposure and payments twice.
@@ -59,13 +62,13 @@ export default defineConfig({
     {
       name: "outside",
       testMatch:
-        /(site|tls|security|inventory|signup|latency|session|jobs|billing|credentials|mcp|serverless|boundaries|drill)\.spec\.ts/,
+        /\/(site|tls|security|inventory|signup|latency|session|jobs|billing|credentials|mcp|serverless|boundaries|drill)\.spec\.ts$/,
       use: desktop,
     },
-    { name: "login", testMatch: /login\.setup\.ts/, use: desktop },
+    { name: "login", testMatch: /\/login\.setup\.ts$/, use: desktop },
     {
       name: "console",
-      testMatch: /console\.spec\.ts/,
+      testMatch: /\/console\.spec\.ts$/,
       dependencies: ["login"],
       use: { ...desktop, storageState: SESSION_FILE },
     },
@@ -73,18 +76,29 @@ export default defineConfig({
     // and a retry doubled the lane to fifteen minutes on 2026-12-06. Each call
     // that fails is asked again on its own instead (lib/sweep.ts `call`), and
     // the alerting still needs consecutive failing runs.
-    { name: "sweep", testMatch: /(site|exposure|payments|api|pages|hardening)\.spec\.ts/, retries: 0, use: desktop },
+    { name: "sweep", testMatch: /\/(site|exposure|payments|tenancy|api|pages|hardening)\.spec\.ts$/, retries: 0, use: desktop },
     {
       name: "sweep-console",
-      testMatch: /dashboard\.spec\.ts/,
+      testMatch: /\/(dashboard|admin-pages)\.spec\.ts$/,
       dependencies: ["login"],
       retries: 0,
       use: { ...desktop, storageState: SESSION_FILE },
     },
+    // No retry: a retry would make a second real resource. Sign-in runs too,
+    // so that a sign-in outage explains the canary's failures.
+    { name: "canary", testMatch: /\/(site|volumes)\.spec\.ts$/, dependencies: ["login"], retries: 0, use: desktop },
     // The deploy gate (api/scripts/deploy.sh) runs the vital lane and these:
-    // the sweep's critical checks, so a deploy that opens a route or breaks a
-    // payment webhook fails before anyone relies on it. The sweep's warnings
-    // (every page, every route's health) are left to the sweep lane.
-    { name: "gate-sweep", testMatch: /(exposure|payments)\.spec\.ts/, retries: 0, use: desktop },
+    // the sweep's critical checks, so a deploy that opens a route, breaks a
+    // payment webhook or shows a customer admin data fails before anyone
+    // relies on it. The sweep's warnings (every page, every route's health)
+    // are left to the sweep lane.
+    { name: "gate-sweep", testMatch: /\/(exposure|payments|tenancy)\.spec\.ts$/, retries: 0, use: desktop },
+    {
+      name: "gate-console",
+      testMatch: /\/admin-pages\.spec\.ts$/,
+      dependencies: ["login"],
+      retries: 0,
+      use: { ...desktop, storageState: SESSION_FILE },
+    },
   ],
 });

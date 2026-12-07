@@ -11,8 +11,13 @@
  * answer is a 400 from signature verification: 503 means the provider is not
  * configured, 2xx means an unsigned event was accepted. Nothing is credited
  * and no event is processed.
+ *
+ * A PayPal webhook registered under the wrong id refuses real events exactly
+ * as it refuses this forged one, so the probe cannot see it. The server asks
+ * the providers instead (GET /api/billing/webhooks/health, a verdict cached
+ * ten minutes) and the last test reads that.
  */
-import { test, expect } from "../lib/api";
+import { test, expect, json } from "../lib/api";
 import { expectNone } from "../lib/problems";
 
 const EVENT = { id: "evt_synthetic_monitor", type: "synthetic.monitor.probe", data: { object: {} } };
@@ -69,4 +74,18 @@ test("the Wise payout webhook is refused cleanly", async ({ session }) => {
   }
   expect(res.status(), `Wise webhook: ${detail}`).toBeGreaterThanOrEqual(400);
   expect(res.status(), `Wise webhook: ${detail}`).toBeLessThan(500);
+});
+
+/** What each provider must say about its webhook. "off": the provider is not configured, an owner's choice. */
+const HEALTHY: Record<string, string[]> = { paypal: ["verified", "off"], wise: ["subscribed", "off"] };
+
+test("each payment provider will deliver its webhooks here", async ({ session }) => {
+  const health = await json<Record<string, string>>(await session.anon.get("/api/billing/webhooks/health"));
+  const wrong: string[] = [];
+  for (const [provider, fine] of Object.entries(HEALTHY)) {
+    const verdict = health[provider] ?? "absent";
+    if (verdict === "off") test.info().annotations.push({ type: "not configured", description: `${provider} is switched off` });
+    if (!fine.includes(verdict)) wrong.push(`${provider} webhook: ${verdict}`);
+  }
+  expectNone(wrong, "payment webhooks the provider would not deliver here");
 });
