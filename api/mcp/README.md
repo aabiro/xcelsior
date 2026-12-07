@@ -1,6 +1,10 @@
-# Xcelsior MCP Server
+# Xcelsior GPU Cloud
 
-Hosted Model Context Protocol server for the Xcelsior GPU platform.
+![Xcelsior](https://mcp.xcelsior.ca/icon.png)
+
+Use Xcelsior MCP to find GPU capacity, launch a GPU instance with an approved
+spending limit, or run serverless inference. Xcelsior reports the public SSH
+command once an interactive instance is ready for connections.
 
 Requires Node.js `^20.20.0` or `>=22.22.0` (the pinned PostHog MCP beta no
 longer supports Node 18).
@@ -54,6 +58,23 @@ and press connect. The client discovers everything it needs on its own:
    `https://mcp.xcelsior.ca/mcp`, plus a 30-day refresh token.
 
 No client secret is involved, and nothing has to be pasted by hand.
+
+### VS Code configuration
+
+Run **MCP: Add Server**, choose **HTTP**, and enter
+`https://mcp.xcelsior.ca/mcp`. VS Code can also read this configuration from
+`.vscode/mcp.json` in a workspace.
+
+```json
+{
+  "servers": {
+    "io.github.aabiro/xcelsior": {
+      "type": "http",
+      "url": "https://mcp.xcelsior.ca/mcp"
+    }
+  }
+}
+```
 
 When a launch needs approval, clients that support MCP URL-mode elicitation
 can show the Xcelsior approval prompt during the tool call. The prompt opens
