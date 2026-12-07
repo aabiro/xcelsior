@@ -198,6 +198,10 @@ export default function LaunchPlanApprovalPage() {
   // told people they were approving a ceiling that did not exist.
   const isInstanceLaunch = plan.action_type === "create_instance";
   const isExtendSpendCap = plan.action_type === "extend_spend_cap";
+  // A sweep with a limit may spend its estimate and no more: each instance
+  // stops at its own limit. Without one the estimate is an hour of each, the
+  // same "first hour" figure as an endpoint's, not a maximum.
+  const isSweep = plan.action_type === "create_image_sweep";
   const formatPlanMicros = (micros: number) => formatMicrosIn(micros, locale);
   const estimateMicros = Number(plan.estimate_micros || 0);
   const spendCap = plan.spend_cap ?? null;
@@ -303,11 +307,22 @@ export default function LaunchPlanApprovalPage() {
           {!isPipeline && !isInstanceLaunch && !isExtendSpendCap && (
             <div className="rounded-xl border border-border/60 p-4">
               <p className="text-xs uppercase tracking-wide text-text-muted">
-                {isServerlessEndpoint ? t("dash.launch_plan.first_hour_gpu_estimate") : "Maximum authorized"}
+                {isServerlessEndpoint || (isSweep && !capMicros)
+                  ? t("dash.launch_plan.first_hour_gpu_estimate")
+                  : "Maximum authorized"}
               </p>
               <p className="mt-1 text-xl font-semibold">
                 {(isInference ? CAD_MICROS : CAD).format(Number(plan.estimate_micros || 0) / 1_000_000)}
               </p>
+              {isSweep && capMicros && spendCap?.total_max_spend_micros ? (
+                <p data-testid="plan-sweep-limit" className="mt-1 text-xs text-text-secondary">
+                  {t("dash.launch_plans.sweep_limit", {
+                    amount: formatPlanMicros(capMicros),
+                    members: String(spendCap.members ?? 1),
+                    total: formatPlanMicros(spendCap.total_max_spend_micros),
+                  })}
+                </p>
+              ) : null}
             </div>
           )}
           <div className="rounded-xl border border-border/60 p-4">

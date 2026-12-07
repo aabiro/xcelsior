@@ -77,8 +77,26 @@ def sweep() -> dict:
     if created.status_code == 402:
         pytest.skip("wallet has no balance; a sweep launches real instances")
     created.raise_for_status()
-    body = created.json()
-    sweep_id = body.get("sweep_id") or (body.get("sweep") or {}).get("sweep_id")
+    # The POST prepares a plan and launches nothing. A person approves it, as
+    # on the dashboard, and only the execute call launches the members.
+    plan_id = created.json()["plan_id"]
+    approved = requests.post(
+        f"{BASE}/api/v1/launch-plans/{plan_id}/approve", headers=auth(), json={}, timeout=60
+    )
+    if approved.status_code == 409 and "human_approval_required" in approved.text:
+        pytest.skip(
+            "XCELSIOR_LIVE_USER_TOKEN is not a person's session, so it cannot approve "
+            "the sweep's plan; sign in and use that session's token"
+        )
+    approved.raise_for_status()
+    executed = requests.post(
+        f"{BASE}/api/v1/image-sweep-plans/{plan_id}/execute", headers=auth(), timeout=120
+    )
+    if executed.status_code == 402:
+        pytest.skip("wallet has no balance; a sweep launches real instances")
+    executed.raise_for_status()
+    body = executed.json()
+    sweep_id = (body.get("sweep") or {}).get("sweep_id")
     assert sweep_id, f"no sweep_id in {body}"
 
     yield {"sweep_id": sweep_id, "image_id": image_id}
