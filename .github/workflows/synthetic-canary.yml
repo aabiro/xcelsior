@@ -1,0 +1,139 @@
+# Synthetic monitor, canary lane: the checks that make and remove real
+# resources on the test account (a 1 GB storage volume, created, read back and
+# deleted), from outside our network, every thirty minutes. The vital lane is
+# synthetic.yml, the sweep synthetic-sweep.yml. What each checks and how
+# results become alerts: api/synthetic/README.md; what to do:
+# api/synthetic/RUNBOOK.md.
+#
+# This repository is public, and so is this workflow's log and summary: they
+# name checks and outcomes only. What failed and why goes to Telegram and the
+# alert ledger.
+#
+# The run stays green when a check fails. api/scripts/synthetic_alerts.py
+# decides who hears about it (two failing runs in a row, state changes only,
+# one message per incident). The run goes red only when the monitor itself is
+# broken (the alert step crashed).
+name: Synthetic canary
+
+on:
+  schedule:
+    # Every thirty minutes, on minutes neither other lane uses.
+    - cron: "18,48 * * * *"
+  workflow_dispatch:
+
+# One run at a time, in order: each run reads the alert state the previous one
+# saved, and two runs at once would each make a volume.
+concurrency:
+  group: synthetic-canary
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  monitor:
+    # Not ubuntu-latest: that became Ubuntu 26.04, which Playwright 1.59 does
+    # not support. 24.04 also ships Google Chrome, which the suite uses as is.
+    runs-on: ubuntu-24.04
+    # Writes to production with the test account: the repository variable
+    # SYNTHETIC_MONITOR=enabled switches it, besides the hosted kill switch.
+    if: ${{ vars.HOSTED_ACTIONS == 'enabled' && vars.SYNTHETIC_MONITOR == 'enabled' }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            api/synthetic
+            api/scripts/synthetic_alerts.py
+          sparse-checkout-cone-mode: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: api/synthetic/package-lock.json
+
+      - name: Install the suite
+        working-directory: api/synthetic
+        run: npm ci
+
+      - name: Restore the alert state from the previous run
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/synthetic-state
+          key: synthetic-canary-state-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: synthetic-canary-state-
+
+      # A runner that cannot reach the internet cannot say anything about
+      # Xcelsior. Such a run is recorded as void and changes no check.
+      - name: Check the runner's own connectivity
+        id: control
+        run: |
+          if curl -fsS --max-time 10 -o /dev/null https://api.github.com/zen \
+            || curl -fsS --max-time 10 -o /dev/null https://www.cloudflare.com/cdn-cgi/trace; then
+            echo "void=" >> "$GITHUB_OUTPUT"
+          else
+            echo "void=neither api.github.com nor cloudflare.com answered" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Run the checks against production
+        if: ${{ steps.control.outputs.void == '' }}
+        working-directory: api/synthetic
+        continue-on-error: true
+        timeout-minutes: 8
+        env:
+          SYNTHETIC_EMAIL: ${{ secrets.SYNTHETIC_EMAIL }}
+          SYNTHETIC_PASSWORD: ${{ secrets.SYNTHETIC_PASSWORD }}
+        run: npx playwright test --project=canary
+
+      # A critical check that failed is run again a minute later in this job:
+      # if it fails again, the message goes out now instead of a whole cadence
+      # later. Only checks one more failure would send a message about
+      # (confirm-targets); the log names the check files and nothing else.
+      - name: Run what failed again a minute later
+        if: ${{ steps.control.outputs.void == '' }}
+        continue-on-error: true
+        timeout-minutes: 6
+        env:
+          SYNTHETIC_EMAIL: ${{ secrets.SYNTHETIC_EMAIL }}
+          SYNTHETIC_PASSWORD: ${{ secrets.SYNTHETIC_PASSWORD }}
+          SYNTHETIC_OUTPUT_DIR: results/confirm
+          STATE: ${{ runner.temp }}/synthetic-state/state.json
+        run: |
+          targets=$(python3 api/scripts/synthetic_alerts.py confirm-targets --lane canary \
+            --report api/synthetic/results/report.json --state "$STATE")
+          if [ -z "$targets" ]; then echo "Nothing to confirm."; exit 0; fi
+          echo "Running again after the configured wait: $targets"
+          sleep "$(python3 -c 'import json; print(json.load(open("api/synthetic/alerting.json"))["confirm_after_seconds"])')"
+          projects="--project=canary"
+          case " $targets " in *login.setup.ts*) projects="$projects --project=login" ;; esac
+          cd api/synthetic
+          # shellcheck disable=SC2086 # both lists are words on purpose
+          npx playwright test $projects $targets
+
+      - name: Decide who hears about it
+        if: ${{ always() }}
+        env:
+          XCELSIOR_TG_MONITOR_TOKEN: ${{ secrets.XCELSIOR_TG_MONITOR_TOKEN }}
+          XCELSIOR_TG_CHAT_ID: ${{ secrets.XCELSIOR_TG_CHAT_ID }}
+          XCELSIOR_SYNTHETIC_INGEST_TOKEN: ${{ secrets.XCELSIOR_SYNTHETIC_INGEST_TOKEN }}
+          VOID: ${{ steps.control.outputs.void }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          STATE: ${{ runner.temp }}/synthetic-state/state.json
+        run: |
+          python3 api/scripts/synthetic_alerts.py evaluate --lane canary \
+            --report api/synthetic/results/report.json \
+            --state-in "$STATE" --state-out "$STATE" \
+            --run-url "$RUN_URL" --void "$VOID" \
+            --confirm-report api/synthetic/results/confirm/report.json
+
+      - name: Save the alert state for the next run
+        if: ${{ always() }}
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/synthetic-state
+          key: synthetic-canary-state-${{ github.run_id }}-${{ github.run_attempt }}

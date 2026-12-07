@@ -165,6 +165,32 @@ disable the webhook route now. Stripe retries for three days, so after fixing
 a 503 the missed events arrive by themselves; check the Stripe dashboard's
 webhook log.
 
+`paypal webhook: <verdict>` comes from PayPal itself (the server asks it,
+at most every ten minutes). `unset`: `PAYPAL_WEBHOOK_ID` is missing from the
+production `.env`. `unknown_id`: PayPal does not know that id in this app (a
+sandbox id in live, or a webhook deleted in the dashboard). `wrong_url`: the
+id belongs to a webhook pointing elsewhere. `missing_events`: it is not
+subscribed to CHECKOUT.ORDER.APPROVED, CHECKOUT.ORDER.COMPLETED and
+PAYMENT.CAPTURE.COMPLETED. Fix it in the PayPal developer dashboard (Apps &
+Credentials → the live app → Webhooks): the webhook for
+`https://xcelsior.ca/api/billing/paypal/webhook`, its Webhook ID copied into
+`PAYPAL_WEBHOOK_ID` on the server, then restart the API. `wise webhook:
+not_subscribed`: run step 5 of `api/docs/WISE_PAYOUTS_RUNBOOK.md`.
+`unreachable`: the provider's API did not answer the server; it is asked again
+within about a minute.
+
+## tenancy
+
+One customer cannot reach another's records (critical, sweep). The test
+account read, or failed instead of refusing, a record of the second test
+customer through a route that refuses a stranger's id; or revoked that
+customer's launch plan. This is a cross-tenant data leak: treat it as a
+security incident. `Observed:` names the route. The guard on that route checks
+that a record exists but not whose it is; compare it with
+`_require_customer_access` in `api/routes/_deps.py`. If the check says no
+route was proven, the second customer could not read its own records: its
+account or credentials changed (README → The test account and its data).
+
 ## api
 
 Every API route answers as it did (warning, sweep). A user or public GET route
@@ -186,21 +212,47 @@ fix, not a page that is fine.
 ## dashboard
 
 Every dashboard page renders (warning, sweep). The same, for every signed-in
-page, plus: an admin page opened by a customer loaded admin data (an admin API
-call answered 2xx). That last one is a data leak even though the check is a
-warning: treat it as an incident.
+page. Five or more pages broken at once on two runs is an outage and is sent
+as one (README → Many pages at once).
+
+## admin-pages
+
+Admin pages show a customer nothing (critical, sweep). An admin page, opened
+in the test customer's browser session, made an admin API call that answered
+2xx: admin data reached a customer's browser, whatever the page showed. This
+is a data leak: treat it as a security incident. First, find the route in
+`Observed:` and check its guard (`_require_admin` or the router dependency) in
+`api/routes/`; the exposure check usually fails on the same route. A 5xx
+means the route got past its guard far enough to fail: look at the API's log
+for that path.
 
 ## hardening
 
 Header hardening on every host (warning, sweep). An API or MCP answer without
-`X-Content-Type-Options: nosniff`, a host naming its server version, or a host
-without HSTS. Not an emergency; fix in nginx (`api/nginx/`) or the API
-(`api/api.py`) and deploy.
+`X-Content-Type-Options: nosniff`, a host naming its server version, a host
+without HSTS, or a host that still completes a TLS 1.0 or 1.1 handshake. Not an
+emergency; fix in nginx (`api/nginx/`) or the API (`api/api.py`) and deploy.
+xcelsior.ca's TLS is Cloudflare's edge: its old protocols are switched off in
+the Cloudflare dashboard (xcelsior.ca → SSL/TLS → Edge Certificates → Minimum
+TLS Version: 1.2), not in nginx.
+
+## volumes
+
+Make and remove a storage volume (critical, canary). Creating a 1 GB encrypted
+volume on the test account failed, came back in `error`, was missing from the
+account's list, or still read back after it was deleted. Customers cannot make
+volumes, or a deleted one is still there and billed. `Observed:` says which
+step. A volume in `error` is the storage server: the API provisions it over SSH
+(`XCELSIOR_NFS_*`, `api/docs/VOLUMES_RUNBOOK.md`), so check that server's disk,
+its LUKS tools and the API's SSH to it, then `POST /api/v2/volumes/{id}/retry`
+or delete it. "Volumes earlier runs left behind" means deletes are not taking:
+the account's `synthetic-canary-*` volumes pile up until creating hits the
+per-account limit.
 
 ## The monitor itself
 
 A lane's runs have produced nothing three times in a row (the suite did not
 start, or the runner had no internet). Nothing is being checked. Look at the
-workflow runs (Actions → Synthetic monitor / Synthetic sweep). If the workflow
+workflow runs (Actions → Synthetic monitor / Synthetic sweep / Synthetic canary). If the workflow
 has stopped running altogether, Prometheus says so instead
 (`XcelsiorSyntheticMonitorSilent`).

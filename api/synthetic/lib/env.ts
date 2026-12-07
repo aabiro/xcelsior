@@ -11,6 +11,8 @@ export const settings = {
   outputDir: trimmed("SYNTHETIC_OUTPUT_DIR", "results"),
   /** Set only by the alert drill: "fail" or "pass". */
   drill: trimmed("SYNTHETIC_DRILL"),
+  /** A second customer, for the tenancy check: its records must be out of the first's reach. */
+  tenantB: { email: trimmed("SYNTHETIC_TENANT_B_EMAIL"), password: process.env.SYNTHETIC_TENANT_B_PASSWORD ?? "" },
 };
 
 /**
@@ -32,3 +34,14 @@ export function requireAccount(): { email: string; password: string } {
 
 /** Money is integer micros everywhere in the API; this is the display unit. */
 export const microsToDollars = (micros: number) => micros / 1_000_000;
+
+export function requireTenantB(): { email: string; password: string } {
+  const { email, password } = settings.tenantB;
+  if (!email || !password) {
+    throw new Error(
+      "SYNTHETIC_TENANT_B_EMAIL and SYNTHETIC_TENANT_B_PASSWORD must name the second test customer " +
+        "(site-audit-b@xcelsior.ca); without it no cross-tenant read is tried",
+    );
+  }
+  return { email, password };
+}

@@ -8,6 +8,14 @@ tests/test_synthetic_alerts_*.py hold:
 
 * No single failure alerts. Each run already retries a failing check once;
   a check must then fail on ``fail_after_runs`` consecutive runs to go DOWN.
+  A critical check that fails in a scheduled run is run again
+  ``confirm_after_seconds`` later in the same job (``confirm-targets``, then
+  ``evaluate --confirm-report``), and that run counts as the next one: an
+  outage is reported a minute after it is seen, not a whole cadence later.
+* Breadth: a warning check with ``critical_at`` set that fails on at least
+  that many distinct pages or routes at once, on consecutive runs, is
+  critical for that outage (a message, and a message when it recovers). One
+  broken page is a ledger row; half the site broken is an outage.
 * State changes only: one message when a check goes down, one when it has
   passed ``recover_after_runs`` runs in a row. Nothing in between, except:
 * A check that is already down and finds a new problem (a second route open,
@@ -25,11 +33,12 @@ tests/test_synthetic_alerts_*.py hold:
 * Everything below an alert (single failures, flaky passes, soak entries)
   goes into at most one digest a day, and only when there is something in it.
 
-* Two lanes, each its own workflow and state (``--lane``): ``vital`` runs the
-  customer journeys every ten minutes, ``sweep`` every page and GET route every
-  fifteen. A lane alerts only on its own checks; a check of the other lane in
-  its report (the sweep runs ``site`` and ``login`` too) only explains this
-  lane's failures, exactly as a parent does.
+* Three lanes, each its own workflow and state (``--lane``): ``vital`` runs
+  the customer journeys every ten minutes, ``sweep`` every page and GET route
+  every fifteen, ``canary`` the checks that make and remove real resources
+  every hour. A lane alerts only on its own checks; a check of another lane in
+  its report (the sweep and the canary run ``site`` and ``login`` too) only
+  explains this lane's failures, exactly as a parent does.
 * Severity: a ``critical`` check that goes down is a Telegram message at once,
   with its runbook. A ``warning`` check that goes down is never a message: it
   is recorded in the alert ledger and listed in the digest until it recovers.
@@ -51,6 +60,9 @@ The ledger is XCELSIOR_SYNTHETIC_INGEST_URL with XCELSIOR_SYNTHETIC_INGEST_TOKEN
 Commands:
   evaluate  advance the state with one scheduled run's report (exit 0 unless
             this script itself fails: alerting is its job, not the run colour)
+  confirm-targets
+            the check files to run again a minute later, because one more
+            failure would send a message
   gate      judge a single run, as after a deploy: exit 1 and alert if any
             critical check failed (there is no "next run" to wait for); a
             failed warning check is reported without failing the deploy
@@ -59,6 +71,7 @@ Commands:
 from __future__ import annotations
 
 import argparse
+import copy
 import json
 import os
 import re
@@ -77,8 +90,10 @@ TELEGRAM_LIMIT = 4000
 TELEGRAM_API = "https://api.telegram.org"
 INGEST_URL = "https://xcelsior.ca/api/ops/synthetic/episodes"
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
+#: What a problem is about: its page or route, so one page's several problems count once.
+_SUBJECT = re.compile(r"/[^\s:()#]*")
 MONITOR = "monitor"
-LANES = ("vital", "sweep")
+LANES = ("vital", "sweep", "canary")
 
 
 # ── Results ──────────────────────────────────────────────────────────
@@ -192,6 +207,8 @@ class Event:
     detail: str = ""
     since: str = ""
     children: list[str] = field(default_factory=list)
+    #: "critical" is a message; "warning" is the ledger and the digest only.
+    severity: str = "critical"
 
 
 def iso(moment: datetime) -> str:
@@ -269,6 +286,27 @@ def _severity(config: dict, cid: str) -> str:
     return (config.get("checks", {}).get(cid) or {}).get("severity") or "critical"
 
 
+def _critical_at(config: dict, cid: str) -> int:
+    """A warning check failing on this many distinct things at once is critical (0: never)."""
+    return int((config.get("checks", {}).get(cid) or {}).get("critical_at") or 0)
+
+
+def breadth(problems: list[str]) -> int:
+    """How many distinct pages or routes are broken: one page's several problems count once."""
+    subjects = set()
+    for problem in problems:
+        match = _SUBJECT.search(problem)
+        subjects.add(match.group(0) if match else problem)
+    return len(subjects)
+
+
+def _effective_severity(state: dict, config: dict, cid: str) -> str:
+    """The check's severity, or critical while a breadth escalation lasts."""
+    if (state["checks"].get(cid) or {}).get("escalated"):
+        return "critical"
+    return _severity(config, cid)
+
+
 def runbook(config: dict, cid: str) -> str:
     base = config.get("runbook_url", "")
     anchor = "the-monitor-itself" if cid == MONITOR else cid
@@ -318,8 +356,13 @@ def advance(
     now: datetime,
     *,
     why_void: str = "",
+    confirm: bool = False,
 ) -> list[Event]:
-    """Fold one run into the state. Returns the events a person must hear about."""
+    """Fold one run into the state. Returns the events a person must hear about.
+
+    ``confirm``: this is the minute-later rerun of a scheduled run's failures.
+    It advances the state like any run; the digest does not count it again.
+    """
     fail_after = int(config.get("fail_after_runs", 2))
     recover_after = int(config.get("recover_after_runs", 2))
     raw: list[Event] = []
@@ -350,25 +393,76 @@ def advance(
         entry = _check(state, cid)
         error = "; ".join(result.errors)[:600]
         since_before = entry["down_since"]
+        threshold = _critical_at(config, cid)
+        wide = bool(threshold) and result.outcome == "fail"
+        wide = wide and breadth(result.problems) >= threshold
+        if threshold:
+            entry["wide_runs"] = entry.get("wide_runs", 0) + 1 if wide else 0
+        escalate = bool(threshold) and entry.get("wide_runs", 0) >= fail_after
+        wide_detail = (
+            f"{breadth(result.problems)} pages or routes broken at once "
+            f"(critical from {threshold}): {error}"
+        )[:600]
         change = _step(entry, result.outcome, error, now, fail_after, recover_after)
         if change == "down":
             entry["problems"] = sorted(result.problems)
             entry["new_problems"], entry["gone_problems"] = {}, {}
-            raw.append(Event("down", cid, _title(config, cid), error, entry["down_since"]))
+            entry["escalated"] = escalate
+            raw.append(
+                Event(
+                    "down",
+                    cid,
+                    _title(config, cid),
+                    wide_detail if escalate else error,
+                    entry["down_since"],
+                    severity=_effective_severity(state, config, cid),
+                )
+            )
         elif change == "recovered":
+            severity = _effective_severity(state, config, cid)
+            entry["escalated"] = False
             entry["problems"], entry["new_problems"], entry["gone_problems"] = [], {}, {}
-            raw.append(Event("recovered", cid, _title(config, cid), since=since_before))
+            raw.append(
+                Event("recovered", cid, _title(config, cid), since=since_before, severity=severity)
+            )
         elif entry["status"] == "down" and result.outcome == "fail":
+            if escalate and not entry.get("escalated"):
+                # A warning outage that spread: said once, as an outage, with
+                # everything it fails on; WORSE counts from here.
+                entry["escalated"] = True
+                entry["problems"] = sorted(set(entry.get("problems") or []) | set(result.problems))
+                entry["new_problems"], entry["gone_problems"] = {}, {}
+                raw.append(
+                    Event(
+                        "down",
+                        cid,
+                        _title(config, cid),
+                        wide_detail,
+                        entry["down_since"],
+                        severity="critical",
+                    )
+                )
+                continue
             worse = _new_problems(entry, result.problems, fail_after, recover_after)
             if worse:
                 detail = "; ".join(worse)[:600]
-                raw.append(Event("worse", cid, _title(config, cid), detail, entry["down_since"]))
+                raw.append(
+                    Event(
+                        "worse",
+                        cid,
+                        _title(config, cid),
+                        detail,
+                        entry["down_since"],
+                        severity=_effective_severity(state, config, cid),
+                    )
+                )
 
     state["history"].append(
         {
             "at": iso(now),
             "results": {cid: r.outcome for cid, r in results.items()},
             "flaky": sorted(cid for cid, r in results.items() if r.flaky),
+            **({"confirm": True} if confirm else {}),
         }
     )
     return _notify(state, config, raw)
@@ -446,6 +540,7 @@ def _notify(state: dict, config: dict, raw: list[Event]) -> list[Event]:
                         _title(config, cid),
                         entry.get("last_error", ""),
                         entry.get("down_since", ""),
+                        severity=_effective_severity(state, config, cid),
                     )
                 )
     return events
@@ -529,8 +624,9 @@ def build_digest(state: dict, config: dict, now: datetime, lane: str = "vital") 
     """Yesterday's noise, in one message, or None when there was none."""
     since = now - timedelta(hours=24)
     window = [h for h in state["history"] if (parse_iso(h.get("at")) or now) >= since]
-    runs = [h for h in window if not h.get("void")]
-    void = len(window) - len(runs)
+    # A confirmation rerun is part of the run before it, not a run of its own.
+    runs = [h for h in window if not h.get("void") and not h.get("confirm")]
+    void = len([h for h in window if h.get("void")])
     mine = lambda cid: cid == MONITOR or _lane(config, cid) == lane  # noqa: E731
     failures: dict[str, int] = {}
     flaky: dict[str, int] = {}
@@ -544,11 +640,13 @@ def build_digest(state: dict, config: dict, now: datetime, lane: str = "vital") 
     down = [
         (cid, e) for cid, e in state["checks"].items() if e.get("status") == "down" and mine(cid)
     ]
-    paged = [_title(config, c) for c, _ in down if _severity(config, c) == "critical"]
+    paged = [
+        _title(config, c) for c, _ in down if _effective_severity(state, config, c) == "critical"
+    ]
     warnings = [
         f"{_title(config, c)} (since {human(e.get('down_since'))})"
         for c, e in down
-        if _severity(config, c) != "critical"
+        if _effective_severity(state, config, c) != "critical"
     ]
     soaked = [
         w for w in state["soak"]["would_have_sent"] if (parse_iso(w.get("at")) or now) >= since
@@ -641,7 +739,7 @@ def ledger_payload(state: dict, config: dict, lane: str, now: datetime, run_url:
             {
                 "check": f"{MONITOR}-{lane}" if cid == MONITOR else cid,
                 "title": _title(config, cid),
-                "severity": _severity(config, cid),
+                "severity": _effective_severity(state, config, cid),
                 "status": "down" if down else "up",
                 "since": (entry.get("down_since") or None) if down else None,
                 "detail": (entry.get("last_error") or "")[:1000] if down else "",
@@ -709,10 +807,16 @@ def evaluate(args: argparse.Namespace) -> int:
     else:
         results, why = load_report(Path(args.report))
     events = advance(state, results, config, now, why_void=why)
+    confirmed: dict[str, Result] | None = None
+    if results is not None and args.confirm_report:
+        # The minute-later rerun of this run's failures: the next observation.
+        confirmed, _ = load_report(Path(args.confirm_report))
+        if confirmed is not None:
+            events += advance(state, confirmed, config, now, confirm=True)
     # Another lane's checks ran here only to explain this lane's failures.
     events = [e for e in events if e.check == MONITOR or _lane(config, e.check) == lane]
     # A warning is recorded (ledger, digest), never sent.
-    events = [e for e in events if _severity(config, e.check) == "critical"]
+    events = [e for e in events if e.severity == "critical"]
 
     drill_checks = {cid for cid, c in config.get("checks", {}).items() if c.get("drill")}
     window = in_soak(config, now)
@@ -816,8 +920,8 @@ def write_summary(
             entry = state["checks"].get(cid, {})
             mark = r.outcome + (" (flaky)" if r.flaky else "")
             lines.append(
-                f"| {_title(config, cid)} (`{cid}`) | {_severity(config, cid)} | {mark} "
-                f"| {entry.get('status')} | {entry.get('fails', 0)} |"
+                f"| {_title(config, cid)} (`{cid}`) | {_effective_severity(state, config, cid)} "
+                f"| {mark} | {entry.get('status')} | {entry.get('fails', 0)} |"
             )
         lines += [
             "",
@@ -842,6 +946,43 @@ def write_summary(
             handle.write(text)
     else:
         print(text)
+
+
+#: The file that runs a check, where it is not checks/<check>.spec.ts.
+CHECK_FILES = {"login": "checks/login.setup.ts"}
+
+
+def confirm_targets(args: argparse.Namespace) -> int:
+    """Print the check files to run again now: failures one run away from a message.
+
+    Exactly the critical checks of this lane whose next identical failure would
+    send a DOWN or a WORSE: found by folding this run's report into a copy of
+    the state twice and keeping what the second fold reports. Prints nothing
+    when there is nothing to confirm. Public log: check files only.
+    """
+    config = json.loads(Path(args.config).read_text(encoding="utf-8"))
+    results, _ = load_report(Path(args.report))
+    if results is None:
+        return 0
+    now = datetime.now(timezone.utc)
+    once = load_state(Path(args.state) if args.state else None)
+    advance(once, results, config, now)
+    twice = copy.deepcopy(once)
+    events = advance(twice, results, config, now, confirm=True)
+    checks = config.get("checks", {})
+    by_title = {_title(config, c): c for c in checks}
+    wanted = set()
+    for event in events:
+        if event.kind in ("down", "worse") and event.severity == "critical":
+            # The children too, so the message names what failed with it.
+            wanted |= {event.check, *(by_title.get(t, "") for t in event.children)}
+    wanted = {
+        c
+        for c in wanted
+        if c in checks and _lane(config, c) == args.lane and not checks[c].get("drill")
+    }
+    print(" ".join(CHECK_FILES.get(c, f"checks/{c}.spec.ts") for c in sorted(wanted)))
+    return 0
 
 
 def gate(args: argparse.Namespace) -> int:
@@ -926,7 +1067,21 @@ def main(argv: list[str] | None = None) -> int:
     ev.add_argument("--live", action="store_true", help="ignore the soak window")
     ev.add_argument("--dry-run", action="store_true", help="print messages instead of sending them")
     ev.add_argument("--lane", choices=LANES, default="vital", help="which lane's checks alert")
+    ev.add_argument(
+        "--confirm-report",
+        default="",
+        help="the report of this run's confirmation rerun (confirm-targets), if one ran",
+    )
     ev.set_defaults(func=evaluate)
+
+    ct = sub.add_parser(
+        "confirm-targets", help="print the check files whose failure a rerun now would confirm"
+    )
+    ct.add_argument("--report", default="api/synthetic/results/report.json")
+    ct.add_argument("--config", default=default_config)
+    ct.add_argument("--state", default="")
+    ct.add_argument("--lane", choices=LANES, default="vital")
+    ct.set_defaults(func=confirm_targets)
 
     gt = sub.add_parser("gate", help="fail (and alert) if any check failed in this one run")
     gt.add_argument("--report", default="api/synthetic/results/report.json")

@@ -16,14 +16,16 @@ catalogue.json, and scores each fault:
 For each caught fault it also replays what the alerting would do now: the
 baseline twice (production's steady state), then the fault's report twice,
 through api/scripts/synthetic_alerts.py. A critical check must produce a
-DOWN or WORSE message; a warning only its row in the alert ledger.
+DOWN or WORSE message; a warning only its row in the alert ledger, unless the
+fault says `"expect": "message"` (many pages broken at once must page): then
+a fault that produces only a ledger row is scored "not alerted".
 
 Production is never changed (proxy.py answers every write a fault is about
 itself). The drill signs in, though: the login check, the session check and
 the sign-up probes count against the API's 10 sign-ins per five minutes per
 IP, so runs are paced to --sign-ins per five minutes.
 
-  set -a; . ./.env.audit; set +a        # AUDIT_EMAIL, AUDIT_PASSWORD
+  set -a; . ./.env.audit; . ./.env.audit-b; set +a   # both test customers
   python3 api/synthetic/faults/run.py --out /tmp/drill            # everything
   python3 api/synthetic/faults/run.py --out /tmp/drill --only ledger_broken,mcp_down --reuse-baseline
 
@@ -44,6 +46,7 @@ import shlex
 import socket
 import subprocess
 import sys
+import threading
 import time
 from datetime import datetime, timedelta, timezone
 
@@ -67,18 +70,20 @@ _spec.loader.exec_module(alerts)
 PROJECT = {
     "console": "console",
     "dashboard": "sweep-console",
-    **{f: "sweep" for f in ("exposure", "payments", "api", "pages", "hardening")},
+    "admin-pages": "sweep-console",
+    "volumes": "canary",
+    **{f: "sweep" for f in ("exposure", "payments", "tenancy", "api", "pages", "hardening")},
 }
-NEEDS_LOGIN = {"console", "sweep-console"}
+NEEDS_LOGIN = {"console", "sweep-console", "canary"}
 #: Sign-ins a run spends, worst case (the API counts registrations as sign-ins).
-SIGN_INS = {"login": 1, "session": 1, "signup": 2}
+SIGN_INS = {"login": 1, "session": 1, "signup": 2, "tenancy": 1}
 
 
 def projects_for(files: list[str]) -> tuple[list[str], list[str]]:
     projects = sorted({PROJECT.get(f, "outside") for f in files})
-    filters = [rf"checks/{f}\.spec\.ts" for f in files]
+    filters = [rf"checks/{f}\.spec\.ts$" for f in files]
     if NEEDS_LOGIN & set(projects):
-        filters.append(r"checks/login\.setup\.ts")
+        filters.append(r"checks/login\.setup\.ts$")
     return projects, filters
 
 
@@ -108,6 +113,98 @@ class Pacer:
             self.spent.append((time.monotonic(), cost))
 
 
+TLS_PORT = 8897
+
+
+def make_certificates(directory: Path, kind: str) -> tuple[Path, Path, Path]:
+    """A local CA and a leaf for localhost, broken the way ``kind`` says ("good": not broken).
+
+    Returns (ca, cert, key).
+    """
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.x509.oid import NameOID
+
+    now = datetime.now(timezone.utc)
+
+    def name(cn: str) -> x509.Name:
+        return x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, cn)])
+
+    ca_key = ec.generate_private_key(ec.SECP256R1())
+    ca = (
+        x509.CertificateBuilder()
+        .subject_name(name("Xcelsior fault drill CA"))
+        .issuer_name(name("Xcelsior fault drill CA"))
+        .public_key(ca_key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - timedelta(days=1))
+        .not_valid_after(now + timedelta(days=30))
+        .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+        .sign(ca_key, hashes.SHA256())
+    )
+    key = ec.generate_private_key(ec.SECP256R1())
+    host = "wrong.example" if kind == "wrong_name" else "localhost"
+    days = 3 if kind == "expiring" else 60
+    issuer, signer = (name(host), key) if kind == "self_signed" else (ca.subject, ca_key)
+    leaf = (
+        x509.CertificateBuilder()
+        .subject_name(name(host))
+        .issuer_name(issuer)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - timedelta(days=1))
+        .not_valid_after(now + timedelta(days=days))
+        .add_extension(x509.SubjectAlternativeName([x509.DNSName(host)]), critical=False)
+        .sign(signer, hashes.SHA256())
+    )
+    pem = serialization.Encoding.PEM
+    paths = (directory / "ca.pem", directory / "leaf.pem", directory / "leaf.key")
+    paths[0].write_bytes(ca.public_bytes(pem))
+    paths[1].write_bytes(leaf.public_bytes(pem))
+    paths[2].write_bytes(
+        key.private_bytes(pem, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
+    )
+    return paths
+
+
+def serve_tls(directory: Path, kind: str, fault: str) -> threading.Thread:
+    """A local TLS server presenting the broken certificate; each handshake is a hit."""
+    import ssl
+
+    _ca, cert, key = make_certificates(directory, kind)
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(cert, key)
+    if kind == "old_protocol":
+        context.minimum_version = ssl.TLSVersion.TLSv1
+        context.set_ciphers("DEFAULT@SECLEVEL=0")
+    else:
+        context.minimum_version = ssl.TLSVersion.TLSv1_2
+    listener = socket.create_server(("127.0.0.1", TLS_PORT))
+    listener.settimeout(1.0)
+    log = directory / "hits.tsv"
+
+    def run() -> None:
+        while not getattr(thread, "stop", False):
+            try:
+                conn, _ = listener.accept()
+            except (TimeoutError, socket.timeout):
+                continue
+            with open(log, "a") as hits:
+                hits.write(f"{fault}\tTLS handshake ({kind})\n")
+            try:
+                with context.wrap_socket(conn, server_side=True) as tls:
+                    tls.settimeout(2.0)
+                    tls.recv(1)
+            except (OSError, ssl.SSLError):
+                pass
+        listener.close()
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    return thread
+
+
 def port_open(port: int) -> bool:
     with socket.socket() as sock:
         sock.settimeout(0.5)
@@ -115,13 +212,24 @@ def port_open(port: int) -> bool:
 
 
 def run_monitor(
-    label: str, faults: list[str], files: list[str], grep: str, out: Path, temp: Path
+    label: str,
+    faults: list[str],
+    files: list[str],
+    grep: str,
+    out: Path,
+    temp: Path,
+    tls: str = "",
 ) -> Path:
-    """One monitor run through the proxy; returns its output directory."""
+    """One monitor run through the proxy; returns its output directory.
+
+    ``tls``: also serve a broken certificate of that kind on localhost and
+    point the TLS checks at it (a fault the HTTP proxy cannot carry).
+    """
     directory = out / label
     directory.mkdir(parents=True, exist_ok=True)
     for stale in ("report.json", "hits.tsv"):
         (directory / stale).unlink(missing_ok=True)
+    tls_server = serve_tls(directory, tls, faults[0] if faults else label) if tls else None
     if any(port_open(p) for p in PORTS):
         raise SystemExit(f"ports {PORTS} are in use: is another drill (or mitmdump) running?")
     mitmdump = shlex.split(os.environ.get("MITMDUMP", "uv tool run --from mitmproxy mitmdump"))
@@ -168,11 +276,17 @@ def run_monitor(
             "RUNNER_TEMP": str(temp),
             "CI": "",
         }
+        if tls:
+            env["SYNTHETIC_TLS_HOSTS"] = f"localhost:{TLS_PORT}"
+            env["NODE_EXTRA_CA_CERTS"] = str(directory / "ca.pem")
         with open(directory / "stdout.log", "w") as log:
             subprocess.run(
                 command, cwd=SYNTHETIC, env=env, stdout=log, stderr=subprocess.STDOUT, timeout=1500
             )
     finally:
+        if tls_server is not None:
+            tls_server.stop = True  # type: ignore[attr-defined]
+            tls_server.join(timeout=5)
         proxy.terminate()
         try:
             proxy.wait(timeout=10)
@@ -244,7 +358,7 @@ def replay_alerts(baseline_report: Path, report: Path, check: str) -> str:
             e
             for e in events
             if (e.check == alerts.MONITOR or alerts._lane(ALERTING, e.check) == lane)
-            and alerts._severity(ALERTING, e.check) == "critical"
+            and e.severity == "critical"
         ]
         if events:
             sent.append(alerts.render(events, now, "", "", ALERTING))
@@ -252,7 +366,7 @@ def replay_alerts(baseline_report: Path, report: Path, check: str) -> str:
     mine = [m for m in sent if f"({check})" in m or ALERTING["checks"][check]["title"] in m]
     if mine:
         return mine[-1].splitlines()[0]
-    if alerts._severity(ALERTING, check) == "warning":
+    if alerts._effective_severity(state, ALERTING, check) == "warning":
         payload = alerts.ledger_payload(state, ALERTING, lane, now, "")
         row = next((c for c in payload["checks"] if c["check"] == check), None)
         return (
@@ -275,6 +389,9 @@ def main(argv: list[str] | None = None) -> int:
 
     os.environ.setdefault("SYNTHETIC_EMAIL", os.environ.get("AUDIT_EMAIL", ""))
     os.environ.setdefault("SYNTHETIC_PASSWORD", os.environ.get("AUDIT_PASSWORD", ""))
+    # The second test customer (.env.audit-b), for the tenancy check.
+    os.environ.setdefault("SYNTHETIC_TENANT_B_EMAIL", os.environ.get("AUDIT_B_EMAIL", ""))
+    os.environ.setdefault("SYNTHETIC_TENANT_B_PASSWORD", os.environ.get("AUDIT_B_PASSWORD", ""))
     if not (os.environ["SYNTHETIC_EMAIL"] and os.environ["SYNTHETIC_PASSWORD"]):
         raise SystemExit(
             "set SYNTHETIC_EMAIL and SYNTHETIC_PASSWORD (or AUDIT_EMAIL and AUDIT_PASSWORD)"
@@ -295,7 +412,10 @@ def main(argv: list[str] | None = None) -> int:
         pacer.wait_for(sign_ins(every_file, projects) + 1)
         started = time.monotonic()
         print("baseline: every check, no fault ...", flush=True)
-        run_monitor("baseline", [], every_file, "", out, temp)
+        # With a certificate fault chosen, the baseline's TLS checks meet a
+        # good certificate on the same local server, so the fault is the only change.
+        good = "good" if any(CATALOGUE[name].get("tls") for name in chosen) else ""
+        run_monitor("baseline", [], every_file, "", out, temp, good)
         print(f"   {time.monotonic() - started:.0f} s", flush=True)
     baseline = tests_of(out / "baseline" / "report.json")
     if not baseline:
@@ -308,14 +428,28 @@ def main(argv: list[str] | None = None) -> int:
         projects, _ = projects_for(fault["files"])
         pacer.wait_for(sign_ins(fault["files"], projects))
         started = time.monotonic()
-        directory = run_monitor(name, [name], fault["files"], fault.get("grep", ""), out, temp)
+        directory = run_monitor(
+            name, [name], fault["files"], fault.get("grep", ""), out, temp, fault.get("tls", "")
+        )
         tests = tests_of(directory / "report.json")
         hits = fired(directory, name)
         caught = newly_failed(tests, baseline, fault["check"], fault.get("marker", ""))
+        alert = (
+            replay_alerts(
+                out / "baseline" / "report.json", directory / "report.json", fault["check"]
+            )
+            if caught
+            else ""
+        )
         if not tests:
             verdict = "harness error"
+        elif caught and not hits:
+            verdict = "inconclusive"
+        elif caught and fault.get("expect") == "message" and not alert.startswith("Xcelsior "):
+            # Caught, but the outage it stands for would only be a ledger row.
+            verdict = "not alerted"
         elif caught:
-            verdict = "caught" if hits else "inconclusive"
+            verdict = "caught"
         else:
             verdict = "escaped" if hits else "not exercised"
         collateral = sorted(
@@ -324,13 +458,6 @@ def main(argv: list[str] | None = None) -> int:
                 for c in {cid for cid, _ in tests}
                 if c != fault["check"] and newly_failed(tests, baseline, c)
             }
-        )
-        alert = (
-            replay_alerts(
-                out / "baseline" / "report.json", directory / "report.json", fault["check"]
-            )
-            if caught
-            else ""
         )
         failure = next(
             (tests[(fault["check"], t)]["message"].strip().splitlines()[0][:200] for t in caught),

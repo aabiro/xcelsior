@@ -2368,6 +2368,14 @@ synthetic_gate() {
         [[ -n "$email" ]] || email="$(ENV_FILE="$PROJECT_DIR/.env.audit" get_env_value AUDIT_EMAIL)"
         [[ -n "$password" ]] || password="$(ENV_FILE="$PROJECT_DIR/.env.audit" get_env_value AUDIT_PASSWORD)"
     fi
+    # The second test customer, for the tenancy check (api/synthetic/checks/tenancy.spec.ts).
+    local tenant_b_email tenant_b_password
+    tenant_b_email="${SYNTHETIC_TENANT_B_EMAIL:-}"
+    tenant_b_password="${SYNTHETIC_TENANT_B_PASSWORD:-}"
+    if [[ -z "$tenant_b_email" || -z "$tenant_b_password" ]] && [[ -f "$PROJECT_DIR/.env.audit-b" ]]; then
+        [[ -n "$tenant_b_email" ]] || tenant_b_email="$(ENV_FILE="$PROJECT_DIR/.env.audit-b" get_env_value AUDIT_B_EMAIL)"
+        [[ -n "$tenant_b_password" ]] || tenant_b_password="$(ENV_FILE="$PROJECT_DIR/.env.audit-b" get_env_value AUDIT_B_PASSWORD)"
+    fi
     token="${XCELSIOR_TG_MONITOR_TOKEN:-}"
     chat="${XCELSIOR_TG_CHAT_ID:-}"
     if [[ -f "${ENV_FILE:-}" ]]; then
@@ -2382,13 +2390,15 @@ synthetic_gate() {
     # The suite's own exit status is not the verdict: the report is, so a
     # suite that could not start fails the gate instead of passing it. The
     # vital lane plus the sweep's critical checks (gate-sweep: every route's
-    # access, the payment webhooks), about four minutes; the sweep's warnings
-    # are left to its next scheduled run.
+    # access, the payment webhooks, one customer against another's records;
+    # gate-console: the admin pages as a customer), about five minutes; the
+    # sweep's warnings are left to its next scheduled run.
     (
         cd "$suite" &&
             SYNTHETIC_EMAIL="$email" SYNTHETIC_PASSWORD="$password" \
+            SYNTHETIC_TENANT_B_EMAIL="$tenant_b_email" SYNTHETIC_TENANT_B_PASSWORD="$tenant_b_password" \
             SYNTHETIC_BASE_URL="https://$DOMAIN" SYNTHETIC_OUTPUT_DIR="$results" \
-            npx playwright test --project=outside --project=console --project=gate-sweep
+            npx playwright test --project=outside --project=console --project=gate-sweep --project=gate-console
     ) || true
     if XCELSIOR_TG_MONITOR_TOKEN="$token" XCELSIOR_TG_CHAT_ID="$chat" \
         python3 "$SCRIPT_DIR/synthetic_alerts.py" gate --report "$results/report.json" --label "$label"; then

@@ -10,9 +10,10 @@ local HTTP.
 
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import contextmanager, redirect_stdout
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import importlib.util
+import io
 import json
 from pathlib import Path
 import re
@@ -124,6 +125,7 @@ class Monitor:
         live: bool = False,
         lane: str = "vital",
         problems: dict[str, list[str]] | None = None,
+        confirm: dict[str, str] | None = None,
         **errors,
     ) -> list[str]:
         path = self.dir / "report.json"
@@ -156,8 +158,30 @@ class Monitor:
             argv += ["--void", void]
         if live:
             argv.append("--live")
+        if confirm is not None:
+            rerun = self.dir / "confirm.json"
+            body = report(confirm, errors=errors, problems=problems)
+            rerun.write_text(json.dumps(body), encoding="utf-8")
+            argv += ["--confirm-report", str(rerun)]
         assert alerts.main(argv) == 0
         return self.sent[before:]
+
+    def targets(
+        self,
+        outcome: dict[str, str],
+        *,
+        lane: str = "vital",
+        problems: dict[str, list[str]] | None = None,
+    ) -> str:
+        """What the workflow would run again a minute later, as confirm-targets prints it."""
+        path = self.dir / "report.json"
+        path.write_text(json.dumps(report(outcome, problems=problems)), encoding="utf-8")
+        argv = ["confirm-targets", "--report", str(path), "--config", str(self.config)]
+        argv += ["--state", str(self.state), "--lane", lane]
+        out = io.StringIO()
+        with redirect_stdout(out):
+            assert alerts.main(argv) == 0
+        return out.getvalue().strip()
 
     def saved(self) -> dict:
         return json.loads(self.state.read_text(encoding="utf-8"))
@@ -656,10 +680,20 @@ def test_every_check_has_a_lane_a_severity_and_a_runbook_section():
     assert "the-monitor-itself" in anchors
     # A check's parent must run in its lane, or nothing explains its failures.
     config = (ROOT / "api/synthetic/playwright.config.ts").read_text(encoding="utf-8")
-    sweep_match = re.search(r'name: "sweep", testMatch: /\(([^)]*)\)', config).group(1).split("|")
+    sweep_match = (
+        re.search(r'name: "sweep", testMatch: /\\/\(([^)]*)\)', config).group(1).split("|")
+    )
+    canary_match = (
+        re.search(r'name: "canary", testMatch: /\\/\(([^)]*)\)', config).group(1).split("|")
+    )
     for cid, entry in CONFIG["checks"].items():
         if entry["lane"] == "sweep" and entry["parent"] == "site":
             assert "site" in sweep_match, "the sweep lane must run the site check it depends on"
+        if entry["lane"] == "canary":
+            assert "site" in canary_match, "the canary lane must run the site check"
+            assert re.search(
+                r'name: "canary",[^}]*dependencies: \["login"\]', config
+            ), "the canary lane must run sign-in, its checks' parent"
 
 
 def test_every_check_file_runs_in_its_own_lane_and_nothing_runs_unconfigured():
@@ -670,16 +704,32 @@ def test_every_check_file_runs_in_its_own_lane_and_nothing_runs_unconfigured():
         name: re.compile(pattern)
         for name, pattern in re.findall(r'name: "([a-z-]+)",\s*testMatch:\s*/(.+?)/,', config, re.S)
     }
-    lanes = {"vital": ("outside", "login", "console"), "sweep": ("sweep", "login", "sweep-console")}
-    assert set(projects) == {"outside", "login", "console", "sweep", "sweep-console", "gate-sweep"}
-    # The deploy gate runs the vital lane and the sweep's critical checks.
-    gate = {f"{cid}.spec.ts" for cid, c in CONFIG["checks"].items() if c["lane"] == "sweep"}
-    critical = {f for f in gate if CONFIG["checks"][f.split(".")[0]]["severity"] == "critical"}
-    assert {f for f in gate if projects["gate-sweep"].search(f)} == critical
+    lanes = {
+        "vital": ("outside", "login", "console"),
+        "sweep": ("sweep", "login", "sweep-console"),
+        "canary": ("canary", "login"),
+    }
+    assert set(projects) == {
+        "outside",
+        "login",
+        "console",
+        "sweep",
+        "sweep-console",
+        "canary",
+        "gate-sweep",
+        "gate-console",
+    }
+    # The deploy gate runs the vital lane and the sweep's critical checks:
+    # gate-sweep those the sweep project runs, gate-console the signed-in ones.
+    gate = {f"/{cid}.spec.ts" for cid, c in CONFIG["checks"].items() if c["lane"] == "sweep"}
+    critical = {f for f in gate if CONFIG["checks"][f[1:].split(".")[0]]["severity"] == "critical"}
+    for gate_project, lane_project in (("gate-sweep", "sweep"), ("gate-console", "sweep-console")):
+        theirs = {f for f in critical if projects[lane_project].search(f)}
+        assert {f for f in gate if projects[gate_project].search(f)} == theirs, gate_project
     files = sorted(p.name for p in (ROOT / "api/synthetic/checks").glob("*.ts"))
     for name in files:
         cid = name.split(".", 1)[0]
-        matched = {project for project, pattern in projects.items() if pattern.search(name)}
+        matched = {project for project, pattern in projects.items() if pattern.search(f"/{name}")}
         assert matched, f"checks/{name} is matched by no project, so it never runs"
         assert cid in CONFIG["checks"], f"checks/{name} has no entry in alerting.json"
         lane = CONFIG["checks"][cid]["lane"]
@@ -889,3 +939,180 @@ def test_no_worse_under_a_down_parent(monitor):
             problems={"exposure": [PRIVACY, ADMIN]},
         )
         assert not any(m.startswith("Xcelsior WORSE") for m in sent)
+
+
+# ── Confirmation a minute later ──────────────────────────────────────
+
+
+def test_a_critical_failure_is_run_again_now_instead_of_waiting_a_whole_cadence(monitor):
+    assert monitor.targets(outcomes(billing="unexpected")) == "checks/billing.spec.ts"
+    # The rerun failed too: the DOWN goes out from this same run.
+    (down,) = monitor.run(outcomes(billing="unexpected"), at(0), confirm={"billing": "unexpected"})
+    assert down.startswith("Xcelsior DOWN: Wallet, ledger, invoices and quotes")
+    assert monitor.saved()["checks"]["billing"]["status"] == "down"
+
+
+def test_a_failure_the_rerun_does_not_repeat_alerts_nobody(monitor):
+    assert monitor.run(outcomes(billing="unexpected"), at(0), confirm={"billing": "expected"}) == []
+    assert monitor.saved()["checks"]["billing"]["status"] == "up"
+    assert (
+        monitor.run(outcomes(billing="unexpected"), at(10), confirm={"billing": "expected"}) == []
+    )
+
+
+def test_a_rerun_that_checked_nothing_changes_nothing(monitor):
+    sent = monitor.run(outcomes(billing="unexpected"), at(0), confirm={"billing": "skipped"})
+    assert sent == []
+    assert monitor.saved()["checks"]["billing"]["fails"] == 1
+
+
+def test_nothing_is_rerun_that_could_not_send_a_message(monitor):
+    assert monitor.targets(outcomes()) == ""
+    assert monitor.targets(outcomes(latency="unexpected")) == "", "a warning is never sent"
+    assert monitor.targets(outcomes(drill="unexpected")) == "", "the drill proves two runs"
+    assert monitor.targets(outcomes(exposure="unexpected")) == "", "the sweep lane reruns its own"
+    monitor.run(outcomes(billing="unexpected"), at(0), confirm={"billing": "unexpected"})
+    assert monitor.targets(outcomes(billing="unexpected")) == "", "already said"
+
+
+def test_the_rerun_takes_the_checks_that_failed_under_the_parent_too(monitor):
+    targets = monitor.targets(outcomes(site="unexpected", security="unexpected", jobs="unexpected"))
+    assert targets.split() == [
+        "checks/jobs.spec.ts",
+        "checks/security.spec.ts",
+        "checks/site.spec.ts",
+    ]
+    assert monitor.targets(outcomes(login="unexpected")) == "checks/login.setup.ts"
+
+
+def test_a_new_problem_in_a_down_check_is_confirmed_by_the_rerun(monitor):
+    _sweep(monitor, 0, PRIVACY)
+    _sweep(monitor, 15, PRIVACY)
+    found = {"exposure": [PRIVACY, ADMIN]}
+    assert monitor.targets(outcomes(exposure="unexpected"), lane="sweep", problems=found) == (
+        "checks/exposure.spec.ts"
+    )
+    (worse,) = monitor.run(
+        outcomes(exposure="unexpected"),
+        at(30),
+        lane="sweep",
+        problems=found,
+        confirm={"exposure": "unexpected"},
+    )
+    assert worse.startswith("Xcelsior WORSE")
+
+
+def test_the_digest_counts_a_rerun_as_part_of_its_run(monitor):
+    day = "2027-01-04T{}:00Z"
+    monitor.run(outcomes(mcp="unexpected"), day.format("11:00"), confirm={"mcp": "expected"})
+    monitor.run(outcomes(), day.format("12:50"))
+    (digest,) = monitor.run(outcomes(), day.format("13:00"))
+    assert "(3 runs in 24 h)" in digest
+    assert "MCP endpoint and tool calls x1" in digest
+
+
+def test_the_workflows_rerun_what_confirm_targets_names_after_the_configured_wait():
+    assert CONFIG["confirm_after_seconds"] == 60
+    for name, lane in (
+        ("synthetic.yml", "vital"),
+        ("synthetic-sweep.yml", "sweep"),
+        ("synthetic-canary.yml", "canary"),
+    ):
+        flow = (ROOT / ".github/workflows" / name).read_text(encoding="utf-8")
+        assert f"confirm-targets --lane {lane}" in flow
+        assert "confirm_after_seconds" in flow
+        assert "SYNTHETIC_OUTPUT_DIR: results/confirm" in flow
+        assert "--confirm-report api/synthetic/results/confirm/report.json" in flow
+
+
+# ── Many pages at once is an outage ──────────────────────────────────
+
+
+def _pages(monitor, minutes: int, broken: int, *, confirm: bool = False) -> list[str]:
+    found = [f"/page-{n} answered 500" for n in range(broken)]
+    found += [f"/page-{n} rendered no heading" for n in range(broken)]
+    return monitor.run(
+        outcomes(pages="unexpected" if broken else "expected"),
+        at(minutes),
+        lane="sweep",
+        problems={"pages": found},
+        **({"confirm": {"pages": "unexpected"}} if confirm else {}),
+    )
+
+
+def test_one_pages_several_problems_count_as_one_thing_broken():
+    assert alerts.breadth(["/about answered 500", "/about rendered no heading"]) == 1
+    assert alerts.breadth(["customer GET /api/a → 500: x", "customer GET /api/a#own → 500: x"]) == 1
+    assert alerts.breadth(["xcelsior.ca: no HSTS", "docs.xcelsior.ca: no HSTS"]) == 2
+
+
+def test_a_few_broken_pages_stay_a_warning(monitor):
+    threshold = CONFIG["checks"]["pages"]["critical_at"]
+    for minutes in (0, 15, 30):
+        assert _pages(monitor, minutes, threshold - 1) == []
+    assert monitor.saved()["checks"]["pages"]["status"] == "down"
+
+
+def test_many_broken_pages_at_once_is_an_outage_and_says_so(monitor):
+    threshold = CONFIG["checks"]["pages"]["critical_at"]
+    assert _pages(monitor, 0, threshold) == []
+    (down,) = _pages(monitor, 15, threshold)
+    assert down.startswith("Xcelsior DOWN: Every public page renders")
+    assert f"{threshold} pages or routes broken at once (critical from {threshold})" in down
+    assert _pages(monitor, 30, threshold) == []
+    assert _pages(monitor, 45, 0) == []
+    (up,) = _pages(monitor, 60, 0)
+    assert up.startswith("Xcelsior RECOVERED: Every public page renders")
+    assert not monitor.saved()["checks"]["pages"].get("escalated")
+
+
+def test_a_warning_that_spreads_becomes_an_outage_once(monitor):
+    threshold = CONFIG["checks"]["pages"]["critical_at"]
+    for minutes in (0, 15, 30):
+        assert _pages(monitor, minutes, 1) == []
+    assert _pages(monitor, 45, threshold) == []
+    (down,) = _pages(monitor, 60, threshold)
+    assert down.startswith("Xcelsior DOWN: Every public page renders")
+    assert _pages(monitor, 75, threshold) == []
+    # Shrinking back below the line does not end the outage; recovery does.
+    assert _pages(monitor, 90, 1) == []
+    assert monitor.saved()["checks"]["pages"]["escalated"]
+
+
+def test_a_spreading_warning_is_confirmed_by_the_rerun_too(monitor):
+    threshold = CONFIG["checks"]["pages"]["critical_at"]
+    found = {"pages": [f"/page-{n} answered 500" for n in range(threshold)]}
+    assert monitor.targets(outcomes(pages="unexpected"), lane="sweep", problems=found) == (
+        "checks/pages.spec.ts"
+    )
+    (down,) = _pages(monitor, 0, threshold, confirm=True)
+    assert down.startswith("Xcelsior DOWN: Every public page renders")
+
+
+def test_breadth_thresholds_sit_on_warning_checks_with_pages_or_routes():
+    for cid, entry in CONFIG["checks"].items():
+        if "critical_at" in entry:
+            assert entry["severity"] == "warning", cid
+            assert entry["lane"] == "sweep", cid
+            assert int(entry["critical_at"]) >= 2, cid
+
+
+def test_the_ledger_records_an_escalated_warning_as_critical(monitor, monkeypatch):
+    threshold = CONFIG["checks"]["pages"]["critical_at"]
+    with ledger(monkeypatch) as posted:
+        _pages(monitor, 0, threshold)
+        _pages(monitor, 15, threshold)
+    row = next(c for c in posted[-1]["checks"] if c["check"] == "pages")
+    assert row["severity"] == "critical"
+
+
+def test_a_project_pattern_matches_whole_file_names_only():
+    # Unanchored, "pages" matched admin-pages.spec.ts and ran it in the sweep
+    # project without its signed-in session, where it passed for nothing.
+    config = (ROOT / "api/synthetic/playwright.config.ts").read_text(encoding="utf-8")
+    patterns = re.findall(r"testMatch:\s*/(.+?)/,", config, re.S)
+    assert patterns
+    for pattern in patterns:
+        assert pattern.startswith("\\/") and pattern.endswith("$"), pattern
+    sweep = re.compile(re.search(r'name: "sweep", testMatch: /(.+?)/,', config).group(1))
+    assert not sweep.search("/checks/admin-pages.spec.ts")

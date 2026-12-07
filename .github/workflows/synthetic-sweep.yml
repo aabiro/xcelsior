@@ -43,7 +43,7 @@ jobs:
     # repository, so it needs its own switch besides the hosted kill switch:
     # the repository variable SYNTHETIC_MONITOR=enabled.
     if: ${{ vars.HOSTED_ACTIONS == 'enabled' && vars.SYNTHETIC_MONITOR == 'enabled' }}
-    timeout-minutes: 30
+    timeout-minutes: 42
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -90,7 +90,36 @@ jobs:
         env:
           SYNTHETIC_EMAIL: ${{ secrets.SYNTHETIC_EMAIL }}
           SYNTHETIC_PASSWORD: ${{ secrets.SYNTHETIC_PASSWORD }}
+          SYNTHETIC_TENANT_B_EMAIL: ${{ secrets.SYNTHETIC_TENANT_B_EMAIL }}
+          SYNTHETIC_TENANT_B_PASSWORD: ${{ secrets.SYNTHETIC_TENANT_B_PASSWORD }}
         run: npx playwright test --project=sweep --project=sweep-console
+
+      # A critical check that failed is run again a minute later in this job:
+      # if it fails again, the message goes out now instead of a whole cadence
+      # later. Only checks one more failure would send a message about
+      # (confirm-targets); the log names the check files and nothing else.
+      - name: Run what failed again a minute later
+        if: ${{ steps.control.outputs.void == '' }}
+        continue-on-error: true
+        timeout-minutes: 10
+        env:
+          SYNTHETIC_EMAIL: ${{ secrets.SYNTHETIC_EMAIL }}
+          SYNTHETIC_PASSWORD: ${{ secrets.SYNTHETIC_PASSWORD }}
+          SYNTHETIC_TENANT_B_EMAIL: ${{ secrets.SYNTHETIC_TENANT_B_EMAIL }}
+          SYNTHETIC_TENANT_B_PASSWORD: ${{ secrets.SYNTHETIC_TENANT_B_PASSWORD }}
+          SYNTHETIC_OUTPUT_DIR: results/confirm
+          STATE: ${{ runner.temp }}/synthetic-state/state.json
+        run: |
+          targets=$(python3 api/scripts/synthetic_alerts.py confirm-targets --lane sweep \
+            --report api/synthetic/results/report.json --state "$STATE")
+          if [ -z "$targets" ]; then echo "Nothing to confirm."; exit 0; fi
+          echo "Running again after the configured wait: $targets"
+          sleep "$(python3 -c 'import json; print(json.load(open("api/synthetic/alerting.json"))["confirm_after_seconds"])')"
+          projects="--project=sweep --project=sweep-console"
+          case " $targets " in *login.setup.ts*) projects="$projects --project=login" ;; esac
+          cd api/synthetic
+          # shellcheck disable=SC2086 # both lists are words on purpose
+          npx playwright test $projects $targets
 
       - name: Decide who hears about it
         if: ${{ always() }}
@@ -105,7 +134,8 @@ jobs:
           python3 api/scripts/synthetic_alerts.py evaluate --lane sweep \
             --report api/synthetic/results/report.json \
             --state-in "$STATE" --state-out "$STATE" \
-            --run-url "$RUN_URL" --void "$VOID"
+            --run-url "$RUN_URL" --void "$VOID" \
+            --confirm-report api/synthetic/results/confirm/report.json
 
       - name: Save the alert state for the next run
         if: ${{ always() }}
