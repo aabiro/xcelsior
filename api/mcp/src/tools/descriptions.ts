@@ -110,7 +110,9 @@ const DESCRIPTIONS: Record<ToolName, string> = {
     "when preparing the plan, and the instance stops itself when it reaches that limit. Tell the " +
     "user the limit, about how long it lasts and when the approval expires. Executing starts " +
     "hourly CAD billing against the wallet until the limit is reached or the instance is " +
-    "cancelled or terminated.",
+    "cancelled or terminated. When the user expects terminal access, follow the execution " +
+    "with watch_instance using terminal_watch. Send the user the returned copy-paste SSH command " +
+    "when it is ready, alongside the host-key fingerprint when available.",
 
   cancel_instance:
     "Cancel a queued or running instance and stop its hourly billing. Use when the user wants to " +
@@ -375,7 +377,10 @@ const DESCRIPTIONS: Record<ToolName, string> = {
     "is done, or to wait for a result, rather than calling get_instance_logs repeatedly and " +
     "guessing. Read-only: it never cancels or modifies the instance, and abandoning the watch " +
     "leaves the job running and still billing. The instance keeps accruing hourly cost for as " +
-    "long as it runs, whether or not you are watching.",
+    "long as it runs, whether or not you are watching. For an interactive terminal handoff, " +
+    "set wait_for_ssh:true to return the public SSH command once the instance reports working " +
+    "SSH access. Send connection.command to the user in a code block with any reported host " +
+    "fingerprint. This requires instances:connect and never issues a terminal ticket.",
 
   // ── Serverless ──────────────────────────────────────────────────────────
   list_serverless_endpoints:

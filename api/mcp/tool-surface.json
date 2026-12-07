@@ -2770,6 +2770,10 @@
         "return_on_phase": {
           "type": "array",
           "optional": true
+        },
+        "wait_for_ssh": {
+          "type": "boolean",
+          "optional": true
         }
       },
       "hasOutputSchema": true

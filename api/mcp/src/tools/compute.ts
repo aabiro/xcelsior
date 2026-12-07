@@ -9,20 +9,12 @@ import { inspectSshKeyInput } from "../lib/ssh-key.js";
 import { formatCad, runwayPhrase, spendCapFacts } from "../lib/spend-cap.js";
 import { describeLaunchPreview, limitInputs, requireLimit } from "../lib/launch-preview.js";
 import { presentPreview } from "../lib/approval-prompt.js";
+import { sshConnection } from "../lib/instance-ssh.js";
 import { loadConfig } from "../config.js";
 import { scopeDenial } from "../auth/denial.js";
 import type { AuthUser } from "../auth/bearer.js";
 
-/**
- * Where a user's SSH lands, and where the terminal websocket lives.
- *
- * Read once at module load from the same env var the rest of the platform
- * uses. The job record's `host_ip` is the tailnet address — the dashboard shows
- * it under "Direct SSH (requires mesh network)" — so it is not what a user off
- * the mesh connects to, and `open_instance_access` must not hand it out as if
- * it were.
- */
-const { sshHost, apiUrl } = loadConfig();
+const { apiUrl } = loadConfig();
 const wsBase = apiUrl.replace(/^http/, "ws");
 
 function scopeDenied(tool: string, user: AuthUser | undefined) {
@@ -193,7 +185,18 @@ export function registerComputeTools(
           ? ` It stops itself at its spending limit of ${formatCad(cap.limitMicros)}` +
             `${cap.minutes !== null ? ` (${runwayPhrase(cap.minutes, cap.hourlyMicros)})` : ""}.`
           : "";
-        return structuredResult(data, `Launch plan ${plan_id} executed.${capLine}`);
+        const jobId = executedPlan?.job_id;
+        const watch = typeof jobId === "string"
+          ? { job_id: jobId, wait_for_ssh: true, poll_interval_seconds: 10 }
+          : null;
+        const next = watch
+          ? " If the user expects terminal access, call watch_instance with the returned " +
+            "terminal_watch arguments, then send the user the returned SSH command in a code block."
+          : "";
+        return structuredResult(
+          { ...data, ...(watch ? { terminal_watch: watch } : {}) },
+          `Launch plan ${plan_id} executed.${capLine}${next}`,
+        );
       } catch (e) {
         return structuredResult({ ...apiProblem(e), plan_id });
       }
@@ -527,17 +530,8 @@ export function registerComputeTools(
         });
       }
 
-      const sshPort = Number(instance?.ssh_port ?? 0) || null;
-      // Only ever the API's value — never derived, never defaulted. A
-      // fingerprint this tool invented would be worse than none: null makes a
-      // model say "this cannot be verified", a wrong value makes it say
-      // "verified".
-      const rawFingerprint = instance?.host_key_fingerprint;
-      const hostKeyFingerprint =
-        typeof rawFingerprint === "string" && /^SHA256:[A-Za-z0-9+/]{43}$/.test(rawFingerprint)
-          ? rawFingerprint
-          : null;
-      const useSsh = method === "ssh" || (method === "auto" && sshPort !== null);
+      const ssh = sshConnection(instance?.ssh_port, instance?.host_key_fingerprint);
+      const useSsh = method === "ssh" || (method === "auto" && ssh !== null);
 
       if (!confirm) {
         return jsonText({
@@ -554,7 +548,7 @@ export function registerComputeTools(
       }
 
       if (useSsh) {
-        if (sshPort === null) {
+        if (ssh === null) {
           return jsonText({
             ok: false,
             error: "no_ssh_endpoint",
@@ -565,31 +559,7 @@ export function registerComputeTools(
         }
         return jsonText({
           ok: true,
-          method: "ssh",
-          host: sshHost,
-          port: sshPort,
-          user: "root",
-          command: `ssh root@${sshHost} -p ${sshPort}`,
-          // A4 of docs/host-key-fingerprint-plan.md. The value when the
-          // platform has observed one, and **the null path is not deleted** —
-          // older instances, non-interactive launches, proxy-terminated hosts
-          // where the container legitimately holds no keys, and agents that
-          // have not yet reported all produce it, and today's wording stays
-          // correct for them forever.
-          //
-          // It arrives paired with the port: the API returns it only when a
-          // port resolved, because a fingerprint beside the wrong port is a
-          // failed verification that reads to the user as an attack.
-          host_key_fingerprint: hostKeyFingerprint,
-          host_key_note: hostKeyFingerprint
-            ? "Verify before trusting the connection. Run: ssh-keyscan -p " +
-              `${sshPort} ${sshHost} 2>/dev/null | ssh-keygen -lf -` +
-              " and check the SHA256 value matches host_key_fingerprint above. " +
-              "If it does not match, do not connect and report it."
-            : "Xcelsior does not yet publish a host-key fingerprint for this " +
-              "endpoint because it has not observed one, so the first " +
-              "connection cannot be verified against one. Tell the user " +
-              "that, rather than telling them to accept the key.",
+          ...ssh,
           requires:
             "A registered public key. If ssh refuses the connection, call " +
             "register_ssh_key with the contents of a .pub file.",
