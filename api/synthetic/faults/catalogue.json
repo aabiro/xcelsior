@@ -138,7 +138,7 @@
   "many_pages_500": { "check": "pages", "files": ["pages"], "grep": "every public page", "expect": "message", "stands_for": "most public pages fail at once" },
   "many_dashboard_pages_500": { "check": "dashboard", "files": ["dashboard"], "grep": "every dashboard page", "expect": "message", "stands_for": "most dashboard pages fail at once" },
   "dashboard_page_bounces": { "check": "dashboard", "files": ["dashboard"], "grep": "every dashboard page", "marker": "/dashboard/settings", "stands_for": "a dashboard page sends a signed-in customer back to the login page" },
-  "admin_route_500_for_customer": { "check": "admin-pages", "files": ["admin-pages"], "grep": "the admin pages load no admin data", "stands_for": "the admin routes crash for a customer instead of refusing them" },
+  "admin_route_500_for_customer": { "check": "exposure", "files": ["exposure"], "grep": "a customer reaches", "marker": "/api/admin/overview", "stands_for": "an admin route crashes for a customer instead of refusing them" },
   "nosniff_missing_api": { "check": "hardening", "files": ["hardening"], "marker": "the API (/api/status)", "stands_for": "API answers lose X-Content-Type-Options: nosniff" },
   "nosniff_missing_mcp": { "check": "hardening", "files": ["hardening"], "marker": "the MCP edge", "stands_for": "the MCP edge's answers lose X-Content-Type-Options: nosniff" },
   "cert_expiring": { "check": "tls", "files": ["tls"], "tls": "expiring", "stands_for": "a certificate has days left: renewal has been failing for weeks" },
