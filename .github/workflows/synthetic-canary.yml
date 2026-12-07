@@ -1,6 +1,10 @@
 # Synthetic monitor, canary lane: the checks that make and remove real
 # resources on the test account (a 1 GB storage volume, created, read back and
-# deleted), from outside our network, every thirty minutes. The vital lane is
+# deleted), from outside our network, every thirty minutes. The launch check
+# (a real GPU instance, launched, used and terminated) runs only when the
+# repository variable SYNTHETIC_LAUNCH_GPU names a GPU model, every
+# SYNTHETIC_LAUNCH_EVERY_HOURS hours (default 6), and on every run started by
+# hand. It costs money and holds a provider's GPU. The vital lane is
 # synthetic.yml, the sweep synthetic-sweep.yml. What each checks and how
 # results become alerts: api/synthetic/README.md; what to do:
 # api/synthetic/RUNBOOK.md.
@@ -41,7 +45,13 @@ jobs:
     # Writes to production with the test account: the repository variable
     # SYNTHETIC_MONITOR=enabled switches it, besides the hosted kill switch.
     if: ${{ vars.HOSTED_ACTIONS == 'enabled' && vars.SYNTHETIC_MONITOR == 'enabled' }}
-    timeout-minutes: 20
+    # A launch takes up to twenty minutes (its bill settles at the next
+    # five-minute billing tick), and a failed one is run again.
+    timeout-minutes: 50
+    env:
+      SYNTHETIC_LAUNCH_GPU: ${{ vars.SYNTHETIC_LAUNCH_GPU }}
+      SYNTHETIC_LAUNCH_EVERY_HOURS: ${{ vars.SYNTHETIC_LAUNCH_EVERY_HOURS }}
+      SYNTHETIC_LAUNCH_NOW: ${{ github.event_name == 'workflow_dispatch' && '1' || '' }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -84,7 +94,7 @@ jobs:
         if: ${{ steps.control.outputs.void == '' }}
         working-directory: api/synthetic
         continue-on-error: true
-        timeout-minutes: 8
+        timeout-minutes: 22
         env:
           SYNTHETIC_EMAIL: ${{ secrets.SYNTHETIC_EMAIL }}
           SYNTHETIC_PASSWORD: ${{ secrets.SYNTHETIC_PASSWORD }}
@@ -97,7 +107,7 @@ jobs:
       - name: Run what failed again a minute later
         if: ${{ steps.control.outputs.void == '' }}
         continue-on-error: true
-        timeout-minutes: 6
+        timeout-minutes: 22
         env:
           SYNTHETIC_EMAIL: ${{ secrets.SYNTHETIC_EMAIL }}
           SYNTHETIC_PASSWORD: ${{ secrets.SYNTHETIC_PASSWORD }}

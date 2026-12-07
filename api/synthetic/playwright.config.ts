@@ -53,7 +53,7 @@ export default defineConfig({
   // matched admin-pages.spec.ts and ran it without its signed-in session.
   // Three lanes, picked with --project. The vital lane (every ten minutes) is
   // `outside` and `console`; the sweep lane (every fifteen) is `sweep` and
-  // `sweep-console`; the canary lane (every hour) is `canary`, the checks that
+  // `sweep-console`; the canary lane (every thirty minutes) is `canary`, the checks that
   // make and remove real resources. The sweep and the canary run `site` too, so that a site outage explains
   // its failures instead of alerting under each. The deploy gate picks its
   // own set (below); a run with no --project runs everything, the gate's
@@ -86,7 +86,7 @@ export default defineConfig({
     },
     // No retry: a retry would make a second real resource. Sign-in runs too,
     // so that a sign-in outage explains the canary's failures.
-    { name: "canary", testMatch: /\/(site|volumes)\.spec\.ts$/, dependencies: ["login"], retries: 0, use: desktop },
+    { name: "canary", testMatch: /\/(site|volumes|launch)\.spec\.ts$/, dependencies: ["login"], retries: 0, use: desktop },
     // The deploy gate (api/scripts/deploy.sh) runs the vital lane and these:
     // the sweep's critical checks, so a deploy that opens a route, breaks a
     // payment webhook or shows a customer admin data fails before anyone
