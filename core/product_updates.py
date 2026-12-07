@@ -42,25 +42,27 @@ from pathlib import Path
 from typing import Callable, Iterable
 from urllib.parse import quote
 
+from email_brand import (
+    BORDER,
+    CYAN,
+    FONT,
+    LEGAL_NAME,
+    LOCKUP_LIGHT_PNG,
+    NAVY,
+    SURFACE,
+    TEXT,
+    TEXT_MUTED,
+    TEXT_SECONDARY,
+    VIOLET,
+)
+
 log = logging.getLogger("xcelsior")
 
 ISSUES_DIR = Path(__file__).resolve().parent / "product_update_issues"
 CONSENT_PURPOSE = "product_updates"
-LEGAL_NAME = "Xcelsior Compute Inc."
 SLUG = re.compile(r"^\d{4}-\d{2}$")
 #: An issue stays ``draft`` until a person has read the copy and approved it.
 STATUSES = ("draft", "approved")
-
-# Brand tokens, as in api/frontend/src/app/globals.css.
-NAVY = "#0a0e1a"
-SURFACE = "#0d1320"
-BORDER = "#1a2235"
-TEXT = "#e8edf5"
-TEXT_SECONDARY = "#a3b1c6"
-TEXT_MUTED = "#7e8fa0"
-CYAN = "#00d4ff"
-VIOLET = "#7c3aed"
-FONT = "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif"
 
 
 class ProductUpdateError(Exception):
@@ -359,7 +361,7 @@ def render(issue: Issue, name: str | None, unsubscribe_link: str, mailing_addres
 <p style="margin:0;font-family:{FONT};font-size:16px;line-height:1.65;color:{TEXT}">&#8211; The Xcelsior Team</p>
 </td></tr>
 <tr><td bgcolor="{NAVY}" style="padding:28px 32px;background-color:{NAVY};border-top:1px solid {BORDER}">
-<a href="{root}" style="text-decoration:none"><img src="{root}/site-assets/assets/png/lockup-light.png" width="150" alt="Xcelsior" style="display:block;border:0;width:150px;height:auto"/></a>
+<a href="{root}" style="text-decoration:none"><img src="{root}{LOCKUP_LIGHT_PNG}" width="150" alt="Xcelsior" style="display:block;border:0;width:150px;height:auto"/></a>
 <p style="margin:18px 0 0;font-family:{FONT};font-size:14px;line-height:1.6">
 <a href="{root}/dashboard" style="color:{CYAN};font-weight:600;text-decoration:underline">Open your dashboard &rarr;</a>
 &nbsp;&nbsp;&nbsp;
