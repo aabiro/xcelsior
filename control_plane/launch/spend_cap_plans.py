@@ -368,7 +368,10 @@ def extend_now(
                 (principal.tenant_id, spend_cap.EXTEND_ACTION, f"extend-key:{key}"),
             ).fetchone()
         if prior:
-            plan_id = str(prior["plan_id"] if isinstance(prior, dict) else prior[0])
+            # A dict or a tuple, by the connection's row factory; typed as
+            # either, so pyright on CI does not read the dict branch as a tuple.
+            row: Any = prior
+            plan_id = str(row["plan_id"] if isinstance(row, dict) else row[0])
             return execute_extension(plan_id, principal=principal)
 
     preview = preview_extension(
