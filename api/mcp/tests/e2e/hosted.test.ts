@@ -16,6 +16,7 @@ let serverStdout = "";
 let serverExit: string | null = null;
 const auditRows: unknown[] = [];
 let instanceStatus = "running";
+let instanceConnection: Record<string, unknown> = {};
 let cancelCalls = 0;
 const planId = "11111111-1111-4111-8111-111111111111";
 const approvalUrl = `https://example.test/dashboard/launch-plans/${planId}`;
@@ -49,7 +50,8 @@ beforeAll(async () => {
       customer_id: other ? "tenant-b" : "tenant-a",
       workspace_id: other ? "tenant-b" : "tenant-a",
       client_id: "client-e2e", subject: "client-e2e", audience: "https://mcp.test",
-      scopes: ["instances:read", "instances:write", "instances:operate", "gpu:read", "billing:read", "api"],
+      scopes: ["instances:read", "instances:write", "instances:operate", "gpu:read", "billing:read", "api",
+        ...(other ? [] : ["instances:connect"])],
       auth_type: "client_credentials", grant_type: "client_credentials",
       });
     }
@@ -65,7 +67,9 @@ beforeAll(async () => {
       observed_at: "2026-11-14T22:00:00+00:00",
     });
     if (req.url?.startsWith("/batch")) return send(200, { status: "ok" });
-    if (req.url === "/instance/job-watch") return send(200, { instance: { job_id: "job-watch", status: instanceStatus } });
+    if (req.url === "/instance/job-watch") return send(200, {
+      instance: { job_id: "job-watch", status: instanceStatus, ...instanceConnection },
+    });
     if (req.url?.startsWith("/api/instances/job-watch/telemetry")) return send(200, { telemetry: {} });
     if (req.url?.startsWith("/instances/job-watch/logs")) return send(200, { logs: [] });
     if (req.url?.startsWith("/api/v1/instances/job-watch/events")) return send(200, { events: [], next_cursor: null });
@@ -93,7 +97,8 @@ beforeAll(async () => {
     }
     if (req.url === `/api/v1/launch-plans/${planId}/execute`) {
       executeCalls += 1;
-      return send(200, { ok: true, job_id: "unexpected-execution" });
+      if (!earlyApproval) return send(409, { code: "approval_required", status: 409 });
+      return send(200, { ok: true, plan: { status: "succeeded", job_id: "job-watch" } });
     }
     return send(404, { type: "about:blank", status: 404, code: "not_found", detail: req.url });
   });
@@ -428,6 +433,42 @@ describe("hosted Streamable HTTP MCP", () => {
     } finally {
       earlyApproval = false;
       await approvalClient.close();
+    }
+  }, 15_000);
+
+  it("hands off an approved instance with its copy-paste SSH command once the gateway port is reported", async () => {
+    earlyApproval = true;
+    const launched = await client.callTool({
+      name: "create_instance", arguments: { name: "terminal-handoff", plan_id: planId, confirm: true },
+    }).finally(() => { earlyApproval = false; });
+    const args = launched.structuredContent?.terminal_watch as Record<string, unknown>;
+    expect(args).toEqual({ job_id: "job-watch", wait_for_ssh: true, poll_interval_seconds: 10 });
+    const fingerprint = `SHA256:${"a".repeat(43)}`;
+    instanceConnection = {
+      interactive: true, ssh_port: 22,
+      ssh_status: { ok: true, root_password: "fixture-password-must-stay-private" },
+    };
+    const reported = setTimeout(() => {
+      instanceConnection = { ...instanceConnection, public_ssh_port: 30022, host_key_fingerprint: fingerprint };
+    }, 500);
+    try {
+      const watched = await client.callTool({ name: "watch_instance", arguments: args });
+      expect(watched.structuredContent).toMatchObject({
+        final_status: "running", ssh_status: "ready",
+        connection: { port: 30022, host_key_fingerprint: fingerprint },
+      });
+      const wire = JSON.stringify(watched);
+      expect(wire).toContain("ssh root@");
+      expect(wire).toContain(" -p 30022");
+      expect(wire).not.toContain("fixture-password-must-stay-private");
+      expect(wire).not.toContain("ticket");
+      instanceConnection.ssh_status = { ok: false };
+      const unavailable = await client.callTool({ name: "watch_instance", arguments: args });
+      expect(unavailable.structuredContent).toMatchObject({ final_status: "running", ssh_status: "unavailable" });
+      expect(unavailable.structuredContent).not.toHaveProperty("connection");
+    } finally {
+      clearTimeout(reported);
+      instanceConnection = {};
     }
   }, 15_000);
 

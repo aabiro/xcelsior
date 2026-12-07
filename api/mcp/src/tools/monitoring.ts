@@ -4,8 +4,11 @@ import type { XcelsiorApiClient } from "../client/api.js";
 import { ApiError, formatApiError } from "../client/errors.js";
 import { notOnThisAccount } from "../lib/preview-target.js";
 import { jsonText, structuredResult } from "../lib/format.js";
+import { sshConnection } from "../lib/instance-ssh.js";
 import { scopeDenial } from "../auth/denial.js";
 import type { AuthUser } from "../auth/bearer.js";
+
+const TERMINAL_PHASES = ["completed", "failed", "cancelled", "terminated", "preempted"];
 
 function scopeDenied(tool: string, user: AuthUser | undefined) {
   const denial = scopeDenial(tool, user);
@@ -26,13 +29,14 @@ export function registerMonitoringTools(
         poll_interval_seconds: z.number().int().min(10).max(120).default(30),
         log_tail: z.number().int().min(1).max(100).default(20),
         cursor: z.string().max(512).optional(),
-        return_on_phase: z.array(z.string().max(64)).max(12).default(["completed", "failed", "cancelled", "terminated", "preempted"]),
+        return_on_phase: z.array(z.string().max(64)).max(12).default(TERMINAL_PHASES),
+        wait_for_ssh: z.boolean().default(false).describe("Return as soon as the interactive SSH endpoint is ready. Requires instances:connect."),
       }),
       outputSchema: z.object({ ok: z.boolean(), job_id: z.string(), final_status: z.string(), cursor: z.string().optional() }).passthrough(),
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
-    async ({ job_id, duration_minutes, poll_interval_seconds, log_tail, cursor, return_on_phase }, extra) => {
-      const denied = scopeDenied("watch_instance", user);
+    async ({ job_id, duration_minutes, poll_interval_seconds, log_tail, cursor, return_on_phase, wait_for_ssh }, extra) => {
+      const denied = scopeDenied(wait_for_ssh ? "open_instance_access" : "watch_instance", user);
       if (denied) return denied;
 
       const deadline = Date.now() + duration_minutes * 60_000;
@@ -42,6 +46,8 @@ export function registerMonitoringTools(
       let lastStatus = "";
       let lastTelemetry: unknown = null;
       let lastLogs: unknown = null;
+      let connection: ReturnType<typeof sshConnection> = null;
+      let sshUnavailable = false;
 
       try {
         while (Date.now() < deadline) {
@@ -100,13 +106,30 @@ export function registerMonitoringTools(
             });
           }
 
-          if (return_on_phase.includes(lastStatus)) {
+          if (wait_for_ssh && lastStatus === "running") {
+            const sshStatus = instance.ssh_status as { ok?: boolean } | undefined;
+            sshUnavailable = instance.interactive === false || sshStatus?.ok === false;
+            if (sshStatus?.ok === true && !sshUnavailable) {
+              connection = sshConnection(instance.public_ssh_port, instance.host_key_fingerprint);
+            }
+            if (connection || sshUnavailable) break;
+          } else if (return_on_phase.includes(lastStatus) || (wait_for_ssh && TERMINAL_PHASES.includes(lastStatus))) {
             break;
           }
 
           await abortableDelay(poll_interval_seconds * 1000, extra.signal);
         }
 
+        const phase = `Instance ${job_id} is ${lastStatus || "unknown"}.`;
+        const summary = connection
+          ? `${phase} Paste this command into your terminal:\n\n\`\`\`sh\n${connection.command}\n\`\`\`\n\n` +
+            (connection.host_key_fingerprint ? `Host key ${connection.host_key_fingerprint}. ` : "") +
+            connection.host_key_note
+          : sshUnavailable
+            ? `${phase} SSH setup could not provide a working endpoint. Open the instance's terminal in the Xcelsior dashboard.`
+            : wait_for_ssh && lastStatus === "running"
+              ? `${phase} The public SSH endpoint is still awaiting confirmation.`
+              : phase;
         return structuredResult({
           ok: true,
           job_id,
@@ -117,7 +140,11 @@ export function registerMonitoringTools(
           events,
           watched_minutes: duration_minutes,
           cursor: nextCursor,
-        }, `Instance ${job_id} is ${lastStatus || "unknown"}.`);
+          ...(connection ? { connection } : {}),
+          ...(wait_for_ssh && lastStatus === "running"
+            ? { ssh_status: connection ? "ready" : sshUnavailable ? "unavailable" : "pending" }
+            : {}),
+        }, summary);
       } catch (e) {
         if (extra.signal.aborted) {
           return structuredResult({
@@ -138,10 +165,14 @@ export function registerMonitoringTools(
 function abortableDelay(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
     if (signal.aborted) return reject(signal.reason);
-    const timer = setTimeout(resolve, ms);
-    signal.addEventListener("abort", () => {
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", abort);
+      resolve();
+    }, ms);
+    function abort() {
       clearTimeout(timer);
       reject(signal.reason);
-    }, { once: true });
+    }
+    signal.addEventListener("abort", abort, { once: true });
   });
 }
