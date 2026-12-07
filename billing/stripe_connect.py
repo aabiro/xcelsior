@@ -1603,6 +1603,28 @@ class StripeConnectManager:
             data = payload.get("data", {}).get("object", {})
             attempts = (row["attempts"] or 0) + 1
 
+            # A test-mode event changes nothing in a live deployment. The
+            # endpoint verifies test-mode signatures too (the sandbox signing
+            # secret is a candidate), and a payment_intent.succeeded is credited
+            # from its own metadata when no local row matches, so without this
+            # anyone holding a test-mode key could mint wallet credit with a
+            # test card. Seven test-mode events reached production in April
+            # 2026; none matched a deposit (found 2026-12-07).
+            if row["livemode"] is False and _STRIPE_MODE != "sandbox":
+                conn.execute(
+                    """UPDATE stripe_event_inbox
+                          SET status = 'ignored', attempts = %s, processed_at = %s,
+                              last_error = %s
+                        WHERE event_id = %s""",
+                    (attempts, time.time(), "test-mode event in a live deployment", event_id),
+                )
+                log.warning(
+                    "Stripe event %s (%s) is test-mode; a live deployment never applies it",
+                    event_id,
+                    event_type,
+                )
+                return True
+
             try:
                 self._dispatch_event(event_type, data, event_id)
                 conn.execute(
