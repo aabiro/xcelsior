@@ -353,6 +353,24 @@ def _paypal_is_marketplace_custom_id(custom_id: str) -> bool:
     return ":" in custom_id and not custom_id.startswith("cust-")
 
 
+def _paypal_is_our_customer(custom_id: str) -> bool:
+    """Whether a PayPal order's custom_id names an Xcelsior customer.
+
+    The PayPal REST app is shared with another product, and PayPal delivers
+    every event of the app to every webhook subscribed to its type: that
+    product's orders arrive here too, with custom_ids like
+    ``<user>|<credits>|payg``. Only a customer id that exists here may be
+    credited; anything else is someone else's order and is left alone.
+    """
+    if not custom_id or len(custom_id) > 128 or any(c in custom_id for c in "|: /"):
+        return False
+    try:
+        return UserStore.get_user_by_customer_id(custom_id) is not None
+    except Exception:
+        log.exception("PayPal custom_id lookup failed; not crediting")
+        return False
+
+
 def _paypal_credit_capture(
     customer_id: str,
     order_id: str,
@@ -361,6 +379,9 @@ def _paypal_credit_capture(
 ) -> dict:
     if _paypal_is_marketplace_custom_id(customer_id):
         log.info("Skipping wallet credit for marketplace PayPal order %s", order_id)
+        return {"balance_cad": 0.0, "skipped": True}
+    if not _paypal_is_our_customer(customer_id):
+        log.warning("PayPal order %s is not for an Xcelsior customer; not credited", order_id)
         return {"balance_cad": 0.0, "skipped": True}
     be = get_billing_engine()
     credited = be.deposit(
@@ -526,6 +547,103 @@ def api_paypal_enabled():
             or _PAYPAL_PLATFORM_MERCHANT_ID
             or _PAYPAL_PLATFORM_PAYEE_EMAIL
         ),
+    }
+
+
+# ── Payment webhooks: are they registered where they must be? ───────
+
+#: Events the PayPal webhook must be subscribed to, or a top-up is never credited
+#: when the browser's own capture call is lost.
+_PAYPAL_EVENTS_NEEDED = frozenset(
+    {"CHECKOUT.ORDER.APPROVED", "CHECKOUT.ORDER.COMPLETED", "PAYMENT.CAPTURE.COMPLETED"}
+)
+_WEBHOOK_HEALTH_TTL = 600.0
+_webhook_health_cache: dict[str, tuple[float, str]] = {}
+
+
+def _public_url(path: str) -> str:
+    return os.environ.get("XCELSIOR_BASE_URL", "https://xcelsior.ca").rstrip("/") + path
+
+
+def _paypal_webhook_health() -> str:
+    """What PayPal itself says about PAYPAL_WEBHOOK_ID.
+
+    ``verified``: the id exists in this PayPal app, points at this server's
+    webhook URL and is subscribed to the events that credit a top-up.
+    ``off``: PayPal is not configured (nothing to check). ``unset``: PayPal is
+    on but the webhook id is missing, so every webhook is refused.
+    ``unknown_id``: PayPal does not know the id (another app's, or deleted).
+    ``wrong_url``: the id points somewhere else. ``missing_events``: it does
+    not receive an event a top-up needs. ``unreachable``: PayPal did not
+    answer; the next look may.
+    """
+    if not (_PAYPAL_CLIENT_ID and _PAYPAL_CLIENT_SECRET):
+        return "off"
+    if not _PAYPAL_WEBHOOK_ID:
+        return "unset"
+    try:
+        token = _paypal_access_token()
+        resp = httpx.get(
+            f"{_PAYPAL_BASE}/v1/notifications/webhooks/{_PAYPAL_WEBHOOK_ID}",
+            headers=_paypal_headers(token),
+            timeout=15,
+        )
+    except Exception as exc:
+        log.warning("PayPal webhook self-check did not answer (%s)", type(exc).__name__)
+        return "unreachable"
+    if resp.status_code == 404:
+        return "unknown_id"
+    if resp.status_code >= 400:
+        log.warning("PayPal webhook self-check answered HTTP %s", resp.status_code)
+        return "unreachable"
+    hook = resp.json()
+    if (hook.get("url") or "").rstrip("/") != _public_url("/api/billing/paypal/webhook"):
+        return "wrong_url"
+    events = {e.get("name") for e in hook.get("event_types") or []}
+    if "*" not in events and not _PAYPAL_EVENTS_NEEDED <= events:
+        return "missing_events"
+    return "verified"
+
+
+def _wise_webhook_health() -> str:
+    """``subscribed``, ``not_subscribed``, ``off`` (Wise not configured) or ``unreachable``."""
+    import wise_payouts as wise
+
+    if not wise.wise_configured():
+        return "off"
+    try:
+        with wise.WiseClient() as client:
+            found = client.webhook_subscribed(_public_url("/api/billing/wise/webhook"))
+    except Exception as exc:
+        log.warning("Wise webhook self-check did not answer (%s)", type(exc).__name__)
+        return "unreachable"
+    return "subscribed" if found else "not_subscribed"
+
+
+def _cached_health(name: str, check) -> str:
+    now = time.monotonic()
+    hit = _webhook_health_cache.get(name)
+    if hit and now - hit[0] < _WEBHOOK_HEALTH_TTL:
+        return hit[1]
+    value = check()
+    # An unreachable provider is asked again sooner than a settled answer.
+    ttl_start = now if value != "unreachable" else now - _WEBHOOK_HEALTH_TTL + 60
+    _webhook_health_cache[name] = (ttl_start, value)
+    return value
+
+
+@router.get("/api/billing/webhooks/health", tags=["Billing"])
+def api_payment_webhooks_health():
+    """Whether each payment provider will deliver its webhooks here.
+
+    A webhook that is registered with the wrong id, or not at all, refuses
+    every real event the same way it refuses a forged one, so from outside
+    the two look alike. This asks the providers themselves, at most once per
+    ten minutes, and says only the verdict: no id, URL or account detail.
+    """
+    return {
+        "paypal": _cached_health("paypal", _paypal_webhook_health),
+        "wise": _cached_health("wise", _wise_webhook_health),
     }
 
 
@@ -770,6 +888,8 @@ async def api_paypal_webhook(request: Request):
             _paypal_handle_capture_completed(resource)
         elif event_type in (
             "MERCHANT.ONBOARDING.COMPLETED",
+            # PayPal's name for it; the dotted spelling never arrived.
+            "CUSTOMER.MERCHANT-INTEGRATION.PRODUCT-SUBSCRIPTION-UPDATED",
             "CUSTOMER.MERCHANT-INTEGRATION.PRODUCT-SUBSCRIPTION.UPDATED",
         ):
             from paypal_connect import get_paypal_manager

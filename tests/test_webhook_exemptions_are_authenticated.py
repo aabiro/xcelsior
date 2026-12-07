@@ -51,10 +51,18 @@ WEBHOOK_EXEMPTIONS = {
     "/api/billing/wise/webhook": "x-signature-sha256",
 }
 
+#: Exempt paths that only mention webhooks, and why they need no credential.
+NOT_WEBHOOKS = {
+    # GET only: a verdict per provider ("verified", "unknown_id", "off", ...)
+    # of whether PayPal and Wise have our webhooks registered. Takes no input,
+    # changes nothing, names no id or URL; the synthetic monitor reads it.
+    "/api/billing/webhooks/health": "a read-only verdict, no input",
+}
+
 
 def test_every_webhook_path_we_exempt_is_one_we_know_about():
     """A new exemption has to come here and say how it authenticates."""
-    exempt_webhooks = {p for p in PUBLIC_PATHS if "webhook" in p}
+    exempt_webhooks = {p for p in PUBLIC_PATHS if "webhook" in p} - set(NOT_WEBHOOKS)
     unaccounted = sorted(exempt_webhooks - set(WEBHOOK_EXEMPTIONS))
     assert not unaccounted, (
         f"{unaccounted} are exempt from bearer auth and undocumented here. State "
@@ -128,3 +136,9 @@ def test_no_exempt_webhook_acts_on_an_unauthenticated_post(path):
         f"{path} is exempt from bearer auth and reported HANDLING an "
         f"unauthenticated event. Body: {r.text[:300]!r}"
     )
+
+
+@pytest.mark.parametrize("path", sorted(NOT_WEBHOOKS))
+def test_an_exempt_path_that_is_not_a_webhook_takes_no_writes(path):
+    r = client.post(path, json={})
+    assert r.status_code == 405, f"{path} answered a POST with {r.status_code}"
