@@ -281,15 +281,24 @@ Run it after changing a check, and add a fault to the catalogue with every new
 check. What cannot be broken locally (HSTS and the HTTP redirect, the
 documentation site) is listed under `cannot_be_injected`.
 
-Last result, 2026-12-06: all 49 faults caught. Getting there needed two
-faults fixed (placement read the wrong fields, and the admin-data fault broke
-a call a customer's admin pages never make), and the proxy taught to stream
-event streams and to leave HTML alone. Until then, its own artifacts made the
-dashboard time out and /blog fail. A fault in a warning check (api, pages,
-dashboard, hardening, latency) that breaks one or two things is caught as a
-ledger row and the digest, not a message: a route answering who it must
-refuse is the exposure check's, and that one sends. A fault that breaks many
-pages or routes at once must be caught as a DOWN.
+Last result, 2026-12-07: all 148 faults caught, over runs of the new faults
+and of the 49 older ones against the changed checks. The first run of the new
+ones missed four, each a check that was wrong rather than a fault: the token
+check altered a character the API never reads (its tokens are opaque), the
+malformed-JSON probe was sent as valid JSON (Playwright encodes a string
+body), a dashboard page that bounces through /login was not seen because the
+login page sends a signed-in visitor straight back, and the admin-crash fault
+broke a call no customer page makes (it now belongs to the exposure check).
+Two signup faults once "escaped" because the drill's own registrations met
+the API's sign-in limit after another drill on the same IP; the pacing is now
+shared by every drill on a machine, and a run that still meets the limit is
+run again, or scored void, never escaped.
+
+A fault in a warning check (api, pages, dashboard, hardening, latency) that
+breaks one or two things is caught as a ledger row and the digest, not a
+message: a route answering who it must refuse is the exposure check's, and
+that one sends. A fault that breaks many pages or routes at once must be
+caught as a DOWN.
 
 ## Running it locally
 

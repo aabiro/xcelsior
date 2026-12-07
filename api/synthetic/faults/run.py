@@ -12,6 +12,9 @@ catalogue.json, and scores each fault:
   not exercised  the fault never fired: the monitor never made the call the
                  fault breaks. That is an escape too.
   inconclusive   the check failed although the fault never fired
+  void (sign-in limit)
+                 the run met the API's sign-in limit even after waiting out
+                 the window: it proves nothing either way, run it again
 
 For each caught fault it also replays what the alerting would do now: the
 baseline twice (production's steady state), then the fault's report twice,
@@ -23,7 +26,9 @@ a fault that produces only a ledger row is scored "not alerted".
 Production is never changed (proxy.py answers every write a fault is about
 itself). The drill signs in, though: the login check, the session check and
 the sign-up probes count against the API's 10 sign-ins per five minutes per
-IP, so runs are paced to --sign-ins per five minutes.
+IP, so runs are paced to --sign-ins per five minutes. The pacing is kept in a
+file in the temp directory, shared by every drill on this machine (they share
+the IP), and a run that still meets the limit is run again after the window.
 
   set -a; . ./.env.audit; . ./.env.audit-b; set +a   # both test customers
   python3 api/synthetic/faults/run.py --out /tmp/drill            # everything
@@ -46,6 +51,7 @@ import shlex
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from datetime import datetime, timedelta, timezone
@@ -92,25 +98,58 @@ def sign_ins(files: list[str], projects: list[str]) -> int:
     return cost + (SIGN_INS["login"] if NEEDS_LOGIN & set(projects) else 0)
 
 
-class Pacer:
-    """At most `budget` sign-ins in any five minutes."""
+#: What the API answers when this IP spent its sign-ins (api/routes/_deps.py).
+RATE_LIMITED = "Too many attempts"
+#: The sign-in window, plus a little: the API forgets an attempt after 300 s.
+WINDOW = 306
 
-    def __init__(self, budget: int):
+
+class Pacer:
+    """At most `budget` sign-ins in any five minutes, across every drill on this machine.
+
+    The spend is kept in a file, not in this process: a drill started right
+    after another (or beside one) shares the same IP and the same budget, and
+    a pacer that forgot the last run's sign-ins let the next baseline's
+    registrations meet 429 and hide the faults they were there to catch.
+    """
+
+    def __init__(self, budget: int, ledger: Path | None = None):
         self.budget = budget
-        self.spent: collections.deque[tuple[float, int]] = collections.deque()
+        self.ledger = ledger or Path(tempfile.gettempdir()) / "xcelsior-fault-drill-sign-ins.json"
+
+    def _spent(self, now: float) -> list[tuple[float, int]]:
+        try:
+            entries = json.loads(self.ledger.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return []
+        return [(float(t), int(c)) for t, c in entries if now - float(t) < WINDOW]
 
     def wait_for(self, cost: int) -> None:
         while True:
-            now = time.monotonic()
-            while self.spent and now - self.spent[0][0] > 305:
-                self.spent.popleft()
-            if sum(c for _, c in self.spent) + cost <= self.budget or not self.spent:
+            now = time.time()
+            spent = self._spent(now)
+            if sum(c for _, c in spent) + cost <= self.budget or not spent:
                 break
-            pause = 306 - (now - self.spent[0][0])
+            pause = WINDOW - (now - min(t for t, _ in spent))
             print(f"   (pacing sign-ins: waiting {pause:.0f} s)", flush=True)
             time.sleep(max(1.0, pause))
         if cost:
-            self.spent.append((time.monotonic(), cost))
+            spent.append((time.time(), cost))
+            self.ledger.write_text(json.dumps(spent), encoding="utf-8")
+
+    def spend_all(self) -> None:
+        """The API said the budget is gone: count it gone for a whole window."""
+        now = time.time()
+        spent = self._spent(now) + [(now, self.budget)]
+        self.ledger.write_text(json.dumps(spent), encoding="utf-8")
+
+
+def rate_limited(tests: dict) -> bool:
+    """A run whose sign-ins met the API's limit proves nothing either way."""
+    return any(
+        RATE_LIMITED in t["message"] or any(RATE_LIMITED in p for p in t["problems"])
+        for t in tests.values()
+    )
 
 
 TLS_PORT = 8897
@@ -416,10 +455,22 @@ def main(argv: list[str] | None = None) -> int:
         # good certificate on the same local server, so the fault is the only change.
         good = "good" if any(CATALOGUE[name].get("tls") for name in chosen) else ""
         run_monitor("baseline", [], every_file, "", out, temp, good)
+        if rate_limited(tests_of(out / "baseline" / "report.json")):
+            print(
+                f"   (the API's sign-in limit answered: waiting {WINDOW} s, then again)", flush=True
+            )
+            pacer.spend_all()
+            pacer.wait_for(sign_ins(every_file, projects) + 1)
+            run_monitor("baseline", [], every_file, "", out, temp, good)
         print(f"   {time.monotonic() - started:.0f} s", flush=True)
     baseline = tests_of(out / "baseline" / "report.json")
     if not baseline:
         raise SystemExit("the baseline produced no report; see its stdout.log")
+    if rate_limited(baseline):
+        raise SystemExit(
+            "the baseline met the API's sign-in limit twice: something else on this IP is "
+            "signing in (another drill, a deploy gate); wait for it and run again"
+        )
     failing = sorted({f"{c}: {t}" for (c, t), v in baseline.items() if v["status"] == "unexpected"})
 
     rows = []
@@ -432,6 +483,16 @@ def main(argv: list[str] | None = None) -> int:
             name, [name], fault["files"], fault.get("grep", ""), out, temp, fault.get("tls", "")
         )
         tests = tests_of(directory / "report.json")
+        if rate_limited(tests):
+            print(
+                f"   (the API's sign-in limit answered: waiting {WINDOW} s, then again)", flush=True
+            )
+            pacer.spend_all()
+            pacer.wait_for(sign_ins(fault["files"], projects))
+            directory = run_monitor(
+                name, [name], fault["files"], fault.get("grep", ""), out, temp, fault.get("tls", "")
+            )
+            tests = tests_of(directory / "report.json")
         hits = fired(directory, name)
         caught = newly_failed(tests, baseline, fault["check"], fault.get("marker", ""))
         alert = (
@@ -443,6 +504,8 @@ def main(argv: list[str] | None = None) -> int:
         )
         if not tests:
             verdict = "harness error"
+        elif rate_limited(tests):
+            verdict = "void (sign-in limit)"
         elif caught and not hits:
             verdict = "inconclusive"
         elif caught and fault.get("expect") == "message" and not alert.startswith("Xcelsior "):
