@@ -140,20 +140,18 @@ def render_receipt_email(receipt: dict, base_url: str) -> ReceiptEmail:
     pending = receipt.get("outstanding_micros") or 0
     credits = receipt.get("credits_micros") or 0
     debit = receipt.get("wallet_debit_micros")
-    note = ""
     if debit is not None and not pending and not credits and debit == total_micros:
         if debit:
-            total_label = "Paid from your Xcelsior wallet"
+            total_label = "Paid from your wallet"
         else:
-            note = "No charge for this run."
+            total = "No charge"
     elif debit is not None:
         rows.append(("Paid from wallet", _money(debit)))
     if pending:
         rows.append(("Pending charge", _money(pending)))
     if credits:
         rows.append(("Credits and refunds", _money(credits)))
-    if name and name != job_id:
-        rows.append(("Run name", name))
+    show_name = bool(name and name != job_id)
 
     receipt_url = f"{root}/dashboard/instances/{quote(job_id, safe='')}"
     settings_url = f"{root}/dashboard/settings"
@@ -164,9 +162,9 @@ def render_receipt_email(receipt: dict, base_url: str) -> ReceiptEmail:
             outcome,
             "",
             f"{total_label} · {total}",
-            *([note] if note else []),
             "",
             *(f"{label} · {value}" for label, value in rows),
+            *([f"Run name · {name}"] if show_name else []),
             "",
             "View your receipt",
             receipt_url,
@@ -177,16 +175,18 @@ def render_receipt_email(receipt: dict, base_url: str) -> ReceiptEmail:
         ]
     )
     details = "".join(
-        f'<tr><th scope="row" align="left" style="padding:9px 14px 9px 0;border-bottom:1px solid {BORDER};'
+        f'<tr><th scope="row" align="left" width="50%" style="padding:9px 14px 9px 0;border-bottom:1px solid {BORDER};'
         f'color:{TEXT_SECONDARY};font-weight:400">{escape(label)}</th>'
         f'<td align="right" dir="auto" style="padding:9px 0;border-bottom:1px solid {BORDER};'
         f'color:{TEXT};overflow-wrap:anywhere;word-break:break-word;word-wrap:break-word">'
         f"{escape(value)}</td></tr>"
         for label, value in rows
     )
-    billing_note = (
-        f'<p style="margin:6px 0 0;color:{TEXT_SECONDARY};font-size:15px;line-height:1.5">{note}</p>'
-        if note
+    run_name = (
+        f'<p style="margin:0 0 24px;font-size:14px;line-height:1.5;color:{TEXT_SECONDARY}">'
+        f'Run name<br><span dir="auto" style="color:{TEXT};overflow-wrap:anywhere;'
+        f'word-break:break-word;word-wrap:break-word">{escape(name)}</span></p>'
+        if show_name
         else ""
     )
     html_rows = f"""
@@ -196,11 +196,10 @@ def render_receipt_email(receipt: dict, base_url: str) -> ReceiptEmail:
         <p style="margin:0 0 24px;font-size:16px;line-height:1.5;color:{TEXT_SECONDARY}">{outcome}</p>
         <p style="margin:0 0 4px;color:{TEXT_SECONDARY};font-size:15px;line-height:1.5">{total_label}</p>
         <p style="margin:0;color:{TEXT};font-size:32px;line-height:1.2;font-weight:700;overflow-wrap:anywhere">{total}</p>
-        {billing_note}
         <table aria-label="Run details" width="100%" cellpadding="0" cellspacing="0" style="margin:20px 0 24px;table-layout:fixed;border-top:1px solid {BORDER};font-family:{FONT};font-size:15px;line-height:1.45">
-          <colgroup><col width="42%"><col width="58%"></colgroup>
           {details}
         </table>
+        {run_name}
         <table role="presentation" cellpadding="0" cellspacing="0"><tr><td bgcolor="{VIOLET}" style="border-radius:8px">
           <a href="{escape(receipt_url)}" style="display:inline-block;padding:12px 20px;color:#ffffff;font-size:16px;line-height:20px;font-weight:600;text-decoration:none;border-radius:8px">View your receipt</a>
         </td></tr></table>
