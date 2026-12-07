@@ -10,7 +10,7 @@
   "lanes": {
     "vital": "every ten minutes: the journeys customers take, end to end",
     "sweep": "every fifteen minutes: every page and every GET route, against what production answered when it was learned",
-    "canary": "every hour: make, check and remove real resources on the test account"
+    "canary": "every thirty minutes: make, check and remove real resources on the test account"
   },
   "checks": {
     "site": { "title": "Homepage and status report", "parent": null, "lane": "vital", "severity": "critical" },
