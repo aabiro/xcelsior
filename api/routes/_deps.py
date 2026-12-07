@@ -198,6 +198,10 @@ PUBLIC_PATHS = {
     "/api/billing/lightning/enabled",
     "/api/billing/lightning/rate",
     "/api/billing/paypal/enabled",
+    # Verdicts only ("verified", "off", ...): whether each provider will
+    # deliver its webhooks here. Cached ten minutes, so callers cannot make
+    # it call the providers more often than that.
+    "/api/billing/webhooks/health",
     "/api/billing/paypal/webhook",
     # Wise sends no bearer either. `wise_payouts.handle_webhook` refuses any
     # body whose RSA signature does not verify against the pinned Wise key, and

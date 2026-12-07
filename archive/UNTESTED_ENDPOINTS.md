@@ -2,7 +2,7 @@
 
 _Regenerated 2026-12-06 by `scripts/regenerate_untested_endpoints.py`: a route/CLI command counts as covered when **either** its path (prefix before `{…}`) **or** its handler function name appears anywhere under `tests/`._ CLI commands require a `test_cmd_*` smoke test in `tests/test_cli*.py`._
 
-**12 of 601 routes (1%)** and **0 of 46 CLI commands** (0%) have no test signal.
+**12 of 602 routes (1%)** and **0 of 46 CLI commands** (0%) have no test signal.
 
 Workflow per item: write a `TestClient` (or CLI) test → if it works, tick the box; if it 500s/throws, fix-or-delete then tick. Caveat: a few may be exercised transitively; confirm with the test.
 
@@ -226,6 +226,7 @@ Workflow per item: write a `TestClient` (or CLI) test → if it works, tick the 
 - [x] `POST /api/billing/wallet/{customer_id}/deposit` — `api_deposit`  ✓ test_agent_endpoints_coverage.py
 - [x] `GET /api/billing/wallet/{customer_id}/history` — `api_wallet_history`  ✓ test_agent_endpoints_coverage.py
 - [x] `POST /api/billing/wallet/{customer_id}/reset-testing` — `api_reset_wallet_testing_state`  ✓ test_agent_endpoints_coverage.py
+- [x] `GET /api/billing/webhooks/health` — `api_payment_webhooks_health`
 - [x] `POST /api/pricing/estimate` — `api_estimate_cost`
 - [x] `GET /api/pricing/models` — `api_pricing_models`  ✓ test_billing_endpoints_coverage.py
 - [x] `GET /api/pricing/rates` — `api_pricing_rates`  ✓ test_billing_endpoints_coverage.py

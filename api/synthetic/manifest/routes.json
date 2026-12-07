@@ -509,6 +509,12 @@
    "params": true
   },
   {
+   "path": "/api/billing/webhooks/health",
+   "kind": "public",
+   "module": "billing",
+   "params": false
+  },
+  {
    "path": "/api/chat/conversations",
    "kind": "user",
    "module": "chat",

@@ -344,6 +344,16 @@ class WiseClient:
     def close(self) -> None:
         self._http.close()
 
+    def webhook_subscribed(self, url: str) -> bool:
+        """Whether this profile has a transfer state-change subscription delivering to ``url``."""
+        subs = self._call("GET", f"/v3/profiles/{self._profile}/subscriptions")
+        for sub in subs if isinstance(subs, list) else []:
+            delivery = sub.get("delivery") or {}
+            trigger = sub.get("trigger_on") or ""
+            if (delivery.get("url") or "").rstrip("/") == url and trigger.startswith("transfers#"):
+                return True
+        return False
+
     def __enter__(self) -> "WiseClient":
         return self
 
