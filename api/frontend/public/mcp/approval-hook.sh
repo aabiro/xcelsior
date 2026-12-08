@@ -23,8 +23,11 @@
 #       "Elicitation": [{"matcher": "xcelsior", "hooks": [{"type": "command", "command": "HOOK", "timeout": 10}]}],
 #       "PostToolUse": [{"matcher": "mcp__xcelsior__.*", "hooks": [{"type": "command", "command": "HOOK", "timeout": 10}]}]
 #     }
-#   Codex CLI and the Codex app, ~/.codex/hooks.json, then trust it once in /hooks:
+#   Codex CLI and the Codex app, ~/.codex/hooks.json:
 #     {"hooks": {"PostToolUse": [{"matcher": "mcp__xcelsior__.*", "hooks": [{"type": "command", "command": "HOOK", "timeout": 10}]}]}}
+#   Codex runs a new hook only after you trust it, once: when it starts and
+#   says "Hooks need review", choose "Trust all and continue", or type /hooks
+#   and press t. Space or Enter on a trusted hook turns it off again.
 #   Gemini CLI, ~/.gemini/settings.json:
 #     "hooks": {"AfterTool": [{"matcher": "mcp_xcelsior_.*", "hooks": [{"type": "command", "command": "HOOK", "timeout": 10000}]}]}
 #
