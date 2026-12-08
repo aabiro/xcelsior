@@ -13,6 +13,15 @@ reflected here and version-bumped fails the build.
 
 ## Unreleased
 
+- Changed: the SSH command that `open_instance_access` and `watch_instance`
+  return names the instance in its known_hosts entry
+  (`ssh -o HostKeyAlias=xcelsior-<job_id> root@connect.xcelsior.ca -p <port>`),
+  so a gateway port that an earlier instance used no longer fails with
+  "REMOTE HOST IDENTIFICATION HAS CHANGED". The dashboard shows the same command.
+- Changed: on Linux desktops the approval hook shows one notification that
+  opens the plan in front when clicked, instead of opening a background tab
+  plus a notification that did nothing when clicked.
+
 - Added: when a launch preview's approval prompt did not reach the user (the
   chat app has no link prompt, or answered it by itself), the result ends with
   the line `Approval page to open: <url>` and carries `open_approval_url`. The

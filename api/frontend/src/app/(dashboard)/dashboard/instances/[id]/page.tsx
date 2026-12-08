@@ -58,6 +58,11 @@ const WebTerminal = dynamic(
 );
 
 const SSH_HOST = process.env.NEXT_PUBLIC_SSH_HOST || "connect.xcelsior.ca";
+// Gateway ports are reused by later instances, each with its own host key.
+// Naming the known_hosts entry after the instance keeps a reused port from
+// failing with "REMOTE HOST IDENTIFICATION HAS CHANGED".
+const gatewaySshCommand = (jobId: string, port: number | string) =>
+  `ssh -o HostKeyAlias=xcelsior-${jobId} root@${SSH_HOST} -p ${port}`;
 const STATUS_STEPS = ["queued", "assigned", "starting", "running", "completed"] as const;
 
 /** Deterministic public SSH port (matches worker + ssh_gateway). */
@@ -1062,11 +1067,11 @@ export default function InstanceDetailPage() {
                 <div className="flex items-center gap-2 flex-1 min-w-0">
                   <span className="text-xs text-text-muted shrink-0">SSH:</span>
                   <code className="text-xs font-mono text-ice-blue select-all truncate">
-                    ssh root@{SSH_HOST} -p {sshPort || 22}
+                    {gatewaySshCommand(instance.job_id, sshPort || 22)}
                   </code>
                 </div>
                 <button
-                  onClick={() => { navigator.clipboard.writeText(`ssh root@${SSH_HOST} -p ${sshPort || 22}`); toast.success("Copied SSH command"); }}
+                  onClick={() => { navigator.clipboard.writeText(gatewaySshCommand(instance.job_id, sshPort || 22)); toast.success("Copied SSH command"); }}
                   className="text-text-muted hover:text-ice-blue transition-colors shrink-0"
                   title="Copy SSH command"
                 >
@@ -1236,10 +1241,10 @@ export default function InstanceDetailPage() {
                   </div>
                   <div className="flex items-center gap-2">
                     <code className="flex-1 text-sm font-mono text-ice-blue bg-background rounded px-2.5 py-2 select-all border border-border">
-                      ssh root@{SSH_HOST} -p {instance.ssh_port || 22}
+                      {gatewaySshCommand(instance.job_id, instance.ssh_port || 22)}
                     </code>
                     <button
-                      onClick={() => { navigator.clipboard.writeText(`ssh root@${SSH_HOST} -p ${instance.ssh_port || 22}`); toast.success("Copied"); }}
+                      onClick={() => { navigator.clipboard.writeText(gatewaySshCommand(instance.job_id, instance.ssh_port || 22)); toast.success("Copied"); }}
                       className="text-text-muted hover:text-text-primary transition-colors shrink-0"
                       title="Copy"
                     >

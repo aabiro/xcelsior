@@ -110,7 +110,7 @@ export function registerMonitoringTools(
             const sshStatus = instance.ssh_status as { ok?: boolean } | undefined;
             sshUnavailable = instance.interactive === false || sshStatus?.ok === false;
             if (sshStatus?.ok === true && !sshUnavailable) {
-              connection = sshConnection(instance.public_ssh_port, instance.host_key_fingerprint);
+              connection = sshConnection(instance.public_ssh_port, instance.host_key_fingerprint, job_id);
             }
             if (connection || sshUnavailable) break;
           } else if (return_on_phase.includes(lastStatus) || (wait_for_ssh && TERMINAL_PHASES.includes(lastStatus))) {
