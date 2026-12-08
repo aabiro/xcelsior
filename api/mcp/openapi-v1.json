@@ -388,6 +388,47 @@
         }
       }
     },
+    "/api/v1/launch-plans/{plan_id}/approval-challenge": {
+      "post": {
+        "tags": [
+          "Launch plans"
+        ],
+        "summary": "Api Launch Plan Approval Challenge",
+        "description": "Have the chat app's own sign-in window ask for this plan's approval.\n\nFor chat apps that cannot show an approval link and wait (ChatGPT). The\nMCP server calls this, then answers the tool call with an\n`insufficient_scope` challenge; the app reopens its Xcelsior sign-in, which\nshows this plan to approve or decline, and hands back to the chat. Nothing\nhere approves anything: only the person in that window can.",
+        "operationId": "api_launch_plan_approval_challenge_api_v1_launch_plans__plan_id__approval_challenge_post",
+        "parameters": [
+          {
+            "name": "plan_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Plan Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/launch-plans/{plan_id}/execute": {
       "post": {
         "tags": [

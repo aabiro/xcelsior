@@ -183,6 +183,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/launch-plans/{plan_id}/approval-challenge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Api Launch Plan Approval Challenge
+         * @description Have the chat app's own sign-in window ask for this plan's approval.
+         *
+         *     For chat apps that cannot show an approval link and wait (ChatGPT). The
+         *     MCP server calls this, then answers the tool call with an
+         *     `insufficient_scope` challenge; the app reopens its Xcelsior sign-in, which
+         *     shows this plan to approve or decline, and hands back to the chat. Nothing
+         *     here approves anything: only the person in that window can.
+         */
+        post: operations["api_launch_plan_approval_challenge_api_v1_launch_plans__plan_id__approval_challenge_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/launch-plans/{plan_id}/execute": {
         parameters: {
             query?: never;
@@ -4790,6 +4816,37 @@ export interface operations {
                 "application/json": components["schemas"]["LaunchPlanRevokeIn"] | null;
             };
         };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    api_launch_plan_approval_challenge_api_v1_launch_plans__plan_id__approval_challenge_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                plan_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {

@@ -169,6 +169,7 @@ const STATES = {
   unreachable: ["off", "Can't check", "This card can't check the plan from here. Once you've approved, tell your assistant."],
   stale: ["off", "Still waiting", "Still waiting for your approval. Once you've approved, tell your assistant."],
   told_failed: ["ok", "Approved", "Approved. Tell your assistant to go ahead: this chat app didn't let the card do it."],
+  signin: ["wait", "Approve in the Xcelsior window", "Your assistant opens an Xcelsior window to approve or decline this, then carries on."],
 };
 
 function setState(name, detail) {
@@ -196,6 +197,9 @@ function showPlan(data) {
   if (plan && plan.id === String(data.plan_id)) return;
   plan = { id: String(data.plan_id), url: String(data.approval_url), expiresAt: Date.parse(data.expires_at) || null };
   if (data.approval_required === false) { setState("approved", "No approval needed: your assistant is starting it."); return; }
+  // ChatGPT asks in its own sign-in window and carries on from there, so the
+  // card neither offers the page nor tells the chat (approval-step-up.ts).
+  if (data.approval_in_sign_in === true) { setState("signin"); return; }
   setState("waiting");
   watch();
 }

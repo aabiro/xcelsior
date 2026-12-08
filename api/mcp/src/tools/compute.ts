@@ -13,6 +13,7 @@ import { presentPreview } from "../lib/approval-prompt.js";
 import { sshConnection } from "../lib/instance-ssh.js";
 import { instanceStateSentence } from "../lib/instance-state.js";
 import { describeBudget } from "./budget.js";
+import { answerRefusedStart } from "../lib/approval-step-up.js";
 import { loadConfig } from "../config.js";
 import { scopeDenial } from "../auth/denial.js";
 import type { AuthUser } from "../auth/bearer.js";
@@ -194,7 +195,7 @@ export function registerComputeTools(
             { idempotencyKey: idempotency_key, retry: idempotency_key ? "idempotent" : "none" },
           );
           const request = { gpuModel: spec.gpu_model, numGpus: spec.num_gpus, image };
-          return presentPreview(describeLaunchPreview(plan, "create_instance", request), { server, extra, client });
+          return presentPreview(describeLaunchPreview(plan, "create_instance", request), { server, extra, client, user });
         } catch (e) {
           return structuredResult({ preview: true, ...apiProblem(e) });
         }
@@ -225,7 +226,11 @@ export function registerComputeTools(
           `Launch plan ${plan_id} executed.${capLine}${next}`,
         );
       } catch (e) {
-        return structuredResult({ ...apiProblem(e), plan_id });
+        const problem = apiProblem(e);
+        return (
+          (await answerRefusedStart(client, user, plan_id, problem, "create_instance")) ??
+          structuredResult({ ...problem, plan_id })
+        );
       }
     },
   );

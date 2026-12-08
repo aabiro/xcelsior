@@ -2158,6 +2158,46 @@ def take_consent_request(key: str) -> dict[str, Any] | None:
     return _cache_getdel_json("consent_request", key)
 
 
+LAUNCH_APPROVAL_MAX_TTL_SEC = 3600
+
+
+def _launch_approval_id(owner_id: str, client_id: str) -> str:
+    return f"{owner_id}|{client_id}"
+
+
+def remember_launch_approval(owner_id: str, client_id: str, plan_id: str, *, ttl: int) -> None:
+    """Park the launch plan a chat app is about to ask its user to approve.
+
+    ChatGPT has no way to show an approval link and wait. What it does do is
+    reopen its own sign-in window when a tool answers `insufficient_scope`, and
+    carry on in the chat once that window hands back. The next authorization
+    request from this account and app then shows this plan to approve, so the
+    approval comes back to the chat the way the sign-in did.
+    """
+    if not owner_id or not client_id or not plan_id:
+        return
+    _cache_set_json(
+        "launch_approval",
+        _launch_approval_id(owner_id, client_id),
+        {"plan_id": plan_id, "at": time.time()},
+        max(60, min(int(ttl), LAUNCH_APPROVAL_MAX_TTL_SEC)),
+    )
+
+
+def pending_launch_approval(owner_id: str, client_id: str) -> str | None:
+    """The plan this account's app is waiting to have approved, if any."""
+    if not owner_id or not client_id:
+        return None
+    data = _cache_get_json("launch_approval", _launch_approval_id(owner_id, client_id))
+    plan_id = str((data or {}).get("plan_id") or "").strip()
+    return plan_id or None
+
+
+def forget_launch_approval(owner_id: str, client_id: str) -> None:
+    if owner_id and client_id:
+        _cache_delete("launch_approval", _launch_approval_id(owner_id, client_id))
+
+
 def consent_covers(user_id: str, client_id: str, resource: str, scopes: list[str]) -> bool:
     """True when a live grant already covers everything being asked for.
 

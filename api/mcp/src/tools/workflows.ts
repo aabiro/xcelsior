@@ -12,6 +12,7 @@ import {
   requireLimit,
 } from "../lib/launch-preview.js";
 import { presentPreview, type ApprovalContext } from "../lib/approval-prompt.js";
+import { answerRefusedStart } from "../lib/approval-step-up.js";
 import { PLAN_APP_TOOL_META } from "../lib/plan-app.js";
 import { LAUNCHING_STAGE_ACTIONS, MAX_RUNTIME_MINUTES, MAX_SPEND_CAD, cadToMicros } from "../lib/spend-cap.js";
 import { scopeDenial } from "../auth/denial.js";
@@ -230,12 +231,17 @@ export function registerWorkflowTools(
         return prepareLaunchPlan(client, { ...spec, ...limit.fields }, {
           tool: "run_training_job",
           idempotencyKey: args.idempotency_key,
-          context: { server, extra, client },
+          context: { server, extra, client, user },
         });
       }
 
       const executed = await executeLaunchPlan(client, args.plan_id, args.idempotency_key);
-      if (!executed.ok) return jsonText(executed.problem);
+      if (!executed.ok) {
+        return (
+          (await answerRefusedStart(client, user, args.plan_id, executed.problem, "run_training_job")) ??
+          jsonText(executed.problem)
+        );
+      }
       const jobId = executed.jobId;
 
       try {
@@ -327,7 +333,12 @@ export function registerWorkflowTools(
       // user agreed to. Searching again here could pick something else.
       if (args.confirm && args.plan_id) {
         const executed = await executeLaunchPlan(client, args.plan_id, args.idempotency_key);
-        if (!executed.ok) return jsonText(executed.problem);
+        if (!executed.ok) {
+          return (
+            (await answerRefusedStart(client, user, args.plan_id, executed.problem, "schedule_under_budget")) ??
+            jsonText(executed.problem)
+          );
+        }
         return jsonText({
           ok: true,
           launched: true,
@@ -438,7 +449,7 @@ export function registerWorkflowTools(
           gpuModel: pick.gpu_model, numGpus: args.num_gpus, image: (plan.canonical_spec as Record<string, unknown> | undefined)?.image,
         });
         preview.result = { ...preview.result, ok: true, found: true, selected: pick };
-        return presentPreview(preview, { server, extra, client });
+        return presentPreview(preview, { server, extra, client, user });
       } catch (e) {
         return jsonText({ error: formatApiError(e) });
       }

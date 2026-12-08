@@ -956,9 +956,20 @@ def _required_consent_scopes(scopes: list[str], resource: str) -> set[str]:
 
 
 def _oauth_consent_page(
-    *, client: dict, user: dict, scopes: list[str], resource: str, consent_key: str
+    *,
+    client: dict,
+    user: dict,
+    scopes: list[str],
+    resource: str,
+    consent_key: str,
+    launch_plan: dict | None = None,
 ) -> str:
-    """Present every requested capability as an explicit, selectable permission."""
+    """Present every requested capability as an explicit, selectable permission.
+
+    With `launch_plan`, the app reopened its sign-in to have a launch approved
+    (see `remember_launch_approval`): the launch is the question, and the
+    connection's permissions, unchanged, fold away beneath it.
+    """
     import html as _html
 
     from oauth_service import describe_scope
@@ -1032,6 +1043,17 @@ def _oauth_consent_page(
         if required_scopes
         else "Uncheck any permissions you do not want to allow."
     )
+    if launch_plan:
+        return _launch_approval_page(
+            client=client,
+            client_name=client_name,
+            user=user,
+            consent_key=consent_key,
+            launch_plan=launch_plan,
+            permission_html=permission_html,
+            permission_hint=permission_hint,
+            resource_line=resource_line,
+        )
     return _oauth_page(
         title=f"Authorize {client.get('client_name') or client.get('client_id')}",
         wide=True,
@@ -1060,6 +1082,66 @@ def _oauth_consent_page(
     )
 
 
+def _launch_approval_page(
+    *,
+    client: dict,
+    client_name: str,
+    user: dict,
+    consent_key: str,
+    launch_plan: dict,
+    permission_html: str,
+    permission_hint: str,
+    resource_line: str,
+) -> str:
+    """The sign-in window, reopened by a chat app to have one launch approved."""
+    import html as _html
+
+    def esc(value: object) -> str:
+        return _html.escape(str(value or ""))
+
+    expires = str(launch_plan.get("expires_at") or "")
+    try:
+        from datetime import datetime as _dt, timezone as _tz
+
+        until = _dt.fromisoformat(expires).astimezone(_tz.utc).strftime("%H:%M UTC")
+    except ValueError:
+        until = ""
+    until_line = f" This approval works until {esc(until)}." if until else ""
+    stops = (
+        " It stops itself at that limit."
+        if (launch_plan.get("spend_cap") or {}).get("max_spend_micros")
+        else ""
+    )
+    return _oauth_page(
+        title="Approve a launch",
+        wide=True,
+        content=f"""<div class="eyebrow">Approve a launch</div>
+  <h1>Start this GPU<br>for {client_name}?</h1>
+  <p class="intro" data-testid="launch-summary"><strong>{esc(launch_plan.get("summary"))}</strong>.{stops}</p>
+  <p class="intro">Nothing runs and nothing is charged unless you approve. You go back to {client_name} either way, and it carries on from what you choose.{until_line}</p>
+  <div class="account">
+    <span class="account-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="12" cy="8" r="3.5"/><path d="M5 20v-2a7 7 0 0 1 14 0v2"/></svg></span>
+    <span><span class="account-label">Signed in as</span><span class="account-email">{esc(user.get('email'))}</span></span>
+  </div>
+  <form method="post" action="/oauth/authorize">
+    <input type="hidden" name="consent_key" value="{esc(consent_key)}">
+    <input type="hidden" name="ui" value="1">
+    <input type="hidden" name="scope_selection" value="1">
+    <details class="permission-details">
+      <summary>{client_name}'s permissions, unchanged</summary>
+      <p class="resource" style="margin:8px 0 12px">{permission_hint}</p>
+      <div class="permissions" role="region" aria-label="Permissions">{permission_html}</div>
+      {resource_line}
+    </details>
+    <div class="actions">
+      <button class="deny" type="submit" name="decision" value="decline_plan">Don't start</button>
+      <button class="approve" type="submit" name="decision" value="approve_plan">Approve and start</button>
+    </div>
+  </form>
+  <p class="foot">Plan <code>{esc(launch_plan.get("plan_id"))}</code></p>""",
+    )
+
+
 def _build_callback_url(redirect_uri: str, state: str, **params: str) -> str:
     """Append parameters to a client's callback URL, preserving any it already has."""
     sep = "&" if "?" in redirect_uri else "?"
@@ -1072,8 +1154,20 @@ def _redirect_with(redirect_uri: str, state: str, **params: str):
     return RedirectResponse(_build_callback_url(redirect_uri, state, **params), status_code=302)
 
 
+_LAUNCH_OUTCOMES = {
+    "approved": ("Approved", "Returning you to {name}, which starts it now…"),
+    "declined": ("Not started", "Nothing was started or charged. Returning you to {name}…"),
+    "failed": ("Couldn't record that", "Returning you to {name}, which will say what happened…"),
+}
+
+
 def _oauth_decision_page(
-    *, approved: bool, client: dict, callback_url: str, is_loopback: bool
+    *,
+    approved: bool,
+    client: dict,
+    callback_url: str,
+    is_loopback: bool,
+    launch_outcome: str | None = None,
 ) -> str:
     """Return to the registered callback in the top-level browser context."""
     import html as _html
@@ -1086,6 +1180,10 @@ def _oauth_decision_page(
         else raw_name
     )
     heading = "Authentication complete" if approved else "Authorization cancelled"
+    returning = f"Returning you to {client_name}…"
+    if launch_outcome in _LAUNCH_OUTCOMES:
+        heading, returning = _LAUNCH_OUTCOMES[launch_outcome]
+        returning = returning.format(name=client_name)
     # The callback was validated against the client's registered redirect URIs.
     # Escape '<' as well as JSON syntax so an unexpected metadata value cannot
     # close the inline script element while preserving the exact callback URL.
@@ -1103,7 +1201,7 @@ def _oauth_decision_page(
         title=heading,
         content=f"""<section class="result">
   <h1>{heading}</h1>
-  <p class="returning" role="status">Returning you to {client_name}…</p>
+  <p class="returning" role="status">{returning}</p>
   <div class="handoff" aria-hidden="true"></div>
   {_OAUTH_CLOSE_NOTICE}
   {loopback_hint}
@@ -1281,6 +1379,7 @@ def _issue_code_and_redirect(
     scopes: list[str],
     resource: str,
     render_ui: bool = False,
+    launch_outcome: str | None = None,
 ):
     from db import ConsentStore, OAuthStore
     from fastapi.responses import HTMLResponse
@@ -1326,6 +1425,7 @@ def _issue_code_and_redirect(
                 client=client,
                 callback_url=callback_url,
                 is_loopback=is_loopback_redirect(redirect_uri),
+                launch_outcome=launch_outcome,
             )
         )
     return _redirect_with(redirect_uri, state, code=code)
@@ -1348,17 +1448,25 @@ def oauth_authorize(request: Request):
     code_challenge_method = str(params.get("code_challenge_method", "S256")).strip()
     user_id = str(user.get("user_id") or user.get("email") or "")
     prompt_tokens = set(str(params.get("prompt", "")).lower().split())
+    from routes.action_plans import launch_plan_awaiting_person
+
+    # A chat app that reopened its sign-in to have a launch approved.
+    launch_plan = launch_plan_awaiting_person(request, str(client["client_id"]))
 
     # A new connector authorization is an explicit opportunity to review its
     # permissions, even when this account approved the same scopes before.
     # Browser sign-in and token refresh still reuse their existing sessions;
     # neither is a reason to skip this new browser consent decision.
     # First-party and manually provisioned clients keep their existing policy.
-    already_consented = "consent" not in prompt_tokens and (
-        bool(client.get("is_first_party"))
-        or (
-            not is_connector_client(client)
-            and consent_covers(user_id, str(client["client_id"]), resource, scopes)
+    already_consented = (
+        launch_plan is None
+        and "consent" not in prompt_tokens
+        and (
+            bool(client.get("is_first_party"))
+            or (
+                not is_connector_client(client)
+                and consent_covers(user_id, str(client["client_id"]), resource, scopes)
+            )
         )
     )
     if already_consented:
@@ -1385,6 +1493,7 @@ def oauth_authorize(request: Request):
             "code_challenge_method": code_challenge_method,
             "scopes": scopes,
             "resource": resource,
+            "launch_plan_id": str(launch_plan["plan_id"]) if launch_plan else "",
         }
     )
     return HTMLResponse(
@@ -1394,6 +1503,7 @@ def oauth_authorize(request: Request):
             scopes=scopes,
             resource=resource,
             consent_key=consent_key,
+            launch_plan=launch_plan,
         )
     )
 
@@ -1442,7 +1552,15 @@ async def oauth_authorize_decision(request: Request):
         str(body.get("ui", "")).strip() == "1"
         or request.headers.get("sec-fetch-mode", "").lower() == "navigate"
     )
-    if str(body.get("decision", "")).strip().lower() != "approve":
+    decision = str(body.get("decision", "")).strip().lower()
+    launch_plan_id = str(staged.get("launch_plan_id") or "")
+    # The launch is decided here; the connection itself stays as it was, so
+    # the app gets back to the chat whichever way the person chose.
+    launch_approved: bool | None = None
+    if launch_plan_id and decision in ("approve_plan", "decline_plan"):
+        launch_approved = decision == "approve_plan"
+        decision = "approve"
+    if decision != "approve":
         if wants_ui:
             denied_client = get_client(str(staged.get("client_id") or "")) or {
                 "client_name": staged.get("client_id") or "Application"
@@ -1534,6 +1652,23 @@ async def oauth_authorize_decision(request: Request):
             "surface": classify_surface(redirect_uri, str(client["client_id"])),
         },
     )
+    launch_outcome = None
+    if launch_approved is not None:
+        from routes.action_plans import decide_launch_plan_in_person
+
+        decided = decide_launch_plan_in_person(
+            request, launch_plan_id, str(client["client_id"]), approved=launch_approved
+        )
+        launch_outcome = (
+            ("approved" if launch_approved else "declined") if decided["ok"] else "failed"
+        )
+        append_user_audit_event(
+            "user.launch_plan.decided_in_sign_in",
+            "action_plan",
+            launch_plan_id,
+            user,
+            data={"approved": launch_approved, "outcome": decided},
+        )
     return _issue_code_and_redirect(
         request=request,
         user=user,
@@ -1545,6 +1680,7 @@ async def oauth_authorize_decision(request: Request):
         scopes=scopes,
         resource=resource,
         render_ui=wants_ui,
+        launch_outcome=launch_outcome,
     )
 
 
