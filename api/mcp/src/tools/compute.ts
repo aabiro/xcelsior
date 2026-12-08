@@ -13,7 +13,7 @@ import { presentPreview } from "../lib/approval-prompt.js";
 import { sshConnection } from "../lib/instance-ssh.js";
 import { instanceStateSentence } from "../lib/instance-state.js";
 import { describeBudget } from "./budget.js";
-import { answerRefusedStart } from "../lib/approval-step-up.js";
+import { answerRefusedStart, signInSchemes } from "../lib/approval-step-up.js";
 import { loadConfig } from "../config.js";
 import { scopeDenial } from "../auth/denial.js";
 import type { AuthUser } from "../auth/bearer.js";
@@ -171,8 +171,9 @@ export function registerComputeTools(
         idempotentHint: true,
         openWorldHint: false,
       },
-      // The plan card, in chat apps that host MCP Apps.
-      _meta: PLAN_APP_TOOL_META,
+      // The plan card, in chat apps that host MCP Apps, and the sign-in that
+      // ChatGPT asks for its approval in.
+      _meta: { ...PLAN_APP_TOOL_META, ...signInSchemes("create_instance") },
     },
     async (args, extra) => {
       const denied = scopeDenied("create_instance", user);

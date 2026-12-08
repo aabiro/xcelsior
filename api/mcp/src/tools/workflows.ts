@@ -12,7 +12,7 @@ import {
   requireLimit,
 } from "../lib/launch-preview.js";
 import { presentPreview, type ApprovalContext } from "../lib/approval-prompt.js";
-import { answerRefusedStart } from "../lib/approval-step-up.js";
+import { answerRefusedStart, signInSchemes } from "../lib/approval-step-up.js";
 import { PLAN_APP_TOOL_META } from "../lib/plan-app.js";
 import { LAUNCHING_STAGE_ACTIONS, MAX_RUNTIME_MINUTES, MAX_SPEND_CAD, cadToMicros } from "../lib/spend-cap.js";
 import { scopeDenial } from "../auth/denial.js";
@@ -206,7 +206,7 @@ export function registerWorkflowTools(
         log_tail: z.number().int().min(1).max(200).default(50),
       }),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
-      _meta: PLAN_APP_TOOL_META,
+      _meta: { ...PLAN_APP_TOOL_META, ...signInSchemes("run_training_job") },
     },
     async (args, extra) => {
       const denied = scopeDenied("run_training_job", user);
@@ -323,7 +323,7 @@ export function registerWorkflowTools(
         idempotency_key: z.string().uuid().optional(),
       }),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
-      _meta: PLAN_APP_TOOL_META,
+      _meta: { ...PLAN_APP_TOOL_META, ...signInSchemes("schedule_under_budget") },
     },
     async (args, extra) => {
       const denied = scopeDenied("schedule_under_budget", user);

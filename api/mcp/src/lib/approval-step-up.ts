@@ -21,6 +21,7 @@
  */
 import type { AuthUser } from "../auth/bearer.js";
 import { buildWwwAuthenticate } from "../auth/challenge.js";
+import { TOOL_SCOPES } from "../auth/scopes.js";
 import type { XcelsiorApiClient } from "../client/api.js";
 import { loadConfig } from "../config.js";
 import { structuredResult } from "./format.js";
@@ -35,6 +36,14 @@ export function approvesInSignInWindow(user?: AuthUser): boolean {
   } catch {
     return false;
   }
+}
+
+/**
+ * Declares that a launch tool needs the OAuth sign-in. ChatGPT reopens its
+ * sign-in window for a tool's challenge only when the tool declares this.
+ */
+export function signInSchemes(tool: string): { securitySchemes: Array<{ type: "oauth2"; scopes: string[] }> } {
+  return { securitySchemes: [{ type: "oauth2", scopes: [...(TOOL_SCOPES[tool]?.allOf ?? [])] }] };
 }
 
 /** The preview's next step for ChatGPT: start it now, and the window asks. */

@@ -108,6 +108,23 @@ describe("ChatGPT is recognised by its client id", () => {
   });
 });
 
+describe("the launch tools declare the sign-in", () => {
+  // ChatGPT reopens its sign-in for a tool's challenge only when the tool
+  // declares that it needs one.
+  it("in their metadata, with the scopes each needs", async () => {
+    const server = createMcpServer({} as XcelsiorApiClient, { scopes: ["instances:write"] } as AuthUser);
+    const client = new Client({ name: "chat", version: "1" });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+    const { tools } = await client.listTools();
+    for (const name of ["create_instance", "run_training_job", "schedule_under_budget"]) {
+      const schemes = tools.find((t) => t.name === name)?._meta?.securitySchemes as Array<Record<string, any>>;
+      expect(schemes, name).toEqual([{ type: "oauth2", scopes: expect.arrayContaining(["instances:write"]) }]);
+    }
+    await client.close();
+  });
+});
+
 describe("in ChatGPT", () => {
   it("the preview says to start it right away, with the price, and sends no link to wait on", async () => {
     const { call, close } = await connect(CHATGPT);
