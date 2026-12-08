@@ -12,6 +12,7 @@ const api = vi.hoisted(() => ({
   approveLaunchPlan: vi.fn(),
   fetchLaunchPlan: vi.fn(),
   fetchPipeline: vi.fn(),
+  revokeLaunchPlan: vi.fn(),
 }));
 
 vi.mock("@/lib/api", () => api);
@@ -28,7 +29,7 @@ function plan(overrides: Record<string, unknown>) {
       plan_id: "plan-1",
       status: "awaiting_approval",
       approval_mode: "human",
-      expires_at: "2026-12-06T18:00:00Z",
+      expires_at: "2099-12-06T18:00:00Z",
       version: 3,
       required_scopes: ["instances:operate"],
       ...overrides,
@@ -59,6 +60,7 @@ beforeEach(() => {
   api.approveLaunchPlan.mockReset();
   api.fetchLaunchPlan.mockReset();
   api.fetchPipeline.mockReset();
+  api.revokeLaunchPlan.mockReset();
 });
 
 afterEach(() => {
@@ -83,7 +85,7 @@ describe("an instance launch with a spending limit", () => {
     ).toBeInTheDocument();
     expect(screen.queryByText("Maximum authorized")).toBeNull();
     expect(screen.queryByText("$0.08")).toBeNull();
-    expect(screen.getByRole("button", { name: "Approve this exact plan" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Approve" })).toBeInTheDocument();
   });
 
   it("says the same in French", async () => {
@@ -158,12 +160,12 @@ describe("a plan that adds to an instance's budget", () => {
     );
     expect(screen.queryByText("Maximum authorized")).toBeNull();
     // The page's own safety copy stays.
-    expect(screen.getByText(/Your agent prepared this plan but cannot approve it/)).toBeInTheDocument();
+    expect(screen.getByText(/Your agent can't approve it itself/)).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Approve this exact plan" }));
-    expect(
-      await screen.findByText("Approved. Return to your agent to execute plan plan-1."),
-    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    const done = await screen.findByTestId("plan-approved");
+    expect(within(done).getByText("Approved")).toBeInTheDocument();
+    expect(within(done).getByText("Go back to your chat. Your agent starts it from there.")).toBeInTheDocument();
     expect(api.approveLaunchPlan).toHaveBeenCalledWith("plan-1", 3);
   });
 });
@@ -206,5 +208,83 @@ describe("a sweep", () => {
     expect(await screen.findByText("First-hour GPU estimate")).toBeInTheDocument();
     expect(screen.queryByText("Maximum authorized")).toBeNull();
     expect(screen.queryByTestId("plan-sweep-limit")).toBeNull();
+  });
+});
+
+describe("the approval page reads as the question the agent asked", () => {
+  const ask = plan({
+    action_type: "create_instance",
+    estimate_micros: 13_334,
+    canonical_spec: {
+      name: "rtx2060-ssh-test",
+      gpu_model: "RTX 2060",
+      num_gpus: 1,
+      image: "nvidia/cuda:12.4.1-devel-ubuntu22.04",
+      max_spend_micros: 13_334,
+    },
+    spend_cap: { max_spend_micros: 13_334, hourly_burn_micros: 80_000, runway_minutes: 10, stop_margin_seconds: 60 },
+  });
+
+  it("asks in plain words, says nothing is charged yet, and keeps the details out of the way", async () => {
+    api.fetchLaunchPlan.mockResolvedValue(ask);
+    renderPage();
+    expect(await screen.findByRole("heading", { name: "Start 1 × RTX 2060 for up to 10 minutes?" })).toBeInTheDocument();
+    expect(screen.getByText("Ubuntu 22.04 with CUDA 12.4")).toBeInTheDocument();
+    expect(screen.getByText(/Nothing runs and nothing is charged until you approve/)).toBeInTheDocument();
+    expect(screen.getByTestId("plan-status")).toHaveTextContent("Waiting for you");
+    expect(screen.queryByText("Plan version")).toBeNull();
+    expect(screen.queryByText("Server-bound approval")).toBeNull();
+    // The specification is there, folded away.
+    expect(screen.getByTestId("plan-technical-details")).not.toHaveAttribute("open");
+    expect(screen.getByRole("button", { name: "Approve" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Decline" })).toBeInTheDocument();
+  });
+
+  it("asks the same in French", async () => {
+    localStorage.setItem("xcelsior-locale", "fr");
+    api.fetchLaunchPlan.mockResolvedValue(ask);
+    renderPage();
+    expect(await screen.findByRole("heading", { name: "Démarrer 1 × RTX 2060 pendant au plus 10 minutes ?" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Approuver" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Refuser" })).toBeInTheDocument();
+  });
+
+  it("declines in one click, and says nothing will run", async () => {
+    api.fetchLaunchPlan
+      .mockResolvedValueOnce(ask)
+      .mockResolvedValueOnce({ ...ask, plan: { ...ask.plan, status: "revoked" } });
+    api.revokeLaunchPlan.mockResolvedValue({ ok: true });
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: "Decline" }));
+    const declined = await screen.findByTestId("plan-declined");
+    expect(within(declined).getByText("Nothing will run, and nothing was charged.")).toBeInTheDocument();
+    expect(api.revokeLaunchPlan).toHaveBeenCalledWith("plan-1", "Declined on the approval page");
+    expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
+  });
+
+  it("after approval, says so in large type and shows when the agent has started it", async () => {
+    api.fetchLaunchPlan.mockResolvedValue({ ...ask, plan: { ...ask.plan, status: "succeeded", job_id: "job-9" } });
+    renderPage();
+    const done = await screen.findByTestId("plan-approved");
+    expect(within(done).getByText("Approved")).toBeInTheDocument();
+    expect(within(done).getByText("Your agent started it.")).toBeInTheDocument();
+    expect(within(done).getByRole("link", { name: "Open the instance" })).toHaveAttribute("href", "/dashboard/instances/job-9");
+    expect(screen.getByTestId("plan-status")).toHaveTextContent("Started");
+  });
+
+  it("while approved and not yet started, says it is waiting for the agent", async () => {
+    api.fetchLaunchPlan.mockResolvedValue({ ...ask, plan: { ...ask.plan, status: "approved" } });
+    renderPage();
+    const done = await screen.findByTestId("plan-approved");
+    expect(within(done).getByText("Waiting for your agent to start it…")).toBeInTheDocument();
+  });
+
+  it("an expired plan says nothing ran and offers no approval", async () => {
+    api.fetchLaunchPlan.mockResolvedValue({ ...ask, plan: { ...ask.plan, expires_at: "2020-01-01T00:00:00Z" } });
+    renderPage();
+    const gone = await screen.findByTestId("plan-expired");
+    expect(within(gone).getByText(/Nothing ran and nothing was charged/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
+    expect(screen.getByTestId("plan-status")).toHaveTextContent("Expired");
   });
 });
