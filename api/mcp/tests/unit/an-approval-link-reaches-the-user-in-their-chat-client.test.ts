@@ -271,6 +271,8 @@ describe("a prompt that is not accepted sends the agent to end its turn with the
       mode: "url", action: "decline", answered_in_ms: 3_000, shown: true,
     });
     expect(result.content[0].text).toMatch(/chose not to open the approval page\. That does not reject plan plan-30m/);
+    // The user said no to opening it: no hook opens it for them.
+    expect(result.content[0].text).not.toContain("Approval page to open:");
   });
 
   it.each(["decline", "cancel"])("an automatic %s is the client's, and is never told to the user as theirs", async (action) => {

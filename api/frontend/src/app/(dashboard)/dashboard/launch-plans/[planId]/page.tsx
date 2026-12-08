@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
+  ApiError,
   approveLaunchPlan,
   fetchLaunchPlan,
   fetchPipeline,
@@ -58,6 +59,10 @@ function displayValue(value: unknown): string {
   return String(value ?? "—");
 }
 
+// Load failures the page words itself, in the reader's language.
+const NOT_FOUND = "dash.launch_plan.not_found";
+const LOAD_FAILED = "dash.launch_plan.load_failed";
+
 export default function LaunchPlanApprovalPage() {
   const { locale, t } = useLocale();
   const params = useParams<{ planId: string }>();
@@ -80,7 +85,10 @@ export default function LaunchPlanApprovalPage() {
     try {
       setData(await fetchLaunchPlan(planId, true));
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Unable to load this approval.");
+      // A link that names no plan of this account (mistyped, cut short, or
+      // from another account) gets a plain answer, not the API's wording.
+      const missing = cause instanceof ApiError && (cause.status === 400 || cause.status === 404);
+      setError(missing ? NOT_FOUND : cause instanceof Error ? cause.message : LOAD_FAILED);
     } finally {
       setLoading(false);
     }
@@ -183,13 +191,13 @@ export default function LaunchPlanApprovalPage() {
       <div className="mx-auto max-w-xl py-16">
         <div className="rounded-2xl border border-red-500/30 bg-red-500/5 p-6">
           <AlertTriangle className="mb-3 h-6 w-6 text-red-400" />
-          <h1 className="text-xl font-semibold">Approval unavailable</h1>
-          <p className="mt-2 text-sm text-text-secondary">{error || "This plan was not found."}</p>
+          <h1 className="text-xl font-semibold">{t("dash.launch_plan.unavailable_title")}</h1>
+          <p className="mt-2 text-sm text-text-secondary" data-testid="plan-unavailable">{!error || error === NOT_FOUND ? t("dash.launch_plan.not_found") : error === LOAD_FAILED ? t("dash.launch_plan.load_failed") : error}</p>
           <Link
             href="/dashboard/mcp"
             className="mt-5 inline-flex h-10 items-center rounded-md border border-border px-4 text-sm font-medium"
           >
-            <ArrowLeft className="mr-2 h-4 w-4" />Back to MCP
+            <ArrowLeft className="mr-2 h-4 w-4" />{t("dash.launch_plan.back_to_mcp")}
           </Link>
         </div>
       </div>

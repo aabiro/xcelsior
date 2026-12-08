@@ -4,6 +4,9 @@ import LaunchPlanApprovalPage from "@/app/(dashboard)/dashboard/launch-plans/[pl
 import { LocaleProvider } from "@/lib/locale";
 
 const api = vi.hoisted(() => ({
+  ApiError: class ApiError extends Error {
+    constructor(public status: number, message: string) { super(message); }
+  },
   approveLaunchPlan: vi.fn(),
   fetchLaunchPlan: vi.fn(),
   fetchPipeline: vi.fn(),

@@ -9,6 +9,9 @@ import { LocaleProvider } from "@/lib/locale";
 // that the instance stops at it, or plainly that there is no limit.
 
 const api = vi.hoisted(() => ({
+  ApiError: class ApiError extends Error {
+    constructor(public status: number, message: string) { super(message); }
+  },
   approveLaunchPlan: vi.fn(),
   fetchLaunchPlan: vi.fn(),
   fetchPipeline: vi.fn(),
@@ -286,5 +289,15 @@ describe("the approval page reads as the question the agent asked", () => {
     expect(within(gone).getByText(/Nothing ran and nothing was charged/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
     expect(screen.getByTestId("plan-status")).toHaveTextContent("Expired");
+  });
+});
+
+describe("a link that names no plan of this account", () => {
+  it("says so plainly and asks for a new link, instead of the API's wording", async () => {
+    api.fetchLaunchPlan.mockRejectedValueOnce(new api.ApiError(400, "A value in the request is not a valid identifier."));
+    render(<LocaleProvider><LaunchPlanApprovalPage /></LocaleProvider>);
+    expect(await screen.findByRole("heading", { name: "Approval unavailable" })).toBeInTheDocument();
+    expect(screen.getByTestId("plan-unavailable")).toHaveTextContent("This link doesn't match a plan on your account");
+    expect(screen.queryByText(/not a valid identifier/)).not.toBeInTheDocument();
   });
 });

@@ -13,6 +13,16 @@ reflected here and version-bumped fails the build.
 
 ## Unreleased
 
+- Added: when a launch preview's approval prompt did not reach the user (the
+  chat app has no link prompt, or answered it by itself), the result ends with
+  the line `Approval page to open: <url>` and carries `open_approval_url`. The
+  approval hook at `https://xcelsior.ca/mcp/approval-hook.sh` (and `.ps1`)
+  opens that page in the browser and tells the agent to wait with
+  `get_mcp_action_status`. It runs as an Elicitation and PostToolUse hook in
+  Claude Code (Grok Build reads the same settings), a PostToolUse hook in Codex,
+  and an AfterTool hook in Gemini CLI. A result whose prompt reached the user,
+  or that the user declined, never carries the line.
+
 ### Changed
 
 - **Approval prompts are honest about who answered.** A decline or cancel that

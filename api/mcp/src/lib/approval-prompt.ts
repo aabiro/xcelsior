@@ -162,6 +162,17 @@ export async function promptForApproval(
   };
 }
 
+/**
+ * The line a result carries when its approval link has not reached the user.
+ *
+ * Chat apps that cannot show a link prompt (Gemini CLI declares none; Claude
+ * Code's VS Code extension refuses them unseen) can run a hook after each
+ * tool. The Xcelsior approval hook looks for this exact line, opens the link
+ * in the browser and tells the agent it may wait. It is never on a result
+ * whose prompt reached the user, or that the user declined.
+ */
+export const OPEN_MARKER = "Approval page to open:";
+
 /** How long, in all, an agent keeps waiting in one turn before it hands the link over. */
 export const WAIT_IN_TURN_MINUTES = 5;
 
@@ -195,7 +206,8 @@ function endTurnWithLink(preview: PreparedPreview, why: string): string {
     "until your turn ends, some chat apps show the user nothing you write. When the user " +
     `writes back, call get_mcp_action_status with plan_id ${id} and wait_seconds 50 to learn ` +
     "whether they approved; don't ask them what the page showed. Once it is approved, " +
-    `${executeStep(preview)}.`
+    `${executeStep(preview)}.` +
+    (preview.approval.approvalUrl ? `\n${OPEN_MARKER} ${preview.approval.approvalUrl}` : "")
   );
 }
 
@@ -269,6 +281,7 @@ export async function presentPreview(
   if (step) {
     result.next_step = step;
     result.message = `${preview.result.message}\n${step}`;
+    if (step.includes(OPEN_MARKER)) result.open_approval_url = preview.approval.approvalUrl;
   }
   if (outcome?.action === "accept" && outcome.approved) result.approval_required = false;
   return structuredResult(result, result.message);
