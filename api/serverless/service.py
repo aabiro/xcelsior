@@ -76,6 +76,12 @@ def _record_queue_depth_sample(endpoint_id: str, depth: int) -> list[tuple[float
 # reference was never published and every managed launch failed on pull.
 DEFAULT_VLLM_IMAGE = "vllm/vllm-openai:v0.8.5"
 
+# A host asked to pull an image is not asked again for this long: it has the
+# image, or its pull is under way (the command itself lives 15 minutes).
+PREPULL_REPEAT_AFTER_SEC = int(
+    os.environ.get("XCELSIOR_SERVERLESS_PREPULL_REPEAT_AFTER_SEC", "600")
+)
+
 MANAGED_ENGINE_IMAGES: dict[str, str] = {
     "vllm": DEFAULT_VLLM_IMAGE,
     "tgi": "ghcr.io/huggingface/text-generation-inference:latest",
@@ -560,9 +566,9 @@ class ServerlessService:
                         "http_port": http_port,
                         "health_check_path": health_check_path,
                         "serverless_billing_quote": billing_quote,
+                        # A managed vLLM engine stays inside the VRAM it needs,
+                        # so it can share a GPU with its host's own work.
                         **(
-                            # A managed vLLM engine stays inside the VRAM it needs,
-                            # so it can share a GPU with its host's own work.
                             {"gpu_share": {"engine": "vllm", "vram_mb": int(vram * 1024)}}
                             if managed_vllm
                             else {}
@@ -1310,6 +1316,12 @@ class ServerlessService:
         if not host_id:
             return
         image = str(ep.get("image_ref") or DEFAULT_VLLM_IMAGE)
+        # Reconcile runs every half second while a client waits for a worker
+        # (and on every background tick), and each run asked again: one cold
+        # start on the RTX 2060 sent the host 346 prepull commands in an hour
+        # (2026-12-08). One request per host and image while it is fresh.
+        if self._prepull_recently_asked(host_id, image):
+            return
         try:
             from routes.agent import enqueue_agent_command
 
@@ -1321,6 +1333,23 @@ class ServerlessService:
             )
         except Exception as e:
             log.debug("prepull_image enqueue failed host=%s: %s", host_id, e)
+
+    def _prepull_recently_asked(self, host_id: str, image: str) -> bool:
+        try:
+            from db import _get_pg_pool
+
+            with _get_pg_pool().connection() as conn:
+                row = conn.execute(
+                    """SELECT 1 FROM agent_commands
+                       WHERE host_id=%s AND command='prepull_image' AND args->>'image'=%s
+                         AND created_at > EXTRACT(EPOCH FROM NOW()) - %s
+                       LIMIT 1""",
+                    (host_id, image, PREPULL_REPEAT_AFTER_SEC),
+                ).fetchone()
+            return row is not None
+        except Exception as e:
+            log.debug("prepull dedupe lookup failed host=%s: %s", host_id, e)
+            return False
 
     # ── Health / metrics ──────────────────────────────────────────────
 

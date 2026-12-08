@@ -67,6 +67,33 @@ class TestDrainBeforeReap:
         mark = workers_to_mark_draining(workers, desired=0, idle_timeout_sec=300, now=now)
         assert mark == ["w1"]
 
+    def test_a_booting_worker_is_never_idle_however_long_it_takes(self):
+        """A cold start slower than the idle timeout is not idleness.
+
+        bge-m3 on an RTX 2060 (2026-12-08): the worker, allocated with no
+        heartbeat yet, read as idle 60 s after allocation, was drained mid-boot
+        and reaped, and the next request started another one, forever.
+        """
+        now = time.time()
+        workers = [
+            {
+                "worker_id": "booting",
+                "state": WORKER_STATE_BOOTING,
+                "current_concurrency": 0,
+                "last_heartbeat_at": 0.0,
+                "updated_at": now - 600,
+            },
+            {
+                "worker_id": "idle",
+                "state": WORKER_STATE_IDLE,
+                "current_concurrency": 0,
+                "last_heartbeat_at": now - 120,
+            },
+        ]
+        mark = workers_to_mark_draining(workers, desired=0, idle_timeout_sec=60, now=now)
+        assert mark == ["idle"]
+        assert workers_to_mark_draining(workers[:1], desired=0, idle_timeout_sec=60, now=now) == []
+
     def test_reap_only_draining_after_grace(self):
         now = time.time()
         workers = [

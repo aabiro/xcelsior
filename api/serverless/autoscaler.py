@@ -120,7 +120,17 @@ def workers_to_mark_draining(
 ) -> list[str]:
     """
     Idle workers eligible to enter DRAINING (scale-down phase 1).
-    Skips workers already draining or still serving jobs.
+    Skips workers already draining, still serving jobs, or still booting.
+
+    A booting worker was started for demand and has never been able to serve,
+    so it is not idle. Its "idle since" used to be its allocation time (no
+    heartbeat yet), and the OpenAI proxy's waiting requests are not queue
+    depth, so any model slower to start than the endpoint's idle timeout was
+    drained mid-boot, reaped as heartbeat-stale, and started again by the next
+    request: an endpoint scaled to zero never came back (bge-m3 on an RTX
+    2060, 2026-12-08, drained at ~75 s every cycle). A boot that hangs is
+    the reaper's (BOOTING_TTL_SEC); a ready worker's idle clock starts at its
+    first heartbeat.
     """
     active = [w for w in workers if w.get("state") in ACTIVE_WORKER_STATES]
     draining_count = sum(1 for w in workers if w.get("state") == WORKER_STATE_DRAINING)
@@ -131,7 +141,7 @@ def workers_to_mark_draining(
 
     idle_candidates: list[tuple[float, str]] = []
     for w in active:
-        if w.get("state") == WORKER_STATE_DRAINING:
+        if w.get("state") in (WORKER_STATE_DRAINING, WORKER_STATE_BOOTING):
             continue
         if int(w.get("current_concurrency") or 0) > 0:
             continue
