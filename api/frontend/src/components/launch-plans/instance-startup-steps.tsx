@@ -6,11 +6,13 @@
  * People clicked "Open the instance" and then waited 30-40 seconds on a
  * console that was still starting, glancing back at the chat. This shows each
  * step as it happens and, once SSH is ready, offers the web console or the
- * chat (where the agent has the SSH details) as equal choices.
+ * chat (where the agent has the SSH details) as equal choices. The chat one
+ * closes this tab, since the chat opened it.
  */
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { CheckCircle2, Circle, Loader2, MessageSquare, Terminal } from "lucide-react";
+import { CheckCircle2, Circle, Loader2, Terminal } from "lucide-react";
+import { BackToChat } from "@/components/launch-plans/back-to-chat";
 import { fetchInstance } from "@/lib/api";
 import { stopReasonKey } from "@/lib/instance-stop-reason";
 import { useLocale } from "@/lib/locale";
@@ -100,10 +102,8 @@ export function InstanceStartupSteps({ jobId }: { jobId: string }) {
             <Terminal className="h-4 w-4" aria-hidden />
             {t("dash.launch_plan.open_console")}
           </Link>
-          <p className="inline-flex h-11 items-center justify-center gap-2 rounded-md border border-border px-4 text-sm text-text-secondary">
-            <MessageSquare className="h-4 w-4" aria-hidden />
-            {t("dash.launch_plan.back_to_chat")}
-          </p>
+          <BackToChat />
+          <p className="text-sm text-text-secondary sm:col-span-2">{t("dash.launch_plan.back_to_chat")}</p>
         </div>
       )}
     </div>

@@ -18,6 +18,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { BackToChat } from "@/components/launch-plans/back-to-chat";
 import { InstanceStartupSteps } from "@/components/launch-plans/instance-startup-steps";
 import {
   ApiError,
@@ -610,6 +611,11 @@ export default function LaunchPlanApprovalPage() {
                 </>
               )}
             </p>
+            )}
+            {!(started && plan.job_id && plan.action_type === "create_instance") && (
+              <div className="mx-auto mt-5 max-w-xs">
+                <BackToChat />
+              </div>
             )}
           </div>
         )}
