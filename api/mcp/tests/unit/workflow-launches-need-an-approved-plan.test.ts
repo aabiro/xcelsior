@@ -5,6 +5,7 @@ import { registerWorkflowTools } from "../../src/tools/workflows.js";
 import { ApiError } from "../../src/client/errors.js";
 import { TOOL_SCOPES } from "../../src/auth/scopes.js";
 import { loadConfig } from "../../src/config.js";
+import { DEFAULT_IMAGE } from "../../src/lib/launch-preview.js";
 
 /**
  * run_training_job and schedule_under_budget launch only through an approved plan.
@@ -181,5 +182,28 @@ describe("schedule_under_budget reads the prices the API returns", () => {
     );
     expect(out.found).toBe(false);
     expect(posted).toEqual([]);
+  });
+});
+
+describe("a workflow launch always names an image", () => {
+  // ChatGPT's "start the cheapest GPU" went through schedule_under_budget. The
+  // plan had no image, the user approved it, and the host refused to start it
+  // ("no image specified"), reported as container_failed with no details.
+  it.each([
+    ["run_training_job", { name: "t", gpu_model: "RTX 3060", num_gpus: 1, pricing_mode: "spot", wait_timeout_seconds: 30, log_tail: 5 }],
+    ["schedule_under_budget", { name: "t", max_hourly_cad: 1, num_gpus: 1, pricing_mode: "spot" }],
+  ])("%s plans the default image when none is given", async (tool, args) => {
+    const { client, posted } = recordingClient();
+    await capture(tool, client)({ ...args, confirm: false, ...LIMIT });
+    expect(posted[0].body).toMatchObject({ image: DEFAULT_IMAGE });
+  });
+
+  it("run_training_job keeps the image the caller names", async () => {
+    const { client, posted } = recordingClient();
+    await capture("run_training_job", client)({
+      name: "t", gpu_model: "RTX 3060", num_gpus: 1, pricing_mode: "spot", wait_timeout_seconds: 30, log_tail: 5,
+      image: " pytorch/pytorch:2.4.0-cuda12.4-cudnn9-runtime ", confirm: false, ...LIMIT,
+    });
+    expect(posted[0].body).toMatchObject({ image: "pytorch/pytorch:2.4.0-cuda12.4-cudnn9-runtime" });
   });
 });
