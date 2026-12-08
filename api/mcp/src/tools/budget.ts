@@ -35,7 +35,7 @@ function scopeDenied(tool: string, user: AuthUser | undefined) {
 }
 
 /** One paragraph from `GET /api/v1/instances/{job_id}/spend-cap`. */
-function describeBudget(jobId: string, status: Record<string, unknown>): string {
+export function describeBudget(jobId: string, status: Record<string, unknown>): string {
   const spent = numberOrNull(status.spent_micros);
   if (status.capped !== true) {
     return (

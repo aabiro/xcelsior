@@ -13,6 +13,12 @@ reflected here and version-bumped fails the build.
 
 ## Unreleased
 
+- Added: `get_instance` returns a `state` sentence: while running, when the
+  instance stops itself (its spending-limit runway); once ended, when and why
+  (`stop_reason` in plain words, else the error, else where to look), and that
+  its SSH port and terminal are closed. `watch_instance` adds the same
+  sentence when the instance it watched has ended.
+
 - Changed: the SSH command that `open_instance_access` and `watch_instance`
   return names the instance in its known_hosts entry
   (`ssh -o HostKeyAlias=xcelsior-<job_id> root@connect.xcelsior.ca -p <port>`),
