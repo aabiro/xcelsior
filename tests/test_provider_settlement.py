@@ -224,6 +224,25 @@ def test_provider_settlement_refuses_open_usage_even_with_matching_charge(
         )
 
 
+def test_a_charge_under_one_cent_is_not_eligible_rather_than_an_error(settlement_authority):
+    """A launch canary's minute costs a fraction of a cent: the payout route
+    answered 500 with split_source_micros's ValueError (2026-12-08)."""
+    a = settlement_authority
+    with _pool().connection() as conn:
+        conn.row_factory = dict_row
+        conn.execute(
+            "UPDATE wallet_transactions SET amount_micros=-4000 WHERE tx_id=%s", (a["tx_id"],)
+        )
+        conn.execute(
+            "UPDATE usage_meters SET total_cost_micros=4000 WHERE meter_id=%s", (a["meter_id"],)
+        )
+        with pytest.raises(SettlementNotEligible) as refused:
+            prepare_settlement(conn, job_id=a["job_id"], provider_id=a["provider_id"], rail="wise")
+        assert refused.value.reason == "below_minimum_unit"
+        assert refused.value.status_code == 409
+        conn.rollback()
+
+
 def test_customer_and_provider_authorization_are_checked_in_authority_query(
     settlement_authority,
 ):

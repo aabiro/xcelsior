@@ -382,6 +382,13 @@ def prepare_settlement(
             "Exact terminal meter and paid wallet charge totals do not reconcile",
         )
 
+    if _half_up_div(charged_micros, MICROS_PER_CENT) <= 0:
+        # split_source_micros raises ValueError for this, which reached the
+        # payout route as a 500 (2026-12-08, a $0.0008 launch-canary job).
+        raise SettlementNotEligible(
+            "below_minimum_unit",
+            "The job's charge is under one cent, which no payout rail can pay",
+        )
     tax_bps, _description = tax_rate_bps_for_province(str(auth.get("province") or ""))
     exact = split_source_micros(
         charged_micros,
