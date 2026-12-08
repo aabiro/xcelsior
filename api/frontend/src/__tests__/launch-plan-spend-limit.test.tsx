@@ -170,6 +170,7 @@ describe("a plan that adds to an instance's budget", () => {
     const done = await screen.findByTestId("plan-approved");
     expect(within(done).getByText("Approved")).toBeInTheDocument();
     expect(within(done).getByText("Go back to your chat. Your agent starts it from there.")).toBeInTheDocument();
+    expect(within(done).getByRole("button", { name: "Back to your chat" })).toBeInTheDocument();
     expect(api.approveLaunchPlan).toHaveBeenCalledWith("plan-1", 3);
   });
 });
@@ -284,7 +285,8 @@ describe("the approval page reads as the question the agent asked", () => {
     renderPage();
     const choices = await screen.findByTestId("instance-ready-choices");
     expect(within(choices).getByRole("link", { name: "Open the web console" })).toHaveAttribute("href", "/dashboard/instances/job-9");
-    expect(within(choices).getByText(/back to your chat: your agent has the SSH details/)).toBeInTheDocument();
+    expect(within(choices).getByRole("button", { name: "Back to your chat" })).toBeInTheDocument();
+    expect(within(choices).getByText("Your agent has the SSH details in your chat.")).toBeInTheDocument();
   });
 
   it("an instance that already ended says why instead of showing steps", async () => {
@@ -299,6 +301,25 @@ describe("the approval page reads as the question the agent asked", () => {
     renderPage();
     const done = await screen.findByTestId("plan-approved");
     expect(within(done).getByText("Waiting for your agent to start it…")).toBeInTheDocument();
+    expect(within(done).getByRole("button", { name: "Back to your chat" })).toBeInTheDocument();
+  });
+
+  // People approved in a tab the chat opened, then lost the chat's tab and
+  // asked their agent again. The button closes this tab; when the browser
+  // won't let it, the page says where to go instead.
+  it("takes the person back to the chat by closing the tab, or says how", async () => {
+    const close = vi.spyOn(window, "close").mockImplementation(() => {});
+    try {
+      api.fetchLaunchPlan.mockResolvedValue({ ...ask, plan: { ...ask.plan, status: "approved" } });
+      renderPage();
+      const done = await screen.findByTestId("plan-approved");
+      expect(within(done).queryByText(/This tab can't close itself/)).toBeNull();
+      fireEvent.click(within(done).getByRole("button", { name: "Back to your chat" }));
+      expect(close).toHaveBeenCalledOnce();
+      expect(await within(done).findByText("This tab can't close itself. Switch to your chat's tab to carry on.")).toBeInTheDocument();
+    } finally {
+      close.mockRestore();
+    }
   });
 
   it("an expired plan says nothing ran and offers no approval", async () => {
