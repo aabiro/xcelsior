@@ -10,6 +10,8 @@ import { formatCad, runwayPhrase, spendCapFacts } from "../lib/spend-cap.js";
 import { DEFAULT_IMAGE, describeLaunchPreview, limitInputs, requireLimit } from "../lib/launch-preview.js";
 import { presentPreview } from "../lib/approval-prompt.js";
 import { sshConnection } from "../lib/instance-ssh.js";
+import { instanceStateSentence } from "../lib/instance-state.js";
+import { describeBudget } from "./budget.js";
 import { loadConfig } from "../config.js";
 import { scopeDenial } from "../auth/denial.js";
 import type { AuthUser } from "../auth/bearer.js";
@@ -75,8 +77,22 @@ export function registerComputeTools(
       const denied = scopeDenied("get_instance", user);
       if (denied) return denied;
       try {
-        const data = await client.get(`/api/v1/instances/${encodeURIComponent(job_id)}`);
-        return jsonText(data);
+        const data = await client.get<Record<string, unknown>>(`/api/v1/instances/${encodeURIComponent(job_id)}`);
+        const instance = ((data?.instance ?? data) ?? {}) as Record<string, unknown>;
+        // A running instance also says when it stops itself; a failed budget
+        // read only drops that half of the sentence.
+        let budget: string | null = null;
+        if (instance.status === "running") {
+          try {
+            const cap = await client.get<Record<string, unknown>>(
+              `/api/v1/instances/${encodeURIComponent(job_id)}/spend-cap`,
+            );
+            budget = describeBudget(job_id, cap);
+          } catch {
+            budget = null;
+          }
+        }
+        return jsonText({ ...data, state: instanceStateSentence({ job_id, ...instance }, budget) });
       } catch (e) {
         return jsonText({ error: formatApiError(e) });
       }

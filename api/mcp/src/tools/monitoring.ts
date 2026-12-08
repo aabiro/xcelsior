@@ -5,6 +5,7 @@ import { ApiError, formatApiError } from "../client/errors.js";
 import { notOnThisAccount } from "../lib/preview-target.js";
 import { jsonText, structuredResult } from "../lib/format.js";
 import { sshConnection } from "../lib/instance-ssh.js";
+import { instanceStateSentence } from "../lib/instance-state.js";
 import { scopeDenial } from "../auth/denial.js";
 import type { AuthUser } from "../auth/bearer.js";
 
@@ -47,6 +48,7 @@ export function registerMonitoringTools(
       let lastTelemetry: unknown = null;
       let lastLogs: unknown = null;
       let connection: ReturnType<typeof sshConnection> = null;
+      let lastInstance: Record<string, unknown> = {};
       let sshUnavailable = false;
 
       try {
@@ -78,6 +80,7 @@ export function registerMonitoringTools(
               : { error: String(instRes.reason) };
 
           lastStatus = String(instance.status || "");
+          lastInstance = instance;
           lastTelemetry =
             telRes.status === "fulfilled" ? telRes.value : { error: String(telRes.reason) };
           lastLogs =
@@ -130,10 +133,15 @@ export function registerMonitoringTools(
             : wait_for_ssh && lastStatus === "running"
               ? `${phase} The public SSH endpoint is still awaiting confirmation.`
               : phase;
+        // An instance that ended says why, so the agent tells the user before
+        // they try a closed SSH port.
+        const ended = /^(stopped|completed|failed|cancelled|terminated|preempted)$/.test(lastStatus);
+        const state = ended ? instanceStateSentence({ job_id, ...lastInstance }) : null;
         return structuredResult({
           ok: true,
           job_id,
           final_status: lastStatus,
+          ...(state ? { state } : {}),
           samples,
           latest_telemetry: lastTelemetry,
           latest_logs: lastLogs,
@@ -144,7 +152,7 @@ export function registerMonitoringTools(
           ...(wait_for_ssh && lastStatus === "running"
             ? { ssh_status: connection ? "ready" : sshUnavailable ? "unavailable" : "pending" }
             : {}),
-        }, summary);
+        }, state ? `${summary} ${state}` : summary);
       } catch (e) {
         if (extra.signal.aborted) {
           return structuredResult({
