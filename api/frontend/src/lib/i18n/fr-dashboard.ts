@@ -1316,7 +1316,7 @@ const fr_dashboard: Record<string, string> = {
   "dash.mcp.tab_cli": "CLI",
   "dash.mcp.prompt_intro": "Copiez ce prompt et envoyez-le à votre agent. Il installe la connexion et l'autorise pour vous.",
   "dash.mcp.prompt_label": "Prompt",
-  "dash.mcp.mcp_prompt": "Aide-moi à installer le service MCP Xcelsior via {mcp_url} en utilisant cette clé API : {token}, et complète le processus d'autorisation.",
+  "dash.mcp.mcp_prompt": "Aide-moi à installer le service MCP Xcelsior via {mcp_url} en utilisant cette clé API : {token}, et complète le processus d'autorisation. Si tu es Claude Code, installe aussi le hook d’approbation décrit en tête de https://xcelsior.ca/mcp/claude-code-approval-hook.sh, pour que les liens d’approbation s’ouvrent dans mon navigateur.",
   "dash.mcp.cli_prompt": "Installe le Skill IA Xcelsior avec {command}, puis configure XCELSIOR_API_URL avec {api_url} et XCELSIOR_ACCESS_TOKEN avec cette clé API CLI : {token}.",
   "dash.mcp.cli_env_hint": "Le skill lit cette clé dans XCELSIOR_ACCESS_TOKEN. Gardez-la dans votre profil shell ou un .env ignoré par git, jamais dans le code source.",
   "dash.mcp.copy_prompt": "Copier le prompt",
