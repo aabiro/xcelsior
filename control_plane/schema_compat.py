@@ -114,7 +114,12 @@ from psycopg import Connection
 # writes and the metrics collector counts. A database at 176 has no such table.
 # 178 lets the ledger hold the synthetic monitor's rows (source `synthetic`),
 # which the API's ingest route writes. A database at 177 refuses that insert.
-REQUIRED_MIN_REVISION = "178"
+# 179 is data only.
+# 180 adds provider balances and withdrawals (`provider_withdrawals`,
+# `provider_balance_adjustments`, the `balance` rail on `payout_splits`), which
+# the bg worker's payout cycle writes and the earnings routes read. A database
+# at 179 has no such tables and refuses a balance row.
+REQUIRED_MIN_REVISION = "180"
 REQUIRED_MAX_REVISION: str | None = None
 
 

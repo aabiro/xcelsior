@@ -244,6 +244,10 @@ BILLING_TABLES = frozenset(
         # Receipt shares (169): finished runs their owners chose to count on
         # the public workload pages.
         "receipt_shares",
+        # Provider balances (180): one row per withdrawal and what a provider
+        # owes outside a job's split. Same writer as payout_splits.
+        "provider_withdrawals",
+        "provider_balance_adjustments",
     }
 )
 

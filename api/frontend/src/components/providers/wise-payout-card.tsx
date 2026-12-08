@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { WiseLogo } from "@/components/ui/payment-logos";
 import * as api from "@/lib/api";
+import { errorMessage } from "@/lib/api-errors";
 
 /**
  * Wise bank-transfer payouts on the earnings page.
@@ -32,19 +33,6 @@ function when(value: string | null | undefined): string {
   if (!value) return "";
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? "" : date.toLocaleString();
-}
-
-/** The Wise routes put `{code, message}` in `detail`. */
-function errorMessage(err: unknown, fallback: string): string {
-  if (err instanceof api.ApiError) {
-    const detail = (err.body as { detail?: unknown } | undefined)?.detail;
-    if (detail && typeof detail === "object" && "message" in detail) {
-      const message = (detail as { message?: unknown }).message;
-      if (typeof message === "string" && message) return message;
-    }
-  }
-  if (err instanceof Error && err.message && err.message !== "[object Object]") return err.message;
-  return fallback;
 }
 
 export function WisePayoutCard({ providerId }: { providerId: string }) {

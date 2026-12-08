@@ -98,7 +98,17 @@ since spent on other content. The companion anticipated this and instructs
 the implementer to inspect the real head and renumber (§14, §22.10). This
 table is that renumbering, recorded once so no future work guesses.
 
-**Repository head: `179_usage_meters_record_what_was_charged.py`.**
+**Repository head: `180_provider_balance_withdrawals.py`.**
+
+180 makes provider earnings a balance paid out by withdrawal. A job's split is
+written on the rail `balance` once its usage is final and billed; the provider
+withdraws the balance to Stripe or Wise once it reaches the platform minimum.
+It adds `provider_withdrawals` (one row per withdrawal, written before money
+moves, with the idempotency key Stripe receives) and
+`provider_balance_adjustments` (what a provider owes after a dispute or a
+host-fault refund), `payout_splits.withdrawal_id`, and on `provider_accounts`
+the automatic-withdrawal choice and an admin-set minimum. Its `downgrade`
+refuses once any withdrawal exists. See `billing/provider_payouts.py`.
 
 179 is data only. Provider settlement pays a job only when its usage meter
 equals its wallet charges, and two kinds of job never could: serverless

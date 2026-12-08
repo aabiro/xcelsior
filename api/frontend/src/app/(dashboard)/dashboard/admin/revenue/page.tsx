@@ -9,6 +9,7 @@ import { DollarSign, RefreshCw, TrendingUp, BarChart3, Download, GitCompareArrow
 import * as api from "@/lib/api";
 import { useEventStream } from "@/hooks/useEventStream";
 import { toast } from "sonner";
+import { ProviderPayoutsAdminCard } from "@/components/admin/provider-payouts-admin-card";
 import {
   AreaChart, Area, BarChart, Bar, PieChart, Pie, Cell, Legend,
   XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid,
@@ -130,6 +131,8 @@ export default function AdminRevenuePage() {
           </Button>
         </div>
       </div>
+
+      <ProviderPayoutsAdminCard />
 
       {loading ? (
         <div className="space-y-6">

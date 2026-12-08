@@ -146,6 +146,12 @@
    "params": false
   },
   {
+   "path": "/api/admin/held-earnings",
+   "kind": "user",
+   "module": "payouts",
+   "params": false
+  },
+  {
    "path": "/api/admin/hosts/{host_id}/agent-tokens",
    "kind": "admin",
    "module": "admin",
@@ -233,6 +239,12 @@
    "path": "/api/admin/wise/status",
    "kind": "admin",
    "module": "wise",
+   "params": false
+  },
+  {
+   "path": "/api/admin/withdrawals",
+   "kind": "user",
+   "module": "payouts",
    "params": false
   },
   {
@@ -823,6 +835,12 @@
    "params": true
   },
   {
+   "path": "/api/providers/{provider_id}/balance",
+   "kind": "user",
+   "module": "payouts",
+   "params": true
+  },
+  {
    "path": "/api/providers/{provider_id}/earnings",
    "kind": "user",
    "module": "providers",
@@ -838,6 +856,12 @@
    "path": "/api/providers/{provider_id}/wise",
    "kind": "user",
    "module": "wise",
+   "params": true
+  },
+  {
+   "path": "/api/providers/{provider_id}/withdrawals/{withdrawal_id}/statement",
+   "kind": "user",
+   "module": "payouts",
    "params": true
   },
   {

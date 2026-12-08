@@ -49,6 +49,9 @@ vi.mock("@/components/providers/paypal-connect-card", () => ({
 vi.mock("@/components/providers/wise-payout-card", () => ({
   WisePayoutCard: () => null,
 }));
+vi.mock("@/components/providers/balance-card", () => ({
+  BalanceCard: () => null,
+}));
 vi.mock("@/lib/recharts", () => {
   const Box = ({ children }: { children?: React.ReactNode }) => <div>{children}</div>;
   return {

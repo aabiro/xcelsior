@@ -4185,6 +4185,43 @@
         ],
         "title": "CryptoDepositRequest"
       },
+      "DeductionRequest": {
+        "properties": {
+          "amount_cad": {
+            "type": "string",
+            "maxLength": 16,
+            "minLength": 1,
+            "title": "Amount Cad"
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "dispute",
+              "host_fault_refund",
+              "correction"
+            ],
+            "title": "Reason"
+          },
+          "job_id": {
+            "type": "string",
+            "maxLength": 128,
+            "title": "Job Id",
+            "default": ""
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Note",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "amount_cad",
+          "reason"
+        ],
+        "title": "DeductionRequest"
+      },
       "DepositRequest": {
         "properties": {
           "amount_cad": {
@@ -5806,6 +5843,24 @@
         ],
         "title": "MfaVerifyLogin"
       },
+      "MinimumRequest": {
+        "properties": {
+          "minimum_cad": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 16
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Minimum Cad"
+          }
+        },
+        "type": "object",
+        "title": "MinimumRequest"
+      },
       "MiningAlert": {
         "properties": {
           "host_id": {
@@ -6475,6 +6530,39 @@
           "amount_cad"
         ],
         "title": "PaymentIntentRequest"
+      },
+      "PayoutSettingsRequest": {
+        "properties": {
+          "auto_withdraw": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auto Withdraw"
+          },
+          "payout_method": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "",
+                  "stripe",
+                  "wise"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Payout Method"
+          }
+        },
+        "type": "object",
+        "title": "PayoutSettingsRequest"
       },
       "PipelineIn": {
         "properties": {
@@ -7150,6 +7238,18 @@
           "email"
         ],
         "title": "ProviderRegisterRequest"
+      },
+      "ReasonRequest": {
+        "properties": {
+          "reason": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Reason",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "title": "ReasonRequest"
       },
       "ReceiptSharePayload": {
         "properties": {
@@ -9244,6 +9344,23 @@
         },
         "type": "object",
         "title": "WiseReleaseRequest"
+      },
+      "WithdrawRequest": {
+        "properties": {
+          "method": {
+            "type": "string",
+            "enum": [
+              "stripe",
+              "wise"
+            ],
+            "title": "Method"
+          }
+        },
+        "type": "object",
+        "required": [
+          "method"
+        ],
+        "title": "WithdrawRequest"
       },
       "WorkerExitedBody": {
         "properties": {

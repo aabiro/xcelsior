@@ -198,6 +198,12 @@ def _validate_existing(
             "provider_mismatch",
             "The job is already bound to a different provider settlement",
         )
+    if str(row.get("payment_rail") or "") == "balance" and rail != "balance":
+        raise SettlementConflict(
+            "earnings_in_balance",
+            "This job's earnings are in the provider's balance: withdraw them "
+            "from the earnings page",
+        )
     if str(row.get("payment_rail") or "") != rail:
         raise SettlementConflict(
             "rail_already_selected",
@@ -234,75 +240,21 @@ def get_settlement(
     return result
 
 
-def prepare_settlement(
+def reconciled_charge(
     conn,
     *,
     job_id: str,
-    provider_id: str,
-    rail: str,
+    auth: dict,
     expected_customer_id: str | None = None,
-    cut_bps: int | None = None,
-) -> dict:
-    """Create or return one exact cross-rail settlement under a job lock."""
+) -> tuple[str, int]:
+    """The job's one paying customer and the exact amount charged.
 
-    job_id = str(job_id or "").strip()
-    provider_id = str(provider_id or "").strip()
-    rail = str(rail or "").strip().lower()
-    if not job_id or not provider_id:
-        raise SettlementNotEligible("invalid_identity", "job_id and provider_id are required")
-    if rail not in _ALLOWED_RAILS:
-        raise SettlementNotEligible(
-            "unsupported_rail", "payment rail must be stripe, paypal or wise"
-        )
-
-    authority = conn.execute(
-        """
-        SELECT j.job_id, j.status AS job_status, j.phase AS job_phase,
-               j.host_id, j.owner_id, j.spec->>'job_type' AS job_type,
-               NULLIF(j.owner_id, '') AS job_owner,
-               h.provider_id AS host_provider_id,
-               pa.default_currency, pa.province
-          FROM jobs j
-          JOIN hosts h ON h.host_id = j.host_id
-          JOIN provider_accounts pa ON pa.provider_id = h.provider_id
-         WHERE j.job_id = %s
-         FOR UPDATE OF j
-        """,
-        (job_id,),
-    ).fetchone()
-    if authority is None:
-        raise SettlementNotFound("Job, host, or provider settlement authority was not found")
-    auth = _as_dict(authority)
-
-    existing = get_settlement(
-        conn,
-        job_id=job_id,
-        provider_id=provider_id,
-        rail=rail,
-        expected_customer_id=expected_customer_id,
-    )
-    if existing is not None:
-        return existing
-
-    authoritative_provider = str(auth.get("host_provider_id") or "")
-    if authoritative_provider != provider_id:
-        # Return not-found rather than revealing another provider's earning.
-        raise SettlementNotFound("No eligible settlement exists for this provider")
-
-    status = str(auth.get("job_status") or "").lower()
-    phase = str(auth.get("job_phase") or "").lower()
-    if status not in _ELIGIBLE_JOB_STATUSES and phase not in _ELIGIBLE_JOB_PHASES:
-        raise SettlementNotEligible(
-            "job_not_terminal",
-            "Provider settlement is available only after authoritative terminal completion",
-        )
-
-    currency = str(auth.get("default_currency") or "").upper()
-    if currency != "CAD":
-        raise SettlementNotEligible(
-            "unsupported_currency",
-            "Provider settlement currently requires a PostgreSQL currency of CAD",
-        )
+    Raises ``SettlementNotEligible`` unless the wallet charges, the terminal
+    usage meters and the job's ownership all agree. ``auth`` is the job row
+    locked by the caller, with ``job_type``, ``job_owner`` and ``host_id``.
+    Shared by the per-job settlement and the balance accrual
+    (``billing/provider_payouts.py``), so both pay on the same evidence.
+    """
 
     if auth.get("job_type") == "serverless_worker":
         from serverless.billing_authority import final_billing_recorded_sql
@@ -406,6 +358,83 @@ def prepare_settlement(
             "billing_not_reconciled",
             "Exact terminal meter and paid wallet charge totals do not reconcile",
         )
+
+    return customer_id, charged_micros
+
+
+def prepare_settlement(
+    conn,
+    *,
+    job_id: str,
+    provider_id: str,
+    rail: str,
+    expected_customer_id: str | None = None,
+    cut_bps: int | None = None,
+) -> dict:
+    """Create or return one exact cross-rail settlement under a job lock."""
+
+    job_id = str(job_id or "").strip()
+    provider_id = str(provider_id or "").strip()
+    rail = str(rail or "").strip().lower()
+    if not job_id or not provider_id:
+        raise SettlementNotEligible("invalid_identity", "job_id and provider_id are required")
+    if rail not in _ALLOWED_RAILS:
+        raise SettlementNotEligible(
+            "unsupported_rail", "payment rail must be stripe, paypal or wise"
+        )
+
+    authority = conn.execute(
+        """
+        SELECT j.job_id, j.status AS job_status, j.phase AS job_phase,
+               j.host_id, j.owner_id, j.spec->>'job_type' AS job_type,
+               NULLIF(j.owner_id, '') AS job_owner,
+               h.provider_id AS host_provider_id,
+               pa.default_currency, pa.province
+          FROM jobs j
+          JOIN hosts h ON h.host_id = j.host_id
+          JOIN provider_accounts pa ON pa.provider_id = h.provider_id
+         WHERE j.job_id = %s
+         FOR UPDATE OF j
+        """,
+        (job_id,),
+    ).fetchone()
+    if authority is None:
+        raise SettlementNotFound("Job, host, or provider settlement authority was not found")
+    auth = _as_dict(authority)
+
+    existing = get_settlement(
+        conn,
+        job_id=job_id,
+        provider_id=provider_id,
+        rail=rail,
+        expected_customer_id=expected_customer_id,
+    )
+    if existing is not None:
+        return existing
+
+    authoritative_provider = str(auth.get("host_provider_id") or "")
+    if authoritative_provider != provider_id:
+        # Return not-found rather than revealing another provider's earning.
+        raise SettlementNotFound("No eligible settlement exists for this provider")
+
+    status = str(auth.get("job_status") or "").lower()
+    phase = str(auth.get("job_phase") or "").lower()
+    if status not in _ELIGIBLE_JOB_STATUSES and phase not in _ELIGIBLE_JOB_PHASES:
+        raise SettlementNotEligible(
+            "job_not_terminal",
+            "Provider settlement is available only after authoritative terminal completion",
+        )
+
+    currency = str(auth.get("default_currency") or "").upper()
+    if currency != "CAD":
+        raise SettlementNotEligible(
+            "unsupported_currency",
+            "Provider settlement currently requires a PostgreSQL currency of CAD",
+        )
+
+    customer_id, charged_micros = reconciled_charge(
+        conn, job_id=job_id, auth=auth, expected_customer_id=expected_customer_id
+    )
 
     if _half_up_div(charged_micros, MICROS_PER_CENT) <= 0:
         # split_source_micros raises ValueError for this, which reached the
