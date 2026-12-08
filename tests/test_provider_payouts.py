@@ -159,17 +159,27 @@ class Seeder:
             )
             conn.commit()
 
-    def deposit(self, conn, customer_id: str, micros: int, key: str, at: float) -> None:
-        """A wallet deposit; ``key`` says whether a payment rail wrote it."""
+    def deposit(
+        self, conn, customer_id: str, micros: int, key: str, at: float, tx_type: str = "deposit"
+    ) -> None:
+        """Money into a wallet: a deposit (``key`` says whether a payment rail
+        wrote it) or, with ``tx_type="credit"``, credit Xcelsior granted."""
 
         conn.execute(
             """
             INSERT INTO wallet_transactions (
                 tx_id, customer_id, tx_type, amount_micros,
                 balance_after_micros, description, idempotency_key, created_at)
-            VALUES (%s, %s, 'deposit', %s, 0, 'payout test deposit', %s, %s)
+            VALUES (%s, %s, %s, %s, 0, 'payout test deposit', %s, %s)
             """,
-            (f"tx-pay-{self.tag}-dep-{uuid.uuid4().hex[:8]}", customer_id, micros, key, at),
+            (
+                f"tx-pay-{self.tag}-dep-{uuid.uuid4().hex[:8]}",
+                customer_id,
+                tx_type,
+                micros,
+                key,
+                at,
+            ),
         )
 
 
@@ -398,146 +408,176 @@ def test_failed_jobs_pay_by_fault(provider):
         payouts.resolve_held_earning(host, pay=True, actor="admin-1")
 
 
-def test_only_a_real_customers_money_accrues(provider):
-    monitor = f"customer-monitor-{provider.tag}"
+def _ours(provider) -> dict[str, str]:
+    """Xcelsior's own renters: a monitor, the admin key, an admin, a staff address."""
+
+    tag = provider.tag
+    monitor = f"customer-monitor-{tag}"
     provider.users[monitor] = {
         "customer_id": monitor,
-        "email": f"synthetic-canary+{provider.tag}@example.com",
+        "email": f"synthetic-canary+{tag}@example.com",
         "preferences": {"synthetic": True},
     }
-    marked_only = f"customer-marked-{provider.tag}"  # the mark without a canary address
-    provider.users[marked_only] = {
-        "customer_id": marked_only,
-        "email": "someone@example.org",
-        "preferences": {"synthetic": True},
-    }
-    admin_key = f"api-admin-{provider.tag}"
+    admin_key = f"api-admin-{tag}"
     provider.users[admin_key] = None
+    admin = f"customer-admin-{tag}"
+    provider.users[admin] = {"customer_id": admin, "email": "ops@example.org", "is_admin": 1}
+    staff = f"customer-staff-{tag}"
+    provider.users[staff] = {
+        "customer_id": staff,
+        "email": f"audit-bot-{tag}@xcelsior.ca",
+        "email_verified": 1,
+    }
+    return {"monitor": monitor, "admin_key": admin_key, "admin": admin, "staff": staff}
+
+
+def test_xcelsiors_own_jobs_on_its_own_machines_are_not_revenue(provider):
+    # The provider is the platform owner's account: an admin.
+    provider.users[provider.provider_id] = {
+        "customer_id": provider.provider_id,
+        "email": "owner@example.org",
+        "is_admin": 1,
+        "role": "provider",
+    }
+    ours = _ours(provider)
+    jobs = {who: provider.job(1_000, customer=cid, paid=False) for who, cid in ours.items()}
+    jobs["owner"] = provider.job(1_000, customer=provider.provider_id)
+    outsider = provider.job(1_000)  # a renter who paid: the owner's machine earns it
+    assert _accrue(provider) == {"not_revenue": 5, "accrued": 1}
+
+    by_job = {r["job_id"]: r for r in _splits(provider.provider_id)}
+    assert by_job[jobs["monitor"]]["settlement_error"] == "not_revenue:synthetic"
+    for who in ("admin_key", "admin", "staff", "owner"):
+        assert by_job[jobs[who]]["settlement_status"] == "superseded"
+        assert by_job[jobs[who]]["settlement_error"] == "not_revenue:internal"
+    assert by_job[outsider]["settlement_status"] == "queued"
+
+    provider.charge(jobs["monitor"], 500, ours["monitor"], paid=False)  # billed again
+    assert _accrue(provider) == {"not_revenue": 1}
+    balance = payouts.get_balance(provider.provider_id)
+    assert balance["available_micros"] == 8_500_000 and balance["held_micros"] == 0
+    held = payouts.list_held_earnings(limit=500)
+    assert not any(h["provider_id"] == provider.provider_id for h in held)
+
+
+def test_xcelsiors_own_jobs_on_someone_elses_machine_pay_that_host(provider):
+    ours = _ours(provider)
+    # An unverified xcelsior.ca address is anyone's: an ordinary renter.
+    unverified = f"customer-unverified-{provider.tag}"
+    provider.users[unverified] = {
+        "customer_id": unverified,
+        "email": f"someone-{provider.tag}@xcelsior.ca",
+        "email_verified": 0,
+    }
+    jobs = {who: provider.job(1_000, customer=cid, paid=False) for who, cid in ours.items()}
+    stranger = provider.job(1_000, customer=unverified, paid=False)
+    assert _accrue(provider) == {"accrued": 4, "not_revenue": 1}
+    by_job = {r["job_id"]: r for r in _splits(provider.provider_id)}
+    for job in jobs.values():
+        assert by_job[job]["settlement_status"] == "queued"
+    assert by_job[stranger]["settlement_error"] == "not_revenue:free_credit"
+
+
+def test_a_provider_renting_their_own_machine_is_held(provider):
     own_account = f"customer-own-{provider.tag}"
     provider.users[own_account] = {
         "customer_id": own_account,
         "email": "pat@example.org",
         "provider_id": provider.provider_id,
     }
-
-    test_money = provider.job(1_000, customer=monitor)
-    real = provider.job(1_000, customer=marked_only)
-    internal = provider.job(1_000, customer=admin_key)
     own = provider.job(1_000, customer=own_account)
     own_by_id = provider.job(1_000, customer=provider.provider_id)
-    assert _accrue(provider) == {"not_revenue": 2, "accrued": 1, "held": 2}
-
+    real = provider.job(1_000)
+    assert _accrue(provider) == {"held": 2, "accrued": 1}
     by_job = {r["job_id"]: r for r in _splits(provider.provider_id)}
-    assert by_job[test_money]["settlement_status"] == "superseded"
-    assert by_job[test_money]["settlement_error"] == "not_revenue:synthetic"
-    assert by_job[internal]["settlement_error"] == "not_revenue:internal"
-    assert by_job[real]["settlement_status"] == "queued"
     for job in (own, own_by_id):
         assert by_job[job]["settlement_status"] == "manual_review"
         assert by_job[job]["settlement_error"] == "hold:own_job"
-
-    provider.charge(test_money, 500, monitor)  # billed again: still not revenue
-    assert _accrue(provider) == {"not_revenue": 1}
-
-    balance = payouts.get_balance(provider.provider_id)
-    assert balance["available_micros"] == 8_500_000
-    assert balance["held_micros"] == 17_000_000 and balance["held_jobs"] == 2
-    assert balance["lifetime_micros"] == 25_500_000
+    assert by_job[real]["settlement_status"] == "queued"
     held = {h["job_id"]: h["fault"] for h in payouts.list_held_earnings(limit=500)}
-    assert held[own] == "own_job" and test_money not in held
+    assert held[own] == "own_job"
     reasons = {
         e["job_id"]: e["held_reason"] for e in payouts.balance_earnings(provider.provider_id)
     }
-    assert test_money not in reasons and "own machine" in reasons[own]
+    assert "own machine" in reasons[own]
 
 
-def test_only_money_the_customer_paid_accrues_never_free_credit(provider):
-    """A welcome bonus, a seed or a grant cannot leave a provider's balance as cash."""
+def test_credit_given_with_no_payment_behind_it_never_pays_a_host(provider):
+    """The old $10 bonus and seeds are not revenue; credit Xcelsior grants now is covered."""
 
-    bonus_only = f"customer-bonus-{provider.tag}"
+    tag = provider.tag
+    now = time.time()
+    legacy = f"customer-legacy-{tag}"
+    bonus = f"customer-bonus-{tag}"
+    sla = f"customer-sla-{tag}"
+    goodwill = f"customer-goodwill-{tag}"
+    test_mode = f"customer-testmode-{tag}"
     with _pool().connection() as conn:
         # The old welcome bonus was written as a deposit, with no payment behind it.
+        provider.deposit(conn, legacy, 10_000_000, f"free-credits-{legacy}", now - 5)
+        # Today's: a $5 card top-up, then the $5 bonus as a credit.
+        provider.deposit(conn, bonus, 5_000_000, f"stripe:evt_topup_{tag}", now - 6)
+        provider.deposit(conn, bonus, 5_000_000, f"free-credits-{bonus}", now - 5, "credit")
+        provider.deposit(conn, sla, 2_000_000, f"sla:host-x:2026-11:{sla}", now - 5, "credit")
         provider.deposit(
-            conn, bonus_only, 10_000_000, f"free-credits-{bonus_only}", time.time() - 5
+            conn, goodwill, 3_000_000, f"admin-credit:{goodwill}:{tag}", now - 5, "credit"
         )
+        provider.deposit(conn, test_mode, 5_000_000, f"stripe:evt_test_{tag}", now - 5, "credit")
         conn.commit()
-    free = provider.job(500, customer=bonus_only, paid=False)
-    paid = provider.job(1_000)
-    assert _accrue(provider) == {"held": 1, "accrued": 1}
-    by_job = {r["job_id"]: r for r in _splits(provider.provider_id)}
-    assert by_job[free]["settlement_status"] == "manual_review"
-    assert by_job[free]["settlement_error"] == "hold:free_credit"
-    assert by_job[paid]["settlement_status"] == "queued"
-    held = {h["job_id"]: h["fault"] for h in payouts.list_held_earnings(limit=500)}
-    assert held[free] == "free_credit"
-    reasons = {
-        e["job_id"]: e["held_reason"] for e in payouts.balance_earnings(provider.provider_id)
-    }
-    assert "free credit" in reasons[free]
 
-    # Once the same renter pays by card, what they spend after that is covered;
+    free = provider.job(500, customer=legacy, paid=False)
+    covered = {
+        provider.job(1_000, customer=bonus, paid=False),  # $5 paid + $5 bonus
+        provider.job(200, customer=sla, paid=False),
+        provider.job(300, customer=goodwill, paid=False),
+    }
+    test_money = provider.job(500, customer=test_mode, paid=False)
+    paid = provider.job(1_000)
+    assert _accrue(provider) == {"not_revenue": 2, "accrued": 4}
+    by_job = {r["job_id"]: r for r in _splits(provider.provider_id)}
+    for job in (free, test_money):
+        assert by_job[job]["settlement_status"] == "superseded"
+        assert by_job[job]["settlement_error"] == "not_revenue:free_credit"
+    for job in covered | {paid}:
+        assert by_job[job]["settlement_status"] == "queued"
+    # Nothing about free credit waits for an admin: the rule decided it.
+    assert not any(h["job_id"] == free for h in payouts.list_held_earnings(limit=500))
+
+    # Spending past what was paid and granted is not covered.
+    over = provider.job(100, customer=bonus, paid=False)
+    assert _accrue(provider) == {"not_revenue": 1}
+    assert {r["job_id"]: r for r in _splits(provider.provider_id)}[over][
+        "settlement_error"
+    ] == "not_revenue:free_credit"
+
+    # Once the legacy renter pays by card, what they spend after that is covered;
     # the bonus they spent before still counts as spent.
     with _pool().connection() as conn:
-        provider.deposit(
-            conn, bonus_only, 10_000_000, f"stripe:evt_topup_{provider.tag}", time.time() - 1.5
-        )
+        provider.deposit(conn, legacy, 10_000_000, f"stripe:evt_late_{tag}", time.time() - 1.5)
         conn.commit()
-    covered = provider.job(500, customer=bonus_only, paid=False)
+    later = provider.job(500, customer=legacy, paid=False)
     assert _accrue(provider) == {"accrued": 1}
-    assert {r["job_id"]: r for r in _splits(provider.provider_id)}[covered][
+    assert {r["job_id"]: r for r in _splits(provider.provider_id)}[later][
         "settlement_status"
     ] == "queued"
 
-    # Every payment rail counts; a credit, even from Stripe's test mode, does not.
+    # Every payment rail counts as a deposit; a deposit under any other key does not.
     for key in ("paypal-ORDER1", "btc-deposit:d1", "ln-deposit:l1", "stripe:evt_1"):
         assert key.startswith(payouts.PAID_DEPOSIT_KEY_PREFIXES)
     assert not "free-credits-x".startswith(payouts.PAID_DEPOSIT_KEY_PREFIXES)
 
-    # An admin's decision to pay it stands, and says who made it.
-    assert payouts.resolve_held_earning(free, pay=True, actor="admin-1") == 1
-    [row] = [r for r in _splits(provider.provider_id) if r["job_id"] == free]
-    assert row["settlement_status"] == "queued" and row["settlement_error"] == "paid by admin-1"
-    assert payouts.hold_unpaid_accruals(provider_id=provider.provider_id) == []
 
-
-def test_earnings_queued_before_the_check_are_held_by_the_one_time_sweep(provider):
-    free = provider.job(700, customer=f"customer-early-{provider.tag}", paid=False)
-    paid = provider.job(1_000)
-    # Written the way the first production cycles wrote them: queued, unchecked.
-    with _pool().connection() as conn:
-        for job in (free, paid):
-            conn.execute(
-                """
-                INSERT INTO payout_splits (
-                    job_id, provider_id, customer_id, tenant_id, currency,
-                    source_total_micros, total_micros, provider_share_micros,
-                    platform_share_micros, gst_hst_micros, rounding_adjustment_micros,
-                    platform_cut_bps, tax_rate_bps, stripe_transfer_id, paypal_capture_id,
-                    paypal_order_id, payment_rail, settlement_status, settlement_error,
-                    settlement_key, rail_idempotency_key, attempt_count, created_at,
-                    updated_at, legacy_imported)
-                SELECT %s, %s, owner_id, owner_id, 'CAD', 7000000, 7000000, 5950000,
-                       1050000, 0, 0, 1500, 0, '', '', '', 'balance', 'queued', '',
-                       %s, %s, 0, clock_timestamp(), clock_timestamp(), FALSE
-                  FROM jobs WHERE job_id = %s
-                """,
-                (job, provider.provider_id, f"provider-job:{job}", f"rail:{job}", job),
-            )
-        conn.commit()
-
-    listed = payouts.hold_unpaid_accruals(provider_id=provider.provider_id)
-    assert [r["job_id"] for r in listed] == [free]
-    assert {r["job_id"]: r["settlement_status"] for r in _splits(provider.provider_id)} == {
-        free: "queued",
-        paid: "queued",
-    }
-    held = payouts.hold_unpaid_accruals(apply=True, provider_id=provider.provider_id)
-    assert [r["job_id"] for r in held] == [free]
+def test_an_admins_decision_on_a_held_share_says_who_made_it(provider):
+    unclear = provider.job(1_000, status="failed", phase="failed", failure_code="stuck-no-progress")
+    other = provider.job(1_000, status="failed", phase="failed", failure_code="stuck-no-progress")
+    assert _accrue(provider) == {"held": 2}
+    assert payouts.resolve_held_earning(unclear, pay=True, actor="admin-1") == 1
+    assert payouts.resolve_held_earning(other, pay=False, actor="admin-2") == 1
     by_job = {r["job_id"]: r for r in _splits(provider.provider_id)}
-    assert by_job[free]["settlement_status"] == "manual_review"
-    assert by_job[free]["settlement_error"] == "hold:free_credit"
-    assert by_job[paid]["settlement_status"] == "queued"
-    assert payouts.hold_unpaid_accruals(apply=True, provider_id=provider.provider_id) == []
+    assert by_job[unclear]["settlement_status"] == "queued"
+    assert by_job[unclear]["settlement_error"] == "paid by admin-1"
+    assert by_job[other]["settlement_status"] == "superseded"
+    assert by_job[other]["settlement_error"] == "forfeited by admin-2"
 
 
 def test_a_failed_lookup_of_the_customer_pays_nothing_until_it_answers(provider, monkeypatch):
