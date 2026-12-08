@@ -650,7 +650,7 @@ def api_v1_serverless_endpoint_plan(body: ServerlessEndpointCreate, request: Req
         decide_approval,
         plan_ttl_sec,
     )
-    from serverless.cache import estimate_model_cache_storage
+    from serverless.cache import estimate_model_cache_storage, needs_nfs_model_cache
     from serverless.metering import pricing_for_endpoint
 
     user = _require_auth(request)
@@ -669,7 +669,15 @@ def api_v1_serverless_endpoint_plan(body: ServerlessEndpointCreate, request: Req
 
     canonical = body.model_dump()
     canonical["env"] = encrypt_env_for_storage(body.env)
-    cache_storage = estimate_model_cache_storage(spec.region) if spec.model_ref else None
+    # Only an endpoint that will get an NFS cache volume is quoted its storage;
+    # a managed vLLM engine keeps its cache on the host, at no charge.
+    cache_storage = (
+        estimate_model_cache_storage(spec.region)
+        if needs_nfs_model_cache(
+            mode=spec.mode, managed_engine=spec.managed_engine, model_ref=spec.model_ref
+        )
+        else None
+    )
     if cache_storage is not None:
         canonical["model_cache_storage"] = cache_storage
     canonical_json = json.dumps(canonical, sort_keys=True, separators=(",", ":"), default=str)
@@ -778,6 +786,8 @@ def api_v1_execute_serverless_endpoint_plan(plan_id: str, request: Request):
         ).hexdigest()
         if digest != plan["canonical_args_hash"]:
             raise PlanConflict("argument_hash_mismatch", "the approved endpoint plan was altered")
+        # A plan quoted before managed vLLM caches moved to the host still
+        # carries this quote; it still matches, and no volume is made for it.
         quoted_cache = canonical.get("model_cache_storage")
         if quoted_cache is not None and quoted_cache != estimate_model_cache_storage(
             normalize_region(canonical.get("region"))

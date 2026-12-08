@@ -26,6 +26,7 @@ from serverless.billing_authority import remaining_endpoint_budget_micros
 from serverless.cache import (
     attach_cache_to_endpoint_spec,
     host_model_cache_key,
+    needs_nfs_model_cache,
     replicate_cache_volumes,
 )
 from serverless.github_deploy import GitHubSourceError, apply_github_source
@@ -106,6 +107,9 @@ def managed_runtime_env(*, has_cache_volume: bool) -> dict[str, str]:
     be named (vLLM then reports the model's architecture as "failed to be
     inspected"). ``/tmp`` is a noexec tmpfs, so Triton and Inductor, which load
     the kernels they compile, need their caches on the cache volume.
+
+    ``has_cache_volume``: a cache is mounted at ``CACHE_MOUNT``, the host's copy
+    (agent 2.5.1) or the NFS volume. Every managed vLLM worker has one.
     """
     root = f"{CACHE_MOUNT}/.runtime" if has_cache_volume else "/tmp/xcelsior-runtime"
     env = {
@@ -424,17 +428,23 @@ class ServerlessService:
             spec.image_ref = image
             spec.env.update(gh_env)
 
-        cache_by_region = replicate_cache_volumes(
-            self.repo,
-            spec.owner_id,
-            spec.model_ref,
-            spec.model_revision,
-            spec.region,
-        )
-        attach_cache_to_endpoint_spec(spec, cache_by_region.get(spec.region))
-        peer_regions = [r for r, vid in cache_by_region.items() if r != spec.region and vid]
-        if peer_regions:
-            spec.env["XCELSIOR_CACHE_REPLICA_REGIONS"] = ",".join(peer_regions)
+        # A managed vLLM engine's cache is made on the host that runs it (see
+        # provision_worker); only other endpoints with a model get, and pay
+        # for, an NFS cache volume.
+        if needs_nfs_model_cache(
+            mode=spec.mode, managed_engine=spec.managed_engine, model_ref=spec.model_ref
+        ):
+            cache_by_region = replicate_cache_volumes(
+                self.repo,
+                spec.owner_id,
+                spec.model_ref,
+                spec.model_revision,
+                spec.region,
+            )
+            attach_cache_to_endpoint_spec(spec, cache_by_region.get(spec.region))
+            peer_regions = [r for r, vid in cache_by_region.items() if r != spec.region and vid]
+            if peer_regions:
+                spec.env["XCELSIOR_CACHE_REPLICA_REGIONS"] = ",".join(peer_regions)
 
         ep = self.repo.create_endpoint(spec)
         if int(spec.min_workers) >= 1 and not ep.get("_idempotent_replay"):
@@ -536,26 +546,29 @@ class ServerlessService:
         volume_mounts: dict[str, str] = {}
         cache_vol = str(ep.get("cache_volume_id") or "").strip()
         model_cache: dict | None = None
-        if cache_vol:
+        if managed_vllm:
+            # The cache is kept on the host, one per owner and model, by every
+            # agent since 2.5.1 (all hosts since 2026-12-08); new endpoints get
+            # no NFS volume. One made before then is mounted only when the host
+            # copy cannot be made, and only while it still exists.
+            model_cache = {
+                "key": host_model_cache_key(
+                    str(ep["owner_id"]),
+                    str(ep.get("model_ref") or ""),
+                    str(ep.get("model_revision") or "main"),
+                ),
+                "mount": CACHE_MOUNT,
+            }
+            if cache_vol and self.repo.cache_volume_is_live(cache_vol):
+                volume_ids.append(cache_vol)
+                volume_mounts[cache_vol] = CACHE_MOUNT
+                model_cache["replaces_volume_id"] = cache_vol
+            # Applied at launch, so endpoints created before this also get it.
+            for key, value in managed_runtime_env(has_cache_volume=True).items():
+                endpoint_env.setdefault(key, value)
+        elif cache_vol:
             volume_ids.append(cache_vol)
             volume_mounts[cache_vol] = CACHE_MOUNT
-            if managed_vllm:
-                # Agents from 2.5.1 keep the cache on the host, one per owner and
-                # model, and mount the NFS volume only when that copy cannot be
-                # made; older agents ignore this and mount the volume as before.
-                model_cache = {
-                    "key": host_model_cache_key(
-                        str(ep["owner_id"]),
-                        str(ep.get("model_ref") or ""),
-                        str(ep.get("model_revision") or "main"),
-                    ),
-                    "mount": CACHE_MOUNT,
-                    "replaces_volume_id": cache_vol,
-                }
-        if managed_vllm:
-            # Applied at launch, so endpoints created before this also get it.
-            for key, value in managed_runtime_env(has_cache_volume=bool(cache_vol)).items():
-                endpoint_env.setdefault(key, value)
 
         scheduler_job_id = str(uuid.uuid4())
         try:
