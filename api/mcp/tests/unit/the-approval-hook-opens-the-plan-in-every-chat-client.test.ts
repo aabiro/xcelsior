@@ -43,7 +43,7 @@ describe("approval-hook.sh", () => {
     ["Gemini CLI", "AfterTool", { tool_name: "mcp_xcelsior_create_instance", tool_response: { llmContent: RESULT_TEXT } }],
   ])("%s: opens the plan and tells the agent to wait instead of ending its turn", (_client, event, rest) => {
     const out = JSON.parse(run({ hook_event_name: event, ...rest }));
-    expect(out.systemMessage).toBe(`Xcelsior opened the approval page in your browser: ${URL_}`);
+    expect(out.systemMessage).toBe(`Xcelsior plan waiting for your approval: ${URL_}`);
     expect(out.hookSpecificOutput.hookEventName).toBe(event);
     expect(out.hookSpecificOutput.additionalContext).toContain(`call get_mcp_action_status with plan_id ${PLAN} and wait_seconds 50`);
     expect(out.hookSpecificOutput.additionalContext).toContain("Opening it is not an approval");

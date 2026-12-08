@@ -538,7 +538,7 @@ export function registerComputeTools(
         });
       }
 
-      const ssh = sshConnection(instance?.ssh_port, instance?.host_key_fingerprint);
+      const ssh = sshConnection(instance?.ssh_port, instance?.host_key_fingerprint, job_id);
       const useSsh = method === "ssh" || (method === "auto" && ssh !== null);
 
       if (!confirm) {

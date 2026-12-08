@@ -466,7 +466,7 @@ describe("hosted Streamable HTTP MCP", () => {
         connection: { port: 30022, host_key_fingerprint: fingerprint },
       });
       const wire = JSON.stringify(watched);
-      expect(wire).toContain("ssh root@");
+      expect(wire).toMatch(/ssh -o HostKeyAlias=xcelsior-\S+ root@/);
       expect(wire).toContain(" -p 30022");
       expect(wire).not.toContain("fixture-password-must-stay-private");
       expect(wire).not.toContain("ticket");

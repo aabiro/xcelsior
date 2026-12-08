@@ -81,7 +81,7 @@ describe("open_instance_access", () => {
     expect(result.port).toBe(30022);
     expect(String(result.host)).not.toBe("100.64.0.9");
     expect(JSON.stringify(result)).not.toContain("100.64.0.9");
-    expect(String(result.command)).toMatch(/^ssh root@\S+ -p 30022$/);
+    expect(String(result.command)).toMatch(/^ssh -o HostKeyAlias=xcelsior-\S+ root@\S+ -p 30022$/);
   });
 
   it("says plainly that no host-key fingerprint is published", async () => {
@@ -153,5 +153,20 @@ describe("open_instance_access", () => {
     expect(gets).toEqual([]);
     expect(posts).toEqual([]);
     expect(JSON.stringify(result)).toMatch(/instances:connect/);
+  });
+});
+
+describe("an SSH command that survives a reused gateway port", () => {
+  it("files each instance's host key under its own known_hosts entry", async () => {
+    const { hostKeyAlias, sshConnection } = await import("../../src/lib/instance-ssh.js");
+    expect(hostKeyAlias("a4ccbb38fbd6")).toBe("xcelsior-a4ccbb38fbd6");
+    expect(hostKeyAlias("bad id; rm -rf")).toBeNull();
+    const first = sshConnection(52188, null, "job-one")!;
+    const second = sshConnection(52188, null, "job-two")!;
+    // Same port, different instances: different known_hosts entries.
+    expect(first.command).toMatch(/^ssh -o HostKeyAlias=xcelsior-job-one root@\S+ -p 52188$/);
+    expect(second.command).toMatch(/^ssh -o HostKeyAlias=xcelsior-job-two root@\S+ -p 52188$/);
+    // Without a usable id it falls back to the plain command.
+    expect(sshConnection(52188, null, "bad id")!.command).toMatch(/^ssh root@\S+ -p 52188$/);
   });
 });
