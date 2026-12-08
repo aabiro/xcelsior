@@ -26,6 +26,7 @@ import {
   storedFontSize,
   TERMINAL_FONT_DEFAULT,
 } from "./pinch-font";
+import { appendTranscript, flushTranscript } from "@/lib/terminal-transcript";
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
@@ -373,6 +374,7 @@ export function WebTerminal({ instanceId, onClose }: WebTerminalProps) {
       if (event.data instanceof ArrayBuffer) {
         // Binary frame: raw PTY bytes, write directly (fastest path)
         t.write(new Uint8Array(event.data));
+        appendTranscript(instanceId, new Uint8Array(event.data));
         reconnectAttemptsRef.current = 0;
         reconnectNoticeShownRef.current = false;
         setConnState("connected");
@@ -429,6 +431,7 @@ export function WebTerminal({ instanceId, onClose }: WebTerminalProps) {
     };
 
     ws.onclose = (event: CloseEvent) => {
+      flushTranscript(instanceId);
       if (!isCurrent()) return;
       console.debug("[terminal] ws closed", event.code, event.reason);
 

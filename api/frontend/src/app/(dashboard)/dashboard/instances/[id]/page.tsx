@@ -8,6 +8,8 @@ import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { StatusBadge, Badge } from "@/components/ui/badge";
 import { LogViewer } from "@/components/ui/log-viewer";
+import { InstanceLogsDialog } from "@/components/instances/instance-logs-dialog";
+import { stopReasonKey } from "@/lib/instance-stop-reason";
 import {
   ArrowLeft, Clock, Cpu, DollarSign, HardDrive, Lock, Server, RotateCcw, XCircle, Terminal, Wifi, WifiOff,
   Copy, Globe, Container, Square, Loader2, AlertTriangle, Info, ChevronDown, ChevronUp,
@@ -224,6 +226,7 @@ export default function InstanceDetailPage() {
   const readOnly = !team.canWriteInstances;
   const [instance, setInstance] = useState<Instance | null>(null);
   const [loading, setLoading] = useState(true);
+  const [logsOpen, setLogsOpen] = useState(false);
   const [actionPending, setActionPending] = useState(false);
   const [confirmAction, setConfirmAction] = useState<ConfirmAction>(null);
   const [snapshotOpen, setSnapshotOpen] = useState(false);
@@ -490,6 +493,7 @@ export default function InstanceDetailPage() {
   }
 
   const status = instance.status;
+  const stopReason = stopReasonKey(instance);
   const isRunning = status === "running";
   const isStopped = status === "stopped";
   const isQueued = status === "queued" || status === "assigned" || status === "leased";
@@ -649,6 +653,9 @@ export default function InstanceDetailPage() {
               <RotateCcw className="h-3.5 w-3.5" /> {t("dash.instances.requeue")}
             </Button>
           )}
+          <Button variant="outline" size="sm" onClick={() => setLogsOpen(true)} data-testid="open-logs-window">
+            <Terminal className="h-3.5 w-3.5" /> {t("dash.instances.logs_window.open")}
+          </Button>
           {/* Reconcile for non-terminal instances */}
           {!isTerminal && !readOnly && (
             <Button variant="outline" size="sm" onClick={handleReconcile} disabled={actionPending}>
@@ -796,6 +803,21 @@ export default function InstanceDetailPage() {
       />
 
       {/* Spot preemption banner */}
+      {stopReason && (
+        <div className="rounded-lg border border-border bg-surface px-4 py-3 text-sm text-text-secondary" data-testid="instance-stop-reason">
+          {t(stopReason.key, { error: stopReason.error })}
+          {stopReason.time && <span className="text-text-muted"> ({stopReason.time})</span>}{" "}
+          <button className="underline underline-offset-2 hover:text-text-primary" onClick={() => setLogsOpen(true)}>
+            {t("dash.instances.logs_window.see_logs")}
+          </button>
+        </div>
+      )}
+      <InstanceLogsDialog
+        jobId={instance.job_id}
+        open={logsOpen}
+        onClose={() => setLogsOpen(false)}
+        live={isRunning || isTransitional || isQueued}
+      />
       {showPreemptionBanner && (
         <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-4 flex items-start gap-3">
           <AlertTriangle className="h-5 w-5 text-amber-400 mt-0.5 shrink-0" />
