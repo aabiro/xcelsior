@@ -14,6 +14,7 @@ const api = vi.hoisted(() => ({
   },
   approveLaunchPlan: vi.fn(),
   fetchLaunchPlan: vi.fn(),
+  fetchInstance: vi.fn(),
   fetchPipeline: vi.fn(),
   revokeLaunchPlan: vi.fn(),
 }));
@@ -265,14 +266,32 @@ describe("the approval page reads as the question the agent asked", () => {
     expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
   });
 
-  it("after approval, says so in large type and shows when the agent has started it", async () => {
+  it("after approval, says so in large type and shows the instance starting, step by step", async () => {
     api.fetchLaunchPlan.mockResolvedValue({ ...ask, plan: { ...ask.plan, status: "succeeded", job_id: "job-9" } });
+    api.fetchInstance.mockResolvedValue({ ok: true, instance: { status: "starting", host_id: "h1" } });
     renderPage();
     const done = await screen.findByTestId("plan-approved");
     expect(within(done).getByText("Approved")).toBeInTheDocument();
-    expect(within(done).getByText("Your agent started it.")).toBeInTheDocument();
-    expect(within(done).getByRole("link", { name: "Open the instance" })).toHaveAttribute("href", "/dashboard/instances/job-9");
+    expect(await within(done).findByText("Starting the container…")).toBeInTheDocument();
+    expect(within(done).getByText("Placed on a GPU host")).toBeInTheDocument();
+    expect(within(done).queryByTestId("instance-ready-choices")).not.toBeInTheDocument();
     expect(screen.getByTestId("plan-status")).toHaveTextContent("Started");
+  });
+
+  it("once SSH is ready, offers the web console or the chat as equal choices", async () => {
+    api.fetchLaunchPlan.mockResolvedValue({ ...ask, plan: { ...ask.plan, status: "succeeded", job_id: "job-9" } });
+    api.fetchInstance.mockResolvedValue({ ok: true, instance: { status: "running", host_id: "h1", ssh_status: { ok: true } } });
+    renderPage();
+    const choices = await screen.findByTestId("instance-ready-choices");
+    expect(within(choices).getByRole("link", { name: "Open the web console" })).toHaveAttribute("href", "/dashboard/instances/job-9");
+    expect(within(choices).getByText(/back to your chat: your agent has the SSH details/)).toBeInTheDocument();
+  });
+
+  it("an instance that already ended says why instead of showing steps", async () => {
+    api.fetchLaunchPlan.mockResolvedValue({ ...ask, plan: { ...ask.plan, status: "succeeded", job_id: "job-9" } });
+    api.fetchInstance.mockResolvedValue({ ok: true, instance: { status: "stopped", stop_reason: "spend_cap" } });
+    renderPage();
+    expect(await screen.findByTestId("instance-startup-ended")).toHaveTextContent("It stopped itself at its spending limit, as approved.");
   });
 
   it("while approved and not yet started, says it is waiting for the agent", async () => {

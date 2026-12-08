@@ -18,6 +18,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { InstanceStartupSteps } from "@/components/launch-plans/instance-startup-steps";
 import {
   ApiError,
   approveLaunchPlan,
@@ -585,6 +586,9 @@ export default function LaunchPlanApprovalPage() {
             <CheckCircle2 className="mx-auto h-14 w-14 text-emerald-400" aria-hidden />
             <p className="mt-3 text-3xl font-semibold text-emerald-300">{t("dash.launch_plan.approved_title")}</p>
             <p className="mt-2 text-lg">{t("dash.launch_plan.approved_body")}</p>
+            {started && plan.job_id && plan.action_type === "create_instance" ? (
+              <InstanceStartupSteps jobId={plan.job_id} />
+            ) : (
             <p className="mt-4 inline-flex items-center gap-2 text-sm text-text-secondary">
               {started ? (
                 <>
@@ -606,6 +610,7 @@ export default function LaunchPlanApprovalPage() {
                 </>
               )}
             </p>
+            )}
           </div>
         )}
 

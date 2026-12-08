@@ -2023,6 +2023,7 @@ async def ws_terminal(websocket: WebSocket, instance_id: str) -> None:
         exit_code = 0
         keepalive_task = None
         relay_tasks = []
+        cancelled = False
         try:
             if _session_slot_is_shared(session_slot) and _TERMINAL_SESSION_LEASE_REFRESH_SEC > 0:
                 keepalive_task = asyncio.ensure_future(_session_slot_keepalive())
@@ -2038,9 +2039,10 @@ async def ws_terminal(websocket: WebSocket, instance_id: str) -> None:
                 return_when=asyncio.FIRST_COMPLETED,
             )
         except asyncio.CancelledError:
-            # A disconnect may cancel the ASGI task while relays are stopping.
-            # Finish owned resource cleanup before returning the closed session.
-            pass
+            # A disconnect may cancel the ASGI task while relays are stopping,
+            # and so does a server shutdown (a deploy). Finish owned resource
+            # cleanup before returning the closed session.
+            cancelled = True
         finally:
             closed = True
             with anyio.CancelScope(shield=True):
@@ -2115,8 +2117,15 @@ async def ws_terminal(websocket: WebSocket, instance_id: str) -> None:
                     )
 
             try:
-                await websocket.send_json({"type": "exit", "code": exit_code})
-                await websocket.close()
+                if cancelled:
+                    # The shell did not exit: this server is going away. 1012
+                    # (service restart) tells a browser that is still there to
+                    # reconnect, where "exit" plus 1000 made it give up and
+                    # look stopped.
+                    await websocket.close(code=1012, reason="Server restarting; reconnecting")
+                else:
+                    await websocket.send_json({"type": "exit", "code": exit_code})
+                    await websocket.close()
             except (Exception, asyncio.CancelledError):
                 pass
     finally:
