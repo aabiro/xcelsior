@@ -285,6 +285,55 @@ def test_cimd_rejects_a_confidential_client(monkeypatch):
         oauth_registration.resolve_cimd_client("https://ai.example.test/mcp/client.json")
 
 
+# The document ChatGPT publishes at https://chatgpt.com/oauth/client.json, as
+# fetched on 2026-12-08.
+CHATGPT_DOCUMENT = {
+    "client_id": "https://chatgpt.com/oauth/client.json",
+    "client_uri": "https://chatgpt.com/",
+    "redirect_uris": ["https://chatgpt.com/connector_platform_oauth_redirect"],
+    "token_endpoint_auth_method": "private_key_jwt",
+    "token_endpoint_auth_methods_supported": ["none", "private_key_jwt"],
+    "grant_types": [
+        "authorization_code",
+        "refresh_token",
+        "urn:ietf:params:oauth:grant-type:jwt-bearer",
+    ],
+    "response_types": ["code"],
+    "client_name": "ChatGPT",
+    "token_endpoint_auth_signing_alg": "RS256",
+    "jwks_uri": "https://chatgpt.com/oauth/jwks.json",
+}
+
+
+def test_chatgpt_signs_in_as_a_public_client(monkeypatch):
+    """ChatGPT names private_key_jwt but also offers none; it was refused with
+    "Metadata-document clients are public clients" and could not connect."""
+    monkeypatch.setattr(
+        oauth_registration, "_fetch_cimd_document", lambda _: dict(CHATGPT_DOCUMENT)
+    )
+    client = oauth_registration.resolve_cimd_client("https://chatgpt.com/oauth/client.json")
+    assert client["client_type"] == "public"
+    assert client["client_name"] == "ChatGPT"
+    assert client["redirect_uris"] == ["https://chatgpt.com/connector_platform_oauth_redirect"]
+    assert client["resource_audience"] == oauth_service.MCP_RESOURCE_AUDIENCE
+    # Its jwt-bearer grant is not one a connector may use.
+    assert "urn:ietf:params:oauth:grant-type:jwt-bearer" not in client["grant_types"]
+
+
+@pytest.mark.parametrize(
+    "offered",
+    [None, ["private_key_jwt"], ["client_secret_post", "client_secret_basic"], "none"],
+)
+def test_cimd_still_rejects_a_client_that_offers_no_public_method(monkeypatch, offered):
+    document = _document(token_endpoint_auth_method="private_key_jwt")
+    if offered is not None:
+        document["token_endpoint_auth_methods_supported"] = offered
+    monkeypatch.setattr(oauth_registration, "_fetch_cimd_document", lambda _: document)
+    with pytest.raises(OAuthGrantError) as excinfo:
+        oauth_registration.resolve_cimd_client("https://ai.example.test/mcp/client.json")
+    assert excinfo.value.error == "invalid_client_metadata"
+
+
 def test_cimd_never_grants_operator_scopes_in_the_document(monkeypatch):
     monkeypatch.setattr(
         oauth_registration,

@@ -413,7 +413,13 @@ def resolve_cimd_client(client_id: str) -> dict[str, Any]:
             "Client metadata document's client_id does not match the URL it was fetched from",
         )
     auth_method = str(document.get("token_endpoint_auth_method", "none")).strip() or "none"
-    if auth_method != "none":
+    # ChatGPT's document names private_key_jwt as its method but also lists
+    # "none" in token_endpoint_auth_methods_supported. This server advertises
+    # no private_key_jwt, so such a client signs in as a public client with
+    # PKCE, like every other metadata-document client here.
+    offered = document.get("token_endpoint_auth_methods_supported")
+    offers_none = isinstance(offered, list) and "none" in {str(m).strip() for m in offered}
+    if auth_method != "none" and not offers_none:
         raise OAuthGrantError(
             "invalid_client_metadata",
             "Metadata-document clients are public clients and must use "
