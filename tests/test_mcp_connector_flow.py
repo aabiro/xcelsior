@@ -1159,3 +1159,72 @@ def test_connector_identity_fields_follow_each_identity_scope(identity_scopes):
     assert set(internal["scopes"]) == {"instances:read", *identity_scopes}
     assert user["email"] == original_email
     assert user["scopes"] == original_scopes
+
+
+def test_chatgpt_connects_with_its_client_metadata_document(monkeypatch):
+    """ChatGPT signs in with https://chatgpt.com/oauth/client.json, which names
+    private_key_jwt and also offers none. It completes as a public PKCE client."""
+    import oauth_registration
+    from tests.test_mcp_connector_auth import CHATGPT_DOCUMENT
+
+    oauth_registration.reset_cimd_cache()
+    monkeypatch.setattr(
+        oauth_registration, "_fetch_cimd_document", lambda _: dict(CHATGPT_DOCUMENT)
+    )
+    chatgpt_id = CHATGPT_DOCUMENT["client_id"]
+    chatgpt_callback = CHATGPT_DOCUMENT["redirect_uris"][0]
+    _register_user("connector-chatgpt@xcelsior.ca")
+    verifier, challenge = _pkce()
+    page = client.get(
+        "/oauth/authorize",
+        params={
+            "response_type": "code",
+            "client_id": chatgpt_id,
+            "redirect_uri": chatgpt_callback,
+            "state": "chatgpt-state",
+            "code_challenge": challenge,
+            "code_challenge_method": "S256",
+            "scope": "instances:read offline_access",
+            "resource": MCP_RESOURCE_AUDIENCE,
+        },
+        headers={"Accept": "text/html"},
+        follow_redirects=False,
+    )
+    assert page.status_code == 200, page.text
+    assert "Untrusted application" not in page.text
+    assert "ChatGPT" in page.text
+    approved = client.post(
+        "/oauth/authorize",
+        data={"consent_key": _consent_key(page.text), "decision": "approve"},
+        follow_redirects=False,
+    )
+    assert approved.status_code == 302, approved.text
+    location = approved.headers["location"]
+    assert location.startswith(chatgpt_callback)
+    code = re.search(r"[?&]code=([^&]+)", location).group(1)
+
+    token = client.post(
+        "/oauth/token",
+        data={
+            "grant_type": "authorization_code",
+            "client_id": chatgpt_id,
+            "code": code,
+            "redirect_uri": chatgpt_callback,
+            "code_verifier": verifier,
+            "resource": MCP_RESOURCE_AUDIENCE,
+        },
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+    )
+    assert token.status_code == 200, token.text
+    bundle = token.json()
+    assert bundle["resource"] == MCP_RESOURCE_AUDIENCE
+    refreshed = client.post(
+        "/oauth/token",
+        data={
+            "grant_type": "refresh_token",
+            "client_id": chatgpt_id,
+            "refresh_token": bundle["refresh_token"],
+        },
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+    )
+    assert refreshed.status_code == 200, refreshed.text
