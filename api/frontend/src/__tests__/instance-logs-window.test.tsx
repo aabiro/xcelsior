@@ -38,6 +38,9 @@ describe("stopReasonKey", () => {
   it.each([
     [{ status: "stopped", stop_reason: "spend_cap", stopped_at: Date.UTC(2026, 11, 8, 4, 58) / 1000 }, "dash.instances.stopped_because.spend_cap", "04:58 UTC"],
     [{ status: "failed", error_message: "image pull failed" }, "dash.instances.stopped_because.error", ""],
+    [{ status: "failed", failure_reason: "Image pull failed (exit 1)" }, "dash.instances.stopped_because.error", ""],
+    // An instance that never started said "ended without a recorded reason".
+    [{ status: "failed" }, "dash.instances.stopped_because.failed", ""],
     [{ status: "stopped" }, "dash.instances.stopped_because.unknown", ""],
   ])("%o", (instance, key, time) => {
     expect(stopReasonKey(instance)).toMatchObject({ key, time });
