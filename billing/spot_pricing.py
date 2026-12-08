@@ -65,8 +65,7 @@ _SPOT_MIN_SUGGESTIONS_CENTS: dict[str, int] = {
 }
 
 
-def suggested_spot_min_cents(gpu_model: str) -> int:
-    """Return suggested spot_min_cents for a GPU model (provider floor guidance)."""
+def _table_spot_min_cents(gpu_model: str) -> int:
     model = (gpu_model or "").strip()
     if model in _SPOT_MIN_SUGGESTIONS_CENTS:
         return _SPOT_MIN_SUGGESTIONS_CENTS[model]
@@ -80,19 +79,47 @@ def suggested_spot_min_cents(gpu_model: str) -> int:
     return 10
 
 
+def suggested_spot_min_cents(gpu_model: str) -> int:
+    """Return suggested spot_min_cents for a GPU model (provider floor guidance).
+
+    Never above the platform's own base spot rate for the GPU when the catalog
+    has one. The table and its 10-cent fallback predate the catalog: on
+    production (2026-12-08) an RTX 2060, which the table does not list, was
+    told 10 cents against an on-demand rate of 8, a floor that makes spot
+    dearer than on-demand so no renter would pick it.
+    """
+    suggestion = _table_spot_min_cents(gpu_model)
+    try:
+        base = get_platform_spot_base(_canonical_gpu_model(gpu_model))
+    except Exception:  # no catalog here: the table is the only guidance
+        base = None
+    if isinstance(base, (int, float)) and math.isfinite(base) and base > 0:
+        suggestion = min(suggestion, max(1, int(round(base * 100, 6))))
+    return suggestion
+
+
 def effective_spot_rate_cad(gpu_model: str, spot_min_cents: int) -> dict[str, Any]:
     """Preview spot rate for a provider floor vs live unified quote."""
     quote = compute_live_spot_quote(gpu_model)
     floor_cad = max(0, int(spot_min_cents or 0)) / 100.0
     effective = max(floor_cad, quote.rate_cad)
+    on_demand = quote.on_demand_cad
+    # Spot is never billed above on-demand (compute_live_spot_quote caps it),
+    # so a floor at or above it means this host's spot is simply on-demand.
+    # The saving shown is the one at this host's floor, not the market's.
+    savings = quote.savings_pct
+    if on_demand > 0:
+        effective = min(effective, on_demand)
+        savings = round(max(0.0, (1.0 - effective / on_demand) * 100.0), 1)
     return {
         "gpu_model": gpu_model,
         "suggested_min_cents": suggested_spot_min_cents(gpu_model),
         "spot_min_cents": int(spot_min_cents or 0),
         "live_spot_cad": round(quote.rate_cad, 4),
-        "on_demand_cad": round(quote.on_demand_cad, 4),
+        "on_demand_cad": round(on_demand, 4),
         "effective_spot_cad": round(effective, 4),
-        "savings_pct": quote.savings_pct,
+        "savings_pct": savings,
+        "floor_at_or_above_on_demand": bool(on_demand > 0 and floor_cad >= on_demand),
     }
 
 

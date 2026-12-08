@@ -520,7 +520,6 @@ function RegisterHostForm({ api, onDone }: { api: ReturnType<typeof useApi>; onD
   const location = country ? (province ? `${country}-${province}` : country).toLowerCase() : "";
   const [notes, setNotes] = useState("");
   const [spotEnabled, setSpotEnabled] = useState(true);
-  const [spotMinCents, setSpotMinCents] = useState(0);
   const [loading, setLoading] = useState(false);
 
   async function handleSubmit(e: React.FormEvent) {
@@ -560,7 +559,7 @@ function RegisterHostForm({ api, onDone }: { api: ReturnType<typeof useApi>; onD
         region: location || undefined,
         notes: notes.trim() || undefined,
         spot_enabled: spotEnabled,
-        spot_min_cents: spotEnabled ? spotMinCents : 0,
+        spot_min_cents: 0,
       });
       toast.success("Host registered as pending. Install the worker agent to begin verification.");
       onDone();
@@ -628,9 +627,6 @@ function RegisterHostForm({ api, onDone }: { api: ReturnType<typeof useApi>; onD
               onChange={({ model, vram_gb }) => {
                 setGpuModel(model);
                 setVramGb(String(vram_gb));
-                api.fetchSpotFloorSuggestion(model)
-                  .then((res) => setSpotMinCents(res.suggested_min_cents))
-                  .catch(() => {});
               }}
               placeholder="Search GPUs..."
             />
@@ -678,8 +674,8 @@ function RegisterHostForm({ api, onDone }: { api: ReturnType<typeof useApi>; onD
           <div className="rounded-lg border border-emerald/20 bg-emerald/5 p-4 space-y-3">
             <div className="flex items-center justify-between gap-3">
               <div>
-                <p className="text-sm font-medium">Enable spot instances</p>
-                <p className="text-xs text-text-muted">Accept interruptible workloads at spot rates</p>
+                <p className="text-sm font-medium">Take spot jobs</p>
+                <p className="text-xs text-text-muted">Lower-priced work that can be stopped when a full-price job wants the GPU. Xcelsior sets the rates.</p>
               </div>
               <button
                 type="button"
@@ -697,18 +693,6 @@ function RegisterHostForm({ api, onDone }: { api: ReturnType<typeof useApi>; onD
                 />
               </button>
             </div>
-            {spotEnabled && (
-              <div className="space-y-1.5">
-                <Label className="text-xs">Minimum spot floor (¢/hr)</Label>
-                <NumberInput
-                  min={0}
-                  max={100000}
-                  value={spotMinCents}
-                  onChange={(v) => setSpotMinCents(Math.max(0, v))}
-                />
-                <p className="text-[10px] text-text-muted">Suggested defaults apply per GPU class, no bidding required</p>
-              </div>
-            )}
           </div>
 
           <div className="space-y-2">

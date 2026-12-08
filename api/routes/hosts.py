@@ -1525,11 +1525,10 @@ def api_register_host_web(h: RegisterHostRequest, request: Request):
     client_ip = request.client.host if request.client else "0.0.0.0"
 
     # Register using the existing scheduler function
-    from spot_pricing import suggested_spot_min_cents
-
-    spot_min = (
-        h.spot_min_cents if h.spot_min_cents is not None else suggested_spot_min_cents(h.gpu_model)
-    )
+    # No floor unless one is asked for: hosts are paid Xcelsior's catalog
+    # rates (owner, 2026-12-08), and a floor set here was invisible in the
+    # dashboard, which no longer offers one.
+    spot_min = h.spot_min_cents if h.spot_min_cents is not None else 0
     # No asked rate means the GPU's Standard Stripe rate; there is no stand-in.
     cost_per_hour = h.cost_per_hour or platform_rate_cad(h.gpu_model)
     if cost_per_hour <= 0:
