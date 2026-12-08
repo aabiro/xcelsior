@@ -11,19 +11,22 @@ already-resolved :class:`Principal` and never touches request headers.
 
 from __future__ import annotations
 
-from datetime import datetime
+import logging
+from datetime import datetime, timezone
 from typing import Literal
 
-from fastapi import APIRouter, Query, Request, Response
+from fastapi import APIRouter, HTTPException, Query, Request, Response
 
 from pydantic import BaseModel, Field
 
 from control_plane.launch.plan_summary import (
     DEFAULT_LIST_LIMIT,
     MAX_LIST_LIMIT,
+    display_name,
     list_owned_plans,
 )
 from control_plane.launch.service import (
+    LaunchPlanError,
     Principal,
     approve,
     execute,
@@ -42,6 +45,8 @@ from routes._deps import (
 )
 from routes.instances import JobIn
 from routes.problem import ProblemException, problem_response
+
+log = logging.getLogger("xcelsior")
 
 router = APIRouter(tags=["Launch plans"])
 
@@ -422,6 +427,150 @@ def api_revoke_launch_plan(plan_id: str, request: Request, body: LaunchPlanRevok
     plan_view = get_owned_plan(plan_id, principal=principal)["plan"]
     _require_scope(user, *list(plan_view.get("required_scopes") or ["instances:write"]))
     return revoke(plan_id, principal=principal, reason=(body.reason if body else ""))
+
+
+_WAITING = ("quoted", "awaiting_approval")
+
+
+def _seconds_left(plan: dict) -> float:
+    raw = plan.get("expires_at")
+    try:
+        expires = datetime.fromisoformat(str(raw))
+    except ValueError:
+        return 0.0
+    if expires.tzinfo is None:
+        expires = expires.replace(tzinfo=timezone.utc)
+    return expires.timestamp() - datetime.now(timezone.utc).timestamp()
+
+
+def _cad(micros: int) -> str:
+    text = f"{micros / 1_000_000:.5f}".rstrip("0")
+    whole, _, cents = text.partition(".")
+    return f"CA${whole}.{cents.ljust(2, '0')}"
+
+
+def launch_plan_summary(plan: dict) -> str:
+    """One line a person approves: what starts, at most how much, about how long."""
+    spec = plan.get("canonical_spec") or {}
+    what = display_name(str(plan.get("action_type") or ""), spec)
+    if spec.get("spot") or spec.get("pricing_mode") == "spot":
+        what += " (spot)"
+    cap = plan.get("spend_cap") or {}
+    parts = [what]
+    if cap.get("max_spend_micros"):
+        limit = f"at most {_cad(int(cap['max_spend_micros']))}"
+        minutes = cap.get("runway_minutes")
+        if isinstance(minutes, (int, float)) and minutes > 0:
+            limit += (
+                f", about {round(minutes)} min" if minutes < 90 else f", about {minutes / 60:.1f} h"
+            )
+        parts.append(limit)
+    return ", ".join(parts)
+
+
+@router.post("/api/v1/launch-plans/{plan_id}/approval-challenge")
+def api_launch_plan_approval_challenge(plan_id: str, request: Request):
+    """Have the chat app's own sign-in window ask for this plan's approval.
+
+    For chat apps that cannot show an approval link and wait (ChatGPT). The
+    MCP server calls this, then answers the tool call with an
+    `insufficient_scope` challenge; the app reopens its Xcelsior sign-in, which
+    shows this plan to approve or decline, and hands back to the chat. Nothing
+    here approves anything: only the person in that window can.
+    """
+    user, principal = _resolve_principal(request)
+    _require_scope(user, "instances:write")
+    from routes._deps import _is_delegated_connector_token
+
+    client_id = str(user.get("client_id") or "").strip()
+    if not client_id or not _is_delegated_connector_token(user):
+        return problem_response(
+            status=409,
+            code="no_sign_in_window",
+            detail="only an app that signed in with OAuth has a sign-in window to ask in",
+        )
+    plan = get_owned_plan(plan_id, principal=principal)["plan"]
+    if plan.get("action_type") != "create_instance":
+        return problem_response(
+            status=409,
+            code="wrong_action_type",
+            detail="only an instance launch is approved in the sign-in window",
+        )
+    status = str(plan.get("status") or "")
+    if status not in _WAITING:
+        return problem_response(
+            status=409, code="plan_not_waiting", detail=f"the plan is {status}, not waiting"
+        )
+    left = _seconds_left(plan)
+    if left <= 0:
+        return problem_response(
+            status=409, code="plan_expired", detail="the plan expired before it was approved"
+        )
+    from oauth_service import remember_launch_approval
+
+    remember_launch_approval(principal.principal_id, client_id, plan_id, ttl=int(left))
+    return {
+        "ok": True,
+        "plan_id": plan_id,
+        "expires_at": plan.get("expires_at"),
+        "summary": launch_plan_summary(plan),
+    }
+
+
+def launch_plan_awaiting_person(request: Request, client_id: str) -> dict | None:
+    """The plan this person's app asked them to approve in its sign-in window.
+
+    Read as the signed-in person, so only their own tenant's plan can appear,
+    and only while it still waits for a decision.
+    """
+    from oauth_service import forget_launch_approval, pending_launch_approval
+
+    # Every sign-in passes through here; none may fail because of it.
+    try:
+        _user, principal = _resolve_principal(request)
+        plan_id = pending_launch_approval(principal.principal_id, client_id)
+        if not plan_id:
+            return None
+        try:
+            plan = get_owned_plan(plan_id, principal=principal)["plan"]
+        except LaunchPlanError:
+            forget_launch_approval(principal.principal_id, client_id)
+            return None
+        if str(plan.get("status") or "") not in _WAITING or _seconds_left(plan) <= 0:
+            forget_launch_approval(principal.principal_id, client_id)
+            return None
+        return {**plan, "summary": launch_plan_summary(plan)}
+    except Exception as exc:  # noqa: BLE001 - an ordinary sign-in goes on
+        log.warning("launch approval lookup skipped: %s", exc)
+        return None
+
+
+def decide_launch_plan_in_person(
+    request: Request, plan_id: str, client_id: str, *, approved: bool
+) -> dict:
+    """Approve or decline a plan for the person at this request. Never raises.
+
+    The sign-in still completes either way, so the chat app gets its
+    connection back and its retried tool call says what the person chose.
+    """
+    from oauth_service import forget_launch_approval
+
+    try:
+        user, principal = _resolve_principal(request)
+        forget_launch_approval(principal.principal_id, client_id)
+        plan = get_owned_plan(plan_id, principal=principal)["plan"]
+        _require_scope(user, *list(plan.get("required_scopes") or ["instances:write"]))
+        if approved:
+            result = approve(plan_id, principal=principal, is_human=_is_human(user))
+        else:
+            result = revoke(
+                plan_id, principal=principal, reason="declined in the chat app's sign-in window"
+            )
+        return {"ok": True, "status": result["plan"]["status"]}
+    except LaunchPlanError as exc:
+        return {"ok": False, "code": exc.code, "detail": exc.detail}
+    except HTTPException as exc:
+        return {"ok": False, "code": "forbidden", "detail": str(exc.detail)}
 
 
 class LaunchPlanExecuteIn(BaseModel):

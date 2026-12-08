@@ -171,6 +171,8 @@ export type ToolResult = {
   content: Array<{ type: "text"; text: string }>;
   structuredContent: Record<string, unknown>;
   isError?: boolean;
+  /** Result metadata, such as the challenge that reopens ChatGPT's sign-in. */
+  _meta?: Record<string, unknown>;
 };
 
 /**

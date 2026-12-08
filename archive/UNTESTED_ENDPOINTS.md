@@ -2,7 +2,7 @@
 
 _Regenerated 2026-12-08 by `scripts/regenerate_untested_endpoints.py`: a route/CLI command counts as covered when **either** its path (prefix before `{…}`) **or** its handler function name appears anywhere under `tests/`._ CLI commands require a `test_cmd_*` smoke test in `tests/test_cli*.py`._
 
-**19 of 616 routes (3%)** and **0 of 46 CLI commands** (0%) have no test signal.
+**19 of 617 routes (3%)** and **0 of 46 CLI commands** (0%) have no test signal.
 
 Workflow per item: write a `TestClient` (or CLI) test → if it works, tick the box; if it 500s/throws, fix-or-delete then tick. Caveat: a few may be exercised transitively; confirm with the test.
 
@@ -21,6 +21,7 @@ Workflow per item: write a `TestClient` (or CLI) test → if it works, tick the 
 - [x] `GET /api/v1/launch-plans` — `api_list_launch_plans`
 - [x] `POST /api/v1/launch-plans/quote` — `api_quote_launch_plan`
 - [x] `GET /api/v1/launch-plans/{plan_id}` — `api_get_launch_plan`
+- [x] `POST /api/v1/launch-plans/{plan_id}/approval-challenge` — `api_launch_plan_approval_challenge`
 - [x] `POST /api/v1/launch-plans/{plan_id}/approve` — `api_approve_launch_plan`
 - [x] `POST /api/v1/launch-plans/{plan_id}/execute` — `api_execute_launch_plan`
 - [x] `POST /api/v1/launch-plans/{plan_id}/revoke` — `api_revoke_launch_plan`

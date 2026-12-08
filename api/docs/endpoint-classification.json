@@ -2151,6 +2151,10 @@
     "class": "redundant",
     "notes": "The tools preview by creating a plan (POST /api/v1/launch-plans), which is the plan a person then approves. This quote persists nothing, for `terraform plan`, whose speculative runs must not leave approvals waiting in a dashboard. A tool calling it would duplicate the preview the tools already make."
   },
+  "POST /api/v1/launch-plans/{plan_id}/approval-challenge": {
+    "class": "covered",
+    "notes": "MCP server calls this path for ChatGPT, before answering an unapproved launch with an insufficient_scope challenge. It approves nothing: it notes the plan so ChatGPT's reopened sign-in window asks the person about it."
+  },
   "POST /api/v1/launch-plans/{plan_id}/approve": {
     "class": "internal",
     "notes": "Deliberately not a tool. Approval is the human in the loop; an agent tool for it would let an agent authorise its own spend, which is what the gate exists to prevent."

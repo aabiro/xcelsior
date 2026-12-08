@@ -34,7 +34,9 @@ import {
   type ServerNotification,
   type ServerRequest,
 } from "@modelcontextprotocol/sdk/types.js";
+import type { AuthUser } from "../auth/bearer.js";
 import type { XcelsiorApiClient } from "../client/api.js";
+import { approvesInSignInWindow, startToBeAsked } from "./approval-step-up.js";
 import { structuredResult } from "./format.js";
 import type { PreparedPreview, ToolResult } from "./launch-preview.js";
 import { isApprovedState, type PlanApproval } from "./spend-cap.js";
@@ -62,6 +64,8 @@ export interface ApprovalContext {
   server: McpServer;
   extra?: ToolExtra;
   client: XcelsiorApiClient;
+  /** Who is asking: ChatGPT gets the launch approved in its sign-in window. */
+  user?: AuthUser;
   /** Test seams: the clock, the timeout, and the automatic-answer threshold. */
   now?: number;
   timeoutMs?: number;
@@ -274,6 +278,21 @@ export async function presentPreview(
   preview: PreparedPreview,
   context: ApprovalContext,
 ): Promise<ToolResult> {
+  // ChatGPT: no link to send and wait on. Starting the plan opens its sign-in
+  // window, which asks the user and hands back (approval-step-up.ts).
+  if (
+    preview.approval.needsApproval &&
+    preview.executeWith &&
+    approvesInSignInWindow(context.user)
+  ) {
+    const step = startToBeAsked(preview.approval.planId, executeStep(preview));
+    const { user_message: _sent, ...rest } = preview.result;
+    const message = [
+      ...String(preview.result.message).split("\n").filter((line) => !line.startsWith("Tell the user with user_message")),
+      step,
+    ].join("\n");
+    return structuredResult({ ...rest, approval_in_sign_in: true, next_step: step, message }, message);
+  }
   const outcome = await promptForApproval(context, preview.approval, preview.prompt);
   const step = nextStep(outcome, preview);
   const result: Record<string, unknown> & { message: string } = { ...preview.result };
