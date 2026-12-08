@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { PLAN_APP_CALLABLE_META } from "../lib/plan-app.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { AuthUser } from "../auth/bearer.js";
 import { scopeDenial } from "../auth/denial.js";
@@ -351,6 +352,8 @@ export function registerDiagnosticTools(server: McpServer, client: XcelsiorApiCl
     }),
     outputSchema: output,
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    // The plan card calls this to learn of the approval.
+    _meta: PLAN_APP_CALLABLE_META,
   }, async (args, extra) => {
     const required = TOOL_SCOPES.get_mcp_action_status;
     if (!userHasScope(user?.scopes, required)) {
