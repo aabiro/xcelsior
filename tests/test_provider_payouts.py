@@ -895,3 +895,10 @@ def test_held_earnings_are_listed_for_an_admin(provider):
             "created_at": held[0]["created_at"],
         }
     ]
+
+
+def test_the_default_withdrawal_minimum_is_twenty_dollars(monkeypatch):
+    """The owner's decision (2026-12-08, plan D29); prod sets no override."""
+
+    monkeypatch.delenv("XCELSIOR_PAYOUT_MIN_CAD", raising=False)
+    assert payouts.default_minimum_micros() == 20_000_000

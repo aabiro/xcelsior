@@ -35,7 +35,7 @@ Who paid decides what accrues (owner's decisions, 2026-12-08):
 after the money left).
 
 **Withdrawal.** The provider presses Withdraw once the balance reaches the
-minimum (``XCELSIOR_PAYOUT_MIN_CAD``, $50 by default; an admin may set one
+minimum (``XCELSIOR_PAYOUT_MIN_CAD``, $20 by default, owner 2026-12-08; an admin may set one
 provider's own, to test a real withdrawal end to end), or turns on a weekly
 automatic withdrawal (Mondays). One withdrawal takes the whole balance:
 
@@ -131,7 +131,7 @@ def _env_cad_micros(name: str, default_cad: str) -> int:
 
 
 def default_minimum_micros() -> int:
-    return _env_cad_micros("XCELSIOR_PAYOUT_MIN_CAD", "50")
+    return _env_cad_micros("XCELSIOR_PAYOUT_MIN_CAD", "20")
 
 
 def first_hold_seconds() -> int:
