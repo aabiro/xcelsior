@@ -14,6 +14,7 @@ from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse
@@ -1130,9 +1131,13 @@ body{{margin:0;background:#0a0a0a;color:#e0e0e0;font-family:'Courier New',monosp
     if isinstance(detail, dict):
         err = detail.get("error")
         if isinstance(err, dict) and err.get("code"):
+            # Encoded as a route's own return value is: an error that carries a
+            # database row (a serverless worker's UUID attempt_id, a datetime)
+            # otherwise failed to render, and a cold endpoint's retryable 503
+            # reached the customer as a 500.
             return JSONResponse(
                 status_code=exc.status_code,
-                content={"ok": False, "error": err},
+                content=jsonable_encoder({"ok": False, "error": err}),
                 headers=headers,
             )
     return JSONResponse(
