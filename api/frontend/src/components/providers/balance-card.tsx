@@ -211,9 +211,9 @@ export function BalanceCard({ providerId }: { providerId: string }) {
             <span>
               {money(balance.held_micros)} from {balance.held_jobs}{" "}
               {balance.held_jobs === 1 ? "job" : "jobs"} is held for review: a failed job until
-              support knows whose fault the failure was, a job you rented on your own machine until
-              support checks how it was paid for, and a job the renter paid for with free credit
-              rather than money. A failure on the renter&apos;s side is paid as usual.
+              support knows whose fault the failure was, and a job you rented on your own machine
+              until support checks how it was paid for. A failure on the renter&apos;s side is paid
+              as usual.
             </span>
           </p>
         )}

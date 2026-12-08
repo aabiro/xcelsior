@@ -13,17 +13,16 @@ import { errorMessage } from "@/lib/api-errors";
 /**
  * What a platform admin decides about provider payouts: withdrawals held for
  * review, shares held until someone decides (a failed job's fault, a provider
- * renting their own machine, a renter paying with free credit), and
+ * renting their own machine), and
  * one provider's own withdrawal minimum (to test a real withdrawal with a
- * small balance). See billing/provider_payouts.py.
+ * small balance). Free credit and Xcelsior's own jobs never wait here: the
+ * accrual rules decide them. See billing/provider_payouts.py.
  */
 
 const FAULT_TEXT: Record<string, string> = {
   host: "Host's fault: not paid unless you decide otherwise",
   unknown: "Unclear why it failed",
-  own_job: "The provider rented their own machine: pay it only if they paid with their own money, not granted credit",
-  free_credit:
-    "The renter paid with free credit (a welcome bonus, seed or grant), not money: pay it only if the platform means to fund it",
+  own_job: "The provider rented their own machine: pay it once their payment has cleared without a dispute",
 };
 
 function when(value: string | null | undefined): string {

@@ -15,13 +15,20 @@ the provider when the failure was the customer's (their image, their code).
 When it was the host's, or it is unclear, the share is written as
 ``manual_review``: held, not withdrawable, until an admin pays or forfeits it.
 
-Only money a customer actually paid accrues. A monitor's (synthetic) account
-pays in Stripe's test mode, and the platform's own admin key has no account at
-all: neither is revenue, so their jobs are written ``superseded`` and never
-paid. A provider renting their own machine is held for review, and so is a job
-that the customer's paid deposits do not cover (a welcome bonus, a demo or
-audit seed, an admin grant; see :func:`_paid_for`): credit the platform gave
-away cannot leave as cash.
+Who paid decides what accrues (owner's decisions, 2026-12-08):
+
+* Xcelsior's own jobs (a monitor's account, the admin key, an admin's or a
+  verified xcelsior.ca account) on Xcelsior's own machines are not revenue:
+  written ``superseded`` (``not_revenue:*``), never paid. On anyone else's
+  machine Xcelsior pays that host like any renter.
+* A renter's money counts, and so does credit Xcelsior grants on purpose (the
+  $5 welcome bonus that needs a $5 card top-up first, an SLA credit, an
+  admin's credit): Xcelsior covers it, because the host did the work. Credit
+  given before that, with no payment behind it (the old $10 welcome bonus,
+  "Account created", seeds), never pays a host: such a job is written
+  ``not_revenue:free_credit`` (see :func:`_funded`).
+* A provider renting their own machine is held for review: a stolen card
+  spent on your own machine would otherwise come back out as a clean payout.
 
 **Balance.** Queued balance rows, less any deduction a provider owes
 (``provider_balance_adjustments``: a dispute, or a refund for a host's fault
@@ -80,12 +87,19 @@ PAID_JOB_STATUSES = ("completed", "terminated", "stopped", "cancelled")
 PAID_JOB_PHASES = ("succeeded",)
 ADJUSTMENT_REASONS = ("dispute", "host_fault_refund", "correction")
 #: Wallet deposits that are money actually received, by the idempotency key
-#: each payment rail writes: Stripe's webhook (``billing/stripe_connect.py``;
-#: a test-mode top-up is written as a credit, not a deposit), PayPal
-#: (``api/routes/billing.py``), Bitcoin (``workers/scheduler.py``) and
+#: each payment rail writes: Stripe's webhook (``billing/stripe_connect.py``),
+#: PayPal (``api/routes/billing.py``), Bitcoin (``workers/scheduler.py``) and
 #: Lightning (``workers/lightning.py``). Every other deposit was never paid
 #: for: the old $10 welcome bonus, "Account created", demo and audit seeds.
 PAID_DEPOSIT_KEY_PREFIXES = ("stripe:", "paypal-", "btc-deposit:", "ln-deposit:")
+#: A credit (``BillingEngine.grant_credit``) is one Xcelsior chose to give,
+#: and Xcelsior covers it, except a Stripe test-mode top-up: a monitor's test
+#: money, written as a credit under the Stripe webhook's key.
+TEST_MODE_CREDIT_KEY_PREFIX = "stripe:"
+#: A verified address here is Xcelsior's own account (staff, demo, audit bots).
+PLATFORM_EMAIL_DOMAIN = "xcelsior.ca"
+#: Renters that are Xcelsior itself (see :func:`_customer_kind`).
+OUR_KINDS = ("synthetic", "internal", "platform")
 #: A Stripe transfer that fails is tried again after this long.
 STRIPE_RETRY_SECONDS = 3600
 #: How long one executor holds a withdrawal while it talks to Stripe.
@@ -217,47 +231,87 @@ def _intro_cut_applies(host_ids: list[str], at: float) -> bool:
     return at < min(listed) + PROVIDER_INTRO_FEE_DAYS * 86_400
 
 
-def _customer_kind(customer_id: str, *, provider_id: str) -> str:
-    """Whose money paid for a job, as far as the provider's share goes.
+def _flag(value: Any) -> bool:
+    if isinstance(value, str):
+        return value.strip().lower() in {"1", "true", "yes", "on"}
+    return bool(value)
 
-    ``synthetic``: a monitor's account, paying in Stripe's test mode. ``internal``:
-    no account at all (the platform's own admin key). Neither is revenue.
-    ``own``: the provider's own account. ``customer``: anyone else. A failed
-    lookup raises, so the job is tried again next cycle, never paid on a guess.
+
+def _platform_account(user: dict | None) -> bool:
+    """Whether an account is Xcelsior's own: an admin, or a verified xcelsior.ca address."""
+
+    if not user:
+        return False
+    if _flag(user.get("is_admin")) or user.get("role") == "admin":
+        return True
+    email = str(user.get("email") or "").strip().lower()
+    return email.endswith("@" + PLATFORM_EMAIL_DOMAIN) and _flag(user.get("email_verified"))
+
+
+def _platform_provider(provider_id: str) -> bool:
+    """Whether a provider account is Xcelsior's own (its machines are the platform's).
+
+    A failed lookup raises, so the job is tried again next cycle.
+    """
+
+    from db import UserStore, auth_connection
+
+    if _platform_account(UserStore.get_user_by_customer_id(provider_id)):
+        return True
+    with auth_connection() as conn:
+        rows = conn.execute(
+            "SELECT email, role, is_admin, email_verified FROM users WHERE provider_id = %s",
+            (provider_id,),
+        ).fetchall()
+    return any(_platform_account(dict(row)) for row in rows)
+
+
+def _customer_kind(customer_id: str, *, provider_id: str) -> str:
+    """Who paid for a job, as far as the provider's share goes.
+
+    Xcelsior itself (:data:`OUR_KINDS`): ``synthetic``, a monitor's account,
+    paying in Stripe's test mode; ``internal``, no account at all (the
+    platform's own admin key); ``platform``, an admin's or a verified
+    xcelsior.ca account. ``own``: the provider's own account. ``customer``:
+    anyone else. A failed lookup raises, so the job is tried again next cycle,
+    never paid on a guess.
     """
 
     from db import UserStore
     from synthetic_accounts import is_synthetic_address, is_synthetic_user
 
-    if customer_id == provider_id:
-        return "own"
     user = UserStore.get_user_by_customer_id(customer_id)
     if user is None:
-        return "internal"
+        return "own" if customer_id == provider_id else "internal"
     if is_synthetic_user(user) and is_synthetic_address(user.get("email")):
         return "synthetic"
-    if str(user.get("provider_id") or "") == provider_id:
+    if _platform_account(user):
+        return "platform"
+    if customer_id == provider_id or str(user.get("provider_id") or "") == provider_id:
         return "own"
     return "customer"
 
 
-def _paid_for(conn, customer_id: str, at: float) -> bool:
-    """Whether money the customer paid covers everything they had spent by ``at``.
+def _funded(conn, customer_id: str, at: float) -> bool:
+    """Whether money or credit Xcelsior covers paid for everything spent by ``at``.
 
-    Spent is their charges less refunds up to ``at``; paid is their deposits
-    from a payment rail (:data:`PAID_DEPOSIT_KEY_PREFIXES`) up to ``at``. A job
-    charged at ``at`` is paid for only when paid is at least spent, so the
-    balances never hold more than customers paid in. It errs one way: free
-    credit spent before the customer's first payment still counts as spent,
-    and an admin pays such a job by hand.
+    Spent is the customer's charges less refunds up to ``at``. Funded is their
+    deposits from a payment rail (:data:`PAID_DEPOSIT_KEY_PREFIXES`) and the
+    credits Xcelsior granted them (all but a test-mode top-up) up to ``at``. A
+    job charged at ``at`` pays its host only when funded is at least spent, so
+    credit given away with no payment behind it never leaves as cash. It errs
+    one way: such credit spent before the customer's first payment still
+    counts as spent.
     """
 
     row = conn.execute(
         """
         SELECT
           COALESCE(SUM(amount_micros) FILTER (
-              WHERE tx_type = 'deposit' AND idempotency_key LIKE ANY(%(paid)s)), 0
-          )::bigint AS paid,
+              WHERE (tx_type = 'deposit' AND idempotency_key LIKE ANY(%(paid)s))
+                 OR (tx_type = 'credit'
+                     AND COALESCE(idempotency_key, '') NOT LIKE %(test_mode)s)), 0
+          )::bigint AS funded,
           COALESCE(-SUM(amount_micros) FILTER (
               WHERE tx_type IN ('charge', 'refund')), 0)::bigint AS spent
           FROM wallet_transactions
@@ -267,9 +321,10 @@ def _paid_for(conn, customer_id: str, at: float) -> bool:
             "customer_id": customer_id,
             "at": float(at),
             "paid": [prefix + "%" for prefix in PAID_DEPOSIT_KEY_PREFIXES],
+            "test_mode": TEST_MODE_CREDIT_KEY_PREFIX + "%",
         },
     ).fetchone()
-    return int(row["paid"]) >= int(row["spent"])
+    return int(row["funded"]) >= int(row["spent"])
 
 
 def _charged_at(conn, job_id: str, *, by: float | None = None) -> float:
@@ -357,14 +412,16 @@ def _accrue_job(conn, job_id: str) -> str:
     values = split_source_micros(delta, cut_bps=cut, tax_bps=tax_bps).to_dict()
 
     kind = _customer_kind(customer_id, provider_id=provider_id)
-    if kind in ("synthetic", "internal"):
-        status, error, result = "superseded", f"not_revenue:{kind}", "not_revenue"
+    ours = kind in OUR_KINDS
+    if ours and _platform_provider(provider_id):
+        label = "internal" if kind == "platform" else kind
+        status, error, result = "superseded", f"not_revenue:{label}", "not_revenue"
+    elif not ours and not _funded(conn, customer_id, at):
+        status, error, result = "superseded", "not_revenue:free_credit", "not_revenue"
     elif fault in ("host", "unknown"):
         status, error, result = "manual_review", f"fault:{fault}", "held"
     elif kind == "own":
         status, error, result = "manual_review", "hold:own_job", "held"
-    elif not _paid_for(conn, customer_id, at):
-        status, error, result = "manual_review", "hold:free_credit", "held"
     else:
         status, error, result = "queued", "", "accrued"
     suffix = "" if count == 0 else f":{count + 1}"
@@ -1166,61 +1223,6 @@ def auto_withdraw_cycle(*, now: dt.datetime | None = None) -> dict:
     return outcome
 
 
-def hold_unpaid_accruals(*, apply: bool = False, provider_id: str | None = None) -> list[dict]:
-    """Hold queued earnings that money the customer paid does not cover.
-
-    Accrual checks this before it writes a row (:func:`_paid_for`). The first
-    cycles in production, 2026-12-08, ran before it did, and queued jobs that
-    renters paid for with a welcome bonus or seed credit; an admin runs this
-    once to hold them. Without ``apply`` it only lists them. Rows already in a
-    withdrawal are left alone, so are rows an admin decided. ``provider_id``
-    limits it to one provider.
-    """
-
-    with _conn() as conn:
-        rows = conn.execute(
-            """
-            SELECT id, job_id, provider_id, customer_id, provider_share_micros,
-                   EXTRACT(EPOCH FROM created_at)::double precision AS accrued_at
-              FROM payout_splits
-             WHERE payment_rail = 'balance' AND settlement_status = 'queued'
-               AND withdrawal_id IS NULL AND settlement_error = ''
-               AND (%s::text IS NULL OR provider_id = %s::text)
-             ORDER BY id
-            """,
-            (provider_id, provider_id),
-        ).fetchall()
-    unpaid: list[dict] = []
-    for row in rows:
-        with _conn() as conn:
-            at = _charged_at(conn, row["job_id"], by=float(row["accrued_at"]))
-            if _paid_for(conn, str(row["customer_id"]), at or float(row["accrued_at"])):
-                continue
-            if apply:
-                held = conn.execute(
-                    """
-                    UPDATE payout_splits
-                       SET settlement_status = 'manual_review',
-                           settlement_error = 'hold:free_credit',
-                           updated_at = clock_timestamp()
-                     WHERE id = %s AND settlement_status = 'queued' AND withdrawal_id IS NULL
-                    RETURNING id
-                    """,
-                    (row["id"],),
-                ).fetchone()
-                if held is None:
-                    continue
-        unpaid.append(
-            {
-                "job_id": row["job_id"],
-                "provider_id": row["provider_id"],
-                "customer_id": row["customer_id"],
-                "earnings_micros": int(row["provider_share_micros"]),
-            }
-        )
-    return unpaid
-
-
 def run_cycle() -> dict:
     """The background task: accrue, release holds, pay, follow Wise.
 
@@ -1371,8 +1373,6 @@ def _held_reason(error: str) -> str:
         return "The job failed and it is not yet clear why. Support reviews it before it is paid."
     if error == "hold:own_job":
         return "You rented your own machine. Support checks how it was paid for before it is paid."
-    if error == "hold:free_credit":
-        return "The renter paid with free credit, not money. Support reviews it before it is paid."
     return ""
 
 
@@ -1394,7 +1394,7 @@ def list_withdrawals(*, status: str | None = None, limit: int = 100) -> list[dic
 
 
 def list_held_earnings(*, limit: int = 100) -> list[dict]:
-    """Held shares (failed jobs, own jobs, free credit) waiting for an admin."""
+    """Held shares (failed jobs, own jobs) waiting for an admin."""
 
     with _conn() as conn:
         rows = conn.execute(
