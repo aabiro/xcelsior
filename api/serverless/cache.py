@@ -1,4 +1,4 @@
-# Xcelsior — NFS model weight cache for serverless presets
+# Xcelsior — model weight caches for serverless endpoints
 
 from __future__ import annotations
 
@@ -37,6 +37,28 @@ def host_model_cache_key(owner_id: str, model_ref: str, revision: str) -> str:
     rev = _CACHE_NAME_RE.sub("-", str(revision or "main")).strip("-._")[:32]
     key = f"{owner}/{model or 'model'}-{rev or 'main'}"
     return re.sub(r"\.{2,}", ".", key)
+
+
+def keeps_model_cache_on_host(mode: object, managed_engine: object) -> bool:
+    """Whether an endpoint's model cache lives on the host that runs it.
+
+    A managed vLLM endpoint's does: every host runs agent 2.5.1 or later
+    (2026-12-08), which keeps that cache in a Docker volume per owner and model
+    (``host_model_cache_key``). Such an endpoint gets no NFS cache volume and is
+    quoted no cache storage. Every other endpoint with a model (a custom image,
+    the TGI and SGLang presets) still keeps ``HF_HOME`` on its NFS cache volume
+    at ``/xcelsior-cache``: the agent makes a host copy only for the managed
+    engine, whose image it runs the ownership change in.
+    """
+    engine = str(managed_engine or "vllm").strip().lower() or "vllm"
+    return str(mode or "").strip().lower() == "preset" and engine == "vllm"
+
+
+def needs_nfs_model_cache(*, mode: object, managed_engine: object, model_ref: object) -> bool:
+    """Whether creating this endpoint makes (and bills) an NFS cache volume."""
+    return bool(str(model_ref or "").strip()) and not keeps_model_cache_on_host(
+        mode, managed_engine
+    )
 
 
 def resolve_cache_volume(

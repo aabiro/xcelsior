@@ -86,9 +86,12 @@ def test_serverless_endpoint_action_plan_is_approved_and_exactly_once(user_heade
     from volumes import VOLUME_PRICE_PER_GB_MONTH_CAD
 
     monkeypatch.delenv("XCELSIOR_SERVERLESS_CACHE_REPLICATE_REGIONS", raising=False)
+    # TGI keeps its model on an NFS cache volume, so its plan quotes the storage
+    # (a managed vLLM engine's cache is on the host: see the test below).
     payload = {
         "name": f"planned-{uuid.uuid4().hex[:8]}",
         "mode": "preset",
+        "managed_engine": "tgi",
         "model_ref": "meta-llama/Llama-3.2-1B-Instruct",
         "gpu_tier": "RTX 4090",
         "min_workers": 0,
@@ -164,6 +167,87 @@ def test_serverless_endpoint_action_plan_is_approved_and_exactly_once(user_heade
         )
         conn.execute("DELETE FROM action_plans WHERE plan_id=%s", (plan_id,))
         conn.commit()
+
+
+def test_a_managed_vllm_plan_quotes_no_cache_storage_and_makes_no_volume(user_headers, monkeypatch):
+    """Its cache is kept on the host. A plan quoted before that (its signed
+    arguments carry a storage quote) still executes, and still makes none."""
+    import hashlib
+    import json
+
+    from db import _get_pg_pool
+    from psycopg.types.json import Jsonb
+    from serverless.cache import estimate_model_cache_storage
+
+    made = []
+    monkeypatch.setattr(
+        "serverless.service.replicate_cache_volumes", lambda *a, **kw: made.append(a) or {}
+    )
+    payload = {
+        "name": f"planned-{uuid.uuid4().hex[:8]}",
+        "mode": "preset",
+        "model_ref": "meta-llama/Llama-3.2-1B-Instruct",
+        "gpu_tier": "RTX 4090",
+        "min_workers": 0,
+        "max_workers": 1,
+    }
+    endpoints, plans = [], []
+    try:
+        for quoted_before in (False, True):
+            preview = client.post(
+                "/api/v1/serverless/endpoint-plans", headers=user_headers, json=payload
+            )
+            assert preview.status_code == 200, preview.text[:500]
+            plan_id = preview.json()["plan_id"]
+            plans.append(plan_id)
+            assert preview.json()["estimate"]["model_cache_storage"] is None
+            if quoted_before:
+                with _get_pg_pool().connection() as conn:
+                    canonical = conn.execute(
+                        "SELECT canonical_args FROM action_plans WHERE plan_id=%s", (plan_id,)
+                    ).fetchone()[0]
+                    canonical["model_cache_storage"] = estimate_model_cache_storage(
+                        canonical.get("region") or ""
+                    )
+                    digest = hashlib.sha256(
+                        json.dumps(
+                            canonical, sort_keys=True, separators=(",", ":"), default=str
+                        ).encode()
+                    ).hexdigest()
+                    conn.execute(
+                        "UPDATE action_plans SET canonical_args=%s, canonical_args_hash=%s, "
+                        "spec_hash=%s WHERE plan_id=%s",
+                        (Jsonb(canonical), digest, digest, plan_id),
+                    )
+                    conn.commit()
+            approved = client.post(
+                f"/api/v1/launch-plans/{plan_id}/approve",
+                headers=user_headers,
+                json={"confirm": True},
+            )
+            assert approved.status_code == 200, approved.text[:500]
+            assert "model_cache_storage" not in approved.json()["plan"]
+            executed = client.post(
+                f"/api/v1/serverless/endpoint-plans/{plan_id}/execute", headers=user_headers
+            )
+            assert executed.status_code == 200, executed.text[:500]
+            endpoint_id = executed.json()["endpoint"]["endpoint_id"]
+            endpoints.append(endpoint_id)
+            stored = ServerlessRepo().get_endpoint(endpoint_id)
+            assert not stored.get("cache_volume_id")
+        assert made == []
+    finally:
+        for endpoint_id in endpoints:
+            client.delete(f"/api/v2/serverless/endpoints/{endpoint_id}", headers=user_headers)
+        with _get_pg_pool().connection() as conn:
+            for endpoint_id in endpoints:
+                conn.execute(
+                    "UPDATE serverless_endpoints SET action_plan_id=NULL WHERE endpoint_id=%s",
+                    (endpoint_id,),
+                )
+            for plan_id in plans:
+                conn.execute("DELETE FROM action_plans WHERE plan_id=%s", (plan_id,))
+            conn.commit()
 
 
 def test_inference_plan_binds_the_request_to_an_isolated_budget(user_headers, endpoint_id):

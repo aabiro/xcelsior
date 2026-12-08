@@ -84,7 +84,7 @@ mirror that exactly.
 ### Mode A — Choose a model (managed preset)
 - User picks a model (curated library entry or a HuggingFace id).
 - Platform runs a **managed vLLM OpenAI-server image** with the correct start
-  command and the model mounted from the NFS weight cache.
+  command and the model cached on the host that runs it (§11.5).
 - User only configures hardware + scaling + (optionally) a HF token env var.
 - Default preset image: `xcelsior/serverless-vllm:<cuda>`; later presets: TGI,
   SGLang.
@@ -378,13 +378,18 @@ workloads never bottleneck the shared OpenAI proxy.
   of it the NFS weight cache. The VPS export is read across the tailnet at
   ~12 MiB/s with ~35 ms per file lookup (Hugging Face itself gave ~34 MiB/s),
   and Xet's chunk cache wrote the weights a second time. Since agent 2.5.1 a
-  managed vLLM worker gets `model_cache` (`{key, mount, replaces_volume_id}`):
-  the agent keeps one Docker volume per owner and model on Docker's own disk
+  managed vLLM worker gets `model_cache` (`{key, mount}`): the agent keeps one
+  Docker volume per owner and model on Docker's own disk
   (`workers/worker_nvme_cache.py`, evicted after 14 idle days or when Docker's
-  disk is under 100 GB free) and mounts the NFS volume only when that copy
-  cannot be made. Older agents ignore the field and mount the NFS volume.
-  `HF_XET_CHUNK_CACHE_SIZE_BYTES=0` drops the second copy. Once every host runs
-  2.5.1, the NFS cache volume (created and billed per endpoint today) can go.
+  disk is under 100 GB free). `HF_XET_CHUNK_CACHE_SIZE_BYTES=0` drops the
+  second copy. Every host runs 2.5.1 since 2026-12-08, so a managed vLLM
+  endpoint gets no NFS cache volume and is quoted no cache storage
+  (`serverless.cache.keeps_model_cache_on_host`). One made before then stays
+  its fallback (`replaces_volume_id`, mounted only when the host copy cannot
+  be made) until `api/scripts/retire_model_cache_volumes.py` retires it. With
+  no fallback, a host that cannot make the copy (under the 100 GB floor, say)
+  fails the worker before its container starts. Custom images and the TGI and
+  SGLang presets still keep their model on an NFS cache volume.
 
 ### 11.6 Queue backend — **pure Postgres**
 

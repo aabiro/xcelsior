@@ -196,6 +196,18 @@ class ServerlessRepo:
             assert row is not None
             return dict(row)
 
+    def cache_volume_is_live(self, volume_id: str) -> bool:
+        """Whether an endpoint's NFS cache volume still exists to be mounted.
+
+        A deleted (or deleting) volume has no storage behind it: a worker told
+        to mount it would fail before its container started.
+        """
+        with self._conn() as conn:
+            row = conn.execute(
+                "SELECT status FROM volumes WHERE volume_id = %s", (volume_id,)
+            ).fetchone()
+        return bool(row) and row["status"] in ("available", "attached")
+
     def get_endpoint(self, endpoint_id: str, *, owner_id: str | None = None) -> dict | None:
         with self._conn() as conn:
             if owner_id:

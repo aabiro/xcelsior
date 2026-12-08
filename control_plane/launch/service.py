@@ -507,16 +507,24 @@ def get_owned_plan(
 
             view["spend_cap"] = plan_spend_cap(plan)
         if plan["action_type"] == "create_serverless_endpoint":
-            canonical = plan.get("canonical_args") or {}
-            cache_storage = canonical.get("model_cache_storage")
-            if not cache_storage and (canonical.get("model_ref") or canonical.get("model_name")):
-                from host_metadata import normalize_region
-                from serverless.cache import estimate_model_cache_storage
+            from serverless.cache import estimate_model_cache_storage, needs_nfs_model_cache
 
-                cache_storage = estimate_model_cache_storage(
-                    normalize_region(canonical.get("region"))
-                )
-            if cache_storage:
+            canonical = plan.get("canonical_args") or {}
+            # Shown only for an endpoint that will get an NFS cache volume. A
+            # managed vLLM plan quoted before its cache moved to the host keeps
+            # the quote in its signed arguments, but no volume is made for it.
+            if needs_nfs_model_cache(
+                mode=canonical.get("mode"),
+                managed_engine=canonical.get("managed_engine"),
+                model_ref=canonical.get("model_ref") or canonical.get("model_name"),
+            ):
+                cache_storage = canonical.get("model_cache_storage")
+                if not cache_storage:
+                    from host_metadata import normalize_region
+
+                    cache_storage = estimate_model_cache_storage(
+                        normalize_region(canonical.get("region"))
+                    )
                 view["model_cache_storage"] = cache_storage
         if (
             review_human_input
