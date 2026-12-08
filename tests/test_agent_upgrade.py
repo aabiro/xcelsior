@@ -97,12 +97,12 @@ def test_upgrade_agent_skip_when_already_at_target(fake_agent_file, monkeypatch)
     target_sha = "a" * 64
     monkeypatch.setattr(worker_agent, "_self_sha256", lambda: target_sha)
     # And min_version <= our VERSION
-    assert worker_agent.VERSION == "2.5.0"
+    assert worker_agent.VERSION == "2.5.1"
     ok = worker_agent._handle_upgrade_agent(
         {
             "url": "https://x/",
             "sha256": target_sha,
-            "min_version": "2.0.0",  # we're at 2.5.0
+            "min_version": "2.0.0",  # we're at 2.5.1
         }
     )
     # Returned True (skipped cleanly) and didn't download anything.
@@ -116,8 +116,8 @@ def test_self_sha256_matches_disk():
     assert worker_agent._self_sha256() == expected
 
 
-def test_version_bumped_to_2_5_0():
-    """Lock: the agent that gives a batch job a writable home ships as v2.5.0.
+def test_version_bumped_to_2_5_1():
+    """Lock: the agent that keeps a managed model's cache on its host ships as v2.5.1.
 
     2.3.0 sent GPU identity and allocatable VRAM (Phase 0, 2026-11-22). 2.4.0
     added each GPU's outside use to the observation (2026-11-25). 2.4.1 writes a
@@ -149,8 +149,14 @@ def test_version_bumped_to_2_5_0():
     2.5.0 gives a batch job a writable home, a bounded tmpfs owned by its user,
     when the image's home holds only dotfiles: Jupyter images exited at start on
     the read-only root (2026-12-07). security.py changes with it.
+    2.5.1 keeps a managed engine's model cache on the host, in a Docker volume per
+    owner and model, instead of on an NFS volume across the tailnet (a bge-m3
+    cold start took 8.6 minutes, mostly reading and writing weights over NFS),
+    and stops waiting for a warming worker's health once its container has
+    exited or the attempt was stopped (it used to poll the full ten minutes).
+    security.py and worker_nvme_cache.py change with it (2026-12-08).
     """
-    assert worker_agent.VERSION == "2.5.0"
+    assert worker_agent.VERSION == "2.5.1"
 
 
 #: The sibling modules as released under this agent version. An upgrade at the
@@ -158,12 +164,12 @@ def test_version_bumped_to_2_5_0():
 #: already at that sha), so a sibling changed under an old version never reaches
 #: a host: 77870bf9 changed worker_image_cache.py alone under 2.4.7.
 SIBLINGS_RELEASED_UNDER = {
-    "version": "2.5.0",
+    "version": "2.5.1",
     "sha256": {
-        "security.py": "a10b88078ad984a5eae9bba5c34bd9dfeb886c19c3fd039d77c23008fb2a2095",
+        "security.py": "d30a0854161ccd781e0c8a763955c8085e4e8ede3ca05261dc9d3e204c24c7f3",
         "worker_image_cache.py": "062a3ae504e7193da6221ebfcbc0317a150efe86c9c338f943a3107b8be3b5a9",
         "worker_nfs.py": "a5b744def6bc7eea05a11b6ef0e8effcfe7c3f1d9540b7573236bd0890b93858",
-        "worker_nvme_cache.py": "13d7bd7dc02d1950960a5af61c7fb48b7e83f81e2dc38488752257315ebc6a93",
+        "worker_nvme_cache.py": "4f0bc295ce693b6a0b625e454c87bb2c2a0e4937880ba72c23e21e5288b2c19c",
         "worker_luks_volumes.py": "d717cf4a0386415bcde62ffbb55bacc6be96755ebc7b2da671ac8ad8b766d06b",
         "hardware_isolation.py": "f6e4b207f4d7b642296c338fc5989d399ebfea22e20756995b0a8269aee5d85d",
         "mining_response.py": "ab518f17181db045b0787ef6cd85c941048d0a5e4b8fd3f6f77af93262fde576",

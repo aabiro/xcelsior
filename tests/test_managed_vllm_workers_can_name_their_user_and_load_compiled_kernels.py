@@ -3,6 +3,7 @@ It must still have a user name (torch names its compile cache after it) and
 caches it may write and execute from, or vLLM reports a supported model's
 architecture as "failed to be inspected" and never starts."""
 
+from serverless.cache import host_model_cache_key
 from serverless.service import CACHE_MOUNT, managed_runtime_env
 from tests.test_serverless_native_lifecycle import native  # noqa: F401
 
@@ -57,6 +58,17 @@ def test_provisioning_a_managed_vllm_worker_delivers_the_runtime_env(native):
         )
         # A managed engine carries the budget it may share a GPU within.
         assert spec["gpu_share"] == {"engine": "vllm", "vram_mb": 6144}
+        # And its cache, kept on the host by agents from 2.5.1, with the NFS
+        # volume as the fallback (and the cache of older agents).
+        ep = native.svc.repo.get_endpoint(native.ep["endpoint_id"])
+        assert spec["model_cache"] == {
+            "key": host_model_cache_key(
+                str(ep["owner_id"]), str(ep["model_ref"]), str(ep.get("model_revision") or "main")
+            ),
+            "mount": CACHE_MOUNT,
+            "replaces_volume_id": "vol-runtimeenvtest",
+        }
+        assert env["HF_XET_CHUNK_CACHE_SIZE_BYTES"] == "0"
     finally:
         with native.pool.connection() as conn:
             conn.execute("DELETE FROM outbox_events WHERE aggregate_id=%s", (jid,))

@@ -374,6 +374,17 @@ workloads never bottleneck the shared OpenAI proxy.
 - Do **not** publish a hard SLA in v1. Collect p50/p99 from first-increment telemetry.
 - **Target** (internal): <45 s p99 for 7–8B with NFS flashboot + optional
   `min_workers=1`. Dashboard shows measured cold-start times per endpoint.
+- Measured 2026-12-08 (bge-m3, RTX 2060, min_workers 0): 8.6 min, nearly all
+  of it the NFS weight cache. The VPS export is read across the tailnet at
+  ~12 MiB/s with ~35 ms per file lookup (Hugging Face itself gave ~34 MiB/s),
+  and Xet's chunk cache wrote the weights a second time. Since agent 2.5.1 a
+  managed vLLM worker gets `model_cache` (`{key, mount, replaces_volume_id}`):
+  the agent keeps one Docker volume per owner and model on Docker's own disk
+  (`workers/worker_nvme_cache.py`, evicted after 14 idle days or when Docker's
+  disk is under 100 GB free) and mounts the NFS volume only when that copy
+  cannot be made. Older agents ignore the field and mount the NFS volume.
+  `HF_XET_CHUNK_CACHE_SIZE_BYTES=0` drops the second copy. Once every host runs
+  2.5.1, the NFS cache volume (created and billed per endpoint today) can go.
 
 ### 11.6 Queue backend — **pure Postgres**
 

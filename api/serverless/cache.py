@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 import re
@@ -21,6 +22,21 @@ def cache_volume_name(model_ref: str, revision: str, region: str) -> str:
     safe_rev = _CACHE_NAME_RE.sub("-", revision)[:32]
     suffix = f"-{region}" if region else ""
     return f"slvr-cache-{safe_model}-{safe_rev}{suffix}"[:120]
+
+
+def host_model_cache_key(owner_id: str, model_ref: str, revision: str) -> str:
+    """The agent's name for one owner's host-local copy of one model.
+
+    Agents from 2.5.1 keep a managed engine's model cache on the host, in a
+    Docker volume named after this key (workers/worker_nvme_cache.py, whose
+    pattern this matches). The owner part is a hash, never a cleaned-up id: two
+    ids that clean up alike would share one copy across tenants.
+    """
+    owner = "o" + hashlib.sha256(str(owner_id).encode()).hexdigest()[:20]
+    model = _CACHE_NAME_RE.sub("-", str(model_ref).replace("/", "--")).strip("-._")[:120]
+    rev = _CACHE_NAME_RE.sub("-", str(revision or "main")).strip("-._")[:32]
+    key = f"{owner}/{model or 'model'}-{rev or 'main'}"
+    return re.sub(r"\.{2,}", ".", key)
 
 
 def resolve_cache_volume(

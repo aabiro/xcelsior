@@ -631,6 +631,7 @@ def build_secure_docker_args(
     memory_share=1.0,
     disk_quota_gb=None,
     writable_home=None,
+    model_cache_volume=None,
 ):
     """Build Docker run arguments with defense-in-depth security.
 
@@ -802,6 +803,14 @@ def build_secure_docker_args(
             if ":" in vol and not vol.endswith(":ro") and not vol.endswith(":rw"):
                 vol += ":ro"
             args.extend(["-v", vol])
+
+    # The one named volume a job may get: its owner's host-local copy of a
+    # model (worker_nvme_cache.prepare_model_cache), only ever at the cache
+    # mount. Every other volume is a host path under the prefixes above.
+    if model_cache_volume is not None:
+        if not re.fullmatch(r"xcl-model-cache-[0-9a-f]{24}", str(model_cache_volume)):
+            raise ValueError(f"Model cache volume {model_cache_volume!r} is not one")
+        args.extend(["--mount", f"type=volume,src={model_cache_volume},dst=/xcelsior-cache"])
 
     # Extra args (e.g., network settings)
     if extra_args:
