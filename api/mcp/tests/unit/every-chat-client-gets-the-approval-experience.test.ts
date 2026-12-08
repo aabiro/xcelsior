@@ -153,9 +153,16 @@ describe.each(PROFILES)("$client", (profile) => {
         expect(text).toMatch(/The approval page is open in the user's browser/);
         expect(text).toMatch(/get_mcp_action_status with plan_id plan-2060 and wait_seconds 50 now/);
         expect(text).toMatch(/You don't need to write to the user while you wait/);
+        // Nothing for a hook to open: the page is already open.
+        expect(text).not.toContain("Approval page to open:");
+        expect(out).not.toHaveProperty("open_approval_url");
       } else {
         expect(text).toMatch(/End your turn now with user_message as your reply, as written: it has the approval link/);
         expect(text).toMatch(/don't ask them what the page showed/);
+        // The line the approval hook (Gemini CLI AfterTool, Codex and Claude
+        // Code PostToolUse) opens in the browser.
+        expect(text).toContain(`\nApproval page to open: ${URL}`);
+        expect(out.open_approval_url).toBe(URL);
       }
       expect(out.approval_required).toBe(true);
     } finally {
