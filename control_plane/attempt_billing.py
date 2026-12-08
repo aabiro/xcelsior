@@ -31,6 +31,83 @@ def billable_end_sql(attempt: str = "a") -> str:
         ELSE {a}.ended_at END)::float8"""
 
 
+def sync_serverless_meter(conn, meter_id: str, *, ended: float | None = None) -> dict | None:
+    """Make a serverless worker's usage meter say what its customer was charged.
+
+    The serverless biller (``serverless.metering``) charges from the worker's
+    allocation, model download and load included, because the provider's GPU
+    was held from then, at the endpoint's admitted price, blended with token
+    cost and capped by the endpoint's budget. Until 2026-12-08 the meter was
+    priced like a VM's instead: from the attempt's running report (after the
+    health check passed) at the host's list rate. The two never agreed, and
+    provider settlement, which pays only when a job's meter equals its wallet
+    charges, refused every serverless job (b27ea01e: $0.0728 charged, $0.0012
+    metered). Every reader of ``usage_meters`` showed the smaller number.
+
+    So the meter takes its window from the worker's allocation and its total
+    from the slices that stand charged. A slice refunded because the run
+    failed on the platform's side (``status='refunded'``) leaves the total,
+    as it leaves the customer's invoice: such a run is then never paid out,
+    because its meter no longer equals the wallet's gross charge rows.
+
+    ``ended`` closes an open meter at the attempt's billable end; a closed
+    meter keeps its window and takes the current total, because the last slice
+    is charged after the attempt ends. A worker with no allocation time cannot
+    be charged (``require_execution_quote``); its meter keeps its own start and
+    totals nothing, rather than failing the attempt's terminal transaction.
+    The row is locked before the slices are summed, in a separate statement,
+    so a slice committed while this waited for the lock is counted.
+
+    Returns the updated row, or None when ``meter_id`` is not a serverless
+    worker's meter (the caller prices it from the attempt as before).
+    """
+    with conn.cursor(row_factory=dict_row) as cur:
+        meter = cur.execute(
+            """SELECT m.meter_id, m.job_id, m.started_at, m.completed_at, w.allocated_at,
+                      w.gpu_count,
+                      (j.spec->'serverless_billing_quote'->>'rate_per_gpu_micros')::bigint
+                          AS rate_micros
+                 FROM usage_meters m
+                 JOIN jobs j ON j.job_id = m.job_id
+                 JOIN serverless_workers w ON w.scheduler_job_id = m.job_id
+                      AND w.attempt_id::text = m.attempt_id AND w.host_id = m.host_id
+                WHERE m.meter_id = %s AND j.spec->>'job_type' = 'serverless_worker'
+                  FOR UPDATE OF m""",
+            (meter_id,),
+        ).fetchone()
+        if meter is None:
+            return None
+        started = float(meter["allocated_at"] or 0)
+        if not math.isfinite(started) or started <= 0:
+            started = float(meter["started_at"] or 0)
+        charged = cur.execute(
+            """SELECT COALESCE(SUM(amount_micros), 0)::bigint AS micros FROM billing_cycles
+                WHERE job_id = %s AND resource_type = 'serverless_gpu'
+                  AND status = 'charged'""",
+            (meter["job_id"],),
+        ).fetchone()["micros"]
+        gpus = int(meter["gpu_count"] or 1)
+        completed = meter["completed_at"] if (meter["completed_at"] or 0) > 0 else ended
+        duration = None if completed is None else round(max(0.0, float(completed) - started), 2)
+        return cur.execute(
+            """UPDATE usage_meters
+                  SET started_at = %s, completed_at = COALESCE(%s, completed_at),
+                      duration_sec = COALESCE(%s, duration_sec),
+                      gpu_seconds = COALESCE(%s, gpu_seconds),
+                      base_rate_per_hour = %s, spot_discount = 0, total_cost_micros = %s
+                WHERE meter_id = %s RETURNING *""",
+            (
+                started,
+                completed,
+                duration,
+                None if duration is None else round(duration * gpus, 2),
+                (meter["rate_micros"] or 0) * gpus / 1_000_000,
+                int(charged),
+                meter_id,
+            ),
+        ).fetchone()
+
+
 def bound_billing_inputs(spec, spec_hash, attempt_hash, quote, host_id):
     """Recover only native admission and the quote captured with its attempt."""
     from control_plane.job_specs import validate_execution_spec

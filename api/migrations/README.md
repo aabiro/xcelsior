@@ -98,7 +98,22 @@ since spent on other content. The companion anticipated this and instructs
 the implementer to inspect the real head and renumber (§14, §22.10). This
 table is that renumbering, recorded once so no future work guesses.
 
-**Repository head: `178_ops_alerts_synthetic_source.py`.**
+**Repository head: `179_usage_meters_record_what_was_charged.py`.**
+
+179 is data only. Provider settlement pays a job only when its usage meter
+equals its wallet charges, and two kinds of job never could: serverless
+workers, whose meter was priced from the attempt's running report at the
+host's list rate while the serverless biller charges from the worker's
+allocation at the endpoint's price (b27ea01e: $0.0728 charged, $0.0012
+metered), and jobs billed before per-attempt meters, which have charged `gpu`
+cycles and no meter. It sets each serverless worker's meter to its allocation
+window and its `charged` `serverless_gpu` slices (what
+`attempt_billing.sync_serverless_meter` keeps it at from this release), and
+gives each older job a `legacy-cycles:<job_id>` meter built from its charged
+cycles where they sum exactly to its wallet charges on one host. Billing
+domain, two idempotent units through `lock_safe`. The runtime floor stays at
+178. Downgrade deletes the `legacy-cycles:` meters and leaves the serverless
+ones corrected.
 
 178 lets `ops_alerts.source` be `synthetic`: the synthetic monitor posts each
 lane's check states to `POST /api/ops/synthetic/episodes`, and every outage it

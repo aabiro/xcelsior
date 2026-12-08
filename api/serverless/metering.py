@@ -346,17 +346,32 @@ def _refund_failed_single_run(billing_engine, repo, worker: dict, endpoint: dict
     }
     if refunded <= 0:
         return result
+    # An operator's refund of this job (billing.process_refund) already gave
+    # part of it back. Credit only the rest, so the customer is not refunded
+    # more than the slices charged.
+    already = int(
+        conn.execute(
+            "SELECT COALESCE(SUM(amount_micros), 0)::bigint AS micros FROM wallet_transactions "
+            "WHERE job_id=%s AND customer_id=%s AND tx_type='refund'",
+            (job_id, str(endpoint["owner_id"])),
+        ).fetchone()["micros"]
+    )
+    # The endpoint's spend drops by every slice either way.
+    repo.increment_endpoint_totals(
+        str(endpoint["endpoint_id"]), cost_cad=-micros_to_cad(refunded), conn=conn
+    )
+    credit_micros = max(0, refunded - already)
+    result["refunded_micros"] = credit_micros
+    if credit_micros <= 0:
+        return result
     name = endpoint.get("name") or endpoint.get("endpoint_id")
     credit = billing_engine.refund_micros(
         str(endpoint["owner_id"]),
-        refunded,
+        credit_micros,
         description=f"Refund: {name} failed on our side, so it is not charged",
         idempotency_key=f"serverless-platform-fault:{worker['worker_id']}",
         job_id=job_id,
         conn=conn,
-    )
-    repo.increment_endpoint_totals(
-        str(endpoint["endpoint_id"]), cost_cad=-micros_to_cad(refunded), conn=conn
     )
     return {**result, "tx_id": credit["tx_id"]}
 
@@ -432,22 +447,21 @@ def charge_serverless_execution(billing_engine, repo, worker, endpoint, **kwargs
             result = _charge_serverless_execution(
                 billing_engine, repo, worker, endpoint, _conn=conn, _quote=quote, **kwargs
             )
-        if (
-            endpoint.get("single_run")
-            and worker.get("released_at") is not None
-            and (
-                failure
-                or (
-                    kwargs["period_end"] >= quote["execution_end_cap"]
-                    and (
-                        result.get("charged")
-                        or result.get("reason")
-                        in {
-                            "endpoint_budget_exhausted",
-                            "zero_amount",
-                            "zero_duration",
-                        }
-                    )
+        # The last slice is settled: record it for every endpoint, so the biller
+        # stops (a reusable endpoint's worker whose budget ran out was retried
+        # every tick) and provider settlement knows no slice is still to come.
+        if worker.get("released_at") is not None and (
+            failure
+            or (
+                kwargs["period_end"] >= quote["execution_end_cap"]
+                and (
+                    result.get("charged")
+                    or result.get("reason")
+                    in {
+                        "endpoint_budget_exhausted",
+                        "zero_amount",
+                        "zero_duration",
+                    }
                 )
             )
         ):
@@ -480,6 +494,16 @@ def charge_serverless_execution(billing_engine, repo, worker, endpoint, **kwargs
                 job_id=_billing_job_id(worker),
                 tx_id=result["tx_id"],
             )
+        # Last, so the meter row is locked only for the commit: the worker's
+        # usage meter takes the total its slices have now charged.
+        meter = conn.execute(
+            "SELECT meter_id FROM usage_meters WHERE attempt_id=%s",
+            (str(worker.get("attempt_id") or ""),),
+        ).fetchone()
+        if meter is not None:
+            from control_plane.attempt_billing import sync_serverless_meter
+
+            sync_serverless_meter(conn, str(meter["meter_id"]))
     from control_plane.billing_effects import publish_committed_effects
 
     publish_committed_effects(notice_ids=result.pop("notification_ids", []))
@@ -752,7 +776,7 @@ def bill_active_serverless_workers(billing_engine, *, now: float | None = None) 
     """Periodic tick: bill incremental slices for all running serverless workers."""
     from db import _get_pg_pool
     from psycopg.rows import dict_row
-    from control_plane.attempt_billing import billable_end_sql
+    from serverless.billing_authority import final_billing_recorded_sql
     from serverless.billing_context import ENDPOINT_BILLING_SELECT_SQL, endpoint_from_worker_row
     from serverless.repo import ServerlessRepo
 
@@ -774,12 +798,7 @@ def bill_active_serverless_workers(billing_engine, *, now: float | None = None) 
                     AND a.host_id=w.host_id AND a.started_at IS NOT NULL
                     AND a.ended_at IS NOT NULL
                     AND w.released_at=EXTRACT(EPOCH FROM a.ended_at)::float8
-                    AND NOT EXISTS (
-                        SELECT 1 FROM billing_cycles b WHERE b.job_id=w.scheduler_job_id
-                        AND ((NOT e.single_run AND b.resource_type='serverless_gpu' AND b.status='charged'
-                              AND b.period_end>=LEAST(w.released_at,{billable_end_sql("a")}))
-                             OR (e.single_run AND b.cycle_id='serverless-settlement:'||w.worker_id))
-                    ))
+                    AND NOT {final_billing_recorded_sql("w", "e", "a")})
             )
               AND COALESCE(w.billing_exempt, FALSE) = FALSE
               AND w.allocated_at > 0

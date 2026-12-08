@@ -7,9 +7,12 @@ Where each number comes from:
 
 * **Seconds and amount owed** — the closed ``usage_meters`` row of each attempt.
   The meter is closed from the attempt's server-recorded start and end
-  (``billing._close_meter_from_attempt``), and its ``total_cost_micros`` is the
-  amount that attempt owes.
-* **Paid** — the ``billing_cycles`` rows the billing loop charged for the job,
+  (``billing.settle_attempt_meter``), and its ``total_cost_micros`` is the
+  amount that attempt owes. A serverless worker's meter runs from its
+  allocation and totals the slices its biller charged
+  (``attempt_billing.sync_serverless_meter``).
+* **Paid** — the ``billing_cycles`` rows the billing loop charged for the job
+  (``gpu``, or ``serverless_gpu`` for a serverless worker),
   and the ``wallet_transactions`` debits it made. A receipt is ``reconciled``
   only when owed, charged and debited agree to the micro.
 * **Locked rate** — the rate the attempt was billed at: the service-tier quote's
@@ -151,7 +154,8 @@ def build_receipt(conn, job: dict) -> dict:
     charged = conn.execute(
         """SELECT COALESCE(SUM(amount_micros), 0)::bigint AS micros
              FROM billing_cycles
-            WHERE job_id = %s AND resource_type = 'gpu' AND status = 'charged'""",
+            WHERE job_id = %s AND resource_type IN ('gpu', 'serverless_gpu')
+              AND status = 'charged'""",
         (job_id,),
     ).fetchone()
     wallet = conn.execute(

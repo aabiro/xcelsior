@@ -382,6 +382,13 @@ def settle_attempt_meter(conn, attempt_id: str, meter_id: str) -> UsageMeter | N
             or not 0 <= discount <= 1
         ):
             return None
+        from control_plane.attempt_billing import sync_serverless_meter
+
+        # A serverless worker's meter is what its slices charged, not this
+        # attempt's running time at the host's rate (see sync_serverless_meter).
+        serverless = sync_serverless_meter(conn, meter_id, ended=ended)
+        if serverless is not None:
+            return _usage_meter_from_row(serverless)
         duration = ended - started
         gpu_count = int((row.get("pricing_snapshot") or {}).get("num_gpus") or 1)
         cost = round(duration / 3600 * rate * (1 - discount), 4)

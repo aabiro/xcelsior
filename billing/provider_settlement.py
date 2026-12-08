@@ -4,7 +4,10 @@ The public payout APIs identify a job and a rail; they never supply money.
 Eligibility is reconstructed under a job row lock from:
 
 * ``wallet_transactions.amount_micros`` — exact amount actually charged;
-* ``usage_meters.total_cost_micros`` — terminal usage evidence;
+* ``usage_meters.total_cost_micros`` — terminal usage evidence (for a
+  serverless worker, the slices its biller charged; see
+  ``control_plane.attempt_billing.sync_serverless_meter``);
+* for a serverless worker, the biller's record that its last slice is settled;
 * ``jobs`` / ``hosts`` — terminal state and normalized provider ownership; and
 * ``provider_accounts`` — payout currency and tax province.
 
@@ -255,7 +258,7 @@ def prepare_settlement(
     authority = conn.execute(
         """
         SELECT j.job_id, j.status AS job_status, j.phase AS job_phase,
-               j.host_id, j.owner_id,
+               j.host_id, j.owner_id, j.spec->>'job_type' AS job_type,
                NULLIF(j.owner_id, '') AS job_owner,
                h.provider_id AS host_provider_id,
                pa.default_currency, pa.province
@@ -300,6 +303,28 @@ def prepare_settlement(
             "unsupported_currency",
             "Provider settlement currently requires a PostgreSQL currency of CAD",
         )
+
+    if auth.get("job_type") == "serverless_worker":
+        from serverless.billing_authority import final_billing_recorded_sql
+
+        workers = conn.execute(
+            f"""
+            SELECT {final_billing_recorded_sql("w", "e", "a")} AS billed
+              FROM serverless_workers w
+              JOIN serverless_endpoints e ON e.endpoint_id = w.endpoint_id
+              LEFT JOIN job_attempts a ON a.attempt_id = w.attempt_id
+             WHERE w.scheduler_job_id = %s
+            """,
+            (job_id,),
+        ).fetchall()
+        if not workers or not all(_as_dict(row).get("billed") for row in workers):
+            # Its meter follows the slices charged so far, so it agrees with
+            # the wallet before the last slice is billed too. Paying then
+            # would leave that slice's share unpaid: one settlement per job.
+            raise SettlementNotEligible(
+                "billing_in_progress",
+                "The serverless worker's last slice has not been billed yet",
+            )
 
     charge_rows = conn.execute(
         """

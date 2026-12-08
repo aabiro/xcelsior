@@ -1509,6 +1509,62 @@ export async function disconnectPayPalProvider(providerId: string) {
   );
 }
 
+/** A provider's Wise destination, as `wise_payouts.get_recipient_status` returns it. */
+export interface ProviderWiseRecipient {
+  target_currency: string;
+  recipient_type: string;
+  display_hint: string;
+  status: string;
+  payouts_enabled_after: string | null;
+  updated_at: string | null;
+  /** False while the cool-off after a destination change still holds payouts. */
+  payable: boolean;
+}
+
+export interface ProviderWiseStatus {
+  /** The platform's Wise kill switch: off means nothing is sent, earnings stay queued. */
+  enabled: boolean;
+  /** Providers may set a Wise email destination themselves; otherwise support links one. */
+  self_service: boolean;
+  recipient: ProviderWiseRecipient | null;
+  queued_micros: number;
+  queued_cad: number;
+  queued_jobs: number;
+  minimum_payout_cad: number;
+  currencies: string[];
+  latest_payout: {
+    id: number;
+    amount_micros: number;
+    target_currency: string;
+    status: string;
+    created_at: string;
+    sent_at: string | null;
+  } | null;
+}
+
+export async function fetchWiseProvider(providerId: string) {
+  return apiFetch<{ ok: boolean; wise: ProviderWiseStatus }>(
+    `/api/providers/${encodeURIComponent(providerId)}/wise`,
+  );
+}
+
+export async function setWiseEmailRecipient(
+  providerId: string,
+  body: { email: string; currency: string; account_holder_name: string },
+) {
+  return apiFetch<{ ok: boolean; recipient: ProviderWiseRecipient; changed: boolean }>(
+    `/api/providers/${encodeURIComponent(providerId)}/wise/recipient`,
+    { method: "POST", body: JSON.stringify(body) },
+  );
+}
+
+export async function disconnectWiseProvider(providerId: string) {
+  return apiFetch<{ ok: boolean }>(
+    `/api/providers/${encodeURIComponent(providerId)}/wise/disconnect`,
+    { method: "POST" },
+  );
+}
+
 export async function resumeOnboarding(providerId: string) {
   return apiFetch<{
     ok: boolean; provider_id: string; onboarding_url?: string; status: string; message?: string;

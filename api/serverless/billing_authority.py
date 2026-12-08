@@ -15,6 +15,29 @@ def remaining_endpoint_budget_micros(endpoint: dict) -> int | None:
     return max(0, int(limit) - int(endpoint.get("total_cost_micros") or 0))
 
 
+def final_billing_recorded_sql(w: str = "w", e: str = "e", a: str = "a") -> str:
+    """SQL: released worker ``w`` (endpoint ``e``, attempt ``a``) has been billed to its end.
+
+    The biller records ``serverless-settlement:<worker>`` once the last slice
+    is settled, whatever it came to (charged, refunded, zero, or stopped by the
+    endpoint's budget). Workers released before that row was written for
+    reusable endpoints (2026-12-08) count as billed when a charged slice reaches
+    their billable end. The biller stops on this, and provider settlement waits
+    for it, so a payout never precedes the last slice.
+    """
+    from control_plane.attempt_billing import billable_end_sql
+
+    for alias in (w, e, a):
+        if not alias.isidentifier():
+            raise ValueError("aliases must be SQL identifiers")
+    return f"""EXISTS (
+        SELECT 1 FROM billing_cycles b WHERE b.job_id={w}.scheduler_job_id
+           AND (b.cycle_id='serverless-settlement:'||{w}.worker_id
+                OR (NOT {e}.single_run AND b.resource_type='serverless_gpu'
+                    AND b.status='charged'
+                    AND b.period_end>=LEAST({w}.released_at,{billable_end_sql(a)}))))"""
+
+
 def capture_quote(endpoint: dict, *, conn=None) -> dict:
     from serverless.metering import get_gpu_rate_per_hour
 

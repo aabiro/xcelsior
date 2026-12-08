@@ -39,12 +39,15 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace: vi.fn(), push: vi.fn() }),
 }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() } }));
-// Neither is under test, and each would reach for Stripe or PayPal on mount.
+// None is under test, and each would reach for Stripe, PayPal or Wise on mount.
 vi.mock("@/components/providers/stripe-connect-embedded", () => ({
   StripeConnectEmbedded: () => null,
 }));
 vi.mock("@/components/providers/paypal-connect-card", () => ({
   PayPalConnectCard: () => null,
+}));
+vi.mock("@/components/providers/wise-payout-card", () => ({
+  WisePayoutCard: () => null,
 }));
 vi.mock("@/lib/recharts", () => {
   const Box = ({ children }: { children?: React.ReactNode }) => <div>{children}</div>;
@@ -103,6 +106,7 @@ describe("earnings payout state", () => {
         status: "restricted",
         email: "p@example.com",
         created_at: "2026-01-01",
+        stripe_connected: true,
         payouts: {
           charges_enabled: false,
           payouts_enabled: false,
@@ -118,6 +122,55 @@ describe("earnings payout state", () => {
     await waitFor(() => expect(screen.getByTestId("payout-state-blocked")).toBeInTheDocument());
     expect(apiMocks.fetchProvider).toHaveBeenCalledWith("cust-1");
     expect(screen.getByText("A bank account to receive payouts")).toBeInTheDocument();
+  });
+
+  // 2026-12-08: a provider row with no seller profile and no Stripe account
+  // got a card whose only control was a reload that could never succeed.
+  it("sends a provider without a seller profile to finish it before Stripe", async () => {
+    authState.user = { customer_id: "cust-2", provider_id: "cust-2" };
+    apiMocks.fetchProvider.mockResolvedValue({
+      ok: true,
+      provider: {
+        provider_id: "cust-2",
+        provider_type: "individual",
+        status: "pending",
+        email: "p@example.com",
+        created_at: "2026-01-01",
+        seller_profile_complete: false,
+        stripe_connected: false,
+      },
+    });
+    render(<EarningsPage />);
+
+    const step = await screen.findByTestId("stripe-needs-seller-profile");
+    const link = step.querySelector("a");
+    expect(link?.getAttribute("href")).toBe("/onboarding/provider?redirect=%2Fdashboard%2Fearnings");
+    // No account: nothing for Stripe to report, and no form that cannot open.
+    expect(screen.queryByTestId("payout-state-unknown")).not.toBeInTheDocument();
+  });
+
+  it("lets a provider with a seller profile start Stripe when no account exists yet", async () => {
+    authState.user = { customer_id: "cust-3", provider_id: "cust-3" };
+    apiMocks.fetchProvider.mockResolvedValue({
+      ok: true,
+      provider: {
+        provider_id: "cust-3",
+        provider_type: "individual",
+        status: "pending",
+        email: "p@example.com",
+        created_at: "2026-01-01",
+        seller_profile_complete: true,
+        stripe_connected: false,
+      },
+    });
+    render(<EarningsPage />);
+
+    const step = await screen.findByTestId("stripe-not-started");
+    const start = Array.from(step.querySelectorAll("button")).find((b) =>
+      /Set up Stripe payouts/.test(b.textContent || ""),
+    );
+    expect(start).toBeDefined();
+    expect(start).not.toBeDisabled();
   });
 });
 
