@@ -53,7 +53,8 @@ async function prepareLaunchPlan(
       idempotencyKey: opts.idempotencyKey,
       retry: opts.idempotencyKey ? "idempotent" : "none",
     });
-    return presentPreview(describeLaunchPreview(plan, opts.tool), opts.context);
+    const request = { gpuModel: spec.gpu_model, numGpus: spec.num_gpus, image: spec.image };
+    return presentPreview(describeLaunchPreview(plan, opts.tool, request), opts.context);
   } catch (e) {
     return jsonText({ preview: true, ...apiProblem(e) });
   }
@@ -418,7 +419,9 @@ export function registerWorkflowTools(
           });
         }
 
-        const preview = describeLaunchPreview(plan, "schedule_under_budget");
+        const preview = describeLaunchPreview(plan, "schedule_under_budget", {
+          gpuModel: pick.gpu_model, numGpus: args.num_gpus, image: (plan.canonical_spec as Record<string, unknown> | undefined)?.image,
+        });
         preview.result = { ...preview.result, ok: true, found: true, selected: pick };
         return presentPreview(preview, { server, extra, client });
       } catch (e) {

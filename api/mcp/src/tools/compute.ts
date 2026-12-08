@@ -7,7 +7,7 @@ import { jsonText, structuredResult } from "../lib/format.js";
 import { notOnThisAccount, readPreviewTarget } from "../lib/preview-target.js";
 import { inspectSshKeyInput } from "../lib/ssh-key.js";
 import { formatCad, runwayPhrase, spendCapFacts } from "../lib/spend-cap.js";
-import { describeLaunchPreview, limitInputs, requireLimit } from "../lib/launch-preview.js";
+import { DEFAULT_IMAGE, describeLaunchPreview, limitInputs, requireLimit } from "../lib/launch-preview.js";
 import { presentPreview } from "../lib/approval-prompt.js";
 import { sshConnection } from "../lib/instance-ssh.js";
 import { loadConfig } from "../config.js";
@@ -113,7 +113,10 @@ export function registerComputeTools(
         num_gpus: z.number().int().min(1).max(64).default(1),
         gpu_model: z.string().optional(),
         host_id: z.string().optional(),
-        image: z.string().optional(),
+        image: z.string().optional().describe(
+          `Container image. Defaults to ${DEFAULT_IMAGE} (Ubuntu 22.04 with CUDA 12.4), which ` +
+            "every host has already pulled. An instance without an image cannot start.",
+        ),
         git_repo: z.string().max(512).optional(),
         init_script: z.string().max(4096).optional(),
         pricing_mode: z.enum(["on_demand", "spot"]).default("on_demand"),
@@ -161,13 +164,18 @@ export function registerComputeTools(
         // authorized an hour while the agent told the user ten minutes.
         const limit = requireLimit(max_minutes, max_spend_cad);
         if (!limit.ok) return limit.result;
+        // A plan without an image was approved, then refused on the host
+        // ("no image specified"): the user approved something that could
+        // never start. Every host has pulled the default.
+        const image = spec.image?.trim() || DEFAULT_IMAGE;
         try {
           const plan = await client.post<Record<string, unknown>>(
             "/api/v1/launch-plans",
-            { ...spec, ...limit.fields },
+            { ...spec, image, ...limit.fields },
             { idempotencyKey: idempotency_key, retry: idempotency_key ? "idempotent" : "none" },
           );
-          return presentPreview(describeLaunchPreview(plan, "create_instance"), { server, extra, client });
+          const request = { gpuModel: spec.gpu_model, numGpus: spec.num_gpus, image };
+          return presentPreview(describeLaunchPreview(plan, "create_instance", request), { server, extra, client });
         } catch (e) {
           return structuredResult({ preview: true, ...apiProblem(e) });
         }
