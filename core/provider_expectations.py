@@ -18,9 +18,8 @@
 # DESIGN PRINCIPLE — the incentives cannot bankrupt the platform
 # --------------------------------------------------------------
 # Every reward a provider unlocks is self-funding:
-#   * Lower platform commission (15%→8%) is earned by driving reliable volume;
-#     8% of a lot beats 15% of a little. It comes out of margin we would not have
-#     captured without that reliability.
+#   * The platform cut is the same 15% at every tier: a tier never changes
+#     what a provider keeps (85%).
 #   * Higher search boost = more matched, billable hours — allocation, not cash.
 #   * Pricing premium is paid by *buyers*, not by us.
 # There is no flat cash bonus to subsidize. "Earn more" always means "you became

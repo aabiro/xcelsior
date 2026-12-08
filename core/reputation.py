@@ -207,15 +207,13 @@ TIER_PRICING_PREMIUM = {
     ReputationTier.DIAMOND: 0.50,  # 50% premium ($0.50→$0.75)
 }
 
-# Diamond tier: reduced platform commission (per REPORT_FEATURE_1.md)
-TIER_PLATFORM_COMMISSION = {
-    ReputationTier.NEW_USER: 0.15,  # Standard 15% cut
-    ReputationTier.BRONZE: 0.15,
-    ReputationTier.SILVER: 0.15,
-    ReputationTier.GOLD: 0.12,  # 12% for Gold
-    ReputationTier.PLATINUM: 0.10,  # 10% for Platinum
-    ReputationTier.DIAMOND: 0.08,  # 8% — "Reduced platform commission"
-}
+# The platform cut is the same at every tier: the host keeps 85% and Xcelsior
+# takes 15% (the owner's ruling, 2026-12-08). Settlement has only ever read
+# XCELSIOR_PLATFORM_CUT, so the 12/10/8% this table used to advertise for Gold,
+# Platinum and Diamond was never paid. Read the same setting here so that every
+# surface showing a tier's fee shows what settlement takes.
+_PLATFORM_CUT = float(os.environ.get("XCELSIOR_PLATFORM_CUT", "0.15"))
+TIER_PLATFORM_COMMISSION = {tier: _PLATFORM_CUT for tier in ReputationTier}
 
 
 # ── Reputation Store ──────────────────────────────────────────────────
