@@ -620,9 +620,11 @@ const DESCRIPTIONS: Record<ToolName, string> = {
 
   get_mcp_action_status:
     "Get the current state of an action plan owned by the authenticated principal, including " +
-    "whether it has been approved. Use after a tool returns approval_required, to check whether " +
-    "the plan is now approved and can be executed. Read-only and free; checking a plan does not " +
-    "approve or execute it.",
+    "whether it has been approved. Use after a tool returns approval_required: once the user has " +
+    "the approval link, call it with wait_seconds (up to 50) and it returns the moment they " +
+    "approve or decline, so you can launch at once. Repeat while it says the plan is still " +
+    "waiting; never ask the user what the page showed. Read-only and free; checking a plan does " +
+    "not approve or execute it.",
 
   // ── Diagnostics, operator profile ───────────────────────────────────────
   get_scheduler_health:

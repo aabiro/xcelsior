@@ -6,6 +6,7 @@ import { TOOL_SCOPES, userHasScope, describeScopeRequirement } from "../auth/sco
 import type { XcelsiorApiClient } from "../client/api.js";
 import { apiProblem } from "../client/errors.js";
 import { structuredResult } from "../lib/format.js";
+import { MAX_WAIT_SECONDS, waitForPlan } from "../lib/plan-wait.js";
 
 const output = z.object({ ok: z.boolean().optional() }).passthrough();
 const id = z.string().min(1).max(160);
@@ -340,8 +341,24 @@ export function registerDiagnosticTools(server: McpServer, client: XcelsiorApiCl
   }));
 
   server.registerTool("get_mcp_action_status", {
-    inputSchema: z.object({ plan_id: id }),
+    inputSchema: z.object({
+      plan_id: id,
+      wait_seconds: z.number().int().min(0).max(MAX_WAIT_SECONDS).default(0).describe(
+        "While the plan is waiting for the user's approval, keep checking for up to this many " +
+        "seconds and return as soon as it is approved, declined or expired. Use it right after " +
+        "sending the user an approval link instead of asking them what the page showed.",
+      ),
+    }),
     outputSchema: output,
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-  }, diagnosticHandler(user, "get_mcp_action_status", a => client.get(`/api/v1/launch-plans/${encodeURIComponent(String(a.plan_id))}`)));
+  }, async (args, extra) => {
+    const required = TOOL_SCOPES.get_mcp_action_status;
+    if (!userHasScope(user?.scopes, required)) {
+      return structuredResult(
+        { ok: false, code: "insufficient_scope", ...scopeDenial("get_mcp_action_status", user) },
+        `Access denied: requires ${describeScopeRequirement(required)}.`,
+      );
+    }
+    return waitForPlan(client, String(args.plan_id), Number(args.wait_seconds ?? 0), extra);
+  });
 }

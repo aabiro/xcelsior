@@ -44,7 +44,7 @@ export function createMcpServer(
       "Check spend before committing: should_i_run_this, or estimate_job_cost + get_wallet_balance.",
       "Every launch needs max_minutes or max_spend_cad, and the instance stops itself at that limit; tell the user the limit, about how long it lasts, and when the approval expires.",
       "Destructive tools require confirm:true — call with confirm:false first for a preview.",
-      "When you first connect, call get_permissions and tell the user in plain words what this connection can and cannot do on their account, and where they change it.",
+      "When you first connect, call get_permissions and tell the user in one plain sentence what this connection can do; give them the link to change it only if they ask, or if a task needs a permission it lacks.",
       "If a tool answers insufficient_scope, say which permission is missing and offer request_permission, which returns an approval link only the user can approve; never work around a refusal with another tool.",
     ].join(" "),
   });

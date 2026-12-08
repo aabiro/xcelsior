@@ -123,7 +123,11 @@ describe("get_permissions", () => {
     expect(h.calls).toEqual([{ method: "GET", path: "/api/mcp/permissions" }]);
     expect(out.summary).toContain("can: See your GPU instances");
     expect(out.summary).toContain("cannot: Launch and terminate GPU instances");
-    expect(out.summary).toContain("https://xcelsior.ca/dashboard/mcp");
+    // The settings link stays in manage_url for when it is needed; the
+    // summary an agent repeats at connect time does not send the user there.
+    expect(out.summary).not.toContain("https://xcelsior.ca/dashboard/mcp");
+    expect(out.manage_url).toBe("https://xcelsior.ca/dashboard/mcp");
+    expect(out.tell_the_user).toMatch(/never in the middle of a launch/);
     expect((out.unavailable_tools as Record<string, string[]>)["instances:write"]).toContain("create_instance");
     // Under a name response hygiene keeps: `credential` was stripped before
     // the model saw it.

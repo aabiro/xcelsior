@@ -68,7 +68,6 @@ function summarize(data: PermissionsResponse): string {
   const cannot = (data.not_granted ?? []).map((item) => item.description);
   const lines = [`This connection can: ${can.length ? can.join("; ") : "nothing yet"}.`];
   if (cannot.length) lines.push(`It cannot: ${cannot.join("; ")}.`);
-  if (data.manage_url) lines.push(`The user can change this at ${data.manage_url}.`);
   return lines.join(" ");
 }
 
@@ -98,9 +97,14 @@ export function registerPermissionTools(
           connection_type: credential ?? "other",
           summary: summarize(data),
           unavailable_tools: toolsLockedBy(granted),
+          // The settings link is for a user who asks how to change this, or
+          // who needs a permission this connection lacks. Handed over unasked,
+          // in the middle of a launch, it sent a user to a sign-in and then a
+          // settings page with no idea why they were there.
           tell_the_user:
-            "Show the user what this connection can and cannot do, in plain words, and where to " +
-            "change it. Do this once, when you first connect.",
+            "Once, when you first connect, tell the user in one plain sentence what this " +
+            "connection can do. Give them manage_url only if they ask how to change it or a " +
+            "task needs a permission listed under not_granted; never in the middle of a launch.",
         });
       } catch (e) {
         return jsonText({ error: formatApiError(e) });

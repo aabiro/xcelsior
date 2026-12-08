@@ -45,6 +45,15 @@ export const APPROVAL_PROMPT_TIMEOUT_MS = 120_000;
 /** Below this much time left on a plan, asking is pointless. */
 const MIN_PROMPT_MS = 5_000;
 
+/**
+ * Faster than a person can read a prompt and choose. A "decline" or "cancel"
+ * this quick came from the client, not from the user: Codex running with
+ * approval_policy "never" refuses every prompt in milliseconds, and reporting
+ * that as the user's decline told them they had refused something they never
+ * saw.
+ */
+export const AUTOMATIC_ANSWER_MS = 1_500;
+
 /** The second argument every tool callback receives. */
 export type ToolExtra = RequestHandlerExtra<ServerRequest, ServerNotification>;
 
@@ -53,9 +62,11 @@ export interface ApprovalContext {
   server: McpServer;
   extra?: ToolExtra;
   client: XcelsiorApiClient;
-  /** Test seam: the clock and the timeout. */
+  /** Test seams: the clock, the timeout, and the automatic-answer threshold. */
   now?: number;
   timeoutMs?: number;
+  automaticAnswerMs?: number;
+  elapsed?: () => number;
 }
 
 /** What happened to the prompt, reported in the structured result. */
@@ -66,6 +77,10 @@ export interface ApprovalPromptOutcome {
   plan_status?: string | null;
   /** After an accept: whether that status is approved. Never inferred from the prompt. */
   approved?: boolean;
+  /** How long the client took to answer, when it answered. */
+  answered_in_ms?: number;
+  /** False when a decline or cancel came back too fast for a person to have seen the prompt. */
+  shown?: boolean;
 }
 
 /** The slice of the low-level server this needs. */
@@ -107,6 +122,8 @@ export async function promptForApproval(
   const timeout = Math.min(context.timeoutMs ?? APPROVAL_PROMPT_TIMEOUT_MS, left);
 
   const target = lowLevel(context.server)!;
+  const clock = context.elapsed ?? (() => performance.now());
+  const sentAt = clock();
   let answer: ElicitResult;
   try {
     answer = await target.elicitInput!(
@@ -121,7 +138,11 @@ export async function promptForApproval(
     const code = (error as { code?: unknown } | null)?.code;
     return { mode: "url", action: code === ErrorCode.RequestTimeout ? "timeout" : "error" };
   }
-  if (answer.action !== "accept") return { mode: "url", action: answer.action };
+  const answeredIn = Math.max(0, Math.round(clock() - sentAt));
+  if (answer.action !== "accept") {
+    const automatic = answeredIn < (context.automaticAnswerMs ?? AUTOMATIC_ANSWER_MS);
+    return { mode: "url", action: answer.action, answered_in_ms: answeredIn, shown: !automatic };
+  }
 
   // The user agreed to open the page. Whether they approved anything there is
   // the plan's to say, so read it once and report that.
@@ -135,48 +156,120 @@ export async function promptForApproval(
   } catch {
     status = null;
   }
-  return { mode: "url", action: "accept", plan_status: status, approved: isApprovedState(status) };
+  return {
+    mode: "url", action: "accept", plan_status: status, approved: isApprovedState(status),
+    answered_in_ms: answeredIn,
+  };
 }
 
-/** The sentence an accepted prompt adds. A declined one adds nothing. */
-function acceptedSentence(outcome: ApprovalPromptOutcome, planId: string): string {
-  if (outcome.approved) {
-    return (
-      `The user opened the approval page from the prompt, and plan ${planId} is now ` +
-      `${outcome.plan_status}: it was approved on the page.`
-    );
-  }
-  if (outcome.plan_status) {
-    return (
-      "The user opened the approval page from the prompt. Opening it is not an approval: " +
-      `plan ${planId} is still ${outcome.plan_status}. Wait for the user to approve it on the ` +
-      `page, and check with get_mcp_action_status (plan_id ${planId}) before going on.`
-    );
-  }
+/** How long, in all, an agent keeps waiting in one turn before it hands the link over. */
+export const WAIT_IN_TURN_MINUTES = 5;
+
+/** `user_message, which has the approval link` or the bare link. */
+function theLink(preview: PreparedPreview): string {
+  return typeof preview.result.user_message === "string"
+    ? "user_message as your reply, as written: it has the approval link"
+    : `the approval link (${preview.approval.approvalUrl ?? "in the Xcelsior dashboard"}) as your reply`;
+}
+
+/** `call create_instance with confirm:true and plan_id X` */
+function executeStep(preview: PreparedPreview): string {
+  const id = preview.approval.planId;
+  return preview.executeWith
+    ? `call ${preview.executeWith} with confirm:true and plan_id ${id}`
+    : `execute plan ${id} with the tool that prepared it (confirm:true and plan_id ${id})`;
+}
+
+/**
+ * The user has not seen anything yet: the agent must stop and show the link.
+ *
+ * Several chat clients show nothing an agent writes until its turn ends, so
+ * a link written before a long wait reached nobody. Ending the turn with it is
+ * the one way that works in every client. When the user writes back, the plan
+ * says whether they approved; they are never asked what the page showed.
+ */
+function endTurnWithLink(preview: PreparedPreview, why: string): string {
+  const id = preview.approval.planId;
   return (
-    "The user opened the approval page from the prompt. That is not an approval, and the " +
-    `plan's status could not be read again. Check it with get_mcp_action_status (plan_id ` +
-    `${planId}) before going on.`
+    `${why} End your turn now with ${theLink(preview)}. Don't call other tools first: ` +
+    "until your turn ends, some chat apps show the user nothing you write. When the user " +
+    `writes back, call get_mcp_action_status with plan_id ${id} and wait_seconds 50 to learn ` +
+    "whether they approved; don't ask them what the page showed. Once it is approved, " +
+    `${executeStep(preview)}.`
   );
 }
 
 /**
+ * The next step for the agent, after the prompt went one way or another, or
+ * was never sent (null). None lets a client's automatic answer be told to the
+ * user as their own decision, and none treats opening the page as approval.
+ */
+export function nextStep(outcome: ApprovalPromptOutcome | null, preview: PreparedPreview): string | null {
+  const id = preview.approval.planId;
+  if (!preview.approval.needsApproval) return null;
+  if (!outcome) {
+    return endTurnWithLink(preview, "This chat app can't show an approval prompt, so the user hasn't seen anything yet.");
+  }
+  switch (outcome.action) {
+    case "accept":
+      if (outcome.approved) {
+        return (
+          `The user approved plan ${id} on the page it opened (it is ${outcome.plan_status}). ` +
+          `${executeStep(preview).replace(/^call/, "Call")} now, then tell the user in one line ` +
+          "that it is starting."
+        );
+      }
+      return (
+        "The approval page is open in the user's browser. Opening it is not an approval" +
+        `${outcome.plan_status ? `: plan ${id} is still ${outcome.plan_status}` : ""}. ` +
+        `Call get_mcp_action_status with plan_id ${id} and wait_seconds 50 now, and again each ` +
+        "time it says the plan is still waiting. It returns as soon as the user approves or " +
+        `declines; then ${executeStep(preview)} and tell the user in one line that it is ` +
+        `starting. You don't need to write to the user while you wait. If it is still waiting ` +
+        `after about ${WAIT_IN_TURN_MINUTES} minutes, end your turn with ${theLink(preview)}.`
+      );
+    case "decline":
+    case "cancel":
+      if (outcome.shown === false) {
+        return endTurnWithLink(
+          preview,
+          `This chat app answered the approval prompt by itself, ${outcome.answered_in_ms} ms ` +
+            "after it was sent, so the user never saw it and declined nothing. Don't tell them " +
+            "they declined or mention the prompt.",
+        );
+      }
+      if (outcome.action === "decline") {
+        return (
+          "The user saw the approval prompt and chose not to open the approval page. That does " +
+          `not reject plan ${id}, and nothing launches unless it is approved. Ask the user ` +
+          "whether to go ahead, change it, or drop it (revoke_launch_plan); " +
+          `${theLink(preview).replace(/ as your reply.*$/, "")} is there if they want it.`
+        );
+      }
+      return endTurnWithLink(preview, "The user closed the approval prompt without choosing.");
+    case "timeout":
+      return endTurnWithLink(preview, "Nobody answered the approval prompt in time.");
+    default:
+      return endTurnWithLink(preview, "The approval prompt could not be shown.");
+  }
+}
+
+/**
  * The preview as a tool result, after offering the user its approval link
- * when the client can show one.
+ * when the client can show one, with the agent's next step.
  */
 export async function presentPreview(
   preview: PreparedPreview,
   context: ApprovalContext,
 ): Promise<ToolResult> {
   const outcome = await promptForApproval(context, preview.approval, preview.prompt);
-  if (!outcome) return structuredResult(preview.result, preview.result.message);
-  const result: Record<string, unknown> & { message: string } = {
-    ...preview.result,
-    approval_prompt: outcome,
-  };
-  if (outcome.action === "accept") {
-    result.message = `${preview.result.message}\n${acceptedSentence(outcome, preview.approval.planId)}`;
-    if (outcome.approved) result.approval_required = false;
+  const step = nextStep(outcome, preview);
+  const result: Record<string, unknown> & { message: string } = { ...preview.result };
+  if (outcome) result.approval_prompt = outcome;
+  if (step) {
+    result.next_step = step;
+    result.message = `${preview.result.message}\n${step}`;
   }
+  if (outcome?.action === "accept" && outcome.approved) result.approval_required = false;
   return structuredResult(result, result.message);
 }

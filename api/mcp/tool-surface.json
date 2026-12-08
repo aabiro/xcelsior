@@ -1032,6 +1032,10 @@
         "plan_id": {
           "type": "string",
           "optional": false
+        },
+        "wait_seconds": {
+          "type": "number",
+          "optional": true
         }
       },
       "hasOutputSchema": true

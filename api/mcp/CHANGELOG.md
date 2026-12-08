@@ -13,7 +13,34 @@ reflected here and version-bumped fails the build.
 
 ## Unreleased
 
+### Changed
+
+- **Approval prompts are honest about who answered.** A decline or cancel that
+  arrives faster than a person can read (1.5 seconds) is the chat client's —
+  Claude Code's VS Code extension and Codex under `approval_policy = "never"`
+  refuse link prompts unseen — and is reported as `shown: false`, never as the
+  user's decision. The prompt itself is the plain question with no plan id.
+- **`create_instance` defaults `image`** to
+  `nvidia/cuda:12.4.1-devel-ubuntu22.04`, which every host has pulled. A plan
+  without an image was approved and then refused on the host.
+- **`get_permissions`** no longer puts the settings link in its summary; it is
+  for a user who asks how to change permissions, or who needs one.
+- **Prompt-capable sessions** no longer run out: at the per-user cap the least
+  recently used idle session gives way to the new one, instead of the new one
+  being refused for up to 30 minutes.
+
 ### Added
+
+- **`get_mcp_action_status` `wait_seconds`** (optional, 0 to 50, default 0).
+  While the plan waits for the user's approval, the call keeps reading it and
+  returns as soon as it is approved, declined or expired, with progress
+  notifications while it waits. Its `message` says what to do next for each
+  state, so an agent never has to ask the user what the approval page showed.
+- **`user_message`** on launch previews (`create_instance`, `run_training_job`,
+  `schedule_under_budget`): the question the user reads, as written — the
+  hardware, the time, the most it costs, and a link titled with what it
+  approves. `next_step` says whether to wait for the approval (the prompt
+  reached the user) or to end the turn with `user_message` (it did not).
 
 - **`get_instance_budget`** (2.0.0). Reads an instance's spending limit through
   `GET /api/v1/instances/{job_id}/spend-cap`: the limit it launched with,

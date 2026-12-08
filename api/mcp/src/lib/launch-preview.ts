@@ -41,6 +41,91 @@ export interface PreparedPreview {
   approval: PlanApproval;
   /** What an approval request shown in the client says. */
   prompt: string;
+  /**
+   * The tool that executes the plan once it is approved, when one tool does.
+   * `presentPreview` names it in the next step it gives the agent.
+   */
+  executeWith?: string;
+}
+
+/** What the person asked to launch, as the tool received it. */
+export interface LaunchRequest {
+  gpuModel?: unknown;
+  numGpus?: unknown;
+  image?: unknown;
+}
+
+/** The image every catalog worker has pulled: Ubuntu 22.04 with CUDA 12.4. */
+export const DEFAULT_IMAGE = "nvidia/cuda:12.4.1-devel-ubuntu22.04";
+
+/**
+ * `Ubuntu 22.04 with CUDA 12.4` for an NVIDIA CUDA image, else the image's
+ * name. Null when there is none.
+ */
+export function imagePhrase(image: unknown): string | null {
+  if (typeof image !== "string" || !image.trim()) return null;
+  const cuda = /^(?:docker\.io\/)?nvidia\/cuda:(\d+\.\d+)(?:\.\d+)?-[a-z]+-ubuntu(\d+\.\d+)$/.exec(image.trim());
+  return cuda ? `Ubuntu ${cuda[2]} with CUDA ${cuda[1]}` : image.trim();
+}
+
+/** `1 × RTX 2060`, `2 × GPUs`, or `a GPU`. */
+function hardwarePhrase(request: LaunchRequest): string {
+  const count = numberOrNull(request.numGpus) ?? 1;
+  const model = typeof request.gpuModel === "string" && request.gpuModel.trim()
+    ? request.gpuModel.trim()
+    : null;
+  if (model) return `${count} × ${model}`;
+  return count === 1 ? "a GPU" : `${count} GPUs`;
+}
+
+/** `until 05:03 UTC (in about 1 hour)` */
+function untilPhrase(approval: PlanApproval): string {
+  if (!approval.expiry) return "";
+  const { stamp, relative } = approval.expiry;
+  return `until ${stamp}${relative ? ` (${relative})` : ""}`;
+}
+
+/**
+ * What the user reads: the question, what it costs, and a link titled with
+ * what it approves. The agent sends it as written, so it never depends on an
+ * agent summarizing a list of facts, and it never carries the plan's id.
+ *
+ * Null when no person has to approve, or the server did not confirm a limit
+ * (the user must not be told a price nobody enforces).
+ */
+function launchUserMessage(approval: PlanApproval, cap: SpendCapFacts, request: LaunchRequest): string | null {
+  if (!approval.needsApproval || !approval.approvalUrl || cap.limitMicros === null) return null;
+  const hardware = hardwarePhrase(request);
+  const image = imagePhrase(request.image);
+  const duration = cap.minutes === null ? null : formatDuration(cap.minutes);
+  const rate = cap.hourlyMicros ? `${formatCad(cap.hourlyMicros)}/hour` : null;
+  const ask =
+    `May I start ${hardware}${image ? ` (${image})` : ""}` +
+    `${duration ? ` for up to ${duration}` : ""}? ` +
+    `${rate ? `At ${rate} it costs` : "It costs"} at most ${formatCad(cap.limitMicros)}, ` +
+    "and it stops itself at that limit. Nothing runs until you approve it.";
+  const title =
+    `Approve ${hardware}${duration ? ` · ${duration}` : ""} · up to ${formatCad(cap.limitMicros)}`;
+  const until = untilPhrase(approval);
+  return `${ask}\n\n[${title}](${approval.approvalUrl})${until ? `\nThe link works ${until}.` : ""}`;
+}
+
+/** The prompt a client shows: the same question, short, with no ids. */
+function launchPrompt(approval: PlanApproval, cap: SpendCapFacts, request: LaunchRequest): string {
+  const hardware = hardwarePhrase(request);
+  const image = imagePhrase(request.image);
+  const duration = cap.minutes === null ? null : formatDuration(cap.minutes);
+  const rate = cap.hourlyMicros ? ` at ${formatCad(cap.hourlyMicros)}/hour` : "";
+  const limit = cap.limitMicros === null
+    ? ""
+    : `, at most ${formatCad(cap.limitMicros)}${rate}. It stops itself at that limit`;
+  const until = untilPhrase(approval);
+  return (
+    `Approve on Xcelsior: ${hardware}${image ? ` (${image})` : ""}` +
+    `${duration ? ` for up to ${duration}` : ""}${limit}. ` +
+    "This opens the plan in your browser, where you approve or decline it." +
+    `${until ? ` The link works ${until}.` : ""}`
+  );
 }
 
 function capitalized(text: string): string {
@@ -181,7 +266,11 @@ function limitFacts(cap: SpendCapFacts, which = "the spending limit"): string[] 
  *
  * `tool` is the tool that executes the plan once it is approved.
  */
-export function describeLaunchPreview(plan: Record<string, unknown>, tool: string): PreparedPreview {
+export function describeLaunchPreview(
+  plan: Record<string, unknown>,
+  tool: string,
+  request: LaunchRequest = {},
+): PreparedPreview {
   const approval = planApproval(plan);
   const cap = spendCapFacts(plan);
   const id = approval.planId;
@@ -201,23 +290,30 @@ export function describeLaunchPreview(plan: Record<string, unknown>, tool: strin
   }
   lines.push(...approval.lines);
 
-  const tell = tellTheUser(limitFacts(cap), approval);
-  lines.push(
-    approval.needsApproval
-      ? `${tell}Then watch the plan with get_mcp_action_status (plan_id ${id}); once it is ` +
-          `approved, call ${tool} with confirm:true and plan_id ${id}.`
-      : `${tell}Then call ${tool} with confirm:true and plan_id ${id} to launch; ` +
-          "get_mcp_action_status shows the plan's state.",
-  );
+  const userMessage = launchUserMessage(approval, cap, request);
+  if (userMessage) {
+    // The next step (wait for the approval, or end the turn with this
+    // message) depends on whether the client showed the prompt, so
+    // presentPreview adds it.
+    lines.push(
+      "Tell the user with user_message, as written: it asks for their approval and says the " +
+        `spending limit (${formatCad(cap.limitMicros!)})` +
+        `${cap.minutes !== null ? `, about how long it lasts (${formatDuration(cap.minutes)})` : ""}` +
+        `${approval.expiry ? ` and when the approval expires (${approval.expiry.stamp})` : ""}, ` +
+        "with the approval link.",
+    );
+  } else {
+    const tell = tellTheUser(limitFacts(cap), approval);
+    lines.push(
+      approval.needsApproval
+        ? `${tell}Then watch the plan with get_mcp_action_status (plan_id ${id}); once it is ` +
+            `approved, call ${tool} with confirm:true and plan_id ${id}.`
+        : `${tell}Then call ${tool} with confirm:true and plan_id ${id} to launch; ` +
+            "get_mcp_action_status shows the plan's state.",
+    );
+  }
 
   const message = lines.join("\n");
-  const prompt =
-    `Approve launch plan ${id} in Xcelsior.` +
-    (cap.limitMicros !== null
-      ? ` Spending limit: ${limitPhrase(cap)}. The instance stops itself at the limit. ` +
-        GPU_TIME_ONLY
-      : "") +
-    expirySentence(approval);
   return {
     result: {
       ...plan,
@@ -225,10 +321,12 @@ export function describeLaunchPreview(plan: Record<string, unknown>, tool: strin
       approval_required: approval.needsApproval,
       approval_url: approval.approvalUrl,
       spending_limit: spendingLimit(cap),
+      ...(userMessage ? { user_message: userMessage } : {}),
       message,
     },
     approval,
-    prompt,
+    prompt: launchPrompt(approval, cap, request),
+    ...(userMessage ? { executeWith: tool } : {}),
   };
 }
 
