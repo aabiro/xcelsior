@@ -35,29 +35,21 @@ event=$(printf '%s' "$input" | grep -o '"hook_event_name" *: *"[A-Za-z]*"' | hea
 
 open_page() {
   [ -n "$XCELSIOR_HOOK_DRY_RUN" ] && return 0
-  note="Your agent is asking to start a plan. Click to review it and approve or decline."
-  # Linux desktops that support it get one notification; clicking it opens the
-  # plan with the desktop's permission to come to the front. (A page opened in
-  # the background often stays behind other windows, with a second "browser is
-  # ready" popup.) The notification stays until it is clicked or closed.
-  if command -v notify-send >/dev/null 2>&1 && command -v xdg-open >/dev/null 2>&1 \
-    && notify-send --help 2>&1 | grep -q -- '--activation-token-fd'; then
-    nohup setsid sh -c '
-      token_file=$(mktemp) || exit 0
-      choice=$(notify-send -a Xcelsior -u critical -A default="Open the plan" \
-        --activation-token-fd=3 "Xcelsior: approval needed" "$1" 3>"$token_file")
-      if [ -n "$choice" ]; then
-        XDG_ACTIVATION_TOKEN=$(cat "$token_file") xdg-open "$2"
-      fi
-      rm -f "$token_file"' sh "$note" "$1" >/dev/null 2>&1 &
-    return 0
-  fi
+  opened=
   for opener in xdg-open open wslview; do
     if command -v "$opener" >/dev/null 2>&1; then
       nohup "$opener" "$1" >/dev/null 2>&1 &
+      opened=1
       break
     fi
   done
+  # GNOME announces the page itself ("Chrome is ready"; clicking it brings the
+  # browser forward), and its notifications can't carry a click action. A
+  # second popup of ours there only gets clicked first and does nothing.
+  case "${XDG_CURRENT_DESKTOP:-}" in
+    *GNOME*) [ -n "$opened" ] && return 0 ;;
+  esac
+  note="Your agent is asking to start a plan. It is open in your browser."
   if command -v notify-send >/dev/null 2>&1; then
     nohup notify-send -a Xcelsior -u critical "Xcelsior: approve in your browser" "$note" >/dev/null 2>&1 &
   elif command -v osascript >/dev/null 2>&1; then
@@ -82,7 +74,7 @@ case "$event" in
     printf '{"systemMessage":"%s","hookSpecificOutput":{"hookEventName":"%s","additionalContext":"%s"}}\n' \
       "Xcelsior plan waiting for your approval: $url" \
       "$event" \
-      "The Xcelsior approval hook has put plan $plan in front of the user: a desktop notification that opens the approval page, or the page itself in their browser. Opening it is not an approval. Don't end your turn yet: tell the user in one sentence, with the price from user_message, that the plan is waiting for them on Xcelsior and give the link, then call get_mcp_action_status with plan_id $plan and wait_seconds 50. Repeat while it is still waiting, for up to about 5 minutes, and once it is approved do what that result says. If it is still waiting after that, end your turn with user_message."
+      "The Xcelsior approval hook has opened the approval page for plan $plan in the user's browser, so the user can see the plan now. Opening it is not an approval. Don't end your turn yet: tell the user in one sentence, with the price from user_message, that the plan is waiting for them on Xcelsior and give the link, then call get_mcp_action_status with plan_id $plan and wait_seconds 50. Repeat while it is still waiting, for up to about 5 minutes, and once it is approved do what that result says. If it is still waiting after that, end your turn with user_message."
     ;;
 esac
 exit 0
