@@ -456,6 +456,21 @@ def _provider_intro_fee_status(provider_id: str, user: dict) -> dict:
     ids = {provider_id, str(user.get("user_id") or ""), str(user.get("email") or "")}
     ids.discard("")
     try:
+        # The provider's own hosts too: the balance accrual keys the window
+        # by them (billing/provider_payouts.py), so the banner and the split
+        # agree on whose listing it is.
+        from db import _get_pg_pool
+
+        with _get_pg_pool().connection() as conn:
+            ids |= {
+                str(row[0])
+                for row in conn.execute(
+                    "SELECT host_id FROM hosts WHERE provider_id = %s", (provider_id,)
+                ).fetchall()
+            }
+    except Exception:
+        pass
+    try:
         mine = [
             l
             for l in load_marketplace()

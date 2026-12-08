@@ -14,6 +14,9 @@ TASK_SERVICES = {
     "provider_settlement_daily": "billing",
     "wise_payout_cycle": "billing",  # transfers for approved payouts; reads state back
     "wise_payout_batch": "billing",  # queued Wise settlements into pending payouts
+    # Locks jobs and reads hosts and provider_accounts to accrue balances.
+    "provider_payout_cycle": "api",
+    "provider_auto_withdraw": "api",  # reads provider_accounts, writes withdrawals
     "billing_meter_reconcile": "api",  # enforcing repair can write meters
     "job_reconciliation_recovery": "reconciler",
     "audit_checkpoint": "projector",

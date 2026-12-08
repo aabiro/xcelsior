@@ -235,6 +235,10 @@
     "class": "internal",
     "notes": "platform admin console; operator surface, not the tool surface"
   },
+  "GET /api/admin/held-earnings": {
+    "class": "internal",
+    "notes": "platform admin payout console; _require_payout_admin enforces _person_present and refuses machine, agent and connector credentials by design"
+  },
   "GET /api/admin/hosts/{host_id}/agent-tokens": {
     "class": "internal",
     "notes": "platform admin console; operator surface, not the tool surface"
@@ -294,6 +298,10 @@
   "GET /api/admin/wise/status": {
     "class": "internal",
     "notes": "platform admin payout console; _require_wise_admin enforces _person_present and refuses machine, agent and connector credentials by design"
+  },
+  "GET /api/admin/withdrawals": {
+    "class": "internal",
+    "notes": "platform admin payout console; _require_payout_admin enforces _person_present and refuses machine, agent and connector credentials by design"
   },
   "GET /api/agent-keys": {
     "class": "internal",
@@ -683,6 +691,10 @@
     "class": "covered",
     "notes": "get_provider_account. Onboarding state and payout readiness for the provider persona."
   },
+  "GET /api/providers/{provider_id}/balance": {
+    "class": "gap",
+    "notes": "A provider's balance, minimum, methods, open withdrawal and history. Read-only under providers:read; no tool reads it yet."
+  },
   "GET /api/providers/{provider_id}/earnings": {
     "class": "covered",
     "notes": "get_provider_earnings. Earned vs paid vs pending; moves no money."
@@ -694,6 +706,10 @@
   "GET /api/providers/{provider_id}/wise": {
     "class": "covered",
     "notes": "get_wise_status. Wise recipient id and fingerprint are not returned; only the masked hint, cool-off state, queued earnings and latest batch payout."
+  },
+  "GET /api/providers/{provider_id}/withdrawals/{withdrawal_id}/statement": {
+    "class": "gap",
+    "notes": "What one withdrawal paid for, job by job. Read-only under providers:read; no tool reads it yet."
   },
   "GET /api/receipt-pages": {
     "class": "gap",
@@ -1311,6 +1327,10 @@
     "class": "internal",
     "notes": "issues or revokes credentials (agent keys, API keys, OAuth clients, Quick Connect). A tool that mints its own credential can widen its own scopes"
   },
+  "PATCH /api/providers/{provider_id}/payout-settings": {
+    "class": "internal",
+    "notes": "Deliberately not a tool. Where withdrawals go and the weekly automatic withdrawal require a human at a first-party session (_person_present)."
+  },
   "PATCH /api/teams/active": {
     "class": "internal",
     "notes": "team and member administration, an account-console surface; no P0-P7 journey creates a team or changes a membership"
@@ -1507,6 +1527,10 @@
     "class": "internal",
     "notes": "platform admin console; operator surface, not the tool surface"
   },
+  "POST /api/admin/held-earnings/{job_id}/{decision}": {
+    "class": "internal",
+    "notes": "platform admin payout console; _require_payout_admin enforces _person_present and refuses machine, agent and connector credentials by design"
+  },
   "POST /api/admin/hosts/{host_id}/admission-decisions": {
     "class": "internal",
     "notes": "host admission handshake between platform and worker"
@@ -1526,6 +1550,10 @@
   "POST /api/admin/ops/alerts/{alert_id}/triage": {
     "class": "internal",
     "notes": "platform admin console; operator surface, not the tool surface"
+  },
+  "POST /api/admin/providers/{provider_id}/deductions": {
+    "class": "internal",
+    "notes": "platform admin payout console; _require_payout_admin enforces _person_present and refuses machine, agent and connector credentials by design"
   },
   "POST /api/admin/reconciler/findings/{finding_id}/dismiss": {
     "class": "internal",
@@ -1594,6 +1622,14 @@
   "POST /api/admin/wise/providers/{provider_id}/recipient": {
     "class": "internal",
     "notes": "platform admin destination binding; _require_wise_admin enforces _person_present so no agent can redirect where a provider is paid"
+  },
+  "POST /api/admin/withdrawals/{withdrawal_id}/approve": {
+    "class": "internal",
+    "notes": "platform admin withdrawal approval; _require_payout_admin enforces _person_present so no agent, API key or connector token can approve a withdrawal"
+  },
+  "POST /api/admin/withdrawals/{withdrawal_id}/reject": {
+    "class": "internal",
+    "notes": "platform admin payout console; _require_payout_admin enforces _person_present and refuses machine, agent and connector credentials by design"
   },
   "POST /api/ai/analytics": {
     "class": "internal",
@@ -1994,6 +2030,14 @@
   "POST /api/providers/{provider_id}/wise/recipient": {
     "class": "internal",
     "notes": "Deliberately not a tool. Setting a payout destination requires a human at a first-party session (_person_present) and starts a cool-off."
+  },
+  "POST /api/providers/{provider_id}/withdrawals": {
+    "class": "internal",
+    "notes": "Deliberately not a tool. Moving money requires a human at a first-party session (_person_present); no route takes an amount."
+  },
+  "POST /api/providers/{provider_id}/withdrawals/{withdrawal_id}/cancel": {
+    "class": "internal",
+    "notes": "Deliberately not a tool. Cancelling a held withdrawal requires a human at a first-party session (_person_present)."
   },
   "POST /api/reputation/me/claim": {
     "class": "covered",
@@ -2530,6 +2574,10 @@
   "PUT /alerts/config": {
     "class": "internal",
     "notes": "operator configuration — alert thresholds, the NFS mount, API token minting. Admin console, not the tool surface. The two alert paths are aliases of one handler"
+  },
+  "PUT /api/admin/providers/{provider_id}/payout-minimum": {
+    "class": "internal",
+    "notes": "platform admin payout console; _require_payout_admin enforces _person_present and refuses machine, agent and connector credentials by design"
   },
   "PUT /api/alerts/config": {
     "class": "internal",

@@ -2029,6 +2029,26 @@ export interface components {
             /** Amount Cad */
             amount_cad: number;
         };
+        /** DeductionRequest */
+        DeductionRequest: {
+            /** Amount Cad */
+            amount_cad: string;
+            /**
+             * Reason
+             * @enum {string}
+             */
+            reason: "dispute" | "host_fault_refund" | "correction";
+            /**
+             * Job Id
+             * @default
+             */
+            job_id: string;
+            /**
+             * Note
+             * @default
+             */
+            note: string;
+        };
         /** DepositRequest */
         DepositRequest: {
             /** Amount Cad */
@@ -2743,6 +2763,11 @@ export interface components {
             /** Code */
             code: string;
         };
+        /** MinimumRequest */
+        MinimumRequest: {
+            /** Minimum Cad */
+            minimum_cad?: string | null;
+        };
         /**
          * MiningAlert
          * @description A worker's word on resource abuse.
@@ -2963,6 +2988,13 @@ export interface components {
              * @default Compute credits
              */
             description: string;
+        };
+        /** PayoutSettingsRequest */
+        PayoutSettingsRequest: {
+            /** Auto Withdraw */
+            auto_withdraw?: boolean | null;
+            /** Payout Method */
+            payout_method?: ("" | "stripe" | "wise") | null;
         };
         /** PipelineIn */
         PipelineIn: {
@@ -3300,6 +3332,14 @@ export interface components {
              * @default false
              */
             accepted_seller_terms: boolean;
+        };
+        /** ReasonRequest */
+        ReasonRequest: {
+            /**
+             * Reason
+             * @default
+             */
+            reason: string;
         };
         /** ReceiptSharePayload */
         ReceiptSharePayload: {
@@ -4239,6 +4279,14 @@ export interface components {
              * @default false
              */
             confirm_no_transfer: boolean;
+        };
+        /** WithdrawRequest */
+        WithdrawRequest: {
+            /**
+             * Method
+             * @enum {string}
+             */
+            method: "stripe" | "wise";
         };
         /** WorkerExitedBody */
         WorkerExitedBody: {

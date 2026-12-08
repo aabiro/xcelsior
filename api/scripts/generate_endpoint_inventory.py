@@ -84,6 +84,8 @@ _AUTH_CALLS = (
     # Wise payout console: a platform admin at a first-party session (403
     # for any machine, agent or connector credential).
     "_require_wise_admin",
+    # Provider payouts console (routes/payouts.py): the same rule as Wise.
+    "_require_payout_admin",
     "_prepare_authorization",
     "_refuse_undelegatable_scopes",
     "_authorize_instance_mutation",

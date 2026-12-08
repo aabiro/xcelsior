@@ -26,6 +26,7 @@ import {
 } from "@/lib/recharts";
 import { PayPalConnectCard, type PayPalProviderState } from "@/components/providers/paypal-connect-card";
 import { WisePayoutCard } from "@/components/providers/wise-payout-card";
+import { BalanceCard } from "@/components/providers/balance-card";
 import { StripeConnectEmbedded } from "@/components/providers/stripe-connect-embedded";
 
 /**
@@ -262,7 +263,11 @@ export default function EarningsPage() {
     }, [])
     .slice(-30);
 
-  const netEarnings = (earnings?.total_earned_cad ?? 0) - (earnings?.total_platform_cad ?? 0) - (earnings?.total_tax_cad ?? 0);
+  // `total_earned_cad` is the providers' share, already after the platform
+  // fee, so it is the net. What renters paid is that plus the fee. (This
+  // used to subtract the fee and the renter's GST/HST from the share again.)
+  const netEarnings = earnings?.total_earned_cad ?? 0;
+  const grossEarnings = netEarnings + (earnings?.total_platform_cad ?? 0);
 
   const statusColor: Record<string, string> = {
     active: "text-emerald",
@@ -303,11 +308,13 @@ export default function EarningsPage() {
         </div>
       ) : (
         <>
+          {(provider || providerId) && <BalanceCard providerId={providerId || customerId} />}
+
           {/* Stat Cards */}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <StatCard
               label={t("dash.earnings.total_earned")}
-              value={`$${(earnings?.total_earned_cad ?? 0).toFixed(2)}`}
+              value={`$${grossEarnings.toFixed(2)}`}
               icon={DollarSign}
               glow="cyan"
             />
@@ -717,12 +724,20 @@ export default function EarningsPage() {
                               className={
                                 p.payment_rail === "paypal"
                                   ? "border-[#009cde]/30 text-[#009cde] bg-[#009cde]/5 text-[10px]"
-                                  : "border-[#635BFF]/30 text-[#635BFF] bg-[#635BFF]/5 text-[10px]"
+                                  : p.payment_rail === "balance"
+                                    ? "border-emerald/30 text-emerald bg-emerald/5 text-[10px]"
+                                    : p.payment_rail === "wise"
+                                      ? "border-[#163300]/30 text-[#163300] dark:text-[#9FE870] bg-[#9FE870]/10 text-[10px]"
+                                      : "border-[#635BFF]/30 text-[#635BFF] bg-[#635BFF]/5 text-[10px]"
                               }
                             >
                               {p.payment_rail === "paypal"
                                 ? t("dash.earnings.rail_paypal")
-                                : t("dash.earnings.rail_stripe")}
+                                : p.payment_rail === "balance"
+                                  ? "Balance"
+                                  : p.payment_rail === "wise"
+                                    ? "Wise"
+                                    : t("dash.earnings.rail_stripe")}
                             </Badge>
                           </td>
                           <td className="py-2.5 pr-4 font-mono">${p.total_cad.toFixed(2)}</td>

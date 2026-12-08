@@ -90,6 +90,9 @@ SAMPLERS: dict[str, dict] = {
     "/blog/[slug]": {"links_on": "/blog"},
     "/receipts/[slug]": {"links_on": "/receipts", "or_api": "/api/receipt-pages", "ids": "slug"},
     "/onboarding/[[...step]]": {"paths": ["/onboarding"]},
+    # A withdrawal's statement, linked from the balance card. The monitor's
+    # customer is no provider, so it usually has none to open.
+    "/dashboard/earnings/statements/[id]": {"links_on": "/dashboard/earnings"},
     "/dashboard/hosts/[id]": {"api": "/hosts", "ids": "host_id"},
     "/dashboard/inference/[id]": {"api": "/api/v2/inference/endpoints", "ids": "endpoint_id"},
     "/dashboard/instances/[id]": {"api": "/instances", "ids": "job_id"},

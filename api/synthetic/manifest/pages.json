@@ -85,6 +85,13 @@
    "kind": "dashboard"
   },
   {
+   "path": "/dashboard/earnings/statements/[id]",
+   "kind": "dashboard",
+   "sample": {
+    "links_on": "/dashboard/earnings"
+   }
+  },
+  {
    "path": "/dashboard/events",
    "kind": "dashboard"
   },

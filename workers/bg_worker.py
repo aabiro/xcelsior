@@ -134,6 +134,34 @@ def main():
 
     register_task("wise_payout_batch", _wise_payout_batch, 86_400)
 
+    # 1a-i4. Provider balances (billing/provider_payouts.py): accrue each
+    # billed job's share to its provider's balance, release withdrawals whose
+    # first-withdrawal hold has passed, pay released Stripe withdrawals, and
+    # mark Wise withdrawals paid once Wise has paid them.
+    def _provider_payout_cycle():
+        import provider_payouts
+
+        result = provider_payouts.run_cycle()
+        if result.get("released") or result.get("stripe") or result.get("wise_paid"):
+            __import__("logging").getLogger("xcelsior.bg_worker").info(
+                "provider payout cycle: %s", result
+            )
+
+    register_task("provider_payout_cycle", _provider_payout_cycle, 600)
+
+    # Weekly automatic withdrawals for providers who turned them on. Hourly,
+    # acting only on Mondays (UTC) and at most once a week per provider.
+    def _provider_auto_withdraw():
+        import provider_payouts
+
+        result = provider_payouts.auto_withdraw_cycle()
+        if result.get("requested"):
+            __import__("logging").getLogger("xcelsior.bg_worker").info(
+                "automatic withdrawals: %s", result
+            )
+
+    register_task("provider_auto_withdraw", _provider_auto_withdraw, 3600)
+
     # 1a-ii. Billing controller (§12.4, Track B B3.3): surface meter invariants
     # — a ran attempt with no meter (billing leak) or an orphaned open meter.
     # Report-only by default; enforcing billing_missing_meter is opt-in via

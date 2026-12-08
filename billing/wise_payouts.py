@@ -938,7 +938,7 @@ def _batch_one_provider(conn, provider_id: str) -> tuple[int | None, str]:
 
     rows = conn.execute(
         """
-        SELECT id, provider_share_micros, currency
+        SELECT id, provider_share_micros, currency, withdrawal_id
           FROM payout_splits
          WHERE provider_id = %s
            AND payment_rail = 'wise'
@@ -954,6 +954,7 @@ def _batch_one_provider(conn, provider_id: str) -> tuple[int | None, str]:
     cap = max_payout_micros()
     chosen: list[int] = []
     total = 0
+    requested = False
     for row in rows:
         if str(row["currency"]).upper() != "CAD":
             continue
@@ -962,9 +963,12 @@ def _batch_one_provider(conn, provider_id: str) -> tuple[int | None, str]:
             break
         chosen.append(int(row["id"]))
         total += share
+        requested = requested or row.get("withdrawal_id") is not None
     if not chosen:
         return None, "over_cap" if rows else "nothing_queued"
-    if total < min_payout_micros():
+    if total < min_payout_micros() and not requested:
+        # A provider's withdrawal already passed the balance minimum
+        # (billing/provider_payouts.py), which an admin may set lower.
         return None, "below_minimum"
 
     payout = conn.execute(

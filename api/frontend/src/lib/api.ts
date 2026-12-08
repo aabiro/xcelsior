@@ -1544,6 +1544,188 @@ export interface ProviderWiseStatus {
   } | null;
 }
 
+// ── Provider balance and withdrawals (billing/provider_payouts.py) ──
+
+export type PayoutMethod = "stripe" | "wise";
+
+export interface ProviderWithdrawal {
+  id: number;
+  provider_id: string;
+  rail: PayoutMethod;
+  currency: string;
+  amount_micros: number;
+  amount_cad: number;
+  earnings_micros: number;
+  adjustments_micros: number;
+  split_count: number;
+  /** held: first-withdrawal wait; review: an admin checks it; processing: money moving. */
+  status: "held" | "review" | "processing" | "paid" | "cancelled";
+  hold_until: string | null;
+  review_reason: string;
+  requested_by: string;
+  approved_by: string;
+  approved_at: string | null;
+  stripe_transfer_id: string | null;
+  error: string;
+  created_at: string;
+  updated_at: string;
+  paid_at: string | null;
+}
+
+export interface BalanceEarning {
+  job_id: string;
+  earned_at: string;
+  charged_micros: number;
+  platform_fee_micros: number;
+  earnings_micros: number;
+  held: boolean;
+  held_reason: string;
+}
+
+export interface ProviderBalance {
+  currency: string;
+  available_micros: number;
+  available_cad: number;
+  earnings_micros: number;
+  deductions_micros: number;
+  jobs: number;
+  held_micros: number;
+  held_cad: number;
+  held_jobs: number;
+  lifetime_micros: number;
+  paid_micros: number;
+  minimum_micros: number;
+  minimum_cad: number;
+  can_withdraw: boolean;
+  auto_withdraw: boolean;
+  payout_method: "" | PayoutMethod;
+  methods: Record<PayoutMethod, { ready: boolean; note: string }>;
+  open_withdrawal: ProviderWithdrawal | null;
+  withdrawals: ProviderWithdrawal[];
+  earnings?: BalanceEarning[];
+}
+
+export interface WithdrawalStatement {
+  withdrawal: ProviderWithdrawal;
+  provider: {
+    provider_id: string;
+    legal_name: string;
+    email: string;
+    province: string;
+    gst_hst_number: string;
+  };
+  jobs: {
+    job_id: string;
+    job_name: string;
+    host_id: string | null;
+    earned_at: string;
+    charged_micros: number;
+    platform_fee_micros: number;
+    platform_fee_pct: number;
+    earnings_micros: number;
+  }[];
+  deductions: {
+    amount_micros: number;
+    reason: string;
+    job_id: string | null;
+    note: string;
+    created_at: string;
+  }[];
+  totals: {
+    charged_micros: number;
+    platform_fee_micros: number;
+    earnings_micros: number;
+    deductions_micros: number;
+    paid_micros: number;
+  };
+  method: PayoutMethod;
+  reference: string;
+}
+
+export async function fetchProviderBalance(providerId: string) {
+  return apiFetch<{ ok: boolean; balance: ProviderBalance }>(
+    `/api/providers/${encodeURIComponent(providerId)}/balance`,
+  );
+}
+
+export async function updatePayoutSettings(
+  providerId: string,
+  body: { auto_withdraw?: boolean; payout_method?: "" | PayoutMethod },
+) {
+  return apiFetch<{ ok: boolean; balance: ProviderBalance }>(
+    `/api/providers/${encodeURIComponent(providerId)}/payout-settings`,
+    { method: "PATCH", body: JSON.stringify(body) },
+  );
+}
+
+export async function requestWithdrawal(providerId: string, method: PayoutMethod) {
+  return apiFetch<{ ok: boolean; withdrawal: ProviderWithdrawal }>(
+    `/api/providers/${encodeURIComponent(providerId)}/withdrawals`,
+    { method: "POST", body: JSON.stringify({ method }) },
+  );
+}
+
+export async function cancelWithdrawal(providerId: string, withdrawalId: number) {
+  return apiFetch<{ ok: boolean; withdrawal: ProviderWithdrawal }>(
+    `/api/providers/${encodeURIComponent(providerId)}/withdrawals/${withdrawalId}/cancel`,
+    { method: "POST" },
+  );
+}
+
+export async function fetchWithdrawalStatement(providerId: string, withdrawalId: number) {
+  return apiFetch<{ ok: boolean; statement: WithdrawalStatement }>(
+    `/api/providers/${encodeURIComponent(providerId)}/withdrawals/${withdrawalId}/statement`,
+  );
+}
+
+export interface HeldEarning {
+  job_id: string;
+  provider_id: string;
+  customer_id: string;
+  earnings_micros: number;
+  charged_micros: number;
+  /** Whose fault the job's failure was, as far as the platform could tell. */
+  fault: "host" | "unknown" | string;
+  created_at: string;
+}
+
+export async function fetchAdminWithdrawals(status?: ProviderWithdrawal["status"]) {
+  const query = status ? `?status=${encodeURIComponent(status)}` : "";
+  return apiFetch<{ ok: boolean; withdrawals: ProviderWithdrawal[] }>(`/api/admin/withdrawals${query}`);
+}
+
+export async function approveWithdrawal(withdrawalId: number) {
+  return apiFetch<{ ok: boolean; withdrawal: ProviderWithdrawal }>(
+    `/api/admin/withdrawals/${withdrawalId}/approve`,
+    { method: "POST" },
+  );
+}
+
+export async function rejectWithdrawal(withdrawalId: number, reason: string) {
+  return apiFetch<{ ok: boolean; withdrawal: ProviderWithdrawal }>(
+    `/api/admin/withdrawals/${withdrawalId}/reject`,
+    { method: "POST", body: JSON.stringify({ reason }) },
+  );
+}
+
+export async function fetchAdminHeldEarnings() {
+  return apiFetch<{ ok: boolean; held: HeldEarning[] }>("/api/admin/held-earnings");
+}
+
+export async function resolveHeldEarning(jobId: string, decision: "pay" | "forfeit") {
+  return apiFetch<{ ok: boolean; rows: number }>(
+    `/api/admin/held-earnings/${encodeURIComponent(jobId)}/${decision}`,
+    { method: "POST" },
+  );
+}
+
+export async function setProviderPayoutMinimum(providerId: string, minimumCad: string | null) {
+  return apiFetch<{ ok: boolean; balance: ProviderBalance }>(
+    `/api/admin/providers/${encodeURIComponent(providerId)}/payout-minimum`,
+    { method: "PUT", body: JSON.stringify({ minimum_cad: minimumCad }) },
+  );
+}
+
 export async function fetchWiseProvider(providerId: string) {
   return apiFetch<{ ok: boolean; wise: ProviderWiseStatus }>(
     `/api/providers/${encodeURIComponent(providerId)}/wise`,

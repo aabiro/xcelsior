@@ -5,7 +5,7 @@
 # - Stripe Connect for provider onboarding (identity, bank, tax)
 # - Credit-first billing: users deposit CAD, providers withdraw
 # - Automated GST/HST collection per province
-# - Platform commission split (default 10-15%)
+# - Platform commission split (15%: the host keeps 85%)
 # - Provider incorporation verification
 #
 # Requires XCELSIOR_STRIPE_SECRET_KEY to be set with a valid Stripe key.
@@ -1510,13 +1510,19 @@ class StripeConnectManager:
         return {"settled": settled, "failed": failed, "skipped": skipped}
 
     def get_provider_payouts(self, provider_id: str, limit: int = 50) -> list[dict]:
-        """Get payout history for a provider."""
+        """A provider's per-job earnings, newest first, in the public shape.
+
+        The table keeps money in micros only (087, 100); the earnings page
+        reads ``total_cad`` and friends, which ``settlement_response`` adds.
+        Raw rows made the page call ``toFixed`` on undefined once any row
+        existed, which the balance accrual (180) made the normal case.
+        """
         with self._conn() as conn:
             rows = conn.execute(
                 "SELECT * FROM payout_splits WHERE provider_id=%s ORDER BY created_at DESC LIMIT %s",
                 (provider_id, limit),
             ).fetchall()
-            return [dict(r) for r in rows]
+            return [settlement_response(dict(r)) for r in rows]
 
     def get_provider_earnings(self, provider_id: str) -> dict:
         """Get aggregate earnings for a provider."""
