@@ -13,7 +13,7 @@ import { errorMessage } from "@/lib/api-errors";
 /**
  * What a platform admin decides about provider payouts: withdrawals held for
  * review, shares held until someone decides (a failed job's fault, a provider
- * renting their own machine), and
+ * renting their own machine, a renter paying with free credit), and
  * one provider's own withdrawal minimum (to test a real withdrawal with a
  * small balance). See billing/provider_payouts.py.
  */
@@ -22,6 +22,8 @@ const FAULT_TEXT: Record<string, string> = {
   host: "Host's fault: not paid unless you decide otherwise",
   unknown: "Unclear why it failed",
   own_job: "The provider rented their own machine: pay it only if they paid with their own money, not granted credit",
+  free_credit:
+    "The renter paid with free credit (a welcome bonus, seed or grant), not money: pay it only if the platform means to fund it",
 };
 
 function when(value: string | null | undefined): string {

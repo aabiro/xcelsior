@@ -62,6 +62,7 @@ class Seeder:
         customer: str | None = None,
         failure_code: str | None = None,
         attempt: tuple[str, str, dict] | None = None,
+        paid: bool = True,
     ) -> str:
         self.count += 1
         job_id = f"job-pay-{self.tag}-{self.count}"
@@ -110,17 +111,25 @@ class Seeder:
                     ),
                 )
             conn.commit()
-        self.charge(job_id, cents, customer_id)
+        self.charge(job_id, cents, customer_id, paid=paid)
         return job_id
 
-    def charge(self, job_id: str, cents: int, customer_id: str | None = None) -> None:
-        """One more charge on the job, with the closed meter that matches it."""
+    def charge(
+        self, job_id: str, cents: int, customer_id: str | None = None, *, paid: bool = True
+    ) -> None:
+        """One more charge on the job, with the closed meter that matches it.
+
+        ``paid``: the customer first tops up the same amount by card (a
+        Stripe deposit); otherwise the charge spends free credit.
+        """
 
         customer_id = customer_id or f"customer-pay-{self.tag}"
         micros = cents * 10_000
         now = time.time()
         n = uuid.uuid4().hex[:8]
         with _pool().connection() as conn:
+            if paid:
+                self.deposit(conn, customer_id, micros, f"stripe:evt_test_{self.tag}_{n}", now - 2)
             conn.execute(
                 """
                 INSERT INTO wallet_transactions (
@@ -149,6 +158,19 @@ class Seeder:
                 ),
             )
             conn.commit()
+
+    def deposit(self, conn, customer_id: str, micros: int, key: str, at: float) -> None:
+        """A wallet deposit; ``key`` says whether a payment rail wrote it."""
+
+        conn.execute(
+            """
+            INSERT INTO wallet_transactions (
+                tx_id, customer_id, tx_type, amount_micros,
+                balance_after_micros, description, idempotency_key, created_at)
+            VALUES (%s, %s, 'deposit', %s, 0, 'payout test deposit', %s, %s)
+            """,
+            (f"tx-pay-{self.tag}-dep-{uuid.uuid4().hex[:8]}", customer_id, micros, key, at),
+        )
 
 
 @pytest.fixture
@@ -427,6 +449,95 @@ def test_only_a_real_customers_money_accrues(provider):
         e["job_id"]: e["held_reason"] for e in payouts.balance_earnings(provider.provider_id)
     }
     assert test_money not in reasons and "own machine" in reasons[own]
+
+
+def test_only_money_the_customer_paid_accrues_never_free_credit(provider):
+    """A welcome bonus, a seed or a grant cannot leave a provider's balance as cash."""
+
+    bonus_only = f"customer-bonus-{provider.tag}"
+    with _pool().connection() as conn:
+        # The old welcome bonus was written as a deposit, with no payment behind it.
+        provider.deposit(
+            conn, bonus_only, 10_000_000, f"free-credits-{bonus_only}", time.time() - 5
+        )
+        conn.commit()
+    free = provider.job(500, customer=bonus_only, paid=False)
+    paid = provider.job(1_000)
+    assert _accrue(provider) == {"held": 1, "accrued": 1}
+    by_job = {r["job_id"]: r for r in _splits(provider.provider_id)}
+    assert by_job[free]["settlement_status"] == "manual_review"
+    assert by_job[free]["settlement_error"] == "hold:free_credit"
+    assert by_job[paid]["settlement_status"] == "queued"
+    held = {h["job_id"]: h["fault"] for h in payouts.list_held_earnings(limit=500)}
+    assert held[free] == "free_credit"
+    reasons = {
+        e["job_id"]: e["held_reason"] for e in payouts.balance_earnings(provider.provider_id)
+    }
+    assert "free credit" in reasons[free]
+
+    # Once the same renter pays by card, what they spend after that is covered;
+    # the bonus they spent before still counts as spent.
+    with _pool().connection() as conn:
+        provider.deposit(
+            conn, bonus_only, 10_000_000, f"stripe:evt_topup_{provider.tag}", time.time() - 1.5
+        )
+        conn.commit()
+    covered = provider.job(500, customer=bonus_only, paid=False)
+    assert _accrue(provider) == {"accrued": 1}
+    assert {r["job_id"]: r for r in _splits(provider.provider_id)}[covered][
+        "settlement_status"
+    ] == "queued"
+
+    # Every payment rail counts; a credit, even from Stripe's test mode, does not.
+    for key in ("paypal-ORDER1", "btc-deposit:d1", "ln-deposit:l1", "stripe:evt_1"):
+        assert key.startswith(payouts.PAID_DEPOSIT_KEY_PREFIXES)
+    assert not "free-credits-x".startswith(payouts.PAID_DEPOSIT_KEY_PREFIXES)
+
+    # An admin's decision to pay it stands, and says who made it.
+    assert payouts.resolve_held_earning(free, pay=True, actor="admin-1") == 1
+    [row] = [r for r in _splits(provider.provider_id) if r["job_id"] == free]
+    assert row["settlement_status"] == "queued" and row["settlement_error"] == "paid by admin-1"
+    assert payouts.hold_unpaid_accruals(provider_id=provider.provider_id) == []
+
+
+def test_earnings_queued_before_the_check_are_held_by_the_one_time_sweep(provider):
+    free = provider.job(700, customer=f"customer-early-{provider.tag}", paid=False)
+    paid = provider.job(1_000)
+    # Written the way the first production cycles wrote them: queued, unchecked.
+    with _pool().connection() as conn:
+        for job in (free, paid):
+            conn.execute(
+                """
+                INSERT INTO payout_splits (
+                    job_id, provider_id, customer_id, tenant_id, currency,
+                    source_total_micros, total_micros, provider_share_micros,
+                    platform_share_micros, gst_hst_micros, rounding_adjustment_micros,
+                    platform_cut_bps, tax_rate_bps, stripe_transfer_id, paypal_capture_id,
+                    paypal_order_id, payment_rail, settlement_status, settlement_error,
+                    settlement_key, rail_idempotency_key, attempt_count, created_at,
+                    updated_at, legacy_imported)
+                SELECT %s, %s, owner_id, owner_id, 'CAD', 7000000, 7000000, 5950000,
+                       1050000, 0, 0, 1500, 0, '', '', '', 'balance', 'queued', '',
+                       %s, %s, 0, clock_timestamp(), clock_timestamp(), FALSE
+                  FROM jobs WHERE job_id = %s
+                """,
+                (job, provider.provider_id, f"provider-job:{job}", f"rail:{job}", job),
+            )
+        conn.commit()
+
+    listed = payouts.hold_unpaid_accruals(provider_id=provider.provider_id)
+    assert [r["job_id"] for r in listed] == [free]
+    assert {r["job_id"]: r["settlement_status"] for r in _splits(provider.provider_id)} == {
+        free: "queued",
+        paid: "queued",
+    }
+    held = payouts.hold_unpaid_accruals(apply=True, provider_id=provider.provider_id)
+    assert [r["job_id"] for r in held] == [free]
+    by_job = {r["job_id"]: r for r in _splits(provider.provider_id)}
+    assert by_job[free]["settlement_status"] == "manual_review"
+    assert by_job[free]["settlement_error"] == "hold:free_credit"
+    assert by_job[paid]["settlement_status"] == "queued"
+    assert payouts.hold_unpaid_accruals(apply=True, provider_id=provider.provider_id) == []
 
 
 def test_a_failed_lookup_of_the_customer_pays_nothing_until_it_answers(provider, monkeypatch):
