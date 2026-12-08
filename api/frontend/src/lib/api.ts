@@ -755,6 +755,8 @@ export interface SpotRatePreview {
   on_demand_cad: number;
   effective_spot_cad: number;
   savings_pct: number;
+  /** The host's floor makes its spot price the full on-demand price. */
+  floor_at_or_above_on_demand?: boolean;
 }
 
 export interface HostSpotSettingsPayload {

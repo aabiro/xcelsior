@@ -16,7 +16,7 @@ import { cn } from "@/lib/utils";
 const STEPS = [
   { title: "Connect GPU", icon: Server, description: "Register your machine and install the worker on it." },
   { title: "Verify machine", icon: ShieldCheck, description: "The worker reports hardware and runtime checks for admission." },
-  { title: "Set pricing and availability", icon: SlidersHorizontal, description: "Choose your spot minimum and when to accept new jobs." },
+  { title: "Choose spot and availability", icon: SlidersHorizontal, description: "Choose whether to take spot jobs and when to accept new work." },
 ];
 
 export default function HostingPage() {
@@ -82,10 +82,10 @@ export default function HostingPage() {
           <Link href="/dashboard/hosts?setup=connect" className="inline-block text-sm text-accent-cyan underline">Worker setup instructions</Link>
         </section>}
         {verified.map(host => <section key={host.host_id} className="space-y-4 rounded-2xl border border-border bg-surface p-5">
-          <div><Link href={`/dashboard/hosts/${encodeURIComponent(host.host_id)}`} className="font-semibold text-accent-cyan">{host.hostname || host.host_id}</Link><p className="mt-1 text-sm text-text-secondary">{host.gpu_model} · Machine verified</p></div>
+          <div><Link href={`/dashboard/hosts/${encodeURIComponent(host.host_id)}`} className="font-semibold text-accent-cyan">{host.hostname || host.host_id}</Link><p className="mt-1 text-sm text-text-secondary">{host.gpu_model} · Machine verified{host.cost_per_hour ? <> · Full price ${host.cost_per_hour.toFixed(2)}/hr, set by Xcelsior</> : null}</p></div>
           <div className="grid items-start gap-4 lg:grid-cols-2"><HostSpotSettings host={host} onUpdated={update} /><HostAvailability host={host} onUpdated={update} /></div>
         </section>)}
-        {verified.length > 0 && <p className="text-sm text-text-secondary">Standard rates follow the platform catalog. Spot settings control your interruptible capacity. <Link href="/dashboard/earnings" className="text-accent-cyan underline">Set up payouts on Earnings</Link>.</p>}
+        {verified.length > 0 && <p className="text-sm text-text-secondary">Xcelsior sets the full and spot rates for each GPU model; you choose whether a machine takes spot jobs and when it takes new work. <Link href="/dashboard/earnings" className="text-accent-cyan underline">Set up payouts on Earnings</Link>.</p>}
       </>}
   </div>;
 }

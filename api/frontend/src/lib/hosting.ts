@@ -14,8 +14,16 @@ export function routeWorkspaceMode(pathname: string): WorkspaceMode | null {
   return null;
 }
 
+/** Name order, so a page lists machines the same way on every refresh. */
+function byName(a: Host, b: Host): number {
+  const name = (host: Host) => (host.hostname || host.host_id || "").toLowerCase();
+  return name(a).localeCompare(name(b)) || String(a.host_id).localeCompare(String(b.host_id));
+}
+
 export function hostingProgress(hosts: Host[]) {
-  const machines = hosts.filter(host => host.status !== "dead");
+  // The API returns hosts in storage order, which changes every time a
+  // heartbeat rewrites a row: two machines swapped places on each refresh.
+  const machines = hosts.filter(host => host.status !== "dead").sort(byName);
   // Registration and a running browser are not evidence of machine verification.
   const verified = machines.filter(host => host.admitted === true);
   return { machines, verified, step: machines.length === 0 ? 1 : verified.length === 0 ? 2 : 3 };

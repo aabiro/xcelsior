@@ -44,6 +44,44 @@ class TestProviderSpotFloorGuidance:
         assert preview["live_spot_cad"] == 0.12
 
 
+class TestFloorAgainstTheCatalog:
+    """A suggested or chosen floor must not make spot dearer than on-demand."""
+
+    def test_suggestion_never_exceeds_the_platform_spot_base(self, monkeypatch):
+        bases = {"RTX 2060": 0.032, "RTX 4090": 0.5}
+        monkeypatch.setattr(sp, "get_platform_spot_base", lambda model, **_: bases.get(model))
+        # Not in the table: the old 10-cent fallback was above its 8-cent
+        # on-demand rate on production.
+        assert sp.suggested_spot_min_cents("RTX 2060") == 3
+        assert sp.suggested_spot_min_cents("RTX 4090") == 15  # the table is lower
+        assert sp.suggested_spot_min_cents("unknown-gpu") == 10  # no catalog
+
+    def test_preview_caps_at_on_demand_and_says_so(self, monkeypatch):
+        monkeypatch.setattr(
+            sp,
+            "compute_live_spot_quote",
+            lambda gpu_model, supply=0, demand=0: sp.SpotQuote(
+                gpu_model=gpu_model,
+                rate_cad=0.03,
+                on_demand_cad=0.08,
+                savings_pct=62.5,
+                supply=supply,
+                demand=demand,
+                spot_cents=3,
+                provider_floor_cents=0,
+                as_of=0.0,
+            ),
+        )
+        above = sp.effective_spot_rate_cad("RTX 2060", spot_min_cents=10)
+        assert above["effective_spot_cad"] == 0.08
+        assert above["savings_pct"] == 0.0
+        assert above["floor_at_or_above_on_demand"] is True
+        below = sp.effective_spot_rate_cad("RTX 2060", spot_min_cents=4)
+        assert below["effective_spot_cad"] == 0.04
+        assert below["savings_pct"] == 50.0
+        assert below["floor_at_or_above_on_demand"] is False
+
+
 class TestSpotPricingMath:
     def test_zero_supply_surge_cap(self):
         rate = sp.apply_surge(1.0, demand=5, supply=0)
