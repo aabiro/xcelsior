@@ -595,6 +595,7 @@ def get_recipient_status(provider_id: str) -> dict:
         "queued_cad": int(queued["micros"]) / MICROS_PER_CAD,
         "queued_jobs": int(queued["jobs"]),
         "minimum_payout_cad": min_payout_micros() / MICROS_PER_CAD,
+        "currencies": sorted(allowed_target_currencies()),
         "latest_payout": dict(payout) if payout else None,
     }
 

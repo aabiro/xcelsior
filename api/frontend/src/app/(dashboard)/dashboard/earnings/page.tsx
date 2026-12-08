@@ -4,7 +4,9 @@ import { useEffect, useState, useCallback } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Card, CardHeader, CardTitle, CardContent, CardDescription } from "@/components/ui/card";
 import { StatCard } from "@/components/ui/stat-card";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
+import Link from "next/link";
 import { Badge } from "@/components/ui/badge";
 import {
   DollarSign, TrendingUp, RefreshCw, ArrowUpRight, ExternalLink,
@@ -23,6 +25,7 @@ import {
   BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid,
 } from "@/lib/recharts";
 import { PayPalConnectCard, type PayPalProviderState } from "@/components/providers/paypal-connect-card";
+import { WisePayoutCard } from "@/components/providers/wise-payout-card";
 import { StripeConnectEmbedded } from "@/components/providers/stripe-connect-embedded";
 
 /**
@@ -72,6 +75,9 @@ export default function EarningsPage() {
   const [confirmStripeDisconnect, setConfirmStripeDisconnect] = useState(false);
   const [stripeDisconnecting, setStripeDisconnecting] = useState(false);
   const sellerReady = Boolean(provider?.seller_profile_complete);
+  // Without an account Stripe has nothing to report and the embedded form
+  // cannot open: its session request is refused until one is created.
+  const stripeAccount = Boolean(provider?.stripe_connected) || provider?.status === "active";
 
   const load = useCallback(async () => {
     if (!providerId && !customerId) return;
@@ -353,7 +359,7 @@ export default function EarningsPage() {
           )}
 
           {!sellerReady && <p className="text-sm text-text-secondary">
-            <a href="/onboarding/provider?redirect=%2Fdashboard%2Fearnings" className="text-accent-cyan underline">Complete your provider profile</a> to set up payouts.
+            <Link href="/onboarding/provider?redirect=%2Fdashboard%2Fearnings" className="text-accent-cyan underline">Complete your provider profile</Link> to set up payouts.
           </p>}
 
           {/* Payout methods + GST */}
@@ -386,7 +392,7 @@ export default function EarningsPage() {
                 {/* No account, no payout state: "could not be checked" would
                     describe a Stripe account that does not exist. The
                     become-a-provider branch below is the whole answer. */}
-                {provider && (
+                {provider && stripeAccount && (
                   <div className="mb-3">
                     <PayoutRequirements payouts={provider.payouts} />
                   </div>
@@ -452,6 +458,43 @@ export default function EarningsPage() {
                       onConfirm={handleStripeDisconnect}
                       onCancel={() => setConfirmStripeDisconnect(false)}
                     />
+                  </div>
+                ) : provider && !stripeAccount && !sellerReady ? (
+                  // Stripe setup refuses until the seller profile is saved, and
+                  // the embedded form cannot open without an account: on
+                  // 2026-12-08 this card offered only a reload that did nothing.
+                  <div className="space-y-3" data-testid="stripe-needs-seller-profile">
+                    <div>
+                      <p className="text-sm font-medium">Finish your seller profile first</p>
+                      <p className="text-xs text-text-muted">{t("dash.earnings.seller_needed")}</p>
+                    </div>
+                    <Link
+                      href="/onboarding/provider?redirect=%2Fdashboard%2Fearnings"
+                      className={cn(buttonVariants({ variant: "gold", size: "sm" }), "w-full")}
+                    >
+                      Finish seller profile
+                    </Link>
+                  </div>
+                ) : provider && !stripeAccount ? (
+                  <div className="space-y-3" data-testid="stripe-not-started">
+                    <div>
+                      <p className="text-sm font-medium">Set Up Stripe Payouts</p>
+                      <p className="text-xs text-text-muted">
+                        Stripe collects your identity and bank details, then pays out what your GPUs earn.
+                      </p>
+                    </div>
+                    <Button variant="gold" size="sm" className="w-full" onClick={handleStripeConnect} disabled={onboarding}>
+                      {onboarding ? (
+                        <><Loader2 className="h-3.5 w-3.5 animate-spin" /> Redirecting to Stripe…</>
+                      ) : (
+                        <><ExternalLink className="h-3.5 w-3.5" /> Set up Stripe payouts</>
+                      )}
+                    </Button>
+                    {stripeError && (
+                      <div className="rounded-md border border-accent-red/30 bg-accent-red/5 px-3 py-2">
+                        <p className="text-xs text-accent-red font-medium">{stripeError}</p>
+                      </div>
+                    )}
                   </div>
                 ) : provider ? (
                   <div className="space-y-3">
@@ -542,6 +585,8 @@ export default function EarningsPage() {
                 connectBlocked={!sellerReady}
               />
             )}
+
+            {(provider || providerId) && <WisePayoutCard providerId={providerId || customerId} />}
             </div>
           </div>
 

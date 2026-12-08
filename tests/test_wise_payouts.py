@@ -431,6 +431,23 @@ def test_self_service_email_is_off_until_enabled(wise_env, provider):
     assert exc.value.reason == "email_recipients_disabled"
 
 
+def test_a_provider_sees_their_destination_queue_and_currencies(wise_env, provider, monkeypatch):
+    """What the earnings page's Wise card shows. The currencies come from the
+    same setting `set_email_recipient` checks, so the form offers no other."""
+
+    fake, client = wise_env
+    monkeypatch.setenv("XCELSIOR_WISE_TARGET_CURRENCIES", "usd, CAD,bad1")
+    status = wise.get_recipient_status(provider["provider_id"])
+    assert status["recipient"] is None
+    assert status["currencies"] == ["CAD", "USD"]
+    assert (status["queued_cad"], status["queued_jobs"]) == (102.0, 2)
+
+    _linked(provider, fake, client)
+    recipient = wise.get_recipient_status(provider["provider_id"])["recipient"]
+    assert recipient["display_hint"] == "CAD account ending in 4242"
+    assert recipient["payable"] is False  # the cool-off holds it
+
+
 def test_a_new_destination_cannot_be_paid_during_the_cooloff(wise_env, provider):
     fake, client = wise_env
     _linked(provider, fake, client)
