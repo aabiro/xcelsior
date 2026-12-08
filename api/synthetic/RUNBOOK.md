@@ -302,6 +302,37 @@ A run that dies before deleting its account leaves it marked synthetic; the
 background worker's `synthetic_account_janitor` deletes it two hours later. To
 turn the check off, delete the repository secret `SYNTHETIC_SIGNUP_KEY`.
 
+## topup
+
+Pay by card and see the wallet credited (critical, canary; only while the
+secret `SYNTHETIC_SIGNUP_KEY` and the variable
+`SYNTHETIC_STRIPE_TEST_PUBLISHABLE_KEY` are set). A new synthetic account could
+not pay $5 by card, or paid and was not credited. Customers may be unable to
+add funds, or may be paying without being credited:
+
+- "made this synthetic account's payment in live mode": the account was not
+  recognised as synthetic (see registration) and nothing was paid. Fix that
+  before anything else: a real account in this state would be charged.
+- `/api/billing/payment-intent` answered 503 "no test-mode key": the server's
+  `XCELSIOR_STRIPE_SANDBOX_SECRET_KEY` is unset or not an `sk_test_` key. 503
+  "Tax could not be calculated": Stripe Tax failed; customers cannot pay either.
+- Stripe refused the confirmation: the publishable key is not the same
+  account's test-mode key, or the test card was declined (Stripe's message is
+  in the failure).
+- Not credited within three minutes: Stripe's test-mode webhook did not reach
+  production or did not verify. In Stripe (test mode) → Developers → Webhooks,
+  the endpoint to `https://xcelsior.ca/api/providers/webhook` must exist and be
+  enabled, and its signing secret must be the server's
+  `XCELSIOR_STRIPE_SANDBOX_WEBHOOK_SECRET`. On the server,
+  `stripe_event_inbox` shows the event: `ignored` means it was not recognised
+  as the synthetic account's (no `payment_intents` row), `failed` names the
+  error. A live webhook failing the same way leaves customers charged and not
+  credited.
+
+The account is deleted by the run, or by the janitor two hours on. Its wallet
+keeps the test credit, recorded as a credit. To turn the check off, delete the
+variable `SYNTHETIC_STRIPE_TEST_PUBLISHABLE_KEY`.
+
 ## The monitor itself
 
 A lane's runs have produced nothing three times in a row (the suite did not

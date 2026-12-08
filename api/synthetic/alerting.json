@@ -39,6 +39,7 @@
     "hardening": { "title": "Header hardening on every host", "parent": "site", "lane": "sweep", "severity": "warning" },
     "volumes": { "title": "Make and remove a storage volume", "parent": "login", "lane": "canary", "severity": "critical" },
     "launch": { "title": "Launch, use and stop a GPU instance", "parent": "login", "lane": "canary", "severity": "critical" },
-    "registration": { "title": "Sign up, verify, use and delete an account", "parent": "signup", "lane": "canary", "severity": "critical" }
+    "registration": { "title": "Sign up, verify, use and delete an account", "parent": "signup", "lane": "canary", "severity": "critical" },
+    "topup": { "title": "Pay by card and see the wallet credited", "parent": "signup", "lane": "canary", "severity": "critical" }
   }
 }

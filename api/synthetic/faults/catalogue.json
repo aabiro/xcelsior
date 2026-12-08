@@ -155,6 +155,7 @@
   "hardening: HSTS on every host": "the same",
   "pages: the documentation site": "docs.xcelsior.ca is opened directly, not through the proxy",
   "launch: a GPU instance launched, used and stopped": "every run is a paid launch on a provider's real GPU, so the drill would launch one per fault; it is proven on production by hand instead (README, canary lane)",
-  "registration: an account signed up, verified, used and deleted": "every run makes and deletes a real account on production with the server's synthetic key, so the drill would make one per fault; it is proven on production instead (README, canary lane)"
+  "registration: an account signed up, verified, used and deleted": "every run makes and deletes a real account on production with the server's synthetic key, so the drill would make one per fault; it is proven on production instead (README, canary lane)",
+  "topup: a card payment credited to the wallet": "every run makes a real account on production and pays it through Stripe's test mode, which the drill's local stand-in cannot reach; it is proven on production instead (README, canary lane)"
  }
 }

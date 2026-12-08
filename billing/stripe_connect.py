@@ -128,6 +128,75 @@ if STRIPE_ENABLED:
         STRIPE_ENABLED = False
 
 
+# ── Test mode for the synthetic monitor's accounts ───────────────────
+#
+# The top-up canary pays for real through the real path, with a test card: on a
+# live deployment, a synthetic account's deposit is created with the sandbox
+# key, and its test-mode webhook is the one test-mode event that is applied
+# (`_is_synthetic_test_payment`). Nobody else's money ever goes near test mode:
+# the route is chosen per customer, and only an account marked at sign-up with
+# the monitor's key and a canary address is synthetic.
+
+_SANDBOX_SECRET_KEY = os.environ.get("XCELSIOR_STRIPE_SANDBOX_SECRET_KEY", "").strip()
+# The test-mode events applied on a live deployment, for a synthetic account only.
+_SYNTHETIC_TEST_EVENTS = frozenset({"payment_intent.succeeded", "payment_intent.payment_failed"})
+# Calls a resource class makes to Stripe; the key goes into each one.
+_KEYED_CALLS = frozenset(
+    {"create", "retrieve", "modify", "list", "search", "delete", "confirm", "cancel", "capture"}
+)
+
+
+class TestModeUnavailable(RuntimeError):
+    """A synthetic account asked to pay and no test-mode key is configured."""
+
+
+class _KeyedStripe:
+    """The ``stripe`` module with every API call made with one key.
+
+    Passed wherever code takes a ``stripe_mod``, so a call reads
+    ``client.PaymentIntent.create(...)`` either way. The module's own key stays
+    untouched: it is shared by every request the process serves.
+    """
+
+    def __init__(self, target, api_key: str):
+        self._target = target
+        self._api_key = api_key
+
+    def __getattr__(self, name: str):
+        import functools
+        import types
+
+        attr = getattr(self._target, name)
+        if isinstance(attr, types.ModuleType) or (
+            isinstance(attr, type) and hasattr(attr, "OBJECT_NAME")
+        ):
+            return _KeyedStripe(attr, self._api_key)
+        if isinstance(self._target, type) and name in _KEYED_CALLS and callable(attr):
+            return functools.partial(attr, api_key=self._api_key)
+        # Errors, constants, helpers: as they are, so `except client.error.X` works.
+        return attr
+
+
+def stripe_for_customer(customer_id: str) -> tuple[Any, bool]:
+    """The Stripe client a customer's payments go through, and whether it is test mode.
+
+    Test mode only for a synthetic account on a live deployment; a sandbox
+    deployment is test mode for everyone already, through the module itself.
+    """
+    if _STRIPE_MODE == "sandbox":
+        return stripe, False
+    from synthetic_accounts import is_synthetic_customer
+
+    if not is_synthetic_customer(customer_id):
+        return stripe, False
+    if not (stripe and _SANDBOX_SECRET_KEY.startswith("sk_test_")):
+        raise TestModeUnavailable(
+            "This is a synthetic account, whose payments run in Stripe's test mode, "
+            "and no test-mode key (XCELSIOR_STRIPE_SANDBOX_SECRET_KEY) is configured."
+        )
+    return _KeyedStripe(stripe, _SANDBOX_SECRET_KEY), True
+
+
 def _available_cad_cents(stripe_mod=None) -> int:
     """Platform Stripe available balance in CAD cents (read-only API)."""
     client = stripe_mod if stripe_mod is not None else stripe
@@ -1096,9 +1165,12 @@ class StripeConnectManager:
             "breakdown": [],
         }
 
+        test_mode = False
         if STRIPE_ENABLED and stripe:
             from stripe_tax import calculate_wallet_deposit_tax, TaxCalculationUnavailable
 
+            # Raises TestModeUnavailable for a synthetic account with no test key.
+            client, test_mode = stripe_for_customer(customer_id)
             try:
                 tax_info = calculate_wallet_deposit_tax(
                     amount_cents=credit_cents,
@@ -1106,7 +1178,7 @@ class StripeConnectManager:
                     ip_address=ip_address,
                     currency="cad",
                     reference=f"wallet:{customer_id}:{intent_id}",
-                    stripe_mod=stripe,
+                    stripe_mod=client,
                 )
                 charge_cents = int(tax_info.get("amount_total") or credit_cents)
                 tax_cents = int(tax_info.get("tax_amount_cents") or 0)
@@ -1120,7 +1192,7 @@ class StripeConnectManager:
                 from billing import get_billing_engine
 
                 cust_id = get_billing_engine().ensure_stripe_customer(
-                    customer_id, email=email or ""
+                    customer_id, email=email or "", stripe_mod=client
                 )
 
                 # Dynamic payment methods (Dashboard-configured).
@@ -1160,7 +1232,7 @@ class StripeConnectManager:
                 except Exception:
                     pass
 
-                pi = stripe.PaymentIntent.create(**pi_kwargs)
+                pi = client.PaymentIntent.create(**pi_kwargs)
                 stripe_intent_id = pi.id
                 client_secret = pi.client_secret
             except TaxCalculationUnavailable:
@@ -1206,6 +1278,9 @@ class StripeConnectManager:
             "tax_location_source": tax_info.get("location_source") or "",
             "description": pi_description,
             "client_secret": client_secret,
+            # True only for a synthetic account on a live deployment: confirm
+            # with the test-mode publishable key and a test card.
+            "test_mode": test_mode,
         }
 
     # ── Payout Splitting ──────────────────────────────────────────────
@@ -1588,6 +1663,29 @@ class StripeConnectManager:
             "event_id": event_id,
         }
 
+    def _is_synthetic_test_payment(self, conn, event_type: str, data: dict) -> bool:
+        """Whether a test-mode event is a synthetic account's top-up.
+
+        True only for an intent this server registered in ``payment_intents``
+        (so it created it, in test mode, through ``stripe_for_customer``) for an
+        account marked synthetic with a canary address. A test-mode intent made
+        anywhere else, with any metadata, matches no row.
+        """
+        if event_type not in _SYNTHETIC_TEST_EVENTS:
+            return False
+        si_id = str((data or {}).get("id") or "")
+        if not si_id.startswith("pi_"):
+            return False
+        found = conn.execute(
+            "SELECT customer_id FROM payment_intents WHERE stripe_intent_id = %s",
+            (si_id,),
+        ).fetchone()
+        if not found:
+            return False
+        from synthetic_accounts import is_synthetic_customer
+
+        return is_synthetic_customer(str(found["customer_id"] or ""))
+
     def _process_single_event(self, event_id: str) -> bool:
         """Process one event from the inbox. Returns True if processed."""
         with self._conn() as conn:
@@ -1609,8 +1707,14 @@ class StripeConnectManager:
             # from its own metadata when no local row matches, so without this
             # anyone holding a test-mode key could mint wallet credit with a
             # test card. Seven test-mode events reached production in April
-            # 2026; none matched a deposit (found 2026-12-07).
-            if row["livemode"] is False and _STRIPE_MODE != "sandbox":
+            # 2026; none matched a deposit (found 2026-12-07). The one
+            # exception is the top-up canary's: an intent this server created
+            # in test mode for a synthetic account.
+            if (
+                row["livemode"] is False
+                and _STRIPE_MODE != "sandbox"
+                and not self._is_synthetic_test_payment(conn, event_type, data)
+            ):
                 conn.execute(
                     """UPDATE stripe_event_inbox
                           SET status = 'ignored', attempts = %s, processed_at = %s,
@@ -1738,6 +1842,34 @@ class StripeConnectManager:
                 "SELECT customer_id, amount_cents FROM payment_intents WHERE stripe_intent_id=%s",
                 (si_id,),
             ).fetchone()
+
+        if data.get("livemode") is False and _STRIPE_MODE != "sandbox":
+            # Test money on a live deployment: only a synthetic account's own
+            # intent reaches here (the inbox lets nothing else through), checked
+            # again because this is where money moves. Credited as a credit,
+            # never a deposit: test money is not revenue, and deposits count
+            # toward FINTRAC's 24-hour total. No Meta event, no card-paid mark.
+            from synthetic_accounts import is_synthetic_customer
+
+            if not row or not is_synthetic_customer(str(row["customer_id"] or "")):
+                log.error("Refusing test-mode payment %s: not a synthetic account's top-up", si_id)
+                return
+            amount_cad = round((row["amount_cents"] or 0) / 100.0, 2)
+            if amount_cad <= 0:
+                log.error("Refusing to credit test-mode payment %s: amount is zero", si_id)
+                return
+            from billing import get_billing_engine
+
+            get_billing_engine().grant_credit(
+                row["customer_id"],
+                amount_cad,
+                f"Stripe test-mode top-up {si_id} (synthetic monitor)",
+                idempotency_key=f"stripe:{event_id}",
+            )
+            log.info(
+                "Synthetic account %s credited $%.2f in test mode", row["customer_id"], amount_cad
+            )
+            return
 
         if row:
             customer_id, amount_cents = row["customer_id"], row["amount_cents"]

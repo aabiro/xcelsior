@@ -80,6 +80,7 @@ PROJECT = {
     "volumes": "canary",
     "launch": "canary",
     "registration": "canary",
+    "topup": "canary",
     **{f: "sweep" for f in ("exposure", "payments", "tenancy", "api", "pages", "hardening")},
 }
 NEEDS_LOGIN = {"console", "sweep-console", "canary"}
