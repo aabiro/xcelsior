@@ -5,6 +5,7 @@ import { apiProblem, formatApiError } from "../client/errors.js";
 import { jsonText, structuredResult } from "../lib/format.js";
 import { waitForInstance } from "../lib/polling.js";
 import {
+  DEFAULT_IMAGE,
   describeLaunchPreview,
   describePipelinePreview,
   limitInputs,
@@ -48,16 +49,24 @@ async function prepareLaunchPlan(
   spec: Record<string, unknown>,
   opts: { tool: string; idempotencyKey?: string; context: ApprovalContext },
 ) {
+  // A plan without an image is approved and then refused by the host ("no
+  // image specified"), so the user approved a launch that could never start.
+  const image = withDefaultImage(spec.image);
   try {
-    const plan = await client.post<Record<string, unknown>>("/api/v1/launch-plans", spec, {
+    const plan = await client.post<Record<string, unknown>>("/api/v1/launch-plans", { ...spec, image }, {
       idempotencyKey: opts.idempotencyKey,
       retry: opts.idempotencyKey ? "idempotent" : "none",
     });
-    const request = { gpuModel: spec.gpu_model, numGpus: spec.num_gpus, image: spec.image };
+    const request = { gpuModel: spec.gpu_model, numGpus: spec.num_gpus, image };
     return presentPreview(describeLaunchPreview(plan, opts.tool, request), opts.context);
   } catch (e) {
     return jsonText({ preview: true, ...apiProblem(e) });
   }
+}
+
+/** The image a launch runs: the caller's, or the default every host has pulled. */
+function withDefaultImage(image: unknown): string {
+  return typeof image === "string" && image.trim() ? image.trim() : DEFAULT_IMAGE;
 }
 
 /** A pipeline stage as the tool takes it. */
@@ -377,6 +386,9 @@ export function registerWorkflowTools(
           vram_needed_gb: args.vram_needed_gb,
           num_gpus: args.num_gpus,
           pricing_mode: args.pricing_mode,
+          // ChatGPT's "start the cheapest GPU" came here, and the plan it was
+          // approved for had no image, so the host refused it at start.
+          image: DEFAULT_IMAGE,
           interactive: true,
           ...limit.fields,
         };
