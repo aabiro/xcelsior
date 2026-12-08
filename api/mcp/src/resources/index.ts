@@ -1,10 +1,31 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { XcelsiorApiClient } from "../client/api.js";
+import {
+  PLAN_APP_MIME,
+  PLAN_APP_RESOURCE_META,
+  PLAN_APP_URI,
+  planAppHtml,
+} from "../lib/plan-app.js";
 
 const PRICING_CACHE_MS = 300_000;
 let pricingCache: { at: number; body: string } | null = null;
 
 export function registerResources(server: McpServer, client: XcelsiorApiClient): void {
+  // The launch plan card shown beside a plan awaiting approval (MCP Apps).
+  server.registerResource(
+    "xcelsior-launch-plan-card",
+    PLAN_APP_URI,
+    {
+      title: "Launch plan card",
+      description: "Shows a plan awaiting approval and tells the chat when the user approves or declines it",
+      mimeType: PLAN_APP_MIME,
+      _meta: PLAN_APP_RESOURCE_META,
+    },
+    async () => ({
+      contents: [{ uri: PLAN_APP_URI, mimeType: PLAN_APP_MIME, text: planAppHtml(), _meta: PLAN_APP_RESOURCE_META }],
+    }),
+  );
+
   server.registerResource(
     "xcelsior-llms-txt",
     "xcelsior://docs/llms",

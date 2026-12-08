@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { PLAN_APP_TOOL_META } from "../lib/plan-app.js";
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { XcelsiorApiClient } from "../client/api.js";
@@ -169,6 +170,8 @@ export function registerComputeTools(
         idempotentHint: true,
         openWorldHint: false,
       },
+      // The plan card, in chat apps that host MCP Apps.
+      _meta: PLAN_APP_TOOL_META,
     },
     async (args, extra) => {
       const denied = scopeDenied("create_instance", user);
