@@ -2038,11 +2038,25 @@ def submit_job(
         # Optional: how a managed engine shares a GPU with its host's own work
         # (api/docs/shared-gpu-scheduler.md). Without it the worker is exclusive.
         share = (serverless_config or {}).get("gpu_share")
+        # Optional: a managed engine's model cache kept on the host (agent 2.5.1),
+        # always at the cache mount; the NFS volume it replaces is its fallback.
+        cache = (serverless_config or {}).get("model_cache")
         if (
             job["job_type"] != "serverless_worker"
             or not isinstance(serverless_config, dict)
-            or set(serverless_config) - {"gpu_share"} != allowed
+            or set(serverless_config) - {"gpu_share", "model_cache"} != allowed
             or not isinstance(serverless_config["serverless_billing_quote"], dict)
+            or (
+                cache is not None
+                and not (
+                    isinstance(cache, dict)
+                    and set(cache) <= {"key", "mount", "replaces_volume_id"}
+                    and isinstance(cache.get("key"), str)
+                    and cache["key"]
+                    and cache.get("mount") == "/xcelsior-cache"
+                    and isinstance(cache.get("replaces_volume_id", ""), str)
+                )
+            )
             or (
                 share is not None
                 and not (

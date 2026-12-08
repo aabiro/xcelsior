@@ -199,7 +199,7 @@ PREFER_GVISOR = os.environ.get("XCELSIOR_PREFER_GVISOR", "true").lower() in ("1"
 #: 2.5.0: a batch job gets a writable home (a bounded tmpfs owned by its user)
 #: when the image's home holds only dotfiles, so Jupyter images and jobs that
 #: cache to ~ start on the read-only root (security.py changes with it).
-VERSION = "2.5.0"
+VERSION = "2.5.1"
 _HOST_SSH_USER_RE = re.compile(r"\A[A-Za-z0-9_.-]{1,64}\Z")
 
 
@@ -5801,6 +5801,7 @@ from worker_nfs import (  # noqa: E402
 # Extracted to worker_nvme_cache.py; re-imported here for existing call
 # sites/tests.
 from worker_nvme_cache import (  # noqa: E402
+    MODEL_CACHE_MOUNT,
     NVME_CACHE_DIR,
     NVME_CACHE_MAX_GB,
     nvme_cache_evict_lru,
@@ -5809,6 +5810,7 @@ from worker_nvme_cache import (  # noqa: E402
     nvme_cache_path,
     nvme_cache_size_gb,
     nvme_prepull_model,
+    prepare_model_cache,
 )
 
 # ── LUKS Encrypted Volume Provisioning ───────────────────────────────
@@ -6075,18 +6077,44 @@ def _serverless_health_ok(host_port: int, health_path: str) -> bool:
     return False
 
 
-def _wait_serverless_health(host_port: int, health_path: str, *, timeout_sec: int = 600) -> bool:
-    """True once healthy; False on timeout or agent shutdown (callers tell them apart)."""
+def _wait_serverless_health(
+    host_port: int, health_path: str, *, timeout_sec: int = 600, ended=None
+) -> bool:
+    """True once healthy; False on timeout, agent shutdown, or when ``ended()``
+    gives a reason to stop waiting (callers tell them apart)."""
     deadline = time.time() + timeout_sec
     while time.time() < deadline and not _shutdown.is_set():
         if _serverless_health_ok(host_port, health_path):
             return True
+        if ended is not None and ended():
+            return False
         time.sleep(3)
     if not _shutdown.is_set():
         log.error(
             "Serverless health check timed out: %s", _serverless_health_url(host_port, health_path)
         )
     return False
+
+
+def _serverless_wait_ended(auth: dict) -> str:
+    """Why a warming worker's health is no longer worth waiting for, or "".
+
+    The wait used to run its full ten minutes after the server had stopped the
+    worker or its container had died, then report a health failure for an
+    attempt that was already over (2026-12-08, every drained cold start).
+    """
+    job_id = auth["job_id"]
+    with _v2_attempts_lock:
+        if _v2_attempts.get(job_id) is not auth:
+            return "the attempt is no longer this one"
+    if auth["stop"].is_set():
+        return "the attempt is being stopped"
+    # Only an exited container: a missing one is not proof (see
+    # _v2_fail_serverless_health), and the wait's timeout still settles it.
+    state, _exit_code, label = _v2_container_state(job_id, auth["container_name"])
+    if state == "exited" and label == auth["attempt_id"]:
+        return "its container has exited"
+    return ""
 
 
 def _v2_fail_serverless_health(auth: dict, error: str) -> None:
@@ -6419,30 +6447,48 @@ def run_job(job):
         vol_mount_paths = job.get("volume_mounts", {})  # vid → container path from API
         required_volume_ids = list(job.get("volume_ids") or [])
         failed_volume_ids: list[str] = []
-        _vol_idx = 0
-        for vid in required_volume_ids:
+
+        def mount_managed_volume(vid: str, container_path: str) -> bool:
+            nonlocal volumes
             vol_host_mount = f"/mnt/xcelsior-volumes/{vid}"
             vol_nfs_path = f"{nfs_vol_export_base}/{vid}"
+            if not nfs_vol_server:
+                log.error("Managed volume %s: NFS server not configured", vid)
+                return False
+            _v2_resource_intent(authority, "nfs_mounts", vol_host_mount)
+            if _mount_nfs(nfs_vol_server, vol_nfs_path, vol_host_mount):
+                volumes = list(volumes) + [f"{vol_host_mount}:{container_path}:rw"]
+                log.info("Managed volume %s mounted: %s → %s", vid, vol_host_mount, container_path)
+                return True
+            _v2_cancel_mount_intent(authority, vol_host_mount)
+            log.error("Managed volume %s mount failed", vid)
+            return False
+
+        # A managed engine's model cache stays on this host when it can (made
+        # after the image is pulled, below). The NFS cache volume it replaces is
+        # then never mounted; it is the fallback when the host copy cannot be made.
+        model_cache = job.get("model_cache") if isinstance(job.get("model_cache"), dict) else {}
+        wants_model_cache = model_cache.get("mount") == MODEL_CACHE_MOUNT and bool(
+            model_cache.get("key")
+        )
+        deferred_cache_vid = str(model_cache.get("replaces_volume_id") or "")
+        if not (
+            wants_model_cache
+            and deferred_cache_vid in required_volume_ids
+            and vol_mount_paths.get(deferred_cache_vid) == MODEL_CACHE_MOUNT
+        ):
+            deferred_cache_vid = ""
+        _vol_idx = 0
+        for vid in required_volume_ids:
             # Determine container mount path — from payload or auto-assign
             container_path = vol_mount_paths.get(vid)
             if not container_path:
                 container_path = "/workspace" if _vol_idx == 0 else f"/workspace/vol-{_vol_idx}"
-            if nfs_vol_server:
-                _v2_resource_intent(authority, "nfs_mounts", vol_host_mount)
-                mounted = _mount_nfs(nfs_vol_server, vol_nfs_path, vol_host_mount)
-                if mounted:
-                    volumes = list(volumes) + [f"{vol_host_mount}:{container_path}:rw"]
-                    log.info(
-                        "Managed volume %s mounted: %s → %s", vid, vol_host_mount, container_path
-                    )
-                else:
-                    _v2_cancel_mount_intent(authority, vol_host_mount)
-                    log.error("Managed volume %s mount failed", vid)
-                    failed_volume_ids.append(vid)
-            else:
-                log.error("Managed volume %s: NFS server not configured", vid)
-                failed_volume_ids.append(vid)
             _vol_idx += 1
+            if vid == deferred_cache_vid:
+                continue
+            if not mount_managed_volume(vid, container_path):
+                failed_volume_ids.append(vid)
 
         if required_volume_ids and failed_volume_ids:
             err = f"required volume mount failed: {', '.join(failed_volume_ids)}"
@@ -6605,7 +6651,7 @@ def run_job(job):
         is_interactive = bool(job.get("interactive", False))
         required_runtime = str(job.get("required_runtime") or "").strip().lower()
         if required_runtime in ("gvisor", "runsc"):
-            if has_managed_volumes or is_interactive:
+            if has_managed_volumes or wants_model_cache or is_interactive:
                 err = (
                     "required gVisor runtime is incompatible with this "
                     "interactive/managed-volume workload"
@@ -6627,8 +6673,10 @@ def run_job(job):
             report_status(job_id, "failed", error_message=err)
 
             return
-        elif has_managed_volumes:
-            log.info("Runtime: runc (managed NFS volume bind-mount)")
+        elif has_managed_volumes or wants_model_cache:
+            # A managed engine ran on runc with its NFS cache volume; its
+            # host-local cache keeps it there.
+            log.info("Runtime: runc (managed volume or model cache mount)")
         elif PREFER_GVISOR and not is_interactive:
             runtime_name, reason = recommend_runtime(gpu_info["gpu_model"])
             log.info("Runtime: %s (%s)", runtime_name, reason)
@@ -6813,6 +6861,29 @@ def run_job(job):
             return
         extra_docker_args.extend(egress_args)
 
+        model_cache_volume = None
+        if wants_model_cache:
+            current_stage = "preparing the model cache"
+            model_cache_volume = prepare_model_cache(
+                str(model_cache["key"]),
+                image,
+                docker_root=_docker_storage_info()["root"],
+                state_path=os.path.join(_WORKER_STATE_DIR, "model_caches.json"),
+            )
+            if model_cache_volume:
+                log.info(
+                    "Model cache on this host: %s at %s", model_cache_volume, MODEL_CACHE_MOUNT
+                )
+            elif not (
+                deferred_cache_vid and mount_managed_volume(deferred_cache_vid, MODEL_CACHE_MOUNT)
+            ):
+                err = "the model cache could not be made on this host"
+                log.error("Job %s aborting — %s", job_id, err)
+                report_status(
+                    job_id, "failed", error_message=err, policy_reason="host_volume_mount_failed"
+                )
+                return
+
         writable_home = None
         if not is_interactive:
             writable_home = batch_home_to_cover(image, env_vars)
@@ -6841,6 +6912,7 @@ def run_job(job):
             memory_share=_memory_share(num_gpus),
             disk_quota_gb=container_disk_quota_gb(is_interactive),
             writable_home=writable_home,
+            model_cache_volume=model_cache_volume,
         )
         docker_args = _gpu_request_via_cdi(docker_args, authority.get("gpu_device_uuids"))
 
@@ -6977,12 +7049,34 @@ def run_job(job):
                     "deadline": time.time() + _SERVERLESS_HEALTH_TIMEOUT_SEC,
                 }
                 _v2_journal_save()
+            wait_ended: list[str] = []
+
+            def health_wait_ended() -> bool:
+                why = _serverless_wait_ended(authority)
+                if why:
+                    wait_ended.append(why)
+                return bool(why)
+
             if not _wait_serverless_health(
-                host_http_port, health_path, timeout_sec=_SERVERLESS_HEALTH_TIMEOUT_SEC
+                host_http_port,
+                health_path,
+                timeout_sec=_SERVERLESS_HEALTH_TIMEOUT_SEC,
+                ended=health_wait_ended,
             ):
                 if _shutdown.is_set():
                     # Not a health verdict: the agent is restarting. Leave the
                     # warming container and its lease for restart adoption.
+                    return
+                if wait_ended:
+                    # Not a health verdict either: the worker was stopped or its
+                    # container ended. The exit monitor reports what happened
+                    # (the stop, or the crash with its exit code).
+                    log.info(
+                        "Stopped waiting for serverless health of job %s: %s",
+                        job_id,
+                        wait_ended[-1],
+                    )
+                    _monitor_container(job_id, container_name)
                     return
                 _v2_fail_serverless_health(
                     authority, f"health check failed on :{host_http_port}{health_path}"

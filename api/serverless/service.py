@@ -25,6 +25,7 @@ from serverless.autoscaler import (
 from serverless.billing_authority import remaining_endpoint_budget_micros
 from serverless.cache import (
     attach_cache_to_endpoint_spec,
+    host_model_cache_key,
     replicate_cache_volumes,
 )
 from serverless.github_deploy import GitHubSourceError, apply_github_source
@@ -119,6 +120,9 @@ def managed_runtime_env(*, has_cache_volume: bool) -> dict[str, str]:
     if has_cache_volume:
         env["HF_HOME"] = f"{CACHE_MOUNT}/huggingface"
         env["HF_HUB_CACHE"] = f"{CACHE_MOUNT}/huggingface/hub"
+    # huggingface_hub's Xet downloads keep every chunk in a second cache (10 GB
+    # by default) beside the files they make: the weights were written twice.
+    env["HF_XET_CHUNK_CACHE_SIZE_BYTES"] = "0"
     return env
 
 
@@ -531,9 +535,23 @@ class ServerlessService:
         volume_ids: list[str] = []
         volume_mounts: dict[str, str] = {}
         cache_vol = str(ep.get("cache_volume_id") or "").strip()
+        model_cache: dict | None = None
         if cache_vol:
             volume_ids.append(cache_vol)
             volume_mounts[cache_vol] = CACHE_MOUNT
+            if managed_vllm:
+                # Agents from 2.5.1 keep the cache on the host, one per owner and
+                # model, and mount the NFS volume only when that copy cannot be
+                # made; older agents ignore this and mount the volume as before.
+                model_cache = {
+                    "key": host_model_cache_key(
+                        str(ep["owner_id"]),
+                        str(ep.get("model_ref") or ""),
+                        str(ep.get("model_revision") or "main"),
+                    ),
+                    "mount": CACHE_MOUNT,
+                    "replaces_volume_id": cache_vol,
+                }
         if managed_vllm:
             # Applied at launch, so endpoints created before this also get it.
             for key, value in managed_runtime_env(has_cache_volume=bool(cache_vol)).items():
@@ -573,6 +591,7 @@ class ServerlessService:
                             if managed_vllm
                             else {}
                         ),
+                        **({"model_cache": model_cache} if model_cache else {}),
                     },
                     vram_needed_gb=vram,
                     priority=5,
