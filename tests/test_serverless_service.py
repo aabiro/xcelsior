@@ -30,6 +30,7 @@ from serverless.openai_proxy import (
 from serverless.repo import (
     EndpointCreate,
     ServerlessRepo,
+    WORKER_STATE_BOOTING,
     WORKER_STATE_DRAINING,
     WORKER_STATE_IDLE,
     WORKER_STATE_READY,
@@ -544,6 +545,82 @@ class TestServiceValidation:
         assert result["expired_test_workers"] == 1
         assert repo.get_worker(str(worker["worker_id"]))["state"] == WORKER_STATE_TERMINATED
         repo.soft_delete_endpoint(str(ep["endpoint_id"]), owner_id)
+
+    def test_reconcile_lets_a_slow_cold_start_finish_booting(
+        self, monkeypatch, repo: ServerlessRepo, owner_id: str
+    ):
+        """An endpoint scaled to zero comes back even when its model takes
+        longer to start than the endpoint's idle timeout (bge-m3 on an RTX 2060
+        took about two minutes; the 60 s idle timeout drained it mid-boot every
+        cycle, and the next request started another worker, forever)."""
+        from db import _get_pg_pool
+
+        ep = repo.create_endpoint(
+            EndpointCreate(
+                owner_id=owner_id,
+                name="slow-cold-start",
+                mode="custom",
+                image_ref="vllm/vllm-openai:latest",
+                min_workers=0,
+                max_workers=1,
+                idle_timeout_sec=60,
+            )
+        )
+        worker = repo.create_worker(
+            str(ep["endpoint_id"]), scheduler_job_id=f"job-{uuid.uuid4().hex[:8]}"
+        )
+        long_ago = time.time() - 300
+        with _get_pg_pool().connection() as conn:
+            conn.execute(
+                "UPDATE serverless_workers SET allocated_at=%s, created_at=%s, updated_at=%s,"
+                " last_heartbeat_at=0 WHERE worker_id=%s",
+                (long_ago, long_ago, long_ago, str(worker["worker_id"])),
+            )
+        svc = ServerlessService(repo)
+        stopped: list[str] = []
+        monkeypatch.setattr(svc, "deprovision_worker", lambda wid, **_kw: stopped.append(wid))
+        monkeypatch.setattr(svc.dispatcher, "dispatch_for_endpoint", lambda _ep: None)
+        try:
+            svc.reconcile_endpoint(str(ep["endpoint_id"]))
+            assert repo.get_worker(str(worker["worker_id"]))["state"] == WORKER_STATE_BOOTING
+            assert stopped == []
+        finally:
+            repo.soft_delete_endpoint(str(ep["endpoint_id"]), owner_id)
+
+    def test_a_booting_worker_asks_its_host_to_pull_the_image_once(
+        self, monkeypatch, repo: ServerlessRepo, owner_id: str
+    ):
+        """Reconcile runs every half second while a client waits; one cold
+        start sent the RTX 2060 346 prepull commands in an hour."""
+        import scheduler
+        from db import _get_pg_pool
+
+        host_id = f"host-prepull-{uuid.uuid4().hex[:8]}"
+        image = f"example/prepull-{uuid.uuid4().hex[:8]}:1"
+        monkeypatch.setattr(scheduler, "get_job", lambda _job_id: {"host_id": host_id})
+        svc = ServerlessService(repo)
+        worker = {"worker_id": "swk-prepull", "scheduler_job_id": "job-prepull"}
+        ep = {"endpoint_id": "sep-prepull", "image_ref": image}
+
+        def asked() -> int:
+            with _get_pg_pool().connection() as conn:
+                row = conn.execute(
+                    "SELECT count(*) AS n FROM agent_commands"
+                    " WHERE host_id=%s AND command='prepull_image'",
+                    (host_id,),
+                ).fetchone()
+            return int(row["n"] if isinstance(row, dict) else row[0])
+
+        try:
+            for _ in range(5):
+                svc._maybe_prepull_worker(worker, ep)
+            assert asked() == 1
+            # Another image on the same host is its own request.
+            svc._maybe_prepull_worker(worker, {**ep, "image_ref": image + "-b"})
+            assert asked() == 2
+        finally:
+            with _get_pg_pool().connection() as conn:
+                conn.execute("DELETE FROM agent_commands WHERE host_id=%s", (host_id,))
 
     def test_reconcile_provisions_exact_desired_worker_count(
         self, monkeypatch, repo: ServerlessRepo, owner_id: str
