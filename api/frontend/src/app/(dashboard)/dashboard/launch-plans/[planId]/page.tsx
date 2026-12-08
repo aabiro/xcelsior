@@ -7,18 +7,22 @@ import {
   AlertTriangle,
   ArrowLeft,
   CheckCircle2,
+  ChevronDown,
   CirclePlus,
   Clock3,
+  Cpu,
   Gauge,
   Infinity as InfinityIcon,
   Loader2,
   ShieldCheck,
+  XCircle,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   approveLaunchPlan,
   fetchLaunchPlan,
   fetchPipeline,
+  revokeLaunchPlan,
   type LaunchPlanApprovalView,
   type PipelineView,
 } from "@/lib/api";
@@ -38,6 +42,16 @@ const CAD = new Intl.NumberFormat("en-CA", {
   minimumFractionDigits: 2,
 });
 
+/** How often an open page re-reads a plan that is still moving. */
+const LIVE_REFRESH_MS = 3_000;
+
+/** `{ ubuntu: "22.04", cuda: "12.4" }` for an NVIDIA CUDA image. */
+function cudaImage(image: unknown): { ubuntu: string; cuda: string } | null {
+  if (typeof image !== "string") return null;
+  const match = /^(?:docker\.io\/)?nvidia\/cuda:(\d+\.\d+)(?:\.\d+)?-[a-z]+-ubuntu(\d+\.\d+)$/.exec(image.trim());
+  return match ? { cuda: match[1], ubuntu: match[2] } : null;
+}
+
 function displayValue(value: unknown): string {
   if (Array.isArray(value)) return value.join(", ");
   if (value && typeof value === "object") return JSON.stringify(value);
@@ -53,6 +67,7 @@ export default function LaunchPlanApprovalPage() {
   const subdivisions = useSubdivisionNames(typeof inferredRegion === "string" ? [inferredRegion] : []);
   const [loading, setLoading] = useState(true);
   const [approving, setApproving] = useState(false);
+  const [declining, setDeclining] = useState(false);
   const [error, setError] = useState("");
   // Live stage state, once there is a run to have state. Kept separate from
   // `data` because the plan and the run answer different questions: the plan is
@@ -74,6 +89,19 @@ export default function LaunchPlanApprovalPage() {
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  // Keep the page true while the plan is still moving: waiting for the
+  // person, approved and waiting for the agent to start it, or starting. A
+  // person who approved here sees the agent pick it up without reloading.
+  const liveStatus = data?.plan.status;
+  useEffect(() => {
+    if (!planId || !liveStatus) return;
+    if (!["quoted", "awaiting_approval", "approved", "executing"].includes(liveStatus)) return;
+    const timer = setInterval(() => {
+      fetchLaunchPlan(planId, true).then(setData).catch(() => undefined);
+    }, LIVE_REFRESH_MS);
+    return () => clearInterval(timer);
+  }, [planId, liveStatus]);
 
   // Poll stage state while a pipeline is actually running.
   //
@@ -127,7 +155,22 @@ export default function LaunchPlanApprovalPage() {
     }
   };
 
-  if (loading) {
+  const decline = async () => {
+    if (!data) return;
+    setDeclining(true);
+    setError("");
+    try {
+      await revokeLaunchPlan(planId, "Declined on the approval page");
+      await refresh();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Declining failed.");
+      await refresh();
+    } finally {
+      setDeclining(false);
+    }
+  };
+
+  if (loading && !data) {
     return (
       <div className="flex min-h-[60vh] items-center justify-center text-text-muted">
         <Loader2 className="mr-2 h-5 w-5 animate-spin" /> Loading server-bound plan…
@@ -183,10 +226,24 @@ export default function LaunchPlanApprovalPage() {
   // that has not started still shows what it will do.
   const graphStages =
     pipeline?.stages && pipeline.stages.length > 0 ? pipeline.stages : declaredStages;
-  const awaitingApproval = ["quoted", "awaiting_approval"].includes(plan.status);
+  const expired = Date.parse(plan.expires_at) <= Date.now() && !["succeeded", "executing", "revoked"].includes(plan.status);
+  const awaitingApproval = ["quoted", "awaiting_approval"].includes(plan.status) && !expired;
   const canReview = !isInference || Boolean(plan.inference_request);
   const approvable = awaitingApproval && canReview;
-  const approved = plan.status === "approved" || plan.status === "succeeded";
+  const approved = (plan.status === "approved" && !expired) || plan.status === "executing" || plan.status === "succeeded";
+  const started = plan.status === "succeeded";
+  const declined = plan.status === "revoked";
+  const statusLabel = declined
+    ? t("dash.launch_plan.status_declined")
+    : expired
+      ? t("dash.launch_plan.status_expired")
+      : started
+        ? t("dash.launch_plan.status_started")
+        : approved
+          ? t("dash.launch_plan.status_approved")
+          : awaitingApproval
+            ? t("dash.launch_plan.status_waiting")
+            : plan.status.replaceAll("_", " ");
   const regionName = typeof inferredRegion === "string" && inferredRegion
     ? [countryName(regionParts(inferredRegion).country, locale), subdivisions[inferredRegion.toLowerCase()]]
         .filter(Boolean).join(", ") || t("dash.serverless.region_other")
@@ -212,6 +269,26 @@ export default function LaunchPlanApprovalPage() {
     typeof spec.job_id === "string" && spec.job_id ? spec.job_id : (plan.job_id ?? "");
   const extendInstanceName = typeof spec.instance_name === "string" ? spec.instance_name : "";
   const extendAddMicros = positiveMicros(spec.add_micros) ?? estimateMicros;
+  // The question, in the words the agent used to ask it.
+  const gpuCount = Number(spec.num_gpus ?? 1) || 1;
+  const hardware =
+    typeof spec.gpu_model === "string" && spec.gpu_model
+      ? `${gpuCount} × ${spec.gpu_model}`
+      : t("dash.launch_plan.any_gpu");
+  const runwayMinutes = Number(spendCap?.runway_minutes ?? NaN);
+  const duration = Number.isFinite(runwayMinutes) && runwayMinutes > 0
+    ? runwayMinutes >= 120
+      ? t("dash.launch_plan.hours", { hours: String(Math.round(runwayMinutes / 6) / 10) })
+      : t("dash.launch_plan.minutes", { minutes: String(Math.round(runwayMinutes)) })
+    : null;
+  const cuda = cudaImage(spec.image);
+  const imageName = cuda
+    ? t("dash.launch_plan.cuda_image", cuda)
+    : typeof spec.image === "string" && spec.image
+      ? spec.image
+      : null;
+  const expiresAt = new Date(plan.expires_at);
+  const minutesLeft = Math.max(0, Math.round((expiresAt.getTime() - Date.now()) / 60_000));
 
   return (
     <div className="mx-auto max-w-3xl space-y-6 py-8">
@@ -222,13 +299,13 @@ export default function LaunchPlanApprovalPage() {
         <ArrowLeft className="mr-2 h-4 w-4" /> Back to MCP
       </Link>
 
-      <div className="rounded-2xl border border-border/70 bg-surface/50 p-6 shadow-xl shadow-black/10">
+      <div className="rounded-2xl border border-border/70 bg-surface/50 p-6 shadow-xl shadow-black/10 sm:p-8">
         <div className="flex items-start justify-between gap-4">
           <div>
             <div className="mb-2 flex items-center gap-2 text-sm text-accent-cyan">
-              <ShieldCheck className="h-4 w-4" /> Server-bound approval
+              <ShieldCheck className="h-4 w-4" /> {t("dash.launch_plan.agent_asks")}
             </div>
-            <h1 className="text-2xl font-semibold">
+            <h1 className="text-2xl font-semibold sm:text-3xl">
               {isEviction
                 ? "Review destructive host eviction"
                 : isPipeline
@@ -239,16 +316,33 @@ export default function LaunchPlanApprovalPage() {
                       ? t("dash.launch_plan.serverless_endpoint_title")
                       : isExtendSpendCap
                         ? t("dash.launch_plan.extend_title")
-                        : "Review compute launch"}
+                        : isInstanceLaunch
+                          ? duration
+                            ? t("dash.launch_plan.start_title", { hardware, duration })
+                            : t("dash.launch_plan.start_title_open", { hardware })
+                          : "Review compute launch"}
             </h1>
+            {isInstanceLaunch && imageName && (
+              <p className="mt-2 flex items-center gap-2 text-base text-text-secondary">
+                <Cpu className="h-4 w-4" aria-hidden /> {imageName}
+              </p>
+            )}
             <p className="mt-2 text-sm text-text-secondary">
-              Your agent prepared this plan but cannot approve it. Approval does not execute
-              anything; the agent must execute this exact, versioned plan before it expires.
+              {t("dash.launch_plan.intro")}
               {isEviction ? " Eviction removes running workloads and requires the dedicated hosts:evict scope." : ""}
             </p>
           </div>
-          <span className="rounded-full border border-border px-3 py-1 text-xs uppercase tracking-wide">
-            {plan.status.replaceAll("_", " ")}
+          <span
+            data-testid="plan-status"
+            className={`shrink-0 rounded-full border px-3 py-1 text-xs font-medium ${
+              approved
+                ? "border-emerald-500/40 text-emerald-400"
+                : declined || expired
+                  ? "border-border text-text-muted"
+                  : "border-accent-cyan/50 text-accent-cyan"
+            }`}
+          >
+            {statusLabel}
           </span>
         </div>
 
@@ -325,17 +419,18 @@ export default function LaunchPlanApprovalPage() {
               ) : null}
             </div>
           )}
-          <div className="rounded-xl border border-border/60 p-4">
-            <p className="text-xs uppercase tracking-wide text-text-muted">Expires</p>
-            <p className="mt-1 flex items-center gap-2 text-sm">
-              <Clock3 className="h-4 w-4" />
-              {new Date(plan.expires_at).toLocaleString()}
-            </p>
-          </div>
-          <div className="rounded-xl border border-border/60 p-4">
-            <p className="text-xs uppercase tracking-wide text-text-muted">Plan version</p>
-            <p className="mt-1 text-xl font-semibold">{plan.version}</p>
-          </div>
+          {awaitingApproval && (
+            <div className="rounded-xl border border-border/60 p-4">
+              <p className="text-xs uppercase tracking-wide text-text-muted">{t("dash.launch_plan.approve_by")}</p>
+              <p className="mt-1 flex items-center gap-2 text-sm">
+                <Clock3 className="h-4 w-4" />
+                {expiresAt.toLocaleTimeString(locale === "fr" ? "fr-CA" : "en-CA", { hour: "numeric", minute: "2-digit" })}
+              </p>
+              <p className="mt-1 text-xs text-text-muted">
+                {t("dash.launch_plan.minutes_left", { minutes: String(minutesLeft) })}
+              </p>
+            </div>
+          )}
         </div>
 
         {modelCache && (
@@ -397,10 +492,29 @@ export default function LaunchPlanApprovalPage() {
               </div>
             </dl>
           </div>
+        ) : !isInference ? (
+          <details data-testid="plan-technical-details" className="group mt-6 overflow-hidden rounded-xl border border-border/60">
+            <summary className="flex cursor-pointer list-none items-center justify-between bg-background/30 px-4 py-3 text-sm font-medium">
+              {t("dash.launch_plan.technical_details")}
+              <ChevronDown className="h-4 w-4 transition-transform group-open:rotate-180" aria-hidden />
+            </summary>
+            <dl className="divide-y divide-border/50 border-t border-border/60">
+              <div className="grid grid-cols-[minmax(9rem,1fr)_2fr] gap-4 px-4 py-3 text-sm">
+                <dt className="text-text-muted">{t("dash.launch_plan.plan_id")}</dt>
+                <dd className="break-words font-mono text-xs">{plan.plan_id} · v{plan.version}</dd>
+              </div>
+              {specEntries.map(([key, value]) => (
+                <div key={key} className="grid grid-cols-[minmax(9rem,1fr)_2fr] gap-4 px-4 py-3 text-sm">
+                  <dt className="text-text-muted">{key.replaceAll("_", " ")}</dt>
+                  <dd className="break-words font-mono text-xs">{displayValue(value)}</dd>
+                </div>
+              ))}
+            </dl>
+          </details>
         ) : (
           <div className="mt-6 overflow-hidden rounded-xl border border-border/60">
             <div className="border-b border-border/60 bg-background/30 px-4 py-3 text-sm font-medium">
-              {isInference ? t("dash.launch_plan.inference_details") : "Canonical launch specification"}
+              {t("dash.launch_plan.inference_details")}
             </div>
             <dl className="divide-y divide-border/50">
               {specEntries.map(([key, value]) => (
@@ -432,30 +546,82 @@ export default function LaunchPlanApprovalPage() {
           </p>
         )}
 
-        <div className="mt-6 flex flex-wrap items-center gap-3">
-          {approvable && (
-            <Button onClick={approve} disabled={approving} className="gap-2">
-              {approving ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShieldCheck className="h-4 w-4" />}
-              Approve this exact plan
+        {approvable && (
+          <div className="mt-8 flex flex-col gap-3 sm:flex-row">
+            <Button
+              onClick={approve}
+              disabled={approving || declining}
+              className="h-12 flex-1 gap-2 text-base font-semibold"
+            >
+              {approving ? <Loader2 className="h-5 w-5 animate-spin" /> : <CheckCircle2 className="h-5 w-5" />}
+              {t("dash.launch_plan.approve")}
             </Button>
-          )}
-          {approved && (
-            <div className="inline-flex items-center gap-2 text-sm text-emerald-400">
-              <CheckCircle2 className="h-5 w-5" />
-              Approved. Return to your agent to execute plan {plan.plan_id}.
-            </div>
-          )}
-          {awaitingApproval && !canReview && (
-            <p className="text-sm text-text-muted">
-              {t("dash.launch_plan.inference_review_access")}
+            <Button
+              variant="outline"
+              onClick={decline}
+              disabled={approving || declining}
+              className="h-12 gap-2 px-8 text-base"
+            >
+              {declining ? <Loader2 className="h-5 w-5 animate-spin" /> : <XCircle className="h-5 w-5" />}
+              {t("dash.launch_plan.decline")}
+            </Button>
+          </div>
+        )}
+
+        {approved && (
+          <div
+            data-testid="plan-approved"
+            role="status"
+            className="mt-8 rounded-2xl border border-emerald-500/40 bg-emerald-500/10 p-6 text-center sm:p-8"
+          >
+            <CheckCircle2 className="mx-auto h-14 w-14 text-emerald-400" aria-hidden />
+            <p className="mt-3 text-3xl font-semibold text-emerald-300">{t("dash.launch_plan.approved_title")}</p>
+            <p className="mt-2 text-lg">{t("dash.launch_plan.approved_body")}</p>
+            <p className="mt-4 inline-flex items-center gap-2 text-sm text-text-secondary">
+              {started ? (
+                <>
+                  <CheckCircle2 className="h-4 w-4 text-emerald-400" aria-hidden />
+                  {t("dash.launch_plan.started")}
+                  {plan.job_id && (
+                    <Link
+                      href={`/dashboard/instances/${encodeURIComponent(plan.job_id)}`}
+                      className="font-medium text-accent-cyan hover:underline"
+                    >
+                      {t("dash.launch_plan.open_instance")}
+                    </Link>
+                  )}
+                </>
+              ) : (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
+                  {t("dash.launch_plan.waiting_for_agent")}
+                </>
+              )}
             </p>
-          )}
-          {!awaitingApproval && !approved && (
-            <p className="text-sm text-text-muted">
-              This plan is terminal. Ask your agent to prepare a new preview.
-            </p>
-          )}
-        </div>
+          </div>
+        )}
+
+        {declined && (
+          <div data-testid="plan-declined" role="status" className="mt-8 rounded-2xl border border-border/70 p-6 text-center">
+            <XCircle className="mx-auto h-10 w-10 text-text-muted" aria-hidden />
+            <p className="mt-3 text-2xl font-semibold">{t("dash.launch_plan.declined_title")}</p>
+            <p className="mt-2 text-text-secondary">{t("dash.launch_plan.declined_body")}</p>
+          </div>
+        )}
+
+        {expired && !declined && (
+          <div data-testid="plan-expired" role="status" className="mt-8 rounded-2xl border border-border/70 p-6 text-center">
+            <Clock3 className="mx-auto h-10 w-10 text-text-muted" aria-hidden />
+            <p className="mt-3 text-2xl font-semibold">{t("dash.launch_plan.expired_title")}</p>
+            <p className="mt-2 text-text-secondary">{t("dash.launch_plan.expired_body")}</p>
+          </div>
+        )}
+
+        {awaitingApproval && !canReview && (
+          <p className="mt-6 text-sm text-text-muted">
+            {t("dash.launch_plan.inference_review_access")}
+          </p>
+        )}
       </div>
     </div>
   );

@@ -29,7 +29,7 @@ it.each([
       action_type: "create_serverless_endpoint",
       status: "quoted",
       estimate_micros: 400_000,
-      expires_at: "2026-12-03T16:00:00Z",
+      expires_at: "2099-12-03T16:00:00Z",
       version: 1,
       canonical_spec: { model_ref: "Qwen/Qwen3-8B-AWQ" },
       model_cache_storage: {
@@ -45,7 +45,7 @@ it.each([
     expect(await screen.findByRole("heading", { name: title })).toBeInTheDocument();
     expect(screen.getByText(gpuLabel)).toBeInTheDocument();
     expect(screen.getByText(charge)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Approve this exact plan" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: locale === "fr" ? "Approuver" : "Approve" })).toBeInTheDocument();
     expect(api.approveLaunchPlan).not.toHaveBeenCalled();
   } finally {
     localStorage.removeItem("xcelsior-locale");

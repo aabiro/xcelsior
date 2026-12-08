@@ -266,6 +266,17 @@ export function approveLaunchPlan(
   });
 }
 
+/**
+ * Decline a plan: it can no longer be approved or executed. Nothing ran, so
+ * nothing is refunded. A plan already executed cannot be declined.
+ */
+export function revokeLaunchPlan(planId: string, reason: string): Promise<LaunchPlanApprovalView> {
+  return apiFetch(`/api/v1/launch-plans/${encodeURIComponent(planId)}/revoke`, {
+    method: "POST",
+    body: JSON.stringify({ reason }),
+  });
+}
+
 interface BrowserOAuthState {
   state: string;
   verifier: string;
