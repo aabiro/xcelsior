@@ -443,6 +443,7 @@ const fr_dashboard: Record<string, string> = {
   "dash.instances.stopped_because.idle": "Elle s’est arrêtée après être restée inactive au-delà de sa limite.",
   "dash.instances.stopped_because.host_lost": "Son hôte s’est déconnecté.",
   "dash.instances.stopped_because.error": "Elle s’est arrêtée à cause d’une erreur : {error}",
+  "dash.instances.stopped_because.failed": "Elle n’a pas pu démarrer, et l’hôte n’a pas dit pourquoi.",
   "dash.instances.stopped_because.unknown": "Elle s’est terminée sans raison enregistrée.",
   "dash.instances.pricing_card": "Tarification",
   "dash.instances.pricing_rate": "Tarif",

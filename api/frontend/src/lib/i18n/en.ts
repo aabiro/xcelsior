@@ -1189,6 +1189,7 @@ const en: Record<string, string> = {
   "dash.instances.stopped_because.idle": "It stopped after sitting idle past its idle limit.",
   "dash.instances.stopped_because.host_lost": "Its host went offline.",
   "dash.instances.stopped_because.error": "It stopped because of an error: {error}",
+  "dash.instances.stopped_because.failed": "It failed to start, and the host didn't say why.",
   "dash.instances.stopped_because.unknown": "It ended without a recorded reason.",
   "dash.instances.pricing_card": "Pricing",
   "dash.instances.pricing_rate": "Rate",
