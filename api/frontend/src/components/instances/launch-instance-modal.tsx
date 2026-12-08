@@ -58,6 +58,7 @@ import {
   SpotRateDisplay,
   SpotSavingsPill,
 } from "@/components/spot/spot-surface";
+import { useInlineAddFunds } from "@/components/billing/use-inline-add-funds";
 
 /* ───────────────────────── Constants ───────────────────────── */
 
@@ -164,6 +165,7 @@ export function LaunchInstanceModal({
   // UI state
   const [submitting, setSubmitting] = useState(false);
   const [launchError, setLaunchError] = useState<LaunchErrorInfo | null>(null);
+  const { openAddFunds, addFundsDialog } = useInlineAddFunds(() => setLaunchError(null));
   const [instanceId, setInstanceId] = useState("");
   const [gpuLoading, setGpuLoading] = useState(true);
   const [spotQuoteLoading, setSpotQuoteLoading] = useState(false);
@@ -1136,6 +1138,12 @@ export function LaunchInstanceModal({
                           className="mt-2"
                           onClick={() => {
                             const href = launchError.action!.href;
+                            // Topping up opens over this window, so the launch
+                            // set up here is still here to retry.
+                            if (href.includes("topup=true")) {
+                              openAddFunds();
+                              return;
+                            }
                             onClose();
                             router.push(href);
                           }}
@@ -1166,6 +1174,7 @@ export function LaunchInstanceModal({
           </CardContent>
         </Card>
       </div>
+      {addFundsDialog}
     </div>,
     document.body,
   );

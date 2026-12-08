@@ -31,6 +31,7 @@ import { endpointHref } from "@/features/serverless/endpoint-href";
 import { PickerSelect } from "@/components/ui/picker-select";
 import { RegionPicker } from "./region-picker";
 import { regionLabel, useSubdivisionNames } from "./region-names";
+import { useInlineAddFunds } from "@/components/billing/use-inline-add-funds";
 
 interface DeployStudioProps {
   /** Live inventory from `/api/v2/gpu/available`; the only source of GPU choices. */
@@ -78,6 +79,7 @@ export function DeployStudio({ gpuData, canWrite }: DeployStudioProps) {
   const gpus = gpuData.gpus;
   const { t, locale } = useLocale();
   const router = useRouter();
+  const { openAddFunds, addFundsDialog } = useInlineAddFunds();
   const [step, setStep] = useState(0);
   const [form, setForm] = useState<DeployStudioForm>(DEFAULT_FORM);
   const [deploying, setDeploying] = useState(false);
@@ -246,13 +248,15 @@ export function DeployStudio({ gpuData, canWrite }: DeployStudioProps) {
       posthog.captureException(e instanceof Error ? e : new Error(String(e)));
       const msg = e instanceof Error ? e.message : t("dash.serverless.deploy_failed");
       if (/wallet|funds|suspended|balance|credit/i.test(msg)) {
-        // Draft stays saved, so a detour to billing loses nothing.
+        // Funds go in over this page, so the endpoint set up here is still
+        // here to deploy; the draft stays saved too.
         toast.error(`${msg}, ${t("dash.serverless.draft_saved")}`, {
           action: {
-            label: t("dash.billing.title"),
-            onClick: () => router.push("/dashboard/billing"),
+            label: t("dash.billing.inline_add_funds"),
+            onClick: () => openAddFunds(),
           },
         });
+        openAddFunds();
       } else {
         toast.error(/team viewers cannot/i.test(msg) ? t("dash.serverless.viewer_blocked") : msg);
       }
@@ -762,6 +766,7 @@ export function DeployStudio({ gpuData, canWrite }: DeployStudioProps) {
           )}
         </div>
       </div>
+      {addFundsDialog}
     </div>
   );
 }

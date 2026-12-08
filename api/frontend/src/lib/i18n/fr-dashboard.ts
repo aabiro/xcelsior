@@ -562,6 +562,8 @@ const fr_dashboard: Record<string, string> = {
   "dash.newinstance.cancel": "Annuler",
   "dash.newinstance.submit": "Lancer l'instance",
   "dash.billing.title": "Facturation",
+  "dash.billing.inline_add_funds": "Ajouter des fonds ici",
+  "dash.billing.inline_funded": "Fonds ajoutés. Tout ce que vous avez configuré est toujours là : réessayez.",
   "dash.billing.export_csv": "Exporter CSV",
   "dash.billing.wallet_balance": "Solde du portefeuille",
   "dash.billing.total_spent": "Total dépensé",
