@@ -1314,6 +1314,8 @@ const en: Record<string, string> = {
 
   /* ── Dashboard, Billing ────────────────────────────────────────────── */
   "dash.billing.title": "Billing",
+  "dash.billing.inline_add_funds": "Add funds here",
+  "dash.billing.inline_funded": "Funds added. Everything you set up is still here: try again.",
   "dash.billing.export_csv": "Export CSV",
   "dash.billing.wallet_balance": "Wallet Balance",
   "dash.billing.total_spent": "Total Spent",
