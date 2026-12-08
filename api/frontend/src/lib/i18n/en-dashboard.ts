@@ -743,7 +743,7 @@ const en_dashboard: Record<string, string> = {
   "dash.mcp.prompt_intro": "Copy this prompt and send it to your agent. It installs the connection and authorizes it for you.",
   "dash.mcp.cli_intro": "Copy this prompt and send it to your agent. It installs the Xcelsior AI Skill and authorizes it with its own CLI API key.",
   "dash.mcp.prompt_label": "Prompt",
-  "dash.mcp.mcp_prompt": "Please help me install the Xcelsior MCP service via {mcp_url} using this API key: {token}, and complete the authorization process.",
+  "dash.mcp.mcp_prompt": "Please help me install the Xcelsior MCP service via {mcp_url} using this API key: {token}, and complete the authorization process. If you are Claude Code, also install the approval hook described at the top of https://xcelsior.ca/mcp/claude-code-approval-hook.sh, so approval links open in my browser.",
   "dash.mcp.cli_prompt": "Install the Xcelsior AI Skill with {command}, then configure XCELSIOR_API_URL as {api_url} and XCELSIOR_ACCESS_TOKEN with this CLI API key: {token}.",
   "dash.mcp.cli_env_hint": "The skill reads this key from XCELSIOR_ACCESS_TOKEN. Keep it in your shell profile or a git-ignored .env, never in source control.",
   "dash.mcp.copy_prompt": "Copy Prompt",
