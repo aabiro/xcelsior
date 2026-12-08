@@ -3184,15 +3184,17 @@ class BillingEngine:
             "auto_topup_threshold_cad": threshold_cad,
         }
 
-    def ensure_stripe_customer(self, customer_id: str, email: str = "") -> str:
+    def ensure_stripe_customer(self, customer_id: str, email: str = "", stripe_mod=None) -> str:
         """Return the Stripe customer id for a wallet, creating it on first use.
 
         Persisted on ``wallets.stripe_customer_id`` so off-session auto-top-up
         charges target a real Stripe Customer. Raises RuntimeError if Stripe is
-        not configured.
+        not configured. ``stripe_mod`` is the client to use when the caller
+        chose one (``stripe_connect.stripe_for_customer``).
         """
-        from stripe_connect import STRIPE_ENABLED, stripe as _stripe_mod
+        from stripe_connect import STRIPE_ENABLED, stripe as _default_stripe
 
+        _stripe_mod = stripe_mod if stripe_mod is not None else _default_stripe
         if not STRIPE_ENABLED or not _stripe_mod:
             raise RuntimeError("Stripe is not configured")
 

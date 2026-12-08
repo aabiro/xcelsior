@@ -245,6 +245,7 @@ def api_create_payment_intent(req: PaymentIntentRequest, request: Request):
     from meta_capi import ads_metadata, request_context, track_event
 
     ads = ads_metadata(request)
+    from stripe_connect import TestModeUnavailable
     from stripe_tax import TaxCalculationUnavailable
 
     try:
@@ -257,7 +258,7 @@ def api_create_payment_intent(req: PaymentIntentRequest, request: Request):
             email=email,
             ads=ads,
         )
-    except TaxCalculationUnavailable as exc:
+    except (TaxCalculationUnavailable, TestModeUnavailable) as exc:
         raise HTTPException(503, str(exc)) from None
     event_id = request_context(request).get("event_id") or result.get("stripe_intent_id")
     track_event(

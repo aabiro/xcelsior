@@ -22,6 +22,12 @@ caller so the monitor can verify through the real endpoint. Mail to a synthetic
 address is never sent, whoever asks; Meta events are never sent for a marked
 account. An account a canary run left behind (it died before deleting it) is
 deleted by the background janitor two hours after it was made.
+
+A synthetic account's card top-up runs in Stripe's test mode, on the live
+deployment (billing/stripe_connect.py, ``stripe_for_customer``): the top-up
+canary pays with a test card, the test-mode webhook is applied for that account
+alone, and the credit is recorded as a credit, never as a deposit, so test money
+never counts as revenue or toward FINTRAC's 24-hour total.
 """
 
 from __future__ import annotations
@@ -69,6 +75,26 @@ def is_synthetic_user(user: Any) -> bool:
         return False
     prefs = user.get("preferences")
     return isinstance(prefs, dict) and prefs.get("synthetic") is True
+
+
+def is_synthetic_customer(customer_id: Any) -> bool:
+    """Whether a billing customer id belongs to a monitor's account.
+
+    Both the mark and a canary address are required, as the janitor requires
+    them: a marked account with a real address is not the monitor's. A lookup
+    that fails answers False, so an outage never routes a real customer's money
+    to test mode.
+    """
+    if not isinstance(customer_id, str) or not customer_id.strip():
+        return False
+    try:
+        from db import UserStore
+
+        user = UserStore.get_user_by_customer_id(customer_id.strip())
+    except Exception:
+        log.exception("could not look up customer %s; treating it as real", customer_id)
+        return False
+    return is_synthetic_user(user) and is_synthetic_address((user or {}).get("email"))
 
 
 def sweep_stale_accounts(now: float | None = None, limit: int = 20) -> int:
