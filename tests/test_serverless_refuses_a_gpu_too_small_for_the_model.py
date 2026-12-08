@@ -134,3 +134,13 @@ def test_the_catalog_lookup_reads_gpu_pricing():
         pytest.skip("gpu_pricing is empty in this database")
     gpu, vram = list(row.values()) if isinstance(row, dict) else row
     assert service_mod._catalog_vram_gb(gpu) == float(vram)
+
+
+@pytest.mark.parametrize("model", ["BAAI/bge-m3", "BAAI/bge-reranker-v2-m3"])
+def test_the_embedding_presets_use_their_measured_size_not_the_unknown_default(catalog, model):
+    """They name no size, so they got 8 GB and every 6 GB GPU was refused.
+
+    Measured on an RTX 2060: 2.26 GB at peak under a heavy load (service.py).
+    """
+    assert estimate(model) == 3.0
+    ServerlessService.check_gpu_fits(_spec("RTX 2060", model=model))

@@ -333,6 +333,28 @@ The account is deleted by the run, or by the janitor two hours on. Its wallet
 keeps the test credit, recorded as a credit. To turn the check off, delete the
 variable `SYNTHETIC_STRIPE_TEST_PUBLISHABLE_KEY`.
 
+## inference
+
+A serverless endpoint answers from a cold start (critical, canary; only while
+the variable `SYNTHETIC_SERVERLESS_GPU` names a GPU). An embeddings endpoint
+made with no warm worker never answered, answered wrongly, or could not be made
+or deleted. A customer's endpoint that scaled to zero may not come back:
+
+- Making the endpoint answered 400 "needs about N GB": the preset's size
+  (`_PRESET_VRAM_FLOORS_GB` in api/serverless/service.py) no longer fits that GPU.
+- 503 for twelve minutes: no worker got ready. Admin → Serverless shows the
+  endpoint's worker: never placed means no host with that GPU is online (the
+  2060 is the owner's laptop: asleep or off the network); placed but failed,
+  read the worker's log on the host (`journalctl -u xcelsior-worker` there,
+  and the container's log: image pull, model download from Hugging Face,
+  vLLM start).
+- Any other status on the first request, or vectors of the wrong size: the
+  proxy or the engine is broken for every embeddings endpoint.
+
+An endpoint a dead run left is deleted by the next run; until then it holds no
+GPU (no warm worker) but is listed on the test account. To turn the check off,
+delete the variable `SYNTHETIC_SERVERLESS_GPU`.
+
 ## The monitor itself
 
 A lane's runs have produced nothing three times in a row (the suite did not

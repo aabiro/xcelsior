@@ -12,7 +12,12 @@
 # and its wallet is credited; test mode, so no money moves) runs when that
 # secret and the variable SYNTHETIC_STRIPE_TEST_PUBLISHABLE_KEY are set, every
 # SYNTHETIC_TOPUP_EVERY_HOURS hours (default 6), and on every run started by
-# hand. The vital lane is
+# hand. The inference check (a bge-m3 serverless endpoint made with no warm
+# worker, its first answer awaited from a cold start, then deleted) runs only
+# when the variable SYNTHETIC_SERVERLESS_GPU names a GPU model, every
+# SYNTHETIC_SERVERLESS_EVERY_HOURS hours (default 6, three hours after the
+# launch check's), and on every run started by hand; it holds that GPU while it
+# runs and bills the test account. The vital lane is
 # synthetic.yml, the sweep synthetic-sweep.yml. What each checks and how
 # results become alerts: api/synthetic/README.md; what to do:
 # api/synthetic/RUNBOOK.md.
@@ -54,8 +59,9 @@ jobs:
     # SYNTHETIC_MONITOR=enabled switches it, besides the hosted kill switch.
     if: ${{ vars.HOSTED_ACTIONS == 'enabled' && vars.SYNTHETIC_MONITOR == 'enabled' }}
     # A launch takes up to twenty minutes (its bill settles at the next
-    # five-minute billing tick), and a failed one is run again.
-    timeout-minutes: 50
+    # five-minute billing tick), and a failed one is run again. A run started
+    # by hand also waits out the inference check's cold start (up to sixteen).
+    timeout-minutes: 90
     env:
       SYNTHETIC_LAUNCH_GPU: ${{ vars.SYNTHETIC_LAUNCH_GPU }}
       SYNTHETIC_LAUNCH_EVERY_HOURS: ${{ vars.SYNTHETIC_LAUNCH_EVERY_HOURS }}
@@ -63,6 +69,8 @@ jobs:
       SYNTHETIC_SIGNUP_EVERY_HOURS: ${{ vars.SYNTHETIC_SIGNUP_EVERY_HOURS }}
       SYNTHETIC_STRIPE_TEST_PUBLISHABLE_KEY: ${{ vars.SYNTHETIC_STRIPE_TEST_PUBLISHABLE_KEY }}
       SYNTHETIC_TOPUP_EVERY_HOURS: ${{ vars.SYNTHETIC_TOPUP_EVERY_HOURS }}
+      SYNTHETIC_SERVERLESS_GPU: ${{ vars.SYNTHETIC_SERVERLESS_GPU }}
+      SYNTHETIC_SERVERLESS_EVERY_HOURS: ${{ vars.SYNTHETIC_SERVERLESS_EVERY_HOURS }}
       # A run started by hand runs every check that otherwise waits its turn.
       SYNTHETIC_CANARY_NOW: ${{ github.event_name == 'workflow_dispatch' && '1' || '' }}
     steps:
@@ -107,7 +115,7 @@ jobs:
         if: ${{ steps.control.outputs.void == '' }}
         working-directory: api/synthetic
         continue-on-error: true
-        timeout-minutes: 22
+        timeout-minutes: 40
         env:
           SYNTHETIC_EMAIL: ${{ secrets.SYNTHETIC_EMAIL }}
           SYNTHETIC_PASSWORD: ${{ secrets.SYNTHETIC_PASSWORD }}
@@ -120,7 +128,7 @@ jobs:
       - name: Run what failed again a minute later
         if: ${{ steps.control.outputs.void == '' }}
         continue-on-error: true
-        timeout-minutes: 22
+        timeout-minutes: 40
         env:
           SYNTHETIC_EMAIL: ${{ secrets.SYNTHETIC_EMAIL }}
           SYNTHETIC_PASSWORD: ${{ secrets.SYNTHETIC_PASSWORD }}

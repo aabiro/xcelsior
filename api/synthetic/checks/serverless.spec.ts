@@ -3,10 +3,10 @@
  * endpoint list answers, and every endpoint the test account runs returns real
  * model output.
  *
- * What this cannot cover yet, stated rather than faked: real output needs a
- * running endpoint, and a running endpoint holds a GPU and bills per token.
- * The test account has none today, so the output test skips and says why. It
- * starts exercising inference the moment an endpoint exists on the account.
+ * Real output needs a running endpoint, and a running endpoint holds a GPU and
+ * bills per token, so the test account keeps none and the output test here
+ * skips. The canary lane's inference check (inference.spec.ts) makes one from
+ * nothing every few hours, waits for its answer, and deletes it.
  */
 import { test, expect, json } from "../lib/api";
 import { expectNone } from "../lib/problems";

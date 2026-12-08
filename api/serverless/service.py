@@ -190,7 +190,18 @@ _FOUR_BIT_TAGS = ("awq", "gptq", "int4", "4bit", "4-bit", "nf4", "bnb")
 _EIGHT_BIT_TAGS = ("fp8", "int8", "8bit", "8-bit", "w8a8")
 # Qwen's published Qwen3-8B-AWQ shards at 4da05a8 total about 5.68 GiB.
 # Reserve headroom for the managed engine's KV cache and CUDA.
-_PRESET_VRAM_FLOORS_GB = {"qwen/qwen3-8b-awq": 8.0}
+#
+# The two BAAI presets name no size, so they fell to the 8 GB a model of unknown
+# size gets, and every 6 GB GPU was refused for them. Measured 2026-12-07 on an
+# RTX 2060 with the managed command (vllm/vllm-openai:v0.8.5, --task embed /
+# score, default 8192 tokens): idle 1.25 GB; peak 2.26 GB for each under 8
+# concurrent requests of 8 inputs of ~8,000 tokens. 3 GB is that peak with
+# headroom, and is the share of the card the engine is given.
+_PRESET_VRAM_FLOORS_GB = {
+    "qwen/qwen3-8b-awq": 8.0,
+    "baai/bge-m3": 3.0,
+    "baai/bge-reranker-v2-m3": 3.0,
+}
 
 
 def _catalog_vram_gb(gpu_model: str) -> float | None:
