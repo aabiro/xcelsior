@@ -15,14 +15,14 @@ function render(ui: ReactElement) {
 
 describe("HostRate", () => {
   it("shows what renters pay and what the host keeps", () => {
-    render(<HostRate host={{ renter_rate_per_hour: 0.12, host_earns_per_hour: 0.096, platform_cut_pct: 20 }} />);
+    render(<HostRate host={{ renter_rate_per_hour: 0.12, host_earns_per_hour: 0.102, platform_cut_pct: 15 }} />);
     expect(screen.getByText("$0.12/hr")).toBeTruthy();
-    expect(screen.getByText("you earn $0.096")).toBeTruthy();
-    expect(screen.getByTestId("host-rate").getAttribute("title")).toContain("20% platform cut");
+    expect(screen.getByText("you earn $0.102")).toBeTruthy();
+    expect(screen.getByTestId("host-rate").getAttribute("title")).toContain("15% platform cut");
   });
 
   it("says when a GPU model has no listed rate instead of inventing one", () => {
-    render(<HostRate host={{ renter_rate_per_hour: null, host_earns_per_hour: null, platform_cut_pct: 20 }} />);
+    render(<HostRate host={{ renter_rate_per_hour: null, host_earns_per_hour: null, platform_cut_pct: 15 }} />);
     expect(screen.getByText("Not priced yet")).toBeTruthy();
     expect(screen.queryByText(/\/hr/)).toBeNull();
   });
