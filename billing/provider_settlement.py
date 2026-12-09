@@ -140,7 +140,7 @@ def split_source_micros(
     cut_bps: int | None = None,
     tax_bps: int = 0,
 ) -> ExactSettlementSplit:
-    """Create a deterministic, zero-residual settlement split.
+    """Create a deterministic, zero-residual settlement split at one cut.
 
     Stripe and PayPal settle CAD in cents.  The paid source stays preserved in
     micro-CAD, while the rail total is rounded half-up once to a cent.  The
@@ -154,30 +154,55 @@ def split_source_micros(
     if source <= 0:
         raise ValueError("source_total_micros must be positive")
     cut = platform_cut_bps() if cut_bps is None else int(cut_bps)
+    return split_charges([(source, cut)], tax_bps=tax_bps)
+
+
+def split_charges(
+    charges: Iterable[tuple[int, int]],
+    *,
+    tax_bps: int = 0,
+) -> ExactSettlementSplit:
+    """One rail split of several charges, each at its own cut: ``(micros, cut_bps)``.
+
+    A job billed in several periods may cross the new provider's 0% window or
+    a change of tier, and each charge pays the cut in force when it was made.
+    The total is rounded half-up once to a cent; the platform share is the
+    charges' micros-weighted cut of that total, rounded half-up once to a
+    cent, and the provider receives the residual. One charge, or several at
+    one cut, split exactly as a single charge at that cut. ``platform_cut_bps``
+    is the weighted cut to the nearest basis point: the row's effective cut.
+    """
+
+    pairs = [(int(micros), int(cut)) for micros, cut in charges]
+    if not pairs:
+        raise ValueError("there are no charges to split")
     tax = int(tax_bps)
-    if not 0 <= cut <= 10_000:
-        raise ValueError("cut_bps must be between 0 and 10000")
     if not 0 <= tax <= 10_000:
         raise ValueError("tax_bps must be between 0 and 10000")
+    for micros, cut in pairs:
+        if micros <= 0:
+            raise ValueError("every charge must be positive")
+        if not 0 <= cut <= 10_000:
+            raise ValueError("cut_bps must be between 0 and 10000")
+    source = sum(micros for micros, _ in pairs)
+    weighted = sum(micros * cut for micros, cut in pairs)
 
     total_cents = _half_up_div(source, MICROS_PER_CENT)
     if total_cents <= 0:
         raise ValueError("source amount is below the minimum payable rail unit")
-    platform_cents = _half_up_div(total_cents * cut, 10_000)
+    platform_cents = _half_up_div(total_cents * weighted, 10_000 * source)
     provider_cents = total_cents - platform_cents
     tax_cents = _half_up_div(total_cents * tax, 10_000)
 
     total = total_cents * MICROS_PER_CENT
-    platform = platform_cents * MICROS_PER_CENT
-    provider = provider_cents * MICROS_PER_CENT
     return ExactSettlementSplit(
         source_total_micros=source,
         total_micros=total,
-        provider_share_micros=provider,
-        platform_share_micros=platform,
+        provider_share_micros=provider_cents * MICROS_PER_CENT,
+        platform_share_micros=platform_cents * MICROS_PER_CENT,
         gst_hst_micros=tax_cents * MICROS_PER_CENT,
         rounding_adjustment_micros=total - source,
-        platform_cut_bps=cut,
+        platform_cut_bps=_half_up_div(weighted, source),
         tax_rate_bps=tax,
     )
 
@@ -388,10 +413,17 @@ def prepare_settlement(
 ) -> dict:
     """Create or return one exact cross-rail settlement under a job lock.
 
-    Without ``cut_bps`` the cut is the one the provider's balance accrual takes
-    for the same charge (``provider_payouts.settlement_cut_bps``): none in the
-    new provider's 0% window, otherwise the cut of the owner's ladder tier at
-    the job's last charge. Never the flat base for every tier.
+    Internal only: no provider route reaches it (``POST
+    /api/providers/{id}/payout`` answers 410, and provider money leaves through
+    the balance and its withdrawals, ``billing/provider_payouts.py``). It pays
+    only what the balance accrual would pay: a job the accrual holds (the
+    provider's own) or refuses (credit no payment stood behind, Xcelsior's own
+    work) raises ``SettlementNotEligible`` with the accrual's reason, through
+    the same decision (``provider_payouts.payout_decision``).
+
+    Without ``cut_bps`` each charge takes the cut in force when it was made
+    (``provider_payouts.charge_cuts``), as the accrual does: none in the new
+    provider's 0% window, otherwise the owner's ladder tier then.
     """
 
     job_id = str(job_id or "").strip()
@@ -464,17 +496,20 @@ def prepare_settlement(
             "below_minimum_unit",
             "The job's charge is under one cent, which no payout rail can pay",
         )
+    # Imported here: provider_payouts imports this module.
+    from provider_payouts import charge_cuts, charged_at, refuse_unpayable
+
+    refuse_unpayable(
+        conn, customer_id=customer_id, provider_id=provider_id, at=charged_at(conn, job_id)
+    )
     tax_bps, _description = tax_rate_bps_for_province(str(auth.get("province") or ""))
     if cut_bps is None:
-        # Imported here: provider_payouts imports this module.
-        from provider_payouts import charged_at, settlement_cut_bps
-
-        cut_bps = settlement_cut_bps(conn, provider_id, charged_at(conn, job_id))
-    exact = split_source_micros(
-        charged_micros,
-        cut_bps=cut_bps,
-        tax_bps=tax_bps,
-    )
+        exact = split_charges(
+            charge_cuts(conn, job_id, provider_id, expected_micros=charged_micros),
+            tax_bps=tax_bps,
+        )
+    else:
+        exact = split_source_micros(charged_micros, cut_bps=cut_bps, tax_bps=tax_bps)
     values = exact.to_dict()
     now = time.time()
     conn.execute(
