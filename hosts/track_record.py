@@ -1276,8 +1276,9 @@ def _payout_signals(cur: Any, provider_ids: list[str]) -> tuple[bool, bool]:
 
 
 def _subdivision_name(country: str, subdivision: str | None) -> str | None:
-    """The ISO 3166-2 name of a host's state or province, so a profile names it
-    to visitors who cannot read the location catalog; None when unknown."""
+    """The ISO 3166-2 name of the region a host is in, for any country (a state,
+    province, prefecture, county...), so a profile names it to visitors who
+    cannot read the location catalog; None when unknown."""
     if not country or not subdivision:
         return None
     from host_metadata import _subdivision

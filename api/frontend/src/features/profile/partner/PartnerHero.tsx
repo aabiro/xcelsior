@@ -15,9 +15,9 @@ import BadgeArt from "../BadgeArt";
 import { profilePath, profileUrl } from "../format";
 import { protectionView } from "../protection/shield";
 import { SignatureArt, weeklyHours } from "../record/SignatureArt";
-import { countryName, fmtMonthDay, fmtMonthYear, fmtNumber, lg, useCountUp, useReducedMotion, type UiLocale } from "../record/kit";
+import { fmtMonthDay, fmtMonthYear, fmtNumber, lg, useCountUp, useReducedMotion, type UiLocale } from "../record/kit";
 import { useProfileRecord } from "../record/useProfileRecord";
-import { PROVINCES } from "@/components/ui/province-selector";
+import { usePlace } from "../AboutSection";
 import type { Fleet } from "./fleet";
 
 /** The design's seal: a ten-point scalloped rosette. */
@@ -127,17 +127,8 @@ export function PartnerHero({ profile, pod, fleet, onLaunch }: { profile: Public
         : { due: false, label: t("profile.partner.shield_partial", { n: view.ok }), tip: t("profile.partner.shield_tip_partial") }
     : null;
 
-  const loc = profile.facts.location;
-  const place = loc
-    ? [
-        countryName(loc.country, locale),
-        loc.country.toUpperCase() === "CA" && loc.subdivision
-          ? PROVINCES.find((p) => p.code === loc.subdivision?.toUpperCase())?.name
-          : null,
-      ]
-        .filter(Boolean)
-        .join(" · ")
-    : "";
+  // Country first, then the region by name, the same way for every country.
+  const place = usePlace(profile.facts.location, profile.viewer.signed_in, locale);
   const online = profile.presence.state === "online";
 
   const tilt = (ev: React.MouseEvent<HTMLDivElement>) => {

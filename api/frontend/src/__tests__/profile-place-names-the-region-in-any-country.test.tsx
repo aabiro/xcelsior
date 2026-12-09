@@ -9,7 +9,18 @@ vi.mock("@/features/serverless/region-names", () => ({
 import { usePlace } from "@/features/profile/AboutSection";
 
 describe("a profile names where its host is, country first", () => {
-  it("names the province to a signed-out visitor from the profile itself", () => {
+  it("names the region to a signed-out visitor in any country", () => {
+    const de = renderHook(() =>
+      usePlace({ country: "DE", subdivision: "BY", subdivision_name: "Bayern" }, false, "en"),
+    );
+    expect(de.result.current).toMatch(/ · Bayern$/);
+    const jp = renderHook(() =>
+      usePlace({ country: "JP", subdivision: "13", subdivision_name: "Tokyo" }, false, "en"),
+    );
+    expect(jp.result.current).toMatch(/ · Tokyo$/);
+  });
+
+  it("names the region to a signed-out visitor from the profile itself", () => {
     const { result } = renderHook(() =>
       usePlace({ country: "CA", subdivision: "ON", subdivision_name: "Ontario" }, false, "en"),
     );
