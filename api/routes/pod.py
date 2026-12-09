@@ -3,8 +3,11 @@
 Reads are public (``/api/profiles/`` is in ``PUBLIC_PATH_PREFIXES``) and
 still read the optional session, so the owner gets the tray and a signed-in
 renter sees their own job and their notice requests. A private profile is not
-found for everyone but its owner. Every write requires an interactive session
-(``_require_user_grant``): agents are not given profile tools.
+found for everyone but its owner. Every write is the person's own, at their
+own first-party session (``_require_pod_person``): racking, pausing and
+resuming change what a GPU earns and a notice is a standing request in
+someone's name, and no agent tool previews them, so machines, API keys and
+third-party connector tokens are refused, whatever scopes they carry.
 
 The rules live in ``hosts/pod.py``; this module turns its refusals into HTTP
 answers. Shapes match ``api/frontend/src/lib/profile-api.ts``.
@@ -20,7 +23,12 @@ from pydantic import BaseModel, Field
 
 import pod
 from profiles import ProfileError
-from routes._deps import _get_current_user, _job_access_owner_ids, _require_user_grant
+from routes._deps import (
+    _get_current_user,
+    _is_interactive_human,
+    _job_access_owner_ids,
+    _require_user_grant,
+)
 
 router = APIRouter()
 
@@ -42,6 +50,25 @@ def _visitor(request: Request) -> dict | None:
         return None
 
 
+def _require_pod_person(request: Request) -> dict:
+    """A person at a first-party session: refuses machines, API keys and connectors.
+
+    The same rule as every other profile write (``routes.profiles``).
+    """
+    user = _require_user_grant(request)
+    if not _is_interactive_human(user):
+        raise HTTPException(
+            403,
+            {
+                "error": {
+                    "code": "person_required",
+                    "message": "Only the person signed in to Xcelsior can change their GPUs",
+                }
+            },
+        )
+    return user
+
+
 def _viewer_ids(viewer: dict | None) -> set[str]:
     """Every owner id the viewer's jobs may carry, so ``mine`` marks their own."""
     return set(_job_access_owner_ids(viewer)) if viewer else set()
@@ -58,7 +85,7 @@ class RackBody(BaseModel):
 @router.put("/api/profiles/me/rack", tags=["Profiles"])
 def api_profile_set_rack(body: RackBody, request: Request):
     """Arrange my GPUs into bays; returns my pod as I see it."""
-    user = _require_user_grant(request)
+    user = _require_pod_person(request)
     with _refusals(), pod.cursor() as cur:
         return pod.set_rack(cur, user, list(body.bays), _viewer_ids(user))
 
@@ -66,7 +93,7 @@ def api_profile_set_rack(body: RackBody, request: Request):
 @router.put("/api/profiles/me/gpus/{gpu_id}/pause", tags=["Profiles"])
 def api_profile_pause_gpu(gpu_id: str, request: Request):
     """Stop offering one of my GPUs. A job running on it finishes first."""
-    user = _require_user_grant(request)
+    user = _require_pod_person(request)
     with _refusals(), pod.cursor() as cur:
         return pod.pause_gpu(cur, user, gpu_id, _viewer_ids(user))
 
@@ -74,7 +101,7 @@ def api_profile_pause_gpu(gpu_id: str, request: Request):
 @router.delete("/api/profiles/me/gpus/{gpu_id}/pause", tags=["Profiles"])
 def api_profile_resume_gpu(gpu_id: str, request: Request):
     """Offer one of my GPUs again."""
-    user = _require_user_grant(request)
+    user = _require_pod_person(request)
     with _refusals(), pod.cursor() as cur:
         return pod.resume_gpu(cur, user, gpu_id, _viewer_ids(user))
 
@@ -109,7 +136,7 @@ def api_profile_activity(handle: str, request: Request, gpu: str | None = None):
 @router.put("/api/profiles/{handle}/gpus/{gpu_id}/notify", tags=["Profiles"])
 def api_profile_notify_when_free(handle: str, gpu_id: str, request: Request):
     """Send me one notice when this GPU is next free to launch."""
-    user = _require_user_grant(request)
+    user = _require_pod_person(request)
     with _refusals(), pod.cursor() as cur:
         return pod.set_notify(cur, handle, user, gpu_id, _viewer_ids(user))
 
@@ -117,6 +144,6 @@ def api_profile_notify_when_free(handle: str, gpu_id: str, request: Request):
 @router.delete("/api/profiles/{handle}/gpus/{gpu_id}/notify", tags=["Profiles"])
 def api_profile_cancel_notify(handle: str, gpu_id: str, request: Request):
     """Forget my request to hear when this GPU is free."""
-    user = _require_user_grant(request)
+    user = _require_pod_person(request)
     with _refusals(), pod.cursor() as cur:
         return pod.clear_notify(cur, handle, user, gpu_id)
