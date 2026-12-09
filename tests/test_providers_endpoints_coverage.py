@@ -162,13 +162,15 @@ def test_providers_incorporation_missing_file(provider_user):
     assert r.status_code != 500
 
 
-def test_providers_payout_validation(provider_user):
+def test_the_per_job_payout_route_is_gone(provider_user):
+    # Provider money leaves only through the balance and its withdrawals.
     pid = provider_user["provider_id"]
     r = client.post(
         f"/api/providers/{pid}/payout",
         headers=provider_user["headers"],
     )
-    assert r.status_code == 400
+    assert r.status_code == 410
+    assert f"/api/providers/{pid}/withdrawals" in r.text
 
 
 def test_providers_paypal_status(provider_user):
@@ -209,15 +211,15 @@ def test_providers_paypal_refresh(provider_user):
     assert body["paypal"]["provider_id"] == pid
 
 
-def test_providers_payout_paypal_rail_unconfigured(provider_user):
+def test_the_per_job_payout_route_is_gone_on_every_rail(provider_user):
     pid = provider_user["provider_id"]
-    r = client.post(
-        f"/api/providers/{pid}/payout",
-        params={"job_id": "job-paypal-cov", "total_cad": 50.0, "payment_rail": "paypal"},
-        headers=provider_user["headers"],
-    )
-    assert r.status_code in (400, 502)
-    assert r.status_code != 500
+    for rail in ("stripe", "paypal", "wise"):
+        r = client.post(
+            f"/api/providers/{pid}/payout",
+            params={"job_id": "job-payout-cov", "payment_rail": rail},
+            headers=provider_user["headers"],
+        )
+        assert r.status_code == 410, rail
 
 
 def test_providers_webhook_no_signature():

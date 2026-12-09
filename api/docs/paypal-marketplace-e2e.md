@@ -131,13 +131,13 @@ PayPal’s sandbox event picker typically offers **only these two** onboarding-r
    - Earnings → **Payout History** shows **PayPal** rail badge
    - Wallet **not** credited (marketplace `custom_id` is `provider_id:job_id`)
 
-### D. Shortcut payout API (admin/provider)
+### D. No per-job payout shortcut
 
-```http
-POST /api/providers/{id}/payout?job_id=job-1&total_cad=50&payment_rail=paypal
-```
-
-Returns `order_id` — complete popup + marketplace capture as in step C.
+`POST /api/providers/{id}/payout` is retired and answers 410 Gone. It paid one
+job at once and skipped the balance's holds and refusals. Provider earnings
+collect in the balance and leave it only by withdrawal:
+`POST /api/providers/{id}/withdrawals` (Stripe or Wise), from a person signed
+in to the dashboard.
 
 ---
 

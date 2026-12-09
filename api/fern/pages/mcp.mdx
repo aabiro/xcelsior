@@ -26,7 +26,7 @@ Unlike read-only MCP servers, Xcelsior MCP can operate infrastructure — but **
 
 - **Binding quotes before spend**: Tools that launch compute (`create_instance`, `create_serverless_endpoint`, `run_pipeline`, `create_image_sweep`, `widening auto-top-up`) default to quoting a plan (`dry_run: true`) or returning an `approval_required` launch plan (`plan_id`) that a human approves before money is committed.
 - **Explicit confirmation for destructive actions**: Tools that terminate instances, delete volumes, overwrite a volume from a snapshot, or cancel inference jobs require `confirm: true` and carry `destructiveHint: true`.
-- **Human-only payout destination and approval controls**: An MCP client can check provider payout status (`get_provider_account`, `get_paypal_status`, `get_wise_status`) and settle a completed job onto an already-configured rail (`request_provider_payout`), but **cannot** change where payouts are sent (`POST /api/providers/{id}/wise/recipient`, Stripe/PayPal onboarding links) or approve Wise payout batches (`POST /api/admin/wise/payouts/{id}/approve`). Those actions require an interactive browser session.
+- **Human-only payout destination and approval controls**: An MCP client can check provider payout status (`get_provider_account`, `get_paypal_status`, `get_wise_status`) and preview a withdrawal of a provider's balance (`request_provider_payout`), but **cannot** withdraw it (the withdrawal needs the provider signed in to the dashboard), change where payouts are sent (`POST /api/providers/{id}/wise/recipient`, Stripe/PayPal onboarding links) or approve Wise payout batches (`POST /api/admin/wise/payouts/{id}/approve`). Those actions require an interactive browser session.
 
 ## Supported AI agents
 
@@ -145,7 +145,7 @@ The consent screen groups permissions by domain. Xcelsior checks the token's gra
 | **Volumes & Artifacts** | List, create, attach, detach, delete, snapshot, and restore volumes; check artifact retention and promote artifacts. | `volumes:read`, `volumes:write`, `artifacts:read` | `list_volumes`, `create_volume`, `attach_volume`, `snapshot_volume`, `restore_volume_snapshot`, `promote_artifact_to_volume`, `get_artifact_expiry` |
 | **Serverless Inference** | List, create, inspect, and delete serverless endpoints; run and cancel inference jobs. | `inference:read`, `inference:write` | `list_serverless_endpoints`, `create_serverless_endpoint`, `run_serverless_job`, `get_serverless_job_status`, `cancel_serverless_job` |
 | **Billing & Wallet** | Read wallet balance, history, spend runway, invoices, and funding rails; top up or create crypto/Lightning deposits. | `billing:read`, `billing:topup` | `get_wallet_balance`, `get_wallet_history`, `get_spend_envelope`, `list_funding_options`, `top_up_wallet`, `create_crypto_deposit`, `create_lightning_deposit` |
-| **Providers & Payouts** | View provider accounts, earnings, and Stripe/PayPal/Wise status; register a provider or queue a job payout. | `providers:read`, `providers:write` | `list_providers`, `get_provider_account`, `get_provider_earnings`, `get_paypal_status`, `get_wise_status`, `register_provider`, `request_provider_payout` |
+| **Providers & Payouts** | View provider accounts, earnings, and Stripe/PayPal/Wise status; register a provider or preview a balance withdrawal. | `providers:read`, `providers:write` | `list_providers`, `get_provider_account`, `get_provider_earnings`, `get_paypal_status`, `get_wise_status`, `register_provider`, `request_provider_payout` |
 | **Reputation & Trust Tiers** | Inspect reputation scores, trust tiers, leaderboards, and claim earned milestones. | `reputation:read`, `reputation:write` | `get_my_reputation`, `get_reputation_journey`, `get_trust_tiers`, `get_reputation_breakdown`, `claim_reputation_milestones` |
 | **Events** | View per-entity state-change history for instances and hosts. | `events:read` | `get_event_history` |
 
@@ -326,7 +326,7 @@ The customer profile at `https://mcp.xcelsior.ca/mcp` exposes the tools grouped 
 | `get_paypal_status` | Get PayPal payout onboarding status (merchant/payer IDs redacted). | `providers:read` |
 | `get_wise_status` | Get Wise payout status: masked destination hint, cool-off state, queued earnings, minimum threshold, and latest batch payout. | `providers:read` |
 | `register_provider` | Register a provider account (onboarding completed in browser). | `providers:write` |
-| `request_provider_payout` | Settle one completed job onto the `stripe`, `paypal`, or `wise` rail. | `providers:write` |
+| `request_provider_payout` | Preview, then ask for, a withdrawal of the provider's whole balance to `stripe` or `wise`. | `providers:write` |
 | `get_my_reputation` | Get the caller's current reputation score and tier. | `reputation:read` |
 | `get_reputation_journey` | Get milestone progress and claimable reputation points. | `reputation:read` |
 | `get_trust_tiers` | List the six reputation tiers, commission rates, and search boosts. | `reputation:read` |

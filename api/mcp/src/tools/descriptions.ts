@@ -584,17 +584,20 @@ const DESCRIPTIONS: Record<ToolName, string> = {
     " Call it with confirm:false (the default) first: that previews the details it would register, and changes nothing. Then call again with confirm:true to act.",
 
   request_provider_payout:
-    "Settle one completed job and pay or queue the provider's share, creating a Stripe transfer, " +
-    "a PayPal order, or a queued Wise batch settlement. Use when a provider asks to be paid for " +
-    "finished work and get_provider_account, get_paypal_status, or get_wise_status shows the " +
-    "chosen rail ready — if it does not, name what is outstanding instead, because this will " +
-    "refuse. Calling it costs nothing: the amount, the platform cut and the tax are computed from " +
-    "the job in the database, not supplied by you, and the destination is the provider's own " +
-    "account. Safe to repeat: settlement is keyed per job, so a retry after a timeout returns the " +
-    "existing settlement rather than paying twice. **Amounts on the stripe and wise rails are " +
-    "integer micros — divide by 1,000,000 for CAD — while the paypal rail returns fields already " +
-    "named _cad.** Reporting a micros figure as dollars overstates it a millionfold. Needs " +
-    "providers:write. Completed transfers are irreversible through this tool.",
+    "Preview, then ask for, a withdrawal of a provider's whole earnings balance to Stripe or Wise. " +
+    "A provider's earnings collect in a balance and leave it only by withdrawal; there is no " +
+    "payout per job. Use when a provider asks to be paid: call it with confirm:false (the default) " +
+    "first, which reads the balance and previews the amount, the method and anything that blocks " +
+    "it (a method that is not ready, a withdrawal already on its way, a balance under the minimum), " +
+    "and changes nothing. Calling it costs nothing: the amount is the balance the API computed, not " +
+    "supplied by you, and the destination is the provider's own account. With confirm:true it creates " +
+    "a withdrawal request, and the API decides: it holds a first withdrawal for a few days, sends one " +
+    "far above earlier withdrawals to an admin for review, and requires the provider signed in to " +
+    "the dashboard, so an agent credential is refused and the answer says to use the earnings page. " +
+    "Safe to repeat: a provider has one withdrawal on its way at a time, and a repeat is refused " +
+    "until it is paid. **Amounts are integer micros in *_micros fields (divide by 1,000,000 for " +
+    "CAD) and dollars in *_cad fields.** Needs providers:write. A paid withdrawal is irreversible " +
+    "through this tool.",
 
   get_paypal_status:
     "Get a provider's PayPal payout onboarding state: whether PayPal is enabled on the platform, " +

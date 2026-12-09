@@ -43,8 +43,8 @@ export const CONNECTOR_WITHHELD_SCOPES: ReadonlySet<string> = new Set([
  * Tools the public connector does not serve, decided 2026-11-24 for the
  * Connectors Directory. Its policy does not accept connectors that "transfer
  * money, cryptocurrency, or other financial assets", and "we do not generally
- * allow cryptocurrency software". `request_provider_payout` creates Stripe
- * transfers, PayPal orders and Wise payouts. The deposit tools are the Bitcoin
+ * allow cryptocurrency software". `request_provider_payout` withdraws a
+ * provider's balance to Stripe or Wise. The deposit tools are the Bitcoin
  * and Lightning rails, and the two status reads go with them: each one's
  * description says to use it after its create tool. Card top-ups stay. They
  * are flagged destructive, so Claude confirms the amount first. The operator

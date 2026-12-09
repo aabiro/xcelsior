@@ -72,7 +72,7 @@ describe("tool annotations reach the wire", () => {
     for (const name of ["top_up_wallet", "configure_auto_topup"]) {
       expect(recorded.get(name)?.annotations, name).toMatchObject({ idempotentHint: false });
     }
-    // Payout retries use the completed job as a stable settlement identity.
+    // A withdrawal takes the whole balance, one on its way at a time: a repeat is refused.
     expect(recorded.get("request_provider_payout")?.annotations).toMatchObject({ idempotentHint: true });
     // Preparing a deposit/invoice is repeat-safe under its key.
     for (const name of ["create_crypto_deposit", "create_lightning_deposit"]) {

@@ -248,11 +248,12 @@ const TOOL_POLICY: Record<ToolName, ToolPolicy> = {
   // from the caller, so a repeat regenerates a link rather than creating a
   // second account.
   register_provider: { readOnly: false, destructive: true, audience: "customer", idempotency: "keyed", version: "3.0.0" },
-  // `keyed` and genuinely so: `settlement_key` is `provider-job:{job_id}` with
-  // ON CONFLICT DO NOTHING, and the rail gets `provider-settlement:{job_id}`.
-  // Settlement is repeat-safe per job, but an external transfer cannot be
-  // undone by this tool. Idempotency does not make moving money reversible.
-  request_provider_payout: { readOnly: false, destructive: true, audience: "customer", idempotency: "keyed", version: "2.1.0" },
+  // `keyed` in the sense the type documents: a withdrawal takes the whole
+  // balance and a provider has one on its way at a time, so a repeat is
+  // refused (`withdrawal_open`) until it is paid. A paid withdrawal cannot be
+  // undone by this tool. 3.0.0: it withdraws the balance (`method`,
+  // `confirm`) instead of settling one job (`job_id`, `payment_rail`).
+  request_provider_payout: { readOnly: false, destructive: true, audience: "customer", idempotency: "keyed", version: "3.0.0" },
   get_active_lease: { readOnly: true, destructive: false, audience: "customer" },
   get_scheduler_health: { readOnly: true, destructive: false, audience: "operator" },
   get_host_capacity: { readOnly: true, destructive: false, audience: "operator" },

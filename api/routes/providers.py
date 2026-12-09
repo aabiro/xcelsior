@@ -589,74 +589,29 @@ def api_provider_paypal_refresh(provider_id: str, request: Request):
     return {"ok": True, "paypal": result}
 
 
-@router.post("/api/providers/{provider_id}/payout", tags=["Providers"])
-def api_provider_payout(
-    provider_id: str,
-    request: Request,
-    job_id: str = "",
-    payment_rail: str = "stripe",
-):
-    """Settle an eligible job from PostgreSQL billing authority.
+@router.post("/api/providers/{provider_id}/payout", tags=["Providers"], status_code=410)
+def api_provider_payout(provider_id: str, request: Request):
+    """Retired: provider earnings leave through the balance and its withdrawals.
 
-    The caller identifies a job and rail only. Amount, customer, provider
-    ownership, currency, terminal state, and prior settlement are derived from
-    PostgreSQL under a lock.
+    This settled one job at a time and paid it at once (an instant Stripe
+    transfer, a PayPal order, or a queued Wise payout), skipping everything
+    the balance checks: a provider's own job held for review, credit no
+    payment stood behind, the first-withdrawal hold, the review ceiling and a
+    person at the dashboard. It now answers 410 Gone and moves no money; a
+    job's earnings are in ``GET /api/providers/{id}/balance``, and
+    ``POST /api/providers/{id}/withdrawals`` takes them out.
     """
-    from routes._deps import _require_scope
-    from provider_settlement import SettlementError
-
-    user = _require_provider_access(request, provider_id)
-    _require_scope(user, "providers:write")
-    if not job_id:
-        raise HTTPException(400, "job_id is required")
-    mgr = get_stripe_manager()
-    provider = mgr.get_provider(provider_id)
-    if not provider:
-        raise HTTPException(404, f"Provider {provider_id} not found")
-    rail = (payment_rail or "stripe").strip().lower()
-    if rail == "paypal":
-        try:
-            result = get_paypal_manager().create_marketplace_order(provider_id, job_id)
-        except SettlementError as exc:
-            raise HTTPException(exc.status_code, str(exc)) from exc
-        except RuntimeError as exc:
-            raise HTTPException(400, str(exc)) from exc
-        return {
-            "ok": True,
-            "payment_rail": "paypal",
-            "order_id": result["order_id"],
-            "platform_share_cad": result["platform_share_cad"],
-            "provider_share_cad": result["provider_share_cad"],
-            "message": "Approve and capture via /api/billing/paypal/marketplace/capture-order",
-        }
-    if rail == "wise":
-        # Wise is paid in batches: this records the exact settlement and leaves
-        # it queued for the next approved payout. No money moves here.
-        import wise_payouts
-        from provider_settlement import prepare_settlement, settlement_response
-
-        if not wise_payouts.wise_configured():
-            raise HTTPException(400, "Wise payouts are not available")
-        try:
-            with wise_payouts._conn() as conn:
-                prepared = prepare_settlement(
-                    conn, job_id=job_id, provider_id=provider_id, rail="wise"
-                )
-        except SettlementError as exc:
-            raise HTTPException(exc.status_code, str(exc)) from exc
-        return {
-            "ok": True,
-            "payment_rail": "wise",
-            **settlement_response(prepared),
-            "message": "Queued for the next Wise payout",
-        }
-    if rail != "stripe":
-        raise HTTPException(400, "payment_rail must be stripe, paypal or wise")
-    try:
-        result = mgr.split_payout(job_id, provider_id)
-    except SettlementError as exc:
-        raise HTTPException(exc.status_code, str(exc)) from exc
-    return {"ok": True, "payment_rail": "stripe", **result}
+    _require_provider_access(request, provider_id)
+    raise HTTPException(
+        410,
+        {
+            "code": "per_job_payout_retired",
+            "message": "Payouts are no longer made one job at a time. Your earnings collect "
+            "in your balance; withdraw them from the earnings page.",
+            "balance": f"/api/providers/{provider_id}/balance",
+            "withdraw": f"/api/providers/{provider_id}/withdrawals",
+        },
+    )
 
 
 @router.post("/api/providers/webhook", tags=["Providers"])

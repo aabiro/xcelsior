@@ -1805,35 +1805,6 @@ export async function abandonOnboarding(providerId: string) {
   }>(`/api/providers/${encodeURIComponent(providerId)}/abandon-onboarding`, { method: "POST" });
 }
 
-export type ProviderPayoutRail = "stripe" | "paypal";
-
-export async function requestPayout(
-  providerId: string,
-  jobId: string,
-  totalCad: number,
-  paymentRail: ProviderPayoutRail = "stripe",
-) {
-  const qs = new URLSearchParams({
-    job_id: jobId,
-    total_cad: String(totalCad),
-    payment_rail: paymentRail,
-  });
-  return apiFetch<{
-    ok: boolean;
-    job_id?: string;
-    total_cad?: number;
-    provider_share_cad?: number;
-    platform_share_cad?: number;
-    gst_hst_cad?: number;
-    stripe_transfer_id?: string;
-    payment_rail?: ProviderPayoutRail;
-    order_id?: string;
-    message?: string;
-  }>(`/api/providers/${encodeURIComponent(providerId)}/payout?${qs}`, {
-    method: "POST",
-  });
-}
-
 export async function createPayPalMarketplaceOrder(
   customerId: string,
   providerId: string,
