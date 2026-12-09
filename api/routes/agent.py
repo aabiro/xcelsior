@@ -249,10 +249,19 @@ def _require_agent_auth(request: Request, *, host_id: str | None = None) -> dict
             # shared api-token is NOT a permanent fail-open for arbitrary hosts.
             # Requires XCELSIOR_AGENT_SHARED_BEARER_MIGRATION=1 (+ optional host CSV).
             from control_plane.identity import allow_shared_bearer_for_host
+            from routes.hosts import account_user_id
 
             owner = (row or {}).get("owner_user_id") or ""
+            try:
+                acting_account = account_user_id(user)
+            except Exception as exc:
+                log.error("agent principal account lookup failed (fail-closed): %s", exc)
+                raise HTTPException(503, "Identity verification temporarily unavailable") from exc
             allowed, reason = allow_shared_bearer_for_host(
-                user, host_id=host_id, host_owner=str(owner) if owner else None
+                user,
+                host_id=host_id,
+                host_owner=str(owner) if owner else None,
+                principal_account=acting_account,
             )
             if not allowed:
                 detail = {
@@ -318,15 +327,19 @@ def _require_agent_auth(request: Request, *, host_id: str | None = None) -> dict
         return user
 
     if host_id:
+        from routes.hosts import account_user_id
+
         try:
             all_hosts = list_hosts(active_only=False)
             host = next((h for h in all_hosts if h.get("host_id") == host_id), None)
+            # A worker credential acts for the account that created it.
+            acting_account = account_user_id(user) if host else None
         except Exception as exc:
             log.error("agent host ownership lookup failed (fail-closed): %s", exc)
             raise HTTPException(503, "Identity verification temporarily unavailable") from exc
         if host:
             owner = host.get("owner_user_id") or ""
-            if owner and owner != user.get("user_id"):
+            if owner and owner != acting_account:
                 raise HTTPException(403, "Host is not owned by the authenticated caller")
     return user
 

@@ -304,11 +304,16 @@ def allow_shared_bearer_for_host(
     *,
     host_id: str,
     host_owner: str | None,
+    principal_account: str | None = None,
 ) -> tuple[bool, str]:
     """Decide whether a principal may mutate ``host_id`` under production rules.
 
     Returns ``(allowed, reason_code)``. ``host_owner`` is the host's
-    ``owner_user_id``: the owner is the principal with that ``user_id``.
+    ``owner_user_id``. The owner is the principal with that ``user_id``, or
+    one acting for that account: ``principal_account`` is the account behind
+    the principal (``routes.hosts.account_user_id``), which for a worker
+    credential is the account that created it, since its own ``user_id`` is
+    ``client:<id>`` and never names an account.
 
     Order is intentional (Phase 10 skeptic fix):
       1. Owner match always allows.
@@ -325,7 +330,8 @@ def allow_shared_bearer_for_host(
         return False, "no_principal"
     uid = str(principal.get("user_id") or "")
     owner = (host_owner or "").strip()
-    if owner and owner == uid:
+    account = (principal_account or "").strip()
+    if owner and (owner == uid or owner == account):
         return True, "owner"
     # Shared fleet bearer BEFORE is_admin — master token sets is_admin=True.
     if is_shared_fleet_bearer(principal):
