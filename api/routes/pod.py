@@ -136,9 +136,13 @@ def api_profile_activity(handle: str, request: Request, gpu: str | None = None):
 @router.put("/api/profiles/{handle}/gpus/{gpu_id}/notify", tags=["Profiles"])
 def api_profile_notify_when_free(handle: str, gpu_id: str, request: Request):
     """Send me one notice when this GPU is next free to launch."""
+    import gpu_free_emails
+
     user = _require_pod_person(request)
+    # The site's language, so the notice email is written in it.
+    locale = gpu_free_emails.locale_from_cookie(request.cookies.get("xcelsior-locale"))
     with _refusals(), pod.cursor() as cur:
-        return pod.set_notify(cur, handle, user, gpu_id, _viewer_ids(user))
+        return pod.set_notify(cur, handle, user, gpu_id, _viewer_ids(user), locale=locale)
 
 
 @router.delete("/api/profiles/{handle}/gpus/{gpu_id}/notify", tags=["Profiles"])

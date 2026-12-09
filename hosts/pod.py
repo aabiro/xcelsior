@@ -22,7 +22,7 @@ import statistics
 import threading
 import time
 import uuid
-from typing import Any, Iterable
+from typing import Any, Callable, Iterable
 
 from profiles import POD_MIN_GPUS, ProfileError, iso
 
@@ -1022,8 +1022,21 @@ def activity(
 # ── "Tell me when it is free" ─────────────────────────────────────────
 
 
-def set_notify(cur: Any, raw_handle: str, viewer: dict, gpu_id: str, viewer_ids: set[str]) -> dict:
-    """``PUT /api/profiles/{handle}/gpus/{id}/notify``: one notice when this GPU is next free."""
+def set_notify(
+    cur: Any,
+    raw_handle: str,
+    viewer: dict,
+    gpu_id: str,
+    viewer_ids: set[str],
+    *,
+    locale: str | None = None,
+) -> dict:
+    """``PUT /api/profiles/{handle}/gpus/{id}/notify``: one notice when this GPU is next free.
+
+    ``locale`` (``en`` or ``fr``, from the site's language cookie) is kept as
+    the account's ``preferences.locale``, the language its notice email is
+    written in (``gpu_free_emails``).
+    """
     owner, is_owner, loaded, device = _visible_device(cur, raw_handle, viewer, gpu_id)
     if is_owner:
         raise ProfileError(409, "own_gpu", "This is your own GPU")
@@ -1051,6 +1064,14 @@ def set_notify(cur: Any, raw_handle: str, viewer: dict, gpu_id: str, viewer_ids:
            VALUES (%(u)s, %(g)s::uuid) ON CONFLICT DO NOTHING""",
         {"u": str(viewer["user_id"]), "g": device["gpu_device_id"]},
     )
+    if locale in ("en", "fr"):
+        cur.execute(
+            """UPDATE users
+                  SET preferences = COALESCE(preferences, '{}'::jsonb)
+                                    || jsonb_build_object('locale', %(l)s::text)
+                WHERE user_id = %(u)s""",
+            {"u": str(viewer["user_id"]), "l": locale},
+        )
     return {"notify_requested": True}
 
 
@@ -1066,18 +1087,28 @@ def clear_notify(cur: Any, raw_handle: str, viewer: dict, gpu_id: str) -> dict:
     return {"notify_requested": False}
 
 
-def send_free_gpu_alerts() -> int:
+def send_free_gpu_alerts(
+    *,
+    send: Callable[[str, str, str, str], bool] | None = None,
+    base_url: str | None = None,
+) -> int:
     """Tell everyone waiting on a racked GPU that is free now, once, and forget the request.
 
     Runs as a background task. The GPU's state comes from the same rules the
     rack shows; a request on a GPU that is not racked on a public profile is
     kept until it is. Each notice and its row's removal commit together.
+    After the commit, each person whose settings allow it also gets the
+    notice by email (``gpu_free_emails``), through the mailer every other
+    notice email uses; ``send(subject, text, html, to)`` replaces it in tests.
+    A failed email is logged, never retried: the in-app notice stands.
     Returns the number of notices written.
     """
+    import gpu_free_emails
     from db import NotificationStore
     from ownership import owner_user_id_of_host
 
     sent: list[str] = []
+    emails: list[tuple[str, str, str, str]] = []  # (to, locale, handle, model)
     with cursor() as cur:
         cur.execute("""SELECT DISTINCT d.host_id FROM gpu_free_alerts a
                  JOIN host_gpu_devices d ON d.gpu_device_id = a.gpu_device_id
@@ -1108,12 +1139,17 @@ def send_free_gpu_alerts() -> int:
             cur.execute(
                 """DELETE FROM gpu_free_alerts a USING users u
                     WHERE a.gpu_device_id = ANY(%(g)s::uuid[]) AND u.user_id = a.user_id
-                RETURNING a.gpu_device_id::text AS gpu, u.email""",
+                RETURNING a.gpu_device_id::text AS gpu, u.email, u.notifications_enabled,
+                          u.preferences""",
                 {"g": free},
             )
             handle = str(owner["username"])
             for r in cur.fetchall():
                 model = pod["gpus"][str(r["gpu"])]["model"]
+                if gpu_free_emails.wanted(dict(r)):
+                    emails.append(
+                        (str(r["email"]), gpu_free_emails.locale_of(dict(r)), handle, str(model))
+                    )
                 nid = NotificationStore.create(
                     str(r["email"]),
                     "gpu_free",
@@ -1129,7 +1165,45 @@ def send_free_gpu_alerts() -> int:
                     sent.append(nid)
     for nid in sent:
         NotificationStore.deliver(nid)
+    _email_free_gpus(emails, send=send, base_url=base_url)
     return len(sent)
+
+
+def _email_free_gpus(
+    emails: list[tuple[str, str, str, str]],
+    *,
+    send: Callable[[str, str, str, str], bool] | None,
+    base_url: str | None,
+) -> None:
+    """Email each free-GPU notice already committed in the app (see ``send_free_gpu_alerts``)."""
+    import gpu_free_emails
+
+    if not emails:
+        return
+    deliver = send
+    if deliver is None:
+        from scheduler import ALERT_CONFIG, send_email
+
+        if not ALERT_CONFIG.get("email_enabled"):
+            return
+
+        def smtp(subject: str, text: str, html: str, to: str) -> bool:
+            return bool(send_email(subject, text, to_email=to, html_body=html))
+
+        deliver = smtp
+
+    if base_url is None:
+        from ai_assistant_config import BASE_URL
+
+        base_url = BASE_URL
+    root = base_url.rstrip("/")
+    for to, locale, handle, model in emails:
+        message = gpu_free_emails.render(locale, handle=handle, model=model, root=root)
+        try:
+            if not deliver(message.subject, message.text, message.html, to):
+                log.warning("free-GPU email to an account was not sent")
+        except Exception as exc:
+            log.warning("free-GPU email failed: %s", type(exc).__name__)
 
 
 # ── Launching one exact GPU ───────────────────────────────────────────
