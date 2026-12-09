@@ -163,7 +163,12 @@ class TestUserStoreCRUD:
         UserStore.create_user(sample_user)
         UserStore.create_user(sample_user_2)
         users = UserStore.list_users()
-        assert len(users) == 2
+        # Every account is listed. The cleanup keeps the accounts that own a
+        # host (delete_users_but_host_owners), so count the table, not two.
+        with auth_connection() as conn:
+            row = conn.execute("SELECT count(*) AS n FROM users").fetchone()
+        assert len(users) == (row["n"] if isinstance(row, dict) else row[0])
+        assert {sample_user["email"], sample_user_2["email"]} <= {u["email"] for u in users}
 
     def test_get_nonexistent_user_returns_none(self):
         assert UserStore.get_user("nobody@xcelsior.ca") is None
