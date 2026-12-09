@@ -768,11 +768,33 @@ def _check_billing_meter_repair_policy() -> Finding | None:
     return None
 
 
+def _check_platform_cut() -> Finding | None:
+    """The base platform cut is a fraction every split can use.
+
+    Read through ``provider_settlement.platform_cut_bps``, the one parser, so
+    this check and every payout agree on what is valid.
+    """
+    from provider_settlement import platform_cut_bps
+
+    try:
+        platform_cut_bps()
+    except ValueError as exc:
+        return Finding(
+            code="platform_cut",
+            severity="error",
+            message=str(exc),
+            remediation="Set the base platform cut to a decimal fraction such as 0.15, "
+            "or unset it for the default.",
+        )
+    return None
+
+
 #: Ordered so the most fundamental misconfiguration is reported first.
 CHECKS: tuple[Callable[[], "Finding | None"], ...] = (
     _check_database_backend,
     _check_database_tls,
     _check_runtime_ddl,
+    _check_platform_cut,
     _check_job_stop_repair_policy,
     _check_job_lease_repair_policy,
     _check_container_repair_policy,

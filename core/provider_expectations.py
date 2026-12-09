@@ -151,6 +151,24 @@ def _payout_plain(days: tuple[int, ...]) -> str:
     return " and ".join(f"{_WEEKDAYS[d]}s" for d in days)
 
 
+def payout_schedule() -> list[dict]:
+    """Each tier's label and payout days in words, from ``ladder.PAYOUT_WEEKDAYS``.
+
+    Reads no cut, so a route can describe the schedule when it is imported,
+    before the startup check has looked at the configured cut.
+    """
+    from ladder import PAYOUT_WEEKDAYS, TIER_KEYS
+
+    return [
+        {
+            "tier": key,
+            "label": _LADDER_LABELS[key],
+            "payout_plain": _payout_plain(PAYOUT_WEEKDAYS[key]),
+        }
+        for key in TIER_KEYS
+    ]
+
+
 def ladder_table() -> list[dict]:
     """The host ladder, read from ``hosts/ladder.py``: what each tier keeps,
     how often it is paid, and what reaches it."""

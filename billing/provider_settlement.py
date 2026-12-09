@@ -18,10 +18,11 @@ the job.  External calls happen only after a durable leased claim is committed.
 from __future__ import annotations
 
 import os
+import re
 import time
 import uuid
 from dataclasses import asdict, dataclass
-from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, Iterable
 
 from money import MICROS_PER_CAD, micros_to_cad
@@ -80,23 +81,37 @@ def _half_up_div(numerator: int, denominator: int) -> int:
     return (numerator + denominator // 2) // denominator
 
 
-def platform_cut_bps(raw: str | Decimal | None = None) -> int:
-    """Resolve the configured commission to integer basis points."""
+#: The base cut as a plain decimal fraction: ``0``, ``0.15``, ``.15``. No sign,
+#: exponent, percent or whole number, so a value can mean only one thing.
+_CUT_FRACTION = re.compile(r"0(\.\d+)?|0?\.\d+")
+_DEFAULT_CUT = "0.15"
 
-    value = raw if raw is not None else os.environ.get("XCELSIOR_PLATFORM_CUT", "0.15")
-    try:
-        decimal = value if isinstance(value, Decimal) else Decimal(str(value))
-    except (InvalidOperation, ValueError) as exc:
-        raise ValueError("XCELSIOR_PLATFORM_CUT must be a decimal number") from exc
-    if decimal < 0:
-        raise ValueError("XCELSIOR_PLATFORM_CUT cannot be negative")
-    bps = (decimal * Decimal(10_000) if decimal <= Decimal(1) else decimal * Decimal(100)).quantize(
-        Decimal("1"), rounding=ROUND_HALF_UP
-    )
-    result = int(bps)
-    if result < 0 or result > 10_000:
-        raise ValueError("XCELSIOR_PLATFORM_CUT must be between 0 and 100 percent")
-    return result
+
+def platform_cut_bps(raw: str | Decimal | None = None) -> int:
+    """The configured base commission (``XCELSIOR_PLATFORM_CUT``) in integer basis points.
+
+    Only a finite decimal fraction from 0 up to, not including, 1 is accepted:
+    ``0.15`` is 15%. Anything else raises ``ValueError``. "1", "1.0" and "1e2"
+    were once all read as a 100% cut (a whole number counted as a percent), and
+    "NaN" raised a decimal error from deep inside a payout. An unset or blank
+    variable is the default, 0.15. ``control_plane.startup_validation`` checks
+    the value when the API starts, so a bad one refuses the boot instead.
+    """
+
+    if raw is None:
+        raw = os.environ.get("XCELSIOR_PLATFORM_CUT", "").strip() or _DEFAULT_CUT
+    if isinstance(raw, Decimal):
+        decimal = raw
+    elif isinstance(raw, str) and _CUT_FRACTION.fullmatch(raw.strip()):
+        decimal = Decimal(raw.strip())
+    else:
+        decimal = None
+    if decimal is None or not decimal.is_finite() or not Decimal(0) <= decimal < Decimal(1):
+        raise ValueError(
+            "XCELSIOR_PLATFORM_CUT must be a decimal fraction from 0 up to, not including, "
+            f"1 (0.15 is a 15% cut); got {raw!r}"
+        )
+    return int((decimal * Decimal(10_000)).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
 
 
 def tax_rate_bps_for_province(province: str) -> tuple[int, str]:
