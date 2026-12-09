@@ -16,6 +16,7 @@ a quarterly audit.
 
 from __future__ import annotations
 
+import ast
 import re
 import pathlib
 
@@ -225,3 +226,116 @@ def test_known_safe_files_still_exist():
     """Every KNOWN_SAFE entry must still be a real file."""
     for rel in KNOWN_SAFE:
         assert (REPO / rel).exists(), f"KNOWN_SAFE references missing file: {rel}"
+
+
+# ── SQL written across lines ──────────────────────────────────────────
+#
+# The patterns above read one line at a time, so an f-string that opens on
+# one line and names its SQL on the next (``f"""`` and parenthesised
+# concatenations alike) was never scanned: a new module could interpolate a
+# request value into a multi-line query and this guard stayed green. The scan
+# below reads the syntax tree instead.
+
+#: Files that already held multi-line f-string SQL when that scan was added
+#: (2026-12-09) and are not in KNOWN_SAFE. Not audited: the ones sampled then
+#: interpolate allowlisted keys or literal clause lists, not request values.
+#: Audit one, then move it to KNOWN_SAFE with its reason. Nothing new joins.
+MULTILINE_SQL_NOT_YET_AUDITED = frozenset(
+    {
+        "api/migrations/versions/042_normalize_gpu_names_sessions_index.py",
+        "api/migrations/versions/043_add_b200_amd_gpu_pricing.py",
+        "api/migrations/versions/044_drop_sovereign_premium_reprice.py",  # noqa: residency-guard
+        "api/migrations/versions/055_attempts_allocations_fenced_leases.py",
+        "api/migrations/versions/059_runtime_projection_triggers.py",
+        "api/migrations/versions/069_action_plans_mcp_policy_audit.py",
+        "api/migrations/versions/079_settlement_meters_reprice.py",
+        "api/migrations/versions/088_agent_api_keys_companion_parity.py",
+        "api/migrations/versions/119_privacy_epoch_columns_any_numeric_type.py",
+        "api/migrations/versions/137_allow_native_host_eviction_results.py",
+        "api/migrations/versions/152_slurm_cluster_registry.py",
+        "api/migrations/versions/155_slurm_registry_transport_and_progress.py",
+        "api/migrations/versions/158_slurm_submissions_and_billing_ledger.py",
+        "api/migrations/versions/185_host_owner_user.py",
+        "api/routes/control_plane_v1.py",
+        "api/routes/instances.py",
+        "api/scripts/incident/audit_operator_clients.py",
+        "api/serverless/billing_authority.py",
+        "api/serverless/metering.py",
+        "api/serverless/repo.py",
+        "billing/billing.py",
+        "billing/provider_settlement.py",
+        "billing/receipt_emails.py",
+        "billing/run_receipts.py",
+        "billing/service_tier_pricing.py",
+        "billing/spot_pricing.py",
+        "control_plane/agent_tokens.py",
+        "control_plane/attempt_billing.py",
+        "control_plane/event_stream.py",
+        "control_plane/ops_alerts.py",
+        "control_plane/scheduler/fairness.py",
+        "control_plane/scheduler/preemption.py",
+        "workers/inference.py",
+    }
+)
+
+_SQL_WORD = re.compile(
+    r"\b(?:SELECT|INSERT|UPDATE|DELETE|WHERE|ORDER\s+BY|GROUP\s+BY|JOIN|ALTER\s+TABLE)\b"
+)
+
+
+def _multiline_fstring_sql(text: str) -> list[int]:
+    """Lines where an f-string spanning several lines holds SQL and a ``{value}``."""
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return []
+    found = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.JoinedStr) or (node.end_lineno or 0) <= node.lineno:
+            continue
+        literal = "".join(
+            part.value
+            for part in node.values
+            if isinstance(part, ast.Constant) and isinstance(part.value, str)
+        )
+        interpolates = any(isinstance(part, ast.FormattedValue) for part in node.values)
+        if interpolates and _SQL_WORD.search(literal):
+            found.append(node.lineno)
+    return sorted(found)
+
+
+def test_a_query_written_across_lines_is_scanned_too():
+    source = (
+        "def find(cur, name):\n"
+        '    cur.execute(f"""\n'
+        "        SELECT * FROM users WHERE name = '{name}'\n"
+        '    """)\n'
+    )
+    assert not any(
+        pat.search(line) for line in source.splitlines() for pat in SCAN_PATTERNS
+    ), "the per-line patterns see this one after all; the tree scan may be redundant"
+    assert _multiline_fstring_sql(source) == [2]
+
+
+def test_no_new_file_interpolates_into_sql_written_across_lines():
+    offenders: dict[str, list[int]] = {}
+    for path in _source_files():
+        rel = str(path.relative_to(REPO))
+        if rel in KNOWN_SAFE or rel in MULTILINE_SQL_NOT_YET_AUDITED:
+            continue
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        lines = _multiline_fstring_sql(text)
+        if lines:
+            offenders[rel] = lines
+    assert not offenders, (
+        "Multi-line f-string SQL with an interpolated value (possible SQL injection): "
+        f"{offenders}. Use %s placeholders or psycopg.sql, or audit it into KNOWN_SAFE."
+    )
+
+
+def test_every_file_waiting_for_its_multiline_audit_still_exists():
+    for rel in MULTILINE_SQL_NOT_YET_AUDITED:
+        assert (REPO / rel).exists(), f"MULTILINE_SQL_NOT_YET_AUDITED names a missing file: {rel}"
