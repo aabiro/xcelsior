@@ -6,7 +6,7 @@
  * card's own (`signatureContours` in badge-catalog.ts); a partner's follow the
  * partner design's `sig` code, with the same two allowances for real data: the
  * ripple is scaled to the busiest period, and the rings tighten when there are
- * more periods than fit inside the card.
+ * more periods than fit inside the card (a partner's ripple tightens with them).
  */
 import { useId } from "react";
 import { signatureContours } from "../badge-catalog";
@@ -74,7 +74,8 @@ export function signaturePaths(values: number[], variant: SignatureVariant = "ho
   const [s1, s2, s3] = S.shifts;
   return values.map((v, k) => {
     const base = S.base + k * step;
-    const amp = S.amp0 + (Math.max(0, v) / peak) * S.ampK;
+    // Tightened rings ripple less in step, so a long record's rings never cross.
+    const amp = (S.amp0 + (Math.max(0, v) / peak) * S.ampK) * (step ? step / S.step : 1);
     let d = "";
     for (let i = 0; i <= 144; i++) {
       const a = (i / 144) * Math.PI * 2;
