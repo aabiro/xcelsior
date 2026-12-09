@@ -49,7 +49,9 @@ function withdrawal(overrides: Partial<ProviderWithdrawal> = {}): ProviderWithdr
   };
 }
 
-function balance(overrides: Partial<ProviderBalance> = {}): { ok: true; balance: ProviderBalance } {
+function balance(
+  overrides: Partial<ProviderBalance> & { auto_withdraw_days?: number[] } = {},
+): { ok: true; balance: ProviderBalance } {
   return {
     ok: true,
     balance: {
@@ -157,6 +159,27 @@ describe("BalanceCard", () => {
       }),
     );
     expect(await screen.findByText(/, to Stripe/)).toBeInTheDocument();
+  });
+
+  it("names the days automatic withdrawals run at the provider's tier", async () => {
+    apiMocks.fetchProviderBalance.mockResolvedValue(balance({ auto_withdraw_days: [0, 3] }));
+    render(<BalanceCard providerId="prov-1" />);
+    expect(await screen.findByText(/Mondays and Thursdays, when your balance/)).toBeInTheDocument();
+    expect(
+      screen.getByRole("switch", { name: "Withdraw automatically Mondays and Thursdays" }),
+    ).toBeInTheDocument();
+  });
+
+  it("says every day for a tier paid daily, and every Monday before the balance names days", async () => {
+    apiMocks.fetchProviderBalance.mockResolvedValue(
+      balance({ auto_withdraw_days: [0, 1, 2, 3, 4, 5, 6] }),
+    );
+    const { unmount } = render(<BalanceCard providerId="prov-1" />);
+    expect(await screen.findByText(/Every day, when your balance/)).toBeInTheDocument();
+    unmount();
+    apiMocks.fetchProviderBalance.mockResolvedValue(balance());
+    render(<BalanceCard providerId="prov-1" />);
+    expect(await screen.findByText(/Every Monday, when your balance/)).toBeInTheDocument();
   });
 
   it("shows the route's message when a withdrawal is refused", async () => {

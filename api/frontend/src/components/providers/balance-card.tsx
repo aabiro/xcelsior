@@ -38,6 +38,24 @@ function day(value: string | null | undefined): string {
 
 const METHOD_LABEL: Record<api.PayoutMethod, string> = { stripe: "Stripe", wise: "Wise" };
 
+/** The balance with the weekdays (Monday = 0) automatic withdrawals run on,
+ *  which follow the provider's host-ladder tier (`hosts/ladder.py`). */
+type BalanceWithDays = api.ProviderBalance & { auto_withdraw_days?: number[] };
+
+const WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+
+/** "every Monday", "Mondays and Thursdays", "every day". */
+function payoutDays(balance: api.ProviderBalance): string {
+  const days = (balance as BalanceWithDays).auto_withdraw_days ?? [0];
+  if (days.length >= 7) return "every day";
+  if (days.length === 1) return `every ${WEEKDAYS[days[0]]}`;
+  return days.map((d) => `${WEEKDAYS[d]}s`).join(" and ");
+}
+
+function capitalized(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
 const STATUS: Record<api.ProviderWithdrawal["status"], { label: string; className: string }> = {
   held: { label: "Held", className: "border-gold/30 bg-gold/10 text-gold" },
   review: { label: "In review", className: "border-gold/30 bg-gold/10 text-gold" },
@@ -135,7 +153,9 @@ export function BalanceCard({ providerId }: { providerId: string }) {
         ...(method ? { payout_method: method } : {}),
       });
       setBalance(res.balance);
-      toast.success(on ? "Automatic withdrawals on: every Monday." : "Automatic withdrawals off.");
+      toast.success(
+        on ? `Automatic withdrawals on: ${payoutDays(res.balance)}.` : "Automatic withdrawals off.",
+      );
     } catch (err) {
       toast.error(errorMessage(err, "The setting could not be saved."));
     } finally {
@@ -292,7 +312,7 @@ export function BalanceCard({ providerId }: { providerId: string }) {
           <span>
             <span className="block text-sm font-medium">Withdraw automatically</span>
             <span className="block text-xs text-text-muted">
-              Every Monday, when your balance is over the minimum
+              {capitalized(payoutDays(balance))}, when your balance is over the minimum
               {balance.auto_withdraw && balance.payout_method
                 ? `, to ${METHOD_LABEL[balance.payout_method]}`
                 : ""}
@@ -302,7 +322,7 @@ export function BalanceCard({ providerId }: { providerId: string }) {
           <input
             type="checkbox"
             role="switch"
-            aria-label="Withdraw automatically every Monday"
+            aria-label={`Withdraw automatically ${payoutDays(balance)}`}
             className="h-4 w-4 accent-emerald"
             checked={balance.auto_withdraw}
             disabled={working || (!balance.auto_withdraw && !method)}

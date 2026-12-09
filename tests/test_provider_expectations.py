@@ -67,18 +67,61 @@ def test_weekly_goals_are_ordered_and_recommended_is_present():
     assert pe.RECOMMENDED_WEEKLY_HOURS < 168
 
 
-def test_email_copy_never_overstates_the_reward():
-    """The headline 'keep N% more' claim must be the true Gold-vs-entry delta."""
+def test_ladder_table_is_the_ladder_s_own_numbers():
+    """What each tier keeps, how often it is paid, and what reaches it."""
+    import ladder
+
+    rows = {r["tier"]: r for r in pe.ladder_table()}
+    assert list(rows) == list(ladder.TIER_KEYS)
+    for key, row in rows.items():
+        assert row["keep_pct"] == (10_000 - ladder.cut_bps_for(key)) / 100
+        assert row["payout_days"] == list(ladder.PAYOUT_WEEKDAYS[key])
+        criteria = ladder.CRITERIA.get(key)
+        if criteria is None:
+            assert row["days_hosted"] == 0 and row["counted_jobs"] == 0
+            continue
+        assert row["days_hosted"] == criteria.days_hosted
+        assert row["counted_jobs"] == criteria.counted_jobs
+        assert row["success_pct"] == criteria.success_pct
+        assert row["uptime_pct"] == criteria.uptime_pct
+        assert row["no_drops_days"] == criteria.no_drops_days
+
+
+def test_email_states_every_tier_s_share_and_terms_from_the_ladder(monkeypatch):
+    monkeypatch.setenv("XCELSIOR_PLATFORM_CUT", "0.15")
     body = pe.provider_welcome_email_text("Dana")
-    gold_delta = pe._gold_keep_delta()
-    diamond_keep = pe._diamond_keep()
     assert "Dana" in body
-    assert f"{gold_delta}% more" in body
-    assert f"{diamond_keep:.0f}%" in body
+    for row in pe.ladder_table():
+        assert f"{row['label']}" in body
+        assert f"keep {row['keep_pct']:g}%" in body or f"keeps {row['keep_pct']:g}%" in body
+        assert f"paid {row['payout_plain']}" in body
+        if row["counted_jobs"]:
+            assert f"{row['counted_jobs']:,} counted jobs" in body
+    assert "85%" in body and "87%" in body and "90%" in body
     # The reliability warning must state the real SLA penalty magnitude.
     assert str(abs(PENALTY_POINTS[PenaltyType.SLA_BREACH])) in body
     # It must reference the recommended weekly target.
     assert str(pe.RECOMMENDED_WEEKLY_HOURS) in body
+
+
+def test_copy_follows_a_change_to_the_base_cut(monkeypatch):
+    monkeypatch.setenv("XCELSIOR_PLATFORM_CUT", "0.12")
+    body = pe.provider_welcome_email_text("Dana")
+    assert "keep 88% of what renters pay" in body
+    assert "85%" not in body
+
+
+def test_no_copy_promises_what_the_code_does_not_do():
+    """A reputation tier changes no cut and no price; the ladder is what pays."""
+    text = " ".join(
+        [
+            pe.provider_welcome_email_text("Dana"),
+            *pe.provider_welcome_notification(),
+            *(g["unlocks"] for g in pe.WEEKLY_UPTIME_GOALS),
+        ]
+    ).lower()
+    for claim in ("gold host", "diamond", "platinum", "premium", "92%", "smaller cut"):
+        assert claim not in text, claim
 
 
 def test_summary_is_serializable_and_complete():
@@ -92,6 +135,7 @@ def test_summary_is_serializable_and_complete():
         "tier_rewards",
         "reliability_components",
         "key_penalties",
+        "host_ladder",
     ):
         assert key in summary
 
