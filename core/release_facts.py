@@ -14,7 +14,7 @@ Each value is read from the one file that decides it, so a copy cannot drift:
   here, the one place it is decided. ``core/badges.py`` awards the founding
   badge from it;
 - what a host keeps ("85% to start, up to 90% as you climb, 100% in your
-  first 90 days"): the default platform cut (``_DEFAULT_CUT`` in
+  first 30 days"): the default platform cut (``_DEFAULT_CUT`` in
   ``billing/provider_settlement.py``), the ladder's tier cuts
   (``TIER_CUT_BPS`` in ``hosts/ladder.py``) and the new provider's 0% window
   (``PROVIDER_INTRO_FEE_DAYS`` in ``workers/scheduler.py``). These are the
@@ -150,7 +150,7 @@ def keep_top_pct() -> int | float:
 @lru_cache(maxsize=None)
 def intro_fee_days() -> int:
     """Days of the new provider's 0% platform-fee window: the default of
-    ``int(os.environ.get("XCELSIOR_PROVIDER_INTRO_FEE_DAYS", "90"))``."""
+    ``int(os.environ.get("XCELSIOR_PROVIDER_INTRO_FEE_DAYS", "30"))``."""
     value = _assigned(SCHEDULER, "PROVIDER_INTRO_FEE_DAYS")
     for node in ast.walk(value):
         if (

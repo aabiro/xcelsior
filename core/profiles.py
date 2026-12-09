@@ -1589,7 +1589,7 @@ def set_core(cur: Any, user_id: str, on: bool) -> tuple[str | None, str | None]:
         raise ProfileError(404, "not_found", "No such user")
     row = profile_row(cur, user_id)
     if not row or row.get("kind") != "partner":
-        raise ProfileError(409, "not_a_partner", "Only a partner is placed on core")
+        raise ProfileError(409, "not_a_partner", "Only a partner is placed in core capacity")
     before = row.get("core_since")
     if on and before is None:
         from ownership import host_ids_owned_by
@@ -1598,7 +1598,7 @@ def set_core(cur: Any, user_id: str, on: bool) -> tuple[str | None, str | None]:
             raise ProfileError(
                 409,
                 "not_verified",
-                "A partner goes on core once a completed job on its hosts has verified it",
+                "A partner joins core capacity once a completed job on its hosts has verified it",
             )
     cur.execute(
         """
