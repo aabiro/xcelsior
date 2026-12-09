@@ -30,6 +30,7 @@
   --pg-mint: #6ee7b7;
   --pg-amber: #ffbf5e;
   --pg-gold: #ffd27a;
+  --pg-star-off: rgba(255, 255, 255, 0.35);
   --pg-red: #ff8f8f;
   --pg-shadow: rgba(0, 0, 0, 0.5);
   --pg-c0: rgba(255, 255, 255, 0.05);
@@ -73,6 +74,7 @@
   --pg-mint: #047d5a;
   --pg-amber: #b45309;
   --pg-gold: #a16207;
+  --pg-star-off: rgba(16, 26, 48, 0.32);
   --pg-red: #be123c;
   --pg-shadow: rgba(23, 37, 84, 0.18);
   --pg-c0: rgba(16, 26, 48, 0.07);

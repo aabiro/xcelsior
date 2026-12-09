@@ -202,6 +202,11 @@
 }
 .pgx-stars-pick button svg {
   transition: transform 0.15s;
+  /* An unpicked star is a pale outline, as designed; a picked one is gold. */
+  color: var(--pg-star-off);
+}
+.pgx-stars-pick button svg.is-on {
+  color: var(--pg-gold);
 }
 .pgx-stars-pick button:hover svg {
   transform: scale(1.15);
