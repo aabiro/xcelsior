@@ -28,3 +28,11 @@ export function perfBar(value: number | null, median: number | null): PerfBar {
 export function deltaSign(delta: number): string {
   return delta > 0 ? "+" : delta < 0 ? "−" : "±";
 }
+
+/** A disk size as drives are sold ("1.2 TB", "480 GB") from the GiB the worker
+ *  measured, the way the API phrases the disk's total. Null when unknown. */
+export function driveSize(gib: number | null | undefined): { n: number; unit: "tb" | "gb" } | null {
+  if (typeof gib !== "number" || !Number.isFinite(gib) || gib < 0) return null;
+  const gb = (gib * 1024 ** 3) / 1000 ** 3;
+  return gb >= 1000 ? { n: Math.round(gb / 100) / 10, unit: "tb" } : { n: Math.round(gb), unit: "gb" };
+}

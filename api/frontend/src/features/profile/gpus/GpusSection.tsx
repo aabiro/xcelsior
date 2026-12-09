@@ -10,7 +10,7 @@
  */
 import { useId, useState } from "react";
 import Link from "next/link";
-import { LoaderCircle, Plus } from "lucide-react";
+import { CircleX, LoaderCircle, Plus } from "lucide-react";
 import type { GpuBench, Pod, PodGpu, PublicProfile } from "@/lib/profile-api";
 import { useLocale } from "@/lib/locale";
 import { SEAL_D } from "../badge-catalog";
@@ -20,7 +20,7 @@ import { tf, type Translate } from "../text";
 import { stateLabel } from "../pod/copy";
 import { useLivePod } from "../pod/store";
 import GpuArt from "./GpuArt";
-import { MEDIAN_AT, deltaSign, perfBar } from "./bench";
+import { MEDIAN_AT, deltaSign, driveSize, perfBar } from "./bench";
 import { useBench } from "./useBench";
 import "../pod/pod.css";
 import "./gpus.css";
@@ -211,14 +211,34 @@ function BenchView({
   const verifying = gpu.state === "verify";
   const shown = verifying ? null : bench;
   const benched = !!shown?.ran_at;
+  // A run that failed under load reports no figures: it reads as failed, not as blanks.
+  const failedRun = benched && shown?.verdict === "fail";
   const dash = "—";
   const title = shown?.title || gpu.model;
   const sys = shown?.system;
+  const cores = sys?.cpu_cores ?? null;
+  const threads = sys?.cpu_threads ?? null;
+  const cpuSize =
+    cores !== null && threads !== null
+      ? tf(t, "profile.gpus.cores_threads", { c: num(cores, locale, 0), t: num(threads, locale, 0) })
+      : cores !== null
+        ? tf(t, "profile.gpus.cores", { c: num(cores, locale, 0) })
+        : threads !== null
+          ? tf(t, "profile.gpus.threads", { t: num(threads, locale, 0) })
+          : null;
+  const free = driveSize(sys?.disk_free_gb);
   const system = sys
-    ? [sys.pcie, sys.cpu, sys.ram_gb !== null ? tf(t, "profile.gpus.ram", { n: num(sys.ram_gb, locale, 0) }) : null, sys.disk, sys.network].filter(
-        (x): x is string => !!x,
-      )
+    ? [
+        sys.pcie,
+        sys.cpu,
+        cpuSize,
+        sys.ram_gb !== null ? tf(t, "profile.gpus.ram", { n: num(sys.ram_gb, locale, 0) }) : null,
+        sys.disk,
+        free ? tf(t, `profile.gpus.disk_free_${free.unit}`, { n: num(free.n, locale, 1) }) : null,
+        sys.network,
+      ].filter((x): x is string => !!x)
     : [];
+  const loadedWith = benched && shown?.concurrent_gpus ? shown.concurrent_gpus : null;
 
   const specs: { key: string; value: string; unit: string }[] = [
     {
@@ -243,13 +263,14 @@ function BenchView({
     },
   ];
 
-  const perf = shown
-    ? ([
-        ["fp16", shown.perf.fp16_tflops, 1],
-        ["bw", shown.perf.memory_bandwidth_gbps, 0],
-        ["h2d", shown.perf.pcie_h2d_gbps, 1],
-      ] as const)
-    : [];
+  const perf =
+    shown && !failedRun
+      ? ([
+          ["fp16", shown.perf.fp16_tflops, 1],
+          ["bw", shown.perf.memory_bandwidth_gbps, 0],
+          ["h2d", shown.perf.pcie_h2d_gbps, 1],
+        ] as const)
+      : [];
   const anyMedian = perf.some(([, f]) => f.median !== null);
 
   const note = verifying
@@ -260,11 +281,13 @@ function BenchView({
         ? ""
         : !benched
           ? t("profile.gpus.bench_none")
-          : tf(t, anyMedian ? "profile.gpus.bench_note" : "profile.gpus.bench_note_alone", {
-              model: gpu.model,
-              version: shown.bench_version,
-              date: formatDay(shown.ran_at, locale),
-            });
+          : failedRun
+            ? tf(t, "profile.gpus.bench_fail_note", { version: shown.bench_version, date: formatDay(shown.ran_at, locale) })
+            : tf(t, anyMedian ? "profile.gpus.bench_note" : "profile.gpus.bench_note_alone", {
+                model: gpu.model,
+                version: shown.bench_version,
+                date: formatDay(shown.ran_at, locale),
+              });
 
   const line = verifying
     ? tf(t, "profile.gpus.checking_line", { n: gpu.checks_passed ?? 0, total: gpu.checks_total })
@@ -289,6 +312,11 @@ function BenchView({
         <span className={verifying ? "is-checking" : gpu.verified_at ? "is-verified" : undefined} data-testid="bench-line">
           {line}
         </span>
+        {loadedWith ? (
+          <span data-testid="bench-loaded">
+            {tf(t, loadedWith === 1 ? "profile.gpus.loaded_one" : "profile.gpus.loaded", { n: loadedWith })}
+          </span>
+        ) : null}
         {system.length ? <span data-testid="bench-system">{system.join(" · ")}</span> : null}
       </div>
 
@@ -301,17 +329,24 @@ function BenchView({
           />
         </div>
         <div className="pf-bench__figs">
-          <div className="pf-specs">
-            {specs.map((s) => (
-              <div key={s.key} className={`pf-spec pf-spec--${s.key}`}>
-                <div className="pf-spec__v pf-clip" data-testid={`spec-${s.key}`}>
-                  {s.value}
-                  {s.unit ? <span className="pf-spec__u">{s.unit}</span> : null}
+          {failedRun ? (
+            <div className="pf-bench__fail" data-testid="bench-fail">
+              <CircleX size={22} strokeWidth={2} aria-hidden="true" />
+              <span>{t("profile.gpus.bench_fail")}</span>
+            </div>
+          ) : (
+            <div className="pf-specs">
+              {specs.map((s) => (
+                <div key={s.key} className={`pf-spec pf-spec--${s.key}`}>
+                  <div className="pf-spec__v pf-clip" data-testid={`spec-${s.key}`}>
+                    {s.value}
+                    {s.unit ? <span className="pf-spec__u">{s.unit}</span> : null}
+                  </div>
+                  <div className="pf-spec__k pf-mono">{t(`profile.gpus.spec_${s.key}`)}</div>
                 </div>
-                <div className="pf-spec__k pf-mono">{t(`profile.gpus.spec_${s.key}`)}</div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
           {perf.length ? (
             <div className="pf-perf">
               {perf.map(([key, fig, digits]) => {

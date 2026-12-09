@@ -259,6 +259,10 @@ export interface GpuBench {
   title: string;
   ran_at: string | null;
   bench_version: string;
+  /** The run's verdict ("pass", "fail"); a card that failed under load carries no figures. */
+  verdict: string | null;
+  /** How many cards were under load together in the run, so its heat is the box at that load. */
+  concurrent_gpus: number | null;
   allocatable_vram_gb: number | null;
   sustained_clock_mhz: number | null;
   peak_temp_c: number | null;
@@ -272,8 +276,12 @@ export interface GpuBench {
   system: {
     pcie: string | null;
     cpu: string | null;
+    cpu_cores: number | null;
+    cpu_threads: number | null;
     ram_gb: number | null;
     disk: string | null;
+    /** Free space on the Docker disk, in GiB as the worker measured it. */
+    disk_free_gb: number | null;
     network: string | null;
   };
 }
