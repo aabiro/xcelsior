@@ -55,3 +55,14 @@ describe("the share card's heavy type", () => {
     expect(route).toMatch(/data: geistExtraBold, weight: 800/);
   });
 });
+
+describe("the share card's lockup", () => {
+  it("is cropped to the logo's ink, as the design draws it at 140 × 21", () => {
+    const svg = readFileSync(join(process.cwd(), "public", "brand-system", "lockup-light.svg"), "utf8");
+    const route = readFileSync(join(process.cwd(), "src", "app", "(marketing)", "u", "[handle]", "opengraph-image.tsx"), "utf8");
+    // The route rewrites the root's box; the logo file must still carry one to rewrite.
+    expect(svg.match(/viewBox="[^"]*" width="[^"]*" height="[^"]*"/g)).toHaveLength(1);
+    expect(route).toContain('viewBox="0 -146 1006.5 150.5"');
+    expect(route).toMatch(/src=\{LOCKUP\} width=\{140\.4\} height=\{21\}/);
+  });
+});

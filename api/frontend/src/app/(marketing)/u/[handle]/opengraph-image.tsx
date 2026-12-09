@@ -39,7 +39,12 @@ const [geistMedium, geistSemiBold, geistExtraBold, geistMono, lockupSvg, markSou
 // The renderer cannot read Geist Mono's substitution table; the card does not need it.
 const geistMonoForCard = withoutGsub(geistMono);
 const X_PATH = /<path d="([^"]+)"/.exec(markSource)?.[1] ?? "";
-const LOCKUP = `data:image/svg+xml;base64,${Buffer.from(lockupSvg, "utf8").toString("base64")}`;
+// The design draws the lockup cropped to its ink (no padding), 140.4 × 21.
+const LOCKUP_TIGHT = lockupSvg.replace(
+  /viewBox="[^"]*" width="[^"]*" height="[^"]*"/,
+  'viewBox="0 -146 1006.5 150.5" width="1006.5" height="150.5"',
+);
+const LOCKUP = `data:image/svg+xml;base64,${Buffer.from(LOCKUP_TIGHT, "utf8").toString("base64")}`;
 const BACKGROUND = svgDataUri(pageBackgroundSvg(size.width, size.height));
 const CARD_GLOW = svgDataUri(
   `<svg xmlns="http://www.w3.org/2000/svg" width="440" height="440"><defs><radialGradient id="a" cx="0.5" cy="0.5" r="0.5">` +
@@ -134,7 +139,7 @@ export default async function Image({ params }: Props) {
 
         <div style={{ position: "relative", flex: 1, minWidth: 0, display: "flex", flexDirection: "column", justifyContent: "space-between" }}>
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-            <img src={LOCKUP} width={127} height={21} alt="Xcelsior" />
+            <img src={LOCKUP} width={140.4} height={21} alt="Xcelsior" />
             <span style={{ fontFamily: MONO, fontSize: 13, letterSpacing: 1.6, color: MUTED }}>
               {up(`xcelsior.ca/@${p.handle}`)}
             </span>
@@ -143,7 +148,7 @@ export default async function Image({ params }: Props) {
           <div style={{ display: "flex", flexDirection: "column" }}>
             {rank && tierName ? (
               <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-                <img src={svgDataUri(rankSvg(p.tier!, 40, true))} width={40} height={40} alt="" />
+                <img src={svgDataUri(rankSvg(p.tier!, 34, true))} width={34} height={34} alt="" />
                 <span
                   style={{
                     fontSize: 18,
@@ -161,7 +166,9 @@ export default async function Image({ params }: Props) {
                 ) : null}
               </div>
             ) : null}
-            <div style={{ display: "flex", alignItems: "center", gap: 20, marginTop: 12 }}>
+            {/* The renderer keeps the name's trailing letter-spacing in its box; the gap takes it back
+                so the seal sits 20px from the last letter, as designed. */}
+            <div style={{ display: "flex", alignItems: "center", gap: Math.max(4, Math.round(20 - nameSize * 0.12)), marginTop: 12 }}>
               <span style={{ fontSize: nameSize, fontWeight: 800, letterSpacing: -nameSize * 0.06, lineHeight: 0.9 }}>{name}</span>
               {verified ? (
                 <img src={svgDataUri(sealSvg(54))} width={54} height={54} alt="" style={{ marginTop: 12 }} />
