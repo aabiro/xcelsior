@@ -411,6 +411,7 @@ function PodView({ profile }: { profile: PublicProfile }) {
                     : t("profile.pod.tray_slot")
                 }
                 handle={handle}
+                name={profile.display_name || handle}
                 t={t}
                 locale={locale}
                 signedIn={signedIn}
