@@ -7,6 +7,7 @@ import { Input, Label } from "@/components/ui/input";
 import type { User } from "@/lib/auth";
 import { useLocale } from "@/lib/locale";
 import { UsernameClaimForm } from "@/components/profile/UsernameClaimForm";
+import { numberLocale } from "@/features/profile/format";
 
 /**
  * The handle in Settings > Profile: claim one, or change it once the rename
@@ -19,7 +20,7 @@ export function UsernameSettings({ user, onUpdated }: { user: User; onUpdated: (
   const handle = user.username ?? null;
   const renameAt = handle && user.can_rename_at ? new Date(user.can_rename_at) : null;
   const renameDate = renameAt
-    ? new Intl.DateTimeFormat(locale === "fr" ? "fr-CA" : "en-CA", { dateStyle: "long" }).format(renameAt)
+    ? new Intl.DateTimeFormat(numberLocale(locale), { dateStyle: "long" }).format(renameAt)
     : null;
 
   return (

@@ -34,6 +34,7 @@ import { useMessageEvents } from "@/features/messages/live";
 import { PeerAvatar } from "@/features/messages/PeerAvatar";
 import { presenceText, stampText, useNow } from "@/features/messages/time";
 import { refreshUnread } from "@/features/messages/unread";
+import { numberLocale } from "@/features/profile/format";
 
 type T = (key: string, vars?: Record<string, string | number>) => string;
 type Status = "loading" | "ready" | "not_found" | "error";
@@ -64,7 +65,7 @@ export function sendErrorText(t: T, err: unknown, locale: string): string {
     case "body_length": {
       const max = messagingErrorMax(err);
       return max
-        ? t("dash.messages.too_long", { max: max.toLocaleString(locale === "fr" ? "fr-CA" : "en-CA") })
+        ? t("dash.messages.too_long", { max: max.toLocaleString(numberLocale(locale)) })
         : t("dash.messages.too_long_plain");
     }
     case "rate_limited":

@@ -52,14 +52,14 @@ export function isRecentlySeen(iso: string | null | undefined, now: number): boo
 // ── figures ───────────────────────────────────────────────────────────────
 
 export function formatCount(value: number, locale: string): string {
-  return Math.round(value).toLocaleString(locale === "fr" ? "fr-CA" : "en-CA");
+  return Math.round(value).toLocaleString(numberLocale(locale));
 }
 
 /** A percentage's number, one decimal unless whole: 99.7, 100, 98. */
 export function formatPct(value: number, locale: string, digits = 1): string {
   const rounded = Number(value.toFixed(digits));
   const whole = Number.isInteger(rounded);
-  return rounded.toLocaleString(locale === "fr" ? "fr-CA" : "en-CA", {
+  return rounded.toLocaleString(numberLocale(locale), {
     minimumFractionDigits: whole ? 0 : digits,
     maximumFractionDigits: digits,
   });
@@ -71,17 +71,33 @@ export function bpsToPct(bps: number, locale: string): string {
 }
 
 /**
- * Whole dollars from integer micros: 1_819_000_000 → "$1,819" ("1 819 $" in
- * French). The symbol only; currency names stay on payment surfaces.
+ * The number and date locale for the page's language. Only the language: no
+ * country is implied, because Xcelsior is global.
  */
+export function numberLocale(locale: string): string {
+  return locale === "fr" ? "fr" : "en";
+}
+
+/**
+ * An amount from integer micros, the way the rest of the app shows money:
+ * "$0.49" ("0,49 $" in French), whole dollars with `digits` 0. Micros carry no
+ * currency, so none is named or assumed here; currency appears only on payment,
+ * invoice and tax surfaces.
+ */
+export function formatMicrosAmount(micros: number, locale: string, digits: 0 | 2 = 2): string {
+  const abs = Math.abs(micros);
+  const value = digits === 0 ? Math.round(abs / 1_000_000) : Math.round(abs / 10_000) / 100;
+  const sign = micros < 0 && value !== 0 ? "-" : "";
+  const n = value.toLocaleString(numberLocale(locale), {
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  });
+  return locale === "fr" ? `${sign}${n}\u00a0$` : `${sign}$${n}`;
+}
+
+/** Whole dollars from integer micros: 1_819_000_000 → "$1,819" ("1 819 $" in French). */
 export function formatWholeMoney(micros: number, locale: string): string {
-  const dollars = Math.round(micros / 1_000_000);
-  return new Intl.NumberFormat(locale === "fr" ? "fr-CA" : "en-CA", {
-    style: "currency",
-    currency: "CAD",
-    currencyDisplay: "narrowSymbol",
-    maximumFractionDigits: 0,
-  }).format(dollars);
+  return formatMicrosAmount(micros, locale, 0);
 }
 
 /** "Apr 14, 2026" / "14 avr. 2026". */
@@ -89,7 +105,7 @@ export function formatDay(iso: string | null | undefined, locale: string): strin
   if (!iso) return "";
   const at = new Date(iso);
   if (!Number.isFinite(at.getTime())) return "";
-  return at.toLocaleDateString(locale === "fr" ? "fr-CA" : "en-CA", {
+  return at.toLocaleDateString(numberLocale(locale), {
     month: "short",
     day: "numeric",
     year: "numeric",
@@ -102,18 +118,18 @@ export function formatMonth(iso: string | null | undefined, locale: string): str
   if (!iso) return "";
   const at = new Date(iso);
   if (!Number.isFinite(at.getTime())) return "";
-  return at.toLocaleDateString(locale === "fr" ? "fr-CA" : "en-CA", {
+  return at.toLocaleDateString(numberLocale(locale), {
     month: "short",
     year: "numeric",
     timeZone: "UTC",
   });
 }
 
-/** A country code by name, in the page's language: "CA" → "Canada". */
+/** A country code by name, in the page's language: "DE" → "Germany". */
 export function countryLabel(code: string, locale: string): string {
   if (!code) return "";
   try {
-    return new Intl.DisplayNames([locale === "fr" ? "fr-CA" : "en-CA", "en"], { type: "region" }).of(code.toUpperCase()) ?? "";
+    return new Intl.DisplayNames([numberLocale(locale), "en"], { type: "region" }).of(code.toUpperCase()) ?? "";
   } catch {
     return "";
   }

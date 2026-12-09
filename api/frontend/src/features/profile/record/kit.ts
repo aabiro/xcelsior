@@ -6,7 +6,7 @@
  * on screen" observer, the count-up clock and locale-aware formatting.
  */
 import { useEffect, useState, useSyncExternalStore, type RefObject } from "react";
-import { countryLabel, formatMonth } from "../format";
+import { countryLabel, formatMonth, numberLocale } from "../format";
 import { useProgress, useReducedMotion as useSharedReducedMotion } from "../motion";
 
 export const rgba = (hex: string, a: number) => {
@@ -90,7 +90,7 @@ export function useSeen(ref: RefObject<Element | null>): { armed: boolean; seen:
 export const useCountUp = useProgress;
 
 export type UiLocale = "en" | "fr";
-export const intlLocale = (l: UiLocale) => (l === "fr" ? "fr-CA" : "en-CA");
+export const intlLocale = (l: UiLocale) => numberLocale(l);
 
 export function fmtNumber(v: number, locale: UiLocale, digits = 0): string {
   return v.toLocaleString(intlLocale(locale), {
