@@ -3793,8 +3793,25 @@ def api_auth_set_username(body: UsernameUpdateRequest, request: Request):
     take it back. Answers ``{ok, username, previous, can_rename_at}``; a refused
     handle answers 422 (shape) or 409 (``taken``, ``cooldown``) with the reason
     key in ``error.reason``.
+
+    Only the person at their own first-party session may do it. The handle is
+    the public name every profile link, review and message shows, and a change
+    starts the cooldown, so a connector token (whatever scopes it carries) that
+    renamed someone would leave them unable to change it back for a month.
     """
+    from routes._deps import _is_interactive_human
+
     user = _require_user_grant(request)
+    if not _is_interactive_human(user):
+        raise HTTPException(
+            403,
+            {
+                "error": {
+                    "code": "person_required",
+                    "message": "Only the person signed in to Xcelsior can change their username",
+                }
+            },
+        )
     try:
         result = UserStore.set_username(str(user["user_id"]), body.username)
     except usernames.UsernameRefused as refused:
