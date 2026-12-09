@@ -639,7 +639,7 @@
           "Auth"
         ],
         "summary": "Login",
-        "description": "Authenticate with email and password.\n\nReturns a Bearer token valid for 30 days.\nIf MFA is enabled, returns mfa_required=True with a challenge_id instead.",
+        "description": "Authenticate with an email address or a username, and a password.\n\nReturns a Bearer token valid for 30 days.\nIf MFA is enabled, returns mfa_required=True with a challenge_id instead.\n\nAn unknown identifier, a wrong password and an account that has had too\nmany attempts all answer the same 401 after the same PBKDF2 work, so the\nanswer does not say whether an account exists. Attempts are limited per\naddress (`_check_auth_rate_limit`) and per account (`_take_login_attempt`).",
         "operationId": "api_auth_login_api_auth_login_post",
         "requestBody": {
           "content": {
@@ -4499,6 +4499,18 @@
             ],
             "title": "Host Id"
           },
+          "gpu_device_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gpu Device Id"
+          },
           "gpu_model": {
             "anyOf": [
               {
@@ -4791,11 +4803,17 @@
       },
       "LoginRequest": {
         "properties": {
+          "identifier": {
+            "type": "string",
+            "maxLength": 128,
+            "title": "Identifier",
+            "default": ""
+          },
           "email": {
             "type": "string",
             "maxLength": 128,
-            "minLength": 5,
-            "title": "Email"
+            "title": "Email",
+            "default": ""
           },
           "password": {
             "type": "string",
@@ -4806,10 +4824,10 @@
         },
         "type": "object",
         "required": [
-          "email",
           "password"
         ],
-        "title": "LoginRequest"
+        "title": "LoginRequest",
+        "description": "An email address or a username, and the password.\n\n``email`` is the field's old name and is still accepted for clients that\nsend it; ``identifier`` wins when both are present."
       },
       "MarketplaceSearchParams": {
         "properties": {
@@ -5026,6 +5044,18 @@
             "maxLength": 32,
             "title": "Role",
             "default": "submitter"
+          },
+          "username": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Username"
           }
         },
         "type": "object",

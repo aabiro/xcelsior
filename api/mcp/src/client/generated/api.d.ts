@@ -2055,6 +2055,13 @@ export interface components {
             /** Amount Cad */
             amount_cad: number;
         };
+        /** DeclaredFact */
+        DeclaredFact: {
+            /** Key */
+            key: string;
+            /** Value */
+            value: string;
+        };
         /** DeductionRequest */
         DeductionRequest: {
             /** Amount Cad */
@@ -2477,6 +2484,8 @@ export interface components {
             num_gpus: number;
             /** Host Id */
             host_id?: string | null;
+            /** Gpu Device Id */
+            gpu_device_id?: string | null;
             /** Gpu Model */
             gpu_model?: string | null;
             /** Nfs Server */
@@ -2534,6 +2543,14 @@ export interface components {
             max_spend_micros?: number | null;
             /** Max Runtime Minutes */
             max_runtime_minutes?: number | null;
+        };
+        /** KindBody */
+        KindBody: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "member" | "partner";
         };
         /** LaunchPlanApproveIn */
         LaunchPlanApproveIn: {
@@ -2649,6 +2666,15 @@ export interface components {
                 [key: string]: unknown;
             };
         };
+        /** LinksPatch */
+        LinksPatch: {
+            /** Github */
+            github?: string | null;
+            /** Huggingface */
+            huggingface?: string | null;
+            /** Website */
+            website?: string | null;
+        };
         /** LnDepositRequest */
         LnDepositRequest: {
             /** Customer Id */
@@ -2656,9 +2682,23 @@ export interface components {
             /** Amount Cad */
             amount_cad: number;
         };
-        /** LoginRequest */
+        /**
+         * LoginRequest
+         * @description An email address or a username, and the password.
+         *
+         *     ``email`` is the field's old name and is still accepted for clients that
+         *     send it; ``identifier`` wins when both are present.
+         */
         LoginRequest: {
-            /** Email */
+            /**
+             * Identifier
+             * @default
+             */
+            identifier: string;
+            /**
+             * Email
+             * @default
+             */
             email: string;
             /** Password */
             password: string;
@@ -2698,6 +2738,11 @@ export interface components {
              * @default false
              */
             preview: boolean;
+        };
+        /** MarkReadBody */
+        MarkReadBody: {
+            /** Message Id */
+            message_id: number;
         };
         /** MarketplaceSearchParams */
         MarketplaceSearchParams: {
@@ -2916,6 +2961,11 @@ export interface components {
                 [key: string]: unknown;
             } | null;
         };
+        /** OpenConversationBody */
+        OpenConversationBody: {
+            /** Handle */
+            handle: string;
+        };
         /** OpsAlertTriage */
         OpsAlertTriage: {
             /** State */
@@ -2925,6 +2975,11 @@ export interface components {
              * @default
              */
             note: string;
+        };
+        /** PartnerFactsBody */
+        PartnerFactsBody: {
+            /** Facts */
+            facts: components["schemas"]["DeclaredFact"][];
         };
         /** PasskeyAuthenticateCompleteRequest */
         PasskeyAuthenticateCompleteRequest: {
@@ -2966,9 +3021,20 @@ export interface components {
             /** New Password */
             new_password: string;
         };
-        /** PasswordResetRequest */
+        /**
+         * PasswordResetRequest
+         * @description An email address or a username. ``email`` is the field's old name.
+         */
         PasswordResetRequest: {
-            /** Email */
+            /**
+             * Identifier
+             * @default
+             */
+            identifier: string;
+            /**
+             * Email
+             * @default
+             */
             email: string;
         };
         /** PayPalCaptureRequest */
@@ -3182,6 +3248,27 @@ export interface components {
             log_retention_days?: number;
             /** Telemetry Retention Days */
             telemetry_retention_days?: number;
+        };
+        /** ProfilePatchBody */
+        ProfilePatchBody: {
+            /** Is Public */
+            is_public?: boolean | null;
+            /** Tagline */
+            tagline?: string | null;
+            /** About */
+            about?: string | null;
+            title?: components["schemas"]["TitleChoice"] | null;
+            /** Backdrop */
+            backdrop?: string | null;
+            /** Frame */
+            frame?: string | null;
+            /** Show Earnings */
+            show_earnings?: boolean | null;
+            /** Show Presence */
+            show_presence?: boolean | null;
+            links?: components["schemas"]["LinksPatch"] | null;
+            /** Showcase */
+            showcase?: string[] | null;
         };
         /** ProfileUpdateRequest */
         ProfileUpdateRequest: {
@@ -3444,6 +3531,13 @@ export interface components {
              * @default submitter
              */
             role: string;
+            /** Username */
+            username?: string | null;
+        };
+        /** ReplyBody */
+        ReplyBody: {
+            /** Reply */
+            reply: string;
         };
         /** ResendVerificationRequest */
         ResendVerificationRequest: {
@@ -3489,6 +3583,20 @@ export interface components {
              * @deprecated
              */
             province?: string | null;
+        };
+        /** ReviewBody */
+        ReviewBody: {
+            /** Job Id */
+            job_id: string;
+            /** Stars */
+            stars: number;
+            /** Tags */
+            tags?: string[];
+            /**
+             * Body
+             * @default
+             */
+            body: string;
         };
         /** RigListing */
         RigListing: {
@@ -3597,6 +3705,11 @@ export interface components {
              * @default false
              */
             accepted_terms: boolean;
+        };
+        /** SendMessageBody */
+        SendMessageBody: {
+            /** Body */
+            body: string;
         };
         /** ServerlessEndpointCreate */
         ServerlessEndpointCreate: {
@@ -4088,6 +4201,16 @@ export interface components {
             /** Instance Id */
             instance_id: string;
         };
+        /** TitleChoice */
+        TitleChoice: {
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "tier" | "badge";
+            /** Key */
+            key: string;
+        };
         /** TotpVerifyRequest */
         TotpVerifyRequest: {
             /** Code */
@@ -4118,6 +4241,11 @@ export interface components {
             storage_policy: string;
             /** Retain Days */
             retain_days?: number | null;
+        };
+        /** UsernameUpdateRequest */
+        UsernameUpdateRequest: {
+            /** Username */
+            username: string;
         };
         /**
          * V1InferenceRequest

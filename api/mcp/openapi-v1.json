@@ -4226,6 +4226,26 @@
         ],
         "title": "CryptoDepositRequest"
       },
+      "DeclaredFact": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "maxLength": 80,
+            "title": "Key"
+          },
+          "value": {
+            "type": "string",
+            "maxLength": 400,
+            "title": "Value"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "value"
+        ],
+        "title": "DeclaredFact"
+      },
       "DeductionRequest": {
         "properties": {
           "amount_cad": {
@@ -5177,6 +5197,18 @@
             ],
             "title": "Host Id"
           },
+          "gpu_device_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gpu Device Id"
+          },
           "gpu_model": {
             "anyOf": [
               {
@@ -5410,6 +5442,23 @@
         ],
         "title": "JobIn"
       },
+      "KindBody": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "member",
+              "partner"
+            ],
+            "title": "Kind"
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind"
+        ],
+        "title": "KindBody"
+      },
       "LaunchPlanApproveIn": {
         "properties": {
           "confirm": {
@@ -5628,6 +5677,49 @@
         ],
         "title": "LifecycleConsentRequest"
       },
+      "LinksPatch": {
+        "properties": {
+          "github": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Github"
+          },
+          "huggingface": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Huggingface"
+          },
+          "website": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 400
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Website"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "LinksPatch"
+      },
       "LnDepositRequest": {
         "properties": {
           "customer_id": {
@@ -5652,11 +5744,17 @@
       },
       "LoginRequest": {
         "properties": {
+          "identifier": {
+            "type": "string",
+            "maxLength": 128,
+            "title": "Identifier",
+            "default": ""
+          },
           "email": {
             "type": "string",
             "maxLength": 128,
-            "minLength": 5,
-            "title": "Email"
+            "title": "Email",
+            "default": ""
           },
           "password": {
             "type": "string",
@@ -5667,10 +5765,10 @@
         },
         "type": "object",
         "required": [
-          "email",
           "password"
         ],
-        "title": "LoginRequest"
+        "title": "LoginRequest",
+        "description": "An email address or a username, and the password.\n\n``email`` is the field's old name and is still accepted for clients that\nsend it; ``identifier`` wins when both are present."
       },
       "ManualTopupRequest": {
         "properties": {
@@ -5708,6 +5806,20 @@
         ],
         "title": "ManualTopupRequest",
         "description": "A one-off top-up on a card already saved to the account.\n\nThe card selector is human-shaped on purpose. Nobody says `pm_1QxYz...`;\nthey say \"my Visa\" or \"the one ending 4242\". All three selectors are\noptional — omitting them uses the account's default card, which is the\nsensible reading of \"top up my account\"."
+      },
+      "MarkReadBody": {
+        "properties": {
+          "message_id": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Message Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "message_id"
+        ],
+        "title": "MarkReadBody"
       },
       "MarketplaceSearchParams": {
         "properties": {
@@ -6315,6 +6427,21 @@
         "type": "object",
         "title": "ObservedWorkload"
       },
+      "OpenConversationBody": {
+        "properties": {
+          "handle": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Handle"
+          }
+        },
+        "type": "object",
+        "required": [
+          "handle"
+        ],
+        "title": "OpenConversationBody"
+      },
       "OpsAlertTriage": {
         "properties": {
           "state": {
@@ -6332,6 +6459,23 @@
           "state"
         ],
         "title": "OpsAlertTriage"
+      },
+      "PartnerFactsBody": {
+        "properties": {
+          "facts": {
+            "items": {
+              "$ref": "#/components/schemas/DeclaredFact"
+            },
+            "type": "array",
+            "maxItems": 64,
+            "title": "Facts"
+          }
+        },
+        "type": "object",
+        "required": [
+          "facts"
+        ],
+        "title": "PartnerFactsBody"
       },
       "PasskeyAuthenticateCompleteRequest": {
         "properties": {
@@ -6430,16 +6574,22 @@
       },
       "PasswordResetRequest": {
         "properties": {
+          "identifier": {
+            "type": "string",
+            "maxLength": 128,
+            "title": "Identifier",
+            "default": ""
+          },
           "email": {
             "type": "string",
-            "title": "Email"
+            "maxLength": 128,
+            "title": "Email",
+            "default": ""
           }
         },
         "type": "object",
-        "required": [
-          "email"
-        ],
-        "title": "PasswordResetRequest"
+        "title": "PasswordResetRequest",
+        "description": "An email address or a username. ``email`` is the field's old name."
       },
       "PayPalCaptureRequest": {
         "properties": {
@@ -6894,6 +7044,129 @@
           "org_id"
         ],
         "title": "PrivacyConfigRequest"
+      },
+      "ProfilePatchBody": {
+        "properties": {
+          "is_public": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Is Public"
+          },
+          "tagline": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tagline"
+          },
+          "about": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 10000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "About"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TitleChoice"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "backdrop": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 20
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Backdrop"
+          },
+          "frame": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 20
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Frame"
+          },
+          "show_earnings": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Show Earnings"
+          },
+          "show_presence": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Show Presence"
+          },
+          "links": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LinksPatch"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "showcase": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "maxItems": 10
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Showcase"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ProfilePatchBody"
       },
       "ProfileUpdateRequest": {
         "properties": {
@@ -7458,6 +7731,18 @@
             "maxLength": 32,
             "title": "Role",
             "default": "submitter"
+          },
+          "username": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Username"
           }
         },
         "type": "object",
@@ -7466,6 +7751,20 @@
           "password"
         ],
         "title": "RegisterRequest"
+      },
+      "ReplyBody": {
+        "properties": {
+          "reply": {
+            "type": "string",
+            "maxLength": 2000,
+            "title": "Reply"
+          }
+        },
+        "type": "object",
+        "required": [
+          "reply"
+        ],
+        "title": "ReplyBody"
       },
       "ResendVerificationRequest": {
         "properties": {
@@ -7548,6 +7847,42 @@
           "customer_id"
         ],
         "title": "ReservedCommitmentRequest"
+      },
+      "ReviewBody": {
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Job Id"
+          },
+          "stars": {
+            "type": "integer",
+            "maximum": 5.0,
+            "minimum": 1.0,
+            "title": "Stars"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 8,
+            "title": "Tags"
+          },
+          "body": {
+            "type": "string",
+            "maxLength": 4000,
+            "title": "Body",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "job_id",
+          "stars"
+        ],
+        "title": "ReviewBody"
       },
       "RigListing": {
         "properties": {
@@ -7794,6 +8129,20 @@
           "tax_id_kind"
         ],
         "title": "SellerProfileRequest"
+      },
+      "SendMessageBody": {
+        "properties": {
+          "body": {
+            "type": "string",
+            "maxLength": 16000,
+            "title": "Body"
+          }
+        },
+        "type": "object",
+        "required": [
+          "body"
+        ],
+        "title": "SendMessageBody"
       },
       "ServerlessEndpointCreate": {
         "properties": {
@@ -8914,6 +9263,30 @@
         ],
         "title": "TerminalTicketIn"
       },
+      "TitleChoice": {
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "tier",
+              "badge"
+            ],
+            "title": "Source"
+          },
+          "key": {
+            "type": "string",
+            "maxLength": 40,
+            "minLength": 1,
+            "title": "Key"
+          }
+        },
+        "type": "object",
+        "required": [
+          "source",
+          "key"
+        ],
+        "title": "TitleChoice"
+      },
       "TotpVerifyRequest": {
         "properties": {
           "code": {
@@ -8992,6 +9365,20 @@
           "filename"
         ],
         "title": "UploadRequest"
+      },
+      "UsernameUpdateRequest": {
+        "properties": {
+          "username": {
+            "type": "string",
+            "maxLength": 64,
+            "title": "Username"
+          }
+        },
+        "type": "object",
+        "required": [
+          "username"
+        ],
+        "title": "UsernameUpdateRequest"
       },
       "V1InferenceRequest": {
         "properties": {
