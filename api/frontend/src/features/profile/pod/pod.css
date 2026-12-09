@@ -130,6 +130,13 @@
 .pf-rk::before { left: 12px; }
 .pf-rk::after { right: 12px; }
 
+/* The full rack's perk (Pod 8): the design's .foil laid over the .rk frame.
+   It sits under the bay menus and lets clicks through. */
+.pf-rk__foil {
+  border-radius: inherit;
+  z-index: 1;
+}
+
 .pf-rk__cap {
   position: absolute;
   left: 8px;
@@ -659,6 +666,11 @@
   color: transparent;
 }
 
+/* The design's .on .holo-t: the sheen runs only while motion is on. */
+.is-motion .pf-holo-t {
+  animation: pf-sheen 5s linear infinite;
+}
+
 [data-theme="light"] .pf-holo-t {
   background-image: var(--pf-t-zenith);
 }
@@ -868,7 +880,7 @@
 }
 
 .pf-lvl--4 { --lg: linear-gradient(100deg, #c9a6ff, #9b6dff); --lc: #9b6dff; }
-.pf-lvl--8 { --lg: linear-gradient(100deg, #ff9ad5, #fde68a); --lc: #ff9ad5; }
+.pf-lvl--8 { --lg: linear-gradient(100deg, #ff9ad5, #fde68a); --lc: #fde68a; }
 
 [data-theme="light"] .pf-lvl { --lg: linear-gradient(100deg, #0e7d95, #0b6478); --lc: #0e7d95; }
 [data-theme="light"] .pf-lvl--4 { --lg: linear-gradient(100deg, #7c3aed, #5b21b6); --lc: #7c3aed; }
