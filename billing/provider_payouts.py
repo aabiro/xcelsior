@@ -263,6 +263,24 @@ def _tier_cut_bps(conn, provider_id: str, at: float) -> int:
     return cut_bps_for(_tier_at(conn, provider_id, at))
 
 
+def settlement_cut_bps(conn, provider_id: str, at: float) -> int:
+    """The platform cut on a charge made at ``at`` on ``provider_id``'s hosts.
+
+    None inside the new provider's 0% window, otherwise the cut of the ladder
+    tier the owner held at that moment. Every split takes its cut here: the
+    balance accrual, and the per-job settlement behind
+    ``POST /api/providers/{id}/payout`` (``provider_settlement.prepare_settlement``).
+    """
+
+    host_ids = [
+        str(row["host_id"])
+        for row in conn.execute(
+            "SELECT host_id FROM hosts WHERE provider_id = %s", (provider_id,)
+        ).fetchall()
+    ]
+    return 0 if _intro_cut_applies(host_ids, at) else _tier_cut_bps(conn, provider_id, at)
+
+
 def _flag(value: Any) -> bool:
     if isinstance(value, str):
         return value.strip().lower() in {"1", "true", "yes", "on"}
@@ -359,8 +377,11 @@ def _funded(conn, customer_id: str, at: float) -> bool:
     return int(row["funded"]) >= int(row["spent"])
 
 
-def _charged_at(conn, job_id: str, *, by: float | None = None) -> float:
-    """When the job was last charged (at or before ``by``), as epoch seconds."""
+def charged_at(conn, job_id: str, *, by: float | None = None) -> float:
+    """When the job was last charged (at or before ``by``), as epoch seconds.
+
+    The moment a split takes its cut at (:func:`settlement_cut_bps`).
+    """
 
     row = conn.execute(
         """
@@ -431,15 +452,9 @@ def _accrue_job(conn, job_id: str) -> str:
     if _half_up_div(delta, MICROS_PER_CENT) <= 0:
         return "below_minimum_unit"
 
-    at = _charged_at(conn, job_id)
+    at = charged_at(conn, job_id)
     provider_id = str(job["provider_id"])
-    host_ids = [
-        str(row["host_id"])
-        for row in conn.execute(
-            "SELECT host_id FROM hosts WHERE provider_id = %s", (provider_id,)
-        ).fetchall()
-    ]
-    cut = 0 if _intro_cut_applies(host_ids, at) else _tier_cut_bps(conn, provider_id, at)
+    cut = settlement_cut_bps(conn, provider_id, at)
     tax_bps, _ = tax_rate_bps_for_province(str(job.get("province") or ""))
     values = split_source_micros(delta, cut_bps=cut, tax_bps=tax_bps).to_dict()
 
