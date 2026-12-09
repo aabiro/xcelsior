@@ -118,3 +118,19 @@ def test_a_daily_tier_still_waits_for_the_first_withdrawal_hold(world, monkeypat
         w for w in payouts.get_balance(provider_id)["withdrawals"] if w["requested_by"] == "auto"
     ]
     assert withdrawal["status"] == "held"
+
+
+def test_the_payout_settings_route_reads_each_tier_s_days_from_the_ladder():
+    """The route's own words state the cadence from ``hosts/ladder.py``; no copy of a day."""
+    import re
+    from pathlib import Path
+
+    import provider_expectations as pe
+    from routes.payouts import router
+
+    [route] = [r for r in router.routes if getattr(r, "path", "").endswith("/payout-settings")]
+    description = getattr(route, "description", "")
+    for row in pe.ladder_table():
+        assert f"{row['label']}: {row['payout_plain']}." in description
+    source = (Path(__file__).resolve().parents[1] / "api/routes/payouts.py").read_text()
+    assert not re.search(r"Monday|Thursday|weekly|every day", source, re.I)

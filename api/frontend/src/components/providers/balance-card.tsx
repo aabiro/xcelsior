@@ -18,8 +18,8 @@ import { cn } from "@/lib/utils";
  *
  * Earnings collect here as jobs finish and are billed. The provider withdraws
  * the whole balance to Stripe or Wise once it reaches the platform's minimum,
- * or turns on a weekly automatic withdrawal. The first withdrawal waits seven
- * days; one much larger than usual waits for a review. Each withdrawal has a
+ * or turns on automatic withdrawals, made on its ladder tier's payout days. The
+ * first withdrawal waits seven days; one much larger than usual waits for a review. Each withdrawal has a
  * statement. See billing/provider_payouts.py.
  */
 

@@ -1,8 +1,9 @@
 """Routes: a provider's balance, withdrawals and payout statements.
 
 * A **provider** sees their balance, chooses where withdrawals go and whether
-  they happen weekly, withdraws, cancels a withdrawal still held, and reads a
-  statement for each one. Moving money needs a person at a first-party
+  one is made on each payout day of their ladder tier (``hosts/ladder.py``),
+  withdraws, cancels a withdrawal still held, and reads a statement for each
+  one. Moving money needs a person at a first-party
   session: an API key or connector token may read, never withdraw.
 * A **platform admin**, also a person at a first-party session, clears or
   rejects a withdrawal held for review, pays or forfeits a failed job's held
@@ -48,6 +49,13 @@ def _raise(exc: payouts.PayoutError):
     raise HTTPException(exc.status_code, {"code": exc.reason, "message": str(exc)}) from exc
 
 
+def _auto_withdraw_days() -> str:
+    """Each tier's payout days in words, read from ``hosts/ladder.py``, never copied."""
+    from provider_expectations import ladder_table
+
+    return " ".join(f"{row['label']}: {row['payout_plain']}." for row in ladder_table())
+
+
 def _audit(user: dict, action: str, entity_id: str, **details) -> None:
     """Best effort, like every audit write: the change is already committed."""
     entity = "job" if action.startswith("admin.held_earning") else "provider"
@@ -79,9 +87,16 @@ def api_provider_balance(provider_id: str, request: Request):
     return {"ok": True, "balance": balance}
 
 
-@router.patch("/api/providers/{provider_id}/payout-settings", tags=["Providers"])
+@router.patch(
+    "/api/providers/{provider_id}/payout-settings",
+    tags=["Providers"],
+    description=(
+        "Where withdrawals go, and whether one is made automatically on each payout day "
+        "of the provider's ladder tier. " + _auto_withdraw_days()
+    ),
+)
 def api_provider_payout_settings(provider_id: str, body: PayoutSettingsRequest, request: Request):
-    """Where withdrawals go, and whether one is made every Monday."""
+    """Where withdrawals go, and whether one is made on each payout day of the provider's tier."""
     user = _require_provider_access(request, provider_id)
     _require_scope(user, "providers:write")
     if not _person_present(user):
