@@ -304,3 +304,86 @@ class World:
             ("DELETE FROM users WHERE user_id = ANY(%s)", (users,)),
         ):
             self.sql(query, params)
+
+
+# ── Histories built by hand, for rules that read one ────────────────
+
+
+def history_of(
+    user_id: str,
+    now: float,
+    *,
+    hosted_days: int = 0,
+    drops: dict[int, int] | None = None,
+    down: dict[int, int] | None = None,
+    jobs: list | None = None,
+    served_per_day: int = 0,
+):
+    """A ``track_record.History`` whose last ``hosted_days`` days were hosted.
+
+    ``drops`` and ``down`` map days ago to that day's drops and down seconds;
+    ``jobs`` are ``track_record.Job`` rows (their drops are not added to days).
+    Days with a drop also count one ended job, so success is defined.
+    """
+    from track_record import DayFacts, History
+
+    drops = drops or {}
+    down = down or {}
+    today = dt.datetime.fromtimestamp(now, UTC).date()
+    days = []
+    for ago in range(hosted_days - 1, -1, -1):
+        day = today - dt.timedelta(days=ago)
+        observed = DAY if ago else int(now - midnight(0, now))
+        days.append(
+            DayFacts(
+                day=day,
+                observed=observed,
+                down=min(observed, down.get(ago, 0)),
+                served=served_per_day,
+                ended=drops.get(ago, 0),
+                completed=0,
+                drops=drops.get(ago, 0),
+            )
+        )
+    for job in jobs or []:
+        day = dt.datetime.fromtimestamp(job.ended, UTC).date()
+        for d in days:
+            if d.day == day:
+                d.ended += 1
+                d.completed += job.outcome == "completed"
+                d.drops += job.outcome == "drop"
+    return History(
+        user_id=user_id,
+        host_ids=[],
+        now=now,
+        days=days,
+        jobs=sorted(jobs or [], key=lambda j: j.ended),
+        spans=[],
+        admitted_at=midnight(hosted_days, now) if hosted_days else None,
+    )
+
+
+def jobs_of(
+    now: float, renters: int, per_renter: int, *, seconds: float = 3600, outcome="completed"
+):
+    """``per_renter`` ended jobs from each of ``renters`` renters, spread over the last days."""
+    from track_record import Job
+
+    out = []
+    n = 0
+    for r in range(renters):
+        for k in range(per_renter):
+            n += 1
+            ended = now - 3600 - (n % 25) * DAY - k
+            out.append(
+                Job(
+                    job_id=f"j{n}",
+                    host_id="h",
+                    renter=f"renter-{r}",
+                    started=ended - seconds,
+                    ended=ended,
+                    run_seconds=seconds,
+                    outcome=outcome,
+                )
+            )
+    return out

@@ -225,7 +225,6 @@ def _counted_job_ids(cur: Any, job_ids: list[str], owner: Owner, cache: dict) ->
         (renters, job_ids),
     )
     charged = {str(r["job_id"]): r["at"] for r in cur.fetchall()}
-    rows = [dict(r) for r in cur.fetchall()]
     counted: dict[str, str] = {}
     for row in rows:
         job_id = str(row["job_id"])
