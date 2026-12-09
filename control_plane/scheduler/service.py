@@ -213,6 +213,14 @@ class SchedulerService:
             if decision is not None:
                 eligible = [decision.host]
         ranked = rank_candidates(job, eligible) if eligible else []
+        if len(ranked) > 1:
+            # An image sweep's member goes to a Pod 4 owner's host first, only
+            # among candidates of equal score and price (pod_preference).
+            from control_plane.scheduler import pod_preference
+
+            ranked = pod_preference.apply(
+                claimed.job_id, ranked, {str(h.get("host_id")): h for h in eligible}
+            )
 
         if not ranked:
             if self._plan_preemption(claimed, hosts, rejections):
@@ -443,9 +451,7 @@ class SchedulerService:
                 raise AssertionError(f"slurm-only tick reserved host work: {outcome.job_id}")
             else:
                 released.append(outcome)
-        return TickReport(
-            mode=cfg.mode.value, slurm_placements=slurm_placements, released=released
-        )
+        return TickReport(mode=cfg.mode.value, slurm_placements=slurm_placements, released=released)
 
     def tick(self) -> TickReport:
         cfg = self.config

@@ -167,20 +167,22 @@ def assert_sweepable(conn, *, tenant_id: str, image_id: str, count: int) -> str:
     return digest
 
 
-def create_sweep(
-    conn,
-    *,
-    tenant_id: str,
-    owner_id: str,
-    image_id: str,
-    count: int,
-    launch: Callable[[str, int], dict[str, Any]],
-) -> Sweep:
-    """Record a sweep and launch its members. Returns the record, not job ids.
+def member_job_id(sweep_id: str, index: int) -> str:
+    """The job id a sweep's member is submitted under, fixed before it launches.
 
-    `launch(image_digest, index)` performs one launch and returns at least
-    `{"job_id": ..., "host_id": ...}`; anything it raises is recorded against
-    that member and the sweep continues.
+    Written onto the member row when the sweep is opened, so the scheduler can
+    tell a sweep member from the moment it is queued (an image sweep lands on
+    a Pod 4 owner's GPUs first; see ``control_plane.scheduler.pod_preference``),
+    and a retried submit of the same member replays instead of duplicating.
+    """
+    return f"{sweep_id}-m{index}"
+
+
+def open_sweep(conn, *, tenant_id: str, owner_id: str, image_id: str, count: int) -> Sweep:
+    """Record a sweep and its members, each with its job id, before anything launches.
+
+    The caller commits this before :func:`launch_sweep`, so a member is known to
+    be one from the moment its job is queued.
     """
     if count < 1 or count > MAX_SWEEP_SIZE:
         raise SweepRefused("invalid_count", f"count must be between 1 and {MAX_SWEEP_SIZE}")
@@ -199,13 +201,29 @@ def create_sweep(
     )
     for index in range(count):
         conn.execute(
-            "INSERT INTO image_sweep_members (sweep_id, member_index, tenant_id) "
-            "VALUES (%s, %s, %s)",
-            (sweep_id, index, tenant_id),
+            "INSERT INTO image_sweep_members (sweep_id, member_index, tenant_id, job_id) "
+            "VALUES (%s, %s, %s, %s)",
+            (sweep_id, index, tenant_id, member_job_id(sweep_id, index)),
         )
+    return Sweep(
+        sweep_id=sweep_id,
+        image_id=image_id,
+        image_digest=digest,
+        requested_count=count,
+        state="launching",
+    )
 
+
+def launch_sweep(conn, sweep: Sweep, launch: Callable[[str, int], dict[str, Any]]) -> Sweep:
+    """Launch an opened sweep's members and record each result. Returns the record.
+
+    `launch(image_digest, index)` performs one launch, under
+    :func:`member_job_id`, and returns at least `{"job_id": ..., "host_id": ...}`;
+    anything it raises is recorded against that member and the sweep continues.
+    """
+    sweep_id, digest = sweep.sweep_id, sweep.image_digest
     members: list[SweepMember] = []
-    for index in range(count):
+    for index in range(sweep.requested_count):
         member = SweepMember(index=index)
         try:
             result = launch(digest, index)
@@ -240,20 +258,52 @@ def create_sweep(
     log.info(
         "SWEEP %s image=%s digest=%s launched=%d/%d hosts=%d",
         sweep_id,
-        image_id,
+        sweep.image_id,
         digest.split("@")[-1][:19],
         launched,
-        count,
+        sweep.requested_count,
         len({m.host_id for m in members if m.host_id}),
     )
     return Sweep(
         sweep_id=sweep_id,
-        image_id=image_id,
+        image_id=sweep.image_id,
         image_digest=digest,
-        requested_count=count,
+        requested_count=sweep.requested_count,
         state=state,
         members=members,
     )
+
+
+def create_sweep(
+    conn,
+    *,
+    tenant_id: str,
+    owner_id: str,
+    image_id: str,
+    count: int,
+    launch: Callable[[str, int], dict[str, Any]],
+) -> Sweep:
+    """Record a sweep and launch its members on one connection. Returns the record, not job ids.
+
+    :func:`open_sweep` then :func:`launch_sweep`. The route commits between the
+    two so the scheduler sees the members first; this is for callers that do
+    not need that.
+    """
+    return launch_sweep(
+        conn,
+        open_sweep(conn, tenant_id=tenant_id, owner_id=owner_id, image_id=image_id, count=count),
+        launch,
+    )
+
+
+def is_sweep_member(conn, job_id: str) -> bool:
+    """True when ``job_id`` is (or is about to be) a member of an image sweep."""
+    if not job_id:
+        return False
+    row = conn.execute(
+        "SELECT 1 FROM image_sweep_members WHERE job_id = %s LIMIT 1", (job_id,)
+    ).fetchone()
+    return row is not None
 
 
 def record_fingerprint(
