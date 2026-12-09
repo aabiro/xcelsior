@@ -137,8 +137,9 @@ PLATFORM_STORAGE_FAILURE_CODES = frozenset({"host_nfs_mount_failed"})
 #: From agent 2.5.3 a failed mount says whose it was (``worker_nfs``): a
 #: refused export is the platform's, a server that did not answer is the
 #: network's, and a host that could not mount at all is its own environment.
-#: None of them demotes: the strikes that will count the host's own are not
-#: built yet, and until they are the host keeps today's terms.
+#: None of them demotes. ``hosts/strikes.py`` counts the host's own (and a
+#: repeated network failure) as strikes, but nothing acts on a strike until the
+#: consequences are turned on, so until then the host keeps today's terms.
 STORAGE_CAUSE_CLASSES = {
     "storage_export_refused": "platform",
     "storage_unreachable": "network",
