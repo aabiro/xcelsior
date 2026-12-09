@@ -170,6 +170,54 @@ class World:
         self.hosts.append(host_id)
         return host_id
 
+    def gpu(self, host_id: str, *, racked_by: dict | None = None, bay: int = 0) -> str:
+        """A physical GPU the worker reported on ``host_id``, racked when ``racked_by``."""
+        [row] = self.sql(
+            """INSERT INTO host_gpu_devices (host_id, gpu_uuid, model, total_vram_mb,
+                   allocatable_vram_mb, health)
+               VALUES (%s, %s, 'RTX 4090', 24576, 24000, 'healthy')
+               RETURNING gpu_device_id::text AS id""",
+            (host_id, f"GPU-{uuid.uuid4()}"),
+        )
+        if racked_by is not None:
+            self.sql(
+                "INSERT INTO gpu_rack_bays (gpu_device_id, user_id, bay) VALUES (%s, %s, %s)",
+                (row["id"], racked_by["user_id"], bay),
+            )
+        return row["id"]
+
+    def verified(
+        self,
+        host_id: str,
+        *,
+        state: str = "verified",
+        checks: list[dict] | None = None,
+        checked_ago: float = 3600,
+    ) -> None:
+        """A verification record, checked ``checked_ago`` seconds ago and due a day later."""
+        last = self.now - checked_ago
+        self.sql(
+            """INSERT INTO host_verifications (host_id, verification_id, state, checks,
+                   last_check_at, next_check_at, updated_at)
+               VALUES (%s, %s, %s, %s::jsonb, %s, %s, %s)""",
+            (
+                host_id,
+                uuid.uuid4().hex[:12],
+                state,
+                json.dumps(checks or []),
+                last,
+                last + DAY,
+                last,
+            ),
+        )
+
+    def seen(self, host_id: str, seconds_ago: float) -> None:
+        """The worker's last accepted report, as the observation path stamps it."""
+        self.sql(
+            "UPDATE hosts SET last_observed_at = to_timestamp(%s) WHERE host_id = %s",
+            (self.now - seconds_ago, host_id),
+        )
+
     def outage(self, host_id: str, start: float, end: float | None) -> None:
         self.sql(
             """INSERT INTO sla_downtime (host_id, start_ts, end_ts, reason, resolved, created_at)
@@ -295,6 +343,20 @@ class World:
             ("DELETE FROM usage_meters WHERE job_id = ANY(%s)", (jobs,)),
             ("DELETE FROM jobs WHERE job_id = ANY(%s)", (jobs,)),
             ("DELETE FROM sla_downtime WHERE host_id = ANY(%s)", (hosts,)),
+            ("DELETE FROM host_verifications WHERE host_id = ANY(%s)", (hosts,)),
+            ("DELETE FROM pod_events WHERE user_id = ANY(%s)", (users,)),
+            (
+                "DELETE FROM gpu_rent_pauses WHERE gpu_device_id IN "
+                "(SELECT gpu_device_id FROM host_gpu_devices WHERE host_id = ANY(%s))",
+                (hosts,),
+            ),
+            (
+                "DELETE FROM gpu_rack_bays WHERE gpu_device_id IN "
+                "(SELECT gpu_device_id FROM host_gpu_devices WHERE host_id = ANY(%s))",
+                (hosts,),
+            ),
+            ("DELETE FROM host_gpu_devices WHERE host_id = ANY(%s)", (hosts,)),
+            ("DELETE FROM provider_wise_recipients WHERE provider_id = ANY(%s)", (self.providers,)),
             ("DELETE FROM host_daily_facts WHERE host_id = ANY(%s)", (hosts,)),
             ("DELETE FROM hosts WHERE host_id = ANY(%s)", (hosts,)),
             ("DELETE FROM user_badges WHERE user_id = ANY(%s)", (users,)),
