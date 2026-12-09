@@ -58,18 +58,26 @@ export function useInbox() {
   const [moreFailed, setMoreFailed] = useState(false);
   const tabRef = useRef<InboxTab>(tab);
   const generation = useRef(0);
+  // Each load is numbered as it starts. An answer is applied only when its
+  // load started after the last one applied, so a slow first load that lands
+  // after a live refresh cannot put back the list as it was before.
+  const started = useRef(0);
+  const applied = useRef(0);
   const liveTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   const load = useCallback(async (which: InboxTab, quiet: boolean) => {
     const gen = generation.current;
+    const seq = ++started.current;
+    const current = () => gen === generation.current && seq > applied.current;
     if (!quiet) setStatus("loading");
     try {
       const page = await messagesApi.conversations({ archived: which === "archived" });
-      if (gen !== generation.current) return;
+      if (!current()) return;
+      applied.current = seq;
       setList((old) => (quiet ? mergeFirstPage(old, page) : { items: page.items, cursor: page.next_cursor }));
       setStatus("ready");
     } catch {
-      if (gen !== generation.current) return;
+      if (!current()) return;
       // a failed quiet refresh keeps the list it has; the next event tries again
       if (!quiet) setStatus("error");
     }
