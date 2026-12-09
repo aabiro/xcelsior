@@ -65,17 +65,18 @@ import os
 import uuid
 from contextlib import contextmanager
 from decimal import Decimal, InvalidOperation
-from typing import Any
+from typing import Any, Callable
 
 from money import MICROS_PER_CAD, micros_to_cad
 from provider_settlement import (
     MICROS_PER_CENT,
     SettlementError,
+    SettlementNotEligible,
     _half_up_div,
     rail_idempotency_key,
     reconciled_charge,
     settlement_key,
-    split_source_micros,
+    split_charges,
     tax_rate_bps_for_province,
 )
 
@@ -205,20 +206,21 @@ def _failure_fault(conn, job: dict) -> str:
     return classify_failure(payload.get("failure_code"), {"error": str(error)})
 
 
-def _intro_cut_applies(host_ids: list[str], at: float) -> bool:
-    """Whether the new-provider 0% fee window covers a charge at ``at``.
+def _intro_window_end(host_ids: list[str]) -> float | None:
+    """When the new-provider 0% fee window closes for these hosts; None when there is none.
 
     The earnings page promises it from the provider's first marketplace
     listing (``scheduler.PROVIDER_INTRO_FEE_DAYS``), so the split honours the
-    same window, keyed by the provider's hosts.
+    same window, keyed by the provider's hosts. A charge made before this
+    moment takes no cut.
     """
 
     try:
         from scheduler import PROVIDER_INTRO_FEE_DAYS, load_marketplace
     except Exception:  # pragma: no cover - the scheduler ships with the API
-        return False
+        return None
     if PROVIDER_INTRO_FEE_DAYS <= 0 or not host_ids:
-        return False
+        return None
     wanted = set(host_ids)
     try:
         listed = [
@@ -227,10 +229,10 @@ def _intro_cut_applies(host_ids: list[str], at: float) -> bool:
             if str(listing.get("host_id") or "") in wanted and listing.get("listed_at")
         ]
     except Exception:
-        return False
+        return None
     if not listed:
-        return False
-    return at < min(listed) + PROVIDER_INTRO_FEE_DAYS * 86_400
+        return None
+    return min(listed) + PROVIDER_INTRO_FEE_DAYS * 86_400
 
 
 def _owner_user_id(conn, provider_id: str) -> str | None:
@@ -259,31 +261,37 @@ def _tier_at(conn, provider_id: str, at: float) -> str:
     return (tier_at(conn.cursor(), user_id, at) if user_id else None) or "operator"
 
 
-def _tier_cut_bps(conn, provider_id: str, at: float) -> int:
-    """The platform cut for a charge at ``at``: the provider's tier then (``hosts/ladder.py``).
+def cut_schedule(conn, provider_id: str) -> Callable[[float], int]:
+    """The platform cut on a charge on ``provider_id``'s hosts, as a function of when it was made.
 
-    Read when the split is written and stored on it, so a later promotion
-    never changes an earlier split, and a charge after it carries the new cut.
-    Operator is the base cut, :func:`provider_settlement.platform_cut_bps`.
+    None inside the new provider's 0% window, otherwise the cut of the ladder
+    tier the owner held at that moment (``ladder.cuts_at``). The hosts, the
+    window and the owner are read once, so a job billed every few minutes for
+    a week asks only for the tier at each charge.
     """
 
     from ladder import base_cut_bps, cuts_at
 
+    window_end = _intro_window_end(provider_host_ids(conn, provider_id))
     user_id = _owner_user_id(conn, provider_id)
-    return cuts_at(conn.cursor(), [user_id], at)[user_id] if user_id else base_cut_bps()
+
+    def cut(at: float) -> int:
+        if window_end is not None and at < window_end:
+            return 0
+        return cuts_at(conn.cursor(), [user_id], at)[user_id] if user_id else base_cut_bps()
+
+    return cut
 
 
 def settlement_cut_bps(conn, provider_id: str, at: float) -> int:
     """The platform cut on a charge made at ``at`` on ``provider_id``'s hosts.
 
-    None inside the new provider's 0% window, otherwise the cut of the ladder
-    tier the owner held at that moment. Every split takes its cut here: the
-    balance accrual, and the per-job settlement behind
-    ``POST /api/providers/{id}/payout`` (``provider_settlement.prepare_settlement``).
+    Every split takes its cuts from :func:`cut_schedule`, one per charge
+    (:func:`charge_cuts`): the balance accrual, and the internal per-job
+    settlement (``provider_settlement.prepare_settlement``).
     """
 
-    host_ids = provider_host_ids(conn, provider_id)
-    return 0 if _intro_cut_applies(host_ids, at) else _tier_cut_bps(conn, provider_id, at)
+    return cut_schedule(conn, provider_id)(at)
 
 
 def provider_host_ids(conn, provider_id: str) -> list[str]:
@@ -394,7 +402,8 @@ def _funded(conn, customer_id: str, at: float) -> bool:
 def charged_at(conn, job_id: str, *, by: float | None = None) -> float:
     """When the job was last charged (at or before ``by``), as epoch seconds.
 
-    The moment a split takes its cut at (:func:`settlement_cut_bps`).
+    The moment :func:`payout_decision` asks whether the renter's spending was
+    paid for. Each charge's cut is taken at its own moment (:func:`charge_cuts`).
     """
 
     row = conn.execute(
@@ -407,6 +416,99 @@ def charged_at(conn, job_id: str, *, by: float | None = None) -> float:
     ).fetchone()
     at = row["at"]
     return float(at.timestamp() if hasattr(at, "timestamp") else at or 0)
+
+
+def charge_cuts(
+    conn, job_id: str, provider_id: str, *, settled_micros: int = 0, expected_micros: int
+) -> list[tuple[int, int]]:
+    """The job's charges not yet split, each as ``(micros, the cut in force when it was made)``.
+
+    A job billed in several periods can cross the new provider's 0% window or
+    a change of tier, so each charge takes its own cut (:func:`cut_schedule`),
+    never one cut for the whole job. Charges are split oldest first: the
+    ``settled_micros`` already in splits are the earliest charges, and a job
+    that kept billing after its first split pays only the charges after them.
+    Raises ``SettlementNotEligible`` (``billing_not_reconciled``) unless what
+    is left is exactly ``expected_micros``, the reconciled charge not yet split.
+    """
+
+    rows = conn.execute(
+        """
+        SELECT -amount_micros::bigint AS micros, created_at
+          FROM wallet_transactions
+         WHERE job_id = %s AND tx_type = 'charge' AND amount_micros < 0
+         ORDER BY created_at, tx_id
+        """,
+        (job_id,),
+    ).fetchall()
+    cut = cut_schedule(conn, provider_id)
+    skip = int(settled_micros)
+    charges: list[tuple[int, int]] = []
+    for row in rows:
+        micros = int(row["micros"])
+        if skip >= micros:
+            skip -= micros
+            continue
+        at = row["created_at"]
+        moment = float(at.timestamp() if hasattr(at, "timestamp") else at or 0)
+        charges.append((micros - skip, cut(moment)))
+        skip = 0
+    if skip or sum(micros for micros, _ in charges) != int(expected_micros):
+        raise SettlementNotEligible(
+            "billing_not_reconciled",
+            "The job's charges do not add up to its reconciled charge",
+        )
+    return charges
+
+
+#: What a refused or held split says when the per-job settlement meets one.
+_DECISION_MESSAGES = {
+    "hold:own_job": "A provider's own job is held for an admin's review; it is paid, "
+    "if at all, from the provider's balance",
+    "not_revenue:free_credit": "This job was paid with credit no payment stood behind, "
+    "so it pays no provider",
+    "fault:host": "The job failed on the host's side; its share is held for an admin's review",
+    "fault:unknown": "The job's failure is unclear; its share is held for an admin's review",
+}
+
+
+def payout_decision(
+    conn, *, customer_id: str, provider_id: str, at: float, fault: str = "none"
+) -> tuple[str, str, str]:
+    """Whether a job's split may be paid: ``(settlement_status, settlement_error, outcome)``.
+
+    ``queued`` (payable) only when Xcelsior is not paying itself, the renter's
+    spending by ``at`` was paid for (:func:`_funded`), the failure, if any,
+    was not the host's or unclear, and the renter is not the provider. The one
+    decision for every split: the balance accrual writes it on the row, and the
+    internal per-job settlement refuses anything not ``queued``.
+    """
+
+    kind = _customer_kind(customer_id, provider_id=provider_id)
+    ours = kind in OUR_KINDS
+    if ours and _platform_provider(provider_id):
+        label = "internal" if kind == "platform" else kind
+        return "superseded", f"not_revenue:{label}", "not_revenue"
+    if not ours and not _funded(conn, customer_id, at):
+        return "superseded", "not_revenue:free_credit", "not_revenue"
+    if fault in ("host", "unknown"):
+        return "manual_review", f"fault:{fault}", "held"
+    if kind == "own":
+        return "manual_review", "hold:own_job", "held"
+    return "queued", "", "accrued"
+
+
+def refuse_unpayable(conn, *, customer_id: str, provider_id: str, at: float) -> None:
+    """Raise ``SettlementNotEligible`` unless :func:`payout_decision` says the job is payable."""
+
+    status, error, _ = payout_decision(
+        conn, customer_id=customer_id, provider_id=provider_id, at=at
+    )
+    if status != "queued":
+        message = _DECISION_MESSAGES.get(
+            error, "This job was Xcelsior's own work on its own machines, so it pays no provider"
+        )
+        raise SettlementNotEligible(error, message)
 
 
 def _accrue_job(conn, job_id: str) -> str:
@@ -466,25 +568,22 @@ def _accrue_job(conn, job_id: str) -> str:
     if _half_up_div(delta, MICROS_PER_CENT) <= 0:
         return "below_minimum_unit"
 
-    at = charged_at(conn, job_id)
     provider_id = str(job["provider_id"])
-    cut = settlement_cut_bps(conn, provider_id, at)
+    try:
+        charges = charge_cuts(
+            conn, job_id, provider_id, settled_micros=settled, expected_micros=delta
+        )
+    except SettlementError as exc:
+        return exc.reason
     tax_bps, _ = tax_rate_bps_for_province(str(job.get("province") or ""))
-    values = split_source_micros(delta, cut_bps=cut, tax_bps=tax_bps).to_dict()
-
-    kind = _customer_kind(customer_id, provider_id=provider_id)
-    ours = kind in OUR_KINDS
-    if ours and _platform_provider(provider_id):
-        label = "internal" if kind == "platform" else kind
-        status, error, result = "superseded", f"not_revenue:{label}", "not_revenue"
-    elif not ours and not _funded(conn, customer_id, at):
-        status, error, result = "superseded", "not_revenue:free_credit", "not_revenue"
-    elif fault in ("host", "unknown"):
-        status, error, result = "manual_review", f"fault:{fault}", "held"
-    elif kind == "own":
-        status, error, result = "manual_review", "hold:own_job", "held"
-    else:
-        status, error, result = "queued", "", "accrued"
+    values = split_charges(charges, tax_bps=tax_bps).to_dict()
+    status, error, result = payout_decision(
+        conn,
+        customer_id=customer_id,
+        provider_id=provider_id,
+        at=charged_at(conn, job_id),
+        fault=fault,
+    )
     suffix = "" if count == 0 else f":{count + 1}"
     inserted = conn.execute(
         """

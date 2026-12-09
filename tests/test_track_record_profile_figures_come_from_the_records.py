@@ -26,7 +26,7 @@ pytestmark = pytest.mark.needs_db
 @pytest.fixture
 def world(monkeypatch):
     monkeypatch.setenv("XCELSIOR_PLATFORM_CUT", "0.15")
-    monkeypatch.setattr(payouts, "_intro_cut_applies", lambda host_ids, at: False)
+    monkeypatch.setattr(payouts, "_intro_window_end", lambda host_ids: None)
     w = World(time.time())
     yield w
     w.cleanup()
