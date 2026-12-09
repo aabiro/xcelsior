@@ -228,6 +228,7 @@
   margin-top: 12px;
   font-size: 12px;
   letter-spacing: 0.12em;
+  text-transform: uppercase;
   color: var(--pf-text-4);
 }
 

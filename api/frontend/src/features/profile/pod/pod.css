@@ -359,6 +359,11 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* A rate reads "$0.28/hr", as the design writes it; the other details are in capitals. */
+.pf-gc__stat2.is-rate {
+  text-transform: none;
+}
+
 .pf-lpill {
   position: absolute;
   right: 12px;
