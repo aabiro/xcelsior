@@ -27,6 +27,7 @@ import { NativeDesktopPreferences } from "@/components/settings/NativeDesktopPre
 import { OAuthClientManager } from "@/components/settings/OAuthClientManager";
 import { McpAgentSetup } from "@/components/settings/McpAgentSetup";
 import { AgentKeysPanel } from "@/components/settings/AgentKeysPanel";
+import { TrustedBrowsersCard } from "@/components/settings/TrustedBrowsersCard";
 import { COUNTRY_CODES } from "@/lib/country-codes";
 import { FadeIn, StaggerList, StaggerItem } from "@/components/ui/motion";
 import { motion, AnimatePresence } from "framer-motion";
@@ -1714,6 +1715,8 @@ function SecurityTab({
           </div>
         </SettingsSection>
       </StaggerItem>
+
+      <TrustedBrowsersCard />
 
       <ConfirmDialog
         open={mfaConfirm === "totp-disable"}

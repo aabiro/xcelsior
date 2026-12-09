@@ -10,9 +10,7 @@ import {
   ApiError,
   getDemoCredentials,
   fetchPendingMfa,
-  login as apiLogin,
   normalizeAuthRedirectPath,
-  oauthInitiate,
   passkeyAuthenticateComplete,
   passkeyAuthenticateOptions,
   resendVerification,
@@ -21,6 +19,7 @@ import {
 } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { useLocale } from "@/lib/locale";
+import { signIn, startOAuthSignIn } from "@/lib/trusted-browsers";
 import { useOAuthProviders } from "@/lib/use-oauth-providers";
 import { resetSidebarState } from "@/lib/sidebar-state";
 import posthog from "posthog-js";
@@ -38,6 +37,10 @@ function LoginPageContent() {
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
   const [showPw, setShowPw] = useState(false);
+  // Ticked by default: a trusted browser still signs in after a stranger has
+  // used up the account's password attempts. The second factor and OAuth
+  // carry the choice to the step that finishes the sign-in.
+  const [trustBrowser, setTrustBrowser] = useState(true);
   const [error, setError] = useState(() => {
     if (oauthErrorCode?.startsWith("oauth_")) {
       return "Sign-in was interrupted. Please try again, it should work on the first attempt now.";
@@ -179,7 +182,7 @@ function LoginPageContent() {
     setError("");
     setLoading(true);
     try {
-      const res = await apiLogin(identifier, password);
+      const res = await signIn(identifier, password, trustBrowser);
       if (res.mfa_required) {
         setMfaRequired(true);
         setMfaChallengeId(res.challenge_id || "");
@@ -314,7 +317,7 @@ function LoginPageContent() {
     setError("");
     setLoading(true);
     try {
-      const res = await oauthInitiate(provider, redirectTarget);
+      const res = await startOAuthSignIn(provider, redirectTarget, trustBrowser);
       window.location.href = res.auth_url;
     } catch (err) {
       posthog.captureException(err instanceof Error ? err : new Error(String(err)));
@@ -590,6 +593,24 @@ function LoginPageContent() {
                     {showPw ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                   </button>
                 </div>
+              </label>
+              <label htmlFor="trust-browser" className="site-auth-checkbox-row">
+                <span className="site-auth-checkbox">
+                  <input
+                    id="trust-browser"
+                    type="checkbox"
+                    checked={trustBrowser}
+                    onChange={(e) => setTrustBrowser(e.target.checked)}
+                    aria-describedby="trust-browser-hint"
+                  />
+                  <span className="site-auth-checkbox-box" />
+                </span>
+                <span className="flex flex-col">
+                  <span>{t("auth.trust_browser")}</span>
+                  <span id="trust-browser-hint" className="site-auth-note">
+                    {t("auth.trust_browser_hint")}
+                  </span>
+                </span>
               </label>
               <button type="submit" className="site-button site-button-primary site-auth-button" disabled={loading}>
                 {loading ? t("auth.login_loading") : t("auth.login_button")}

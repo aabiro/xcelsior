@@ -29,6 +29,11 @@ const apiMocks = vi.hoisted(() => {
   };
 });
 
+const trustMocks = vi.hoisted(() => ({
+  signIn: vi.fn(),
+  startOAuthSignIn: vi.fn(),
+}));
+
 const authMocks = vi.hoisted(() => ({
   user: null,
   loading: false,
@@ -45,6 +50,7 @@ const translations: Record<string, string> = {
 };
 
 vi.mock("@/lib/api", () => apiMocks);
+vi.mock("@/lib/trusted-browsers", () => trustMocks);
 vi.mock("@/lib/auth", () => ({ useAuth: () => authMocks }));
 vi.mock("@/lib/locale", () => ({
   useLocale: () => ({ t: (key: string) => translations[key] ?? key, locale: "en" }),
@@ -81,18 +87,18 @@ describe("LoginPage identifier", () => {
   });
 
   it("sends a username as the identifier", async () => {
-    apiMocks.login.mockResolvedValue({ ok: true });
+    trustMocks.signIn.mockResolvedValue({ ok: true });
     const user = userEvent.setup({ delay: null });
     render(<LoginPage />);
     await user.type(screen.getByLabelText("Email or username"), "kestrel");
     await user.type(screen.getByLabelText(/^Password/), "StrongPass123!");
     await user.click(screen.getByRole("button", { name: "Sign In" }));
-    expect(apiMocks.login).toHaveBeenCalledWith("kestrel", "StrongPass123!");
+    expect(trustMocks.signIn).toHaveBeenCalledWith("kestrel", "StrongPass123!", true);
     expect(authMocks.login).toHaveBeenCalled();
   });
 
   it("answers a refused sign-in with one sentence that does not say which part was wrong", async () => {
-    apiMocks.login.mockRejectedValue(
+    trustMocks.signIn.mockRejectedValue(
       new apiMocks.ApiError(401, "Invalid email, username or password", {
         ok: false,
         error: { code: "http_error", message: "Invalid email, username or password" },
@@ -104,6 +110,6 @@ describe("LoginPage identifier", () => {
     await user.type(screen.getByLabelText(/^Password/), "WrongPass123!");
     await user.click(screen.getByRole("button", { name: "Sign In" }));
     expect(await screen.findByText("That email, username or password isn't right.")).toBeInTheDocument();
-    expect(apiMocks.login).toHaveBeenCalledWith("someone@example.com", "WrongPass123!");
+    expect(trustMocks.signIn).toHaveBeenCalledWith("someone@example.com", "WrongPass123!", true);
   });
 });
