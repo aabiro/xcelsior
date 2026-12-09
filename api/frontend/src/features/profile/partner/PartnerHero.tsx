@@ -326,7 +326,7 @@ export function PartnerHero({ profile, pod, fleet, onLaunch }: { profile: Public
         <div className="pgx-pt-name">
           <h1 id={`pgx-pt-name-${uid}`}>{profile.display_name || `@${profile.handle}`}</h1>
           {identity ? (
-            <span className="pgx-tipw" tabIndex={0} style={{ display: "flex", outline: "none", marginTop: 6 }}>
+            <span className="pgx-tipw" tabIndex={0} style={{ outline: "none" }}>
               <svg width="40" height="40" viewBox="-1 -1 26 26" role="img" aria-label={t("profile.partner.verified")} style={{ filter: "drop-shadow(0 4px 14px rgba(56,219,255,0.5))" }}>
                 <defs>
                   <linearGradient id={`seal-${uid}`} x1="0" y1="0" x2="1" y2="1">
@@ -386,7 +386,7 @@ export function PartnerHero({ profile, pod, fleet, onLaunch }: { profile: Public
           ) : (
             <span className="pgx-btn pgx-btn-sec" style={{ cursor: "default" }}>
               <Star size={16} strokeWidth={2} aria-hidden="true" />
-              {t("profile.partner.stars")} · {fmtNumber(stars.count, locale)}
+              {t("profile.partner.star")} · {fmtNumber(stars.count, locale)}
             </span>
           )}
           <button type="button" className="pgx-btn pgx-btn-sec" aria-label={t("profile.partner.share")} style={{ padding: "0 14px" }} onClick={share}>

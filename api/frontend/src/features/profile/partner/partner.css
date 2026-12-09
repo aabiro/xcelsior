@@ -210,11 +210,26 @@
 .pgx-tipw:focus-visible .pgx-tip {
   opacity: 1;
 }
+/* The name and its seal run as one line of text, so a wrapped name keeps the
+   seal beside its last word; the line's own size centres the seal on the name. */
 .pgx-pt-name {
-  display: flex;
-  align-items: center;
-  gap: 18px;
   margin-top: 14px;
+  font-size: clamp(40px, 8vw, 76px);
+  line-height: 0.95;
+  /* No break between the name's last word and the seal; the name itself still wraps. */
+  white-space: nowrap;
+}
+.pgx-pt-name h1 {
+  display: inline;
+  white-space: normal;
+}
+.pgx-pt-name .pgx-tip {
+  line-height: normal;
+}
+.pgx-pt-name > .pgx-tipw {
+  display: inline-flex;
+  vertical-align: middle;
+  margin-left: 0.24em;
 }
 .pgx-pt-name h1 {
   margin: 0;

@@ -738,11 +738,23 @@
   background: var(--pf-surface-2);
 }
 
+/* The name and its seal run as one line of text, so a wrapped name keeps the
+   seal beside its last word; the line's own size centres the seal on the name. */
 .pf-nameline {
-  display: flex;
-  align-items: center;
-  gap: 18px;
   margin-top: 14px;
+  font-size: clamp(44px, 8.4vw, 92px);
+  line-height: 0.92;
+  /* No break between the name's last word and the seal; the name itself still wraps. */
+  white-space: nowrap;
+}
+
+.pf-nameline .pf-name {
+  display: inline;
+  white-space: normal;
+}
+
+.pf-nameline .pf-tip {
+  line-height: normal;
 }
 
 .pf-name {
@@ -756,10 +768,10 @@
 }
 
 .pf-seal {
-  display: flex;
-  flex: none;
+  display: inline-flex;
+  vertical-align: middle;
+  margin-left: 0.2em;
   outline: none;
-  margin-top: 8px;
 }
 
 .pf-seal svg {

@@ -85,6 +85,19 @@ beforeEach(() => {
 });
 
 describe("a partner profile", () => {
+  it("shows the owner its star count under the same Star label a visitor sees", () => {
+    render(
+      <PartnerProfile
+        profile={partner({
+          is_owner: true,
+          stars: { count: 3406, starred_by_me: false },
+          viewer: { signed_in: true, can_message: false, can_star: false, blocked: false },
+        })}
+      />,
+    );
+    expect(screen.getByText("Star · 3,406")).toBeInTheDocument();
+  });
+
   it("prints its partner number on the facility card", () => {
     render(<PartnerProfile profile={partner({ card_number: "P-003" })} />);
     expect(screen.getByText("N° P-003")).toBeInTheDocument();
