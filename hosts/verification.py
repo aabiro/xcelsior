@@ -342,6 +342,61 @@ def _canonical_model(model: str) -> str:
     return normalize_gpu_model(model).lower().replace(" ", "")
 
 
+#: A CPU model string as a host may publish it: letters, digits, spaces and the
+#: punctuation real model names use. Anything else is not shown.
+_CPU_MODEL_CHARS = frozenset(
+    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 -._/@(),+"
+)
+
+
+def system_specs(raw: Any) -> dict:
+    """The machine's CPU, memory and Docker disk from a verification report, checked.
+
+    Agent 2.5.2 reads them on the host (``worker_agent.collect_system_specs``).
+    A profile shows them publicly, so only these keys, in range, are kept; a
+    missing or implausible value is left out rather than repaired.
+    """
+    if not isinstance(raw, dict):
+        return {}
+
+    def whole(value: Any, top: int) -> Optional[int]:
+        return value if type(value) is int and 0 < value <= top else None
+
+    def size(value: Any, top: float) -> Optional[float]:
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return None
+        return round(float(value), 1) if 0 < value <= top else None
+
+    out: dict = {}
+    model = raw.get("cpu_model")
+    if isinstance(model, str):
+        model = " ".join(model.split())
+        if 0 < len(model) <= 96 and set(model) <= _CPU_MODEL_CHARS:
+            out["cpu_model"] = model
+    for key, top in (("cpu_cores", 4096), ("cpu_threads", 8192)):
+        value = whole(raw.get(key), top)
+        if value is not None:
+            out[key] = value
+    ram = size(raw.get("ram_gb"), 1 << 20)
+    if ram is not None:
+        out["ram_gb"] = ram
+    disk = raw.get("disk")
+    if isinstance(disk, dict):
+        total = size(disk.get("total_gb"), 1 << 24)
+        free = disk.get("free_gb")
+        free = (
+            round(float(free), 1)
+            if total is not None
+            and isinstance(free, (int, float))
+            and not isinstance(free, bool)
+            and 0 <= free <= total
+            else None
+        )
+        if total is not None:
+            out["disk"] = {"total_gb": total, "free_gb": free}
+    return out
+
+
 def check_gpu_identity(report: dict) -> VerificationResult:
     """Measured model and VRAM against the listing; the GPU UUID must be present.
 
@@ -462,10 +517,13 @@ def check_cuda_readiness(report: dict) -> VerificationResult:
 
 
 def check_pcie_bandwidth(report: dict) -> VerificationResult:
-    """Host<->GPU bandwidth at or above ``min_pcie_bandwidth_gbps``.
+    """Host<->GPU bandwidth at or above ``min_pcie_bandwidth_gbps``, on every card.
 
     The floor rules out riser links, not lane counts: an absolute 8 GB/s failed
     every PCIe 3.0 x8 card, the link most laptops and dual-GPU desktops give.
+    A report that benched every card (agent 2.5.2, ``benches``) is held to its
+    slowest card, and a card with no PCIe figure leaves the check unknown: a
+    riser on any one card is a riser a renter can be given.
     """
     bandwidth = _num(report, "pcie_bandwidth_gbps")
     threshold = VERIFICATION_THRESHOLDS["min_pcie_bandwidth_gbps"]
@@ -476,12 +534,67 @@ def check_pcie_bandwidth(report: dict) -> VerificationResult:
             "not measured",
             str(report.get("pcie_error") or "no PCIe measurement in the report"),
         )
+    actual = f"{bandwidth:.2f} GB/s"
+    others = other_card_runs(report)
+    if others:
+        unmeasured = [u for u, run in others if not _num(run, "pcie_bandwidth_gbps")]
+        if unmeasured:
+            return _unknown(
+                "pcie_bandwidth",
+                f">= {threshold} GB/s on every GPU",
+                f"{actual} on the first GPU; not measured on {', '.join(unmeasured)}",
+                "a GPU's benchmark has no PCIe measurement",
+            )
+        bench = report.get("bench")
+        first_uuid = str(bench.get("gpu_uuid") or "") if isinstance(bench, dict) else ""
+        slowest_uuid, bandwidth = min(
+            [
+                (first_uuid or "the first GPU", bandwidth),
+                *((u, float(_num(run, "pcie_bandwidth_gbps") or 0)) for u, run in others),
+            ],
+            key=lambda pair: pair[1],
+        )
+        actual = f"{bandwidth:.2f} GB/s on {slowest_uuid}, the slowest of {len(others) + 1} GPUs"
     return VerificationResult(
         check_name="pcie_bandwidth",
         passed=bandwidth >= threshold,
-        expected=f">= {threshold} GB/s",
-        actual=f"{bandwidth:.2f} GB/s",
+        expected=f">= {threshold} GB/s" + (" on every GPU" if others else ""),
+        actual=actual,
     )
+
+
+def other_card_runs(report: dict) -> list[tuple[str, dict]]:
+    """``(gpu_uuid, run)`` for every card's run in ``benches`` but the one the flat fields describe.
+
+    Agent 2.5.2 benches every card at once and sends each run; the report's flat
+    fields are the first card's, as before. One run per UUID.
+    """
+    bench = report.get("bench")
+    seen = {str(bench.get("gpu_uuid") or "")} if isinstance(bench, dict) else set()
+    out: list[tuple[str, dict]] = []
+    for run in report.get("benches") or []:
+        gpu_uuid = str(run.get("gpu_uuid") or "") if isinstance(run, dict) else ""
+        if not gpu_uuid.startswith("GPU-") or gpu_uuid in seen:
+            continue
+        seen.add(gpu_uuid)
+        out.append((gpu_uuid, run))
+    return out
+
+
+def failed_under_load(report: dict) -> list[dict]:
+    """The cards whose benchmark failed while every card was under load, with the reason.
+
+    A process that died, or a sustained phase that stopped (a GPU lost under
+    load, a power supply that cannot feed every card at once). The agent does
+    not retry such a card or re-run it alone, so the finding stands.
+    """
+    out = []
+    for entry in report.get("bench_failed") or []:
+        gpu_uuid = str(entry.get("gpu_uuid") or "") if isinstance(entry, dict) else ""
+        if gpu_uuid.startswith("GPU-"):
+            reason = " ".join(str(entry.get("reason") or "no reason given").split())
+            out.append({"gpu_uuid": gpu_uuid[:80], "reason": reason[:300]})
+    return out
 
 
 def sustained_load(report: dict) -> dict | None:
@@ -492,17 +605,79 @@ def sustained_load(report: dict) -> dict | None:
 
 
 def check_thermal_stability(report: dict) -> VerificationResult:
-    """Peak GPU temperature under load, and throttling in the sustained window.
+    """Peak GPU temperature under load, and throttling in the sustained window, on every card.
 
     A reading of 0 or none is a sensor that did not answer, not a cool GPU. A
     report from xcelsior-bench also carries the sustained-load phase, judged
     with the benchmark's own rule: heat that cost the GPU speed fails
     (:func:`xcelsior_bench.thermal_fault`; a GPU holding its own temperature
     target at speed passes), as does more than ``max_throttle_share_pct`` of
-    power-fault throttling. A sustained phase with no throttle samples is
-    unknown. A report from an agent older than the benchmark has no sustained
-    phase and is judged on its peak temperature alone.
+    power-fault throttling. A sustained phase with no throttle samples, or
+    shorter than ``MIN_SUSTAINED_SECONDS``, is unknown. A report from an agent
+    older than the benchmark has no sustained phase and is judged on its peak
+    temperature alone.
+
+    Agent 2.5.2 loads every card at once and sends each card's run: each is
+    judged by the same rule, a fail on any card fails the check, and a card
+    whose benchmark failed under that load (:func:`failed_under_load`) fails
+    it with the reason.
     """
+    failed = failed_under_load(report)
+    loaded = report.get("concurrent_gpus")
+    together = (
+        f" with {loaded} GPUs under load at once" if type(loaded) is int and loaded > 1 else ""
+    )
+    if failed:
+        return VerificationResult(
+            check_name="thermal_stability",
+            passed=False,
+            expected="every GPU's benchmark completes under full load",
+            actual="; ".join(f"{f['gpu_uuid']}: {f['reason']}" for f in failed) + together,
+            details="a GPU's benchmark failed while every GPU on the host was loaded",
+        )
+    first = _thermal_one(report)
+    others = [
+        (gpu_uuid, _thermal_one(_card_report(run))) for gpu_uuid, run in other_card_runs(report)
+    ]
+    if not others:
+        return first
+    bench = report.get("bench")
+    first_uuid = str(bench.get("gpu_uuid") or "") if isinstance(bench, dict) else ""
+    judged = [(first_uuid or "first GPU", first), *others]
+    statuses = {result.status for _, result in judged}
+    status = (
+        CHECK_FAIL
+        if CHECK_FAIL in statuses
+        else CHECK_UNKNOWN if CHECK_UNKNOWN in statuses else CHECK_PASS
+    )
+    return VerificationResult(
+        check_name="thermal_stability",
+        passed=status == CHECK_PASS,
+        expected=first.expected,
+        actual="; ".join(f"{label}: {result.actual}" for label, result in judged) + together,
+        details="; ".join(
+            f"{label}: {result.details}" for label, result in judged if result.details
+        ),
+        status=status,
+    )
+
+
+def _card_report(run: dict) -> dict:
+    """One card's run laid out as the flat fields the thermal rule reads (see the agent)."""
+    raw_sustained, raw_errors = run.get("sustained"), run.get("errors")
+    sustained: dict = raw_sustained if isinstance(raw_sustained, dict) else {}
+    errors: dict = raw_errors if isinstance(raw_errors, dict) else {}
+    peak = sustained.get("temp_peak_c")
+    return {
+        "gpu_temp_celsius": peak,
+        "gpu_temp_samples": sustained.get("samples", 0) if peak else 0,
+        "thermal_error": errors.get("sustained"),
+        "bench": run,
+    }
+
+
+def _thermal_one(report: dict) -> VerificationResult:
+    """The thermal rule for the one card a report's flat fields describe."""
     gpu_temp = _num(report, "gpu_temp_celsius")
     max_temp = VERIFICATION_THRESHOLDS["max_gpu_temp_celsius"]
     if not gpu_temp or gpu_temp <= 0 or report.get("gpu_temp_samples") == 0:
@@ -814,61 +989,172 @@ class VerificationStore:
             )
 
     def record_benchmark(self, host_id: str, verification_id: str, report: dict) -> bool:
-        """Keep an xcelsior-bench run as history in `benchmarks` (167).
+        """Keep each card's xcelsior-bench run as history in `benchmarks` (167).
 
         Evidence, not state: a failure to write it is logged and never fails
-        the verification it came with. The verdict is judged here, against the
-        VRAM the listing advertises (the agent does not know it), with the same
+        the verification it came with. The verdict is judged here with the same
         ``xcelsior_bench.verdict`` a renter's own run uses.
+
+        ``bench`` is the run the flat fields describe; it is judged against the
+        VRAM the listing advertises (the agent does not know it), as before. An
+        agent from 2.5.2 benches every card at once and also sends ``benches``,
+        one run per card, and ``bench_failed``, the cards whose run failed under
+        that load. Each other card's row is keyed by the UUID its own run
+        measured, kept only when that UUID is a current GPU of this host, and
+        judged against that card's own observed memory, so no card is ever
+        credited with a neighbour's run. A failed card gets a ``fail`` row with
+        the reason and no figures. The machine's specs (``system``, see
+        :func:`system_specs`) are kept with every row of the verification.
         """
         bench = report.get("bench")
-        if not isinstance(bench, dict) or not bench.get("bench_version"):
+        has_bench = isinstance(bench, dict) and bool(bench.get("bench_version"))
+        failed = failed_under_load(report)
+        if not has_bench and not failed:
             return False
         from psycopg.types.json import Jsonb
         from xcelsior_bench import verdict as bench_verdict
 
-        judged = bench_verdict(
-            bench.get("sustained") if isinstance(bench.get("sustained"), dict) else None,
-            _num(bench, "allocatable_vram_gb"),
-            _less_reserved(report, _num(report, "advertised_vram_gb")),
-            _less_reserved(report, _num(bench, "total_vram_gb")),
-        )
-        bench = {**bench, "verdict": judged, "advertised_vram_gb": report.get("advertised_vram_gb")}
-
-        tflops = _num(bench, "fp16_tflops")
         identities = report.get("gpu_identities") or []
-        gpu_uuid = str(
-            report.get("gpu_uuid")
-            or bench.get("gpu_uuid")
-            or (
-                identities[0].get("gpu_uuid")
-                if identities and isinstance(identities[0], dict)
-                else ""
+        primary_uuid = ""
+        if isinstance(bench, dict) and has_bench:
+            primary_uuid = str(
+                bench.get("gpu_uuid")
+                or report.get("gpu_uuid")
+                or (
+                    identities[0].get("gpu_uuid")
+                    if identities and isinstance(identities[0], dict)
+                    else ""
+                )
+                or ""
+            )
+        system = system_specs(report.get("system"))
+        loaded = report.get("concurrent_gpus")
+        concurrent = loaded if type(loaded) is int and 0 < loaded <= 64 else None
+        # (run, its GPU's UUID, the VRAM it is held to, the VRAM CUDA addressed),
+        # both VRAM figures less what the host reserves on a shared GPU.
+        runs: list[tuple[dict, str, Optional[float], Optional[float]]] = []
+        if isinstance(bench, dict) and has_bench:
+            runs.append(
+                (
+                    bench,
+                    primary_uuid,
+                    _less_reserved(report, _num(report, "advertised_vram_gb")),
+                    _less_reserved(report, _num(bench, "total_vram_gb")),
+                )
+            )
+        version = str(
+            (bench or {}).get("bench_version")
+            or next(
+                (
+                    b.get("bench_version")
+                    for b in report.get("benches") or []
+                    if isinstance(b, dict) and b.get("bench_version")
+                ),
+                "",
             )
             or ""
         )
         try:
             with self._conn() as conn:
-                conn.execute(
-                    """INSERT INTO benchmarks
-                       (host_id, gpu_model, score, tflops, memory_bandwidth_gbps,
-                        benchmark_type, details, run_at, gpu_uuid, bench_version,
-                        verification_id, verdict)
-                       VALUES (%s, %s, %s, %s, %s, 'xcelsior-bench', %s, %s, %s, %s, %s, %s)""",
-                    (
-                        host_id,
-                        str(bench.get("gpu_model") or report.get("gpu_model") or ""),
-                        (tflops or 0) / 10,
-                        tflops,
-                        _num(bench, "memory_bandwidth_gbps"),
-                        Jsonb(bench),
-                        float(bench.get("finished_at") or time.time()),
-                        gpu_uuid,
-                        str(bench.get("bench_version")),
-                        verification_id,
-                        judged["result"],
-                    ),
-                )
+                others = other_card_runs(report)
+                devices: dict[str, Any] = {}
+                if others or failed:
+                    devices = {
+                        str(r["gpu_uuid"]): r
+                        for r in conn.execute(
+                            """SELECT gpu_uuid, model, total_vram_mb, host_reserved_mb
+                                 FROM host_gpu_devices
+                                WHERE host_id = %s AND retired_at IS NULL
+                                  AND parent_gpu_device_id IS NULL""",
+                            (host_id,),
+                        ).fetchall()
+                    }
+                seen = {primary_uuid} if primary_uuid else set()
+                for gpu_uuid, other in others:
+                    device = devices.get(gpu_uuid)
+                    if device is None or gpu_uuid in seen or not other.get("bench_version"):
+                        continue
+                    seen.add(gpu_uuid)
+                    board_mb = int(device["total_vram_mb"] or 0)
+                    reserved_mb = int(device["host_reserved_mb"] or 0)
+                    listed = round((board_mb - reserved_mb) / 1024, 3) if board_mb else None
+                    cuda_total = _num(other, "total_vram_gb")
+                    if cuda_total and reserved_mb:
+                        cuda_total = round(cuda_total - reserved_mb / 1024, 3)
+                    runs.append((other, gpu_uuid, listed, cuda_total))
+                for run, gpu_uuid, advertised, cuda_total in runs:
+                    judged = bench_verdict(
+                        run.get("sustained") if isinstance(run.get("sustained"), dict) else None,
+                        _num(run, "allocatable_vram_gb"),
+                        advertised,
+                        cuda_total,
+                    )
+                    details = {
+                        **run,
+                        "verdict": judged,
+                        "advertised_vram_gb": (
+                            report.get("advertised_vram_gb") if run is bench else advertised
+                        ),
+                    }
+                    if system:
+                        details["system"] = system
+                    tflops = _num(run, "fp16_tflops")
+                    conn.execute(
+                        """INSERT INTO benchmarks
+                           (host_id, gpu_model, score, tflops, memory_bandwidth_gbps,
+                            benchmark_type, details, run_at, gpu_uuid, bench_version,
+                            verification_id, verdict)
+                           VALUES (%s, %s, %s, %s, %s, 'xcelsior-bench', %s, %s, %s, %s, %s, %s)""",
+                        (
+                            host_id,
+                            str(
+                                run.get("gpu_model")
+                                or (report.get("gpu_model") if run is bench else "")
+                                or ""
+                            ),
+                            (tflops or 0) / 10,
+                            tflops,
+                            _num(run, "memory_bandwidth_gbps"),
+                            Jsonb(details),
+                            float(run.get("finished_at") or time.time()),
+                            gpu_uuid,
+                            str(run.get("bench_version")),
+                            verification_id,
+                            judged["result"],
+                        ),
+                    )
+                for entry in failed:
+                    device = devices.get(entry["gpu_uuid"])
+                    if device is None or entry["gpu_uuid"] in seen:
+                        continue
+                    seen.add(entry["gpu_uuid"])
+                    details = {
+                        "bench_version": version,
+                        "error": entry["reason"],
+                        "concurrent_gpus": concurrent,
+                        "verdict": {
+                            "result": "fail",
+                            "faults": ["benchmark_failed_under_load"],
+                            "unknown": [],
+                        },
+                    }
+                    if system:
+                        details["system"] = system
+                    conn.execute(
+                        """INSERT INTO benchmarks
+                           (host_id, gpu_model, score, benchmark_type, details, run_at,
+                            gpu_uuid, bench_version, verification_id, verdict)
+                           VALUES (%s, %s, 0, 'xcelsior-bench', %s, %s, %s, %s, %s, 'fail')""",
+                        (
+                            host_id,
+                            str(device["model"] or ""),
+                            Jsonb(details),
+                            time.time(),
+                            entry["gpu_uuid"],
+                            version,
+                            verification_id,
+                        ),
+                    )
             return True
         except Exception as exc:
             log.warning("benchmark history write failed for %s: %s", host_id, exc)

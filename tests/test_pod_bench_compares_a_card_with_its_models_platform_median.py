@@ -3,8 +3,10 @@
 The figures are the card's latest xcelsior-bench run; the median is over the
 latest run of every card of the same model on Xcelsior. A card with no run of
 its own reads as not benched rather than borrowing a neighbour's. The system
-line carries only what the worker reported: CPU, RAM and disk are not
-reported, so they are null. A visitor can read only a racked card.
+line carries only what the worker reported: a run from an agent before 2.5.2
+names no CPU, memory or disk, so they are null (2.5.2's are in
+``test_every_gpu_on_a_host_is_benched_and_the_machine_is_described``). A
+visitor can read only a racked card.
 """
 
 from __future__ import annotations
@@ -125,8 +127,11 @@ def test_a_card_reads_its_latest_run_against_the_median_of_its_model(world, clie
     assert bench["system"] == {
         "pcie": "PCIe 4.0 ×16",
         "cpu": None,
+        "cpu_cores": None,
+        "cpu_threads": None,
         "ram_gb": None,
         "disk": None,
+        "disk_free_gb": None,
         "network": "940 Mbps",
     }
 

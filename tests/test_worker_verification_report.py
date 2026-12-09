@@ -110,7 +110,10 @@ def test_the_agent_falls_back_to_nvidia_smi_beside_an_older_nvml_module(monkeypa
 
 def test_the_verification_cycle_sends_identity_and_versions(monkeypatch):
     sent = {}
-    monkeypatch.setattr(worker_agent, "run_compute_benchmark", lambda: {"tflops": 10.0})
+    monkeypatch.setattr(
+        worker_agent, "bench_each_gpu", lambda identities: ([{"tflops": 10.0}], [], [])
+    )
+    monkeypatch.setattr(worker_agent, "collect_system_specs", lambda: {"cpu_threads": 8})
     monkeypatch.setattr(worker_agent, "report_benchmark", lambda *a, **k: None)
     monkeypatch.setattr(worker_agent, "run_network_benchmark", lambda: None)
     monkeypatch.setattr(worker_agent, "report_verification", lambda r: sent.update(r))

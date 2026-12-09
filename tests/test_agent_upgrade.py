@@ -97,12 +97,12 @@ def test_upgrade_agent_skip_when_already_at_target(fake_agent_file, monkeypatch)
     target_sha = "a" * 64
     monkeypatch.setattr(worker_agent, "_self_sha256", lambda: target_sha)
     # And min_version <= our VERSION
-    assert worker_agent.VERSION == "2.5.1"
+    assert worker_agent.VERSION == "2.5.2"
     ok = worker_agent._handle_upgrade_agent(
         {
             "url": "https://x/",
             "sha256": target_sha,
-            "min_version": "2.0.0",  # we're at 2.5.1
+            "min_version": "2.0.0",  # we're at 2.5.2
         }
     )
     # Returned True (skipped cleanly) and didn't download anything.
@@ -116,8 +116,8 @@ def test_self_sha256_matches_disk():
     assert worker_agent._self_sha256() == expected
 
 
-def test_version_bumped_to_2_5_1():
-    """Lock: the agent that keeps a managed model's cache on its host ships as v2.5.1.
+def test_version_bumped_to_2_5_2():
+    """Lock: the agent that benchmarks every GPU on its host ships as v2.5.2.
 
     2.3.0 sent GPU identity and allocatable VRAM (Phase 0, 2026-11-22). 2.4.0
     added each GPU's outside use to the observation (2026-11-25). 2.4.1 writes a
@@ -155,8 +155,16 @@ def test_version_bumped_to_2_5_1():
     and stops waiting for a warming worker's health once its container has
     exited or the attempt was stopped (it used to poll the full ten minutes).
     security.py and worker_nvme_cache.py change with it (2026-12-08).
+    2.5.2 benchmarks every GPU on the host at once, one process per card given
+    only that card, skips a card its host is using, reports a card that fails
+    under the full load with the reason, and reports the machine's CPU, memory
+    and Docker disk. Before it only CUDA's first device was ever benched, so a
+    host profile showed every other card as not benched. It carries
+    xcelsior-bench 1.3.0, whose sampler reads the card CUDA was given (NVML's
+    index 0 can be another card) and which takes a host-wide lock for its PCIe
+    copies, so cards sharing lanes are measured one at a time (2026-12-09).
     """
-    assert worker_agent.VERSION == "2.5.1"
+    assert worker_agent.VERSION == "2.5.2"
 
 
 #: The sibling modules as released under this agent version. An upgrade at the
@@ -164,7 +172,7 @@ def test_version_bumped_to_2_5_1():
 #: already at that sha), so a sibling changed under an old version never reaches
 #: a host: 77870bf9 changed worker_image_cache.py alone under 2.4.7.
 SIBLINGS_RELEASED_UNDER = {
-    "version": "2.5.1",
+    "version": "2.5.2",
     "sha256": {
         "security.py": "d30a0854161ccd781e0c8a763955c8085e4e8ede3ca05261dc9d3e204c24c7f3",
         "worker_image_cache.py": "062a3ae504e7193da6221ebfcbc0317a150efe86c9c338f943a3107b8be3b5a9",
@@ -173,7 +181,7 @@ SIBLINGS_RELEASED_UNDER = {
         "worker_luks_volumes.py": "d717cf4a0386415bcde62ffbb55bacc6be96755ebc7b2da671ac8ad8b766d06b",
         "hardware_isolation.py": "f6e4b207f4d7b642296c338fc5989d399ebfea22e20756995b0a8269aee5d85d",
         "mining_response.py": "ab518f17181db045b0787ef6cd85c941048d0a5e4b8fd3f6f77af93262fde576",
-        "xcelsior_bench.py": "4b240b7dd332cdd1850b9557877c09515d318e8a5b7393d634115bf76e342432",
+        "xcelsior_bench.py": "3638d4f524b9425f8e983f7c6494d3d57c07b6f45b44c9475be7f9c7179ffb92",
         "gpu_broker.py": "c2b33684f994ad9c0d07a2af972bf65418d9e5d9842826a9a0a49b29ab079475",
     },
 }
