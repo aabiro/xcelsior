@@ -52,7 +52,7 @@ Returns all active listings with provider info, GPU specs, pricing, and uptime s
     "vram_gb": 24,
     "price_per_hour": 1.00,
     "owner": "alice",
-    "platform_cut": 0.10,
+    "platform_cut": 0.15,
     "active": true,
     "total_jobs": 42,
     "total_earned": 156.80
@@ -62,10 +62,11 @@ Returns all active listings with provider info, GPU specs, pricing, and uptime s
 
 ## Platform Fees
 
-The platform takes a configurable cut of each transaction:
-- 15% platform fee
-- Provider receives: 85% of job revenue
-- Paid out via Stripe Connect
+A host keeps a share of what renters pay that grows with the host ladder ([Earn as a Provider](/earn)):
+- Operator: 85% (a 15% platform fee)
+- Veteran: 87%
+- Elite and Zenith: 90%
+- Paid out to Stripe Connect or Wise
 
 ## Unlisting a Rig
 

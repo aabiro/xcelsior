@@ -10,18 +10,22 @@
 # reputation.py *actually does*, we are lying to the people whose GPUs we depend
 # on — the fastest way to lose providers.
 #
-# So every human-facing number here is DERIVED from the real reputation engine
-# constants. tests/test_provider_expectations.py fails if the code and the
-# messaging disagree. Change the incentives in reputation.py and this file (and
-# every surface that reads it) updates with it.
+# So every human-facing number here is DERIVED from the code that decides it:
+# the reputation engine's constants (core/reputation.py) for scoring, and the
+# host ladder (hosts/ladder.py) for what a host keeps and how often it is paid.
+# tests/test_provider_expectations.py fails if the code and the messaging
+# disagree. Change either and this file (and every surface that reads it)
+# updates with it.
 #
 # DESIGN PRINCIPLE — the incentives cannot bankrupt the platform
 # --------------------------------------------------------------
 # Every reward a provider unlocks is self-funding:
-#   * The platform cut is the same 15% at every tier: a tier never changes
-#     what a provider keeps (85%).
+#   * A reputation tier (Bronze to Diamond) never changes what a host keeps.
+#   * The host ladder does: an operator keeps 85%, a veteran 87%, an elite or
+#     zenith host 90% (hosts/ladder.py). The difference comes out of the
+#     platform's own share of jobs a renter paid for, and only a record of
+#     reliable hosting earns it, so it never pays for anything not delivered.
 #   * Higher search boost = more matched, billable hours — allocation, not cash.
-#   * Pricing premium is paid by *buyers*, not by us.
 # There is no flat cash bonus to subsidize. "Earn more" always means "you became
 # more valuable to the network," never "we paid you to show up."
 
@@ -69,8 +73,8 @@ WEEKLY_UPTIME_GOALS = [
         "hours_per_week": 40,
         "plain": "evenings + weekends, or an always-on desktop overnight",
         "unlocks": (
-            "A strong reliability multiplier and a steady climb toward Gold — "
-            "where our commission drops and you keep more of every dollar."
+            "A strong reliability multiplier, and the uptime and job record that "
+            "climbs the host ladder: veteran keeps 87% and is paid twice a week."
         ),
     },
     {
@@ -79,8 +83,8 @@ WEEKLY_UPTIME_GOALS = [
         "hours_per_week": 100,
         "plain": "a mostly-on dedicated rig",
         "unlocks": (
-            "The fastest path to Platinum/Diamond and the 90–92% payout band, "
-            "top search placement, and the highest price premium buyers will pay."
+            "The fastest path to elite and zenith on the host ladder, where you "
+            "keep 90% and are paid every day, and top search placement."
         ),
     },
 ]
@@ -134,6 +138,115 @@ def tier_reward_table() -> list[dict]:
     return rows
 
 
+_LADDER_LABELS = {
+    "operator": "Operator",
+    "veteran": "Veteran",
+    "elite": "Elite",
+    "zenith": "Zenith",
+}
+_WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+
+
+def _payout_plain(days: tuple[int, ...]) -> str:
+    if len(days) == 7:
+        return "every day"
+    if len(days) == 1:
+        return f"every {_WEEKDAYS[days[0]]}"
+    return " and ".join(f"{_WEEKDAYS[d]}s" for d in days)
+
+
+def ladder_table() -> list[dict]:
+    """The host ladder, read from ``hosts/ladder.py``: what each tier keeps,
+    how often it is paid, and what reaches it."""
+    from ladder import CRITERIA, PAYOUT_WEEKDAYS, TIER_KEYS, cut_bps_for
+
+    rows = []
+    for key in TIER_KEYS:
+        cut = cut_bps_for(key)
+        c = CRITERIA.get(key)
+        rows.append(
+            {
+                "tier": key,
+                "label": _LADDER_LABELS[key],
+                "commission_pct": cut / 100,
+                "keep_pct": (10_000 - cut) / 100,
+                "payout_days": list(PAYOUT_WEEKDAYS[key]),
+                "payout_plain": _payout_plain(PAYOUT_WEEKDAYS[key]),
+                "days_hosted": c.days_hosted if c else 0,
+                "counted_jobs": c.counted_jobs if c else 0,
+                "success_pct": c.success_pct if c else None,
+                "uptime_pct": c.uptime_pct if c else None,
+                "no_drops_days": c.no_drops_days if c else 0,
+            }
+        )
+    return rows
+
+
+def _pct(value: float) -> str:
+    return f"{value:g}%"
+
+
+def ladder_terms(row: dict) -> str:
+    """What reaches a tier, in words: '30 days hosted, 25 counted jobs, ...'."""
+    if not row["days_hosted"]:
+        return "your first host is admitted"
+    terms = [
+        f"{row['days_hosted']:,} days hosted",
+        f"{row['counted_jobs']:,} counted jobs",
+        f"{_pct(row['success_pct'])} job success",
+    ]
+    if row["uptime_pct"] is not None:
+        terms.append(f"{_pct(row['uptime_pct'])} uptime over 30 days")
+    terms.append(f"no dropped job in {row['no_drops_days']} days")
+    return ", ".join(terms)
+
+
+def ladder_markdown_row(row: dict) -> str:
+    """One row of the Earn page's ladder table."""
+    return (
+        f"| {row['label']} | {ladder_terms(row)} | **{_pct(row['keep_pct'])}** "
+        f"| {row['payout_plain']} |"
+    )
+
+
+def _ladder_sentence(row: dict) -> str:
+    """'Veteran (30 days hosted, ...) keeps 87%, paid Mondays and Thursdays.'"""
+    return (
+        f"{row['label']} ({ladder_terms(row)}) keeps {_pct(row['keep_pct'])}, "
+        f"paid {row['payout_plain']}."
+    )
+
+
+def ladder_copy() -> str:
+    """The ladder in one paragraph, every number read from ``hosts/ladder.py``."""
+    from ladder import COUNTED_JOB_MIN_SECONDS, RENTER_SHARE_CAP_PCT
+
+    rows = ladder_table()
+    first = rows[0]
+    return (
+        f"You start as an {first['label']} and keep {_pct(first['keep_pct'])} of what "
+        f"renters pay, paid {first['payout_plain']}. "
+        + " ".join(_ladder_sentence(r) for r in rows[1:])
+        + f" A counted job ran at least {COUNTED_JOB_MIN_SECONDS // 60} minutes, and no "
+        f"single renter can be more than {RENTER_SHARE_CAP_PCT}% of them. Payouts are "
+        "never made before the money settles."
+    )
+
+
+def demotion_copy() -> str:
+    """What costs a tier, from ``ladder.DEMOTION``: dropped jobs and nothing else."""
+    from ladder import DEMOTION
+
+    vet_drops, vet_days = DEMOTION["veteran"]
+    top_drops, top_days = DEMOTION["elite"]
+    jobs = "dropped job" if top_drops == 1 else "dropped jobs"
+    return (
+        f"{vet_drops} dropped jobs in {vet_days} days take a Veteran back to Operator; "
+        f"{top_drops} {jobs} in {top_days} days takes an Elite or Zenith host back to "
+        "Veteran. A pause, planned downtime or a hardware failure never costs you a tier."
+    )
+
+
 def reliability_breakdown() -> list[dict]:
     """The reliability multiplier components, as percentages, from the engine."""
     labels = {
@@ -165,6 +278,7 @@ def provider_expectations_summary() -> dict:
         "minimum_weekly_hours": MINIMUM_WEEKLY_HOURS,
         "weekly_goals": WEEKLY_UPTIME_GOALS,
         "tier_rewards": tier_reward_table(),
+        "host_ladder": ladder_table(),
         "reliability_components": reliability_breakdown(),
         "key_penalties": key_penalties(),
         "hosting_day_points": POINTS_PER_HOSTING_DAY,
@@ -178,23 +292,10 @@ def provider_expectations_summary() -> dict:
 # ── Human-facing copy (built from the numbers above) ──────────────────
 
 
-def _gold_keep_delta() -> int:
-    """How many more cents-on-the-dollar a Gold host keeps vs. an entry host.
-    This is the concrete 'stay online → get N% more' payoff the incentive
-    promises, computed from real commission tiers so it can never overstate."""
-    rows = {r["tier"]: r for r in tier_reward_table()}
-    return round(rows["gold"]["keep_pct"] - rows["bronze"]["keep_pct"])
-
-
-def _diamond_keep() -> float:
-    return {r["tier"]: r for r in tier_reward_table()}["diamond"]["keep_pct"]
-
-
 def provider_welcome_email_text(display_name: str) -> str:
     """Plain text (paragraphs separated by blank lines) for the provider welcome
     email. _send_team_email splits on blank lines into styled <p> blocks, so keep
     each idea as its own paragraph."""
-    gold_delta = _gold_keep_delta()
     uptime_weight = round(RELIABILITY_WEIGHTS["uptime_pct"] * 100)
     sla = abs(PENALTY_POINTS[PenaltyType.SLA_BREACH])
     # An account saved with an empty name must not read "Hi ,".
@@ -215,17 +316,13 @@ def provider_welcome_email_text(display_name: str) -> str:
         "hardware adds a big one-time boost. (3) Everything is then multiplied by "
         f"your reliability score — and {uptime_weight}% of that is simply whether "
         "you're online when you said you would be.\n\n"
-        f"WHAT IT'S WORTH: climbing tiers means we take a smaller cut. A Gold host "
-        f"keeps about {gold_delta}% more of every dollar than a new host, ranks "
-        f"higher in search (so you win more jobs), and can charge a premium. Top "
-        f"hosts keep {_diamond_keep():.0f}% of what they earn.\n\n"
+        f"WHAT IT'S WORTH: the host ladder. {ladder_copy()}\n\n"
         "THE ONE THING THAT HURTS EVERYONE: if you disappear in the middle of a "
         "job, that customer's work fails over to someone else — they wait, the "
         "whole network looks less reliable to buyers, and you take a "
         f"-{sla}-point SLA hit PLUS a drop in your reliability multiplier that "
-        "scales your ENTIRE score down. One dropped week can cost you a tier. If "
-        "you need to take your machine offline, just stop accepting new jobs "
-        "first — no penalty for planned downtime.\n\n"
+        f"scales your ENTIRE score down. {demotion_copy()} If you need to take "
+        "your machine offline, just stop accepting new jobs first.\n\n"
         "The full breakdown — every tier, every number — is on the Earn page. "
         "Reply to this email any time; we read every one."
     )
@@ -238,9 +335,10 @@ def provider_welcome_notification() -> tuple[str, str]:
     body = (
         f"Aim for {RECOMMENDED_WEEKLY_HOURS} online hours a week. You earn points "
         "for every job and every day you host, multiplied by how reliable you are "
-        "— so staying online when you said you would is what climbs you through "
-        "the tiers. Higher tiers mean we take a smaller cut and you rank higher in "
-        "search. The one rule that matters: don't vanish mid-job. If you need to "
+        "— so staying online when you said you would is what counts. On the host "
+        f"ladder you keep {_pct(ladder_table()[0]['keep_pct'])} to start and up to "
+        f"{_pct(ladder_table()[-1]['keep_pct'])}, paid more often as you climb. "
+        "The one rule that matters: don't vanish mid-job. If you need to "
         "go offline, stop accepting new jobs first — planned downtime is free, a "
         "dropped job is not. Open the Earn page for the full breakdown."
     )
