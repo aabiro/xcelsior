@@ -1613,3 +1613,50 @@ def set_core(cur: Any, user_id: str, on: bool) -> tuple[str | None, str | None]:
     after = cur.fetchone()["core_since"]
     invalidate(user_id)
     return iso(before), iso(after)
+
+
+def _admin_account(cur: Any, user: dict) -> dict:
+    from ownership import host_ids_owned_by
+
+    row = profile_row(cur, str(user["user_id"])) or _default_profile_row(str(user["user_id"]))
+    host_ids = host_ids_owned_by(cur, user)
+    stages = {step["stage"]: step["reached_at"] for step in partner_path(cur, user, row, host_ids)}
+    return {
+        "user_id": str(user["user_id"]),
+        "email": user.get("email") or "",
+        "name": display_name(user),
+        "handle": user.get("username"),
+        "kind": row.get("kind") or "member",
+        "hosts": len(host_ids),
+        "listed_at": stages["listed"],
+        "verified_at": stages["verified"],
+        "core_at": stages["core"],
+    }
+
+
+def admin_accounts(cur: Any, query: str | None) -> dict:
+    """``GET /api/admin/profiles``: every partner, or the one account *query* names.
+
+    *query* is an account's id, its email or its handle (a held old handle
+    finds its owner). Each account carries the dates its partner path reached,
+    so an admin sees which action is open: a member can be made a partner, and
+    a partner a job has verified can be placed in core capacity.
+    """
+    q = (query or "").strip()
+    if q:
+        user = user_by_id(cur, q)
+        if user is None and "@" in q:
+            cur.execute("SELECT user_id FROM users WHERE lower(email) = lower(%(e)s)", {"e": q})
+            found = cur.fetchone()
+            user = user_by_id(cur, str(found["user_id"])) if found else None
+        if user is None:
+            held = resolve_handle(cur, q.lstrip("@"))
+            user = user_by_id(cur, held[0]) if held else None
+        return {"accounts": [_admin_account(cur, user)] if user else []}
+    cur.execute(
+        "SELECT user_id FROM user_profiles WHERE kind = 'partner' "
+        "ORDER BY partner_since NULLS LAST, user_id"
+    )
+    ids = [str(r["user_id"]) for r in cur.fetchall()]
+    users = [u for u in (user_by_id(cur, uid) for uid in ids) if u]
+    return {"accounts": [_admin_account(cur, u) for u in users]}

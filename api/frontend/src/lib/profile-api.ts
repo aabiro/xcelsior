@@ -487,3 +487,37 @@ export const profileApi = {
       json("PUT", { facts }),
     ),
 };
+
+/** One account as the admin partners page sees it (`GET /api/admin/profiles`). */
+export interface AdminProfileAccount {
+  user_id: string;
+  email: string;
+  name: string;
+  handle: string | null;
+  kind: "member" | "partner";
+  hosts: number;
+  listed_at: string | null;
+  verified_at: string | null;
+  core_at: string | null;
+}
+
+const A = "/api/admin/profiles";
+
+/** Platform admin, at a first-party session: the server refuses tokens and connectors. */
+export const adminProfileApi = {
+  /** Every partner, or the one account `q` names (id, email or handle). */
+  find: (q?: string) =>
+    apiFetch<{ accounts: AdminProfileAccount[] }>(
+      q ? `${A}?q=${encodeURIComponent(q)}` : A,
+    ),
+  setKind: (userId: string, kind: "member" | "partner") =>
+    apiFetch<{ ok: boolean; user_id: string; kind: string }>(
+      `${A}/${encodeURIComponent(userId)}/kind`,
+      json("PUT", { kind }),
+    ),
+  setCore: (userId: string, on: boolean) =>
+    apiFetch<{ ok: boolean; user_id: string; core_since: string | null }>(
+      `${A}/${encodeURIComponent(userId)}/core`,
+      json(on ? "PUT" : "DELETE"),
+    ),
+};
