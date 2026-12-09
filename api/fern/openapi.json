@@ -639,7 +639,7 @@
           "Auth"
         ],
         "summary": "Login",
-        "description": "Authenticate with an email address or a username, and a password.\n\nReturns a Bearer token valid for 30 days.\nIf MFA is enabled, returns mfa_required=True with a challenge_id instead.\n\nAn unknown identifier, a wrong password and an account that has had too\nmany attempts all answer the same 401 after the same PBKDF2 work, so the\nanswer does not say whether an account exists. Attempts are limited per\naddress (`_check_auth_rate_limit`) and per account (`_take_login_attempt`).",
+        "description": "Authenticate with an email address or a username, and a password.\n\nReturns a Bearer token valid for 30 days.\nIf MFA is enabled, returns mfa_required=True with a challenge_id instead.\n\nAn unknown identifier, a wrong password and an account that has had too\nmany attempts all answer the same 401 after the same PBKDF2 work, so the\nanswer does not say whether an account exists. Attempts are limited per\naddress (`_check_auth_rate_limit`) and per account (`_take_login_attempt`).\n\nA browser the person trusts (`trusted_browsers`, OWASP \"device cookies\")\nis counted on its own instead: a failure carrying that account's\ntrusted-browser cookie counts against that browser, with the same limit\nand window, and the account-wide count never refuses it. So a stranger\nwho uses up the account's attempts does not lock its owner out, and the\nowner's success does not hand the stranger a fresh allowance. A cookie for\nanother account, or one that matches nothing, is no cookie.",
         "operationId": "api_auth_login_api_auth_login_post",
         "requestBody": {
           "content": {
@@ -4820,6 +4820,11 @@
             "maxLength": 128,
             "minLength": 8,
             "title": "Password"
+          },
+          "trust_browser": {
+            "type": "boolean",
+            "title": "Trust Browser",
+            "default": false
           }
         },
         "type": "object",

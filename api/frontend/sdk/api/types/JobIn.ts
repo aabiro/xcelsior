@@ -13,6 +13,7 @@ export interface JobIn {
     queue_bid_price_id?: (string | null) | undefined;
     num_gpus?: number | undefined;
     host_id?: (string | null) | undefined;
+    gpu_device_id?: (string | null) | undefined;
     gpu_model?: (string | null) | undefined;
     nfs_server?: (string | null) | undefined;
     nfs_path?: (string | null) | undefined;

@@ -2702,6 +2702,11 @@ export interface components {
             email: string;
             /** Password */
             password: string;
+            /**
+             * Trust Browser
+             * @default false
+             */
+            trust_browser: boolean;
         };
         /**
          * ManualTopupRequest
@@ -3194,6 +3199,11 @@ export interface components {
              * @default CA
              */
             country: string;
+            /**
+             * Owner User Id
+             * @description The account that owns the host
+             */
+            owner_user_id: string;
         };
         /** PrivacyConfigRequest */
         PrivacyConfigRequest: {
@@ -3445,6 +3455,11 @@ export interface components {
              * @default false
              */
             accepted_seller_terms: boolean;
+        };
+        /** RackBody */
+        RackBody: {
+            /** Bays */
+            bays: (string | null)[];
         };
         /** ReasonRequest */
         ReasonRequest: {
@@ -4023,6 +4038,11 @@ export interface components {
              * @default /dashboard
              */
             redirect: string;
+            /**
+             * Trust Browser
+             * @default false
+             */
+            trust_browser: boolean;
         };
         /**
          * SpendCapExtendIn
