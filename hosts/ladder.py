@@ -18,13 +18,14 @@ A **counted job** ended, ran at least 10 minutes, and comes from a renter mix
 in which no single renter supplies more than a quarter of the counted jobs
 (so one account renting its friend's machine cannot climb it). A **drop** is a
 renter's job the host lost through its own fault (``job_failure_log``); a
-hardware failure is not a drop.
+hardware failure is not a drop, and neither is a failed mount of storage the
+platform serves (:func:`fault_class`).
 
 Promotion takes effect when the criteria hold. Demotion is only for cause (plan
 D6): two drops in 30 days loses veteran, one drop in 60 days loses elite and
 zenith. Abandonment (plan Phase 1.4) is the other cause the plan names; nothing
-records it yet, so it demotes nobody. A pause, downtime and a hardware fault
-never demote.
+records it yet, so it demotes nobody. A pause, downtime, a hardware fault and
+the platform's own storage failing never demote.
 
 Every change is a ``provider_tier_history`` row with the facts it was decided
 on. The cut a payout uses is the tier in force when the charge was made, so a
@@ -124,15 +125,29 @@ DEMOTING_FAULT_CLASSES = frozenset({"host_dropped"})
 HARDWARE_FAILURE_CODES = frozenset({"host_gpu_unavailable"})
 _HARDWARE_MESSAGES = ("exclusive_gpu acquire failed",)
 
+#: Failures mounting storage the platform serves: the shared NFS dataset
+#: (``host_nfs_mount_failed``) and managed volumes, which the worker mounts from
+#: the platform's NFS server under its per-host export allow-list. The worker's
+#: fixed messages name them, also when an older agent sent no code. A host's
+#: own encrypted volumes (``required encrypted volume attach failed``) and its
+#: model cache are on the host, so those stay drops.
+_PLATFORM_STORAGE_MESSAGES = ("required NFS mount failed", "required volume mount failed")
+PLATFORM_STORAGE_FAILURE_CODES = frozenset({"host_nfs_mount_failed"})
+
 
 def fault_class(reason: str) -> str:
     """The class of one ``job_failure_log`` row.
 
     The log holds only failures ``failure_fault.classify_failure`` put on the
     host (``code: error``). The GPU missing when the job started is
-    ``host_hardware``; every other host fault is a drop. The finer classes of
-    plan §5.2 (``host_environment``, ``network``) need the taxonomy of plan 1.8,
-    which the records do not carry yet.
+    ``host_hardware``. A mount of storage the platform serves that failed is
+    ``platform``: the server and its export list are the platform's, the record
+    cannot say which side failed, and a drop costs a host its tier, so the
+    platform does not charge it one. (Verification's failure threshold still
+    counts it, so a host whose own NFS client is broken is not rewarded.)
+    Every other host fault is a drop. Telling the two sides apart, and the finer
+    classes of plan §5.2 (``host_environment``, ``network``), need the
+    taxonomy of plan 1.8, which the records do not carry yet.
     """
     code, _, error = str(reason or "").partition(":")
     code, error = code.strip(), error.strip()
@@ -140,6 +155,10 @@ def fault_class(reason: str) -> str:
         error.startswith(m) or code.startswith(m) for m in _HARDWARE_MESSAGES
     ):
         return "host_hardware"
+    if code in PLATFORM_STORAGE_FAILURE_CODES or any(
+        error.startswith(m) for m in _PLATFORM_STORAGE_MESSAGES
+    ):
+        return "platform"
     return "host_dropped"
 
 
