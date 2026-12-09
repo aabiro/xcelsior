@@ -4925,10 +4925,6 @@ def _require_trusted_browser_person(request: Request) -> dict:
     return user
 
 
-def _iso(value: Any) -> str | None:
-    return value.isoformat() if hasattr(value, "isoformat") else None
-
-
 @router.get("/api/auth/me/trusted-browsers", tags=["Auth"])
 def api_auth_list_trusted_browsers(request: Request):
     """The browsers this account trusts, most recently used first."""
