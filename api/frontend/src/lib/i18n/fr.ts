@@ -2335,6 +2335,7 @@ const fr: Record<string, string> = {
   "profile.studio.no_badges": "Gagnez un badge pour l'afficher ici.",
   "profile.studio.requires_tier": "Atteignez {tier}",
   "profile.studio.requires_pod": "Mettez 2 GPU vérifiés en rack",
+  "profile.studio.requires_pod_short": "Pod",
   "profile.studio.locked": "Verrouillé",
   "profile.studio.saved": "Profil enregistré",
   "profile.studio.save_failed": "Impossible d'enregistrer. Votre modification a été annulée.",
