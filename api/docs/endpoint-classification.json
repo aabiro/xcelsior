@@ -1421,7 +1421,7 @@
   },
   "PATCH /api/providers/{provider_id}/payout-settings": {
     "class": "internal",
-    "notes": "Deliberately not a tool. Where withdrawals go and the weekly automatic withdrawal require a human at a first-party session (_person_present)."
+    "notes": "Deliberately not a tool. Where withdrawals go and the automatic withdrawal on the tier's payout days require a human at a first-party session (_person_present)."
   },
   "PATCH /api/teams/active": {
     "class": "internal",
