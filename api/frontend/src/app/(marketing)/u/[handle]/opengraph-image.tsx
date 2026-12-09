@@ -229,7 +229,7 @@ export default async function Image({ params }: Props) {
                 <img src={svgDataUri(markSvg(X_PATH, 10, 8, "#f0f4fa"))} width={10} height={8} alt="" />
                 {up(p.host ? t("profile.card.host") : t("profile.card.member"))}
               </span>
-              <span>{up(formatMonth(p.facts.joined_at, locale))}</span>
+              {p.card_number ? <span>{up(fill(t("profile.card.number"), { n: p.card_number }))}</span> : null}
             </div>
             {p.tier ? (
               <img src={svgDataUri(rankSvg(p.tier, 130))} width={130} height={130} alt="" style={{ position: "absolute", left: 85, top: 91 }} />

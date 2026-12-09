@@ -85,6 +85,33 @@ beforeEach(() => {
 });
 
 describe("a partner profile", () => {
+  it("prints its partner number on the facility card", () => {
+    render(<PartnerProfile profile={partner({ card_number: "P-003" })} />);
+    expect(screen.getByText("N° P-003")).toBeInTheDocument();
+  });
+
+  it("draws each record day as its uptime, amber below 100%, and a day nothing observed as a gap", async () => {
+    const day = (n: number) => `2026-12-0${n}`;
+    api.record.mockResolvedValue({
+      days: [
+        { day: day(1), hours: 0, paused: false, uptime_pct: null },
+        { day: day(2), hours: 9, paused: false, uptime_pct: 100 },
+        { day: day(3), hours: 0, paused: false, uptime_pct: null },
+        { day: day(4), hours: 9, paused: false, uptime_pct: 99.4 },
+      ],
+      months: [],
+      job_lengths: { under_1h: 0, h1_to_8: 0, h8_to_24: 0, multi_day: 0 },
+    });
+    // A handle of its own, so the record hook's per-handle cache does not answer from another test.
+    render(<PartnerProfile profile={partner({ handle: "fennick-uptime" })} />);
+    const bars = Array.from((await screen.findByTestId("partner-record")).children) as HTMLElement[];
+    // The record starts at the first observed day.
+    expect(bars.map((b) => b.className.replace("pgx-pt-bar", "").trim())).toEqual(["", "is-gap", "is-short"]);
+    expect(bars.map((b) => b.style.height)).toEqual(["48px", "2px", "30px"]);
+    expect(bars[1].title).toMatch(/not observed/);
+    expect(bars[2].title).toMatch(/99\.4% up/);
+  });
+
   it("keeps what jobs observed apart from what the partner declares", async () => {
     render(<PartnerProfile profile={partner()} />);
     const observed = await screen.findByTestId("facility-observed");
