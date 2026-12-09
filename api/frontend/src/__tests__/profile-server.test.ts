@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("next/headers", () => ({ headers: async () => new Headers() }));
+const jar = vi.hoisted(() => ({ cookie: null as string | null }));
+vi.mock("next/headers", () => ({
+  headers: async () => new Headers(jar.cookie ? { cookie: jar.cookie } : {}),
+}));
 
 import en from "@/lib/i18n/en";
 import type { PublicProfile } from "@/lib/profile-api";
@@ -8,8 +11,10 @@ import {
   fetchProfile,
   fetchPublicProfileIndex,
   jsonLdScript,
+  hasSessionCookie,
   plausibleHandle,
   profileDescription,
+  readProfileForRequest,
   profileJsonLd,
   profileMetadata,
   profileRedirectTarget,
@@ -135,6 +140,41 @@ describe("the page reads the profile as the visitor", () => {
       }),
     );
     expect(await fetchProfile("kestrel")).toEqual({ kind: "error" });
+  });
+});
+
+describe("a signed-out visitor's read is shared, a signed-in one never is", () => {
+  afterEach(() => {
+    jar.cookie = null;
+    vi.unstubAllGlobals();
+  });
+
+  it("knows a session cookie from other cookies", () => {
+    expect(hasSessionCookie("theme=dark; xcelsior_session=abc")).toBe(true);
+    expect(hasSessionCookie("xcelsior_session=abc")).toBe(true);
+    expect(hasSessionCookie("theme=dark; ph_id=1")).toBe(false);
+    expect(hasSessionCookie("xcelsior_session=")).toBe(false);
+    expect(hasSessionCookie(null)).toBe(false);
+  });
+
+  it("reads without a cookie and briefly cached when nobody is signed in", async () => {
+    jar.cookie = "theme=dark";
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify(profile()), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    await readProfileForRequest("shared-anon");
+    const init = (fetchMock.mock.calls[0] as unknown as [string, RequestInit & { next?: { revalidate: number } }])[1];
+    expect(new Headers(init.headers).get("cookie")).toBeNull();
+    expect(init.next?.revalidate).toBe(30);
+  });
+
+  it("reads as the visitor and uncached when they are signed in", async () => {
+    jar.cookie = "xcelsior_session=abc";
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify(profile()), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    await readProfileForRequest("signed-in");
+    const init = (fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1];
+    expect(new Headers(init.headers).get("cookie")).toBe("xcelsior_session=abc");
+    expect(init.cache).toBe("no-store");
   });
 });
 
