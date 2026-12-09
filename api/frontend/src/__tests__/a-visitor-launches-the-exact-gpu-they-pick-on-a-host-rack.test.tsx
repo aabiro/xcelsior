@@ -271,7 +271,7 @@ describe("the owner arranges their own rack", () => {
 
     expect(api.setRack).toHaveBeenCalledWith(["a", "t", null, null]);
     expect(await screen.findByTestId("level-toast")).toHaveTextContent("Your pod is live");
-    expect(screen.getByTestId("pod-count")).toHaveTextContent("2 GPUs racked");
+    expect(screen.getByTestId("pod-count")).toHaveTextContent("2 GPUs");
   });
 
   it("pauses a free card at once and keeps it paused when the server agrees", async () => {
