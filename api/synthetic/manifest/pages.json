@@ -171,6 +171,18 @@
    "kind": "dashboard"
   },
   {
+   "path": "/dashboard/messages",
+   "kind": "dashboard"
+  },
+  {
+   "path": "/dashboard/messages/[conversationId]",
+   "kind": "dashboard",
+   "sample": {
+    "api": "/api/messages/conversations",
+    "ids": "conversation_id"
+   }
+  },
+  {
    "path": "/dashboard/notifications",
    "kind": "dashboard"
   },
@@ -304,6 +316,14 @@
   {
    "path": "/terms",
    "kind": "public"
+  },
+  {
+   "path": "/u/[handle]",
+   "kind": "public",
+   "sample": {
+    "api": "/api/profiles/public-index",
+    "ids": "handle"
+   }
   },
   {
    "path": "/unsubscribe",

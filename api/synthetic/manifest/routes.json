@@ -363,6 +363,12 @@
    "excluded": "builds a full export of the account on every call"
   },
   {
+   "path": "/api/auth/me/trusted-browsers",
+   "kind": "user",
+   "module": "auth",
+   "params": false
+  },
+  {
    "path": "/api/auth/mfa/methods",
    "kind": "user",
    "module": "mfa",
@@ -390,6 +396,12 @@
   },
   {
    "path": "/api/auth/sessions",
+   "kind": "user",
+   "module": "auth",
+   "params": false
+  },
+  {
+   "path": "/api/auth/username/check",
    "kind": "user",
    "module": "auth",
    "params": false
@@ -702,6 +714,30 @@
    "params": false
   },
   {
+   "path": "/api/messages/blocks",
+   "kind": "user",
+   "module": "messages",
+   "params": false
+  },
+  {
+   "path": "/api/messages/conversations",
+   "kind": "user",
+   "module": "messages",
+   "params": false
+  },
+  {
+   "path": "/api/messages/conversations/{conversation_id}/messages",
+   "kind": "user",
+   "module": "messages",
+   "params": true
+  },
+  {
+   "path": "/api/messages/unread-count",
+   "kind": "user",
+   "module": "messages",
+   "params": false
+  },
+  {
    "path": "/api/nfs/config",
    "kind": "admin",
    "module": "health",
@@ -815,6 +851,78 @@
    "kind": "user",
    "module": "privacy",
    "params": false
+  },
+  {
+   "path": "/api/profiles/me",
+   "kind": "user",
+   "module": "profiles",
+   "params": false
+  },
+  {
+   "path": "/api/profiles/me/stars",
+   "kind": "user",
+   "module": "profiles",
+   "params": false
+  },
+  {
+   "path": "/api/profiles/public-index",
+   "kind": "public",
+   "module": "profiles",
+   "params": false
+  },
+  {
+   "path": "/api/profiles/{handle}",
+   "kind": "user",
+   "module": "profiles",
+   "params": true
+  },
+  {
+   "path": "/api/profiles/{handle}/activity",
+   "kind": "user",
+   "module": "pod",
+   "params": true
+  },
+  {
+   "path": "/api/profiles/{handle}/avatar",
+   "kind": "user",
+   "module": "profiles",
+   "params": true
+  },
+  {
+   "path": "/api/profiles/{handle}/badge.svg",
+   "kind": "public",
+   "module": "profiles",
+   "params": true
+  },
+  {
+   "path": "/api/profiles/{handle}/gpus/{gpu_id}/bench",
+   "kind": "user",
+   "module": "pod",
+   "params": true
+  },
+  {
+   "path": "/api/profiles/{handle}/pod",
+   "kind": "user",
+   "module": "pod",
+   "params": true
+  },
+  {
+   "path": "/api/profiles/{handle}/record",
+   "kind": "user",
+   "module": "profiles",
+   "params": true
+  },
+  {
+   "path": "/api/profiles/{handle}/regulars",
+   "kind": "user",
+   "module": "profiles",
+   "params": true
+  },
+  {
+   "path": "/api/profiles/{handle}/reviews",
+   "kind": "user",
+   "module": "profiles",
+   "params": true
   },
   {
    "path": "/api/providers",

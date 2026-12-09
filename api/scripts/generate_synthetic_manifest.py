@@ -97,6 +97,14 @@ SAMPLERS: dict[str, dict] = {
     "/dashboard/inference/[id]": {"api": "/api/v2/inference/endpoints", "ids": "endpoint_id"},
     "/dashboard/instances/[id]": {"api": "/instances", "ids": "job_id"},
     "/dashboard/launch-plans/[planId]": {"plan": True},
+    # A conversation the monitor's customer is in. It usually has none, so
+    # the sweep reports that there was nothing to open.
+    "/dashboard/messages/[conversationId]": {
+        "api": "/api/messages/conversations",
+        "ids": "conversation_id",
+    },
+    # A public profile (served at /@handle), from the sitemap's index.
+    "/u/[handle]": {"api": "/api/profiles/public-index", "ids": "handle"},
 }
 
 
