@@ -89,6 +89,9 @@ _AUTH_CALLS = (
     # Direct messages (routes/messages.py): a person at a first-party session
     # (403 for any machine, agent key or connector credential).
     "_require_messaging_person",
+    # Profile writes (routes/profiles.py): the same rule; a card, star or
+    # review is said in public in someone's name.
+    "_require_profile_person",
     "_prepare_authorization",
     "_refuse_undelegatable_scopes",
     "_authorize_instance_mutation",
