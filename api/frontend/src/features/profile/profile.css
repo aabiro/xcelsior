@@ -1060,6 +1060,35 @@ textarea.pf-input {
   border-color: var(--pf-amber);
 }
 
+/* A link field: a fixed address (github.com/) and the username typed after it. */
+.pf-input--affix {
+  display: flex;
+  align-items: center;
+}
+.pf-input--affix:focus-within {
+  outline: 2px solid var(--pf-cyan);
+  outline-offset: 1px;
+}
+.pf-input--affix.is-invalid {
+  border-color: var(--pf-amber);
+}
+.pf-input__prefix {
+  flex: none;
+  color: var(--pf-text-4);
+  white-space: nowrap;
+}
+.pf-input__field {
+  flex: 1;
+  min-width: 0;
+  align-self: stretch;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  outline: none;
+}
+
 .pf-field-error {
   margin-top: 6px;
   font-size: 12px;

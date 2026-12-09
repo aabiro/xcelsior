@@ -10,7 +10,7 @@ vi.mock("@/lib/profile-api", () => ({ profileApi: api }));
 vi.mock("@/lib/locale", async () => (await import("./_profile-sections")).localeModule());
 vi.mock("sonner", () => ({ toast }));
 
-import EditStudio, { applyPatch, patchFrom } from "@/features/profile/EditStudio";
+import EditStudio, { applyPatch, patchFrom, typedLink } from "@/features/profile/EditStudio";
 
 const OPTIONS: MyProfile["options"] = {
   titles: [
@@ -134,6 +134,26 @@ describe("saving", () => {
     await act(async () => {});
     expect(api.update).toHaveBeenCalledWith({ links: { github: "kestrel-ml" } });
     expect(input).toHaveValue("kestrel-ml");
+  });
+
+  it("shows github.com/ and huggingface.co/ as fixed and keeps only the username in the field", () => {
+    studio(owner({ links: { github: "https://github.com/kestrel-ml", huggingface: "hf.co/kestrel", website: "kestrel.dev" } }));
+    expect(screen.getByText("github.com/")).toBeInTheDocument();
+    expect(screen.getByText("huggingface.co/")).toBeInTheDocument();
+    expect(screen.getByLabelText("GitHub")).toHaveValue("kestrel-ml");
+    expect(screen.getByLabelText("Hugging Face")).toHaveValue("kestrel");
+    expect(screen.getByLabelText("Website")).toHaveValue("kestrel.dev");
+  });
+
+  it("reduces a pasted address to the username as it lands, before any save", () => {
+    studio(owner());
+    const input = screen.getByLabelText("Hugging Face");
+    fireEvent.change(input, { target: { value: "https://huggingface.co/kestrel-labs/" } });
+    expect(input).toHaveValue("kestrel-labs");
+    expect(api.update).not.toHaveBeenCalled();
+    expect(typedLink("github", "@kestrel")).toBe("kestrel");
+    expect(typedLink("github", "kestr")).toBe("kestr");
+    expect(typedLink("website", "https://kestrel.dev/")).toBe("https://kestrel.dev/");
   });
 
   it("publishes and unpublishes from one switch, and says which", async () => {
