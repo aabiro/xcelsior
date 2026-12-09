@@ -109,6 +109,10 @@ describe("sections are numbered in the order they appear", () => {
     expect(guarded.map((s) => `${s.code} ${s.key}`)).toEqual(["01 about", "02 journey", "03 gpus", "04 record", "05 protection", "06 reviews"]);
   });
 
+  it("gives a host not yet admitted its GPUs with no road to walk", () => {
+    expect(profileSections(host({ ladder: null })).map((s) => `${s.code} ${s.key}`)).toEqual(["01 about", "02 gpus", "03 record", "04 reviews"]);
+  });
+
   it("gives a member About, and their badges when they hold one, and nothing a host has", () => {
     const member = makeProfile({ host: null, tier: null, ladder: null, badges: [] });
     expect(profileSections(member)).toEqual([{ key: "about", code: "01" }]);
