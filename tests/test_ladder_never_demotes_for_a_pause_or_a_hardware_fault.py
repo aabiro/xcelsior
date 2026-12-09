@@ -39,10 +39,13 @@ def test_only_a_dropped_job_is_a_demoting_fault_class():
 
 
 @pytest.mark.parametrize("code", sorted(HOST_FAULT_CODES))
-def test_every_host_fault_code_is_a_drop_except_a_missing_gpu_and_the_platform_s_storage(code):
+def test_every_host_fault_code_is_a_drop_except_a_missing_gpu_and_a_storage_mount(code):
     expected = {
         "host_gpu_unavailable": "host_hardware",
         "host_nfs_mount_failed": "platform",
+        # Agent 2.5.3: the host's own NFS client; counted, not demoted until
+        # strikes are built (tests/test_a_failed_mount_counts_only_when_the_host_caused_it.py).
+        "host_nfs_client_failed": "host_environment",
     }.get(code, "host_dropped")
     assert ladder.fault_class(f"{code}: something went wrong") == expected
 

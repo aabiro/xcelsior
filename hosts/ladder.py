@@ -134,6 +134,17 @@ _HARDWARE_MESSAGES = ("exclusive_gpu acquire failed",)
 _PLATFORM_STORAGE_MESSAGES = ("required NFS mount failed", "required volume mount failed")
 PLATFORM_STORAGE_FAILURE_CODES = frozenset({"host_nfs_mount_failed"})
 
+#: From agent 2.5.3 a failed mount says whose it was (``worker_nfs``): a
+#: refused export is the platform's, a server that did not answer is the
+#: network's, and a host that could not mount at all is its own environment.
+#: None of them demotes: the strikes that will count the host's own are not
+#: built yet, and until they are the host keeps today's terms.
+STORAGE_CAUSE_CLASSES = {
+    "storage_export_refused": "platform",
+    "storage_unreachable": "network",
+    "host_nfs_client_failed": "host_environment",
+}
+
 
 def fault_class(reason: str) -> str:
     """The class of one ``job_failure_log`` row.
@@ -145,12 +156,13 @@ def fault_class(reason: str) -> str:
     cannot say which side failed, and a drop costs a host its tier, so the
     platform does not charge it one. (Verification's failure threshold still
     counts it, so a host whose own NFS client is broken is not rewarded.)
-    Every other host fault is a drop. Telling the two sides apart, and the finer
-    classes of plan §5.2 (``host_environment``, ``network``), need the
-    taxonomy of plan 1.8, which the records do not carry yet.
+    An agent from 2.5.3 says which side a mount failed on, and its code decides
+    (``STORAGE_CAUSE_CLASSES``). Every other host fault is a drop.
     """
     code, _, error = str(reason or "").partition(":")
     code, error = code.strip(), error.strip()
+    if code in STORAGE_CAUSE_CLASSES:
+        return STORAGE_CAUSE_CLASSES[code]
     if code in HARDWARE_FAILURE_CODES or any(
         error.startswith(m) or code.startswith(m) for m in _HARDWARE_MESSAGES
     ):

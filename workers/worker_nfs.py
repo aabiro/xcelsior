@@ -27,8 +27,11 @@ def _mount_nfs(server, path, mount_point):
         mount_point: /mnt/xcelsior-nfs, or /mnt/xcelsior-volumes/<volume id>
 
     Returns:
-        True if mounted successfully, False otherwise.
+        True if mounted successfully, False otherwise; ``mount_failure_code``
+        then says why, when the answer was clear.
     """
+    key = os.path.normpath(mount_point)
+    _last_failure.pop(key, None)
     # Mount options (`hard`, long timeo/retrans: I/O blocks and retries through an
     # NFS server reboot instead of returning errors) live in privileged.conf.
     if mount_point.startswith(MANAGED_VOLUME_HOST_DIR + "/"):
@@ -46,12 +49,113 @@ def _mount_nfs(server, path, mount_point):
     try:
         reply = worker_privileged.call("nfs_mount", server=server, export=path, volume_id=volume_id)
     except Exception as e:
+        # The root helper is the host's: not installed, not running, or broken.
         log.warning("NFS mount error: %s", e)
+        _last_failure[key] = HOST_CLIENT
         return False
     if not reply.get("ok"):
         log.warning("NFS mount failed: %s", reply.get("error"))
+        cause = mount_failure_cause(str(reply.get("error") or ""))
+        if cause:
+            _last_failure[key] = cause
         return False
     return True
+
+
+# ── Why a mount failed (agent 2.5.3) ─────────────────────────────────
+# Only what a host caused counts against it. A mount of storage the platform
+# serves can fail on either side, so the failure code the agent reports says
+# which, read from what mount.nfs (through the root helper) answered:
+#
+#   storage_export_refused  the server refused this host, or has no such
+#                           export: the platform's export list or path
+#   storage_unreachable     the server did not answer: the network between
+#                           them, or the platform's server down
+#   host_nfs_client_failed  this host could not mount at all: no NFS client,
+#                           no root helper, or a local error
+#
+# An answer not recognised here keeps the code agents sent before, so it is
+# judged exactly as it was.
+
+EXPORT_REFUSED = "storage_export_refused"
+UNREACHABLE = "storage_unreachable"
+HOST_CLIENT = "host_nfs_client_failed"
+
+#: What each cause tells the renter and the host, after the fixed message.
+CAUSE_TEXT = {
+    EXPORT_REFUSED: "the storage server refused this host",
+    UNREACHABLE: "the storage server could not be reached",
+    HOST_CLIENT: "this host could not mount network storage",
+}
+
+# Matched lower-case, in this order: the server's own refusals first, since
+# "reason given by server: Permission denied" also reads as a local error.
+_REFUSED_SIGNS = ("access denied by server", "reason given by server", "stale file handle")
+_HOST_SIGNS = (
+    "privileged helper not installed",
+    "helper produced no reply",
+    "helper closed the connection",
+    "helper speaks",
+    "bad option",
+    "helper program",
+    "wrong fs type",
+    "unknown filesystem type",
+    "only root",
+    "operation not permitted",
+    "permission denied",
+    "read-only file system",
+    "no space left on device",
+)
+_UNREACHABLE_SIGNS = (
+    "timed out",
+    "connection refused",
+    "no route to host",
+    "network is unreachable",
+    "host is down",
+    "not responding",
+)
+
+_last_failure: dict[str, str] = {}
+
+
+def mount_failure_cause(error: str) -> str:
+    """The cause code for one failed mount's error, or "" when it is not clear."""
+    text = error.lower()
+    for signs, cause in (
+        (_REFUSED_SIGNS, EXPORT_REFUSED),
+        (_HOST_SIGNS, HOST_CLIENT),
+        (_UNREACHABLE_SIGNS, UNREACHABLE),
+    ):
+        if any(sign in text for sign in signs):
+            return cause
+    return ""
+
+
+def mount_failure_code(mount_point: str) -> str:
+    """The cause of the last failed ``_mount_nfs`` at ``mount_point``, or "".
+
+    Reading it forgets it, so a volume that failed once is not remembered for
+    the life of the agent.
+    """
+    return _last_failure.pop(os.path.normpath(mount_point), "")
+
+
+def job_failure_code(causes: list[str], legacy: str) -> str:
+    """One failure code for a job whose mounts failed for ``causes``.
+
+    The host's own fault wins over everything; then a cause not recognised,
+    reported with ``legacy`` as before; then the network; then a refused export.
+    """
+    for cause in (HOST_CLIENT, "", UNREACHABLE, EXPORT_REFUSED):
+        if cause in causes:
+            return cause or legacy
+    return legacy
+
+
+def failure_message(message: str, code: str) -> str:
+    """``message``, with what the cause tells the renter and the host."""
+    text = CAUSE_TEXT.get(code)
+    return f"{message} ({text})" if text else message
 
 
 def _unmount_nfs(mount_point):

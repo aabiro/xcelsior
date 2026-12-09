@@ -97,12 +97,12 @@ def test_upgrade_agent_skip_when_already_at_target(fake_agent_file, monkeypatch)
     target_sha = "a" * 64
     monkeypatch.setattr(worker_agent, "_self_sha256", lambda: target_sha)
     # And min_version <= our VERSION
-    assert worker_agent.VERSION == "2.5.2"
+    assert worker_agent.VERSION == "2.5.3"
     ok = worker_agent._handle_upgrade_agent(
         {
             "url": "https://x/",
             "sha256": target_sha,
-            "min_version": "2.0.0",  # we're at 2.5.2
+            "min_version": "2.0.0",  # we're at 2.5.3
         }
     )
     # Returned True (skipped cleanly) and didn't download anything.
@@ -116,8 +116,8 @@ def test_self_sha256_matches_disk():
     assert worker_agent._self_sha256() == expected
 
 
-def test_version_bumped_to_2_5_2():
-    """Lock: the agent that benchmarks every GPU on its host ships as v2.5.2.
+def test_version_bumped_to_2_5_3():
+    """Lock: the agent that says why a storage mount failed ships as v2.5.3.
 
     2.3.0 sent GPU identity and allocatable VRAM (Phase 0, 2026-11-22). 2.4.0
     added each GPU's outside use to the observation (2026-11-25). 2.4.1 writes a
@@ -163,8 +163,13 @@ def test_version_bumped_to_2_5_2():
     xcelsior-bench 1.3.0, whose sampler reads the card CUDA was given (NVML's
     index 0 can be another card) and which takes a host-wide lock for its PCIe
     copies, so cards sharing lanes are measured one at a time (2026-12-09).
+    2.5.3 says why a mount of the platform's storage failed: the server refused
+    the export, the server could not be reached, or the host could not mount at
+    all. Before it every such failure was the platform's on the ladder and the
+    host's for verification, because the record could not say which side failed;
+    now only the host's own counts. worker_nfs.py changes with it (2026-12-09).
     """
-    assert worker_agent.VERSION == "2.5.2"
+    assert worker_agent.VERSION == "2.5.3"
 
 
 #: The sibling modules as released under this agent version. An upgrade at the
@@ -172,11 +177,11 @@ def test_version_bumped_to_2_5_2():
 #: already at that sha), so a sibling changed under an old version never reaches
 #: a host: 77870bf9 changed worker_image_cache.py alone under 2.4.7.
 SIBLINGS_RELEASED_UNDER = {
-    "version": "2.5.2",
+    "version": "2.5.3",
     "sha256": {
         "security.py": "d30a0854161ccd781e0c8a763955c8085e4e8ede3ca05261dc9d3e204c24c7f3",
         "worker_image_cache.py": "062a3ae504e7193da6221ebfcbc0317a150efe86c9c338f943a3107b8be3b5a9",
-        "worker_nfs.py": "a5b744def6bc7eea05a11b6ef0e8effcfe7c3f1d9540b7573236bd0890b93858",
+        "worker_nfs.py": "4645a694f93c3bb6a2ab942a90ac0b05ee5521d43c0eca0e6f90ebf004bacbee",
         "worker_nvme_cache.py": "4f0bc295ce693b6a0b625e454c87bb2c2a0e4937880ba72c23e21e5288b2c19c",
         "worker_luks_volumes.py": "d717cf4a0386415bcde62ffbb55bacc6be96755ebc7b2da671ac8ad8b766d06b",
         "hardware_isolation.py": "f6e4b207f4d7b642296c338fc5989d399ebfea22e20756995b0a8269aee5d85d",
