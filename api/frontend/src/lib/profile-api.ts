@@ -217,6 +217,8 @@ export interface PublicProfile {
 
 export interface PodGpu {
   gpu_device_id: string;
+  /** The host it is in: a launch on this exact card names it with `gpu_device_id`. */
+  host_id: string;
   model: string;
   vram_gb: number;
   /** The machine it is in, as its owner named it. */
