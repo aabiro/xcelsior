@@ -8,7 +8,13 @@ import { createEventSource, isEventStreamAvailable } from "@/lib/api";
 export type ConnectionStatus = "disconnected" | "connecting" | "connected" | "reconnecting";
 
 export interface UseEventStreamOptions {
-  /** Event types to listen for (e.g. ["job_status", "job_submitted"]). Empty = all. */
+  /**
+   * Event types to listen for (e.g. ["job_status", "job_submitted"]).
+   *
+   * `/api/stream` names every event (`event: job_status`), and a browser hands a
+   * named event only to a listener registered for that name, so these names are
+   * what the hook subscribes to. Empty = only unnamed events.
+   */
   eventTypes?: string[];
   /** Called for each matching event. */
   onEvent?: (eventType: string, data: Record<string, unknown>) => void;
@@ -30,6 +36,8 @@ export function useEventStream(options: UseEventStreamOptions = {}): {
   status: ConnectionStatus;
 } {
   const { enabled = true } = options;
+  // Named listeners are registered at connect time, so a changed list reconnects.
+  const typesKey = (options.eventTypes ?? []).join("\n");
   const cbRef = useRef(options);
   cbRef.current = options;
 
@@ -62,24 +70,32 @@ export function useEventStream(options: UseEventStreamOptions = {}): {
         setStatus("connected");
       };
 
-      es.onmessage = (e) => {
+      const deliver = (eventType: string, e: MessageEvent<string>, named: boolean) => {
         if (unmounted) return;
         if (e.lastEventId) {
           lastEventId = e.lastEventId;
         }
         try {
           const msg = JSON.parse(e.data);
-          const eventType: string = msg.event || msg.type || "message";
-          const data: Record<string, unknown> = msg.data || msg;
+          // A named event's data is the payload itself; an unnamed one carries
+          // its type inside the envelope.
+          const type: string = named ? eventType : msg.event || msg.type || "message";
+          const data: Record<string, unknown> = named ? msg : msg.data || msg;
 
           const filter = cbRef.current.eventTypes;
-          if (filter && filter.length > 0 && !filter.includes(eventType)) return;
+          if (filter && filter.length > 0 && !filter.includes(type)) return;
 
-          cbRef.current.onEvent?.(eventType, data);
+          cbRef.current.onEvent?.(type, data);
         } catch {
           // malformed payload
         }
       };
+
+      es.onmessage = (e) => deliver("message", e, false);
+      for (const type of typesKey ? typesKey.split("\n") : []) {
+        if (type === "message") continue;
+        es.addEventListener(type, (e) => deliver(type, e as MessageEvent<string>, true));
+      }
 
       es.onerror = () => {
         if (unmounted) return;
@@ -115,7 +131,7 @@ export function useEventStream(options: UseEventStreamOptions = {}): {
         es.close();
       }
     };
-  }, [enabled]);
+  }, [enabled, typesKey]);
 
   return { status };
 }
