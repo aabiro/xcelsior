@@ -67,6 +67,13 @@ export interface User {
   billing_customer_id?: string;
   team_can_manage_billing?: boolean;
   team_can_write_instances?: boolean;
+  /** The public handle (`xcelsior.ca/@handle`), null until the account claims one. */
+  username?: string | null;
+  username_changed_at?: string | null;
+  /** When the next rename is allowed; null when it is allowed now. */
+  can_rename_at?: string | null;
+  /** A prefill for an account with no handle (provider login or name); null otherwise. */
+  username_suggestion?: string | null;
 }
 
 /** Minutes of inactivity before showing the warning banner. */

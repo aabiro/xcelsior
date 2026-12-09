@@ -34,7 +34,8 @@ function LoginPageContent() {
   const { t } = useLocale();
   const redirectTarget = normalizeAuthRedirectPath(searchParams.get("redirect"), "/dashboard");
   const oauthErrorCode = searchParams.get("error");
-  const [email, setEmail] = useState("");
+  // An email address or a username: the server tells them apart by the "@".
+  const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
   const [showPw, setShowPw] = useState(false);
   const [error, setError] = useState(() => {
@@ -118,7 +119,7 @@ function LoginPageContent() {
 
   function fillDemoCredentials() {
     if (!demoCreds) return;
-    setEmail(demoCreds.email);
+    setIdentifier(demoCreds.email);
     setPassword(demoCreds.password);
     setError("");
     posthog.capture("demo_account_prefill");
@@ -178,7 +179,7 @@ function LoginPageContent() {
     setError("");
     setLoading(true);
     try {
-      const res = await apiLogin(email, password);
+      const res = await apiLogin(identifier, password);
       if (res.mfa_required) {
         setMfaRequired(true);
         setMfaChallengeId(res.challenge_id || "");
@@ -201,13 +202,18 @@ function LoginPageContent() {
           | undefined;
         if (body?.email_verification_required) {
           setEmailNotVerified(true);
-          setUnverifiedEmail(body.email || email);
+          setUnverifiedEmail(body.email || identifier);
           return;
         }
         if (body?.oauth_account) {
           setError(body.error?.message || "This account uses OAuth. Please sign in with your OAuth provider or use 'Forgot password' to set a password.");
           return;
         }
+      }
+      if (err instanceof ApiError && err.status === 401) {
+        // One answer for an unknown account and a wrong password, by design.
+        setError(t("auth.username.login_failed"));
+        return;
       }
       posthog.captureException(err instanceof Error ? err : new Error(String(err)));
       setError(err instanceof Error ? err.message : "Login failed");
@@ -546,14 +552,19 @@ function LoginPageContent() {
             <form onSubmit={handleLogin} className="site-auth-form">
               {error ? <SiteAuthAlert>{error}</SiteAuthAlert> : null}
               <label htmlFor="email" className="site-field-wrap site-auth-field-wrap">
-                <span className="site-auth-label">{t("auth.email")}</span>
+                <span className="site-auth-label">{t("auth.username.identifier_label")}</span>
+                {/* id stays "email": the synthetic monitor signs in through #email. */}
                 <input
                   id="email"
-                  type="email"
-                  autoComplete="email"
-                  placeholder={t("auth.email_placeholder")}
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
+                  name="username"
+                  type="text"
+                  autoComplete="username"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  placeholder={t("auth.username.identifier_placeholder")}
+                  value={identifier}
+                  onChange={(e) => setIdentifier(e.target.value)}
                   required
                   className="site-field site-auth-field"
                 />

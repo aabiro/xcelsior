@@ -12,11 +12,25 @@ const apiMocks = vi.hoisted(() => ({
   resendVerification: vi.fn(),
   beginBrowserOAuthLogin: vi.fn(),
   normalizeAuthRedirectPath: vi.fn(() => "/dashboard"),
+  checkUsername: vi.fn(),
+  usernameRefusalReason: vi.fn(() => null),
 }));
+
+/** What the server says about a handle, keyed by what was typed. */
+const verdicts: Record<string, { available: boolean; canonical: string; reason: string | null; suggestions: string[] }> = {
+  kestrel: { available: true, canonical: "kestrel", reason: null, suggestions: [] },
+  taken: { available: false, canonical: "taken", reason: "taken", suggestions: ["taken-gpu", "taken42"] },
+  "bad.name": { available: false, canonical: "bad.name", reason: "characters", suggestions: ["bad-name"] },
+  "taken-gpu": { available: true, canonical: "taken-gpu", reason: null, suggestions: [] },
+  "bad-name": { available: true, canonical: "bad-name", reason: null, suggestions: [] },
+};
 
 const authMocks = vi.hoisted(() => ({
   login: vi.fn(),
 }));
+
+/** The availability check waits out a debounce, so give it longer than findBy's default second. */
+const SETTLED = { timeout: 4000 };
 
 const navigationMocks = vi.hoisted(() => ({
   push: vi.fn(),
@@ -55,6 +69,15 @@ const translations: Record<string, string> = {
   "auth.register_agree_prefix": "I agree to the",
   "auth.register_agree_and": "and",
   "auth.register_agree_error": "You must agree to the Terms and Privacy Policy.",
+  "auth.username.label": "Username",
+  "auth.username.placeholder": "your-handle",
+  "auth.username.help": "Lower-case letters and digits, with a single - or _ between them.",
+  "auth.username.checking": "Checking…",
+  "auth.username.available": "Available.",
+  "auth.username.preview": "Your profile",
+  "auth.username.reason_taken": "That username is taken.",
+  "auth.username.reason_characters": "Use lower-case letters and digits, with a single - or _ between them.",
+  "auth.username.suggestions": "Free:",
   "footer.terms": "Terms of Service",
   "footer.privacy": "Privacy Policy",
 };
@@ -100,6 +123,7 @@ describe("RegisterPage password requirements", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     apiMocks.register.mockResolvedValue({ email_verification_required: true });
+    apiMocks.checkUsername.mockImplementation((u: string) => Promise.resolve(verdicts[u]));
   });
 
   it(
@@ -120,6 +144,8 @@ describe("RegisterPage password requirements", () => {
     expect(symbolRequirement).toHaveAttribute("data-satisfied", "false");
     expect(matchRequirement).toHaveAttribute("data-satisfied", "false");
 
+    await user.type(screen.getByLabelText("Username"), "kestrel");
+    await screen.findByText("Available.", {}, SETTLED);
     await user.type(emailInput, "user@example.com");
     await user.type(passwordInput, "StrongPass123?");
 
@@ -169,4 +195,61 @@ describe("RegisterPage legal documents", () => {
     await user.click(screen.getByRole("link", { name: "Privacy Policy" }));
     expect(screen.getByRole("dialog", { name: "Privacy Policy" })).toHaveTextContent("privacy.s1_title");
   });
+});
+
+describe("RegisterPage username availability", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    apiMocks.register.mockResolvedValue({ email_verification_required: true });
+    apiMocks.checkUsername.mockImplementation((u: string) => Promise.resolve(verdicts[u]));
+  });
+
+  async function fillEverythingButTheHandle(user: ReturnType<typeof userEvent.setup>) {
+    await user.type(screen.getByLabelText("Email"), "user@example.com");
+    await user.type(screen.getByLabelText("Password"), "StrongPass123!");
+    await user.type(screen.getByLabelText("Confirm Password"), "StrongPass123!");
+    await user.click(screen.getByRole("checkbox", { name: /agree/i }));
+  }
+
+  it("keeps submit disabled while the handle is taken, and a suggestion fixes it in one click", async () => {
+    const user = userEvent.setup({ delay: null });
+    render(<RegisterPage />);
+    await fillEverythingButTheHandle(user);
+    const submit = screen.getByRole("button", { name: "Create Account" });
+
+    await user.type(screen.getByLabelText("Username"), "taken");
+    expect(await screen.findByText("That username is taken.", {}, SETTLED)).toBeInTheDocument();
+    expect(apiMocks.checkUsername).toHaveBeenLastCalledWith("taken", expect.anything());
+    expect(submit).toBeDisabled();
+
+    await user.click(screen.getByRole("button", { name: "@taken-gpu" }));
+    expect(screen.getByLabelText("Username")).toHaveValue("taken-gpu");
+    expect(await screen.findByText("Available.", {}, SETTLED)).toBeInTheDocument();
+    expect(submit).toBeEnabled();
+
+    await user.click(submit);
+    expect(apiMocks.register).toHaveBeenCalledWith("user@example.com", "StrongPass123!", undefined, "taken-gpu");
+  }, 15000);
+
+  it("says why a malformed handle cannot be used and keeps submit disabled", async () => {
+    const user = userEvent.setup({ delay: null });
+    render(<RegisterPage />);
+    await fillEverythingButTheHandle(user);
+    await user.type(screen.getByLabelText("Username"), "bad.name");
+    expect(
+      await screen.findByText("Use lower-case letters and digits, with a single - or _ between them.", {}, SETTLED),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "@bad-name" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Username")).toHaveAttribute("aria-invalid", "true");
+    expect(screen.getByRole("button", { name: "Create Account" })).toBeDisabled();
+  }, 15000);
+
+  it("shows the profile address once the handle is free", async () => {
+    const user = userEvent.setup({ delay: null });
+    render(<RegisterPage />);
+    await user.type(screen.getByLabelText("Username"), "kestrel");
+    await screen.findByText("Available.", {}, SETTLED);
+    expect(screen.getByText("Your profile")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Create Account" })).toBeDisabled();
+  }, 15000);
 });

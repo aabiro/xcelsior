@@ -35,6 +35,7 @@ import { describePasskeyRegistrationError } from "@/lib/passkeys";
 import { getTeamContext } from "@/lib/team-context";
 import { TeamContextBanner } from "@/components/team/team-context-banner";
 import { ProfileAvatarUpload } from "@/components/user/profile-avatar-upload";
+import { UsernameSettings } from "@/components/profile/UsernameSettings";
 import { AccountTab } from "@/components/settings/account-tab";
 import { HostingTab } from "@/components/settings/hosting-tab";
 import {
@@ -1038,6 +1039,7 @@ function ProfileTab({
                   <Input id="settings-name" value={name} disabled className="opacity-70" />
                 )}
               </div>
+              <UsernameSettings user={user} onUpdated={onAvatarUpdated} />
               <div className="space-y-2">
                 <Label htmlFor="settings-email">{t("dash.settings.email")}</Label>
                 <Input id="settings-email" value={email} disabled className="opacity-60" />

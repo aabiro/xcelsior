@@ -10,7 +10,14 @@ import { Dialog } from "@/components/ui/dialog";
 import { ProviderLogo } from "@/components/ui/provider-logo";
 import { PrivacyContent } from "../privacy/content";
 import { TermsContent } from "../terms/content";
-import { normalizeAuthRedirectPath, oauthInitiate, register as apiRegister, resendVerification } from "@/lib/api";
+import {
+  normalizeAuthRedirectPath,
+  oauthInitiate,
+  register as apiRegister,
+  resendVerification,
+  usernameRefusalReason,
+} from "@/lib/api";
+import { UsernameHint, useUsernameCheck, useUsernameReasonText } from "@/components/profile/username-check";
 import { useAuth } from "@/lib/auth";
 import { useLocale } from "@/lib/locale";
 import { useOAuthProviders } from "@/lib/use-oauth-providers";
@@ -32,6 +39,7 @@ function RegisterPageContent() {
   const redirectTarget = normalizeAuthRedirectPath(searchParams.get("redirect"), "/dashboard");
   const inviteToken = searchParams.get("invite") ?? "";
   const [name, setName] = useState("");
+  const [username, setUsername] = useState("");
   const [email, setEmail] = useState(searchParams.get("email") ?? "");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -47,7 +55,12 @@ function RegisterPageContent() {
   const [resendSuccess, setResendSuccess] = useState(false);
   const passwordValidation = getPasswordValidation(password);
   const matchingPasswords = passwordsMatch(password, confirmPassword);
-  const canSubmit = Boolean(email) && passwordValidation.isValid && matchingPasswords && agreedToTerms;
+  const usernameCheck = useUsernameCheck(username);
+  const usernameReasonText = useUsernameReasonText();
+  // The server decides what a handle may be; submit waits for its yes.
+  const usernameReady = usernameCheck.status === "available";
+  const canSubmit =
+    Boolean(email) && usernameReady && passwordValidation.isValid && matchingPasswords && agreedToTerms;
   const passwordRequirements = [
     { key: "length", label: t("auth.pw_min"), satisfied: passwordValidation.hasValidLength },
     { key: "letter", label: t("auth.pw_rule_letter"), satisfied: passwordValidation.hasLetter },
@@ -75,10 +88,18 @@ function RegisterPageContent() {
       setError(t("auth.register_agree_error"));
       return;
     }
+    if (!usernameReady) {
+      setError(
+        usernameCheck.status === "unavailable"
+          ? usernameReasonText(usernameCheck.result.reason)
+          : t("auth.username.claim_title"),
+      );
+      return;
+    }
     setError("");
     setLoading(true);
     try {
-      const res = await apiRegister(email, password, name || undefined);
+      const res = await apiRegister(email, password, name || undefined, username.trim());
       if (res.email_verification_required) {
         posthog.capture("user_registered", {
           method: "email",
@@ -97,6 +118,12 @@ function RegisterPageContent() {
       });
       await completeBrowserLogin();
     } catch (err) {
+      const reason = usernameRefusalReason(err);
+      if (reason) {
+        // Someone took the handle between the check and the submit.
+        setError(usernameReasonText(reason));
+        return;
+      }
       posthog.captureException(err instanceof Error ? err : new Error(String(err)));
       setError(err instanceof Error ? err.message : "Registration failed");
     } finally {
@@ -208,6 +235,35 @@ function RegisterPageContent() {
               className="site-field site-auth-field"
             />
           </label>
+
+          <div className="site-field-wrap site-auth-field-wrap">
+            <label htmlFor="username" className="site-auth-label">
+              {t("auth.username.label")}
+            </label>
+            <input
+              id="username"
+              name="username"
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
+              required
+              maxLength={64}
+              placeholder={t("auth.username.placeholder")}
+              autoComplete="username"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              aria-describedby="username-hint"
+              aria-invalid={usernameCheck.status === "unavailable"}
+              className="site-field site-auth-field"
+            />
+            {usernameCheck.status === "idle" ? (
+              <p id="username-hint" className="text-xs text-text-muted">
+                {t("auth.username.help")}
+              </p>
+            ) : (
+              <UsernameHint id="username-hint" state={usernameCheck} onPick={setUsername} />
+            )}
+          </div>
 
           <label htmlFor="email" className="site-field-wrap site-auth-field-wrap">
             <span className="site-auth-label">{t("auth.email")}</span>

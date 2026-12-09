@@ -8,7 +8,8 @@ import { useLocale } from "@/lib/locale";
 import { SiteAuthAlert, SiteAuthCard, SiteAuthHeader } from "@/components/marketing/SiteAuthShell";
 
 export default function ForgotPasswordPage() {
-  const [email, setEmail] = useState("");
+  // An email address or a username.
+  const [identifier, setIdentifier] = useState("");
   const [loading, setLoading] = useState(false);
   const [sent, setSent] = useState(false);
   const [error, setError] = useState("");
@@ -19,12 +20,10 @@ export default function ForgotPasswordPage() {
     setError("");
     setLoading(true);
     try {
-      const res = await requestPasswordReset(email);
-      if (res.account_exists === false) {
-        setError(t("auth.forgot_no_account"));
-      } else {
-        setSent(true);
-      }
+      // The answer is the same whether or not an account matched, so the
+      // page says the same thing too.
+      await requestPasswordReset(identifier);
+      setSent(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to send reset email");
     } finally {
@@ -36,7 +35,7 @@ export default function ForgotPasswordPage() {
     <SiteAuthCard>
       {sent ? (
         <div className="site-auth-section site-auth-stack">
-          <SiteAuthHeader title={t("auth.forgot_success_title")} subtitle={t("auth.forgot_success_desc", { email })} />
+          <SiteAuthHeader title={t("auth.forgot_success_title")} subtitle={t("auth.username.forgot_sent")} />
           <div className="site-auth-status-icon" data-tone="success" style={{ margin: "0 auto" }}>
             <CheckCircle className="h-7 w-7" />
           </div>
@@ -47,18 +46,22 @@ export default function ForgotPasswordPage() {
         </div>
       ) : (
         <>
-          <SiteAuthHeader title={t("auth.forgot_title")} subtitle={t("auth.forgot_subtitle")} />
+          <SiteAuthHeader title={t("auth.forgot_title")} subtitle={t("auth.username.forgot_subtitle")} />
           <form onSubmit={handleSubmit} className="site-auth-form site-auth-section">
             {error ? <SiteAuthAlert>{error}</SiteAuthAlert> : null}
             <label htmlFor="email" className="site-field-wrap site-auth-field-wrap">
-              <span className="site-auth-label">{t("auth.forgot_email_label")}</span>
+              <span className="site-auth-label">{t("auth.username.identifier_label")}</span>
               <input
                 id="email"
-                type="email"
-                autoComplete="email"
-                placeholder="you@example.com"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
+                name="username"
+                type="text"
+                autoComplete="username"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
+                placeholder={t("auth.username.identifier_placeholder")}
+                value={identifier}
+                onChange={(e) => setIdentifier(e.target.value)}
                 required
                 className="site-field site-auth-field"
               />
