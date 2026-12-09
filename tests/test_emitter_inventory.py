@@ -31,6 +31,7 @@ _EMITTER_FILES: dict[str, str] = {
     # ── durable / persistence path ────────────────────────────────────
     "workers/scheduler.py": "durable — job lifecycle routes through try_append_lifecycle_outbox; SSE mirrors it",
     "api/routes/instances.py": "durable — instance transitions are persisted via the scheduler outbox; these SSE calls mirror for the UI",
+    "api/routes/messages.py": "durable — a direct message and its read marker are stored before dm.message / dm.read go out through emit_event; a missed live event is recovered when the inbox or thread next loads",
     # ── emitter primitive ─────────────────────────────────────────────
     "api/api.py": "primitive — app-level SSE broadcast wiring",
     # ── process-local, UI-facing (B4.7 residuals to route through outbox) ──
