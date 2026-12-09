@@ -18,6 +18,14 @@ The rules this module serves (the login route applies them):
   copied cookie stops working once its owner signs in again.
 * **A password reset or change removes every other trusted browser** on the
   account; the one that made the change keeps its trust.
+* **Only a browser that has passed the second factor skips it.** A sign-in that
+  passed the account's second factor and trusts (or renews) the browser
+  records when (`second_factor_at`). The password sign-in then issues the
+  session without the challenge; the password is still asked every time. A
+  browser trusted without a second factor (the account had none) has no such
+  time, so it is asked for the code once if the account turns one on.
+* **A change to the second factor or the password ends every skip.** Each
+  trusted browser must pass the code again (`forget_second_factor`).
 
 `label` ("Firefox · Windows") comes from the User-Agent and is only shown to
 the person in Settings > Security.
@@ -105,7 +113,13 @@ def recognise(token: str | None, user_id: str) -> str | None:
     return str(row["id"]) if row else None
 
 
-def remember(user_id: str, *, current_token: str | None, user_agent: str | None) -> tuple[str, str]:
+def remember(
+    user_id: str,
+    *,
+    current_token: str | None,
+    user_agent: str | None,
+    second_factor: bool = False,
+) -> tuple[str, str]:
     """Trust (or renew trust in) this browser for `user_id`.
 
     Returns ``(browser_id, token)``; the caller sets ``token`` as the cookie.
@@ -113,6 +127,10 @@ def remember(user_id: str, *, current_token: str | None, user_agent: str | None)
     token and keeps its id. A token for another account is dropped: this
     browser's one cookie is about to name a different account, so that row
     could never be presented again.
+
+    ``second_factor`` says this sign-in passed the account's second factor, so
+    the browser may skip it from now on. Without it a renewed row keeps
+    whatever it had earned and a new row has earned nothing.
     """
     token = secrets.token_urlsafe(TOKEN_BYTES)
     label = label_from_user_agent(user_agent)
@@ -121,19 +139,60 @@ def remember(user_id: str, *, current_token: str | None, user_agent: str | None)
             old = _hash(str(current_token))
             row = conn.execute(
                 "UPDATE trusted_browsers "
-                "SET token_hash = %s, label = %s, last_used_at = clock_timestamp() "
+                "SET token_hash = %s, label = %s, last_used_at = clock_timestamp(), "
+                "second_factor_at = CASE WHEN %s THEN clock_timestamp() "
+                "ELSE second_factor_at END "
                 "WHERE token_hash = %s AND user_id = %s RETURNING id",
-                (_hash(token), label, old, str(user_id)),
+                (_hash(token), label, bool(second_factor), old, str(user_id)),
             ).fetchone()
             if row:
                 return str(row["id"]), token
             conn.execute("DELETE FROM trusted_browsers WHERE token_hash = %s", (old,))
         row = conn.execute(
-            "INSERT INTO trusted_browsers (user_id, token_hash, label) "
-            "VALUES (%s, %s, %s) RETURNING id",
-            (str(user_id), _hash(token), label),
+            "INSERT INTO trusted_browsers (user_id, token_hash, label, second_factor_at) "
+            "VALUES (%s, %s, %s, CASE WHEN %s THEN clock_timestamp() END) RETURNING id",
+            (str(user_id), _hash(token), label, bool(second_factor)),
         ).fetchone()
     return str(row["id"]), token
+
+
+def passed_second_factor(browser_id: str | None, user_id: str) -> bool:
+    """True when this trusted browser of `user_id` may skip the second factor.
+
+    That is, a sign-in from it passed the second factor and neither the second
+    factor nor the password has changed since.
+    """
+    if not browser_id or not user_id:
+        return False
+    try:
+        uuid.UUID(str(browser_id))
+    except ValueError:
+        return False
+    with _auth_connection() as conn:
+        row = conn.execute(
+            "SELECT 1 FROM trusted_browsers "
+            "WHERE id = %s AND user_id = %s AND second_factor_at IS NOT NULL",
+            (str(browser_id), str(user_id)),
+        ).fetchone()
+    return row is not None
+
+
+def forget_second_factor(user_id: str) -> int:
+    """Every trusted browser on the account must pass the second factor again.
+
+    Called when the account's second factor or password changes. The browsers
+    stay trusted (their own attempt counters, their place in the list); only
+    the skip ends.
+    """
+    if not user_id:
+        return 0
+    with _auth_connection() as conn:
+        cur = conn.execute(
+            "UPDATE trusted_browsers SET second_factor_at = NULL "
+            "WHERE user_id = %s AND second_factor_at IS NOT NULL",
+            (str(user_id),),
+        )
+        return int(cur.rowcount or 0)
 
 
 def forget(token: str | None, user_id: str) -> bool:

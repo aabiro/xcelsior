@@ -98,7 +98,18 @@ since spent on other content. The companion anticipated this and instructs
 the implementer to inspect the real head and renumber (§14, §22.10). This
 table is that renumbering, recorded once so no future work guesses.
 
-**Repository head: `188_provider_intro_windows.py`.**
+**Repository head: `189_trusted_browser_second_factor.py`.**
+
+189 adds `trusted_browsers.second_factor_at`: when a sign-in from that browser
+passed the account's second factor and trusted or renewed it. A password or
+OAuth sign-in with that account's cookie (box still ticked) skips the second
+factor only when it is set; the password (or the provider) is still asked
+every time. Existing rows, and browsers trusted on an account with no second
+factor, stay NULL and are asked for the code once. Any change to the
+account's second factor, and any new password, sets it back to NULL on all
+the account's browsers. One idempotent unit through `lock_safe`; downgrade
+drops the column. Runtime floor 189: every sign-in on an account with a
+second factor reads it.
 
 188 stores the new provider's 0% platform-fee window as a fact:
 `provider_intro_windows`, one row per account, written once at its first

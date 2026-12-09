@@ -31,6 +31,7 @@ from scheduler import (
 from db import MfaStore, UserStore
 from oauth_service import issue_user_tokens
 import base64 as _b64
+import trusted_browsers
 
 router = APIRouter()
 
@@ -123,13 +124,32 @@ def _complete_mfa_login(
     _set_session_cookies(resp, token_bundle)
     _clear_mfa_challenge_cookie(resp)
     # The sign-in page's "Trust this browser" box, kept on the login challenge
-    # by the password and OAuth steps that started this sign-in.
+    # by the password and OAuth steps that started this sign-in. This sign-in
+    # passed the second factor, so a browser it trusts skips it from now on.
     try:
         trust = json.loads(challenge.get("challenge_data") or "{}").get("trust_browser") is True
     except (TypeError, ValueError, AttributeError):
         trust = False
-    _apply_browser_trust(resp, request, str(user.get("user_id") or ""), trust)
+    _apply_browser_trust(resp, request, str(user.get("user_id") or ""), trust, second_factor=True)
     return resp
+
+
+# ── Helper: _second_factor_changed ──
+
+
+def _second_factor_changed(user: dict) -> None:
+    """The account's second factor is about to change: every trusted browser
+    must pass it again before it skips it.
+
+    Called after the request is validated and before the write, so a failure
+    here leaves the factor unchanged, and a failed write costs only one more
+    prompt for the code.
+    """
+    user_id = str(user.get("user_id") or "")
+    if not user_id:
+        stored = UserStore.get_user(user["email"]) or {}
+        user_id = str(stored.get("user_id") or "")
+    trusted_browsers.forget_second_factor(user_id)
 
 
 # ── Helper: _refresh_mfa_enabled ──
@@ -287,6 +307,8 @@ def api_mfa_totp_verify(request: Request, req: TotpVerifyRequest):
     # Enable the method
     from db import auth_connection
 
+    if not totp_method.get("enabled"):
+        _second_factor_changed(user)
     with auth_connection() as conn:
         conn.execute("UPDATE mfa_methods SET enabled = 1 WHERE id = %s", (totp_method["id"],))
 
@@ -352,6 +374,7 @@ def api_mfa_totp_disable(request: Request):
 
     _require_scope(user, "mfa:write")
     _require_human_to_weaken_mfa(user)
+    _second_factor_changed(user)
     MfaStore.delete_methods_by_type(user["email"], "totp")
     _refresh_mfa_enabled(user["email"])
     return {"ok": True, "message": "TOTP disabled"}
@@ -437,6 +460,7 @@ def api_mfa_sms_verify(request: Request, req: SmsVerifyRequest):
 
     MfaStore.delete_challenge(sms_challenge_id)
 
+    _second_factor_changed(user)
     MfaStore.create_method(
         {
             "email": user["email"],
@@ -473,6 +497,7 @@ def api_mfa_sms_disable(request: Request):
 
     _require_scope(user, "mfa:write")
     _require_human_to_weaken_mfa(user)
+    _second_factor_changed(user)
     MfaStore.delete_methods_by_type(user["email"], "sms")
     _refresh_mfa_enabled(user["email"])
     return {"ok": True, "message": "SMS MFA disabled"}
@@ -671,6 +696,7 @@ def api_mfa_passkey_register_complete(req: PasskeyRegisterCompleteRequest, reque
             "This passkey is already added to your account. Use it to sign in or add a different device.",
         )
 
+    _second_factor_changed(user)
     method_id = MfaStore.create_method(
         {
             "email": user["email"],
@@ -724,6 +750,7 @@ def api_mfa_passkey_delete(req: PasskeyDeleteRequest, request: Request):
     if not method or method["email"] != user["email"] or method["method_type"] != "passkey":
         raise HTTPException(404, "Passkey not found")
 
+    _second_factor_changed(user)
     MfaStore.delete_method(req.method_id, user["email"])
     _refresh_mfa_enabled(user["email"])
     return {"ok": True, "message": "Passkey removed"}
@@ -1014,6 +1041,7 @@ def api_mfa_regenerate_backup_codes(request: Request):
 
     codes = _generate_backup_codes()
     code_hashes = [_hash_backup_code(c) for c in codes]
+    _second_factor_changed(user)
     MfaStore.create_backup_codes(user["email"], code_hashes)
 
     return {"ok": True, "backup_codes": codes}
@@ -1031,6 +1059,7 @@ def api_mfa_disable_all(request: Request):
     _require_human_to_weaken_mfa(user)
     from db import auth_connection
 
+    _second_factor_changed(user)
     with auth_connection() as conn:
         conn.execute(
             "DELETE FROM mfa_methods WHERE user_id = (SELECT user_id FROM users WHERE email = %s)",

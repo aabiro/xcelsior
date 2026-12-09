@@ -1561,13 +1561,23 @@ def _presented_trusted_browser(request: Request | None) -> str | None:
     return request.cookies.get(trusted_browsers.COOKIE_NAME) or None
 
 
-def _apply_browser_trust(response, request: Request | None, user_id: str, trust: bool):
+def _apply_browser_trust(
+    response,
+    request: Request | None,
+    user_id: str,
+    trust: bool,
+    *,
+    second_factor: bool = False,
+):
     """After a successful sign-in: trust or renew this browser, or stop trusting it.
 
     Ticked, the browser gets a fresh token (its row keeps its id) and a cookie
     good for `trusted_browsers.COOKIE_MAX_AGE`, so every sign-in renews it.
     Unticked, no cookie is set, and a cookie this browser held for this
     account is removed with its row: the person said not to trust it.
+
+    `second_factor` is True only when this sign-in passed the account's second
+    factor: a browser trusted by it skips the second factor from then on.
     """
     import trusted_browsers
 
@@ -1578,7 +1588,10 @@ def _apply_browser_trust(response, request: Request | None, user_id: str, trust:
         if trust:
             user_agent = request.headers.get("user-agent") if request is not None else None
             _browser_id, token = trusted_browsers.remember(
-                user_id, current_token=presented, user_agent=user_agent
+                user_id,
+                current_token=presented,
+                user_agent=user_agent,
+                second_factor=second_factor,
             )
             _base = os.environ.get("XCELSIOR_BASE_URL", "https://xcelsior.ca")
             response.set_cookie(
