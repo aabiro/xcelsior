@@ -3,7 +3,8 @@
 /**
  * The partner hero: the facility card (signature of weeks served, the pod
  * emblem, its showcase badges and fleet) and, beside it, who the partner is,
- * whether it is protected and online, and six figures from what its hosts did.
+ * whether it is protected and online, its path to core, and six figures from
+ * what its hosts did. "Core" is said only while the partner is on core.
  */
 import { useId, useState } from "react";
 import Link from "next/link";
@@ -19,6 +20,7 @@ import { fmtMonthDay, fmtMonthYear, fmtNumber, lg, useCountUp, useReducedMotion,
 import { useProfileRecord } from "../record/useProfileRecord";
 import { usePlace } from "../AboutSection";
 import type { Fleet } from "./fleet";
+import { PartnerPath, isOnCore, reachedAt } from "./PartnerPath";
 
 /** The design's seal: a ten-point scalloped rosette. */
 const SEAL = (() => {
@@ -107,6 +109,9 @@ export function PartnerHero({ profile, pod, fleet, onLaunch }: { profile: Public
   const [starring, setStarring] = useState(false);
 
   const obs = profile.partner?.observed ?? null;
+  const onCore = isOnCore(profile.partner);
+  const listedAt = reachedAt(profile.partner, "listed");
+  const coreTag = t("profile.partner.path_core");
   const stats = profile.stats;
   const isOwner = profile.is_owner;
 
@@ -193,7 +198,9 @@ export function PartnerHero({ profile, pod, fleet, onLaunch }: { profile: Public
           key: "free",
           v: fmtNumber(fleet.counts.free, locale),
           k: t("profile.partner.st_available"),
-          q: t(fleet.counts.machines === 1 ? "profile.partner.q_machines_one" : "profile.partner.q_machines", { n: fmtNumber(fleet.counts.machines, locale) }),
+          q: onCore
+            ? t("profile.partner.q_on_core")
+            : t(fleet.counts.machines === 1 ? "profile.partner.q_machines_one" : "profile.partner.q_machines", { n: fmtNumber(fleet.counts.machines, locale) }),
           g: lg("#6ee7b7", "#38dbff"),
           line: "#34d399",
           qc: "var(--pg-green)",
@@ -285,7 +292,10 @@ export function PartnerHero({ profile, pod, fleet, onLaunch }: { profile: Public
                   <span className="pgx-clip pgx-pt-pod">{t("profile.partner.pod")}</span>
                   <span className="pgx-mono pgx-pt-ent">{t("profile.partner.enterprise").toUpperCase()}</span>
                 </div>
-                <div className="pgx-mono pgx-pt-handle">@{profile.handle}</div>
+                <div className="pgx-mono pgx-pt-handle">
+                  @{profile.handle}
+                  {onCore ? ` · ${coreTag}` : null}
+                </div>
               </div>
               <div style={{ display: "flex", alignItems: "flex-end", justifyContent: "space-between", gap: 12 }}>
                 <div style={{ display: "flex", gap: 8 }}>
@@ -313,6 +323,11 @@ export function PartnerHero({ profile, pod, fleet, onLaunch }: { profile: Public
         <div className="pgx-pt-tierline">
           <PodEmblem size={30} uid={`${uid}b`} small />
           <span className="pgx-clip pgx-pt-tier">{t("profile.partner.tier_line").toUpperCase()}</span>
+          {onCore ? (
+            <span className="pgx-mono pgx-pt-core" data-testid="partner-core">
+              · {coreTag}
+            </span>
+          ) : null}
           {shield ? (
             <a href="#protection" className={`pgx-shchip pgx-tipw${shield.due ? " is-due" : ""}`} data-testid="partner-shield">
               {shield.due ? <ShieldAlert size={13} strokeWidth={2.2} aria-hidden="true" /> : <ShieldCheck size={13} strokeWidth={2.2} aria-hidden="true" />}
@@ -351,9 +366,10 @@ export function PartnerHero({ profile, pod, fleet, onLaunch }: { profile: Public
             </span>
           ) : null}
           {place ? <span>{place}</span> : null}
-          <span>{t("profile.partner.since", { date: fmtMonthYear(profile.facts.joined_at, locale) })}</span>
+          {listedAt ? <span>{t("profile.partner.since", { date: fmtMonthYear(listedAt, locale) })}</span> : null}
         </div>
         {profile.tagline ? <p className="pgx-pt-tagline">{profile.tagline}</p> : null}
+        {profile.partner ? <PartnerPath partner={profile.partner} /> : null}
 
         <div className="pgx-pt-actions">
           {isOwner ? (
