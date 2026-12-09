@@ -39,9 +39,37 @@ def test_only_a_dropped_job_is_a_demoting_fault_class():
 
 
 @pytest.mark.parametrize("code", sorted(HOST_FAULT_CODES))
-def test_every_host_fault_code_is_a_drop_except_a_missing_gpu(code):
-    expected = "host_hardware" if code == "host_gpu_unavailable" else "host_dropped"
+def test_every_host_fault_code_is_a_drop_except_a_missing_gpu_and_the_platform_s_storage(code):
+    expected = {
+        "host_gpu_unavailable": "host_hardware",
+        "host_nfs_mount_failed": "platform",
+    }.get(code, "host_dropped")
     assert ladder.fault_class(f"{code}: something went wrong") == expected
+
+
+@pytest.mark.parametrize(
+    ("reason", "expected"),
+    [
+        # Mounting the platform's NFS server, under its export allow-list.
+        ("host_nfs_mount_failed: required NFS mount failed", "platform"),
+        ("host_volume_mount_failed: required volume mount failed: vol-1, vol-2", "platform"),
+        # An older agent sent container_failed with the same fixed message.
+        ("container_failed: required NFS mount failed", "platform"),
+        ("container_failed: required volume mount failed: vol-1", "platform"),
+        # The host's own encrypted volume and model cache are on the host.
+        (
+            "host_volume_mount_failed: required encrypted volume attach failed: vol-1",
+            "host_dropped",
+        ),
+        (
+            "host_volume_mount_failed: the model cache could not be made on this host",
+            "host_dropped",
+        ),
+    ],
+)
+def test_a_failed_mount_of_the_platform_s_storage_is_not_a_drop(reason, expected):
+    assert ladder.fault_class(reason) == expected
+    assert (expected in ladder.DEMOTING_FAULT_CLASSES) is (expected == "host_dropped")
 
 
 def test_the_worker_s_gpu_message_without_a_code_is_hardware():
