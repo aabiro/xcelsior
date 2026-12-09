@@ -176,6 +176,9 @@ export interface PartnerSection {
 export interface PublicProfile {
   handle: string;
   kind: ProfileKind;
+  /** The number on the card: "0007" for a host (first admission, founding cohort first),
+   *  "P-003" for a partner (order its profile was created), null for anyone who never hosted. */
+  card_number: string | null;
   display_name: string;
   avatar_url: string | null;
   is_public: boolean;
@@ -302,8 +305,9 @@ export interface ActivityItem {
 }
 
 export interface ProfileRecord {
-  /** One entry per UTC day, oldest first, ending today: hours served, or paused. */
-  days: { day: string; hours: number; paused: boolean }[];
+  /** One entry per UTC day, oldest first, ending today: hours served, or paused, and that
+   *  day's uptime across the account's hosts (null when nothing was observed: a gap). */
+  days: { day: string; hours: number; paused: boolean; uptime_pct: number | null }[];
   /** Hours served per calendar month since the host started, oldest first. */
   months: { month: string; hours: number }[];
   /** Ended jobs by length. Job contents are never recorded. */

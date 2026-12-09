@@ -90,14 +90,32 @@ def founding_cohort(cur: Any, *, fresh: bool = False) -> dict[str, float]:
 
 
 def clear_cache() -> None:
-    global _cohort_cache
+    global _cohort_cache, _numbers_cache
     _cohort_cache = None
+    _numbers_cache = None
+
+
+def _outside_accounts(cur: Any, user_ids: Any) -> set[str]:
+    """The accounts among *user_ids* that are neither Xcelsior's own nor synthetic."""
+    from provider_payouts import _platform_account
+    from synthetic_accounts import is_synthetic_user
+
+    if not user_ids:
+        return set()
+    cur.execute(
+        """SELECT user_id, email, role, is_admin, email_verified, preferences
+             FROM users WHERE user_id = ANY(%s)""",
+        (sorted(user_ids),),
+    )
+    return {
+        str(r["user_id"])
+        for r in cur.fetchall()
+        if not _platform_account(dict(r)) and not is_synthetic_user(dict(r))
+    }
 
 
 def _founding_cohort(cur: Any) -> dict[str, float]:
-    from provider_payouts import _platform_account
     from release_facts import FOUNDING_COHORT_SIZE
-    from synthetic_accounts import is_synthetic_user
     from track_record import first_admissions
 
     admitted = first_admissions(cur)
@@ -106,16 +124,7 @@ def _founding_cohort(cur: Any) -> dict[str, float]:
     holders = {str(r["user_id"]): float(r["at"]) for r in cur.fetchall()}
     if not admitted and not holders:
         return holders
-    cur.execute(
-        """SELECT user_id, email, role, is_admin, email_verified, preferences
-             FROM users WHERE user_id = ANY(%s)""",
-        (sorted(admitted),),
-    )
-    outside = {
-        str(r["user_id"])
-        for r in cur.fetchall()
-        if not _platform_account(dict(r)) and not is_synthetic_user(dict(r))
-    }
+    outside = _outside_accounts(cur, admitted)
     cohort = dict(holders)
     for user_id, at in sorted(admitted.items(), key=lambda kv: (kv[1], kv[0])):
         if len(cohort) >= FOUNDING_COHORT_SIZE:
@@ -127,6 +136,38 @@ def _founding_cohort(cur: Any) -> dict[str, float]:
 
 def is_founding(cur: Any, user_id: str) -> bool:
     return bool(user_id) and user_id in founding_cohort(cur)
+
+
+# ── Card numbers ─────────────────────────────────────────────────────
+
+_numbers_cache: tuple[float, dict[str, int]] | None = None
+
+
+def host_numbers(cur: Any, *, fresh: bool = False) -> dict[str, int]:
+    """user_id -> the account's number on its card (``N° 0007``), from 1.
+
+    Outside host accounts in the order they were first admitted, with the
+    founding cohort first in its own order, so the first
+    ``FOUNDING_COHORT_SIZE`` numbers are the Founding badge. Xcelsior's own and
+    synthetic accounts, and accounts that never had a host admitted, have no
+    number. Shares the cohort's short cache.
+    """
+    global _numbers_cache
+    hit = _numbers_cache
+    if not fresh and hit is not None and time.time() - hit[0] < COHORT_CACHE_SECONDS:
+        return hit[1]
+    from track_record import first_admissions
+
+    cohort = founding_cohort(cur, fresh=fresh)
+    admitted = first_admissions(cur)
+    outside = _outside_accounts(cur, admitted)
+    order = sorted(cohort, key=lambda uid: (cohort[uid], uid))
+    order += sorted(
+        (uid for uid in outside if uid not in cohort), key=lambda uid: (admitted[uid], uid)
+    )
+    numbers = {uid: n for n, uid in enumerate(order, start=1)}
+    _numbers_cache = (time.time(), numbers)
+    return numbers
 
 
 # ── Earned moments from the record ───────────────────────────────────

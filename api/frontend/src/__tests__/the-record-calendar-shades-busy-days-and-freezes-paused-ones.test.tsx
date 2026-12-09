@@ -23,6 +23,7 @@ function record(): ProfileRecord {
     day: day(i),
     hours: hours[i % hours.length],
     paused: i >= 40 && i < 43,
+    uptime_pct: null,
   }));
   return { days, months: [], job_lengths: { under_1h: 0, h1_to_8: 0, h8_to_24: 0, multi_day: 0 } };
 }
@@ -38,8 +39,8 @@ describe("the record calendar", () => {
 
   it("stretches the scale to the busiest day when a host serves more than 24 hours a day", () => {
     const cells = calendarCells([
-      { day: "2026-04-01", hours: 96, paused: false },
-      { day: "2026-04-02", hours: 24, paused: false },
+      { day: "2026-04-01", hours: 96, paused: false, uptime_pct: null },
+      { day: "2026-04-02", hours: 24, paused: false, uptime_pct: null },
     ]);
     const tail = cells.slice(-2);
     expect(tail.map((c) => c.level)).toEqual([4, 1]);

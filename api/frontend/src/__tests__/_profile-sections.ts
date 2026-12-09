@@ -22,6 +22,7 @@ export function makeProfile(overrides: Partial<PublicProfile> = {}): PublicProfi
   return {
     handle: "tester",
     kind: "member",
+    card_number: null,
     display_name: "Test Host",
     avatar_url: null,
     is_public: true,

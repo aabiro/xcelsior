@@ -280,8 +280,10 @@ def invalidate(user_id: str) -> None:
 
 
 def clear_cache() -> None:
+    global _partner_numbers_cache
     with _CACHE_LOCK:
         _CACHE.clear()
+    _partner_numbers_cache = None
 
 
 # ── Reading people ────────────────────────────────────────────────────
@@ -463,6 +465,38 @@ def _partner_section(cur: Any, user: dict, stats: dict | None, facts: dict, host
     return {"declared": declared, "observed": observed, "team": team}
 
 
+_partner_numbers_cache: tuple[float, dict[str, int]] | None = None
+
+
+def partner_numbers(cur: Any, *, fresh: bool = False) -> dict[str, int]:
+    """user_id -> a partner's number (``N° P-003``): the order its profile was created."""
+    global _partner_numbers_cache
+    hit = _partner_numbers_cache
+    if not fresh and hit is not None and time.time() - hit[0] < CACHE_TTL_SEC:
+        return hit[1]
+    cur.execute(
+        "SELECT user_id FROM user_profiles WHERE kind = 'partner' ORDER BY created_at, user_id"
+    )
+    numbers = {str(r["user_id"]): n for n, r in enumerate(cur.fetchall(), start=1)}
+    _partner_numbers_cache = (time.time(), numbers)
+    return numbers
+
+
+def card_number(cur: Any, user_id: str, kind: str) -> str | None:
+    """The number printed on the card: ``P-003`` for a partner, ``0007`` for a host.
+
+    A host's comes from ``badges.host_numbers`` (first admission, founding
+    cohort first). An account that never had a host admitted has none.
+    """
+    if kind == "partner":
+        n = partner_numbers(cur).get(user_id)
+        return f"P-{n:03d}" if n else None
+    from badges import host_numbers
+
+    n = host_numbers(cur).get(user_id)
+    return f"{n:04d}" if n else None
+
+
 def _compose(cur: Any, user: dict, prof: dict | None) -> dict:
     """The viewer-independent profile, with the owner-only figures still in it."""
     tr = _track_record()
@@ -505,6 +539,7 @@ def _compose(cur: Any, user: dict, prof: dict | None) -> dict:
     payload = {
         "handle": handle,
         "kind": row.get("kind") or "member",
+        "card_number": card_number(cur, uid, str(row.get("kind") or "member")),
         "display_name": display_name(user),
         "avatar_url": avatar_path(handle, avatars.get(uid)) if handle else None,
         "is_public": bool(row.get("is_public")),
@@ -671,9 +706,33 @@ def public_profile(cur: Any, raw_handle: str, viewer: dict | None) -> dict:
     return for_viewer(cur, _target(cur, raw_handle, viewer), viewer)
 
 
+def daily_uptime_pct(observed: int, down: int) -> float | None:
+    """One day's uptime: the observed time not down. None when nothing was observed."""
+    if observed <= 0:
+        return None
+    up = observed - min(max(down, 0), observed)
+    return round(100 * up / observed, 2)
+
+
+def with_daily_uptime(record: dict, days: Any) -> dict:
+    """Each calendar day of *record* with ``uptime_pct`` from that day's facts.
+
+    *days* are the account's ``host_daily_facts`` totals across its hosts
+    (``track_record.history().days``). A day with no observation is a gap
+    (None), never 0 or 100.
+    """
+    facts = {str(d.day.isoformat()): d for d in days}
+    for entry in record.get("days", []):
+        d = facts.get(str(entry.get("day")))
+        entry["uptime_pct"] = daily_uptime_pct(d.observed, d.down) if d is not None else None
+    return record
+
+
 def profile_record(cur: Any, raw_handle: str, viewer: dict | None) -> dict:
     entry = _target(cur, raw_handle, viewer)
-    return _track_record().profile_record(cur, entry["user"])
+    tr = _track_record()
+    record = tr.profile_record(cur, entry["user"])
+    return with_daily_uptime(record, getattr(tr.history(cur, entry["user"]), "days", []))
 
 
 # ── My profile ────────────────────────────────────────────────────────
@@ -1435,6 +1494,7 @@ def set_partner_facts(cur: Any, me: dict, facts: list[dict]) -> dict:
 
 def set_kind(cur: Any, user_id: str, kind: str) -> tuple[str | None, str]:
     """Make an account a member or a partner (admin only). Returns (before, after)."""
+    global _partner_numbers_cache
     if kind not in KINDS:
         raise ProfileError(422, "invalid_kind", "A profile is a member or a partner")
     if not user_by_id(cur, user_id):
@@ -1447,5 +1507,6 @@ def set_kind(cur: Any, user_id: str, kind: str) -> tuple[str | None, str]:
         """,
         {"u": user_id, "k": kind},
     )
+    _partner_numbers_cache = None
     invalidate(user_id)
     return (str(before["kind"]) if before else None), kind

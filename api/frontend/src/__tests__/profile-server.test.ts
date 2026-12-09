@@ -26,6 +26,7 @@ function profile(over: Partial<PublicProfile> = {}): PublicProfile {
   return {
     handle: "kestrel",
     kind: "member",
+    card_number: null,
     display_name: "Kestrel",
     avatar_url: null,
     is_public: true,
