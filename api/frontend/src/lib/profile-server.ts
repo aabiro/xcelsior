@@ -2,9 +2,9 @@
  * Server-side reads of public profiles (`GET /api/profiles/{handle}`) and what
  * the page's head is built from: title, description, robots, JSON-LD.
  *
- * The page read forwards the visitor's cookie, so the owner sees their own
- * private profile and every viewer gets their own `viewer` block; that read is
- * never cached. Reads made for everyone (the share card, the sitemap) carry no
+ * A signed-in visitor's page read forwards their cookie, so the owner sees
+ * their own private profile and every viewer gets their own `viewer` block;
+ * that read is never cached. A signed-out read is shared for 30 seconds. Reads made for everyone (the share card, the sitemap) carry no
  * cookie and are cached briefly. A failed read is reported as such, never as
  * "no profile".
  */
@@ -92,10 +92,25 @@ export async function fetchProfile(
   }
 }
 
+/**
+ * A signed-out visitor's read is the same for everyone, and the page server
+ * reaches the API from one address, so every such read would share one
+ * rate-limit bucket. Signed-out reads are therefore shared for this long; the
+ * presence line on them is at most this stale.
+ */
+export const ANONYMOUS_PROFILE_REVALIDATE_SECONDS = 30;
+
+/** Whether a Cookie header carries the session the API reads a viewer from. */
+export function hasSessionCookie(cookie: string | null | undefined): boolean {
+  return /(?:^|;\s*)xcelsior_session=[^;\s]/.test(cookie ?? "");
+}
+
 /** The page's read, as the visitor: once per request, shared by the page and its metadata. */
 export const readProfileForRequest = cache(async (handle: string): Promise<ProfileRead> => {
   const jar = await headers();
-  return fetchProfile(handle, { cookie: jar.get("cookie") });
+  const cookie = jar.get("cookie");
+  if (hasSessionCookie(cookie)) return fetchProfile(handle, { cookie });
+  return fetchProfile(handle, { revalidate: ANONYMOUS_PROFILE_REVALIDATE_SECONDS });
 });
 
 /** The months hosted, for the card's signature; empty when the read fails. */
