@@ -3,11 +3,12 @@
 /**
  * @example
  *     {
- *         email: "email",
  *         password: "password"
  *     }
  */
 export interface LoginRequest {
-    email: string;
+    identifier?: string;
+    email?: string;
     password: string;
+    trust_browser?: boolean;
 }

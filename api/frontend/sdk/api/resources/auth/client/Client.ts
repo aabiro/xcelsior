@@ -277,10 +277,23 @@ export class AuthClient {
     }
 
     /**
-     * Authenticate with email and password.
+     * Authenticate with an email address or a username, and a password.
      *
      * Returns a Bearer token valid for 30 days.
      * If MFA is enabled, returns mfa_required=True with a challenge_id instead.
+     *
+     * An unknown identifier, a wrong password and an account that has had too
+     * many attempts all answer the same 401 after the same PBKDF2 work, so the
+     * answer does not say whether an account exists. Attempts are limited per
+     * address (`_check_auth_rate_limit`) and per account (`_take_login_attempt`).
+     *
+     * A browser the person trusts (`trusted_browsers`, OWASP "device cookies")
+     * is counted on its own instead: a failure carrying that account's
+     * trusted-browser cookie counts against that browser, with the same limit
+     * and window, and the account-wide count never refuses it. So a stranger
+     * who uses up the account's attempts does not lock its owner out, and the
+     * owner's success does not hand the stranger a fresh allowance. A cookie for
+     * another account, or one that matches nothing, is no cookie.
      *
      * @param {XcelsiorApi.LoginRequest} request
      * @param {AuthClient.RequestOptions} requestOptions - Request-specific configuration.
@@ -289,7 +302,6 @@ export class AuthClient {
      *
      * @example
      *     await client.auth.login({
-     *         email: "email",
      *         password: "password"
      *     })
      */

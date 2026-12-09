@@ -5761,6 +5761,11 @@
             "maxLength": 128,
             "minLength": 8,
             "title": "Password"
+          },
+          "trust_browser": {
+            "type": "boolean",
+            "title": "Trust Browser",
+            "default": false
           }
         },
         "type": "object",
@@ -6968,6 +6973,12 @@
             "type": "string",
             "title": "Country",
             "default": "CA"
+          },
+          "owner_user_id": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Owner User Id",
+            "description": "The account that owns the host"
           }
         },
         "type": "object",
@@ -6975,7 +6986,8 @@
           "host_id",
           "ip",
           "gpu_model",
-          "vram_gb"
+          "vram_gb",
+          "owner_user_id"
         ],
         "title": "PoolHost"
       },
@@ -7552,6 +7564,30 @@
           "email"
         ],
         "title": "ProviderRegisterRequest"
+      },
+      "RackBody": {
+        "properties": {
+          "bays": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array",
+            "maxItems": 8,
+            "title": "Bays"
+          }
+        },
+        "type": "object",
+        "required": [
+          "bays"
+        ],
+        "title": "RackBody"
       },
       "ReasonRequest": {
         "properties": {
@@ -8798,6 +8834,11 @@
             "type": "string",
             "title": "Redirect",
             "default": "/dashboard"
+          },
+          "trust_browser": {
+            "type": "boolean",
+            "title": "Trust Browser",
+            "default": false
           }
         },
         "type": "object",

@@ -12,4 +12,5 @@ export interface RegisterRequest {
     password: string;
     name?: string;
     role?: string;
+    username?: string | null;
 }
