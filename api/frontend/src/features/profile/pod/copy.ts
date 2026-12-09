@@ -64,6 +64,7 @@ const TONE: Record<ActivityKind, Tone> = {
   verifying: "verify",
   verified: "idle",
   host_using: "host",
+  host_done: "idle",
   paused: "paused",
   resumed: "idle",
   racked: "move",
@@ -97,6 +98,8 @@ export function activityText(t: Translate, item: ActivityItem, opts: { isOwner: 
         : t("profile.pod.feed.finished_plain");
     case "online_again":
       return span ? tf(t, "profile.pod.feed.online_again", { span }) : t("profile.pod.feed.online_again_plain");
+    case "host_done":
+      return span ? tf(t, "profile.pod.feed.host_done", { span }) : t("profile.pod.feed.host_done_plain");
     case "paused":
       return t(opts.isOwner ? "profile.pod.feed.paused_owner" : "profile.pod.feed.paused");
     case "racked":
