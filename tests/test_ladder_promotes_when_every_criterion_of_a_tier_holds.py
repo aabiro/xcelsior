@@ -111,7 +111,8 @@ def test_evaluation_writes_the_admission_then_the_promotion_with_its_facts(world
     assert float(rows[0]["at"]) == pytest.approx(world.now - world.now % DAY - 45 * DAY, abs=1)
     assert float(rows[1]["at"]) == pytest.approx(world.now, abs=1)
     assert rows[1]["cut_bps"] == 1300
-    assert rows[1]["facts"]["counted_jobs"] == 40 and rows[1]["facts"]["days_hosted"] == 45
+    # 45 days hosted, today the 45th: 44 of them are over.
+    assert rows[1]["facts"]["counted_jobs"] == 40 and rows[1]["facts"]["days_hosted"] == 44
 
     # Nothing changed: nothing more is written.
     assert world.cursor_call(ladder.evaluate, me, now=world.now + 60, history=h) is None
