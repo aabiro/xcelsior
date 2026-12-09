@@ -207,8 +207,13 @@ def api_profiles_partner_facts(body: PartnerFactsBody, request: Request):
 
 @router.put("/api/admin/profiles/{user_id}/kind", tags=["Admin"])
 def api_admin_profile_kind(user_id: str, body: KindBody, request: Request):
-    """Make an account a partner (or a member again). Admin only, audited."""
+    """Make an account a partner (or a member again). Audited.
+
+    A platform admin, present at a first-party session, as for core capacity:
+    the master token, an admin's API key and an agent's connector are refused.
+    """
     admin = _require_admin(request)
+    _require_profile_person(request)
     with _refusals(), profiles.cursor() as cur:
         before, after = profiles.set_kind(cur, user_id, body.kind)
     append_user_audit_event(
@@ -222,7 +227,7 @@ def api_admin_profile_kind(user_id: str, body: KindBody, request: Request):
 
 
 def _set_core(user_id: str, on: bool, request: Request) -> dict:
-    """A platform admin, present at a first-party session, places a partner on core or not."""
+    """A platform admin, present at a first-party session, places a partner in core capacity or not."""
     admin = _require_admin(request)
     _require_profile_person(request)
     with _refusals(), profiles.cursor() as cur:

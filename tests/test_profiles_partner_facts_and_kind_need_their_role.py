@@ -71,6 +71,30 @@ def test_an_admin_makes_a_partner_and_the_change_is_audited(world):
     assert events[0].data == {"before": "member", "after": "partner"}
 
 
+@pytest.mark.parametrize(
+    "credential",
+    [
+        {"auth_type": "oauth_access_token", "client_id": "a-connector"},
+        {"auth_type": "agent_api_key"},
+        {"auth_type": "client_credentials", "grant_type": "client_credentials"},
+    ],
+)
+def test_an_admins_agent_credential_cannot_change_a_profiles_kind(world, monkeypatch, credential):
+    import routes._deps as deps
+
+    admin = world.person(is_admin=1)
+    target = world.person(public=True)
+    principal = {"user_id": admin["user_id"], "email": admin["email"], "is_admin": 1, **credential}
+    monkeypatch.setattr(deps, "_get_current_user", lambda request: principal)
+
+    r = client.put(f"/api/admin/profiles/{target['user_id']}/kind", json={"kind": "partner"})
+    assert r.status_code == 403
+    rows = world.sql(
+        "SELECT kind FROM user_profiles WHERE user_id = %(u)s", {"u": target["user_id"]}
+    )
+    assert rows == [] or rows[0]["kind"] == "member"
+
+
 def test_an_unknown_kind_or_account_is_refused(world):
     admin = world.person(is_admin=1)
     target = world.person()
