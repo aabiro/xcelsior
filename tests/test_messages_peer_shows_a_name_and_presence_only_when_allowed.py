@@ -64,6 +64,7 @@ def test_a_private_persons_name_is_their_handle():
         peer = _peer_as_seen_by(viewer, private)
         assert peer["display_name"] == private["handle"]
         assert peer["avatar_url"] is None, "a private profile's photo is not served to others"
+        assert peer["public_profile"] is False
         assert "Legal Name" not in str(peer)
     finally:
         remove(viewer, private)
@@ -86,6 +87,7 @@ def test_a_public_profiles_name_is_shown_and_hidden_presence_stays_hidden():
             )
         peer = _peer_as_seen_by(viewer, public)
         assert peer["display_name"] == "Kestrel"
+        assert peer["public_profile"] is True
         assert peer["presence"] == {"state": "hidden", "last_seen_at": None}
         assert peer["avatar_url"] == f"/api/profiles/{public['handle']}/avatar?v=1765000000"
         assert open_with(client, viewer, public)
