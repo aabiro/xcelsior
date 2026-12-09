@@ -7,7 +7,6 @@
  */
 import { useId, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from "react";
 import {
-  GitFork,
   Globe,
   MessageSquare,
   PenLine,
@@ -25,9 +24,11 @@ import { useRouter } from "next/navigation";
 import { useLocale } from "@/lib/locale";
 import { profileApi, type PublicProfile } from "@/lib/profile-api";
 import { SITE_ASSETS } from "@/lib/brand-assets";
+
 import BadgeArt from "@/features/profile/BadgeArt";
 import RankArt from "@/features/profile/RankArt";
 import EditStudio from "@/features/profile/EditStudio";
+import { GithubIcon } from "@/features/profile/GithubIcon";
 import { usePlace } from "@/features/profile/AboutSection";
 import {
   BACKDROPS,
@@ -50,7 +51,11 @@ import {
 import { useMounted, useNow, useProgress, useReducedMotion } from "@/features/profile/motion";
 import { agoText, badgeTitle, pctText, tf, tierName, type Translate } from "@/features/profile/text";
 
-const LINK_ICON: Record<LinkKey, typeof Globe> = { github: GitFork, huggingface: Smile, website: Globe };
+/** The X mark from the official lockup, cropped to the glyph so it fills its box. */
+const X_MARK_D =
+  "M56.5,54 L92.5,54 L122.9,102 L168.5,54 L204.5,54 L138,120 L183.6,186 L147.6,186 L117.2,138 L71.6,186 L35.5,186 L102,120 Z";
+
+const LINK_ICON: Record<LinkKey, typeof Globe> = { github: GithubIcon, huggingface: Smile, website: Globe };
 
 export interface ProfileHeroProps {
   profile: PublicProfile;
@@ -129,8 +134,9 @@ function ProfileCard({ profile, months, t, locale }: { profile: PublicProfile; m
         ) : null}
         <div className="pf-face__top pf-mono">
           <span>
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img className="pf-face__x" src={SITE_ASSETS.iconWhite} alt="" />
+            <svg className="pf-face__x" viewBox="35.5 54 169 132" aria-hidden="true">
+              <path d={X_MARK_D} fill="#f0f4fa" />
+            </svg>
             {host ? t("profile.card.host") : t("profile.card.member")}
           </span>
           <span>{formatMonth(profile.facts.joined_at, locale)}</span>
@@ -499,7 +505,6 @@ export default function ProfileHero({
           </div>
 
           <div className="pf-meta pf-mono">
-            <span className="pf-mono">@{profile.handle}</span>
             {presence ? (
               <span className={`pf-presence pf-presence--${presence.cls}${presence.tip ? " pf-tipw" : ""}`} tabIndex={presence.tip ? 0 : undefined} data-testid="presence">
                 <span className={`pf-presence__dot${presence.pulse ? " pf-pulse" : ""}`} aria-hidden="true" />

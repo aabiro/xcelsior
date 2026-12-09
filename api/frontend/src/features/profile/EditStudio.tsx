@@ -7,7 +7,8 @@
  * not unlocked stay visible, locked, with what unlocks them.
  */
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { GitFork, Globe, Lock, Smile } from "lucide-react";
+import { Globe, Lock, Smile } from "lucide-react";
+import { GithubIcon } from "@/features/profile/GithubIcon";
 import { toast } from "sonner";
 import { useLocale } from "@/lib/locale";
 import { profileApi, type MyProfile, type ProfileLinks, type ProfilePatch, type PublicProfile } from "@/lib/profile-api";
@@ -28,7 +29,7 @@ type Options = MyProfile["options"];
 type PatchKey = keyof ProfilePatch;
 
 const LINK_FIELDS: { key: LinkKey; label: string; placeholder: string; Icon: typeof Globe }[] = [
-  { key: "github", label: "profile.studio.github", placeholder: "profile.studio.username_ph", Icon: GitFork },
+  { key: "github", label: "profile.studio.github", placeholder: "profile.studio.username_ph", Icon: GithubIcon },
   { key: "huggingface", label: "profile.studio.hf", placeholder: "profile.studio.username_ph", Icon: Smile },
   { key: "website", label: "profile.studio.website", placeholder: "profile.studio.website_ph", Icon: Globe },
 ];
