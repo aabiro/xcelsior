@@ -367,3 +367,142 @@ def test_authority_fails_rather_than_completes_when_bearers_cannot_be_ended(subj
         ).fetchone()
         conn.rollback()
     assert row[0] == subject["email"], "the identity was not anonymized by a failed run"
+
+
+def test_erasure_forgets_every_browser_the_account_trusted(subject):
+    """A trusted browser skips the sign-in code (189) and names the device.
+
+    The user row is anonymized, not deleted, so the cascade on
+    `trusted_browsers.user_id` never fires; the sink deletes the rows itself,
+    and the absence check counts them.
+    """
+    import trusted_browsers
+
+    user_id = subject["user_id"]
+    trusted_browsers.remember(
+        user_id,
+        current_token=None,
+        user_agent="Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Firefox/133.0",
+        second_factor=True,
+    )
+    trusted_browsers.remember(user_id, current_token=None, user_agent="curl/8.5.0")
+    assert len(trusted_browsers.list_for(user_id)) == 2
+
+    authority = delete_authoritative_subject(subject["request"], {})
+    verification = verify_subject_absence(subject["request"], {})
+
+    assert authority.status == "completed"
+    assert authority.evidence["rows_affected"]["trusted_browsers"] == 2
+    assert trusted_browsers.list_for(user_id) == []
+    assert verification.evidence["checks_run"] >= 1
+    assert "trusted_browsers" not in verification.evidence["residual_counts"]
+
+
+def test_the_absence_check_reports_a_trusted_browser_left_behind(subject):
+    import trusted_browsers
+
+    user_id = subject["user_id"]
+    trusted_browsers.remember(user_id, current_token=None, user_agent="curl/8.5.0")
+
+    verification = verify_subject_absence(subject["request"], {})
+
+    assert verification.evidence["residual_counts"].get("trusted_browsers") == 1
+
+
+@pytest.fixture
+def peer():
+    suffix = uuid.uuid4().hex
+    user_id = f"privacy-sink-peer-{suffix}"
+    UserStore.create_user(
+        {
+            "user_id": user_id,
+            "email": f"privacy-peer-{suffix}@example.test",
+            "customer_id": f"privacy-peer-customer-{suffix}",
+            "name": "Peer",
+            "password_hash": "peer-hash",
+            "salt": "peer-salt",
+            "role": "submitter",
+        }
+    )
+    yield user_id
+    with _pool.connection() as conn:
+        conn.execute("DELETE FROM users WHERE user_id = %s", (user_id,))
+        conn.commit()
+
+
+def test_erasure_takes_down_the_public_profile_the_handle_and_what_the_person_wrote(subject, peer):
+    """The profile tables (181-187) cascade from `users`, which erasure keeps.
+
+    Before 2026-12-09 nothing named them: an erased account's /@handle kept
+    its bio, the handle it gave up stayed held for it, and its messages stayed
+    in the other person's inbox. The other person's own messages stay.
+    """
+    user_id = subject["user_id"]
+    handle = f"gone{uuid.uuid4().hex[:12]}"
+    with _pool.connection() as conn:
+        conn.execute("UPDATE users SET username = %s WHERE user_id = %s", (handle, user_id))
+        conn.execute(
+            """
+            INSERT INTO username_history (username, user_id, held_until)
+            VALUES (%s, %s, clock_timestamp() + interval '90 days')
+            """,
+            (f"old{uuid.uuid4().hex[:12]}", user_id),
+        )
+        conn.execute(
+            """
+            INSERT INTO user_profiles (user_id, is_public, tagline, about)
+            VALUES (%s, true, 'Identifying tagline', 'A bio that names me')
+            """,
+            (user_id,),
+        )
+        low, high = sorted((user_id, peer))
+        conversation_id = conn.execute(
+            """
+            INSERT INTO dm_conversations (user_low, user_high) VALUES (%s, %s)
+            RETURNING conversation_id
+            """,
+            (low, high),
+        ).fetchone()[0]
+        for sender, body in ((user_id, "from the erased person"), (peer, "from the peer")):
+            conn.execute(
+                """
+                INSERT INTO dm_messages (conversation_id, sender_id, body)
+                VALUES (%s, %s, %s)
+                """,
+                (conversation_id, sender, body),
+            )
+        conn.execute(
+            "INSERT INTO profile_stars (user_id, starred_user_id) VALUES (%s, %s)",
+            (peer, user_id),
+        )
+        conn.execute(
+            "INSERT INTO user_blocks (blocker_id, blocked_id) VALUES (%s, %s)",
+            (user_id, peer),
+        )
+        conn.commit()
+
+    authority = delete_authoritative_subject(subject["request"], {})
+    retrieval = delete_retrieval_subject(subject["request"], {})
+    verification = verify_subject_absence(subject["request"], {})
+
+    assert authority.status == "completed"
+    assert retrieval.status == "completed"
+    with _pool.connection() as conn:
+        left = {
+            name: conn.execute(sql, (user_id,)).fetchone()[0]
+            for name, sql in {
+                "handle": "SELECT count(*) FROM users WHERE user_id = %s AND username IS NOT NULL",
+                "history": "SELECT count(*) FROM username_history WHERE user_id = %s",
+                "profile": "SELECT count(*) FROM user_profiles WHERE user_id = %s",
+                "own_messages": "SELECT count(*) FROM dm_messages WHERE sender_id = %s",
+                "stars": "SELECT count(*) FROM profile_stars WHERE starred_user_id = %s",
+                "blocks": "SELECT count(*) FROM user_blocks WHERE blocker_id = %s",
+            }.items()
+        }
+        peers_messages = conn.execute(
+            "SELECT body FROM dm_messages WHERE conversation_id = %s", (conversation_id,)
+        ).fetchall()
+        conn.rollback()
+    assert left == dict.fromkeys(left, 0)
+    assert [row[0] for row in peers_messages] == ["from the peer"]
+    assert verification.evidence["residual_counts"] == {}
