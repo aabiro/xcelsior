@@ -854,6 +854,29 @@ def _require_host_operator(user: dict, host_id: str) -> None:
     raise HTTPException(403, "Forbidden")
 
 
+def _with_rates(hosts: list[dict], rate_lookup=None) -> list[dict]:
+    """*hosts* for the API, each with what its owner keeps at their ladder tier.
+
+    One tier query for every owner in the response (``ladder.current_cuts``),
+    joined through ``owner_user_id``; a host with no owner shows the base cut.
+    """
+    from psycopg.rows import dict_row
+
+    from db import pg_connection
+    from ladder import base_cut_bps, current_cuts
+
+    owners = {str(h["owner_user_id"]) for h in hosts if h.get("owner_user_id")}
+    cuts: dict[str, int] = {}
+    if owners:
+        with pg_connection() as conn:
+            cuts = current_cuts(conn.cursor(row_factory=dict_row), owners)
+    base = base_cut_bps()
+    return [
+        enrich_host_for_api(h, cuts.get(str(h.get("owner_user_id") or ""), base), rate_lookup)
+        for h in hosts
+    ]
+
+
 def _resolve_host_id(host_id: str) -> tuple[str | None, list[dict]]:
     """Resolve a (possibly truncated) host_id to its full form.
 
@@ -1151,7 +1174,7 @@ def api_register_host(h: HostIn, request: Request):
             "country": entry.get("country", ""),
         },
     )
-    return {"ok": True, "host": enrich_host_for_api(entry)}
+    return {"ok": True, "host": _with_rates([entry])[0]}
 
 
 # ── Model: RegisterHostRequest (web-facing registration form) ──
@@ -1639,7 +1662,7 @@ def api_register_host_web(h: RegisterHostRequest, request: Request):
             "country": entry.get("country", ""),
         },
     )
-    return {"ok": True, "host": enrich_host_for_api(entry)}
+    return {"ok": True, "host": _with_rates([entry])[0]}
 
 
 def _require_location_owner(host_id: str, request: Request, scope: str):
@@ -1696,7 +1719,7 @@ def api_update_host_location(host_id: str, body: HostLocationUpdate, request: Re
     if updated is None:
         raise HTTPException(404, "Host not found")
     broadcast_sse("host_update", {"host_id": resolved, "region": updated["region"]})
-    return {"ok": True, "host": enrich_host_for_api(updated)}
+    return {"ok": True, "host": _with_rates([updated])[0]}
 
 
 class HostAvailabilityUpdate(BaseModel):
@@ -1729,7 +1752,7 @@ def api_update_host_availability(host_id: str, body: HostAvailabilityUpdate, req
     if updated is None:
         raise HTTPException(404, "Host not found")
     broadcast_sse("host_update", {"host_id": resolved, "status": updated["status"]})
-    return {"ok": True, "host": enrich_host_for_api(updated)}
+    return {"ok": True, "host": _with_rates([updated])[0]}
 
 
 class HostSpotSettingsUpdate(WholeGPURequest):
@@ -1824,7 +1847,7 @@ def api_get_host(host_id: str, request: Request):
 
     return {
         "ok": True,
-        "host": enrich_host_for_api(host),
+        "host": _with_rates([host])[0],
         # What a renter sees on the listing, with the benchmark history.
         "evidence": evidence_for_hosts([resolved], history=10).get(resolved),
     }
@@ -1839,7 +1862,7 @@ def api_list_hosts(request: Request, active_only: bool = True):
 
     hosts = visible_hosts(user, list_hosts(active_only=active_only))
     rate = listed_rate_lookup()  # one catalog read per GPU variant, not per host
-    return {"hosts": [enrich_host_for_api(h, rate) for h in hosts]}
+    return {"hosts": _with_rates(hosts, rate)}
 
 
 @router.get("/api/hosts/{host_id}/maintenance", tags=["Hosts"])

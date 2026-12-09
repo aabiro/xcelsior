@@ -267,9 +267,10 @@ def _tier_cut_bps(conn, provider_id: str, at: float) -> int:
     Operator is the base cut, :func:`provider_settlement.platform_cut_bps`.
     """
 
-    from ladder import cut_bps_for
+    from ladder import base_cut_bps, cuts_at
 
-    return cut_bps_for(_tier_at(conn, provider_id, at))
+    user_id = _owner_user_id(conn, provider_id)
+    return cuts_at(conn.cursor(), [user_id], at)[user_id] if user_id else base_cut_bps()
 
 
 def settlement_cut_bps(conn, provider_id: str, at: float) -> int:

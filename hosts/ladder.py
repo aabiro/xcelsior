@@ -315,18 +315,44 @@ def _rows(cur: Any, user_id: str) -> list[dict]:
     return [dict(r) for r in cur.fetchall()]
 
 
+def tiers_at(cur: Any, user_ids: Any, at: float) -> dict[str, str]:
+    """Each account's tier in force at ``at``, in one query.
+
+    An account with no tier recorded by then (before its first admission) is
+    left out. ``idx_provider_tier_history_user`` serves the ``DISTINCT ON``.
+    """
+    ids = sorted({str(user_id) for user_id in user_ids if user_id})
+    if not ids:
+        return {}
+    cur.execute(
+        """SELECT DISTINCT ON (user_id) user_id, tier FROM provider_tier_history
+            WHERE user_id = ANY(%s) AND effective_at <= to_timestamp(%s)
+            ORDER BY user_id, effective_at DESC, id DESC""",
+        (ids, float(at)),
+    )
+    return {str(row["user_id"]): str(row["tier"]) for row in cur.fetchall()}
+
+
 def tier_at(cur: Any, user_id: str, at: float) -> str | None:
     """The tier in force at ``at``; None before the account's first admission."""
-    if not user_id:
-        return None
-    cur.execute(
-        """SELECT tier FROM provider_tier_history
-            WHERE user_id = %s AND effective_at <= to_timestamp(%s)
-            ORDER BY effective_at DESC, id DESC LIMIT 1""",
-        (user_id, float(at)),
-    )
-    row = cur.fetchone()
-    return str(row["tier"]) if row else None
+    return tiers_at(cur, [user_id], at).get(str(user_id)) if user_id else None
+
+
+def cuts_at(cur: Any, user_ids: Any, at: float) -> dict[str, int]:
+    """Each account's platform cut on a charge at ``at``, its tier's then, in one query.
+
+    The one reader of the cut an account pays: the split of a charge (as of
+    when it was made) and every figure that shows what a host keeps (now).
+    An account with no tier yet pays the base cut.
+    """
+    ids = {str(user_id) for user_id in user_ids if user_id}
+    tiers = tiers_at(cur, ids, at)
+    return {user_id: cut_bps_for(tiers.get(user_id)) for user_id in ids}
+
+
+def current_cuts(cur: Any, user_ids: Any, *, now: float | None = None) -> dict[str, int]:
+    """Each account's platform cut now (:func:`cuts_at`)."""
+    return cuts_at(cur, user_ids, time.time() if now is None else now)
 
 
 def _admitted_at(cur: Any, user: dict) -> float | None:
