@@ -359,6 +359,14 @@ def delete_authoritative_subject(
                 "DELETE FROM mfa_methods WHERE user_id = %s",
                 (stored_user_id,),
             ),
+            # A trusted browser skips the second factor (189) and names the
+            # device. The user row is anonymized, not deleted, so its ON DELETE
+            # CASCADE never fires: the rows are deleted here by name.
+            (
+                "trusted_browsers",
+                "DELETE FROM trusted_browsers WHERE user_id = %s",
+                (stored_user_id,),
+            ),
             (
                 "ssh_keys",
                 """
@@ -400,6 +408,63 @@ def delete_authoritative_subject(
                  WHERE entity_id = ANY(%s)
                 """,
                 ([stored_user_id, stored_email, *customer_ids],),
+            ),
+            # The public profile (181-187). Every one of these cascades from
+            # `users`, but the user row is anonymized, not deleted, so they are
+            # deleted by name: left behind, /@handle kept showing the bio, and a
+            # given-up handle kept resolving to the account for 90 days. The
+            # track record (pod events, daily facts, tier history, pauses) is
+            # operational and stays, keyed by an id that now names no one.
+            (
+                "user_profiles",
+                "DELETE FROM user_profiles WHERE user_id = %s",
+                (stored_user_id,),
+            ),
+            (
+                "username_history",
+                "DELETE FROM username_history WHERE user_id = %s",
+                (stored_user_id,),
+            ),
+            (
+                "user_badges",
+                "DELETE FROM user_badges WHERE user_id = %s",
+                (stored_user_id,),
+            ),
+            (
+                "profile_showcase",
+                "DELETE FROM profile_showcase WHERE user_id = %s",
+                (stored_user_id,),
+            ),
+            (
+                "gpu_rack_bays",
+                "DELETE FROM gpu_rack_bays WHERE user_id = %s",
+                (stored_user_id,),
+            ),
+            (
+                "profile_stars",
+                """
+                DELETE FROM profile_stars
+                 WHERE user_id = %s OR starred_user_id = %s
+                """,
+                (stored_user_id, stored_user_id),
+            ),
+            (
+                "user_blocks",
+                """
+                DELETE FROM user_blocks
+                 WHERE blocker_id = %s OR blocked_id = %s
+                """,
+                (stored_user_id, stored_user_id),
+            ),
+            (
+                "gpu_free_alerts",
+                "DELETE FROM gpu_free_alerts WHERE user_id = %s",
+                (stored_user_id,),
+            ),
+            (
+                "partner_declared_facts",
+                "DELETE FROM partner_declared_facts WHERE user_id = %s",
+                (stored_user_id,),
             ),
         )
         for name, statement, params in delete_statements:
@@ -607,7 +672,10 @@ def delete_authoritative_subject(
                    email_change_expires = NULL,
                    business_display_name = '',
                    business_website = '',
-                   business_tagline = ''
+                   business_tagline = '',
+                   username = NULL,
+                   username_changed_at = NULL,
+                   last_seen_at = NULL
              WHERE user_id = %s
             """,
             (
@@ -630,6 +698,7 @@ def delete_authoritative_subject(
                     "mfa_backup_codes",
                     "mfa_challenges",
                     "mfa_methods",
+                    "trusted_browsers",
                     "ssh_keys",
                 )
             ),
@@ -871,6 +940,20 @@ def delete_retrieval_subject(request: Mapping[str, Any], _sink: Mapping[str, Any
                 "DELETE FROM chat_conversations WHERE conversation_id = ANY(%s)",
                 (chat_ids,),
             ).rowcount
+
+        # Direct messages (183): what this person wrote goes; the other side's
+        # messages are the other person's, and the thread stays for them with
+        # this side shown as the deleted account. Reviews this person wrote
+        # about a host go too (their tags cascade).
+        counts["dm_messages"] = conn.execute(
+            "DELETE FROM dm_messages WHERE sender_id = %s", (user_id,)
+        ).rowcount
+        counts["dm_read_state"] = conn.execute(
+            "DELETE FROM dm_read_state WHERE user_id = %s", (user_id,)
+        ).rowcount
+        counts["host_reviews"] = conn.execute(
+            "DELETE FROM host_reviews WHERE reviewer_id = %s", (user_id,)
+        ).rowcount
 
         if customer_ids:
             endpoint_ids = [
@@ -1199,6 +1282,33 @@ def verify_subject_absence(request: Mapping[str, Any], _sink: Mapping[str, Any])
             ).fetchone(),
             "mfa_methods": conn.execute(
                 "SELECT count(*) FROM mfa_methods WHERE user_id = %s",
+                (user_id,),
+            ).fetchone(),
+            "trusted_browsers": conn.execute(
+                "SELECT count(*) FROM trusted_browsers WHERE user_id = %s",
+                (user_id,),
+            ).fetchone(),
+            "public_handle": conn.execute(
+                """
+                SELECT count(*) FROM users
+                 WHERE user_id = %s AND username IS NOT NULL
+                """,
+                (user_id,),
+            ).fetchone(),
+            "username_history": conn.execute(
+                "SELECT count(*) FROM username_history WHERE user_id = %s",
+                (user_id,),
+            ).fetchone(),
+            "user_profiles": conn.execute(
+                "SELECT count(*) FROM user_profiles WHERE user_id = %s",
+                (user_id,),
+            ).fetchone(),
+            "dm_messages": conn.execute(
+                "SELECT count(*) FROM dm_messages WHERE sender_id = %s",
+                (user_id,),
+            ).fetchone(),
+            "host_reviews": conn.execute(
+                "SELECT count(*) FROM host_reviews WHERE reviewer_id = %s",
                 (user_id,),
             ).fetchone(),
             "ssh_keys": conn.execute(
