@@ -389,6 +389,10 @@ class JobIn(WholeGPURequest):
     queue_bid_price_id: str | None = Field(default=None, max_length=128)
     num_gpus: int = Field(default=1, ge=1, le=64)
     host_id: str | None = None
+    #: One exact GPU on ``host_id`` (a ``gpu_device_id`` from the host's pod
+    #: rack, ``GET /api/profiles/{handle}/pod``). The job runs on that card or
+    #: waits for it; it never lands on another. Needs ``host_id`` and one GPU.
+    gpu_device_id: uuid.UUID | None = None
     gpu_model: str | None = None
     nfs_server: str | None = None
     nfs_path: str | None = None
@@ -828,6 +832,34 @@ def api_submit_instance(j: JobIn, request: Request):
                 detail=f"Host {target_host_id} is {target_host.get('status', 'unavailable')} and not accepting new instances",
             )
 
+    # ── One exact GPU from a host's pod rack ─────────────────────────
+    pinned_gpu_device_id: str | None = None
+    if j.gpu_device_id is not None:
+        if not target_host_id:
+            raise HTTPException(422, detail="gpu_device_id needs the host_id it is on")
+        if j.num_gpus != 1:
+            raise HTTPException(422, detail="gpu_device_id launches exactly one GPU")
+        if str(j.tier or "").strip().lower() == "dedicated":
+            raise HTTPException(422, detail="A single GPU launches on Standard or Premium")
+        from control_plane.scheduler.filters import gpu_model_matches
+        from host_metadata import normalize_gpu_model
+        from pod import pinned_device_problem
+
+        problem, device_model = pinned_device_problem(str(j.gpu_device_id), target_host_id)
+        if problem == "not_found":
+            raise HTTPException(404, detail="That GPU is not on this host")
+        if problem == "paused":
+            raise HTTPException(409, detail="That GPU's owner is not renting it right now")
+        if j.gpu_model and not (
+            gpu_model_matches(j.gpu_model, device_model)
+            or normalize_gpu_model(j.gpu_model) == normalize_gpu_model(device_model)
+        ):
+            raise HTTPException(422, detail="gpu_model does not match that GPU")
+        # The card's own model prices and places the launch, so the scheduler's
+        # model rule always accepts the one device the job is pinned to.
+        j = j.model_copy(update={"gpu_model": device_model})
+        pinned_gpu_device_id = str(j.gpu_device_id)
+
     # Respect the requested VRAM for scheduler matching and host selection.
     # A zero value remains valid and means "no minimum VRAM preference".
     # Interactive instances get exclusive GPU access (one per host), so force
@@ -1077,6 +1109,7 @@ def api_submit_instance(j: JobIn, request: Request):
                 launch_template_id=launch_template_id,
                 pricing_mode=j.pricing_mode,
                 preferred_host_id=target_host_id,
+                pinned_gpu_device_id=pinned_gpu_device_id,
                 placement_preference=(
                     j.placement_preference.model_dump() if j.placement_preference else None
                 ),

@@ -19,9 +19,11 @@ from control_plane.scheduler.filters import (
     SCHEDULABLE_DEVICE_HEALTH,
     device_host_busy,
     device_outside_use,
+    device_rent_paused,
     evaluate_host,
     gpu_model_matches,
     is_physical_gpu_uuid,
+    pinned_gpu_device_id,
 )
 from control_plane.scheduler.reservation import CapacityConflict
 from control_plane.scheduler.snapshot import summarize_devices
@@ -137,7 +139,18 @@ def create_plan(
         # as if it were free. The filters then answer "could this host ever
         # carry the nominee", with the same per-device model/VRAM rule the
         # reservation applies.
-        # Preempting Xcelsior jobs cannot free a GPU the host is using itself.
+        # Preempting Xcelsior jobs cannot free a GPU the host is using itself,
+        # nor one its owner stopped renting. A job pinned to one GPU can only
+        # ever be carried by that GPU.
+        paused = {
+            str(r["gpu_device_id"])
+            for r in cur.execute(
+                """SELECT p.gpu_device_id FROM gpu_rent_pauses p
+                JOIN host_gpu_devices g USING (gpu_device_id) WHERE g.host_id=%s""",
+                (host_id,),
+            ).fetchall()
+        }
+        pinned = pinned_gpu_device_id(spec)
         physical = [
             d
             for d in devices
@@ -145,6 +158,8 @@ def create_plan(
             and d["health"] in SCHEDULABLE_DEVICE_HEALTH
             and device_outside_use(d.get("outside_processes")) is None
             and device_host_busy(d.get("owner_busy"), d.get("gpu_draining")) is None
+            and device_rent_paused(str(d["gpu_device_id"]) in paused) is None
+            and (pinned is None or str(d["gpu_device_id"]) == pinned)
         ]
         summarize_devices(
             host_view,
