@@ -641,7 +641,7 @@ const en_public: Record<string, string> = {
   "auth.username.identifier_placeholder": "you@example.com or your-handle",
   "auth.username.login_failed": "That email, username or password isn't right.",
   "auth.trust_browser": "Trust this browser",
-  "auth.trust_browser_hint": "Leave unchecked on a shared computer.",
+  "auth.trust_browser_hint": "After you enter your code here once, this browser won't ask for it again. Leave unchecked on a shared computer.",
   "auth.username.forgot_subtitle": "Enter your email or username. We'll send reset instructions to the account's email address.",
   "auth.username.forgot_sent": "If an account matches, we've sent password reset instructions to its email address.",
   "auth.username.claim_title": "Claim your username",
