@@ -1,8 +1,8 @@
 # Untested endpoints — coverage-gap worklist
 
-_Regenerated 2026-12-08 by `scripts/regenerate_untested_endpoints.py`: a route/CLI command counts as covered when **either** its path (prefix before `{…}`) **or** its handler function name appears anywhere under `tests/`._ CLI commands require a `test_cmd_*` smoke test in `tests/test_cli*.py`._
+_Regenerated 2026-12-09 by `scripts/regenerate_untested_endpoints.py`: a route/CLI command counts as covered when **either** its path (prefix before `{…}`) **or** its handler function name appears anywhere under `tests/`._ CLI commands require a `test_cmd_*` smoke test in `tests/test_cli*.py`._
 
-**19 of 617 routes (3%)** and **0 of 46 CLI commands** (0%) have no test signal.
+**19 of 646 routes (2%)** and **0 of 46 CLI commands** (0%) have no test signal.
 
 Workflow per item: write a `TestClient` (or CLI) test → if it works, tick the box; if it 500s/throws, fix-or-delete then tick. Caveat: a few may be exercised transitively; confirm with the test.
 
@@ -141,6 +141,7 @@ Workflow per item: write a `TestClient` (or CLI) test → if it works, tick the 
 - [x] `POST /api/auth/me/email-change` — `api_auth_email_change`  ✓ test_untested_endpoints_coverage.py
 - [x] `POST /api/auth/me/email-change/confirm` — `api_auth_email_change_confirm`  ✓ test_untested_endpoints_coverage.py
 - [x] `PUT /api/auth/me/profile` — `api_auth_put_profile`  ✓ test_untested_endpoints_coverage.py
+- [x] `PUT /api/auth/me/username` — `api_auth_set_username`
 - [x] `POST /api/auth/oauth/facebook/deauthorize` — `facebook_deauthorize`
 - [x] `POST /api/auth/oauth/facebook/delete-data` — `facebook_delete_data`
 - [x] `GET /api/auth/oauth/providers` — `oauth_providers`
@@ -154,6 +155,7 @@ Workflow per item: write a `TestClient` (or CLI) test → if it works, tick the 
 - [x] `GET /api/auth/sessions` — `api_auth_list_sessions`  ✓ test_auth_endpoints_coverage.py
 - [x] `DELETE /api/auth/sessions/{token_prefix}` — `api_auth_revoke_session`  ✓ test_auth_endpoints_coverage.py
 - [x] `POST /api/auth/token` — `oauth_token_compat`
+- [x] `GET /api/auth/username/check` — `api_auth_username_check`
 - [x] `GET /api/auth/verify` — `oauth_verify_page`
 - [x] `POST /api/auth/verify` — `oauth_verify_device`
 - [x] `POST /api/auth/verify-email` — `api_auth_verify_email`
@@ -461,6 +463,19 @@ Workflow per item: write a `TestClient` (or CLI) test → if it works, tick the 
 - [x] `GET /marketplace/stats` — `api_marketplace_stats`  ✓ test_marketplace_endpoints_coverage.py
 - [x] `DELETE /marketplace/{host_id}` — `api_unlist_rig`  ✓ test_marketplace_endpoints_coverage.py
 
+### `routes/messages.py` (0 untested)
+- [x] `GET /api/messages/blocks` — `api_list_blocks`
+- [x] `PUT /api/messages/blocks/{handle}` — `api_block`
+- [x] `DELETE /api/messages/blocks/{handle}` — `api_unblock`
+- [x] `GET /api/messages/conversations` — `api_list_conversations`
+- [x] `POST /api/messages/conversations` — `api_open_conversation`
+- [x] `PUT /api/messages/conversations/{conversation_id}/archive` — `api_archive_conversation`
+- [x] `DELETE /api/messages/conversations/{conversation_id}/archive` — `api_unarchive_conversation`
+- [x] `GET /api/messages/conversations/{conversation_id}/messages` — `api_list_messages`
+- [x] `POST /api/messages/conversations/{conversation_id}/messages` — `api_send_message`
+- [x] `POST /api/messages/conversations/{conversation_id}/read` — `api_mark_read`
+- [x] `GET /api/messages/unread-count` — `api_messages_unread_count`
+
 ### `routes/mfa.py` (0 untested)
 - [x] `DELETE /api/auth/mfa/all` — `api_mfa_disable_all`  ✓ test_auth_endpoints_coverage.py
 - [x] `POST /api/auth/mfa/backup-codes/regenerate` — `api_mfa_regenerate_backup_codes`  ✓ test_auth_endpoints_coverage.py
@@ -527,6 +542,24 @@ Workflow per item: write a `TestClient` (or CLI) test → if it works, tick the 
 - [x] `POST /api/v2/privacy/erase` — `api_privacy_right_to_erasure`  ✓ test_privacy_endpoints_coverage.py
 - [x] `GET /api/v2/privacy/erase/{request_id}` — `api_privacy_erasure_status`
 - [x] `POST /api/v2/privacy/unsubscribe` — `api_privacy_unsubscribe`
+
+### `routes/profiles.py` (0 untested)
+- [x] `PUT /api/admin/profiles/{user_id}/kind` — `api_admin_profile_kind`
+- [x] `GET /api/profiles/me` — `api_profiles_me`
+- [x] `PATCH /api/profiles/me` — `api_profiles_update_me`
+- [x] `PUT /api/profiles/me/partner/facts` — `api_profiles_partner_facts`
+- [x] `PUT /api/profiles/me/reviews/{review_id}/reply` — `api_profiles_reply_to_review`
+- [x] `GET /api/profiles/me/stars` — `api_profiles_my_stars`
+- [x] `GET /api/profiles/public-index` — `api_profiles_public_index`
+- [x] `GET /api/profiles/{handle}` — `api_profiles_get`
+- [x] `GET /api/profiles/{handle}/avatar` — `api_profiles_avatar`
+- [x] `GET /api/profiles/{handle}/badge.svg` — `api_profiles_badge`
+- [x] `GET /api/profiles/{handle}/record` — `api_profiles_record`
+- [x] `GET /api/profiles/{handle}/regulars` — `api_profiles_regulars`
+- [x] `GET /api/profiles/{handle}/reviews` — `api_profiles_reviews`
+- [x] `POST /api/profiles/{handle}/reviews` — `api_profiles_post_review`
+- [x] `PUT /api/profiles/{handle}/star` — `api_profiles_star`
+- [x] `DELETE /api/profiles/{handle}/star` — `api_profiles_unstar`
 
 ### `routes/providers.py` (0 untested)
 - [x] `GET /api/providers` — `api_list_providers`  ✓ test_compliance_endpoints_coverage.py
