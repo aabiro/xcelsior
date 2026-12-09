@@ -106,6 +106,12 @@ NOT_WORKER_CONFIG = frozenset(
         # read by no code. Documenting them would promise an effect.
         "XCELSIOR_CONTAINER_BW_MBPS",
         "XCELSIOR_MINING_DURATION_SEC",
+        # Set *by the worker* for one benchmark process (_bench_card): the card
+        # it measures and the host-wide PCIe lock file the parallel benches
+        # share. The agent chooses both per card; an operator value would be
+        # overwritten, and a host-wide CUDA_VISIBLE_DEVICES would hide cards.
+        "CUDA_VISIBLE_DEVICES",
+        "XCELSIOR_BENCH_PCIE_LOCK",
     }
 )
 
