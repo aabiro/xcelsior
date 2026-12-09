@@ -20,6 +20,12 @@ deletion destroyed its key. `--release` asks the kernel to remove each mapping
 the last reference goes. The loop device is autoclear, so the blocks are freed
 with it. Releasing finishes a deletion the customer already asked for; nothing
 readable is lost, but it cannot be undone.
+
+The reference that held them on prod was the NFS server's filehandle cache: a
+host that had mounted the volume left a cached filehandle on the detached
+mount, and it did not expire on its own. `--release` therefore flushes the
+export caches (`exportfs -f`) after the close; they refill from mountd on the
+next request for a live volume.
 """
 
 from __future__ import annotations
@@ -29,6 +35,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from dataclasses import dataclass
 
 EXPORT_BASE = os.environ.get("XCELSIOR_NFS_EXPORT_BASE", "/exports/volumes")
@@ -116,18 +123,27 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{len(leaks)} leaked; --release closes them (deferred)")
         return 1
     failed = 0
+    closes = {}
     for leak in leaks:
         if not leak.mapping:
             continue
-        done = subprocess.run(
+        closes[leak.mapping] = subprocess.run(
             ["cryptsetup", "close", "--deferred", leak.mapping],
             capture_output=True,
             text=True,
             check=False,
         )
-        gone = not os.path.exists(f"/dev/mapper/{leak.mapping}")
+    # Drop the NFS server's cached filehandles on the detached mounts, the
+    # reference that kept them alive; a deferred close then completes.
+    subprocess.run(["exportfs", "-f"], capture_output=True, text=True, check=False)
+    for _ in range(10):  # the kernel removes them within a few seconds
+        if not any(os.path.exists(f"/dev/mapper/{m}") for m in closes):
+            break
+        time.sleep(1)
+    for mapping, done in closes.items():
+        gone = not os.path.exists(f"/dev/mapper/{mapping}")
         print(
-            f"{leak.mapping}: "
+            f"{mapping}: "
             + (
                 "removed"
                 if gone

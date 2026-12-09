@@ -54,3 +54,31 @@ def test_listing_is_the_default_and_release_is_asked_for():
     source = SCRIPT.read_text(encoding="utf-8")
     assert 'action="store_true"' in source
     assert '"cryptsetup", "close", "--deferred"' in source
+
+
+def test_release_flushes_the_nfs_servers_cached_filehandles_after_the_close(monkeypatch):
+    """The reference that held the leaks on prod was a cached NFS filehandle on
+    the detached mount; the deferred close completes only once it is flushed."""
+    import json as _json
+    import subprocess as _subprocess
+
+    calls = []
+
+    def fake_run(cmd, **kw):
+        calls.append(cmd)
+        out = _json.dumps(LISTING) if cmd[0] == "losetup" else ""
+        return _subprocess.CompletedProcess(cmd, 0, stdout=out, stderr="")
+
+    monkeypatch.setattr(leaks.subprocess, "run", fake_run)
+    monkeypatch.setattr(
+        leaks,
+        "describe",
+        lambda loop, image: leaks.Leak(loop, image, "xcelsior-vol-x", 1, True),
+    )
+    monkeypatch.setattr(leaks.os.path, "exists", lambda path: False)
+    monkeypatch.setattr(leaks.time, "sleep", lambda s: None)
+
+    assert leaks.main(["--release"]) == 0
+    close = calls.index(["cryptsetup", "close", "--deferred", "xcelsior-vol-x"])
+    flush = calls.index(["exportfs", "-f"])
+    assert close < flush
