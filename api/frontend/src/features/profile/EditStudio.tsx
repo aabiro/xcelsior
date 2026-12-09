@@ -34,6 +34,15 @@ const LINK_FIELDS: { key: LinkKey; label: string; placeholder: string; Icon: typ
   { key: "website", label: "profile.studio.website", placeholder: "profile.studio.website_ph", Icon: Globe },
 ];
 
+/** GitHub and Hugging Face links are a username after a fixed address; the API stores the username. */
+const LINK_PREFIX: Partial<Record<LinkKey, string>> = { github: "github.com/", huggingface: "huggingface.co/" };
+
+/** What the owner types into a link field: a pasted address becomes the bare username at once. */
+export function typedLink(key: LinkKey, raw: string): string {
+  if (!LINK_PREFIX[key]) return raw;
+  return /[/:@]/.test(raw) ? normaliseLink(key, raw) : raw;
+}
+
 /** The patch, applied to a profile the way the API will store it. */
 export function applyPatch(profile: PublicProfile, patch: ProfilePatch): PublicProfile {
   const next: PublicProfile = { ...profile };
@@ -150,7 +159,11 @@ export default function EditStudio({ profile, onProfileChange }: EditStudioProps
   const [attempt, setAttempt] = useState(0);
   const [tagline, setTagline] = useState(profile.tagline);
   const [about, setAbout] = useState(profile.about);
-  const [links, setLinks] = useState<Record<LinkKey, string>>({ ...profile.links });
+  const [links, setLinks] = useState<Record<LinkKey, string>>({
+    ...profile.links,
+    github: normaliseLink("github", profile.links.github || ""),
+    huggingface: normaliseLink("huggingface", profile.links.huggingface || ""),
+  });
   const [linkErrors, setLinkErrors] = useState<Partial<Record<LinkKey, boolean>>>({});
 
   // The latest profile, so a save that fails undoes only its own fields.
@@ -305,26 +318,33 @@ export default function EditStudio({ profile, onProfileChange }: EditStudioProps
                 {t(label)}
               </span>
             </label>
-            <input
-              id={`pf-link-${key}`}
-              className="pf-input pf-input--mono"
-              type="text"
-              inputMode={key === "website" ? "url" : "text"}
-              autoCapitalize="off"
-              autoCorrect="off"
-              spellCheck={false}
-              value={links[key]}
-              placeholder={t(placeholder)}
-              aria-invalid={linkErrors[key] || undefined}
-              aria-describedby={linkErrors[key] ? `pf-link-${key}-error` : undefined}
-              onChange={(e) => {
-                const value = e.target.value;
-                setLinks((l) => ({ ...l, [key]: value }));
-                if (linkErrors[key]) setLinkErrors((er) => ({ ...er, [key]: false }));
-              }}
-              onBlur={() => saveLink(key)}
-              onKeyDown={blurOnEnter}
-            />
+            <div className={`pf-input pf-input--mono pf-input--affix${linkErrors[key] ? " is-invalid" : ""}`}>
+              {LINK_PREFIX[key] ? (
+                <span className="pf-input__prefix" aria-hidden="true">
+                  {LINK_PREFIX[key]}
+                </span>
+              ) : null}
+              <input
+                id={`pf-link-${key}`}
+                className="pf-input__field"
+                type="text"
+                inputMode={key === "website" ? "url" : "text"}
+                autoCapitalize="off"
+                autoCorrect="off"
+                spellCheck={false}
+                value={links[key]}
+                placeholder={t(placeholder)}
+                aria-invalid={linkErrors[key] || undefined}
+                aria-describedby={linkErrors[key] ? `pf-link-${key}-error` : undefined}
+                onChange={(e) => {
+                  const value = typedLink(key, e.target.value);
+                  setLinks((l) => ({ ...l, [key]: value }));
+                  if (linkErrors[key]) setLinkErrors((er) => ({ ...er, [key]: false }));
+                }}
+                onBlur={() => saveLink(key)}
+                onKeyDown={blurOnEnter}
+              />
+            </div>
             {linkErrors[key] ? (
               <p id={`pf-link-${key}-error`} className="pf-field-error" role="alert">
                 {t(`profile.studio.invalid_${key}`)}
