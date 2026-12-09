@@ -73,7 +73,12 @@ def test_sign_up_and_the_live_check_refuse_it_as_reserved():
     from fastapi.testclient import TestClient
 
     from api import app
+    from routes._deps import _AUTH_RATE_BUCKETS, _RATE_BUCKETS
 
+    # The per-address limits are in memory and shared by every test file; run
+    # late in a long session, this call was refused 429 before the route.
+    _RATE_BUCKETS.clear()
+    _AUTH_RATE_BUCKETS.clear()
     client = TestClient(app)
     check = client.get("/api/auth/username/check", params={"u": "xcelsior-support"})
     assert check.status_code == 200, check.text

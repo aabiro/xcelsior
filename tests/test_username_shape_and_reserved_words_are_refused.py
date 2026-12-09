@@ -48,6 +48,19 @@ def _register(username: str | None = None):
     return response
 
 
+@pytest.fixture(autouse=True)
+def _a_fresh_request_allowance():
+    """The API's per-address limit is in memory and shared by every test file.
+
+    Run after enough other files inside one minute, these calls were answered
+    429 by the middleware before reaching the route.
+    """
+    from routes._deps import _AUTH_RATE_BUCKETS, _RATE_BUCKETS
+
+    _RATE_BUCKETS.clear()
+    _AUTH_RATE_BUCKETS.clear()
+
+
 @pytest.fixture(scope="module", autouse=True)
 def _forget_accounts():
     yield
