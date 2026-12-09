@@ -16,6 +16,8 @@ import { cn } from "@/lib/utils";
 import { ThemeAssetIcon } from "@/components/ui/theme-asset-icon";
 import { StartHostingButton } from "@/components/hosting/start-hosting-button";
 import { hostingEnabled } from "@/lib/hosting";
+import ClaimHandleCard from "@/components/profile/ClaimHandleCard";
+import { StarredHostsCard } from "@/components/dashboard/StarredHostsCard";
 
 function OverviewActionVisual({
   accent,
@@ -198,6 +200,8 @@ export default function DashboardOverview() {
         <SectionMarker code="01" label={t("dash.overview.title")} />
       </div>
 
+      <ClaimHandleCard />
+
       <FadeIn className="dashboard-overview-hero">
         <div className="dashboard-overview-hero-head">
           <div>
@@ -334,6 +338,12 @@ export default function DashboardOverview() {
               )}
             </div>
           </div>
+        </FadeIn>
+      </DashboardSection>
+
+      <DashboardSection code="04" label={t("dash.starred.title")}>
+        <FadeIn delay={0.24}>
+          <StarredHostsCard />
         </FadeIn>
       </DashboardSection>
     </div>
