@@ -243,6 +243,9 @@ export interface PodGpu {
   notify_requested: boolean;
 }
 
+/** What a pod's level holds: its tag (2 GPUs), sweeps placed on it first (4), the holo rack frame (8). */
+export type PodPerk = "pod_tag" | "sweeps_first" | "holo_frame";
+
 export interface Pod {
   /** gpu_device_id per bay, or null for an empty bay. Four bays, growing to eight. */
   bays: (string | null)[];
@@ -251,6 +254,8 @@ export interface Pod {
   gpus: Record<string, PodGpu>;
   count: number;
   level: 0 | 2 | 4 | 8;
+  /** The perks the pod's level holds, lowest level first. */
+  perks: PodPerk[];
   host: HostStatus;
 }
 

@@ -45,6 +45,7 @@ function makePod(bays: (string | null)[], gpus: PodGpu[], tray: string[] = []): 
     gpus: Object.fromEntries(gpus.map((g) => [g.gpu_device_id, g])),
     count: bays.filter(Boolean).length,
     level: 2,
+    perks: ["pod_tag"],
     host: { online: true, last_report_at: null, hold: false, free_gpus: 1, pod_count: 2 },
   };
 }

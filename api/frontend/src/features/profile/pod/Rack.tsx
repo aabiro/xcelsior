@@ -66,6 +66,8 @@ export default function Rack(props: RackProps) {
   const free = racked.filter((id) => pod.gpus[id].state === "idle").length;
   const online = pod.host.online;
   const ago = agoText(t, pod.host.last_report_at, now);
+  // The full rack's perk: the frame in holo foil.
+  const holo = (pod.perks ?? []).includes("holo_frame");
 
   let alert: string | null = null;
   if (pod.host.hold) alert = t(isOwner ? "profile.pod.alert_hold_owner" : "profile.pod.alert_hold");
@@ -82,7 +84,7 @@ export default function Rack(props: RackProps) {
   });
 
   return (
-    <div className="pf-rk" role="group" aria-label={aria}>
+    <div className={`pf-rk${holo ? " is-holo" : ""}`} role="group" aria-label={aria} data-testid="rack">
       <svg width="0" height="0" aria-hidden="true" className="pf-defs">
         <defs>
           <linearGradient id={`${uid}-edge`} x1="0" y1="0" x2="1" y2="1">
@@ -98,6 +100,7 @@ export default function Rack(props: RackProps) {
       </svg>
       <span className="pf-rk__cap" aria-hidden="true" />
       <span className="pf-rk__cap pf-rk__cap--low" aria-hidden="true" />
+      {holo ? <span className="pf-foil pf-rk__foil" aria-hidden="true" data-testid="rack-foil" /> : null}
       <div className="pf-rk__head">
         <span className="pf-rk__by">
           <span className="pf-mono pf-rk__by-k">{t("profile.pod.scheduled_by")}</span>

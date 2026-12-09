@@ -62,6 +62,7 @@ function makePod(bays: (string | null)[], gpus: PodGpu[], tray: string[] = []): 
     gpus: Object.fromEntries(gpus.map((g) => [g.gpu_device_id, g])),
     count,
     level: count >= 8 ? 8 : count >= 4 ? 4 : count >= 2 ? 2 : 0,
+    perks: (["pod_tag", "sweeps_first", "holo_frame"] as const).slice(0, count >= 8 ? 3 : count >= 4 ? 2 : count >= 2 ? 1 : 0),
     host: { online: true, last_report_at: null, hold: false, free_gpus: 1, pod_count: count },
   };
 }
@@ -223,6 +224,25 @@ describe("the hero and the partner board ask the rack for a launch", () => {
     expect(ask({ handle: p.handle })).toBe(true);
     await act(async () => arrive(VISITOR_POD()));
     expect(await screen.findByTestId("launch-panel")).toHaveTextContent("Bay 2");
+  });
+});
+
+describe("a pod's levels", () => {
+  it("names each level's perk, and frames the full rack in holo foil", async () => {
+    const ids = ["a", "b", "c", "d", "e", "f", "g", "h"];
+    api.pod.mockResolvedValue(makePod(ids, ids.map((id) => gpu(id))));
+    render(<PodSection profile={profile()} />);
+    expect(await screen.findByTestId("rack-foil")).toBeInTheDocument();
+    expect(screen.getByTestId("rack")).toHaveClass("is-holo");
+    expect(screen.getByTestId("level-4")).toHaveTextContent("Sweeps land on your pod first");
+    expect(screen.getByTestId("level-8")).toHaveTextContent("Holo rack frame");
+  });
+
+  it("leaves the frame plain below the full rack", async () => {
+    api.pod.mockResolvedValue(VISITOR_POD());
+    render(<PodSection profile={profile()} />);
+    expect(await screen.findByTestId("rack")).not.toHaveClass("is-holo");
+    expect(screen.queryByTestId("rack-foil")).toBeNull();
   });
 });
 
