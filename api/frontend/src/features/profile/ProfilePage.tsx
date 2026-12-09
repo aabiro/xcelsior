@@ -4,7 +4,8 @@
  * A public profile at /@handle: the hero, then the sections that apply to
  * this person, numbered in the order they appear. A host gets the road, the
  * record, its protection and its reviews; a member gets what they wrote and
- * the badges they hold. Nothing is invented for a section without data.
+ * the badges they hold; a partner gets its own layout (the facility and its
+ * fleet). Nothing is invented for a section without data.
  *
  * The owner sees it as themselves (with Edit profile) or as a visitor would.
  */
@@ -22,6 +23,8 @@ import UnlockOverlay from "@/features/profile/UnlockOverlay";
 import { RecordSection, useProfileRecord } from "@/features/profile/record";
 import { ProtectionSection } from "@/features/profile/protection";
 import { ReviewsSection } from "@/features/profile/reviews";
+import { PartnerProfile } from "@/features/profile/partner";
+import MessageComposer from "@/features/messages/MessageComposer";
 import { BACKDROPS } from "@/features/profile/badge-catalog";
 import { badgeMarkdown, profilePath } from "@/features/profile/format";
 import { useInView, useMounted, useReducedMotion } from "@/features/profile/motion";
@@ -180,6 +183,8 @@ export default function ProfilePage({ initial }: { initial: PublicProfile }) {
   const preview = isOwner && view === "public";
   const shown = useMemo(() => (preview ? visitorView(profile) : profile), [preview, profile]);
   const owner = isOwner && !preview;
+  // A partner's page is its own layout: the facility, the fleet, the record.
+  const partner = shown.kind === "partner";
   const sections = profileSections(shown);
   const code = (key: SectionKey) => sections.find((s) => s.key === key)?.code ?? "";
   const has = (key: SectionKey) => sections.some((s) => s.key === key);
@@ -199,15 +204,20 @@ export default function ProfilePage({ initial }: { initial: PublicProfile }) {
       months={months}
       onProfileChange={setProfile}
       onShare={openShare}
+      renderComposer={(close) => <MessageComposer handle={shown.handle} displayName={shown.display_name} onClose={close} />}
       podOnPage={false}
     />
   );
 
   return (
     <div className={`profile-page${motion ? " is-motion" : ""}`} data-theme={theme}>
-      <div ref={backdropLayer} className="pf-layer pf-layer--backdrop" style={{ background: backdrop.bg } as CSSProperties} aria-hidden="true" />
-      <div ref={glowLayer1} className="pf-layer pf-layer--glow-1" aria-hidden="true" />
-      <div ref={glowLayer2} className="pf-layer pf-layer--glow-2" aria-hidden="true" />
+      {partner ? null : (
+        <>
+          <div ref={backdropLayer} className="pf-layer pf-layer--backdrop" style={{ background: backdrop.bg } as CSSProperties} aria-hidden="true" />
+          <div ref={glowLayer1} className="pf-layer pf-layer--glow-1" aria-hidden="true" />
+          <div ref={glowLayer2} className="pf-layer pf-layer--glow-2" aria-hidden="true" />
+        </>
+      )}
 
       {isOwner ? (
         <div className="pf-top">
@@ -231,33 +241,37 @@ export default function ProfilePage({ initial }: { initial: PublicProfile }) {
         </div>
       ) : null}
 
-      <div className="pf-main">
-        {profile.host ? <WithMonths handle={profile.handle}>{hero}</WithMonths> : hero(NO_MONTHS)}
+      {partner ? (
+        <PartnerProfile profile={shown} />
+      ) : (
+        <div className="pf-main">
+          {profile.host ? <WithMonths handle={profile.handle}>{hero}</WithMonths> : hero(NO_MONTHS)}
 
-        <Reveal motion={motion}>
-          <AboutSection profile={shown} code={code("about")} owner={owner} />
-        </Reveal>
-
-        {has("journey") ? (
           <Reveal motion={motion}>
-            <JourneySection profile={shown} code={code("journey")} owner={owner} />
+            <AboutSection profile={shown} code={code("about")} owner={owner} />
           </Reveal>
-        ) : null}
 
-        {has("badges") ? (
+          {has("journey") ? (
+            <Reveal motion={motion}>
+              <JourneySection profile={shown} code={code("journey")} owner={owner} />
+            </Reveal>
+          ) : null}
+
+          {has("badges") ? (
+            <Reveal motion={motion}>
+              <BadgeStrip profile={shown} code={code("badges")} />
+            </Reveal>
+          ) : null}
+
+          {has("record") ? <RecordSection profile={shown} code={code("record")} /> : null}
+          {has("protection") ? <ProtectionSection profile={shown} code={code("protection")} /> : null}
+          {has("reviews") ? <ReviewsSection profile={shown} code={code("reviews")} /> : null}
+
           <Reveal motion={motion}>
-            <BadgeStrip profile={shown} code={code("badges")} />
+            <Footer profile={shown} owner={owner} t={t} />
           </Reveal>
-        ) : null}
-
-        {has("record") ? <RecordSection profile={shown} code={code("record")} /> : null}
-        {has("protection") ? <ProtectionSection profile={shown} code={code("protection")} /> : null}
-        {has("reviews") ? <ReviewsSection profile={shown} code={code("reviews")} /> : null}
-
-        <Reveal motion={motion}>
-          <Footer profile={shown} owner={owner} t={t} />
-        </Reveal>
-      </div>
+        </div>
+      )}
 
       {sharing ? <ShareModal profile={profile} onClose={closeShare} /> : null}
       <UnlockOverlay profile={profile} owner={owner} onShare={openShare} />
