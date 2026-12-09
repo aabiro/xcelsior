@@ -450,7 +450,7 @@ export default function ProfileHero({
               {titleText ? <span className="pf-tierline__title pf-mono">· {titleText}</span> : null}
               {host && host.pod_count >= 2 ? (
                 podOnPage ? (
-                  <a href="#profile-pod" className="pf-podtag pf-tipw pf-mono">
+                  <a href="#pod" className="pf-podtag pf-tipw pf-mono">
                     <Server size={13} strokeWidth={2.2} aria-hidden="true" />
                     {tf(t, "profile.pod.tag", { n: host.pod_count })}
                     <span className="pf-tip" role="tooltip">{tf(t, "profile.pod.tip", { n: host.pod_count })}</span>
