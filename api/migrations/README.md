@@ -98,7 +98,7 @@ since spent on other content. The companion anticipated this and instructs
 the implementer to inspect the real head and renumber (§14, §22.10). This
 table is that renumbering, recorded once so no future work guesses.
 
-**Repository head: `180_provider_balance_withdrawals.py`.**
+**Repository head: `184_track_record_and_tiers.py`.**
 
 180 makes provider earnings a balance paid out by withdrawal. A job's split is
 written on the rail `balance` once its usage is final and billed; the provider

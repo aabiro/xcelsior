@@ -100,6 +100,19 @@ IDENTITY_TABLES = frozenset(
         # Identifier-only projection of security.suspended.* state. The SSH
         # gateway reads this view and must not receive the state table.
         "ssh_account_suspensions",
+        # Public identity (181-183): a handle given up and held, the
+        # profile a person publishes, what they earned and pinned, whom they
+        # starred, a partner's own statements, and one-to-one messages.
+        "username_history",
+        "user_profiles",
+        "user_badges",
+        "profile_showcase",
+        "profile_stars",
+        "partner_declared_facts",
+        "dm_conversations",
+        "dm_messages",
+        "dm_read_state",
+        "user_blocks",
     }
 )
 
@@ -119,6 +132,13 @@ CONTROL_TABLES = frozenset(
         "job_failure_log",
         "host_gpu_devices",
         "gpu_device_allocations",
+        # Where an owner racked each GPU, a GPU the owner stopped offering
+        # (the scheduler reads it), rack changes for the activity feed (182),
+        # and each host's daily track-record facts (184).
+        "gpu_rack_bays",
+        "gpu_rent_pauses",
+        "pod_events",
+        "host_daily_facts",
         "placement_leases",
         # Recognize the old relation during the supported 126 handoff. The
         # provisioner filters missing relations after 127 drops it.
@@ -247,6 +267,9 @@ BILLING_TABLES = frozenset(
         # Provider balances (180): one row per withdrawal and what a provider
         # owes outside a job's split. Same writer as payout_splits.
         "provider_withdrawals",
+        # The tier each account held and the cut it carried (184). Read when
+        # a payout split is written, so it lives with the splits.
+        "provider_tier_history",
         "provider_balance_adjustments",
     }
 )
@@ -266,6 +289,11 @@ MARKETPLACE_TABLES = frozenset(
         "reputation_scores",
         "sla_monthly",
         "sla_violations",
+        # A renter's review of one job, its praise tags, and a visitor's
+        # request to hear when a GPU is free (182).
+        "host_reviews",
+        "host_review_tags",
+        "gpu_free_alerts",
     }
 )
 
