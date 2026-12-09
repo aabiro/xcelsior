@@ -28,9 +28,10 @@ export const contentType = "image/png";
 
 // The brand's own fonts and marks, read once: the request never changes them.
 const BRAND = join(process.cwd(), "public", "brand-system");
-const [geistMedium, geistSemiBold, geistMono, lockupSvg, markSource] = await Promise.all([
+const [geistMedium, geistSemiBold, geistExtraBold, geistMono, lockupSvg, markSource] = await Promise.all([
   readFile(join(BRAND, "Geist-Medium.ttf")),
   readFile(join(BRAND, "Geist-SemiBold.ttf")),
+  readFile(join(BRAND, "Geist-ExtraBold.ttf")),
   readFile(join(BRAND, "GeistMono-Regular.ttf")),
   readFile(join(BRAND, "lockup-light.svg"), "utf8"),
   readFile(join(BRAND, "icon-gradient-tight.svg"), "utf8"),
@@ -146,7 +147,7 @@ export default async function Image({ params }: Props) {
                 <span
                   style={{
                     fontSize: 18,
-                    fontWeight: 600,
+                    fontWeight: 800,
                     letterSpacing: 3.2,
                     backgroundImage: rank.text,
                     backgroundClip: "text",
@@ -161,7 +162,7 @@ export default async function Image({ params }: Props) {
               </div>
             ) : null}
             <div style={{ display: "flex", alignItems: "center", gap: 20, marginTop: 12 }}>
-              <span style={{ fontSize: nameSize, fontWeight: 600, letterSpacing: -nameSize * 0.06, lineHeight: 0.95 }}>{name}</span>
+              <span style={{ fontSize: nameSize, fontWeight: 800, letterSpacing: -nameSize * 0.06, lineHeight: 0.9 }}>{name}</span>
               {verified ? (
                 <img src={svgDataUri(sealSvg(54))} width={54} height={54} alt="" style={{ marginTop: 12 }} />
               ) : null}
@@ -186,7 +187,8 @@ export default async function Image({ params }: Props) {
                     display: "flex",
                     alignItems: "baseline",
                     fontSize: 58,
-                    fontWeight: 600,
+                    // The design asks for 850; 800 is the heaviest Geist cut the card carries.
+                    fontWeight: 800,
                     letterSpacing: -2.9,
                     lineHeight: 1,
                     backgroundImage: x.gradient,
@@ -239,7 +241,7 @@ export default async function Image({ params }: Props) {
                 <span
                   style={{
                     fontSize: 30,
-                    fontWeight: 600,
+                    fontWeight: 800,
                     letterSpacing: -0.9,
                     lineHeight: 1,
                     ...(rank
@@ -260,7 +262,7 @@ export default async function Image({ params }: Props) {
                   ))}
                 </div>
                 {rig ? (
-                  <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 14, fontWeight: 600 }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 14, fontWeight: 700 }}>
                     {verified ? (
                       <img src={svgDataUri(sealSvg(16))} width={16} height={16} alt="" />
                     ) : null}
@@ -279,6 +281,7 @@ export default async function Image({ params }: Props) {
       fonts: [
         { name: SANS, data: geistMedium, weight: 500, style: "normal" },
         { name: SANS, data: geistSemiBold, weight: 600, style: "normal" },
+        { name: SANS, data: geistExtraBold, weight: 800, style: "normal" },
         { name: MONO, data: geistMonoForCard, weight: 400, style: "normal" },
       ],
     },

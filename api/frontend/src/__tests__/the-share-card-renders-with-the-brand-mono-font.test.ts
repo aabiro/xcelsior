@@ -34,3 +34,24 @@ describe("the share card's mono font", () => {
     expect(fixed.length).toBe(MONO.length);
   });
 });
+
+describe("the share card's heavy type", () => {
+  const BRAND = join(process.cwd(), "public", "brand-system");
+  const BLACK = readFileSync(join(BRAND, "Geist-ExtraBold.ttf"));
+
+  it("is a real 800 cut of Geist, shipped with its licence", () => {
+    const tables = Array.from({ length: BLACK.readUInt16BE(4) }, (_, i) => ({
+      tag: BLACK.toString("latin1", 12 + i * 16, 16 + i * 16),
+      offset: BLACK.readUInt32BE(12 + i * 16 + 8),
+    }));
+    const os2 = tables.find((t) => t.tag === "OS/2")!;
+    expect(BLACK.readUInt16BE(os2.offset + 4)).toBe(800);
+    expect(readFileSync(join(BRAND, "Geist-OFL.txt"), "utf8")).toContain("SIL Open Font License");
+  });
+
+  it("is what the card route loads for the name and the numbers", () => {
+    const route = readFileSync(join(process.cwd(), "src", "app", "(marketing)", "u", "[handle]", "opengraph-image.tsx"), "utf8");
+    expect(route).toContain('"Geist-ExtraBold.ttf"');
+    expect(route).toMatch(/data: geistExtraBold, weight: 800/);
+  });
+});
