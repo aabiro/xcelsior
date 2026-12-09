@@ -98,7 +98,22 @@ since spent on other content. The companion anticipated this and instructs
 the implementer to inspect the real head and renumber (§14, §22.10). This
 table is that renumbering, recorded once so no future work guesses.
 
-**Repository head: `184_track_record_and_tiers.py`.**
+**Repository head: `185_host_owner_user.py`.**
+
+185 gives every host the account that owns it: `hosts.owner_user_id`, a
+`users.user_id` (`ON DELETE RESTRICT`: account deletion anonymises a user and
+keeps its hosts, so nothing deletes an owner), with an index. The backfill sets
+it where every legacy owner field (`hosts.owner_id`, the payload's `owner` and
+`provider_id`, `hosts.provider_id`) names one and the same account, and leaves
+every other row NULL; `api/scripts/hosts_without_an_owner.py` lists those rows
+and what their fields name. A `BEFORE INSERT` trigger refuses a new host with
+no owner. It is not a `NOT VALID` check because PostgreSQL applies one to every
+later update and to the proposed row of an upsert, so the release still serving
+during the swap, which does not write the column, would fail every heartbeat,
+and an ownerless row could not be written at all. The legacy fields stay for
+that release; the contract step (in 185's docstring) validates a check, drops
+the trigger and the legacy fields once no ownerless host remains. Runtime floor
+185.
 
 180 makes provider earnings a balance paid out by withdrawal. A job's split is
 written on the rail `balance` once its usage is final and billed; the provider
