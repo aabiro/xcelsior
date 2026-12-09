@@ -4021,8 +4021,9 @@ MARKETPLACE_FILE = os.environ.get(
 # Phase 4 supply incentive: new providers pay 0% platform fee for their first
 # N days of listing, to bootstrap liquidity. Set to 0 to disable. Each account's
 # window is stored when it first lists (billing/intro_window.py), with the
-# length in force then.
-PROVIDER_INTRO_FEE_DAYS = int(os.environ.get("XCELSIOR_PROVIDER_INTRO_FEE_DAYS", "90"))
+# length in force then, so a change here never moves a window already open.
+# 30 days since 2026-12-09 (owner decision; it was 90).
+PROVIDER_INTRO_FEE_DAYS = int(os.environ.get("XCELSIOR_PROVIDER_INTRO_FEE_DAYS", "30"))
 
 
 def load_marketplace():

@@ -109,7 +109,7 @@ describe("a partner's path", () => {
     expect(within(stepOf(path, "listed")).getByText("Sep 2")).toHaveAttribute("datetime", LISTED);
     expect(within(stepOf(path, "verified")).getByText("Verified by jobs")).toBeInTheDocument();
     expect(within(stepOf(path, "verified")).getByText("Sep 4")).toHaveAttribute("datetime", VERIFIED);
-    expect(within(stepOf(path, "core")).getByText("Core")).toBeInTheDocument();
+    expect(within(stepOf(path, "core")).getByText("Core capacity")).toBeInTheDocument();
     expect(within(stepOf(path, "core")).getByText("Oct 1")).toHaveAttribute("datetime", CORE);
     // A line joins each step to the one before it; the first has none.
     expect(items.map((li) => li.querySelectorAll(".pgx-pt-step-line").length)).toEqual([0, 1, 1]);
@@ -140,12 +140,12 @@ describe("a partner's path", () => {
     expect(screen.queryByTestId("partner-core")).not.toBeInTheDocument();
     expect(screen.getByText("@fennick")).toBeInTheDocument();
     expect(await screen.findByText("On 1 machine")).toBeInTheDocument();
-    expect(screen.queryByText("Live · on core")).not.toBeInTheDocument();
+    expect(screen.queryByText("Live · core capacity")).not.toBeInTheDocument();
     unmount();
 
     render(<PartnerProfile profile={partner(steps(VERIFIED, CORE))} />);
-    expect(screen.getByTestId("partner-core")).toHaveTextContent("· Core");
-    expect(screen.getByText("@fennick · Core")).toBeInTheDocument();
-    expect(await screen.findByText("Live · on core")).toBeInTheDocument();
+    expect(screen.getByTestId("partner-core")).toHaveTextContent("· Core capacity");
+    expect(screen.getByText("@fennick · Core capacity")).toBeInTheDocument();
+    expect(await screen.findByText("Live · core capacity")).toBeInTheDocument();
   });
 });

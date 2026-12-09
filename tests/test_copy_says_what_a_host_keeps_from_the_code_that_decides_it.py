@@ -23,10 +23,6 @@ FRONTEND_SRC = ROOT / "api" / "frontend" / "src"
 _FRONTEND_SRC_REL = "api/frontend/src/"
 SOURCES = (FRONTEND_SRC / "lib" / "i18n" / "en.ts", FRONTEND_SRC / "lib" / "i18n" / "fr.ts")
 
-#: The terms of service. Their wording is the owner's legal decision, so it is
-#: changed by hand when the owner approves new text, not through a placeholder.
-LEGAL_KEYS = frozenset({"terms.s6_p1"})
-
 #: Copy about who keeps what. A percentage in such copy other than 100% (the
 #: new provider's window keeps everything) is a typed figure.
 ABOUT_KEEPING = re.compile(
@@ -65,7 +61,7 @@ def test_translations_quote_what_a_host_keeps_through_placeholders() -> None:
     typed: list[str] = []
     for source in SOURCES:
         for key, value in ENTRY.findall(source.read_text(encoding="utf-8")):
-            if key in LEGAL_KEYS or not ABOUT_KEEPING.search(value):
+            if not ABOUT_KEEPING.search(value):
                 continue
             figures = [int(n) for n in PERCENT.findall(value) if int(n) != 100]
             if figures:
@@ -83,12 +79,15 @@ def test_the_keep_copy_uses_the_placeholders() -> None:
             "features.payouts_desc",
             "features.prod_hosting_b1",
             "dash.earnings.payouts_desc",
+            # The terms of service (owner-approved wording, 2026-12-09).
+            "terms.s6_p1",
         ):
             assert "{keepStartPct}" in entries[key] and "{keepTopPct}" in entries[key], (
                 source.name,
                 key,
             )
-        assert "{introFeeDays}" in entries["dash.hosts.intro_fee"], source.name
+        for key in ("dash.hosts.intro_fee", "terms.s6_p1"):
+            assert "{introFeeDays}" in entries[key], (source.name, key)
 
 
 def test_pages_do_not_type_a_fee_or_a_share() -> None:
