@@ -19,6 +19,7 @@ import {
   rankSvg,
   sealSvg,
   svgDataUri,
+  withoutGsub,
 } from "@/features/profile/share-card";
 
 export const alt = "Xcelsior profile card";
@@ -34,6 +35,8 @@ const [geistMedium, geistSemiBold, geistMono, lockupSvg, markSource] = await Pro
   readFile(join(BRAND, "lockup-light.svg"), "utf8"),
   readFile(join(BRAND, "icon-gradient-tight.svg"), "utf8"),
 ]);
+// The renderer cannot read Geist Mono's substitution table; the card does not need it.
+const geistMonoForCard = withoutGsub(geistMono);
 const X_PATH = /<path d="([^"]+)"/.exec(markSource)?.[1] ?? "";
 const LOCKUP = `data:image/svg+xml;base64,${Buffer.from(lockupSvg, "utf8").toString("base64")}`;
 const BACKGROUND = svgDataUri(pageBackgroundSvg(size.width, size.height));
@@ -273,7 +276,7 @@ export default async function Image({ params }: Props) {
       fonts: [
         { name: SANS, data: geistMedium, weight: 500, style: "normal" },
         { name: SANS, data: geistSemiBold, weight: 600, style: "normal" },
-        { name: MONO, data: geistMono, weight: 400, style: "normal" },
+        { name: MONO, data: geistMonoForCard, weight: 400, style: "normal" },
       ],
     },
   );
