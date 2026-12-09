@@ -9,7 +9,10 @@ Each value is read from the one file that decides it, so a copy cannot drift:
 - the wizard release every instruction pins, and the SPIRE release:
   ``install.sh``'s pin lines;
 - the number of host verification checks ("7 checks"): the length of
-  ``VERIFICATION_CHECKS`` in ``hosts/verification.py``.
+  ``VERIFICATION_CHECKS`` in ``hosts/verification.py``;
+- the founding cohort ("the first 25 outside hosts"): ``FOUNDING_COHORT_SIZE``
+  here, the one place it is decided. ``core/badges.py`` awards the founding
+  badge from it.
 
 Code reads these functions. Text that is served (``llms.txt``) holds
 placeholders such as ``{mcpToolCount}`` and is rendered when it is read. Files
@@ -41,6 +44,11 @@ MCP_SERVER_PACKAGE = ROOT / "api" / "mcp" / "package.json"
 MCP_CLI_PACKAGE = ROOT / "api" / "mcp-cli" / "package.json"
 INSTALLER = ROOT / "api" / "scripts" / "install.sh"
 VERIFICATION = ROOT / "hosts" / "verification.py"
+
+#: How many outside host accounts make the founding cohort: the first this many
+#: admitted, by admission time, with Xcelsior's own accounts left out (plan
+#: R33, D7). Founding is a permanent badge and title, not a tier floor.
+FOUNDING_COHORT_SIZE = 25
 
 _WIZARD_PIN = re.compile(r'^readonly WIZARD_PACKAGE="(@xcelsior-gpu/wizard@\d+\.\d+\.\d+)"$', re.M)
 
@@ -84,6 +92,11 @@ def verification_check_count() -> int:
         ):
             return len(node.value.elts)
     raise RuntimeError(f"{VERIFICATION} no longer defines VERIFICATION_CHECKS as a list")
+
+
+def founding_cohort_size() -> int:
+    """Outside host accounts in the founding cohort."""
+    return FOUNDING_COHORT_SIZE
 
 
 @lru_cache(maxsize=None)
@@ -132,6 +145,7 @@ PLACEHOLDERS: dict[str, Callable[[], object]] = {
     "{wizardPackage}": wizard_package,
     "{apiVersion}": api_version,
     "{verificationCheckCount}": verification_check_count,
+    "{foundingCohortSize}": founding_cohort_size,
 }
 
 _PLACEHOLDER = re.compile(r"\{[A-Za-z]+\}")
@@ -155,6 +169,7 @@ def frontend_facts() -> dict:
         "mcpToolCount": mcp_tool_count(),
         "verificationCheckCount": verification_check_count(),
         "wizardPackage": wizard_package(),
+        "foundingCohortSize": founding_cohort_size(),
     }
 
 
