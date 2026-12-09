@@ -182,8 +182,11 @@ export interface PublicProfile {
   is_owner: boolean;
   tagline: string;
   about: string;
-  /** The title on the card: the tier's name or an earned badge's title. */
-  title: { source: "tier" | "badge"; key: string };
+  /**
+   * The title on the card: the tier's name or an earned badge's title. Null for
+   * an account that holds no tier and wears no badge title (a renter).
+   */
+  title: { source: "tier" | "badge"; key: string } | null;
   backdrop: Backdrop;
   frame: Frame;
   links: ProfileLinks;
@@ -441,4 +444,10 @@ export const profileApi = {
   replyToReview: (reviewId: number, reply: string) =>
     apiFetch<Review>(`${P}/me/reviews/${reviewId}/reply`, json("PUT", { reply })),
   starred: () => apiFetch<{ items: StarredHost[] }>(`${P}/me/stars`),
+  /** Partner profiles only: replaces every declared fact (at most 24). */
+  setPartnerFacts: (facts: PartnerSection["declared"]) =>
+    apiFetch<{ declared: PartnerSection["declared"] }>(
+      `${P}/me/partner/facts`,
+      json("PUT", { facts }),
+    ),
 };
