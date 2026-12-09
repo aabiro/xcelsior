@@ -335,6 +335,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
           canAccessRole={canAccessRole}
           t={t}
           onNavigate={mobile ? () => setMobileOpen(false) : undefined}
+          profileHandle={user?.username ?? null}
         />
       </div>
 

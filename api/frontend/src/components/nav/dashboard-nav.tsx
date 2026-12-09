@@ -25,6 +25,7 @@ import {
   Store,
   TrendingUp,
   Users,
+  CircleUser,
   Zap,
   type LucideIcon,
 } from "lucide-react";
@@ -211,6 +212,7 @@ export function DashboardNav({
   t,
   onNavigate,
   mode = "rent",
+  profileHandle = null,
 }: {
   collapsed: boolean;
   mobile: boolean;
@@ -219,6 +221,8 @@ export function DashboardNav({
   t: (key: string) => string;
   onNavigate?: () => void;
   mode?: WorkspaceMode;
+  /** The signed-in person's handle: their profile is `/@handle`; without one the link claims it in Settings. */
+  profileHandle?: string | null;
 }) {
   const pathname = usePathname();
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>(readGroupsOpen);
@@ -272,7 +276,14 @@ export function DashboardNav({
     <nav className="flex h-full min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden px-2 py-3 space-y-1">
       {/* Pinned */}
       <div className="space-y-0.5 pb-2">
-        {PINNED_ITEMS.filter(item => filterItem(item, canAccessRole, showServerless, mode)).map((item) => (
+        {[
+          ...PINNED_ITEMS,
+          {
+            href: profileHandle ? `/@${profileHandle}` : "/dashboard/settings?tab=profile",
+            key: "dash.settings.tab_profile",
+            icon: CircleUser,
+          },
+        ].filter(item => filterItem(item, canAccessRole, showServerless, mode)).map((item) => (
           <NavLink
             key={item.href}
             item={item}
