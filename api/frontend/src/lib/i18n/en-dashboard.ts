@@ -757,7 +757,7 @@ const en_dashboard: Record<string, string> = {
   "dash.settings.sessions_revoke": "Revoke",
   "dash.settings.session_revoked": "Session revoked",
   "dash.settings.trusted_title": "Trusted browsers",
-  "dash.settings.trusted_desc": "A trusted browser can still sign in after someone else has used up your account's password attempts. Remove any you no longer use.",
+  "dash.settings.trusted_desc": "A trusted browser skips your sign-in code once you've entered it there, and can still sign in after someone else has used up your account's password attempts. Changing your password or two-factor settings asks each one for the code again. Remove any you no longer use.",
   "dash.settings.trusted_none": "No browser is trusted yet. Tick “Trust this browser” when you sign in.",
   "dash.settings.trusted_current": "This browser",
   "dash.settings.trusted_unknown": "Unknown browser",

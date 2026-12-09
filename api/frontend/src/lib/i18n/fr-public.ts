@@ -642,7 +642,7 @@ const fr_public: Record<string, string> = {
   "auth.username.identifier_placeholder": "vous@exemple.com ou votre-nom",
   "auth.username.login_failed": "Ce courriel, ce nom d'utilisateur ou ce mot de passe est incorrect.",
   "auth.trust_browser": "Faire confiance à ce navigateur",
-  "auth.trust_browser_hint": "Laissez décoché sur un ordinateur partagé.",
+  "auth.trust_browser_hint": "Après une première saisie ici, ce navigateur ne vous redemandera plus votre code. Laissez décoché sur un ordinateur partagé.",
   "auth.username.forgot_subtitle": "Entrez votre courriel ou votre nom d'utilisateur. Nous enverrons les instructions à l'adresse courriel du compte.",
   "auth.username.forgot_sent": "Si un compte correspond, nous avons envoyé les instructions de réinitialisation à son adresse courriel.",
   "auth.username.claim_title": "Réservez votre nom d'utilisateur",

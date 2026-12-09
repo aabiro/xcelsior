@@ -755,7 +755,7 @@ const fr_dashboard: Record<string, string> = {
   "dash.settings.sessions_revoke": "Révoquer",
   "dash.settings.session_revoked": "Session révoquée",
   "dash.settings.trusted_title": "Navigateurs de confiance",
-  "dash.settings.trusted_desc": "Un navigateur de confiance peut toujours se connecter après que quelqu'un d'autre a épuisé les tentatives de mot de passe de votre compte. Retirez ceux que vous n'utilisez plus.",
+  "dash.settings.trusted_desc": "Un navigateur de confiance ne vous demande plus votre code une fois que vous l'y avez saisi, et peut toujours se connecter après que quelqu'un d'autre a épuisé les tentatives de mot de passe de votre compte. Changer votre mot de passe ou vos réglages de double authentification lui redemande le code. Retirez ceux que vous n'utilisez plus.",
   "dash.settings.trusted_none": "Aucun navigateur de confiance pour l'instant. Cochez « Faire confiance à ce navigateur » à la connexion.",
   "dash.settings.trusted_current": "Ce navigateur",
   "dash.settings.trusted_unknown": "Navigateur inconnu",
