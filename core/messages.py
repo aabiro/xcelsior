@@ -17,6 +17,10 @@ attachments, no group threads.
 * **Read markers only move forward**, and only as far as a message that exists
   in the conversation, so a client cannot mark future messages read.
 * **Archiving hides a conversation** until a new message arrives in it.
+* **Presence is not handed to strangers.** The other person's online state
+  and last-seen time appear only when their profile is public (where it is
+  shown anyway) or once they have written in the conversation, and never when
+  they turned presence off.
 * **One notification per unread conversation.** A message notifies the
   recipient only when no unread message notification for that conversation is
   waiting; reading the conversation, or replying in it, clears it.
@@ -156,13 +160,22 @@ def _face(row: dict, prefix: str) -> tuple[str, str, str | None]:
 
 def _peer(row: dict) -> dict:
     handle, name, avatar = _face(row, "peer_")
+    # Presence reaches the other person only from someone who published a
+    # profile (which shows it anyway) or who has written in this conversation.
+    # Opening a conversation sends nothing and is never seen by the person it
+    # names, so otherwise anyone could watch when a private account is online.
+    engaged = bool(row.get("peer_is_public")) or bool(row.get("peer_has_written"))
     return {
         "handle": handle,
         "display_name": name,
         "avatar_url": avatar,
         # Whether ``/@handle`` shows them; a private profile is a 404 to others.
         "public_profile": bool(row.get("peer_is_public")),
-        "presence": presence(row.get("peer_last_seen_at"), row.get("peer_show_presence")),
+        "presence": (
+            presence(row.get("peer_last_seen_at"), row.get("peer_show_presence"))
+            if engaged
+            else {"state": "hidden", "last_seen_at": None}
+        ),
     }
 
 
@@ -224,7 +237,10 @@ SELECT c.conversation_id,
            AND x.message_id > COALESCE(rs.last_read_message_id, 0)
            AND x.sender_id <> %(me)s) AS unread_count,
        EXISTS (SELECT 1 FROM user_blocks b
-                WHERE b.blocker_id = %(me)s AND b.blocked_id = peer.user_id) AS blocked_by_me
+                WHERE b.blocker_id = %(me)s AND b.blocked_id = peer.user_id) AS blocked_by_me,
+       EXISTS (SELECT 1 FROM dm_messages pm
+                WHERE pm.conversation_id = c.conversation_id
+                  AND pm.sender_id = peer.user_id) AS peer_has_written
   FROM dm_conversations c
   JOIN users peer
     ON peer.user_id = CASE WHEN c.user_low = %(me)s THEN c.user_high ELSE c.user_low END
