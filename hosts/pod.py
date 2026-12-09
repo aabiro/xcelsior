@@ -33,6 +33,12 @@ BAYS_MIN = 4
 BAYS_MAX = 8
 #: The verified-GPU counts a pod levels up at. The first is the Pod tag.
 POD_LEVELS = (POD_MIN_GPUS, 4, 8)
+#: What each level unlocks: the Pod tag and its card art; an image sweep's
+#: members land on the owner's GPUs first when nothing else between the
+#: candidates differs (``control_plane.scheduler.pod_preference``); the holo
+#: frame around the rack.
+POD_PERKS = {POD_LEVELS[0]: "pod_tag", POD_LEVELS[1]: "sweeps_first", POD_LEVELS[2]: "holo_frame"}
+SWEEPS_FIRST_LEVEL = POD_LEVELS[1]
 #: The most items one activity read returns.
 ACTIVITY_LIMIT = 40
 #: How long a public read reuses the host status, the rate card and the
@@ -84,6 +90,11 @@ def pod_level(verified_racked: int) -> int:
     """0, or the highest of 2, 4 and 8 that the verified racked GPUs reach."""
     reached = [level for level in POD_LEVELS if verified_racked >= level]
     return reached[-1] if reached else 0
+
+
+def pod_perks(level: int) -> list[str]:
+    """The perks a pod at ``level`` holds, lowest level first (see ``POD_PERKS``)."""
+    return [perk for at, perk in POD_PERKS.items() if level >= at]
 
 
 def gpu_state(
@@ -520,6 +531,7 @@ def build_pod(
         "gpus": gpus,
         "count": count,
         "level": pod_level(count),
+        "perks": pod_perks(pod_level(count)),
         "host": (
             host_status(cur, owner, fresh=is_owner) if loaded["host_ids"] else _empty_host_status()
         ),
@@ -582,6 +594,17 @@ def _verified_racked(loaded: dict, rack: dict[str, int]) -> int:
         if gpu in hosts
         and (loaded["verification"].get(hosts[gpu]) or {}).get("freshness") == "verified"
     )
+
+
+def owner_pod_level(cur: Any, user_id: str, *, now: float | None = None) -> int:
+    """The pod level ``user_id`` holds now: their racked GPUs on verified hosts.
+
+    The same count a profile shows (``build_pod``), read for the scheduler.
+    """
+    if not user_id:
+        return 0
+    loaded = _load(cur, {"user_id": user_id}, now=now)
+    return pod_level(_verified_racked(loaded, loaded["rack"]))
 
 
 def _record_level(cur: Any, user_id: str, level: int) -> None:

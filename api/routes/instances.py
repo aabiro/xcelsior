@@ -4643,7 +4643,12 @@ def api_execute_image_sweep_plan(plan_id: str, request: Request):
     from control_plane.db import control_plane_transaction
     import hashlib
 
-    from control_plane.image_sweeps import SweepRefused, create_sweep
+    from control_plane.image_sweeps import (
+        SweepRefused,
+        launch_sweep,
+        member_job_id,
+        open_sweep,
+    )
     from control_plane.launch import action_plans as plans_repo
     from control_plane.launch.service import PlanConflict, PlanNotFound
 
@@ -4716,6 +4721,10 @@ def api_execute_image_sweep_plan(plan_id: str, request: Request):
                 # Bound into the member's canonical launch spec, which the
                 # billing control loop reads to stop it before the limit.
                 max_spend_micros=member_cap,
+                # Recorded on the member row before this submit, so the
+                # scheduler knows it for a sweep member from the moment it is
+                # queued, and a retried submit replays instead of duplicating.
+                job_id=member_job_id(opened.sweep_id, index),
             )
         except Exception:
             if hold_id:
@@ -4732,18 +4741,21 @@ def api_execute_image_sweep_plan(plan_id: str, request: Request):
         return {"job_id": job["job_id"], "host_id": job.get("host_id") or ""}
 
     try:
+        # Committed before any member is submitted: the scheduler reads the
+        # member rows to land a sweep on Pod 4 owners' GPUs first.
         with control_plane_transaction() as conn:
-            sweep = create_sweep(
+            opened = open_sweep(
                 conn,
                 tenant_id=str(customer_id),
                 owner_id=str(customer_id),
                 image_id=body.image_id,
                 count=body.count,
-                launch=_launch_one,
             )
     except SweepRefused as exc:
         status = 404 if exc.code == "image_not_found" else 422
         raise HTTPException(status, f"{exc.code}: {exc.detail}") from exc
+    with control_plane_transaction() as conn:
+        sweep = launch_sweep(conn, opened, _launch_one)
 
     response = {"ok": True, "sweep": sweep.as_dict(), "plan_id": plan_id}
     with control_plane_transaction() as conn:
