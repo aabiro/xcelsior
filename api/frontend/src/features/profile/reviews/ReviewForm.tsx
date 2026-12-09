@@ -83,7 +83,7 @@ export function ReviewForm({
                 onClick={() => setStars(n)}
                 onKeyDown={(e) => onStarKey(e, stars || n)}
               >
-                <Star size={30} strokeWidth={1.6} aria-hidden="true" fill={on ? "currentColor" : "none"} style={{ opacity: on ? 1 : 0.45 }} />
+                <Star size={30} strokeWidth={1.6} aria-hidden="true" fill={on ? "currentColor" : "none"} className={on ? "is-on" : undefined} />
               </button>
             );
           })}
