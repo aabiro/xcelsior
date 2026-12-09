@@ -19,8 +19,8 @@ const SLA_TIERS = new Set(["community", "secure", "dedicated"]);
 
 /**
  * Where a person is, country first, by name. The state or province is named
- * only when its name loads (the catalog needs a signed-in viewer); its code is
- * never shown.
+ * from the location catalog when a signed-in viewer can read it, otherwise by
+ * the ISO name the profile carries; its code is never shown.
  */
 export function usePlace(location: PublicProfile["facts"]["location"], signedIn: boolean, locale: string): string {
   const country = location?.country ?? "";
@@ -32,7 +32,10 @@ export function usePlace(location: PublicProfile["facts"]["location"], signedIn:
   const names = useSubdivisionNames(codes);
   if (!country) return "";
   const sub = codes.length ? subdivisionName(codes[0], names) : "";
-  const named = sub && sub.toUpperCase() !== subdivision.toUpperCase() ? sub : "";
+  const localized = sub && sub.toUpperCase() !== subdivision.toUpperCase() ? sub : "";
+  // The catalog's name is in the page's language; the profile's own ISO name
+  // stands in when the catalog cannot be read (a signed-out visitor).
+  const named = localized || location?.subdivision_name || "";
   return [countryLabel(country, locale), named].filter(Boolean).join(" · ");
 }
 
