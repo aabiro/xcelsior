@@ -149,3 +149,14 @@ def test_status_is_online_while_the_worker_reports_and_held_when_a_check_is_due(
     )
     status = world.cursor_call(track_record.host_status, me, now=world.now)
     assert (status["online"], status["hold"], status["free_gpus"]) == (False, True, 0)
+
+
+def test_a_profile_names_the_region_a_host_is_in_for_any_country():
+    from track_record import _subdivision_name
+
+    assert _subdivision_name("US", "TX") == "Texas"
+    assert _subdivision_name("DE", "BY") == "Bayern"
+    assert _subdivision_name("BR", "SP") == "São Paulo"
+    assert _subdivision_name("IN", "KA") == "Karnātaka"
+    assert _subdivision_name("XX", "ZZ") is None
+    assert _subdivision_name("US", None) is None

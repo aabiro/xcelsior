@@ -18,9 +18,10 @@ import { badgeName, pctText, tf, type Translate } from "@/features/profile/text"
 const SLA_TIERS = new Set(["community", "secure", "dedicated"]);
 
 /**
- * Where a person is, country first, by name. The state or province is named
- * from the location catalog when a signed-in viewer can read it, otherwise by
- * the ISO name the profile carries; its code is never shown.
+ * Where a person is, country first, by name. The region inside the country
+ * (ISO 3166-2: a state, province, prefecture, county...) is named from the
+ * location catalog when a signed-in viewer can read it, otherwise by the ISO
+ * name the profile carries; its code is never shown.
  */
 export function usePlace(location: PublicProfile["facts"]["location"], signedIn: boolean, locale: string): string {
   const country = location?.country ?? "";
