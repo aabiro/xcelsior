@@ -43,7 +43,11 @@ def test_no_payout_account_means_nothing_is_verified(world):
     world.host(me, admitted_days_ago=30)
     facts = world.cursor_call(track_record.profile_facts, me, now=world.now)
     assert (facts["identity_verified"], facts["payouts_verified"]) == (False, False)
-    assert facts["location"] == {"country": "CA", "subdivision": "ON"}
+    assert facts["location"] == {
+        "country": "CA",
+        "subdivision": "ON",
+        "subdivision_name": "Ontario",
+    }
     assert facts["joined_at"] == time.strftime(
         "%Y-%m-%dT%H:%M:%SZ", time.gmtime(world.now - world.now % 86400 - 30 * 86400)
     )

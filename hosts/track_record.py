@@ -1275,6 +1275,18 @@ def _payout_signals(cur: Any, provider_ids: list[str]) -> tuple[bool, bool]:
     return stripe, stripe or wise
 
 
+def _subdivision_name(country: str, subdivision: str | None) -> str | None:
+    """The ISO 3166-2 name of a host's state or province, so a profile names it
+    to visitors who cannot read the location catalog; None when unknown."""
+    if not country or not subdivision:
+        return None
+    from host_metadata import _subdivision
+
+    found = _subdivision(f"{country}-{subdivision}")
+    name = getattr(found, "name", None) if found is not None else None
+    return str(name) if name else None
+
+
 def profile_facts(cur: Any, user: dict, *, now: float | None = None) -> dict:
     """``ProfileFacts``: where, since when, founding, SLA, and what is verified."""
     from sla import SLA_TARGETS
@@ -1292,7 +1304,11 @@ def profile_facts(cur: Any, user: dict, *, now: float | None = None) -> dict:
         )
         row = cur.fetchone()
         if row:
-            location = {"country": row["country"], "subdivision": row["sub"]}
+            location = {
+                "country": row["country"],
+                "subdivision": row["sub"],
+                "subdivision_name": _subdivision_name(row["country"], row["sub"]),
+            }
     admitted = first_admissions_of(cur, user)
     created = _epoch(user.get("created_at"))
     if created is None:

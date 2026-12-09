@@ -140,7 +140,8 @@ export interface HostStatus {
 
 export interface ProfileFacts {
   /** ISO 3166 codes; the page names them, country first. */
-  location: { country: string; subdivision: string | null } | null;
+  /** `subdivision_name` is the ISO name, for visitors who cannot read the location catalog. */
+  location: { country: string; subdivision: string | null; subdivision_name?: string | null } | null;
   joined_at: string;
   founding: boolean;
   sla_tier: string | null;
