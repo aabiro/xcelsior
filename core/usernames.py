@@ -13,7 +13,11 @@ chosen so that two different strings can never look like the same person:
 * **No dots.** A handle sits at the end of a URL, where ``.png`` or ``.svg``
   would read as a file.
 * **Reserved words.** Routes of the site, roles and words that would let a
-  handle pose as the platform (``admin``, ``support``, ``xcelsior``...).
+  handle pose as the platform (``admin``, ``support``, ``xcelsior``...). An
+  exact match is not enough, because handles write to people in messages:
+  a reserved word spelled with separators (``no_reply``), the platform's
+  name anywhere inside (``xcelsior-support``, ``xce1si0r``), and a handle
+  made only of staff words (``support-team``) are reserved too.
 * **Renames are held.** A handle given up stays with its old owner for
   ``HANDLE_HOLD_DAYS`` (``username_history``): nobody else can claim it, and
   links to it keep resolving to the account. A rename can happen at most once
@@ -148,7 +152,73 @@ RESERVED = frozenset(
     }
 )
 
+#: Names of the platform. A handle that contains one anywhere is reserved:
+#: ``xcelsior-support`` or ``team_xcelsior`` would write to people as staff.
+PLATFORM_NAMES = ("xcelsior",)
+
+#: Words that name the platform's people or desks. A handle made only of
+#: these (``support-team``, ``official_billing``) is reserved; one that also
+#: carries a word of its own (``kestrel-ops``) is a person's.
+STAFF_WORDS = frozenset(
+    {
+        "abuse",
+        "account",
+        "accounts",
+        "admin",
+        "administrator",
+        "billing",
+        "contact",
+        "desk",
+        "help",
+        "helpdesk",
+        "info",
+        "mod",
+        "moderator",
+        "noreply",
+        "no",
+        "official",
+        "operator",
+        "ops",
+        "payments",
+        "payouts",
+        "reply",
+        "root",
+        "safety",
+        "security",
+        "service",
+        "staff",
+        "support",
+        "sysadmin",
+        "system",
+        "team",
+        "trust",
+        "verify",
+        "verification",
+    }
+)
+
+#: Reserved words with their separators taken out: ``no_reply`` is ``noreply``.
+_RESERVED_COMPACT = frozenset(word.replace("-", "").replace("_", "") for word in RESERVED)
+
+#: Digits read as the letters they stand in for, and ``l`` as ``i``, so
+#: ``xce1si0r`` is read as the platform's name. Applied to both sides.
+_LOOKALIKES = str.maketrans("0134578l", "oieastbi")
+
 _SEPARATOR_RUNS = re.compile(r"[_-]{2,}")
+
+
+def _skeleton(text: str) -> str:
+    return text.replace("-", "").replace("_", "").translate(_LOOKALIKES)
+
+
+def _poses_as_the_platform(handle: str) -> bool:
+    """A reserved word spelled with separators, the platform's name inside it, or only staff words."""
+    if handle.replace("-", "").replace("_", "") in _RESERVED_COMPACT:
+        return True
+    skeleton = _skeleton(handle)
+    if any(_skeleton(name) in skeleton for name in PLATFORM_NAMES):
+        return True
+    return all(part in STAFF_WORDS for part in re.split(r"[_-]", handle))
 
 
 def canonical(raw: str) -> str:
@@ -173,7 +243,7 @@ def problem(handle: str) -> str | None:
         return "length"
     if not handle.isascii() or not USERNAME_RE.fullmatch(handle):
         return "characters"
-    if handle in RESERVED:
+    if handle in RESERVED or _poses_as_the_platform(handle):
         return "reserved"
     return None
 
@@ -193,7 +263,7 @@ def suggestion_base(*sources: str) -> str:
     """
     for source in sources:
         text = _stem(source)
-        if len(text) >= MIN_LENGTH and USERNAME_RE.fullmatch(text) and text not in RESERVED:
+        if problem(text) is None:
             return text
     return ""
 
@@ -269,7 +339,7 @@ def suggestions(
         stem = _stem(source)
         if stem:
             break
-    if not stem or stem in RESERVED:
+    if not stem or stem in RESERVED or _poses_as_the_platform(stem):
         return []
     candidates = [c for c in _candidates(stem) if c != exclude]
     if not candidates:
