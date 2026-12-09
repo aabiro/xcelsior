@@ -1216,20 +1216,42 @@ class VolumeEngine:
             luks_user = self._luks_ssh_user()
             luks_ssh = self._luks_force_ssh()
 
-            # Unmount (lazy to handle busy)
+            # Unmount: a plain unmount first, lazy only when it is busy.
+            umount = self._privileged(luks_host, f"umount {safe_path}", user=luks_user)
+            lazy = self._privileged(luks_host, f"umount -l {safe_path}", user=luks_user)
             self._ssh_exec_with_retry(
                 luks_host,
-                f"{self._privileged(luks_host, f'umount -l {safe_path}', user=luks_user)} 2>/dev/null; true",
+                f"{umount} 2>/dev/null || {lazy} 2>/dev/null; true",
                 user=luks_user,
                 force_ssh=luks_ssh,
             )
-            # Close LUKS device
+            # Close the mapping, deferred. A lazily unmounted filesystem stays
+            # alive while anything still references it, and a plain close then
+            # fails; it used to fail silently, the image was unlinked anyway,
+            # and the mapping and its loop device held the deleted image's
+            # blocks for good (four volumes, about 28 GB, on prod by 2026-12-09).
+            # Deferred, the kernel removes the mapping when the last reference
+            # goes, and the loop device (autoclear) frees the image with it.
             self._ssh_exec_with_retry(
                 luks_host,
-                f"{self._privileged(luks_host, f'cryptsetup luksClose {safe_mapper}', user=luks_user)} 2>/dev/null; true",
+                f"{self._privileged(luks_host, f'cryptsetup luksClose --deferred {safe_mapper}', user=luks_user)} 2>/dev/null; true",
                 user=luks_user,
                 force_ssh=luks_ssh,
             )
+            held_rc, _, _ = self._ssh_exec_with_retry(
+                luks_host,
+                f"test -e /dev/mapper/{safe_mapper}",
+                user=luks_user,
+                force_ssh=luks_ssh,
+            )
+            if held_rc == 0:
+                log.warning(
+                    "Volume %s: mapping %s is still held; the kernel removes it, "
+                    "and frees the image, when its last reference goes "
+                    "(api/scripts/volume_storage_leaks.py lists any that stay)",
+                    volume_id,
+                    mapper,
+                )
             # Remove backing image and mount point
             rc, _, err = self._ssh_exec_with_retry(
                 luks_host,

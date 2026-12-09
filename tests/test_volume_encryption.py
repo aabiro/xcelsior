@@ -399,15 +399,59 @@ class TestDestroyEncrypted:
             with patch("volumes.NFS_EXPORT_BASE", "/exports/volumes"):
                 ok = engine._destroy_volume_storage("vol-enc123", encrypted=True)
         assert ok is True
-        assert len(ssh_calls) == 3
-        # umount -l with sudo
-        assert "sudo umount -l" in ssh_calls[0]
-        # luksClose with sudo
-        assert "sudo cryptsetup luksClose" in ssh_calls[1]
+        assert len(ssh_calls) == 4
+        # A plain unmount first; lazy only when it is busy.
+        assert ssh_calls[0].index("sudo umount /exports") < ssh_calls[0].index("sudo umount -l")
+        # The close is deferred, so a still-held mapping is removed when released.
+        assert "sudo cryptsetup luksClose --deferred xcelsior-vol-vol-enc123" in ssh_calls[1]
+        # Whether the mapping is gone yet.
+        assert "test -e /dev/mapper/xcelsior-vol-vol-enc123" in ssh_calls[2]
         # rm image + rmdir
-        assert "rm -f" in ssh_calls[2]
-        assert ".img" in ssh_calls[2]
-        assert "rmdir" in ssh_calls[2]
+        assert "rm -f" in ssh_calls[3]
+        assert ".img" in ssh_calls[3]
+        assert "rmdir" in ssh_calls[3]
+
+    def test_a_mapping_still_held_is_left_to_the_kernel_and_said(self):
+        """Found on prod, 2026-12-09: four deleted volumes still held ~28 GB.
+
+        The close failed while the lazily unmounted filesystem was still
+        referenced, its error was discarded, the image was unlinked anyway, and
+        nothing ever closed the mapping. A deferred close hands the removal to
+        the kernel; the deletion still completes, and the hold is logged.
+        """
+        engine = _make_engine()
+        ssh_calls = []
+
+        def mock_ssh(ip, cmd, **kw):
+            ssh_calls.append(cmd)
+            if cmd.startswith("test -e /dev/mapper/"):
+                return (0, "", "")  # still there: held, removal deferred
+            return (0, "", "")
+
+        engine._ssh_exec_with_retry = mock_ssh
+        with patch("volumes.log") as log:
+            with patch("volumes.NFS_SERVER", "10.0.0.1"):
+                with patch("volumes.NFS_EXPORT_BASE", "/exports/volumes"):
+                    ok = engine._destroy_volume_storage("vol-enc123", encrypted=True)
+        assert ok is True
+        assert "rm -f" in ssh_calls[-1]
+        held = [c for c in log.warning.call_args_list if "still held" in c.args[0]]
+        assert held and held[0].args[1:] == ("vol-enc123", "xcelsior-vol-vol-enc123")
+
+    def test_a_closed_mapping_logs_no_hold(self):
+        engine = _make_engine()
+
+        def mock_ssh(ip, cmd, **kw):
+            if cmd.startswith("test -e /dev/mapper/"):
+                return (1, "", "")  # gone
+            return (0, "", "")
+
+        engine._ssh_exec_with_retry = mock_ssh
+        with patch("volumes.log") as log:
+            with patch("volumes.NFS_SERVER", "10.0.0.1"):
+                with patch("volumes.NFS_EXPORT_BASE", "/exports/volumes"):
+                    assert engine._destroy_volume_storage("vol-enc123", encrypted=True) is True
+        assert not any("still held" in c.args[0] for c in log.warning.call_args_list)
 
 
 class TestDestroyUnencrypted:
