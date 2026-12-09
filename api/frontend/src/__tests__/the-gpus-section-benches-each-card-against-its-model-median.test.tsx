@@ -64,7 +64,18 @@ function bench(over: Partial<GpuBench> = {}): GpuBench {
       memory_bandwidth_gbps: { value: 900, median: 1000 },
       pcie_h2d_gbps: { value: 24.1, median: null },
     },
-    system: { pcie: "PCIe 4.0 ×16", cpu: "Ryzen 9 5950X", ram_gb: 128, disk: null, network: null },
+    verdict: "pass",
+    concurrent_gpus: null,
+    system: {
+      pcie: "PCIe 4.0 ×16",
+      cpu: "Ryzen 9 5950X",
+      cpu_cores: null,
+      cpu_threads: null,
+      ram_gb: 128,
+      disk: null,
+      disk_free_gb: null,
+      network: null,
+    },
     ...over,
   };
 }
@@ -132,6 +143,60 @@ describe("the selected card's bench", () => {
     expect(within(view).getByTestId("spec-vram")).toHaveTextContent("—");
     expect(screen.getByTestId("gpu-card-v")).toHaveTextContent("Verifying · 3/7");
     expect(api.bench).not.toHaveBeenCalled();
+  });
+
+  it("names the machine's cores, threads and free disk, and leaves out what the worker did not report", async () => {
+    api.pod.mockResolvedValue(makePod(["a", null, null, null], [gpu("a")]));
+    api.bench.mockResolvedValue(
+      bench({
+        system: {
+          pcie: null,
+          cpu: "Ryzen 9 5950X",
+          cpu_cores: 16,
+          cpu_threads: 32,
+          ram_gb: 128,
+          disk: "2 TB",
+          disk_free_gb: 1117.6,
+          network: null,
+        },
+      }),
+    );
+    render(<GpusSection profile={profile()} />);
+    const view = await screen.findByTestId("bench");
+    expect(await within(view).findByTestId("bench-system")).toHaveTextContent(
+      "Ryzen 9 5950X · 16 cores / 32 threads · 128 GB RAM · 2 TB · 1.2 TB free",
+    );
+  });
+
+  it("says how many cards were under load when the bench ran", async () => {
+    api.pod.mockResolvedValue(makePod(["a", null, null, null], [gpu("a")]));
+    api.bench.mockResolvedValue(bench({ concurrent_gpus: 3 }));
+    render(<GpusSection profile={profile()} />);
+    const view = await screen.findByTestId("bench");
+    expect(await within(view).findByTestId("bench-loaded")).toHaveTextContent("Measured with 3 GPUs loaded");
+  });
+
+  it("shows a card that failed the bench as failed, not as blank figures", async () => {
+    api.pod.mockResolvedValue(makePod(["a", null, null, null], [gpu("a")]));
+    const none = { value: null, median: null };
+    api.bench.mockResolvedValue(
+      bench({
+        verdict: "fail",
+        concurrent_gpus: 2,
+        allocatable_vram_gb: null,
+        sustained_clock_mhz: null,
+        peak_temp_c: null,
+        thermal_throttle_pct: null,
+        perf: { fp16_tflops: none, memory_bandwidth_gbps: none, pcie_h2d_gbps: none },
+      }),
+    );
+    render(<GpusSection profile={profile()} />);
+    const view = await screen.findByTestId("bench");
+    expect(await within(view).findByTestId("bench-fail")).toHaveTextContent("Failed the bench under load");
+    expect(within(view).queryByTestId("spec-vram")).toBeNull();
+    expect(within(view).queryByTestId("perf-fp16")).toBeNull();
+    expect(view).toHaveTextContent("xcelsior-bench 1.4 failed on this card");
+    expect(within(view).getByTestId("bench-loaded")).toHaveTextContent("Measured with 2 GPUs loaded");
   });
 
   it("benches the card a visitor picks", async () => {

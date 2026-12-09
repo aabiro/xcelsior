@@ -264,6 +264,22 @@
   gap: 26px 24px;
 }
 
+/* A run that failed under load has no figures; it says so where they would be. */
+.pf-bench__fail {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 28px;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  line-height: 1.1;
+  color: #ff8f8f;
+}
+
+.pf-bench__fail svg {
+  flex: none;
+}
+
 .pf-spec__v {
   display: inline-block;
   font-size: 40px;
