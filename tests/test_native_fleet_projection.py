@@ -8,6 +8,7 @@ from psycopg.types.json import Jsonb
 from control_plane.scheduler.filters import FilterContext, filter_hosts
 from control_plane.scheduler.snapshot import read_fleet
 from db import DatabaseOps, _get_pg_pool
+from tests._db_helpers import db_now, insert_host_row, upsert_host_row
 
 
 @pytest.mark.parametrize("native_capability", [True, False])
@@ -15,7 +16,7 @@ def test_fleet_projection_uses_canonical_geography_and_capabilities(native_capab
     host_id = "canonical-fleet-" + uuid.uuid4().hex
     with _get_pg_pool().connection() as conn:
         try:
-            DatabaseOps.upsert_host(
+            upsert_host_row(
                 conn,
                 {
                     "host_id": host_id,
@@ -29,7 +30,6 @@ def test_fleet_projection_uses_canonical_geography_and_capabilities(native_capab
                     "total_vram_gb": 24,
                     "free_vram_gb": 24,
                 },
-                backend="postgres",
             )
             conn.execute(
                 "UPDATE hosts SET admission_state='admitted',administrative_state='admitted',availability_state='ready',payload=payload||%s WHERE host_id=%s",
@@ -70,20 +70,24 @@ def test_blank_canonical_facts_cannot_fall_back_to_payload_claims():
     host_id = "blank-fleet-" + uuid.uuid4().hex
     with _get_pg_pool().connection() as conn:
         try:
-            conn.execute(
-                "INSERT INTO hosts(host_id,status,registered_at,payload,admission_state,administrative_state,availability_state, last_observed_at) VALUES(%s,'active',0,%s,'admitted','admitted','ready', clock_timestamp())",
-                (
-                    host_id,
-                    Jsonb(
-                        {
-                            "region": "ca-on",
-                            "country": "CA",
-                            "province": "ON",
-                            "gpu_count": 1,
-                            "capabilities": {"egress_isolation": True},
-                        }
-                    ),
+            insert_host_row(
+                conn,
+                host_id,
+                status="active",
+                registered_at=0,
+                payload=Jsonb(
+                    {
+                        "region": "ca-on",
+                        "country": "CA",
+                        "province": "ON",
+                        "gpu_count": 1,
+                        "capabilities": {"egress_isolation": True},
+                    }
                 ),
+                admission_state="admitted",
+                administrative_state="admitted",
+                availability_state="ready",
+                last_observed_at=db_now(),
             )
             host = next(h for h in read_fleet(conn).hosts if h["host_id"] == host_id)
             assert host["region"] is None and host["country"] is None and host["province"] is None

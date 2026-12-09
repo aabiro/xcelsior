@@ -99,10 +99,12 @@ def test_cmd_host_add(capsys):
         rate=1.5,
         country="CA",
         region="",
+        owner="user-1",
     )
-    with patch("cli.register_host", return_value=entry):
+    with patch("cli.register_host", return_value=entry) as register:
         cli.cmd_host_add(args)
     assert "h1" in capsys.readouterr().out
+    assert register.call_args.kwargs["owner_user_id"] == "user-1"
 
 
 def test_cmd_host_rm(capsys):
@@ -130,20 +132,29 @@ def test_cmd_host_add_located(capsys):
         rate=3.0,
         country="CA",
         region="QC",
+        owner="user-1",
     )
-    with patch("cli.register_host_located", return_value=entry):
+    with patch("cli.register_host_located", return_value=entry) as register:
         cli.cmd_host_add_located(args)
     assert "ca1" in capsys.readouterr().out
+    assert register.call_args.kwargs["owner_user_id"] == "user-1"
 
 
 def test_cmd_pool_add(capsys):
     entry = {"host_id": "p1", "gpu_model": "RTX 4090", "vram_gb": 24}
     args = SimpleNamespace(
-        host_id="p1", ip="10.0.0.3", gpu="RTX 4090", vram=24, rate=2.0, country="CA"
+        host_id="p1",
+        ip="10.0.0.3",
+        gpu="RTX 4090",
+        vram=24,
+        rate=2.0,
+        country="CA",
+        owner="user-1",
     )
-    with patch("cli.add_to_pool", return_value=entry):
+    with patch("cli.add_to_pool", return_value=entry) as add:
         cli.cmd_pool_add(args)
     assert "p1" in capsys.readouterr().out
+    assert add.call_args.kwargs["owner_user_id"] == "user-1"
 
 
 def test_cmd_pool_rm(capsys):

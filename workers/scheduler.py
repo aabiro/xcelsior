@@ -1172,15 +1172,26 @@ def register_host(
     spot_gpu_slots: int | None = None,
     spot_min_cents: int | None = None,
     pending_until_admitted: bool = False,
+    owner_user_id: str | None = None,
 ):
     """
     Register a host. If it exists, update it. If not, add it.
     Every host sends: GPU model, VRAM, IP, uptime.
     You store it.
+
+    ``owner_user_id`` is the registering account (``users.user_id``). A new
+    host needs one (``HostOwnerRequired`` otherwise). An existing host keeps
+    the owner it has: re-registering never changes it, and a row without one
+    gets its owner from an operator, never from whoever registers it next.
     """
+    from ownership import HostOwnerRequired
+
     require_whole_gpu_count(spot_gpu_slots)
+    owner_user_id = str(owner_user_id or "").strip() or None
     with _atomic_mutation() as conn:
         existing = _get_host_by_id_conn(conn, host_id)
+        if existing is None and owner_user_id is None:
+            raise HostOwnerRequired(host_id)
         gpu_count = _host_physical_gpu_count(conn, host_id, existing)
         admitted_before_update = bool(existing and existing.get("admitted") is True)
         initial_status = (
@@ -1205,6 +1216,7 @@ def register_host(
             "registered_at": time.time(),
             "last_seen": time.time(),
             "status": initial_status,
+            "owner_user_id": existing.get("owner_user_id") if existing else owner_user_id,
         }
         if country:
             entry["country"] = country.upper()
@@ -1358,7 +1370,7 @@ def update_host_spot_settings(
                 int(round(float(host.get("cost_per_hour", 0.20) or 0.20) * 100)),
             )
             me.upsert_offer(
-                provider_id=str(host.get("owner") or host_id),
+                provider_id=str(host.get("owner_user_id") or host_id),
                 host_id=host_id,
                 gpu_model=str(host.get("gpu_model") or "unknown"),
                 gpu_count_total=max(1, int(host.get("gpu_count", 1) or 1)),
@@ -4356,6 +4368,8 @@ def register_host_located(
     cost_per_hour=0.20,
     country="",
     province="",
+    *,
+    owner_user_id: str | None = None,
 ):
     """Register a host, recording where it is.
 
@@ -4372,6 +4386,7 @@ def register_host_located(
         cost_per_hour,
         country=country,
         province=province,
+        owner_user_id=owner_user_id,
     )
     # Ensure country is set even if register_host didn't receive it
     if not entry.get("country"):
@@ -4416,8 +4431,14 @@ def save_autoscale_pool(pool):
     _save_state_list(AUTOSCALE_POOL_FILE, pool)
 
 
-def add_to_pool(host_id, ip, gpu_model, vram_gb, cost_per_hour=0.20, country="CA"):
-    """Add a host to the autoscale pool (available but not yet active)."""
+def add_to_pool(
+    host_id, ip, gpu_model, vram_gb, cost_per_hour=0.20, country="CA", *, owner_user_id: str
+):
+    """Add a host to the autoscale pool (available but not yet active).
+
+    ``owner_user_id`` is the account the host is registered for when it is
+    provisioned: a host is registered by the account that owns it.
+    """
     pool = load_autoscale_pool()
 
     for p in pool:
@@ -4429,6 +4450,7 @@ def add_to_pool(host_id, ip, gpu_model, vram_gb, cost_per_hour=0.20, country="CA
                     "vram_gb": vram_gb,
                     "cost_per_hour": cost_per_hour,
                     "country": country,
+                    "owner_user_id": owner_user_id,
                 }
             )
             save_autoscale_pool(pool)
@@ -4441,6 +4463,7 @@ def add_to_pool(host_id, ip, gpu_model, vram_gb, cost_per_hour=0.20, country="CA
         "vram_gb": vram_gb,
         "cost_per_hour": cost_per_hour,
         "country": country,
+        "owner_user_id": owner_user_id,
         "provisioned": False,
     }
     pool.append(entry)
@@ -4469,6 +4492,7 @@ def provision_host(pool_entry):
         pool_entry["vram_gb"],
         pool_entry["vram_gb"],  # starts fully free
         pool_entry.get("cost_per_hour", 0.20),
+        owner_user_id=pool_entry.get("owner_user_id"),
     )
 
     _set_host_fields(
@@ -4588,6 +4612,11 @@ def autoscale_up():
 
     pool = load_autoscale_pool()
     available = [p for p in pool if not p.get("provisioned", False)]
+    for p in [p for p in available if not p.get("owner_user_id")]:
+        # Added before pool entries named an owner: it cannot be registered
+        # until it is added again with one.
+        log.warning("AUTOSCALE pool entry %s has no owner; re-add it with one", p["host_id"])
+    available = [p for p in available if p.get("owner_user_id")]
 
     if not available:
         log.info("AUTOSCALE UP — no hosts available in pool")

@@ -43,16 +43,22 @@ import pytest  # noqa: E402
 from routes.hosts import FLEET_READ_SCOPE, visible_hosts  # noqa: E402
 
 
-def _host(owner: str, host_id: str | None = None) -> dict:
+def _host(owner: str | None, host_id: str | None = None) -> dict:
     return {
         "host_id": host_id or f"h-{uuid.uuid4().hex[:8]}",
-        "owner": owner,
+        "owner_user_id": owner,
         "gpu_model": "RTX 4090",
         "status": "active",
     }
 
 
-def _user(customer_id: str, *, admin: bool = False, scopes: list[str] | None = None) -> dict:
+def _user(
+    customer_id: str,
+    *,
+    admin: bool = False,
+    scopes: list[str] | None = None,
+    machine: bool = False,
+) -> dict:
     return {
         "customer_id": customer_id,
         "user_id": customer_id,
@@ -60,18 +66,18 @@ def _user(customer_id: str, *, admin: bool = False, scopes: list[str] | None = N
         "is_admin": admin,
         "role": "admin" if admin else "user",
         "scopes": scopes or [],
-        "grant_type": "client_credentials" if scopes else "",
+        "grant_type": "client_credentials" if machine else "",
     }
 
 
 FLEET = [_host("provider-a"), _host("provider-a"), _host("provider-b"), _host("unowned-host")]
-FLEET[3]["owner"] = ""
+FLEET[3]["owner_user_id"] = None
 
 
 def test_a_provider_sees_only_their_own_hosts():
     """The defect, stated as the behaviour that replaces it."""
     visible = visible_hosts(_user("provider-a", scopes=["hosts:read"]), FLEET)
-    owners = {h["owner"] for h in visible}
+    owners = {h["owner_user_id"] for h in visible}
     assert owners == {"provider-a"}, f"a provider credential saw hosts it does not own: {owners}"
     assert len(visible) == 2
 
@@ -79,7 +85,7 @@ def test_a_provider_sees_only_their_own_hosts():
 def test_a_provider_cannot_see_a_competitors_capacity():
     """Named separately because this is the disclosure that mattered."""
     visible = visible_hosts(_user("provider-a", scopes=["hosts:read"]), FLEET)
-    assert not [h for h in visible if h["owner"] == "provider-b"]
+    assert not [h for h in visible if h["owner_user_id"] == "provider-b"]
 
 
 def test_the_fleet_scope_restores_platform_wide_visibility():
@@ -104,13 +110,13 @@ def test_an_interactive_user_without_scopes_sees_only_their_own():
     on "has no scopes" it would hand every logged-in user the whole fleet, which
     is the defect with extra steps.
     """
-    assert {h["owner"] for h in visible_hosts(_user("provider-b"), FLEET)} == {"provider-b"}
+    assert {h["owner_user_id"] for h in visible_hosts(_user("provider-b"), FLEET)} == {"provider-b"}
 
 
 def test_unowned_hosts_are_not_visible_to_an_arbitrary_provider():
     """A row with no owner must not become everyone's host."""
     visible = visible_hosts(_user("provider-a", scopes=["hosts:read"]), FLEET)
-    assert not [h for h in visible if not h.get("owner")]
+    assert not [h for h in visible if not h.get("owner_user_id")]
 
 
 def test_a_worker_credential_sees_the_host_it_was_created_for(monkeypatch):
@@ -129,13 +135,13 @@ def test_a_worker_credential_sees_the_host_it_was_created_for(monkeypatch):
         "_oauth_client_creator",
         lambda user: {"customer_id": "provider-a", "user_id": "provider-a"},
     )
-    worker = _user("worker-client", scopes=["hosts:read", "hosts:write"])
-    assert {h["owner"] for h in visible_hosts(worker, FLEET)} == {"provider-a"}
+    worker = _user("worker-client", scopes=["hosts:read", "hosts:write"], machine=True)
+    assert {h["owner_user_id"] for h in visible_hosts(worker, FLEET)} == {"provider-a"}
 
 
 def test_a_worker_credential_without_a_resolvable_creator_sees_nothing():
     """Fail closed: an unresolvable creator must not widen visibility."""
-    assert visible_hosts(_user("worker-orphan", scopes=["hosts:read"]), FLEET) == []
+    assert visible_hosts(_user("worker-orphan", scopes=["hosts:read"], machine=True), FLEET) == []
 
 
 def test_fleet_read_is_operator_authority():

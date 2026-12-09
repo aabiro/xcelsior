@@ -3,6 +3,7 @@
 from contextlib import contextmanager
 import time
 import uuid
+from tests._db_helpers import db_now, insert_host_row
 
 
 @contextmanager
@@ -53,11 +54,17 @@ def running_instance(
         # Admitted into the launch spec, as a capped launch plan admits it.
         job_payload["max_spend_micros"] = int(max_spend_micros)
     with pool.connection() as conn:
-        conn.execute(
-            """INSERT INTO hosts(host_id,status,registered_at,payload,admission_state,
-            administrative_state,availability_state,capabilities,last_observed_at) VALUES(%s,'active',%s,%s,
-            'admitted','admitted','ready','{"egress_isolation":true}',clock_timestamp())""",
-            (host_id, now, Jsonb(host_payload)),
+        insert_host_row(
+            conn,
+            host_id,
+            status="active",
+            registered_at=now,
+            payload=Jsonb(host_payload),
+            admission_state="admitted",
+            administrative_state="admitted",
+            availability_state="ready",
+            capabilities='{"egress_isolation":true}',
+            last_observed_at=db_now(),
         )
         conn.execute(
             """INSERT INTO host_gpu_devices(host_id,gpu_uuid,model,total_vram_mb,

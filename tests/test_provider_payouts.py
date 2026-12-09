@@ -22,6 +22,7 @@ from psycopg.rows import dict_row
 
 import provider_payouts as payouts
 from provider_settlement import SettlementConflict, prepare_settlement
+from tests._db_helpers import insert_host_row
 
 
 def _pool():
@@ -216,21 +217,19 @@ def provider(monkeypatch):
             """,
             (provider_id, f"acct_{tag}", f"{provider_id}@example.test", time.time()),
         )
-        conn.execute(
-            """
-            INSERT INTO hosts (
-                host_id, status, registered_at, payload,
-                provider_id, owner_id, country, province, admission_state,
-                administrative_state, availability_state)
-            VALUES (%s, 'active', %s, %s::jsonb, %s, %s, 'CA', 'ON', 'admitted', 'admitted', 'ready')
-            """,
-            (
-                seeder.host_id,
-                time.time(),
-                json.dumps({"provider_id": provider_id}),
-                provider_id,
-                provider_id,
-            ),
+        insert_host_row(
+            conn,
+            seeder.host_id,
+            status="active",
+            registered_at=time.time(),
+            payload=json.dumps({"provider_id": provider_id}),
+            provider_id=provider_id,
+            owner_id=provider_id,
+            country="CA",
+            province="ON",
+            admission_state="admitted",
+            administrative_state="admitted",
+            availability_state="ready",
         )
         conn.commit()
     yield seeder

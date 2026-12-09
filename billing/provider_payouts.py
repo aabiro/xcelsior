@@ -234,11 +234,20 @@ def _intro_cut_applies(host_ids: list[str], at: float) -> bool:
 
 
 def _owner_user_id(conn, provider_id: str) -> str | None:
-    """The account that owns a provider's hosts, which is the account on the ladder."""
+    """The account on the ladder for a payout account: the owner of its hosts.
 
-    from ownership import owner_user_id_of_host
+    A host is bound to the payout account by ``hosts.provider_id`` and to the
+    account that owns it by ``hosts.owner_user_id``. None when no host bound to
+    it has an owner, or when its hosts name more than one owner, which no
+    registration path produces; the charge then takes the base cut.
+    """
 
-    return owner_user_id_of_host(conn.cursor(), {"provider_id": provider_id})
+    owners = conn.execute(
+        """SELECT DISTINCT owner_user_id FROM hosts
+            WHERE provider_id = %s AND owner_user_id IS NOT NULL""",
+        (provider_id,),
+    ).fetchall()
+    return str(owners[0]["owner_user_id"]) if len(owners) == 1 else None
 
 
 def _tier_at(conn, provider_id: str, at: float) -> str:
@@ -272,13 +281,17 @@ def settlement_cut_bps(conn, provider_id: str, at: float) -> int:
     ``POST /api/providers/{id}/payout`` (``provider_settlement.prepare_settlement``).
     """
 
-    host_ids = [
-        str(row["host_id"])
-        for row in conn.execute(
-            "SELECT host_id FROM hosts WHERE provider_id = %s", (provider_id,)
-        ).fetchall()
-    ]
+    host_ids = provider_host_ids(conn, provider_id)
     return 0 if _intro_cut_applies(host_ids, at) else _tier_cut_bps(conn, provider_id, at)
+
+
+def provider_host_ids(conn, provider_id: str) -> list[str]:
+    """The hosts the new provider's window is keyed by: every host of the payout account's owner."""
+
+    from ownership import host_ids_owned_by
+
+    user_id = _owner_user_id(conn, provider_id)
+    return host_ids_owned_by(conn.cursor(), {"user_id": user_id}) if user_id else []
 
 
 def _flag(value: Any) -> bool:

@@ -21,6 +21,7 @@ from serverless.metering import bill_active_serverless_workers, charge_serverles
 from serverless.repo import EndpointCreate, ServerlessRepo
 from serverless.service import ServerlessService
 from tests.native_jobs import admit_fixture_job
+from tests._db_helpers import db_now, insert_host_row
 
 
 @pytest.fixture
@@ -67,10 +68,18 @@ def native(request):
         )
         conn.execute("UPDATE jobs SET owner_id=%s WHERE job_id=%s", (owner, jid))
         admit_fixture_job(conn, jid)
-        conn.execute(
-            """INSERT INTO hosts(host_id,status,registered_at,payload,administrative_state,availability_state,admission_state,capabilities,region, last_observed_at)
-               VALUES(%s,'active',%s,%s,'admitted','ready','admitted','{"egress_isolation":true}',%s, clock_timestamp())""",
-            (hid, time.time(), Jsonb({"admitted": True, "cost_per_hour": 3.6}), ep["region"]),
+        insert_host_row(
+            conn,
+            hid,
+            status="active",
+            registered_at=time.time(),
+            payload=Jsonb({"admitted": True, "cost_per_hour": 3.6}),
+            administrative_state="admitted",
+            availability_state="ready",
+            admission_state="admitted",
+            capabilities='{"egress_isolation":true}',
+            region=ep["region"],
+            last_observed_at=db_now(),
         )
         conn.execute(
             "INSERT INTO host_gpu_devices(host_id,gpu_uuid,model,total_vram_mb,allocatable_vram_mb,health) VALUES(%s,%s,%s,24576,24576,'healthy')",

@@ -17,6 +17,7 @@ import uuid
 
 import pytest
 from fastapi import HTTPException, Request
+from tests._db_helpers import insert_host_row
 
 try:
     from db import _get_pg_pool
@@ -54,11 +55,16 @@ def cleanup_ids():
 
 def _mkhost(cleanup, host_id):
     with _pool.connection() as conn:
-        conn.execute(
-            """INSERT INTO hosts (host_id, status, registered_at, payload, admission_state, administrative_state, availability_state)
-               VALUES (%s, 'online', %s, %s, 'admitted', 'admitted', 'unknown')
-               ON CONFLICT (host_id) DO NOTHING""",
-            (host_id, time.time(), json.dumps({"name": host_id})),
+        insert_host_row(
+            conn,
+            host_id,
+            status="online",
+            registered_at=time.time(),
+            payload=json.dumps({"name": host_id}),
+            admission_state="admitted",
+            administrative_state="admitted",
+            availability_state="unknown",
+            on_conflict="(host_id) DO NOTHING",
         )
         conn.commit()
     cleanup["hosts"].append(host_id)

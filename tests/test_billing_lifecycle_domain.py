@@ -11,6 +11,7 @@ import time
 import uuid
 
 import pytest
+from tests._db_helpers import insert_host_row
 
 try:
     from db import _get_pg_pool
@@ -46,11 +47,16 @@ def cleanup():
 
 def _mk_host(cleanup, host_id):
     with _pool.connection() as conn:
-        conn.execute(
-            """INSERT INTO hosts (host_id, status, registered_at, payload, admission_state, administrative_state, availability_state)
-               VALUES (%s, 'active', %s, %s, 'admitted', 'admitted', 'ready')
-               ON CONFLICT (host_id) DO NOTHING""",
-            (host_id, time.time(), json.dumps({"host_id": host_id})),
+        insert_host_row(
+            conn,
+            host_id,
+            status="active",
+            registered_at=time.time(),
+            payload=json.dumps({"host_id": host_id}),
+            admission_state="admitted",
+            administrative_state="admitted",
+            availability_state="ready",
+            on_conflict="(host_id) DO NOTHING",
         )
         conn.commit()
     cleanup["hosts"].append(host_id)

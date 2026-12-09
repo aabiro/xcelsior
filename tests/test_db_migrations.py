@@ -18,6 +18,7 @@ from db import (
     DualWriteEngine,
     _get_pg_pool,
 )
+from tests._db_helpers import upsert_host_row
 
 # ── Helpers ──────────────────────────────────────────────────────────
 
@@ -129,7 +130,7 @@ class TestDatabaseOps:
             "registered_at": time.time(),
         }
         with pool.connection() as conn:
-            DatabaseOps.upsert_host(conn, host, backend="postgres")
+            upsert_host_row(conn, host)
 
         with pool.connection() as conn:
             loaded = DatabaseOps.get_host(conn, "dbmig-h1", backend="postgres")
@@ -223,7 +224,7 @@ class TestDatabaseOps:
                 ("dbmig-g2", "A100", 80),
                 ("dbmig-g3", "RTX 4090", 12),
             ]:
-                DatabaseOps.upsert_host(
+                upsert_host_row(
                     conn,
                     {
                         "host_id": hid,
@@ -232,7 +233,6 @@ class TestDatabaseOps:
                         "status": "active",
                         "registered_at": time.time(),
                     },
-                    backend="postgres",
                 )
 
         with pool.connection() as conn:

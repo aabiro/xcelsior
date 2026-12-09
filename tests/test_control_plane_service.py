@@ -39,6 +39,7 @@ from control_plane.db import run_transaction
 from control_plane.inventory import sync_host_gpu_inventory
 from control_plane.scheduler.config import SchedulerConfig, SchedulerMode
 from control_plane.scheduler.service import SchedulerService
+from tests._db_helpers import db_now, insert_host_row
 
 
 @pytest.fixture
@@ -75,19 +76,17 @@ def _mk_host(
         # Since 082 the projection reads admission_state, not payload.admitted,
         # so a fixture must set the authority column to produce an admitted
         # host. payload.admitted is kept only because callers assert on it.
-        conn.execute(
-            """INSERT INTO hosts (host_id, status, registered_at, payload,
-                                  admission_state, administrative_state, availability_state, capabilities, last_observed_at)
-               VALUES (%s, %s, %s, %s, %s, %s, %s, '{"egress_isolation":true}', clock_timestamp())""",
-            (
-                host_id,
-                status,
-                time.time(),
-                json.dumps(payload),
-                "admitted" if admitted else "pending",
-                host_states(status, "admitted" if admitted else "pending")[0],
-                host_states(status, "admitted" if admitted else "pending")[1],
-            ),
+        insert_host_row(
+            conn,
+            host_id,
+            status=status,
+            registered_at=time.time(),
+            payload=json.dumps(payload),
+            admission_state="admitted" if admitted else "pending",
+            administrative_state=host_states(status, "admitted" if admitted else "pending")[0],
+            availability_state=host_states(status, "admitted" if admitted else "pending")[1],
+            capabilities='{"egress_isolation":true}',
+            last_observed_at=db_now(),
         )
         conn.commit()
     fleet["hosts"].append(host_id)

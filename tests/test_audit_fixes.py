@@ -26,6 +26,7 @@ os.environ.setdefault("XCELSIOR_ENV", "test")
 os.environ["XCELSIOR_DB_PATH"] = os.path.join(_tmpdir, "xcelsior.db")
 
 import scheduler
+from tests._db_helpers import make_host
 
 # Patch file paths to temp directory
 scheduler.HOSTS_FILE = os.path.join(_tmpdir, "hosts.json")
@@ -64,7 +65,7 @@ class TestAllocateBlockedThrottle:
     """Test that ALLOCATE BLOCKED warnings are throttled to once per 5 min per job."""
 
     def test_first_call_logs_warning(self, caplog):
-        scheduler.register_host("h1", "10.0.0.1", "RTX 4090", 24, 24)
+        make_host("h1", "10.0.0.1", "RTX 4090", 24, 24)
         # Host not admitted → ALLOCATE BLOCKED
         job = {"job_id": "j1", "name": "test-job", "vram_needed_gb": 8}
         hosts = scheduler.list_hosts()
@@ -76,7 +77,7 @@ class TestAllocateBlockedThrottle:
         assert "ALLOCATE BLOCKED" in caplog.text
 
     def test_second_call_within_5min_suppressed(self, caplog):
-        scheduler.register_host("h1", "10.0.0.1", "RTX 4090", 24, 24)
+        make_host("h1", "10.0.0.1", "RTX 4090", 24, 24)
         job = {"job_id": "j1", "name": "test-job", "vram_needed_gb": 8}
         hosts = scheduler.list_hosts()
 
@@ -89,7 +90,7 @@ class TestAllocateBlockedThrottle:
         assert "ALLOCATE BLOCKED" not in caplog.text
 
     def test_call_after_5min_logs_again(self, caplog):
-        scheduler.register_host("h1", "10.0.0.1", "RTX 4090", 24, 24)
+        make_host("h1", "10.0.0.1", "RTX 4090", 24, 24)
         job = {"job_id": "j1", "name": "test-job", "vram_needed_gb": 8}
         hosts = scheduler.list_hosts()
 
@@ -104,7 +105,7 @@ class TestAllocateBlockedThrottle:
         assert "ALLOCATE BLOCKED" in caplog.text
 
     def test_different_jobs_tracked_independently(self, caplog):
-        scheduler.register_host("h1", "10.0.0.1", "RTX 4090", 24, 24)
+        make_host("h1", "10.0.0.1", "RTX 4090", 24, 24)
         hosts = scheduler.list_hosts()
 
         job1 = {"job_id": "j1", "name": "job-one", "vram_needed_gb": 8}

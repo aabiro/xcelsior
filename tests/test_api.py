@@ -56,6 +56,7 @@ scheduler.log.addHandler(_fh)
 from fastapi.testclient import TestClient
 from api import app
 import db as db_mod
+from tests._db_helpers import HOST_OWNER, make_host, worker_headers
 
 
 def _age_rotation(refresh_token: str, *, seconds: float) -> None:
@@ -113,7 +114,7 @@ def _register_host(
     if versions is not None:
         data["versions"] = versions
     data.update(extra)
-    return client.put("/host", json=data)
+    return client.put("/host", json=data, headers=worker_headers())
 
 
 def _authoritatively_admit(host_id: str) -> None:
@@ -219,6 +220,7 @@ def clean_data(monkeypatch):
     # Clean auth/OAuth tables and reset auth cache/cookies for test isolation
     from oauth_service import reset_auth_cache_for_tests
     from db import auth_connection
+    from tests._db_helpers import delete_users_but_host_owners
 
     with auth_connection() as conn:
         conn.execute("DELETE FROM oauth_refresh_tokens")
@@ -228,7 +230,7 @@ def clean_data(monkeypatch):
         conn.execute("DELETE FROM notifications")
         conn.execute("DELETE FROM team_members")
         conn.execute("DELETE FROM teams")
-        conn.execute("DELETE FROM users")
+        delete_users_but_host_owners(conn)
     reset_auth_cache_for_tests()
     client.cookies.clear()
 
@@ -1277,7 +1279,14 @@ class TestTiersEndpoint:
 
 class TestMarketplaceEndpoints:
     def test_list_rig(self):
-        scheduler.register_host("h1", "10.0.0.1", "RTX 4090", 24, 24, pending_until_admitted=True)
+        make_host(
+            "h1",
+            "10.0.0.1",
+            "RTX 4090",
+            24,
+            24,
+            pending_until_admitted=True,
+        )
         _authoritatively_admit("h1")
         token = client.post(
             "/api/auth/register",
@@ -1292,7 +1301,7 @@ class TestMarketplaceEndpoints:
         assert r.json()["ok"]
 
     def test_pending_host_cannot_be_listed(self):
-        scheduler.register_host(
+        make_host(
             "pending-h1",
             "10.0.0.2",
             "RTX 4090",
@@ -1322,7 +1331,7 @@ class TestMarketplaceEndpoints:
     def test_pending_host_cannot_create_v2_offer(self):
         from marketplace import get_marketplace_engine
 
-        scheduler.register_host(
+        make_host(
             "pending-v2",
             "10.0.0.4",
             "RTX 4090",
@@ -1353,7 +1362,7 @@ class TestMarketplaceEndpoints:
     def test_admitted_host_can_create_v2_offer(self):
         from marketplace import get_marketplace_engine
 
-        scheduler.register_host(
+        make_host(
             "admitted-v2",
             "10.0.0.5",
             "RTX 4090",
@@ -1384,7 +1393,14 @@ class TestMarketplaceEndpoints:
         assert get_marketplace_engine().get_offer_for_host("admitted-v2") is not None
 
     def test_get_marketplace(self):
-        scheduler.register_host("h1", "10.0.0.1", "RTX 4090", 24, 24, pending_until_admitted=True)
+        make_host(
+            "h1",
+            "10.0.0.1",
+            "RTX 4090",
+            24,
+            24,
+            pending_until_admitted=True,
+        )
         _authoritatively_admit("h1")
         token = client.post(
             "/api/auth/register",
@@ -1405,8 +1421,13 @@ class TestMarketplaceEndpoints:
 
     def test_unlist_rig(self):
         """DELETE /marketplace/{host_id} removes listing."""
-        scheduler.register_host(
-            "to-remove", "10.0.0.3", "RTX 4090", 24, 24, pending_until_admitted=True
+        make_host(
+            "to-remove",
+            "10.0.0.3",
+            "RTX 4090",
+            24,
+            24,
+            pending_until_admitted=True,
         )
         _authoritatively_admit("to-remove")
         token = client.post(
@@ -1427,29 +1448,40 @@ class TestMarketplaceEndpoints:
         assert r.status_code == 200
 
 
+def _add_to_pool(host_id: str):
+    return client.post(
+        "/autoscale/pool",
+        json={
+            "host_id": host_id,
+            "ip": "10.0.0.1",
+            "gpu_model": "RTX 4090",
+            "vram_gb": 24,
+            "owner_user_id": HOST_OWNER,
+        },
+    )
+
+
 class TestAutoscaleEndpoints:
     def test_add_to_pool(self):
+        r = _add_to_pool("h1")
+        assert r.status_code == 200
+        assert r.json()["ok"]
+
+    def test_a_pool_host_names_the_account_that_will_own_it(self):
         r = client.post(
             "/autoscale/pool",
             json={"host_id": "h1", "ip": "10.0.0.1", "gpu_model": "RTX 4090", "vram_gb": 24},
         )
-        assert r.status_code == 200
-        assert r.json()["ok"]
+        assert r.status_code == 422
 
     def test_get_pool(self):
-        client.post(
-            "/autoscale/pool",
-            json={"host_id": "h1", "ip": "10.0.0.1", "gpu_model": "RTX 4090", "vram_gb": 24},
-        )
+        _add_to_pool("h1")
         r = client.get("/autoscale/pool")
         assert len(r.json()["pool"]) == 1
 
     def test_remove_from_pool(self):
         """DELETE /autoscale/pool/{host_id}."""
-        client.post(
-            "/autoscale/pool",
-            json={"host_id": "asc-1", "ip": "10.0.0.1", "gpu_model": "RTX 4090", "vram_gb": 24},
-        )
+        _add_to_pool("asc-1")
         r = client.delete("/autoscale/pool/asc-1")
         assert r.status_code == 200
 

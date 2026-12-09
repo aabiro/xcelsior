@@ -75,6 +75,7 @@ def _write_audit(bearer: str, tenant: str, tool_name: str, outcome: str = "succe
 @pytest.fixture(autouse=True)
 def _clean():
     from db import _get_pg_pool, auth_connection
+    from tests._db_helpers import delete_users_but_host_owners
     from oauth_service import reset_auth_cache_for_tests
     import routes._deps as _deps_mod
 
@@ -85,7 +86,7 @@ def _clean():
         conn.commit()
     with auth_connection() as conn:
         conn.execute("DELETE FROM sessions")
-        conn.execute("DELETE FROM users")
+        delete_users_but_host_owners(conn)
     reset_auth_cache_for_tests()
     client.cookies.clear()
     _deps_mod._RATE_BUCKETS.clear()

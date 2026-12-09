@@ -43,6 +43,7 @@ from control_plane.scheduler.snapshot import SchedulerSnapshot, take_snapshot
 from control_plane.inventory import sync_host_gpu_inventory
 from control_plane.scheduler.claim import claim_next_job
 from control_plane.scheduler.reservation import reserve_and_bind
+from tests._db_helpers import db_now, insert_host_row
 
 
 @pytest.fixture
@@ -98,17 +99,17 @@ def _mk_host(
         "last_seen": time.time() if last_seen is None else last_seen,
     }
     with _pool.connection() as conn:
-        conn.execute(
-            """INSERT INTO hosts (host_id, status, registered_at, payload,
-                                  administrative_state, availability_state, admission_state, capabilities, last_observed_at)
-               VALUES (%s, %s, %s, %s, %s, 'ready', 'admitted', '{"egress_isolation":true}', clock_timestamp())""",
-            (
-                host_id,
-                status,
-                time.time(),
-                json.dumps(payload),
-                "admitted" if admitted else "pending",
-            ),
+        insert_host_row(
+            conn,
+            host_id,
+            status=status,
+            registered_at=time.time(),
+            payload=json.dumps(payload),
+            administrative_state="admitted" if admitted else "pending",
+            availability_state="ready",
+            admission_state="admitted",
+            capabilities='{"egress_isolation":true}',
+            last_observed_at=db_now(),
         )
         conn.commit()
     fleet["hosts"].append(host_id)

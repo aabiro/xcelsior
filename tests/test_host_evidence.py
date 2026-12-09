@@ -26,6 +26,7 @@ from host_evidence import (  # noqa: E402
     evidence_for_hosts,
     evidence_summary,
 )
+from tests._db_helpers import insert_host_row
 
 DAY = 86400
 
@@ -62,11 +63,14 @@ def fleet():
     jobs: list[str] = []
     with _pool().connection() as conn:
         for name, host_id in ids.items():
-            conn.execute(
-                """INSERT INTO hosts (host_id, status, registered_at, payload, admission_state,
-                       administrative_state)
-                   VALUES (%s, 'active', %s, %s::jsonb, 'admitted', 'admitted')""",
-                (host_id, now, json.dumps({"host_id": host_id, "gpu_model": "RTX 3060"})),
+            insert_host_row(
+                conn,
+                host_id,
+                status="active",
+                registered_at=now,
+                payload=json.dumps({"host_id": host_id, "gpu_model": "RTX 3060"}),
+                admission_state="admitted",
+                administrative_state="admitted",
             )
         stamps = {
             "good": ("verified", now - 3600, now + 20 * 3600),

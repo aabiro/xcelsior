@@ -198,6 +198,7 @@ _ios.environ.setdefault("XCELSIOR_PUBLIC_HOST", "xcelsior.test")
 
 import api as _iapi  # noqa: E402
 import routes.instances as _irinst  # noqa: E402
+from tests._db_helpers import insert_host_row
 
 _TOKEN_HEX = "a" * 32
 _TOKEN_SHA = hashlib.sha256(_TOKEN_HEX.encode()).hexdigest()[:8]
@@ -426,16 +427,16 @@ def test_get_404_when_auto_launch_not_configured(api_client):
         "exposed_ports": [7000],
     }
     with pool.connection() as conn:
-        conn.execute(
-            """INSERT INTO hosts (host_id, status, registered_at, payload, admission_state, administrative_state, availability_state) VALUES (%s,%s,%s,%s::jsonb, 'admitted', %s, %s) ON CONFLICT (host_id) DO UPDATE SET payload=EXCLUDED.payload""",
-            (
-                host_id,
-                "active",
-                now,
-                _ijson.dumps(host_payload),
-                host_states("active", "admitted")[0],
-                host_states("active", "admitted")[1],
-            ),
+        insert_host_row(
+            conn,
+            host_id,
+            status="active",
+            registered_at=now,
+            payload=_ijson.dumps(host_payload),
+            admission_state="admitted",
+            administrative_state=host_states("active", "admitted")[0],
+            availability_state=host_states("active", "admitted")[1],
+            on_conflict="(host_id) DO UPDATE SET payload=EXCLUDED.payload",
         )
         conn.execute(
             """INSERT INTO jobs (job_id, status, priority, submitted_at, host_id, payload, phase, desired_state, effective_priority, queued_at) VALUES (%s,%s,0,%s,%s,%s::jsonb, %s, %s, 0, CASE WHEN %s IN ('queued','preempted') THEN to_timestamp(%s) ELSE NULL END)""",

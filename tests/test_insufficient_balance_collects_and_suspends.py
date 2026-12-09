@@ -31,6 +31,7 @@ from db import _get_pg_pool
 from tests.fixtures.native_runtime import running_instance
 from tests.native_jobs import admit_fixture_job
 from tests.test_data_layer_readiness import finish_compute
+from tests._db_helpers import insert_host_row
 
 
 def _ledger(owner: str) -> tuple[int, int, str]:
@@ -163,11 +164,15 @@ def stopped_job():
         now = time.time()
         payload = {"owner": owner, "status": "stopped", "container_name": f"xcl-{job_id}"}
         with _get_pg_pool().connection() as conn:
-            conn.execute(
-                """INSERT INTO hosts (host_id,status,registered_at,payload,admission_state,
-                   administrative_state,availability_state)
-                   VALUES (%s,'active',%s,%s,'admitted','admitted','ready')""",
-                (host_id, now, json.dumps({"host_id": host_id})),
+            insert_host_row(
+                conn,
+                host_id,
+                status="active",
+                registered_at=now,
+                payload=json.dumps({"host_id": host_id}),
+                admission_state="admitted",
+                administrative_state="admitted",
+                availability_state="ready",
             )
             conn.execute(
                 """INSERT INTO jobs (job_id,status,priority,submitted_at,host_id,payload,phase,

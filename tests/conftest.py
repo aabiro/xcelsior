@@ -532,6 +532,25 @@ def _registry_config_in_tmp(tmp_path, monkeypatch):
 
 
 @pytest.fixture(scope="session", autouse=True)
+def test_host_owner_account():
+    """The account test hosts are registered for (``tests._db_helpers.HOST_OWNER``).
+
+    A new host row without an owner is refused (migration 185). Skipped when
+    there is no database, like the other DB fixtures.
+    """
+    from tests._db_helpers import ensure_host_owner, postgres_is_reachable
+
+    if (os.environ.get("XCELSIOR_DB_BACKEND") or "").lower() not in ("postgres", "dual"):
+        return
+    if not postgres_is_reachable():
+        return
+    from db import _get_pg_pool
+
+    with _get_pg_pool().connection() as conn:
+        ensure_host_owner(conn)
+
+
+@pytest.fixture(scope="session", autouse=True)
 def stripe_compute_catalog():
     """Import the versioned Price snapshot for launch integration tests.
 

@@ -44,6 +44,7 @@ from control_plane.scheduler.preference import (  # noqa: E402
     PlacementPreference,
     PlacementRefused,
 )
+from tests._db_helpers import db_now, insert_host_row  # noqa: E402
 
 DAY = 86400.0
 JOB = {"gpu_model": None, "num_gpus": 1, "vram_needed_gb": 8, "region": None}
@@ -53,33 +54,31 @@ def _insert_host(
     conn, host_id, *, admission="admitted", status="active", vram=24.0, cost=0.20, last_seen=None
 ):
     # Explicit trusted fixture authority; no projection trigger supplies it.
-    conn.execute(
-        """INSERT INTO hosts (host_id, status, registered_at, payload,
-                              admission_state, admitted_at, administrative_state, availability_state, capabilities, last_observed_at)
-           VALUES (%s, %s, %s, %s, %s, clock_timestamp(), %s, %s, '{"egress_isolation":true}', clock_timestamp())""",
-        (
-            host_id,
-            status,
-            time.time(),
-            json.dumps(
-                {
-                    "host_id": host_id,
-                    "status": status,
-                    "admitted": admission == "admitted",
-                    "capabilities": {"egress_isolation": True},
-                    "gpu_model": "RTX 4090",
-                    "gpu_count": 1,
-                    "compute_score": 8.3,
-                    "total_vram_gb": vram,
-                    "free_vram_gb": vram,
-                    "cost_per_hour": cost,
-                    "last_seen": time.time() if last_seen is None else last_seen,
-                }
-            ),
-            admission,
-            host_states(status, admission)[0],
-            host_states(status, admission)[1],
-        ),
+    administrative, availability = host_states(status, admission)
+    insert_host_row(
+        conn,
+        host_id,
+        status=status,
+        registered_at=time.time(),
+        payload={
+            "host_id": host_id,
+            "status": status,
+            "admitted": admission == "admitted",
+            "capabilities": {"egress_isolation": True},
+            "gpu_model": "RTX 4090",
+            "gpu_count": 1,
+            "compute_score": 8.3,
+            "total_vram_gb": vram,
+            "free_vram_gb": vram,
+            "cost_per_hour": cost,
+            "last_seen": time.time() if last_seen is None else last_seen,
+        },
+        admission_state=admission,
+        admitted_at=db_now(),
+        administrative_state=administrative,
+        availability_state=availability,
+        capabilities={"egress_isolation": True},
+        last_observed_at=db_now(),
     )
 
 

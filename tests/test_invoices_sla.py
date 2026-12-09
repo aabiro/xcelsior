@@ -43,6 +43,7 @@ scheduler.log.addHandler(_fh)
 
 from fastapi.testclient import TestClient
 from api import app
+from tests._db_helpers import worker_headers
 
 client = TestClient(app)
 
@@ -82,8 +83,7 @@ def _register_host(
     if versions is not None:
         data["versions"] = versions
     data.update(extra)
-    token = os.environ.get("XCELSIOR_API_TOKEN") or "test-token-not-for-production"
-    return client.put("/host", json=data, headers={"Authorization": f"Bearer {token}"})
+    return client.put("/host", json=data, headers=worker_headers())
 
 
 @pytest.fixture(autouse=True)

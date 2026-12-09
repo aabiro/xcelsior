@@ -111,6 +111,7 @@ def _audit(bearer: str, tenant: str, tool: str, outcome: str = "success") -> Non
 @pytest.fixture(autouse=True)
 def _clean():
     from db import _get_pg_pool, auth_connection
+    from tests._db_helpers import delete_users_but_host_owners
     from oauth_service import reset_auth_cache_for_tests
     import routes._deps as _deps_mod
 
@@ -122,7 +123,7 @@ def _clean():
     with auth_connection() as conn:
         conn.execute("DELETE FROM oauth_consent_grants")
         conn.execute("DELETE FROM sessions")
-        conn.execute("DELETE FROM users")
+        delete_users_but_host_owners(conn)
     reset_auth_cache_for_tests()
     client.cookies.clear()
     _deps_mod._RATE_BUCKETS.clear()

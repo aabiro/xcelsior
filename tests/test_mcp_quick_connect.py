@@ -52,6 +52,7 @@ def clean_state():
     import routes._deps as _deps_mod
     from oauth_service import reset_auth_cache_for_tests
     from db import auth_connection
+    from tests._db_helpers import delete_users_but_host_owners
 
     with scheduler._atomic_mutation() as conn:
         conn.execute("DELETE FROM state")
@@ -59,7 +60,7 @@ def clean_state():
         conn.execute("DELETE FROM oauth_refresh_tokens")
         conn.execute("DELETE FROM oauth_clients")
         conn.execute("DELETE FROM sessions")
-        conn.execute("DELETE FROM users")
+        delete_users_but_host_owners(conn)
     reset_auth_cache_for_tests()
     client.cookies.clear()
     _deps_mod._RATE_BUCKETS.clear()

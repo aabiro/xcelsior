@@ -172,10 +172,15 @@ def run(args, evidence: dict) -> None:
             conn.execute("SELECT count(*) FROM jobs").fetchone() == (0,),
             "acceptance needs an empty job ledger",
         )
+        # A host is registered by the account that owns it (migration 185).
+        conn.execute(
+            "INSERT INTO users (user_id, email, created_at) VALUES (%s, %s, %s)",
+            (f"{owner}-host", f"{owner}-host@acceptance.invalid", time.time()),
+        )
         conn.execute(
             "INSERT INTO hosts (host_id,status,registered_at,payload,admission_state,"
-            "administrative_state,availability_state) "
-            "VALUES (%s,'active',%s,%s,'admitted','admitted','ready')",
+            "administrative_state,availability_state,owner_user_id) "
+            "VALUES (%s,'active',%s,%s,'admitted','admitted','ready',%s)",
             (
                 host_id,
                 time.time(),
@@ -192,6 +197,7 @@ def run(args, evidence: dict) -> None:
                         "capabilities": {"egress_isolation": True},
                     }
                 ),
+                f"{owner}-host",
             ),
         )
         conn.execute(

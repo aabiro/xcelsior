@@ -11,6 +11,7 @@ os.environ.setdefault("XCELSIOR_ENV", "test")
 
 import spot_pricing as sp
 import scheduler
+from tests._db_helpers import make_host
 
 
 class TestProviderSpotFloorGuidance:
@@ -124,7 +125,7 @@ class TestSpotPricingMath:
 
 class TestSpotPricingIntegration:
     def setup_method(self):
-        scheduler.register_host("sp1", "127.0.0.1", "RTX 4090", 24, 24, cost_per_hour=0.55)
+        make_host("sp1", "127.0.0.1", "RTX 4090", 24, 24, cost_per_hour=0.55)
         sp._latest_quotes.clear()
         sp._history_cache.clear()
 

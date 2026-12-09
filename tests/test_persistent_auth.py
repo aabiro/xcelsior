@@ -24,6 +24,7 @@ os.environ.setdefault("XCELSIOR_AUTH_RATE_LIMIT_REQUESTS", "5000")
 
 import db as db_mod
 from db import UserStore, auth_connection
+from tests._db_helpers import delete_users_but_host_owners
 
 # ── Fixtures ──────────────────────────────────────────────────────────
 
@@ -47,7 +48,7 @@ def isolated_auth_db(tmp_path, monkeypatch):
         conn.execute("DELETE FROM team_members")
         conn.execute("DELETE FROM api_keys")
         conn.execute("DELETE FROM sessions")
-        conn.execute("DELETE FROM users")
+        delete_users_but_host_owners(conn)
         conn.execute("DELETE FROM teams")
         conn.execute("DELETE FROM notifications")
         conn.commit()

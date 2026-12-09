@@ -11,7 +11,6 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from routes._gpu_contract import WholeGPURequest
 
 from routes._deps import (
-    _caller_owner_ids,
     _is_platform_admin,
     _lookup_user_by_email,
     _require_admin,
@@ -33,6 +32,7 @@ from scheduler import (
     update_host_spot_settings,
 )
 from db import UserStore
+from ownership import HostOwnerRequired, owner_ids_of
 from verification import get_verification_engine
 from security import check_node_versions, recommend_runtime
 from reputation import VerificationType, get_reputation_engine
@@ -702,18 +702,6 @@ def api_address_check(body: AddressCheckRequest, request: Request):
     return {"ok": True, **review}
 
 
-def _host_owner_ids(host: dict | None) -> set[str]:
-    """Identifiers on a registered host row that denote ownership."""
-    if not host:
-        return set()
-    ids: set[str] = set()
-    for key in ("owner_id", "owner", "provider_id"):
-        value = str(host.get(key) or "").strip()
-        if value:
-            ids.add(value)
-    return ids
-
-
 def _oauth_client_creator(user: dict) -> dict | None:
     """Resolve the interactive user behind a client_credentials principal."""
     auth_type = str(user.get("auth_type") or user.get("grant_type") or "")
@@ -733,8 +721,13 @@ def _oauth_client_creator(user: dict) -> dict | None:
     return _lookup_user_by_email(email)
 
 
-def _resolve_host_owner_from_user(user: dict) -> str:
-    """Return the user identity that should own a worker-managed host."""
+def _legacy_owner_label(user: dict) -> str:
+    """The owner string the release before migration 185 wrote and reads.
+
+    Written only so that release, serving beside this one during a deploy,
+    still sees the host as its owner's. Nothing here reads it: ownership is
+    ``hosts.owner_user_id`` (:func:`account_user_id`).
+    """
     creator = _oauth_client_creator(user)
     if creator:
         return str(creator.get("user_id") or creator.get("sub") or creator.get("email") or "")
@@ -744,6 +737,40 @@ def _resolve_host_owner_from_user(user: dict) -> str:
         if client_id:
             return f"client:{client_id}"
     return str(user.get("user_id") or user.get("sub") or user.get("email") or "")
+
+
+def account_user_id(user: dict) -> str | None:
+    """The ``users.user_id`` acting through *user*, or None when it acts for no account.
+
+    A person's session, OAuth token or agent key acts for its account; a
+    machine client acts for the account that created it. The master token acts
+    for none, and neither does a machine client whose creator is not an
+    account. Compared with ``hosts.owner_user_id``, a principal whose id names
+    no account matches no host, since that column only ever holds an account.
+    """
+    if str(user.get("auth_type") or "") == "master_token":
+        return None
+    grant = str(user.get("grant_type") or user.get("auth_type") or "")
+    if grant == "client_credentials":
+        creator = _oauth_client_creator(user)
+        return str((creator or {}).get("user_id") or "").strip() or None
+    return str(user.get("user_id") or "").strip() or None
+
+
+def _registering_account(user: dict) -> str | None:
+    """The account a new host is registered for: :func:`account_user_id`, if it is one.
+
+    The unauthenticated test principal (``anonymous``) carries a ``user_id``
+    that names no account; a host registered by it has no owner and is refused.
+    """
+    candidate = account_user_id(user)
+    return candidate if candidate and UserStore.get_user_by_id(candidate) else None
+
+
+def _owns(user: dict, host: dict | None) -> bool:
+    """Whether *host* is owned by the account acting through *user*."""
+    owner = str((host or {}).get("owner_user_id") or "").strip()
+    return bool(owner) and owner == account_user_id(user)
 
 
 #: Platform-wide host visibility. Operator authority, and only an admin may
@@ -767,9 +794,9 @@ def visible_hosts(user: dict, hosts: list[dict]) -> list[dict]:
     Admins keep fleet visibility without holding the scope, matching every other
     operator gate here ("admin, or a machine principal with the scope").
 
-    Ownership resolves through the OAuth client's creator as well as the
-    principal itself, so a worker credential still sees the host it was created
-    to run — that path is what makes provisioning work.
+    A host is the caller's when its ``owner_user_id`` is the caller's account
+    (:func:`account_user_id`), which for a worker credential is the account
+    that created it, so a worker still sees the host it was created to run.
 
     The failure this prevents is silent: no error and no refusal, just more rows
     than the caller should see.
@@ -779,16 +806,9 @@ def visible_hosts(user: dict, hosts: list[dict]) -> list[dict]:
     if FLEET_READ_SCOPE in set(user.get("scopes") or ()):
         return list(hosts)
 
-    caller_ids = _caller_owner_ids(user)
-    creator = _oauth_client_creator(user)
-    if creator:
-        caller_ids |= _caller_owner_ids(creator)
-        creator_user_id = str(creator.get("user_id") or creator.get("sub") or "").strip()
-        if creator_user_id:
-            caller_ids.add(creator_user_id)
-
+    account = account_user_id(user)
     # An unowned row is nobody's host, not everybody's.
-    return [h for h in hosts if caller_ids & _host_owner_ids(h)]
+    return [h for h in hosts if account and h.get("owner_user_id") == account]
 
 
 def _require_host_visible(user: dict, host: dict) -> None:
@@ -806,6 +826,13 @@ def _require_host_visible(user: dict, host: dict) -> None:
 
 
 def _require_host_operator(user: dict, host_id: str) -> None:
+    """403 unless *user* may write *host_id*: an admin, the host's owner, or an
+    account registering a new host for itself, through a worker credential it
+    created or under a host id that names the account.
+
+    A row without an owner is written only by an admin: it is nobody's to
+    claim, and its owner is recorded by an operator.
+    """
     if _is_platform_admin(user):
         return
 
@@ -813,27 +840,16 @@ def _require_host_operator(user: dict, host_id: str) -> None:
     if not host_id:
         raise HTTPException(403, "Forbidden")
 
-    caller_ids = _caller_owner_ids(user)
-    creator = _oauth_client_creator(user)
-    if creator:
-        caller_ids |= _caller_owner_ids(creator)
-        creator_user_id = str(creator.get("user_id") or creator.get("sub") or "").strip()
-        if creator_user_id:
-            caller_ids.add(creator_user_id)
-
-    if host_id in caller_ids:
-        return
-
     entry = next((h for h in list_hosts(active_only=False) if h.get("host_id") == host_id), None)
-    if entry and caller_ids & _host_owner_ids(entry):
-        return
+    if entry is not None:
+        if _owns(user, entry):
+            return
+        raise HTTPException(403, "Forbidden")
 
-    # Worker OAuth clients (hosts:write) may register new hosts or claim rows
-    # with no owner. Creator email lookup can fail for machine-owned clients
-    # (e.g. created_by_email=api-token@xcelsior.ca), so gate on grant_type.
-    grant = str(user.get("grant_type") or user.get("auth_type") or "")
-    if grant == "client_credentials" and (entry is None or not _host_owner_ids(entry)):
-        return
+    if _registering_account(user):
+        grant = str(user.get("grant_type") or user.get("auth_type") or "")
+        if grant == "client_credentials" or host_id in owner_ids_of(user):
+            return
 
     raise HTTPException(403, "Forbidden")
 
@@ -990,25 +1006,28 @@ def api_register_host(h: HostIn, request: Request):
         cost_per_hour = platform_rate_cad(gpu_model) or cost_per_hour
 
     # Register the host with country/province metadata
-    entry = register_host(
-        h.host_id,
-        h.ip,
-        gpu_model,
-        total_vram,
-        h.free_vram_gb,
-        cost_per_hour,
-        spot_enabled=h.spot_enabled,
-        spot_gpu_slots=h.spot_gpu_slots,
-        spot_min_cents=h.spot_min_cents,
-        region=h.region,
-        pending_until_admitted=True,
-    )
-    owner_id = _resolve_host_owner_from_user(user)
+    try:
+        entry = register_host(
+            h.host_id,
+            h.ip,
+            gpu_model,
+            total_vram,
+            h.free_vram_gb,
+            cost_per_hour,
+            spot_enabled=h.spot_enabled,
+            spot_gpu_slots=h.spot_gpu_slots,
+            spot_min_cents=h.spot_min_cents,
+            region=h.region,
+            pending_until_admitted=True,
+            owner_user_id=_registering_account(user),
+        )
+    except HostOwnerRequired as exc:
+        raise HTTPException(403, str(exc)) from exc
     existing_owner = str(entry.get("owner") or "").strip()
     if existing_owner and existing_owner != h.host_id:
         entry["owner"] = existing_owner
-    elif owner_id:
-        entry["owner"] = owner_id
+    elif owner_label := _legacy_owner_label(user):
+        entry["owner"] = owner_label
     location_confirmed = bool(entry.get("location_confirmed_at"))
     if not location_confirmed and "country" in h.model_fields_set:
         entry["country"] = h.country.upper()
@@ -1534,21 +1553,25 @@ def api_register_host_web(h: RegisterHostRequest, request: Request):
     if cost_per_hour <= 0:
         raise HTTPException(503, detail=f"Stripe compute pricing is unavailable for {h.gpu_model}")
 
-    entry = register_host(
-        host_id,
-        client_ip,
-        h.gpu_model,
-        h.vram_gb,
-        h.vram_gb,  # free_vram_gb = total at registration
-        cost_per_hour,
-        country=h.country,
-        province=h.province,
-        region=h.region,
-        spot_enabled=h.spot_enabled,
-        spot_gpu_slots=h.spot_gpu_slots,
-        spot_min_cents=spot_min,
-        pending_until_admitted=True,
-    )
+    try:
+        entry = register_host(
+            host_id,
+            client_ip,
+            h.gpu_model,
+            h.vram_gb,
+            h.vram_gb,  # free_vram_gb = total at registration
+            cost_per_hour,
+            country=h.country,
+            province=h.province,
+            region=h.region,
+            spot_enabled=h.spot_enabled,
+            spot_gpu_slots=h.spot_gpu_slots,
+            spot_min_cents=spot_min,
+            pending_until_admitted=True,
+            owner_user_id=_registering_account(user),
+        )
+    except HostOwnerRequired as exc:
+        raise HTTPException(403, str(exc)) from exc
 
     # Store web-form-specific fields (validators already strip/normalize)
     entry["hostname"] = h.hostname
@@ -1557,7 +1580,7 @@ def api_register_host_web(h: RegisterHostRequest, request: Request):
     entry["country"] = h.country
     entry["province"] = h.province
     entry["region"] = normalize_region(h.region, country=h.country, province=h.province)
-    entry["owner"] = user.get("user_id", user.get("sub", ""))
+    entry["owner"] = _legacy_owner_label(user)
 
     # New web-registered hosts start as pending until agent connects
     entry["admitted"] = False
@@ -1887,18 +1910,9 @@ def api_enroll_host(host_id: str, request: Request):
     entry = next((h for h in list_hosts(active_only=False) if h.get("host_id") == host_id), None)
     if entry is None:
         raise HTTPException(status_code=404, detail="Host not found")
-    if not _is_platform_admin(user):
-        # Strictly the owner: unlike _require_host_operator, an unowned row is
-        # not claimable here, because this hands out a credential for it.
-        caller_ids = _caller_owner_ids(user)
-        creator = _oauth_client_creator(user)
-        if creator:
-            caller_ids |= _caller_owner_ids(creator)
-            creator_user_id = str(creator.get("user_id") or creator.get("sub") or "").strip()
-            if creator_user_id:
-                caller_ids.add(creator_user_id)
-        if not caller_ids & _host_owner_ids(entry):
-            raise HTTPException(status_code=404, detail="Host not found")
+    if not _is_platform_admin(user) and not _owns(user, entry):
+        # Strictly the owner: this hands out a credential for the host.
+        raise HTTPException(status_code=404, detail="Host not found")
     _check_host_enroll_rate_limit(host_id)
     try:
         enrollment = host_enrollment.enroll_host(host_id)

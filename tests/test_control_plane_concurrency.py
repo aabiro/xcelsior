@@ -34,6 +34,7 @@ else:
 
 from tests._concurrency_worker import run_replica
 from tests.native_jobs import admit_fixture_job
+from tests._db_helpers import db_now, insert_host_row
 
 N_REPLICAS = 8
 N_JOBS = 30
@@ -49,13 +50,17 @@ def stress_fleet():
     host_ids = [f"host-{marker}-{i}" for i in range(N_HOSTS)]
     with _pool.connection() as conn:
         for host_id in host_ids:
-            conn.execute(
-                """INSERT INTO hosts (host_id, status, registered_at, payload,
-                                      administrative_state, availability_state, admission_state,
-                                      capabilities, last_observed_at)
-                   VALUES (%s, 'active', %s, '{"admitted": true}', 'admitted', 'ready', 'admitted',
-                           '{"egress_isolation": true}', clock_timestamp())""",
-                (host_id, time.time()),
+            insert_host_row(
+                conn,
+                host_id,
+                status="active",
+                registered_at=time.time(),
+                payload='{"admitted": true}',
+                administrative_state="admitted",
+                availability_state="ready",
+                admission_state="admitted",
+                capabilities='{"egress_isolation": true}',
+                last_observed_at=db_now(),
             )
             for g in range(GPUS_PER_HOST):
                 conn.execute(

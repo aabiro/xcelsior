@@ -27,6 +27,7 @@ from serverless.worker_sdk.fitness import FitnessConfig
 from serverless.worker_sdk.handler import invoke_handler, normalize_handler_result
 
 from tests.test_serverless_native_lifecycle import native  # noqa: F401
+from tests._db_helpers import worker_headers
 
 client = TestClient(app)
 
@@ -198,6 +199,7 @@ class TestDeployMaintenance:
                     "total_vram_gb": 24,
                     "free_vram_gb": 24,
                 },
+                headers=worker_headers(),
             ).status_code
             == 200
         )

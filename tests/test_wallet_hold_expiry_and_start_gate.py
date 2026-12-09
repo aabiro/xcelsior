@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 from tests.native_jobs import admit_fixture_job
+from tests._db_helpers import insert_host_row
 
 try:
     from db import _get_pg_pool
@@ -74,11 +75,16 @@ def _mk_stopped_job(cleanup, *, owner: str, host_id: str) -> str:
         "stopped_at": now - 100,
     }
     with _pool.connection() as conn:
-        conn.execute(
-            """INSERT INTO hosts (host_id, status, registered_at, payload, admission_state, administrative_state, availability_state)
-               VALUES (%s, 'active', %s, %s, 'admitted', 'admitted', 'ready')
-               ON CONFLICT (host_id) DO NOTHING""",
-            (host_id, now, json.dumps({"host_id": host_id})),
+        insert_host_row(
+            conn,
+            host_id,
+            status="active",
+            registered_at=now,
+            payload=json.dumps({"host_id": host_id}),
+            admission_state="admitted",
+            administrative_state="admitted",
+            availability_state="ready",
+            on_conflict="(host_id) DO NOTHING",
         )
         conn.execute(
             """INSERT INTO jobs

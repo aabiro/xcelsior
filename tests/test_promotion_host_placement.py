@@ -34,6 +34,7 @@ import os
 import uuid
 
 import pytest
+from tests._db_helpers import insert_host_row
 
 os.environ.setdefault("XCELSIOR_ENV", "test")
 
@@ -60,15 +61,13 @@ def hosts():
     with pg_transaction() as conn:
         for key, hid in made.items():
             fixture_status = "offline" if key.startswith("down") else "active"
-            conn.execute(
-                """INSERT INTO hosts (host_id, status, registered_at, payload, region, administrative_state, availability_state) VALUES (%s, %s, extract(epoch from now()), '{}'::jsonb, %s, %s, %s)""",
-                (
-                    hid,
-                    fixture_status,
-                    f"reg-west-{tag}" if "west" in key else f"reg-east-{tag}",
-                    host_states(fixture_status, "pending")[0],
-                    host_states(fixture_status, "pending")[1],
-                ),
+            insert_host_row(
+                conn,
+                hid,
+                status=fixture_status,
+                region=f"reg-west-{tag}" if "west" in key else f"reg-east-{tag}",
+                administrative_state=host_states(fixture_status, "pending")[0],
+                availability_state=host_states(fixture_status, "pending")[1],
             )
         # Two live jobs on the busy host so ordering by load is decidable.
         for i in range(2):

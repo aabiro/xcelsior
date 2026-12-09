@@ -11,6 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from api import app
+from tests._db_helpers import upsert_host_row
 
 client = TestClient(app)
 
@@ -1261,7 +1262,7 @@ def test_stale_heartbeat_cannot_undo_confirmed_location(user_headers):
     saved = _save_location(host, user_headers)
     assert saved.status_code == 200, saved.text
     with pg_connection() as conn:
-        DatabaseOps.upsert_host(conn, stale, backend="postgres")
+        upsert_host_row(conn, stale)
         conn.commit()
         row = conn.execute(
             "SELECT country,province,region,payload->>'country',payload->>'location_confirmed_at' FROM hosts WHERE host_id=%s",
@@ -1294,7 +1295,7 @@ def test_agent_cannot_forge_location_confirmation(user_headers):
     host = _location_host(user_headers)
     forged = {**host, "location_confirmed_at": 123, "location_confirmed_by": "forged"}
     with pg_connection() as conn:
-        DatabaseOps.upsert_host(conn, forged, backend="postgres")
+        upsert_host_row(conn, forged)
         conn.commit()
         payload = conn.execute(
             "SELECT payload FROM hosts WHERE host_id=%s", (host["host_id"],)
@@ -1340,7 +1341,7 @@ def test_move_does_not_interrupt_existing_workloads(user_headers):
         with pg_connection() as conn:
             # A located host: recording a first location is not a move.
             conn.execute(
-                "UPDATE hosts SET owner_id=%s,tenant_id=%s,country='CA',province='ON',region='ca-on' WHERE host_id=%s",
+                "UPDATE hosts SET owner_user_id=%s,tenant_id=%s,country='CA',province='ON',region='ca-on' WHERE host_id=%s",
                 (user_headers["user_id"], user_headers["user_id"], host_id),
             )
             conn.commit()
@@ -1365,7 +1366,7 @@ def test_unlocated_host_records_its_location_while_work_runs(user_headers):
 
         with pg_connection() as conn:
             conn.execute(
-                "UPDATE hosts SET owner_id=%s,tenant_id=%s,country='CA',province='',region='ca-central' WHERE host_id=%s",
+                "UPDATE hosts SET owner_user_id=%s,tenant_id=%s,country='CA',province='',region='ca-central' WHERE host_id=%s",
                 (user_headers["user_id"], user_headers["user_id"], host_id),
             )
             conn.commit()

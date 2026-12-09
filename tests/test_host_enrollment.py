@@ -159,15 +159,15 @@ def _user(uid, scopes=("hosts:write",)):
 
 def test_owner_can_enroll(route):
     route.user = _user("u1")
-    route.hosts = [{"host_id": "h1", "owner": "u1"}]
+    route.hosts = [{"host_id": "h1", "owner_user_id": "u1"}]
     assert route.call("h1")["ok"] and route.issued == ["h1"]
 
 
 @pytest.mark.parametrize(
     "hosts,why",
     [
-        ([{"host_id": "h1", "owner": "someone-else"}], "another provider's host"),
-        ([{"host_id": "h1", "owner": ""}], "an unowned row is not claimable here"),
+        ([{"host_id": "h1", "owner_user_id": "someone-else"}], "another provider's host"),
+        ([{"host_id": "h1", "owner_user_id": ""}], "an unowned row is not claimable here"),
         ([], "unknown host"),
     ],
 )
@@ -181,7 +181,7 @@ def test_others_get_404(route, hosts, why):
 
 
 def test_requires_auth_and_hosts_write(route):
-    route.hosts = [{"host_id": "h1", "owner": "u1"}]
+    route.hosts = [{"host_id": "h1", "owner_user_id": "u1"}]
     with pytest.raises(HTTPException) as exc:
         route.call("h1")
     assert exc.value.status_code == 401
@@ -193,7 +193,7 @@ def test_requires_auth_and_hosts_write(route):
 
 def test_unconfigured_control_plane_answers_503(route, monkeypatch):
     route.user = _user("u1")
-    route.hosts = [{"host_id": "h1", "owner": "u1"}]
+    route.hosts = [{"host_id": "h1", "owner_user_id": "u1"}]
 
     def unavailable(host_id):
         raise he.EnrollmentUnavailable("XCELSIOR_SPIRE_SERVER_ADDRESS is not configured")

@@ -20,6 +20,7 @@ from fastapi.testclient import TestClient
 
 from api import app
 from db import _get_pg_pool
+from tests._db_helpers import insert_host_row
 
 client = TestClient(app)
 
@@ -33,6 +34,7 @@ def _user(label: str) -> dict:
     assert reg.status_code == 200, reg.text[:300]
     body = reg.json()
     return {
+        "user_id": body["user"]["user_id"],
         "customer_id": body["user"]["customer_id"],
         "headers": {"Authorization": f"Bearer {body['access_token']}"},
     }
@@ -43,16 +45,14 @@ def owned_host():
     owner, stranger = _user("owner"), _user("stranger")
     host_id = f"host-events-{uuid.uuid4().hex[:12]}"
     with _get_pg_pool().connection() as conn:
-        conn.execute(
-            "INSERT INTO hosts (host_id, status, registered_at, payload, owner_id, tenant_id) "
-            "VALUES (%s, 'active', %s, %s, %s, %s)",
-            (
-                host_id,
-                time.time(),
-                json.dumps({"host_id": host_id, "gpu_model": "RTX 4090"}),
-                owner["customer_id"],
-                owner["customer_id"],
-            ),
+        insert_host_row(
+            conn,
+            host_id,
+            status="active",
+            registered_at=time.time(),
+            payload=json.dumps({"host_id": host_id, "gpu_model": "RTX 4090"}),
+            owner_user_id=owner["user_id"],
+            tenant_id=owner["customer_id"],
         )
         conn.commit()
     try:

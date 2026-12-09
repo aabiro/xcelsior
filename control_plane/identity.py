@@ -16,7 +16,6 @@ import os
 from dataclasses import dataclass
 from typing import Any, Mapping
 
-
 # Headers a public client must never be allowed to inject / spoof.
 # Includes the gateway marker itself — only a private edge that also
 # presents XCELSIOR_AGENT_GATEWAY_SECRET may re-set these.
@@ -177,7 +176,7 @@ def parse_worker_spiffe_id(spiffe_id: str) -> str | None:
     prefix = f"spiffe://{spiffe_trust_domain()}/worker/host/"
     if not value.startswith(prefix):
         return None
-    host_component = value[len(prefix):]
+    host_component = value[len(prefix) :]
     if not host_component or "/" in host_component:
         return None
     return host_component
@@ -308,7 +307,8 @@ def allow_shared_bearer_for_host(
 ) -> tuple[bool, str]:
     """Decide whether a principal may mutate ``host_id`` under production rules.
 
-    Returns ``(allowed, reason_code)``.
+    Returns ``(allowed, reason_code)``. ``host_owner`` is the host's
+    ``owner_user_id``: the owner is the principal with that ``user_id``.
 
     Order is intentional (Phase 10 skeptic fix):
       1. Owner match always allows.
@@ -324,9 +324,8 @@ def allow_shared_bearer_for_host(
     if not principal:
         return False, "no_principal"
     uid = str(principal.get("user_id") or "")
-    email = str(principal.get("email") or "")
     owner = (host_owner or "").strip()
-    if owner and (owner == uid or owner == email):
+    if owner and owner == uid:
         return True, "owner"
     # Shared fleet bearer BEFORE is_admin — master token sets is_admin=True.
     if is_shared_fleet_bearer(principal):
@@ -375,5 +374,5 @@ def require_admitted_host(
         host_id=str(host_row.get("host_id") or host_id),
         source="bearer_host",
         spiffe_id=spiffe_id_for_host(str(host_row.get("host_id") or host_id)),
-        provider_id=(host_row.get("owner") or host_row.get("provider_id") or None),
+        provider_id=(host_row.get("provider_id") or None),
     )

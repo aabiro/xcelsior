@@ -250,7 +250,7 @@ def _require_agent_auth(request: Request, *, host_id: str | None = None) -> dict
             # Requires XCELSIOR_AGENT_SHARED_BEARER_MIGRATION=1 (+ optional host CSV).
             from control_plane.identity import allow_shared_bearer_for_host
 
-            owner = (row or {}).get("owner") or ""
+            owner = (row or {}).get("owner_user_id") or ""
             allowed, reason = allow_shared_bearer_for_host(
                 user, host_id=host_id, host_owner=str(owner) if owner else None
             )
@@ -325,8 +325,8 @@ def _require_agent_auth(request: Request, *, host_id: str | None = None) -> dict
             log.error("agent host ownership lookup failed (fail-closed): %s", exc)
             raise HTTPException(503, "Identity verification temporarily unavailable") from exc
         if host:
-            owner = host.get("owner") or ""
-            if owner and owner != user.get("user_id") and owner != user.get("email"):
+            owner = host.get("owner_user_id") or ""
+            if owner and owner != user.get("user_id"):
                 raise HTTPException(403, "Host is not owned by the authenticated caller")
     return user
 
@@ -724,9 +724,9 @@ def _notify_provider_admission_failure(host: dict, details: dict):
         return  # throttle: at most once per hour per host
     _admission_notified[host_id] = now
 
-    owner_id = host.get("owner", "")
+    owner_id = host.get("owner_user_id") or ""
     if not owner_id:
-        return  # no owner — agent-only host, can't notify
+        return  # no owner account to notify
 
     try:
         from db import UserStore, NotificationStore

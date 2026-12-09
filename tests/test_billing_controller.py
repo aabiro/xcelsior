@@ -35,6 +35,7 @@ from control_plane.billing_controller import (
     FINDING_ORPHANED_METER,
     reconcile_billing_meters,
 )
+from tests._db_helpers import insert_host_row
 
 
 @pytest.fixture
@@ -75,20 +76,22 @@ def _mk_host(scratch) -> str:
 
     host_id = f"host-bc-{uuid.uuid4().hex[:10]}"
     with _pool.connection() as conn:
-        conn.execute(
-            """INSERT INTO hosts (host_id, status, registered_at, payload, admission_state, administrative_state, availability_state) VALUES (%s,'active',%s,%s, 'admitted', 'admitted', 'ready')""",
-            (
-                host_id,
-                time.time(),
-                json.dumps(
-                    {
-                        "gpu_model": "RTX 4090",
-                        "country": "CA",
-                        "compute_score": 8.0,
-                        "cost_per_hour": 0.2,
-                    }
-                ),
+        insert_host_row(
+            conn,
+            host_id,
+            status="active",
+            registered_at=time.time(),
+            payload=json.dumps(
+                {
+                    "gpu_model": "RTX 4090",
+                    "country": "CA",
+                    "compute_score": 8.0,
+                    "cost_per_hour": 0.2,
+                }
             ),
+            admission_state="admitted",
+            administrative_state="admitted",
+            availability_state="ready",
         )
         conn.commit()
     scratch["hosts"].append(host_id)

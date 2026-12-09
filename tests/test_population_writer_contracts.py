@@ -11,6 +11,7 @@ from control_plane.observations import ingest_observation, latest_observation
 from tests.test_db_service_roles import provisioned_roles  # noqa: F401
 from tests.test_serverless_native_lifecycle import native  # noqa: F401
 from tests.test_from_empty_bootstrap import empty_db  # noqa: F401
+from tests._db_helpers import upsert_host_row
 
 
 @pytest.fixture
@@ -35,7 +36,7 @@ def device(uuid="GPU-physical-proof", index=0):
 def test_physical_observations_populate_native_fields_and_retire_synthetic_slots(connection):
     conn = connection
     host = uuid.uuid4().hex
-    DatabaseOps.upsert_host(conn, dict(host_id=host), backend="postgres")
+    upsert_host_row(conn, dict(host_id=host))
     conn.execute("INSERT INTO host_gpu_devices(host_id,gpu_uuid) VALUES(%s,'slot:0')", (host,))
     ingest_observation(
         conn,
@@ -132,7 +133,7 @@ def test_physical_observations_populate_native_fields_and_retire_synthetic_slots
     assert conn.execute(
         "SELECT availability_state FROM hosts WHERE host_id=%s", (host,)
     ).fetchone() == ("not_ready",)
-    DatabaseOps.upsert_host(conn, {"host_id": host, "status": "active"}, backend="postgres")
+    upsert_host_row(conn, {"host_id": host, "status": "active"})
     assert conn.execute(
         "SELECT availability_state FROM hosts WHERE host_id=%s", (host,)
     ).fetchone() == ("not_ready",)
@@ -149,7 +150,7 @@ def test_physical_observations_populate_native_fields_and_retire_synthetic_slots
 )
 def test_ambiguous_inventory_is_refused_before_any_observation_write(connection, inventory):
     host = uuid.uuid4().hex
-    DatabaseOps.upsert_host(connection, dict(host_id=host), backend="postgres")
+    upsert_host_row(connection, dict(host_id=host))
     with pytest.raises(ValueError, match="inventory"):
         ingest_observation(
             connection,
@@ -227,8 +228,8 @@ def test_general_upserts_cannot_transfer_known_identity_or_duplicate_it_in_paylo
         "SELECT owner_id,tenant_id,team_id,payload ?| ARRAY['owner','owner_id','tenant_id','team_id'] FROM jobs WHERE job_id=%s",
         (marker,),
     ).fetchone() == ("customer", "customer", "team", False)
-    DatabaseOps.upsert_host(conn, {"host_id": marker, "owner": "provider"}, backend="postgres")
-    DatabaseOps.upsert_host(
+    upsert_host_row(conn, {"host_id": marker, "owner": "provider"})
+    upsert_host_row(
         conn,
         {
             "host_id": marker,
@@ -237,7 +238,6 @@ def test_general_upserts_cannot_transfer_known_identity_or_duplicate_it_in_paylo
             "provider_id": "forged",
             "user_id": "forged",
         },
-        backend="postgres",
     )
     assert conn.execute(
         "SELECT owner_id,tenant_id,payload ?| ARRAY['owner','owner_id','tenant_id','provider_id','user_id'] FROM hosts WHERE host_id=%s",

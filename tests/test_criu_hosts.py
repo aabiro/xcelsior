@@ -22,6 +22,7 @@ from criu_hosts import (
     probe_checkpoint_stack,
 )
 from scheduler import host_accepts_job, register_host
+from tests._db_helpers import make_host
 
 
 def test_probe_forced_gpu_criu():
@@ -112,7 +113,7 @@ def test_host_accepts_resumable_job_only_on_criu_hosts():
 
 
 def test_register_host_preserves_checkpoint_class():
-    entry = register_host(
+    entry = make_host(
         "criu-test-host",
         "127.0.0.1",
         "RTX 2060",

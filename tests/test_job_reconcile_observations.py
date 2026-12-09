@@ -17,6 +17,7 @@ from control_plane.state import job_phase
 from control_plane.scheduler.config import SchedulerConfig, SchedulerMode
 from control_plane.scheduler.service import SchedulerService
 from db import _get_pg_pool
+from tests._db_helpers import db_now, insert_host_row
 
 pytestmark = pytest.mark.needs_db
 
@@ -31,30 +32,34 @@ def placed(request):
     marker = uuid.uuid4().hex
     host_id, job_id, model = f"h-job-rec-{marker}", f"j-job-rec-{marker}", f"GPU-{marker}"
     with pool.connection() as conn:
-        conn.execute(
-            """INSERT INTO hosts (host_id, status, registered_at, payload, admission_state, administrative_state, availability_state, capabilities, last_observed_at) VALUES (%s, 'active', %s, %s, 'admitted', 'admitted', 'ready', '{"egress_isolation":true}', clock_timestamp())""",
-            (
-                host_id,
-                time.time(),
-                Jsonb(
-                    {
-                        "host_id": host_id,
-                        "gpu_model": model,
-                        "gpu_count": inputs.get("num_gpus", 1),
-                        "free_vram_gb": 24,
-                        "total_vram_gb": 24,
-                        "cost_per_hour": inputs.get("cost_per_hour", 1),
-                        "admitted": True,
-                        "last_seen": time.time(),
-                        "capabilities": {"egress_isolation": True},
-                        **(
-                            {"spot_enabled": True, "spot_gpu_slots": inputs.get("num_gpus", 1)}
-                            if inputs.get("pricing_mode") == "spot"
-                            else {}
-                        ),
-                    }
-                ),
+        insert_host_row(
+            conn,
+            host_id,
+            status="active",
+            registered_at=time.time(),
+            payload=Jsonb(
+                {
+                    "host_id": host_id,
+                    "gpu_model": model,
+                    "gpu_count": inputs.get("num_gpus", 1),
+                    "free_vram_gb": 24,
+                    "total_vram_gb": 24,
+                    "cost_per_hour": inputs.get("cost_per_hour", 1),
+                    "admitted": True,
+                    "last_seen": time.time(),
+                    "capabilities": {"egress_isolation": True},
+                    **(
+                        {"spot_enabled": True, "spot_gpu_slots": inputs.get("num_gpus", 1)}
+                        if inputs.get("pricing_mode") == "spot"
+                        else {}
+                    ),
+                }
             ),
+            admission_state="admitted",
+            administrative_state="admitted",
+            availability_state="ready",
+            capabilities='{"egress_isolation":true}',
+            last_observed_at=db_now(),
         )
         fixture_submitted_at = time.time()
         conn.execute(

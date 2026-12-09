@@ -39,6 +39,7 @@ from control_plane.scheduler.reservation import (
     JobNotSchedulable,
     reserve_and_bind,
 )
+from tests._db_helpers import db_now, insert_host_row
 
 
 @pytest.fixture
@@ -91,17 +92,18 @@ def _mkjob(fleet, *, num_gpus=1, preferred_host_id=None, owner=None, admission_f
 def _mkhost(fleet, *, gpus=2, inventory_generation=1):
     host_id = f"host-resv-{uuid.uuid4().hex[:10]}"
     with _pool.connection() as conn:
-        conn.execute(
-            """INSERT INTO hosts (host_id, status, registered_at, payload,
-                                  administrative_state, availability_state,
-                                  inventory_generation, admission_state, capabilities, last_observed_at)
-               VALUES (%s, 'active', %s, %s, 'admitted', 'ready', %s, 'admitted', '{"egress_isolation":true}', clock_timestamp())""",
-            (
-                host_id,
-                time.time(),
-                json.dumps({"admitted": True, "cost_per_hour": 0}),
-                inventory_generation,
-            ),
+        insert_host_row(
+            conn,
+            host_id,
+            status="active",
+            registered_at=time.time(),
+            payload=json.dumps({"admitted": True, "cost_per_hour": 0}),
+            administrative_state="admitted",
+            availability_state="ready",
+            inventory_generation=inventory_generation,
+            admission_state="admitted",
+            capabilities='{"egress_isolation":true}',
+            last_observed_at=db_now(),
         )
         for i in range(gpus):
             conn.execute(

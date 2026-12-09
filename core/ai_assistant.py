@@ -1183,9 +1183,9 @@ def _tool_get_pricing(_args: dict, _user: dict) -> dict:
 def _tool_get_host_status(_args: dict, user: dict) -> dict:
     from scheduler import list_hosts
 
-    user_id = user.get("user_id", user.get("email", ""))
+    user_id = user.get("user_id")
     all_hosts = list_hosts(active_only=False)
-    user_hosts = [h for h in all_hosts if h.get("owner") == user_id or h.get("user_id") == user_id]
+    user_hosts = [h for h in all_hosts if user_id and h.get("owner_user_id") == user_id]
     return {
         "hosts": [
             {
@@ -1950,7 +1950,7 @@ def _tool_get_sla_status(args: dict, user: dict) -> dict:
             user_host_ids = [
                 h.get("host_id", h.get("id", ""))
                 for h in all_hosts
-                if h.get("owner") == user_id or h.get("user_id") == user_id
+                if user_id and h.get("owner_user_id") == user_id
             ]
             if host_id_filter:
                 user_host_ids = [h for h in user_host_ids if h == host_id_filter]
@@ -3693,7 +3693,10 @@ def _detect_onboarding(user: dict) -> tuple[bool, bool, bool]:
 
         user_id = user.get("user_id", user.get("email", ""))
         all_hosts = list_hosts(active_only=False)
-        has_hosts = any(h.get("owner") == user_id or h.get("user_id") == user_id for h in all_hosts)
+        has_hosts = any(
+            h.get("owner_user_id") and h.get("owner_user_id") == user.get("user_id")
+            for h in all_hosts
+        )
         all_jobs = list_jobs()
         has_jobs = any(
             j.get("submitted_by") == user_id or j.get("user_id") == user_id for j in all_jobs

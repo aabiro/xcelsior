@@ -48,6 +48,7 @@ scheduler.COMPUTE_SCORES_FILE = os.path.join(_tmpdir, "compute_scores.json")
 scheduler.LOG_FILE = os.path.join(_tmpdir, "xcelsior.log")
 
 from api import app  # noqa: E402
+from tests._db_helpers import worker_headers
 
 client = TestClient(app)
 
@@ -105,6 +106,7 @@ def _register_host(host_id, vram=24.0, cost=0.50, ip="10.0.0.1", gpu="RTX 4090",
             "country": "CA",
             "province": "ON",
         },
+        headers=worker_headers(),
     )
     assert resp.status_code == 200
     from db import _get_pg_pool

@@ -12,13 +12,14 @@ import pytest
 
 from control_plane.observations import ingest_observation
 from db import DatabaseOps, _get_pg_pool
+from tests._db_helpers import upsert_host_row
 
 
 @pytest.fixture
 def host():
     with _get_pg_pool().connection() as conn:
         name = "capability-merge-" + uuid.uuid4().hex
-        DatabaseOps.upsert_host(conn, {"host_id": name}, backend="postgres")
+        upsert_host_row(conn, {"host_id": name})
         try:
             yield conn, name
         finally:
@@ -30,9 +31,7 @@ def capabilities(conn, host_id):
 
 
 def heartbeat(conn, host_id, caps):
-    DatabaseOps.upsert_host(
-        conn, {"host_id": host_id, "status": "active", "capabilities": caps}, backend="postgres"
-    )
+    upsert_host_row(conn, {"host_id": host_id, "status": "active", "capabilities": caps})
 
 
 def observe(conn, host_id, generation, caps):
@@ -74,5 +73,5 @@ def test_an_explicit_false_still_revokes(host):
 def test_a_heartbeat_without_capabilities_changes_none(host):
     conn, host_id = host
     observe(conn, host_id, 1, {"gpu_uuid_binding": True})
-    DatabaseOps.upsert_host(conn, {"host_id": host_id, "status": "active"}, backend="postgres")
+    upsert_host_row(conn, {"host_id": host_id, "status": "active"})
     assert capabilities(conn, host_id) == {"gpu_uuid_binding": True}

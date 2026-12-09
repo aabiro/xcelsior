@@ -38,6 +38,7 @@ os.environ.setdefault("XCELSIOR_ENV", "test")
 import host_admission as ha
 from api import app
 from control_plane.db import run_transaction
+from tests._db_helpers import insert_host_row
 
 client = TestClient(app)
 
@@ -56,12 +57,18 @@ def _admin_headers() -> dict:
 
 def _make_host(host_id: str, *, tenant: str) -> None:
     def txn(conn):
-        conn.execute(
-            """INSERT INTO hosts (host_id, status, registered_at, payload,
-                                  tenant_id, owner_id, admission_state, administrative_state, availability_state)
-               VALUES (%s, 'active', %s, %s::jsonb, %s, %s, 'pending', 'pending', 'ready')
-               ON CONFLICT (host_id) DO NOTHING""",
-            (host_id, time.time(), json.dumps(HOST_PAYLOAD), tenant, tenant),
+        insert_host_row(
+            conn,
+            host_id,
+            status="active",
+            registered_at=time.time(),
+            payload=json.dumps(HOST_PAYLOAD),
+            tenant_id=tenant,
+            owner_id=tenant,
+            admission_state="pending",
+            administrative_state="pending",
+            availability_state="ready",
+            on_conflict="(host_id) DO NOTHING",
         )
 
     run_transaction(txn, what="test_admission_routes_make_host")

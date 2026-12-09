@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 
 import pytest
+from tests._db_helpers import make_host
 
 os.environ.setdefault("XCELSIOR_API_TOKEN", "")
 os.environ.setdefault("XCELSIOR_ENV", "test")
@@ -36,7 +37,7 @@ class TestSpotMetrics:
         import scheduler
         from spot_metrics import get_spot_metrics_snapshot, record_spot_preemption
 
-        scheduler.register_host("m1", "127.0.0.1", "RTX 4090", 24, 24)
+        make_host("m1", "127.0.0.1", "RTX 4090", 24, 24)
         scheduler._set_host_fields("m1", admitted=True)
         job = scheduler.submit_job("spot-m", 8, pricing_mode="spot", gpu_model="RTX 4090")
         scheduler.update_job_status(job["job_id"], "running", host_id="m1")

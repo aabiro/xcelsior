@@ -17,6 +17,7 @@ from control_plane.capacity import (
     free_vram_correction,
     vram_used_by_host,
 )
+from tests._db_helpers import insert_host_row
 
 try:
     from db import _get_pg_pool
@@ -76,10 +77,15 @@ class TestReconcileHostVram:
             "admitted": True,
         }
         with _pool.connection() as conn:
-            conn.execute(
-                """INSERT INTO hosts (host_id, status, registered_at, payload, admission_state, administrative_state, availability_state)
-                   VALUES (%s, 'active', %s, %s, 'admitted', 'admitted', 'ready')""",
-                (host_id, time.time(), json.dumps(payload)),
+            insert_host_row(
+                conn,
+                host_id,
+                status="active",
+                registered_at=time.time(),
+                payload=json.dumps(payload),
+                admission_state="admitted",
+                administrative_state="admitted",
+                availability_state="ready",
             )
             conn.commit()
         cleanup["hosts"].append(host_id)
