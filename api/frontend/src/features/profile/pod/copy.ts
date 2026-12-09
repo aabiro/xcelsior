@@ -127,6 +127,7 @@ export type LaunchProblem =
   | "sign_in"
   | "balance"
   | "suspended"
+  | "blocked"
   | "gone"
   | "paused"
   | "busy"
@@ -151,7 +152,8 @@ export function launchProblem(err: unknown): LaunchProblem {
     case 402:
       return /suspend/i.test(detail) ? "suspended" : "balance";
     case 403:
-      return "viewer";
+      // An account suspended by security policy, or a key that may not launch.
+      return /suspend/i.test(detail) ? "blocked" : "viewer";
     case 404:
       return "gone";
     case 409:
