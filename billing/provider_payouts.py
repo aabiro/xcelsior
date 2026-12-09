@@ -36,8 +36,10 @@ after the money left).
 
 **Withdrawal.** The provider presses Withdraw once the balance reaches the
 minimum (``XCELSIOR_PAYOUT_MIN_CAD``, $20 by default, owner 2026-12-08; an admin may set one
-provider's own, to test a real withdrawal end to end), or turns on a weekly
-automatic withdrawal (Mondays). One withdrawal takes the whole balance:
+provider's own, to test a real withdrawal end to end), or turns on automatic
+withdrawals, made on the days the provider's ladder tier is paid (Mondays for
+operator, Mondays and Thursdays for veteran, every day for elite and zenith;
+``hosts/ladder.py``). One withdrawal takes the whole balance:
 
 * The provider's first withdrawal waits seven days from when they first asked
   (``XCELSIOR_PAYOUT_FIRST_HOLD_DAYS``). Nothing else is held.
@@ -70,7 +72,6 @@ from provider_settlement import (
     MICROS_PER_CENT,
     SettlementError,
     _half_up_div,
-    platform_cut_bps,
     rail_idempotency_key,
     reconciled_charge,
     settlement_key,
@@ -198,7 +199,8 @@ def _failure_fault(conn, job: dict) -> str:
         return classify_failure(
             attempt.get("failure_code"), details if isinstance(details, dict) else {}
         )
-    payload = job.get("payload") if isinstance(job.get("payload"), dict) else {}
+    raw_payload = job.get("payload")
+    payload: dict = raw_payload if isinstance(raw_payload, dict) else {}
     error = payload.get("error_message") or payload.get("failure_reason") or ""
     return classify_failure(payload.get("failure_code"), {"error": str(error)})
 
@@ -229,6 +231,36 @@ def _intro_cut_applies(host_ids: list[str], at: float) -> bool:
     if not listed:
         return False
     return at < min(listed) + PROVIDER_INTRO_FEE_DAYS * 86_400
+
+
+def _owner_user_id(conn, provider_id: str) -> str | None:
+    """The account that owns a provider's hosts, which is the account on the ladder."""
+
+    from ownership import owner_user_id_of_host
+
+    return owner_user_id_of_host(conn.cursor(), {"provider_id": provider_id})
+
+
+def _tier_at(conn, provider_id: str, at: float) -> str:
+    """The provider's ladder tier at ``at``; operator before any tier was recorded."""
+
+    from ladder import tier_at
+
+    user_id = _owner_user_id(conn, provider_id)
+    return (tier_at(conn.cursor(), user_id, at) if user_id else None) or "operator"
+
+
+def _tier_cut_bps(conn, provider_id: str, at: float) -> int:
+    """The platform cut for a charge at ``at``: the provider's tier then (``hosts/ladder.py``).
+
+    Read when the split is written and stored on it, so a later promotion
+    never changes an earlier split, and a charge after it carries the new cut.
+    Operator is the base cut, :func:`provider_settlement.platform_cut_bps`.
+    """
+
+    from ladder import cut_bps_for
+
+    return cut_bps_for(_tier_at(conn, provider_id, at))
 
 
 def _flag(value: Any) -> bool:
@@ -407,7 +439,7 @@ def _accrue_job(conn, job_id: str) -> str:
             "SELECT host_id FROM hosts WHERE provider_id = %s", (provider_id,)
         ).fetchall()
     ]
-    cut = 0 if _intro_cut_applies(host_ids, at) else platform_cut_bps()
+    cut = 0 if _intro_cut_applies(host_ids, at) else _tier_cut_bps(conn, provider_id, at)
     tax_bps, _ = tax_rate_bps_for_province(str(job.get("province") or ""))
     values = split_source_micros(delta, cut_bps=cut, tax_bps=tax_bps).to_dict()
 
@@ -665,6 +697,7 @@ def get_balance(provider_id: str) -> dict:
         "minimum_cad": micros_to_cad(minimum),
         "can_withdraw": available >= minimum and open_withdrawal is None,
         "auto_withdraw": bool(provider.get("auto_withdraw")),
+        "auto_withdraw_days": auto_withdraw_days(provider_id),
         "payout_method": str(provider.get("payout_method") or ""),
         "methods": methods,
         "open_withdrawal": open_withdrawal,
@@ -675,7 +708,7 @@ def get_balance(provider_id: str) -> dict:
 def set_payout_settings(
     provider_id: str, *, auto_withdraw: bool | None = None, payout_method: str | None = None
 ) -> dict:
-    """The provider's choice of method and of automatic weekly withdrawals."""
+    """The provider's choice of method and of automatic withdrawals (on its tier's days)."""
 
     if payout_method is not None and payout_method not in ("", *METHODS):
         raise PayoutError("bad_method", "Choose Stripe or Wise")
@@ -1186,30 +1219,53 @@ def sync_wise_withdrawals() -> list[int]:
     return [int(row["id"]) for row in rows]
 
 
-# ── Automatic weekly withdrawals ─────────────────────────────────────
+# ── Automatic withdrawals, on the days the provider's tier is paid ───
+
+
+def auto_withdraw_days(provider_id: str, *, now: dt.datetime | None = None) -> list[int]:
+    """Weekdays (Monday = 0) automatic withdrawals run for the provider's tier now."""
+
+    from ladder import payout_weekdays
+
+    now = now or dt.datetime.now(dt.timezone.utc)
+    with _conn() as conn:
+        return list(payout_weekdays(_tier_at(conn, provider_id, now.timestamp())))
 
 
 def auto_withdraw_cycle(*, now: dt.datetime | None = None) -> dict:
-    """On Mondays (UTC), withdraw for providers who turned automatic on."""
+    """Withdraw for providers who turned automatic on, on their tier's days (UTC).
+
+    Operator is paid on Mondays, veteran on Mondays and Thursdays, elite and
+    zenith every day (``ladder.PAYOUT_WEEKDAYS``). Only the schedule changes:
+    a withdrawal takes the settled balance, with the same first-withdrawal hold
+    and review as one the provider asks for. At most one a day per provider.
+    """
+
+    from ladder import payout_weekdays
 
     now = now or dt.datetime.now(dt.timezone.utc)
-    if now.weekday() != 0:
-        return {"skipped": "not_monday"}
-    year, week, _ = now.isocalendar()
     with _conn() as conn:
         providers = conn.execute("""
             SELECT provider_id, payout_method FROM provider_accounts
              WHERE auto_withdraw AND payout_method IN ('stripe', 'wise')
              ORDER BY provider_id
             """).fetchall()
+        due = {
+            str(row["provider_id"]): now.weekday()
+            in payout_weekdays(_tier_at(conn, str(row["provider_id"]), now.timestamp()))
+            for row in providers
+        }
     outcome: dict[str, int] = {}
     for row in providers:
+        if not due[str(row["provider_id"])]:
+            outcome["not_due"] = outcome.get("not_due", 0) + 1
+            continue
         try:
             request_withdrawal(
                 str(row["provider_id"]),
                 method=str(row["payout_method"]),
                 requested_by="auto",
-                idempotency_key=f"auto:{row['provider_id']}:{year}-W{week:02d}",
+                idempotency_key=f"auto:{row['provider_id']}:{now.date().isoformat()}",
             )
             result = "requested"
         except PayoutError as exc:

@@ -17,6 +17,9 @@ TASK_SERVICES = {
     # Locks jobs and reads hosts and provider_accounts to accrue balances.
     "provider_payout_cycle": "api",
     "provider_auto_withdraw": "api",  # reads provider_accounts, writes withdrawals
+    # Reads hosts, jobs, meters and the ledger; writes host_daily_facts,
+    # provider_tier_history and user_badges.
+    "track_record_cycle": "api",
     "billing_meter_reconcile": "api",  # enforcing repair can write meters
     "job_reconciliation_recovery": "reconciler",
     "audit_checkpoint": "projector",
@@ -46,6 +49,8 @@ TASK_SERVICES = {
     "job_log_cleanup": "reconciler",
     "telemetry_retention": "reconciler",
     "notification_cleanup": "api",
+    # Reads hosts, devices and profiles; writes notifications, deletes gpu_free_alerts.
+    "profile_gpu_free_alerts": "api",
     "user_images_pending_sweeper": "api",
     "user_images_hard_delete_gc": "api",
     "registry_health_probe": "reconciler",
