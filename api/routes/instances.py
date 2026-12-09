@@ -1247,9 +1247,9 @@ def _enrich_instance(
     host = host_map.get(hid) if hid else None
     if host:
         try:
-            from host_metadata import enrich_host_for_api
+            from host_metadata import describe_host
 
-            host = enrich_host_for_api(host)
+            host = describe_host(host)
         except Exception:
             pass
     actual_gpu = (j.get("host_gpu_model") or "").strip() or (
@@ -2987,10 +2987,10 @@ async def ws_instance_stream(websocket: WebSocket, job_id: str):
         now_ts = time.time()
         if now_ts - _host_map_ts > 15.0:
             try:
-                from host_metadata import enrich_host_for_api
+                from host_metadata import describe_host
 
                 _host_map_cache = {
-                    h["host_id"]: enrich_host_for_api(h) for h in list_hosts(active_only=False)
+                    h["host_id"]: describe_host(h) for h in list_hosts(active_only=False)
                 }
             except Exception:
                 _host_map_cache = {h["host_id"]: h for h in list_hosts(active_only=False)}

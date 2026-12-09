@@ -11,7 +11,7 @@ os.environ.setdefault("XCELSIOR_ENV", "test")
 from host_metadata import (
     CANONICAL_GPU_MODELS,
     default_vram_gb,
-    enrich_host_for_api,
+    describe_host,
     infer_gpu_from_host_id,
     merge_host_update,
     normalize_host_region,
@@ -113,28 +113,28 @@ def test_infer_gpu_from_host_id():
     assert infer_gpu_from_host_id("my-a100-box") == "A100"
 
 
-def test_enrich_host_for_api_fills_missing_fields():
+def test_describe_host_fills_missing_fields():
     host = {
         "host_id": "gpu-3060-lab",
         "gpu_model": "RTX 3060",
         "total_vram_gb": 0,
         "cost_per_hour": 0,
     }
-    out = enrich_host_for_api(host)
+    out = describe_host(host)
     assert out["hostname"] == "gpu 3060 lab"
     assert out["vram_gb"] == 12
     assert out["total_vram_gb"] == 12
     assert out["cost_per_hour"] == pytest.approx(_standard_rate("RTX 3060"))
 
 
-def test_enrich_host_for_api_infers_gpu_from_host_id():
+def test_describe_host_infers_gpu_from_host_id():
     host = {
         "host_id": "gpu-3060-lab",
         "gpu_model": "",
         "total_vram_gb": 0,
         "cost_per_hour": 0,
     }
-    out = enrich_host_for_api(host)
+    out = describe_host(host)
     assert out["gpu_model"] == "RTX 3060"
     assert out["vram_gb"] == 12
     assert out["cost_per_hour"] > 0
@@ -147,8 +147,8 @@ def test_region_normalization_from_province_and_legacy_values():
     assert normalize_host_region({"country": "CA", "province": "BC"}) == "ca-bc"
 
 
-def test_enrich_host_for_api_fills_region_from_province():
-    out = enrich_host_for_api({"host_id": "h-region", "country": "CA", "province": "ON"})
+def test_describe_host_fills_region_from_province():
+    out = describe_host({"host_id": "h-region", "country": "CA", "province": "ON"})
     assert out["region"] == "ca-on"
 
 

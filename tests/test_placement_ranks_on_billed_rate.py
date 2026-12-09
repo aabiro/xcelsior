@@ -89,15 +89,18 @@ def test_a_price_cap_is_checked_against_the_billed_rate(set_rates):
 
 def test_the_host_page_shows_what_renters_pay_and_what_the_host_keeps(set_rates, monkeypatch):
     from host_metadata import enrich_host_for_api
+    from ladder import base_cut_bps
 
     monkeypatch.setenv("XCELSIOR_PLATFORM_CUT", "0.20")
-    out = enrich_host_for_api(_host("h", cost_per_hour=0.50))
+    out = enrich_host_for_api(_host("h", cost_per_hour=0.50), base_cut_bps())
     assert out["renter_rate_per_hour"] == 0.12
     assert out["cost_per_hour"] == out["price_per_hour"] == 0.12
     assert out["host_earns_per_hour"] == 0.096
     assert out["platform_cut_pct"] == 20.0
 
-    unpriced = enrich_host_for_api(_host("u", gpu_model="Mystery GPU", cost_per_hour=0.5))
+    unpriced = enrich_host_for_api(
+        _host("u", gpu_model="Mystery GPU", cost_per_hour=0.5), base_cut_bps()
+    )
     assert unpriced["renter_rate_per_hour"] is None
     assert unpriced["host_earns_per_hour"] is None
 

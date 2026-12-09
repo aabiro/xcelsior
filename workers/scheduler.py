@@ -1267,9 +1267,9 @@ def register_host(
                 if "draining_since" in existing:
                     entry["draining_since"] = existing["draining_since"]
         else:
-            from host_metadata import enrich_host_for_api
+            from host_metadata import describe_host
 
-            entry = enrich_host_for_api(entry)
+            entry = describe_host(entry)
         if spot_gpu_slots is not None:
             entry["spot_gpu_slots_set"] = True
         _upsert_host_row(conn, entry)
