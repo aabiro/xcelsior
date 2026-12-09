@@ -355,11 +355,13 @@ export default function ProfileHero({
         : {
             cls: "online",
             pulse: true,
-            text: `${t("profile.presence.online")} · ${
+            // With no verified GPU racked there is nothing to be in use: the line just says online.
+            text:
               host.free_gpus > 0
-                ? tf(t, host.free_gpus === 1 ? "profile.presence.free_one" : "profile.presence.free_many", { n: host.free_gpus })
-                : t("profile.presence.all_busy")
-            }`,
+                ? `${t("profile.presence.online")} · ${tf(t, host.free_gpus === 1 ? "profile.presence.free_one" : "profile.presence.free_many", { n: host.free_gpus })}`
+                : host.pod_count > 0
+                  ? `${t("profile.presence.online")} · ${t("profile.presence.all_busy")}`
+                  : t("profile.presence.online"),
           };
     } else {
       const when = agoText(t, host.last_report_at, now);

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import type { PublicProfile } from "@/lib/profile-api";
 import { makeProfile } from "./_profile-sections";
 
@@ -157,6 +157,14 @@ describe("the hero says only what the profile holds", () => {
     const threeHoursAgo = new Date(Date.now() - 3 * 3600 * 1000 - 60_000).toISOString();
     hero(makeProfile({ host: { online: false, last_report_at: threeHoursAgo, hold: false, free_gpus: 0, pod_count: 1 } }));
     expect(screen.getByTestId("presence")).toHaveTextContent("Offline · Last seen 3 h ago");
+  });
+
+  it("says all in use only when a verified GPU is racked, and plain online when none is", () => {
+    hero(makeProfile({ host: { online: true, last_report_at: null, hold: false, free_gpus: 0, pod_count: 2 } }));
+    expect(screen.getByTestId("presence")).toHaveTextContent("Online · All in use");
+    cleanup();
+    hero(makeProfile({ host: { online: true, last_report_at: null, hold: false, free_gpus: 0, pod_count: 0 } }));
+    expect(screen.getByTestId("presence")).toHaveTextContent(/^Online$/);
   });
 
   it("shows a host on a security hold as taking no new jobs", () => {
