@@ -2,6 +2,7 @@
 
 import { useId, type CSSProperties } from "react";
 import { badgeVisual, rgba } from "@/features/profile/badge-catalog";
+import "./profile.css";
 
 export type BadgeArtState = "earned" | "next" | "locked";
 
@@ -71,6 +72,7 @@ export default function BadgeArt({
         d={v.shape}
         fill={`url(#${uid}g)`}
         fillOpacity={state === "earned" ? 1 : state === "next" ? 0.14 : 0}
+        stroke={state === "earned" ? "rgba(255,255,255,0.55)" : state === "next" ? v.c1 : "rgba(255,255,255,0.3)"}
         strokeWidth={2.5}
         strokeDasharray={state === "locked" ? "5 6" : undefined}
       />
@@ -104,6 +106,8 @@ export default function BadgeArt({
         className="pf-badge-art__icon"
         transform="translate(26 26) scale(2)"
         fill="none"
+        stroke="#ffffff"
+        strokeOpacity={state === "locked" ? 0.4 : 1}
         strokeWidth={1.8}
         strokeLinecap="round"
         strokeLinejoin="round"

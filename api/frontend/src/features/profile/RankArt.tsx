@@ -12,6 +12,7 @@ import {
   chevronPaths,
   rgba,
 } from "@/features/profile/badge-catalog";
+import "./profile.css";
 
 export type RankArtState = "earned" | "current" | "next" | "ahead";
 

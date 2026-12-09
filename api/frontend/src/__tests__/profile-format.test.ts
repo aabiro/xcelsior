@@ -2,15 +2,18 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  ABOUT_MAX,
   agoKey,
   badgeMarkdown,
   isRecentlySeen,
+  LINK_LIMITS,
   linkHref,
   linkProblem,
   normaliseLink,
   profileLinks,
   relativeAgo,
   SHOWCASE_MAX,
+  TAGLINE_MAX,
   toggleShowcase,
 } from "@/features/profile/format";
 import {
@@ -75,6 +78,29 @@ describe("profile links are stored bare and shown with their site", () => {
     const links = profileLinks({ github: "kestrel", huggingface: "", website: "bad site" });
     expect(links.map((l) => l.key)).toEqual(["github"]);
     expect(linkHref("huggingface", "k")).toBe("https://huggingface.co/k");
+  });
+
+  it("shows a website the API kept with its scheme, a port or a path", () => {
+    expect(profileLinks({ github: "", huggingface: "", website: "https://kestrel.dev/" })).toEqual([
+      { key: "website", href: "https://kestrel.dev", text: "kestrel.dev" },
+    ]);
+    expect(linkProblem("website", "kestrel.dev:8443/gpus?x=1")).toBeNull();
+    expect(linkProblem("website", "café.example")).toBeNull();
+  });
+});
+
+// The limits the studio enforces are the API's; a copy that drifts would let
+// the owner type what the save then refuses.
+describe("the studio's limits are the API's", () => {
+  it("matches core/profiles.py, when it is in the tree", () => {
+    const backend = join(process.cwd(), "..", "..", "core", "profiles.py");
+    if (!existsSync(backend)) return;
+    const source = readFileSync(backend, "utf8");
+    const constant = (name: string) => Number(source.match(new RegExp(`^${name} = (\\d+)$`, "m"))?.[1]);
+    expect(TAGLINE_MAX).toBe(constant("TAGLINE_MAX"));
+    expect(ABOUT_MAX).toBe(constant("ABOUT_MAX"));
+    expect(LINK_LIMITS.website).toBe(constant("WEBSITE_MAX"));
+    expect(SHOWCASE_MAX).toBe(constant("SHOWCASE_MAX"));
   });
 });
 
