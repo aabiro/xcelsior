@@ -83,7 +83,7 @@ function GpusView({ profile, code }: { profile: PublicProfile; code: string }) {
 
       <div className="pf-gpus__cards">
         {pod
-          ? shown.map((id) => {
+          ? shown.map((id, gi) => {
               const g = pod.gpus[id];
               const bay = pod.bays.indexOf(id);
               const on = id === benchId;
@@ -111,9 +111,24 @@ function GpusView({ profile, code }: { profile: PublicProfile; code: string }) {
                       ) : null}
                     </span>
                     <svg viewBox="0 0 150 60" width="100%" aria-hidden="true" className="pf-gcard__art">
-                      <rect x="2" y="4" width="146" height="50" rx="9" fill="#0c1424" stroke="#7ff0ff" strokeOpacity="0.7" strokeWidth="1.6" />
-                      <rect x="20" y="4" width="110" height="2" rx="1" fill="#9b6dff" />
-                      <g fill="#04070d" stroke="#9b6dff" strokeOpacity="0.8" strokeWidth="1.4">
+                      <defs>
+                        <linearGradient id={`${uid}-art${gi}-ring`} x1="0" y1="0" x2="1" y2="1">
+                          <stop offset="0" stopColor="#7ff0ff" />
+                          <stop offset="1" stopColor="#9b6dff" />
+                        </linearGradient>
+                        <linearGradient id={`${uid}-art${gi}-edge`} x1="0" y1="0" x2="1" y2="0">
+                          <stop offset="0" stopColor="#38dbff" />
+                          <stop offset="0.55" stopColor="#9b6dff" />
+                          <stop offset="1" stopColor="#ff8f8f" />
+                        </linearGradient>
+                        <linearGradient id={`${uid}-art${gi}-gold`} x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="0" stopColor="#fde68a" />
+                          <stop offset="1" stopColor="#c99a35" />
+                        </linearGradient>
+                      </defs>
+                      <rect x="2" y="4" width="146" height="50" rx="9" fill="#0c1424" stroke={`url(#${uid}-art${gi}-ring)`} strokeWidth="1.6" />
+                      <rect x="20" y="4" width="110" height="2" rx="1" fill={`url(#${uid}-art${gi}-edge)`} />
+                      <g fill="#04070d" stroke={`url(#${uid}-art${gi}-ring)`} strokeWidth="1.4">
                         <circle cx="40" cy="29" r="18" />
                         <circle cx="110" cy="29" r="18" />
                       </g>
@@ -121,7 +136,7 @@ function GpusView({ profile, code }: { profile: PublicProfile; code: string }) {
                         <circle cx="40" cy="29" r="3.5" />
                         <circle cx="110" cy="29" r="3.5" />
                       </g>
-                      <rect x="40" y="55" width="62" height="4" rx="1" fill="#e9c46a" />
+                      <rect x="40" y="55" width="62" height="4" rx="1" fill={`url(#${uid}-art${gi}-gold)`} />
                     </svg>
                     <span className="pf-gcard__b">
                       <span className="pf-gcard__model">{g.model}</span>

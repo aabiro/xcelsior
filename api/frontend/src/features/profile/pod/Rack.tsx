@@ -177,7 +177,7 @@ export default function Rack(props: RackProps) {
                 </span>
                 <span className="pf-gc__st">
                   <span className="pf-gc__stat pf-mono">{label}</span>
-                  <span className="pf-gc__stat2 pf-mono" data-testid={`bay-${i}-detail`}>
+                  <span className={`pf-gc__stat2 pf-mono${gpu.state === "idle" ? " is-rate" : ""}`} data-testid={`bay-${i}-detail`}>
                     {stateDetail(t, gpu, { isOwner, now, host: pod.host, locale })}
                   </span>
                 </span>
