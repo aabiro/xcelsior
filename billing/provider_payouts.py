@@ -206,33 +206,18 @@ def _failure_fault(conn, job: dict) -> str:
     return classify_failure(payload.get("failure_code"), {"error": str(error)})
 
 
-def _intro_window_end(host_ids: list[str]) -> float | None:
-    """When the new-provider 0% fee window closes for these hosts; None when there is none.
+def _intro_window_end(conn, user_id: str | None) -> float | None:
+    """When the new-provider 0% fee window closes for ``user_id``; None when it has none.
 
-    The earnings page promises it from the provider's first marketplace
-    listing (``scheduler.PROVIDER_INTRO_FEE_DAYS``), so the split honours the
-    same window, keyed by the provider's hosts. A charge made before this
-    moment takes no cut.
+    The window is stored once per account at its first listing
+    (``intro_window``, migration 188). A charge made before this moment takes
+    no cut. A failed read raises: the split is retried, never charged a cut
+    the provider does not owe.
     """
 
-    try:
-        from scheduler import PROVIDER_INTRO_FEE_DAYS, load_marketplace
-    except Exception:  # pragma: no cover - the scheduler ships with the API
-        return None
-    if PROVIDER_INTRO_FEE_DAYS <= 0 or not host_ids:
-        return None
-    wanted = set(host_ids)
-    try:
-        listed = [
-            float(listing.get("listed_at") or 0)
-            for listing in load_marketplace()
-            if str(listing.get("host_id") or "") in wanted and listing.get("listed_at")
-        ]
-    except Exception:
-        return None
-    if not listed:
-        return None
-    return min(listed) + PROVIDER_INTRO_FEE_DAYS * 86_400
+    from intro_window import window_end
+
+    return window_end(conn.cursor(), user_id)
 
 
 def _owner_user_id(conn, provider_id: str) -> str | None:
@@ -265,15 +250,15 @@ def cut_schedule(conn, provider_id: str) -> Callable[[float], int]:
     """The platform cut on a charge on ``provider_id``'s hosts, as a function of when it was made.
 
     None inside the new provider's 0% window, otherwise the cut of the ladder
-    tier the owner held at that moment (``ladder.cuts_at``). The hosts, the
-    window and the owner are read once, so a job billed every few minutes for
-    a week asks only for the tier at each charge.
+    tier the owner held at that moment (``ladder.cuts_at``). The owner and its
+    window are read once, so a job billed every few minutes for a week asks
+    only for the tier at each charge.
     """
 
     from ladder import base_cut_bps, cuts_at
 
-    window_end = _intro_window_end(provider_host_ids(conn, provider_id))
     user_id = _owner_user_id(conn, provider_id)
+    window_end = _intro_window_end(conn, user_id)
 
     def cut(at: float) -> int:
         if window_end is not None and at < window_end:
@@ -292,15 +277,6 @@ def settlement_cut_bps(conn, provider_id: str, at: float) -> int:
     """
 
     return cut_schedule(conn, provider_id)(at)
-
-
-def provider_host_ids(conn, provider_id: str) -> list[str]:
-    """The hosts the new provider's window is keyed by: every host of the payout account's owner."""
-
-    from ownership import host_ids_owned_by
-
-    user_id = _owner_user_id(conn, provider_id)
-    return host_ids_owned_by(conn.cursor(), {"user_id": user_id}) if user_id else []
 
 
 def _flag(value: Any) -> bool:

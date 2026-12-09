@@ -274,6 +274,9 @@ BILLING_TABLES = frozenset(
         # a payout split is written, so it lives with the splits.
         "provider_tier_history",
         "provider_balance_adjustments",
+        # The new provider's 0% window (188): written once at the account's
+        # first listing, read when a payout split is written.
+        "provider_intro_windows",
     }
 )
 

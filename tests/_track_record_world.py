@@ -133,6 +133,12 @@ class World:
             (person["user_id"], tier, cut_bps_for(tier), reason, at),
         )
 
+    def intro_window(self, person: dict, started_at: float, days: int = 90) -> None:
+        """The account's new-provider 0% window, as its first listing stores it."""
+        from intro_window import open_window
+
+        self.cursor_call(open_window, person["user_id"], started_at, days)
+
     # ── Hosts ────────────────────────────────────────────────────────
 
     def host(self, owner: dict, *, admitted_days_ago: int, watched_days_ago: int | None = None):
@@ -362,6 +368,7 @@ class World:
             ("DELETE FROM hosts WHERE host_id = ANY(%s)", (hosts,)),
             ("DELETE FROM user_badges WHERE user_id = ANY(%s)", (users,)),
             ("DELETE FROM provider_tier_history WHERE user_id = ANY(%s)", (users,)),
+            ("DELETE FROM provider_intro_windows WHERE user_id = ANY(%s)", (users,)),
             ("DELETE FROM provider_withdrawals WHERE provider_id = ANY(%s)", (self.providers,)),
             ("DELETE FROM provider_accounts WHERE provider_id = ANY(%s)", (self.providers,)),
             ("DELETE FROM users WHERE user_id = ANY(%s)", (users,)),
