@@ -43,6 +43,9 @@ class World:
         self.users: list[str] = []
         self.hosts: list[str] = []
         self.jobs: list[str] = []
+        #: GPU models this world named; a spot recompute records a price for
+        #: each, so cleanup removes those rows too.
+        self.models: set[str] = set()
 
     def person(self, *, public: bool | None = True, handle: bool = True) -> dict:
         tag = uuid.uuid4().hex[:12]
@@ -85,6 +88,7 @@ class World:
     ) -> tuple[str, list[str]]:
         host_id = f"h-pod-{uuid.uuid4().hex[:10]}"
         model = model or f"NVIDIA GeForce RTX 4090 pod-{uuid.uuid4().hex[:6]}"
+        self.models.add(model)
         now = time.time()
         with pool().connection() as conn:
             insert_schedulable_host(
@@ -208,6 +212,12 @@ class World:
             ):
                 conn.execute(f"DELETE FROM {table} WHERE host_id = ANY(%s)", (self.hosts,))
             conn.execute("DELETE FROM hosts WHERE host_id = ANY(%s)", (self.hosts,))
+            # A price recorded while this world's host was listed outlives it,
+            # and /spot-prices then quotes a model with no host at two rates.
+            from spot_pricing import _canonical_gpu_model
+
+            names = sorted(self.models | {_canonical_gpu_model(m) for m in self.models})
+            conn.execute("DELETE FROM spot_price_history WHERE gpu_model = ANY(%s)", (names,))
             conn.execute("DELETE FROM users WHERE user_id = ANY(%s)", (self.users,))
             conn.commit()
 
