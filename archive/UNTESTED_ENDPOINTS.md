@@ -2,7 +2,7 @@
 
 _Regenerated 2026-12-09 by `scripts/regenerate_untested_endpoints.py`: a route/CLI command counts as covered when **either** its path (prefix before `{…}`) **or** its handler function name appears anywhere under `tests/`._ CLI commands require a `test_cmd_*` smoke test in `tests/test_cli*.py`._
 
-**19 of 646 routes (2%)** and **0 of 46 CLI commands** (0%) have no test signal.
+**19 of 654 routes (2%)** and **0 of 46 CLI commands** (0%) have no test signal.
 
 Workflow per item: write a `TestClient` (or CLI) test → if it works, tick the box; if it 500s/throws, fix-or-delete then tick. Caveat: a few may be exercised transitively; confirm with the test.
 
@@ -526,6 +526,16 @@ Workflow per item: write a `TestClient` (or CLI) test → if it works, tick the 
 - [x] `GET /api/v2/platform/scip-alignment` — `api_scip_alignment`
 - [x] `GET /api/v2/platform/scip-loi` — `api_scip_partner_loi`
 - [x] `POST /api/v2/serverless/should-i-run-this` — `api_should_i_run_pel_job`
+
+### `routes/pod.py` (0 untested)
+- [x] `PUT /api/profiles/me/gpus/{gpu_id}/pause` — `api_profile_pause_gpu`
+- [x] `DELETE /api/profiles/me/gpus/{gpu_id}/pause` — `api_profile_resume_gpu`
+- [x] `PUT /api/profiles/me/rack` — `api_profile_set_rack`
+- [x] `GET /api/profiles/{handle}/activity` — `api_profile_activity`
+- [x] `GET /api/profiles/{handle}/gpus/{gpu_id}/bench` — `api_profile_gpu_bench`
+- [x] `PUT /api/profiles/{handle}/gpus/{gpu_id}/notify` — `api_profile_notify_when_free`
+- [x] `DELETE /api/profiles/{handle}/gpus/{gpu_id}/notify` — `api_profile_cancel_notify`
+- [x] `GET /api/profiles/{handle}/pod` — `api_profile_pod`
 
 ### `routes/privacy.py` (0 untested)
 - [x] `POST /api/privacy/config` — `api_save_privacy_config`  ✓ test_privacy_endpoints_coverage.py

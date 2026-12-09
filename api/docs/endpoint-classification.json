@@ -79,6 +79,14 @@
     "class": "internal",
     "notes": "consent and erasure records under privacy law. Two generations of the API sit side by side; both are the account holder's own compliance surface and no phase asks an agent to consent or erase on someone's behalf"
   },
+  "DELETE /api/profiles/me/gpus/{gpu_id}/pause": {
+    "class": "internal",
+    "notes": "the owner's pod rack (arrange bays, pause or offer a GPU) is first-party profile management that changes what renters see on a public page; routes/pod.py refuses machine, agent and connector credentials"
+  },
+  "DELETE /api/profiles/{handle}/gpus/{gpu_id}/notify": {
+    "class": "internal",
+    "notes": "a signed-in person's request to hear when one GPU on a profile is free, delivered as their own notification; routes/pod.py refuses machine, agent and connector credentials. An agent launches a specific GPU through POST /instance with gpu_device_id"
+  },
   "DELETE /api/profiles/{handle}/star": {
     "class": "internal",
     "notes": "public profile writes (card, star, review, reply, partner facts) are said in public in someone's name; routes/profiles.py refuses machine, agent and connector credentials and no agent tool previews them"
@@ -727,6 +735,10 @@
     "class": "internal",
     "notes": "public profile pages (card, record, reviews, regulars, badge, avatar) are pages for people, readable signed out; an agent finds hosts through the marketplace tools, not through a person's page"
   },
+  "GET /api/profiles/{handle}/activity": {
+    "class": "internal",
+    "notes": "the pod rack's activity feed on a public profile page, for people and readable signed out; an agent reads its own instances through the instance tools"
+  },
   "GET /api/profiles/{handle}/avatar": {
     "class": "internal",
     "notes": "public profile pages (card, record, reviews, regulars, badge, avatar) are pages for people, readable signed out; an agent finds hosts through the marketplace tools, not through a person's page"
@@ -734,6 +746,14 @@
   "GET /api/profiles/{handle}/badge.svg": {
     "class": "internal",
     "notes": "public profile pages (card, record, reviews, regulars, badge, avatar) are pages for people, readable signed out; an agent finds hosts through the marketplace tools, not through a person's page"
+  },
+  "GET /api/profiles/{handle}/gpus/{gpu_id}/bench": {
+    "class": "internal",
+    "notes": "one racked GPU's benchmark on a public profile page, for people and readable signed out; an agent compares hosts through the marketplace and host-evidence tools"
+  },
+  "GET /api/profiles/{handle}/pod": {
+    "class": "internal",
+    "notes": "the pod rack on a public profile page, for people and readable signed out; an agent finds and launches capacity through the marketplace tools and POST /instance"
   },
   "GET /api/profiles/{handle}/record": {
     "class": "internal",
@@ -2711,13 +2731,25 @@
     "class": "internal",
     "notes": "The browser cookie banner saves the visitor's own ad-tracking choice so payment webhooks can honour it; consent is the person's to give, never an agent's."
   },
+  "PUT /api/profiles/me/gpus/{gpu_id}/pause": {
+    "class": "internal",
+    "notes": "the owner's pod rack (arrange bays, pause or offer a GPU) is first-party profile management that changes what renters see on a public page; routes/pod.py refuses machine, agent and connector credentials"
+  },
   "PUT /api/profiles/me/partner/facts": {
     "class": "internal",
     "notes": "public profile writes (card, star, review, reply, partner facts) are said in public in someone's name; routes/profiles.py refuses machine, agent and connector credentials and no agent tool previews them"
   },
+  "PUT /api/profiles/me/rack": {
+    "class": "internal",
+    "notes": "the owner's pod rack (arrange bays, pause or offer a GPU) is first-party profile management that changes what renters see on a public page; routes/pod.py refuses machine, agent and connector credentials"
+  },
   "PUT /api/profiles/me/reviews/{review_id}/reply": {
     "class": "internal",
     "notes": "public profile writes (card, star, review, reply, partner facts) are said in public in someone's name; routes/profiles.py refuses machine, agent and connector credentials and no agent tool previews them"
+  },
+  "PUT /api/profiles/{handle}/gpus/{gpu_id}/notify": {
+    "class": "internal",
+    "notes": "a signed-in person's request to hear when one GPU on a profile is free, delivered as their own notification; routes/pod.py refuses machine, agent and connector credentials. An agent launches a specific GPU through POST /instance with gpu_device_id"
   },
   "PUT /api/profiles/{handle}/star": {
     "class": "internal",
