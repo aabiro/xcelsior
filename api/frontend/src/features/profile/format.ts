@@ -123,14 +123,21 @@ export function countryLabel(code: string, locale: string): string {
 
 export type LinkKey = keyof ProfileLinks;
 
-export const LINK_LIMITS = { github: 39, huggingface: 96, website: 100 } as const;
+/** The longest value each link takes; the website's is `WEBSITE_MAX` in core/profiles.py. */
+export const LINK_LIMITS = { github: 39, huggingface: 96, website: 200 } as const;
+
+/** The card's text limits, `TAGLINE_MAX` and `ABOUT_MAX` in core/profiles.py. */
+export const TAGLINE_MAX = 120;
+export const ABOUT_MAX = 1200;
 
 const LINK_PATTERNS: Record<LinkKey, RegExp> = {
   // GitHub: letters, digits, single hyphens, no leading or trailing hyphen.
   github: /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/,
   huggingface: /^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$/,
-  // A host name with an optional path, no scheme, no spaces.
-  website: /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}(?:\/[^\s]*)?$/i,
+  // A host name (international ones too), an optional port and path; no
+  // scheme, no spaces.
+  website:
+    /^(?:[\p{L}\p{N}](?:[\p{L}\p{N}-]{0,61}[\p{L}\p{N}])?\.)+(?:\p{L}{2,63}|xn--[a-z0-9-]{1,59})(?::\d{1,5})?(?:[/?#]\S*)?$/iu,
 };
 
 /** What the owner typed, cleaned: the site and scheme stripped, the @ dropped. */
@@ -167,10 +174,13 @@ export function linkText(key: LinkKey, value: string): string {
   return value;
 }
 
-/** The owner's links in the design's order, empty ones left out. */
+/**
+ * The owner's links in the design's order, empty ones left out. The API keeps
+ * a website as it was entered, scheme and all, so each is cleaned first.
+ */
 export function profileLinks(links: ProfileLinks): { key: LinkKey; href: string; text: string }[] {
   return (["github", "huggingface", "website"] as const)
-    .map((key) => ({ key, value: (links[key] || "").trim() }))
+    .map((key) => ({ key, value: normaliseLink(key, links[key] || "") }))
     .filter(({ key, value }) => value && !linkProblem(key, value))
     .map(({ key, value }) => ({ key, href: linkHref(key, value), text: linkText(key, value) }));
 }
