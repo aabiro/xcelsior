@@ -23,6 +23,7 @@ import { Dialog } from "@/components/ui/dialog";
 import { DesktopAppPreferences } from "@/components/settings/DesktopAppPreferences";
 import { ProductUpdatesPreference } from "@/components/settings/ProductUpdatesPreference";
 import { ReceiptEmailsPreference } from "@/components/settings/ReceiptEmailsPreference";
+import { GpuFreeEmailsPreference } from "@/components/settings/GpuFreeEmailsPreference";
 import { NativeDesktopPreferences } from "@/components/settings/NativeDesktopPreferences";
 import { OAuthClientManager } from "@/components/settings/OAuthClientManager";
 import { McpAgentSetup } from "@/components/settings/McpAgentSetup";
@@ -1140,6 +1141,7 @@ function ProfileTab({
                 onToggle={() => setNotifications(!notifications)}
               />
               <ReceiptEmailsPreference emailOn={notifications} />
+              <GpuFreeEmailsPreference emailOn={notifications} />
               <ProductUpdatesPreference />
               <DesktopAppPreferences />
               <NativeDesktopPreferences />
