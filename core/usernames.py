@@ -90,6 +90,8 @@ RESERVED = frozenset(
         "privacy",
         "profile",
         "profiles",
+        # A route under /api/profiles/: `/@public-index` must never be a person.
+        "public-index",
         "receipts",
         "register",
         "reset-password",
