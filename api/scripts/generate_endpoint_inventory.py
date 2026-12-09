@@ -86,9 +86,6 @@ _AUTH_CALLS = (
     "_require_wise_admin",
     # Provider payouts console (routes/payouts.py): the same rule as Wise.
     "_require_payout_admin",
-    # Direct messages (routes/messages.py): a person at a first-party session
-    # (403 for any machine, agent key or connector credential).
-    "_require_messaging_person",
     "_prepare_authorization",
     "_refuse_undelegatable_scopes",
     "_authorize_instance_mutation",
