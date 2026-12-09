@@ -891,6 +891,41 @@ def _epoch(value: Any) -> float | None:
         return None
 
 
+def _host_use_items(cur: Any, gpus: list[str], add: Callable[..., None]) -> None:
+    """``host_using`` when the host's own processes took a GPU, ``host_done`` when they let go.
+
+    Read from the events ``control_plane.physical_inventory`` writes on each
+    change; ``host_done`` carries how long the use lasted when its start is in
+    the window. Process counts and memory stay in the event, never in the feed.
+    """
+    from events import EventType
+
+    started, ended = EventType.GPU_OUTSIDE_USE_STARTED.value, EventType.GPU_OUTSIDE_USE_ENDED.value
+    cur.execute(
+        """SELECT event_id, entity_id AS gpu, event_type, timestamp FROM events
+            WHERE entity_type = 'gpu' AND entity_id = ANY(%(g)s) AND event_type = ANY(%(k)s)
+            ORDER BY timestamp DESC, event_id DESC LIMIT %(n)s""",
+        {"g": gpus, "k": [started, ended], "n": ACTIVITY_LIMIT * 2},
+    )
+    rows = sorted(cur.fetchall(), key=lambda r: (float(r["timestamp"]), str(r["event_id"])))
+    since: dict[str, float] = {}
+    for r in rows:
+        gpu, at, key = str(r["gpu"]), float(r["timestamp"]), f"host-{r['event_id']}"
+        if r["event_type"] == started:
+            if gpu not in since:
+                since[gpu] = at
+                add(at, "host_using", gpu=gpu, key=key)
+            continue
+        began = since.pop(gpu, None)
+        add(
+            at,
+            "host_done",
+            gpu=gpu,
+            key=key,
+            params=_span(at - began) if began is not None else None,
+        )
+
+
 def activity(
     cur: Any,
     raw_handle: str,
@@ -901,9 +936,11 @@ def activity(
     """``GET /api/profiles/{handle}/activity``: newest first, at most forty.
 
     Rentals say when a job started and how long it ran, never what it was,
-    whose it was or what image it used; ``mine`` marks the viewer's own.
-    Rack moves are the owner's only. A visitor sees only the racked GPUs and
-    the machines they sit in.
+    whose it was or what image it used; ``mine`` marks the viewer's own. The
+    host's own use of a GPU (outside use, observed by its worker) says when it
+    started and, once it ended, how long it lasted, never what ran or how much
+    memory it held. Rack moves are the owner's only. A visitor sees only the
+    racked GPUs and the machines they sit in.
     """
     owner, is_owner = visible_owner(cur, raw_handle, viewer)
     loaded = _load(cur, owner)
@@ -962,6 +999,7 @@ def activity(
                     params=_span(ran),
                     mine=mine,
                 )
+        _host_use_items(cur, sorted(shown), add)
 
     if hosts:
         from sla import MONITORING_STARTED

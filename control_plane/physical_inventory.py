@@ -314,7 +314,80 @@ def sync_physical_inventory(
             ),
         )
     _record_rental_intrusions(conn, host_id=host_id, rows=rows, busy=busy, inventory=inventory)
+    _record_outside_use_changes(
+        conn,
+        host_id=host_id,
+        rows=rows,
+        inventory=inventory,
+        outside_use_unavailable=outside_use_unavailable,
+    )
     return changed
+
+
+def _record_outside_use_changes(
+    conn, *, host_id: str, rows, inventory: list[dict], outside_use_unavailable: bool
+) -> None:
+    """One event when a GPU's outside use starts and one when it ends.
+
+    The device row keeps only the latest counts, so these events are the
+    history: ``gpu.outside_use.started`` when a report first shows host
+    processes on a GPU that had none, ``gpu.outside_use.ended`` when a report
+    first shows none on a GPU that had some. Both carry the report's time, the
+    first moment Xcelsior saw the change. They follow the stored counts
+    exactly: a report that could not list processes keeps the counts and
+    changes nothing; repeating a report writes nothing. They commit with the
+    sync, in the caller's transaction. The public profile's activity feed
+    reads them (``pod.activity``).
+    """
+    from psycopg.rows import dict_row
+
+    from events import Event, EventType, append_in
+
+    by_uuid = {row["gpu_uuid"]: row for row in rows}
+    changes: dict[str, tuple[int, int]] = {}
+    for item in inventory:
+        if outside_use_unavailable and not reports_outside_use(item):
+            continue
+        processes, vram_mb = outside_use_counts(item)
+        old = by_uuid.get(item["gpu_uuid"])
+        was_in_use = old is not None and int(old.get("outside_processes") or 0) > 0
+        if (processes > 0) != was_in_use:
+            changes[item["gpu_uuid"]] = (processes, vram_mb)
+    if not changes:
+        return
+    with conn.cursor(row_factory=dict_row) as cursor:
+        device_ids = {
+            row["gpu_uuid"]: str(row["gpu_device_id"])
+            for row in cursor.execute(
+                "SELECT gpu_uuid, gpu_device_id FROM host_gpu_devices "
+                "WHERE host_id=%s AND gpu_uuid=ANY(%s)",
+                (host_id, sorted(changes)),
+            ).fetchall()
+        }
+    for gpu_uuid in sorted(changes):
+        processes, vram_mb = changes[gpu_uuid]
+        gpu_device_id = device_ids.get(gpu_uuid)
+        if gpu_device_id is None:
+            continue
+        started = processes > 0
+        append_in(
+            conn,
+            Event(
+                event_type=(
+                    EventType.GPU_OUTSIDE_USE_STARTED
+                    if started
+                    else EventType.GPU_OUTSIDE_USE_ENDED
+                ).value,
+                entity_type="gpu",
+                entity_id=gpu_device_id,
+                actor=f"agent:{host_id}",
+                data=(
+                    {"host_id": host_id, "processes": processes, "vram_mb": vram_mb}
+                    if started
+                    else {"host_id": host_id}
+                ),
+            ),
+        )
 
 
 def _record_rental_intrusions(

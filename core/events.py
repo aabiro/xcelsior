@@ -191,6 +191,12 @@ class EventType(str, Enum):
     VOLUME_ATTACHED = "volume.attached"
     VOLUME_DETACHED = "volume.detached"
 
+    # A host's own processes on one of its GPUs (entity_type "gpu", entity_id
+    # the gpu_device_id): written by control_plane.physical_inventory when a
+    # report first shows them and when one first shows none.
+    GPU_OUTSIDE_USE_STARTED = "gpu.outside_use.started"
+    GPU_OUTSIDE_USE_ENDED = "gpu.outside_use.ended"
+
 
 @dataclass
 class Event:
@@ -249,6 +255,82 @@ def event_stream_id(entity_type: str, entity_id: str) -> str:
     return f"{entity_type or ''}\x1f{entity_id or ''}"
 
 
+def append_in(conn, event: Event) -> Event:
+    """Append an event with per-stream tamper-evident hash chaining, in ``conn``'s transaction.
+
+    A writer whose state change the event records passes its own connection,
+    so the event commits or rolls back with that change.
+    :meth:`EventStore.append` runs it in a transaction of its own.
+
+    ``prev_hash`` links to the latest event_hash on the same
+    ``(entity_type, entity_id)`` stream. Concurrent appends on the
+    same stream are serialized with ``pg_advisory_xact_lock``, held until
+    the transaction ends; other streams are not blocked by a table-wide
+    exclusive lock.
+
+    Causal ordering: under the stream lock we assign ``timestamp``
+    strictly after the current stream head. Pre-lock timestamps on the
+    Event object are ignored so concurrent appends cannot invert
+    wall-clock order relative to lock/link order (which would fork the
+    chain under ``ORDER BY timestamp`` head selection and verify).
+    """
+    from psycopg.rows import dict_row
+    from psycopg.types.json import Jsonb
+
+    from control_plane.db import stable_advisory_key
+
+    stream = event_stream_id(event.entity_type, event.entity_id)
+    lock_key = stable_advisory_key("events_stream", stream)
+
+    with conn.cursor(row_factory=dict_row) as cur:
+        # Per-stream serialization only (transaction-scoped; pool-safe).
+        cur.execute("SELECT pg_advisory_xact_lock(%s)", (lock_key,))
+        row = cur.execute(
+            """
+            SELECT event_hash, timestamp FROM events
+             WHERE entity_type = %s AND entity_id = %s
+             ORDER BY timestamp DESC, event_id DESC
+             LIMIT 1
+            """,
+            (event.entity_type, event.entity_id),
+        ).fetchone()
+        event.prev_hash = row["event_hash"] if row and row["event_hash"] else ""
+
+        # Assign causal time under the lock so stream head (timestamp
+        # DESC) matches prev_hash link order for concurrent writers.
+        now = time.time()
+        if row is not None and row.get("timestamp") is not None:
+            try:
+                head_ts = float(row["timestamp"])
+            except (TypeError, ValueError):
+                head_ts = now
+            if now <= head_ts:
+                now = head_ts + 1e-6
+        event.timestamp = now
+
+        event.event_hash = event.compute_hash()
+
+        cur.execute(
+            """INSERT INTO events
+               (event_id, event_type, entity_type, entity_id,
+                timestamp, actor, data, metadata, prev_hash, event_hash)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+            (
+                event.event_id,
+                event.event_type,
+                event.entity_type,
+                event.entity_id,
+                event.timestamp,
+                event.actor,
+                Jsonb(event.data),
+                Jsonb(event.metadata),
+                event.prev_hash,
+                event.event_hash,
+            ),
+        )
+    return event
+
+
 class EventStore:
     """Append-only event store backed by PostgreSQL.
 
@@ -279,73 +361,9 @@ class EventStore:
                 raise
 
     def append(self, event: Event) -> Event:
-        """Append an event with per-stream tamper-evident hash chaining.
-
-        ``prev_hash`` links to the latest event_hash on the same
-        ``(entity_type, entity_id)`` stream. Concurrent appends on the
-        same stream are serialized with ``pg_advisory_xact_lock``; other
-        streams are not blocked by a table-wide exclusive lock.
-
-        Causal ordering: under the stream lock we assign ``timestamp``
-        strictly after the current stream head. Pre-lock timestamps on the
-        Event object are ignored so concurrent appends cannot invert
-        wall-clock order relative to lock/link order (which would fork the
-        chain under ``ORDER BY timestamp`` head selection and verify).
-        """
-        from psycopg.types.json import Jsonb
-
-        from control_plane.db import stable_advisory_key
-
-        stream = event_stream_id(event.entity_type, event.entity_id)
-        lock_key = stable_advisory_key("events_stream", stream)
-
+        """Append an event in its own transaction; see :func:`append_in`."""
         with self._conn() as conn:
-            # Per-stream serialization only (transaction-scoped; pool-safe).
-            conn.execute("SELECT pg_advisory_xact_lock(%s)", (lock_key,))
-            row = conn.execute(
-                """
-                SELECT event_hash, timestamp FROM events
-                 WHERE entity_type = %s AND entity_id = %s
-                 ORDER BY timestamp DESC, event_id DESC
-                 LIMIT 1
-                """,
-                (event.entity_type, event.entity_id),
-            ).fetchone()
-            event.prev_hash = row["event_hash"] if row and row["event_hash"] else ""
-
-            # Assign causal time under the lock so stream head (timestamp
-            # DESC) matches prev_hash link order for concurrent writers.
-            now = time.time()
-            if row is not None and row.get("timestamp") is not None:
-                try:
-                    head_ts = float(row["timestamp"])
-                except (TypeError, ValueError):
-                    head_ts = now
-                if now <= head_ts:
-                    now = head_ts + 1e-6
-            event.timestamp = now
-
-            event.event_hash = event.compute_hash()
-
-            conn.execute(
-                """INSERT INTO events
-                   (event_id, event_type, entity_type, entity_id,
-                    timestamp, actor, data, metadata, prev_hash, event_hash)
-                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
-                (
-                    event.event_id,
-                    event.event_type,
-                    event.entity_type,
-                    event.entity_id,
-                    event.timestamp,
-                    event.actor,
-                    Jsonb(event.data),
-                    Jsonb(event.metadata),
-                    event.prev_hash,
-                    event.event_hash,
-                ),
-            )
-        return event
+            return append_in(conn, event)
 
     def verify_chain(
         self,

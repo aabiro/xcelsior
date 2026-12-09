@@ -65,10 +65,16 @@ def test_append_path_has_no_table_exclusive_lock():
     """Structural: production append must not serialize the whole table."""
     src = Path(__file__).resolve().parents[1] / "core" / "events.py"
     text = src.read_text()
-    # Locate the EventStore.append body.
+    # EventStore.append runs append_in in its own transaction; a writer that
+    # records its own state change runs append_in in that change's transaction.
     start = text.find("def append(self, event: Event)")
     assert start > 0
     end = text.find("\n    def verify_chain", start)
+    assert "return append_in(conn, event)" in text[start:end]
+    # Locate the append_in body: the one place the chain policy lives.
+    start = text.find("def append_in(conn, event: Event)")
+    assert start > 0
+    end = text.find("\nclass EventStore", start)
     body = text[start:end]
     assert "LOCK TABLE events" not in body
     assert "EXCLUSIVE MODE" not in body
@@ -380,12 +386,16 @@ def test_production_callers_still_use_event_store_append():
 
     events_src = (root / "core" / "events.py").read_text()
     assert "def append(self, event: Event)" in events_src
-    # Single authoritative append method still owns chain policy.
+    # Single authoritative append function still owns chain policy.
     assert events_src.count("def append(self, event: Event)") == 1
+    assert events_src.count("def append_in(") == 1
 
 
 def test_append_source_uses_advisory_not_table_lock_inspect():
+    import events
+
     es = EventStore()
-    src = inspect.getsource(es.append)
+    assert "append_in(conn, event)" in inspect.getsource(es.append)
+    src = inspect.getsource(events.append_in)
     assert "LOCK TABLE" not in src
     assert "pg_advisory_xact_lock" in src
