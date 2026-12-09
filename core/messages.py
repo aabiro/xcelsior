@@ -160,6 +160,8 @@ def _peer(row: dict) -> dict:
         "handle": handle,
         "display_name": name,
         "avatar_url": avatar,
+        # Whether ``/@handle`` shows them; a private profile is a 404 to others.
+        "public_profile": bool(row.get("peer_is_public")),
         "presence": presence(row.get("peer_last_seen_at"), row.get("peer_show_presence")),
     }
 
