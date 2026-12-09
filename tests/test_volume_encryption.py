@@ -399,17 +399,45 @@ class TestDestroyEncrypted:
             with patch("volumes.NFS_EXPORT_BASE", "/exports/volumes"):
                 ok = engine._destroy_volume_storage("vol-enc123", encrypted=True)
         assert ok is True
-        assert len(ssh_calls) == 4
+        assert len(ssh_calls) == 5
+        # The NFS server's cached filehandles go first, so the unmount is not busy.
+        assert "sudo exportfs -f" in ssh_calls[0]
         # A plain unmount first; lazy only when it is busy.
-        assert ssh_calls[0].index("sudo umount /exports") < ssh_calls[0].index("sudo umount -l")
+        assert ssh_calls[1].index("sudo umount /exports") < ssh_calls[1].index("sudo umount -l")
         # The close is deferred, so a still-held mapping is removed when released.
-        assert "sudo cryptsetup luksClose --deferred xcelsior-vol-vol-enc123" in ssh_calls[1]
+        assert "sudo cryptsetup luksClose --deferred xcelsior-vol-vol-enc123" in ssh_calls[2]
         # Whether the mapping is gone yet.
-        assert "test -e /dev/mapper/xcelsior-vol-vol-enc123" in ssh_calls[2]
+        assert "test -e /dev/mapper/xcelsior-vol-vol-enc123" in ssh_calls[3]
         # rm image + rmdir
-        assert "rm -f" in ssh_calls[3]
-        assert ".img" in ssh_calls[3]
-        assert "rmdir" in ssh_calls[3]
+        assert "rm -f" in ssh_calls[4]
+        assert ".img" in ssh_calls[4]
+        assert "rmdir" in ssh_calls[4]
+
+    def test_the_nfs_servers_cached_filehandles_are_flushed_before_the_unmount(self):
+        """Found on prod, 2026-12-09: three deleted volumes were held by nothing
+        but the NFS server's filehandle cache. A host that had mounted a volume
+        left a cached filehandle referencing its mount; the unmount was busy, the
+        lazy unmount detached it, and the entry kept the filesystem and the
+        deleted image's blocks alive for more than a day. Flushing the caches
+        before the unmount lets the plain unmount succeed.
+        """
+        engine = _make_engine()
+        ssh_calls = []
+
+        def mock_ssh(ip, cmd, **kw):
+            ssh_calls.append(cmd)
+            return (0, "", "")
+
+        engine._ssh_exec_with_retry = mock_ssh
+        with patch("volumes.NFS_SERVER", "10.0.0.1"):
+            with patch("volumes.NFS_EXPORT_BASE", "/exports/volumes"):
+                engine._destroy_volume_storage("vol-enc123", encrypted=True)
+        flush = next(i for i, c in enumerate(ssh_calls) if "exportfs -f" in c)
+        unmount = next(i for i, c in enumerate(ssh_calls) if "umount" in c)
+        assert flush < unmount
+        assert (
+            ssh_calls[flush].rstrip().endswith("; true")
+        ), "a flush failure never stops the delete"
 
     def test_a_mapping_still_held_is_left_to_the_kernel_and_said(self):
         """Found on prod, 2026-12-09: four deleted volumes still held ~28 GB.

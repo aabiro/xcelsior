@@ -1216,6 +1216,19 @@ class VolumeEngine:
             luks_user = self._luks_ssh_user()
             luks_ssh = self._luks_force_ssh()
 
+            # Flush the NFS server's export and filehandle caches first. A host
+            # that mounted the volume leaves a cached filehandle that holds a
+            # reference to this mount, so the unmount was busy; the lazy
+            # unmount detached the filesystem, and the cache entry kept it and
+            # the image's blocks alive (three deleted volumes on prod still held
+            # this way after more than a day, 2026-12-09). The caches refill
+            # from mountd on the next request for any live volume.
+            self._ssh_exec_with_retry(
+                luks_host,
+                f"{self._privileged(luks_host, 'exportfs -f', user=luks_user)} 2>/dev/null; true",
+                user=luks_user,
+                force_ssh=luks_ssh,
+            )
             # Unmount: a plain unmount first, lazy only when it is busy.
             umount = self._privileged(luks_host, f"umount {safe_path}", user=luks_user)
             lazy = self._privileged(luks_host, f"umount -l {safe_path}", user=luks_user)
