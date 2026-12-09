@@ -10,7 +10,7 @@
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Cpu, Layers, X } from "lucide-react";
+import { Server, X } from "lucide-react";
 import { toast } from "sonner";
 import { fetchHosts, updateHostAvailability, type Host } from "@/lib/api";
 import { profileApi, type PodGpu, type PublicProfile } from "@/lib/profile-api";
@@ -262,7 +262,7 @@ export function FleetSection({
           <span className="pgx-pt-wire" aria-hidden="true" />
           <span className="pgx-pt-chainitem">
             <span className="pgx-pt-chainicon" style={{ background: grad("#6ee7b7", "#0e9f96"), boxShadow: `0 10px 24px ${rgba("#0e9f96", 0.4)}, inset 0 1px 0 rgba(255,255,255,0.35)` }}>
-              <Layers size={20} strokeWidth={2} aria-hidden="true" />
+              <Server size={20} strokeWidth={2} aria-hidden="true" />
             </span>
             <span style={{ display: "flex", flexDirection: "column", gap: 4 }}>
               <span className="pgx-pt-chaint">{t("profile.partner.chain_gpus", { n: n(counts?.total ?? total, locale) })}</span>
@@ -412,8 +412,7 @@ export function FleetSection({
               {t("profile.partner.legend_out")} <b>{n(counts.out, locale)}</b>
             </span>
           </div>
-          <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
-            <Cpu size={13} strokeWidth={2} aria-hidden="true" />
+          <span>
             {total > counts.total
               ? t("profile.partner.partial", { shown: n(counts.total, locale), total: n(total, locale) })
               : isOwner
