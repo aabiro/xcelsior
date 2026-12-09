@@ -31,6 +31,10 @@ EXPECTED = json.loads((MANIFEST / "expected-status.json").read_text())
 #: Guarded routes (their guard is not "none") that answer a stranger, on purpose.
 STRANGER_MAY_READ = {
     "GET /api/auth/me": "the session probe every page makes; a stranger gets {user: null}",
+    "GET /api/auth/username/check": (
+        "the sign-up form checks a handle before the account exists; rate-limited "
+        "per address, and handles are public at /@handle (2026-12-09)"
+    ),
     "GET /api/status": "the public status report; signing in only adds detail",
     "GET /api/v2/gpu/available": "the public GPU inventory the marketing pages show",
     "GET /api/v2/serverless/enabled": "whether the serverless catalog is on (a public path)",

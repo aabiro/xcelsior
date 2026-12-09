@@ -61,6 +61,7 @@
   "GET /api/auth/mfa/methods": 401,
   "GET /api/auth/oauth/providers": 200,
   "GET /api/auth/sessions": 401,
+  "GET /api/auth/username/check": 200,
   "GET /api/auth/verify": 302,
   "GET /api/billing/attestation": 401,
   "GET /api/billing/crypto/deposit/{deposit_id}": 401,
