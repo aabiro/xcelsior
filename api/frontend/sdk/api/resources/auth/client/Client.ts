@@ -295,6 +295,10 @@ export class AuthClient {
      * owner's success does not hand the stranger a fresh allowance. A cookie for
      * another account, or one that matches nothing, is no cookie.
      *
+     * A trusted browser that has passed the account's second factor, with the
+     * box still ticked, skips the second factor: the right password issues the
+     * session (`_trusted_browser_skips_second_factor`).
+     *
      * @param {XcelsiorApi.LoginRequest} request
      * @param {AuthClient.RequestOptions} requestOptions - Request-specific configuration.
      *
