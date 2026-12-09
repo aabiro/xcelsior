@@ -22,7 +22,8 @@ published numbers come from the same code:
 
 - the worker agent, at admission and at every re-verification, only while the
   host is idle (it reads this file and runs it with ``python -c``, in the agent's
-  venv or in the benchmark image);
+  venv or in the benchmark image, one process per card, all cards at once; see
+  ``PCIE_LOCK_ENV``);
 - a renter, inside their own instance: ``python3 xcelsior_bench.py``;
 - the tests, which import the pure functions below.
 
@@ -60,6 +61,7 @@ verdict is ``unknown``, never ``pass``.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import statistics
@@ -67,8 +69,16 @@ import subprocess
 import sys
 import time
 
-BENCH_VERSION = "1.2.0"
+BENCH_VERSION = "1.3.0"
 SCHEMA = "xcelsior-bench/1"
+
+#: A file the worker names when it benchmarks all of a host's cards at once,
+#: one process per card. Each process holds an exclusive ``flock`` on it for its
+#: PCIe copies only, so one card transfers at a time: cards often share PCIe
+#: lanes behind a switch, and copies measured together understate each card.
+#: The other phases run on the card itself and overlap freely. The kernel
+#: releases the lock when its holder exits, even by a crash.
+PCIE_LOCK_ENV = "XCELSIOR_BENCH_PCIE_LOCK"
 
 DEFAULT_SUSTAINED_SECONDS = 300
 #: The shortest sustained phase that can pass. A longer run is fine; a shorter
@@ -281,11 +291,30 @@ def verdict(
 # ── NVML sampling ──────────────────────────────────────────────────────────
 
 
-class _Sampler:
-    """One GPU's clock, temperature, power and throttle bits, via NVML or nvidia-smi."""
+def visible_gpu_uuid(value: str | None) -> str | None:
+    """The one GPU ``CUDA_VISIBLE_DEVICES`` names by UUID, or None.
 
-    def __init__(self, index: int):
-        self.index = index
+    The worker benchmarks each card of a multi-GPU host in its own process,
+    giving CUDA only that card's UUID. CUDA then calls it ``cuda:0``, but NVML
+    and nvidia-smi
+    ignore ``CUDA_VISIBLE_DEVICES`` and number every GPU on the machine, so
+    their index 0 can be another card. Sampled by UUID, the clocks,
+    temperatures and identity are the card the load ran on.
+    """
+    entries = [part.strip() for part in str(value or "").split(",") if part.strip()]
+    if len(entries) == 1 and entries[0].startswith("GPU-"):
+        return entries[0]
+    return None
+
+
+class _Sampler:
+    """One GPU's clock, temperature, power and throttle bits, via NVML or nvidia-smi.
+
+    ``target`` is an NVML index, or a GPU UUID (see :func:`visible_gpu_uuid`).
+    """
+
+    def __init__(self, target: int | str):
+        self.index = target
         self.source = "none"
         self._handle = None
         try:
@@ -293,7 +322,11 @@ class _Sampler:
 
             pynvml.nvmlInit()
             self._nvml = pynvml
-            self._handle = pynvml.nvmlDeviceGetHandleByIndex(index)
+            self._handle = (
+                _nvml_handle_by_uuid(pynvml, target)
+                if isinstance(target, str)
+                else pynvml.nvmlDeviceGetHandleByIndex(target)
+            )
             self.source = "nvml"
         except Exception:
             self._nvml = None
@@ -358,6 +391,14 @@ class _Sampler:
         }
 
 
+def _nvml_handle_by_uuid(nvml, gpu_uuid: str):
+    """pynvml takes the UUID as str in current releases and as bytes in older ones."""
+    try:
+        return nvml.nvmlDeviceGetHandleByUUID(gpu_uuid)
+    except TypeError:
+        return nvml.nvmlDeviceGetHandleByUUID(gpu_uuid.encode())
+
+
 def _try(fn):
     try:
         return fn()
@@ -380,6 +421,39 @@ def _int(value: str) -> int | None:
 
 
 # ── Measurements (need torch + CUDA) ───────────────────────────────────────
+
+
+@contextlib.contextmanager
+def pcie_lock(path: str | None):
+    """Hold the host-wide PCIe lock at ``path`` (see ``PCIE_LOCK_ENV``) while the body runs.
+
+    Yields ``{"waited_s": seconds spent waiting}``, or ``{}`` with no path (a
+    renter's run, one card). A lock that cannot be opened is reported as
+    ``{"error": ...}`` and the copies run unlocked, so the figure is kept but
+    marked. Opened read-only, so a lock file mounted read-only into the
+    benchmark image works; ``flock`` needs no write access.
+    """
+    if not path:
+        yield {}
+        return
+    try:
+        import fcntl
+
+        flags = os.O_RDONLY if os.path.exists(path) else os.O_RDONLY | os.O_CREAT
+        fd = os.open(path, flags, 0o644)
+    except (ImportError, OSError) as exc:
+        yield {"error": f"PCIe lock unavailable: {exc}"[:200]}
+        return
+    try:
+        start = time.perf_counter()
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            held: dict = {"waited_s": round(time.perf_counter() - start, 3)}
+        except OSError as exc:
+            held = {"error": f"PCIe lock not taken: {exc}"[:200]}
+        yield held
+    finally:
+        os.close(fd)  # closing the only descriptor releases the lock
 
 
 def _allocatable_vram(torch, device) -> dict:
@@ -492,7 +566,12 @@ def run(
     device_index: int = 0,
     keep_samples: bool = False,
 ) -> dict:
-    """Run every measurement and return the report (``SCHEMA``)."""
+    """Run every measurement and return the report (``SCHEMA``).
+
+    The phases run in this order so a card that waits for the PCIe lock (see
+    ``PCIE_LOCK_ENV``) loses nothing: allocatable VRAM, matmul and memory
+    bandwidth, then PCIe under the lock, then the sustained phase.
+    """
     started_at = time.time()
     report: dict = {
         "schema": SCHEMA,
@@ -510,7 +589,8 @@ def run(
 
     device = torch.device(f"cuda:{device_index}")
     props = torch.cuda.get_device_properties(device)
-    sampler = _Sampler(device_index)
+    visible = visible_gpu_uuid(os.environ.get("CUDA_VISIBLE_DEVICES"))
+    sampler = _Sampler(visible if visible and device_index == 0 else device_index)
     report.update(
         {
             "gpu_model": props.name,
@@ -544,7 +624,11 @@ def run(
     report["memory_bandwidth_gbps"] = measure(
         "memory_bandwidth", lambda: _memory_bandwidth_gbps(torch, device)
     )
-    report.update(measure("pcie", lambda: _pcie(torch, device)) or {})
+    with pcie_lock(os.environ.get(PCIE_LOCK_ENV)) as lock:
+        if lock.get("error"):
+            errors["pcie_lock"] = lock["error"]
+        report["pcie_lock_wait_s"] = lock.get("waited_s")
+        report.update(measure("pcie", lambda: _pcie(torch, device)) or {})
     result = measure("sustained", lambda: _sustained(torch, device, sampler, sustained_seconds))
     sustained, samples = result if result else (None, [])
     report["sustained"] = sustained

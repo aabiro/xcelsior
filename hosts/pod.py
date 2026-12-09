@@ -168,6 +168,16 @@ def pcie_line(gen: Any, width: Any) -> str | None:
     return f"PCIe {g}.0 ×{w}"
 
 
+def disk_line(total_gib: Any) -> str | None:
+    """A disk's size as drives are sold (``2 TB``, ``512 GB``) from the GiB the worker measured."""
+    if isinstance(total_gib, bool) or not isinstance(total_gib, (int, float)) or total_gib <= 0:
+        return None
+    gb = float(total_gib) * 1024**3 / 1000**3
+    if gb >= 1000:
+        return f"{gb / 1000:.1f}".rstrip("0").rstrip(".") + " TB"
+    return f"{gb:.0f} GB"
+
+
 def _uuid(value: Any) -> str | None:
     try:
         return str(uuid.UUID(str(value)))
@@ -725,6 +735,29 @@ def platform_medians(cur: Any, model: str) -> dict[str, float | None]:
     return medians
 
 
+def _machine(cur: Any, host_id: str) -> dict:
+    """The host's CPU, memory and disk from its latest verification that reported them.
+
+    They describe the machine, so every card in it shares them. Re-checked on
+    read with the same rule that kept them (``verification.system_specs``).
+    """
+    from verification import system_specs
+
+    cur.execute(
+        """SELECT details->'system' AS system FROM benchmarks
+            WHERE host_id = %(h)s AND benchmark_type = 'xcelsior-bench'
+              AND details ? 'system'
+            ORDER BY run_at DESC LIMIT 1""",
+        {"h": host_id},
+    )
+    row = cur.fetchone()
+    return system_specs((row or {}).get("system"))
+
+
+def _whole(value: Any) -> int | None:
+    return value if type(value) is int and value > 0 else None
+
+
 def _figure(value: Any) -> float | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
@@ -734,12 +767,19 @@ def _figure(value: Any) -> float | None:
 def gpu_bench(cur: Any, raw_handle: str, viewer: dict | None, gpu_id: str) -> dict:
     """``GET /api/profiles/{handle}/gpus/{id}/bench``: the card's latest xcelsior-bench run.
 
-    The verification bench runs on one card per host, so another card on the
-    same machine reads as not benched (every figure null) rather than borrowing
-    its neighbour's run. The system line carries only what the worker reports:
-    the PCIe link (for the card its telemetry describes) and the network
-    throughput measured at verification. CPU, RAM and disk are not reported by
-    the worker, so they are null.
+    From agent 2.5.2 the verification benches every card, each keyed by the
+    UUID its own run measured; a card with no run of its own (an older agent
+    benched only one, or its host was using it) reads as not benched, every
+    figure null, rather than borrowing its neighbour's run. ``concurrent_gpus``
+    is how many cards were under load together in that run (2.5.2 loads them
+    all at once), so its temperature and throttling are the box at full load;
+    ``verdict`` is ``fail`` with no figures for a card whose run failed under
+    that load. The system line
+    carries what the worker reports about the machine: the PCIe link (for the
+    card its telemetry describes), the network throughput measured at
+    verification, and the CPU, memory and Docker disk it read at the host's
+    latest verification that reported them (``verification.system_specs``).
+    Anything not reported is null.
     """
     from host_evidence import bench_summary
 
@@ -753,6 +793,7 @@ def gpu_bench(cur: Any, raw_handle: str, viewer: dict | None, gpu_id: str) -> di
     )
     row = cur.fetchone()
     summary = bench_summary(row["details"], dict(row)) if row else None
+    details = row["details"] if row and isinstance(row["details"], dict) else {}
     medians = platform_medians(cur, str(device.get("model") or "")) if summary else {}
     sustained = (summary or {}).get("sustained") or {}
     throttle = _figure(sustained.get("thermal_throttle_share"))
@@ -775,11 +816,14 @@ def gpu_bench(cur: Any, raw_handle: str, viewer: dict | None, gpu_id: str) -> di
         if isinstance(metrics, dict):
             pcie = pcie_line(metrics.get("pcie_gen"), metrics.get("pcie_width"))
     network = network_line((loaded["verification"].get(device["host_id"]) or {}).get("network"))
+    machine = _machine(cur, str(device["host_id"]))
     return {
         "gpu_device_id": device["gpu_device_id"],
         "title": bench_title(str(device.get("model") or "")),
         "ran_at": iso(summary["ran_at"]) if summary else None,
         "bench_version": str((summary or {}).get("bench_version") or ""),
+        "verdict": (summary or {}).get("verdict") or None,
+        "concurrent_gpus": _whole(details.get("concurrent_gpus")),
         "allocatable_vram_gb": _figure((summary or {}).get("allocatable_vram_gb")),
         "sustained_clock_mhz": _figure(sustained.get("sm_clock_p50_mhz")),
         "peak_temp_c": _figure(sustained.get("temp_peak_c")),
@@ -789,7 +833,16 @@ def gpu_bench(cur: Any, raw_handle: str, viewer: dict | None, gpu_id: str) -> di
             "memory_bandwidth_gbps": perf("memory_bandwidth_gbps"),
             "pcie_h2d_gbps": perf("pcie_h2d_gbps"),
         },
-        "system": {"pcie": pcie, "cpu": None, "ram_gb": None, "disk": None, "network": network},
+        "system": {
+            "pcie": pcie,
+            "cpu": machine.get("cpu_model"),
+            "cpu_cores": machine.get("cpu_cores"),
+            "cpu_threads": machine.get("cpu_threads"),
+            "ram_gb": machine.get("ram_gb"),
+            "disk": disk_line((machine.get("disk") or {}).get("total_gb")),
+            "disk_free_gb": (machine.get("disk") or {}).get("free_gb"),
+            "network": network,
+        },
     }
 
 

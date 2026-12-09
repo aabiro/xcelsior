@@ -199,7 +199,13 @@ PREFER_GVISOR = os.environ.get("XCELSIOR_PREFER_GVISOR", "true").lower() in ("1"
 #: 2.5.0: a batch job gets a writable home (a bounded tmpfs owned by its user)
 #: when the image's home holds only dotfiles, so Jupyter images and jobs that
 #: cache to ~ start on the read-only root (security.py changes with it).
-VERSION = "2.5.1"
+#: 2.5.1: a managed engine's model cache stays on the host that runs it.
+#: 2.5.2: benchmarks every GPU on the host at once, one process per card given
+#: only that card (xcelsior-bench 1.3.0 samples it by UUID and takes a host-wide
+#: lock for its PCIe copies), skips a card its host is using, reports a card
+#: that fails under full load with the reason, and reports the machine's CPU,
+#: memory and Docker disk.
+VERSION = "2.5.2"
 _HOST_SSH_USER_RE = re.compile(r"\A[A-Za-z0-9_.-]{1,64}\Z")
 
 
@@ -717,7 +723,7 @@ BENCH_SUSTAINED_SEC = int(os.environ.get("XCELSIOR_BENCH_SUSTAINED_SEC", "300"))
 #: (upgrade_agent skips sibling modules it does not know), so it fetches the
 #: file from the scheduler and accepts it only if it matches this.
 #: tests/test_xcelsior_bench.py keeps it equal to the file.
-BENCH_SHA256 = "4b240b7dd332cdd1850b9557877c09515d318e8a5b7393d634115bf76e342432"
+BENCH_SHA256 = "3638d4f524b9425f8e983f7c6494d3d57c07b6f45b44c9475be7f9c7179ffb92"
 
 
 def _bench_source() -> str | None:
@@ -796,16 +802,23 @@ BENCHMARK_IMAGE = os.environ.get(
 
 
 def _run_benchmark(cmd: list[str], timeout: int, env: dict | None = None) -> dict | None:
+    """The benchmark's JSON report, or ``{"error": "failed", "reason": ...}`` when it gave none."""
     try:
         result = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=env)
         if result.stdout.strip():
             # The benchmark prints its report, an error report included, as the
             # last line; its exit code only says whether that was an error.
             return json.loads(result.stdout.strip().splitlines()[-1])
+        tail = (result.stderr or "").strip().splitlines()[-1:] or [""]
         log.warning("Benchmark exited %s: %s", result.returncode, result.stderr.strip()[-300:])
-    except (subprocess.TimeoutExpired, json.JSONDecodeError, Exception) as e:
+        reason = f"the benchmark exited with code {result.returncode}"
+        return {"error": "failed", "reason": f"{reason}: {tail[0]}"[:300] if tail[0] else reason}
+    except subprocess.TimeoutExpired:
+        log.warning("Benchmark timed out after %ss", timeout)
+        return {"error": "failed", "reason": f"the benchmark did not finish in {timeout}s"}
+    except Exception as e:
         log.warning("Benchmark failed: %s", e)
-    return None
+        return {"error": "failed", "reason": f"the benchmark failed: {type(e).__name__}"}
 
 
 # ── Registry credentials for pulls and pushes ────────────────────────
@@ -986,50 +999,268 @@ def _ensure_image(image: str) -> bool:
     return pulled.returncode == 0
 
 
-def run_compute_benchmark():
-    """Run xcelsior-bench and return the report the server's verification reads.
+#: Only one thread pulls the benchmark image when every card falls back to it at once.
+_bench_image_lock = threading.Lock()
+
+
+def _bench_pcie_lock_path() -> str | None:
+    """The host-wide lock file each card's benchmark holds for its PCIe copies.
+
+    See ``xcelsior_bench.PCIE_LOCK_ENV``. Created here, before any benchmark
+    starts, because the benchmark image gets it as a bind mount, and Docker
+    makes a directory of a mount source that does not exist yet.
+    """
+    path = os.path.join(_WORKER_STATE_DIR, "bench-pcie.lock")
+    try:
+        os.makedirs(_WORKER_STATE_DIR, exist_ok=True)
+        with open(path, "a"):
+            pass
+        return path
+    except OSError as exc:
+        log.warning("Benchmark PCIe lock unavailable (%s); PCIe copies may overlap", exc)
+        return None
+
+
+#: Where the lock file is mounted inside the benchmark image.
+_BENCH_PCIE_LOCK_IN_IMAGE = "/run/xcelsior-bench-pcie.lock"
+
+
+def _bench_card(gpu_uuid: str | None, pcie_lock: str | None = None) -> tuple[dict | None, str]:
+    """One xcelsior-bench process on one card: ``(report, "")`` or ``(None, why it failed)``.
+
+    ``gpu_uuid`` names the card: CUDA is given only that card (in the agent's
+    Python through ``CUDA_VISIBLE_DEVICES``; in the benchmark image the card is
+    injected by CDI where Docker offers it, else by ``--gpus device=``), and the
+    benchmark samples NVML by the same UUID. With None the benchmark runs on
+    CUDA's first device, as agents before 2.5.2 did. ``pcie_lock`` is the
+    host-wide PCIe lock file, mounted read-only into the image.
+    """
+    source = _bench_source()
+    if source is None:
+        return None, "the benchmark file is unavailable"
+    env = {**os.environ, "XCELSIOR_BENCH_SUSTAINED_SEC": str(BENCH_SUSTAINED_SEC)}
+    if gpu_uuid:
+        env["CUDA_VISIBLE_DEVICES"] = gpu_uuid
+    if pcie_lock:
+        env["XCELSIOR_BENCH_PCIE_LOCK"] = pcie_lock
+    timeout = BENCH_SUSTAINED_SEC + 300
+    data = _run_benchmark([sys.executable, "-c", source], timeout=timeout, env=env)
+    if data and data.get("error") == "no_torch":
+        with _bench_image_lock:
+            have_image = _ensure_image(BENCHMARK_IMAGE)
+        if have_image:
+            log.info("No PyTorch in the agent's venv; benchmarking in %s", BENCHMARK_IMAGE)
+            if gpu_uuid and _cdi_offers_gpus([gpu_uuid]):
+                gpus = ["--device", f"nvidia.com/gpu={gpu_uuid}"]
+            else:
+                gpus = ["--gpus", f"device={gpu_uuid}" if gpu_uuid else "all"]
+            card = ["-e", f"CUDA_VISIBLE_DEVICES={gpu_uuid}"] if gpu_uuid else []
+            lock = (
+                [
+                    "-v",
+                    f"{pcie_lock}:{_BENCH_PCIE_LOCK_IN_IMAGE}:ro",
+                    "-e",
+                    f"XCELSIOR_BENCH_PCIE_LOCK={_BENCH_PCIE_LOCK_IN_IMAGE}",
+                ]
+                if pcie_lock
+                else []
+            )
+            data = _run_benchmark(
+                [
+                    "docker",
+                    "run",
+                    "--rm",
+                    *gpus,
+                    "--network",
+                    "none",
+                    "--label",
+                    "ai.xcelsior.benchmark=true",
+                    "-e",
+                    f"XCELSIOR_BENCH_SUSTAINED_SEC={BENCH_SUSTAINED_SEC}",
+                    *card,
+                    *lock,
+                    "--entrypoint",
+                    "python",
+                    BENCHMARK_IMAGE,
+                    "-c",
+                    source,
+                ],
+                timeout=timeout + 120,
+            )
+    if not data:
+        return None, "the benchmark ended without a report"
+    if "error" in data:
+        return None, str(data.get("reason") or f"the benchmark could not run: {data['error']}")
+    return data, ""
+
+
+def run_compute_benchmark(gpu_uuid: str | None = None):
+    """Run xcelsior-bench on one GPU and return the report the server's verification reads.
 
     Collects matmul TFLOPS (fp16, bf16), device memory bandwidth, allocatable
     VRAM, PCIe both ways, CUDA/driver versions, and a sustained-load phase
     (BENCH_SUSTAINED_SEC) sampling clocks, temperature, power and throttle
     reasons every second. GPU identity and component versions are added by
-    `run_verification_cycle`. Returns None when it could not run.
+    `run_verification_cycle`. Returns None when it could not run. See
+    :func:`_bench_card` for ``gpu_uuid``.
     """
-    source = _bench_source()
-    if source is None:
-        return None
-    env = {**os.environ, "XCELSIOR_BENCH_SUSTAINED_SEC": str(BENCH_SUSTAINED_SEC)}
-    timeout = BENCH_SUSTAINED_SEC + 300
-    data = _run_benchmark([sys.executable, "-c", source], timeout=timeout, env=env)
-    if data and data.get("error") == "no_torch" and _ensure_image(BENCHMARK_IMAGE):
-        log.info("No PyTorch in the agent's venv; benchmarking in %s", BENCHMARK_IMAGE)
-        data = _run_benchmark(
-            [
-                "docker",
-                "run",
-                "--rm",
-                "--gpus",
-                "all",
-                "--network",
-                "none",
-                "--label",
-                "ai.xcelsior.benchmark=true",
-                "-e",
-                f"XCELSIOR_BENCH_SUSTAINED_SEC={BENCH_SUSTAINED_SEC}",
-                "--entrypoint",
-                "python",
-                BENCHMARK_IMAGE,
-                "-c",
-                source,
-            ],
-            timeout=timeout + 120,
-        )
-    if not data:
-        return None
-    if "error" in data:
-        log.warning("Benchmark skipped: %s", data["error"])
+    data, why = _bench_card(gpu_uuid)
+    if data is None:
+        log.warning("Benchmark skipped: %s", why)
         return None
     return _verification_fields(data)
+
+
+def bench_each_gpu(
+    identities: list[dict] | None,
+) -> tuple[list[dict], list[str], list[dict]]:
+    """Benchmark every GPU on the host at the same time. Returns ``(benches, waiting, failed)``.
+
+    One benchmark process per card, all started together and each given only
+    its own card, so an 8-GPU host takes one card's run (about six minutes)
+    rather than eight. Each holds the host-wide PCIe lock for its PCIe copies
+    only (see ``xcelsior_bench.PCIE_LOCK_ENV``); everything else overlaps. Each
+    card's report records ``concurrent_gpus``, the number of cards under load
+    with it, so its throttle and temperature figures read as the whole box
+    under full load, which is what a renter of several cards gets.
+
+    A card that shows compute processes outside Xcelsior when the run starts
+    is skipped and named in ``waiting``; the others still run. A card whose
+    benchmark fails, or that stops in its sustained phase (a GPU lost under
+    load, a power supply that cannot feed every card at once), is named in
+    ``failed`` with the reason. It is not retried and never re-run on its own:
+    that would hide exactly what the run found. ``benches`` is in card order;
+    its first entry is the card the verification's flat fields describe.
+    Without identities (neither NVML nor nvidia-smi answered) the one run is on
+    CUDA's first device, as before.
+    """
+    cards = sorted(
+        (i for i in identities or [] if isinstance(i, dict)),
+        key=lambda i: i["index"] if type(i.get("index")) is int else 1 << 16,
+    )
+    uuids = [str(i.get("gpu_uuid") or "") for i in cards]
+    uuids = [u for u in uuids if u.startswith("GPU-")]
+    if not uuids:
+        bench = run_compute_benchmark()
+        return ([bench] if bench else []), [], []
+    try:
+        outside = gpu_outside_use()
+    except Exception as exc:
+        log.warning("GPU process listing failed (%s)", type(exc).__name__)
+        outside = None
+    waiting = [u for u in uuids if outside and u in outside]
+    for gpu_uuid in waiting:
+        log.info(
+            "Benchmark of %s waits until it is free: %s",
+            gpu_uuid,
+            describe_outside_use({gpu_uuid: (outside or {})[gpu_uuid]}),
+        )
+    run_on = [u for u in uuids if u not in waiting]
+    if not run_on:
+        return [], waiting, []
+    lock = _bench_pcie_lock_path() if len(run_on) > 1 else None
+    from concurrent.futures import ThreadPoolExecutor
+
+    with ThreadPoolExecutor(max_workers=len(run_on), thread_name_prefix="bench") as pool:
+        results = list(pool.map(lambda u: _bench_card(u, lock), run_on))
+    benches: list[dict] = []
+    failed: list[dict] = []
+    for gpu_uuid, (data, why) in zip(run_on, results):
+        stopped = (data or {}).get("errors", {}).get("sustained") if data else None
+        if data is None or stopped:
+            reason = why or f"the sustained phase stopped: {stopped}"
+            log.warning(
+                "Benchmark of %s failed with %d cards loaded: %s", gpu_uuid, len(run_on), reason
+            )
+            failed.append({"gpu_uuid": gpu_uuid, "reason": reason[:300]})
+            continue
+        # The card it was given, when its report could not read the UUID itself.
+        if not str(data.get("gpu_uuid") or "").startswith("GPU-"):
+            data["gpu_uuid"] = gpu_uuid
+        data["concurrent_gpus"] = len(run_on)
+        benches.append(_verification_fields(data))
+    return benches, waiting, failed
+
+
+#: Trademark marks in a CPU's model string, dropped so it reads as sold.
+_CPU_MARKS = re.compile(r"\((?:R|TM|tm)\)")
+
+
+def parse_cpuinfo(text: str) -> dict:
+    """The CPU model and physical core count in ``/proc/cpuinfo``; None where it does not say.
+
+    Cores are distinct ``(physical id, core id)`` pairs, so a two-socket
+    machine counts both sockets and hyper-threads count once.
+    """
+    model: str | None = None
+    physical = ""
+    cores: set[tuple[str, str]] = set()
+    for line in text.splitlines():
+        key, sep, value = line.partition(":")
+        if not sep:
+            continue
+        key, value = key.strip().lower(), value.strip()
+        if key == "processor":
+            physical = ""
+        elif key == "model name" and model is None and value:
+            model = " ".join(_CPU_MARKS.sub("", value).split()) or None
+        elif key == "physical id":
+            physical = value
+        elif key == "core id":
+            cores.add((physical, value))
+    return {"cpu_model": model, "cpu_cores": len(cores) or None}
+
+
+def parse_meminfo_gb(text: str) -> float | None:
+    """``MemTotal`` from ``/proc/meminfo`` in GiB, one decimal; None when it is not there."""
+    for line in text.splitlines():
+        parts = line.split()
+        if len(parts) >= 3 and parts[0] == "MemTotal:" and parts[1].isdigit():
+            if parts[2].lower() == "kb":
+                return round(int(parts[1]) / 1024**2, 1)
+    return None
+
+
+def _disk_usage_gb(path: str) -> dict | None:
+    try:
+        usage = shutil.disk_usage(path)
+    except OSError:
+        return None
+    return {
+        "path": path,
+        "total_gb": round(usage.total / 1024**3, 1),
+        "free_gb": round(usage.free / 1024**3, 1),
+    }
+
+
+def collect_system_specs() -> dict:
+    """The machine the GPUs are in, read on this host, for the verification report.
+
+    CPU model and physical cores from ``/proc/cpuinfo``, logical CPUs from
+    ``os.cpu_count``, total memory from ``/proc/meminfo``, and the size and free
+    space of the filesystem Docker keeps images on (``docker info``
+    DockerRootDir, else ``/``). Anything the host does not say is None, never a
+    guess.
+    """
+
+    def read(path: str) -> str:
+        try:
+            return Path(path).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return ""
+
+    root = str(_docker_storage_info().get("root") or "")
+    if not root or not os.path.isdir(root):
+        root = "/"
+    disk = _disk_usage_gb(root)
+    if disk is None and root != "/":
+        disk = _disk_usage_gb("/")
+    return {
+        **parse_cpuinfo(read("/proc/cpuinfo")),
+        "cpu_threads": os.cpu_count() or None,
+        "ram_gb": parse_meminfo_gb(read("/proc/meminfo")),
+        "disk": disk,
+    }
 
 
 def run_network_benchmark(scheduler_url: str | None = None):
@@ -5471,30 +5702,38 @@ def run_verification_cycle(gpu_info: dict, versions: dict):
     which is precisely why a stamp goes stale with nothing able to refresh it.
     """
     log.info(
-        "Running xcelsior-bench (GPU, %ss sustained load) and the network benchmark...",
+        "Running xcelsior-bench (every GPU at once, %ss sustained load) and the network benchmark...",
         BENCH_SUSTAINED_SEC,
     )
-    bench = run_compute_benchmark()
-    if not bench:
-        log.info("Benchmark skipped (PyTorch/CUDA not available)")
+    identities = collect_gpu_identities_for_verification()
+    benches, waiting, failed = bench_each_gpu(identities)
+    if not benches and not failed:
+        if waiting:
+            log.info("Benchmark skipped: every GPU is in use outside Xcelsior")
+        else:
+            log.info("Benchmark skipped (PyTorch/CUDA not available)")
         return None
+    # Every card failed under load: still reported, so the verification fails
+    # with the reason instead of the host waiting on a report that never comes.
+    bench: dict = benches[0] if benches else {"tflops": 0}
 
     global _latest_compute_score
     compute_score = bench.get("tflops", 0) / 10  # XCU
     _latest_compute_score = compute_score
-    log.info("GPU Benchmark: %.1f TFLOPS = %.1f XCU", bench["tflops"], compute_score)
-    log.info(
-        "  CUDA %s | Driver %s | CC %s",
-        bench.get("cuda_version", "?"),
-        bench.get("driver_version", "?"),
-        bench.get("compute_capability", "?"),
-    )
-    log.info(
-        "  PCIe: %.2f GB/s | Peak Temp: %s°C",
-        bench.get("pcie_bandwidth_gbps", 0),
-        bench.get("gpu_temp_celsius", "?"),
-    )
-    report_benchmark(bench, gpu_info["gpu_model"])
+    if benches:
+        log.info("GPU Benchmark: %.1f TFLOPS = %.1f XCU", bench["tflops"], compute_score)
+        log.info(
+            "  CUDA %s | Driver %s | CC %s",
+            bench.get("cuda_version", "?"),
+            bench.get("driver_version", "?"),
+            bench.get("compute_capability", "?"),
+        )
+        log.info(
+            "  PCIe: %.2f GB/s | Peak Temp: %s°C",
+            bench.get("pcie_bandwidth_gbps", 0),
+            bench.get("gpu_temp_celsius", "?"),
+        )
+        report_benchmark(bench, gpu_info["gpu_model"])
 
     # Network benchmark (ping + throughput to scheduler)
     log.info("Running network quality benchmark...")
@@ -5517,7 +5756,17 @@ def run_verification_cycle(gpu_info: dict, versions: dict):
     full_report["claimed_gpu_model"] = gpu_info["gpu_model"]
     full_report["claimed_vram_gb"] = gpu_info["total_vram_gb"]
     full_report["versions"] = versions
-    identities = collect_gpu_identities_for_verification()
+    # Every card's own run (the first is the one the flat fields describe), the
+    # cards that waited for their host to stop using them, the cards whose run
+    # failed under load and why, and the machine they are in.
+    full_report["benches"] = [b["bench"] for b in benches if isinstance(b.get("bench"), dict)]
+    full_report["bench_waiting"] = waiting
+    full_report["bench_failed"] = failed
+    full_report["concurrent_gpus"] = len(benches) + len(failed)
+    try:
+        full_report["system"] = collect_system_specs()
+    except Exception as exc:
+        log.warning("System specs unavailable: %s", exc)
     if identities:
         full_report["gpu_identities"] = identities
         full_report["gpu_uuid"] = identities[0].get("gpu_uuid", "")
