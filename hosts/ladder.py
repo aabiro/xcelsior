@@ -214,9 +214,13 @@ def _success(history: Any) -> float | None:
 
 
 def facts(history: Any) -> dict:
-    """What the ladder decided on, kept with each change."""
+    """What the ladder decided on, kept with each change.
+
+    Days hosted are completed UTC days, as the badges count them: today is
+    not over, so a host admitted at 23:59 is not 30 days hosted 28 days later.
+    """
     return {
-        "days_hosted": len(history.hosted_days()),
+        "days_hosted": len(history.hosted_days(completed_only=True)),
         "counted_jobs": counted_jobs(history),
         "success_pct": _success(history),
         "uptime_30d_pct": history.uptime_pct(30),
