@@ -121,7 +121,10 @@ from psycopg import Connection
 # at 179 has no such tables and refuses a balance row.
 # 185 gives every host its owning account; 186 adds `trusted_browsers`, which
 # every password sign-in reads. A database at 185 fails every sign-in.
-REQUIRED_MIN_REVISION = "186"
+# 187 records when a partner was listed and placed on core
+# (`user_profiles.partner_since`, `core_since`); a partner's card number is
+# ordered by the first. A database at 186 fails every partner profile read.
+REQUIRED_MIN_REVISION = "187"
 REQUIRED_MAX_REVISION: str | None = None
 
 

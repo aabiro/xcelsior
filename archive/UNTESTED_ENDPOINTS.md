@@ -2,7 +2,7 @@
 
 _Regenerated 2026-12-09 by `scripts/regenerate_untested_endpoints.py`: a route/CLI command counts as covered when **either** its path (prefix before `{…}`) **or** its handler function name appears anywhere under `tests/`._ CLI commands require a `test_cmd_*` smoke test in `tests/test_cli*.py`._
 
-**19 of 656 routes (2%)** and **0 of 46 CLI commands** (0%) have no test signal.
+**19 of 658 routes (2%)** and **0 of 46 CLI commands** (0%) have no test signal.
 
 Workflow per item: write a `TestClient` (or CLI) test → if it works, tick the box; if it 500s/throws, fix-or-delete then tick. Caveat: a few may be exercised transitively; confirm with the test.
 
@@ -556,6 +556,8 @@ Workflow per item: write a `TestClient` (or CLI) test → if it works, tick the 
 - [x] `POST /api/v2/privacy/unsubscribe` — `api_privacy_unsubscribe`
 
 ### `routes/profiles.py` (0 untested)
+- [x] `PUT /api/admin/profiles/{user_id}/core` — `api_admin_profile_core`
+- [x] `DELETE /api/admin/profiles/{user_id}/core` — `api_admin_profile_core_off`
 - [x] `PUT /api/admin/profiles/{user_id}/kind` — `api_admin_profile_kind`
 - [x] `GET /api/profiles/me` — `api_profiles_me`
 - [x] `PATCH /api/profiles/me` — `api_profiles_update_me`

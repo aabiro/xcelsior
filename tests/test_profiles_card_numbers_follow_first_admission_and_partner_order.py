@@ -3,8 +3,9 @@
 A host's number is its place among outside host accounts by first admission,
 with the founding cohort first, so the first ``FOUNDING_COHORT_SIZE`` numbers
 are exactly the Founding badge. Xcelsior's own accounts and accounts that never
-had a host admitted have none. A partner's number is the order partner profiles
-were created.
+had a host admitted have none. A partner's number is the order the partners
+were listed (when an admin first made each a partner), not when its profile was
+created.
 """
 
 from __future__ import annotations
@@ -75,15 +76,20 @@ def test_the_card_prints_a_hosts_number_and_a_renter_gets_none(world, monkeypatc
     assert got["card_number"] is None
 
 
-def test_partners_are_numbered_in_the_order_their_profiles_were_created(world):
-    older = world.person(public=True)
-    newer = world.person(public=True)
-    for person in (older, newer):
-        world.sql(
-            "UPDATE user_profiles SET kind = 'partner' WHERE user_id = %(u)s",
-            {"u": person["user_id"]},
+def test_partners_are_numbered_in_the_order_they_were_listed(world):
+    admin = world.person(is_admin=1)
+    # The older profile becomes a partner second, so creation order would invert the numbers.
+    older_profile = world.person(public=True)
+    newer_profile = world.person(public=True)
+    for person in (newer_profile, older_profile):
+        r = _profile_world.client.put(
+            f"/api/admin/profiles/{person['user_id']}/kind",
+            json={"kind": "partner"},
+            headers=admin["headers"],
         )
-    a = _profile_world.client.get(f"/api/profiles/{older['handle']}").json()["card_number"]
-    b = _profile_world.client.get(f"/api/profiles/{newer['handle']}").json()["card_number"]
+        assert r.status_code == 200, r.text
+    first = _profile_world.client.get(f"/api/profiles/{newer_profile['handle']}").json()
+    second = _profile_world.client.get(f"/api/profiles/{older_profile['handle']}").json()
+    a, b = first["card_number"], second["card_number"]
     assert a.startswith("P-") and b.startswith("P-") and len(a) == len(b) == 5
     assert int(a[2:]) < int(b[2:])

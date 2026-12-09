@@ -64,6 +64,11 @@ function partner(over: Partial<PublicProfile> = {}): PublicProfile {
       ],
       observed: { hosts: 2, gpus: 4, gpus_verified: 4, uptime_30d_pct: 99.96, job_success_pct: 99.4, hours_served: 4321 },
       team: [{ handle: "mk", display_name: "M K", avatar_url: null, role: "Owner" }],
+      path: [
+        { stage: "listed", reached_at: "2026-09-02T14:00:00Z" },
+        { stage: "verified", reached_at: null },
+        { stage: "core", reached_at: null },
+      ],
     },
     ...over,
   });

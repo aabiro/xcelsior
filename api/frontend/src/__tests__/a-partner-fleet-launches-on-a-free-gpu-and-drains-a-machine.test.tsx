@@ -54,6 +54,11 @@ function profile(over: Partial<PublicProfile> = {}): PublicProfile {
       declared: [],
       observed: { hosts: 2, gpus: 3, gpus_verified: 3, uptime_30d_pct: null, job_success_pct: null, hours_served: 0 },
       team: [],
+      path: [
+        { stage: "listed", reached_at: "2026-09-02T14:00:00Z" },
+        { stage: "verified", reached_at: null },
+        { stage: "core", reached_at: null },
+      ],
     },
     ...over,
   });
