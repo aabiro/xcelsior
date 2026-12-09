@@ -428,7 +428,9 @@ def reserve_and_bind(
         """
         SELECT d.gpu_device_id, d.gpu_uuid, d.allocation_mode, d.health,
                d.allocatable_vram_mb, d.model, d.total_vram_mb, d.outside_processes,
-               d.owner_busy, d.gpu_draining, d.host_unyielding_mb
+               d.owner_busy, d.gpu_draining, d.host_unyielding_mb,
+               EXISTS (SELECT 1 FROM gpu_rent_pauses p
+                        WHERE p.gpu_device_id = d.gpu_device_id) AS rent_paused
           FROM host_gpu_devices d
          WHERE d.host_id = %s
            AND d.retired_at IS NULL
@@ -443,9 +445,20 @@ def reserve_and_bind(
         SCHEDULABLE_DEVICE_HEALTH,
         device_host_busy,
         device_outside_use,
+        device_rent_paused,
         gpu_model_matches,
         is_physical_gpu_uuid,
+        pinned_gpu_device_id,
     )
+
+    # A renter who launched one exact GPU from a rack gets that GPU or waits:
+    # the pin is read from the admitted spec under the job lock, like the host
+    # pin, so a stale candidate never binds a different card.
+    pinned_device = pinned_gpu_device_id(spec)
+    if pinned_device and not any(
+        str(_one(row, "gpu_device_id", 0)) == pinned_device for row in devices
+    ):
+        raise HostNotEligible("job is pinned to a GPU on another host", host_id=host_id)
 
     physical = [
         row
@@ -526,6 +539,8 @@ def reserve_and_bind(
     wanted_model = spec.get("gpu_model")
     for row in physical:
         device_id = str(_one(row, "gpu_device_id", 0))
+        if pinned_device and device_id != pinned_device:
+            continue
         # A request for a model binds only devices of that model, whatever
         # else the host carries or whichever device sorts first.
         if not gpu_model_matches(wanted_model, _one(row, "model", 5)):
@@ -543,6 +558,10 @@ def reserve_and_bind(
         if device_outside_use(_one(row, "outside_processes", 7)) is not None:
             continue
         if device_host_busy(_one(row, "owner_busy", 8), _one(row, "gpu_draining", 9)):
+            continue
+        # The owner stopped renting it from the pod rack: re-read under the
+        # device lock, so a pause made after the snapshot still holds.
+        if device_rent_paused(_one(row, "rent_paused", 11)):
             continue
         # The host's work that cannot yield holds part of a shared GPU. Work that
         # needs the card to itself would only wait on it; work that shares it

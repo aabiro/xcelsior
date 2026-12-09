@@ -1732,6 +1732,10 @@ def submit_job(
     trace_id=None,
     exclusive_gpu=False,
     preferred_host_id=None,
+    # The one GPU a renter launched from a host's pod rack (a
+    # `host_gpu_devices.gpu_device_id` on `preferred_host_id`). Only set when
+    # given, so the spec and its hash are unchanged for every other job.
+    pinned_gpu_device_id=None,
     serverless_config=None,
     conn=None,
     admitted_launch_spec=None,
@@ -1793,6 +1797,13 @@ def submit_job(
         # Placement refuses this too (slurm_and_host_pin); refusing it here
         # keeps the job from queueing only to be released forever.
         raise ValueError("a job cannot name both a Slurm cluster and a host")
+    pinned_gpu_device_id = str(pinned_gpu_device_id or "").strip() or None
+    if pinned_gpu_device_id and (
+        not str(preferred_host_id or "").strip() or max(1, int(num_gpus or 1)) != 1
+    ):
+        # A pinned GPU is one card on one named host; the route checks the
+        # card is that host's.
+        raise ValueError("a pinned GPU needs its host and exactly one GPU")
 
     if trace_id is None:
         from control_plane.request_context import event_context
@@ -1856,6 +1867,7 @@ def submit_job(
                 "placement_preference": placement_preference or None,
                 "serverless_config": serverless_config,
                 **({"hpc_cluster_id": hpc_cluster_id} if hpc_cluster_id else {}),
+                **({"pinned_gpu_device_id": pinned_gpu_device_id} if pinned_gpu_device_id else {}),
                 **(
                     {"verification_gate_override": True}
                     if verification_gate_override is True
@@ -2020,6 +2032,8 @@ def submit_job(
     }
     if hpc_cluster_id:
         job["hpc_cluster_id"] = hpc_cluster_id
+    if pinned_gpu_device_id:
+        job["pinned_gpu_device_id"] = pinned_gpu_device_id
     if verification_gate_override is True:
         job["verification_gate_override"] = True
     if launch_template_id:
@@ -2119,6 +2133,13 @@ def submit_job(
                     write_conn.execute(
                         "UPDATE jobs SET wallet_hold_id=%s::uuid WHERE job_id=%s",
                         (job["wallet_hold_id"], job["job_id"]),
+                    )
+                if pinned_gpu_device_id:
+                    # The column indexes the pin the admitted spec carries; the
+                    # spec stays the placement authority.
+                    write_conn.execute(
+                        "UPDATE jobs SET pinned_gpu_device_id=%s::uuid WHERE job_id=%s",
+                        (pinned_gpu_device_id, job["job_id"]),
                     )
                 _append_submission_outbox(write_conn, str(job["job_id"]))
                 outbox_enqueued = True

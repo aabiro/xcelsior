@@ -18,7 +18,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-FILTER_POLICY_VERSION = "filters/v9"
+FILTER_POLICY_VERSION = "filters/v10"
 
 # Only these device rows can carry placement: a physical NVML identity (the
 # same shape the lease claim requires before it grants a device) in a
@@ -63,6 +63,27 @@ def device_host_busy(owner_busy: Any, draining: Any) -> str | None:
     if draining:
         return "draining"
     return None
+
+
+def device_rent_paused(paused: Any) -> str | None:
+    """Why a GPU its owner stopped renting takes no new work, or None.
+
+    A ``gpu_rent_pauses`` row (migration 182), written from the owner's pod
+    rack (filters/v10). Like draining, it only closes the GPU to new
+    placement: work already running on it finishes.
+    """
+    return "rent_paused" if paused else None
+
+
+def pinned_gpu_device_id(job: dict) -> str | None:
+    """The one GPU a renter launched from a host's rack, or None.
+
+    ``pinned_gpu_device_id`` is admitted with the job (``POST /instance``
+    ``gpu_device_id``, always alongside a host pin) and frozen in its spec, so
+    a pinned job is placed on that device or not at all.
+    """
+    value = str(job.get("pinned_gpu_device_id") or "").strip()
+    return value or None
 
 
 @dataclass(frozen=True)
@@ -148,6 +169,21 @@ def host_pin(job: dict, host: dict, ctx: FilterContext) -> FilterReason | None:
             {"requested_host_id": wanted},
         )
     return None
+
+
+def device_pin(job: dict, host: dict, ctx: FilterContext) -> FilterReason | None:
+    """A job launched on one exact GPU runs only on the host that has it."""
+    wanted = pinned_gpu_device_id(job)
+    if not wanted:
+        return None
+    devices = _devices(host) or []
+    if any(str(d.get("gpu_device_id")) == wanted for d in devices):
+        return None
+    return FilterReason(
+        "gpu_pin_mismatch",
+        "job is pinned to a GPU this host does not have",
+        {"requested_gpu_device_id": wanted},
+    )
 
 
 def host_admitted(job: dict, host: dict, ctx: FilterContext) -> FilterReason | None:
@@ -241,10 +277,18 @@ def gpu_model(job: dict, host: dict, ctx: FilterContext) -> FilterReason | None:
 def gpu_count(job: dict, host: dict, ctx: FilterContext) -> FilterReason | None:
     needed = int(_f(job.get("num_gpus"), 1) or 1)
     devices = _devices(host)
+    pinned = pinned_gpu_device_id(job)
     if devices is not None:
         # Count only free devices that can actually carry this job; a host's
         # other free models or smaller cards cannot be bound by reservation.
-        free = sum(1 for d in devices if d.get("free") and device_fits(job, d))
+        # A job pinned to one GPU can be carried by that GPU alone.
+        free = sum(
+            1
+            for d in devices
+            if d.get("free")
+            and device_fits(job, d)
+            and (pinned is None or str(d.get("gpu_device_id")) == pinned)
+        )
     else:
         free = int(_f(host.get("free_gpu_count", host.get("gpu_count")), 0))
     if free < needed:
@@ -393,6 +437,7 @@ def price(job: dict, host: dict, ctx: FilterContext) -> FilterReason | None:
 # so the queue reason lists *every* failed constraint, not just the first.
 HARD_FILTERS: Sequence[Callable[[dict, dict, FilterContext], FilterReason | None]] = (
     host_pin,
+    device_pin,
     host_admitted,
     host_verified,
     host_ready,

@@ -125,6 +125,7 @@ def read_fleet(
         SCHEDULABLE_DEVICE_HEALTH,
         device_host_busy,
         device_outside_use,
+        device_rent_paused,
     )
 
     now = conn.execute("SELECT statement_timestamp() AS now_ts").fetchone()
@@ -151,7 +152,9 @@ def read_fleet(
                   (SELECT n.plan_id FROM preemption_plan_devices n
                     WHERE n.gpu_device_id=d.gpu_device_id AND n.held
                     ORDER BY n.plan_id LIMIT 1) AS held_by_plan, d.total_vram_mb,
-                  d.outside_processes, d.outside_vram_mb, d.owner_busy, d.gpu_draining
+                  d.outside_processes, d.outside_vram_mb, d.owner_busy, d.gpu_draining,
+                  EXISTS (SELECT 1 FROM gpu_rent_pauses p
+                           WHERE p.gpu_device_id=d.gpu_device_id) AS rent_paused
              FROM host_gpu_devices d
             WHERE d.retired_at IS NULL
               AND d.health = ANY(%s)
@@ -169,6 +172,8 @@ def read_fleet(
         )
         # A GPU shared with the host's work is free unless that work holds it back.
         host_busy = device_host_busy(_get(row, "owner_busy", 9), _get(row, "gpu_draining", 10))
+        # A GPU its owner stopped renting finishes its work and takes no more.
+        rent_paused = device_rent_paused(_get(row, "rent_paused", 11))
         devices_by_host.setdefault(str(_get(row, "host_id", 0)), []).append(
             {
                 "gpu_device_id": str(_get(row, "gpu_device_id", 1)),
@@ -179,10 +184,12 @@ def read_fleet(
                 "held_by_plan": str(held_by) if held_by is not None else None,
                 "outside_use": outside_use,
                 "host_busy": host_busy,
+                "rent_paused": rent_paused,
                 "free": not allocated
                 and held_by is None
                 and outside_use is None
-                and host_busy is None,
+                and host_busy is None
+                and rent_paused is None,
             }
         )
 
@@ -291,7 +298,8 @@ def with_nominated_devices(host: dict[str, Any], plan_id: str) -> dict[str, Any]
             "free": not d.get("allocated")
             and d.get("held_by_plan") == str(plan_id)
             and not d.get("outside_use")
-            and not d.get("host_busy"),
+            and not d.get("host_busy")
+            and not d.get("rent_paused"),
         }
         for d in host.get("gpu_devices") or []
     ]
