@@ -677,10 +677,11 @@
   background: linear-gradient(180deg, #6ee7b7, rgba(52, 211, 153, 0.35));
   transition: transform 0.2s;
 }
-.pgx-pt-bar.is-none {
+.pgx-pt-bar.is-gap {
   background: var(--pg-track);
 }
-.pgx-pt-bar.is-paused {
+/* A day below 100% is amber, as designed. */
+.pgx-pt-bar.is-short {
   background: var(--pg-amber);
 }
 .pgx-pt-bar:hover {

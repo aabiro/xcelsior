@@ -41,7 +41,6 @@ import {
 import {
   formatCount,
   formatDay,
-  formatMonth,
   formatWholeMoney,
   isRecentlySeen,
   profileLinks,
@@ -139,7 +138,7 @@ function ProfileCard({ profile, months, t, locale }: { profile: PublicProfile; m
             </svg>
             {host ? t("profile.card.host") : t("profile.card.member")}
           </span>
-          <span>{formatMonth(profile.facts.joined_at, locale)}</span>
+          {profile.card_number ? <span>{tf(t, "profile.card.number", { n: profile.card_number })}</span> : null}
         </div>
         <div className="pf-face__emblem">
           {profile.tier ? (

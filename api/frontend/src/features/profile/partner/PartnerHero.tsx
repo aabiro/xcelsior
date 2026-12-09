@@ -273,6 +273,7 @@ export function PartnerHero({ profile, pod, fleet, onLaunch }: { profile: Public
                 </svg>
                 {t("profile.partner.facility").toUpperCase()}
               </span>
+              {profile.card_number ? <span>{t("profile.card.number", { n: profile.card_number })}</span> : null}
             </div>
             <span className="pgx-pt-emblem" role="img" aria-label={t("profile.partner.emblem")}>
               <PodEmblem size={150} uid={`${uid}a`} />

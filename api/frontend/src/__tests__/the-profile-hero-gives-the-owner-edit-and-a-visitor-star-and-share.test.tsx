@@ -159,6 +159,14 @@ describe("the hero says only what the profile holds", () => {
     expect(screen.getByTestId("presence")).toHaveTextContent("Offline · Last seen 3 h ago");
   });
 
+  it("prints the card's number, and nothing in its place for someone who never hosted", () => {
+    hero(makeProfile({ card_number: "0007" }));
+    expect(screen.getByText("N° 0007")).toBeInTheDocument();
+    cleanup();
+    hero(makeProfile({ card_number: null, host: null }));
+    expect(screen.queryByText(/^N° /)).toBeNull();
+  });
+
   it("says all in use only when a verified GPU is racked, and plain online when none is", () => {
     hero(makeProfile({ host: { online: true, last_report_at: null, hold: false, free_gpus: 0, pod_count: 2 } }));
     expect(screen.getByTestId("presence")).toHaveTextContent("Online · All in use");
