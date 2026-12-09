@@ -2647,7 +2647,12 @@ def update_job_status(job_id, status, host_id=None, **kwargs):
         # Whose fault: only a host-fault failure penalises the host or counts
         # toward de-verification. This used to pass is_host_fault=True for
         # every failure, so a renter's own crash cost the host reputation.
-        from failure_fault import HOST, classify_failure, record_failed_attempt
+        from failure_fault import (
+            HOST,
+            STORAGE_NOT_HOST_CODES,
+            classify_failure,
+            record_failed_attempt,
+        )
 
         failure_code = j.get("failure_code") or j.get("reason_code")
         failure_detail = {"error": j.get("error_message") or j.get("failure_reason") or ""}
@@ -2655,6 +2660,10 @@ def update_job_status(job_id, status, host_id=None, **kwargs):
         if is_host_fault:
             record_failed_attempt(j["host_id"], job_id, failure_code, failure_detail)
             host_fault_code = str(failure_code or "host fault")
+        elif str(failure_code or "") in STORAGE_NOT_HOST_CODES:
+            # Not counted against the host, but a refused export or a storage
+            # server no host can reach is the platform's to fix, so it is paged.
+            host_fault_code = str(failure_code)
         try:
             re_engine = get_reputation_engine()
             updated = re_engine.record_job_failure(j["host_id"], is_host_fault=is_host_fault)
@@ -3215,7 +3224,8 @@ def alert_host_recovered(host_id, ip, down_for_sec=None):
 
 
 def alert_job_failed(job_id, job_name, host_id=None, failure_code=None):
-    """A job failed for a reason on the host's side, or exhausted its failover."""
+    """A job failed for a reason on the host's side, could not mount the
+    platform's storage, or exhausted its failover."""
     host = host_id or "unknown"
     key = (str(host), str(failure_code or "failover"))
     now = time.time()

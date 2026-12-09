@@ -205,7 +205,10 @@ PREFER_GVISOR = os.environ.get("XCELSIOR_PREFER_GVISOR", "true").lower() in ("1"
 #: lock for its PCIe copies), skips a card its host is using, reports a card
 #: that fails under full load with the reason, and reports the machine's CPU,
 #: memory and Docker disk.
-VERSION = "2.5.2"
+#: 2.5.3: says why a mount of platform storage failed (worker_nfs.py): the
+#: server refused the export, the server could not be reached, or this host could
+#: not mount at all, so the control plane counts only the host's own failures.
+VERSION = "2.5.3"
 _HOST_SSH_USER_RE = re.compile(r"\A[A-Za-z0-9_.-]{1,64}\Z")
 
 
@@ -6042,6 +6045,9 @@ from worker_nfs import (  # noqa: E402
     _hot_unmount_volume,
     _mount_nfs,
     _unmount_nfs,
+    failure_message,
+    job_failure_code,
+    mount_failure_code,
 )
 
 # ── NVMe Model Cache (Cold Start Optimization) ──────────────────────
@@ -6655,11 +6661,12 @@ def run_job(job):
             else:
                 _v2_cancel_mount_intent(authority, nfs_mount_point)
                 if job_requires_nfs:
-                    err = "required NFS mount failed"
-                    log.error("Job %s aborting — %s", job_id, err)
-                    report_status(
-                        job_id, "failed", error_message=err, policy_reason="host_nfs_mount_failed"
+                    code = job_failure_code(
+                        [mount_failure_code(nfs_mount_point)], "host_nfs_mount_failed"
                     )
+                    err = failure_message("required NFS mount failed", code)
+                    log.error("Job %s aborting — %s", job_id, err)
+                    report_status(job_id, "failed", error_message=err, policy_reason=code)
 
                     return
                 log.warning("NFS mount failed — optional shared storage unavailable")
@@ -6696,6 +6703,8 @@ def run_job(job):
         vol_mount_paths = job.get("volume_mounts", {})  # vid → container path from API
         required_volume_ids = list(job.get("volume_ids") or [])
         failed_volume_ids: list[str] = []
+        # Why each managed volume failed to mount ("" when not clear).
+        failed_volume_causes: list[str] = []
 
         def mount_managed_volume(vid: str, container_path: str) -> bool:
             nonlocal volumes
@@ -6703,6 +6712,7 @@ def run_job(job):
             vol_nfs_path = f"{nfs_vol_export_base}/{vid}"
             if not nfs_vol_server:
                 log.error("Managed volume %s: NFS server not configured", vid)
+                failed_volume_causes.append("")
                 return False
             _v2_resource_intent(authority, "nfs_mounts", vol_host_mount)
             if _mount_nfs(nfs_vol_server, vol_nfs_path, vol_host_mount):
@@ -6710,6 +6720,7 @@ def run_job(job):
                 log.info("Managed volume %s mounted: %s → %s", vid, vol_host_mount, container_path)
                 return True
             _v2_cancel_mount_intent(authority, vol_host_mount)
+            failed_volume_causes.append(mount_failure_code(vol_host_mount))
             log.error("Managed volume %s mount failed", vid)
             return False
 
@@ -6740,11 +6751,12 @@ def run_job(job):
                 failed_volume_ids.append(vid)
 
         if required_volume_ids and failed_volume_ids:
-            err = f"required volume mount failed: {', '.join(failed_volume_ids)}"
-            log.error("Job %s aborting — %s", job_id, err)
-            report_status(
-                job_id, "failed", error_message=err, policy_reason="host_volume_mount_failed"
+            code = job_failure_code(failed_volume_causes, "host_volume_mount_failed")
+            err = failure_message(
+                f"required volume mount failed: {', '.join(failed_volume_ids)}", code
             )
+            log.error("Job %s aborting — %s", job_id, err)
+            report_status(job_id, "failed", error_message=err, policy_reason=code)
 
             return
 

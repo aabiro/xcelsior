@@ -23,6 +23,12 @@ So a failure is classified, and only `host` counts:
 Lost leases (a host that stopped reporting mid-job) are not counted here either,
 for the same correlated-outage reason; they lower reputation and SLA instead.
 
+A mount of storage the platform serves can fail on either side. From 2.5.3 the
+agent says which (`worker_nfs.mount_failure_cause`): a refused export or a
+server it could not reach is not the host's, whatever the message says, and is
+**unknown** here; a host that could not mount at all (`host_nfs_client_failed`)
+is **host**. Older agents' mount codes stay **host**, as before.
+
 The agent sends an explicit `host_*` failure code for host-side failures. Older
 agents send `container_failed` with one of the worker's own fixed messages, so
 those exact messages are recognised too.
@@ -44,6 +50,7 @@ HOST_FAULT_CODES = frozenset(
     {
         "host_volume_mount_failed",
         "host_nfs_mount_failed",
+        "host_nfs_client_failed",
         "host_workspace_failed",
         "host_runtime_unavailable",
         "host_gpu_unavailable",
@@ -66,6 +73,11 @@ CUSTOMER_FAULT_CODES = frozenset(
         "image_signature_failed",
     }
 )
+
+#: Mount failures of platform storage the agent (2.5.3) found were not the
+#: host's: the server refused the export, or could not be reached. They carry
+#: the worker's "required ... mount failed" message, so the code decides first.
+STORAGE_NOT_HOST_CODES = frozenset({"storage_export_refused", "storage_unreachable"})
 
 #: Messages the worker (before explicit codes) used for host-side failures,
 #: matched as prefixes of the reported error. Only the worker's own fixed
@@ -95,6 +107,8 @@ def _error_text(detail: Any) -> str:
 def classify_failure(failure_code: Any, detail: Any = None) -> str:
     """`host`, `customer` or `unknown` for one failed attempt."""
     code = str(failure_code or "").strip()
+    if code in STORAGE_NOT_HOST_CODES:
+        return UNKNOWN
     if code in HOST_FAULT_CODES:
         return HOST
     error = _error_text(detail)
