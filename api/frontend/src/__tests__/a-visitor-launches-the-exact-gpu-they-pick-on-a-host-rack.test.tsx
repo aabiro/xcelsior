@@ -134,7 +134,7 @@ describe("a visitor launches the card they pick on the rack", () => {
       image: "pytorch/pytorch:latest",
       max_runtime_minutes: 240,
     });
-    expect(await within(panel).findByText(/Placing it on @kestrel\d+'s RTX B/)).toBeInTheDocument();
+    expect(await within(panel).findByText("Placing it on Kestrel's RTX B")).toBeInTheDocument();
 
     await act(() => vi.advanceTimersByTimeAsync(2_600));
     await act(() => vi.advanceTimersByTimeAsync(2_600));

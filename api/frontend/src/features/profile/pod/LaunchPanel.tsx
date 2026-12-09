@@ -62,6 +62,8 @@ export interface LaunchPanelProps {
   gpu: PodGpu;
   slot: string;
   handle: string;
+  /** The host as the page names it: the display name, or the handle when there is none. */
+  name: string;
   t: Translate;
   locale: string;
   signedIn: boolean;
@@ -86,7 +88,7 @@ type Step =
   | { kind: "slow"; id: string };
 
 export default function LaunchPanel(props: LaunchPanelProps) {
-  const { gpu, slot, handle, t, locale, signedIn, loginHref } = props;
+  const { gpu, slot, handle, name, t, locale, signedIn, loginHref } = props;
   const [templates, setTemplates] = useState<ImageTemplate[] | null>(null);
   const [templatesFailed, setTemplatesFailed] = useState(false);
   const [image, setImage] = useState<string | null>(null);
@@ -196,7 +198,7 @@ export default function LaunchPanel(props: LaunchPanelProps) {
           {tf(t, "profile.pod.launch.kicker", { slot, host: gpu.host_name, vram: gpu.vram_gb })}
         </span>
         <h3 className="pf-lx__title">
-          {gpu.model} <span className="pf-gt pf-clip">{tf(t, "profile.pod.launch.on", { handle })}</span>
+          {gpu.model} <span className="pf-gt pf-clip">{tf(t, "profile.pod.launch.on", { name })}</span>
         </h3>
       </div>
 
@@ -323,7 +325,7 @@ export default function LaunchPanel(props: LaunchPanelProps) {
       {step.kind === "run" ? (
         <ol className="pf-lx__steps" aria-live="polite">
           {[
-            tf(t, "profile.pod.launch.step_place", { handle, model: gpu.model }),
+            tf(t, "profile.pod.launch.step_place", { name, model: gpu.model }),
             tf(t, "profile.pod.launch.step_pull", { image: imageLabel }),
             t("profile.pod.launch.step_start"),
           ].map((text, i) => {
