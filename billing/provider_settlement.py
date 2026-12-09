@@ -371,7 +371,13 @@ def prepare_settlement(
     expected_customer_id: str | None = None,
     cut_bps: int | None = None,
 ) -> dict:
-    """Create or return one exact cross-rail settlement under a job lock."""
+    """Create or return one exact cross-rail settlement under a job lock.
+
+    Without ``cut_bps`` the cut is the one the provider's balance accrual takes
+    for the same charge (``provider_payouts.settlement_cut_bps``): none in the
+    new provider's 0% window, otherwise the cut of the owner's ladder tier at
+    the job's last charge. Never the flat base for every tier.
+    """
 
     job_id = str(job_id or "").strip()
     provider_id = str(provider_id or "").strip()
@@ -444,6 +450,11 @@ def prepare_settlement(
             "The job's charge is under one cent, which no payout rail can pay",
         )
     tax_bps, _description = tax_rate_bps_for_province(str(auth.get("province") or ""))
+    if cut_bps is None:
+        # Imported here: provider_payouts imports this module.
+        from provider_payouts import charged_at, settlement_cut_bps
+
+        cut_bps = settlement_cut_bps(conn, provider_id, charged_at(conn, job_id))
     exact = split_source_micros(
         charged_micros,
         cut_bps=cut_bps,
