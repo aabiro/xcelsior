@@ -35,8 +35,44 @@ const CSP_HEADER =
   "frame-src 'self' https://js.stripe.com https://*.js.stripe.com https://connect-js.stripe.com https://hooks.stripe.com https://m.stripe.network https://link.com https://*.link.com https://hcaptcha.com https://*.hcaptcha.com https://verify.walletconnect.org; " +
   "frame-ancestors 'self';";
 
+// Public profiles live at /@handle. The page is the route /u/[handle]; a
+// direct /u/handle redirects to the /@ address so every profile has one URL,
+// and /@handle/badge.svg is the API's README badge.
+const PROFILE_AT = /^\/(?:@|%40)([A-Za-z0-9_-]{1,64})(\/badge\.svg)?\/?$/;
+const PROFILE_ROUTE = /^\/u\/([A-Za-z0-9_-]{1,64})\/?$/;
+
+function profileResponse(request: NextRequest): NextResponse | null {
+  const { pathname, search } = request.nextUrl;
+  const at = PROFILE_AT.exec(pathname);
+  if (at) {
+    const [, handle, badge] = at;
+    if (badge) {
+      const backend = (
+        process.env.INTERNAL_API_URL
+        || process.env.NEXT_PUBLIC_API_URL
+        || "https://xcelsior.ca"
+      ).replace(/\/$/, "");
+      return NextResponse.rewrite(new URL(`${backend}/api/profiles/${handle}/badge.svg`));
+    }
+    const response = NextResponse.rewrite(new URL(`/u/${handle}${search}`, request.url));
+    response.headers.set("Content-Security-Policy", CSP_HEADER);
+    // The page is read with the visitor's cookie: the owner sees their own
+    // private profile, so no shared cache may keep one viewer's copy.
+    response.headers.set("Cache-Control", "private, no-store, max-age=0, must-revalidate");
+    return response;
+  }
+  const route = PROFILE_ROUTE.exec(pathname);
+  if (route) {
+    return NextResponse.redirect(new URL(`/@${route[1]}${search}`, request.url), 308);
+  }
+  return null;
+}
+
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
+
+  const profile = profileResponse(request);
+  if (profile) return profile;
 
   // Meta posts the data-deletion callback to the public page URL. The page
   // itself is the GET document. The POST is the signed callback.
