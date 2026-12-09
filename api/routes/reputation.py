@@ -18,7 +18,6 @@ from reputation import (
     TIER_THRESHOLDS,
     TIER_SEARCH_BOOST,
     TIER_PRICING_PREMIUM,
-    TIER_PLATFORM_COMMISSION,
     ReputationTier,
 )
 
@@ -68,8 +67,12 @@ def _reputation_subject_id(user: dict) -> str:
 @router.get("/api/trust-tiers", tags=["Reputation"])
 def api_trust_tiers(request: Request):
     """Return all six trust tiers with thresholds, perks, and unlock requirements."""
+    from ladder import base_cut_bps
+
     user = _require_auth(request)
     _require_scope(user, "reputation:read")
+    # A reputation tier pays the base cut; only the host ladder lowers it.
+    commission = base_cut_bps() / 10_000
     tiers = []
     for tier in ReputationTier:
         tiers.append(
@@ -78,7 +81,7 @@ def api_trust_tiers(request: Request):
                 "threshold": TIER_THRESHOLDS[tier],
                 "search_boost": TIER_SEARCH_BOOST[tier],
                 "pricing_premium_pct": TIER_PRICING_PREMIUM[tier],
-                "platform_commission": TIER_PLATFORM_COMMISSION[tier],
+                "platform_commission": commission,
                 "description": _TIER_DESCRIPTIONS[tier],
                 "unlock_requirements": _TIER_UNLOCK_REQUIREMENTS[tier],
             }

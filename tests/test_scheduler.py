@@ -556,11 +556,13 @@ class TestMarketplace:
         assert listing["platform_cut"] == 0.0
 
     def test_established_provider_pays_platform_cut(self):
-        # A listing older than the intro window pays the flat PLATFORM_CUT.
+        # A listing older than the intro window pays the base cut.
         old = time.time() - (scheduler.PROVIDER_INTRO_FEE_DAYS + 5) * 86400
-        assert scheduler._platform_cut_for_host("h1", listed_at=old) == scheduler.PLATFORM_CUT
-        # No listed_at → default to PLATFORM_CUT (don't hand out free fees).
-        assert scheduler._platform_cut_for_host("h1") == scheduler.PLATFORM_CUT
+        assert (
+            scheduler._platform_cut_for_host("h1", listed_at=old) == scheduler.base_platform_cut()
+        )
+        # No listed_at → the base cut (don't hand out free fees).
+        assert scheduler._platform_cut_for_host("h1") == scheduler.base_platform_cut()
 
     def test_marketplace_preserves_manual_platform_cut(self, monkeypatch):
         class _FakeScore:
@@ -606,11 +608,11 @@ class TestMarketplace:
         scheduler.list_rig("h1", "RTX 4090", 24, 0.30, owner="alice")
         stats = scheduler.marketplace_stats()
         assert "platform_revenue" in stats
-        assert stats["default_platform_cut_pct"] == scheduler.PLATFORM_CUT
+        assert stats["default_platform_cut_pct"] == scheduler.base_platform_cut()
 
     def test_marketplace_bill_uses_flat_platform_cut(self, monkeypatch):
         # Phase 1: flat platform fee — a Platinum (700) host no longer gets the
-        # old 10% discount; the bill and listing both use PLATFORM_CUT.
+        # old 10% discount; the bill and listing both use the base cut.
         class _FakeScore:
             final_score = 700
             raw_score = 700
@@ -630,8 +632,8 @@ class TestMarketplace:
                     "price_per_hour": 1.0,
                     "description": "",
                     "owner": "alice",
-                    "platform_cut": scheduler.PLATFORM_CUT,
-                    # Established listing (past the intro window) → pays PLATFORM_CUT.
+                    "platform_cut": scheduler.base_platform_cut(),
+                    # Established listing (past the intro window) → pays the base cut.
                     "listed_at": time.time() - (scheduler.PROVIDER_INTRO_FEE_DAYS + 5) * 86400,
                     "updated_at": time.time(),
                     "active": True,
@@ -647,10 +649,10 @@ class TestMarketplace:
         scheduler.update_job_status(job["job_id"], "completed")
 
         bill = scheduler.marketplace_bill(job["job_id"])
-        assert bill["platform_cut_pct"] == scheduler.PLATFORM_CUT
+        assert bill["platform_cut_pct"] == scheduler.base_platform_cut()
 
         listing = scheduler.load_marketplace()[0]
-        assert listing["platform_cut"] == scheduler.PLATFORM_CUT
+        assert listing["platform_cut"] == scheduler.base_platform_cut()
         assert listing["total_platform_fees"] == bill["platform_fee"]
 
 
