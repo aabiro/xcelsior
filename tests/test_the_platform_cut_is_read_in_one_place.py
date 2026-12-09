@@ -79,7 +79,7 @@ def test_no_module_keeps_a_copy_of_the_cut_in_a_constant():
     assert not copies, f"a platform-cut constant is a second copy of the cut: {copies}"
 
 
-@pytest.mark.parametrize("configured, bps", [("0.15", 1500), ("0.12", 1200), ("15", 1500)])
+@pytest.mark.parametrize("configured, bps", [("0.15", 1500), ("0.12", 1200), (".2", 2000)])
 def test_the_ladder_s_operator_tier_is_the_configured_cut(monkeypatch, configured, bps):
     import ladder
     import scheduler

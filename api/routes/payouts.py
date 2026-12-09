@@ -50,10 +50,14 @@ def _raise(exc: payouts.PayoutError):
 
 
 def _auto_withdraw_days() -> str:
-    """Each tier's payout days in words, read from ``hosts/ladder.py``, never copied."""
-    from provider_expectations import ladder_table
+    """Each tier's payout days in words, read from ``hosts/ladder.py``, never copied.
 
-    return " ".join(f"{row['label']}: {row['payout_plain']}." for row in ladder_table())
+    Built when this module is imported, so it reads no cut: a bad
+    ``XCELSIOR_PLATFORM_CUT`` is refused by the startup check, with its message.
+    """
+    from provider_expectations import payout_schedule
+
+    return " ".join(f"{row['label']}: {row['payout_plain']}." for row in payout_schedule())
 
 
 def _audit(user: dict, action: str, entity_id: str, **details) -> None:
