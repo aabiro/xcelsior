@@ -19,6 +19,14 @@ tier (and the nebula art with a pod); the showcase holds up to three earned
 badges. A choice that is no longer unlocked (a demotion for cause, a pod taken
 apart) is not deleted, it is simply not shown until it unlocks again.
 
+**A partner's path.** LISTED, VERIFIED BY JOBS, CORE, each with the moment it
+was reached. Listed is when an admin first made the account a partner
+(``user_profiles.partner_since``, written once). Verified by jobs is derived,
+never stored: the end of the first completed counted job on a host the partner
+owns. Core is an operator's placement (``user_profiles.core_since``), set and
+cleared by an admin, and only for a partner a job has verified. A partner's
+card number follows the order partners were listed.
+
 **Reviews.** Only the renter of an ended job of at least ten minutes on one of
 this person's hosts may review it, once, within ninety days of it ending. Each
 review keeps its own stars; nothing here averages them (owner ruling
@@ -83,6 +91,9 @@ BACKDROP_REQUIRES: dict[str, str | None] = {
 POD_MIN_GPUS = 2
 REVIEW_TAGS = ("uptime", "speed", "card_choice", "value")
 KINDS = ("member", "partner")
+#: A partner's path, in the order the profile draws it. Mirrors ``PartnerStage``
+#: in ``profile-api.ts``.
+PARTNER_STAGES = ("listed", "verified", "core")
 #: A job in one of these phases has ended.
 ENDED_PHASES = ("succeeded", "failed", "stopped")
 
@@ -321,6 +332,8 @@ def _default_profile_row(user_id: str) -> dict:
         "huggingface": "",
         "website": "",
         "updated_at": None,
+        "partner_since": None,
+        "core_since": None,
     }
 
 
@@ -414,7 +427,44 @@ def _gpu_models(cur: Any, host_ids: list[str]) -> list[str]:
     return [str(r["model"]) for r in cur.fetchall()]
 
 
-def _partner_section(cur: Any, user: dict, stats: dict | None, facts: dict, host_ids: list[str]):
+def verified_by_jobs_at(cur: Any, user: dict, host_ids: list[str]) -> float | None:
+    """When the first completed counted job ended on one of *host_ids*, or None.
+
+    The jobs are the track record's (a renter's job, paid for, that ended); a
+    job counts as the ladder counts one toward a tier (it ran at least
+    ``ladder.COUNTED_JOB_MIN_SECONDS``) and it completed: the host did not drop
+    or lose it. The ladder's per-renter share cap limits how many jobs count,
+    so it cannot apply to the first one. *host_ids* are the hosts the account
+    owns now (``hosts.owner_user_id``).
+    """
+    from ladder import COUNTED_JOB_MIN_SECONDS
+
+    owned = set(host_ids)
+    if not owned:
+        return None
+    ends = [
+        float(job.ended)
+        for job in _track_record().history(cur, user).jobs
+        if job.host_id in owned
+        and job.outcome == "completed"
+        and float(job.run_seconds) >= COUNTED_JOB_MIN_SECONDS
+    ]
+    return min(ends) if ends else None
+
+
+def partner_path(cur: Any, user: dict, row: dict, host_ids: list[str]) -> list[dict]:
+    """Every stage of a partner's path in order, each reached (with when) or not (None)."""
+    reached = {
+        "listed": row.get("partner_since"),
+        "verified": verified_by_jobs_at(cur, user, host_ids),
+        "core": row.get("core_since"),
+    }
+    return [{"stage": stage, "reached_at": iso(reached[stage])} for stage in PARTNER_STAGES]
+
+
+def _partner_section(
+    cur: Any, user: dict, row: dict, stats: dict | None, facts: dict, host_ids: list[str]
+):
     uid = user["user_id"]
     cur.execute(
         """
@@ -462,20 +512,25 @@ def _partner_section(cur: Any, user: dict, stats: dict | None, facts: dict, host
         "job_success_pct": stats.get("job_success_pct"),
         "hours_served": stats.get("hours_served") or 0,
     }
-    return {"declared": declared, "observed": observed, "team": team}
+    return {
+        "declared": declared,
+        "observed": observed,
+        "team": team,
+        "path": partner_path(cur, user, row, host_ids),
+    }
 
 
 _partner_numbers_cache: tuple[float, dict[str, int]] | None = None
 
 
 def partner_numbers(cur: Any, *, fresh: bool = False) -> dict[str, int]:
-    """user_id -> a partner's number (``N° P-003``): the order its profile was created."""
+    """user_id -> a partner's number (``N° P-003``): the order the partners were listed."""
     global _partner_numbers_cache
     hit = _partner_numbers_cache
     if not fresh and hit is not None and time.time() - hit[0] < CACHE_TTL_SEC:
         return hit[1]
     cur.execute(
-        "SELECT user_id FROM user_profiles WHERE kind = 'partner' ORDER BY created_at, user_id"
+        "SELECT user_id FROM user_profiles WHERE kind = 'partner' ORDER BY partner_since, user_id"
     )
     numbers = {str(r["user_id"]): n for n, r in enumerate(cur.fetchall(), start=1)}
     _partner_numbers_cache = (time.time(), numbers)
@@ -533,7 +588,7 @@ def _compose(cur: Any, user: dict, prof: dict | None) -> dict:
         from ownership import host_ids_owned_by
 
         host_ids = host_ids_owned_by(cur, user)
-        partner = _partner_section(cur, user, stats, facts, host_ids)
+        partner = _partner_section(cur, user, row, stats, facts, host_ids)
 
     origin = site_origin()
     payload = {
@@ -1493,7 +1548,12 @@ def set_partner_facts(cur: Any, me: dict, facts: list[dict]) -> dict:
 
 
 def set_kind(cur: Any, user_id: str, kind: str) -> tuple[str | None, str]:
-    """Make an account a member or a partner (admin only). Returns (before, after)."""
+    """Make an account a member or a partner (admin only). Returns (before, after).
+
+    The first time it becomes a partner is its listed date; made a member and a
+    partner again, it keeps that date and so its number. A member is never on
+    core, so making a partner a member takes it off core.
+    """
     global _partner_numbers_cache
     if kind not in KINDS:
         raise ProfileError(422, "invalid_kind", "A profile is a member or a partner")
@@ -1502,11 +1562,54 @@ def set_kind(cur: Any, user_id: str, kind: str) -> tuple[str | None, str]:
     before = profile_row(cur, user_id)
     cur.execute(
         """
-        INSERT INTO user_profiles (user_id, kind) VALUES (%(u)s, %(k)s)
-        ON CONFLICT (user_id) DO UPDATE SET kind = EXCLUDED.kind, updated_at = clock_timestamp()
+        INSERT INTO user_profiles (user_id, kind, partner_since)
+        VALUES (%(u)s, %(k)s, CASE WHEN %(k)s::text = 'partner' THEN clock_timestamp() END)
+        ON CONFLICT (user_id) DO UPDATE SET
+            kind = EXCLUDED.kind,
+            partner_since = COALESCE(user_profiles.partner_since, EXCLUDED.partner_since),
+            core_since = CASE WHEN EXCLUDED.kind = 'partner' THEN user_profiles.core_since END,
+            updated_at = clock_timestamp()
         """,
         {"u": user_id, "k": kind},
     )
     _partner_numbers_cache = None
     invalidate(user_id)
     return (str(before["kind"]) if before else None), kind
+
+
+def set_core(cur: Any, user_id: str, on: bool) -> tuple[str | None, str | None]:
+    """Place a partner on core, or take it off (admin only). Returns (before, after).
+
+    Only a partner goes on core, and only once a job has verified it, so the
+    path is never drawn with core reached ahead of its proof. Placing it again
+    keeps the first date; taking it off clears the date.
+    """
+    user = user_by_id(cur, user_id)
+    if not user:
+        raise ProfileError(404, "not_found", "No such user")
+    row = profile_row(cur, user_id)
+    if not row or row.get("kind") != "partner":
+        raise ProfileError(409, "not_a_partner", "Only a partner is placed on core")
+    before = row.get("core_since")
+    if on and before is None:
+        from ownership import host_ids_owned_by
+
+        if verified_by_jobs_at(cur, user, host_ids_owned_by(cur, user)) is None:
+            raise ProfileError(
+                409,
+                "not_verified",
+                "A partner goes on core once a completed job on its hosts has verified it",
+            )
+    cur.execute(
+        """
+        UPDATE user_profiles
+           SET core_since = CASE WHEN %(on)s THEN COALESCE(core_since, clock_timestamp()) END,
+               updated_at = clock_timestamp()
+         WHERE user_id = %(u)s
+        RETURNING core_since
+        """,
+        {"u": user_id, "on": on},
+    )
+    after = cur.fetchone()["core_since"]
+    invalidate(user_id)
+    return iso(before), iso(after)

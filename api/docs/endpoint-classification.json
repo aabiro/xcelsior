@@ -3,6 +3,10 @@
     "class": "redundant",
     "notes": "Alias of DELETE /host/{host_id} — the same function object mounted under the fenced /agent/v2 prefix, which will supersede the v1 path once the worker has migrated. Counted once, on the v1 row (classed 'gap'): the tool surface asks whether a *capability* is exposed, and inheriting the label here would double-count it — for the three v1 rows classed 'gap' that would invent three missing tools that do not exist."
   },
+  "DELETE /api/admin/profiles/{user_id}/core": {
+    "class": "internal",
+    "notes": "platform admin console: an operator takes a partner off core, shown on its public profile; routes/profiles.py refuses machine, agent and connector credentials, and no agent tool offers it"
+  },
   "DELETE /api/admin/teams/{team_id}/members/{email}": {
     "class": "internal",
     "notes": "platform admin console; operator surface, not the tool surface"
@@ -2702,6 +2706,10 @@
   "PUT /api/admin/profiles/{user_id}/kind": {
     "class": "internal",
     "notes": "platform admin console; operator surface, not the tool surface"
+  },
+  "PUT /api/admin/profiles/{user_id}/core": {
+    "class": "internal",
+    "notes": "platform admin console: an operator places a verified partner on core, shown on its public profile; routes/profiles.py refuses machine, agent and connector credentials, and no agent tool offers it"
   },
   "PUT /api/admin/providers/{provider_id}/payout-minimum": {
     "class": "internal",

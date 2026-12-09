@@ -158,6 +158,15 @@ export interface ProfileLinks {
   website: string;
 }
 
+/** A partner's path, in the order the hero draws it. Mirrors `PARTNER_STAGES` in core/profiles.py. */
+export type PartnerStage = "listed" | "verified" | "core";
+
+export interface PartnerStep {
+  stage: PartnerStage;
+  /** When it was reached (UTC ISO 8601); null for a step not reached yet. */
+  reached_at: string | null;
+}
+
 export interface PartnerSection {
   /** Stated by the partner, shown apart from what jobs observed. */
   declared: { key: string; value: string }[];
@@ -171,13 +180,19 @@ export interface PartnerSection {
     hours_served: number;
   };
   team: { handle: string; display_name: string; avatar_url: string | null; role: string }[];
+  /**
+   * Every stage, always in `PartnerStage` order. Listed: when an admin first made
+   * the account a partner. Verified: when the first completed counted job on a
+   * host it owns ended. Core: when an operator placed it on core.
+   */
+  path: PartnerStep[];
 }
 
 export interface PublicProfile {
   handle: string;
   kind: ProfileKind;
   /** The number on the card: "0007" for a host (first admission, founding cohort first),
-   *  "P-003" for a partner (order its profile was created), null for anyone who never hosted. */
+   *  "P-003" for a partner (the order partners were listed), null for anyone who never hosted. */
   card_number: string | null;
   display_name: string;
   avatar_url: string | null;

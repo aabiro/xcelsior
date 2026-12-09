@@ -1,4 +1,4 @@
-"""Public profiles: ``/api/profiles/*`` and the admin switch for partner profiles.
+"""Public profiles: ``/api/profiles/*`` and the admin switches for partner profiles (kind, core).
 
 Every read under ``/api/profiles/`` is public (``PUBLIC_PATH_PREFIXES``) and
 still reads the optional session, so the owner, the viewer's star and the
@@ -219,6 +219,34 @@ def api_admin_profile_kind(user_id: str, body: KindBody, request: Request):
         data={"before": before, "after": after},
     )
     return {"ok": True, "user_id": user_id, "kind": after}
+
+
+def _set_core(user_id: str, on: bool, request: Request) -> dict:
+    """A platform admin, present at a first-party session, places a partner on core or not."""
+    admin = _require_admin(request)
+    _require_profile_person(request)
+    with _refusals(), profiles.cursor() as cur:
+        before, after = profiles.set_core(cur, user_id, on)
+    append_user_audit_event(
+        "admin.profile_core",
+        "user",
+        user_id,
+        admin,
+        data={"before": before, "after": after},
+    )
+    return {"ok": True, "user_id": user_id, "core_since": after}
+
+
+@router.put("/api/admin/profiles/{user_id}/core", tags=["Admin"])
+def api_admin_profile_core(user_id: str, request: Request):
+    """Place a partner on core; placing it again keeps the first date. Admin only, audited."""
+    return _set_core(user_id, True, request)
+
+
+@router.delete("/api/admin/profiles/{user_id}/core", tags=["Admin"])
+def api_admin_profile_core_off(user_id: str, request: Request):
+    """Take a partner off core. Admin only, audited."""
+    return _set_core(user_id, False, request)
 
 
 # ── One person's profile ──────────────────────────────────────────────

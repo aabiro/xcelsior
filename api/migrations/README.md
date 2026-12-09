@@ -98,7 +98,18 @@ since spent on other content. The companion anticipated this and instructs
 the implementer to inspect the real head and renumber (§14, §22.10). This
 table is that renumbering, recorded once so no future work guesses.
 
-**Repository head: `186_trusted_browsers.py`.**
+**Repository head: `187_partner_path.py`.**
+
+187 records the two decided steps of a partner's path (LISTED -> VERIFIED BY
+JOBS -> CORE) on `user_profiles`: `partner_since`, written once when an admin
+first makes the account a partner (a partner made a member and back keeps it,
+so its `N° P-###` never changes), and `core_since`, set and cleared by an
+operator. The middle step is derived from the track record, never stored. The
+backfill gives each existing partner the earliest `admin.profile_kind` audit
+event that made it one, else the profile row's `created_at`.
+`ck_user_profiles_partner_path` (added `NOT VALID`, validated after the
+backfill) keeps a partner's listed date present and core to partners only.
+Runtime floor 187: partner numbers are ordered by `partner_since`.
 
 186 adds `trusted_browsers`: one row per browser a person ticked "Trust this
 browser" on, keyed by the SHA-256 of the random token the browser holds in an
