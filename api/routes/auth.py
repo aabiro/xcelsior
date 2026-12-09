@@ -3000,6 +3000,10 @@ def api_auth_login(body: LoginRequest, request: Request):
     who uses up the account's attempts does not lock its owner out, and the
     owner's success does not hand the stranger a fresh allowance. A cookie for
     another account, or one that matches nothing, is no cookie.
+
+    A trusted browser that has passed the account's second factor, with the
+    box still ticked, skips the second factor: the right password issues the
+    session (`_trusted_browser_skips_second_factor`).
     """
     _check_auth_rate_limit(request)
 
@@ -3079,7 +3083,12 @@ def api_auth_login(body: LoginRequest, request: Request):
         UserStore.update_user(email, {"mfa_enabled": 1 if live_mfa_enabled else 0})
         user["mfa_enabled"] = 1 if live_mfa_enabled else 0
 
-    if enabled_methods:
+    skipped_on = (
+        _trusted_browser_skips_second_factor(trusted_id, user_id, body.trust_browser)
+        if enabled_methods
+        else None
+    )
+    if enabled_methods and not skipped_on:
         challenge_id = secrets.token_urlsafe(32)
         # Store a temporary partial session token
         partial_token = secrets.token_urlsafe(48)
@@ -3102,6 +3111,12 @@ def api_auth_login(body: LoginRequest, request: Request):
                 "methods": [m["method_type"] for m in enabled_methods],
             }
         )
+    if skipped_on:
+        log.info(
+            "auth.login.second_factor_skipped user_id=%s browser_id=%s via=password",
+            user_id,
+            skipped_on,
+        )
 
     token_bundle = issue_user_tokens(
         user, request, client_id="xcelsior-web", session_type="browser"
@@ -3123,6 +3138,27 @@ def api_auth_login(body: LoginRequest, request: Request):
 
     response = _build_auth_response(token_bundle, user=user)
     return _apply_browser_trust(response, request, user_id, body.trust_browser)
+
+
+def _trusted_browser_skips_second_factor(
+    browser_id: str | None, user_id: str, ticked: bool
+) -> str | None:
+    """The trusted browser that skips the second factor on this sign-in, else None.
+
+    It skips only when all hold: the box is still ticked (unticked, the person
+    said not to trust this browser, and the sign-in stops trusting it), the
+    cookie names one of this account's trusted browsers, and a sign-in from
+    that browser has passed the second factor since the account's second
+    factor and password last changed. A failure to read that is no skip: the
+    person is asked for the code.
+    """
+    if not ticked or not browser_id or not user_id:
+        return None
+    try:
+        return browser_id if trusted_browsers.passed_second_factor(browser_id, user_id) else None
+    except Exception:
+        log.exception("auth.trusted_browser.second_factor_read_failed user_id=%s", user_id)
+        return None
 
 
 class SocialOAuthInitBody(BaseModel):
@@ -3375,7 +3411,27 @@ def api_auth_oauth_callback(provider: str, request: Request):
     except Exception:
         log.exception("OAuth MFA lookup failed for provider %s", provider)
         return RedirectResponse("/login?error=oauth_mfa_unavailable")
+    oauth_user_id = str(user.get("user_id") or "")
+    skipped_on = None
     if enabled_methods:
+        try:
+            presented_id = trusted_browsers.recognise(
+                _presented_trusted_browser(request), oauth_user_id
+            )
+        except Exception:
+            log.exception("auth.trusted_browser.read_failed user_id=%s", oauth_user_id)
+            presented_id = None
+        skipped_on = _trusted_browser_skips_second_factor(
+            presented_id, oauth_user_id, bool(state_data.get("trust_browser"))
+        )
+    if skipped_on:
+        log.info(
+            "auth.login.second_factor_skipped user_id=%s browser_id=%s via=oauth:%s",
+            oauth_user_id,
+            skipped_on,
+            provider,
+        )
+    elif enabled_methods:
         mfa_challenge_id = secrets.token_urlsafe(32)
         MfaStore.create_challenge(
             {
@@ -3427,9 +3483,7 @@ def api_auth_oauth_callback(provider: str, request: Request):
             )
         resp = RedirectResponse(redirect_path, status_code=302)
         _set_session_cookies(resp, token_bundle)
-        _apply_browser_trust(
-            resp, request, str(user.get("user_id") or ""), bool(state_data.get("trust_browser"))
-        )
+        _apply_browser_trust(resp, request, oauth_user_id, bool(state_data.get("trust_browser")))
     # Non-httpOnly cookie so login page JS can show "Last used" badge
     _base = os.environ.get("XCELSIOR_BASE_URL", "https://xcelsior.ca")
     _oauth_kw: dict = dict(
@@ -4514,12 +4568,15 @@ def _keep_only_this_trusted_browser(request: Request, user_id: str) -> int:
     """After a new password, stop trusting every browser but the one that set it.
 
     A browser trusted by whoever knew the old password must not keep its own
-    allowance of guesses once the password has changed.
+    allowance of guesses once the password has changed. The one kept must pass
+    the second factor again before it skips it.
     """
     if not user_id:
         return 0
     this_browser = trusted_browsers.recognise(_presented_trusted_browser(request), user_id)
-    return trusted_browsers.remove_all(user_id, except_id=this_browser)
+    removed = trusted_browsers.remove_all(user_id, except_id=this_browser)
+    trusted_browsers.forget_second_factor(user_id)
+    return removed
 
 
 # ── Model: ChangePasswordRequest ──

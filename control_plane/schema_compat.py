@@ -126,7 +126,11 @@ from psycopg import Connection
 # ordered by the first. A database at 186 fails every partner profile read.
 # 188 stores each account's new-provider 0% window (`provider_intro_windows`),
 # which every payout split reads. A database at 187 fails every split.
-REQUIRED_MIN_REVISION = "188"
+# 189 records when a trusted browser passed the second factor
+# (`trusted_browsers.second_factor_at`), which every sign-in on an account with
+# one reads and every "Trust this browser" sign-in writes. A database at 188
+# trusts no browser and asks every one for the code.
+REQUIRED_MIN_REVISION = "189"
 REQUIRED_MAX_REVISION: str | None = None
 
 
