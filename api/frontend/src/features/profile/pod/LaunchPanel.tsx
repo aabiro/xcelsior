@@ -12,9 +12,10 @@ import Link from "next/link";
 import { ArrowRight, Check, LoaderCircle, ShieldCheck, Terminal } from "lucide-react";
 import { fetchImageTemplates, fetchInstance, launchInstance, type ImageTemplate, type LaunchInstanceParams } from "@/lib/api";
 import type { PodGpu } from "@/lib/profile-api";
+import { formatMicrosAmount } from "../format";
 import { tf, type Translate } from "../text";
 import { launchFix, launchProblem, rateText, type LaunchProblem } from "./copy";
-import { STOP_HOURS, formatMicros, launchPhase, maxCostMicros } from "./rack";
+import { STOP_HOURS, launchPhase, maxCostMicros } from "./rack";
 
 /** How often a starting instance is read, and how long before the panel stops waiting on it. */
 const POLL_MS = 2_500;
@@ -285,7 +286,7 @@ export default function LaunchPanel(props: LaunchPanelProps) {
             <div>
               <div className="pf-lx__k pf-mono">{t("profile.pod.launch.at_most")}</div>
               <div className="pf-lx__max" data-testid="launch-max">
-                {rate !== null ? formatMicros(maxCostMicros(rate, hours), locale) : "—"}
+                {rate !== null ? formatMicrosAmount(maxCostMicros(rate, hours), locale) : "—"}
               </div>
               <div className="pf-lx__note pf-mono">{tf(t, "profile.pod.launch.max_note", { n: hours })}</div>
             </div>

@@ -14,7 +14,7 @@ import { LoaderCircle, Plus } from "lucide-react";
 import type { GpuBench, Pod, PodGpu, PublicProfile } from "@/lib/profile-api";
 import { useLocale } from "@/lib/locale";
 import { SEAL_D } from "../badge-catalog";
-import { formatDay } from "../format";
+import { formatDay, numberLocale } from "../format";
 import SectionLabel from "../SectionLabel";
 import { tf, type Translate } from "../text";
 import { stateLabel } from "../pod/copy";
@@ -42,7 +42,7 @@ export function shownGpus(pod: Pick<Pod, "bays" | "tray" | "gpus">, isOwner: boo
 
 function num(v: number, locale: string, digits: number): string {
   const d = Number.isInteger(v) ? 0 : digits;
-  return v.toLocaleString(locale === "fr" ? "fr-CA" : "en-CA", { minimumFractionDigits: d, maximumFractionDigits: d });
+  return v.toLocaleString(numberLocale(locale), { minimumFractionDigits: d, maximumFractionDigits: d });
 }
 
 function Seal({ uid, label }: { uid: string; label: string }) {

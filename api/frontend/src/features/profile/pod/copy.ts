@@ -5,9 +5,9 @@
  */
 import type { ActivityItem, ActivityKind, GpuState, HostStatus, PodGpu } from "@/lib/profile-api";
 import { ApiError } from "@/lib/api";
-import { relativeAgo } from "../format";
+import { formatMicrosAmount, numberLocale, relativeAgo } from "../format";
 import { agoText, tf, type Translate } from "../text";
-import { formatMicros, hms } from "./rack";
+import { hms } from "./rack";
 
 /** The colour a status or an activity item takes (the `pf-st--*` classes). */
 export type Tone = GpuState | "move" | "pod";
@@ -18,7 +18,7 @@ export function stateLabel(t: Translate, state: GpuState): string {
 
 /** "$0.49/hr" from integer micros, or null with no rate. */
 export function rateText(t: Translate, micros: number | null, locale: string): string | null {
-  return micros === null ? null : tf(t, "profile.pod.per_hour", { price: formatMicros(micros, locale) });
+  return micros === null ? null : tf(t, "profile.pod.per_hour", { price: formatMicrosAmount(micros, locale) });
 }
 
 /** How long a running job has run, from `busy_since`; empty before the clock is known. */
@@ -77,7 +77,7 @@ export function activityTone(kind: ActivityKind): Tone {
 }
 
 function spanText(t: Translate, params: ActivityItem["params"], locale: string): string | null {
-  const fmt = (n: number) => n.toLocaleString(locale === "fr" ? "fr-CA" : "en-CA", { maximumFractionDigits: 1 });
+  const fmt = (n: number) => n.toLocaleString(numberLocale(locale), { maximumFractionDigits: 1 });
   if (typeof params.hours === "number") return tf(t, "profile.time.h", { n: fmt(params.hours) });
   if (typeof params.minutes === "number") return tf(t, "profile.time.min", { n: fmt(params.minutes) });
   return null;
