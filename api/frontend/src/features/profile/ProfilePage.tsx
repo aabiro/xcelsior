@@ -24,6 +24,9 @@ import { RecordSection, useProfileRecord } from "@/features/profile/record";
 import { ProtectionSection } from "@/features/profile/protection";
 import { ReviewsSection } from "@/features/profile/reviews";
 import { PartnerProfile } from "@/features/profile/partner";
+import { PROFILE_LAUNCH_EVENT } from "@/features/profile/partner/launch";
+import PodSection from "@/features/profile/pod/PodSection";
+import GpusSection from "@/features/profile/gpus/GpusSection";
 import MessageComposer from "@/features/messages/MessageComposer";
 import { BACKDROPS } from "@/features/profile/badge-catalog";
 import { badgeMarkdown, profilePath } from "@/features/profile/format";
@@ -35,14 +38,14 @@ const HOSTING_PATH = "/dashboard/hosting";
 const CHECKS_URL = "https://docs.xcelsior.ca/hosts#admission-gating";
 const NO_MONTHS: { month: string; hours: number }[] = [];
 
-type SectionKey = "about" | "journey" | "badges" | "record" | "protection" | "reviews";
+type SectionKey = "about" | "journey" | "gpus" | "badges" | "record" | "protection" | "reviews";
 
 /** The sections this profile shows, in page order, each with its number. */
 export function profileSections(profile: Pick<PublicProfile, "host" | "ladder" | "protection" | "badges">): { key: SectionKey; code: string }[] {
   const keys: SectionKey[] = ["about"];
   if (profile.host) {
     if (profile.ladder) keys.push("journey");
-    keys.push("record");
+    keys.push("gpus", "record");
     if (profile.protection) keys.push("protection");
     keys.push("reviews");
   } else if (profile.badges.some((b) => b.status === "earned")) {
@@ -195,6 +198,12 @@ export default function ProfilePage({ initial }: { initial: PublicProfile }) {
   const openShare = useCallback(() => setSharing(true), []);
   const closeShare = useCallback(() => setSharing(false), []);
   const backdrop = BACKDROPS[profile.backdrop] ?? BACKDROPS.grid;
+  // A host's rack is on the page; the hero's Launch hands over to it (the pod section takes the event).
+  const podOnPage = !!shown.host;
+  const handle = shown.handle;
+  const launch = useCallback(() => {
+    window.dispatchEvent(new CustomEvent(PROFILE_LAUNCH_EVENT, { detail: { handle }, cancelable: true }));
+  }, [handle]);
 
   const hero = (months: { month: string; hours: number }[]) => (
     <ProfileHero
@@ -205,7 +214,8 @@ export default function ProfilePage({ initial }: { initial: PublicProfile }) {
       onProfileChange={setProfile}
       onShare={openShare}
       renderComposer={(close) => <MessageComposer handle={shown.handle} displayName={shown.display_name} onClose={close} />}
-      podOnPage={false}
+      onLaunch={podOnPage ? launch : undefined}
+      podOnPage={podOnPage}
     />
   );
 
@@ -253,7 +263,20 @@ export default function ProfilePage({ initial }: { initial: PublicProfile }) {
 
           {has("journey") ? (
             <Reveal motion={motion}>
-              <JourneySection profile={shown} code={code("journey")} owner={owner} />
+              <JourneySection profile={shown} code={code("journey")} owner={owner}>
+                <PodSection profile={shown} />
+              </JourneySection>
+            </Reveal>
+          ) : podOnPage ? (
+            // A host not yet admitted has no road to walk, but its rack still shows its cards being checked.
+            <Reveal motion={motion}>
+              <PodSection profile={shown} />
+            </Reveal>
+          ) : null}
+
+          {has("gpus") ? (
+            <Reveal motion={motion}>
+              <GpusSection profile={shown} code={code("gpus")} />
             </Reveal>
           ) : null}
 

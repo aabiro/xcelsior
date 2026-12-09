@@ -101,11 +101,12 @@ describe("sections are numbered in the order they appear", () => {
     expect(profileSections(host())).toEqual([
       { key: "about", code: "01" },
       { key: "journey", code: "02" },
-      { key: "record", code: "03" },
-      { key: "reviews", code: "04" },
+      { key: "gpus", code: "03" },
+      { key: "record", code: "04" },
+      { key: "reviews", code: "05" },
     ]);
     const guarded = profileSections(host({ protection: { checked_at: null, layers: [] } }));
-    expect(guarded.map((s) => `${s.code} ${s.key}`)).toEqual(["01 about", "02 journey", "03 record", "04 protection", "05 reviews"]);
+    expect(guarded.map((s) => `${s.code} ${s.key}`)).toEqual(["01 about", "02 journey", "03 gpus", "04 record", "05 protection", "06 reviews"]);
   });
 
   it("gives a member About, and their badges when they hold one, and nothing a host has", () => {
