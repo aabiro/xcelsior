@@ -245,12 +245,6 @@ def _avatar_versions(cur: Any, user_ids: list[str]) -> dict[str, float]:
     return {str(r["user_id"]): float(r["updated_at"] or 0) for r in cur.fetchall()}
 
 
-def owner_ids(user: dict) -> list[str]:
-    from ownership import owner_ids_of
-
-    return owner_ids_of(user)
-
-
 # ── The cache ─────────────────────────────────────────────────────────
 
 _CACHE: dict[str, tuple[float, dict]] = {}
@@ -911,40 +905,44 @@ def my_stars(cur: Any, me: dict) -> dict:
 
 
 def _renters(cur: Any, host_user: dict) -> list[dict]:
-    """Each renter of this person's hosts with their ended jobs, the host's own excluded."""
-    from ownership import host_ids_owned_by
+    """Each renter the track record counts on this person's hosts: runs ended, first run.
 
-    hosts = host_ids_owned_by(cur, host_user)
-    if not hosts:
-        return []
-    cur.execute(
-        """
-        WITH by_owner AS (
-            SELECT j.owner_id, count(*) AS runs, min(j.submitted_at) AS since
-              FROM jobs j
-             WHERE j.host_id = ANY(%(hosts)s) AND j.phase = ANY(%(ended)s)
-               AND COALESCE(j.owner_id, '') <> '' AND NOT (j.owner_id = ANY(%(own)s))
-             GROUP BY j.owner_id
+    The track record decides who is a renter (not Xcelsior's own accounts, not
+    the host's own, not free credit alone) and keys each by the id that paid,
+    so these counts agree with ``stats.renters`` and ``stats.repeat_renters``
+    on the same page.
+    """
+    by_renter: dict[str, dict] = {}
+    for job in _track_record().history(cur, host_user).jobs:
+        row = by_renter.setdefault(
+            str(job.renter), {"renter": str(job.renter), "runs": 0, "since": job.started}
         )
-        SELECT COALESCE(u.user_id, b.owner_id) AS renter,
-               sum(b.runs)::int AS runs, min(b.since) AS since
-          FROM by_owner b
-          LEFT JOIN LATERAL (
+        row["runs"] += 1
+        row["since"] = min(row["since"], job.started)
+    return list(by_renter.values())
+
+
+def _public_renters(cur: Any, keys: list[str]) -> dict[str, dict]:
+    """The public account behind each renter key (a user, customer or email id)."""
+    if not keys:
+        return {}
+    cur.execute(
+        sql.SQL("""
+        SELECT k.id AS renter_key, {cols}
+          FROM unnest(%(keys)s::text[]) AS k(id)
+          JOIN LATERAL (
                 SELECT x.user_id FROM users x
-                 WHERE x.user_id = b.owner_id OR x.customer_id = b.owner_id
-                 ORDER BY (x.user_id = b.owner_id) DESC LIMIT 1
-               ) u ON TRUE
-         WHERE COALESCE(u.user_id, '') <> %(me)s
-         GROUP BY 1
-        """,
-        {
-            "hosts": hosts,
-            "ended": list(ENDED_PHASES),
-            "own": owner_ids(host_user),
-            "me": str(host_user["user_id"]),
-        },
+                 WHERE x.user_id = k.id OR x.customer_id = k.id OR x.email = k.id
+                 ORDER BY (x.user_id = k.id) DESC, (x.customer_id = k.id) DESC, x.created_at
+                 LIMIT 1
+               ) m ON TRUE
+          JOIN users u ON u.user_id = m.user_id
+          JOIN user_profiles p ON p.user_id = u.user_id AND p.is_public
+         WHERE u.username IS NOT NULL
+        """).format(cols=_USER_COLUMNS),
+        {"keys": list(keys)},
     )
-    return [dict(r) for r in cur.fetchall()]
+    return {str(r["renter_key"]): dict(r) for r in cur.fetchall()}
 
 
 def regulars(cur: Any, raw_handle: str, viewer: dict | None) -> dict:
@@ -952,30 +950,36 @@ def regulars(cur: Any, raw_handle: str, viewer: dict | None) -> dict:
     entry = _target(cur, raw_handle, viewer)
     renters = _renters(cur, entry["user"])
     returning = [r for r in renters if int(r["runs"]) >= 2]
-    people: list[dict] = []
-    if returning:
-        public = _public_people(cur, [str(r["renter"]) for r in returning])
-        named = sorted(
-            (r for r in returning if str(r["renter"]) in public),
-            key=lambda r: (-int(r["runs"]), float(r["since"] or 0)),
-        )[:REGULARS_MAX]
-        avatars = _avatar_versions(cur, [str(r["renter"]) for r in named])
-        for r in named:
-            user = public[str(r["renter"])]
-            people.append(
-                {
-                    "handle": str(user["username"]),
-                    "display_name": display_name(user),
-                    "avatar_url": avatar_path(str(user["username"]), avatars.get(user["user_id"])),
-                    "runs": int(r["runs"]),
-                    "since": iso(r["since"]),
-                }
-            )
+    public = _public_renters(cur, [str(r["renter"]) for r in returning])
+    # One person may have paid under two ids; they are named once, with both runs.
+    named: dict[str, dict] = {}
+    for r in returning:
+        user = public.get(str(r["renter"]))
+        if user is None:
+            continue
+        person = named.setdefault(str(user["user_id"]), {"user": user, "runs": 0, "since": None})
+        person["runs"] += int(r["runs"])
+        since = float(r["since"] or 0)
+        person["since"] = since if person["since"] is None else min(person["since"], since)
+    chosen = sorted(named.values(), key=lambda p: (-p["runs"], p["since"]))[:REGULARS_MAX]
+    avatars = _avatar_versions(cur, [str(p["user"]["user_id"]) for p in chosen])
+    people = [
+        {
+            "handle": str(p["user"]["username"]),
+            "display_name": display_name(p["user"]),
+            "avatar_url": avatar_path(
+                str(p["user"]["username"]), avatars.get(p["user"]["user_id"])
+            ),
+            "runs": p["runs"],
+            "since": iso(p["since"]),
+        }
+        for p in chosen
+    ]
     return {
         "renters": len(renters),
         "returning": len(returning),
         "people": people,
-        "others": len(returning) - len(people),
+        "others": sum(1 for r in returning if str(r["renter"]) not in public),
     }
 
 
