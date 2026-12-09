@@ -43,7 +43,7 @@ def test_the_earliest_outside_accounts_are_the_cohort(world, monkeypatch):
     for n, person in enumerate((staff, first, second, third)):
         world.host(person, admitted_days_ago=40_000 - n)
 
-    cohort = world.cursor_call(badges.founding_cohort)
+    cohort = world.cursor_call(badges.founding_cohort, fresh=True)
     assert first["user_id"] in cohort and second["user_id"] in cohort
     assert staff["user_id"] not in cohort and third["user_id"] not in cohort
     assert world.cursor_call(badges.is_founding, first["user_id"])

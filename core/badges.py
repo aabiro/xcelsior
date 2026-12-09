@@ -67,12 +67,34 @@ def _day_end(day: dt.date) -> float:
 # ── Founding ─────────────────────────────────────────────────────────
 
 
-def founding_cohort(cur: Any) -> dict[str, float]:
+#: The cohort is read on every profile view; it changes only when a host is
+#: admitted, so a public read may reuse it for this long.
+COHORT_CACHE_SECONDS = 60
+_cohort_cache: tuple[float, dict[str, float]] | None = None
+
+
+def founding_cohort(cur: Any, *, fresh: bool = False) -> dict[str, float]:
     """user_id -> first admission, for every account in the founding cohort.
 
     Accounts that already hold the badge keep it; the rest of the cohort is
-    the earliest outside accounts by first admission.
+    the earliest outside accounts by first admission. ``fresh`` skips the
+    short cache that profile reads share (the awarding task always reads it).
     """
+    global _cohort_cache
+    hit = _cohort_cache
+    if not fresh and hit is not None and time.time() - hit[0] < COHORT_CACHE_SECONDS:
+        return hit[1]
+    cohort = _founding_cohort(cur)
+    _cohort_cache = (time.time(), cohort)
+    return cohort
+
+
+def clear_cache() -> None:
+    global _cohort_cache
+    _cohort_cache = None
+
+
+def _founding_cohort(cur: Any) -> dict[str, float]:
     from provider_payouts import _platform_account
     from release_facts import FOUNDING_COHORT_SIZE
     from synthetic_accounts import is_synthetic_user
@@ -236,7 +258,7 @@ def award(cur: Any, user: dict, *, now: float | None = None, history: Any = None
         return []
     h = history if history is not None else load_history(cur, user, now=now, fresh=True)
     earned = _earned(h)
-    cohort = founding_cohort(cur)
+    cohort = founding_cohort(cur, fresh=True)
     if user_id in cohort:
         earned["founding"] = cohort[user_id]
     new: list[str] = []
