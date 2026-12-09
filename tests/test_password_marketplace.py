@@ -70,7 +70,10 @@ class TestPasswordReset:
         r = client.post("/api/auth/password-reset", json={"email": "pwreset@xcelsior.ca"})
         assert r.status_code == 200
         d = r.json()
-        assert d["message"] == "Password reset instructions have been sent to your email."
+        # The one answer every request gets, account or not (routes/auth.py).
+        assert d["message"] == (
+            "If an account matches, we've sent password reset instructions to its email address."
+        )
         # In test mode, token is included
         assert "reset_token" in d
         assert len(d["reset_token"]) > 0

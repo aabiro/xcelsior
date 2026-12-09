@@ -55,6 +55,14 @@
     "class": "internal",
     "notes": "issues or revokes credentials (agent keys, API keys, OAuth clients, Quick Connect). A tool that mints its own credential can widen its own scopes"
   },
+  "DELETE /api/messages/blocks/{handle}": {
+    "class": "internal",
+    "notes": "direct messages between people, first-party sessions only (routes/messages.py refuses machine, agent and connector credentials); an agent must not speak for one person to another"
+  },
+  "DELETE /api/messages/conversations/{conversation_id}/archive": {
+    "class": "internal",
+    "notes": "direct messages between people, first-party sessions only (routes/messages.py refuses machine, agent and connector credentials); an agent must not speak for one person to another"
+  },
   "DELETE /api/notifications/push/subscription": {
     "class": "internal",
     "notes": "dashboard notification centre and web-push subscriptions; no journey in the plan reads or clears a user's notifications"
@@ -399,6 +407,10 @@
     "class": "internal",
     "notes": "first-party account and session management — login, password, email, profile, sessions; no P0-P7 journey changes someone's credentials"
   },
+  "GET /api/auth/username/check": {
+    "class": "internal",
+    "notes": "first-party sign-up and settings form: live availability of a public handle; agents are given no profile tools in this build"
+  },
   "GET /api/auth/verify": {
     "class": "internal",
     "notes": "first-party account and session management — login, password, email, profile, sessions; no P0-P7 journey changes someone's credentials"
@@ -602,6 +614,22 @@
   "GET /api/mcp/quick-connect": {
     "class": "internal",
     "notes": "issues or revokes credentials (agent keys, API keys, OAuth clients, Quick Connect). A tool that mints its own credential can widen its own scopes"
+  },
+  "GET /api/messages/blocks": {
+    "class": "internal",
+    "notes": "direct messages between people, first-party sessions only (routes/messages.py refuses machine, agent and connector credentials); an agent must not speak for one person to another"
+  },
+  "GET /api/messages/conversations": {
+    "class": "internal",
+    "notes": "direct messages between people, first-party sessions only (routes/messages.py refuses machine, agent and connector credentials); an agent must not speak for one person to another"
+  },
+  "GET /api/messages/conversations/{conversation_id}/messages": {
+    "class": "internal",
+    "notes": "direct messages between people, first-party sessions only (routes/messages.py refuses machine, agent and connector credentials); an agent must not speak for one person to another"
+  },
+  "GET /api/messages/unread-count": {
+    "class": "internal",
+    "notes": "direct messages between people, first-party sessions only (routes/messages.py refuses machine, agent and connector credentials); an agent must not speak for one person to another"
   },
   "GET /api/nfs/config": {
     "class": "internal",
@@ -1935,6 +1963,18 @@
     "class": "internal",
     "notes": "the person approves or declines; interactive sessions only. A tool here would let an agent grant itself a permission"
   },
+  "POST /api/messages/conversations": {
+    "class": "internal",
+    "notes": "direct messages between people, first-party sessions only (routes/messages.py refuses machine, agent and connector credentials); an agent must not speak for one person to another"
+  },
+  "POST /api/messages/conversations/{conversation_id}/messages": {
+    "class": "internal",
+    "notes": "direct messages between people, first-party sessions only (routes/messages.py refuses machine, agent and connector credentials); an agent must not speak for one person to another"
+  },
+  "POST /api/messages/conversations/{conversation_id}/read": {
+    "class": "internal",
+    "notes": "direct messages between people, first-party sessions only (routes/messages.py refuses machine, agent and connector credentials); an agent must not speak for one person to another"
+  },
   "POST /api/notifications/push/subscription": {
     "class": "internal",
     "notes": "dashboard notification centre and web-push subscriptions; no journey in the plan reads or clears a user's notifications"
@@ -2594,6 +2634,10 @@
   "PUT /api/auth/me/profile": {
     "class": "internal",
     "notes": "first-party account and session management — login, password, email, profile, sessions; no P0-P7 journey changes someone's credentials"
+  },
+  "PUT /api/auth/me/username": {
+    "class": "internal",
+    "notes": "first-party account management: claim or rename the public handle; agents are given no profile tools in this build"
   },
   "PUT /api/instances/{job_id}/receipt/share": {
     "class": "internal",
