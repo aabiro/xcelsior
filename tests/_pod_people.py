@@ -99,6 +99,12 @@ class World:
                 },
                 observed=observed,
             )
+            # The host names its owner in one column (migration 185); the
+            # fixture writes the test-wide owner, so this host is the person's.
+            conn.execute(
+                "UPDATE hosts SET owner_user_id=%s WHERE host_id=%s",
+                (owner["user_id"], host_id),
+            )
             checks = [
                 {
                     "check_name": name,
