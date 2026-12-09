@@ -62,6 +62,7 @@ from routes._deps import (
     broadcast_sse,
     log,
 )
+import gpu_free_emails
 import trusted_browsers
 import usernames
 from scheduler import (
@@ -5042,6 +5043,9 @@ def api_get_user_preferences(request: Request):
         "ok": True,
         "notifications": bool(full_user.get("notifications_enabled", 1)),
         "receipt_emails": prefs.get("receipt_emails", True) is not False,
+        # The "your GPU is free" email (hosts/gpu_free_emails.py), on unless
+        # turned off; the in-app notice is sent either way.
+        "gpu_free_emails": prefs.get(gpu_free_emails.PREFERENCE_KEY, True) is not False,
         "preferences": prefs,
     }
 
@@ -5060,10 +5064,24 @@ def api_set_user_preferences(request: Request, body: dict):
         body.setdefault("preferences", {})
         if isinstance(body["preferences"], dict):
             body["preferences"]["receipt_emails"] = body["receipt_emails"]
+    if gpu_free_emails.PREFERENCE_KEY in body:
+        # The email sent when a GPU the person asked to hear about is free.
+        if not isinstance(body[gpu_free_emails.PREFERENCE_KEY], bool):
+            raise HTTPException(400, "gpu_free_emails must be true or false")
+        body.setdefault("preferences", {})
+        if isinstance(body["preferences"], dict):
+            body["preferences"][gpu_free_emails.PREFERENCE_KEY] = body[
+                gpu_free_emails.PREFERENCE_KEY
+            ]
     # Merge JSONB preferences (partial update)
     if "preferences" in body and isinstance(body["preferences"], dict):
         # Validate: only allow known preference keys
-        allowed_pref_keys = {"onboarding", "ai_panel_open", "receipt_emails"}
+        allowed_pref_keys = {
+            "onboarding",
+            "ai_panel_open",
+            "receipt_emails",
+            gpu_free_emails.PREFERENCE_KEY,
+        }
         incoming = body["preferences"]
         safe_prefs = {k: v for k, v in incoming.items() if k in allowed_pref_keys}
         if safe_prefs:
