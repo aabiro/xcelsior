@@ -9,7 +9,7 @@
 import Link from "next/link";
 import { Bell, BellRing, X } from "lucide-react";
 import type { Pod, PodGpu } from "@/lib/profile-api";
-import { formatDay } from "../format";
+import { formatDay, numberLocale } from "../format";
 import { tf, type Translate } from "../text";
 import { useBench } from "../gpus/useBench";
 import { rateText, runningFor, stateLabel } from "./copy";
@@ -92,7 +92,7 @@ export default function SelectedCard(props: SelectedCardProps) {
           <dt className="pf-mono">{t("profile.pod.fact_vram")}</dt>
         </div>
         <div>
-          <dd>{fp16 !== null ? tf(t, "profile.pod.tf", { n: fp16.toLocaleString(locale === "fr" ? "fr-CA" : "en-CA", { maximumFractionDigits: 1 }) }) : "—"}</dd>
+          <dd>{fp16 !== null ? tf(t, "profile.pod.tf", { n: fp16.toLocaleString(numberLocale(locale), { maximumFractionDigits: 1 }) }) : "—"}</dd>
           <dt className="pf-mono">{t("profile.pod.fact_fp16")}</dt>
         </div>
         <div>

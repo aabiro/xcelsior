@@ -207,18 +207,6 @@ export function maxCostMicros(rateMicrosPerHour: number, hours: number): number 
   return Math.round(rateMicrosPerHour) * Math.round(hours);
 }
 
-/** "$0.49" / "0,49 $": dollars and cents from integer micros. The symbol only. */
-export function formatMicros(micros: number, locale: string): string {
-  const cents = Math.round(micros / 10_000);
-  return new Intl.NumberFormat(locale === "fr" ? "fr-CA" : "en-CA", {
-    style: "currency",
-    currency: "CAD",
-    currencyDisplay: "narrowSymbol",
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  }).format(cents / 100);
-}
-
 /** "1:04:09": how long a job has run. */
 export function hms(ms: number): string {
   const t = Math.max(0, Math.floor(ms / 1000));
