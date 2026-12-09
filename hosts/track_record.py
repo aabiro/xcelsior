@@ -817,8 +817,11 @@ _CACHE_LOCK = threading.Lock()
 
 
 def clear_cache() -> None:
+    from badges import clear_cache as clear_badges
+
     with _CACHE_LOCK:
         _CACHE.clear()
+    clear_badges()
 
 
 def account_host_ids(cur: Any, user: dict) -> list[str]:
