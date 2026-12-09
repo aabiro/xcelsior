@@ -2647,14 +2647,6 @@
     "class": "internal",
     "notes": "the dashboard's Read / Write / Custom picker for a Quick Connect key; changes what a credential may do, so never a tool"
   },
-  "PUT /api/messages/blocks/{handle}": {
-    "class": "internal",
-    "notes": "direct messages between people, first-party sessions only (routes/messages.py refuses machine, agent and connector credentials); an agent must not speak for one person to another"
-  },
-  "PUT /api/messages/conversations/{conversation_id}/archive": {
-    "class": "internal",
-    "notes": "direct messages between people, first-party sessions only (routes/messages.py refuses machine, agent and connector credentials); an agent must not speak for one person to another"
-  },
   "PUT /api/meta/consent": {
     "class": "internal",
     "notes": "The browser cookie banner saves the visitor's own ad-tracking choice so payment webhooks can honour it; consent is the person's to give, never an agent's."

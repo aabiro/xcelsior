@@ -697,26 +697,9 @@ def api_generate_dockerfile(
 # ── Helper: _sse_generator ──
 
 
-def _dashboard_event_visible(user: dict, data: dict, event_type: str | None = None) -> bool:
-    """Authorize against current objects; never trust owner hints in an event.
-
-    Events addressed to people (``messages.USER_TARGETED_EVENTS``, a direct
-    message) reach only the user ids they name, a person at a first-party
-    session, and no one else: the admin bypass below does not apply, because
-    seeing every job does not make anyone a party to a conversation. The
-    recipient list is honoured for those event types only, so a recipient key
-    inside any other payload cannot widen who sees it.
-    """
-    from routes._deps import (
-        _check_job_access,
-        _is_interactive_human,
-        _require_entity_event_access,
-        _require_scope,
-    )
-    import messages
-
-    if event_type in messages.USER_TARGETED_EVENTS:
-        return _is_interactive_human(user) and messages.event_visible_to(user, data)
+def _dashboard_event_visible(user: dict, data: dict) -> bool:
+    """Authorize against current objects; never trust owner hints in an event."""
+    from routes._deps import _require_scope, _require_entity_event_access, _check_job_access
 
     try:
         if _is_platform_admin(user):
@@ -766,9 +749,7 @@ async def _sse_generator(request: Request, last_event_id: str | None = None):
                     replay = resume_after(conn, last_event_id, limit=1000)
                 for ev in replay:
                     user = await asyncio.to_thread(_require_auth, request)
-                    if not await asyncio.to_thread(
-                        _dashboard_event_visible, user, ev.payload, ev.event_type
-                    ):
+                    if not await asyncio.to_thread(_dashboard_event_visible, user, ev.payload):
                         continue
                     yield (
                         f"id: {ev.cursor}\nevent: {ev.event_type}\n"
@@ -786,9 +767,7 @@ async def _sse_generator(request: Request, last_event_id: str | None = None):
             try:
                 msg = await asyncio.wait_for(queue.get(), timeout=2)
                 user = await asyncio.to_thread(_require_auth, request)
-                if not await asyncio.to_thread(
-                    _dashboard_event_visible, user, msg.get("data", {}), msg.get("event")
-                ):
+                if not await asyncio.to_thread(_dashboard_event_visible, user, msg.get("data", {})):
                     continue
                 event_type = msg.get("event", "message")
                 data = json.dumps(msg.get("data", {}))
