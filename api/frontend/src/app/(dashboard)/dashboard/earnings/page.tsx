@@ -293,10 +293,12 @@ export default function EarningsPage() {
         <div className="flex items-center gap-3 rounded-xl border border-emerald/30 bg-emerald/10 px-4 py-3">
           <Gift className="h-5 w-5 shrink-0 text-emerald" />
           <div className="text-sm">
-            <span className="font-semibold text-emerald">0% platform fee active.</span>{" "}
+            <span className="font-semibold text-emerald">{t("dash.earnings.intro_active")}</span>{" "}
             <span className="text-text-secondary">
-              You keep 100% of your earnings for {introFee.days_remaining} more{" "}
-              {introFee.days_remaining === 1 ? "day" : "days"} (new-provider intro).
+              {t(
+                introFee.days_remaining === 1 ? "dash.earnings.intro_left_one" : "dash.earnings.intro_left",
+                { days: introFee.days_remaining },
+              )}
             </span>
           </div>
         </div>

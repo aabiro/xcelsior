@@ -132,8 +132,7 @@ def _hardcoded_ladder() -> dict[str, dict[str, str]]:
     block = text[start : start + 6000]
     found = {}
     for m in re.finditer(
-        r'key: "(\w+)".*?threshold: (\d+).*?searchBoost: "([^"]+)"'
-        r'.*?pricingPremium: "([^"]+)".*?platformFee: "([^"]+)"',
+        r'key: "(\w+)".*?threshold: (\d+).*?searchBoost: "([^"]+)".*?pricingPremium: "([^"]+)"',
         block,
         re.DOTALL,
     ):
@@ -141,7 +140,6 @@ def _hardcoded_ladder() -> dict[str, dict[str, str]]:
             "threshold": m.group(2),
             "search_boost": m.group(3),
             "pricing_premium_pct": m.group(4),
-            "platform_commission": m.group(5),
         }
     return found
 
@@ -160,6 +158,10 @@ def test_the_hardcoded_reputation_ladder_still_matches_the_server():
     Two hand-maintained copies of a number that determines payouts is a drift
     that costs money rather than a cosmetic one.
 
+    A reputation tier no longer sets the platform fee: the host ladder does
+    (`hosts/ladder.py`), so the page stopped advertising a fee per reputation
+    tier, and this guard checks that it does not start again.
+
     The deeper fix is for the page to read `/api/trust-tiers` and keep only its
     presentation locally. This guard is the cheap half: it fails the day the
     numbers part company, rather than the day a provider queries their invoice.
@@ -168,6 +170,10 @@ def test_the_hardcoded_reputation_ladder_still_matches_the_server():
     hardcoded = _hardcoded_ladder()
 
     assert hardcoded, "could not parse `TIERS` from the reputation page; re-point this guard"
+    assert "platformFee" not in REPUTATION_PAGE.read_text(encoding="utf-8"), (
+        "the reputation page advertises a platform fee per reputation tier, but the "
+        "host ladder decides the fee; a provider would read the wrong number"
+    )
     assert set(hardcoded) == set(
         served
     ), f"the page's ladder lists {sorted(hardcoded)} and the server serves {sorted(served)}"
@@ -183,14 +189,6 @@ def test_the_hardcoded_reputation_ladder_still_matches_the_server():
         ), (
             f"{tier}: page advertises a {local['pricing_premium_pct']} price "
             f"premium, server applies {float(remote['pricing_premium_pct']) * 100:.0f}%"
-        )
-        assert float(local["platform_commission"].rstrip("%")) == round(
-            float(remote["platform_commission"]) * 100
-        ), (
-            f"{tier}: page advertises a {local['platform_commission']} platform "
-            f"fee, server charges "
-            f"{float(remote['platform_commission']) * 100:.0f}%. A provider "
-            "decides whether to chase this tier on that number."
         )
         assert float(local["search_boost"].rstrip("\u00d7x")) == float(remote["search_boost"]), (
             f"{tier}: page says {local['search_boost']} search boost, server "

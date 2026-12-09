@@ -12,7 +12,14 @@ Each value is read from the one file that decides it, so a copy cannot drift:
   ``VERIFICATION_CHECKS`` in ``hosts/verification.py``;
 - the founding cohort ("the first 25 outside hosts"): ``FOUNDING_COHORT_SIZE``
   here, the one place it is decided. ``core/badges.py`` awards the founding
-  badge from it.
+  badge from it;
+- what a host keeps ("85% to start, up to 90% as you climb, 100% in your
+  first 90 days"): the default platform cut (``_DEFAULT_CUT`` in
+  ``billing/provider_settlement.py``), the ladder's tier cuts
+  (``TIER_CUT_BPS`` in ``hosts/ladder.py``) and the new provider's 0% window
+  (``PROVIDER_INTRO_FEE_DAYS`` in ``workers/scheduler.py``). These are the
+  defaults the code ships with; a deployment that overrides one by its
+  environment variable should regenerate the copy.
 
 Code reads these functions. Text that is served (``llms.txt``) holds
 placeholders such as ``{mcpToolCount}`` and is rendered when it is read. Files
@@ -28,6 +35,7 @@ To fill the placeholders in a document by hand (a launch draft, a deck)::
 
 from __future__ import annotations
 
+import ast
 import json
 import re
 import sys
@@ -44,6 +52,9 @@ MCP_SERVER_PACKAGE = ROOT / "api" / "mcp" / "package.json"
 MCP_CLI_PACKAGE = ROOT / "api" / "mcp-cli" / "package.json"
 INSTALLER = ROOT / "api" / "scripts" / "install.sh"
 VERIFICATION = ROOT / "hosts" / "verification.py"
+SETTLEMENT = ROOT / "billing" / "provider_settlement.py"
+LADDER = ROOT / "hosts" / "ladder.py"
+SCHEDULER = ROOT / "workers" / "scheduler.py"
 
 #: How many outside host accounts make the founding cohort: the first this many
 #: admitted, by admission time, with Xcelsior's own accounts left out (plan
@@ -81,8 +92,6 @@ def verification_check_count() -> int:
     Read from the source rather than imported: the module imports the host
     metadata layer, which a build that only wants a number should not need.
     """
-    import ast
-
     tree = ast.parse(VERIFICATION.read_text(encoding="utf-8"))
     for node in tree.body:
         if (
@@ -97,6 +106,61 @@ def verification_check_count() -> int:
 def founding_cohort_size() -> int:
     """Outside host accounts in the founding cohort."""
     return FOUNDING_COHORT_SIZE
+
+
+def _assigned(path: Path, name: str) -> ast.expr:
+    """The expression a module assigns to ``name`` at its top level, read without importing it."""
+    for node in ast.parse(path.read_text(encoding="utf-8")).body:
+        if isinstance(node, ast.Assign) and any(
+            isinstance(t, ast.Name) and t.id == name for t in node.targets
+        ):
+            return node.value
+    raise RuntimeError(f"{path} no longer assigns {name}")
+
+
+def _keep_pct(cut_bps: int) -> int | float:
+    keep = (10_000 - cut_bps) / 100
+    return int(keep) if keep == int(keep) else keep
+
+
+@lru_cache(maxsize=None)
+def _ladder_cuts_bps() -> tuple[int, int]:
+    """The default platform cut and the lowest any ladder tier pays, in basis points.
+
+    Read from the source: the generator runs with ``core`` alone on its path.
+    A tier never pays more than the base cut (``ladder.cut_bps_for``).
+    """
+    from decimal import Decimal
+
+    base = int(Decimal(ast.literal_eval(_assigned(SETTLEMENT, "_DEFAULT_CUT"))) * 10_000)
+    tiers = ast.literal_eval(_assigned(LADDER, "TIER_CUT_BPS"))
+    return base, min([base, *tiers.values()])
+
+
+def keep_start_pct() -> int | float:
+    """What a host keeps of a charge at the first ladder tier (operator): 85."""
+    return _keep_pct(_ladder_cuts_bps()[0])
+
+
+def keep_top_pct() -> int | float:
+    """What a host keeps of a charge at the top of the ladder: 90."""
+    return _keep_pct(_ladder_cuts_bps()[1])
+
+
+@lru_cache(maxsize=None)
+def intro_fee_days() -> int:
+    """Days of the new provider's 0% platform-fee window: the default of
+    ``int(os.environ.get("XCELSIOR_PROVIDER_INTRO_FEE_DAYS", "90"))``."""
+    value = _assigned(SCHEDULER, "PROVIDER_INTRO_FEE_DAYS")
+    for node in ast.walk(value):
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "get"
+            and len(node.args) == 2
+        ):
+            return int(ast.literal_eval(node.args[1]))
+    raise RuntimeError(f"{SCHEDULER} no longer reads PROVIDER_INTRO_FEE_DAYS with a default")
 
 
 @lru_cache(maxsize=None)
@@ -146,6 +210,9 @@ PLACEHOLDERS: dict[str, Callable[[], object]] = {
     "{apiVersion}": api_version,
     "{verificationCheckCount}": verification_check_count,
     "{foundingCohortSize}": founding_cohort_size,
+    "{keepStartPct}": keep_start_pct,
+    "{keepTopPct}": keep_top_pct,
+    "{introFeeDays}": intro_fee_days,
 }
 
 _PLACEHOLDER = re.compile(r"\{[A-Za-z]+\}")
@@ -170,6 +237,9 @@ def frontend_facts() -> dict:
         "verificationCheckCount": verification_check_count(),
         "wizardPackage": wizard_package(),
         "foundingCohortSize": founding_cohort_size(),
+        "keepStartPct": keep_start_pct(),
+        "keepTopPct": keep_top_pct(),
+        "introFeeDays": intro_fee_days(),
     }
 
 
