@@ -1480,13 +1480,179 @@ class UserStore:
             return dict(row) if row else None
 
     @staticmethod
+    def get_user_by_username(handle: str) -> dict | None:
+        """The account holding *handle* (canonical form) now, not a held old one."""
+        if not handle:
+            return None
+        with auth_connection() as conn:
+            row = conn.execute("SELECT * FROM users WHERE username = %s", (handle,)).fetchone()
+            return dict(row) if row else None
+
+    @staticmethod
+    def get_username(user_id: str) -> str | None:
+        """The account's handle, or None while it has not claimed one."""
+        if not user_id:
+            return None
+        with auth_connection() as conn:
+            row = conn.execute(
+                "SELECT username FROM users WHERE user_id = %s", (user_id,)
+            ).fetchone()
+        return (row or {}).get("username") or None
+
+    @staticmethod
+    def check_username(raw: str, user_id: str | None = None) -> dict:
+        """``usernames.check`` for *raw*, as seen by *user_id* when signed in."""
+        import usernames
+
+        with auth_connection() as conn:
+            current = changed_at = None
+            if user_id:
+                row = conn.execute(
+                    "SELECT username, username_changed_at FROM users WHERE user_id = %s",
+                    (user_id,),
+                ).fetchone()
+                if row:
+                    current, changed_at = row["username"], row["username_changed_at"]
+            with conn.cursor() as cur:
+                return usernames.check(
+                    cur, raw, user_id=user_id, current=current, changed_at=changed_at
+                )
+
+    @staticmethod
+    def username_taken(handle: str) -> bool:
+        """Whether *handle* is in use or held for someone (``usernames.taken``)."""
+        import usernames
+
+        with auth_connection() as conn, conn.cursor() as cur:
+            return usernames.taken(cur, handle)
+
+    @staticmethod
+    def set_username(user_id: str, raw: str) -> dict:
+        """Set or change the account's handle, in one transaction.
+
+        The only writer of ``users.username`` after sign-up (``update_user``
+        does not accept it). A rename is refused while the last one is cooling
+        down; a first claim is not a rename. The handle given up is held for
+        its old owner for ``HANDLE_HOLD_DAYS``, and taking back one's own held
+        handle ends that hold. The unique index decides a race between two
+        people claiming the same handle: the loser gets ``taken``.
+
+        Returns ``{username, previous, username_changed_at, can_rename_at}``.
+        Raises ``usernames.UsernameRefused`` and ``LookupError`` (no account).
+        """
+        import psycopg
+        import usernames
+
+        handle = usernames.canonical(raw)
+        reason = usernames.problem(handle)
+        if reason:
+            raise usernames.UsernameRefused(reason)
+        try:
+            with auth_connection() as conn:
+                row = conn.execute(
+                    "SELECT username, username_changed_at FROM users "
+                    "WHERE user_id = %s FOR UPDATE",
+                    (user_id,),
+                ).fetchone()
+                if not row:
+                    raise LookupError(user_id)
+                current, changed_at = row["username"], row["username_changed_at"]
+                if current == handle:
+                    return {
+                        "username": handle,
+                        "previous": current,
+                        "username_changed_at": changed_at,
+                        "can_rename_at": usernames.can_rename_at(current, changed_at),
+                    }
+                if current:
+                    wait = usernames.can_rename_at(current, changed_at)
+                    if wait is not None:
+                        raise usernames.UsernameRefused("cooldown", can_rename_at=wait)
+                with conn.cursor() as cur:
+                    if usernames.taken(cur, handle, for_user_id=user_id):
+                        raise usernames.UsernameRefused("taken")
+                if current:
+                    # A hold that already ran out belongs to nobody, so it is
+                    # replaced; a live one can only be this account's own.
+                    conn.execute(
+                        """
+                        INSERT INTO username_history (username, user_id, released_at, held_until)
+                        VALUES (%(old)s, %(u)s, now(), now() + make_interval(days => %(days)s))
+                        ON CONFLICT (username) DO UPDATE
+                           SET user_id = EXCLUDED.user_id,
+                               released_at = EXCLUDED.released_at,
+                               held_until = EXCLUDED.held_until
+                         WHERE username_history.user_id = EXCLUDED.user_id
+                            OR username_history.held_until <= now()
+                        """,
+                        {"old": current, "u": user_id, "days": usernames.HANDLE_HOLD_DAYS},
+                    )
+                conn.execute(
+                    "DELETE FROM username_history "
+                    "WHERE username = %s AND (user_id = %s OR held_until <= now())",
+                    (handle, user_id),
+                )
+                updated = conn.execute(
+                    """
+                    UPDATE users
+                       SET username = %s,
+                           username_changed_at = CASE
+                               WHEN username IS NULL THEN username_changed_at
+                               ELSE now()
+                           END
+                     WHERE user_id = %s
+                     RETURNING username_changed_at
+                    """,
+                    (handle, user_id),
+                ).fetchone()
+        except psycopg.errors.UniqueViolation as exc:
+            raise usernames.UsernameRefused("taken") from exc
+        new_changed_at = (updated or {}).get("username_changed_at")
+        return {
+            "username": handle,
+            "previous": current,
+            "username_changed_at": new_changed_at,
+            "can_rename_at": usernames.can_rename_at(handle, new_changed_at),
+        }
+
+    @staticmethod
+    def touch_last_seen(user_id: str) -> bool:
+        """Record that the account was seen now, at most once a minute.
+
+        The guard is in the statement, so two workers racing write once, and
+        ``SKIP LOCKED`` means a request never waits behind a row another
+        transaction holds (a rename, a profile save). Skipped inside a composed
+        auth transaction, whose rollback it must not be able to cause.
+        """
+        if not user_id or _auth_transaction_connection.get() is not None:
+            return False
+        with auth_connection() as conn:
+            cur = conn.execute(
+                """
+                UPDATE users SET last_seen_at = now()
+                 WHERE user_id = (
+                        SELECT user_id FROM users
+                         WHERE user_id = %s
+                           AND (last_seen_at IS NULL
+                                OR last_seen_at < now() - interval '60 seconds')
+                           FOR UPDATE SKIP LOCKED
+                       )
+                """,
+                (user_id,),
+            )
+            return bool(cur.rowcount)
+
+    @staticmethod
     def create_user(user: dict) -> None:
+        """Insert an account. ``username`` must already be canonical and valid
+        (``usernames.problem``); a taken one fails on ``uq_users_username``."""
         with auth_connection() as conn:
             conn.execute(
                 """
                 INSERT INTO users (email, user_id, name, password_hash, salt, role, is_admin,
-                    customer_id, provider_id, country, province, oauth_provider, team_id, created_at)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    customer_id, provider_id, country, province, oauth_provider, team_id, created_at,
+                    username)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             """,
                 (
                     user["email"],
@@ -1503,6 +1669,7 @@ class UserStore:
                     user.get("oauth_provider"),
                     user.get("team_id"),
                     user.get("created_at", time.time()),
+                    user.get("username") or None,
                 ),
             )
 

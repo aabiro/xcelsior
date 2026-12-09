@@ -23,7 +23,9 @@ chosen so that two different strings can never look like the same person:
 from __future__ import annotations
 
 import re
+import secrets
 import unicodedata
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 MIN_LENGTH = 3
@@ -174,19 +176,147 @@ def problem(handle: str) -> str | None:
     return None
 
 
+def _stem(source: str) -> str:
+    """*source* folded toward the handle alphabet, with no length or word check."""
+    text = unicodedata.normalize("NFKD", str(source or "")).split("@")[0]
+    text = text.encode("ascii", "ignore").decode().lower()
+    text = re.sub(r"[^a-z0-9_-]+", "-", text)
+    return _SEPARATOR_RUNS.sub("-", text).strip("-_")[:MAX_LENGTH].strip("-_")
+
+
 def suggestion_base(*sources: str) -> str:
     """A valid starting point for suggestions from a name, an email or a provider login.
 
     Returns an empty string when nothing usable survives.
     """
     for source in sources:
-        text = unicodedata.normalize("NFKD", str(source or "")).split("@")[0]
-        text = text.encode("ascii", "ignore").decode().lower()
-        text = re.sub(r"[^a-z0-9_-]+", "-", text)
-        text = _SEPARATOR_RUNS.sub("-", text).strip("-_")[:MAX_LENGTH].strip("-_")
+        text = _stem(source)
         if len(text) >= MIN_LENGTH and USERNAME_RE.fullmatch(text) and text not in RESERVED:
             return text
     return ""
+
+
+#: Words a suggestion may end in. Short, neutral, and none of them reads as
+#: staff or the platform.
+SUGGESTION_WORDS = ("gpu", "dev", "ai", "labs", "hq", "run")
+
+#: How many suggestions a check offers at most.
+MAX_SUGGESTIONS = 3
+
+
+class UsernameRefused(Exception):
+    """A handle that cannot be set, with the reason key the clients translate.
+
+    ``reason`` is one of ``length``, ``characters``, ``reserved``, ``taken`` or
+    ``cooldown``. ``can_rename_at`` is set for ``cooldown``.
+    """
+
+    def __init__(self, reason: str, *, can_rename_at: datetime | None = None):
+        super().__init__(reason)
+        self.reason = reason
+        self.can_rename_at = can_rename_at
+
+
+def can_rename_at(
+    username: str | None, changed_at: datetime | None, *, now: datetime | None = None
+) -> datetime | None:
+    """When the holder of *username* may change it again, or None for now.
+
+    Only a rename starts the cooldown: ``username_changed_at`` stays empty after
+    a first claim, so a person who picked a handle at sign-up can still change
+    it once.
+    """
+    if not username or changed_at is None:
+        return None
+    when = changed_at + timedelta(days=RENAME_COOLDOWN_DAYS)
+    return when if when > (now or datetime.now(UTC)) else None
+
+
+def _candidates(stem: str) -> list[str]:
+    """Handles built from *stem*: itself, then word and number endings."""
+    out: list[str] = []
+
+    def add(suffix: str) -> None:
+        head = stem[: MAX_LENGTH - len(suffix)].rstrip("-_")
+        candidate = f"{head}{suffix}"
+        if head and candidate not in out and problem(candidate) is None:
+            out.append(candidate)
+
+    add("")
+    for word in SUGGESTION_WORDS:
+        add(f"-{word}")
+    for digits in (2, 2, 3, 3, 4):
+        add(str(10 ** (digits - 1) + secrets.randbelow(9 * 10 ** (digits - 1))))
+    return out
+
+
+def suggestions(
+    cur: Any,
+    *sources: str,
+    for_user_id: str | None = None,
+    exclude: str = "",
+    limit: int = MAX_SUGGESTIONS,
+) -> list[str]:
+    """Up to *limit* handles built from the first usable source that nobody holds.
+
+    A source folded to a reserved word gives none: ``admin-dev`` is not a
+    suggestion the platform should make. *exclude* is the handle just refused.
+    """
+    stem = ""
+    for source in sources:
+        stem = _stem(source)
+        if stem:
+            break
+    if not stem or stem in RESERVED:
+        return []
+    candidates = [c for c in _candidates(stem) if c != exclude]
+    if not candidates:
+        return []
+    cur.execute(
+        """
+        SELECT username FROM users
+         WHERE username = ANY(%(c)s) AND user_id IS DISTINCT FROM %(u)s
+        UNION
+        SELECT username FROM username_history
+         WHERE username = ANY(%(c)s) AND held_until > now()
+           AND user_id IS DISTINCT FROM %(u)s
+        """,
+        {"c": candidates, "u": for_user_id},
+    )
+    held = {(row["username"] if isinstance(row, dict) else row[0]) for row in cur.fetchall()}
+    return [c for c in candidates if c not in held][: max(0, limit)]
+
+
+def check(
+    cur: Any,
+    raw: str,
+    *,
+    user_id: str | None = None,
+    current: str | None = None,
+    changed_at: datetime | None = None,
+) -> dict:
+    """Whether *raw* can be claimed, by *user_id* when the caller is signed in.
+
+    Answers ``{available, canonical, reason, suggestions}``. A signed-in caller's
+    own handle, and a handle they gave up that is still held for them, count as
+    available to them, except while a rename is cooling down.
+    """
+    handle = canonical(raw)
+    reason = problem(handle)
+    if reason is None and taken(cur, handle, for_user_id=user_id):
+        reason = "taken"
+    if reason is None and current and handle != current:
+        if can_rename_at(current, changed_at) is not None:
+            reason = "cooldown"
+    offer: list[str] = []
+    if reason in ("length", "characters", "taken"):
+        offer = suggestions(cur, raw, for_user_id=user_id, exclude=handle)
+    return {
+        "available": reason is None,
+        "canonical": handle,
+        "reason": reason,
+        "suggestions": offer,
+    }
 
 
 def taken(cur: Any, handle: str, *, for_user_id: str | None = None) -> bool:

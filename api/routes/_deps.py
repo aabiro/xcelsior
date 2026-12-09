@@ -83,6 +83,25 @@ _AUTH_RATE_STATE_NAMESPACE = os.environ.get(
     "runtime.auth_rate_limit",
 )
 
+#: Password attempts one account accepts per window, from any number of
+#: addresses, before every attempt is refused (see `_take_login_attempt`).
+_LOGIN_ACCOUNT_ATTEMPTS = int(os.environ.get("XCELSIOR_LOGIN_ACCOUNT_ATTEMPTS", "10"))
+_LOGIN_ACCOUNT_WINDOW_SEC = int(os.environ.get("XCELSIOR_LOGIN_ACCOUNT_WINDOW_SEC", "900"))
+#: Per-process fallback only, like `_AUTH_RATE_BUCKETS`.
+_LOGIN_ACCOUNT_BUCKETS: dict[str, deque] = defaultdict(deque)
+_LOGIN_ACCOUNT_LOCK = _threading.Lock()
+_LOGIN_ACCOUNT_STATE_NAMESPACE = os.environ.get(
+    "XCELSIOR_LOGIN_ACCOUNT_STATE_NAMESPACE",
+    "runtime.login_account_rate_limit",
+)
+
+#: `users.last_seen_at` is written at most this often per account.
+_PRESENCE_INTERVAL_SEC = 60.0
+#: When this worker last wrote presence for an account (monotonic seconds).
+_PRESENCE_WRITTEN: dict[str, float] = {}
+_PRESENCE_LOCK = _threading.Lock()
+_PRESENCE_MAX_TRACKED = 50_000
+
 _BILLING_PAYMENT_RATE_LIMIT_REQUESTS = int(
     os.environ.get("XCELSIOR_BILLING_PAYMENT_RATE_LIMIT_REQUESTS", "20")
 )
@@ -240,6 +259,10 @@ PUBLIC_PATHS = {
 PUBLIC_PATH_PREFIXES = (
     "/api/auth/",
     "/api/chat",
+    # Public profiles: a signed-out visitor reads `/@handle`. Every write
+    # under the prefix calls `_require_user_grant` itself, and every read
+    # answers not found for a private profile (routes/profiles.py).
+    "/api/profiles/",
     "/api/receipt-pages/",
     "/legacy/",
     "/oauth/",
@@ -548,6 +571,73 @@ def _check_auth_rate_limit(request: Request) -> None:
         )
     if not allowed:
         raise HTTPException(429, "Too many attempts. Please try again later.")
+
+
+def _take_login_attempt(user_id: str) -> bool:
+    """Count a password attempt against one account; False once it has had its share.
+
+    The IP limit alone lets a password list be spread over many addresses
+    against one known handle, and handles are public. This counts attempts
+    since the account's last successful sign-in (`_forget_login_attempts`
+    clears it), in the same shared state as the IP limit so every worker sees
+    one budget. The caller answers a refusal with the same generic error as a
+    wrong password: a distinct one would tell a stranger the account exists.
+    """
+    if not user_id or _LOGIN_ACCOUNT_ATTEMPTS <= 0:
+        return True
+    return _take_shared_rate_slot(
+        _LOGIN_ACCOUNT_STATE_NAMESPACE,
+        user_id,
+        time.time(),
+        limit=_LOGIN_ACCOUNT_ATTEMPTS,
+        window_sec=_LOGIN_ACCOUNT_WINDOW_SEC,
+        buckets=_LOGIN_ACCOUNT_BUCKETS,
+        lock=_LOGIN_ACCOUNT_LOCK,
+    )
+
+
+def _forget_login_attempts(user_id: str) -> None:
+    """A successful sign-in clears the account's attempt count."""
+    if not user_id:
+        return
+
+    def _drop(state: dict) -> tuple[dict, None]:
+        buckets = dict(state.get("buckets", {}) or {})
+        buckets.pop(user_id, None)
+        return {**state, "buckets": buckets}, None
+
+    _shared_state_update(_LOGIN_ACCOUNT_STATE_NAMESPACE, lambda: {"buckets": {}}, _drop)
+    with _LOGIN_ACCOUNT_LOCK:
+        _LOGIN_ACCOUNT_BUCKETS.pop(user_id, None)
+
+
+def _note_presence(user_id: str | None) -> None:
+    """Write `users.last_seen_at` for a signed-in person, at most once a minute.
+
+    Most requests do nothing: this worker remembers when it last wrote for the
+    account and skips until a minute has passed. The write itself is guarded
+    in SQL (`UserStore.touch_last_seen`), so several workers still write about
+    once a minute between them. Presence is a nicety, so nothing here may fail
+    the request that carried it.
+    """
+    if not user_id:
+        return
+    now = time.monotonic()
+    with _PRESENCE_LOCK:
+        last = _PRESENCE_WRITTEN.get(user_id)
+        if last is not None and now - last < _PRESENCE_INTERVAL_SEC:
+            return
+        if len(_PRESENCE_WRITTEN) >= _PRESENCE_MAX_TRACKED:
+            cutoff = now - _PRESENCE_INTERVAL_SEC
+            for key in [k for k, v in _PRESENCE_WRITTEN.items() if v < cutoff]:
+                del _PRESENCE_WRITTEN[key]
+            if len(_PRESENCE_WRITTEN) >= _PRESENCE_MAX_TRACKED:
+                _PRESENCE_WRITTEN.clear()
+        _PRESENCE_WRITTEN[user_id] = now
+    try:
+        UserStore.touch_last_seen(user_id)
+    except Exception as exc:
+        log.debug("presence write skipped for %s: %s", user_id, exc)
 
 
 def _check_host_enroll_rate_limit(host_id: str) -> None:
@@ -1523,6 +1613,10 @@ def _resolve_current_user(request: Request) -> dict | None:
             merged["session_token"] = oauth_user.get("session_token")
             merged["session_type"] = oauth_user.get("session_type", "browser")
             merged["audience"] = oauth_user.get("audience")
+            # Only a person at the keyboard counts as seen: a connector token,
+            # an agent key or a machine credential relays someone, it is not them.
+            if _is_interactive_human(merged):
+                _note_presence(merged.get("user_id"))
             return merged
 
     # Agent keys (MCP + Agent Skill). Checked before the JWT path because the
@@ -1553,6 +1647,7 @@ def _resolve_current_user(request: Request) -> dict | None:
         full_user = UserStore.get_user(session["email"])
         merged = _merge_auth_user(dict(session), full_user)
         merged["auth_type"] = "legacy_session"
+        _note_presence(merged.get("user_id"))
         return merged
     api_key = UserStore.get_api_key(token)
     if api_key:

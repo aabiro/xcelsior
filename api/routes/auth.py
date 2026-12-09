@@ -9,15 +9,17 @@ import re
 
 import env_config
 import secrets
+import threading
 import time
 import uuid
+from collections import defaultdict, deque
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Literal
 
 from fastapi import APIRouter, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from routes._deps import (
     AUTH_REQUIRED,
@@ -50,9 +52,13 @@ from routes._deps import (
     _set_auth_cookie as _deps_set_auth_cookie,
     _set_mfa_challenge_cookie,
     _set_session_cookies,
+    _forget_login_attempts,
+    _take_login_attempt,
+    _take_shared_rate_slot,
     broadcast_sse,
     log,
 )
+import usernames
 from scheduler import (
     API_TOKEN,
     alert,
@@ -265,6 +271,7 @@ def _build_auth_response(
             "customer_id": user.get("customer_id"),
             "provider_id": user.get("provider_id"),
             "team_id": user.get("team_id"),
+            "username": user.get("username") or None,
         }
         auth_user.update(_deps_team_context_for_user(auth_user))
         body["user"] = auth_user
@@ -424,14 +431,110 @@ class RegisterRequest(BaseModel):
     password: str = Field(..., min_length=8, max_length=128)
     name: str = Field("", max_length=64)
     role: str = Field("submitter", max_length=32)  # submitter | provider
+    # The public handle (core/usernames.py). The web form always sends one;
+    # API clients that predate handles may leave it out and claim one later.
+    username: str | None = Field(None, max_length=64)
 
 
 # ── Model: LoginRequest ──
 
 
 class LoginRequest(BaseModel):
-    email: str = Field(..., min_length=5, max_length=128)
+    """An email address or a username, and the password.
+
+    ``email`` is the field's old name and is still accepted for clients that
+    send it; ``identifier`` wins when both are present.
+    """
+
+    identifier: str = Field("", max_length=128)
+    email: str = Field("", max_length=128)
     password: str = Field(..., min_length=8, max_length=128)
+
+    @model_validator(mode="after")
+    def _one_identifier(self) -> "LoginRequest":
+        if not (self.identifier or self.email).strip():
+            raise ValueError("Enter your email or username")
+        return self
+
+    @property
+    def account(self) -> str:
+        return (self.identifier or self.email).strip()
+
+
+#: Every way a password sign-in can fail answers with this, so the answer says
+#: nothing about whether the email or username belongs to an account.
+_LOGIN_REFUSED = "Invalid email, username or password"
+
+#: A fixed salt for the hash run when no account matches, so an unknown
+#: identifier costs the same PBKDF2 work as a wrong password.
+_NO_ACCOUNT_SALT = "0" * 32
+
+
+def _is_email_identifier(identifier: str) -> bool:
+    """An ``@`` after the first character makes an email address; ``@kestrel`` is a handle."""
+    return "@" in str(identifier or "").strip()[1:]
+
+
+def _account_for_identifier(identifier: str) -> dict | None:
+    """The account an email address or a username names, or None.
+
+    An identifier with an ``@`` inside it is an email address; anything else
+    is a username, looked up in its canonical form. A held old handle does not
+    sign anyone in: it only redirects profile links.
+    """
+    value = str(identifier or "").strip()
+    if _is_email_identifier(value):
+        return UserStore.get_user(value.lower())
+    handle = usernames.canonical(value)
+    if usernames.problem(handle) is not None:
+        return None
+    return UserStore.get_user_by_username(handle)
+
+
+def _username_refusal(reason: str, *, can_rename_at: Any = None) -> HTTPException:
+    """The HTTP answer for a handle that cannot be used, carrying its reason key."""
+    messages = {
+        "length": (
+            f"A username is {usernames.MIN_LENGTH} to {usernames.MAX_LENGTH} characters long."
+        ),
+        "characters": "A username uses lower-case letters and digits, with single - or _ between.",
+        "reserved": "That username is reserved.",
+        "taken": "That username is taken.",
+        "cooldown": (
+            f"A username can be changed once every {usernames.RENAME_COOLDOWN_DAYS} days."
+        ),
+    }
+    status = 422 if reason in ("length", "characters", "reserved") else 409
+    error: dict[str, Any] = {
+        "code": f"username_{reason}",
+        "reason": reason,
+        "message": messages.get(reason, "That username cannot be used."),
+    }
+    if can_rename_at is not None:
+        error["can_rename_at"] = _iso(can_rename_at)
+    return HTTPException(status, {"error": error})
+
+
+#: The live availability check is typed into, so it gets a budget of its own
+#: rather than the ten-per-five-minutes sign-in budget.
+_USERNAME_CHECK_LIMIT = int(os.environ.get("XCELSIOR_USERNAME_CHECK_RATE_LIMIT", "60"))
+_USERNAME_CHECK_WINDOW_SEC = 60
+_USERNAME_CHECK_NAMESPACE = "runtime.username_check_rate_limit"
+#: Per-process fallback only, for when shared state is down.
+_USERNAME_CHECK_BUCKETS: dict[str, deque] = defaultdict(deque)
+_USERNAME_CHECK_LOCK = threading.Lock()
+
+#: Where an OAuth sign-up's provider login (GitHub ``login``, Hugging Face
+#: username) is kept in ``users.preferences`` until the account claims a handle.
+_USERNAME_SEED_KEY = "username_seed"
+
+
+def _username_suggestion(full_user: dict) -> str | None:
+    """A handle to prefill for an account without one: the provider login, else the name."""
+    if full_user.get("username"):
+        return None
+    seed = str(_parse_user_preferences(full_user).get(_USERNAME_SEED_KEY) or "")
+    return usernames.suggestion_base(seed, str(full_user.get("name") or "")) or None
 
 
 # ── Model: ProfileUpdateRequest ──
@@ -2645,6 +2748,12 @@ def api_auth_register(body: RegisterRequest, request: Request):
         raise HTTPException(403, "Platform admin access cannot be self-assigned")
     if requested_role not in VALID_ACCOUNT_ROLES:
         raise HTTPException(400, "Role must be submitter or provider")
+    handle: str | None = None
+    if body.username is not None and body.username.strip():
+        handle = usernames.canonical(body.username)
+        shape = usernames.problem(handle)
+        if shape:
+            raise _username_refusal(shape)
 
     # Check for existing accounts
     existing_user = None
@@ -2671,6 +2780,9 @@ def api_auth_register(body: RegisterRequest, request: Request):
             },
         )
 
+    if handle and UserStore.username_taken(handle):
+        raise _username_refusal("taken")
+
     password_hash, salt = _hash_password(body.password)
 
     user_id = f"user-{uuid.uuid4().hex[:12]}"
@@ -2695,13 +2807,22 @@ def api_auth_register(body: RegisterRequest, request: Request):
         "country": "",
         "province": "",
         "created_at": time.time(),
+        "username": handle,
     }
 
     from synthetic_accounts import signup_is_synthetic
 
     synthetic = signup_is_synthetic(request, email)
 
-    UserStore.create_user(user)
+    import psycopg
+
+    try:
+        UserStore.create_user(user)
+    except psycopg.errors.UniqueViolation as exc:
+        # Two sign-ups racing for one handle: the unique index picked a winner.
+        if handle and getattr(exc.diag, "constraint_name", "") == "uq_users_username":
+            raise _username_refusal("taken") from exc
+        raise
     # Set verification fields
     UserStore.update_user(
         email,
@@ -2853,18 +2974,29 @@ def api_auth_demo_credentials(request: Request):
 
 @router.post("/api/auth/login", tags=["Auth"])
 def api_auth_login(body: LoginRequest, request: Request):
-    """Authenticate with email and password.
+    """Authenticate with an email address or a username, and a password.
 
     Returns a Bearer token valid for 30 days.
     If MFA is enabled, returns mfa_required=True with a challenge_id instead.
+
+    An unknown identifier, a wrong password and an account that has had too
+    many attempts all answer the same 401 after the same PBKDF2 work, so the
+    answer does not say whether an account exists. Attempts are limited per
+    address (`_check_auth_rate_limit`) and per account (`_take_login_attempt`).
     """
     _check_auth_rate_limit(request)
-    email = body.email.strip().lower()
 
-    user = UserStore.get_user(email)
+    user = _account_for_identifier(body.account)
 
     if not user:
-        raise HTTPException(401, "Invalid email or password")
+        # The same shared-state write and the same hash as an existing account,
+        # so neither the answer nor its timing says that none matched.
+        _take_login_attempt(
+            "unknown:" + hashlib.sha256(body.account.lower().encode()).hexdigest()[:32]
+        )
+        _hash_password(body.password, _NO_ACCOUNT_SALT)
+        raise HTTPException(401, _LOGIN_REFUSED)
+    email = str(user["email"])
 
     # OAuth-only account — no password has been set yet
     if not user.get("password_hash") or not user.get("salt"):
@@ -2882,9 +3014,15 @@ def api_auth_login(body: LoginRequest, request: Request):
             },
         )
 
+    if not _take_login_attempt(str(user.get("user_id") or "")):
+        _hash_password(body.password, user["salt"])
+        log.warning("auth.login.account_limited user_id=%s", user.get("user_id"))
+        raise HTTPException(401, _LOGIN_REFUSED)
+
     password_hash, _ = _hash_password(body.password, user["salt"])
     if not hmac.compare_digest(password_hash, user["password_hash"]):
-        raise HTTPException(401, "Invalid email or password")
+        raise HTTPException(401, _LOGIN_REFUSED)
+    _forget_login_attempts(str(user.get("user_id") or ""))
 
     # Check email verification
     if not user.get("email_verified"):
@@ -3136,6 +3274,15 @@ def api_auth_oauth_callback(provider: str, request: Request):
     if provider != "facebook":
         facebook_subject = ""
 
+    # The handle the person already uses at the provider, offered back to them
+    # when they pick one here. Never applied: they choose in onboarding.
+    provider_login = ""
+    if provider == "github":
+        provider_login = str(profile.get("login") or "")
+    elif provider == "huggingface":
+        provider_login = str(profile.get("preferred_username") or "")
+    provider_login = provider_login.strip()[:64]
+
     if not email:
         return RedirectResponse("/dashboard?error=oauth_no_email")
 
@@ -3166,6 +3313,8 @@ def api_auth_oauth_callback(provider: str, request: Request):
         verified: dict[str, Any] = {"email_verified": 1}
         if facebook_subject:
             verified["oauth_subject"] = facebook_subject
+        if provider_login:
+            verified["preferences"] = {_USERNAME_SEED_KEY: provider_login}
         UserStore.update_user(email, verified)
     else:
         # Update name if it was empty
@@ -3179,9 +3328,12 @@ def api_auth_oauth_callback(provider: str, request: Request):
         # refused on the password door with "please verify your email" while
         # signing in fine through this one. The flag was not a stale cache of a
         # fact; it was a fact the system had just been told and discarded.
-        updates = {"oauth_provider": provider, "email_verified": 1}
+        updates: dict[str, Any] = {"oauth_provider": provider, "email_verified": 1}
         if facebook_subject:
             updates["oauth_subject"] = facebook_subject
+        prefs = _parse_user_preferences(user)
+        if provider_login and not user.get("username") and not prefs.get(_USERNAME_SEED_KEY):
+            updates["preferences"] = {**prefs, _USERNAME_SEED_KEY: provider_login}
         UserStore.update_user(email, updates)
 
     mfa_challenge_id = ""
@@ -3583,6 +3735,91 @@ def _filter_auth_identity(user: dict, identity: dict) -> dict:
     return filtered
 
 
+def _optional_person(request: Request) -> dict | None:
+    """The signed-in person on a public route, or None (never an error)."""
+    try:
+        user = _get_current_user(request)
+    except HTTPException:
+        return None
+    if not user or user.get("auth_type") in ("client_credentials", "master_token"):
+        return None
+    return user
+
+
+@router.get("/api/auth/username/check", tags=["Auth"])
+def api_auth_username_check(request: Request, u: str = Query("", max_length=64)):
+    """Whether a username can be claimed, and free alternatives when it cannot.
+
+    Public, for the sign-up form; rate-limited per address. Answers
+    ``{available, canonical, reason, suggestions}`` where ``reason`` is null or
+    one of ``length``, ``characters``, ``reserved``, ``taken``, ``cooldown``,
+    and ``suggestions`` holds up to three handles nobody holds. A signed-in
+    caller's own handle, and one they gave up that is still held for them,
+    count as available to them.
+    """
+    allowed = _take_shared_rate_slot(
+        _USERNAME_CHECK_NAMESPACE,
+        _deps_get_real_client_ip(request),
+        time.time(),
+        limit=_USERNAME_CHECK_LIMIT,
+        window_sec=_USERNAME_CHECK_WINDOW_SEC,
+        buckets=_USERNAME_CHECK_BUCKETS,
+        lock=_USERNAME_CHECK_LOCK,
+    )
+    if not allowed:
+        raise HTTPException(429, "Too many checks. Please wait a moment.")
+    person = _optional_person(request)
+    user_id = str(person.get("user_id") or "") if person else ""
+    result = UserStore.check_username(u, user_id or None)
+    return {
+        "available": bool(result["available"]),
+        "canonical": result["canonical"],
+        "reason": result["reason"],
+        "suggestions": list(result["suggestions"])[: usernames.MAX_SUGGESTIONS],
+    }
+
+
+class UsernameUpdateRequest(BaseModel):
+    username: str = Field(..., max_length=64)
+
+
+@router.put("/api/auth/me/username", tags=["Auth"])
+def api_auth_set_username(body: UsernameUpdateRequest, request: Request):
+    """Claim a username, or change it.
+
+    A change is allowed once every ``RENAME_COOLDOWN_DAYS`` days (a first claim
+    is not a change). The handle given up keeps resolving to this account for
+    ``HANDLE_HOLD_DAYS`` days and nobody else can take it; its old owner can
+    take it back. Answers ``{ok, username, previous, can_rename_at}``; a refused
+    handle answers 422 (shape) or 409 (``taken``, ``cooldown``) with the reason
+    key in ``error.reason``.
+    """
+    user = _require_user_grant(request)
+    try:
+        result = UserStore.set_username(str(user["user_id"]), body.username)
+    except usernames.UsernameRefused as refused:
+        raise _username_refusal(refused.reason, can_rename_at=refused.can_rename_at) from refused
+    except LookupError as exc:
+        raise HTTPException(404, "Account not found") from exc
+    if result["previous"] != result["username"]:
+        from routes._deps import append_user_audit_event
+
+        append_user_audit_event(
+            "user.username.changed",
+            "user",
+            str(user["user_id"]),
+            user,
+            data={"from": result["previous"], "to": result["username"]},
+        )
+    return {
+        "ok": True,
+        "username": result["username"],
+        "previous": result["previous"],
+        "username_changed_at": _iso(result["username_changed_at"]),
+        "can_rename_at": _iso(result["can_rename_at"]),
+    }
+
+
 @router.get("/api/auth/me", tags=["Auth"])
 def api_auth_me(request: Request):
     """Get the currently authenticated user's profile.
@@ -3639,6 +3876,14 @@ def api_auth_me(request: Request):
         "created_at": full_user.get("created_at", 0),
         "auth_type": user.get("auth_type", "legacy_session"),
         "session_type": user.get("session_type", "browser"),
+        # The public handle, when the change after this one is allowed (null:
+        # now), and a prefill for an account that has not claimed one yet.
+        "username": full_user.get("username") or None,
+        "username_changed_at": _iso(full_user.get("username_changed_at")),
+        "can_rename_at": _iso(
+            usernames.can_rename_at(full_user.get("username"), full_user.get("username_changed_at"))
+        ),
+        "username_suggestion": _username_suggestion(full_user),
     }
     from host_metadata import profile_missing_fields
 
@@ -4082,51 +4327,84 @@ def api_revoke_key(key_preview: str, request: Request):
 
 
 class PasswordResetRequest(BaseModel):
-    email: str
+    """An email address or a username. ``email`` is the field's old name."""
+
+    identifier: str = Field("", max_length=128)
+    email: str = Field("", max_length=128)
+
+    @property
+    def account(self) -> str:
+        return (self.identifier or self.email).strip()
+
+
+#: The one answer to every reset request, whether or not an account matched.
+_RESET_ANSWER = (
+    "If an account matches, we've sent password reset instructions to its email address."
+)
+
+
+def _reset_recipient(user: dict, identifier: str) -> str | None:
+    """Where a reset link for *user* may go: the account's own address, or nowhere.
+
+    Never an address taken from the request. A request by username reaches
+    only an address the account has verified, since a handle is public and the
+    address behind an unverified account was never shown to be its owner's. A
+    request that typed the address itself names the one it reaches.
+    """
+    address = str(user.get("email") or "").strip()
+    if not address:
+        return None
+    if user.get("email_verified"):
+        return address
+    if _is_email_identifier(identifier) and identifier.strip().lower() == address.lower():
+        return address
+    return None
 
 
 @router.post("/api/auth/password-reset", tags=["Auth"])
 def api_auth_password_reset(req: PasswordResetRequest, request: Request):
-    """Initiate a password reset. Sends email with reset link."""
+    """Start a password reset for an email address or a username.
+
+    Always answers the same, so it cannot be used to learn whether an account
+    exists. When one matches, the link is mailed to that account's address
+    (`_reset_recipient`), never to anything the request supplied.
+    """
     _check_auth_rate_limit(request)
     reset_token = None
-    user = UserStore.get_user(req.email)
-    if not user:
-        return {
-            "ok": False,
-            "account_exists": False,
-            "message": "No account found for this email address.",
-        }
-    reset_token = secrets.token_urlsafe(32)
-    UserStore.update_user(
-        req.email,
-        {
-            "reset_token": reset_token,
-            "reset_token_expires": time.time() + 3600,
-        },
-    )
-
-    # Send password reset email (best-effort)
-    if reset_token:
+    user = _account_for_identifier(req.account) if req.account else None
+    recipient = _reset_recipient(user, req.account) if user else None
+    if user and recipient:
+        reset_token = secrets.token_urlsafe(32)
+        UserStore.update_user(
+            str(user["email"]),
+            {
+                "reset_token": reset_token,
+                "reset_token_expires": time.time() + 3600,
+            },
+        )
         base_url = os.environ.get("XCELSIOR_BASE_URL", "https://xcelsior.ca")
         reset_url = f"{base_url}/reset-password?token={reset_token}"
-        _send_team_email(
-            to_email=req.email,
-            subject="Reset your Xcelsior password",
-            body_text=(
-                f"You requested a password reset for your Xcelsior account.\n\n"
-                f"Click the link below to set a new password. This link expires in 1 hour.\n\n"
-                f"{reset_url}\n\n"
-                f"If you didn't request this, you can safely ignore this email."
-            ),
-            cta_url=reset_url,
-            cta_label="Reset Password",
-        )
+        try:
+            _send_team_email(
+                to_email=recipient,
+                subject="Reset your Xcelsior password",
+                body_text=(
+                    f"You requested a password reset for your Xcelsior account.\n\n"
+                    f"Click the link below to set a new password. This link expires in 1 hour.\n\n"
+                    f"{reset_url}\n\n"
+                    f"If you didn't request this, you can safely ignore this email."
+                ),
+                cta_url=reset_url,
+                cta_label="Reset Password",
+            )
+        except Exception as exc:
+            # A failure here must not change the answer: that would tell the
+            # caller an account matched.
+            log.warning("password reset email failed for %s: %s", user.get("user_id"), exc)
 
     return {
         "ok": True,
-        "account_exists": True,
-        "message": "Password reset instructions have been sent to your email.",
+        "message": _RESET_ANSWER,
         "reset_token": reset_token if os.environ.get("XCELSIOR_ENV") == "test" else None,
     }
 

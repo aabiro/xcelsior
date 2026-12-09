@@ -2301,6 +2301,20 @@ def _issue_cached_access_token(
         if "email" in scopes and user.get("email"):
             claims["email"] = str(user["email"])
             claims["preferred_username"] = str(user["email"])
+        # The public handle is profile data: with that permission it is the
+        # name the person goes by here, and the email stays the fallback.
+        if "profile" in scopes:
+            handle = user.get("username")
+            if not handle:
+                try:
+                    handle = UserStore.get_username(subject)
+                except Exception:
+                    # An optional claim: the token is still right without it.
+                    logging.getLogger("xcelsior.oauth").warning(
+                        "preferred_username lookup failed for %s", subject
+                    )
+            if handle:
+                claims["preferred_username"] = str(handle)
         token = _sign_oauth_jwt(claims, token_type="at+jwt")
         payload.update(issued_at=issued_at, expires_at=issued_at + ttl, jti=claims["jti"])
     else:
