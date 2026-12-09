@@ -37,6 +37,9 @@ import "./profile.css";
 const HOSTING_PATH = "/dashboard/hosting";
 const CHECKS_URL = "https://docs.xcelsior.ca/hosts#admission-gating";
 const NO_MONTHS: { month: string; hours: number }[] = [];
+/** The partner board's backdrop: a facility's full spectrum under a vignette (Partner.dc.html). */
+const PARTNER_BACKDROP =
+  "radial-gradient(circle at 50% 45%, transparent 18%, #05080f 80%), conic-gradient(from 200deg at 30% 35%, #38dbff, #9b6dff, #ff8f8f, #fde68a, #34d399, #38dbff)";
 
 type SectionKey = "about" | "journey" | "gpus" | "badges" | "record" | "protection" | "reviews";
 
@@ -198,6 +201,7 @@ export default function ProfilePage({ initial }: { initial: PublicProfile }) {
   const openShare = useCallback(() => setSharing(true), []);
   const closeShare = useCallback(() => setSharing(false), []);
   const backdrop = BACKDROPS[profile.backdrop] ?? BACKDROPS.grid;
+  const backdropBg = partner ? PARTNER_BACKDROP : backdrop.bg;
   // A host's rack is on the page; the hero's Launch hands over to it (the pod section takes the event).
   const podOnPage = !!shown.host;
   const handle = shown.handle;
@@ -220,14 +224,10 @@ export default function ProfilePage({ initial }: { initial: PublicProfile }) {
   );
 
   return (
-    <div className={`profile-page${motion ? " is-motion" : ""}`} data-theme={theme}>
-      {partner ? null : (
-        <>
-          <div ref={backdropLayer} className="pf-layer pf-layer--backdrop" style={{ background: backdrop.bg } as CSSProperties} aria-hidden="true" />
-          <div ref={glowLayer1} className="pf-layer pf-layer--glow-1" aria-hidden="true" />
-          <div ref={glowLayer2} className="pf-layer pf-layer--glow-2" aria-hidden="true" />
-        </>
-      )}
+    <div className={`profile-page${motion ? " is-motion" : ""}${partner ? " is-partner" : ""}`} data-theme={theme}>
+      <div ref={backdropLayer} className="pf-layer pf-layer--backdrop" style={{ background: backdropBg } as CSSProperties} aria-hidden="true" />
+      <div ref={glowLayer1} className="pf-layer pf-layer--glow-1" aria-hidden="true" />
+      <div ref={glowLayer2} className="pf-layer pf-layer--glow-2" aria-hidden="true" />
 
       {isOwner ? (
         <div className="pf-top">
@@ -252,7 +252,10 @@ export default function ProfilePage({ initial }: { initial: PublicProfile }) {
       ) : null}
 
       {partner ? (
-        <PartnerProfile profile={shown} />
+        // The partner board sits in the same 1200px column as the member page.
+        <div className="pf-main">
+          <PartnerProfile profile={shown} />
+        </div>
       ) : (
         <div className="pf-main">
           {profile.host ? <WithMonths handle={profile.handle}>{hero}</WithMonths> : hero(NO_MONTHS)}

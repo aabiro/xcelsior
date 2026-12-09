@@ -43,6 +43,8 @@
   --pf-scrim: rgba(3, 5, 10, 0.72);
   --pf-switch-off: rgba(255, 255, 255, 0.16);
   --pf-backdrop-opacity: 0.6;
+  --pf-partner-backdrop-opacity: 0.5;
+  --pf-glow-partner: rgba(56, 219, 255, 0.1);
   --pf-glow-a: rgba(155, 109, 255, 0.16);
   --pf-glow-b: rgba(255, 191, 94, 0.1);
   --pf-glow-c: rgba(56, 219, 255, 0.14);
@@ -121,6 +123,8 @@
   --pf-scrim: rgba(15, 24, 48, 0.42);
   --pf-switch-off: rgba(16, 26, 48, 0.2);
   --pf-backdrop-opacity: 0.16;
+  --pf-partner-backdrop-opacity: 0.13;
+  --pf-glow-partner: rgba(34, 197, 235, 0.1);
   --pf-glow-a: rgba(139, 80, 245, 0.14);
   --pf-glow-b: rgba(236, 160, 60, 0.1);
   --pf-glow-c: rgba(34, 197, 235, 0.14);
@@ -161,7 +165,8 @@
   font-family: var(--font-geist-mono), "Geist Mono", ui-monospace, monospace;
 }
 
-.profile-page a {
+/* A bare link is cyan; any link with its own class (a reviewer's name, a button) keeps that class's colour. */
+:where(.profile-page) a {
   color: var(--pf-cyan);
 }
 
@@ -201,6 +206,22 @@
   background:
     radial-gradient(40% 50% at 25% 50%, var(--pf-glow-c), transparent 70%),
     radial-gradient(35% 45% at 80% 55%, var(--pf-glow-d), transparent 70%);
+}
+
+/* A partner's page (Partner.dc.html): the facility's own spectrum, a little fainter, and one glow. */
+.profile-page.is-partner .pf-layer--backdrop {
+  opacity: var(--pf-partner-backdrop-opacity);
+}
+
+.profile-page.is-partner .pf-layer--glow-1 {
+  height: 800px;
+  background:
+    radial-gradient(40% 50% at 30% 50%, var(--pf-glow-a), transparent 70%),
+    radial-gradient(35% 45% at 75% 40%, var(--pf-glow-partner), transparent 70%);
+}
+
+.profile-page.is-partner .pf-layer--glow-2 {
+  display: none;
 }
 
 /* ── frame of the page ────────────────────────────────────────────────── */
