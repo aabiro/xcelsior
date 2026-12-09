@@ -262,6 +262,7 @@ checkpoints/
 .continue/
 .cortex/
 .crush/
+.cursor/
 .factory/
 .goose/
 .iflow/
