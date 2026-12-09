@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { relativeAgo } from "@/features/profile/format";
 import type { Presence } from "@/lib/profile-api";
+import { numberLocale } from "@/features/profile/format";
 
 type T = (key: string, vars?: Record<string, string | number>) => string;
 
@@ -32,7 +33,7 @@ export function presenceText(t: T, presence: Presence, now: number): string | nu
 export function stampText(iso: string, locale: string, now: number): string {
   const at = new Date(iso);
   if (Number.isNaN(at.getTime())) return "";
-  const tag = locale === "fr" ? "fr-CA" : "en-CA";
+  const tag = numberLocale(locale);
   const sameDay = new Date(now).toDateString() === at.toDateString();
   return sameDay
     ? at.toLocaleTimeString(tag, { hour: "numeric", minute: "2-digit" })

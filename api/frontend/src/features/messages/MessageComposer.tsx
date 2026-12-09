@@ -9,6 +9,7 @@ import { useLocale } from "@/lib/locale";
 import { messagesApi, messagingErrorCode, messagingErrorMax } from "@/lib/messages-api";
 import "@/features/profile/record/pgx.css";
 import "./composer.css";
+import { numberLocale } from "@/features/profile/format";
 
 type T = (key: string, vars?: Record<string, string | number>) => string;
 type Phase = { kind: "draft" } | { kind: "sending" } | { kind: "sent"; conversationId: string };
@@ -21,7 +22,7 @@ export function composerErrorText(t: T, err: unknown, name: string, locale: stri
     case "body_length": {
       const max = messagingErrorMax(err);
       return max
-        ? t("messages.too_long", { max: max.toLocaleString(locale === "fr" ? "fr-CA" : "en-CA") })
+        ? t("messages.too_long", { max: max.toLocaleString(numberLocale(locale)) })
         : t("messages.too_long_plain");
     }
     case "rate_limited":

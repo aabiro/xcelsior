@@ -5,6 +5,7 @@
 import type { Badge, BadgeProgress, TierKey, TierRequirement } from "@/lib/profile-api";
 import { badgeVisual } from "@/features/profile/badge-catalog";
 import { agoKey, bpsToPct, fill, formatCount, formatPct, relativeAgo } from "@/features/profile/format";
+import { numberLocale } from "./format";
 
 export type Translate = (key: string, vars?: Record<string, string | number>) => string;
 
@@ -88,7 +89,7 @@ export function requirementsSentence(t: Translate, reqs: TierRequirement[], loca
   if (!reqs.length) return null;
   const list = reqs.map((r) => requirementText(t, r, locale)).join(", ");
   const sentence = tf(t, "profile.journey.requirements", { list });
-  return sentence.charAt(0).toLocaleUpperCase(locale === "fr" ? "fr-CA" : "en-CA") + sentence.slice(1);
+  return sentence.charAt(0).toLocaleUpperCase(numberLocale(locale)) + sentence.slice(1);
 }
 
 /**
