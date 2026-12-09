@@ -119,7 +119,9 @@ from psycopg import Connection
 # `provider_balance_adjustments`, the `balance` rail on `payout_splits`), which
 # the bg worker's payout cycle writes and the earnings routes read. A database
 # at 179 has no such tables and refuses a balance row.
-REQUIRED_MIN_REVISION = "180"
+# 185 gives every host its owning account; 186 adds `trusted_browsers`, which
+# every password sign-in reads. A database at 185 fails every sign-in.
+REQUIRED_MIN_REVISION = "186"
 REQUIRED_MAX_REVISION: str | None = None
 
 

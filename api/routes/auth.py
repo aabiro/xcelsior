@@ -4,6 +4,7 @@ import asyncio
 import base64
 import hashlib
 import hmac
+import json
 import os
 import re
 
@@ -52,12 +53,16 @@ from routes._deps import (
     _set_auth_cookie as _deps_set_auth_cookie,
     _set_mfa_challenge_cookie,
     _set_session_cookies,
+    _apply_browser_trust,
+    _presented_trusted_browser,
+    _trusted_browser_cookie_kwargs,
     _forget_login_attempts,
     _take_login_attempt,
     _take_shared_rate_slot,
     broadcast_sse,
     log,
 )
+import trusted_browsers
 import usernames
 from scheduler import (
     API_TOKEN,
@@ -449,6 +454,9 @@ class LoginRequest(BaseModel):
     identifier: str = Field("", max_length=128)
     email: str = Field("", max_length=128)
     password: str = Field(..., min_length=8, max_length=128)
+    #: "Trust this browser" on the sign-in page. Absent means not ticked, so a
+    #: client that never sends it never leaves a long-lived cookie behind.
+    trust_browser: bool = False
 
     @model_validator(mode="after")
     def _one_identifier(self) -> "LoginRequest":
@@ -2983,6 +2991,14 @@ def api_auth_login(body: LoginRequest, request: Request):
     many attempts all answer the same 401 after the same PBKDF2 work, so the
     answer does not say whether an account exists. Attempts are limited per
     address (`_check_auth_rate_limit`) and per account (`_take_login_attempt`).
+
+    A browser the person trusts (`trusted_browsers`, OWASP "device cookies")
+    is counted on its own instead: a failure carrying that account's
+    trusted-browser cookie counts against that browser, with the same limit
+    and window, and the account-wide count never refuses it. So a stranger
+    who uses up the account's attempts does not lock its owner out, and the
+    owner's success does not hand the stranger a fresh allowance. A cookie for
+    another account, or one that matches nothing, is no cookie.
     """
     _check_auth_rate_limit(request)
 
@@ -3014,15 +3030,24 @@ def api_auth_login(body: LoginRequest, request: Request):
             },
         )
 
-    if not _take_login_attempt(str(user.get("user_id") or "")):
+    user_id = str(user.get("user_id") or "")
+    trusted_id = trusted_browsers.recognise(_presented_trusted_browser(request), user_id)
+    attempt_key = f"browser:{trusted_id}" if trusted_id else user_id
+    if not _take_login_attempt(attempt_key):
         _hash_password(body.password, user["salt"])
-        log.warning("auth.login.account_limited user_id=%s", user.get("user_id"))
+        log.warning(
+            "auth.login.%s_limited user_id=%s",
+            "browser" if trusted_id else "account",
+            user_id,
+        )
         raise HTTPException(401, _LOGIN_REFUSED)
 
     password_hash, _ = _hash_password(body.password, user["salt"])
     if not hmac.compare_digest(password_hash, user["password_hash"]):
         raise HTTPException(401, _LOGIN_REFUSED)
-    _forget_login_attempts(str(user.get("user_id") or ""))
+    # Only the counter this attempt was charged to: a trusted browser's success
+    # leaves the account's count, and so a stranger's lockout, where it was.
+    _forget_login_attempts(attempt_key)
 
     # Check email verification
     if not user.get("email_verified"):
@@ -3062,6 +3087,8 @@ def api_auth_login(body: LoginRequest, request: Request):
                 "challenge_id": challenge_id,
                 "email": email,
                 "session_token": partial_token,
+                # Read by _complete_mfa_login, which finishes this sign-in.
+                "challenge_data": json.dumps({"trust_browser": body.trust_browser}),
                 "created_at": time.time(),
                 "expires_at": time.time() + 300,  # 5-minute window
             }
@@ -3093,11 +3120,14 @@ def api_auth_login(body: LoginRequest, request: Request):
     except Exception as e:
         log.debug("welcome notification (OAuth) failed: %s", e)
 
-    return _build_auth_response(token_bundle, user=user)
+    response = _build_auth_response(token_bundle, user=user)
+    return _apply_browser_trust(response, request, user_id, body.trust_browser)
 
 
 class SocialOAuthInitBody(BaseModel):
     redirect: str = "/dashboard"
+    #: The sign-in page's "Trust this browser" box, applied by the callback.
+    trust_browser: bool = False
 
 
 @router.get("/api/auth/oauth/providers", tags=["Auth"])
@@ -3129,12 +3159,14 @@ def api_auth_oauth_initiate(provider: str, body: SocialOAuthInitBody | None = No
 
     # Generate CSRF state token — stored in shared auth cache (Redis in prod).
     state = secrets.token_urlsafe(32)
-    redirect_path = _sanitize_oauth_redirect((body or SocialOAuthInitBody()).redirect)
+    init = body or SocialOAuthInitBody()
+    redirect_path = _sanitize_oauth_redirect(init.redirect)
     store_social_oauth_state(
         state,
         provider=provider,
         redirect_path=redirect_path,
         ttl=_OAUTH_STATE_TTL,
+        trust_browser=init.trust_browser,
     )
 
     redirect_uri = f"{_OAUTH_BASE_URL}/api/auth/oauth/{provider}/callback"
@@ -3349,6 +3381,10 @@ def api_auth_oauth_callback(provider: str, request: Request):
                 "challenge_id": mfa_challenge_id,
                 "email": email,
                 "session_token": secrets.token_urlsafe(48),
+                # Read by _complete_mfa_login, which finishes this sign-in.
+                "challenge_data": json.dumps(
+                    {"trust_browser": bool(state_data.get("trust_browser"))}
+                ),
                 "created_at": time.time(),
                 "expires_at": time.time() + 300,
             }
@@ -3390,6 +3426,9 @@ def api_auth_oauth_callback(provider: str, request: Request):
             )
         resp = RedirectResponse(redirect_path, status_code=302)
         _set_session_cookies(resp, token_bundle)
+        _apply_browser_trust(
+            resp, request, str(user.get("user_id") or ""), bool(state_data.get("trust_browser"))
+        )
     # Non-httpOnly cookie so login page JS can show "Last used" badge
     _base = os.environ.get("XCELSIOR_BASE_URL", "https://xcelsior.ca")
     _oauth_kw: dict = dict(
@@ -4466,7 +4505,20 @@ def api_auth_password_reset_confirm(req: PasswordResetConfirm, request: Request)
     # this, anyone who spent an account's attempts kept its owner out after
     # the reset too, until the window ran out.
     _forget_login_attempts(str(row["user_id"] or ""))
+    _keep_only_this_trusted_browser(request, str(row["user_id"] or ""))
     return {"ok": True, "message": "Password updated. Please log in again."}
+
+
+def _keep_only_this_trusted_browser(request: Request, user_id: str) -> int:
+    """After a new password, stop trusting every browser but the one that set it.
+
+    A browser trusted by whoever knew the old password must not keep its own
+    allowance of guesses once the password has changed.
+    """
+    if not user_id:
+        return 0
+    this_browser = trusted_browsers.recognise(_presented_trusted_browser(request), user_id)
+    return trusted_browsers.remove_all(user_id, except_id=this_browser)
 
 
 # ── Model: ChangePasswordRequest ──
@@ -4493,6 +4545,9 @@ def api_auth_change_password(request: Request, req: ChangePasswordRequest):
     salt = secrets.token_hex(16)
     new_hash, _ = _hash_password(req.new_password, salt)
     UserStore.update_user(user["email"], {"password_hash": new_hash, "salt": salt})
+    _keep_only_this_trusted_browser(
+        request, str(stored.get("user_id") or user.get("user_id") or "")
+    )
 
     return {"ok": True, "message": "Password changed successfully"}
 
@@ -4845,6 +4900,76 @@ def api_auth_revoke_session(token_prefix: str, request: Request):
             return {"ok": True, "message": "Session revoked"}
 
     raise HTTPException(404, "Session not found")
+
+
+def _require_trusted_browser_person(request: Request) -> dict:
+    """A person at a first-party session: refuses machines, API keys and connectors.
+
+    Which browsers may skip the account-wide sign-in limit is the person's
+    own call; no delegated credential lists or changes it.
+    """
+    from routes._deps import _is_interactive_human
+
+    user = _require_user_grant(request)
+    if not _is_interactive_human(user) or not user.get("user_id"):
+        raise HTTPException(
+            403,
+            {
+                "error": {
+                    "code": "person_required",
+                    "message": "Only the person signed in to Xcelsior can manage trusted browsers",
+                }
+            },
+        )
+    return user
+
+
+def _iso(value: Any) -> str | None:
+    return value.isoformat() if hasattr(value, "isoformat") else None
+
+
+@router.get("/api/auth/me/trusted-browsers", tags=["Auth"])
+def api_auth_list_trusted_browsers(request: Request):
+    """The browsers this account trusts, most recently used first."""
+    user = _require_trusted_browser_person(request)
+    user_id = str(user["user_id"])
+    this_browser = trusted_browsers.recognise(_presented_trusted_browser(request), user_id)
+    return {
+        "ok": True,
+        "browsers": [
+            {
+                "id": str(row["id"]),
+                "label": row.get("label") or "",
+                "created_at": _iso(row.get("created_at")),
+                "last_used_at": _iso(row.get("last_used_at")),
+                "current": str(row["id"]) == this_browser,
+            }
+            for row in trusted_browsers.list_for(user_id)
+        ],
+    }
+
+
+@router.delete("/api/auth/me/trusted-browsers/{browser_id}", tags=["Auth"])
+def api_auth_remove_trusted_browser(browser_id: str, request: Request, response: Response):
+    """Stop trusting one browser. Its next failed sign-in counts against the account."""
+    user = _require_trusted_browser_person(request)
+    user_id = str(user["user_id"])
+    this_browser = trusted_browsers.recognise(_presented_trusted_browser(request), user_id)
+    if not trusted_browsers.remove(user_id, browser_id):
+        raise HTTPException(404, "Trusted browser not found")
+    if this_browser and this_browser == browser_id:
+        response.delete_cookie(**_trusted_browser_cookie_kwargs())
+    return {"ok": True}
+
+
+@router.delete("/api/auth/me/trusted-browsers", tags=["Auth"])
+def api_auth_remove_all_trusted_browsers(request: Request, response: Response):
+    """Stop trusting every browser on the account, this one included."""
+    user = _require_trusted_browser_person(request)
+    removed = trusted_browsers.remove_all(str(user["user_id"]))
+    if _presented_trusted_browser(request):
+        response.delete_cookie(**_trusted_browser_cookie_kwargs())
+    return {"ok": True, "removed": removed}
 
 
 @router.get("/api/auth/me/data-export", tags=["Auth"])

@@ -113,6 +113,9 @@ IDENTITY_TABLES = frozenset(
         "dm_messages",
         "dm_read_state",
         "user_blocks",
+        # A browser its owner trusts (186): a sign-in credential, read on the
+        # login path to keep a stranger's failed guesses off that browser.
+        "trusted_browsers",
     }
 )
 

@@ -27,6 +27,14 @@
     "class": "internal",
     "notes": "first-party account and session management — login, password, email, profile, sessions; no P0-P7 journey changes someone's credentials"
   },
+  "DELETE /api/auth/me/trusted-browsers": {
+    "class": "internal",
+    "notes": "first-party account and session management: which browsers are trusted to skip the account-wide sign-in limit is the person's own call; no agent tool lists or changes it"
+  },
+  "DELETE /api/auth/me/trusted-browsers/{browser_id}": {
+    "class": "internal",
+    "notes": "first-party account and session management: which browsers are trusted to skip the account-wide sign-in limit is the person's own call; no agent tool lists or changes it"
+  },
   "DELETE /api/auth/mfa/all": {
     "class": "internal",
     "notes": "account security enrolment (TOTP, SMS, passkeys, backup codes); first-party dashboard only and never an agent capability"
@@ -398,6 +406,10 @@
   "GET /api/auth/me/data-export": {
     "class": "internal",
     "notes": "first-party account and session management — login, password, email, profile, sessions; no P0-P7 journey changes someone's credentials"
+  },
+  "GET /api/auth/me/trusted-browsers": {
+    "class": "internal",
+    "notes": "first-party account and session management: which browsers are trusted to skip the account-wide sign-in limit is the person's own call; no agent tool lists or changes it"
   },
   "GET /api/auth/mfa/methods": {
     "class": "internal",

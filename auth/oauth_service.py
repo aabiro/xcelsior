@@ -728,14 +728,20 @@ def store_social_oauth_state(
     provider: str,
     redirect_path: str = "/dashboard",
     ttl: int = SOCIAL_OAUTH_STATE_TTL_SEC,
+    trust_browser: bool = False,
 ) -> None:
-    """Persist CSRF state for social OAuth (GitHub/Google/HF) across API workers."""
+    """Persist CSRF state for social OAuth (GitHub/Google/HF) across API workers.
+
+    ``trust_browser`` is the sign-in page's "Trust this browser" box, carried
+    to the callback that finishes the sign-in.
+    """
     _cache_set_json(
         "social_oauth",
         state,
         {
             "provider": provider,
             "redirect_path": redirect_path,
+            "trust_browser": bool(trust_browser),
             "created_at": time.time(),
         },
         ttl,
@@ -756,7 +762,12 @@ def consume_social_oauth_state(
     if not provider:
         return None
     redirect_path = str(data.get("redirect_path") or "/dashboard").strip() or "/dashboard"
-    return {"provider": provider, "redirect_path": redirect_path, "created_at": created}
+    return {
+        "provider": provider,
+        "redirect_path": redirect_path,
+        "trust_browser": data.get("trust_browser") is True,
+        "created_at": created,
+    }
 
 
 def hash_token(token: str) -> str:
