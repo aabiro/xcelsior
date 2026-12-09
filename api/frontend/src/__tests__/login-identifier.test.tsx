@@ -1,0 +1,109 @@
+import React from "react";
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+
+const apiMocks = vi.hoisted(() => {
+  class ApiError extends Error {
+    constructor(
+      public status: number,
+      message: string,
+      public body?: unknown,
+    ) {
+      super(message);
+    }
+  }
+  return {
+    ApiError,
+    fetchOAuthProviders: vi.fn(() => Promise.resolve({ ok: true, providers: [] })),
+    getDemoCredentials: vi.fn(() => Promise.resolve(null)),
+    fetchPendingMfa: vi.fn(),
+    login: vi.fn(),
+    normalizeAuthRedirectPath: vi.fn(() => "/dashboard"),
+    oauthInitiate: vi.fn(),
+    passkeyAuthenticateComplete: vi.fn(),
+    passkeyAuthenticateOptions: vi.fn(),
+    resendVerification: vi.fn(),
+    sendMfaSms: vi.fn(),
+    verifyMfaLogin: vi.fn(),
+  };
+});
+
+const authMocks = vi.hoisted(() => ({
+  user: null,
+  loading: false,
+  login: vi.fn(() => Promise.resolve(true)),
+}));
+
+const translations: Record<string, string> = {
+  "auth.username.identifier_label": "Email or username",
+  "auth.username.identifier_placeholder": "you@example.com or your-handle",
+  "auth.username.login_failed": "That email, username or password isn't right.",
+  "auth.password": "Password",
+  "auth.login_button": "Sign In",
+  "auth.login_title": "Welcome back",
+};
+
+vi.mock("@/lib/api", () => apiMocks);
+vi.mock("@/lib/auth", () => ({ useAuth: () => authMocks }));
+vi.mock("@/lib/locale", () => ({
+  useLocale: () => ({ t: (key: string) => translations[key] ?? key, locale: "en" }),
+}));
+vi.mock("@/lib/sidebar-state", () => ({ resetSidebarState: vi.fn() }));
+vi.mock("posthog-js", () => ({ default: { capture: vi.fn(), captureException: vi.fn() } }));
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ replace: vi.fn(), push: vi.fn() }),
+  useSearchParams: () => new URLSearchParams(),
+}));
+vi.mock("next/link", () => ({
+  default: ({ children, href, ...rest }: React.AnchorHTMLAttributes<HTMLAnchorElement> & { href: string }) => (
+    <a href={href} {...rest}>
+      {children}
+    </a>
+  ),
+}));
+
+import LoginPage from "@/app/(marketing)/login/page";
+
+describe("LoginPage identifier", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    apiMocks.getDemoCredentials.mockResolvedValue(null);
+  });
+
+  it("asks for an email or a username in one field the browser fills as the username", () => {
+    render(<LoginPage />);
+    const field = screen.getByLabelText("Email or username");
+    expect(field).toHaveAttribute("autocomplete", "username");
+    expect(field).toHaveAttribute("type", "text");
+    // The synthetic monitor signs in through #email.
+    expect(field).toHaveAttribute("id", "email");
+  });
+
+  it("sends a username as the identifier", async () => {
+    apiMocks.login.mockResolvedValue({ ok: true });
+    const user = userEvent.setup({ delay: null });
+    render(<LoginPage />);
+    await user.type(screen.getByLabelText("Email or username"), "kestrel");
+    await user.type(screen.getByLabelText(/^Password/), "StrongPass123!");
+    await user.click(screen.getByRole("button", { name: "Sign In" }));
+    expect(apiMocks.login).toHaveBeenCalledWith("kestrel", "StrongPass123!");
+    expect(authMocks.login).toHaveBeenCalled();
+  });
+
+  it("answers a refused sign-in with one sentence that does not say which part was wrong", async () => {
+    apiMocks.login.mockRejectedValue(
+      new apiMocks.ApiError(401, "Invalid email, username or password", {
+        ok: false,
+        error: { code: "http_error", message: "Invalid email, username or password" },
+      }),
+    );
+    const user = userEvent.setup({ delay: null });
+    render(<LoginPage />);
+    await user.type(screen.getByLabelText("Email or username"), "someone@example.com");
+    await user.type(screen.getByLabelText(/^Password/), "WrongPass123!");
+    await user.click(screen.getByRole("button", { name: "Sign In" }));
+    expect(await screen.findByText("That email, username or password isn't right.")).toBeInTheDocument();
+    expect(apiMocks.login).toHaveBeenCalledWith("someone@example.com", "WrongPass123!");
+  });
+});

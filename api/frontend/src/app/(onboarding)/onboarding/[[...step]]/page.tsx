@@ -4,7 +4,9 @@ import { Suspense, useEffect } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { useAuth } from "@/lib/auth";
+import { useLocale } from "@/lib/locale";
 import { useTheme } from "@/lib/theme";
+import { UsernameClaimForm } from "@/components/profile/UsernameClaimForm";
 import { normalizeAuthRedirectPath } from "@/lib/api";
 import { AccountProfileForm } from "@/components/ui/province-selector";
 import { ProviderProfileForm } from "@/components/providers/seller-profile-card";
@@ -15,6 +17,7 @@ import { ArrowLeft, Check, MapPin, Moon, Sun, UserRound } from "lucide-react";
 
 function SetupFlow() {
   const { user, loading, refreshUser } = useAuth();
+  const { t } = useLocale();
   const { theme, toggleTheme } = useTheme();
   const router = useRouter(); const params = useParams<{ step?: string[] }>(); const search = useSearchParams();
   const requested = params.step?.[0] || "account";
@@ -102,7 +105,17 @@ function SetupFlow() {
               <h1 id="setup-title" className="text-2xl font-semibold tracking-tight sm:text-3xl">{titles[payout ? "provider" : step]}</h1>
               <p className="mt-2 text-sm leading-relaxed text-text-secondary">{subtitle}</p>
             </div>
-            {(step === "account" || step === "address") && !payout && <AccountProfileForm key={step} step={step}
+            {/* A new account picks its handle before anything else on this step. */}
+            {step === "account" && !payout && !user.username && <section aria-labelledby="onboarding-username" className="space-y-3">
+              <div>
+                <h2 id="onboarding-username" className="text-base font-semibold">{t("auth.username.onboarding_title")}</h2>
+                <p className="mt-1 text-sm leading-relaxed text-text-secondary">{t("auth.username.claim_desc")}</p>
+              </div>
+              <UsernameClaimForm inputId="onboarding-username-input" initial={user.username_suggestion ?? ""} autoFocus
+                submitLabel={t("auth.username.continue")} busyLabel={t("auth.username.saving")}
+                onClaimed={async () => { await refreshUser({ throwOnError: true }); }} />
+            </section>}
+            {(step === "address" || (step === "account" && Boolean(user.username))) && !payout && <AccountProfileForm key={step} step={step}
               onSaved={async () => {
                 if (step === "account") go("address");
                 else if (resumePayout) router.replace(`/onboarding/provider?redirect=${encodeURIComponent(target)}`);

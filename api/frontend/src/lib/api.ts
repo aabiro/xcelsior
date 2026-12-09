@@ -569,7 +569,50 @@ export type AuthUser = {
   billing_customer_id?: string;
   team_can_manage_billing?: boolean;
   team_can_write_instances?: boolean;
+  /** The public handle (`xcelsior.ca/@handle`), null until the account claims one. */
+  username?: string | null;
+  username_changed_at?: string | null;
+  /** When the next rename is allowed; null when it is allowed now. */
+  can_rename_at?: string | null;
+  /** A prefill for an account with no handle (provider login or name); null otherwise. */
+  username_suggestion?: string | null;
 };
+
+/** Why a handle cannot be used. The server decides; the client only translates. */
+export type UsernameReason = "length" | "characters" | "reserved" | "taken" | "cooldown";
+
+export interface UsernameCheck {
+  available: boolean;
+  canonical: string;
+  reason: UsernameReason | null;
+  /** Up to three handles nobody holds. */
+  suggestions: string[];
+}
+
+/** Public and rate-limited. Signed in, the caller's own handle reads as available. */
+export async function checkUsername(u: string, init: RequestInit = {}) {
+  return apiFetch<UsernameCheck>(`/api/auth/username/check?u=${encodeURIComponent(u)}`, init);
+}
+
+/** Claim or change the signed-in account's handle. Refusals carry `error.reason`. */
+export async function setUsername(username: string) {
+  return apiFetch<{
+    ok: boolean;
+    username: string;
+    previous: string | null;
+    username_changed_at: string | null;
+    can_rename_at: string | null;
+  }>("/api/auth/me/username", { method: "PUT", body: JSON.stringify({ username }) });
+}
+
+/** The reason key on a refused claim or sign-up, when the server gave one. */
+export function usernameRefusalReason(err: unknown): UsernameReason | null {
+  if (!(err instanceof ApiError)) return null;
+  const reason = (err.body as { error?: { reason?: unknown } } | undefined)?.error?.reason;
+  return reason === "length" || reason === "characters" || reason === "reserved" || reason === "taken" || reason === "cooldown"
+    ? reason
+    : null;
+}
 
 export async function fetchPendingMfa() {
   return apiFetch<{
@@ -580,7 +623,8 @@ export async function fetchPendingMfa() {
   }>("/api/auth/mfa/pending");
 }
 
-export async function login(email: string, password: string) {
+/** Sign in with an email address or a username (`identifier`) and a password. */
+export async function login(identifier: string, password: string) {
   return apiFetch<{
     ok: boolean;
     access_token?: string;
@@ -592,7 +636,7 @@ export async function login(email: string, password: string) {
     methods?: string[];
   }>("/api/auth/login", {
     method: "POST",
-    body: JSON.stringify({ email, password }),
+    body: JSON.stringify({ identifier: identifier.trim(), password }),
   });
 }
 
@@ -613,7 +657,7 @@ export async function getDemoCredentials(): Promise<{ email: string; password: s
   }
 }
 
-export async function register(email: string, password: string, name?: string) {
+export async function register(email: string, password: string, name?: string, username?: string) {
   return apiFetch<{
     ok: boolean;
     access_token?: string;
@@ -622,7 +666,7 @@ export async function register(email: string, password: string, name?: string) {
     user?: AuthUser;
   }>("/api/auth/register", {
     method: "POST",
-    body: JSON.stringify({ email, password, name }),
+    body: JSON.stringify({ email, password, name, username }),
   });
 }
 
@@ -2362,10 +2406,11 @@ export async function fetchPricingRates(params: {
 }
 
 // ── Password Reset ────────────────────────────────────────────────────
-export async function requestPasswordReset(email: string) {
-  return apiFetch<{ ok: boolean; message: string; account_exists?: boolean }>("/api/auth/password-reset", {
+/** Email address or username. The answer is the same whether or not an account matched. */
+export async function requestPasswordReset(identifier: string) {
+  return apiFetch<{ ok: boolean; message: string }>("/api/auth/password-reset", {
     method: "POST",
-    body: JSON.stringify({ email }),
+    body: JSON.stringify({ identifier: identifier.trim() }),
   });
 }
 
