@@ -3,8 +3,11 @@
 Covers:
 - _notify_provider_admission_failure throttle logic
 - Notification content (type, priority, reasons)
-- Edge cases: missing owner, missing email, unknown user
+- Edge cases: missing owner account, missing email, unknown user
 - Throttle expiry after 1 hour
+
+A host names its owning account in ``owner_user_id`` (migration 185); the
+notice goes to that account's email.
 """
 
 import os
@@ -22,6 +25,7 @@ from routes.agent import _notify_provider_admission_failure, _admission_notified
 
 
 def _create_test_user(email="provider@xcelsior.ca", user_id=None):
+    """Create a provider account and return its user_id, which a host names as its owner."""
     from db import UserStore
 
     if user_id is None:
@@ -46,7 +50,7 @@ class TestAdmissionNotification:
 
     def test_creates_notification_for_owner(self):
         email = _create_test_user()
-        host = {"host_id": "h-admit-1", "owner": email, "gpu_model": "RTX 4090"}
+        host = {"host_id": "h-admit-1", "owner_user_id": email, "gpu_model": "RTX 4090"}
         details = {"admitted": False, "rejection_reasons": ["CUDA version too old (11.8 < 12.0)"]}
 
         _notify_provider_admission_failure(host, details)
@@ -62,7 +66,7 @@ class TestAdmissionNotification:
 
     def test_throttle_within_1_hour(self):
         email = _create_test_user("throttle-provider@test.ca")
-        host = {"host_id": "h-throttle-admit", "owner": email, "gpu_model": "RTX 4090"}
+        host = {"host_id": "h-throttle-admit", "owner_user_id": email, "gpu_model": "RTX 4090"}
         details = {"admitted": False, "rejection_reasons": ["stale driver"]}
 
         _notify_provider_admission_failure(host, details)
@@ -89,7 +93,7 @@ class TestAdmissionNotification:
 
     def test_throttle_expires_after_1_hour(self):
         email = _create_test_user("expire-provider@test.ca")
-        host = {"host_id": "h-expire-admit", "owner": email, "gpu_model": "RTX 4090"}
+        host = {"host_id": "h-expire-admit", "owner_user_id": email, "gpu_model": "RTX 4090"}
         details = {"admitted": False, "rejection_reasons": ["old runtime"]}
 
         _notify_provider_admission_failure(host, details)
@@ -123,18 +127,22 @@ class TestAdmissionNotification:
         _notify_provider_admission_failure(host, details)
 
     def test_no_crash_on_empty_owner(self):
-        host = {"host_id": "h-empty-owner", "owner": "", "gpu_model": "RTX 4090"}
+        host = {"host_id": "h-empty-owner", "owner_user_id": "", "gpu_model": "RTX 4090"}
         details = {"admitted": False, "rejection_reasons": ["test"]}
         _notify_provider_admission_failure(host, details)
 
     def test_no_crash_on_unknown_user_id(self):
-        host = {"host_id": "h-unknown", "owner": "nonexistent@test.ca", "gpu_model": "RTX 4090"}
+        host = {
+            "host_id": "h-unknown",
+            "owner_user_id": "nonexistent@test.ca",
+            "gpu_model": "RTX 4090",
+        }
         details = {"admitted": False, "rejection_reasons": ["test"]}
         _notify_provider_admission_failure(host, details)
 
     def test_multiple_rejection_reasons_in_body(self):
         email = _create_test_user("multi-reason@test.ca")
-        host = {"host_id": "h-multi", "owner": email, "gpu_model": "A100"}
+        host = {"host_id": "h-multi", "owner_user_id": email, "gpu_model": "A100"}
         details = {
             "admitted": False,
             "rejection_reasons": ["CUDA too old", "runc unpatched", "toolkit outdated"],
@@ -157,7 +165,7 @@ class TestAdmissionNotification:
 
     def test_action_url_points_to_hosts(self):
         email = _create_test_user("action-url@test.ca")
-        host = {"host_id": "h-action", "owner": email, "gpu_model": "RTX 4090"}
+        host = {"host_id": "h-action", "owner_user_id": email, "gpu_model": "RTX 4090"}
         details = {"admitted": False, "rejection_reasons": ["test"]}
 
         _notify_provider_admission_failure(host, details)
@@ -173,7 +181,7 @@ class TestAdmissionNotification:
 
     def test_notification_data_has_host_id(self):
         email = _create_test_user("data-check@test.ca")
-        host = {"host_id": "h-data-check", "owner": email, "gpu_model": "H100"}
+        host = {"host_id": "h-data-check", "owner_user_id": email, "gpu_model": "H100"}
         details = {
             "admitted": False,
             "rejection_reasons": ["outdated"],
@@ -195,7 +203,7 @@ class TestAdmissionNotification:
 
     def test_uses_hostname_when_no_gpu_model(self):
         email = _create_test_user("hostname-test@test.ca")
-        host = {"host_id": "h-hostname", "owner": email, "hostname": "my-server"}
+        host = {"host_id": "h-hostname", "owner_user_id": email, "hostname": "my-server"}
         details = {"admitted": False, "rejection_reasons": ["test"]}
 
         _notify_provider_admission_failure(host, details)
