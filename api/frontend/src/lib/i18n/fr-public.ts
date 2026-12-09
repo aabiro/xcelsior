@@ -945,6 +945,8 @@ const fr_public: Record<string, string> = {
   "profile.pod.feed.verifying": "Vérifications en cours",
   "profile.pod.feed.verified": "Toutes les vérifications passées · vérifié",
   "profile.pod.feed.host_using": "L'hôte l'utilise",
+  "profile.pod.feed.host_done": "L'hôte a cessé de l'utiliser après {span}",
+  "profile.pod.feed.host_done_plain": "L'hôte a cessé de l'utiliser",
   "profile.pod.feed.paused": "Mis en pause par l'hôte",
   "profile.pod.feed.paused_owner": "Vous l'avez mis en pause",
   "profile.pod.feed.resumed": "Proposé de nouveau",

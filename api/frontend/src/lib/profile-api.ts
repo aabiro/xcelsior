@@ -285,6 +285,7 @@ export type ActivityKind =
   | "verifying"
   | "verified"
   | "host_using"
+  | "host_done"
   | "paused"
   | "resumed"
   | "racked"

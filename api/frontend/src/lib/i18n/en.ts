@@ -2427,6 +2427,8 @@ const en: Record<string, string> = {
   "profile.pod.feed.verifying": "Running the verification checks",
   "profile.pod.feed.verified": "Passed every check · verified",
   "profile.pod.feed.host_using": "The host is using it",
+  "profile.pod.feed.host_done": "The host stopped using it after {span}",
+  "profile.pod.feed.host_done_plain": "The host stopped using it",
   "profile.pod.feed.paused": "Paused by the host",
   "profile.pod.feed.paused_owner": "You paused it",
   "profile.pod.feed.resumed": "Offered again",
