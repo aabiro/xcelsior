@@ -12,6 +12,8 @@ const I18N = join(ROOT, "src", "lib", "i18n");
 const SCAN_ROOTS = [
   join(ROOT, "src", "app", "(marketing)"),
   join(ROOT, "src", "components", "marketing"),
+  // The public profile at /@handle renders inside the marketing shell.
+  join(ROOT, "src", "features", "profile"),
 ];
 
 const KEY_RE = /^[a-z][a-z0-9_]*(\.[a-z0-9_]+)+$/i;
