@@ -68,7 +68,7 @@ export default async function Image({ params }: Props) {
   const p: PublicProfile = read.profile;
   const locale = await getServerLocale();
   const t = createTranslator(locale);
-  const up = (text: string) => text.toLocaleUpperCase(locale === "fr" ? "fr-CA" : "en-CA");
+  const up = (text: string) => text.toLocaleUpperCase(locale);
   const months = p.host ? await fetchPublicRecordMonths(p.handle) : [];
   const contours = signatureContours(months, p.handle);
 
@@ -77,7 +77,10 @@ export default async function Image({ params }: Props) {
     p.title?.source === "badge" && badgeVisual(p.title.key) ? t(badgeVisual(p.title.key)!.titleKey) : null;
   const rank = p.tier ? RANKS[p.tier] : null;
   const verified = p.facts.identity_verified && (p.host ? p.facts.payouts_verified : true);
-  const country = p.facts.location ? countryLabel(p.facts.location.country, locale) : "";
+  // Country first, then the province or state by its ISO name, as the about section reads to a visitor.
+  const place = p.facts.location
+    ? [countryLabel(p.facts.location.country, locale), p.facts.location.subdivision_name ?? ""].filter(Boolean).join(" · ")
+    : "";
   const since = fill(t("profile.card.since"), { date: formatMonth(p.facts.joined_at, locale) });
   const online = p.host ? p.host.online : p.presence.state === "online";
   const showPresence = p.host !== null || p.presence.state !== "hidden";
@@ -170,7 +173,7 @@ export default async function Image({ params }: Props) {
                   {up(online ? t("profile.presence.online") : t("profile.presence.offline"))}
                 </span>
               ) : null}
-              {country ? <span>{up(country)}</span> : null}
+              {place ? <span>{up(place)}</span> : null}
               <span>{up(since)}</span>
             </div>
           </div>
