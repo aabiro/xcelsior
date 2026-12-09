@@ -16,6 +16,7 @@ import secrets
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 
 os.environ.setdefault("XCELSIOR_ENV", "test")
 os.environ.setdefault("XCELSIOR_RATE_LIMIT_REQUESTS", "5000")
@@ -41,6 +42,11 @@ class FakeTrackRecord:
         self.badges: dict[str, list[dict]] = {}
         self.hosts: dict[str, dict] = {}
         self.uptime: dict[str, float] = {}
+        #: Counted renter jobs on each host owner's hosts, as ``history().jobs``.
+        self.jobs: dict[str, list[SimpleNamespace]] = {}
+
+    def history(self, cur, user, *, now=None, fresh=False):
+        return SimpleNamespace(jobs=list(self.jobs.get(user["user_id"], [])))
 
     def profile_stats(self, cur, user, *, include_earnings):
         return {
@@ -124,7 +130,9 @@ class World:
         profiles.clear_cache()
         self.users: list[str] = []
         self.hosts: list[str] = []
+        self.host_owner: dict[str, str] = {}
         self.jobs: list[str] = []
+        self.teams: list[str] = []
 
     # ── people ──
 
@@ -212,6 +220,7 @@ class World:
             {"h": host_id, "t": time.time(), "m": gpu_model, "o": person["user_id"]},
         )
         self.hosts.append(host_id)
+        self.host_owner[host_id] = person["user_id"]
         self.fake.hosts[person["user_id"]] = {
             "online": True,
             "last_report_at": None,
@@ -230,10 +239,26 @@ class World:
         ended_ago: timedelta = timedelta(days=1),
         phase: str = "succeeded",
         owner_id: str | None = None,
+        counted: bool = True,
     ) -> str:
+        """A job *renter* ran on *host_id*. ``counted`` is whether the track
+        record counts it as a renter's job (an ended job a customer paid for)."""
         job_id = f"j-prof-{uuid.uuid4().hex[:12]}"
         ended = datetime.now(timezone.utc) - ended_ago
         started = ended - timedelta(seconds=seconds)
+        renter_key = owner_id or renter["customer_id"]
+        if counted and phase in ("succeeded", "failed", "stopped"):
+            self.fake.jobs.setdefault(self.host_owner[host_id], []).append(
+                SimpleNamespace(
+                    job_id=job_id,
+                    host_id=host_id,
+                    renter=renter_key,
+                    started=started.timestamp(),
+                    ended=ended.timestamp(),
+                    run_seconds=float(seconds),
+                    outcome="completed",
+                )
+            )
         self.sql(
             """
             INSERT INTO jobs (job_id, status, priority, submitted_at, host_id, payload,
@@ -244,7 +269,7 @@ class World:
                 "j": job_id,
                 "s": started.timestamp(),
                 "h": host_id,
-                "o": owner_id or renter["customer_id"],
+                "o": renter_key,
                 "p": phase,
             },
         )
@@ -265,14 +290,39 @@ class World:
         self.jobs.append(job_id)
         return job_id
 
+    def team(self, owner: dict, *members: tuple[dict, str]) -> str:
+        """A team *owner* owns, with each (person, role) as a member."""
+        team_id = f"team-prof-{uuid.uuid4().hex[:10]}"
+        self.sql(
+            """
+            INSERT INTO teams (team_id, name, created_at, owner_user_id)
+            VALUES (%(t)s, 'Profile test team', %(at)s, %(o)s)
+            """,
+            {"t": team_id, "at": time.time(), "o": owner["user_id"]},
+        )
+        for person, role in ((owner, "owner"), *members):
+            self.sql(
+                """
+                INSERT INTO team_members (team_id, user_id, role, joined_at)
+                VALUES (%(t)s, %(u)s, %(r)s, %(at)s)
+                """,
+                {"t": team_id, "u": person["user_id"], "r": role, "at": time.time()},
+            )
+        self.teams.append(team_id)
+        return team_id
+
     def cleanup(self) -> None:
         import profiles
 
+        if self.teams:
+            self.sql("DELETE FROM team_members WHERE team_id = ANY(%(t)s)", {"t": self.teams})
+            self.sql("DELETE FROM teams WHERE team_id = ANY(%(t)s)", {"t": self.teams})
         if self.jobs:
             self.sql("DELETE FROM jobs WHERE job_id = ANY(%(j)s)", {"j": self.jobs})
         if self.hosts:
             self.sql("DELETE FROM hosts WHERE host_id = ANY(%(h)s)", {"h": self.hosts})
         if self.users:
             self.sql("DELETE FROM username_history WHERE user_id = ANY(%(u)s)", {"u": self.users})
+            self.sql("DELETE FROM notifications WHERE user_id = ANY(%(u)s)", {"u": self.users})
             self.sql("DELETE FROM users WHERE user_id = ANY(%(u)s)", {"u": self.users})
         profiles.clear_cache()
