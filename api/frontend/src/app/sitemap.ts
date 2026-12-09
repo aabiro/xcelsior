@@ -1,6 +1,7 @@
 import type { MetadataRoute } from "next";
 import { getAllPosts } from "@/lib/blog";
 import { fetchReceiptPages } from "@/lib/receipt-pages";
+import { fetchPublicProfileIndex } from "@/lib/profile-server";
 
 /** Parse YYYY-MM-DD as local noon UTC to avoid timezone lastmod drift (F-021). */
 function postLastModified(isoDate: string): Date {
@@ -51,5 +52,18 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
         ]
       : [];
 
-  return [...staticRoutes, ...blogPosts, ...receiptPages];
+  // Public profiles, as their owners published them. A failed read lists none
+  // rather than failing the whole sitemap.
+  const profiles = await fetchPublicProfileIndex();
+  const profilePages: MetadataRoute.Sitemap = (profiles ?? []).map((item) => {
+    const updated = new Date(item.updated_at);
+    return {
+      url: `${BASE_URL}/@${item.handle}`,
+      ...(Number.isFinite(updated.getTime()) ? { lastModified: updated } : {}),
+      changeFrequency: "daily" as const,
+      priority: item.kind === "partner" ? 0.6 : 0.5,
+    };
+  });
+
+  return [...staticRoutes, ...blogPosts, ...receiptPages, ...profilePages];
 }
