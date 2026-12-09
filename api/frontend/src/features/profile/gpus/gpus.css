@@ -1,0 +1,469 @@
+/*
+ * 03 GPUs: one card per GPU and the selected card's benchmark. The cards and
+ * the drawn GPU are hardware and stay dark in both themes; the heading, the
+ * figures and the bars follow the page's tokens. Status colours (--sc) come
+ * from pod.css.
+ */
+
+.pf-gpus {
+  position: relative;
+  scroll-margin-top: 96px;
+  --pf-spec-vram: linear-gradient(100deg, #6ee7b7, #38dbff);
+  --pf-spec-clock: linear-gradient(100deg, #7ff0ff, #9b6dff);
+  --pf-spec-temp: linear-gradient(100deg, #fde68a, #ff9f43);
+  --pf-spec-throttle: linear-gradient(100deg, #b69cff, #ff8f8f);
+  --pf-perf-fp16: #7ff0ff;
+  --pf-perf-bw: #c9b2ff;
+  --pf-perf-h2d: #6ee7b7;
+  --pf-perf-up: #34d399;
+  --pf-perf-down: #ffbf5e;
+  --pf-gcard-shadow: 0 12px 28px rgba(0, 0, 0, 0.35);
+  --pf-gcard-shadow-on: 0 20px 44px rgba(155, 109, 255, 0.38);
+}
+
+[data-theme="light"] .pf-gpus {
+  --pf-spec-vram: linear-gradient(100deg, #046c4e, #0b6478);
+  --pf-spec-clock: linear-gradient(100deg, #0b6478, #6d28d9);
+  --pf-spec-temp: linear-gradient(100deg, #92400e, #b45309);
+  --pf-spec-throttle: linear-gradient(100deg, #6d28d9, #b91c1c);
+  --pf-perf-fp16: #0b6478;
+  --pf-perf-bw: #6d28d9;
+  --pf-perf-h2d: #046c4e;
+  --pf-perf-up: #046c4e;
+  --pf-perf-down: #92400e;
+  --pf-gcard-shadow: 0 14px 30px -12px rgba(23, 37, 84, 0.35);
+  --pf-gcard-shadow-on: 0 20px 44px -10px rgba(109, 40, 217, 0.42);
+}
+
+/* ── the cards ────────────────────────────────────────────────────────── */
+
+.pf-gpus__cards {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin-top: 28px;
+}
+
+.pf-gcard {
+  position: relative;
+  width: 170px;
+  height: 226px;
+  padding: 2px;
+  border: 0;
+  border-radius: 20px;
+  cursor: pointer;
+  color: #f0f4fa;
+  text-align: left;
+  font: inherit;
+  background: linear-gradient(140deg, rgba(127, 240, 255, 0.35), rgba(155, 109, 255, 0.35));
+  box-shadow: var(--pf-gcard-shadow);
+  transition: transform 0.25s, box-shadow 0.25s;
+}
+
+.pf-gcard:hover {
+  transform: translateY(-3px);
+}
+
+.pf-gcard:focus-visible {
+  outline: 2px solid var(--pf-cyan);
+  outline-offset: 3px;
+}
+
+.pf-gcard.is-on {
+  background: linear-gradient(140deg, #7ff0ff, #9b6dff 55%, #ff8f8f);
+  box-shadow: var(--pf-gcard-shadow-on);
+}
+
+.pf-gcard__in {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  height: 100%;
+  box-sizing: border-box;
+  padding: 15px;
+  border-radius: 18px;
+  overflow: hidden;
+  background:
+    radial-gradient(90% 60% at 15% 0%, rgba(56, 219, 255, 0.32), transparent 70%),
+    radial-gradient(90% 60% at 100% 100%, rgba(155, 109, 255, 0.42), transparent 70%),
+    #0a1020;
+}
+
+.pf-gcard__top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  min-height: 22px;
+}
+
+.pf-gcard__slot {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: rgba(240, 244, 250, 0.8);
+}
+
+.pf-gcard__spin {
+  color: #7ff0ff;
+}
+
+.pf-gcard__art {
+  display: block;
+}
+
+.pf-gcard__b {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.pf-gcard__model {
+  font-size: 21px;
+  font-weight: 800;
+  letter-spacing: -0.025em;
+  line-height: 1.05;
+  overflow-wrap: anywhere;
+}
+
+.pf-gcard__sub {
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  color: #9aa7bd;
+}
+
+.pf-gcard__stat {
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--sc);
+}
+
+.pf-gcard--add {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 18px;
+  box-sizing: border-box;
+  color: var(--pf-text-3);
+  text-decoration: none;
+  text-align: center;
+  background: var(--pf-surface-2);
+  border: 1.5px dashed var(--pf-line-3);
+  box-shadow: none;
+}
+
+.pf-gcard--add:hover {
+  color: var(--pf-text);
+  border-color: var(--pf-cyan);
+}
+
+.pf-gcard__addt {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--pf-text);
+}
+
+.pf-gcard__addh {
+  font-size: 9.5px;
+  letter-spacing: 0.14em;
+  line-height: 1.5;
+  text-transform: uppercase;
+}
+
+.pf-gpus__empty {
+  margin: 32px 0 0;
+  font-size: 12px;
+  letter-spacing: 0.12em;
+  color: var(--pf-text-4);
+}
+
+/* ── the bench ────────────────────────────────────────────────────────── */
+
+.pf-bench__head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-top: 40px;
+}
+
+.pf-bench__title {
+  margin: 0;
+  font-size: 46px;
+  line-height: 1.04;
+  font-weight: 800;
+  letter-spacing: -0.045em;
+  color: var(--pf-text);
+  overflow-wrap: anywhere;
+}
+
+.pf-bench__seal {
+  display: flex;
+  outline: none;
+}
+
+.pf-bench__seal svg {
+  width: 36px;
+  height: 36px;
+  filter: drop-shadow(0 4px 12px rgba(56, 219, 255, 0.45));
+  transition: transform 0.6s cubic-bezier(0.2, 0.75, 0.2, 1);
+}
+
+.pf-bench__seal:hover svg,
+.pf-bench__seal:focus-visible svg {
+  transform: rotate(36deg) scale(1.1);
+}
+
+.pf-bench__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  margin-top: 12px;
+  font-size: 12px;
+  letter-spacing: 0.12em;
+  color: var(--pf-text-4);
+}
+
+.pf-bench__meta .is-verified {
+  color: var(--pf-green);
+}
+
+.pf-bench__meta .is-checking {
+  color: var(--pf-cyan);
+}
+
+.pf-bench__rig {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  gap: 56px;
+  align-items: center;
+  margin-top: 36px;
+}
+
+.pf-bench__art .pf-gpuart {
+  display: block;
+}
+
+.pf-bench__figs {
+  display: flex;
+  flex-direction: column;
+  gap: 34px;
+}
+
+.pf-specs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 26px 24px;
+}
+
+.pf-spec__v {
+  display: inline-block;
+  font-size: 40px;
+  font-weight: 800;
+  letter-spacing: -0.045em;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  background-image: var(--pf-spec-g);
+}
+
+.pf-spec__u {
+  margin-left: 0.2em;
+  font-size: 16px;
+  letter-spacing: 0;
+}
+
+.pf-spec__k {
+  margin-top: 8px;
+  font-size: 10.5px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--pf-text-4);
+}
+
+.pf-spec--vram { --pf-spec-g: var(--pf-spec-vram); }
+.pf-spec--clock { --pf-spec-g: var(--pf-spec-clock); }
+.pf-spec--temp { --pf-spec-g: var(--pf-spec-temp); }
+.pf-spec--throttle { --pf-spec-g: var(--pf-spec-throttle); }
+
+.pf-perf {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.pf-perf__row--fp16 {
+  --pf-perf-c: var(--pf-perf-fp16);
+  --pf-perf-g: linear-gradient(100deg, #38dbff, #7ff0ff);
+  --pf-perf-sh: rgba(56, 219, 255, 0.5);
+}
+
+.pf-perf__row--bw {
+  --pf-perf-c: var(--pf-perf-bw);
+  --pf-perf-g: linear-gradient(100deg, #7c3aed, #c9b2ff);
+  --pf-perf-sh: rgba(155, 109, 255, 0.5);
+}
+
+.pf-perf__row--h2d {
+  --pf-perf-c: var(--pf-perf-h2d);
+  --pf-perf-g: linear-gradient(100deg, #0e9f96, #6ee7b7);
+  --pf-perf-sh: rgba(52, 211, 153, 0.5);
+}
+
+.pf-perf__top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.pf-perf__t {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--pf-text);
+}
+
+.pf-perf__s {
+  margin-left: 6px;
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--pf-text-4);
+}
+
+.pf-perf__vals {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.pf-perf__d {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--pf-perf-up);
+}
+
+.pf-perf__d.is-below {
+  color: var(--pf-perf-down);
+}
+
+.pf-perf__v {
+  font-size: 22px;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+  color: var(--pf-perf-c);
+}
+
+.pf-perf__track {
+  position: relative;
+  display: block;
+  height: 5px;
+  margin-top: 10px;
+  border-radius: 3px;
+  background: var(--pf-line);
+}
+
+.pf-perf__row .pf-perf__fill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  height: auto;
+  border-radius: 3px;
+  background: var(--pf-perf-g);
+  box-shadow: 0 0 12px var(--pf-perf-sh);
+}
+
+.pf-perf__med {
+  position: absolute;
+  top: -4px;
+  width: 2px;
+  height: 13px;
+  border-radius: 1px;
+  background: var(--pf-text);
+}
+
+.pf-perf__note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 10.5px;
+  letter-spacing: 0.12em;
+  line-height: 1.5;
+  text-transform: uppercase;
+  color: var(--pf-text-4);
+}
+
+.pf-perf__key {
+  flex: none;
+  width: 2px;
+  height: 11px;
+  background: var(--pf-text);
+}
+
+/* ── motion: only under .is-motion; pod.css stops it under reduced motion ── */
+
+.is-motion .pf-bigfan {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: pf-spin 2.2s linear infinite;
+}
+
+.is-motion .pf-bigfan--slow { animation-duration: 7s; }
+.is-motion .pf-bigfan--still { animation: none; }
+.is-motion .pf-bench__art:hover .pf-bigfan:not(.pf-bigfan--still) { animation-duration: 0.7s; }
+
+/* ── narrow screens ───────────────────────────────────────────────────── */
+
+@media (max-width: 980px) {
+  .pf-bench__rig {
+    grid-template-columns: 1fr;
+    gap: 36px;
+  }
+
+  .pf-bench__title {
+    font-size: 36px;
+  }
+}
+
+@media (max-width: 640px) {
+  .pf-gpus__cards {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+
+  .pf-gcard {
+    width: auto;
+    height: 210px;
+  }
+
+  .pf-gcard__in {
+    padding: 12px;
+  }
+
+  .pf-gcard__model {
+    font-size: 18px;
+  }
+
+  .pf-bench__title {
+    font-size: 30px;
+  }
+
+  .pf-spec__v {
+    font-size: 32px;
+  }
+
+  .pf-specs {
+    gap: 22px 16px;
+  }
+}

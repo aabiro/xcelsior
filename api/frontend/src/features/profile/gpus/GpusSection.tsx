@@ -23,6 +23,7 @@ import GpuArt from "./GpuArt";
 import { MEDIAN_AT, deltaSign, perfBar } from "./bench";
 import { useBench } from "./useBench";
 import "../pod/pod.css";
+import "./gpus.css";
 
 export const HOSTING_PATH = "/dashboard/hosting";
 
