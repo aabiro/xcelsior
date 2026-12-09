@@ -332,7 +332,7 @@ function PodView({ profile }: { profile: PublicProfile }) {
         : t("profile.pod.kicker_off_unknown")
       : isOwner
         ? t("profile.pod.kicker_owner")
-        : tf(t, "profile.pod.kicker", { handle });
+        : tf(t, "profile.pod.kicker", { name: profile.display_name || handle });
   const liveOn = !!pod?.host.online;
 
   return (
@@ -510,7 +510,7 @@ function PodTab(props: PodTabProps) {
   const live = count >= 2;
   const next = nextLevel(count);
   const legend = legendCounts(pod);
-  const sub = isOwner ? t(live ? "profile.pod.sub_owner" : "profile.pod.sub_owner_start") : t("profile.pod.sub");
+  const sub = isOwner ? t(live ? "profile.pod.sub_owner" : "profile.pod.sub_owner_start") : tf(t, "profile.pod.sub", { name: profile.display_name || profile.handle });
   const selected = sel ? pod.gpus[sel] : undefined;
 
   return (

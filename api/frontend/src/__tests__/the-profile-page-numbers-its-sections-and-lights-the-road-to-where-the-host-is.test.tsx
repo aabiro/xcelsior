@@ -183,7 +183,7 @@ describe("the road lights up to where the host is", () => {
     expect(screen.getByRole("heading", { level: 3 })).toHaveTextContent("Clean 60");
     expect(screen.getByText("Next · 47 of 60 days")).toBeInTheDocument();
     expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "78");
-    expect(screen.getByText("Next tier · Elite")).toBeInTheDocument();
+    expect(screen.getByText("Unlocks Elite")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Veteran" }));
     expect(screen.getByRole("heading", { level: 3 })).toHaveTextContent("Veteran");
