@@ -3,5 +3,8 @@
   "mcpToolCount": 88,
   "verificationCheckCount": 7,
   "wizardPackage": "@xcelsior-gpu/wizard@0.1.11",
-  "foundingCohortSize": 25
+  "foundingCohortSize": 25,
+  "keepStartPct": 85,
+  "keepTopPct": 90,
+  "introFeeDays": 90
 }

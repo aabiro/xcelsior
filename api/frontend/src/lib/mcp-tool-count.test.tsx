@@ -1,7 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import releaseFacts from "./release-facts.json";
-import { MCP_TOOL_COUNT, VERIFICATION_CHECK_COUNT, withMcpToolCount } from "./mcp-tool-count";
+import {
+  INTRO_FEE_DAYS,
+  KEEP_START_PCT,
+  KEEP_TOP_PCT,
+  MCP_TOOL_COUNT,
+  VERIFICATION_CHECK_COUNT,
+  withMcpToolCount,
+} from "./mcp-tool-count";
 import { LocaleProvider, useLocale } from "./locale";
 import { createTranslator } from "./i18n/server";
 import { getAllPosts, getPostBySlug } from "./blog";
@@ -44,5 +51,22 @@ describe("verification check count", () => {
     const n = String(VERIFICATION_CHECK_COUNT);
     expect(createTranslator("en")("home.cmp_verification_x")).toBe(`${n} checks`);
     expect(createTranslator("fr")("home.cmp_verification_x")).toBe(`${n} vérifications`);
+  });
+});
+
+describe("what a host keeps", () => {
+  it("is the release facts' figures, filled into English and French copy", () => {
+    expect(KEEP_START_PCT).toBe(releaseFacts.keepStartPct);
+    expect(KEEP_TOP_PCT).toBe(releaseFacts.keepTopPct);
+    expect(INTRO_FEE_DAYS).toBe(releaseFacts.introFeeDays);
+    expect(KEEP_START_PCT < KEEP_TOP_PCT && KEEP_TOP_PCT < 100).toBe(true);
+    for (const locale of ["en", "fr"] as const) {
+      const t = createTranslator(locale);
+      for (const key of ["features.payouts_desc", "features.prod_hosting_b1"]) {
+        expect(t(key)).toContain(`${KEEP_START_PCT}`);
+        expect(t(key)).toContain(`${KEEP_TOP_PCT}`);
+        expect(t(key)).not.toMatch(/\{keep/);
+      }
+    }
   });
 });

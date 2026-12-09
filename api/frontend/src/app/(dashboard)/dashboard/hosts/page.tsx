@@ -163,10 +163,10 @@ export default function HostsPage() {
               </button>{" "}
               to accept and execute jobs.
             </p>
-            {/* Phase 4 supply incentive, mirrors PROVIDER_INTRO_FEE_DAYS (default 90). */}
+            {/* The window's length is PROVIDER_INTRO_FEE_DAYS, read through release facts. */}
             <div className="mt-3 inline-flex items-center gap-2 rounded-full border border-emerald/30 bg-emerald/10 px-3 py-1 text-xs font-medium text-emerald">
               <Gift className="h-3.5 w-3.5" />
-              New providers keep 100%, 0% platform fee for your first 90 days.
+              {t("dash.hosts.intro_fee")}
             </div>
           </div>
           <div className="flex flex-wrap gap-3">
