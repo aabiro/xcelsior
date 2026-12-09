@@ -239,6 +239,9 @@ export default function EditStudio({ profile, onProfileChange }: EditStudioProps
       : requires
         ? tf(t, "profile.studio.requires_tier", { tier: t(`profile.tier.${requires}`) })
         : "";
+  // On a locked tile the lock reads just the step that opens it, as designed ("Elite", "Pod").
+  const requirementShort = (requires: string | null) =>
+    requires === "pod" ? t("profile.studio.requires_pod_short") : requires ? t(`profile.tier.${requires}`) : "";
 
   return (
     <div id="pf-studio" className="pf-panel pf-studio pf-fa" role="group" aria-label={t("profile.studio.title")}>
@@ -382,7 +385,7 @@ export default function EditStudio({ profile, onProfileChange }: EditStudioProps
                       {locked ? (
                         <span className="pf-lk" aria-hidden="true">
                           <Lock size={13} strokeWidth={2.2} />
-                          <span className="pf-mono">{need}</span>
+                          <span className="pf-mono">{requirementShort(o.requires)}</span>
                         </span>
                       ) : null}
                     </button>

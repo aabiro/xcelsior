@@ -2595,6 +2595,7 @@ const en: Record<string, string> = {
   "profile.studio.no_badges": "Earn a badge to show it here.",
   "profile.studio.requires_tier": "Reach {tier}",
   "profile.studio.requires_pod": "Rack 2 verified GPUs",
+  "profile.studio.requires_pod_short": "Pod",
   "profile.studio.locked": "Locked",
   "profile.studio.saved": "Profile saved",
   "profile.studio.save_failed": "Couldn't save. Your change was undone.",
