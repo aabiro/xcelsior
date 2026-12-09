@@ -2,8 +2,11 @@
 
 Every read under ``/api/profiles/`` is public (``PUBLIC_PATH_PREFIXES``) and
 still reads the optional session, so the owner, the viewer's star and the
-viewer's own review eligibility are right. Every write requires an interactive
-session (``_require_user_grant``): agents are not given profile tools.
+viewer's own review eligibility are right. Every write is said in public in
+someone's name (a card, a star, a review, a reply, a partner's facts) and no
+agent tool previews one, so only the person at a first-party session may make
+it (``_require_profile_person``): a machine credential, an API key or a
+third-party connector is refused.
 
 The rules live in ``core/profiles.py``; this module turns its refusals into
 HTTP answers. Shapes match ``api/frontend/src/lib/profile-api.ts``.
@@ -26,6 +29,7 @@ import profiles
 from profiles import ProfileError
 from routes._deps import (
     _get_current_user,
+    _is_interactive_human,
     _require_admin,
     _require_user_grant,
     _take_shared_rate_slot,
@@ -65,6 +69,22 @@ def _visitor(request: Request) -> dict | None:
         return _get_current_user(request)
     except HTTPException:
         return None
+
+
+def _require_profile_person(request: Request) -> dict:
+    """A person at a first-party session: refuses machines, API keys and connectors."""
+    user = _require_user_grant(request)
+    if not _is_interactive_human(user):
+        raise HTTPException(
+            403,
+            {
+                "error": {
+                    "code": "person_required",
+                    "message": "Only the person signed in to Xcelsior can change a profile",
+                }
+            },
+        )
+    return user
 
 
 def _account(cur, user: dict) -> dict:
@@ -149,7 +169,7 @@ def api_profiles_me(request: Request):
 @router.patch("/api/profiles/me", tags=["Profiles"])
 def api_profiles_update_me(body: ProfilePatchBody, request: Request):
     """Change my profile; the first change creates it."""
-    user = _require_user_grant(request)
+    user = _require_profile_person(request)
     with _refusals(), profiles.cursor() as cur:
         return profiles.update_my_profile(
             cur, _account(cur, user), body.model_dump(exclude_unset=True)
@@ -167,7 +187,7 @@ def api_profiles_my_stars(request: Request):
 @router.put("/api/profiles/me/reviews/{review_id}/reply", tags=["Profiles"])
 def api_profiles_reply_to_review(review_id: int, body: ReplyBody, request: Request):
     """My one reply to a review of my hosts. Sending it again edits it; blank removes it."""
-    user = _require_user_grant(request)
+    user = _require_profile_person(request)
     with _refusals(), profiles.cursor() as cur:
         me = _account(cur, user)
         review = profiles.reply_to_review(cur, me, review_id, body.reply)
@@ -178,7 +198,7 @@ def api_profiles_reply_to_review(review_id: int, body: ReplyBody, request: Reque
 @router.put("/api/profiles/me/partner/facts", tags=["Profiles"])
 def api_profiles_partner_facts(body: PartnerFactsBody, request: Request):
     """Replace what my partner profile declares about its facility."""
-    user = _require_user_grant(request)
+    user = _require_profile_person(request)
     with _refusals(), profiles.cursor() as cur:
         return profiles.set_partner_facts(
             cur, _account(cur, user), [f.model_dump() for f in body.facts]
@@ -214,6 +234,7 @@ def api_profiles_get(handle: str, request: Request):
 
 @router.get("/api/profiles/{handle}/record", tags=["Profiles"])
 def api_profiles_record(handle: str, request: Request):
+    """A host's day-by-day record: uptime by day and month, and the lengths of jobs run."""
     viewer = _visitor(request)
     with _refusals(), profiles.cursor() as cur:
         return profiles.profile_record(cur, handle, profiles.viewer_row(cur, viewer))
@@ -221,6 +242,7 @@ def api_profiles_record(handle: str, request: Request):
 
 @router.get("/api/profiles/{handle}/regulars", tags=["Profiles"])
 def api_profiles_regulars(handle: str, request: Request):
+    """Renters who came back; only those with public profiles are named."""
     viewer = _visitor(request)
     with _refusals(), profiles.cursor() as cur:
         return profiles.regulars(cur, handle, profiles.viewer_row(cur, viewer))
@@ -230,6 +252,7 @@ def api_profiles_regulars(handle: str, request: Request):
 def api_profiles_reviews(
     handle: str, request: Request, model: str | None = None, cursor: str | None = None
 ):
+    """Reviews of a host, newest first, with praise counted per tag; never an average."""
     viewer = _visitor(request)
     with _refusals(), profiles.cursor() as cur:
         return profiles.reviews_page(
@@ -240,7 +263,7 @@ def api_profiles_reviews(
 @router.post("/api/profiles/{handle}/reviews", tags=["Profiles"])
 def api_profiles_post_review(handle: str, body: ReviewBody, request: Request):
     """Review one of my ended jobs on this person's hosts."""
-    user = _require_user_grant(request)
+    user = _require_profile_person(request)
     allowed = _take_shared_rate_slot(
         _REVIEW_RATE_NAMESPACE,
         str(user.get("user_id") or ""),
@@ -285,14 +308,16 @@ def _notify_review(host: dict, review: dict) -> None:
 
 @router.put("/api/profiles/{handle}/star", tags=["Profiles"])
 def api_profiles_star(handle: str, request: Request):
-    user = _require_user_grant(request)
+    """Star a public profile. Starring it again changes nothing; your own cannot be starred."""
+    user = _require_profile_person(request)
     with _refusals(), profiles.cursor() as cur:
         return profiles.set_star(cur, handle, _account(cur, user), True)
 
 
 @router.delete("/api/profiles/{handle}/star", tags=["Profiles"])
 def api_profiles_unstar(handle: str, request: Request):
-    user = _require_user_grant(request)
+    """Take back a star."""
+    user = _require_profile_person(request)
     with _refusals(), profiles.cursor() as cur:
         return profiles.set_star(cur, handle, _account(cur, user), False)
 
