@@ -4019,7 +4019,9 @@ MARKETPLACE_FILE = os.environ.get(
     "XCELSIOR_MARKETPLACE_FILE", os.path.join(os.path.dirname(__file__), "marketplace.json")
 )
 # Phase 4 supply incentive: new providers pay 0% platform fee for their first
-# N days of listing, to bootstrap liquidity. Set to 0 to disable.
+# N days of listing, to bootstrap liquidity. Set to 0 to disable. Each account's
+# window is stored when it first lists (billing/intro_window.py), with the
+# length in force then.
 PROVIDER_INTRO_FEE_DAYS = int(os.environ.get("XCELSIOR_PROVIDER_INTRO_FEE_DAYS", "90"))
 
 
@@ -4047,18 +4049,43 @@ def _infer_platform_fees_from_payout(payout: float, cut: float) -> float:
     return round(payout * cut / (1 - cut), 6)
 
 
-def _platform_cut_for_host(host_id: str, *, listed_at: float | None = None) -> float:
-    """Resolve the platform cut for a host's listing.
+def _host_owner(cur, host_id: str) -> str | None:
+    cur.execute("SELECT owner_user_id FROM hosts WHERE host_id = %s", (host_id,))
+    row = cur.fetchone()
+    return (row["owner_user_id"] if isinstance(row, dict) else row[0]) if row else None
 
-    The base cut (:func:`base_platform_cut`) for everyone, except
-    the Phase 4 new-provider incentive: listings within their first
-    ``PROVIDER_INTRO_FEE_DAYS`` pay 0% platform fee to bootstrap supply. The window
-    is keyed off the listing date (``listed_at``); a stricter per-provider window
-    could later key off the host's registration date.
+
+def _open_intro_window(host_id: str, listed_at: float) -> None:
+    """Open the host owner's new-provider window at this listing, if it has none yet.
+
+    The window is the account's, stored once (``intro_window``): the first
+    listing of any of its hosts opens it, and a later listing never moves it.
+    A host without an owner opens nothing.
     """
-    if listed_at and PROVIDER_INTRO_FEE_DAYS > 0:
-        if time.time() - float(listed_at) < PROVIDER_INTRO_FEE_DAYS * 86400:
-            return 0.0
+    from db import _get_pg_pool
+    from intro_window import open_window
+
+    with _get_pg_pool().connection() as conn:
+        cur = conn.cursor()
+        open_window(cur, _host_owner(cur, host_id), listed_at, PROVIDER_INTRO_FEE_DAYS)
+
+
+def _platform_cut_for_host(host_id: str) -> float:
+    """The platform cut a host's listing shows.
+
+    The base cut (:func:`base_platform_cut`), or 0% while the host owner's
+    new-provider window is open (``intro_window``). What a charge pays is
+    decided by the payout split (``provider_payouts.cut_schedule``), which
+    reads the same window and then the owner's ladder tier.
+    """
+    from db import _get_pg_pool
+    from intro_window import window_end
+
+    with _get_pg_pool().connection() as conn:
+        cur = conn.cursor()
+        end = window_end(cur, _host_owner(cur, host_id))
+    if end is not None and time.time() < end:
+        return 0.0
     return base_platform_cut()
 
 
@@ -4090,10 +4117,7 @@ def _sync_marketplace_listing(listing: dict) -> bool:
         listing["platform_cut_source"] = "manual"
         return True
 
-    desired_cut = _platform_cut_for_host(
-        str(listing.get("host_id", "")).strip(),
-        listed_at=listing.get("listed_at"),
-    )
+    desired_cut = _platform_cut_for_host(str(listing.get("host_id", "")).strip())
     if (
         source == "reputation"
         or "platform_cut" not in listing
@@ -4155,6 +4179,8 @@ def list_rig(
                     "active": True,
                 }
             )
+            # A listing from before the window was stored opens it from its own date.
+            _open_intro_window(host_id, float(listings[i].get("listed_at") or time.time()))
             _sync_marketplace_listing(listings[i])
             save_marketplace(listings)
             log.info(
@@ -4163,7 +4189,8 @@ def list_rig(
             return listings[i]
 
     now = time.time()
-    platform_cut = _platform_cut_for_host(host_id, listed_at=now)
+    _open_intro_window(host_id, now)
+    platform_cut = _platform_cut_for_host(host_id)
     listing = {
         "host_id": host_id,
         "gpu_model": gpu_model,

@@ -32,8 +32,6 @@ RAILS = ("stripe", "paypal", "wise")
 @pytest.fixture
 def world(monkeypatch):
     monkeypatch.setenv("XCELSIOR_PLATFORM_CUT", "0.15")
-    # No marketplace listing unless a test lists one, so the 0% window is the test's choice.
-    monkeypatch.setattr(scheduler, "load_marketplace", lambda: [])
     w = World(time.time())
     yield w
     w.cleanup()
@@ -71,12 +69,8 @@ def test_a_veteran_settled_job_by_job_keeps_87_percent(world, rail):
 @pytest.mark.needs_db
 @pytest.mark.parametrize("rail", RAILS)
 def test_a_new_provider_settled_job_by_job_keeps_everything(world, monkeypatch, rail):
-    me, host, job = _job(world, None)
-    monkeypatch.setattr(
-        scheduler,
-        "load_marketplace",
-        lambda: [{"host_id": host, "listed_at": world.now - 10 * DAY}],
-    )
+    me, _host, job = _job(world, None)
+    world.intro_window(me, world.now - 10 * DAY)
     row = _settle(job, me["provider_id"], rail)
     assert row["platform_cut_bps"] == 0
     assert row["provider_share_micros"] == CHARGE_MICROS

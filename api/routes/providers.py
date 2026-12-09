@@ -444,47 +444,38 @@ def api_provider_earnings(provider_id: str, request: Request):
 
 
 def _provider_intro_fee_status(provider_id: str, user: dict) -> dict:
-    """New-provider 0% platform-fee window status, from the provider's listings."""
-    import math
+    """The new-provider 0% platform-fee window, as the payout split applies it.
+
+    Read from the stored window (``intro_window``, migration 188) of the
+    account that owns the payout account's hosts, else the caller's own
+    account, so the banner and the split name the same window. The banner only
+    informs: a failed read is logged and shows no window, while the split
+    itself refuses to guess.
+    """
+    import logging
     import time
 
-    from scheduler import PROVIDER_INTRO_FEE_DAYS, load_marketplace
+    from psycopg.rows import dict_row
+
+    from db import _get_pg_pool
+    from intro_window import status as window_status
+    from provider_payouts import _owner_user_id
+    from routes.hosts import account_user_id
+    from scheduler import PROVIDER_INTRO_FEE_DAYS
 
     status = {"window_days": PROVIDER_INTRO_FEE_DAYS, "active": False, "days_remaining": 0}
-    if PROVIDER_INTRO_FEE_DAYS <= 0:
-        return status
-    ids = {provider_id, str(user.get("user_id") or ""), str(user.get("email") or "")}
-    ids.discard("")
     try:
-        # The provider's own hosts too: the balance accrual keys the window
-        # by them (billing/provider_payouts.py), so the banner and the split
-        # agree on whose listing it is.
-        from psycopg.rows import dict_row
-
-        from db import _get_pg_pool
-        from provider_payouts import provider_host_ids
-
         with _get_pg_pool().connection() as conn:
             conn.row_factory = dict_row
-            ids |= set(provider_host_ids(conn, provider_id))
+            owner = _owner_user_id(conn, provider_id) or account_user_id(user)
+            found = window_status(conn.cursor(), owner, time.time())
     except Exception:
-        pass
-    try:
-        mine = [
-            l
-            for l in load_marketplace()
-            if str(l.get("owner") or "") in ids or str(l.get("host_id") or "") in ids
-        ]
-    except Exception:
+        logging.getLogger("xcelsior").exception(
+            "could not read the new-provider window for provider=%s", provider_id
+        )
         return status
-    if not mine:
-        return status
-    now = time.time()
-    earliest = min(float(l.get("listed_at") or now) for l in mine)
-    remaining_days = PROVIDER_INTRO_FEE_DAYS - (now - earliest) / 86400
-    if remaining_days > 0:
-        status["active"] = True
-        status["days_remaining"] = int(math.ceil(remaining_days))
+    status["active"] = bool(found["active"])
+    status["days_remaining"] = int(found["days_remaining"])
     return status
 
 

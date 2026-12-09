@@ -27,7 +27,7 @@ pytestmark = pytest.mark.needs_db
 def world(monkeypatch):
     monkeypatch.setenv("XCELSIOR_PLATFORM_CUT", "0.15")
     # No marketplace listing here: the new-provider window applies only where a test says so.
-    monkeypatch.setattr(payouts, "_intro_window_end", lambda host_ids: None)
+    monkeypatch.setattr(payouts, "_intro_window_end", lambda conn, user_id: None)
     w = World(time.time())
     yield w
     w.cleanup()
@@ -80,7 +80,7 @@ def test_a_charge_made_before_a_promotion_keeps_the_old_cut_when_accrued_after_i
 def test_the_new_provider_zero_cut_still_wins_over_any_tier(world, monkeypatch):
     me, host, renter = _host(world)
     world.tier(me, "zenith", world.now - 30 * DAY)
-    monkeypatch.setattr(payouts, "_intro_window_end", lambda host_ids: float("inf"))
+    monkeypatch.setattr(payouts, "_intro_window_end", lambda conn, user_id: float("inf"))
     job = world.job(host, renter, start=world.now - 2 * DAY, seconds=3600, charge="paid")
     assert _split_cut(world, job) == 0
 

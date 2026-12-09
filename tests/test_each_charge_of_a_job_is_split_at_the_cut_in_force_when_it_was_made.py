@@ -30,7 +30,6 @@ pytestmark = pytest.mark.needs_db
 @pytest.fixture
 def world(monkeypatch):
     monkeypatch.setenv("XCELSIOR_PLATFORM_CUT", "0.15")
-    monkeypatch.setattr(scheduler, "load_marketplace", lambda: [])
     w = World(time.time())
     yield w
     w.cleanup()
@@ -90,10 +89,9 @@ def _accrue(job: str) -> None:
 
 
 def test_a_charge_inside_the_new_provider_window_takes_no_cut(world, monkeypatch):
-    _, host = _owner(world)
+    me, host = _owner(world)
     # First listed 95 days ago: the 90-day 0% window closed 5 days ago.
-    listing = [{"host_id": host, "listed_at": world.now - 95 * DAY}]
-    monkeypatch.setattr(scheduler, "load_marketplace", lambda: listing)
+    world.intro_window(me, world.now - 95 * DAY)
     job = _job_charged(world, host, world.renter(), 7, 1)  # inside, then outside
 
     _accrue(job)
@@ -147,8 +145,7 @@ def test_a_job_that_keeps_billing_splits_only_its_new_charges_at_their_own_cut(w
 @pytest.mark.parametrize("rail", ["stripe", "paypal", "wise"])
 def test_the_per_job_settlement_takes_the_same_cut_for_each_charge(world, monkeypatch, rail):
     me, host = _owner(world)
-    listing = [{"host_id": host, "listed_at": world.now - 95 * DAY}]
-    monkeypatch.setattr(scheduler, "load_marketplace", lambda: listing)
+    world.intro_window(me, world.now - 95 * DAY)
     world.tier(me, "elite", world.now - 3 * DAY)
     # Inside the window, after it at operator, then after the promotion.
     job = _job_charged(world, host, world.renter(), 7, 4, 1)

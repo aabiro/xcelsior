@@ -126,7 +126,6 @@ def _ownership_readers():
         track_record._owner,
         provider_payouts._owner_user_id,
         provider_payouts.settlement_cut_bps,
-        provider_payouts.provider_host_ids,
     ]
 
 

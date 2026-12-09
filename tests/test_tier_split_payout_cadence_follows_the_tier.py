@@ -29,7 +29,7 @@ WEEK = [dt.datetime(2026, 12, 14 + n, 9, tzinfo=dt.timezone.utc) for n in range(
 @pytest.fixture
 def world(monkeypatch):
     monkeypatch.setenv("XCELSIOR_PLATFORM_CUT", "0.15")
-    monkeypatch.setattr(payouts, "_intro_window_end", lambda host_ids: None)
+    monkeypatch.setattr(payouts, "_intro_window_end", lambda conn, user_id: None)
     w = World(time.time())
     yield w
     w.cleanup()

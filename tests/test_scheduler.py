@@ -58,6 +58,7 @@ def clean_data():
         conn.execute("DELETE FROM hosts")
         conn.execute("DELETE FROM jobs")
         conn.execute("DELETE FROM state")
+        conn.execute("DELETE FROM provider_intro_windows WHERE user_id = %s", (HOST_OWNER,))
     for f in (
         scheduler.HOSTS_FILE,
         scheduler.JOBS_FILE,
@@ -549,20 +550,29 @@ class TestMarketplace:
         assert listing["active"]
 
     def test_new_provider_gets_intro_fee(self):
-        # Phase 4 supply incentive: a freshly-listed rig (within the intro window)
-        # pays 0% platform fee, regardless of reputation.
+        # Phase 4 supply incentive: an account's first listing opens its window,
+        # and a rig listed inside it pays 0% platform fee, regardless of reputation.
         assert scheduler.PROVIDER_INTRO_FEE_DAYS > 0
+        make_host("h1", "10.0.0.1", "RTX 4090", 24, 24)
         listing = scheduler.list_rig("h1", "RTX 4090", 24, 0.30, owner="alice")
         assert listing["platform_cut"] == 0.0
 
     def test_established_provider_pays_platform_cut(self):
-        # A listing older than the intro window pays the base cut.
+        # An account whose window closed pays the base cut, and listing another
+        # rig does not open the window again.
+        from intro_window import open_window
+
+        make_host("h1", "10.0.0.1", "RTX 4090", 24, 24)
+        make_host("h2", "10.0.0.2", "RTX 4090", 24, 24)
         old = time.time() - (scheduler.PROVIDER_INTRO_FEE_DAYS + 5) * 86400
-        assert (
-            scheduler._platform_cut_for_host("h1", listed_at=old) == scheduler.base_platform_cut()
-        )
-        # No listed_at → the base cut (don't hand out free fees).
+        with scheduler._atomic_mutation() as conn:
+            open_window(conn.cursor(), HOST_OWNER, old, scheduler.PROVIDER_INTRO_FEE_DAYS)
         assert scheduler._platform_cut_for_host("h1") == scheduler.base_platform_cut()
+        listing = scheduler.list_rig("h2", "RTX 4090", 24, 0.30, owner="alice")
+        assert listing["platform_cut"] == scheduler.base_platform_cut()
+
+    def test_a_host_with_no_owner_gets_no_free_window(self):
+        assert scheduler._platform_cut_for_host("unregistered") == scheduler.base_platform_cut()
 
     def test_marketplace_preserves_manual_platform_cut(self, monkeypatch):
         class _FakeScore:

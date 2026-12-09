@@ -124,7 +124,9 @@ from psycopg import Connection
 # 187 records when a partner was listed and placed on core
 # (`user_profiles.partner_since`, `core_since`); a partner's card number is
 # ordered by the first. A database at 186 fails every partner profile read.
-REQUIRED_MIN_REVISION = "187"
+# 188 stores each account's new-provider 0% window (`provider_intro_windows`),
+# which every payout split reads. A database at 187 fails every split.
+REQUIRED_MIN_REVISION = "188"
 REQUIRED_MAX_REVISION: str | None = None
 
 

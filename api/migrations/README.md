@@ -98,7 +98,16 @@ since spent on other content. The companion anticipated this and instructs
 the implementer to inspect the real head and renumber (§14, §22.10). This
 table is that renumbering, recorded once so no future work guesses.
 
-**Repository head: `187_partner_path.py`.**
+**Repository head: `188_provider_intro_windows.py`.**
+
+188 stores the new provider's 0% platform-fee window as a fact:
+`provider_intro_windows`, one row per account, written once at its first
+marketplace listing, with `ends_at` = `started_at` plus the
+`XCELSIOR_PROVIDER_INTRO_FEE_DAYS` in force then. Splits used to work it out
+from the current listings on every charge, and a failure to read them charged
+a new provider the full cut; relisting also restarted it. The backfill gives
+each account owning a listed host the window it has today (its hosts' earliest
+`listed_at`). Runtime floor 188: every payout split reads the table.
 
 187 records the two decided steps of a partner's path (LISTED -> VERIFIED BY
 JOBS -> CORE) on `user_profiles`: `partner_since`, written once when an admin
