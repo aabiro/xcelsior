@@ -1,0 +1,306 @@
+"""Host accounts with a history the track record tests state day by day.
+
+Rows go straight into the tables the platform writes (hosts, admission
+decisions, liveness, attempts, meters, the failure log), so the rollup, the
+ladder and the badges read them exactly as they read production's. Every row
+a world creates is removed by :meth:`World.cleanup`.
+"""
+
+from __future__ import annotations
+
+import os
+
+os.environ.setdefault("XCELSIOR_ENV", "test")
+
+import datetime as dt
+import json
+import uuid
+from typing import Any
+
+from psycopg.rows import dict_row
+
+DAY = 86_400
+UTC = dt.timezone.utc
+#: What a charged test job costs its renter: $1.
+CHARGE_MICROS = 1_000_000
+
+
+def midnight(days_ago: int, now: float) -> float:
+    """Start of the UTC day ``days_ago`` days before ``now``'s."""
+    today = dt.datetime.fromtimestamp(now, UTC).date()
+    day = today - dt.timedelta(days=days_ago)
+    return dt.datetime(day.year, day.month, day.day, tzinfo=UTC).timestamp()
+
+
+def pool():
+    from db import _get_pg_pool
+
+    return _get_pg_pool()
+
+
+class World:
+    def __init__(self, now: float) -> None:
+        self.now = now
+        self.tag = uuid.uuid4().hex[:10]
+        self.users: list[str] = []
+        self.hosts: list[str] = []
+        self.jobs: list[str] = []
+        self.customers: list[str] = []
+        self.providers: list[str] = []
+        self._n = 0
+
+    def _id(self, kind: str) -> str:
+        self._n += 1
+        return f"tr-{kind}-{self.tag}-{self._n}"
+
+    def sql(self, query: str, params: Any = None) -> list[dict]:
+        with pool().connection() as conn:
+            conn.row_factory = dict_row
+            cur = conn.execute(query, params)
+            rows = [dict(r) for r in cur.fetchall()] if cur.description else []
+            conn.commit()
+        return rows
+
+    def cursor_call(self, fn, *args, **kwargs):
+        """Run ``fn(cur, ...)`` on a dict-row cursor and commit."""
+        with pool().connection() as conn:
+            conn.row_factory = dict_row
+            cur = conn.cursor()
+            try:
+                result = fn(cur, *args, **kwargs)
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
+        return result
+
+    # ── People ───────────────────────────────────────────────────────
+
+    def person(self, *, email: str | None = None, admin: bool = False, verified=True) -> dict:
+        user_id = self._id("user")
+        email = email or f"{user_id}@example.com"
+        self.sql(
+            """INSERT INTO users (email, user_id, created_at, role, is_admin, email_verified,
+                                  customer_id, provider_id)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s)""",
+            (
+                email,
+                user_id,
+                self.now - 900 * DAY,
+                "admin" if admin else "user",
+                int(admin),
+                int(verified),
+                f"cust-{user_id}",
+                f"prov-{user_id}",
+            ),
+        )
+        self.users.append(user_id)
+        return self.sql("SELECT * FROM users WHERE user_id = %s", (user_id,))[0]
+
+    def renter(self) -> str:
+        """A paying renter's customer id (an ordinary account)."""
+        return self.person()["customer_id"]
+
+    def provider_account(self, person: dict, *, auto_withdraw: bool = False) -> str:
+        """A CAD provider account for ``person``, so its hosts' jobs accrue."""
+        provider_id = person["provider_id"]
+        self.sql(
+            """INSERT INTO provider_accounts (provider_id, provider_type, status, email,
+                   created_at, default_currency, province, country, auto_withdraw,
+                   payout_method, stripe_account_id)
+               VALUES (%s, 'individual', 'active', %s, %s, 'CAD', 'ON', 'CA', %s, %s, %s)""",
+            (
+                provider_id,
+                person["email"],
+                self.now,
+                auto_withdraw,
+                "stripe" if auto_withdraw else "",
+                f"acct_test_{self.tag}",
+            ),
+        )
+        self.providers.append(provider_id)
+        return provider_id
+
+    def tier(self, person: dict, tier: str, at: float, reason: str = "promoted") -> None:
+        """A ladder row, as ``ladder.evaluate`` writes one."""
+        from ladder import cut_bps_for
+
+        self.sql(
+            """INSERT INTO provider_tier_history (user_id, tier, cut_bps, reason, facts,
+                   effective_at)
+               VALUES (%s, %s, %s, %s, '{}'::jsonb, to_timestamp(%s))""",
+            (person["user_id"], tier, cut_bps_for(tier), reason, at),
+        )
+
+    # ── Hosts ────────────────────────────────────────────────────────
+
+    def host(self, owner: dict, *, admitted_days_ago: int, watched_days_ago: int | None = None):
+        host_id = self._id("host")
+        admitted = midnight(admitted_days_ago, self.now)
+        self.sql(
+            """INSERT INTO hosts (host_id, status, registered_at, payload, owner_id, provider_id,
+                                  country, province, admission_state, admitted_at)
+               VALUES (%s, 'active', %s, %s::jsonb, %s, %s, 'CA', 'ON', 'admitted',
+                       to_timestamp(%s))""",
+            (
+                host_id,
+                admitted,
+                json.dumps({"owner": owner["user_id"]}),
+                owner["user_id"],
+                owner["provider_id"],
+                admitted,
+            ),
+        )
+        self.sql(
+            """INSERT INTO host_admission_decisions (tenant_id, host_id, decision_version, action,
+                   previous_state, resulting_state, actor_principal, reason, idempotency_key,
+                   created_at)
+               VALUES ('default', %s, 1, 'admit', 'pending', 'admitted', 'test', 'test', %s,
+                       to_timestamp(%s))""",
+            (host_id, f"admit-{host_id}", admitted),
+        )
+        watched = midnight(
+            admitted_days_ago if watched_days_ago is None else watched_days_ago, self.now
+        )
+        self.sql(
+            """INSERT INTO sla_downtime (host_id, start_ts, end_ts, reason, resolved, created_at)
+               VALUES (%s, %s, %s, 'monitoring_started', 1, %s)""",
+            (host_id, watched, watched, watched),
+        )
+        self.hosts.append(host_id)
+        return host_id
+
+    def outage(self, host_id: str, start: float, end: float | None) -> None:
+        self.sql(
+            """INSERT INTO sla_downtime (host_id, start_ts, end_ts, reason, resolved, created_at)
+               VALUES (%s, %s, %s, 'heartbeat_miss', %s, %s)""",
+            (host_id, start, end, 1 if end is not None else 0, start),
+        )
+
+    # ── Jobs ─────────────────────────────────────────────────────────
+
+    def job(
+        self,
+        host_id: str,
+        renter: str,
+        *,
+        start: float,
+        seconds: float,
+        status: str = "succeeded",
+        failure: str | None = None,
+        gpus: int = 1,
+        charge: str | None = None,
+    ) -> str:
+        """One renter job on ``host_id`` that ran ``seconds`` from ``start``.
+
+        ``failure``: a host-fault code; the job fails and the failure log
+        records it against the host, as ``failure_fault`` does.
+        ``charge``: ``"paid"`` or ``"free"``: a charge on the job, after a card
+        deposit or with only granted credit behind it.
+        """
+        job_id = self._id("job")
+        end = start + seconds
+        attempt = str(uuid.uuid4())
+        job_status = "completed" if status == "succeeded" else "failed"
+        self.sql(
+            """INSERT INTO jobs (job_id, status, priority, submitted_at, host_id, payload,
+                                 tenant_id, owner_id, desired_state, phase, effective_priority)
+               VALUES (%s, %s, 0, %s, %s, %s::jsonb, %s, %s, 'stopped', %s, 0)""",
+            (
+                job_id,
+                job_status,
+                start - 30,
+                host_id,
+                json.dumps({"owner": renter}),
+                renter,
+                renter,
+                status,
+            ),
+        )
+        self.sql(
+            """INSERT INTO job_attempts (attempt_id, job_id, attempt_number, status, host_id,
+                   fencing_token, failure_code, failure_details, started_at, ended_at)
+               VALUES (%s, %s, 1, %s, %s, %s, %s, %s::jsonb, to_timestamp(%s),
+                       to_timestamp(%s))""",
+            (
+                attempt,
+                job_id,
+                "failed" if failure else status,
+                host_id,
+                uuid.uuid4().int % 2**62,
+                failure,
+                json.dumps({"error": failure} if failure else {}),
+                start,
+                end,
+            ),
+        )
+        self.sql(
+            """INSERT INTO usage_meters (meter_id, job_id, host_id, owner, started_at,
+                   completed_at, duration_sec, gpu_seconds, attempt_id, created_at,
+                   pricing_snapshot, total_cost_micros)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s)""",
+            (
+                f"meter-{job_id}",
+                job_id,
+                host_id,
+                renter,
+                start,
+                end,
+                seconds,
+                seconds * gpus,
+                attempt,
+                start,
+                json.dumps({"num_gpus": gpus}),
+                CHARGE_MICROS if charge else 0,
+            ),
+        )
+        if failure:
+            self.sql(
+                "INSERT INTO job_failure_log (host_id, job_id, failed_at, reason) "
+                "VALUES (%s, %s, %s, %s)",
+                (host_id, job_id, end, f"{failure}: test"),
+            )
+        if charge:
+            if charge == "paid":
+                self.sql(
+                    """INSERT INTO wallet_transactions (tx_id, customer_id, tx_type,
+                           amount_micros, balance_after_micros, description, idempotency_key,
+                           created_at)
+                       VALUES (%s, %s, 'deposit', 10000000, 0, 'test', %s, %s)""",
+                    (f"tx-{job_id}-dep", renter, f"stripe:evt_{job_id}", start - 60),
+                )
+            self.sql(
+                """INSERT INTO wallet_transactions (tx_id, customer_id, tx_type, amount_micros,
+                       balance_after_micros, description, job_id, created_at)
+                   VALUES (%s, %s, 'charge', %s, 0, 'test', %s, %s)""",
+                (f"tx-{job_id}-chg", renter, -CHARGE_MICROS, job_id, end),
+            )
+            self.customers.append(renter)
+        self.jobs.append(job_id)
+        return job_id
+
+    # ── Cleanup ──────────────────────────────────────────────────────
+
+    def cleanup(self) -> None:
+        from track_record import clear_cache
+
+        clear_cache()
+        hosts, jobs, users = self.hosts, self.jobs, self.users
+        customers = sorted(set(self.customers))
+        for query, params in (
+            ("DELETE FROM payout_splits WHERE job_id = ANY(%s)", (jobs,)),
+            ("DELETE FROM wallet_transactions WHERE job_id = ANY(%s)", (jobs,)),
+            ("DELETE FROM wallet_transactions WHERE customer_id = ANY(%s)", (customers,)),
+            ("DELETE FROM job_failure_log WHERE job_id = ANY(%s)", (jobs,)),
+            ("DELETE FROM usage_meters WHERE job_id = ANY(%s)", (jobs,)),
+            ("DELETE FROM jobs WHERE job_id = ANY(%s)", (jobs,)),
+            ("DELETE FROM sla_downtime WHERE host_id = ANY(%s)", (hosts,)),
+            ("DELETE FROM host_daily_facts WHERE host_id = ANY(%s)", (hosts,)),
+            ("DELETE FROM hosts WHERE host_id = ANY(%s)", (hosts,)),
+            ("DELETE FROM user_badges WHERE user_id = ANY(%s)", (users,)),
+            ("DELETE FROM provider_tier_history WHERE user_id = ANY(%s)", (users,)),
+            ("DELETE FROM provider_withdrawals WHERE provider_id = ANY(%s)", (self.providers,)),
+            ("DELETE FROM provider_accounts WHERE provider_id = ANY(%s)", (self.providers,)),
+            ("DELETE FROM users WHERE user_id = ANY(%s)", (users,)),
+        ):
+            self.sql(query, params)

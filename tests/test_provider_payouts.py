@@ -801,6 +801,8 @@ def test_a_wise_withdrawal_rides_the_wise_batch_and_is_paid_when_wise_pays(provi
 
 
 def test_automatic_withdrawals_run_on_mondays_once_a_week(provider, stripe_fake):
+    """An operator-tier provider (no tier recorded) is paid on Mondays; other
+    tiers' days are in tests/test_tier_split_payout_cadence_follows_the_tier.py."""
     _no_hold(provider.provider_id)
     provider.job(10_000)
     _accrue(provider)
@@ -810,7 +812,13 @@ def test_automatic_withdrawals_run_on_mondays_once_a_week(provider, stripe_fake)
 
     tuesday = dt.datetime(2026, 12, 8, 12, tzinfo=dt.timezone.utc)
     monday = dt.datetime(2026, 12, 14, 9, tzinfo=dt.timezone.utc)
-    assert payouts.auto_withdraw_cycle(now=tuesday) == {"skipped": "not_monday"}
+    assert payouts.get_balance(provider.provider_id)["auto_withdraw_days"] == [0]
+    assert payouts.auto_withdraw_cycle(now=tuesday).get("requested") is None
+    assert not [
+        w
+        for w in payouts.get_balance(provider.provider_id)["withdrawals"]
+        if w["requested_by"] == "auto"
+    ]
     assert payouts.auto_withdraw_cycle(now=monday).get("requested") == 1
     provider.job(10_000)
     _accrue(provider)

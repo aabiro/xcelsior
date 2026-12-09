@@ -1488,3 +1488,42 @@ def current_tier(cur: Any, user_id: str) -> tuple[str, int] | None:
     from ladder import current
 
     return current(cur, user_id)
+
+
+# ── The hourly task ──────────────────────────────────────────────────
+
+
+def run_cycle(*, now: float | None = None) -> dict:
+    """Roll up the days, then bring every host account's tier and badges up to date.
+
+    Each account is its own transaction, so one account's error leaves the
+    others' changes in place.
+    """
+    from badges import award
+    from db import auth_connection
+    from ladder import evaluate
+
+    current = now if now is not None else time.time()
+    changed = awarded = 0
+    with auth_connection() as conn:
+        cur = conn.cursor()
+        result = rollup(cur, now=current)
+        owners = sorted(set(host_owners(cur).values()))
+        conn.commit()
+        for user_id in owners:
+            try:
+                cur.execute("SELECT * FROM users WHERE user_id = %s", (user_id,))
+                row = cur.fetchone()
+                if row is None:
+                    continue
+                user = dict(row)
+                h = history(cur, user, now=current, fresh=True)
+                if evaluate(cur, user, now=current, history=h):
+                    changed += 1
+                awarded += len(award(cur, user, now=current, history=h))
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                log.exception("ladder and badges failed for an account")
+    clear_cache()
+    return {**result, "tier_changes": changed, "badges_awarded": awarded}

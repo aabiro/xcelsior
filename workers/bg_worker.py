@@ -162,6 +162,20 @@ def main():
 
     register_task("provider_auto_withdraw", _provider_auto_withdraw, 3600)
 
+    # Host track record: one row per host per day (host_daily_facts), then the
+    # ladder and badges for every host account (hosts/track_record.py). Hourly;
+    # the first run backfills each host's whole history.
+    def _track_record_cycle():
+        import track_record
+
+        result = track_record.run_cycle()
+        if result.get("tier_changes") or result.get("badges_awarded"):
+            __import__("logging").getLogger("xcelsior.bg_worker").info(
+                "track record cycle: %s", result
+            )
+
+    register_task("track_record_cycle", _track_record_cycle, 3600)
+
     # 1a-ii. Billing controller (§12.4, Track B B3.3): surface meter invariants
     # — a ran attempt with no meter (billing leak) or an orphaned open meter.
     # Report-only by default; enforcing billing_missing_meter is opt-in via
@@ -545,6 +559,17 @@ def main():
             )
 
     register_task("notification_cleanup", _notification_cleanup, 21600)
+
+    # A renter asked to hear when a racked GPU on a public profile is free:
+    # one notice each, then the request is forgotten (hosts/pod.py).
+    def _profile_gpu_free_alerts():
+        from pod import send_free_gpu_alerts
+
+        sent = send_free_gpu_alerts()
+        if sent:
+            log.info("Free-GPU notices sent: %d", sent)
+
+    register_task("profile_gpu_free_alerts", _profile_gpu_free_alerts, 60)
 
     # 15. user_images pending sweeper
     def _user_images_pending_sweeper():
