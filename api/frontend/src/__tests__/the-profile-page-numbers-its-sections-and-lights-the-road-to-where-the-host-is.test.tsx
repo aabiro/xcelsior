@@ -1,0 +1,221 @@
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import type { Badge, Ladder, PublicProfile } from "@/lib/profile-api";
+import { makeProfile } from "./_profile-sections";
+
+vi.mock("@/lib/locale", async () => (await import("./_profile-sections")).localeModule());
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
+vi.mock("next/link", () => ({
+  default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => (
+    <a href={href} {...rest}>
+      {children}
+    </a>
+  ),
+}));
+vi.mock("@/features/profile/partner", () => ({
+  PartnerProfile: ({ profile }: { profile: PublicProfile }) => <div data-testid="partner-layout">{profile.handle}</div>,
+}));
+
+import ProfilePage, { profileSections, visitorView } from "@/features/profile/ProfilePage";
+import JourneySection, { buildRoad } from "@/features/profile/JourneySection";
+import UnlockOverlay, { TIER_SEEN_KEY, recordTierSeen } from "@/features/profile/UnlockOverlay";
+
+const LADDER: Ladder = {
+  current: "veteran",
+  steps: [
+    {
+      key: "operator",
+      status: "earned",
+      keeps_bps: 8500,
+      since: "2026-04-14T00:00:00Z",
+      requirements: [],
+      perks: ["keep_share", "payout_weekly"],
+      unlocks: { backdrop: "grid", frame: "operator" },
+    },
+    {
+      key: "veteran",
+      status: "current",
+      keeps_bps: 8700,
+      since: "2026-07-02T00:00:00Z",
+      requirements: [{ key: "days_hosted", target: 30, current: 200, met: true }],
+      perks: ["keep_share", "payout_twice_weekly", "card_art"],
+      unlocks: { backdrop: "aurora", frame: "veteran" },
+    },
+    {
+      key: "elite",
+      status: "next",
+      keeps_bps: 9000,
+      since: null,
+      requirements: [
+        { key: "days_hosted", target: 90, current: 200, met: true },
+        { key: "no_drops_days", target: 60, current: 47, met: false },
+      ],
+      perks: ["keep_share", "payout_daily", "card_art"],
+      unlocks: { backdrop: "foil", frame: "elite" },
+    },
+    {
+      key: "zenith",
+      status: "ahead",
+      keeps_bps: 9000,
+      since: null,
+      requirements: [{ key: "days_hosted", target: 365, current: 200, met: false }],
+      perks: ["featured", "priority_support"],
+      unlocks: { backdrop: "nebula", frame: "zenith" },
+    },
+  ],
+};
+
+function badge(key: string, status: Badge["status"], progress: Badge["progress"] = null): Badge {
+  return {
+    key,
+    status,
+    earned_at: status === "earned" ? "2026-05-01T00:00:00Z" : null,
+    progress,
+    rarity: "epic",
+    held_by_pct: status === "earned" ? 15 : null,
+    requirement: { value: 60, unit: "days" },
+  };
+}
+
+const BADGES: Badge[] = [
+  badge("first_light", "earned"),
+  badge("century", "earned"),
+  badge("clean_30", "earned"),
+  badge("hours_1k", "earned"),
+  badge("always_on", "earned"),
+  badge("marathon", "next", { current: 10, target: 24, unit: "hours" }),
+  badge("clean_60", "next", { current: 47, target: 60, unit: "days" }),
+  badge("clean_90", "locked", { current: 47, target: 90, unit: "days" }),
+];
+
+function host(overrides: Partial<PublicProfile> = {}) {
+  return makeProfile({ tier: "veteran", ladder: LADDER, badges: BADGES, ...overrides });
+}
+
+beforeEach(() => {
+  window.localStorage.clear();
+});
+
+describe("sections are numbered in the order they appear", () => {
+  it("numbers a host's sections without gaps, protection only when there is some", () => {
+    expect(profileSections(host())).toEqual([
+      { key: "about", code: "01" },
+      { key: "journey", code: "02" },
+      { key: "record", code: "03" },
+      { key: "reviews", code: "04" },
+    ]);
+    const guarded = profileSections(host({ protection: { checked_at: null, layers: [] } }));
+    expect(guarded.map((s) => `${s.code} ${s.key}`)).toEqual(["01 about", "02 journey", "03 record", "04 protection", "05 reviews"]);
+  });
+
+  it("gives a member About, and their badges when they hold one, and nothing a host has", () => {
+    const member = makeProfile({ host: null, tier: null, ladder: null, badges: [] });
+    expect(profileSections(member)).toEqual([{ key: "about", code: "01" }]);
+    expect(profileSections({ ...member, badges: [badge("founding", "earned")] }).map((s) => s.key)).toEqual(["about", "badges"]);
+  });
+
+  it("shows the owner what a visitor sees: no owner controls, no hidden earnings", () => {
+    const own = host({
+      is_owner: true,
+      show_earnings: false,
+      stats: {
+        uptime_30d_pct: 99,
+        sla_target_pct: null,
+        job_success_pct: 99,
+        success_top_pct: null,
+        hours_served: 1,
+        hours_served_7d: 0,
+        earned_micros: 5_000_000,
+        earned_7d_micros: 1_000_000,
+        clean_streak_days: 1,
+        best_streak_days: 1,
+        renters: 1,
+        repeat_renters: 0,
+        jobs_run: 1,
+        jobs_7d: 0,
+      },
+    });
+    const seen = visitorView(own);
+    expect(seen.is_owner).toBe(false);
+    expect(seen.viewer.can_star).toBe(false);
+    expect(seen.stats?.earned_micros).toBeNull();
+    expect(visitorView({ ...own, show_earnings: true }).stats?.earned_micros).toBe(5_000_000);
+  });
+});
+
+describe("each kind of profile gets its own page", () => {
+  it("gives a partner its own layout in place of the member sections", () => {
+    render(<ProfilePage initial={makeProfile({ kind: "partner", handle: "northgrid", host: null, tier: null })} />);
+    expect(screen.getByTestId("partner-layout")).toHaveTextContent("northgrid");
+    expect(screen.queryByRole("heading", { name: /About/ })).toBeNull();
+  });
+
+  it("gives a member the hero, About and an invitation to host, with no figures", () => {
+    render(<ProfilePage initial={makeProfile({ host: null, tier: null, ladder: null, title: null })} />);
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Test Host");
+    expect(screen.getByRole("heading", { name: /\[ 01 \]\s*About/ })).toBeInTheDocument();
+    expect(screen.queryByTestId("partner-layout")).toBeNull();
+    expect(screen.queryByTestId("stat-uptime")).toBeNull();
+    expect(screen.getByRole("link", { name: "Start hosting" })).toHaveAttribute("href", "/dashboard/hosting");
+  });
+});
+
+describe("the road lights up to where the host is", () => {
+  it("marks the badge in progress closest to done as Next and lights the road to it", () => {
+    const { stops, next, litTo } = buildRoad(host());
+    expect(stops[next].id).toBe("badge:clean_60");
+    expect(litTo).toBe(next);
+  });
+
+  it("lights the road to the last stop reached when nothing is in progress", () => {
+    const { stops, next, litTo } = buildRoad(host({ badges: BADGES.filter((b) => b.status === "earned") }));
+    expect(next).toBe(-1);
+    expect(stops[litTo].id).toBe("badge:always_on");
+  });
+
+  it("opens on the Next badge and shows any stop picked, with what it unlocks", () => {
+    render(<JourneySection profile={host()} code="02" owner={false} />);
+    expect(screen.getByRole("heading", { level: 3 })).toHaveTextContent("Clean 60");
+    expect(screen.getByText("Next · 47 of 60 days")).toBeInTheDocument();
+    expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "78");
+    expect(screen.getByText("Next tier · Elite")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Veteran" }));
+    expect(screen.getByRole("heading", { level: 3 })).toHaveTextContent("Veteran");
+    expect(screen.getByText(/Tier 2 · Held since/)).toBeInTheDocument();
+    expect(screen.getByText("Keep 87%")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Elite" }));
+    expect(screen.getByText("Tier 3 · 13 days away")).toBeInTheDocument();
+    expect(screen.getByText("Unlocks")).toBeInTheDocument();
+  });
+});
+
+describe("a new tier gets its moment once, for the owner", () => {
+  it("records the first visit without a moment, and greets a higher tier after", () => {
+    expect(recordTierSeen("kestrel", "operator")).toBeNull();
+    expect(window.localStorage.getItem(`${TIER_SEEN_KEY}kestrel`)).toBe("operator");
+    expect(recordTierSeen("kestrel", "veteran")).toBe("operator");
+    expect(recordTierSeen("kestrel", "veteran")).toBeNull();
+  });
+
+  it("does nothing when the browser keeps no storage", () => {
+    const spy = vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+      throw new Error("blocked");
+    });
+    expect(recordTierSeen("kestrel", "elite")).toBeNull();
+    spy.mockRestore();
+  });
+
+  it("shows the owner the tier they reached, and a visitor nothing", () => {
+    window.localStorage.setItem(`${TIER_SEEN_KEY}osprey`, "operator");
+    const { unmount } = render(<UnlockOverlay profile={host({ handle: "visited" })} owner={false} onShare={() => {}} />);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    unmount();
+    render(<UnlockOverlay profile={host({ handle: "osprey" })} owner onShare={() => {}} />);
+    expect(screen.getByRole("dialog", { name: "Veteran unlocked" })).toBeInTheDocument();
+    expect(screen.getByText("Up from 85% · from your next job")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "See profile" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});
