@@ -278,3 +278,20 @@ export function frameSvg(frame: Frame, w: number, h: number, radius: number): st
 export function svgDataUri(markup: string): string {
   return `data:image/svg+xml;base64,${Buffer.from(markup, "utf8").toString("base64")}`;
 }
+
+/**
+ * Server only: a copy of a TrueType font with its GSUB table renamed, so the
+ * share image's renderer skips it. Geist Mono's GSUB carries a chained
+ * contextual lookup (type 6, format 1) that the renderer cannot parse, and it
+ * threw on every share image; a monospaced face loses nothing without it.
+ * The glyphs and every other table are untouched.
+ */
+export function withoutGsub(font: Uint8Array): Buffer {
+  const out = Buffer.from(font);
+  const tables = out.readUInt16BE(4);
+  for (let i = 0; i < tables; i++) {
+    const at = 12 + i * 16;
+    if (out.toString("latin1", at, at + 4) === "GSUB") out.write("gsub", at, "latin1");
+  }
+  return out;
+}
