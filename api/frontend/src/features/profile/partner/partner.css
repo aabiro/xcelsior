@@ -276,6 +276,70 @@
   color: var(--pg-text-3);
   max-width: 560px;
 }
+/* LISTED ─── VERIFIED BY JOBS ─── CORE, under the tagline. */
+.pgx-pt-path {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  margin: 20px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 10.5px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+.pgx-pt-step {
+  display: inline-flex;
+  align-items: center;
+}
+.pgx-pt-step-line {
+  display: block;
+  width: 34px;
+  height: 1px;
+  margin: 0 12px;
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--pg-ice) 70%, transparent),
+    color-mix(in srgb, var(--pg-violet) 70%, transparent)
+  );
+}
+.pgx-pt-step-in {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.pgx-pt-step-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: linear-gradient(140deg, var(--pg-ice), var(--pg-violet));
+  box-shadow: 0 0 8px color-mix(in srgb, var(--pg-violet) 80%, transparent);
+}
+.pgx-pt-step-t {
+  color: var(--pg-text);
+  font-weight: 600;
+}
+.pgx-pt-step-d {
+  color: var(--pg-muted);
+}
+/* A step not reached yet: a hollow dot, a muted name, a faint line into it, no date. */
+.pgx-pt-step.is-ahead .pgx-pt-step-line {
+  opacity: 0.3;
+}
+.pgx-pt-step.is-ahead .pgx-pt-step-dot {
+  background: none;
+  box-shadow: inset 0 0 0 1px var(--pg-muted);
+}
+.pgx-pt-step.is-ahead .pgx-pt-step-t {
+  color: var(--pg-muted);
+}
+.pgx-pt-core {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.18em;
+  color: var(--pg-text-4);
+  text-transform: uppercase;
+}
 .pgx-pt-actions {
   display: flex;
   gap: 10px;
