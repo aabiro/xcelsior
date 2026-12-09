@@ -4445,7 +4445,8 @@ def api_auth_password_reset_confirm(req: PasswordResetConfirm, request: Request)
 
     with auth_connection() as conn:
         row = conn.execute(
-            "SELECT email, reset_token_expires FROM users WHERE reset_token = %s", (req.token,)
+            "SELECT email, user_id, reset_token_expires FROM users WHERE reset_token = %s",
+            (req.token,),
         ).fetchone()
         if not row:
             raise HTTPException(400, "Invalid or expired reset token")
@@ -4460,6 +4461,11 @@ def api_auth_password_reset_confirm(req: PasswordResetConfirm, request: Request)
         # A reset is how someone takes their account back: every bearer issued
         # before it ends now, not when its 12-hour browser lifetime runs out.
         revoke_user_sessions(row["email"])
+    # The link proved the mailbox and the password is new, so the attempts
+    # counted against the old one no longer stand. Handles are public: without
+    # this, anyone who spent an account's attempts kept its owner out after
+    # the reset too, until the window ran out.
+    _forget_login_attempts(str(row["user_id"] or ""))
     return {"ok": True, "message": "Password updated. Please log in again."}
 
 
