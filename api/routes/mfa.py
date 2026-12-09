@@ -19,6 +19,7 @@ from routes._deps import (
     _is_interactive_human,
     _is_platform_admin,
     _require_user_grant as _deps_require_user_grant,
+    _apply_browser_trust,
     _clear_mfa_challenge_cookie,
     _MFA_CHALLENGE_COOKIE,
     _set_session_cookies,
@@ -121,6 +122,13 @@ def _complete_mfa_login(
     resp = JSONResponse(content=body)
     _set_session_cookies(resp, token_bundle)
     _clear_mfa_challenge_cookie(resp)
+    # The sign-in page's "Trust this browser" box, kept on the login challenge
+    # by the password and OAuth steps that started this sign-in.
+    try:
+        trust = json.loads(challenge.get("challenge_data") or "{}").get("trust_browser") is True
+    except (TypeError, ValueError, AttributeError):
+        trust = False
+    _apply_browser_trust(resp, request, str(user.get("user_id") or ""), trust)
     return resp
 
 

@@ -1537,6 +1537,67 @@ def _clear_auth_cookie(response):
     return response
 
 
+def _trusted_browser_cookie_kwargs() -> dict:
+    """Where the "Trust this browser" cookie lives: only on /api/auth routes.
+
+    Secure and domain follow the session cookie, so a delete matches the set.
+    """
+    import trusted_browsers
+
+    _base = os.environ.get("XCELSIOR_BASE_URL", "https://xcelsior.ca")
+    kwargs: dict = dict(key=trusted_browsers.COOKIE_NAME, path=trusted_browsers.COOKIE_PATH)
+    _domain = _auth_cookie_domain(_base)
+    if _domain:
+        kwargs["domain"] = _domain
+    return kwargs
+
+
+def _presented_trusted_browser(request: Request | None) -> str | None:
+    """The trusted-browser token this request carries, if any."""
+    import trusted_browsers
+
+    if request is None:
+        return None
+    return request.cookies.get(trusted_browsers.COOKIE_NAME) or None
+
+
+def _apply_browser_trust(response, request: Request | None, user_id: str, trust: bool):
+    """After a successful sign-in: trust or renew this browser, or stop trusting it.
+
+    Ticked, the browser gets a fresh token (its row keeps its id) and a cookie
+    good for `trusted_browsers.COOKIE_MAX_AGE`, so every sign-in renews it.
+    Unticked, no cookie is set, and a cookie this browser held for this
+    account is removed with its row: the person said not to trust it.
+    """
+    import trusted_browsers
+
+    presented = _presented_trusted_browser(request)
+    if not user_id:
+        return response
+    try:
+        if trust:
+            user_agent = request.headers.get("user-agent") if request is not None else None
+            _browser_id, token = trusted_browsers.remember(
+                user_id, current_token=presented, user_agent=user_agent
+            )
+            _base = os.environ.get("XCELSIOR_BASE_URL", "https://xcelsior.ca")
+            response.set_cookie(
+                value=token,
+                max_age=trusted_browsers.COOKIE_MAX_AGE,
+                httponly=True,
+                secure=_base.startswith("https"),
+                samesite="lax",
+                **_trusted_browser_cookie_kwargs(),
+            )
+        elif presented and trusted_browsers.forget(presented, user_id):
+            response.delete_cookie(**_trusted_browser_cookie_kwargs())
+    except Exception:
+        # The person is signed in either way; only the browser's trust failed
+        # to record, and the next sign-in tries again.
+        log.exception("auth.trusted_browser.write_failed user_id=%s", user_id)
+    return response
+
+
 def _create_session(email: str, user: dict, request: Request | None = None) -> dict:
     token = secrets.token_urlsafe(48)
     now = time.time()

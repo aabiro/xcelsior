@@ -98,7 +98,16 @@ since spent on other content. The companion anticipated this and instructs
 the implementer to inspect the real head and renumber (§14, §22.10). This
 table is that renumbering, recorded once so no future work guesses.
 
-**Repository head: `185_host_owner_user.py`.**
+**Repository head: `186_trusted_browsers.py`.**
+
+186 adds `trusted_browsers`: one row per browser a person ticked "Trust this
+browser" on, keyed by the SHA-256 of the random token the browser holds in an
+httpOnly cookie, with a display label and `last_used_at`. A failed sign-in
+from that browser counts against the browser alone, and the account-wide
+limit never refuses it, so a stranger guessing a password cannot lock its
+owner out. `user_id` cascades on account deletion. Identity domain, two
+idempotent units through `lock_safe`; downgrade drops the table. Runtime
+floor 186: the login route reads the table.
 
 185 gives every host the account that owns it: `hosts.owner_user_id`, a
 `users.user_id` (`ON DELETE RESTRICT`: account deletion anonymises a user and

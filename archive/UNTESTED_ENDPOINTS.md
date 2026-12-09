@@ -2,7 +2,7 @@
 
 _Regenerated 2026-12-09 by `scripts/regenerate_untested_endpoints.py`: a route/CLI command counts as covered when **either** its path (prefix before `{…}`) **or** its handler function name appears anywhere under `tests/`._ CLI commands require a `test_cmd_*` smoke test in `tests/test_cli*.py`._
 
-**19 of 654 routes (2%)** and **0 of 46 CLI commands** (0%) have no test signal.
+**19 of 656 routes (2%)** and **0 of 46 CLI commands** (0%) have no test signal.
 
 Workflow per item: write a `TestClient` (or CLI) test → if it works, tick the box; if it 500s/throws, fix-or-delete then tick. Caveat: a few may be exercised transitively; confirm with the test.
 
@@ -141,6 +141,9 @@ Workflow per item: write a `TestClient` (or CLI) test → if it works, tick the 
 - [x] `POST /api/auth/me/email-change` — `api_auth_email_change`  ✓ test_untested_endpoints_coverage.py
 - [x] `POST /api/auth/me/email-change/confirm` — `api_auth_email_change_confirm`  ✓ test_untested_endpoints_coverage.py
 - [x] `PUT /api/auth/me/profile` — `api_auth_put_profile`  ✓ test_untested_endpoints_coverage.py
+- [x] `GET /api/auth/me/trusted-browsers` — `api_auth_list_trusted_browsers`
+- [x] `DELETE /api/auth/me/trusted-browsers` — `api_auth_remove_all_trusted_browsers`
+- [x] `DELETE /api/auth/me/trusted-browsers/{browser_id}` — `api_auth_remove_trusted_browser`
 - [x] `PUT /api/auth/me/username` — `api_auth_set_username`
 - [x] `POST /api/auth/oauth/facebook/deauthorize` — `facebook_deauthorize`
 - [x] `POST /api/auth/oauth/facebook/delete-data` — `facebook_delete_data`
@@ -514,7 +517,6 @@ Workflow per item: write a `TestClient` (or CLI) test → if it works, tick the 
 - [ ] `POST /api/admin/withdrawals/{withdrawal_id}/approve` — `api_admin_approve_withdrawal`
 - [ ] `POST /api/admin/withdrawals/{withdrawal_id}/reject` — `api_admin_reject_withdrawal`
 - [x] `GET /api/providers/{provider_id}/balance` — `api_provider_balance`  ✓ test_compliance_endpoints_coverage.py
-- [x] `PATCH /api/providers/{provider_id}/payout-settings` — `api_provider_payout_settings`  ✓ test_compliance_endpoints_coverage.py
 - [x] `POST /api/providers/{provider_id}/withdrawals` — `api_provider_withdraw`  ✓ test_compliance_endpoints_coverage.py
 - [x] `POST /api/providers/{provider_id}/withdrawals/{withdrawal_id}/cancel` — `api_provider_cancel_withdrawal`  ✓ test_compliance_endpoints_coverage.py
 

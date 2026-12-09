@@ -158,7 +158,9 @@ def test_an_unknown_account_costs_the_same_password_hash_as_a_known_one(monkeypa
 # ── The per-account limit ────────────────────────────────────────────
 
 
-def test_an_account_that_has_had_its_attempts_refuses_even_the_right_password(account_limit):
+def test_an_account_that_has_had_its_attempts_refuses_even_the_right_password_from_an_untrusted_browser(
+    account_limit,
+):
     account = _account()
     wrong = [
         _login({"identifier": account["handle"], "password": "WrongPass123!"})

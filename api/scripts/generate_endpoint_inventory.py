@@ -92,6 +92,9 @@ _AUTH_CALLS = (
     # Profile writes (routes/profiles.py): the same rule; a card, star or
     # review is said in public in someone's name.
     "_require_profile_person",
+    # Trusted browsers (routes/auth.py): the same rule; which browsers skip
+    # the account-wide sign-in limit is the person's own call.
+    "_require_trusted_browser_person",
     "_prepare_authorization",
     "_refuse_undelegatable_scopes",
     "_authorize_instance_mutation",
