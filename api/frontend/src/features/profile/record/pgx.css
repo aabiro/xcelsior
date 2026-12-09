@@ -1,0 +1,337 @@
+/* Profile sections G (record, protection, reviews, partner): tokens and shared
+   pieces. Dark is the design; the light palette uses the site's light tokens.
+   Every animation stops under prefers-reduced-motion. */
+
+.pgx {
+  --pg-bg: #05080f;
+  --pg-text: #f0f4fa;
+  --pg-text-2: #dfe6f0;
+  --pg-text-3: #c3ccd9;
+  --pg-text-4: #9aa7bd;
+  --pg-muted: #7e8fa0;
+  --pg-line: rgba(255, 255, 255, 0.07);
+  --pg-line-2: rgba(255, 255, 255, 0.1);
+  --pg-edge: rgba(255, 255, 255, 0.12);
+  --pg-edge-2: rgba(255, 255, 255, 0.14);
+  --pg-surface: rgba(255, 255, 255, 0.03);
+  --pg-surface-2: rgba(255, 255, 255, 0.05);
+  --pg-track: rgba(255, 255, 255, 0.07);
+  --pg-panel: #080d18;
+  --pg-modal: #0a0f1a;
+  --pg-tip: #0c1019;
+  --pg-ring: #05080f;
+  --pg-chip-dark: #131c2e;
+  --pg-input: rgba(5, 8, 15, 0.5);
+  --pg-cyan: #38dbff;
+  --pg-ice: #7ff0ff;
+  --pg-violet: #9b6dff;
+  --pg-lilac: #c9b2ff;
+  --pg-green: #34d399;
+  --pg-mint: #6ee7b7;
+  --pg-amber: #ffbf5e;
+  --pg-gold: #ffd27a;
+  --pg-red: #ff8f8f;
+  --pg-shadow: rgba(0, 0, 0, 0.5);
+  --pg-c0: rgba(255, 255, 255, 0.05);
+  --pg-c1: rgba(56, 219, 255, 0.26);
+  --pg-c2: rgba(56, 219, 255, 0.58);
+  --pg-c3: #5fb4ff;
+  --pg-c4: #9b6dff;
+  --pg-c4-glow: 0 0 10px rgba(155, 109, 255, 0.55);
+  --pg-frozen: rgba(127, 240, 255, 0.16);
+  --pg-grad-gold: linear-gradient(100deg, #fff1b8, #ffbf5e 55%, #ff8f8f);
+  --pg-grad-brand: linear-gradient(100deg, #38dbff, #9b6dff);
+  color: var(--pg-text);
+  font-family: var(--font-geist-sans), "Geist", system-ui, sans-serif;
+}
+
+[data-theme="light"] .pgx,
+.pgx[data-theme="light"] {
+  --pg-bg: #e7ebf5;
+  --pg-text: #0f1830;
+  --pg-text-2: #1e2a44;
+  --pg-text-3: #2a3550;
+  --pg-text-4: #4d5975;
+  --pg-muted: #6c7891;
+  --pg-line: rgba(16, 26, 48, 0.1);
+  --pg-line-2: rgba(16, 26, 48, 0.12);
+  --pg-edge: rgba(16, 26, 48, 0.15);
+  --pg-edge-2: rgba(16, 26, 48, 0.18);
+  --pg-surface: rgba(255, 255, 255, 0.72);
+  --pg-surface-2: rgba(255, 255, 255, 0.92);
+  --pg-track: rgba(16, 26, 48, 0.08);
+  --pg-panel: #ffffff;
+  --pg-modal: #ffffff;
+  --pg-tip: #ffffff;
+  --pg-ring: #ffffff;
+  --pg-chip-dark: #e3e8f3;
+  --pg-input: rgba(255, 255, 255, 0.9);
+  --pg-cyan: #0e7d95;
+  --pg-ice: #0e7d95;
+  --pg-violet: #6d28d9;
+  --pg-lilac: #6d28d9;
+  --pg-green: #047d5a;
+  --pg-mint: #047d5a;
+  --pg-amber: #b45309;
+  --pg-gold: #a16207;
+  --pg-red: #be123c;
+  --pg-shadow: rgba(23, 37, 84, 0.18);
+  --pg-c0: rgba(16, 26, 48, 0.07);
+  --pg-c1: rgba(14, 125, 149, 0.24);
+  --pg-c2: rgba(14, 125, 149, 0.5);
+  --pg-c3: #3b8fd9;
+  --pg-c4: #7c4dff;
+  --pg-c4-glow: 0 0 8px rgba(124, 77, 255, 0.35);
+  --pg-frozen: rgba(14, 125, 149, 0.22);
+  --pg-grad-gold: linear-gradient(100deg, #d97706, #c2410c 55%, #be123c);
+  --pg-grad-brand: linear-gradient(100deg, #0e7d95, #6d28d9);
+}
+
+.pgx-mono {
+  font-family: var(--font-geist-mono), "Geist Mono", ui-monospace, monospace;
+}
+.pgx-up {
+  text-transform: uppercase;
+}
+.pgx-clip {
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+.pgx-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+/* the section label: [ 04 ] ─── RECORD */
+.pgx-sl {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  font-size: 12px;
+  letter-spacing: 0.14em;
+  color: var(--pg-muted);
+  text-transform: uppercase;
+}
+.pgx-sl b {
+  color: var(--pg-cyan);
+  font-weight: 500;
+}
+.pgx-sl i {
+  width: 48px;
+  height: 1px;
+  background: var(--pg-edge-2);
+}
+
+.pgx-btn {
+  font-family: var(--font-geist-mono), "Geist Mono", ui-monospace, monospace;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  font-weight: 600;
+  font-size: 12px;
+  border-radius: 11px;
+  min-height: 44px;
+  padding: 0 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  cursor: pointer;
+  text-decoration: none;
+  transition: transform 0.2s, background 0.2s, border-color 0.2s, opacity 0.2s;
+}
+.pgx-btn:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+.pgx-btn-pri {
+  color: #fff;
+  border: 0;
+  background: linear-gradient(100deg, #38dbff, #9b6dff);
+  box-shadow: 0 12px 34px rgba(155, 109, 255, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.4);
+}
+.pgx-btn-pri:hover:not(:disabled) {
+  transform: translateY(-1px);
+  color: #fff;
+}
+.pgx-btn-sec {
+  color: var(--pg-text);
+  background: var(--pg-surface-2);
+  border: 1px solid var(--pg-edge);
+}
+.pgx-btn-sec:hover:not(:disabled) {
+  background: var(--pg-surface);
+  border-color: var(--pg-edge-2);
+  color: var(--pg-text);
+}
+.pgx-chip {
+  min-height: 34px;
+  padding: 0 12px;
+  border-radius: 10px;
+  cursor: pointer;
+  font-family: var(--font-geist-mono), "Geist Mono", ui-monospace, monospace;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  border: 1px solid var(--pg-edge-2);
+  background: transparent;
+  color: var(--pg-text-4);
+  transition: background 0.2s, border-color 0.2s, color 0.2s;
+}
+.pgx-chip[aria-pressed="true"],
+.pgx-chip[aria-checked="true"] {
+  color: var(--pg-text);
+}
+.pgx-lift {
+  transition: transform 0.25s;
+}
+.pgx-lift:hover {
+  transform: translateY(-3px);
+}
+.pgx-avatar {
+  display: flex;
+  flex: none;
+  border-radius: 50%;
+  align-items: center;
+  justify-content: center;
+  font-weight: 800;
+  color: #0a0f1a;
+  overflow: hidden;
+}
+.pgx-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+@keyframes pgx-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes pgx-grow {
+  from {
+    transform: scaleX(0);
+  }
+}
+@keyframes pgx-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* ── Record: 35 weeks x 7 days of hours served ─────────────────────── */
+.pgx-rec-scroll {
+  /* the gap above the months is padding, so a tooltip over the top row is not clipped */
+  padding-top: 34px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  position: relative;
+}
+.pgx-rec-inner {
+  position: relative;
+  min-width: 560px;
+}
+.pgx-rec-months {
+  display: grid;
+  grid-template-columns: repeat(35, minmax(0, 1fr));
+  gap: 5px;
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  color: var(--pg-muted);
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.pgx-rec-grid {
+  display: grid;
+  grid-template-rows: repeat(7, auto);
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 5px;
+  margin-top: 12px;
+}
+.pgx-cell {
+  aspect-ratio: 1;
+  border-radius: 5px;
+  background: var(--pg-c0);
+  transition: transform 0.2s;
+}
+.pgx-cell:hover {
+  transform: scale(1.45);
+}
+.pgx-cell[data-l="1"] {
+  background: var(--pg-c1);
+}
+.pgx-cell[data-l="2"] {
+  background: var(--pg-c2);
+}
+.pgx-cell[data-l="3"] {
+  background: var(--pg-c3);
+}
+.pgx-cell[data-l="4"] {
+  background: var(--pg-c4);
+  box-shadow: var(--pg-c4-glow);
+}
+.pgx-cell.is-pad {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--pg-line);
+}
+.pgx-cell.is-paused {
+  background: repeating-linear-gradient(135deg, var(--pg-frozen) 0 2px, transparent 2px 5px), var(--pg-c0);
+  box-shadow: inset 0 0 0 1px var(--pg-frozen);
+}
+.pgx-rec.is-armed:not(.is-seen) .pgx-cell {
+  opacity: 0;
+}
+.pgx-rec.is-seen .pgx-cell {
+  animation: pgx-fade 0.5s ease both;
+  animation-delay: var(--d, 0ms);
+}
+.pgx-rec-tip {
+  position: absolute;
+  transform: translate(-50%, calc(-100% - 10px));
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--pg-tip);
+  border: 1px solid var(--pg-edge);
+  box-shadow: 0 16px 40px var(--pg-shadow);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--pg-text);
+  pointer-events: none;
+  white-space: nowrap;
+  z-index: 20;
+}
+.pgx-rec-cap {
+  margin-top: 14px;
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  color: var(--pg-muted);
+  text-transform: uppercase;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pgx,
+  .pgx *,
+  .pgx *::before,
+  .pgx *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+  .pgx-rec.is-armed:not(.is-seen) .pgx-cell {
+    opacity: 1;
+  }
+}
