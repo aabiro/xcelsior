@@ -16,9 +16,11 @@ from decimal import Decimal
 from pathlib import Path
 
 import release_facts as facts
+from tests._source_tree import iter_source_files
 
 ROOT = Path(__file__).resolve().parents[1]
 FRONTEND_SRC = ROOT / "api" / "frontend" / "src"
+_FRONTEND_SRC_REL = "api/frontend/src/"
 SOURCES = (FRONTEND_SRC / "lib" / "i18n" / "en.ts", FRONTEND_SRC / "lib" / "i18n" / "fr.ts")
 
 #: The terms of service. Their wording is the owner's legal decision, so it is
@@ -91,8 +93,13 @@ def test_the_keep_copy_uses_the_placeholders() -> None:
 
 def test_pages_do_not_type_a_fee_or_a_share() -> None:
     typed: list[str] = []
-    for path in FRONTEND_SRC.rglob("*.ts*"):
-        relative = path.relative_to(FRONTEND_SRC).as_posix()
+    pages = (
+        (path, rel.removeprefix(_FRONTEND_SRC_REL))
+        for suffix in ("*.ts", "*.tsx")
+        for path, rel in iter_source_files(suffix, include_prefixes=(_FRONTEND_SRC_REL,))
+        if rel.startswith(_FRONTEND_SRC_REL)
+    )
+    for path, relative in pages:
         if "__tests__/" in relative or ".test." in relative or relative.startswith("lib/i18n/"):
             continue
         for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
