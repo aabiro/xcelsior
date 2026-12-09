@@ -78,6 +78,8 @@
   min-height: 100vh;
   overflow: clip;
   padding-bottom: 104px;
+  /* The design sets type on the browser's normal leading; the site's 1.5 made every block taller. */
+  line-height: normal;
   color: var(--pf-text);
   font-family: var(--font-geist-sans), Geist, system-ui, sans-serif;
   background:
@@ -205,7 +207,8 @@
 
 .pf-top {
   position: relative;
-  max-width: 1264px;
+  /* The design's frame is content-box: 1264px of content inside 32px gutters. */
+  max-width: 1328px;
   margin: 0 auto;
   padding: 22px 32px 0;
   display: flex;
@@ -217,7 +220,8 @@
 
 .pf-main {
   position: relative;
-  max-width: 1200px;
+  /* The design's column is content-box: 1200px of content inside 32px gutters. */
+  max-width: 1264px;
   margin: 0 auto;
   padding: 48px 32px 0;
   display: flex;
@@ -904,7 +908,6 @@
   letter-spacing: -0.05em;
   line-height: 1;
   background-image: var(--pf-stat-g);
-  font-variant-numeric: tabular-nums;
 }
 
 .pf-stat__u {
@@ -1347,6 +1350,13 @@ textarea.pf-input {
   min-width: 1000px;
 }
 
+/* Where the road scrolls, keep the first and last labels clear of the edges. */
+@media (max-width: 1063px) {
+  .pf-road {
+    margin-inline: 12px;
+  }
+}
+
 .pf-road__svg {
   position: absolute;
   left: 0;
@@ -1441,7 +1451,7 @@ textarea.pf-input {
 }
 
 .pf-node--locked .pf-node__name { color: var(--pf-text-4); }
-.pf-node--next .pf-node__name,
+/* The next tier keeps its name in text colour; only the days left turn amber. */
 .pf-node--next .pf-node__sub,
 .pf-node--nextbadge .pf-node__name,
 .pf-node--nextbadge .pf-node__sub { color: var(--pf-amber); }
