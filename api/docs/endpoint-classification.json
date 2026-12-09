@@ -796,8 +796,8 @@
     "notes": "get_provider_account. Onboarding state and payout readiness for the provider persona."
   },
   "GET /api/providers/{provider_id}/balance": {
-    "class": "gap",
-    "notes": "A provider's balance, minimum, methods, open withdrawal and history. Read-only under providers:read; no tool reads it yet."
+    "class": "covered",
+    "notes": "request_provider_payout reads it for its confirm:false preview: the amount, method, minimum, holds and open withdrawal. Read-only under providers:read."
   },
   "GET /api/providers/{provider_id}/earnings": {
     "class": "covered",
@@ -2124,8 +2124,8 @@
     "notes": "Deliberately not a tool. Links an already-uploaded file_id, and the upload itself is POST /api/artifacts/upload with the document bytes — which an agent does not hold. It also grants an INCORPORATION verification badge, so a tool taking an unvalidated file_id would let a caller award itself one."
   },
   "POST /api/providers/{provider_id}/payout": {
-    "class": "covered",
-    "notes": "request_provider_payout. Amount/ownership/currency derived under FOR UPDATE; settlement_key makes replay produce one payout."
+    "class": "internal",
+    "notes": "Authenticated permanent HTTP 410 tombstone. The per-job payout skipped the balance's holds, refusals and person-present check; provider money leaves only through POST /api/providers/{provider_id}/withdrawals, and the 410 body names it."
   },
   "POST /api/providers/{provider_id}/paypal/disconnect": {
     "class": "internal",
@@ -2156,8 +2156,8 @@
     "notes": "Deliberately not a tool. Setting a payout destination requires a human at a first-party session (_person_present) and starts a cool-off."
   },
   "POST /api/providers/{provider_id}/withdrawals": {
-    "class": "internal",
-    "notes": "Deliberately not a tool. Moving money requires a human at a first-party session (_person_present); no route takes an amount."
+    "class": "covered",
+    "notes": "request_provider_payout with confirm:true, after its confirm:false preview. The route still moves money only for a human at a first-party session (_person_present), so an agent credential is refused and the tool sends the provider to the earnings page; no route takes an amount."
   },
   "POST /api/providers/{provider_id}/withdrawals/{withdrawal_id}/cancel": {
     "class": "internal",

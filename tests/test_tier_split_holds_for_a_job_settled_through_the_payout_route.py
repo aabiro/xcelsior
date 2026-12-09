@@ -1,11 +1,11 @@
 """A job settled on its own takes the same cut its balance accrual would.
 
-``POST /api/providers/{id}/payout`` settles one job through
-``provider_settlement.prepare_settlement``, from the Stripe instant transfer,
-the PayPal order or the Wise queue. That path took the flat base cut for every
-host, so a veteran settled there kept 85% instead of 87%, and a new provider
-inside its 0% window paid 15%. It now takes the cut from
-``provider_payouts.settlement_cut_bps``, as the accrual does.
+``provider_settlement.prepare_settlement`` settles one job, for the Stripe
+transfer, the PayPal order or the Wise queue. It once took the flat base cut
+for every host, so a veteran settled there kept 85% instead of 87%, and a new
+provider inside its 0% window paid 15%. It now takes each charge's cut from
+``provider_payouts``, as the accrual does. ``POST /api/providers/{id}/payout``
+that reached it is retired (410); provider money leaves through the balance.
 """
 
 from __future__ import annotations
@@ -90,21 +90,25 @@ def test_an_operator_settled_job_by_job_pays_the_base_cut(world):
     assert row["provider_share_micros"] == CHARGE_MICROS * 85 // 100
 
 
+def _settlement_calls(rel: str) -> list[ast.Call]:
+    tree = ast.parse((ROOT / rel).read_text(encoding="utf-8"))
+    return [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and (getattr(node.func, "id", None) or getattr(node.func, "attr", None))
+        == "prepare_settlement"
+    ]
+
+
+def test_the_retired_payout_route_settles_nothing():
+    assert _settlement_calls("api/routes/providers.py") == []
+
+
 def test_no_payout_path_passes_its_own_flat_cut():
-    """The route's three rails reach the default, so the tier cut is theirs too."""
-    callers = {
-        "billing/stripe_connect.py": 0,
-        "billing/paypal_connect.py": 0,
-        "api/routes/providers.py": 0,
-    }
-    for rel in callers:
-        tree = ast.parse((ROOT / rel).read_text(encoding="utf-8"))
-        for node in ast.walk(tree):
-            if not isinstance(node, ast.Call):
-                continue
-            name = getattr(node.func, "id", None) or getattr(node.func, "attr", None)
-            if name != "prepare_settlement":
-                continue
-            callers[rel] += 1
-            assert "cut_bps" not in {k.arg for k in node.keywords}, rel
-    assert all(callers.values()), callers
+    """The rails that settle one job reach the default, so the tier cut is theirs too."""
+    for rel in ("billing/stripe_connect.py", "billing/paypal_connect.py"):
+        calls = _settlement_calls(rel)
+        assert calls, rel
+        for call in calls:
+            assert "cut_bps" not in {k.arg for k in call.keywords}, rel

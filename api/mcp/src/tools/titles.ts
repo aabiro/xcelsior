@@ -109,7 +109,7 @@ const TITLES: Record<ToolName, string> = {
   get_paypal_status: "Get PayPal payout status",
   get_wise_status: "Get Wise payout status",
   register_provider: "Register as a provider",
-  request_provider_payout: "Request provider payout",
+  request_provider_payout: "Withdraw provider balance",
 
   // Wallet and billing
   get_wallet_balance: "Get wallet balance",

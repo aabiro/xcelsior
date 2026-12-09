@@ -13,6 +13,15 @@ reflected here and version-bumped fails the build.
 
 ## Unreleased
 
+- Changed (breaking): `request_provider_payout` withdraws the provider's
+  whole balance instead of settling one job. It takes `provider_id`, an
+  optional `method` (`stripe` or `wise`) and `confirm`; `job_id` and
+  `payment_rail` are gone. With `confirm:false` (the default) it reads the
+  balance and previews the amount, the method and what blocks it, changing
+  nothing; `confirm:true` asks `POST /api/providers/{id}/withdrawals`, which
+  needs the provider signed in to the dashboard. The per-job
+  `POST /api/providers/{id}/payout` it used to call answers 410.
+
 - Added: `get_instance` returns a `state` sentence: while running, when the
   instance stops itself (its spending-limit runway); once ended, when and why
   (`stop_reason` in plain words, else the error, else where to look), and that

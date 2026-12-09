@@ -112,10 +112,12 @@ def test_a_payout_is_refused_while_requirements_are_outstanding(provider) -> Non
     Silent success is the failure mode: a payout queued against an account that
     can never receive it, found only when someone reconciles.
     """
+    # Provider money leaves only by withdrawal from the balance; the per-job
+    # route (/payout) answers 410.
     r = requests.post(
-        f"{BASE}/api/providers/{provider['provider_id']}/payout",
+        f"{BASE}/api/providers/{provider['provider_id']}/withdrawals",
         headers=auth(),
-        json={"job_id": f"gate-p6-{uuid.uuid4().hex[:8]}", "payment_rail": "stripe"},
+        json={"method": "stripe"},
         timeout=60,
     )
     assert r.status_code >= 400, (

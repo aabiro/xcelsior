@@ -120,16 +120,52 @@ export function registerDiagnosticTools(server: McpServer, client: XcelsiorApiCl
   server.registerTool("request_provider_payout", {
     inputSchema: z.object({
       provider_id: id.describe("From list_providers, or the caller's own"),
-      job_id: id.describe("A completed instance from list_instances"),
-      payment_rail: z.enum(["stripe", "paypal", "wise"]).default("stripe"),
+      method: z.enum(["stripe", "wise"]).optional().describe("Where the withdrawal goes; omit to use the provider's saved payout method"),
+      confirm: z.boolean().default(false).describe("false (the default) previews and changes nothing; true asks to withdraw"),
     }),
     outputSchema: output,
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
-  }, diagnosticHandler(user, "request_provider_payout", a => client.post(
-    `/api/providers/${encodeURIComponent(String(a.provider_id))}/payout`
-    + `?job_id=${encodeURIComponent(String(a.job_id))}`
-    + `&payment_rail=${encodeURIComponent(String(a.payment_rail ?? "stripe"))}`,
-    {})));
+  }, diagnosticHandler(user, "request_provider_payout", async a => {
+    const providerId = encodeURIComponent(String(a.provider_id));
+    // Provider money leaves only through the balance: a withdrawal takes the
+    // whole balance to Stripe or Wise. There is no per-job payout any more.
+    const read = await client.get(`/api/providers/${providerId}/balance`) as { balance?: Record<string, unknown> };
+    const balance = read.balance ?? {};
+    const method = String(a.method ?? balance.payout_method ?? "");
+    if (!a.confirm) {
+      const methods = (balance.methods ?? {}) as Record<string, { ready?: boolean; note?: string }>;
+      const ready = method === "stripe" || method === "wise" ? Boolean(methods[method]?.ready) : false;
+      const blockers: string[] = [];
+      if (!method) blockers.push("No payout method is chosen: pass method, stripe or wise.");
+      else if (!ready) blockers.push(methods[method]?.note || `The ${method} payout method is not ready.`);
+      if (balance.open_withdrawal) blockers.push("A withdrawal is already on its way; another can be made once it is paid.");
+      if (!balance.can_withdraw && !balance.open_withdrawal) {
+        blockers.push(`The balance is $${String(balance.available_cad ?? 0)}; withdrawals start at $${String(balance.minimum_cad ?? "")}.`);
+      }
+      return {
+        ok: true,
+        preview: true,
+        provider_id: String(a.provider_id),
+        method,
+        amount_micros: balance.available_micros ?? 0,
+        amount_cad: balance.available_cad ?? 0,
+        minimum_cad: balance.minimum_cad,
+        held_cad: balance.held_cad ?? 0,
+        held_jobs: balance.held_jobs ?? 0,
+        can_withdraw: Boolean(balance.can_withdraw) && ready,
+        blockers,
+        message:
+          (blockers.length
+            ? "Would not withdraw now: " + blockers.join(" ")
+            : `Would withdraw the whole balance, $${String(balance.available_cad ?? 0)}, to ${method}.`) +
+          " A first withdrawal is held for a few days and one far above earlier ones waits for an " +
+          "admin's review; the API decides both. Nothing has changed. Withdrawing needs the provider " +
+          "signed in to the dashboard: send them to the earnings page, or call again with confirm:true " +
+          "and report what the API says.",
+      };
+    }
+    return client.post(`/api/providers/${providerId}/withdrawals`, { method });
+  }));
 
   server.registerTool("register_provider", {
     inputSchema: z.object({

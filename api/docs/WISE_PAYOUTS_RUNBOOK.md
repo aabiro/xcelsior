@@ -6,7 +6,7 @@ It runs on a Wise **business** account with a personal API token. No partner agr
 
 ## How a payout moves
 
-1. A provider's finished job is recorded on the Wise rail: `POST /api/providers/{id}/payout?job_id=…&payment_rail=wise`. The amount comes from the ledger, as on the other rails. The row is `queued`.
+1. A provider withdraws its balance to Wise: `POST /api/providers/{id}/withdrawals` with `{"method": "wise"}`, from the earnings page, or the automatic withdrawal on its tier's payout days. Once the withdrawal is past its hold or review, the balance's rows move to the Wise rail as `queued` (`provider_payouts._hand_to_wise`). The amounts come from the ledger. The per-job `POST /api/providers/{id}/payout` is retired and answers 410.
 2. Once a day (or when an admin calls `POST /api/admin/wise/payouts/batch`) each provider's queued rows are added up into one `wise_payouts` row, `pending_approval`. Nothing has been sent to Wise.
 3. An admin approves it: `POST /api/admin/wise/payouts/{id}/approve`.
 4. Within two minutes the worker creates a quote and a transfer at Wise. The payout is `awaiting_funding`.
@@ -96,4 +96,4 @@ To stop everything: set `XCELSIOR_WISE_PAYOUTS_ENABLED=0` and restart. Nothing i
 - A dashboard screen. The routes exist; the provider and admin pages do not call them yet.
 - Bank-detail entry by the provider (Wise's dynamic account-requirements form).
 - Payouts in a source currency other than CAD: settlement itself requires CAD.
-- Admin batch approval or recipient linking as MCP tools: `get_wise_status` and `request_provider_payout(payment_rail="wise")` are on the MCP surface, while destination changes and batch approvals require a human session (`_person_present`) and are deliberately not available to agents.
+- Admin batch approval or recipient linking as MCP tools: `get_wise_status` and `request_provider_payout(method="wise")` are on the MCP surface. The latter previews a withdrawal by default; the withdrawal itself, destination changes and batch approvals require a human session (`_person_present`), so an agent's `confirm:true` is refused.

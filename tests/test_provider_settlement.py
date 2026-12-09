@@ -540,11 +540,14 @@ def test_the_payout_tool_publishes_the_idempotency_this_file_proves():
     """`request_provider_payout` advertises `idempotency: "keyed"`.
 
     Gate P6's wording is *"a payout is bound to job, amount, currency,
-    destination state, and idempotency key. Replay produces one payout"*, and
-    the evidence for the tool's claim is the rest of this file — the settlement
-    lock, `ON CONFLICT (settlement_key) DO NOTHING`, the per-job
-    `provider-settlement:{job_id}` handed to the rail, and the two concurrency
-    tests above.
+    destination state, and idempotency key. Replay produces one payout"*. The
+    tool once settled one job, and the evidence was the rest of this file: the
+    settlement lock, `ON CONFLICT (settlement_key) DO NOTHING` and the per-job
+    `provider-settlement:{job_id}`. It now withdraws the whole balance, so the
+    evidence is in `test_provider_payouts.py`: the provider row is locked, a
+    second withdrawal while one is open is refused (`withdrawal_open`), and
+    the rail gets the withdrawal's own `withdrawal:` key. Every row the balance
+    is made of still carries this file's `settlement_key`.
 
     The claim and its evidence live in different languages and different
     directories, so nothing otherwise stops the contract being relaxed to
