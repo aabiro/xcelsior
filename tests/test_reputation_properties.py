@@ -2,16 +2,16 @@
 
 Targets pure functions in ``reputation.py``:
   * ``score_to_tier(score)``
-  * ``TIER_PLATFORM_COMMISSION`` / ``TIER_SEARCH_BOOST`` / ``TIER_PRICING_PREMIUM`` maps
+  * ``TIER_SEARCH_BOOST`` / ``TIER_PRICING_PREMIUM`` maps
 
 Invariants asserted:
   1. ``score_to_tier`` is total (never raises) for any finite score.
   2. ``score_to_tier`` is monotonic: higher score ⇒ equal-or-higher tier rank.
   3. Known boundary scores map to the expected tier.
-  4. ``TIER_PLATFORM_COMMISSION`` is monotonically non-increasing by tier rank
-     (higher tier ⇒ lower commission — DIAMOND pays less than NEW_USER).
-  5. ``TIER_SEARCH_BOOST`` is monotonically non-decreasing by tier rank.
-  6. ``TIER_PRICING_PREMIUM`` is monotonically non-decreasing by tier rank.
+  4. ``TIER_SEARCH_BOOST`` is monotonically non-decreasing by tier rank.
+  5. ``TIER_PRICING_PREMIUM`` is monotonically non-decreasing by tier rank.
+
+A reputation tier carries no platform cut; the host ladder does.
 """
 
 import math
@@ -21,7 +21,6 @@ from reputation import (
     ReputationTier,
     score_to_tier,
     TIER_THRESHOLDS,
-    TIER_PLATFORM_COMMISSION,
     TIER_SEARCH_BOOST,
     TIER_PRICING_PREMIUM,
 )
@@ -95,13 +94,6 @@ def test_score_to_tier_matches_thresholds(score):
 # ── Tier lookup table monotonicity ──────────────────────────────────
 
 
-def test_platform_commission_monotone_non_increasing():
-    """Higher tier pays equal-or-lower commission (reward for quality)."""
-    vals = [TIER_PLATFORM_COMMISSION[t] for t in TIER_ORDER]
-    for a, b in zip(vals, vals[1:]):
-        assert b <= a, f"commission must not increase: {vals}"
-
-
 def test_search_boost_monotone_non_decreasing():
     """Higher tier gets equal-or-more marketplace visibility."""
     vals = [TIER_SEARCH_BOOST[t] for t in TIER_ORDER]
@@ -119,13 +111,6 @@ def test_pricing_premium_monotone_non_decreasing():
 def test_all_tiers_have_entries_in_lookup_tables():
     """No tier silently missing from a lookup — catches future enum additions."""
     for t in TIER_ORDER:
-        assert t in TIER_PLATFORM_COMMISSION
         assert t in TIER_SEARCH_BOOST
         assert t in TIER_PRICING_PREMIUM
         assert t in TIER_THRESHOLDS
-
-
-def test_commission_within_sane_bounds():
-    """Commission is a fraction in [0, 1]."""
-    for t, v in TIER_PLATFORM_COMMISSION.items():
-        assert 0 <= v <= 1, f"{t}: commission {v} outside [0,1]"

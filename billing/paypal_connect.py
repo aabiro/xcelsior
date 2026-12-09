@@ -13,7 +13,7 @@ from typing import Any, Optional
 
 import httpx
 
-from money import cad_to_micros, micros_to_cad
+from money import cad_to_micros
 from provider_settlement import (
     SettlementConflict,
     SettlementNotFound,
@@ -22,11 +22,8 @@ from provider_settlement import (
     mark_awaiting_paypal_capture,
     mark_settlement_paid,
     mark_settlement_retry,
-    platform_cut_bps,
     prepare_settlement,
     settlement_response,
-    split_source_micros,
-    tax_rate_bps_for_province,
 )
 
 log = logging.getLogger("xcelsior.paypal_connect")
@@ -44,9 +41,6 @@ _BASE_URL = os.environ.get("XCELSIOR_BASE_URL", "https://xcelsior.ca")
 _PAYPAL_BASE = (
     "https://api-m.paypal.com" if _PAYPAL_MODE == "live" else "https://api-m.sandbox.paypal.com"
 )
-
-_raw_cut = float(os.environ.get("XCELSIOR_PLATFORM_CUT", "0.15"))
-PLATFORM_CUT_FRAC = _raw_cut if _raw_cut <= 1.0 else _raw_cut / 100.0
 
 PAYPAL_ENABLED = bool(_PAYPAL_CLIENT_ID and _PAYPAL_CLIENT_SECRET)
 # Partner onboarding is not in a normal REST app's token scopes. PayPal only
@@ -137,23 +131,6 @@ def wallet_purchase_unit(customer_id: str, amount_cad: float) -> dict:
     if payee:
         unit["payee"] = payee
     return unit
-
-
-def _split_amounts(total_cad: float, province: str = "ON") -> dict[str, float]:
-    """Compatibility projection backed by the exact settlement calculator."""
-
-    tax_bps, _description = tax_rate_bps_for_province(province)
-    exact = split_source_micros(
-        cad_to_micros(total_cad),
-        cut_bps=platform_cut_bps(str(PLATFORM_CUT_FRAC)),
-        tax_bps=tax_bps,
-    )
-    return {
-        "platform_share_cad": micros_to_cad(exact.platform_share_micros),
-        "provider_share_cad": micros_to_cad(exact.provider_share_micros),
-        "gst_hst_cad": micros_to_cad(exact.gst_hst_micros),
-        "tax_rate": exact.tax_rate_bps / 10_000,
-    }
 
 
 def _paypal_value(amount_micros: int) -> str:

@@ -18,7 +18,6 @@
 
 import json
 import logging
-import os
 import time
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
@@ -207,13 +206,9 @@ TIER_PRICING_PREMIUM = {
     ReputationTier.DIAMOND: 0.50,  # 50% premium ($0.50→$0.75)
 }
 
-# The platform cut is the same at every tier: the host keeps 85% and Xcelsior
-# takes 15% (the owner's ruling, 2026-12-08). Settlement has only ever read
-# XCELSIOR_PLATFORM_CUT, so the 12/10/8% this table used to advertise for Gold,
-# Platinum and Diamond was never paid. Read the same setting here so that every
-# surface showing a tier's fee shows what settlement takes.
-_PLATFORM_CUT = float(os.environ.get("XCELSIOR_PLATFORM_CUT", "0.15"))
-TIER_PLATFORM_COMMISSION = {tier: _PLATFORM_CUT for tier in ReputationTier}
+# A reputation tier changes no platform cut. The cut is the host ladder's
+# (``hosts/ladder.py``): a reputation tier once advertised 12/10/8% for Gold,
+# Platinum and Diamond, which settlement never paid.
 
 
 # ── Reputation Store ──────────────────────────────────────────────────

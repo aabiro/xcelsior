@@ -23,7 +23,6 @@ log = logging.getLogger("xcelsior.marketplace")
 SPOT_SENSITIVITY = float(os.environ.get("XCELSIOR_SPOT_K", "0.5"))
 SPOT_THRESHOLD = float(os.environ.get("XCELSIOR_SPOT_THRESHOLD", "0.8"))
 SPOT_UPDATE_INTERVAL = int(os.environ.get("XCELSIOR_SPOT_INTERVAL_SEC", "600"))  # 10 min
-PLATFORM_CUT = float(os.environ.get("XCELSIOR_PLATFORM_CUT", "0.15"))
 
 #: An offer counts only while its host is live (status ``active``) and admitted.
 #: Applied whenever offers are read, so a stale row (a test host, a host that

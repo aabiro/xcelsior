@@ -4006,7 +4006,6 @@ def list_builds():
 MARKETPLACE_FILE = os.environ.get(
     "XCELSIOR_MARKETPLACE_FILE", os.path.join(os.path.dirname(__file__), "marketplace.json")
 )
-PLATFORM_CUT = float(os.environ.get("XCELSIOR_PLATFORM_CUT", "0.15"))  # 15%
 # Phase 4 supply incentive: new providers pay 0% platform fee for their first
 # N days of listing, to bootstrap liquidity. Set to 0 to disable.
 PROVIDER_INTRO_FEE_DAYS = int(os.environ.get("XCELSIOR_PROVIDER_INTRO_FEE_DAYS", "90"))
@@ -4022,6 +4021,13 @@ def save_marketplace(listings):
     _save_state_list(MARKETPLACE_FILE, listings)
 
 
+def base_platform_cut() -> float:
+    """The platform's base cut as a fraction: the ladder's operator tier."""
+    from ladder import base_cut_bps
+
+    return base_cut_bps() / 10_000
+
+
 def _infer_platform_fees_from_payout(payout: float, cut: float) -> float:
     """Infer platform revenue from accumulated provider payout and fee cut."""
     if payout <= 0 or not (0 < cut < 1):
@@ -4032,7 +4038,7 @@ def _infer_platform_fees_from_payout(payout: float, cut: float) -> float:
 def _platform_cut_for_host(host_id: str, *, listed_at: float | None = None) -> float:
     """Resolve the platform cut for a host's listing.
 
-    Flat ``PLATFORM_CUT`` for everyone (reputation-based discounts deferred), except
+    The base cut (:func:`base_platform_cut`) for everyone, except
     the Phase 4 new-provider incentive: listings within their first
     ``PROVIDER_INTRO_FEE_DAYS`` pay 0% platform fee to bootstrap supply. The window
     is keyed off the listing date (``listed_at``); a stricter per-provider window
@@ -4041,7 +4047,7 @@ def _platform_cut_for_host(host_id: str, *, listed_at: float | None = None) -> f
     if listed_at and PROVIDER_INTRO_FEE_DAYS > 0:
         if time.time() - float(listed_at) < PROVIDER_INTRO_FEE_DAYS * 86400:
             return 0.0
-    return PLATFORM_CUT
+    return base_platform_cut()
 
 
 def _sync_marketplace_listing(listing: dict) -> bool:
@@ -4050,7 +4056,8 @@ def _sync_marketplace_listing(listing: dict) -> bool:
         return False
 
     changed = False
-    current_cut = float(listing.get("platform_cut", PLATFORM_CUT) or PLATFORM_CUT)
+    base_cut = base_platform_cut()
+    current_cut = float(listing.get("platform_cut", base_cut) or base_cut)
 
     if "total_platform_fees" not in listing:
         listing["total_platform_fees"] = _infer_platform_fees_from_payout(
@@ -4066,7 +4073,7 @@ def _sync_marketplace_listing(listing: dict) -> bool:
     if (
         source is None
         and "platform_cut" in listing
-        and not math.isclose(current_cut, PLATFORM_CUT, rel_tol=0, abs_tol=1e-9)
+        and not math.isclose(current_cut, base_cut, rel_tol=0, abs_tol=1e-9)
     ):
         listing["platform_cut_source"] = "manual"
         return True
@@ -4078,7 +4085,7 @@ def _sync_marketplace_listing(listing: dict) -> bool:
     if (
         source == "reputation"
         or "platform_cut" not in listing
-        or math.isclose(current_cut, PLATFORM_CUT, rel_tol=0, abs_tol=1e-9)
+        or math.isclose(current_cut, base_cut, rel_tol=0, abs_tol=1e-9)
     ):
         if not math.isclose(current_cut, desired_cut, rel_tol=0, abs_tol=1e-9):
             listing["platform_cut"] = desired_cut
@@ -4282,7 +4289,8 @@ def marketplace_bill(job_id):
 
     total_cost = round(duration_hr * rate_per_hour, 6)
 
-    platform_cut = float(listing.get("platform_cut", PLATFORM_CUT) or PLATFORM_CUT)
+    base_cut = base_platform_cut()
+    platform_cut = float(listing.get("platform_cut", base_cut) or base_cut)
     platform_fee = round(total_cost * platform_cut, 6)
     host_payout = round(total_cost - platform_fee, 6)
 
@@ -4318,13 +4326,14 @@ def marketplace_stats():
     active = [l for l in listings if l.get("active", True)]
     total_earned = sum(l.get("total_earned", 0) for l in listings)
     total_jobs = sum(l.get("total_jobs", 0) for l in listings)
+    base_cut = base_platform_cut()
     platform_revenue = 0.0
     for l in listings:
         if "total_platform_fees" in l:
             platform_revenue += float(l.get("total_platform_fees", 0) or 0)
             continue
         payout = float(l.get("total_earned", 0) or 0)
-        cut = float(l.get("platform_cut", PLATFORM_CUT) or PLATFORM_CUT)
+        cut = float(l.get("platform_cut", base_cut) or base_cut)
         platform_revenue += _infer_platform_fees_from_payout(payout, cut)
     platform_revenue = round(platform_revenue, 6)
 
@@ -4334,7 +4343,7 @@ def marketplace_stats():
         "total_jobs_completed": total_jobs,
         "total_host_payouts": round(total_earned, 6),
         "platform_revenue": platform_revenue,
-        "default_platform_cut_pct": PLATFORM_CUT,
+        "default_platform_cut_pct": base_cut,
     }
 
 

@@ -38,7 +38,6 @@ from reputation import (
     POINTS_PER_COMPLETED_JOB,
     POINTS_PER_HOSTING_DAY,
     RELIABILITY_WEIGHTS,
-    TIER_PLATFORM_COMMISSION,
     TIER_PRICING_PREMIUM,
     TIER_SEARCH_BOOST,
     TIER_THRESHOLDS,
@@ -116,21 +115,18 @@ _TIER_LABELS = {
 
 def tier_reward_table() -> list[dict]:
     """The concrete 'what you get for climbing' table, derived from the real
-    reputation constants. This is what powers the docs table and the email.
+    reputation constants.
 
-    ``keep_pct`` is the share of each dollar the provider keeps (100 - commission)
-    — the number a human actually cares about.
+    A reputation tier changes no cut: what a host keeps is the ladder's
+    (:func:`ladder_table`), so this table does not repeat it.
     """
     rows = []
     for tier in _TIER_ORDER:
-        commission = TIER_PLATFORM_COMMISSION[tier]
         rows.append(
             {
                 "tier": tier.value,
                 "label": _TIER_LABELS[tier],
                 "min_score": TIER_THRESHOLDS[tier],
-                "commission_pct": round(commission * 100, 1),
-                "keep_pct": round((1.0 - commission) * 100, 1),
                 "pricing_premium_pct": round(TIER_PRICING_PREMIUM[tier] * 100, 1),
                 "search_boost": TIER_SEARCH_BOOST[tier],
             }

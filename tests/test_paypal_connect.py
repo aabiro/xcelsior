@@ -125,21 +125,11 @@ def test_marketplace_purchase_unit_includes_platform_fee(monkeypatch):
     assert fees["value"] == "15.00"
 
 
-def test_split_amounts_respects_platform_cut(monkeypatch):
-    monkeypatch.setattr(pc, "PLATFORM_CUT_FRAC", 0.15)
-    import billing
-
-    monkeypatch.setattr(billing, "get_tax_rate_for_province", lambda _p: 0.13)
-    splits = pc._split_amounts(100.0, "ON")
-    assert splits["platform_share_cad"] == 15.0
-    assert splits["provider_share_cad"] == 85.0
-
-
 def test_capture_marketplace_order_idempotent(monkeypatch):
     """Second capture for the same job must return existing payout_splits row."""
     import billing
 
-    monkeypatch.setattr(pc, "PLATFORM_CUT_FRAC", 0.15)
+    monkeypatch.setenv("XCELSIOR_PLATFORM_CUT", "0.15")
     monkeypatch.setattr(billing, "get_tax_rate_for_province", lambda _p: 0.13)
     monkeypatch.setattr(pc, "_access_token", lambda: "test-token")
 

@@ -258,14 +258,8 @@ class TestEvaluateBurstNeed:
 # ═══════════════════════════════════════════════════════════════════════
 
 
-class TestStripePlatformCut:
-    """Test PLATFORM_CUT_FRAC normalization logic."""
-
-    def test_fraction_unchanged(self):
-        # If set to 0.15, should stay 0.15
-        from stripe_connect import PLATFORM_CUT_FRAC
-
-        assert 0 < PLATFORM_CUT_FRAC <= 1.0
+class TestStripeConnectEnums:
+    """Stripe Connect's account enums."""
 
     def test_enums_defined(self):
         from stripe_connect import AccountStatus, ProviderType

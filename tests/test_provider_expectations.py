@@ -17,7 +17,6 @@ import provider_expectations as pe
 from reputation import (
     PENALTY_POINTS,
     RELIABILITY_WEIGHTS,
-    TIER_PLATFORM_COMMISSION,
     TIER_PRICING_PREMIUM,
     TIER_SEARCH_BOOST,
     TIER_THRESHOLDS,
@@ -34,15 +33,14 @@ def test_tier_table_matches_engine_exactly():
     for tier in ReputationTier:
         row = rows[tier.value]
         assert row["min_score"] == TIER_THRESHOLDS[tier]
-        assert row["commission_pct"] == round(TIER_PLATFORM_COMMISSION[tier] * 100, 1)
-        assert row["keep_pct"] == round((1 - TIER_PLATFORM_COMMISSION[tier]) * 100, 1)
         assert row["pricing_premium_pct"] == round(TIER_PRICING_PREMIUM[tier] * 100, 1)
         assert row["search_boost"] == TIER_SEARCH_BOOST[tier]
 
 
-def test_keep_pct_is_complement_of_commission():
+def test_a_reputation_tier_states_no_cut_of_its_own():
+    """What a host keeps is the ladder's; the reputation table does not repeat it."""
     for row in pe.tier_reward_table():
-        assert abs(row["keep_pct"] + row["commission_pct"] - 100) < 1e-6
+        assert "keep_pct" not in row and "commission_pct" not in row
 
 
 def test_reliability_breakdown_sums_to_100_and_matches_weights():
