@@ -122,11 +122,18 @@ def _cur():
 
 
 class World:
-    def __init__(self, monkeypatch) -> None:
+    def __init__(self, monkeypatch, *, real_track_record: bool = False) -> None:
+        """With ``real_track_record`` the profile reads ``hosts/track_record.py``
+        itself; otherwise :class:`FakeTrackRecord` states the facts."""
         import profiles
 
         self.fake = FakeTrackRecord()
-        monkeypatch.setattr(profiles, "_track_record", lambda: self.fake)
+        if real_track_record:
+            import track_record
+
+            track_record.clear_cache()
+        else:
+            monkeypatch.setattr(profiles, "_track_record", lambda: self.fake)
         profiles.clear_cache()
         self.users: list[str] = []
         self.hosts: list[str] = []
