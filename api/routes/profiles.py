@@ -205,6 +205,19 @@ def api_profiles_partner_facts(body: PartnerFactsBody, request: Request):
         )
 
 
+@router.get("/api/admin/profiles", tags=["Admin"])
+def api_admin_profiles(request: Request, q: str = ""):
+    """Every partner, or the one account ``q`` names (id, email or handle). Admin only.
+
+    The admin page reads it to show which action is open: making a member a
+    partner, or placing a partner a job has verified in core capacity.
+    """
+    _require_admin(request)
+    _require_profile_person(request)
+    with _refusals(), profiles.cursor() as cur:
+        return profiles.admin_accounts(cur, q[:320])
+
+
 @router.put("/api/admin/profiles/{user_id}/kind", tags=["Admin"])
 def api_admin_profile_kind(user_id: str, body: KindBody, request: Request):
     """Make an account a partner (or a member again). Audited.
