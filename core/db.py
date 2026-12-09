@@ -620,6 +620,7 @@ class DatabaseOps:
                 not in {
                     "owner",
                     "owner_id",
+                    "owner_user_id",
                     "tenant_id",
                     "provider_id",
                     "user_id",
@@ -636,12 +637,14 @@ class DatabaseOps:
 
             conn.execute(
                 """
-                INSERT INTO hosts(host_id, status, registered_at, payload,
+                INSERT INTO hosts(host_id, status, registered_at, payload, owner_user_id,
                                   owner_id, tenant_id, provider_id, region, country, province, capabilities,
                                   administrative_state, availability_state)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, COALESCE(%s::jsonb,'{}'::jsonb),
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, COALESCE(%s::jsonb,'{}'::jsonb),
                         %s, %s)
                 ON CONFLICT(host_id) DO UPDATE SET
+                    -- owner_user_id is not here: the INSERT sets it, and only an
+                    -- operator changes it (migration 185).
                     status = CASE WHEN hosts.administrative_state IN ('draining','disabled')
                         THEN hosts.administrative_state ELSE EXCLUDED.status END,
                     registered_at = EXCLUDED.registered_at,
@@ -693,6 +696,7 @@ class DatabaseOps:
                     status,
                     registered_at,
                     Jsonb(payload),
+                    host.get("owner_user_id") or None,
                     host.get("owner_id") or host.get("owner") or None,
                     host.get("tenant_id") or host.get("owner_id") or host.get("owner") or None,
                     host.get("provider_id") or None,
@@ -779,7 +783,8 @@ class DatabaseOps:
         if backend == "postgres":
             row = conn.execute(
                 "SELECT payload || jsonb_build_object('host_id',host_id,'status',status,"
-                "'owner',owner_id,'owner_id',owner_id,'tenant_id',tenant_id,'provider_id',provider_id,"
+                "'owner',owner_id,'owner_id',owner_id,'owner_user_id',owner_user_id,"
+                "'tenant_id',tenant_id,'provider_id',provider_id,"
                 "'region',region,'country',country,'province',province,'capabilities',capabilities,'version',version,"
                 "'admitted',admission_state='admitted','admission_state',admission_state,"
                 "'admission_version',admission_version,'admission_decision_id',admission_decision_id,"
@@ -860,7 +865,8 @@ class DatabaseOps:
         if backend == "postgres":
             query = (
                 "SELECT payload || jsonb_build_object('host_id',host_id,'status',status,"
-                "'owner',owner_id,'owner_id',owner_id,'tenant_id',tenant_id,'provider_id',provider_id,"
+                "'owner',owner_id,'owner_id',owner_id,'owner_user_id',owner_user_id,"
+                "'tenant_id',tenant_id,'provider_id',provider_id,"
                 "'region',region,'country',country,'province',province,'capabilities',capabilities,'version',version,"
                 "'admitted',admission_state='admitted','admission_state',admission_state,"
                 "'admission_version',admission_version,'admission_decision_id',admission_decision_id,"

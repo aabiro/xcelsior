@@ -27,6 +27,7 @@ import time
 import uuid
 
 import pytest
+from tests._db_helpers import db_now, insert_host_row
 
 os.environ.setdefault("XCELSIOR_ENV", "test")
 
@@ -88,29 +89,32 @@ def fleet():
         for host_id, cost, gpu in ((cheap, 0.20, model), (good, 0.22, model)):
             # The trusted fixture writes admission and capability facts into
             # native columns; payload observations grant no placement authority.
-            conn.execute(
-                """INSERT INTO hosts (host_id, status, registered_at, payload,
-                                      admission_state, admitted_at, administrative_state, availability_state, capabilities, last_observed_at)
-                   VALUES (%s, 'active', %s, %s, 'admitted', clock_timestamp(), 'admitted', 'ready', '{"egress_isolation":true}', clock_timestamp())""",
-                (
-                    host_id,
-                    now,
-                    json.dumps(
-                        {
-                            "host_id": host_id,
-                            "status": "active",
-                            "admitted": True,
-                            "capabilities": {"egress_isolation": True},
-                            "gpu_model": gpu,
-                            "gpu_count": 1,
-                            "compute_score": 8.3,
-                            "total_vram_gb": 24.0,
-                            "free_vram_gb": 24.0,
-                            "cost_per_hour": cost,
-                            "last_seen": now,
-                        }
-                    ),
+            insert_host_row(
+                conn,
+                host_id,
+                status="active",
+                registered_at=now,
+                payload=json.dumps(
+                    {
+                        "host_id": host_id,
+                        "status": "active",
+                        "admitted": True,
+                        "capabilities": {"egress_isolation": True},
+                        "gpu_model": gpu,
+                        "gpu_count": 1,
+                        "compute_score": 8.3,
+                        "total_vram_gb": 24.0,
+                        "free_vram_gb": 24.0,
+                        "cost_per_hour": cost,
+                        "last_seen": now,
+                    }
                 ),
+                admission_state="admitted",
+                admitted_at=db_now(),
+                administrative_state="admitted",
+                availability_state="ready",
+                capabilities='{"egress_isolation":true}',
+                last_observed_at=db_now(),
             )
             # **Real monthly rows, not a year in one of them.** `sla_monthly` is
             # per calendar month, so `total_seconds = YEAR` in a single row is

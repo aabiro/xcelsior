@@ -13,6 +13,7 @@ from control_plane.operational_metrics import heartbeat_once
 from control_plane.outbox import append_event, payload_digest
 from tests.test_from_empty_bootstrap import empty_db  # noqa: F401
 from tests.test_migration_from_production_snapshot import _alembic, _connect
+from tests._db_helpers import upsert_host_row
 
 
 def test_audit_counts_null_blank_json_and_zero_without_record_values():
@@ -65,7 +66,7 @@ def test_job_host_writers_populate_normalized_identity_and_security_capabilities
         assert conn.execute(
             "SELECT owner_id,tenant_id,team_id FROM jobs WHERE job_id=%s", (marker,)
         ).fetchone() == ("customer", "customer", "team")
-        DatabaseOps.upsert_host(
+        upsert_host_row(
             conn,
             {
                 "host_id": marker,
@@ -74,9 +75,8 @@ def test_job_host_writers_populate_normalized_identity_and_security_capabilities
                 "region": "ca-east",
                 "capabilities": {"egress_isolation": True},
             },
-            backend="postgres",
         )
-        DatabaseOps.upsert_host(conn, {"host_id": marker, "capabilities": None}, backend="postgres")
+        upsert_host_row(conn, {"host_id": marker, "capabilities": None})
         assert conn.execute(
             "SELECT owner_id,tenant_id,country,region,capabilities FROM hosts WHERE host_id=%s",
             (marker,),

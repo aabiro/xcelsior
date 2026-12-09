@@ -9,6 +9,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from control_plane.job_specs import canonical_spec_hash, make_execution_spec
+from tests._db_helpers import db_now, insert_host_row
 
 
 def admit_fixture_job(conn, job_id):
@@ -54,22 +55,17 @@ def insert_schedulable_host(
     import json as _json
     import time as _time
 
-    conn.execute(
-        """INSERT INTO hosts (host_id, status, registered_at, payload,
-                              administrative_state, availability_state, admission_state,
-                              inventory_generation, capabilities, last_observed_at)
-           VALUES (%s, 'active', %s, %s, 'admitted', 'ready', 'admitted', %s,
-                   '{"egress_isolation":true,"gpu_uuid_binding":true}',
-                   CASE WHEN %s THEN clock_timestamp() ELSE NULL END)""",
-        (
-            host_id,
-            _time.time(),
-            _json.dumps(
-                {"admitted": True, "cost_per_hour": 0, "gpu_model": model, **(payload or {})}
-            ),
-            inventory_generation,
-            observed,
-        ),
+    insert_host_row(
+        conn,
+        host_id,
+        registered_at=_time.time(),
+        payload={"admitted": True, "cost_per_hour": 0, "gpu_model": model, **(payload or {})},
+        administrative_state="admitted",
+        availability_state="ready",
+        admission_state="admitted",
+        inventory_generation=inventory_generation,
+        capabilities={"egress_isolation": True, "gpu_uuid_binding": True},
+        last_observed_at=db_now() if observed else None,
     )
     for index in range(gpus):
         conn.execute(

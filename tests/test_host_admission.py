@@ -26,6 +26,7 @@ os.environ.setdefault("XCELSIOR_ENV", "test")
 
 import host_admission as ha
 from control_plane.db import run_transaction
+from tests._db_helpers import insert_host_row
 
 
 def _operator(uid="admission-operator"):
@@ -52,21 +53,18 @@ def _make_host(host_id: str, *, tenant: str, admitted: bool = False) -> None:
     payload = json.dumps({**HOST_PAYLOAD, **({"admitted": True} if admitted else {})})
 
     def txn(conn):
-        conn.execute(
-            """INSERT INTO hosts (host_id, status, registered_at, payload,
-                                  tenant_id, owner_id, admission_state, administrative_state, availability_state)
-               VALUES (%s, 'active', %s, %s::jsonb, %s, %s, %s, %s, %s)
-               ON CONFLICT (host_id) DO NOTHING""",
-            (
-                host_id,
-                time.time(),
-                payload,
-                tenant,
-                tenant,
-                "admitted" if admitted else "pending",
-                host_states("active", "admitted" if admitted else "pending")[0],
-                host_states("active", "admitted" if admitted else "pending")[1],
-            ),
+        insert_host_row(
+            conn,
+            host_id,
+            status="active",
+            registered_at=time.time(),
+            payload=payload,
+            tenant_id=tenant,
+            owner_id=tenant,
+            admission_state="admitted" if admitted else "pending",
+            administrative_state=host_states("active", "admitted" if admitted else "pending")[0],
+            availability_state=host_states("active", "admitted" if admitted else "pending")[1],
+            on_conflict="(host_id) DO NOTHING",
         )
 
     run_transaction(txn, what="test_make_host")

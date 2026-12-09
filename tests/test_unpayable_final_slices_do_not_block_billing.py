@@ -25,6 +25,7 @@ from db import _get_pg_pool
 from tests.fixtures.native_runtime import running_instance
 from tests.native_jobs import admit_fixture_job
 from tests.test_data_layer_readiness import finish_compute
+from tests._db_helpers import insert_host_row
 
 
 def _stuck_attempts(owner: str, count: int, *, ended_ago_sec: float) -> tuple[str, list[str]]:
@@ -37,11 +38,15 @@ def _stuck_attempts(owner: str, count: int, *, ended_ago_sec: float) -> tuple[st
     jobs: list[str] = []
     now = time.time()
     with _get_pg_pool().connection() as conn:
-        conn.execute(
-            """INSERT INTO hosts(host_id,status,registered_at,payload,admission_state,
-               administrative_state,availability_state) VALUES(%s,'active',%s,%s,
-               'admitted','admitted','ready')""",
-            (host_id, now, json.dumps({"host_id": host_id})),
+        insert_host_row(
+            conn,
+            host_id,
+            status="active",
+            registered_at=now,
+            payload=json.dumps({"host_id": host_id}),
+            admission_state="admitted",
+            administrative_state="admitted",
+            availability_state="ready",
         )
         for i in range(count):
             job_id = f"stuck-{uuid.uuid4().hex[:12]}"

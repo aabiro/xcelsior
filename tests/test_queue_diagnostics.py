@@ -22,6 +22,7 @@ os.environ.setdefault("XCELSIOR_ENV", "test")
 os.environ["XCELSIOR_DB_PATH"] = os.path.join(_tmpdir, "xcelsior.db")
 
 import scheduler
+from tests._db_helpers import make_host
 
 # Patch file paths to temp directory
 scheduler.HOSTS_FILE = os.path.join(_tmpdir, "hosts.json")
@@ -107,7 +108,7 @@ class TestDiagnoseQueueBlock:
         assert "H100" in detail
 
     def test_gpu_busy_when_host_fully_utilized(self):
-        scheduler.register_host("tower", "10.0.0.1", "RTX 3060", 12, 12)
+        make_host("tower", "10.0.0.1", "RTX 3060", 12, 12)
         _admit_host("tower")
         running = scheduler.submit_job("busy", 0, gpu_model="RTX 3060")
         scheduler.update_job_status(running["job_id"], "running", host_id="tower")
@@ -355,7 +356,7 @@ class TestNativeQueueDiagnostics:
             ).fetchone() == (1,)
 
     def test_assigned_native_job_has_no_queue_block_notification(self):
-        scheduler.register_host("h-assign", "10.0.0.1", "RTX 4090", 24, 24)
+        make_host("h-assign", "10.0.0.1", "RTX 4090", 24, 24)
         from tests._db_helpers import admit_test_host
 
         admit_test_host("h-assign", active=True, report_inventory=True)

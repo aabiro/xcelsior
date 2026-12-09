@@ -14,6 +14,7 @@ from control_plane.scheduler.reservation import reserve_and_bind
 from db import _get_pg_pool
 from serverless.billing_authority import capture_quote
 from tests.native_jobs import admit_fixture_job
+from tests._db_helpers import db_now, insert_host_row
 
 
 @contextmanager
@@ -44,10 +45,17 @@ def running_serverless(repo, endpoint_id, *, age_sec=130):
                 (job_id, time.time(), Jsonb(payload), endpoint["owner_id"]),
             )
             admit_fixture_job(conn, job_id)
-            conn.execute(
-                """INSERT INTO hosts(host_id,status,registered_at,payload,administrative_state,
-              availability_state,admission_state,capabilities,last_observed_at) VALUES(%s,'active',%s,%s,'admitted','ready','admitted','{"egress_isolation":true}',clock_timestamp())""",
-                (host_id, time.time(), Jsonb({"admitted": True, "cost_per_hour": 0})),
+            insert_host_row(
+                conn,
+                host_id,
+                status="active",
+                registered_at=time.time(),
+                payload=Jsonb({"admitted": True, "cost_per_hour": 0}),
+                administrative_state="admitted",
+                availability_state="ready",
+                admission_state="admitted",
+                capabilities='{"egress_isolation":true}',
+                last_observed_at=db_now(),
             )
             for index in range(endpoint["gpu_count"]):
                 conn.execute(

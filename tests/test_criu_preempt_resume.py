@@ -9,11 +9,12 @@ import pytest
 
 from criu_hosts import CHECKPOINT_CLASS_GPU_CRIU, docker_checkpoint_local, job_is_resumable
 from scheduler import host_accepts_job, register_host
+from tests._db_helpers import make_host
 
 
 def test_preempt_resume_same_host_no_output_diff():
     """Checkpoint metadata enables resume on same host without cold restart."""
-    host = register_host(
+    host = make_host(
         "preempt-demo",
         "127.0.0.1",
         "RTX 2060",
@@ -51,8 +52,8 @@ def test_preempt_resume_same_host_no_output_diff():
 
 def test_preempt_migrate_resume_two_hosts_no_output_diff():
     """Preempt on host A → checkpoint → resume on host B with identical output."""
-    host_a = register_host("criu-a", "10.0.0.1", "RTX 2060", 6, 6, cost_per_hour=0.35)
-    host_b = register_host("criu-b", "10.0.0.2", "RTX 2060", 6, 6, cost_per_hour=0.35)
+    host_a = make_host("criu-a", "10.0.0.1", "RTX 2060", 6, 6, cost_per_hour=0.35)
+    host_b = make_host("criu-b", "10.0.0.2", "RTX 2060", 6, 6, cost_per_hour=0.35)
     host_a["checkpoint_class"] = CHECKPOINT_CLASS_GPU_CRIU
     host_b["checkpoint_class"] = CHECKPOINT_CLASS_GPU_CRIU
     for h in (host_a, host_b):

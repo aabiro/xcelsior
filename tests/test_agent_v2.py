@@ -43,6 +43,7 @@ from control_plane.commands import enqueue_current_attempt_command
 from control_plane.db import run_transaction
 from control_plane.scheduler.config import SchedulerConfig, SchedulerMode
 from control_plane.scheduler.service import SchedulerService
+from tests._db_helpers import db_now, insert_host_row
 
 client = TestClient(app)
 
@@ -101,9 +102,17 @@ def _place_one(fleet, marker, *, owner=None):
     if owner is not None:
         job_payload["owner"] = owner
     with _pool.connection() as conn:
-        conn.execute(
-            """INSERT INTO hosts (host_id, status, registered_at, payload, admission_state, administrative_state, availability_state, capabilities, last_observed_at) VALUES (%s, 'active', %s, %s, 'admitted', 'admitted', 'ready', '{"egress_isolation":true}', clock_timestamp())""",
-            (host_id, time.time(), json.dumps(host_payload)),
+        insert_host_row(
+            conn,
+            host_id,
+            status="active",
+            registered_at=time.time(),
+            payload=json.dumps(host_payload),
+            admission_state="admitted",
+            administrative_state="admitted",
+            availability_state="ready",
+            capabilities='{"egress_isolation":true}',
+            last_observed_at=db_now(),
         )
         from control_plane.physical_inventory import sync_physical_inventory
 

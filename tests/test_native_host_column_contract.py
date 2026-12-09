@@ -11,13 +11,14 @@ from control_plane.schema_compat import (
     SchemaIncompatibleError,
     configured_range,
 )
+from tests._db_helpers import upsert_host_row
 
 
 def test_host_writes_record_explicit_provider_and_native_reads_ignore_payload_aliases():
     host = uuid.uuid4().hex
     with _get_pg_pool().connection() as conn:
         try:
-            DatabaseOps.upsert_host(
+            upsert_host_row(
                 conn,
                 dict(
                     host_id=host,
@@ -28,12 +29,9 @@ def test_host_writes_record_explicit_provider_and_native_reads_ignore_payload_al
                     province="ON",
                     capabilities={"egress_isolation": True},
                 ),
-                backend="postgres",
             )
-            DatabaseOps.upsert_host(
-                conn,
-                dict(host_id=host, owner="intruder", provider_id="forged", region="ca-on"),
-                backend="postgres",
+            upsert_host_row(
+                conn, dict(host_id=host, owner="intruder", provider_id="forged", region="ca-on")
             )
             conn.execute(
                 "UPDATE hosts SET payload=payload||%s WHERE host_id=%s",

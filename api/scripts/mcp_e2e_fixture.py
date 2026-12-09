@@ -62,17 +62,25 @@ def place(job_id: str, gpu_model: str) -> None:
         owner = conn.execute("SELECT owner_id FROM jobs WHERE job_id=%s", (job_id,)).fetchone()
         if not owner or not owner[0]:
             raise RuntimeError("The fixture job must have an admitted owner")
+        # The host belongs to the job's account (a host is registered by an account).
+        account = conn.execute(
+            "SELECT user_id FROM users WHERE user_id = %s OR customer_id = %s LIMIT 1",
+            (owner[0], owner[0]),
+        ).fetchone()
+        if not account:
+            raise RuntimeError("The fixture job's owner must be an account")
         # Explicit fixture authority and observed physical inventory. The
         # production admission path never trusts worker-reported GPU counts.
         conn.execute(
             """
             INSERT INTO hosts (host_id, status, registered_at, payload, admission_state,
                                administrative_state,availability_state,owner_id,tenant_id,
-                               country,province,region,capabilities,last_observed_at)
-            VALUES (%s, 'active', %s, %s, 'admitted','admitted','ready',%s,%s,
+                               owner_user_id,country,province,region,capabilities,
+                               last_observed_at)
+            VALUES (%s, 'active', %s, %s, 'admitted','admitted','ready',%s,%s,%s,
                     'CA','ON','ca-on','{"egress_isolation":true,"gpu_uuid_binding":true}',clock_timestamp())
             """,
-            (host_id, time.time(), json.dumps(host), owner[0], owner[0]),
+            (host_id, time.time(), json.dumps(host), owner[0], owner[0], account[0]),
         )
         for index in range(2):
             conn.execute(

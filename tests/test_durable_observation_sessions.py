@@ -15,17 +15,29 @@ from db import DatabaseOps, _get_pg_pool
 from tests.test_db_service_roles import provisioned_roles  # noqa: F401
 from tests.test_from_empty_bootstrap import empty_db  # noqa: F401
 from tests.test_migration_from_production_snapshot import _alembic, _connect
+from tests._db_helpers import upsert_host_row
 
 
 @pytest.fixture
 def host():
     with _get_pg_pool().connection() as conn:
         name = "durable-session-" + uuid.uuid4().hex
-        DatabaseOps.upsert_host(conn, {"host_id": name}, backend="postgres")
+        upsert_host_row(conn, {"host_id": name})
         try:
             yield conn, name
         finally:
             conn.rollback()
+
+
+def _host_at_an_older_revision(conn, host_id):
+    """A host row on a database migrated only to 141 or 142, before today's writer.
+
+    ``DatabaseOps.upsert_host`` also sets the owner column, which exists from 185.
+    """
+    conn.execute(
+        "INSERT INTO hosts (host_id, status, registered_at, payload) VALUES (%s, 'active', 1, '{}')",
+        (host_id,),
+    )
 
 
 def observe(conn, host_id, session="old", generation=1, **kwargs):
@@ -143,7 +155,7 @@ def test_failed_handoff_rolls_back_session_retirement_together_with_snapshot(hos
 def test_session_identity_is_scoped_to_the_host(host):
     conn, host_id = host
     other = "durable-session-" + uuid.uuid4().hex
-    DatabaseOps.upsert_host(conn, {"host_id": other}, backend="postgres")
+    upsert_host_row(conn, {"host_id": other})
     observe(conn, host_id)
     observe(conn, host_id, "new")
     observe(conn, other)
@@ -260,7 +272,7 @@ def test_migration_backfills_batched_sessions_and_replays_without_losing_evidenc
     with _connect(empty_db) as conn:
         for i in range(205):
             host_id = f"migration-session-{i:04}"
-            DatabaseOps.upsert_host(conn, {"host_id": host_id}, backend="postgres")
+            _host_at_an_older_revision(conn, host_id)
             conn.execute(
                 "UPDATE hosts SET observation_session_id='current' WHERE host_id=%s", (host_id,)
             )
@@ -270,11 +282,11 @@ def test_migration_backfills_batched_sessions_and_replays_without_losing_evidenc
                     "VALUES(%s,%s,%s)",
                     (host_id, session, gen),
                 )
-        DatabaseOps.upsert_host(conn, {"host_id": "history-already-pruned"}, backend="postgres")
+        _host_at_an_older_revision(conn, "history-already-pruned")
         conn.execute(
             "UPDATE hosts SET observation_session_id='known' WHERE host_id='history-already-pruned'"
         )
-        DatabaseOps.upsert_host(conn, {"host_id": "no-current-identity"}, backend="postgres")
+        _host_at_an_older_revision(conn, "no-current-identity")
         conn.execute(
             "INSERT INTO host_observations(host_id,session_id) VALUES('no-current-identity','historical')"
         )
@@ -313,7 +325,7 @@ def test_migration_backfills_batched_sessions_and_replays_without_losing_evidenc
 def test_backfill_refuses_locked_hosts_then_resumes(empty_db):
     _alembic(empty_db, "upgrade", "141")
     with _connect(empty_db) as conn:
-        DatabaseOps.upsert_host(conn, {"host_id": "locked-session"}, backend="postgres")
+        _host_at_an_older_revision(conn, "locked-session")
         conn.execute(
             "UPDATE hosts SET observation_session_id='current' WHERE host_id='locked-session'"
         )
@@ -331,7 +343,7 @@ def test_backfill_refuses_locked_hosts_then_resumes(empty_db):
 def test_old_writer_cannot_unretire_an_identity_by_downgrading_and_reupgrading(empty_db):
     _alembic(empty_db, "upgrade", "142")
     with _connect(empty_db) as conn:
-        DatabaseOps.upsert_host(conn, {"host_id": "rollback-session"}, backend="postgres")
+        _host_at_an_older_revision(conn, "rollback-session")
         observe(conn, "rollback-session")
         observe(conn, "rollback-session", "new")
     _alembic(empty_db, "downgrade", "141")
@@ -353,7 +365,7 @@ def test_competing_new_sessions_leave_one_live_identity_and_old_reports_cannot_r
     host_id = "session-race-" + uuid.uuid4().hex
     dsn = os.environ["XCELSIOR_POSTGRES_DSN"]
     with psycopg.connect(dsn) as conn:
-        DatabaseOps.upsert_host(conn, {"host_id": host_id}, backend="postgres")
+        upsert_host_row(conn, {"host_id": host_id})
         observe(conn, host_id)
     barrier = threading.Barrier(2)
 

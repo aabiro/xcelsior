@@ -20,6 +20,7 @@ os.environ.setdefault("XCELSIOR_RATE_LIMIT_REQUESTS", "5000")
 os.environ.setdefault("XCELSIOR_AUTH_RATE_LIMIT_REQUESTS", "5000")
 
 from verification import HostVerification, VerificationStore  # noqa: E402
+from tests._db_helpers import insert_host_row
 
 
 def _host() -> str:
@@ -104,11 +105,7 @@ def test_read_fleet_carries_each_hosts_current_verification():
     store = VerificationStore()
     with control_plane_transaction() as conn:
         for h in (fresh, late, none):
-            conn.execute(
-                "INSERT INTO hosts (host_id, status, registered_at, payload) "
-                "VALUES (%s, 'active', %s, '{}')",
-                (h, now),
-            )
+            insert_host_row(conn, h, status="active", registered_at=now, payload="{}")
     try:
         store.save_verification(
             HostVerification(

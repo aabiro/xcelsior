@@ -36,8 +36,11 @@ def before_contract(empty_db):
             dict(job_id="native", status="queued", priority=7, submitted_at=100),
             backend="postgres",
         )
-        DatabaseOps.upsert_host(
-            conn, dict(host_id="host", status="active", registered_at=100), backend="postgres"
+        # Raw, as a writer of revision 130 stored it: today's writer also sets
+        # the owner column, which only exists from 185.
+        conn.execute(
+            "INSERT INTO hosts (host_id, status, registered_at, payload) VALUES (%s, %s, %s, %s)",
+            ("host", "active", 100, '{"host_id": "host", "status": "active"}'),
         )
         original = rows(conn), ddl(conn)
     return empty_db, original

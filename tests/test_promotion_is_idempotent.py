@@ -31,6 +31,7 @@ import os
 import uuid
 
 import pytest
+from tests._db_helpers import insert_host_row
 
 os.environ.setdefault("XCELSIOR_ENV", "test")
 
@@ -228,11 +229,16 @@ def reachable_host(promotable, monkeypatch):
                VALUES (%s, %s, %s, 'nfs', 10, %s, 'available', %s)""",
             (promotable["volume_id"], promotable["tenant"], f"v-{tag}", region, time.time()),
         )
-        conn.execute(
-            """INSERT INTO hosts (host_id, status, registered_at, payload, administrative_state,
-                   availability_state, admission_state, region)
-               VALUES (%s, 'active', %s, '{}', 'admitted', 'ready', 'admitted', %s)""",
-            (host_id, time.time(), region),
+        insert_host_row(
+            conn,
+            host_id,
+            status="active",
+            registered_at=time.time(),
+            payload="{}",
+            administrative_state="admitted",
+            availability_state="ready",
+            admission_state="admitted",
+            region=region,
         )
 
     class _VE:

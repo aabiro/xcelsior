@@ -25,6 +25,7 @@ from psycopg.rows import dict_row
 
 import wise_payouts as wise
 from provider_settlement import claim_settlements, prepare_settlement
+from tests._db_helpers import insert_host_row
 
 PROFILE = 30000000
 
@@ -188,15 +189,19 @@ def _make_job(provider_id: str, suffix: str, source_micros: int) -> str:
     job_id = f"job-wise-{suffix}"
     now = time.time()
     with _pool().connection() as conn:
-        conn.execute(
-            """
-            INSERT INTO hosts (
-                host_id, status, registered_at, payload,
-                provider_id, owner_id, country, province, admission_state,
-                administrative_state, availability_state)
-            VALUES (%s, 'active', %s, %s::jsonb, %s, %s, 'CA', 'ON', 'admitted', 'admitted', 'ready')
-            """,
-            (host_id, now, json.dumps({"provider_id": provider_id}), provider_id, provider_id),
+        insert_host_row(
+            conn,
+            host_id,
+            status="active",
+            registered_at=now,
+            payload=json.dumps({"provider_id": provider_id}),
+            provider_id=provider_id,
+            owner_id=provider_id,
+            country="CA",
+            province="ON",
+            admission_state="admitted",
+            administrative_state="admitted",
+            availability_state="ready",
         )
         conn.execute(
             """

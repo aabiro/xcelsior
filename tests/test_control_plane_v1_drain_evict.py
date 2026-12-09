@@ -18,6 +18,7 @@ from fastapi.testclient import TestClient
 
 from api import app
 from routes.problem import PROBLEM_MEDIA_TYPE
+from tests._db_helpers import worker_headers
 
 client = TestClient(app)
 
@@ -92,6 +93,7 @@ def _register_host(host_id: str, ip: str = "10.9.0.1") -> None:
             "free_vram_gb": 24,
             "versions": GOOD_VERSIONS,
         },
+        headers=worker_headers(),
     )
     assert r.status_code == 200, r.text
     _OWNED["hosts"].add(host_id)

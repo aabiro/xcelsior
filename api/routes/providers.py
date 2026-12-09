@@ -459,15 +459,14 @@ def _provider_intro_fee_status(provider_id: str, user: dict) -> dict:
         # The provider's own hosts too: the balance accrual keys the window
         # by them (billing/provider_payouts.py), so the banner and the split
         # agree on whose listing it is.
+        from psycopg.rows import dict_row
+
         from db import _get_pg_pool
+        from provider_payouts import provider_host_ids
 
         with _get_pg_pool().connection() as conn:
-            ids |= {
-                str(row[0])
-                for row in conn.execute(
-                    "SELECT host_id FROM hosts WHERE provider_id = %s", (provider_id,)
-                ).fetchall()
-            }
+            conn.row_factory = dict_row
+            ids |= set(provider_host_ids(conn, provider_id))
     except Exception:
         pass
     try:

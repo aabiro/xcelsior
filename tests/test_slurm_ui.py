@@ -56,6 +56,7 @@ db_mod.AUTH_DB_FILE = os.path.join(_tmpdir, "auth.db")
 
 from fastapi.testclient import TestClient
 from api import app
+from tests._db_helpers import worker_headers
 
 client = TestClient(app)
 
@@ -91,6 +92,7 @@ def _register_host(host_id="hpc-host-1", gpu_model="A100", vram_gb=80, country="
             "province": "ON",
             "versions": GOOD_VERSIONS,
         },
+        headers=worker_headers(),
     )
 
 

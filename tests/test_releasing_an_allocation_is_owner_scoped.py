@@ -31,6 +31,7 @@ import time
 import uuid
 
 import pytest
+from tests._db_helpers import insert_host_row
 
 os.environ.setdefault("XCELSIOR_ENV", "test")
 
@@ -65,11 +66,7 @@ def allocation():
     now = time.time()
     with _pool.connection() as conn:
         # An offer is for a host that exists (165).
-        conn.execute(
-            "INSERT INTO hosts (host_id, status, registered_at, payload) "
-            "VALUES (%s, 'active', %s, '{}')",
-            (f"host-{tag}", now),
-        )
+        insert_host_row(conn, f"host-{tag}", status="active", registered_at=now, payload="{}")
         conn.execute(
             "INSERT INTO gpu_offers (offer_id, provider_id, host_id, gpu_model, vram_gb, "
             "gpu_count_total, gpu_count_available, ask_cents_per_hour, available, "

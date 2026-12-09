@@ -18,6 +18,7 @@ import uuid
 from typing import Any
 
 from psycopg.rows import dict_row
+from tests._db_helpers import insert_host_row
 
 DAY = 86_400
 UTC = dt.timezone.utc
@@ -137,20 +138,20 @@ class World:
     def host(self, owner: dict, *, admitted_days_ago: int, watched_days_ago: int | None = None):
         host_id = self._id("host")
         admitted = midnight(admitted_days_ago, self.now)
-        self.sql(
-            """INSERT INTO hosts (host_id, status, registered_at, payload, owner_id, provider_id,
-                                  country, province, admission_state, admitted_at)
-               VALUES (%s, 'active', %s, %s::jsonb, %s, %s, 'CA', 'ON', 'admitted',
-                       to_timestamp(%s))""",
-            (
+        with pool().connection() as conn:
+            insert_host_row(
+                conn,
                 host_id,
-                admitted,
-                json.dumps({"owner": owner["user_id"]}),
-                owner["user_id"],
-                owner["provider_id"],
-                admitted,
-            ),
-        )
+                registered_at=admitted,
+                payload={"owner": owner["user_id"]},
+                owner_id=owner["user_id"],
+                provider_id=owner["provider_id"],
+                country="CA",
+                province="ON",
+                admission_state="admitted",
+                admitted_at=dt.datetime.fromtimestamp(admitted, dt.timezone.utc),
+                owner_user_id=owner["user_id"],
+            )
         self.sql(
             """INSERT INTO host_admission_decisions (tenant_id, host_id, decision_version, action,
                    previous_state, resulting_state, actor_principal, reason, idempotency_key,

@@ -29,6 +29,7 @@ from control_plane.db import run_transaction
 from control_plane.leases import claim_lease
 from control_plane.scheduler.claim import claim_next_job
 from control_plane.scheduler.reservation import CapacityConflict, HostNotEligible, reserve_and_bind
+from tests._db_helpers import db_now, insert_host_row
 
 
 @pytest.fixture
@@ -95,14 +96,17 @@ def paid_fleet(monkeypatch):
             },
             "last_seen": time.time(),
         }
-        conn.execute(
-            "INSERT INTO hosts(host_id,status,registered_at,payload,capabilities,last_observed_at,admission_state,administrative_state,availability_state) VALUES(%s,'active',%s,%s,%s,clock_timestamp(),'admitted','admitted','ready')",
-            (
-                host_id,
-                time.time(),
-                Jsonb(payload),
-                Jsonb({**payload["capabilities"], "egress_isolation": True}),
-            ),
+        insert_host_row(
+            conn,
+            host_id,
+            status="active",
+            registered_at=time.time(),
+            payload=Jsonb(payload),
+            capabilities=Jsonb({**payload["capabilities"], "egress_isolation": True}),
+            last_observed_at=db_now(),
+            admission_state="admitted",
+            administrative_state="admitted",
+            availability_state="ready",
         )
         for i in range(2):
             conn.execute(

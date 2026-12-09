@@ -24,6 +24,7 @@ from control_plane.serverless_workers import cancel_unstarted_worker
 from tests.test_serverless_native_lifecycle import native as native_base  # noqa: F401
 from tests.test_privacy_sinks import subject as privacy_subject_base  # noqa: F401
 from tests.native_jobs import admit_fixture_job
+from tests._db_helpers import db_now, insert_host_row, upsert_host_row
 
 
 @pytest.fixture
@@ -454,11 +455,17 @@ def test_provider_deletion_drains_hosts_without_projection(
                 ["admitted", "pending", "disabled"],
                 strict=True,
             ):
-                conn.execute(
-                    """INSERT INTO hosts(host_id,status,registered_at,payload,provider_id,
-                    admission_state,administrative_state,availability_state, last_observed_at)
-                    VALUES(%s,%s,100,'{}',%s,%s,%s,'unknown', clock_timestamp())""",
-                    (hid, status, pid, admitted, admin),
+                insert_host_row(
+                    conn,
+                    hid,
+                    status=status,
+                    registered_at=100,
+                    payload="{}",
+                    provider_id=pid,
+                    admission_state=admitted,
+                    administrative_state=admin,
+                    availability_state="unknown",
+                    last_observed_at=db_now(),
                 )
         outcome = delete_authoritative_subject(privacy_subject["request"], {})
         assert outcome.status == "completed"
@@ -571,7 +578,7 @@ def test_host_inventory_and_operator_decisions_need_no_projection(without_projec
 
     try:
         with pool.connection() as conn:
-            DatabaseOps.upsert_host(conn, host, backend="postgres")
+            upsert_host_row(conn, host)
         row = state()
         assert row[:5] == ("pending", "ready", "pending", 0, None)
         assert row[5]["admitted"] is False and row[5]["admission_decision_id"] is None
@@ -601,9 +608,7 @@ def test_host_inventory_and_operator_decisions_need_no_projection(without_projec
             ("active", "admitted", "ready"),
         ]:
             with pool.connection() as conn:
-                DatabaseOps.upsert_host(
-                    conn, {**host, "status": status, "admitted": False}, backend="postgres"
-                )
+                upsert_host_row(conn, {**host, "status": status, "admitted": False})
             row = state()
             assert row[:5] == (admin, available, "admitted", 1, admitted[4])
             assert row[5]["admitted"] is True
@@ -625,7 +630,7 @@ def test_host_inventory_and_operator_decisions_need_no_projection(without_projec
         )
         assert state()[:4] == ("disabled", "unknown", "revoked", 2)
         with pool.connection() as conn:
-            DatabaseOps.upsert_host(conn, host, backend="postgres")
+            upsert_host_row(conn, host)
         assert state()[:4] == ("disabled", "unknown", "revoked", 2)
         assert state()[5]["admitted"] is False
     finally:

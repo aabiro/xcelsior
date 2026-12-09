@@ -32,6 +32,7 @@ os.environ.setdefault("XCELSIOR_ENV", "test")
 
 from control_plane.db import run_transaction
 from scheduler import list_hosts
+from tests._db_helpers import insert_host_row
 
 
 @pytest.fixture
@@ -40,18 +41,18 @@ def host_without_host_id_in_payload():
     host_id = f"no-payload-id-{uuid.uuid4().hex[:10]}"
 
     def insert(conn):
-        conn.execute(
-            """INSERT INTO hosts (host_id, status, registered_at, payload,
-                                  tenant_id, owner_id, admission_state, administrative_state, availability_state)
-               VALUES (%s, 'active', %s, %s::jsonb, %s, %s, 'pending', 'pending', 'ready')
-               ON CONFLICT (host_id) DO NOTHING""",
-            (
-                host_id,
-                time.time(),
-                json.dumps({"gpu_model": "RTX 4090", "total_vram_gb": 24}),
-                "tenant-column-test",
-                "tenant-column-test",
-            ),
+        insert_host_row(
+            conn,
+            host_id,
+            status="active",
+            registered_at=time.time(),
+            payload=json.dumps({"gpu_model": "RTX 4090", "total_vram_gb": 24}),
+            tenant_id="tenant-column-test",
+            owner_id="tenant-column-test",
+            admission_state="pending",
+            administrative_state="pending",
+            availability_state="ready",
+            on_conflict="(host_id) DO NOTHING",
         )
 
     run_transaction(insert, what="test_host_id_column_insert")

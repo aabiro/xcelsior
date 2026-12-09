@@ -29,6 +29,160 @@ def postgres_is_reachable() -> bool:
     return True
 
 
+# ── Hosts ─────────────────────────────────────────────────────────────
+#
+# Tests create hosts only through ``make_host`` (the scheduler's registration,
+# as a worker or the dashboard registers one), ``upsert_host_row`` (the writer
+# under it, on the test's own connection) and ``insert_host_row`` (a raw row,
+# for a test that needs columns registration does not set); over HTTP, a
+# worker registers with ``worker_headers``. A change to the ``hosts`` table is
+# then made here, once;
+# ``tests/test_tests_create_hosts_only_through_the_shared_helpers.py`` holds it.
+
+#: The account test hosts belong to unless a test names another. A host is
+#: registered by the account that owns it (migration 185): a new ``hosts`` row
+#: without an ``owner_user_id`` is refused. conftest creates it once per session.
+HOST_OWNER = "user-test-host-owner"
+
+#: The hosts columns stored as jsonb: a ``str`` value for one is cast.
+_JSONB_HOST_COLUMNS = frozenset({"payload", "capabilities", "conditions"})
+
+
+def make_host(*args, owner_user_id: str | None = None, **kwargs) -> dict:
+    """Register a host as the scheduler does; ``scheduler.register_host``'s arguments.
+
+    Owned by :data:`HOST_OWNER` unless ``owner_user_id`` names another account.
+    """
+    import scheduler
+
+    return scheduler.register_host(*args, owner_user_id=owner_user_id or HOST_OWNER, **kwargs)
+
+
+def upsert_host_row(conn, host: dict, *, owner_user_id: str | None = None) -> None:
+    """Store *host* on *conn* through ``DatabaseOps.upsert_host``, the registration writer.
+
+    A new row is owned by :data:`HOST_OWNER` unless ``owner_user_id`` (or the
+    host's own ``owner_user_id``) names another account; an existing row keeps
+    its owner, since the writer never changes it.
+    """
+    from db import DatabaseOps
+
+    owner = owner_user_id or host.get("owner_user_id") or HOST_OWNER
+    DatabaseOps.upsert_host(conn, {**host, "owner_user_id": owner}, backend="postgres")
+
+
+def worker_headers(owner_user_id: str | None = None) -> dict[str, str]:
+    """Headers for a host agent's worker credential, for ``PUT /host``.
+
+    A worker registers its host with a client credential its owner created, so
+    the host is registered for that account (:data:`HOST_OWNER` unless
+    ``owner_user_id`` names another). A fresh credential every call: tests that
+    empty the OAuth tables cannot strand a cached one.
+    """
+    from db import UserStore
+    from oauth_service import (
+        authenticate_client,
+        create_oauth_client,
+        issue_client_credentials_jwt,
+    )
+    from routes._deps import _oauth_workspace_customer_id, _oauth_workspace_team_id
+
+    owner = UserStore.get_user_by_id(owner_user_id or HOST_OWNER)
+    assert owner, f"no account {owner_user_id or HOST_OWNER} to own the host"
+    scopes = ["hosts:read", "hosts:write"]
+    credential = create_oauth_client(
+        actor=owner,
+        client_name="Test host agent",
+        redirect_uris=[],
+        grant_types=["client_credentials"],
+        scopes=scopes,
+        created_by_email=owner["email"],
+        workspace_customer_id=_oauth_workspace_customer_id(owner),
+        team_id=_oauth_workspace_team_id(owner),
+    )
+    stored = authenticate_client(credential["client_id"], credential["client_secret"])
+    token = issue_client_credentials_jwt(stored, scopes)["access_token"]
+    return {"Authorization": f"Bearer {token}"}
+
+
+def db_now():
+    """The database clock, for a timestamp column ``insert_host_row`` sets to now."""
+    from psycopg import sql
+
+    return sql.SQL("clock_timestamp()")
+
+
+def insert_host_row(
+    conn, host_id: str, *, owner_user_id: str | None = None, on_conflict: str = "", **columns
+) -> str:
+    """Insert one raw ``hosts`` row on *conn* (a psycopg connection or cursor).
+
+    ``columns`` are column values: a dict or list is stored as jsonb, a ``str``
+    for a jsonb column is cast, and a ``psycopg.sql`` expression (``db_now()``)
+    is written as SQL. ``status``, ``registered_at`` and ``payload`` default to
+    an active row registered now with an empty payload. ``on_conflict`` is the
+    clause after ``ON CONFLICT``. Owned by :data:`HOST_OWNER` unless
+    ``owner_user_id`` names another account. Returns ``host_id``.
+    """
+    import time
+
+    from psycopg import sql
+    from psycopg.types.json import Jsonb
+
+    values = {
+        "host_id": host_id,
+        "status": "active",
+        "registered_at": time.time(),
+        "payload": {},
+        **columns,
+        "owner_user_id": owner_user_id or HOST_OWNER,
+    }
+    expressions, params = [], []
+    for name, value in values.items():
+        if isinstance(value, sql.Composable):
+            expressions.append(value)
+            continue
+        if isinstance(value, (dict, list)):
+            value = Jsonb(value)
+        expressions.append(
+            sql.SQL("%s::jsonb" if name in _JSONB_HOST_COLUMNS and isinstance(value, str) else "%s")
+        )
+        params.append(value)
+    query = sql.SQL("INSERT INTO hosts ({}) VALUES ({})").format(
+        sql.SQL(", ").join(sql.Identifier(name) for name in values),
+        sql.SQL(", ").join(expressions),
+    )
+    if on_conflict:
+        query += sql.SQL(" ON CONFLICT ") + sql.SQL(on_conflict)
+    conn.execute(query, params)
+    return host_id
+
+
+def ensure_host_owner(conn) -> str:
+    """Create the :data:`HOST_OWNER` account if it is missing; returns its id."""
+    import time
+
+    conn.execute(
+        "INSERT INTO users (user_id, email, name, created_at) VALUES (%s, %s, %s, %s)"
+        " ON CONFLICT DO NOTHING",
+        (HOST_OWNER, f"{HOST_OWNER}@tests.invalid", "Test host owner", time.time()),
+    )
+    return HOST_OWNER
+
+
+def delete_users_but_host_owners(conn) -> None:
+    """Delete every account a host does not name as its owner.
+
+    ``hosts.owner_user_id`` refuses the deletion of an account that owns a
+    host (ON DELETE RESTRICT), so a test that empties ``users`` keeps those.
+    """
+    conn.execute(
+        "DELETE FROM users WHERE user_id <> %s AND user_id NOT IN "
+        "(SELECT owner_user_id FROM hosts WHERE owner_user_id IS NOT NULL)",
+        (HOST_OWNER,),
+    )
+
+
 #: A GPU the imported Stripe catalog prices (conftest imports it once per
 #: session). Every customer submission quotes and funds a Stripe Price, so a
 #: test that submits for an owner names a priced GPU and funds that owner.

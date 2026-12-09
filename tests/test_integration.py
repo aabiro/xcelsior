@@ -24,7 +24,7 @@ os.environ["XCELSIOR_RATE_LIMIT_REQUESTS"] = "5000"
 os.environ["XCELSIOR_AUTH_RATE_LIMIT_REQUESTS"] = "5000"
 
 import scheduler
-from tests._db_helpers import fund_test_owner
+from tests._db_helpers import fund_test_owner, make_host, worker_headers
 from api import app
 
 scheduler.HOSTS_FILE = os.path.join(_tmpdir, "hosts.json")
@@ -86,6 +86,7 @@ def test_job_lifecycle_and_billing_via_api():
             "free_vram_gb": 40,
             "cost_per_hour": 1.0,
         },
+        headers=worker_headers(),
     )
     _admit_host("h-int-1")
 
@@ -157,6 +158,7 @@ class TestFullJobLifecycle:
                 "free_vram_gb": 40,
                 "cost_per_hour": 1.0,
             },
+            headers=worker_headers(),
         )
         _admit_host("lc-h1")
 
@@ -216,6 +218,7 @@ class TestGlobalPlacement:
                 "cost_per_hour": 0.80,
                 "country": "DE",
             },
+            headers=worker_headers(),
         )
         _admit_host("de-host")
         client.put(
@@ -229,6 +232,7 @@ class TestGlobalPlacement:
                 "cost_per_hour": 1.20,
                 "country": "CA",
             },
+            headers=worker_headers(),
         )
         _admit_host("ca-host")
 
@@ -254,6 +258,7 @@ class TestGlobalPlacement:
                 "cost_per_hour": 0.50,
                 "country": "DE",
             },
+            headers=worker_headers(),
         )
         _admit_host("de-only")
 
@@ -322,6 +327,7 @@ class TestSecurityAdmission:
                 "free_vram_gb": 24,
                 "cost_per_hour": 0.50,
             },
+            headers=worker_headers(),
         )
         # Don't admit
 
@@ -350,6 +356,7 @@ class TestSecurityAdmission:
                 "free_vram_gb": 40,
                 "cost_per_hour": 1.0,
             },
+            headers=worker_headers(),
         )
         _admit_host("sec-h2")
 
@@ -383,6 +390,7 @@ class TestSecurityAdmission:
                 "free_vram_gb": 24,
                 "cost_per_hour": 0.50,
             },
+            headers=worker_headers(),
         )
 
         resp = client.post(
@@ -409,10 +417,10 @@ class TestSecurityAdmission:
         requirement, not a side effect of a tier string.
         """
         _reset_state()
-        scheduler.register_host("runc-h", "10.0.0.70", "A100", 40, 40, 1.0)
+        make_host("runc-h", "10.0.0.70", "A100", 40, 40, 1.0)
         scheduler._set_host_fields("runc-h", admitted=True, recommended_runtime="runc")
         _admit_host("runc-h")
-        scheduler.register_host("gvisor-h", "10.0.0.71", "A100", 40, 40, 1.2)
+        make_host("gvisor-h", "10.0.0.71", "A100", 40, 40, 1.2)
         scheduler._set_host_fields("gvisor-h", admitted=True, recommended_runtime="runsc")
         _admit_host("gvisor-h")
 
@@ -487,13 +495,13 @@ class TestMultiGPUAllocation:
     def test_multi_gpu_job_prefers_matching_host(self):
         _reset_state()
         # Single-GPU host
-        scheduler.register_host("1gpu", "10.0.0.80", "RTX 4090", 24, 24, 0.50)
+        make_host("1gpu", "10.0.0.80", "RTX 4090", 24, 24, 0.50)
         scheduler._set_host_fields("1gpu", admitted=True, gpu_count=1)
 
         # 082: the projection reads admission_state, not payload.admitted.
         _admit_host("1gpu")
         # Multi-GPU host
-        scheduler.register_host("4gpu", "10.0.0.81", "A100", 40, 40, 2.0)
+        make_host("4gpu", "10.0.0.81", "A100", 40, 40, 2.0)
         scheduler._set_host_fields("4gpu", admitted=True, gpu_count=4)
 
         # 082: the projection reads admission_state, not payload.admitted.
@@ -507,7 +515,7 @@ class TestMultiGPUAllocation:
 
     def test_single_gpu_job_works_on_any_host(self):
         _reset_state()
-        scheduler.register_host("any-h", "10.0.0.82", "RTX 4090", 24, 24, 0.50)
+        make_host("any-h", "10.0.0.82", "RTX 4090", 24, 24, 0.50)
         scheduler._set_host_fields("any-h", admitted=True)
 
         # 082: the projection reads admission_state, not payload.admitted.

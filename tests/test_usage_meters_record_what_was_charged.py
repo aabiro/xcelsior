@@ -25,6 +25,7 @@ from control_plane.attempt_billing import billable_end_sql
 from provider_settlement import SettlementNotEligible, prepare_settlement
 from serverless.metering import bill_active_serverless_workers
 from tests.test_serverless_native_lifecycle import native, report, start  # noqa: F401
+from tests._db_helpers import insert_host_row
 
 MIGRATION = (
     Path(__file__).resolve().parent.parent
@@ -229,14 +230,16 @@ def test_migration_179_meters_jobs_billed_before_attempt_meters(engine):
     now = time.time()
     get_billing_engine().deposit(customer, 10)
     with engine.begin() as conn:
-        conn.execute(
-            text(
-                "INSERT INTO hosts (host_id, status, registered_at, payload, country, province,"
-                " admission_state, administrative_state, availability_state)"
-                " VALUES (:h, 'active', :now, CAST(:p AS jsonb), 'CA', 'QC', 'admitted',"
-                " 'admitted', 'ready')"
-            ),
-            {"h": host, "now": now, "p": '{"gpu_model": "RTX 3060"}'},
+        insert_host_row(
+            conn.connection.driver_connection,
+            host,
+            registered_at=now,
+            payload={"gpu_model": "RTX 3060"},
+            country="CA",
+            province="QC",
+            admission_state="admitted",
+            administrative_state="admitted",
+            availability_state="ready",
         )
         for job in (matched, unmatched):
             conn.execute(

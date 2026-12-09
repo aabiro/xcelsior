@@ -40,7 +40,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
-from ownership import host_ids_owned_by, owner_ids_of, owner_user_id_of_host
+from ownership import host_ids_owned_by, owner_ids_of
 
 log = logging.getLogger("xcelsior.track_record")
 
@@ -132,7 +132,8 @@ class Owner:
     ids: frozenset[str]  # every identifier a renter column may carry for it
 
 
-def _owner(cur: Any, user_id: str, host_ids: list[str]) -> Owner:
+def _owner(cur: Any, user_id: str) -> Owner:
+    """The account, with every identifier of it a renter column may carry."""
     ids: set[str] = {user_id}
     cur.execute(
         "SELECT user_id, customer_id, provider_id, email FROM users WHERE user_id = %s",
@@ -141,15 +142,6 @@ def _owner(cur: Any, user_id: str, host_ids: list[str]) -> Owner:
     row = cur.fetchone()
     if row:
         ids.update(owner_ids_of(dict(row)))
-    if host_ids:
-        cur.execute(
-            """SELECT DISTINCT v FROM hosts,
-                      LATERAL (VALUES (provider_id), (owner_id),
-                                      (payload->>'owner'), (payload->>'provider_id')) x(v)
-                WHERE host_id = ANY(%s) AND COALESCE(v, '') <> ''""",
-            (host_ids,),
-        )
-        ids.update(str(r["v"]) for r in cur.fetchall())
     return Owner(user_id=user_id, ids=frozenset(i for i in ids if i))
 
 
@@ -627,26 +619,13 @@ _UPSERT_DAY = """
 def host_owners(cur: Any, host_ids: list[str] | None = None) -> dict[str, str]:
     """host_id -> the ``users.user_id`` that owns it (hosts with no account are left out)."""
     cur.execute(
-        """SELECT host_id, owner_id, provider_id, payload FROM hosts
-            WHERE (%(ids)s::text[] IS NULL OR host_id = ANY(%(ids)s::text[]))
+        """SELECT host_id, owner_user_id FROM hosts
+            WHERE owner_user_id IS NOT NULL
+              AND (%(ids)s::text[] IS NULL OR host_id = ANY(%(ids)s::text[]))
             ORDER BY host_id""",
         {"ids": host_ids},
     )
-    rows = [dict(r) for r in cur.fetchall()]
-    owners: dict[str, str] = {}
-    for row in rows:
-        payload = row.get("payload")
-        user_id = owner_user_id_of_host(
-            cur,
-            {
-                "owner_id": row.get("owner_id"),
-                "provider_id": row.get("provider_id"),
-                "payload": payload if isinstance(payload, dict) else {},
-            },
-        )
-        if user_id:
-            owners[str(row["host_id"])] = user_id
-    return owners
+    return {str(row["host_id"]): str(row["owner_user_id"]) for row in cur.fetchall()}
 
 
 def rollup(cur: Any, *, now: float | None = None, host_ids: list[str] | None = None) -> dict:
@@ -678,7 +657,7 @@ def rollup(cur: Any, *, now: float | None = None, host_ids: list[str] | None = N
     written = 0
     for user_id, hosts in sorted(by_owner.items()):
         try:
-            owner = _owner(cur, user_id, hosts)
+            owner = _owner(cur, user_id)
             cache: dict = {}
             for host_id in hosts:
                 if host_id in seen:
@@ -842,33 +821,24 @@ def first_admissions(cur: Any) -> dict[str, float]:
     the ladder's ``admitted`` rows, which outlive a removed host.
     """
     cur.execute("""
-        SELECT h.host_id, h.owner_id, h.provider_id, h.payload,
+        SELECT h.host_id, h.owner_user_id,
                EXTRACT(EPOCH FROM COALESCE(
                    (SELECT MIN(d.created_at) FROM host_admission_decisions d
                      WHERE d.host_id = h.host_id AND d.resulting_state = 'admitted'),
                    h.admitted_at)) AS admitted_at
           FROM hosts h
-         WHERE h.admitted_at IS NOT NULL
-            OR EXISTS (SELECT 1 FROM host_admission_decisions d
-                        WHERE d.host_id = h.host_id AND d.resulting_state = 'admitted')
+         WHERE h.owner_user_id IS NOT NULL
+           AND (h.admitted_at IS NOT NULL
+                OR EXISTS (SELECT 1 FROM host_admission_decisions d
+                            WHERE d.host_id = h.host_id AND d.resulting_state = 'admitted'))
         """)
-    rows = [dict(r) for r in cur.fetchall()]
     first: dict[str, float] = {}
-    for row in rows:
-        at = _epoch(row.get("admitted_at"))
+    for row in cur.fetchall():
+        at = _epoch(row["admitted_at"])
         if at is None:
             continue
-        payload = row.get("payload")
-        user_id = owner_user_id_of_host(
-            cur,
-            {
-                "owner_id": row.get("owner_id"),
-                "provider_id": row.get("provider_id"),
-                "payload": payload if isinstance(payload, dict) else {},
-            },
-        )
-        if user_id:
-            first[user_id] = min(at, first.get(user_id, at))
+        user_id = str(row["owner_user_id"])
+        first[user_id] = min(at, first.get(user_id, at))
     cur.execute("""SELECT user_id, EXTRACT(EPOCH FROM MIN(effective_at)) AS at
              FROM provider_tier_history WHERE reason = 'admitted' GROUP BY user_id""")
     for row in cur.fetchall():
@@ -929,7 +899,7 @@ def history(cur: Any, user: dict, *, now: float | None = None, fresh: bool = Fal
         for r in cur.fetchall()
         if r["day"] <= utc_day(current)
     ]
-    activity = renter_activity(cur, host_ids, _owner(cur, user_id, host_ids), now=current)
+    activity = renter_activity(cur, host_ids, _owner(cur, user_id), now=current)
     result = History(
         user_id=user_id,
         host_ids=host_ids,

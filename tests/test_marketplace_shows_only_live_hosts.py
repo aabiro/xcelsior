@@ -18,6 +18,7 @@ os.environ.setdefault("XCELSIOR_API_TOKEN", "")
 os.environ.setdefault("XCELSIOR_ENV", "test")
 
 from marketplace import LIVE_OFFER_HOST_SQL, MarketplaceEngine  # noqa: E402
+from tests._db_helpers import insert_host_row
 
 pytestmark = pytest.mark.needs_db
 
@@ -42,18 +43,14 @@ def fleet():
     offers = {}
     with _pool().connection() as conn:
         for name, (host_id, status, admission) in hosts.items():
-            conn.execute(
-                """INSERT INTO hosts (host_id, status, registered_at, payload, admission_state,
-                       administrative_state)
-                   VALUES (%s, %s, %s, %s::jsonb, %s, %s)""",
-                (
-                    host_id,
-                    status,
-                    now,
-                    f'{{"host_id": "{host_id}", "gpu_model": "{model}", "num_gpus": 1}}',
-                    admission,
-                    admission,
-                ),
+            insert_host_row(
+                conn,
+                host_id,
+                status=status,
+                registered_at=now,
+                payload=f'{{"host_id": "{host_id}", "gpu_model": "{model}", "num_gpus": 1}}',
+                admission_state=admission,
+                administrative_state=admission,
             )
             offer_id = f"offer-{name}-{tag}"
             conn.execute(

@@ -24,6 +24,7 @@ from provider_settlement import (
     prepare_settlement,
     split_source_micros,
 )
+from tests._db_helpers import insert_host_row
 
 
 def _pool():
@@ -77,20 +78,19 @@ def settlement_authority():
                 f"merchant-{suffix}",
             ),
         )
-        conn.execute(
-            """
-            INSERT INTO hosts (
-                host_id, status, registered_at, payload,
-                provider_id, owner_id, country, province, admission_state, administrative_state, availability_state)
-            VALUES (%s, 'active', %s, %s::jsonb, %s, %s, 'CA', 'ON', 'admitted', 'admitted', 'ready')
-            """,
-            (
-                host_id,
-                now,
-                f'{{"provider_id":"{provider_id}","owner":"{provider_id}"}}',
-                provider_id,
-                provider_id,
-            ),
+        insert_host_row(
+            conn,
+            host_id,
+            status="active",
+            registered_at=now,
+            payload=f'{{"provider_id":"{provider_id}","owner":"{provider_id}"}}',
+            provider_id=provider_id,
+            owner_id=provider_id,
+            country="CA",
+            province="ON",
+            admission_state="admitted",
+            administrative_state="admitted",
+            availability_state="ready",
         )
         conn.execute(
             """

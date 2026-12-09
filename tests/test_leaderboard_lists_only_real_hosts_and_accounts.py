@@ -21,6 +21,7 @@ import pytest
 
 from db import _get_pg_pool
 from reputation import ReputationEngine, ReputationScore
+from tests._db_helpers import insert_host_row
 
 _RUN = uuid.uuid4().hex[:8]
 HOST = f"lb-host-{_RUN}"
@@ -34,11 +35,15 @@ def seeded():
     pool = _get_pg_pool()
     engine = ReputationEngine()
     with pool.connection() as conn:
-        conn.execute(
-            """INSERT INTO hosts (host_id, status, registered_at, payload,
-                                  admission_state, administrative_state, availability_state)
-               VALUES (%s, 'active', %s, %s, 'admitted', 'admitted', 'ready')""",
-            (HOST, time.time(), json.dumps({"host_id": HOST, "gpu_model": "RTX 3060"})),
+        insert_host_row(
+            conn,
+            HOST,
+            status="active",
+            registered_at=time.time(),
+            payload=json.dumps({"host_id": HOST, "gpu_model": "RTX 3060"}),
+            admission_state="admitted",
+            administrative_state="admitted",
+            availability_state="ready",
         )
         conn.execute(
             "INSERT INTO users (email, user_id, customer_id, name, password_hash, salt, created_at) "

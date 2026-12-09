@@ -52,6 +52,7 @@ import pytest
 os.environ.setdefault("XCELSIOR_ENV", "test")
 
 from fastapi.testclient import TestClient  # noqa: E402
+from tests._db_helpers import insert_host_row
 
 SHARED_BEARER = "test-shared-fleet-bearer-000000000000000"
 HOST_TOKEN = "xat_" + "z" * 40
@@ -299,10 +300,15 @@ def registered_host_token():
     host_b = f"h-b-{uuid.uuid4().hex[:8]}"
     with control_plane_transaction() as conn:
         for host in (host_a, host_b):
-            conn.execute(
-                """INSERT INTO hosts (host_id, status, registered_at,payload,administrative_state,availability_state)
-                    VALUES (%s,'active',%s,'{}','pending','ready') ON CONFLICT(host_id) DO NOTHING""",
-                (host, time.time()),
+            insert_host_row(
+                conn,
+                host,
+                status="active",
+                registered_at=time.time(),
+                payload="{}",
+                administrative_state="pending",
+                availability_state="ready",
+                on_conflict="(host_id) DO NOTHING",
             )
         issued = issue_token(conn, host_a, issued_by="test", reason="cross-host guard")
     yield host_a, host_b, issued.secret

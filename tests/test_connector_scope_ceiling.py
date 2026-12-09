@@ -51,6 +51,7 @@ WITHHELD = {"billing:write", "hosts:read", "hosts:write"}
 @pytest.fixture(autouse=True)
 def _clean_state():
     from db import auth_connection
+    from tests._db_helpers import delete_users_but_host_owners
     from oauth_service import reset_auth_cache_for_tests
     import oauth_service as _oauth
     import routes._deps as _deps_mod
@@ -63,7 +64,7 @@ def _clean_state():
         conn.execute("DELETE FROM oauth_clients")
         conn.execute("DELETE FROM api_keys")
         conn.execute("DELETE FROM sessions")
-        conn.execute("DELETE FROM users")
+        delete_users_but_host_owners(conn)
     _oauth._defaults_ready = False
     reset_auth_cache_for_tests()
     client.cookies.clear()

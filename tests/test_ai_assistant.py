@@ -1046,7 +1046,7 @@ class TestGetHostStatus:
                 "status": "active",
                 "region": "us-east",
                 "registered_at": time.time(),
-                "owner": "u-123",
+                "owner_user_id": "u-123",
             },
             {
                 "host_id": "h-2",
@@ -1055,7 +1055,7 @@ class TestGetHostStatus:
                 "status": "active",
                 "region": "us-west",
                 "registered_at": time.time(),
-                "owner": "u-other",
+                "owner_user_id": "u-other",
             },
         ]
         with patch("scheduler.list_hosts", return_value=hosts):
@@ -2699,7 +2699,7 @@ class TestOnboardingDetection:
         from ai_assistant import _detect_onboarding
 
         with (
-            patch("scheduler.list_hosts", return_value=[{"owner": "u-prov"}]),
+            patch("scheduler.list_hosts", return_value=[{"owner_user_id": "u-prov"}]),
             patch("scheduler.list_jobs", return_value=[]),
         ):
             is_new, has_hosts, has_jobs = _detect_onboarding(

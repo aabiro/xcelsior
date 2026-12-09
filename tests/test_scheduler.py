@@ -16,7 +16,7 @@ os.environ["XCELSIOR_DB_PATH"] = os.path.join(_tmpdir, "xcelsior.db")
 os.environ["XCELSIOR_ENV"] = "test"
 
 import scheduler
-from tests._db_helpers import PRICED_GPU, fund_test_owner
+from tests._db_helpers import HOST_OWNER, PRICED_GPU, fund_test_owner, make_host
 
 # Patch file paths to use temp directory
 scheduler.HOSTS_FILE = os.path.join(_tmpdir, "hosts.json")
@@ -217,7 +217,7 @@ class TestAllocate:
 
 class TestHostRegistry:
     def test_register_and_list(self):
-        scheduler.register_host("h1", "10.0.0.1", "RTX 4090", 24, 24)
+        make_host("h1", "10.0.0.1", "RTX 4090", 24, 24)
         hosts = scheduler.list_hosts()
         assert len(hosts) == 1
         assert hosts[0]["host_id"] == "h1"
@@ -225,21 +225,21 @@ class TestHostRegistry:
         assert hosts[0]["status"] == "active"
 
     def test_register_updates_existing(self):
-        scheduler.register_host("h1", "10.0.0.1", "RTX 4090", 24, 24)
-        scheduler.register_host("h1", "10.0.0.2", "RTX 4090", 24, 20)
+        make_host("h1", "10.0.0.1", "RTX 4090", 24, 24)
+        make_host("h1", "10.0.0.2", "RTX 4090", 24, 20)
         hosts = scheduler.list_hosts()
         assert len(hosts) == 1
         assert hosts[0]["ip"] == "10.0.0.2"
         assert hosts[0]["free_vram_gb"] == 20
 
     def test_remove_host(self):
-        scheduler.register_host("h1", "10.0.0.1", "RTX 4090", 24, 24)
+        make_host("h1", "10.0.0.1", "RTX 4090", 24, 24)
         scheduler.remove_host("h1")
         hosts = scheduler.list_hosts(active_only=False)
         assert len(hosts) == 0
 
     def test_list_active_only(self):
-        scheduler.register_host("h1", "10.0.0.1", "RTX 4090", 24, 24)
+        make_host("h1", "10.0.0.1", "RTX 4090", 24, 24)
         hosts = scheduler.load_hosts(active_only=False)
         hosts[0]["status"] = "dead"
         with scheduler._atomic_mutation() as conn:
@@ -248,7 +248,7 @@ class TestHostRegistry:
         assert len(scheduler.list_hosts(active_only=False)) == 1
 
     def test_draining_host_excluded_from_active_only(self):
-        scheduler.register_host("h1", "10.0.0.1", "RTX 4090", 24, 24)
+        make_host("h1", "10.0.0.1", "RTX 4090", 24, 24)
         scheduler.set_host_draining("h1", draining=True)
         assert len(scheduler.list_hosts(active_only=True)) == 0
         all_hosts = scheduler.list_hosts(active_only=False)
@@ -336,7 +336,7 @@ class TestProcessQueue:
         monkeypatch.setattr(scheduler, "_cp_service", None)
 
     def test_process_assigns_job(self):
-        scheduler.register_host("h1", "127.0.0.1", "RTX 4090", 24, 24)
+        make_host("h1", "127.0.0.1", "RTX 4090", 24, 24)
         _admit_host("h1")
         scheduler.submit_job("llama3", 16)
         assigned = scheduler.process_queue()
@@ -345,14 +345,14 @@ class TestProcessQueue:
         assert assigned[0][1]["host_id"] == "h1"
 
     def test_process_skips_when_no_vram(self):
-        scheduler.register_host("h1", "127.0.0.1", "RTX 3060", 12, 8)
+        make_host("h1", "127.0.0.1", "RTX 3060", 12, 8)
         scheduler.submit_job("big-model", 24)
         assigned = scheduler.process_queue()
         assert len(assigned) == 0
 
     def test_process_multiple_jobs(self):
-        scheduler.register_host("h1", "127.0.0.1", "RTX 4090", 24, 24)
-        scheduler.register_host("h2", "127.0.0.2", "A100", 80, 80)
+        make_host("h1", "127.0.0.1", "RTX 4090", 24, 24)
+        make_host("h2", "127.0.0.2", "A100", 80, 80)
         _admit_host("h1")
         _admit_host("h2")
         scheduler.submit_job("job-a", 16)
@@ -361,7 +361,7 @@ class TestProcessQueue:
         assert len(assigned) == 2
 
     def test_exclusive_gpu_is_not_overcommitted_by_small_jobs(self):
-        scheduler.register_host("h1", "127.0.0.1", "RTX 4090", 24, 24)
+        make_host("h1", "127.0.0.1", "RTX 4090", 24, 24)
         _admit_host("h1")
         scheduler.submit_job("job-a", 10)
         scheduler.submit_job("job-b", 8)
@@ -432,7 +432,7 @@ class TestJobStatus:
         assert jobs[0]["completed_at"] is not None
 
     def test_vram_is_released_when_job_completes(self):
-        scheduler.register_host("h1", "127.0.0.1", "RTX 4090", 24, 24)
+        make_host("h1", "127.0.0.1", "RTX 4090", 24, 24)
         job = scheduler.submit_job("test", 8)
 
         scheduler.update_job_status(job["job_id"], "running", host_id="h1")
@@ -658,20 +658,22 @@ class TestMarketplace:
 
 class TestAutoscale:
     def test_add_to_pool(self):
-        entry = scheduler.add_to_pool("h1", "10.0.0.1", "RTX 4090", 24)
+        entry = scheduler.add_to_pool("h1", "10.0.0.1", "RTX 4090", 24, owner_user_id=HOST_OWNER)
         assert entry["host_id"] == "h1"
         assert entry["provisioned"] is False
         pool = scheduler.load_autoscale_pool()
         assert len(pool) == 1
 
     def test_remove_from_pool(self):
-        scheduler.add_to_pool("h1", "10.0.0.1", "RTX 4090", 24)
+        scheduler.add_to_pool("h1", "10.0.0.1", "RTX 4090", 24, owner_user_id=HOST_OWNER)
         scheduler.remove_from_pool("h1")
         pool = scheduler.load_autoscale_pool()
         assert len(pool) == 0
 
     def test_provision_host(self):
-        pool_entry = scheduler.add_to_pool("h1", "10.0.0.1", "RTX 4090", 24)
+        pool_entry = scheduler.add_to_pool(
+            "h1", "10.0.0.1", "RTX 4090", 24, owner_user_id=HOST_OWNER
+        )
         scheduler.provision_host(pool_entry)
         hosts = scheduler.list_hosts(active_only=True)
         assert len(hosts) == 1
@@ -680,7 +682,9 @@ class TestAutoscale:
         assert pool[0]["provisioned"] is True
 
     def test_deprovision_host(self):
-        pool_entry = scheduler.add_to_pool("h1", "10.0.0.1", "RTX 4090", 24)
+        pool_entry = scheduler.add_to_pool(
+            "h1", "10.0.0.1", "RTX 4090", 24, owner_user_id=HOST_OWNER
+        )
         scheduler.provision_host(pool_entry)
         scheduler.deprovision_host("h1")
         hosts = scheduler.list_hosts(active_only=False)
@@ -689,13 +693,15 @@ class TestAutoscale:
         assert pool[0]["provisioned"] is False
 
     def test_autoscale_up(self):
-        scheduler.add_to_pool("h1", "10.0.0.1", "RTX 4090", 24)
+        scheduler.add_to_pool("h1", "10.0.0.1", "RTX 4090", 24, owner_user_id=HOST_OWNER)
         scheduler.submit_job("big-job", 16)
         provisioned = scheduler.autoscale_up()
         assert len(provisioned) == 1
 
     def test_autoscale_down_idle(self):
-        pool_entry = scheduler.add_to_pool("h1", "10.0.0.1", "RTX 4090", 24)
+        pool_entry = scheduler.add_to_pool(
+            "h1", "10.0.0.1", "RTX 4090", 24, owner_user_id=HOST_OWNER
+        )
         scheduler.provision_host(pool_entry)
         # Mark as autoscaled
         hosts = scheduler.load_hosts(active_only=False)
@@ -871,7 +877,7 @@ class TestSpotPricing:
         assert price == 1.5
 
     def test_update_spot_prices_returns_dict(self):
-        scheduler.register_host("h1", "127.0.0.1", "RTX 4090", 24, 24, cost_per_hour=0.30)
+        make_host("h1", "127.0.0.1", "RTX 4090", 24, 24, cost_per_hour=0.30)
         scheduler.submit_job("test-model", 8)
         prices = scheduler.update_spot_prices()
         assert isinstance(prices, dict)
@@ -881,7 +887,7 @@ class TestSpotPricing:
         assert isinstance(prices, dict)
 
     def test_spot_price_history_persisted(self):
-        scheduler.register_host("h1", "127.0.0.1", "RTX 4090", 24, 24)
+        make_host("h1", "127.0.0.1", "RTX 4090", 24, 24)
         scheduler.update_spot_prices()
         history = scheduler.load_spot_prices()
         assert len(history) > 0
@@ -896,7 +902,7 @@ class TestPreemption:
     """Preview never requeues victims or changes pricing history."""
 
     def test_identify_preemptible_jobs_capacity_model(self):
-        scheduler.register_host("h1", "127.0.0.1", "RTX 4090", 24, 24, cost_per_hour=0.30)
+        make_host("h1", "127.0.0.1", "RTX 4090", 24, 24, cost_per_hour=0.30)
         scheduler._set_host_fields("h1", admitted=True, gpu_count=1, spot_gpu_slots=1)
         _admit_host("h1")
         spot = scheduler.submit_job("spot-block", 8, pricing_mode="spot", gpu_model="RTX 4090")
@@ -915,7 +921,7 @@ class TestPreemption:
         assert scheduler.get_job(job["job_id"]) == before
 
     def test_preemption_preview_does_not_update_prices(self):
-        scheduler.register_host("h1", "127.0.0.1", "RTX 4090", 24, 24)
+        make_host("h1", "127.0.0.1", "RTX 4090", 24, 24)
         before = scheduler.load_spot_prices()
         prices = scheduler.get_current_spot_prices()
         candidates = scheduler.identify_preemptible_jobs()

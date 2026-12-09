@@ -15,7 +15,7 @@ from tests.test_control_plane_reservation import fleet, _mkhost, _pool, _reserve
 from tests.test_durable_fairness import policies  # noqa: F401
 from tests.test_durable_preemption import setup, plan, settle
 from tests.test_serverless_native_lifecycle import native  # noqa: F401
-from tests._db_helpers import PRICED_GPU, fund_test_owner
+from tests._db_helpers import PRICED_GPU, fund_test_owner, upsert_host_row
 
 
 def test_native_submission_cannot_commit_without_its_durable_event(native, monkeypatch):
@@ -86,7 +86,7 @@ def test_stale_host_observation_cannot_reopen_operator_placement(fleet, administ
                 (host,),
             )
     with _pool.connection() as conn:
-        DatabaseOps.upsert_host(conn, stale, backend="postgres")
+        upsert_host_row(conn, stale)
         row = conn.execute(
             "SELECT status,administrative_state,version,payload->>'status' FROM hosts WHERE host_id=%s",
             (host,),

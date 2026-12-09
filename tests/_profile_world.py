@@ -25,6 +25,7 @@ os.environ.setdefault("XCELSIOR_AUTH_RATE_LIMIT_REQUESTS", "5000")
 from fastapi.testclient import TestClient  # noqa: E402
 
 from api import app  # noqa: E402
+from tests._db_helpers import insert_host_row
 
 client = TestClient(app)
 
@@ -219,13 +220,14 @@ class World:
 
     def host(self, person: dict, *, gpu_model: str = "RTX 4090", pod_count: int = 1) -> str:
         host_id = f"h-prof-{uuid.uuid4().hex[:10]}"
-        self.sql(
-            """
-            INSERT INTO hosts (host_id, status, registered_at, payload, owner_id)
-            VALUES (%(h)s, 'active', %(t)s, jsonb_build_object('gpu_model', %(m)s::text), %(o)s)
-            """,
-            {"h": host_id, "t": time.time(), "m": gpu_model, "o": person["user_id"]},
-        )
+        with _cur() as cur:
+            insert_host_row(
+                cur,
+                host_id,
+                payload={"gpu_model": gpu_model},
+                owner_id=person["user_id"],
+                owner_user_id=person["user_id"],
+            )
         self.hosts.append(host_id)
         self.host_owner[host_id] = person["user_id"]
         self.fake.hosts[person["user_id"]] = {

@@ -53,6 +53,7 @@ from api import app
 from db import get_engine
 import routes._deps as deps_mod
 import routes.terminal as term_mod
+from tests._db_helpers import insert_host_row
 
 client = TestClient(app)
 
@@ -248,16 +249,15 @@ def _inject_job(
 def _inject_host(host_id="h-1", ip="10.0.0.5"):
     payload = {"host_id": host_id, "ip": ip, "status": "active"}
     with scheduler._atomic_mutation() as conn:
-        conn.execute(
-            """INSERT INTO hosts (host_id, status, registered_at, payload, admission_state, administrative_state, availability_state) VALUES (%s, %s, %s, %s, 'admitted', %s, %s)""",
-            (
-                host_id,
-                "active",
-                time.time(),
-                json.dumps(payload),
-                host_states("active", "admitted")[0],
-                host_states("active", "admitted")[1],
-            ),
+        insert_host_row(
+            conn,
+            host_id,
+            status="active",
+            registered_at=time.time(),
+            payload=json.dumps(payload),
+            admission_state="admitted",
+            administrative_state=host_states("active", "admitted")[0],
+            availability_state=host_states("active", "admitted")[1],
         )
 
 

@@ -113,8 +113,13 @@ def build_host_add_command(
     country: str = "CA",
     province: str = "ON",
     free_vram_gb: float | None = None,
+    owner_user_id: str = "<users.user_id>",
 ) -> str:
-    """Build the CLI command that registers a host from a profile."""
+    """Build the CLI command that registers a host from a profile.
+
+    ``owner_user_id`` is the account that owns the host; left out, the command
+    carries a placeholder to fill in, since a host is registered by an account.
+    """
     profile = get_host_profile(profile_id)
     free_vram = profile["usable_vram_gb"] if free_vram_gb is None else free_vram_gb
     return _quote_cmd(
@@ -137,6 +142,8 @@ def build_host_add_command(
             country,
             "--province",
             province,
+            "--owner",
+            owner_user_id,
         ]
     )
 

@@ -39,6 +39,7 @@ from control_plane.leases import (
 )
 from control_plane.scheduler.claim import claim_next_job
 from control_plane.scheduler.reservation import reserve_and_bind
+from tests._db_helpers import db_now, insert_host_row
 
 
 @pytest.fixture
@@ -68,11 +69,17 @@ def _reserved(fleet, *, lease_claim_ttl_sec=60, lease_renewal_ttl_sec=300):
                VALUES (%s, 'queued', 0, %s, %s, 'pending', 'running', now(), 0)""",
             (job_id, time.time(), json.dumps({"name": job_id, "gpu_model": job_id})),
         )
-        conn.execute(
-            """INSERT INTO hosts (host_id, status, registered_at, payload,
-                                  administrative_state, availability_state, admission_state, capabilities, last_observed_at)
-               VALUES (%s, 'active', %s, '{"admitted": true}', 'admitted', 'ready', 'admitted', '{"egress_isolation":true}', clock_timestamp())""",
-            (host_id, time.time()),
+        insert_host_row(
+            conn,
+            host_id,
+            status="active",
+            registered_at=time.time(),
+            payload='{"admitted": true}',
+            administrative_state="admitted",
+            availability_state="ready",
+            admission_state="admitted",
+            capabilities='{"egress_isolation":true}',
+            last_observed_at=db_now(),
         )
         conn.execute(
             """INSERT INTO host_gpu_devices

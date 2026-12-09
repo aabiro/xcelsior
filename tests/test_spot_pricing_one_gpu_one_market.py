@@ -30,6 +30,7 @@ os.environ.setdefault("XCELSIOR_AUTH_RATE_LIMIT_REQUESTS", "5000")
 
 import scheduler  # noqa: E402
 import spot_pricing as sp  # noqa: E402
+from tests._db_helpers import make_host
 
 RAW = "NVIDIA GeForce RTX 2060"
 CANONICAL = "RTX 2060"
@@ -99,7 +100,7 @@ def test_a_job_asking_for_a_raw_name_is_locked_at_the_catalogue_rate():
 def test_supply_on_a_raw_named_host_counts_toward_the_card():
     host_id = f"raw-{uuid.uuid4().hex[:8]}"
     before = sp.get_supply_demand(CANONICAL)[0]
-    scheduler.register_host(host_id, "127.0.0.1", RAW, 6, 6, cost_per_hour=0.5)
+    make_host(host_id, "127.0.0.1", RAW, 6, 6, cost_per_hour=0.5)
     # Supply counts only admitted hosts (Phase 2.5): a registered host that
     # was never admitted is not a GPU anyone can rent.
     from tests._db_helpers import admit_test_host

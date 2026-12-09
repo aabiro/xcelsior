@@ -26,6 +26,7 @@ from control_plane.scheduler.config import SchedulerConfig, SchedulerMode
 from control_plane.scheduler.service import SchedulerService
 from control_plane.state import initial_desired_state, job_phase
 from tests.native_jobs import admit_fixture_job
+from tests._db_helpers import db_now, insert_host_row
 
 
 @pytest.fixture
@@ -70,16 +71,17 @@ def _host(fleet, host_id, gpu_model):
         "status": "active",
     }
     with _pool.connection() as conn:
-        conn.execute(
-            """
-            INSERT INTO hosts (
-                host_id, status, registered_at, payload, admission_state,
-                administrative_state, availability_state, capabilities, last_observed_at
-            )
-            VALUES (%s, 'active', %s, %s, 'admitted', 'admitted', 'ready',
-                    '{"egress_isolation":true}', clock_timestamp())
-            """,
-            (host_id, time.time(), json.dumps(payload)),
+        insert_host_row(
+            conn,
+            host_id,
+            status="active",
+            registered_at=time.time(),
+            payload=json.dumps(payload),
+            admission_state="admitted",
+            administrative_state="admitted",
+            availability_state="ready",
+            capabilities='{"egress_isolation":true}',
+            last_observed_at=db_now(),
         )
         conn.commit()
     fleet["hosts"].append(host_id)

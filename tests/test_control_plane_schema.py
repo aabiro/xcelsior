@@ -37,6 +37,7 @@ from psycopg.errors import (
     ForeignKeyViolation,
     UniqueViolation,
 )
+from tests._db_helpers import insert_host_row
 
 # ── Fixtures ─────────────────────────────────────────────────────────
 
@@ -77,10 +78,15 @@ def _mkjob(cleanup, status="queued", phase="pending", desired_state="running"):
 def _mkhost(cleanup):
     host_id = f"host-cp-{uuid.uuid4().hex[:10]}"
     with _pool.connection() as conn:
-        conn.execute(
-            """INSERT INTO hosts (host_id, status, registered_at, payload, admission_state, administrative_state, availability_state)
-               VALUES (%s, 'active', %s, %s, 'admitted', 'admitted', 'ready')""",
-            (host_id, time.time(), json.dumps({"name": host_id})),
+        insert_host_row(
+            conn,
+            host_id,
+            status="active",
+            registered_at=time.time(),
+            payload=json.dumps({"name": host_id}),
+            admission_state="admitted",
+            administrative_state="admitted",
+            availability_state="ready",
         )
         conn.commit()
     cleanup["hosts"].append(host_id)

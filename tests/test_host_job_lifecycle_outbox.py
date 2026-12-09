@@ -40,7 +40,7 @@ from control_plane.outbox_runtime import (
     sse_payload_for,
     try_append_lifecycle_outbox,
 )
-from tests._db_helpers import fund_test_owner
+from tests._db_helpers import fund_test_owner, insert_host_row, make_host
 
 
 @pytest.fixture
@@ -222,10 +222,15 @@ def test_try_append_lifecycle_outbox_savepoint_isolates_failure(cleanup, monkeyp
     monkeypatch.setattr(outbox_mod, "append_event", _boom)
 
     with _pool.connection() as conn:
-        conn.execute(
-            """INSERT INTO hosts (host_id, status, registered_at, payload, admission_state, administrative_state, availability_state)
-               VALUES (%s, 'active', %s, %s, 'admitted', 'admitted', 'ready')""",
-            (host_id, time.time(), json.dumps({"host_id": host_id})),
+        insert_host_row(
+            conn,
+            host_id,
+            status="active",
+            registered_at=time.time(),
+            payload=json.dumps({"host_id": host_id}),
+            admission_state="admitted",
+            administrative_state="admitted",
+            availability_state="ready",
         )
         ok = try_append_lifecycle_outbox(
             conn,
@@ -255,7 +260,7 @@ def test_register_host_appends_host_status_outbox(cleanup, monkeypatch):
     emit_calls: list = []
     monkeypatch.setattr(sched, "emit_event", lambda et, data: emit_calls.append((et, data)))
 
-    host = sched.register_host(host_id, "10.0.0.9", "RTX 4090", 24.0, 24.0, cost_per_hour=0.5)
+    host = make_host(host_id, "10.0.0.9", "RTX 4090", 24.0, 24.0, cost_per_hour=0.5)
     assert host is not None
     assert host["host_id"] == host_id
 
@@ -273,7 +278,7 @@ def test_set_host_draining_appends_outbox(cleanup, monkeypatch):
 
     host_id = f"h-drain-{uuid.uuid4().hex[:8]}"
     cleanup["hosts"].append(host_id)
-    sched.register_host(host_id, "10.0.0.10", "A100", 40.0, 40.0)
+    make_host(host_id, "10.0.0.10", "A100", 40.0, 40.0)
 
     emit_calls: list = []
     monkeypatch.setattr(sched, "emit_event", lambda et, data: emit_calls.append((et, data)))
@@ -296,7 +301,7 @@ def test_remove_host_appends_removed_outbox(cleanup, monkeypatch):
 
     host_id = f"h-rm-{uuid.uuid4().hex[:8]}"
     cleanup["hosts"].append(host_id)
-    sched.register_host(host_id, "10.0.0.11", "A100", 40.0, 40.0)
+    make_host(host_id, "10.0.0.11", "A100", 40.0, 40.0)
 
     emit_calls: list = []
     monkeypatch.setattr(sched, "emit_event", lambda et, data: emit_calls.append((et, data)))
@@ -331,7 +336,7 @@ def test_unfenced_preemption_cannot_mutate_or_publish(cleanup, monkeypatch):
 
     host_id = f"h-pre-{uuid.uuid4().hex[:8]}"
     cleanup["hosts"].append(host_id)
-    sched.register_host(host_id, "10.0.0.12", "A100", 40.0, 40.0)
+    make_host(host_id, "10.0.0.12", "A100", 40.0, 40.0)
 
     job = sched.submit_job(
         "spot-preempt-outbox",
@@ -411,7 +416,7 @@ def test_host_drain_outbox_dispatches_to_notify(cleanup):
 
     host_id = f"h-disp-{uuid.uuid4().hex[:8]}"
     cleanup["hosts"].append(host_id)
-    sched.register_host(host_id, "10.0.0.13", "A100", 40.0, 40.0)
+    make_host(host_id, "10.0.0.13", "A100", 40.0, 40.0)
     # Drain so we can key the LISTEN message on status=draining.
     sched.set_host_draining(host_id, True)
 

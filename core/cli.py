@@ -151,6 +151,7 @@ def cmd_host_add(args):
         args.rate,
         country=getattr(args, "country", "CA"),
         province=getattr(args, "province", ""),
+        owner_user_id=args.owner,
     )
     prov = entry.get("province", "")
     print(
@@ -271,6 +272,7 @@ def cmd_host_add_located(args):
         args.rate,
         country=args.country,
         province=getattr(args, "region", ""),
+        owner_user_id=args.owner,
     )
     prov = entry.get("province", "")
     print(
@@ -294,7 +296,15 @@ def cmd_pool(args):
 
 def cmd_pool_add(args):
     """Add a host to the autoscale pool."""
-    entry = add_to_pool(args.host_id, args.ip, args.gpu, args.vram, args.rate, args.country)
+    entry = add_to_pool(
+        args.host_id,
+        args.ip,
+        args.gpu,
+        args.vram,
+        args.rate,
+        args.country,
+        owner_user_id=args.owner,
+    )
     print(f"Added to pool: {entry['host_id']} | {entry['gpu_model']} | {entry['vram_gb']}GB")
 
 
@@ -1197,6 +1207,9 @@ def main():
         choices=CA_PROVINCES,
         help="Province/territory code (e.g. ON, BC, QC)",
     )
+    p_hadd.add_argument(
+        "--owner", required=True, help="The account that owns the host (its users.user_id)"
+    )
     p_hadd.set_defaults(func=cmd_host_add)
 
     # xcelsior host-rm
@@ -1245,6 +1258,9 @@ def main():
     p_haddca.add_argument("--country", default="", help="ISO country code, e.g. CA, US, DE")
     p_haddca.add_argument(
         "--region", default="", help="Region or sub-national code, e.g. ON, CA-west"
+    )
+    p_haddca.add_argument(
+        "--owner", required=True, help="The account that owns the host (its users.user_id)"
     )
     p_haddca.set_defaults(func=cmd_host_add_located)
 
@@ -1296,6 +1312,9 @@ def main():
     p_pooladd.add_argument("--vram", type=float, required=True, help="VRAM (GB)")
     p_pooladd.add_argument("--rate", type=float, default=0.20, help="Cost per hour")
     p_pooladd.add_argument("--country", default="CA", help="Country code")
+    p_pooladd.add_argument(
+        "--owner", required=True, help="The account that owns the host (its users.user_id)"
+    )
     p_pooladd.set_defaults(func=cmd_pool_add)
 
     # xcelsior pool-rm

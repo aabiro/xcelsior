@@ -41,6 +41,7 @@ from psycopg.errors import UniqueViolation  # noqa: E402
 
 from api import app  # noqa: E402
 from control_plane import agent_tokens  # noqa: E402
+from tests._db_helpers import insert_host_row
 
 client = TestClient(app)
 
@@ -57,21 +58,23 @@ def hosts():
     ids = [f"tok-{marker}-a", f"tok-{marker}-b"]
     with _pool.connection() as conn:
         for host_id in ids:
-            conn.execute(
-                """INSERT INTO hosts (host_id, status, registered_at, payload, admission_state, administrative_state, availability_state) VALUES (%s, 'active', %s, %s, 'admitted', 'admitted', 'ready')""",
-                (
-                    host_id,
-                    time.time(),
-                    json.dumps(
-                        {
-                            "host_id": host_id,
-                            "gpu_model": "RTX-TOK",
-                            "gpu_count": 1,
-                            "admitted": True,
-                            "last_seen": time.time(),
-                        }
-                    ),
+            insert_host_row(
+                conn,
+                host_id,
+                status="active",
+                registered_at=time.time(),
+                payload=json.dumps(
+                    {
+                        "host_id": host_id,
+                        "gpu_model": "RTX-TOK",
+                        "gpu_count": 1,
+                        "admitted": True,
+                        "last_seen": time.time(),
+                    }
                 ),
+                admission_state="admitted",
+                administrative_state="admitted",
+                availability_state="ready",
             )
         conn.commit()
     try:

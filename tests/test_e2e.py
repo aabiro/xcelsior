@@ -34,6 +34,7 @@ scheduler.COMPUTE_SCORES_FILE = os.path.join(_tmpdir, "compute_scores.json")
 scheduler.LOG_FILE = os.path.join(_tmpdir, "xcelsior.log")
 
 from api import app
+from tests._db_helpers import worker_headers
 
 client = TestClient(app)
 
@@ -147,6 +148,7 @@ class TestAddHostViaAPI:
                 "free_vram_gb": 24,
                 "cost_per_hour": 0.65,
             },
+            headers=worker_headers(),
         )
         assert resp.status_code == 200
 
@@ -170,6 +172,7 @@ class TestAddHostViaAPI:
                 "country": "CA",
                 "province": "ON",
             },
+            headers=worker_headers(),
         )
         assert resp.status_code == 200
         host = resp.json()["host"]
@@ -189,6 +192,7 @@ class TestAddHostViaAPI:
                 "free_vram_gb": 24,
                 "cost_per_hour": 0.50,
             },
+            headers=worker_headers(),
         )
         _admit_host("e2e-admit")
 
@@ -249,7 +253,7 @@ class TestFullJobLifecycleE2E:
         # Register host
         client.put(
             "/host",
-            headers=_platform_headers(),
+            headers=worker_headers(),
             json={
                 "host_id": "e2e-lc-h1",
                 "ip": "10.0.0.70",
@@ -303,7 +307,7 @@ class TestFullJobLifecycleE2E:
         for hid, vram, cost in [("mh-1", 40, 0.50), ("mh-2", 80, 1.20), ("mh-3", 80, 0.90)]:
             client.put(
                 "/host",
-                headers=_platform_headers(),
+                headers=worker_headers(),
                 json={
                     "host_id": hid,
                     "ip": "10.0.0.1",
@@ -342,7 +346,7 @@ class TestFullJobLifecycleE2E:
         _reset_state()
         client.put(
             "/host",
-            headers=_platform_headers(),
+            headers=worker_headers(),
             json={
                 "host_id": "unadmitted",
                 "ip": "10.0.0.2",

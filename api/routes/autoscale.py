@@ -1,7 +1,7 @@
 """Routes: autoscale."""
 
 from fastapi import APIRouter, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from routes._deps import (
     _require_admin,
@@ -28,6 +28,7 @@ class PoolHost(BaseModel):
     vram_gb: float
     cost_per_hour: float = 0.20
     country: str = "CA"
+    owner_user_id: str = Field(min_length=1, description="The account that owns the host")
 
 
 @router.post("/autoscale/pool", tags=["Autoscale"])
@@ -36,7 +37,15 @@ def api_add_to_pool(h: PoolHost, request: Request):
     from routes._deps import _require_scope
 
     _require_scope(_require_admin(request), "autoscale:write")
-    entry = add_to_pool(h.host_id, h.ip, h.gpu_model, h.vram_gb, h.cost_per_hour, h.country)
+    entry = add_to_pool(
+        h.host_id,
+        h.ip,
+        h.gpu_model,
+        h.vram_gb,
+        h.cost_per_hour,
+        h.country,
+        owner_user_id=h.owner_user_id,
+    )
     return {"ok": True, "pool_entry": entry}
 
 

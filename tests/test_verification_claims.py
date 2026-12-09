@@ -49,6 +49,7 @@ from verification import (  # noqa: E402
     verification_check_count,
     verification_freshness,
 )
+from tests._db_helpers import insert_host_row
 
 UUID_A = "GPU-f22a551d-2bee-2f17-22af-454481edcdc7"
 UUID_B = "GPU-0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0"
@@ -313,9 +314,12 @@ def test_the_listing_is_read_from_the_hosts_row_and_available_offers():
     host_id = _host()
     now = time.time()
     with control_plane_transaction() as conn:
-        conn.execute(
-            "INSERT INTO hosts (host_id, status, registered_at, payload) VALUES (%s, 'active', %s, %s)",
-            (host_id, now, json.dumps({"gpu_model": "RTX 3060", "total_vram_gb": 12.0})),
+        insert_host_row(
+            conn,
+            host_id,
+            status="active",
+            registered_at=now,
+            payload=json.dumps({"gpu_model": "RTX 3060", "total_vram_gb": 12.0}),
         )
         for offer_id, available in ((f"offer-{host_id}-a", True), (f"offer-{host_id}-b", False)):
             conn.execute(
@@ -478,11 +482,8 @@ def test_an_unverified_record_is_asked_only_while_its_host_is_active():
     live, gone = _host(), _host()
     store = VerificationStore()
     with control_plane_transaction() as conn:
-        conn.execute(
-            "INSERT INTO hosts (host_id, status, registered_at, payload) "
-            "VALUES (%s, 'active', %s, '{}'), (%s, 'offline', %s, '{}')",
-            (live, time.time(), gone, time.time()),
-        )
+        insert_host_row(conn, live)
+        insert_host_row(conn, gone, status="offline")
     try:
         for h in (live, gone):
             store.save_verification(HostVerification(host_id=h))

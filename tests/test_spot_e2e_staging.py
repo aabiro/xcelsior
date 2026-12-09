@@ -27,7 +27,7 @@ os.environ["XCELSIOR_RATE_LIMIT_REQUESTS"] = "5000"
 os.environ.setdefault("XCELSIOR_BILLING_DB", os.path.join(_tmpdir, "billing.db"))
 
 import scheduler
-from tests._db_helpers import fund_test_owner
+from tests._db_helpers import fund_test_owner, make_host
 
 scheduler.HOSTS_FILE = os.path.join(_tmpdir, "hosts.json")
 scheduler.JOBS_FILE = os.path.join(_tmpdir, "jobs.json")
@@ -78,7 +78,14 @@ def _host(
     gpu_count: int = 1,
     cost_per_hour: float = 0.55,
 ):
-    scheduler.register_host(host_id, "10.0.0.1", "RTX 4090", 24, 24, cost_per_hour=cost_per_hour)
+    make_host(
+        host_id,
+        "10.0.0.1",
+        "RTX 4090",
+        24,
+        24,
+        cost_per_hour=cost_per_hour,
+    )
     _admit(
         host_id,
         spot_enabled=spot_enabled,

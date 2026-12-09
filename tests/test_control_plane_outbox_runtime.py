@@ -34,6 +34,7 @@ from control_plane.outbox_runtime import (
     prune_settled_events,
     sse_payload_for,
 )
+from tests._db_helpers import db_now, insert_host_row
 
 
 @pytest.fixture
@@ -221,25 +222,29 @@ class TestDispatcherDelivery:
         host_id = f"h-{marker}-1"
         job_id = f"j-{marker}-run"
         with _pool.connection() as conn:
-            conn.execute(
-                """INSERT INTO hosts (host_id, status, registered_at, payload, admission_state, administrative_state, availability_state, capabilities, last_observed_at) VALUES (%s, 'active', %s, %s, 'admitted', 'admitted', 'ready', '{"egress_isolation":true}', clock_timestamp())""",
-                (
-                    host_id,
-                    time.time(),
-                    json.dumps(
-                        {
-                            "host_id": host_id,
-                            "gpu_model": model,
-                            "gpu_count": 2,
-                            "free_vram_gb": 48.0,
-                            "total_vram_gb": 48.0,
-                            "cost_per_hour": 1.0,
-                            "admitted": True,
-                            "capabilities": {"egress_isolation": True},
-                            "last_seen": time.time(),
-                        }
-                    ),
+            insert_host_row(
+                conn,
+                host_id,
+                status="active",
+                registered_at=time.time(),
+                payload=json.dumps(
+                    {
+                        "host_id": host_id,
+                        "gpu_model": model,
+                        "gpu_count": 2,
+                        "free_vram_gb": 48.0,
+                        "total_vram_gb": 48.0,
+                        "cost_per_hour": 1.0,
+                        "admitted": True,
+                        "capabilities": {"egress_isolation": True},
+                        "last_seen": time.time(),
+                    }
                 ),
+                admission_state="admitted",
+                administrative_state="admitted",
+                availability_state="ready",
+                capabilities='{"egress_isolation":true}',
+                last_observed_at=db_now(),
             )
             fixture_submitted_at = time.time()
             conn.execute(

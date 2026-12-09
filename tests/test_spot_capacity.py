@@ -16,6 +16,7 @@ os.environ["XCELSIOR_DB_PATH"] = os.path.join(_tmpdir, "xcelsior.db")
 os.environ["XCELSIOR_ENV"] = "test"
 
 import scheduler
+from tests._db_helpers import make_host
 
 scheduler.HOSTS_FILE = os.path.join(_tmpdir, "hosts.json")
 scheduler.JOBS_FILE = os.path.join(_tmpdir, "jobs.json")
@@ -42,7 +43,7 @@ def _admit(host_id: str, **extra):
 
 
 def _host(host_id: str, *, spot_enabled: bool = True, spot_gpu_slots: int = 1, gpu_count: int = 1):
-    scheduler.register_host(host_id, "10.0.0.1", "RTX 4090", 24, 24, cost_per_hour=0.55)
+    make_host(host_id, "10.0.0.1", "RTX 4090", 24, 24, cost_per_hour=0.55)
     _admit(host_id, spot_enabled=spot_enabled, spot_gpu_slots=spot_gpu_slots, gpu_count=gpu_count)
 
 
@@ -66,7 +67,7 @@ def clean_data():
 
 class TestHostSpotDefaults:
     def test_register_host_sets_spot_fields(self):
-        entry = scheduler.register_host("d1", "10.0.0.2", "RTX 4090", 24, 24)
+        entry = make_host("d1", "10.0.0.2", "RTX 4090", 24, 24)
         assert entry.get("spot_enabled") is True
         assert entry.get("spot_gpu_slots") == 1
         assert entry.get("gpu_count") == 1
@@ -149,7 +150,7 @@ class TestHostSpotSettings:
         assert scheduler.update_host_spot_settings("missing-host", spot_enabled=False) is None
 
     def test_register_host_accepts_spot_overrides(self):
-        entry = scheduler.register_host(
+        entry = make_host(
             "custom-spot",
             "10.0.0.3",
             "RTX 4090",

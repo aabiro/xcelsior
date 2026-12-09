@@ -33,6 +33,7 @@ import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 from api import app  # noqa: E402
+from tests._db_helpers import insert_host_row
 
 client = TestClient(app)
 
@@ -72,13 +73,17 @@ def _insert_host(owner_user_id: str) -> str:
         "vram_total_gb": 24.0,
     }
     with _get_pg_pool().connection() as conn:
-        conn.execute(
-            """INSERT INTO hosts (host_id, status, registered_at, payload, admission_state, administrative_state, availability_state) VALUES (%s, 'active', %s, %s, 'admitted', 'admitted', 'ready')""",
-            (host_id, time.time(), json.dumps(payload)),
-        )
-        conn.execute(
-            "UPDATE hosts SET owner_id=%s,tenant_id=%s WHERE host_id=%s",
-            (owner_user_id, owner_user_id, host_id),
+        insert_host_row(
+            conn,
+            host_id,
+            status="active",
+            registered_at=time.time(),
+            payload=json.dumps(payload),
+            admission_state="admitted",
+            administrative_state="admitted",
+            availability_state="ready",
+            owner_user_id=owner_user_id,
+            tenant_id=owner_user_id,
         )
         conn.commit()
     return host_id
