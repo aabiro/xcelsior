@@ -171,11 +171,14 @@ def capped_count(per_renter: list[int]) -> int:
     ``n`` jobs can be counted when every renter supplies at most
     ``c = floor(n * cap / 100)`` of them, that is when
     ``sum(min(jobs, c)) >= n``. For each ``c`` the ``n`` that share it form one
-    range, so the answer is the best of those ranges.
+    range, so the answer is the best of those ranges. ``c`` runs up to the
+    largest any count can have, ``floor(total * cap / 100)``: with many small
+    renters that is well above the largest renter's own count, and stopping
+    there counted 7 of 30 one-job renters.
     """
     counts = [n for n in per_renter if n > 0]
     best = 0
-    for c in range(1, max(counts, default=0) + 1):
+    for c in range(1, sum(counts) * RENTER_SHARE_CAP_PCT // 100 + 1):
         lowest = -(-100 * c // RENTER_SHARE_CAP_PCT)
         highest = -(-100 * (c + 1) // RENTER_SHARE_CAP_PCT) - 1
         n = min(highest, sum(min(x, c) for x in counts))
