@@ -1492,11 +1492,11 @@ def current_tier(cur: Any, user_id: str) -> tuple[str, int] | None:
 # ── The hourly task ──────────────────────────────────────────────────
 
 
-def run_cycle(*, now: float | None = None) -> dict:
+def run_cycle(*, now: float | None = None, host_ids: list[str] | None = None) -> dict:
     """Roll up the days, then bring every host account's tier and badges up to date.
 
     Each account is its own transaction, so one account's error leaves the
-    others' changes in place.
+    others' changes in place. ``host_ids`` narrows it to those hosts' accounts.
     """
     from badges import award
     from db import auth_connection
@@ -1506,8 +1506,8 @@ def run_cycle(*, now: float | None = None) -> dict:
     changed = awarded = 0
     with auth_connection() as conn:
         cur = conn.cursor()
-        result = rollup(cur, now=current)
-        owners = sorted(set(host_owners(cur).values()))
+        result = rollup(cur, now=current, host_ids=host_ids)
+        owners = sorted(set(host_owners(cur, host_ids).values()))
         conn.commit()
         for user_id in owners:
             try:
