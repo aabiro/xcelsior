@@ -149,8 +149,9 @@ def main():
 
     register_task("provider_payout_cycle", _provider_payout_cycle, 600)
 
-    # Weekly automatic withdrawals for providers who turned them on. Hourly,
-    # acting only on Mondays (UTC) and at most once a week per provider.
+    # Automatic withdrawals for providers who turned them on. Hourly, acting
+    # only on the payout days of each provider's ladder tier (UTC; see
+    # ladder.PAYOUT_WEEKDAYS) and at most once a day per provider.
     def _provider_auto_withdraw():
         import provider_payouts
 
