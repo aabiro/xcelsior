@@ -92,6 +92,9 @@ _AUTH_CALLS = (
     # Profile writes (routes/profiles.py): the same rule; a card, star or
     # review is said in public in someone's name.
     "_require_profile_person",
+    # Pod writes (routes/pod.py): the same rule; racking, pausing and a pod's
+    # perks change what renters are offered in the owner's name.
+    "_require_pod_person",
     # Trusted browsers (routes/auth.py): the same rule; which browsers skip
     # the account-wide sign-in limit is the person's own call.
     "_require_trusted_browser_person",
