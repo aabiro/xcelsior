@@ -79,6 +79,10 @@
     "class": "internal",
     "notes": "consent and erasure records under privacy law. Two generations of the API sit side by side; both are the account holder's own compliance surface and no phase asks an agent to consent or erase on someone's behalf"
   },
+  "DELETE /api/profiles/{handle}/star": {
+    "class": "internal",
+    "notes": "public profile writes (card, star, review, reply, partner facts) are said in public in someone's name; routes/profiles.py refuses machine, agent and connector credentials and no agent tool previews them"
+  },
   "DELETE /api/slurm/{slurm_job_id}": {
     "class": "internal",
     "notes": "the Slurm bridge for HPC clusters — a separate scheduler integration, admin-only, and not the GPU-instance journey any P0-P7 phase describes"
@@ -706,6 +710,42 @@
   "GET /api/privacy/retention-summary": {
     "class": "internal",
     "notes": "retention configuration and reporting — the policy, its current state, and the expiry sweep. Operator and compliance surface"
+  },
+  "GET /api/profiles/me": {
+    "class": "internal",
+    "notes": "the signed-in person's own profile settings and the card choices they have unlocked; first-party profile management, not a P0-P7 journey"
+  },
+  "GET /api/profiles/me/stars": {
+    "class": "internal",
+    "notes": "the signed-in person's own starred hosts; first-party profile management, not a P0-P7 journey"
+  },
+  "GET /api/profiles/public-index": {
+    "class": "internal",
+    "notes": "the list of public profile handles the website's sitemap is built from; a site build input, not a capability"
+  },
+  "GET /api/profiles/{handle}": {
+    "class": "internal",
+    "notes": "public profile pages (card, record, reviews, regulars, badge, avatar) are pages for people, readable signed out; an agent finds hosts through the marketplace tools, not through a person's page"
+  },
+  "GET /api/profiles/{handle}/avatar": {
+    "class": "internal",
+    "notes": "public profile pages (card, record, reviews, regulars, badge, avatar) are pages for people, readable signed out; an agent finds hosts through the marketplace tools, not through a person's page"
+  },
+  "GET /api/profiles/{handle}/badge.svg": {
+    "class": "internal",
+    "notes": "public profile pages (card, record, reviews, regulars, badge, avatar) are pages for people, readable signed out; an agent finds hosts through the marketplace tools, not through a person's page"
+  },
+  "GET /api/profiles/{handle}/record": {
+    "class": "internal",
+    "notes": "public profile pages (card, record, reviews, regulars, badge, avatar) are pages for people, readable signed out; an agent finds hosts through the marketplace tools, not through a person's page"
+  },
+  "GET /api/profiles/{handle}/regulars": {
+    "class": "internal",
+    "notes": "public profile pages (card, record, reviews, regulars, badge, avatar) are pages for people, readable signed out; an agent finds hosts through the marketplace tools, not through a person's page"
+  },
+  "GET /api/profiles/{handle}/reviews": {
+    "class": "internal",
+    "notes": "public profile pages (card, record, reviews, regulars, badge, avatar) are pages for people, readable signed out; an agent finds hosts through the marketplace tools, not through a person's page"
   },
   "GET /api/providers": {
     "class": "covered",
@@ -1354,6 +1394,10 @@
   "PATCH /api/oauth/clients/{client_id}": {
     "class": "internal",
     "notes": "issues or revokes credentials (agent keys, API keys, OAuth clients, Quick Connect). A tool that mints its own credential can widen its own scopes"
+  },
+  "PATCH /api/profiles/me": {
+    "class": "internal",
+    "notes": "public profile writes (card, star, review, reply, partner facts) are said in public in someone's name; routes/profiles.py refuses machine, agent and connector credentials and no agent tool previews them"
   },
   "PATCH /api/providers/{provider_id}/payout-settings": {
     "class": "internal",
@@ -2019,6 +2063,10 @@
     "class": "internal",
     "notes": "retention configuration and reporting — the policy, its current state, and the expiry sweep. Operator and compliance surface"
   },
+  "POST /api/profiles/{handle}/reviews": {
+    "class": "internal",
+    "notes": "public profile writes (card, star, review, reply, partner facts) are said in public in someone's name; routes/profiles.py refuses machine, agent and connector credentials and no agent tool previews them"
+  },
   "POST /api/providers/register": {
     "class": "covered",
     "notes": "register_provider. Safe since the API resolves provider_id from the caller — a retry returns the same account instead of minting one."
@@ -2619,6 +2667,10 @@
     "class": "internal",
     "notes": "operator configuration — alert thresholds, the NFS mount, API token minting. Admin console, not the tool surface. The two alert paths are aliases of one handler"
   },
+  "PUT /api/admin/profiles/{user_id}/kind": {
+    "class": "internal",
+    "notes": "platform admin console; operator surface, not the tool surface"
+  },
   "PUT /api/admin/providers/{provider_id}/payout-minimum": {
     "class": "internal",
     "notes": "platform admin payout console; _require_payout_admin enforces _person_present and refuses machine, agent and connector credentials by design"
@@ -2658,6 +2710,18 @@
   "PUT /api/meta/consent": {
     "class": "internal",
     "notes": "The browser cookie banner saves the visitor's own ad-tracking choice so payment webhooks can honour it; consent is the person's to give, never an agent's."
+  },
+  "PUT /api/profiles/me/partner/facts": {
+    "class": "internal",
+    "notes": "public profile writes (card, star, review, reply, partner facts) are said in public in someone's name; routes/profiles.py refuses machine, agent and connector credentials and no agent tool previews them"
+  },
+  "PUT /api/profiles/me/reviews/{review_id}/reply": {
+    "class": "internal",
+    "notes": "public profile writes (card, star, review, reply, partner facts) are said in public in someone's name; routes/profiles.py refuses machine, agent and connector credentials and no agent tool previews them"
+  },
+  "PUT /api/profiles/{handle}/star": {
+    "class": "internal",
+    "notes": "public profile writes (card, star, review, reply, partner facts) are said in public in someone's name; routes/profiles.py refuses machine, agent and connector credentials and no agent tool previews them"
   },
   "PUT /api/providers/seller-profile": {
     "class": "internal",
