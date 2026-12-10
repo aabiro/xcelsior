@@ -522,7 +522,9 @@ async function typeAddress(line1: string, city: string, postal: string) {
   fireEvent.click(screen.getByRole("button", { name: "Continue" }));
 }
 
-it("shows the address back in postal format, with any warning, and saves only once it is confirmed", async () => {
+// The "Is this address right?" step was removed at the owner's request (2026-12-09):
+// Continue saves the address in postal format at once.
+it("saves the address in postal format at once, with no confirmation step", async () => {
   const cleaned = {country:"CA", province:"ON", address_line1:"4915 50 St", address_line2:"", city:"Lloydminster", postal_code:"S9V 0A1"};
   withAddressCheck({
     address: cleaned, errors: [],
@@ -531,28 +533,12 @@ it("shows the address back in postal format, with any warning, and saves only on
   });
   apiMocks.updateProfile.mockResolvedValue({ok:true});
   await typeAddress("4915 50 St,", "Lloydminster", "s9v0a1");
-  expect(await screen.findByText("Is this address right?")).toBeInTheDocument();
-  expect(screen.getByText("Lloydminster ON S9V 0A1")).toBeInTheDocument();
-  expect(screen.getByText(/usually a postal code in Saskatchewan/)).toBeInTheDocument();
-  expect(apiMocks.updateProfile).not.toHaveBeenCalled();
+  await waitFor(() => expect(apiMocks.updateProfile).toHaveBeenCalled());
   const sent = apiMocks.apiFetch.mock.calls.find((call) => call[0] === "/api/locations/check");
   expect(JSON.parse(String(sent![1].body))).toMatchObject({address_line1:"4915 50 St,", postal_code:"s9v0a1"});
-  fireEvent.click(screen.getByRole("button", { name: "Yes, continue" }));
-  await waitFor(() => expect(apiMocks.updateProfile).toHaveBeenCalled());
-  expect(apiMocks.updateProfile.mock.calls[0][0]).toMatchObject(cleaned);  // stored as shown, not as typed
-});
-
-
-it("lets someone go back and edit instead of saving", async () => {
-  withAddressCheck({
-    address: {country:"CA", province:"ON", address_line1:"1 Test St", address_line2:"", city:"London", postal_code:"N6A 1A1"},
-    errors: [], warnings: [], lines: ["1 Test St", "London ON N6A 1A1", "Canada"],
-  });
-  await typeAddress("1 Test St", "London", "n6a1a1");
-  fireEvent.click(await screen.findByRole("button", { name: "Edit address" }));
+  expect(apiMocks.updateProfile.mock.calls[0][0]).toMatchObject(cleaned);  // stored in postal format, not as typed
   expect(screen.queryByText("Is this address right?")).not.toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Continue" })).toBeInTheDocument();
-  expect(apiMocks.updateProfile).not.toHaveBeenCalled();
+  expect(screen.queryByRole("button", { name: /Yes, continue|Edit address/ })).not.toBeInTheDocument();
 });
 
 
