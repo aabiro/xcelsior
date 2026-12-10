@@ -3,7 +3,6 @@ import { render, screen } from "@testing-library/react";
 import { DashboardNav } from "@/components/nav/dashboard-nav";
 
 vi.mock("next/navigation", () => ({ usePathname: () => "/dashboard" }));
-vi.mock("@/features/messages/MessagesNavIcon", () => ({ MessagesNavIcon: () => null }));
 
 const nav = (profileHandle: string | null) => (
   <DashboardNav
@@ -21,6 +20,11 @@ describe("the dashboard nav's profile link", () => {
   it("opens the person's public profile at /@handle", () => {
     render(nav("ada-gpu"));
     expect(screen.getByRole("link", { name: /dash\.settings\.tab_profile/ }).getAttribute("href")).toBe("/@ada-gpu");
+  });
+
+  it("has no Messages item: the owner did not ask for one", () => {
+    render(nav("ada-gpu"));
+    expect(document.querySelector('a[href^="/dashboard/messages"]')).toBeNull();
   });
 
   it("sends someone without a handle to claim one, not to Settings", () => {
