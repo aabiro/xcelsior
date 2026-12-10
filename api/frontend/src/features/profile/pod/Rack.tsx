@@ -13,7 +13,7 @@ import type { Pod, PodGpu } from "@/lib/profile-api";
 import { agoText, tf, type Translate } from "../text";
 import { stateDetail, stateLabel } from "./copy";
 import type { DragFrom, DropTarget } from "./drag";
-import { BAYS_MAX, fanPath, launchable } from "./rack";
+import { BAYS_MAX, POD_LEVELS, fanPath, launchable } from "./rack";
 
 const FAN_A = fanPath(23, 18);
 const FAN_B = fanPath(61, 18);
@@ -65,6 +65,10 @@ export default function Rack(props: RackProps) {
   const racked = pod.bays.filter((id): id is string => !!id && !!pod.gpus[id]);
   const free = racked.filter((id) => pod.gpus[id].state === "idle").length;
   const online = pod.host.online;
+  // A pod is live, and its lights run, from two verified GPUs racked; below that
+  // the rack is drawn on standby under a light veil that says what it needs.
+  const live = pod.count >= POD_LEVELS[0];
+  const standby = online && !live;
   const ago = agoText(t, pod.host.last_report_at, now);
   // The full rack's perk: the frame in holo foil.
   const holo = (pod.perks ?? []).includes("holo_frame");
@@ -111,12 +115,12 @@ export default function Rack(props: RackProps) {
             Xcelsior
           </span>
         </span>
-        <span className={`pf-rk__live ${online ? "is-live" : "is-off"}`}>
-          <span className="pf-mono">{t(online ? "profile.pod.live" : "profile.pod.offline")}</span>
+        <span className={`pf-rk__live ${!online ? "is-off" : live ? "is-live" : "is-standby"}`} data-testid="rack-live">
+          <span className="pf-mono">{t(!online ? "profile.pod.offline" : live ? "profile.pod.live" : "profile.pod.not_live")}</span>
           <span className="pf-rk__leds" aria-hidden="true">
-            <i className={online ? "pf-blink" : undefined} />
-            <i className={online ? "pf-blink" : undefined} style={{ animationDelay: "400ms" }} />
-            <i className={online ? "pf-blink" : undefined} style={{ animationDelay: "800ms" }} />
+            <i className={online && live ? "pf-blink" : undefined} />
+            <i className={online && live ? "pf-blink" : undefined} style={{ animationDelay: "400ms" }} />
+            <i className={online && live ? "pf-blink" : undefined} style={{ animationDelay: "800ms" }} />
           </span>
         </span>
       </div>
@@ -126,75 +130,89 @@ export default function Rack(props: RackProps) {
           {alert}
         </div>
       ) : null}
-      <ol className="pf-rk__bays">
-        {pod.bays.map((id, i) => {
-          const gpu = id ? pod.gpus[id] : undefined;
-          const isOver = over === i;
-          if (!gpu) {
+      <div className={`pf-rk__bayw${standby ? " is-standby" : ""}`}>
+        <ol className="pf-rk__bays">
+          {pod.bays.map((id, i) => {
+            const gpu = id ? pod.gpus[id] : undefined;
+            const isOver = over === i;
+            if (!gpu) {
+              return (
+                <li key={`empty-${i}`} className={`pf-bay is-empty${isOver ? " is-over" : ""}${menuBay === i ? " is-menu" : ""}`} {...target(i)}>
+                  <EmptyBay {...props} bay={i} />
+                </li>
+              );
+            }
+            const on = sel === gpu.gpu_device_id;
+            const canLaunch = !isOwner && on && !launching && launchable(gpu);
+            const label = stateLabel(t, gpu.state);
+            const toggle = () => props.onSelect(on ? null : gpu.gpu_device_id);
+            const key = (e: KeyboardEvent<HTMLDivElement>) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                toggle();
+              }
+            };
+            const cls = [
+              "pf-gc",
+              `pf-st--${gpu.state}`,
+              on ? "is-sel" : "",
+              sel && !on ? "is-dim" : "",
+              canLaunch ? "has-launch" : "",
+              dragId === gpu.gpu_device_id ? "is-drag" : "",
+              isOwner ? "is-grab" : "",
+            ]
+              .filter(Boolean)
+              .join(" ");
             return (
-              <li key={`empty-${i}`} className={`pf-bay is-empty${isOver ? " is-over" : ""}${menuBay === i ? " is-menu" : ""}`} {...target(i)}>
-                <EmptyBay {...props} bay={i} />
+              <li key={gpu.gpu_device_id} className={`pf-bay${isOver ? " is-over" : ""}`} {...target(i)}>
+                <div
+                  className={cls}
+                  role="button"
+                  tabIndex={0}
+                  aria-pressed={on}
+                  aria-label={tf(t, "profile.pod.gpu_aria", { model: gpu.model, n: i + 1, state: label.toLowerCase() })}
+                  data-testid={`bay-${i}`}
+                  onClick={toggle}
+                  onKeyDown={key}
+                  {...source(gpu.gpu_device_id, i, gpu.model)}
+                >
+                  <span className={`pf-led${gpu.state === "verify" ? " pf-blink2" : gpu.state === "busy" ? " pf-pulse" : ""}`} aria-hidden="true" />
+                  <span className="pf-gc__slot pf-mono">{tf(t, "profile.pod.bay", { n: i + 1 })}</span>
+                  <GpuFans state={gpu.state} uid={uid} />
+                  <span className="pf-gc__main">
+                    <span className="pf-gc__model">{gpu.model}</span>
+                    <span className="pf-gc__sub pf-mono">{tf(t, "profile.pod.gpu_sub", { vram: gpu.vram_gb, host: gpu.host_name })}</span>
+                  </span>
+                  <span className="pf-gc__st">
+                    <span className="pf-gc__stat pf-mono">{label}</span>
+                    <span className={`pf-gc__stat2 pf-mono${gpu.state === "idle" ? " is-rate" : ""}`} data-testid={`bay-${i}-detail`}>
+                      {stateDetail(t, gpu, { isOwner, now, host: pod.host, locale })}
+                    </span>
+                  </span>
+                </div>
+                {canLaunch ? (
+                  <button type="button" className="pf-lpill pf-mono" onClick={() => props.onLaunch(gpu.gpu_device_id)}>
+                    <ArrowRight size={13} strokeWidth={2.4} aria-hidden="true" />
+                    {t("profile.pod.launch_pill")}
+                  </button>
+                ) : null}
               </li>
             );
-          }
-          const on = sel === gpu.gpu_device_id;
-          const canLaunch = !isOwner && on && !launching && launchable(gpu);
-          const label = stateLabel(t, gpu.state);
-          const toggle = () => props.onSelect(on ? null : gpu.gpu_device_id);
-          const key = (e: KeyboardEvent<HTMLDivElement>) => {
-            if (e.key === "Enter" || e.key === " ") {
-              e.preventDefault();
-              toggle();
-            }
-          };
-          const cls = [
-            "pf-gc",
-            `pf-st--${gpu.state}`,
-            on ? "is-sel" : "",
-            sel && !on ? "is-dim" : "",
-            canLaunch ? "has-launch" : "",
-            dragId === gpu.gpu_device_id ? "is-drag" : "",
-            isOwner ? "is-grab" : "",
-          ]
-            .filter(Boolean)
-            .join(" ");
-          return (
-            <li key={gpu.gpu_device_id} className={`pf-bay${isOver ? " is-over" : ""}`} {...target(i)}>
-              <div
-                className={cls}
-                role="button"
-                tabIndex={0}
-                aria-pressed={on}
-                aria-label={tf(t, "profile.pod.gpu_aria", { model: gpu.model, n: i + 1, state: label.toLowerCase() })}
-                data-testid={`bay-${i}`}
-                onClick={toggle}
-                onKeyDown={key}
-                {...source(gpu.gpu_device_id, i, gpu.model)}
-              >
-                <span className={`pf-led${gpu.state === "verify" ? " pf-blink2" : gpu.state === "busy" ? " pf-pulse" : ""}`} aria-hidden="true" />
-                <span className="pf-gc__slot pf-mono">{tf(t, "profile.pod.bay", { n: i + 1 })}</span>
-                <GpuFans state={gpu.state} uid={uid} />
-                <span className="pf-gc__main">
-                  <span className="pf-gc__model">{gpu.model}</span>
-                  <span className="pf-gc__sub pf-mono">{tf(t, "profile.pod.gpu_sub", { vram: gpu.vram_gb, host: gpu.host_name })}</span>
-                </span>
-                <span className="pf-gc__st">
-                  <span className="pf-gc__stat pf-mono">{label}</span>
-                  <span className={`pf-gc__stat2 pf-mono${gpu.state === "idle" ? " is-rate" : ""}`} data-testid={`bay-${i}-detail`}>
-                    {stateDetail(t, gpu, { isOwner, now, host: pod.host, locale })}
-                  </span>
-                </span>
-              </div>
-              {canLaunch ? (
-                <button type="button" className="pf-lpill pf-mono" onClick={() => props.onLaunch(gpu.gpu_device_id)}>
-                  <ArrowRight size={13} strokeWidth={2.4} aria-hidden="true" />
-                  {t("profile.pod.launch_pill")}
-                </button>
-              ) : null}
-            </li>
-          );
-        })}
-      </ol>
+          })}
+        </ol>
+        {standby && menuBay < 0 && !dragId ? (
+          // Drawn over the bays and see-through: clicks pass to the bays beneath. It steps
+          // aside while a bay's menu is open or a card is being dragged in.
+          <div className="pf-rk__veil" data-testid="rack-standby">
+            <span className="pf-rk__veil-card">
+              <span className="pf-rk__veil-k pf-mono">{t("profile.pod.standby_kicker")}</span>
+              <span className="pf-rk__veil-t">
+                {t(isOwner ? (pod.count === 0 ? "profile.pod.standby_owner_0" : "profile.pod.standby_owner_1") : "profile.pod.standby_visitor")}
+              </span>
+            </span>
+          </div>
+        ) : null}
+      </div>
       <div className="pf-rk__foot pf-mono">
         <span>{tf(t, "profile.pod.cap_line", { filled: racked.length, bays: pod.bays.length })}</span>
         {isOwner ? <span>{t(pod.bays.length < BAYS_MAX ? "profile.pod.cap_grows" : "profile.pod.cap_full")}</span> : null}
