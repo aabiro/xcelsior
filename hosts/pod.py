@@ -484,6 +484,12 @@ def _load(cur: Any, owner: dict, *, now: float | None = None) -> dict:
     }
 
 
+def _is_partner(cur: Any, user_id: str) -> bool:
+    cur.execute("SELECT kind FROM user_profiles WHERE user_id = %(u)s", {"u": user_id})
+    row = cur.fetchone()
+    return bool(row) and str(row["kind"]) == "partner"
+
+
 def build_pod(
     cur: Any,
     owner: dict,
@@ -492,11 +498,16 @@ def build_pod(
     *,
     now: float | None = None,
 ) -> dict:
-    """The ``Pod`` as this viewer may see it: the owner sees the tray, others only the rack."""
+    """The ``Pod`` as this viewer may see it: the owner sees the tray, others only the rack.
+
+    A partner's whole fleet is its listing (a data centre racks no eight GPUs
+    of a few hundred), so everyone sees all of a partner's GPUs.
+    """
     is_owner = bool(viewer and str(viewer.get("user_id")) == str(owner["user_id"]))
     loaded = _load(cur, owner, now=now)
     rack: dict[str, int] = loaded["rack"]
-    devices = [d for d in loaded["devices"] if is_owner or d["gpu_device_id"] in rack]
+    fleet = _is_partner(cur, str(owner["user_id"]))
+    devices = [d for d in loaded["devices"] if is_owner or fleet or d["gpu_device_id"] in rack]
     notify = _notify_set(cur, None if is_owner else viewer, [d["gpu_device_id"] for d in devices])
     gpus = {
         d["gpu_device_id"]: _gpu_view(
