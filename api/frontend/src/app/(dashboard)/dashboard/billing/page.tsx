@@ -603,7 +603,7 @@ export default function BillingPage() {
 
   const tierMeta: Record<string, { label: string; accent: string; icon: typeof Clock }> = {
     "1_month": { label: "1 Month", accent: "text-ice", icon: Clock },
-    "3_month": { label: "3 Months", accent: "text-gold", icon: Zap },
+    "3_month": { label: "3 Months", accent: "text-accent-gold", icon: Zap },
     "1_year":  { label: "1 Year", accent: "text-emerald", icon: Leaf },
   };
 
@@ -718,10 +718,10 @@ export default function BillingPage() {
         <div
           role="status"
           data-testid="wallet-low-balance-banner"
-          className="flex flex-col gap-3 rounded-xl border border-gold/40 bg-gradient-to-r from-gold/15 via-gold/10 to-transparent px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between"
+          className="low-balance-card flex flex-col gap-3 rounded-xl border px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between"
         >
           <div className="min-w-0">
-            <p className="text-sm font-semibold text-gold">Low balance warning</p>
+            <p className="low-balance-card__title text-sm font-semibold">Low balance warning</p>
             <p className="mt-0.5 text-xs text-text-secondary">
               Available credits are at or below $
               {Number(wallet.low_balance_threshold_cad ?? 5).toFixed(2)}. Top up before a hard stop at $0.
@@ -731,7 +731,7 @@ export default function BillingPage() {
             <Button
               size="sm"
               variant="outline"
-              className="shrink-0 border-gold/40 text-gold hover:bg-gold/10"
+              className="low-balance-card__btn shrink-0"
               onClick={() => {
                 posthog.capture("credits_deposit_initiated", { source: "low_balance_banner" });
                 setShowDeposit(true);
@@ -742,6 +742,166 @@ export default function BillingPage() {
           )}
         </div>
       )}
+
+      {/* Payment Methods & Auto-reload: the top of the page, where a card is added (owner, 2026-12-09) */}
+      {canManageBilling && <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <CreditCard className="h-4 w-4 text-text-muted" /> Payment Methods
+          </CardTitle>
+          <CardDescription>
+            Saved cards, embedded Stripe checkout for top-ups, and automatic wallet reload
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          {cardsFailed && (
+            <div role="alert" className="flex items-center justify-between gap-3 rounded-lg border border-border p-3">
+              <p className="text-sm text-text-secondary">Saved cards could not be loaded.</p>
+              <Button variant="outline" size="sm" onClick={() => void loadPaymentMethods().catch(() => {})}>Retry</Button>
+            </div>
+          )}
+          {cardsLoading && <p role="status" className="text-sm text-text-muted">Loading saved cards…</p>}
+          {!cardsLoading && !cardsFailed && paymentMethods.length === 0 ? (
+            <p className="text-sm text-text-muted">No saved cards yet.</p>
+          ) : (
+            <div className="space-y-2">
+              {paymentMethods.map((pm) => (
+                <label
+                  key={pm.id}
+                  className="flex cursor-pointer items-center justify-between rounded-lg border border-border p-3"
+                >
+                  <div className="flex items-center gap-3">
+                    <input
+                      type="radio"
+                      name="default-card"
+                      checked={autoTopup.payment_method_id === pm.id}
+                      onChange={() =>
+                        setAutoTopup((s) => ({ ...s, payment_method_id: pm.id }))
+                      }
+                      className="h-4 w-4 accent-ice-blue"
+                    />
+                    <CreditCard className="h-4 w-4 text-text-muted" />
+                    <div>
+                      <p className="text-sm font-medium capitalize">
+                        {pm.brand || "Card"} •••• {pm.last4}
+                      </p>
+                      <p className="text-xs text-text-muted">
+                        Expires {pm.exp_month}/{pm.exp_year}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      handleDeleteCard(pm.id);
+                    }}
+                    className="rounded-lg p-1.5 text-text-muted transition-colors hover:bg-background hover:text-accent-red"
+                    aria-label="Remove card"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </button>
+                </label>
+              ))}
+            </div>
+          )}
+          {walletPaymentMethods.map((method) => (
+            <div key={method.id} className="flex items-center justify-between gap-3 rounded-lg border border-border p-3">
+              <div className="flex min-w-0 items-center gap-3">
+                <WalletIcon className="h-4 w-4 shrink-0 text-text-muted" />
+                <div className="min-w-0">
+                  <p className="text-sm font-medium">Stripe Link wallet</p>
+                  <p className="truncate text-xs text-text-muted">{method.email}</p>
+                  <p className="mt-1 text-xs text-text-muted">Saved with Stripe. Add a card directly below to use saved-card top-ups and auto-reload.</p>
+                </div>
+              </div>
+              <button type="button" className="shrink-0 rounded-lg p-1.5 text-text-muted hover:text-accent-red" aria-label="Remove Link wallet" onClick={() => void handleDeleteCard(method.id)}><Trash2 className="h-4 w-4" /></button>
+            </div>
+          ))}
+          <Button variant="success" size="sm" onClick={() => setShowAddCard(true)}>
+            <Plus className="h-3.5 w-3.5" /> Add card
+          </Button>
+
+          {/* Auto-reload */}
+          <div className="space-y-3 rounded-lg border border-border p-4">
+            <div className="flex items-center justify-between gap-4">
+              <div className="flex items-center gap-2">
+                <Zap className="h-4 w-4 text-ice-blue" />
+                <div>
+                  <p className="text-sm font-medium">Auto-reload</p>
+                  <p className="text-xs text-text-muted">
+                    Top up automatically when your balance runs low
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={autoTopup.enabled}
+                disabled={paymentMethods.length === 0 || savingTopup}
+                onClick={() => handleSaveAutoTopup({ enabled: !autoTopup.enabled })}
+                className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+                  autoTopup.enabled ? "bg-ice-blue" : "bg-border"
+                }`}
+              >
+                <span
+                  className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                    autoTopup.enabled ? "translate-x-6" : "translate-x-1"
+                  }`}
+                />
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label htmlFor="reload-amount" className="text-xs text-text-secondary">
+                  Reload amount (CAD)
+                </Label>
+                <Input
+                  id="reload-amount"
+                  type="number"
+                  min="5"
+                  max="10000"
+                  value={autoTopup.amount_cad}
+                  onChange={(e) =>
+                    setAutoTopup((s) => ({ ...s, amount_cad: Number(e.target.value) }))
+                  }
+                  className="font-mono"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="reload-threshold" className="text-xs text-text-secondary">
+                  When balance below (CAD)
+                </Label>
+                <Input
+                  id="reload-threshold"
+                  type="number"
+                  min="0"
+                  max="10000"
+                  value={autoTopup.threshold_cad}
+                  onChange={(e) =>
+                    setAutoTopup((s) => ({ ...s, threshold_cad: Number(e.target.value) }))
+                  }
+                  className="font-mono"
+                />
+              </div>
+            </div>
+            <div className="flex items-center justify-between">
+              <p className="text-xs text-text-muted">
+                {paymentMethods.length === 0
+                  ? "Add a card to enable auto-reload."
+                  : "Charged to your selected card above."}
+              </p>
+              <Button
+                size="sm"
+                onClick={() => handleSaveAutoTopup({})}
+                disabled={savingTopup || paymentMethods.length === 0}
+              >
+                {savingTopup ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : "Save"}
+              </Button>
+            </div>
+          </div>
+        </CardContent>
+      </Card>}
 
       {loading ? (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-4">
@@ -893,166 +1053,6 @@ export default function BillingPage() {
             )}
           </AnimatePresence>
 
-          {/* Payment Methods & Auto-reload: high on the page, where a card is added (owner, 2026-12-09) */}
-          {canManageBilling && <Card>
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2">
-                <CreditCard className="h-4 w-4 text-text-muted" /> Payment Methods
-              </CardTitle>
-              <CardDescription>
-                Saved cards, embedded Stripe checkout for top-ups, and automatic wallet reload
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              {cardsFailed && (
-                <div role="alert" className="flex items-center justify-between gap-3 rounded-lg border border-border p-3">
-                  <p className="text-sm text-text-secondary">Saved cards could not be loaded.</p>
-                  <Button variant="outline" size="sm" onClick={() => void loadPaymentMethods().catch(() => {})}>Retry</Button>
-                </div>
-              )}
-              {cardsLoading && <p role="status" className="text-sm text-text-muted">Loading saved cards…</p>}
-              {!cardsLoading && !cardsFailed && paymentMethods.length === 0 ? (
-                <p className="text-sm text-text-muted">No saved cards yet.</p>
-              ) : (
-                <div className="space-y-2">
-                  {paymentMethods.map((pm) => (
-                    <label
-                      key={pm.id}
-                      className="flex cursor-pointer items-center justify-between rounded-lg border border-border p-3"
-                    >
-                      <div className="flex items-center gap-3">
-                        <input
-                          type="radio"
-                          name="default-card"
-                          checked={autoTopup.payment_method_id === pm.id}
-                          onChange={() =>
-                            setAutoTopup((s) => ({ ...s, payment_method_id: pm.id }))
-                          }
-                          className="h-4 w-4 accent-ice-blue"
-                        />
-                        <CreditCard className="h-4 w-4 text-text-muted" />
-                        <div>
-                          <p className="text-sm font-medium capitalize">
-                            {pm.brand || "Card"} •••• {pm.last4}
-                          </p>
-                          <p className="text-xs text-text-muted">
-                            Expires {pm.exp_month}/{pm.exp_year}
-                          </p>
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.preventDefault();
-                          handleDeleteCard(pm.id);
-                        }}
-                        className="rounded-lg p-1.5 text-text-muted transition-colors hover:bg-background hover:text-accent-red"
-                        aria-label="Remove card"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
-                    </label>
-                  ))}
-                </div>
-              )}
-              {walletPaymentMethods.map((method) => (
-                <div key={method.id} className="flex items-center justify-between gap-3 rounded-lg border border-border p-3">
-                  <div className="flex min-w-0 items-center gap-3">
-                    <WalletIcon className="h-4 w-4 shrink-0 text-text-muted" />
-                    <div className="min-w-0">
-                      <p className="text-sm font-medium">Stripe Link wallet</p>
-                      <p className="truncate text-xs text-text-muted">{method.email}</p>
-                      <p className="mt-1 text-xs text-text-muted">Saved with Stripe. Add a card directly below to use saved-card top-ups and auto-reload.</p>
-                    </div>
-                  </div>
-                  <button type="button" className="shrink-0 rounded-lg p-1.5 text-text-muted hover:text-accent-red" aria-label="Remove Link wallet" onClick={() => void handleDeleteCard(method.id)}><Trash2 className="h-4 w-4" /></button>
-                </div>
-              ))}
-              <Button variant="success" size="sm" onClick={() => setShowAddCard(true)}>
-                <Plus className="h-3.5 w-3.5" /> Add card
-              </Button>
-
-              {/* Auto-reload */}
-              <div className="space-y-3 rounded-lg border border-border p-4">
-                <div className="flex items-center justify-between gap-4">
-                  <div className="flex items-center gap-2">
-                    <Zap className="h-4 w-4 text-ice-blue" />
-                    <div>
-                      <p className="text-sm font-medium">Auto-reload</p>
-                      <p className="text-xs text-text-muted">
-                        Top up automatically when your balance runs low
-                      </p>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={autoTopup.enabled}
-                    disabled={paymentMethods.length === 0 || savingTopup}
-                    onClick={() => handleSaveAutoTopup({ enabled: !autoTopup.enabled })}
-                    className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
-                      autoTopup.enabled ? "bg-ice-blue" : "bg-border"
-                    }`}
-                  >
-                    <span
-                      className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
-                        autoTopup.enabled ? "translate-x-6" : "translate-x-1"
-                      }`}
-                    />
-                  </button>
-                </div>
-                <div className="grid grid-cols-2 gap-3">
-                  <div className="space-y-1.5">
-                    <Label htmlFor="reload-amount" className="text-xs text-text-secondary">
-                      Reload amount (CAD)
-                    </Label>
-                    <Input
-                      id="reload-amount"
-                      type="number"
-                      min="5"
-                      max="10000"
-                      value={autoTopup.amount_cad}
-                      onChange={(e) =>
-                        setAutoTopup((s) => ({ ...s, amount_cad: Number(e.target.value) }))
-                      }
-                      className="font-mono"
-                    />
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label htmlFor="reload-threshold" className="text-xs text-text-secondary">
-                      When balance below (CAD)
-                    </Label>
-                    <Input
-                      id="reload-threshold"
-                      type="number"
-                      min="0"
-                      max="10000"
-                      value={autoTopup.threshold_cad}
-                      onChange={(e) =>
-                        setAutoTopup((s) => ({ ...s, threshold_cad: Number(e.target.value) }))
-                      }
-                      className="font-mono"
-                    />
-                  </div>
-                </div>
-                <div className="flex items-center justify-between">
-                  <p className="text-xs text-text-muted">
-                    {paymentMethods.length === 0
-                      ? "Add a card to enable auto-reload."
-                      : "Charged to your selected card above."}
-                  </p>
-                  <Button
-                    size="sm"
-                    onClick={() => handleSaveAutoTopup({})}
-                    disabled={savingTopup || paymentMethods.length === 0}
-                  >
-                    {savingTopup ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : "Save"}
-                  </Button>
-                </div>
-              </div>
-            </CardContent>
-          </Card>}
-
           <Card>
               <CardHeader className="pb-2">
                 <CardTitle className="text-lg">{t("dash.billing.spend_title")}</CardTitle>
@@ -1163,7 +1163,7 @@ export default function BillingPage() {
                       </div>
                       <div>
                         <p className="text-xs text-text-muted">Est. days remaining</p>
-                        <p className={`text-lg font-bold font-mono ${daysRemaining < 7 ? "text-accent-red" : daysRemaining < 30 ? "text-gold" : "text-emerald"}`}>
+                        <p className={`text-lg font-bold font-mono ${daysRemaining < 7 ? "text-accent-red" : daysRemaining < 30 ? "text-accent-gold" : "text-emerald"}`}>
                           {isFinite(daysRemaining) ? `${Math.floor(daysRemaining)}d` : "∞"}
                         </p>
                       </div>

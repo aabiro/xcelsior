@@ -17,9 +17,11 @@ import { getStripeElementsOptions, STRIPE_PAYMENT_ELEMENT_OPTIONS } from "@/lib/
 import { getStripePromise } from "@/lib/stripe-client";
 import { useAuth } from "@/lib/auth";
 import { PillToggle } from "@/components/dashboard/pill-toggle";
+import { useStaticBackdrop } from "@/components/ui/use-static-backdrop";
+import { ModalFooter } from "@/components/billing/modal-footer";
 import { AdminCreditForm } from "@/components/billing/admin-credit";
 import { toast } from "sonner";
-import { X, CreditCard, Loader2, CheckCircle, ShieldCheck, Sparkles } from "lucide-react";
+import { X, CreditCard, Loader2, CheckCircle, ShieldCheck } from "lucide-react";
 
 interface DepositModalProps {
   customerId: string;
@@ -33,6 +35,22 @@ type DepositFormProps = DepositModalProps & {
 };
 
 const PRESETS = [10, 25, 50, 100, 250, 500];
+/** The server refuses less (api/routes/billing.py `_MIN_TOPUP_CAD`); a test holds the two equal. */
+export const MIN_TOPUP_CAD = 5;
+export const MAX_TOPUP_CAD = 10000;
+
+const money = (n: number) => n.toLocaleString("en-CA", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+/** What is wrong with a typed amount, said as soon as it is typed; null when it is fine or empty. */
+export function topupAmountProblem(raw: string, min = MIN_TOPUP_CAD, max = MAX_TOPUP_CAD): string | null {
+  const text = raw.trim();
+  if (!text) return null;
+  const n = Number(text);
+  if (!Number.isFinite(n)) return "Enter an amount in dollars, like 25.";
+  if (n < min) return `The minimum top-up is $${money(min)}.`;
+  if (n > max) return `The most you can add at once is $${money(max)}.`;
+  return null;
+}
 
 async function pollWalletBalance(
   customerId: string,
@@ -58,8 +76,8 @@ function AmountStep({
   onCancel,
   onContinue,
   continueLabel,
-  minAmount = 5,
-  maxAmount = 10000,
+  minAmount = MIN_TOPUP_CAD,
+  maxAmount = MAX_TOPUP_CAD,
 }: {
   amount: string;
   setAmount: (v: string) => void;
@@ -76,6 +94,10 @@ function AmountStep({
   const [businessName, setBusinessName] = useState(user?.business_name || "");
   const [gstNumber, setGstNumber] = useState(user?.gst_hst_number || "");
   const [savingProfile, setSavingProfile] = useState(false);
+  // Said as soon as the amount is typed; an empty box is asked for on Continue.
+  const amountProblem =
+    topupAmountProblem(amount, minAmount, maxAmount) ??
+    (showAmountError && !isValid ? `Enter an amount from $${money(minAmount)} to $${money(maxAmount)}.` : null);
 
   const handleContinue = async () => {
     if (!isValid) {
@@ -137,16 +159,22 @@ function AmountStep({
               setAmount(e.target.value);
               setShowAmountError(false);
             }}
-            className="pl-8 font-mono"
+            aria-invalid={amountProblem ? true : undefined}
+            aria-describedby={amountProblem ? "amount-problem" : undefined}
+            className={`pl-8 font-mono ${amountProblem ? "border-accent-red/60 focus-visible:ring-accent-red/40" : ""}`}
           />
         </div>
-        {showAmountError && !isValid && (
-          <p className="text-xs text-accent-red mt-1">
-            Enter between ${minAmount.toFixed(2)} and ${maxAmount.toLocaleString("en-CA", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} CAD
+        {amountProblem ? (
+          <p id="amount-problem" role="alert" className="mt-1.5 text-xs text-accent-red" data-testid="amount-problem">
+            {amountProblem}
+          </p>
+        ) : (
+          <p className="mt-1.5 text-[11px] text-text-muted">
+            From ${money(minAmount)} to ${money(maxAmount)}.
           </p>
         )}
       </div>
-      <div className="mb-6 space-y-3 rounded-xl border border-border/70 bg-background/50 p-3">
+      <div className="space-y-3 rounded-xl border border-border/70 bg-background/50 p-3">
         <p className="text-[11px] leading-relaxed text-text-muted">
           Optional. Add these if you are buying for a business. Individuals can leave them blank.
         </p>
@@ -175,12 +203,12 @@ function AmountStep({
           />
         </div>
       </div>
-      <div className="flex gap-3">
+      <ModalFooter>
         <Button variant="outline" className="flex-1" onClick={onCancel} disabled={savingProfile}>Cancel</Button>
         <Button variant="success" className="flex-1" onClick={handleContinue} disabled={savingProfile}>
-          {savingProfile ? "Saving…" : (continueLabel ?? `Continue, $${isValid ? numericAmount.toFixed(2) : "0.00"}`)}
+          {savingProfile ? "Saving…" : (continueLabel ?? (isValid ? `Continue, $${numericAmount.toFixed(2)}` : "Continue"))}
         </Button>
-      </div>
+      </ModalFooter>
     </>
   );
 }
@@ -196,18 +224,22 @@ function ModalShell({
   toolbar?: React.ReactNode;
   children: React.ReactNode;
 }) {
+  const { panel, onBackdropClick } = useStaticBackdrop(onClose);
   // Portalled to <body> like the shared Dialog: rendered inside <main>, the
   // overlay's z-index was trapped below the dashboard top bar, which then
   // drew over the modal's title, undimmed.
   return createPortal(
-    <div className="dashboard-site-modal-overlay fixed inset-0 z-[300] flex items-center justify-center" onClick={onClose}>
+    <div className="dashboard-site-modal-overlay fixed inset-0 z-[300] flex items-center justify-center" onClick={onBackdropClick}>
       {/* Capped to the viewport and scrolls inside: centred in a fixed overlay, a
           taller panel was clipped at both edges, hiding the title and the buttons. */}
       <div
+        ref={panel}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Add Credits"
         className="dashboard-site-modal-panel brand-top-accent mx-4 max-h-[calc(100dvh-2rem)] w-full max-w-md overflow-y-auto overscroll-contain rounded-2xl border p-6 shadow-2xl animate-in fade-in zoom-in-95 duration-200"
-        onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between mb-6">
+        <div className="flex items-center justify-between mb-5">
           <div className="flex items-center gap-2">
             <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-emerald/20 to-accent-cyan/10 ring-1 ring-emerald/20">
               <CreditCard className="h-5 w-5 text-emerald" />
@@ -218,7 +250,9 @@ function ModalShell({
             </div>
           </div>
           <button
+            type="button"
             onClick={onClose}
+            aria-label="Close"
             className="rounded-lg p-1.5 text-text-muted hover:bg-background hover:text-text-primary transition-colors"
           >
             <X className="h-4 w-4" />
@@ -293,8 +327,8 @@ function PayPalOnlyDepositForm({ customerId, onClose, onSuccess, toolbar }: Depo
   const [amount, setAmount] = useState("");
   const [step, setStep] = useState<"amount" | "pay" | "success" | "unavailable">("amount");
   const [paypalAvailable, setPaypalAvailable] = useState<boolean | null>(null);
-  const numericAmount = parseFloat(amount);
-  const isValid = !isNaN(numericAmount) && numericAmount >= 5 && numericAmount <= 10000;
+  const numericAmount = Number(amount.trim());
+  const isValid = amount.trim() !== "" && topupAmountProblem(amount) === null;
 
   useEffect(() => {
     checkPayPalEnabled()
@@ -460,8 +494,8 @@ function DepositPaymentStep({
 
       <div className="mb-4 rounded-xl border border-border bg-background/60 p-4">
         <div className="mb-3 flex items-center gap-2 text-xs font-medium uppercase tracking-[0.14em] text-text-muted">
-          <Sparkles className="h-3.5 w-3.5 text-accent-cyan" />
-          Secure payment
+          <ShieldCheck className="h-3.5 w-3.5 text-accent-cyan" />
+          Secure payment, processed by Stripe
         </div>
         <PaymentElement
           onChange={(e) => setPaymentReady(e.complete)}
@@ -469,15 +503,8 @@ function DepositPaymentStep({
         />
       </div>
 
-      <div className="mb-4 flex items-start gap-2 rounded-lg bg-accent-cyan/5 border border-accent-cyan/15 p-3">
-        <ShieldCheck className="h-4 w-4 text-accent-cyan mt-0.5 shrink-0" />
-        <p className="text-xs text-text-secondary">
-          Secure payment, processed by Stripe.
-        </p>
-      </div>
-
       {paypalAvailable && (
-        <div className="mb-6 rounded-xl border border-border/70 bg-background/70 p-4">
+        <div className="rounded-xl border border-border/70 bg-background/70 p-4">
           <div className="mb-3 flex items-center gap-3">
             <div className="h-px flex-1 bg-border" />
             <span className="text-[11px] font-medium uppercase tracking-[0.18em] text-text-muted">Or use PayPal</span>
@@ -490,7 +517,7 @@ function DepositPaymentStep({
         </div>
       )}
 
-      <div className="flex gap-3">
+      <ModalFooter>
         <Button variant="outline" className="flex-1" onClick={onBack} disabled={submitting}>Back</Button>
         <Button variant="success" className="flex-1" onClick={handlePayment} disabled={!paymentReady || submitting}>
           {submitting ? (
@@ -499,7 +526,7 @@ function DepositPaymentStep({
             <>Pay ${payTotal.toFixed(2)} CAD</>
           )}
         </Button>
-      </div>
+      </ModalFooter>
     </>
   );
 }
@@ -514,8 +541,8 @@ function DepositForm({ customerId, onClose, onSuccess, toolbar }: DepositFormPro
   const [chargeAmount, setChargeAmount] = useState(0);
   const [taxEnabled, setTaxEnabled] = useState(false);
 
-  const numericAmount = parseFloat(amount);
-  const isValid = !isNaN(numericAmount) && numericAmount >= 5 && numericAmount <= 10000;
+  const numericAmount = Number(amount.trim());
+  const isValid = amount.trim() !== "" && topupAmountProblem(amount) === null;
 
   useEffect(() => {
     checkPayPalEnabled().then((r) => setPaypalAvailable(r.enabled)).catch(() => {});

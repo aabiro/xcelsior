@@ -100,7 +100,7 @@ describe("DepositModal", () => {
 
       await waitFor(
         () => {
-          expect(screen.getByText("Secure payment")).toBeInTheDocument();
+          expect(screen.getByText("Secure payment, processed by Stripe")).toBeInTheDocument();
           expect(apiMocks.createPaymentIntent).toHaveBeenCalled();
           expect(apiMocks.checkPayPalEnabled).toHaveBeenCalled();
         },

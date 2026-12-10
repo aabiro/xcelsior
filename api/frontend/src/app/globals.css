@@ -116,6 +116,66 @@ html.light .dashboard-site-modal-overlay {
   border-color: var(--edge);
 }
 
+/* Billing's low-balance card. Its classes named a "gold" colour that does not
+   exist, so it had no fill and a border in the text colour: silver on dark,
+   which the owner liked, and a bare black outline on light (2026-12-09). Dark
+   keeps the silver on purpose; light is a warm amber glass. */
+.low-balance-card {
+  border-color: rgba(226, 232, 240, 0.42);
+  background: linear-gradient(100deg, rgba(226, 232, 240, 0.1), rgba(226, 232, 240, 0.04) 55%, transparent);
+}
+
+.low-balance-card__title {
+  color: #f1f5f9;
+}
+
+.low-balance-card__btn {
+  border-color: rgba(226, 232, 240, 0.5);
+  color: #f1f5f9;
+}
+
+.low-balance-card__btn:hover {
+  background: rgba(226, 232, 240, 0.1);
+}
+
+html.light .low-balance-card {
+  border-color: rgba(180, 83, 9, 0.3);
+  background: linear-gradient(100deg, rgba(251, 191, 36, 0.26), rgba(251, 191, 36, 0.12) 55%, rgba(255, 255, 255, 0.5));
+  box-shadow: 0 1px 2px rgba(120, 53, 15, 0.06), 0 10px 28px -14px rgba(180, 83, 9, 0.35);
+}
+
+html.light .low-balance-card__title {
+  color: #92400e;
+}
+
+html.light .low-balance-card__btn {
+  border-color: #b45309;
+  background: #b45309;
+  color: #fff;
+}
+
+html.light .low-balance-card__btn:hover {
+  border-color: #92400e;
+  background: #92400e;
+}
+
+/* A click outside a form's panel nudges it instead of closing it (useStaticBackdrop). */
+@keyframes modal-nudge {
+  0%, 100% { transform: scale(1); }
+  40% { transform: scale(1.018); }
+}
+
+.modal-nudge {
+  animation: modal-nudge 220ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .modal-nudge {
+    animation: none;
+    outline: 2px solid var(--edge);
+  }
+}
+
 html.light body {
   background-color: #ffffff;
   color: #0f172a;
