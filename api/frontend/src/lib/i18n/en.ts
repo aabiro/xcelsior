@@ -2610,7 +2610,6 @@ const en: Record<string, string> = {
   "profile.action.share": "Share profile",
   "profile.action.edit": "Edit profile",
   "profile.action.done": "Done",
-  "profile.action.preview_tip": "Visitors see this button",
   "profile.action.blocked_tip": "You blocked this person",
   "profile.action.no_messages_tip": "Not taking messages",
   "profile.private.badge": "Private",
