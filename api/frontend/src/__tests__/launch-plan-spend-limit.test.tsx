@@ -333,11 +333,11 @@ describe("the approval page reads as the question the agent asked", () => {
 });
 
 describe("a link that names no plan of this account", () => {
-  it("says so plainly and asks for a new link, instead of the API's wording", async () => {
+  it("says so plainly and offers to switch account, instead of the API's wording", async () => {
     api.fetchLaunchPlan.mockRejectedValueOnce(new api.ApiError(400, "A value in the request is not a valid identifier."));
     render(<LocaleProvider><LaunchPlanApprovalPage /></LocaleProvider>);
-    expect(await screen.findByRole("heading", { name: "Approval unavailable" })).toBeInTheDocument();
-    expect(screen.getByTestId("plan-unavailable")).toHaveTextContent("This link doesn't match a plan on your account");
+    expect(await screen.findByRole("heading", { name: "This plan isn't in this account" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Switch account" })).toBeInTheDocument();
     expect(screen.queryByText(/not a valid identifier/)).not.toBeInTheDocument();
   });
 });

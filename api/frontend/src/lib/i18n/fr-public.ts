@@ -528,6 +528,7 @@ const fr_public: Record<string, string> = {
   "blog.read_more": "Lire la suite",
   "auth.login_title": "Bon retour",
   "auth.login_subtitle": "Connectez-vous à votre compte Xcelsior",
+  "auth.login_subtitle_plan": "Pour approuver le plan de votre agent, connectez-vous au compte Xcelsior qu’utilise votre agent.",
   "auth.github": "Continuer avec GitHub",
   "auth.google": "Continuer avec Google",
   "auth.huggingface": "Continuer avec Hugging Face",

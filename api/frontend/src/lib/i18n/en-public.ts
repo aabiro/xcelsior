@@ -527,6 +527,7 @@ const en_public: Record<string, string> = {
   "blog.read_more": "Read more",
   "auth.login_title": "Welcome back",
   "auth.login_subtitle": "Sign in to your Xcelsior account",
+  "auth.login_subtitle_plan": "To approve your agent's plan, sign in to the Xcelsior account your agent uses.",
   "auth.github": "Continue with GitHub",
   "auth.google": "Continue with Google",
   "auth.huggingface": "Continue with Hugging Face",

@@ -77,7 +77,7 @@ case "$event" in
     printf '{"systemMessage":"%s","hookSpecificOutput":{"hookEventName":"%s","additionalContext":"%s"}}\n' \
       "Xcelsior plan waiting for your approval: $url" \
       "$event" \
-      "The Xcelsior approval hook has opened the approval page for plan $plan in the user's browser, so the user can see the plan now. Opening it is not an approval. Don't end your turn yet: tell the user in one sentence, with the price from user_message, that the plan is waiting for them on Xcelsior and give the link, then call get_mcp_action_status with plan_id $plan and wait_seconds 50. Repeat while it is still waiting, for up to about 5 minutes, and once it is approved do what that result says. If it is still waiting after that, end your turn with user_message."
+      "The Xcelsior approval hook has opened the approval page for plan $plan in the user's browser, so the user can see the plan now. Opening it is not an approval. Don't end your turn yet: tell the user in one sentence, with the price from user_message, that the plan is waiting for them on Xcelsior and give the link, then call get_mcp_action_status with plan_id $plan and wait_seconds 50. Repeat while it is still waiting, for up to about 10 minutes, and once it is approved do what that result says. If it is still waiting after that, end your turn with user_message."
     ;;
 esac
 exit 0

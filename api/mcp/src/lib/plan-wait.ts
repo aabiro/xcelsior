@@ -14,7 +14,7 @@
  */
 import type { XcelsiorApiClient } from "../client/api.js";
 import { apiProblem } from "../client/errors.js";
-import type { ToolExtra } from "./approval-prompt.js";
+import { WAIT_IN_TURN_MINUTES, type ToolExtra } from "./approval-prompt.js";
 import { structuredResult } from "./format.js";
 import type { ToolResult } from "./launch-preview.js";
 
@@ -80,12 +80,19 @@ export function planStatusSentence(plan: Record<string, unknown>, waitedSeconds:
       );
     case "quoted":
     case "awaiting_approval":
+      // "Call it again with wait_seconds" named no number: an agent called it
+      // with none, got this answer at once, and ended its turn; the owner
+      // approved four minutes later and the chat stayed silent (2026-12-09).
       return (
         `Plan ${id} is still waiting for the user's approval` +
         `${waitedSeconds > 0 ? ` (checked for ${waitedSeconds} seconds)` : ""}. Call ` +
-        `get_mcp_action_status again with wait_seconds to keep waiting. Don't ask the user what ` +
-        `the page showed: this tool reports the approval as soon as it happens.` +
-        `${link ? ` The approval link, if they need it again: ${link}` : ""}`
+        `get_mcp_action_status with plan_id ${id} and wait_seconds ${MAX_WAIT_SECONDS} again now, ` +
+        `and keep calling it that way while it says the plan is still waiting, for up to about ` +
+        `${WAIT_IN_TURN_MINUTES} minutes in all. It returns the moment the user approves or ` +
+        `declines. Don't ask the user what the page showed: this tool reports it. If it is still ` +
+        `waiting after that, end your turn: give the approval link and ask the user to tell you ` +
+        `once they have approved, because nothing reaches you after your turn ends.` +
+        `${link ? ` The approval link: ${link}` : ""}`
       );
     case "executing":
       return `Plan ${id} is being executed now. Check again in a few seconds for its result.`;

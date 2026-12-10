@@ -11,6 +11,7 @@
  */
 import { describe, expect, it, vi } from "vitest";
 import { MAX_WAIT_SECONDS, planStatusSentence, waitForPlan } from "../../src/lib/plan-wait.js";
+import { WAIT_IN_TURN_MINUTES } from "../../src/lib/approval-prompt.js";
 import { ApprovalSessions } from "../../src/lib/approval-sessions.js";
 import type { AuthUser } from "../../src/auth/bearer.js";
 
@@ -53,6 +54,19 @@ describe("waitForPlan", () => {
     expect(reads.length).toBeLessThanOrEqual(MAX_WAIT_SECONDS / 2 + 1);
     expect(result.content[0].text).toMatch(/still waiting for the user's approval/);
     expect(result.content[0].text).toMatch(/Don't ask the user what the page showed/);
+  });
+
+  // "Call it again with wait_seconds" named no number. An agent called it with
+  // none, got the same answer at once and ended its turn; the owner approved
+  // four minutes later and the chat stayed silent (2026-12-09).
+  it("names the exact call to keep waiting, how long to keep at it, and what to say after", async () => {
+    const { client } = api(["quoted"]);
+    const result = await waitForPlan(client as never, "p1", 0, undefined, clock());
+    const text = result.content[0].text;
+    expect(text).toContain(`Call get_mcp_action_status with plan_id p1 and wait_seconds ${MAX_WAIT_SECONDS} again now`);
+    expect(text).toContain(`for up to about ${WAIT_IN_TURN_MINUTES} minutes in all`);
+    expect(text).toMatch(/ask the user to tell you once they have approved/);
+    expect(WAIT_IN_TURN_MINUTES).toBeGreaterThanOrEqual(10);
   });
 
   it("reads once when no wait is asked for", async () => {

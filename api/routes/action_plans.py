@@ -364,9 +364,8 @@ def api_get_launch_plan(
 ):
     """Return action status only to its tenant; foreign ids remain not-found."""
     user, principal = _resolve_principal(request)
-    result = get_owned_plan(
-        plan_id, principal=principal, review_human_input=review_input and _is_human(user)
-    )
+    human = _is_human(user)
+    result = get_owned_plan(plan_id, principal=principal, review_human_input=review_input and human)
     if "inference_request" in result["plan"]:
         _require_scope(user, "inference:write")
         _require_team_instance_write(user)
@@ -380,6 +379,14 @@ def api_get_launch_plan(
         accepted = required | {read_equivalents[s] for s in required if s in read_equivalents}
         if not held.intersection(accepted):
             _require_scope(user, next(iter(accepted), "instances:read"))
+    from oauth_service import agent_watching_plan, note_agent_read_plan
+
+    if human:
+        # Whether the agent is still waiting on this plan, so the page says
+        # either that it starts it now or that the person has to tell it.
+        result["agent_listening"] = agent_watching_plan(plan_id)
+    else:
+        note_agent_read_plan(plan_id)
     return result
 
 

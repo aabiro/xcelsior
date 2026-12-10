@@ -530,7 +530,12 @@ function LoginPageContent() {
         </>
       ) : (
         <>
-          <SiteAuthHeader title={t("auth.login_title")} subtitle={t("auth.login_subtitle")} />
+          {/* An agent's approval link: say which account to use, before a
+              one-tap provider sign-in lands in the wrong one (2026-12-09). */}
+          <SiteAuthHeader
+            title={t("auth.login_title")}
+            subtitle={t(redirectTarget.startsWith("/dashboard/launch-plans/") ? "auth.login_subtitle_plan" : "auth.login_subtitle")}
+          />
           <div className="site-auth-section">
             <div className="site-auth-provider-list">
               {oauthProviders.map((provider) => {
