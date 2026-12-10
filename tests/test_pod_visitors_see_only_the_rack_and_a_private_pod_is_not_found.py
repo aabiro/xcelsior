@@ -69,6 +69,26 @@ def test_a_visitor_sees_the_racked_gpus_and_never_the_tray(world, client):
     assert mine["gpus"][gpus[0]]["host_id"] == host_id
 
 
+def test_a_partners_whole_fleet_is_seen_by_visitors_though_none_of_it_is_racked(world, client):
+    """2026-12-09: a partner racks none of a data centre's GPUs, so its fleet was empty to everyone else."""
+    from tests._pod_people import pool
+
+    partner = world.person()
+    _, gpus = world.host(partner, gpus=3)
+    with pool().connection() as conn:
+        conn.execute(
+            "UPDATE user_profiles SET kind = 'partner', partner_since = now() WHERE user_id = %s",
+            (partner["user_id"],),
+        )
+        conn.commit()
+
+    for viewer in (None, world.person()):
+        body = _pod(client, partner["handle"], viewer).json()
+        assert set(body["gpus"]) == set(gpus)
+        assert body["tray"] == []
+    assert _pod(client, partner["handle"], partner).json()["tray"] == gpus
+
+
 def test_a_private_pod_is_not_found_except_by_its_owner(world, client):
     owner = world.person(public=False)
     world.host(owner, gpus=1)
