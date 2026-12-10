@@ -87,7 +87,7 @@ def bay_count(filled: Iterable[int]) -> int:
 
 
 def pod_level(verified_racked: int) -> int:
-    """0, or the highest of 2, 4 and 8 that the verified racked GPUs reach."""
+    """0, or the highest of 1, 4 and 8 that the verified racked GPUs reach."""
     reached = [level for level in POD_LEVELS if verified_racked >= level]
     return reached[-1] if reached else 0
 

@@ -53,8 +53,8 @@ def test_the_rack_has_four_bays_and_one_spare_past_the_last_filled_up_to_eight(f
     assert pod.bay_count(filled) == bays
 
 
-@pytest.mark.parametrize("verified,level", [(0, 0), (1, 0), (2, 2), (3, 2), (4, 4), (7, 4), (8, 8)])
-def test_a_pod_levels_at_two_four_and_eight_verified_gpus(verified, level):
+@pytest.mark.parametrize("verified,level", [(0, 0), (1, 1), (2, 1), (3, 1), (4, 4), (7, 4), (8, 8)])
+def test_a_pod_levels_at_one_four_and_eight_verified_gpus(verified, level):
     assert pod.pod_level(verified) == level
 
 
