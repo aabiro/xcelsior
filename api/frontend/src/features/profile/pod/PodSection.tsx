@@ -333,7 +333,8 @@ function PodView({ profile }: { profile: PublicProfile }) {
       : isOwner
         ? t("profile.pod.kicker_owner")
         : tf(t, "profile.pod.kicker", { name: profile.display_name || handle });
-  const liveOn = !!pod?.host.online;
+  // The kicker's light runs only for a live pod: online, with two verified GPUs racked.
+  const liveOn = !!pod?.host.online && pod.count >= POD_LEVELS[0];
 
   return (
     <section id="pod" ref={rootRef} className="pf-pod" aria-label={t("profile.pod.section_aria")} onKeyDown={keys}>
@@ -511,7 +512,10 @@ function PodTab(props: PodTabProps) {
   const live = count >= 2;
   const next = nextLevel(count);
   const legend = legendCounts(pod);
-  const sub = isOwner ? t(live ? "profile.pod.sub_owner" : "profile.pod.sub_owner_start") : tf(t, "profile.pod.sub", { name: profile.display_name || profile.handle });
+  const sub = isOwner
+    ? t(live ? "profile.pod.sub_owner" : count === 0 ? "profile.pod.sub_owner_empty" : "profile.pod.sub_owner_start")
+    : tf(t, "profile.pod.sub", { name: profile.display_name || profile.handle });
+  const toGo = POD_LEVELS[0] - count;
   const selected = sel ? pod.gpus[sel] : undefined;
 
   return (
@@ -522,7 +526,11 @@ function PodTab(props: PodTabProps) {
             <span className="pf-holo-t">{t("profile.pod.title")}</span>
           </h3>
           <span className={`pf-podv__count pf-mono${live ? " is-on" : ""}`} data-testid="pod-count">
-            {tf(t, live ? "profile.pod.count" : "profile.pod.count_short", { n: count })}
+            {live
+              ? tf(t, "profile.pod.count", { n: count })
+              : toGo === 1
+                ? t("profile.pod.count_short_one")
+                : tf(t, "profile.pod.count_short", { n: toGo })}
           </span>
         </div>
         <p className="pf-podv__sub">{sub}</p>
