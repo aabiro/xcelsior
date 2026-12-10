@@ -157,9 +157,10 @@ describe("the hero says only what the profile holds", () => {
     expect(screen.getByLabelText("Test Host's profile card")).toHaveTextContent("Member");
   });
 
-  it("names a badge title beside the tier", () => {
+  it("names the tier and never wears a badge as a title", () => {
     hero(makeProfile({ tier: "veteran", title: { source: "badge", key: "marathon" } }));
-    expect(screen.getAllByText(/Marathoner/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Veteran").length).toBeGreaterThan(0);
+    expect(screen.queryByText(/Marathon/)).toBeNull();
   });
 
   it("says when an offline host was last seen", () => {

@@ -99,11 +99,9 @@ export interface BadgeVisual {
   nameKey: string;
   /** Uses `{n}`, the badge's requirement, when the badge has one. */
   descKey: string;
-  /** The title the badge gives the card; the name when it has no title of its own. */
-  titleKey: string;
 }
 
-function badge(key: BadgeKey, shape: string, icon: string, c1: string, c2: string, hasTitle = false): BadgeVisual {
+function badge(key: BadgeKey, shape: string, icon: string, c1: string, c2: string): BadgeVisual {
   return {
     key,
     shape,
@@ -112,12 +110,11 @@ function badge(key: BadgeKey, shape: string, icon: string, c1: string, c2: strin
     c2,
     nameKey: `profile.badge.${key}.name`,
     descKey: `profile.badge.${key}.desc`,
-    titleKey: hasTitle ? `profile.badge.${key}.title` : `profile.badge.${key}.name`,
   };
 }
 
 export const BADGE_CATALOG: Record<BadgeKey, BadgeVisual> = {
-  founding: badge("founding", SHAPE.rosette, ART_ICON.crown, "#fff1b8", "#d4952b", true),
+  founding: badge("founding", SHAPE.rosette, ART_ICON.crown, "#fff1b8", "#d4952b"),
   first_light: badge("first_light", SHAPE.round, ART_ICON.sunrise, "#ffe08a", "#ff8f5e"),
   century: badge("century", SHAPE.hex, ART_ICON.clock, "#a5b4ff", "#5b4bf0"),
   hours_1k: badge("hours_1k", SHAPE.hex, ART_ICON.timer, "#e2c6ff", "#8b5cf6"),
@@ -125,8 +122,8 @@ export const BADGE_CATALOG: Record<BadgeKey, BadgeVisual> = {
   clean_30: badge("clean_30", SHAPE.shield, ART_ICON.check, "#6ee7b7", "#0e9f96"),
   clean_60: badge("clean_60", SHAPE.shield, ART_ICON.star, "#fff1b8", "#ff9f43"),
   clean_90: badge("clean_90", SHAPE.shield, ART_ICON.star, "#fde68a", "#059669"),
-  always_on: badge("always_on", SHAPE.oct, ART_ICON.power, "#8ff3ff", "#1e7bff", true),
-  marathon: badge("marathon", SHAPE.diamond, ART_ICON.mountain, "#ffb0a0", "#c04bd9", true),
+  always_on: badge("always_on", SHAPE.oct, ART_ICON.power, "#8ff3ff", "#1e7bff"),
+  marathon: badge("marathon", SHAPE.diamond, ART_ICON.mountain, "#ffb0a0", "#c04bd9"),
   one_year: badge("one_year", SHAPE.square, ART_ICON.cal, "#ffc8e8", "#e0459b"),
 };
 

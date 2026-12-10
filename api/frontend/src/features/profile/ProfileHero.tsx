@@ -50,7 +50,7 @@ import {
   type LinkKey,
 } from "@/features/profile/format";
 import { useMounted, useNow, useProgress, useReducedMotion } from "@/features/profile/motion";
-import { agoText, badgeTitle, pctText, tf, tierName, type Translate } from "@/features/profile/text";
+import { agoText, pctText, tf, tierName, type Translate } from "@/features/profile/text";
 import { POD_LEVELS } from "@/features/profile/pod/rack";
 
 /** The X mark from the official lockup, cropped to the glyph so it fills its box. */
@@ -172,7 +172,6 @@ function ProfileCard({ profile, months, t, locale }: { profile: PublicProfile; m
             </div>
             <div className="pf-face__handle pf-mono">
               @{profile.handle}
-              {profile.title?.source === "badge" ? ` · ${badgeTitle(t, profile.title.key)}` : ""}
             </div>
           </div>
           <div className="pf-face__row">
@@ -452,7 +451,6 @@ export default function ProfileHero({
 
   const verified = profile.facts.identity_verified && (host ? profile.facts.payouts_verified : true);
   const links = profileLinks(profile.links);
-  const titleText = profile.title?.source === "badge" ? badgeTitle(t, profile.title.key) : null;
 
   const toggleStar = async () => {
     if (starBusy) return;
@@ -505,7 +503,6 @@ export default function ProfileHero({
                   <span className={`pf-tierline__name pf-clip pf-tier-text--${profile.tier}`}>{tierName(t, profile.tier)}</span>
                 </>
               ) : null}
-              {titleText ? <span className="pf-tierline__title pf-mono">· {titleText}</span> : null}
               {host && host.pod_count >= POD_LEVELS[0] ? (
                 podOnPage ? (
                   <a href="#pod" className="pf-podtag pf-tipw pf-mono">
