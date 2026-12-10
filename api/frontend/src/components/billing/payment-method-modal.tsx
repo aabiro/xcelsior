@@ -32,7 +32,7 @@ interface PaymentMethodModalProps {
  * auto-reload off. It is not one: the only off-session charges are the ones a
  * customer starts by adding credits, and the auto-reload sweep, which selects
  * only wallets with auto-reload on (billing.py, `auto_topup_enabled = true`).
- * So this sentence replaces Stripe's, and it follows the setting.
+ * So Stripe's line is off; with auto-reload on, this sentence states its terms.
  */
 export function savedCardConsent(autoReload?: AutoReloadSetting): string {
   if (autoReload?.enabled) {
@@ -42,7 +42,9 @@ export function savedCardConsent(autoReload?: AutoReloadSetting): string {
       `$${autoReload.threshold_cad.toFixed(2)}.`
     );
   }
-  return "It is charged only when you choose to add credits.";
+  // With auto-reload off nothing charges the card unless the customer adds
+  // credits, so nothing more is said (owner, 2026-12-09).
+  return "";
 }
 
 function ModalShell({ onClose, children }: { onClose: () => void; children: React.ReactNode }) {
@@ -142,7 +144,8 @@ function AddCardForm({ onClose, onSuccess, autoReload }: PaymentMethodModalProps
       <div className="mb-4 flex items-start gap-2 rounded-lg border border-accent-cyan/15 bg-accent-cyan/5 p-3">
         <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-accent-cyan" />
         <p className="text-xs text-text-secondary" data-testid="saved-card-consent">
-          Your card is saved securely with Stripe. {savedCardConsent(autoReload)}
+          Your card is saved securely with Stripe.
+          {savedCardConsent(autoReload) ? ` ${savedCardConsent(autoReload)}` : null}
         </p>
       </div>
       <div className="flex gap-3">

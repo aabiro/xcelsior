@@ -434,6 +434,15 @@ describe("BillingPage usage statements", () => {
     expect(screen.getByRole("button", { name: "Remove Link wallet" })).toBeInTheDocument();
   });
 
+  // The owner wanted the card and its Add card button high on the page (2026-12-09).
+  it("puts Payment Methods above the spend breakdown and the rest of the page", async () => {
+    render(<BillingPage />);
+    const methods = await screen.findByText("Payment Methods");
+    const spend = await screen.findByText(/^(Spend breakdown|dash\.billing\.spend_title)$/);
+    expect(methods.compareDocumentPosition(spend) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Add card/ })).toBeInTheDocument();
+  });
+
   it("reports a failed card read rather than claiming there are no saved cards", async () => {
     apiMocks.fetchPaymentMethods.mockRejectedValueOnce(new Error("503"));
     render(<BillingPage />);
