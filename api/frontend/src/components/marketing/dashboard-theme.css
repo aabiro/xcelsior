@@ -34,6 +34,79 @@
   overflow-y: visible;
 }
 
+/* A profile inside the app (DashboardShell variant="profile") scrolls as a
+   document: the page's parallax and its tour read the window's scroll. The
+   rail and the bar stay on screen. Nothing between the page and the frame
+   makes its own stacking context, so the page's sheets and its tour (fixed,
+   z-index 80 to 90) cover the rail and the bar as they cover the site's bar. */
+.dashboard-shell.profile-shell {
+  height: auto;
+  min-height: 100svh;
+  overflow-x: clip;
+  overflow-y: visible;
+}
+
+.profile-shell .dashboard-shell-frame {
+  min-height: 100svh;
+}
+
+/* min-width: 0, because a box that no longer scrolls would otherwise grow to
+   its widest content and push the page off a phone's screen. */
+.profile-shell .dashboard-shell-frame,
+.profile-shell .dashboard-site-main-row,
+.profile-shell .dashboard-site-content-column,
+.profile-shell .dashboard-site-workspace {
+  height: auto;
+  min-width: 0;
+  overflow: visible;
+  overflow-x: clip;
+}
+
+.profile-shell .dashboard-site-main-row,
+.profile-shell .dashboard-site-content-column,
+.profile-shell .dashboard-site-workspace,
+.profile-shell .dashboard-site-main {
+  z-index: auto;
+  isolation: auto;
+}
+
+.profile-shell .dashboard-site-content-column::before,
+.profile-shell .dashboard-site-topbar-inner::before,
+.profile-shell .dashboard-site-main-inner::before {
+  display: none;
+}
+
+.profile-shell .dashboard-site-sidebar {
+  position: sticky;
+  top: 0;
+  height: 100svh;
+  align-self: flex-start;
+}
+
+/* The page scrolls under the bar here, so the bar is solid. */
+.dashboard-shell.profile-shell .dashboard-site-topbar {
+  position: sticky;
+  top: 0;
+  background: var(--bg);
+}
+
+.profile-shell .dashboard-site-main {
+  min-width: 0;
+  min-height: auto;
+  padding: 0;
+  overflow: visible;
+}
+
+.profile-shell .dashboard-site-main-inner {
+  max-width: none;
+  padding: 0;
+}
+
+/* An in-page #link or a control reached with Tab stops below the bar. */
+html:has(.profile-shell) {
+  scroll-padding-top: 73px;
+}
+
 .dashboard-shell *,
 .dashboard-shell *::before,
 .dashboard-shell *::after {

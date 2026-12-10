@@ -105,6 +105,15 @@ export function hasSessionCookie(cookie: string | null | undefined): boolean {
   return /(?:^|;\s*)xcelsior_session=[^;\s]/.test(cookie ?? "");
 }
 
+/**
+ * Whether the request may come from someone signed in: either session cookie
+ * (the 15-minute access cookie or the 30-day refresh cookie), as proxy.ts
+ * counts a session. Picks the profile's chrome before the page is drawn.
+ */
+export function holdsSessionCookie(cookie: string | null | undefined): boolean {
+  return /(?:^|;\s*)xcelsior_(?:session|refresh)=[^;\s]/.test(cookie ?? "");
+}
+
 /** The page's read, as the visitor: once per request, shared by the page and its metadata. */
 export const readProfileForRequest = cache(async (handle: string): Promise<ProfileRead> => {
   const jar = await headers();

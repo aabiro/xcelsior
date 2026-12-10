@@ -52,8 +52,18 @@ function readStoredFlag(key: string, match = "true"): boolean {
   }
 }
 
-export function DashboardShell({ children }: { children: React.ReactNode }) {
-  const [collapsed, setCollapsed] = useState(() => readStoredFlag(SIDEBAR_COLLAPSED_KEY, "1"));
+/**
+ * `variant="profile"`: a profile (/@handle) or the admins' sample profiles,
+ * opened by someone signed in (app/(profile)/layout.tsx). The page is public,
+ * so the shell draws at once instead of waiting for the session, sends no one
+ * to sign-in or setup, opens with the sidebar as a rail so the page has the
+ * width, keeps the person's own dashboard choice for the sidebar, and has no
+ * AI panel (no chat on profiles, owner 2026-12-09). The page scrolls as a
+ * document: its parallax and tour read the window's scroll.
+ */
+export function DashboardShell({ children, variant = "app" }: { children: React.ReactNode; variant?: "app" | "profile" }) {
+  const onProfile = variant === "profile";
+  const [collapsed, setCollapsed] = useState(() => onProfile || readStoredFlag(SIDEBAR_COLLAPSED_KEY, "1"));
   const [mobileOpen, setMobileOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [gearOpen, setGearOpen] = useState(false);
@@ -79,10 +89,11 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
   const desktopMode = desktopState.isNativeDesktop || desktopState.isStandalonePwa;
 
   useEffect(() => {
+    if (onProfile) return;
     try {
       localStorage.setItem(SIDEBAR_COLLAPSED_KEY, collapsed ? "1" : "0");
     } catch { /* noop */ }
-  }, [collapsed]);
+  }, [collapsed, onProfile]);
 
   const toggleAiPanel = useCallback(() => {
     setAiPanelOpen((prev) => {
@@ -150,26 +161,26 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
   }, [isGateLoading, gateDelayElapsed]);
 
   // An incomplete profile, or an account with no handle yet, is set up first.
-  const setupNeeded = setupRedirect(user, "/dashboard") !== null;
+  const setupNeeded = !onProfile && setupRedirect(user, "/dashboard") !== null;
   useEffect(() => {
-    if (!user) return;
+    if (!user || onProfile) return;
     const target = typeof window !== "undefined" ? window.location.pathname + window.location.search + window.location.hash : pathname || "/dashboard";
     const next = setupRedirect(user, target);
     if (next) router.replace(next);
-  }, [user, pathname, router]);
+  }, [user, pathname, router, onProfile]);
 
   // Redirect to login if not authenticated. Keep the query and hash, as the
   // proxy's own redirect does: a link like /dashboard/mcp/approve?code=… is
   // useless after sign-in without its code (a stale session cookie gets past
   // the proxy and lands here).
   useEffect(() => {
-    if (authLoading || user) return;
+    if (authLoading || user || onProfile) return;
     const target =
       typeof window !== "undefined"
         ? window.location.pathname + window.location.search + window.location.hash
         : pathname ?? "/dashboard";
     router.replace(`/login?redirect=${encodeURIComponent(target)}`);
-  }, [authLoading, user, pathname, router]);
+  }, [authLoading, user, pathname, router, onProfile]);
 
   useEffect(() => {
     if (!user) return;
@@ -267,7 +278,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
   // Full-screen gate only on first session probe (not every tab change). The
   // spinner itself is delay-gated (showLoadingGate) so a fast auth check never
   // flashes it — but we still block rendering the real shell until resolved.
-  if (isGateLoading) {
+  if (isGateLoading && !onProfile) {
     return (
       <div className="dashboard-shell" data-theme={theme}>
         <div className="dashboard-shell-loading">
@@ -280,7 +291,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
   if (setupNeeded) return null;
 
   const canAccessRole = (requiredRole: string) => (
-    requiredRole === "admin" ? (!!user.is_admin || user.role === "admin") : user.role === requiredRole
+    !!user && (requiredRole === "admin" ? (!!user.is_admin || user.role === "admin") : user.role === requiredRole)
   );
 
   const sidebarContent = (mobile: boolean) => (
@@ -581,7 +592,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
   );
 
   return (
-    <div className="dashboard-shell" data-theme={theme}>
+    <div className={cn("dashboard-shell", onProfile && "profile-shell")} data-theme={theme}>
       <div className={cn("dashboard-shell-frame flex overflow-hidden", desktopMode && "desktop-shell-root")}>
         {/* Desktop Sidebar */}
         <aside
@@ -642,7 +653,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
                 >
                 </Link>
                 <div className="dashboard-site-crumbs hidden min-w-0 md:block">
-                  <Breadcrumb />
+                  {onProfile ? null : <Breadcrumb />}
                 </div>
                 <DesktopStatusStrip className="dashboard-site-status hidden xl:flex" />
                 <div className={cn("dashboard-site-actions flex min-w-0 items-center", desktopMode && "desktop-topbar-actions")}>
@@ -653,6 +664,9 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
                     <LocaleToggle className="dashboard-site-pill-control" />
                     <ThemeToggle />
                   </div>
+                  {/* On a profile the shell draws before the session check answers; the account's own controls follow it. */}
+                  {user ? (
+                  <>
                   <div className="h-6 w-px bg-[var(--line)] hidden sm:block" />
                   <div className="dashboard-site-control">
                     <NotificationBell />
@@ -780,6 +794,8 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
                       )}
                     </AnimatePresence>
                   </div>
+                  </>
+                  ) : null}
                 </div>
               </div>
             </header>
@@ -789,7 +805,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
                 aria-label={t("dash.main_label")}
                 className={cn(
                   "dashboard-site-main min-h-0 flex-1",
-                  pathname === "/dashboard/ai" ? "overflow-hidden" : "overflow-y-auto",
+                  onProfile ? null : pathname === "/dashboard/ai" ? "overflow-hidden" : "overflow-y-auto",
                   desktopMode && "desktop-main-surface",
                 )}
               >
@@ -806,7 +822,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
           </div>
 
           <AnimatePresence>
-            {aiPanelOpen && (
+            {aiPanelOpen && !onProfile && (
               <motion.aside
                 initial={{ width: 0, opacity: 0 }}
                 animate={{ width: 384, opacity: 1 }}
@@ -819,6 +835,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
             )}
           </AnimatePresence>
 
+          {onProfile ? null : (
           <div className="dashboard-site-ai-rail hidden w-16 shrink-0 flex-col items-center justify-end py-3 md:flex">
             <button
               onClick={toggleAiPanel}
@@ -831,13 +848,16 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
               <AiSparkIcon className={cn("h-11 w-11 transition-transform duration-200", aiPanelOpen && "rotate-12")} />
             </button>
           </div>
+          )}
         </div>
 
-        <MobileDeployAction
-          serverlessEnabled={showServerless}
-          canWrite={canWriteServerless}
-          suppressed={mobileOpen}
-        />
+        {onProfile ? null : (
+          <MobileDeployAction
+            serverlessEnabled={showServerless}
+            canWrite={canWriteServerless}
+            suppressed={mobileOpen}
+          />
+        )}
       </div>
 
       {/* Outside the clipped frame so fixed overlays and portals stack correctly */}
