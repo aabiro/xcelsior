@@ -114,6 +114,15 @@ export function holdsSessionCookie(cookie: string | null | undefined): boolean {
   return /(?:^|;\s*)xcelsior_(?:session|refresh)=[^;\s]/.test(cookie ?? "");
 }
 
+/**
+ * Whether the request holds the refresh cookie but not the access cookie: the
+ * person is signed in, but this request reads as a stranger until the browser
+ * renews the session. The page then reads again from the browser.
+ */
+export function sessionNeedsRefresh(cookie: string | null | undefined): boolean {
+  return holdsSessionCookie(cookie) && !hasSessionCookie(cookie);
+}
+
 /** The page's read, as the visitor: once per request, shared by the page and its metadata. */
 export const readProfileForRequest = cache(async (handle: string): Promise<ProfileRead> => {
   const jar = await headers();
