@@ -3335,7 +3335,7 @@ xcelsior wallet add-funds
 **Option 6: Promo code**
 {_BASE_DOMAIN}/billing → "Apply Promo Code"
 
-Minimum card top-up: $5. Funds never expire. Non-refundable platform credit.
+No minimum spend: a card top-up can be as small as $0.50, the least the card processor takes. Funds never expire. Non-refundable platform credit.
 
 HOW MUCH SHOULD THEY ADD?
 - Rule of thumb: fund at least 2× the expected run cost

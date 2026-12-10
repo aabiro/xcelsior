@@ -228,17 +228,17 @@ def test_payment_intent_forbidden_cross_account(two_users):
     assert r.status_code == 403
 
 
-def test_topup_minimum_rejected_for_regular_user(auth):
+def test_topup_below_the_card_processors_floor_rejected_for_regular_user(auth):
     email, headers = auth
     r = client.post(
         "/api/billing/payment-intent",
-        json={"customer_id": email, "amount_cad": 4},
+        json={"customer_id": email, "amount_cad": 0.25},
         headers=headers,
     )
     assert r.status_code == 400
     body = r.json()
     message = body.get("error", {}).get("message") or body.get("detail") or ""
-    assert "Minimum top-up is $5.00 CAD" in str(message)
+    assert "The smallest payment we can take is $0.50 CAD" in str(message)
 
 
 def test_topup_minimum_exempt_for_admin(auth):
@@ -254,14 +254,14 @@ def test_topup_minimum_exempt_for_admin(auth):
     customer_id = user.get("customer_id") or email
     r = client.post(
         "/api/billing/payment-intent",
-        json={"customer_id": customer_id, "amount_cad": 1},
+        json={"customer_id": customer_id, "amount_cad": 0.25},
         headers=headers,
     )
     assert r.status_code in OK_OR_HANDLED
     if r.status_code == 400:
         body = r.json()
         message = body.get("error", {}).get("message") or body.get("detail") or ""
-        assert "Minimum top-up" not in str(message)
+        assert "smallest payment" not in str(message)
 
 
 # ── Regression: detach must verify ownership + handle Stripe errors ────
