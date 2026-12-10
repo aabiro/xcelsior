@@ -83,6 +83,8 @@ def test_requirements_report_where_the_account_stands():
         "target": 2500,
         "current": 2499,
         "met": False,
+        "min_minutes": ladder.COUNTED_JOB_MIN_SECONDS // 60,
+        "max_renter_pct": ladder.RENTER_SHARE_CAP_PCT,
     }
     assert all(r["met"] for k, r in rows.items() if k != "counted_jobs")
 

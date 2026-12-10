@@ -3,10 +3,12 @@
 /**
  * 02 Journey: the road from Operator to Zenith, with the badges between the
  * tiers. The road lights up to where the host is; the next badge fills like a
- * glass. Picking a stop shows what it is, what it took, and what it unlocks.
+ * glass. Picking a stop shows what it is, what it took, and what it unlocks;
+ * a tier not reached yet opens its requirements, each with where the host
+ * stands and what counts toward it.
  */
 import { useId, useMemo, useState, type CSSProperties, type ReactNode } from "react";
-import { Crown, Percent, Sparkles, Star, Users, Zap } from "lucide-react";
+import { Check, Crown, Percent, Sparkles, Star, Users, Zap } from "lucide-react";
 import { useLocale } from "@/lib/locale";
 import type { Badge, PublicProfile, TierKey, TierPerk, TierStep } from "@/lib/profile-api";
 import SectionLabel from "@/features/profile/SectionLabel";
@@ -25,7 +27,7 @@ import {
   roadPath,
   type RoadStop,
 } from "@/features/profile/badge-catalog";
-import { TIER_ORDER, formatCount, formatDay, formatPct } from "@/features/profile/format";
+import { TIER_ORDER, formatCount, formatDay, formatPct, numberLocale } from "@/features/profile/format";
 import { useInView } from "@/features/profile/motion";
 import {
   badgeDesc,
@@ -33,8 +35,14 @@ import {
   badgeName,
   bpsText,
   pctText,
+  requirementHow,
+  requirementIsCount,
+  requirementLeft,
+  requirementNow,
+  requirementText,
   requirementsSentence,
   tf,
+  tierAway,
   tierDistance,
   tierName,
   unitText,
@@ -167,6 +175,63 @@ function tierNumber(tier: TierKey): number {
   return TIER_ORDER.indexOf(tier) + 1;
 }
 
+/**
+ * A tier not reached yet, opened: each requirement met or not, where the host
+ * stands against it, and what counts toward it (how to get it, to the owner).
+ */
+function Requirements({ step, owner, t, locale }: { step: TierStep; owner: boolean; t: Translate; locale: string }) {
+  const reqs = step.requirements;
+  const met = reqs.filter((r) => r.met).length;
+  const lang = numberLocale(locale);
+  return (
+    <div className={`pf-reqs pf-reqs--${step.status}`} data-testid="tier-requirements">
+      <div className="pf-reqs__head">
+        <h4 className="pf-reqs__title">
+          {tf(t, owner ? "profile.journey.to_reach" : "profile.journey.takes", { tier: tierName(t, step.key) })}
+        </h4>
+        <span className="pf-reqs__count pf-mono">{tf(t, "profile.journey.reqs_met", { met, total: reqs.length })}</span>
+      </div>
+      <ul className="pf-reqs__list">
+        {reqs.map((r, i) => {
+          const name = requirementText(t, r, locale);
+          const how = requirementHow(t, r, locale, owner);
+          const left = requirementLeft(t, r, locale);
+          const fill = requirementIsCount(r) && r.target > 0 ? Math.max(0, Math.min(1, r.current / r.target)) : null;
+          return (
+            <li
+              key={r.key}
+              className={`pf-req${r.met ? " is-met" : ""}`}
+              data-req={r.key}
+              style={{ "--pf-req-i": i } as CSSProperties}
+            >
+              <span className="pf-req__mark" aria-hidden="true">
+                {r.met ? <Check size={14} strokeWidth={3} /> : null}
+              </span>
+              <div className="pf-req__body">
+                <div className="pf-req__top">
+                  <span className="pf-req__name">{name.charAt(0).toLocaleUpperCase(lang) + name.slice(1)}</span>
+                  <span className="pf-req__now pf-mono">
+                    {tf(t, "profile.journey.req_now", { value: requirementNow(t, r, locale) })}
+                  </span>
+                </div>
+                {fill !== null ? (
+                  <span className="pf-req__bar" aria-hidden="true">
+                    <span style={{ width: `${Math.round(fill * 100)}%` }} />
+                  </span>
+                ) : null}
+                <span className="pf-req__state pf-mono">
+                  {r.met ? t("profile.journey.req_met") : (left ?? t("profile.journey.req_not_yet"))}
+                </span>
+                {how ? <span className="pf-req__how">{how}</span> : null}
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
 export default function JourneySection({ profile, code, owner, children }: {
   profile: PublicProfile;
   code: string;
@@ -217,8 +282,8 @@ export default function JourneySection({ profile, code, owner, children }: {
     else if (status === "current" && step?.since)
       tag = `${tierN} · ${tf(t, owner ? "profile.journey.yours_since" : "profile.journey.held_since", { date: formatDay(step.since, locale) })}`;
     else if (status === "next") {
-      const left = step ? tierDistance(t, step.requirements, locale) : null;
-      tag = left ? `${tierN} · ${tf(t, "profile.journey.away", { left })}` : tierN;
+      const away = step ? tierAway(t, step.requirements, locale) : null;
+      tag = away ? `${tierN} · ${away}` : tierN;
       tagColour = "var(--pf-amber)";
     } else if (status === "ahead") {
       if (tier === "zenith") {
@@ -226,13 +291,17 @@ export default function JourneySection({ profile, code, owner, children }: {
         tagColour = "#ff9ad5";
       } else tagColour = "var(--pf-text-4)";
     }
+    // A tier not reached yet lists its requirements one by one below instead.
+    const open = !!step?.requirements.length && (status === "next" || status === "ahead");
     // Operator is reached on admission; an account with no machine has it next.
     const desc =
       tier === "operator" && status === "next"
         ? t("profile.journey.admit_next")
         : tier === "operator" || !step?.requirements.length
           ? t("profile.journey.admitted")
-          : requirementsSentence(t, step.requirements, locale);
+          : open
+            ? null
+            : requirementsSentence(t, step.requirements, locale);
     detail = (
       <>
         <div className="pf-detail__main">
@@ -255,6 +324,7 @@ export default function JourneySection({ profile, code, owner, children }: {
             locale={locale}
           />
         ) : null}
+        {open && step ? <Requirements step={step} owner={owner} t={t} locale={locale} /> : null}
       </>
     );
   } else if (selected?.badgeKey) {
@@ -383,6 +453,7 @@ export default function JourneySection({ profile, code, owner, children }: {
               s.tier && status === "next" ? "pf-node--next" : "",
               s.tier && status === "ahead" && s.tier !== "zenith" ? "pf-node--locked" : "",
               isNext ? "pf-node--nextbadge" : "",
+              i === 0 ? "pf-node--first" : i === stops.length - 1 ? "pf-node--last" : "",
             ]
               .filter(Boolean)
               .join(" ");
