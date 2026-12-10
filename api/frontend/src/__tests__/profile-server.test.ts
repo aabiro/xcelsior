@@ -72,6 +72,7 @@ function profile(over: Partial<PublicProfile> = {}): PublicProfile {
     badges: [],
     showcase: [],
     ladder: null,
+    road_ahead: null,
     protection: null,
     stars: { count: 12, starred_by_me: false },
     viewer: { signed_in: false, can_message: false, can_star: false, blocked: false },

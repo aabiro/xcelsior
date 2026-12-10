@@ -552,6 +552,12 @@ def card_number(cur: Any, user_id: str, kind: str) -> str | None:
     return f"{n:04d}" if n else None
 
 
+def _road_ahead() -> dict:
+    from ladder import road_ahead
+
+    return road_ahead()
+
+
 def _compose(cur: Any, user: dict, prof: dict | None) -> dict:
     """The viewer-independent profile, with the owner-only figures still in it."""
     tr = _track_record()
@@ -619,6 +625,8 @@ def _compose(cur: Any, user: dict, prof: dict | None) -> dict:
         "badges": badges,
         "showcase": _showcase(cur, uid, earned),
         "ladder": ladder,
+        # What hosting unlocks, for an account that has never had a host admitted.
+        "road_ahead": _road_ahead() if host is None and ladder is None else None,
         "protection": protection,
         "stars": {"count": 0, "starred_by_me": False},
         "viewer": {"signed_in": False, "can_message": False, "can_star": False, "blocked": False},

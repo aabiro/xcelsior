@@ -987,6 +987,90 @@
 .pf-stat--cyan { --pf-stat-g: var(--pf-s-renters); --pf-stat-line: var(--pf-s-renters-line); --pf-stat-q: var(--pf-s-renters-q); }
 .pf-stat__q--muted { color: var(--pf-text-4); }
 
+/* ── traces: where a host's figures go, for an owner with no machine ──── */
+
+.pf-traces {
+  --pf-trace-bg: rgba(255, 255, 255, 0.045);
+  --pf-trace-sheen: rgba(255, 255, 255, 0.22);
+}
+
+.profile-page[data-theme="light"] .pf-traces {
+  --pf-trace-bg: rgba(16, 26, 48, 0.06);
+  --pf-trace-sheen: rgba(255, 255, 255, 0.9);
+}
+
+.pf-stat--trace {
+  border-left-style: dashed;
+}
+
+.pf-stat--trace .pf-stat__k {
+  color: var(--pf-text-4);
+}
+
+.pf-trace {
+  position: relative;
+  display: block;
+  overflow: hidden;
+  background: var(--pf-trace-bg);
+}
+
+/* The numeral's place: as tall as the 46px figure it stands for. */
+.pf-trace--v {
+  width: 62%;
+  height: clamp(30px, 3.4vw, 40px);
+  margin: 3px 0 13px;
+  border-radius: 10px;
+}
+
+.pf-trace--q {
+  width: 46%;
+  height: 8px;
+  margin-top: 9px;
+  border-radius: 4px;
+}
+
+/* A wave of each figure's own colour runs across the tiles in reading order. */
+.pf-trace::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  transform: translateX(-110%);
+  background: linear-gradient(100deg, transparent 15%, var(--pf-trace-sheen) 50%, transparent 85%);
+}
+
+.pf-trace--v::after {
+  background: var(--pf-stat-g);
+  opacity: 0.55;
+  -webkit-mask-image: linear-gradient(100deg, transparent 10%, #000 50%, transparent 90%);
+  mask-image: linear-gradient(100deg, transparent 10%, #000 50%, transparent 90%);
+}
+
+.profile-page.is-motion .pf-trace::after {
+  animation: pf-trace-wave 2.6s cubic-bezier(0.45, 0, 0.2, 1) infinite;
+  animation-delay: calc(var(--i, 0) * 120ms);
+}
+
+.profile-page.is-motion .pf-trace--q::after {
+  animation-delay: calc(var(--i, 0) * 120ms + 90ms);
+}
+
+@keyframes pf-trace-wave {
+  0% { transform: translateX(-110%); }
+  55%, 100% { transform: translateX(110%); }
+}
+
+.pf-traces__say {
+  margin: 26px 0 0;
+  max-width: 520px;
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--pf-text-2);
+}
+
+.pf-traces__go {
+  margin-top: 16px;
+}
+
 /* ── edit studio ──────────────────────────────────────────────────────── */
 
 .pf-panel {

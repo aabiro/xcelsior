@@ -221,6 +221,8 @@ export interface PublicProfile {
   /** Up to three earned badge keys, in the owner's order. */
   showcase: string[];
   ladder: Ladder | null;
+  /** What hosting unlocks, for an account that has never had a host admitted; null otherwise. */
+  road_ahead: { steps: TierStep[] } | null;
   protection: Protection | null;
   stars: { count: number; starred_by_me: boolean };
   viewer: {
