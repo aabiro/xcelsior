@@ -65,6 +65,8 @@ PAYOUT_WEEKDAYS: dict[str, tuple[int, ...]] = {
 COUNTED_JOB_MIN_SECONDS = 600
 #: No single renter may supply more than this share of the counted jobs.
 RENTER_SHARE_CAP_PCT = 25
+#: Success and uptime are measured over this many days.
+RATE_WINDOW_DAYS = 30
 
 
 @dataclass(frozen=True)
@@ -241,7 +243,7 @@ def clean_days(history: Any) -> int:
 
 def _success(history: Any) -> float | None:
     """30-day success; with no job ended in 30 days, the lifetime rate."""
-    pct = history.success_pct(30)
+    pct = history.success_pct(RATE_WINDOW_DAYS)
     return pct if pct is not None else history.success_pct(None)
 
 
@@ -255,7 +257,7 @@ def facts(history: Any) -> dict:
         "days_hosted": len(history.hosted_days(completed_only=True)),
         "counted_jobs": counted_jobs(history),
         "success_pct": _success(history),
-        "uptime_30d_pct": history.uptime_pct(30),
+        "uptime_30d_pct": history.uptime_pct(RATE_WINDOW_DAYS),
         "clean_days": clean_days(history),
         "drops_30d": history.drops_in(30),
         "drops_60d": history.drops_in(60),
@@ -264,7 +266,11 @@ def facts(history: Any) -> dict:
 
 
 def requirements(tier: str, f: dict) -> list[dict]:
-    """``TierRequirement`` rows for one tier against the facts ``f``."""
+    """``TierRequirement`` rows for one tier against the facts ``f``.
+
+    A row also says what counts toward it, from this module's own rules, so the
+    profile can tell a host how to meet it without a second copy of them.
+    """
     c = CRITERIA.get(tier)
     if c is None:
         return []
@@ -281,12 +287,15 @@ def requirements(tier: str, f: dict) -> list[dict]:
             "target": c.counted_jobs,
             "current": f["counted_jobs"],
             "met": f["counted_jobs"] >= c.counted_jobs,
+            "min_minutes": COUNTED_JOB_MIN_SECONDS // 60,
+            "max_renter_pct": RENTER_SHARE_CAP_PCT,
         },
         {
             "key": "success_pct",
             "target": c.success_pct,
             "current": success if success is not None else 0,
             "met": success is not None and success >= c.success_pct,
+            "window_days": RATE_WINDOW_DAYS,
         },
     ]
     if c.uptime_pct is not None:
@@ -297,6 +306,7 @@ def requirements(tier: str, f: dict) -> list[dict]:
                 "target": c.uptime_pct,
                 "current": uptime if uptime is not None else 0,
                 "met": uptime is not None and uptime >= c.uptime_pct,
+                "window_days": RATE_WINDOW_DAYS,
             }
         )
     rows.append(

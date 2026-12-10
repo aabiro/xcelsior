@@ -1496,8 +1496,11 @@ textarea.pf-input {
 
 /* ── journey ──────────────────────────────────────────────────────────── */
 
+/* The road scrolls sideways, and a box that scrolls one way clips the other:
+   the top is padding, not margin, so the name tip over the highest stops and
+   their glow stay inside the box instead of being cut off at its edge. */
 .pf-road-scroll {
-  margin-top: 52px;
+  padding-top: 52px;
   overflow-x: auto;
   overflow-y: visible;
   scroll-snap-type: x proximity;
@@ -1586,6 +1589,19 @@ textarea.pf-input {
   transform: translateY(-3px) scale(1.07);
 }
 
+/* The first and last stops sit near the road's ends: their tip lines up with
+   the stop's outer edge instead of centring past the end of the box. */
+.pf-node--first .pf-tip {
+  left: 0;
+  transform: none;
+}
+
+.pf-node--last .pf-tip {
+  left: auto;
+  right: 0;
+  transform: none;
+}
+
 .pf-node__label {
   position: absolute;
   left: 50%;
@@ -1661,6 +1677,12 @@ textarea.pf-input {
   color: var(--pf-detail-tag, var(--pf-text-4));
 }
 
+/* Light: the tag keeps its tier's or badge's hue, darkened until it reads on
+   the light ground (the tier colours are drawn for the dark one). */
+.profile-page[data-theme="light"] .pf-detail__tag {
+  color: color-mix(in srgb, var(--pf-detail-tag, var(--pf-text-4)) 45%, #101a30);
+}
+
 .pf-detail__name {
   margin: 0;
   font-size: 32px;
@@ -1728,6 +1750,215 @@ textarea.pf-input {
   width: 52px;
   height: 52px;
   box-shadow: 0 10px 24px var(--pf-msh), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+}
+
+/* A tier not reached yet, opened under the tier: its requirements one by one. */
+.profile-page {
+  --pf-reqs-bg: #0c111b;
+  --pf-req-met-mark: #04140d;
+}
+
+.profile-page[data-theme="light"] {
+  --pf-reqs-bg: #ffffff;
+  --pf-req-met-mark: #ffffff;
+}
+
+.pf-reqs {
+  position: relative;
+  flex: 1 1 100%;
+  min-width: 0;
+  padding: 22px 24px 24px;
+  border-radius: 18px;
+  border: 1px solid var(--pf-panel-border);
+  background: var(--pf-reqs-bg);
+  box-shadow: var(--pf-panel-shadow);
+}
+
+/* The notch points up at the tier it opened from. */
+.pf-reqs::before {
+  content: "";
+  position: absolute;
+  top: -7px;
+  left: 46px;
+  width: 12px;
+  height: 12px;
+  border-left: 1px solid var(--pf-panel-border);
+  border-top: 1px solid var(--pf-panel-border);
+  background: var(--pf-reqs-bg);
+  transform: rotate(45deg);
+}
+
+.pf-reqs__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px 16px;
+  margin-bottom: 16px;
+}
+
+.pf-reqs__title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 750;
+  letter-spacing: -0.01em;
+  color: var(--pf-text);
+}
+
+.pf-reqs__count {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--pf-text-4);
+}
+
+.pf-reqs--next .pf-reqs__count {
+  color: var(--pf-amber);
+}
+
+.pf-reqs__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+  gap: 12px;
+}
+
+.pf-req {
+  display: flex;
+  gap: 12px;
+  min-width: 0;
+  padding: 14px 14px 16px;
+  border-radius: 14px;
+  border: 1px solid var(--pf-line-2);
+  background: var(--pf-surface-2);
+}
+
+.pf-req.is-met {
+  border-color: color-mix(in srgb, var(--pf-green) 45%, transparent);
+}
+
+.pf-req__mark {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  margin-top: 1px;
+  border-radius: 50%;
+  border: 2px solid var(--pf-line-3);
+}
+
+.pf-reqs--next .pf-req:not(.is-met) .pf-req__mark {
+  border-color: var(--pf-amber);
+  border-style: dashed;
+}
+
+.pf-req.is-met .pf-req__mark {
+  border-color: transparent;
+  background: var(--pf-green);
+  color: var(--pf-req-met-mark);
+}
+
+.pf-req__body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.pf-req__top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px 10px;
+}
+
+.pf-req__name {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--pf-text);
+}
+
+.pf-req__now {
+  font-size: 11px;
+  white-space: nowrap;
+  color: var(--pf-text-3);
+}
+
+.pf-req__bar {
+  display: block;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--pf-line-2);
+  overflow: hidden;
+}
+
+.pf-req__bar > span {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: linear-gradient(90deg, #fde68a, #ffbf5e);
+}
+
+.pf-req.is-met .pf-req__bar > span {
+  background: var(--pf-green);
+}
+
+.pf-req__state {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--pf-amber);
+}
+
+.pf-reqs--ahead .pf-req:not(.is-met) .pf-req__state {
+  color: var(--pf-text-4);
+}
+
+.pf-req.is-met .pf-req__state {
+  color: var(--pf-green);
+}
+
+.pf-req__how {
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--pf-text-3);
+}
+
+.is-motion .pf-reqs {
+  animation: pf-reqs-open 0.45s cubic-bezier(0.2, 0.75, 0.2, 1) both;
+  transform-origin: 52px 0;
+}
+
+.is-motion .pf-req {
+  animation: pf-req-in 0.4s cubic-bezier(0.2, 0.75, 0.2, 1) both;
+  animation-delay: calc(120ms + var(--pf-req-i, 0) * 70ms);
+}
+
+@keyframes pf-reqs-open {
+  from {
+    opacity: 0;
+    transform: translateY(-10px) scale(0.98);
+  }
+}
+
+@keyframes pf-req-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+@media (max-width: 640px) {
+  .pf-reqs {
+    padding: 18px 14px 16px;
+  }
 }
 
 /* ── footer ───────────────────────────────────────────────────────────── */

@@ -57,6 +57,11 @@ export interface TierRequirement {
   target: number;
   current: number;
   met: boolean;
+  /** counted_jobs: the shortest job that counts, and the most of them one renter may supply (hosts/ladder.py). */
+  min_minutes?: number;
+  max_renter_pct?: number;
+  /** success_pct, uptime_pct: the days they are measured over. */
+  window_days?: number;
 }
 
 export type TierPerk =

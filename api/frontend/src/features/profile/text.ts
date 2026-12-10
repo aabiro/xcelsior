@@ -107,3 +107,59 @@ export function tierDistance(t: Translate, reqs: TierRequirement[], locale: stri
   }
   return tf(t, "profile.journey.reqs_met", { met: reqs.length - unmet.length, total: reqs.length });
 }
+
+/**
+ * A tier not reached yet, as a tag: "5 days away" when only time stands
+ * between, else "1 of 4 met".
+ */
+export function tierAway(t: Translate, reqs: TierRequirement[], locale: string): string | null {
+  const unmet = reqs.filter((r) => !r.met);
+  if (!unmet.length) return null;
+  const timeOnly = unmet.every((r) => r.key === "days_hosted" || r.key === "no_drops_days");
+  const distance = tierDistance(t, reqs, locale);
+  if (!distance) return null;
+  return timeOnly ? tf(t, "profile.journey.away", { left: distance }) : distance;
+}
+
+/** Requirements measured in days or jobs: they have a distance left and a bar. */
+export function requirementIsCount(r: Pick<TierRequirement, "key">): boolean {
+  return r.key === "days_hosted" || r.key === "counted_jobs" || r.key === "no_drops_days";
+}
+
+/** Where the account stands on one requirement: "25 days", "0 jobs", "98.3%". */
+export function requirementNow(t: Translate, r: Pick<TierRequirement, "key" | "current">, locale: string): string {
+  if (r.key === "counted_jobs") return unitText(t, "jobs", r.current, locale);
+  if (r.key === "days_hosted" || r.key === "no_drops_days") return unitText(t, "days", r.current, locale);
+  // Two decimals, so 99.86% short of 99.9% never reads as 99.9%.
+  return pctText(t, r.current, locale, 2);
+}
+
+/** What is still missing on a count requirement: "5 days to go", or null when met. */
+export function requirementLeft(t: Translate, r: TierRequirement, locale: string): string | null {
+  if (r.met || !requirementIsCount(r)) return null;
+  const unit = r.key === "counted_jobs" ? "jobs" : "days";
+  return tf(t, "profile.journey.to_go", { left: unitText(t, unit, Math.max(0, r.target - r.current), locale) });
+}
+
+/**
+ * What counts toward one requirement, in the owner's voice ("how to get it")
+ * or a visitor's. The rules' figures come with the requirement from
+ * hosts/ladder.py; a line whose figure is missing is left out.
+ */
+export function requirementHow(t: Translate, r: TierRequirement, locale: string, owner: boolean): string | null {
+  const voice = owner ? "how" : "what";
+  switch (r.key) {
+    case "counted_jobs":
+      if (r.min_minutes == null || r.max_renter_pct == null) return null;
+      return tf(t, `profile.journey.${voice}.counted_jobs`, {
+        minutes: formatCount(r.min_minutes, locale),
+        pct: pctText(t, r.max_renter_pct, locale, 0),
+      });
+    case "success_pct":
+    case "uptime_pct":
+      if (r.window_days == null) return null;
+      return tf(t, `profile.journey.${voice}.${r.key}`, { days: formatCount(r.window_days, locale) });
+    default:
+      return t(`profile.journey.${voice}.${r.key}`);
+  }
+}
