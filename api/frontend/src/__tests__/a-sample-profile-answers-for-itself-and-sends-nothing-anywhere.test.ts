@@ -34,11 +34,11 @@ function worlds(): SampleWorlds {
       tray: ["g3", "g4"],
       gpus: { g1: gpu("h1", "busy"), g2: gpu("h1", "idle"), g3: gpu("h2", "idle"), g4: gpu("h2", "verify") },
       count: 2,
-      level: 2,
-      perks: [{ key: "two" }],
+      level: 1,
+      perks: [{ key: "one" }],
       host: { online: true, pod_count: 2 },
     },
-    pod_perks: { "0": [], "2": [{ key: "two" }], "4": [{ key: "four" }], "8": [{ key: "eight" }] },
+    pod_perks: { "0": [], "1": [{ key: "one" }], "4": [{ key: "four" }], "8": [{ key: "eight" }] },
     record: { days: [] },
     reviews: {
       count: 6,
@@ -143,12 +143,16 @@ describe("a sample profile's own API", () => {
   it("racks with the pod's own levels and counts only verified GPUs", async () => {
     const three = (await call("/api/profiles/me/rack", { method: "PUT", body: JSON.stringify({ bays: ["g1", "g2", "g3", "g4"] }) })).body;
     expect(three.count).toBe(3);
-    expect(three.level).toBe(2);
+    expect(three.level).toBe(1);
     expect(three.tray).toEqual([]);
     const one = (await call("/api/profiles/me/rack", { method: "PUT", body: JSON.stringify({ bays: ["g1", null, null, null] }) })).body;
     expect(one.count).toBe(1);
-    expect(one.level).toBe(0);
-    expect(one.perks).toEqual([]);
+    expect(one.level).toBe(1);
+    expect(one.perks).toEqual([{ key: "one" }]);
+    const none = (await call("/api/profiles/me/rack", { method: "PUT", body: JSON.stringify({ bays: ["g4", null, null, null] }) })).body;
+    expect(none.count).toBe(0);
+    expect(none.level).toBe(0);
+    expect(none.perks).toEqual([]);
     expect(one.tray).toEqual(["g2", "g3", "g4"]);
   });
 

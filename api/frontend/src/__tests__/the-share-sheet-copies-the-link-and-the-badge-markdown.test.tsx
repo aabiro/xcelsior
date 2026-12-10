@@ -25,16 +25,35 @@ afterEach(() => {
 });
 
 describe("the share sheet", () => {
-  it("offers the profile link and the README snippet that links the live badge to it", async () => {
-    render(<ShareModal profile={{ handle: "kestrel", share: SHARE, is_public: true }} onClose={() => {}} />);
+  it("offers the owner the profile link and the README snippet that links the live badge to it", async () => {
+    render(<ShareModal profile={{ handle: "kestrel", share: SHARE, is_public: true, is_owner: true }} onClose={() => {}} />);
     expect(screen.getByLabelText("Profile link")).toHaveValue("https://xcelsior.ca/@kestrel");
     const snippet = "[![Xcelsior host @kestrel](https://xcelsior.ca/@kestrel/badge.svg)](https://xcelsior.ca/@kestrel)";
     expect(screen.getByTestId("badge-markdown")).toHaveTextContent(snippet);
     fireEvent.click(screen.getByTestId("copy-markdown"));
     await act(async () => {});
     expect(writeText).toHaveBeenCalledWith(snippet);
-    expect(screen.getByTestId("copy-markdown")).toHaveTextContent("Copied");
-    expect(screen.getByTestId("copy-link")).toHaveTextContent("Copy");
+    expect(screen.getByTestId("copy-markdown")).toHaveTextContent(/^Copied$/);
+    expect(screen.getByTestId("copy-link")).toHaveTextContent(/^Copy$/);
+    // Both labels size the button, so "Copied" never changes its width.
+    const sizer = screen.getByTestId("copy-markdown").querySelector(".pf-copy__l")!;
+    expect([sizer.getAttribute("data-a"), sizer.getAttribute("data-b")]).toEqual(["Copy markdown", "Copied"]);
+    expect(screen.getByRole("link", { name: "README badge for @kestrel" })).toHaveAttribute("href", "https://xcelsior.ca/@kestrel");
+  });
+
+  it("opens on the profile's crest, name and tier, and shows a visitor no README badge", () => {
+    render(
+      <ShareModal
+        profile={{ handle: "kestrel", share: SHARE, is_public: true, is_owner: false, display_name: "Kestrel", tier: "veteran" }}
+        onClose={() => {}}
+      />,
+    );
+    const stage = screen.getByTestId("share-stage");
+    expect(stage).toHaveTextContent("Kestrel");
+    expect(stage).toHaveTextContent("Veteran · @kestrel");
+    expect(stage.querySelector(".pf-share-stage__rays")).not.toBeNull();
+    expect(screen.queryByTestId("share-badge")).toBeNull();
+    expect(screen.queryByTestId("badge-markdown")).toBeNull();
   });
 
   it("previews the share card the page published", () => {
@@ -47,7 +66,7 @@ describe("the share sheet", () => {
   });
 
   it("tells the owner a private profile's link works only for them", () => {
-    render(<ShareModal profile={{ handle: "kestrel", share: SHARE, is_public: false }} onClose={() => {}} />);
+    render(<ShareModal profile={{ handle: "kestrel", share: SHARE, is_public: false, is_owner: true }} onClose={() => {}} />);
     expect(screen.getByRole("note")).toHaveTextContent("Your profile is private");
     expect(screen.queryByAltText("README badge for @kestrel")).toBeNull();
   });

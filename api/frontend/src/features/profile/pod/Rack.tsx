@@ -65,7 +65,7 @@ export default function Rack(props: RackProps) {
   const racked = pod.bays.filter((id): id is string => !!id && !!pod.gpus[id]);
   const free = racked.filter((id) => pod.gpus[id].state === "idle").length;
   const online = pod.host.online;
-  // A pod is live, and its lights run, from two verified GPUs racked; below that
+  // A pod is live, and its lights run, from one verified GPU racked; with none
   // the rack is drawn on standby under a light veil that says what it needs.
   const live = pod.count >= POD_LEVELS[0];
   const standby = online && !live;
@@ -207,7 +207,7 @@ export default function Rack(props: RackProps) {
             <span className="pf-rk__veil-card">
               <span className="pf-rk__veil-k pf-mono">{t("profile.pod.standby_kicker")}</span>
               <span className="pf-rk__veil-t">
-                {t(isOwner ? (pod.count === 0 ? "profile.pod.standby_owner_0" : "profile.pod.standby_owner_1") : "profile.pod.standby_visitor")}
+                {t(isOwner ? "profile.pod.standby_owner_0" : "profile.pod.standby_visitor")}
               </span>
             </span>
           </div>
@@ -240,6 +240,10 @@ function EmptyBay(props: RackProps & { bay: number }) {
         data-testid={`bay-${bay}-open`}
         onClick={() => props.onMenu(open ? -1 : bay)}
       >
+        {/* The card that would fit here, faint: a bay waiting to be filled. */}
+        <span className="pf-bay__ghost" aria-hidden="true">
+          <GpuFans state="off" uid={props.uid} />
+        </span>
         {isOwner ? (
           <span className="pf-bay__plus" aria-hidden="true">
             <Plus size={14} strokeWidth={2.4} />

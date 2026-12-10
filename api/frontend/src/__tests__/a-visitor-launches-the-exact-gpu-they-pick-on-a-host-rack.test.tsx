@@ -61,8 +61,8 @@ function makePod(bays: (string | null)[], gpus: PodGpu[], tray: string[] = []): 
     tray,
     gpus: Object.fromEntries(gpus.map((g) => [g.gpu_device_id, g])),
     count,
-    level: count >= 8 ? 8 : count >= 4 ? 4 : count >= 2 ? 2 : 0,
-    perks: (["pod_tag", "sweeps_first", "holo_frame"] as const).slice(0, count >= 8 ? 3 : count >= 4 ? 2 : count >= 2 ? 1 : 0),
+    level: count >= 8 ? 8 : count >= 4 ? 4 : count >= 1 ? 1 : 0,
+    perks: (["pod_tag", "sweeps_first", "holo_frame"] as const).slice(0, count >= 8 ? 3 : count >= 4 ? 2 : count >= 1 ? 1 : 0),
     host: { online: true, last_report_at: null, hold: false, free_gpus: 1, pod_count: count },
   };
 }
@@ -281,17 +281,17 @@ describe("the owner arranges their own rack", () => {
     expect(toast.error).toHaveBeenCalledWith("The rack did not save, so it is back as it was.");
   });
 
-  it("racks a tray card from the + menu on an empty bay, and greets the pod going live", async () => {
-    api.pod.mockResolvedValue(makePod(["a", null, null, null], [gpu("a"), gpu("t")], ["t"]));
-    api.setRack.mockResolvedValue(makePod(["a", "t", null, null], [gpu("a"), gpu("t")]));
+  it("racks a tray card from the + menu on an empty bay, and greets the pod going live at its first GPU", async () => {
+    api.pod.mockResolvedValue(makePod([null, null, null, null], [gpu("t")], ["t"]));
+    api.setRack.mockResolvedValue(makePod(["t", null, null, null], [gpu("t")]));
     render(<PodSection profile={owner()} />);
-    fireEvent.click(await screen.findByTestId("bay-1-open"));
-    const menu = screen.getByRole("menu", { name: "Put in bay 2" });
+    fireEvent.click(await screen.findByTestId("bay-0-open"));
+    const menu = screen.getByRole("menu", { name: "Put in bay 1" });
     fireEvent.click(within(menu).getByRole("menuitem", { name: /RTX T/ }));
 
-    expect(api.setRack).toHaveBeenCalledWith(["a", "t", null, null]);
+    expect(api.setRack).toHaveBeenCalledWith(["t", null, null, null]);
     expect(await screen.findByTestId("level-toast")).toHaveTextContent("Your pod is live");
-    expect(screen.getByTestId("pod-count")).toHaveTextContent("2 GPUs");
+    expect(screen.getByTestId("pod-count")).toHaveTextContent(/^1 GPU$/);
   });
 
   it("pauses a free card at once and keeps it paused when the server agrees", async () => {

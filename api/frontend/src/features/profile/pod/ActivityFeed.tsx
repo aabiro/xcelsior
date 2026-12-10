@@ -3,7 +3,9 @@
 /**
  * The Activity tab: what every card did, newest first, or one card's history
  * when one is selected. Rentals are a time and a length; nothing names a job,
- * an image or a renter. The owner also sees their own rack moves.
+ * an image or a renter. The owner also sees their own rack moves. Only the
+ * latest few show, with no "show more": it is what just happened (owner,
+ * 2026-12-10).
  */
 import { useEffect, useState } from "react";
 import { profileApi, type ActivityItem, type Pod } from "@/lib/profile-api";
@@ -33,7 +35,6 @@ export default function ActivityFeed({ pod, handle, t, locale, now, isOwner, sel
     items: null,
     failed: false,
   });
-  const [all, setAll] = useState(false);
   const [retry, setRetry] = useState(0);
 
   useEffect(() => {
@@ -56,7 +57,7 @@ export default function ActivityFeed({ pod, handle, t, locale, now, isOwner, sel
   const items = feed.key === key ? feed.items : null;
   const failed = feed.key === key && feed.failed;
   const selected = sel ? pod.gpus[sel] : undefined;
-  const shown = items ? (all ? items : items.slice(0, SHOWN)) : [];
+  const shown = items ? items.slice(0, SHOWN) : [];
 
   const where = (item: ActivityItem): string => {
     if (!item.gpu_device_id) return isOwner ? t("profile.pod.your_pod") : tf(t, "profile.pod.their_pod", { handle });
@@ -105,11 +106,6 @@ export default function ActivityFeed({ pod, handle, t, locale, now, isOwner, sel
           ))}
         </ol>
       )}
-      {items && items.length > SHOWN && !all ? (
-        <button type="button" className="pf-chipbtn pf-mono" onClick={() => setAll(true)}>
-          {t("profile.pod.show_more")}
-        </button>
-      ) : null}
       <div className="pf-act__foot pf-mono">{t(isOwner ? "profile.pod.activity_foot_owner" : "profile.pod.activity_foot")}</div>
     </div>
   );

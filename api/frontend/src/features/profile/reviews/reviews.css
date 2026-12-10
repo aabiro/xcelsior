@@ -103,7 +103,12 @@
   color: var(--pg-text-3);
 }
 
-/* the regulars facepile */
+/* who rented here: a facepile that opens into everyone */
+.pgx-renters {
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+}
 .pgx-pile {
   display: flex;
   align-items: center;
@@ -119,6 +124,7 @@
   outline-offset: 3px;
 }
 .pgx-pile .pgx-avatar {
+  position: relative;
   width: 48px;
   height: 48px;
   font-size: 13px;
@@ -131,57 +137,21 @@
 .pgx-pile .pgx-pile-more {
   color: var(--pg-text);
   background: var(--pg-chip-dark);
-}
-
-/* what ran here */
-.pgx-ran {
-  display: flex;
-  flex-direction: column;
-  gap: 11px;
-}
-.pgx-ran-row {
-  display: grid;
-  grid-template-columns: 168px minmax(0, 1fr) 52px;
-  align-items: center;
-  gap: 14px;
-}
-.pgx-ran-k {
-  font-size: 10.5px;
-  letter-spacing: 0.12em;
-  color: var(--pg-text-3);
-  text-transform: uppercase;
-}
-.pgx-ran-bar {
-  display: block;
-  height: 6px;
-  border-radius: 3px;
-  background: var(--pg-track);
-  overflow: hidden;
-}
-.pgx-ran-bar span {
-  display: block;
-  height: 100%;
-  border-radius: 3px;
-  background: linear-gradient(100deg, #9b6dff, #38dbff);
-  box-shadow: 0 0 12px rgba(56, 219, 255, 0.4);
-  transform-origin: left;
-}
-.pgx-ran.is-seen .pgx-ran-bar span {
-  animation: pgx-grow 1.4s cubic-bezier(0.2, 0.75, 0.2, 1) 0.2s both;
-}
-.pgx-ran.is-armed:not(.is-seen) .pgx-ran-bar span {
-  transform: scaleX(0);
-}
-.pgx-ran-v {
-  font-size: 15px;
   font-weight: 800;
-  text-align: right;
 }
-.pgx-ran-foot {
-  font-size: 9.5px;
-  letter-spacing: 0.12em;
-  color: var(--pg-muted);
-  text-transform: uppercase;
+/* A renter with no public profile: a circle, no face, no name. */
+.pgx-pile .pgx-pile-faceless {
+  color: var(--pg-text-4);
+  background: var(--pg-surface);
+}
+.pgx-pile:hover .pgx-avatar:nth-child(2) {
+  transition-delay: 0.03s;
+}
+.pgx-pile:hover .pgx-avatar:nth-child(3) {
+  transition-delay: 0.06s;
+}
+.pgx-pile:hover .pgx-avatar:nth-child(n + 4) {
+  transition-delay: 0.09s;
 }
 
 /* the write form */
@@ -422,10 +392,52 @@ a.pgx-review-name:hover {
   font-size: 14.5px;
   line-height: 1.5;
 }
-/* No reviews yet: a review-shaped placeholder, so the section keeps its shape. */
+/* No reviews yet: an empty board that says who can post. */
+.pgx-board-empty {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 18px 20px;
+  border-radius: 18px;
+  border: 1px solid var(--pg-line);
+  background: var(--pg-surface);
+}
+.pgx-board-empty__icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  color: var(--pg-text-3);
+  border: 1px solid var(--pg-line);
+}
+.pgx-board-empty__t {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  font-size: 14.5px;
+  line-height: 1.5;
+  color: var(--pg-text-3);
+}
+.pgx-board-empty__t strong {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--pg-text);
+}
+/* The tour's sample review: what a review will look like. Only while the tour runs. */
 .pgx-review-ghost {
+  display: none;
   background: transparent;
   border: 1px dashed var(--pg-edge);
+}
+html[data-profile-tour] .pgx-review-ghost {
+  display: block;
+}
+html[data-profile-tour] .pgx-board-empty {
+  display: none;
 }
 .pgx-ghost-avatar {
   width: 36px;
@@ -555,14 +567,6 @@ a.pgx-reg:hover {
   }
   .pgx-rv-none {
     font-size: 36px;
-  }
-  .pgx-ran-row {
-    grid-template-columns: minmax(0, 1fr) 52px;
-    gap: 6px 14px;
-  }
-  .pgx-ran-bar {
-    grid-column: 1 / -1;
-    grid-row: 2;
   }
   .pgx-modal-overlay {
     align-items: flex-end;

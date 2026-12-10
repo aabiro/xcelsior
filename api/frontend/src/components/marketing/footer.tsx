@@ -5,6 +5,9 @@ import { SITE_ASSETS } from "@/lib/brand-assets";
 import { useLocale } from "@/lib/locale";
 import { openCookiePreferences } from "@/lib/cookie-consent";
 
+/** The year on the legal line, here and under a profile in the app (features/profile/ProfilePage.tsx). */
+export const COPYRIGHT_YEAR = 2026;
+
 const footerColumns = [
   {
     head: "footer.product",
@@ -93,7 +96,7 @@ export function Footer() {
           </div>
 
           <div className="site-footer-bottom">
-            <span>{t("footer.copyright", { year: 2026 })}</span>
+            <span>{t("footer.copyright", { year: COPYRIGHT_YEAR })}</span>
             <span>{t("footer.canada")}</span>
           </div>
         </div>

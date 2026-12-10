@@ -241,7 +241,7 @@ describe("moving through the tour", () => {
       "Your pod",
       "Rack your GPUs",
       "Grow the pod",
-      "Your GPUs",
+      "Your hardware",
       "Your record",
       "Reviews",
       "Share it",
@@ -259,7 +259,7 @@ describe("moving through the tour", () => {
     await readPod();
     settle();
     for (let i = 0; i < 3; i++) fireEvent.click(button(/Next/));
-    expect(screen.getByText("Your GPUs in one rack. It shows Not live until two verified GPUs are racked.")).toBeInTheDocument();
+    expect(screen.getByText("Your GPUs in one rack. It goes live as soon as a verified GPU is racked.")).toBeInTheDocument();
     fireEvent.click(button(/Next/));
     expect(screen.getByText(/Drag a GPU from this tray into an empty bay/)).toBeInTheDocument();
   }, PAGE_WALK_MS);

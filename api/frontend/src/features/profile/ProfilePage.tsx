@@ -10,15 +10,14 @@
  * The owner sees it as themselves (with Edit profile) or as a visitor would.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
-import Link from "next/link";
-import { Lock } from "lucide-react";
+import { Lock, Share2 } from "lucide-react";
 import { useLocale } from "@/lib/locale";
 import { useTheme } from "@/lib/theme";
 import type { PublicProfile } from "@/lib/profile-api";
 import ProfileHero from "@/features/profile/ProfileHero";
 import AboutSection, { BadgeStrip } from "@/features/profile/AboutSection";
 import JourneySection from "@/features/profile/JourneySection";
-import ShareModal, { CopyButton } from "@/features/profile/ShareModal";
+import ShareModal from "@/features/profile/ShareModal";
 import UnlockOverlay from "@/features/profile/UnlockOverlay";
 import { RecordSection, useProfileRecord } from "@/features/profile/record";
 import { ProtectionSection } from "@/features/profile/protection";
@@ -30,13 +29,12 @@ import GpusSection from "@/features/profile/gpus/GpusSection";
 import { ProfileTour, TourButton } from "@/features/profile/tour";
 import MessageComposer from "@/features/messages/MessageComposer";
 import { BACKDROPS } from "@/features/profile/badge-catalog";
-import { badgeImageSrc, badgeMarkdown } from "@/features/profile/format";
 import { useInView, useMounted, useReducedMotion } from "@/features/profile/motion";
 import { tf, type Translate } from "@/features/profile/text";
+import { useProfileInApp } from "@/features/profile/chrome";
+import { COPYRIGHT_YEAR } from "@/components/marketing/footer";
 import "./profile.css";
 
-const HOSTING_PATH = "/dashboard/hosting";
-const CHECKS_URL = "https://docs.xcelsior.ca/hosts#admission-gating";
 const NO_MONTHS: { month: string; hours: number }[] = [];
 /** The partner board's backdrop: a facility's full spectrum under a vignette (Partner.dc.html). */
 const PARTNER_BACKDROP =
@@ -136,53 +134,19 @@ function useParallax(
   }, [motion, backdrop, glow1, glow2]);
 }
 
-function Footer({ profile, owner, t }: { profile: PublicProfile; owner: boolean; t: Translate }) {
-  const [copied, setCopied] = useState(false);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => () => {
-    if (timer.current) clearTimeout(timer.current);
-  }, []);
-  if (owner) {
-    const markdown = badgeMarkdown(profile);
-    return (
-      <footer className="pf-foot-you">
-        <span className="pf-foot-you__label pf-mono">{t("profile.footer.readme")}</span>
-        {profile.is_public ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img src={badgeImageSrc(profile)} alt={tf(t, "profile.share.badge_alt", { handle: profile.handle })} />
-        ) : null}
-        <CopyButton
-          copied={copied}
-          label={t("profile.share.copy_markdown")}
-          testId="footer-copy-markdown"
-          onCopy={async () => {
-            try {
-              await navigator.clipboard.writeText(markdown);
-              setCopied(true);
-              if (timer.current) clearTimeout(timer.current);
-              timer.current = setTimeout(() => setCopied(false), 2000);
-            } catch {
-              setCopied(false);
-            }
-          }}
-        />
-      </footer>
-    );
-  }
+/**
+ * The page's end: share it once more, and the legal line when the app's chrome
+ * has no site footer to carry it. Plain on purpose (owner, 2026-12-10).
+ */
+function Footer({ onShare, t }: { onShare: () => void; t: Translate }) {
+  const inApp = useProfileInApp();
   return (
-    <footer className="pf-foot-visit">
-      <span className="pf-foot-visit__glow" aria-hidden="true" />
-      <h2>
-        {t("profile.footer.host_on")} <span className="pf-gt pf-clip">Xcelsior.</span>
-      </h2>
-      <div className="pf-foot-visit__actions">
-        <Link href={HOSTING_PATH} className="pf-btn pf-btn--pri">
-          {t("profile.footer.start")}
-        </Link>
-        <a href={CHECKS_URL} className="pf-btn pf-btn--sec" rel="noopener noreferrer">
-          {t("profile.footer.checks")}
-        </a>
-      </div>
+    <footer className="pf-foot" data-testid="profile-footer">
+      <button type="button" className="pf-btn pf-btn--sec" onClick={onShare} data-testid="footer-share">
+        <Share2 size={16} aria-hidden="true" />
+        {t("profile.footer.share")}
+      </button>
+      {inApp ? <p className="pf-foot__legal">{tf(t, "footer.copyright", { year: COPYRIGHT_YEAR })}</p> : null}
     </footer>
   );
 }
@@ -212,6 +176,7 @@ export default function ProfilePage({ initial }: { initial: PublicProfile }) {
   useParallax(motion, backdropLayer, glowLayer1, glowLayer2);
   const openShare = useCallback(() => setSharing(true), []);
   const closeShare = useCallback(() => setSharing(false), []);
+  const saveAbout = useCallback((about: string) => setProfile((p) => ({ ...p, about })), []);
   const backdrop = BACKDROPS[profile.backdrop] ?? BACKDROPS.grid;
   const backdropBg = partner ? PARTNER_BACKDROP : backdrop.bg;
   // A host's rack is on the page; the hero's Launch hands over to it (the pod section takes the event).
@@ -274,7 +239,7 @@ export default function ProfilePage({ initial }: { initial: PublicProfile }) {
           {profile.host ? <WithMonths handle={profile.handle}>{hero}</WithMonths> : hero(NO_MONTHS)}
 
           <Reveal motion={motion}>
-            <AboutSection profile={shown} code={code("about")} owner={owner} />
+            <AboutSection profile={shown} code={code("about")} owner={owner} onAboutSaved={saveAbout} />
           </Reveal>
 
           {has("journey") ? (
@@ -311,12 +276,12 @@ export default function ProfilePage({ initial }: { initial: PublicProfile }) {
           {has("reviews") ? <ReviewsSection profile={shown} code={code("reviews")} /> : null}
 
           <Reveal motion={motion}>
-            <Footer profile={shown} owner={owner} t={t} />
+            <Footer onShare={openShare} t={t} />
           </Reveal>
         </div>
       )}
 
-      {sharing ? <ShareModal profile={profile} onClose={closeShare} /> : null}
+      {sharing ? <ShareModal profile={shown} onClose={closeShare} /> : null}
       <UnlockOverlay profile={profile} owner={owner} onShare={openShare} />
       {/* The owner's first-visit tour; never for a visitor, in the visitor preview, or on a partner's page. */}
       {isOwner && !partner ? <ProfileTour handle={profile.handle} host={!!profile.host} enabled={owner} /> : null}

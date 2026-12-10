@@ -280,7 +280,8 @@ export interface Pod {
   tray: string[];
   gpus: Record<string, PodGpu>;
   count: number;
-  level: 0 | 2 | 4 | 8;
+  /** 0 until a verified GPU is racked; then 1, 4 or 8 (hosts/pod.py POD_LEVELS). */
+  level: 0 | 1 | 4 | 8;
   /** The perks the pod's level holds, lowest level first. */
   perks: PodPerk[];
   host: HostStatus;
@@ -395,12 +396,14 @@ export interface ReviewsPage {
   eligibility: ReviewEligibility | null;
 }
 
+/** Who rented here: everyone with a public profile is named, the rest only counted. */
 export interface Regulars {
   renters: number;
+  /** Renters who came back for another job. */
   returning: number;
-  /** Returning renters with a public handle, most runs first. */
+  /** Renters with a public handle, most runs first. */
   people: { handle: string; display_name: string; avatar_url: string | null; runs: number; since: string }[];
-  /** Returning renters without a public profile, counted but not named. */
+  /** Renters without a public profile, counted but not named. */
   others: number;
 }
 

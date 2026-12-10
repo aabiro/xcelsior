@@ -56,7 +56,7 @@ export default function PodSection({ profile }: { profile: PublicProfile }) {
 export { PodSection };
 
 function levelName(t: Translate, level: PodLevel): string {
-  return level === 2 ? t("profile.pod.level_name_2") : tf(t, "profile.pod.level_name", { n: level });
+  return level === POD_LEVELS[0] ? t("profile.pod.level_name_1") : tf(t, "profile.pod.level_name", { n: level });
 }
 
 function PodView({ profile }: { profile: PublicProfile }) {
@@ -333,7 +333,7 @@ function PodView({ profile }: { profile: PublicProfile }) {
       : isOwner
         ? t("profile.pod.kicker_owner")
         : tf(t, "profile.pod.kicker", { name: profile.display_name || handle });
-  // The kicker's light runs only for a live pod: online, with two verified GPUs racked.
+  // The kicker's light runs only for a live pod: online, with a verified GPU racked.
   const liveOn = !!pod?.host.online && pod.count >= POD_LEVELS[0];
 
   return (
@@ -509,11 +509,11 @@ function PodTab(props: PodTabProps) {
   const { pod, profile, t, locale, now, sel, drag } = props;
   const isOwner = profile.is_owner;
   const count = pod.count;
-  const live = count >= 2;
+  const live = count >= POD_LEVELS[0];
   const next = nextLevel(count);
   const legend = legendCounts(pod);
   const sub = isOwner
-    ? t(live ? "profile.pod.sub_owner" : count === 0 ? "profile.pod.sub_owner_empty" : "profile.pod.sub_owner_start")
+    ? t(live ? "profile.pod.sub_owner" : "profile.pod.sub_owner_empty")
     : tf(t, "profile.pod.sub", { name: profile.display_name || profile.handle });
   const toGo = POD_LEVELS[0] - count;
   const selected = sel ? pod.gpus[sel] : undefined;
@@ -527,7 +527,9 @@ function PodTab(props: PodTabProps) {
           </h3>
           <span className={`pf-podv__count pf-mono${live ? " is-on" : ""}`} data-testid="pod-count">
             {live
-              ? tf(t, "profile.pod.count", { n: count })
+              ? count === 1
+                ? t("profile.pod.count_one")
+                : tf(t, "profile.pod.count", { n: count })
               : toGo === 1
                 ? t("profile.pod.count_short_one")
                 : tf(t, "profile.pod.count_short", { n: toGo })}

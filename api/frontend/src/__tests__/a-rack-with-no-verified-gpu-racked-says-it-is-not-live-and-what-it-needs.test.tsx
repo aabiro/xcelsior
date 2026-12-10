@@ -7,8 +7,10 @@ import { translate } from "./_profile-sections";
 /**
  * 2026-12-09: the owner's rack showed four empty bays, "0 of 2 racked", and
  * the header's green lights blinking "Live", as if the pod were working. A
- * pod is live from two verified GPUs racked. Below that the rack says it is
+ * pod was live from two verified GPUs racked. Below that the rack says it is
  * not live, its lights hold still, and a light veil says what it needs.
+ * 2026-12-10: the owner dropped the two-GPU hurdle; one verified GPU racked
+ * makes a pod live.
  */
 
 function gpu(id: string): PodGpu {
@@ -40,8 +42,8 @@ function pod(racked: number, online = true): Pod {
     tray: ids.slice(racked),
     gpus: Object.fromEntries(ids.map((id) => [id, gpu(id)])),
     count: racked,
-    level: racked >= 2 ? 2 : 0,
-    perks: racked >= 2 ? ["pod_tag"] : [],
+    level: racked >= 1 ? 1 : 0,
+    perks: racked >= 1 ? ["pod_tag"] : [],
     host: { online, last_report_at: null, hold: false, free_gpus: racked, pod_count: racked },
   };
 }
@@ -72,27 +74,22 @@ function renderRack(p: Pod, isOwner = true) {
   );
 }
 
-describe("a rack short of two verified GPUs", () => {
+describe("a rack with no verified GPU racked", () => {
   it("says it is not live, with its lights still, when nothing is racked", () => {
     renderRack(pod(0));
     const live = screen.getByTestId("rack-live");
     expect(live).toHaveTextContent("Not live");
     expect(live.querySelectorAll(".pf-blink")).toHaveLength(0);
-    expect(screen.getByTestId("rack-standby")).toHaveTextContent("Rack two verified GPUs and your pod goes live.");
-  });
-
-  it("asks the owner for one more once one is racked", () => {
-    renderRack(pod(1));
-    expect(screen.getByTestId("rack-standby")).toHaveTextContent("One more verified GPU and your pod goes live.");
+    expect(screen.getByTestId("rack-standby")).toHaveTextContent("Rack a verified GPU and your pod goes live.");
   });
 
   it("tells a visitor what makes a pod live", () => {
-    renderRack(pod(1), false);
-    expect(screen.getByTestId("rack-standby")).toHaveTextContent("A pod goes live once two verified GPUs are racked.");
+    renderRack(pod(0), false);
+    expect(screen.getByTestId("rack-standby")).toHaveTextContent("A pod goes live once a verified GPU is racked.");
   });
 
-  it("goes live, lights running and no veil, at two", () => {
-    renderRack(pod(2));
+  it("goes live, lights running and no veil, at one", () => {
+    renderRack(pod(1));
     const live = screen.getByTestId("rack-live");
     expect(live).toHaveTextContent("Live");
     expect(within(live).queryByText("Not live")).toBeNull();

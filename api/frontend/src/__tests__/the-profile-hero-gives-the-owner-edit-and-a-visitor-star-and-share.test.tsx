@@ -74,9 +74,12 @@ describe("the owner edits; a visitor stars and shares", () => {
     expect(screen.queryByTestId("star")).toBeNull();
     fireEvent.click(screen.getByTestId("edit"));
     expect(screen.getByRole("group", { name: "Make it yours" })).toBeInTheDocument();
-    expect(screen.getByTestId("edit")).toHaveTextContent("Done");
+    // Edit stays Edit; the studio closes from its own Done, bottom right (owner, 2026-12-10).
+    expect(screen.getByTestId("edit")).toHaveTextContent("Edit profile");
     await act(async () => {});
     expect(api.me).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByTestId("studio-done"));
+    expect(screen.queryByRole("group", { name: "Make it yours" })).toBeNull();
   });
 
   it("gives a visitor Star and Share, and no Edit profile", () => {
@@ -129,13 +132,19 @@ describe("the owner edits; a visitor stars and shares", () => {
     expect(screen.queryByRole("button", { name: "composer for tester" })).toBeNull();
   });
 
-  it("shows the owner the visitor's buttons in the preview, doing nothing and with no tooltip on them", () => {
-    hero(makeProfile({ is_owner: false }), { preview: true, composer: true });
+  it("shows the owner the visitor's buttons in the preview: the star answers a click, and nothing is saved", () => {
+    hero(makeProfile({ is_owner: false, stars: { count: 4, starred_by_me: false } }), { preview: true, composer: true });
     const star = screen.getByTestId("star");
-    expect(star).toHaveAttribute("aria-disabled", "true");
+    expect(star).not.toHaveAttribute("aria-disabled");
     expect(screen.queryAllByRole("tooltip").filter((tip) => tip.closest(".pf-actions"))).toHaveLength(0);
     fireEvent.click(star);
+    expect(star).toHaveAttribute("aria-pressed", "true");
+    expect(star).toHaveTextContent("5");
+    fireEvent.click(star);
+    expect(star).toHaveAttribute("aria-pressed", "false");
+    expect(star).toHaveTextContent("4");
     expect(api.star).not.toHaveBeenCalled();
+    expect(api.unstar).not.toHaveBeenCalled();
     expect(screen.queryByTestId("edit")).toBeNull();
   });
 });

@@ -17,7 +17,6 @@ import {
   Share2,
   ShieldAlert,
   ShieldCheck,
-  Smile,
   Star,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -31,6 +30,7 @@ import BadgeArt from "@/features/profile/BadgeArt";
 import RankArt from "@/features/profile/RankArt";
 import EditStudio from "@/features/profile/EditStudio";
 import { GithubIcon } from "@/features/profile/GithubIcon";
+import { HuggingFaceIcon } from "@/features/profile/HuggingFaceIcon";
 import { usePlace } from "@/features/profile/AboutSection";
 import {
   BACKDROPS,
@@ -51,12 +51,16 @@ import {
 } from "@/features/profile/format";
 import { useMounted, useNow, useProgress, useReducedMotion } from "@/features/profile/motion";
 import { agoText, badgeTitle, pctText, tf, tierName, type Translate } from "@/features/profile/text";
+import { POD_LEVELS } from "@/features/profile/pod/rack";
 
 /** The X mark from the official lockup, cropped to the glyph so it fills its box. */
 const X_MARK_D =
   "M56.5,54 L92.5,54 L122.9,102 L168.5,54 L204.5,54 L138,120 L183.6,186 L147.6,186 L117.2,138 L71.6,186 L35.5,186 L102,120 Z";
 
-const LINK_ICON: Record<LinkKey, typeof Globe> = { github: GithubIcon, huggingface: Smile, website: Globe };
+const LINK_ICON: Record<LinkKey, typeof Globe> = { github: GithubIcon, huggingface: HuggingFaceIcon, website: Globe };
+
+/** Where a host finishes payout setup, which is what verifies who they are (Stripe's identity check). */
+const VERIFY_PATH = "/dashboard/earnings";
 
 export interface ProfileHeroProps {
   profile: PublicProfile;
@@ -90,7 +94,7 @@ function ProfileCard({ profile, months, t, locale }: { profile: PublicProfile; m
     (key) => badgeVisual(key) && profile.badges.some((b) => b.key === key && b.status === "earned"),
   );
   const host = profile.host;
-  const pod = host && host.pod_count >= 2;
+  const pod = host && host.pod_count >= POD_LEVELS[0];
   const gpus = host ? (pod ? host.pod_count : profile.facts.gpus_verified) : 0;
   const name = profile.display_name || profile.handle;
 
@@ -375,9 +379,13 @@ export default function ProfileHero({
   const [popped, setPopped] = useState(0);
   const [starBusy, setStarBusy] = useState(false);
   const [lastHandle, setLastHandle] = useState(profile.handle);
-  if (lastHandle !== profile.handle) {
+  const [lastPreview, setLastPreview] = useState(preview);
+  if (lastHandle !== profile.handle || lastPreview !== preview) {
+    // A new profile, or the owner leaving the visitor preview: a star pressed there was never saved.
     setLastHandle(profile.handle);
+    setLastPreview(preview);
     setStars(profile.stars);
+    setPopped(0);
   }
 
   const host = profile.host;
@@ -385,9 +393,11 @@ export default function ProfileHero({
   const viewer = profile.viewer;
   const place = usePlace(profile.facts.location, viewer.signed_in, locale);
 
-  // presence
+  // presence: "Show when I'm online" off hides the line, the machine's too (owner, 2026-12-10)
   let presence: { cls: string; text: string; pulse: boolean; tip?: string } | null = null;
-  if (host) {
+  if (profile.presence.state === "hidden") {
+    presence = null;
+  } else if (host) {
     if (host.online) {
       presence = host.hold
         ? { cls: "hold", pulse: true, text: `${t("profile.presence.online")} · ${t("profile.presence.no_new_jobs")}`, tip: t("profile.presence.hold_tip") }
@@ -445,7 +455,14 @@ export default function ProfileHero({
   const titleText = profile.title?.source === "badge" ? badgeTitle(t, profile.title.key) : null;
 
   const toggleStar = async () => {
-    if (preview || starBusy) return;
+    if (starBusy) return;
+    if (preview) {
+      // The owner's "As a visitor" view: the star answers as it would for a visitor, saved nowhere.
+      const next = { count: stars.count + (stars.starred_by_me ? -1 : 1), starred_by_me: !stars.starred_by_me };
+      setStars(next);
+      if (next.starred_by_me) setPopped((n) => n + 1);
+      return;
+    }
     if (!viewer.signed_in) {
       router.push(`/login?redirect=${encodeURIComponent(profilePath(profile.handle))}`);
       return;
@@ -467,7 +484,7 @@ export default function ProfileHero({
     }
   };
 
-  const starDisabled = preview || (viewer.signed_in && !viewer.can_star);
+  const starDisabled = !preview && viewer.signed_in && !viewer.can_star;
   // The owner's "As a visitor" preview shows the buttons as a visitor sees
   // them, without a tooltip on each saying so (owner, 2026-12-09).
   const starTip = preview ? null : viewer.blocked ? t("profile.action.blocked_tip") : t("profile.action.star_tip");
@@ -480,7 +497,7 @@ export default function ProfileHero({
         <ProfileCard profile={profile} months={months} t={t} locale={locale} />
 
         <div className="pf-who">
-          {profile.tier || shield || (host && host.pod_count >= 2) ? (
+          {profile.tier || shield || (host && host.pod_count >= POD_LEVELS[0]) ? (
             <div className="pf-tierline">
               {profile.tier ? (
                 <>
@@ -489,7 +506,7 @@ export default function ProfileHero({
                 </>
               ) : null}
               {titleText ? <span className="pf-tierline__title pf-mono">· {titleText}</span> : null}
-              {host && host.pod_count >= 2 ? (
+              {host && host.pod_count >= POD_LEVELS[0] ? (
                 podOnPage ? (
                   <a href="#pod" className="pf-podtag pf-tipw pf-mono">
                     <Server size={13} strokeWidth={2.2} aria-hidden="true" />
@@ -536,8 +553,22 @@ export default function ProfileHero({
                   {t(host ? "profile.seal.host" : "profile.seal.member")} · {t(host ? "profile.seal.tip_host" : "profile.seal.tip_member")}
                 </span>
               </span>
+            ) : owner && host ? (
+              // The owner sees where the seal goes and what earns it; visitors see nothing.
+              <Link href={VERIFY_PATH} className="pf-seal pf-seal--off pf-tipw" data-testid="seal-off">
+                <svg width="42" height="42" viewBox="-1 -1 26 26" role="img" aria-label={t("profile.seal.off")}>
+                  <path d={SEAL_D} fill="none" stroke="currentColor" strokeWidth={1.4} strokeDasharray="2.2 2" />
+                  <path d="M7.6 12.3l3 3 5.8-6.2" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+                <span className="pf-tip pf-tip--wrap" role="tooltip">
+                  {t("profile.seal.off_tip")}
+                </span>
+              </Link>
             ) : null}
           </div>
+          <p className="pf-handle pf-mono" data-testid="handle">
+            @{profile.handle}
+          </p>
 
           <div className="pf-meta pf-mono">
             {presence ? (
@@ -558,9 +589,9 @@ export default function ProfileHero({
               {links.map((l) => {
                 const Icon = LINK_ICON[l.key];
                 return (
-                  <a key={l.key} href={l.href} className="pf-lnk pf-mono" rel="noopener noreferrer nofollow me" target="_blank">
-                    <Icon size={15} aria-hidden="true" />
-                    {l.text}
+                  <a key={l.key} href={l.href} className="pf-lnk" rel="noopener noreferrer nofollow me" target="_blank">
+                    <Icon size={16} strokeWidth={1.8} aria-hidden="true" />
+                    <span className="pf-lnk__t">{l.text}</span>
                   </a>
                 );
               })}
@@ -628,7 +659,7 @@ export default function ProfileHero({
               <>
                 <button
                   type="button"
-                  className={`pf-btn ${editing ? "pf-btn--pri" : "pf-btn--sec"}`}
+                  className={`pf-btn pf-btn--sec${editing ? " is-on" : ""}`}
                   aria-expanded={editing}
                   aria-controls="pf-studio"
                   onClick={() => setEditing((v) => !v)}
@@ -636,11 +667,14 @@ export default function ProfileHero({
                   data-tour="edit"
                 >
                   <PenLine size={15} aria-hidden="true" />
-                  {editing ? t("profile.action.done") : t("profile.action.edit")}
+                  {t("profile.action.edit")}
                 </button>
-                <span className="pf-starcount pf-mono">
+                <span className="pf-starcount pf-tipw pf-mono" tabIndex={0} data-testid="star-count">
                   <Star size={15} fill="currentColor" aria-hidden="true" />
                   {tf(t, stars.count === 1 ? "profile.action.stars_one" : "profile.action.stars", { n: formatCount(stars.count, locale) })}
+                  <span className="pf-tip pf-tip--wrap" role="tooltip">
+                    {t("profile.action.stars_owner_tip")}
+                  </span>
                 </span>
               </>
             )}
@@ -668,7 +702,7 @@ export default function ProfileHero({
         </div>
       </div>
 
-      {owner && editing ? <EditStudio profile={profile} onProfileChange={onProfileChange} /> : null}
+      {owner && editing ? <EditStudio profile={profile} onProfileChange={onProfileChange} onDone={() => setEditing(false)} /> : null}
     </section>
   );
 }

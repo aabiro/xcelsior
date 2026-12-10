@@ -65,7 +65,7 @@ describe("reviews", () => {
     expect(container.querySelectorAll("[aria-label*='average' i]")).toHaveLength(0);
   });
 
-  it("show no count before the first review: the four kinds of praise wait at zero, and the empty card says who can leave one", async () => {
+  it("show no count before the first review: the four kinds of praise wait at zero, and an empty board says who can post one", async () => {
     api.reviews.mockResolvedValue(makeReviewsPage());
     render(<ReviewsSection profile={makeProfile({ handle: "praise-b" })} />);
     await waitFor(() => expect(screen.getByTestId("reviews-none")).toHaveTextContent("No reviews yet"));
@@ -73,7 +73,10 @@ describe("reviews", () => {
     const praise = screen.getByTestId("praise");
     expect(praise).toHaveClass("is-zero");
     expect(within(praise).getAllByText("×0")).toHaveLength(4);
+    expect(screen.getByTestId("reviews-empty")).toHaveTextContent("Nothing posted yet");
     expect(screen.getByTestId("reviews-empty")).toHaveTextContent("Renters who run a job here can review it. None have yet.");
+    // The sample review card is the tour's, hidden from assistive tech and shown only while the tour runs (CSS).
+    expect(screen.getByTestId("reviews-sample")).toHaveAttribute("aria-hidden", "true");
   });
 
   it("filter by GPU model only when there is more than one to choose", async () => {
