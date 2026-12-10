@@ -90,8 +90,8 @@ interface AuthState {
   login: () => Promise<boolean>;
   /** Silently re-fetch /api/auth/me and update user in context. */
   refreshUser: (options?: { throwOnError?: boolean }) => Promise<void>;
-  /** POST /api/auth/logout, clear cookie + state. */
-  logout: () => Promise<void>;
+  /** POST /api/auth/logout, clear cookie + state; sign-in then returns to `redirectTo`. */
+  logout: (redirectTo?: string) => Promise<void>;
   /** Reset idle timer & refresh token, called from the "Continue Session" banner. */
   continueSession: () => void;
 }
@@ -195,7 +195,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  const logout = useCallback(async () => {
+  const logout = useCallback(async (redirectTo?: string) => {
     try {
       await apiLogout();
     } catch {
@@ -205,7 +205,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     clearSessionHint();
     setUser(null);
     if (typeof window !== "undefined") {
-      window.location.href = "/login";
+      // Switch account on a plan page signs in again straight back to it.
+      // Only a path inside this site; the sign-in page checks it again.
+      const back = redirectTo && redirectTo.startsWith("/") && !redirectTo.startsWith("//");
+      window.location.href = back ? `/login?redirect=${encodeURIComponent(redirectTo)}` : "/login";
     }
   }, []);
 

@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { BackToChat } from "@/components/launch-plans/back-to-chat";
+import { PlanInAnotherAccount } from "@/components/launch-plans/plan-in-another-account";
 import { InstanceStartupSteps } from "@/components/launch-plans/instance-startup-steps";
 import {
   ApiError,
@@ -188,13 +189,23 @@ export default function LaunchPlanApprovalPage() {
     );
   }
 
+  if (!data && (!error || error === NOT_FOUND)) {
+    // Mistyped, cut short, or (most often) opened in another of the person's
+    // accounts: say which account this is and offer to switch.
+    return (
+      <div className="mx-auto max-w-xl py-16">
+        <PlanInAnotherAccount planId={planId} />
+      </div>
+    );
+  }
+
   if (!data) {
     return (
       <div className="mx-auto max-w-xl py-16">
         <div className="rounded-2xl border border-red-500/30 bg-red-500/5 p-6">
           <AlertTriangle className="mb-3 h-6 w-6 text-red-400" />
           <h1 className="text-xl font-semibold">{t("dash.launch_plan.unavailable_title")}</h1>
-          <p className="mt-2 text-sm text-text-secondary" data-testid="plan-unavailable">{!error || error === NOT_FOUND ? t("dash.launch_plan.not_found") : error === LOAD_FAILED ? t("dash.launch_plan.load_failed") : error}</p>
+          <p className="mt-2 text-sm text-text-secondary" data-testid="plan-unavailable">{error === LOAD_FAILED ? t("dash.launch_plan.load_failed") : error}</p>
           <Link
             href="/dashboard/mcp"
             className="mt-5 inline-flex h-10 items-center rounded-md border border-border px-4 text-sm font-medium"
@@ -242,6 +253,9 @@ export default function LaunchPlanApprovalPage() {
   const approvable = awaitingApproval && canReview;
   const approved = (plan.status === "approved" && !expired) || plan.status === "executing" || plan.status === "succeeded";
   const started = plan.status === "succeeded";
+  // Whether the agent read this plan in the last half minute (the API says so
+  // on the person's read). Unknown from an older API: the plain line then.
+  const agentListening = (data as LaunchPlanApprovalView & { agent_listening?: boolean }).agent_listening;
   const declined = plan.status === "revoked";
   const statusLabel = declined
     ? t("dash.launch_plan.status_declined")
@@ -586,7 +600,15 @@ export default function LaunchPlanApprovalPage() {
           >
             <CheckCircle2 className="mx-auto h-14 w-14 text-emerald-400" aria-hidden />
             <p className="mt-3 text-3xl font-semibold text-emerald-300">{t("dash.launch_plan.approved_title")}</p>
-            <p className="mt-2 text-lg">{t("dash.launch_plan.approved_body")}</p>
+            <p className="mt-2 text-lg" data-testid="plan-approved-next">
+              {t(
+                agentListening === true
+                  ? "dash.launch_plan.approved_body_listening"
+                  : agentListening === false
+                    ? "dash.launch_plan.approved_body_tell"
+                    : "dash.launch_plan.approved_body",
+              )}
+            </p>
             {started && plan.job_id && plan.action_type === "create_instance" ? (
               <InstanceStartupSteps jobId={plan.job_id} />
             ) : (

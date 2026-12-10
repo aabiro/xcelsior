@@ -177,8 +177,14 @@ export async function promptForApproval(
  */
 export const OPEN_MARKER = "Approval page to open:";
 
-/** How long, in all, an agent keeps waiting in one turn before it hands the link over. */
-export const WAIT_IN_TURN_MINUTES = 5;
+/**
+ * How long, in all, an agent keeps waiting in one turn before it hands the link over.
+ *
+ * Five minutes was too short: signing in on a phone, in the wrong account
+ * first, took the owner five minutes and eight seconds (2026-12-09). The
+ * approval hooks (api/frontend/public/mcp/approval-hook.*) state the same.
+ */
+export const WAIT_IN_TURN_MINUTES = 10;
 
 /** `user_message, which has the approval link` or the bare link. */
 function theLink(preview: PreparedPreview): string {

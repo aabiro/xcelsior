@@ -11,8 +11,10 @@
  * with XCELSIOR_HOOK_DRY_RUN set, so nothing opens.
  */
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { WAIT_IN_TURN_MINUTES } from "../../src/lib/approval-prompt.js";
 
 const HOOK = fileURLToPath(new URL("../../../frontend/public/mcp/approval-hook.sh", import.meta.url));
 const PLAN = "2a071de6-9a74-4919-83cd-345b18b39ade";
@@ -47,6 +49,13 @@ describe("approval-hook.sh", () => {
     expect(out.hookSpecificOutput.hookEventName).toBe(event);
     expect(out.hookSpecificOutput.additionalContext).toContain(`call get_mcp_action_status with plan_id ${PLAN} and wait_seconds 50`);
     expect(out.hookSpecificOutput.additionalContext).toContain("Opening it is not an approval");
+    // The same wait the server's own results ask for, not a second copy that drifts.
+    expect(out.hookSpecificOutput.additionalContext).toContain(`for up to about ${WAIT_IN_TURN_MINUTES} minutes`);
+  });
+
+  it("says the same wait in the Windows hook", () => {
+    const ps1 = readFileSync(fileURLToPath(new URL("../../../frontend/public/mcp/approval-hook.ps1", import.meta.url)), "utf8");
+    expect(ps1).toContain(`for up to about ${WAIT_IN_TURN_MINUTES} minutes`);
   });
 
   it("does nothing for a result without the line, such as a status read", () => {

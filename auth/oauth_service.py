@@ -2209,6 +2209,44 @@ def forget_launch_approval(owner_id: str, client_id: str) -> None:
         _cache_delete("launch_approval", _launch_approval_id(owner_id, client_id))
 
 
+#: How recently an agent must have read a plan for the plan page to say it is
+#: still waiting. An agent waiting on a plan reads it every two seconds
+#: (get_mcp_action_status with wait_seconds), and takes a few more between one
+#: wait and the next.
+AGENT_WATCHING_WITHIN_SEC = 30
+
+
+def note_agent_read_plan(plan_id: str) -> None:
+    """Record that an agent just read this plan, so the page can say it is waiting.
+
+    After the person approved, the page said "Your agent starts it from
+    there" whether or not the agent was still waiting. One that had ended its
+    turn heard nothing until the person wrote back, and nothing said so
+    (owner, 2026-12-09).
+    """
+    if plan_id:
+        try:
+            _cache_set_json(
+                "plan_agent_read", plan_id, {"at": time.time()}, AGENT_WATCHING_WITHIN_SEC * 2
+            )
+        except Exception:  # a missed stamp must never fail the read
+            logging.getLogger("xcelsior.oauth").debug("could not note an agent read of a plan")
+
+
+def agent_watching_plan(plan_id: str, *, now: float | None = None) -> bool:
+    """Whether an agent read this plan within the last half minute."""
+    if not plan_id:
+        return False
+    try:
+        data = _cache_get_json("plan_agent_read", plan_id)
+    except Exception:
+        return False
+    at = (data or {}).get("at")
+    if not isinstance(at, (int, float)):
+        return False
+    return (now if now is not None else time.time()) - float(at) <= AGENT_WATCHING_WITHIN_SEC
+
+
 def consent_covers(user_id: str, client_id: str, resource: str, scopes: list[str]) -> bool:
     """True when a live grant already covers everything being asked for.
 
