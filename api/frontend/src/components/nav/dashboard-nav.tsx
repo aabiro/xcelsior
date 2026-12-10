@@ -33,7 +33,6 @@ import { AnimatePresence, motion } from "framer-motion";
 import { cn } from "@/lib/utils";
 import type { WorkspaceMode } from "@/lib/hosting";
 import { NAV_GROUPS_KEY } from "@/lib/sidebar-state";
-import { MessagesNavIcon } from "@/features/messages/MessagesNavIcon";
 
 type NavItemDef = {
   href: string;
@@ -58,7 +57,6 @@ const PINNED_ITEMS: NavItemDef[] = [
   { href: "/dashboard/hosting", key: "dash.hosting_setup", icon: Server, modes: ["host"] },
   { href: "/dashboard/ai", key: "dash.ai", icon: Sparkles, badge: "New" },
   { href: "/dashboard/mcp", key: "dash.mcp", icon: Cable, badge: "New" },
-  { href: "/dashboard/messages", key: "dash.messages.nav", icon: MessagesNavIcon },
   { href: "/dashboard/settings", key: "dash.settings", icon: Settings },
 ];
 
