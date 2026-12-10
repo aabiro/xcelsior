@@ -46,10 +46,25 @@ PAYPAL_ENABLED = bool(_PAYPAL_CLIENT_ID and _PAYPAL_CLIENT_SECRET)
 # Partner onboarding is not in a normal REST app's token scopes. PayPal only
 # grants this after the app is an approved partner.
 _PARTNER_REFERRAL_SCOPE = "https://uri.paypal.com/services/customer/partner-referrals/readwrite"
+#: What a provider reads when PayPal payout setup is not open.
+PAYOUTS_NOT_OPEN = "PayPal payouts are not open yet. Set up Stripe to get paid today."
 
 
 def paypal_enabled() -> bool:
     return PAYPAL_ENABLED
+
+
+def payouts_open() -> bool:
+    """Whether a provider may start PayPal payout setup. Off unless switched on.
+
+    Setup creates a seller referral at PayPal, which PayPal allows only after it
+    approves the platform app as a partner. On 2026-12-10 the live app held no
+    partner-referrals scope, so every attempt would fail at PayPal and the
+    earnings page would show the refusal. The owner turns this on once PayPal
+    has approved the app; PayPal checkout for top-ups does not depend on it.
+    """
+    raw = os.environ.get("XCELSIOR_PAYPAL_PAYOUTS_ENABLED", "")
+    return PAYPAL_ENABLED and raw.strip().lower() in {"1", "true", "yes", "on"}
 
 
 def _access_token() -> str:
@@ -163,10 +178,9 @@ def _partner_referral_failure(resp: httpx.Response) -> str:
         debug_id,
     )
     if name == "NOT_AUTHORIZED" or issue == "NOT_AUTHORIZED":
-        return (
-            "PayPal refused partner referrals (NOT_AUTHORIZED). "
-            f"The app needs the scope {_PARTNER_REFERRAL_SCOPE}."
-        )
+        # The scope the app lacks is in the log above; a provider gets plain words.
+        log.error("PayPal partner referrals need the scope %s", _PARTNER_REFERRAL_SCOPE)
+        return PAYOUTS_NOT_OPEN
     return "PayPal provider onboarding failed"
 
 

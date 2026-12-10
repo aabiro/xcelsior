@@ -1225,6 +1225,7 @@ const en_dashboard: Record<string, string> = {
   "dash.earnings.paypal_ready_hint": "You can receive PayPal payouts for GPU time you rent out.",
   "dash.earnings.paypal_since": "Connected since",
   "dash.earnings.paypal_unavailable": "PayPal Connect is not available on this environment.",
+  "dash.earnings.paypal_not_open": "PayPal payouts are not open yet. Set up Stripe to get paid today.",
   "dash.earnings.paypal_status_onboarding": "Onboarding",
   "dash.earnings.paypal_status_setup": "Setup required",
   "dash.earnings.paypal_redirecting": "Redirecting to PayPal…",

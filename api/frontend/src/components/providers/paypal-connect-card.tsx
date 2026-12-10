@@ -25,6 +25,8 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 
 export interface PayPalProviderState {
   enabled: boolean;
+  /** Providers may start setup: off until PayPal approves the platform as a partner. */
+  payouts_open?: boolean;
   status: string;
   onboarded_at?: number;
 }
@@ -181,15 +183,19 @@ export function PayPalConnectCard({
     }
   };
 
-  if (!platformPayPalEnabled) {
+  // Setup that PayPal would refuse is not offered: the card says so instead of
+  // a Connect button that ends in PayPal's error (owner, 2026-12-10). A
+  // provider already connected, or part way through, keeps their card.
+  const setupClosed = paypal?.payouts_open === false && !isActive && status !== "onboarding";
+  if (!platformPayPalEnabled || setupClosed) {
     return (
-      <Card className="border-border/60 bg-surface/40 opacity-80">
+      <Card className="border-border/60 bg-surface/40 opacity-80" data-testid="paypal-not-open">
         <CardHeader className="pb-2">
           <CardTitle className="text-base flex items-center gap-2.5">
             <PayPalLogo className="h-4" />
             <span className="text-text-secondary font-normal text-sm">{t("dash.earnings.paypal_subtitle")}</span>
           </CardTitle>
-          <CardDescription>{t("dash.earnings.paypal_unavailable")}</CardDescription>
+          <CardDescription>{t(platformPayPalEnabled ? "dash.earnings.paypal_not_open" : "dash.earnings.paypal_unavailable")}</CardDescription>
         </CardHeader>
       </Card>
     );

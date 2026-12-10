@@ -313,6 +313,8 @@ const fr_public: Record<string, string> = {
   "status.feature_lightning_desc": "Rechargez votre portefeuille instantanément avec une facture Lightning Network.",
   "status.feature_wise_payouts_name": "Versements par Wise",
   "status.feature_wise_payouts_desc": "Recevez vos revenus d'hébergement par virement Wise.",
+  "status.feature_paypal_payouts_name": "Versements par PayPal",
+  "status.feature_paypal_payouts_desc": "Recevez vos revenus d’hébergement sur votre compte PayPal.",
   "security.title": "Sécurité et confiance",
   "security.effective": "Dernière mise à jour : 2026-08-01",
   "security.headline_title": "Opérations destructrices sûres pour un agent",

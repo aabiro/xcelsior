@@ -242,7 +242,12 @@ def test_account_address_edit_updates_the_seller_address():
         _delete_provider(provider_id)
 
 
-def test_paypal_onboarding_waits_for_the_seller_profile():
+def test_paypal_onboarding_waits_for_the_seller_profile(monkeypatch):
+    import paypal_connect
+
+    # With PayPal payout setup open, the seller profile is the next gate.
+    monkeypatch.setattr(paypal_connect, "PAYPAL_ENABLED", True)
+    monkeypatch.setenv("XCELSIOR_PAYPAL_PAYOUTS_ENABLED", "1")
     user, headers = _auth()
     provider_id = user.get("customer_id") or user["user_id"]
     from stripe_connect import get_stripe_manager

@@ -51,7 +51,7 @@ def test_onboarding_persists_the_tracking_id_paypal_saw(monkeypatch):
     assert fake.params[2] == "xcelsior-prov-1-once"
 
 
-def test_not_authorized_names_the_partner_scope(monkeypatch, caplog):
+def test_not_authorized_logs_the_partner_scope_and_tells_the_provider_plainly(monkeypatch, caplog):
     monkeypatch.setattr(pc, "PAYPAL_ENABLED", True)
     monkeypatch.setattr(pc, "_access_token", lambda: "tok")
     raw = {
@@ -76,11 +76,14 @@ def test_not_authorized_names_the_partner_scope(monkeypatch, caplog):
     monkeypatch.setattr(pc.httpx, "post", lambda *args, **kwargs: Resp())
     mgr = pc.PayPalConnectManager()
     with caplog.at_level("ERROR", logger="xcelsior.paypal_connect"):
-        with pytest.raises(RuntimeError, match="partner-referrals/readwrite"):
+        with pytest.raises(RuntimeError) as refused:
             mgr.create_onboarding_link("prov-1", "seller@example.com")
+    # The provider reads plain words; the scope the app lacks goes to the log.
+    assert str(refused.value) == pc.PAYOUTS_NOT_OPEN
     message = " ".join(record.getMessage() for record in caplog.records)
     assert "f49ddf693ad4b" in message
     assert "NOT_AUTHORIZED" in message
+    assert "partner-referrals/readwrite" in message
     assert "insufficient permissions" not in message
 
 

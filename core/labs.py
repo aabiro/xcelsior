@@ -53,6 +53,12 @@ def _wise_state() -> State:
     return "live" if wise_payouts.payouts_enabled() else "off"
 
 
+def _paypal_payouts_state() -> State:
+    import paypal_connect
+
+    return "live" if paypal_connect.payouts_open() else "off"
+
+
 @dataclass(frozen=True)
 class PreviewFeature:
     #: Stable identifier. The website's copy for it is ``status.feature_<key>_*``.
@@ -68,6 +74,9 @@ FEATURES: tuple[PreviewFeature, ...] = (
     PreviewFeature("bitcoin", "customers", "XCELSIOR_BTC_ENABLED", _bitcoin_state),
     PreviewFeature("lightning", "customers", "XCELSIOR_LN_ENABLED", _lightning_state),
     PreviewFeature("wise_payouts", "providers", "XCELSIOR_WISE_PAYOUTS_ENABLED", _wise_state),
+    PreviewFeature(
+        "paypal_payouts", "providers", "XCELSIOR_PAYPAL_PAYOUTS_ENABLED", _paypal_payouts_state
+    ),
 )
 
 #: Off-by-default flags that are not something a customer or provider uses,

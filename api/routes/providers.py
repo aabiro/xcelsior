@@ -18,7 +18,7 @@ from routes._deps import (
 from db import UserStore
 from stripe_connect import AccountSessionError, get_stripe_manager
 from seller_identity import SellerProfileRequired
-from paypal_connect import get_paypal_manager, paypal_enabled
+from paypal_connect import PAYOUTS_NOT_OPEN, get_paypal_manager, paypal_enabled, payouts_open
 from reputation import VerificationType, get_reputation_engine
 
 router = APIRouter()
@@ -362,6 +362,7 @@ def api_get_provider(provider_id: str, request: Request):
     provider.pop("paypal_tracking_id", None)
     provider["paypal"] = {
         "enabled": paypal_enabled(),
+        "payouts_open": payouts_open(),
         "status": provider.pop("paypal_status", "") or "not_started",
         "onboarded_at": provider.pop("paypal_onboarded_at", 0) or 0,
     }
@@ -395,6 +396,7 @@ def api_list_providers(request: Request, status: str = ""):
         p.pop("paypal_tracking_id", None)
         p["paypal"] = {
             "enabled": paypal_enabled(),
+            "payouts_open": payouts_open(),
             "status": p.pop("paypal_status", "") or "not_started",
             "onboarded_at": p.pop("paypal_onboarded_at", 0) or 0,
         }
@@ -515,7 +517,12 @@ def api_provider_paypal_status(provider_id: str, request: Request):
     # they would otherwise land in model context and audit records.
     for identifier in ("merchant_id", "payer_id", "tracking_id"):
         profile.pop(identifier, None)
-    return {"ok": True, "paypal_enabled": paypal_enabled(), "paypal": profile}
+    return {
+        "ok": True,
+        "paypal_enabled": paypal_enabled(),
+        "paypal_payouts_open": payouts_open(),
+        "paypal": profile,
+    }
 
 
 @router.post("/api/providers/{provider_id}/paypal/onboard", tags=["Providers"])
@@ -527,6 +534,9 @@ def api_provider_paypal_onboard(provider_id: str, request: Request):
     provider = stripe_mgr.get_provider(provider_id)
     if not provider:
         raise HTTPException(404, f"Provider {provider_id} not found")
+    if not payouts_open():
+        # PayPal would refuse the referral; say so before sending anyone there.
+        raise HTTPException(409, PAYOUTS_NOT_OPEN)
     if not provider.get("seller_profile_complete"):
         raise HTTPException(
             400,

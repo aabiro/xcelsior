@@ -71,4 +71,28 @@ describe("PayPalConnectCard", () => {
     );
     expect(screen.getByText("dash.earnings.paypal_unavailable")).toBeInTheDocument();
   });
+
+  it("offers no Connect button while PayPal has not opened payout setup", () => {
+    render(
+      <PayPalConnectCard
+        providerId="prov-1"
+        paypal={{ enabled: true, payouts_open: false, status: "not_started" }}
+        platformPayPalEnabled
+      />,
+    );
+    expect(screen.getByTestId("paypal-not-open")).toHaveTextContent("dash.earnings.paypal_not_open");
+    expect(screen.queryByRole("button", { name: "dash.earnings.paypal_connect" })).toBeNull();
+  });
+
+  it("keeps a provider who is already connected or part way through on their own card", () => {
+    render(
+      <PayPalConnectCard
+        providerId="prov-1"
+        paypal={{ enabled: true, payouts_open: false, status: "active", onboarded_at: 1700000000 }}
+        platformPayPalEnabled
+      />,
+    );
+    expect(screen.getByText("dash.earnings.paypal_connected")).toBeInTheDocument();
+    expect(screen.queryByTestId("paypal-not-open")).toBeNull();
+  });
 });
