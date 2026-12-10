@@ -11,13 +11,13 @@ import os
 
 os.environ.setdefault("XCELSIOR_ENV", "test")
 
-import pathlib
 import re
 
 import pytest
 
 import strikes
 from strikes import DAY, Incident, count
+from tests._source_tree import iter_source_files, read_source
 
 NOW = 1_800_000_000.0
 LONG_AGO = NOW - 400 * DAY  # admitted long before: no learning period
@@ -121,18 +121,16 @@ def test_when_another_host_could_not_reach_storage_too_the_server_was_ours():
 
 def test_nothing_acts_on_a_strike_yet():
     """Counting only: no tier, placement, payout, notification or page reads it."""
-    root = pathlib.Path(__file__).resolve().parents[1]
     importing = re.compile(r"^\s*(import strikes\b|from strikes import)", re.MULTILINE)
-    readers = []
-    for top in ("api", "auth", "billing", "control_plane", "core", "hosts", "privacy", "workers"):
-        for folder, dirs, files in os.walk(root / top):
-            dirs[:] = [d for d in dirs if d not in {"node_modules", ".next", "__pycache__"}]
-            for name in files:
-                path = pathlib.Path(folder) / name
-                if name.endswith(".py") and importing.search(
-                    path.read_text(encoding="utf-8", errors="ignore")
-                ):
-                    readers.append(path.relative_to(root).as_posix())
+    tops = tuple(
+        f"{t}/"
+        for t in ("api", "auth", "billing", "control_plane", "core", "hosts", "privacy", "workers")
+    )
+    readers = sorted(
+        rel
+        for path, rel in iter_source_files()
+        if rel.startswith(tops) and importing.search(read_source(path))
+    )
     assert readers == ["api/scripts/host_strikes.py"]
 
 
