@@ -9,12 +9,12 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { profileApi, type PublicProfile, type Regulars, type Review, type ReviewsPage } from "@/lib/profile-api";
 import { useLocale } from "@/lib/locale";
-import { fmtNumber, grad, rgba, useReducedMotion, useSeen, type UiLocale } from "../record/kit";
+import { fmtNumber, grad, neighbourGradients, rgba, useReducedMotion, useSeen, type UiLocale } from "../record/kit";
 import { useProfileRecord } from "../record/useProfileRecord";
 import { Avatar } from "./Avatar";
 import { PRAISE, REVIEW_TAGS } from "./praise";
 import { RegularsModal } from "./RegularsModal";
-import { ReviewCard, errorText } from "./ReviewCard";
+import { ReviewCard, Stars, errorText } from "./ReviewCard";
 import { ReviewForm } from "./ReviewForm";
 import "../record/pgx.css";
 import "./reviews.css";
@@ -147,9 +147,10 @@ export function ReviewsSection({ profile, code = "06" }: { profile: PublicProfil
   const regsLine = regs ? t("profile.reviews.regulars_line", { n: regs.returning, total: regs.renters }) : "";
   const pile = regs ? regs.people.slice(0, PILE) : [];
   const pileMore = regs ? regs.returning - pile.length : 0;
+  const pileColours = neighbourGradients(pile.map((p) => p.handle));
 
   return (
-    <section id="reviews" className="pgx pgx-reviews" aria-labelledby="pgx-reviews-label">
+    <section id="reviews" className="pgx pgx-reviews" aria-labelledby="pgx-reviews-label" data-tour="reviews">
       <div id="pgx-reviews-label" className="pgx-mono pgx-sl">
         <b>[ {code} ]</b>
         <i />
@@ -164,9 +165,13 @@ export function ReviewsSection({ profile, code = "06" }: { profile: PublicProfil
               </span>
             ) : null}
             <span style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-              <span className="pgx-mono pgx-rv-k">
-                {count > 0 ? t("profile.reviews.count_label") : t("profile.reviews.none_yet")}
-              </span>
+              {count > 0 ? (
+                <span className="pgx-mono pgx-rv-k">{t("profile.reviews.count_label")}</span>
+              ) : (
+                <span className="pgx-clip pgx-rv-none" data-testid="reviews-none">
+                  {t("profile.reviews.none_yet")}
+                </span>
+              )}
               <span className="pgx-mono pgx-rv-sub">
                 {count > 0
                   ? repeatPct != null
@@ -177,8 +182,9 @@ export function ReviewsSection({ profile, code = "06" }: { profile: PublicProfil
             </span>
           </div>
 
-          {count > 0 && page ? (
-            <div className="pgx-praise" data-testid="praise">
+          {page ? (
+            // Before the first review the four praise tags still show, at ×0: what a renter can call out.
+            <div className={`pgx-praise${count > 0 ? "" : " is-zero"}`} data-testid="praise">
               {REVIEW_TAGS.map((tag) => {
                 const p = PRAISE[tag];
                 const Icon = p.icon;
@@ -212,7 +218,7 @@ export function ReviewsSection({ profile, code = "06" }: { profile: PublicProfil
                     name={p.display_name || p.handle}
                     seed={p.handle}
                     src={p.avatar_url}
-                    style={{ marginLeft: i ? -12 : 0 }}
+                    style={{ marginLeft: i ? -12 : 0, background: pileColours[i] }}
                   />
                 ))}
                 {pileMore > 0 ? (
@@ -264,7 +270,27 @@ export function ReviewsSection({ profile, code = "06" }: { profile: PublicProfil
           ))}
 
           {!loading && failedKey !== key && items.length === 0 && !canWrite ? (
-            <p className="pgx-empty">{isOwner ? t("profile.reviews.empty_owner") : t("profile.reviews.empty_visitor")}</p>
+            // The first review's place: the card a review will be, its stars and tags still empty.
+            <div className="pgx-review pgx-review-ghost" role="status" data-testid="reviews-empty">
+              <div className="pgx-review-head" aria-hidden="true">
+                <span className="pgx-avatar pgx-ghost-avatar" />
+                <span className="pgx-review-who">
+                  <span className="pgx-ghost-bar" />
+                  <span className="pgx-ghost-bar is-short" />
+                </span>
+                <Stars n={0} label="" />
+              </div>
+              <p className="pgx-review-body pgx-ghost-text">
+                {isOwner ? t("profile.reviews.empty_owner") : t("profile.reviews.empty_visitor")}
+              </p>
+              <div className="pgx-review-tags" aria-hidden="true">
+                {REVIEW_TAGS.map((tag) => (
+                  <span key={tag} className="pgx-mono pgx-pill pgx-tag" data-tag={tag}>
+                    {t(`profile.reviews.tag_${tag}`)}
+                  </span>
+                ))}
+              </div>
+            </div>
           ) : null}
 
           {page?.next_cursor && loadedKey === key ? (
