@@ -7,6 +7,12 @@ const SESSION_ON_MOUNT = [
   /^\/accept-invite$/,
   /^\/device$/,
   /^\/setup-2fa$/,
+  // Admins only: the page waits for the session before it decides who may see it.
+  /^\/sample-profile$/,
+  // Profiles: the chrome (the app's or the site's) waits for the session too.
+  // The page is /@handle in the address bar and /u/handle as a route.
+  /^\/(?:@|%40)[^/]+\/?$/,
+  /^\/u\/[^/]+\/?$/,
 ] as const;
 
 export function needsSessionOnMount(pathname: string | null | undefined): boolean {
