@@ -70,9 +70,8 @@
   isolation: auto;
 }
 
-.profile-shell .dashboard-site-content-column::before,
-.profile-shell .dashboard-site-topbar-inner::before,
-.profile-shell .dashboard-site-main-inner::before {
+.profile-shell
+  :is(.dashboard-site-content-column, .dashboard-site-topbar-inner, .dashboard-site-main-inner)::before {
   display: none;
 }
 
