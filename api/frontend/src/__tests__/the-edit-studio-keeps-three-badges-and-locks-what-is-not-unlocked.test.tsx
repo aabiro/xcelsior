@@ -85,7 +85,7 @@ describe("what is not unlocked stays locked and says what unlocks it", () => {
     const nebula = screen.getByTestId("backdrop-nebula");
     expect(foil).toHaveAttribute("aria-disabled", "true");
     expect(foil.parentElement).toHaveTextContent("Reach Elite");
-    expect(nebula.parentElement).toHaveTextContent("Rack 2 verified GPUs");
+    expect(nebula.parentElement).toHaveTextContent("Rack a verified GPU");
     // The lock on the tile itself reads just the step, as designed.
     expect(foil.querySelector(".pf-lk")).toHaveTextContent(/^Elite$/);
     expect(nebula.querySelector(".pf-lk")).toHaveTextContent(/^Pod$/);

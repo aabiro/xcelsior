@@ -7,6 +7,9 @@
 
 export const PROFILE_TOUR_EVENT = "xcelsior:profile-tour";
 
+/** Set on the document while the tour is open (an empty section shows its sample then). */
+export const TOUR_OPEN_ATTR = "data-profile-tour";
+
 /** Kept per handle: the tour opened once on this browser. */
 export const TOUR_SEEN_KEY = "xcelsior-profile-tour:";
 

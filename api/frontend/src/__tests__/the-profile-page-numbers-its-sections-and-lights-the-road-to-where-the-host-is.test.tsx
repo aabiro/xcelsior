@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { ProfileInApp } from "@/features/profile/chrome";
 import type { Badge, Ladder, PublicProfile } from "@/lib/profile-api";
 import { makeProfile } from "./_profile-sections";
 
@@ -155,13 +156,26 @@ describe("each kind of profile gets its own page", () => {
     expect(screen.queryByRole("heading", { name: /About/ })).toBeNull();
   });
 
-  it("gives a member the hero, About and an invitation to host, with no figures", () => {
+  it("gives a member the hero and About, with no figures, and ends on one plain Share", () => {
     render(<ProfilePage initial={makeProfile({ host: null, tier: null, ladder: null, title: null })} />);
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Test Host");
     expect(screen.getByRole("heading", { name: /\[ 01 \]\s*About/ })).toBeInTheDocument();
     expect(screen.queryByTestId("partner-layout")).toBeNull();
     expect(screen.queryByTestId("stat-uptime")).toBeNull();
-    expect(screen.getByRole("link", { name: "Start hosting" })).toHaveAttribute("href", "/dashboard/hosting");
+    const footer = screen.getByTestId("profile-footer");
+    expect(within(footer).getAllByRole("button").map((b) => b.textContent)).toEqual(["Share this profile"]);
+    expect(within(footer).queryByRole("link")).toBeNull();
+    // Under the site's bar the site footer carries the legal line, so the profile's own footer does not repeat it.
+    expect(footer).not.toHaveTextContent("Xcelsior Compute Inc.");
+  });
+
+  it("carries the legal line in its footer inside the app, whose chrome has no site footer", () => {
+    render(
+      <ProfileInApp.Provider value>
+        <ProfilePage initial={makeProfile({ host: null, tier: null, ladder: null, title: null })} />
+      </ProfileInApp.Provider>,
+    );
+    expect(screen.getByTestId("profile-footer")).toHaveTextContent("© 2026 Xcelsior Compute Inc. All rights reserved.");
   });
 });
 

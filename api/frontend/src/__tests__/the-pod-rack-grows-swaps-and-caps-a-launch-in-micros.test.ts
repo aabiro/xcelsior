@@ -93,14 +93,16 @@ describe("a move on the rack swaps or takes a GPU out", () => {
   });
 });
 
-describe("a pod is two, four or eight verified GPUs racked", () => {
+describe("a pod is one, four or eight verified GPUs racked", () => {
   it("names the level a count reaches and only the levels gained", () => {
-    expect([0, 1, 2, 3, 4, 7, 8].map(podLevel)).toEqual([0, 0, 2, 2, 4, 4, 8]);
-    expect(levelGained(1, 2)).toBe(2);
+    expect([0, 1, 2, 3, 4, 7, 8].map(podLevel)).toEqual([0, 1, 1, 1, 4, 4, 8]);
+    expect(levelGained(0, 1)).toBe(1);
+    expect(levelGained(1, 2)).toBeNull();
     expect(levelGained(3, 4)).toBe(4);
     expect(levelGained(2, 3)).toBeNull();
     expect(levelGained(4, 3)).toBeNull();
-    expect(nextLevel(1)).toBe(2);
+    expect(nextLevel(0)).toBe(1);
+    expect(nextLevel(1)).toBe(4);
     expect(nextLevel(5)).toBe(8);
     expect(nextLevel(8)).toBeNull();
   });

@@ -1,16 +1,18 @@
 "use client";
 
 /**
- * 06 Reviews: how many reviews, praise counted by tag, the regulars, what ran
- * here by job length, and the list with host replies. There is no aggregate
- * score anywhere: praise is counted, never averaged (owner ruling 2026-12-09).
+ * 06 Reviews: how many reviews, praise counted by tag, who rented here (a
+ * facepile that opens into everyone), and the list with host replies. There is
+ * no aggregate score anywhere: praise is counted, never averaged (owner ruling
+ * 2026-12-09). Before the first review the list is an empty board that says
+ * who can post; the sample review shows only while the tour points at it.
  */
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { MessagesSquare, UserRound } from "lucide-react";
 import { toast } from "sonner";
 import { profileApi, type PublicProfile, type Regulars, type Review, type ReviewsPage } from "@/lib/profile-api";
 import { useLocale } from "@/lib/locale";
-import { fmtNumber, grad, neighbourGradients, rgba, useReducedMotion, useSeen, type UiLocale } from "../record/kit";
-import { useProfileRecord } from "../record/useProfileRecord";
+import { fmtNumber, grad, neighbourGradients, rgba, type UiLocale } from "../record/kit";
 import { Avatar } from "./Avatar";
 import { PRAISE, REVIEW_TAGS } from "./praise";
 import { RegularsModal } from "./RegularsModal";
@@ -23,42 +25,8 @@ export { PRAISE, REVIEW_TAGS } from "./praise";
 export { Avatar } from "./Avatar";
 
 const PILE = 6;
-const RAN = [
-  ["under_1h", "profile.reviews.ran_under_1h"],
-  ["h1_to_8", "profile.reviews.ran_1_to_8"],
-  ["h8_to_24", "profile.reviews.ran_8_to_24"],
-  ["multi_day", "profile.reviews.ran_multi_day"],
-] as const;
-
-function WhatRanHere({ handle }: { handle: string }) {
-  const { t, displayLocale } = useLocale();
-  const locale = displayLocale as UiLocale;
-  const { record } = useProfileRecord(handle);
-  const box = useRef<HTMLDivElement>(null);
-  const reduce = useReducedMotion();
-  const { armed, seen } = useSeen(box);
-  const lengths = record?.job_lengths;
-  const total = lengths ? RAN.reduce((s, [k]) => s + lengths[k], 0) : 0;
-  return (
-    <div ref={box} style={{ display: "flex", flexDirection: "column", gap: 13 }} hidden={!lengths || total === 0}>
-      <span className="pgx-mono pgx-rv-kicker">{t("profile.reviews.ran_head")}</span>
-      <div className={`pgx-ran${armed && !reduce ? " is-armed" : ""}${seen || reduce ? " is-seen" : ""}`}>
-        {lengths
-          ? RAN.map(([k, label]) => (
-              <div key={k} className="pgx-ran-row" data-bucket={k}>
-                <span className="pgx-mono pgx-ran-k">{t(label)}</span>
-                <span className="pgx-ran-bar">
-                  <span style={{ width: `${total ? Math.round((lengths[k] / total) * 100) : 0}%` }} />
-                </span>
-                <span className="pgx-ran-v">×{fmtNumber(lengths[k], locale)}</span>
-              </div>
-            ))
-          : null}
-      </div>
-      <span className="pgx-mono pgx-ran-foot">{t("profile.reviews.ran_foot")}</span>
-    </div>
-  );
-}
+/** Faceless circles stand in for renters with no public profile, up to this many. */
+const FACELESS = 3;
 
 export function ReviewsSection({ profile, code = "06" }: { profile: PublicProfile; code?: string }) {
   const { t, displayLocale } = useLocale();
@@ -144,9 +112,18 @@ export function ReviewsSection({ profile, code = "06" }: { profile: PublicProfil
 
   const canWrite = !isOwner && !posted && !!page?.eligibility;
   const repeatPct = page && page.renters > 0 ? Math.round((page.repeat_renters / page.renters) * 100) : null;
-  const regsLine = regs ? t("profile.reviews.regulars_line", { n: regs.returning, total: regs.renters }) : "";
+  // Everyone who rented here: the named ones first, faceless circles for the rest, the last circle the count left.
+  const regsLine = regs
+    ? [
+        regs.renters === 1 ? t("profile.reviews.renters_one") : t("profile.reviews.renters_n", { n: fmtNumber(regs.renters, locale) }),
+        regs.returning > 0 ? t("profile.reviews.came_back", { n: fmtNumber(regs.returning, locale) }) : "",
+      ]
+        .filter(Boolean)
+        .join(" · ")
+    : "";
   const pile = regs ? regs.people.slice(0, PILE) : [];
-  const pileMore = regs ? regs.returning - pile.length : 0;
+  const faceless = regs ? Math.min(regs.others, Math.max(0, FACELESS - pile.length), PILE - pile.length) : 0;
+  const pileMore = regs ? Math.max(0, regs.people.length + regs.others - pile.length - faceless) : 0;
   const pileColours = neighbourGradients(pile.map((p) => p.handle));
 
   return (
@@ -206,32 +183,49 @@ export function ReviewsSection({ profile, code = "06" }: { profile: PublicProfil
             </div>
           ) : null}
 
-          {regs && regs.returning > 0 ? (
-            <div style={{ display: "flex", flexDirection: "column", gap: 13 }}>
+          {regs && regs.renters > 0 ? (
+            <div className="pgx-renters" data-testid="renters">
               <span className="pgx-mono pgx-rv-kicker">
-                {t("profile.reviews.regulars_head")} · {regsLine}
+                {t("profile.reviews.renters_head")} · {regsLine}
               </span>
-              <button type="button" className="pgx-pile" onClick={() => setRegsOpen(true)} aria-label={t("profile.reviews.regulars_open")}>
+              <button
+                type="button"
+                className="pgx-pile"
+                onClick={() => setRegsOpen(true)}
+                aria-label={t("profile.reviews.renters_open")}
+                data-testid="renters-pile"
+              >
                 {pile.map((p, i) => (
                   <Avatar
                     key={p.handle}
                     name={p.display_name || p.handle}
                     seed={p.handle}
                     src={p.avatar_url}
-                    style={{ marginLeft: i ? -12 : 0, background: pileColours[i] }}
+                    style={{ marginLeft: i ? -12 : 0, background: pileColours[i], zIndex: i + 1 }}
                   />
                 ))}
+                {Array.from({ length: faceless }, (_, i) => (
+                  <span
+                    key={`faceless-${i}`}
+                    className="pgx-avatar pgx-pile-faceless"
+                    style={{ marginLeft: pile.length + i ? -12 : 0, zIndex: pile.length + i + 1 }}
+                    aria-hidden="true"
+                  >
+                    <UserRound size={18} strokeWidth={2} />
+                  </span>
+                ))}
                 {pileMore > 0 ? (
-                  <span className="pgx-avatar pgx-pile-more" style={{ marginLeft: pile.length ? -12 : 0 }} aria-hidden="true">
+                  <span
+                    className="pgx-avatar pgx-pile-more"
+                    style={{ marginLeft: pile.length + faceless ? -12 : 0, zIndex: PILE + 2 }}
+                    aria-hidden="true"
+                  >
                     +{fmtNumber(pileMore, locale)}
                   </span>
                 ) : null}
               </button>
-              <p className="pgx-rv-note">{t("profile.reviews.regulars_note")}</p>
             </div>
           ) : null}
-
-          <WhatRanHere handle={handle} />
         </div>
 
         <div className="pgx-rv-right">
@@ -270,8 +264,21 @@ export function ReviewsSection({ profile, code = "06" }: { profile: PublicProfil
           ))}
 
           {!loading && failedKey !== key && items.length === 0 && !canWrite ? (
-            // The first review's place: the card a review will be, its stars and tags still empty.
-            <div className="pgx-review pgx-review-ghost" role="status" data-testid="reviews-empty">
+            // An empty board: where reviews will be posted, and who can post one.
+            <div className="pgx-board-empty" role="status" data-testid="reviews-empty">
+              <span className="pgx-board-empty__icon" aria-hidden="true">
+                <MessagesSquare size={20} strokeWidth={2} />
+              </span>
+              <span className="pgx-board-empty__t">
+                <strong>{t("profile.reviews.board_empty")}</strong>
+                <span>{isOwner ? t("profile.reviews.empty_owner") : t("profile.reviews.empty_visitor")}</span>
+              </span>
+            </div>
+          ) : null}
+
+          {!loading && failedKey !== key && items.length === 0 && !canWrite ? (
+            // The tour's sample: the card a review will be, its stars and tags still empty. Shown only while the tour runs.
+            <div className="pgx-review pgx-review-ghost" aria-hidden="true" data-testid="reviews-sample">
               <div className="pgx-review-head" aria-hidden="true">
                 <span className="pgx-avatar pgx-ghost-avatar" />
                 <span className="pgx-review-who">
@@ -280,9 +287,7 @@ export function ReviewsSection({ profile, code = "06" }: { profile: PublicProfil
                 </span>
                 <Stars n={0} label="" />
               </div>
-              <p className="pgx-review-body pgx-ghost-text">
-                {isOwner ? t("profile.reviews.empty_owner") : t("profile.reviews.empty_visitor")}
-              </p>
+              <p className="pgx-review-body pgx-ghost-text">{t("profile.reviews.sample_body")}</p>
               <div className="pgx-review-tags" aria-hidden="true">
                 {REVIEW_TAGS.map((tag) => (
                   <span key={tag} className="pgx-mono pgx-pill pgx-tag" data-tag={tag}>

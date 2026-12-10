@@ -9,7 +9,8 @@ import type { GpuState, Pod, PodGpu } from "@/lib/profile-api";
 
 export const BAYS_MIN = 4;
 export const BAYS_MAX = 8;
-export const POD_LEVELS = [2, 4, 8] as const;
+/** A pod goes live with one verified GPU racked, and grows at four and eight (hosts/pod.py). */
+export const POD_LEVELS = [1, 4, 8] as const;
 export type PodLevel = 0 | (typeof POD_LEVELS)[number];
 
 /** How long a launch from the rack may run before it stops itself, in hours. */
@@ -93,9 +94,9 @@ export function sameLayout(a: Layout, b: Layout): boolean {
 
 // ── pod levels ────────────────────────────────────────────────────────────
 
-/** 2, 4 or 8 verified GPUs racked; 0 below two. */
+/** 1, 4 or 8 verified GPUs racked; 0 with none. */
 export function podLevel(count: number): PodLevel {
-  return count >= 8 ? 8 : count >= 4 ? 4 : count >= 2 ? 2 : 0;
+  return count >= 8 ? 8 : count >= 4 ? 4 : count >= 1 ? 1 : 0;
 }
 
 /** The level a change reached, when it is higher than before; null otherwise. */

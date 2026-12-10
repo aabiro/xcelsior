@@ -34,6 +34,7 @@
   --pf-amber: #ffbf5e;
   --pf-gold: #ffd27a;
   --pf-mint: #6ee7b7;
+  --pf-red: #ff8f8f;
   --pf-brand: linear-gradient(100deg, #38dbff, #9b6dff);
   --pf-brand-text: linear-gradient(100deg, #38dbff, #9b6dff);
   --pf-brand-shadow: 0 12px 34px rgba(155, 109, 255, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.4);
@@ -116,6 +117,7 @@
   --pf-amber: #92400e;
   --pf-gold: #92400e;
   --pf-mint: #046c4e;
+  --pf-red: #b42318;
   --pf-brand: linear-gradient(100deg, #0e7d95, #6d28d9);
   --pf-brand-text: linear-gradient(100deg, #0b6478, #6d28d9);
   --pf-brand-shadow: var(--shadow-cta, 0 16px 32px -10px rgba(109, 40, 217, 0.42));
@@ -343,6 +345,11 @@
 .pf-btn--sec:hover:not(:disabled):not([aria-disabled="true"]) {
   background: var(--pf-surface-hover);
   color: var(--pf-text);
+}
+
+.profile-page .pf-btn--sec.is-on {
+  border-color: rgba(127, 240, 255, 0.55);
+  background: var(--pf-surface-hover);
 }
 
 .pf-btn--ghost {
@@ -789,6 +796,33 @@
   transform: rotate(36deg) scale(1.1);
 }
 
+/* The owner's seal before it is earned: a dashed outline that says how. */
+.pf-seal--off {
+  color: var(--pf-text-4) !important;
+  text-decoration: none;
+}
+
+.pf-seal--off svg {
+  filter: none;
+  opacity: 0.7;
+}
+
+.pf-seal--off:hover svg,
+.pf-seal--off:focus-visible svg {
+  opacity: 1;
+  color: var(--pf-cyan);
+}
+
+/* The handle gets its own line under the name (owner, 2026-12-10). */
+.pf-handle {
+  margin: 12px 0 0;
+  font-size: clamp(17px, 2vw, 21px);
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  color: var(--pf-text-2);
+  overflow-wrap: anywhere;
+}
+
 .pf-meta {
   display: flex;
   flex-wrap: wrap;
@@ -833,37 +867,61 @@
 .pf-links {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  align-items: center;
+  gap: 8px 22px;
   margin-top: 16px;
 }
 
+/* Plain links that read as addresses: a grey line icon and the URL, one style
+   for all three (owner, 2026-12-10: "it needs to look like a URL link"). */
 .pf-lnk {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  /* 34px inside a 1px border, as drawn: the design's boxes are content-box. */
-  min-height: 36px;
-  padding: 0 12px;
-  border-radius: 10px;
-  border: 1px solid var(--pf-line-2);
-  background: var(--pf-surface-2);
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  background: none;
   color: var(--pf-text-2) !important;
   text-decoration: none;
-  font-size: 11.5px;
-  letter-spacing: 0.04em;
-  transition: border-color 0.2s, color 0.2s;
+  font-size: 15px;
+  transition: color 0.2s;
+}
+
+.pf-lnk svg {
+  flex: none;
+  color: var(--pf-text-3);
+  transition: color 0.2s;
+}
+
+.pf-lnk__t {
+  text-decoration: underline;
+  text-decoration-color: var(--pf-line-3);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 4px;
+  transition: text-decoration-color 0.2s;
+  overflow-wrap: anywhere;
 }
 
 .pf-lnk:hover {
   color: var(--pf-text) !important;
-  border-color: rgba(127, 240, 255, 0.5);
+}
+
+.pf-lnk:hover svg {
+  color: var(--pf-cyan);
+}
+
+.pf-lnk:hover .pf-lnk__t {
+  text-decoration-color: var(--pf-cyan);
 }
 
 .pf-lnk--add {
-  border-style: dashed;
   cursor: pointer;
-  background: transparent;
+  font-family: var(--font-geist-mono), "Geist Mono", ui-monospace, monospace;
+  font-size: 11.5px;
+  letter-spacing: 0.08em;
   text-transform: uppercase;
+  color: var(--pf-text-3) !important;
 }
 
 .pf-actions {
@@ -901,8 +959,7 @@
 /* Light ground: the dark theme's faint edge left Message, Star and Share with no
    visible outline, and the starred gold border vanished, so a click looked like
    nothing happened (owner, 2026-12-09). */
-.profile-page[data-theme="light"] .pf-btn--sec,
-.profile-page[data-theme="light"] .pf-lnk {
+.profile-page[data-theme="light"] .pf-btn--sec {
   border-color: rgba(16, 26, 48, 0.28);
   box-shadow: 0 1px 2px rgba(16, 26, 48, 0.08);
 }
@@ -1116,6 +1173,22 @@
   gap: 8px 28px;
 }
 
+.pf-studio__hint {
+  margin: -4px 0 12px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--pf-text-3);
+  max-width: 34ch;
+}
+
+/* Done closes the studio from its bottom right (owner, 2026-12-10). */
+.pf-studio__foot {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 20px;
+  border-top: 1px solid var(--pf-line);
+}
+
 .pf-label {
   display: flex;
   align-items: center;
@@ -1307,8 +1380,9 @@ textarea.pf-input {
   justify-content: center;
   gap: 3px;
   color: #f0f4fa;
-  font-size: 9.5px;
-  letter-spacing: 0.1em;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
   text-transform: uppercase;
 }
 
@@ -1476,9 +1550,92 @@ textarea.pf-input {
   font-weight: 700;
 }
 
-.pf-fact dd span {
+.pf-fact dd > span:not(.pf-fact__v) {
   font-weight: 400;
   color: var(--pf-text-3);
+}
+
+/* A fact not held yet: the medal greyed, the value in red, so it reads as missing. */
+.pf-fact.is-missing .pf-medal {
+  filter: grayscale(1);
+  opacity: 0.45;
+  box-shadow: none;
+}
+
+.pf-fact.is-missing dt {
+  opacity: 0.7;
+}
+
+.pf-fact.is-missing .pf-fact__v {
+  color: var(--pf-red);
+}
+
+.pf-fact__go {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: 12px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--pf-cyan) !important;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.pf-fact__go:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* The owner's pencil beside the About text, and the text box it opens. */
+.pf-about__pen {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  margin-left: 10px;
+  vertical-align: middle;
+  border-radius: 10px;
+  border: 1px solid var(--pf-line-2);
+  background: var(--pf-surface);
+  color: var(--pf-text-3);
+  cursor: pointer;
+  transition: color 0.2s, border-color 0.2s, background 0.2s;
+}
+
+.pf-about__pen:hover,
+.pf-about__pen:focus-visible {
+  color: var(--pf-cyan);
+  border-color: rgba(127, 240, 255, 0.5);
+  background: var(--pf-surface-hover);
+  outline: none;
+}
+
+.pf-about__pen .pf-tip {
+  font-size: 12px;
+  letter-spacing: 0;
+}
+
+.pf-about__edit {
+  display: flex;
+  flex-direction: column;
+}
+
+.pf-about__input {
+  font-size: 17px;
+  line-height: 1.5;
+  resize: vertical;
+  min-height: 132px;
+}
+
+.pf-about__acts {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 12px;
 }
 
 .pf-badge-strip {
@@ -1968,70 +2125,24 @@ textarea.pf-input {
 
 /* ── footer ───────────────────────────────────────────────────────────── */
 
-.pf-foot-you {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: center;
-  gap: 16px 20px;
-  padding-top: 36px;
-  border-top: 1px solid var(--pf-line);
-}
-
-.pf-foot-you__label {
-  font-size: 11px;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: var(--pf-text-4);
-}
-
-.pf-foot-you img {
-  max-width: 100%;
-  height: 30px;
-}
-
-.pf-foot-visit {
-  position: relative;
-  padding: 24px 0 8px;
-  text-align: center;
+.pf-foot {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 24px;
+  gap: 18px;
+  padding-top: 32px;
+  border-top: 1px solid var(--pf-line);
 }
 
-.pf-foot-visit__glow {
-  position: absolute;
-  left: 50%;
-  top: -60px;
-  width: 820px;
-  max-width: 100%;
-  height: 320px;
-  transform: translateX(-50%);
-  background: radial-gradient(closest-side, rgba(155, 109, 255, 0.2), transparent);
-  pointer-events: none;
-}
-
-.pf-foot-visit h2 {
-  position: relative;
+.pf-foot__legal {
   margin: 0;
-  font-size: clamp(36px, 5.4vw, 56px);
-  line-height: 1.04;
-  font-weight: 800;
-  letter-spacing: -0.045em;
-  color: var(--pf-text);
+  font-size: 12.5px;
+  color: var(--pf-text-4);
+  text-align: center;
 }
 
 .pf-gt {
   background-image: var(--pf-brand-text);
-}
-
-.pf-foot-visit__actions {
-  position: relative;
-  display: flex;
-  gap: 12px;
-  flex-wrap: wrap;
-  justify-content: center;
 }
 
 /* ── share sheet ──────────────────────────────────────────────────────── */
@@ -2120,10 +2231,182 @@ textarea.pf-input {
   border: 1px solid var(--pf-line-2);
 }
 
+/* The README badge, linked to the profile as it will be in a README. */
 .pf-badge-preview {
-  margin-top: 12px;
-  height: 30px;
+  display: inline-flex;
   max-width: 100%;
+  margin-bottom: 12px;
+  border-radius: 8px;
+}
+
+.pf-badge-preview img {
+  display: block;
+  height: 28px;
+  max-width: 100%;
+}
+
+.pf-badge-preview:focus-visible {
+  outline: 2px solid var(--pf-ice, #7ff0ff);
+  outline-offset: 3px;
+}
+
+.pf-sheet__section .pf-note {
+  margin: 0 0 12px;
+}
+
+.pf-copyrow--snippet {
+  flex-wrap: wrap;
+  align-items: flex-start;
+}
+
+.pf-copyrow--snippet .pf-snippet {
+  flex: 1 1 280px;
+  width: auto;
+  min-width: 0;
+}
+
+/* A copy button as wide as its longer label: "Copied" never moves anything. */
+.pf-copy {
+  flex: none;
+  justify-content: center;
+  white-space: nowrap;
+}
+
+.pf-copy__l {
+  display: inline-grid;
+}
+
+.pf-copy__l > span,
+.pf-copy__l::before,
+.pf-copy__l::after {
+  grid-area: 1 / 1;
+}
+
+.pf-copy__l::before,
+.pf-copy__l::after {
+  height: 0;
+  visibility: hidden;
+}
+
+.pf-copy__l::before {
+  content: attr(data-a);
+}
+
+.pf-copy__l::after {
+  content: attr(data-b);
+}
+
+/* The share sheet opens on the crest under turning rays (Unlock.dc.html), dark in both themes. */
+.pf-share-stage {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin: -28px -28px 0;
+  padding: 34px 28px 26px;
+  overflow: hidden;
+  text-align: center;
+  border-radius: 22px 22px 0 0;
+  color: #f0f4fa;
+  background: radial-gradient(120% 90% at 50% 34%, #111b33 0%, #070b14 62%, #05080f 100%);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.pf-share-stage__rays,
+.pf-share-stage__glow,
+.pf-share-stage__ring {
+  position: absolute;
+  left: 50%;
+  top: 104px;
+  z-index: -1;
+  border-radius: 50%;
+  pointer-events: none;
+}
+
+.pf-share-stage__rays {
+  width: 1100px;
+  height: 1100px;
+  margin: -550px 0 0 -550px;
+  background: repeating-conic-gradient(from 0deg, var(--pf-s-ray) 0deg 3deg, transparent 3deg 12deg, var(--pf-s-ray2) 12deg 14deg, transparent 14deg 24deg);
+  -webkit-mask-image: radial-gradient(circle, #000 6%, transparent 42%);
+  mask-image: radial-gradient(circle, #000 6%, transparent 42%);
+  animation: pf-spin 60s linear infinite;
+}
+
+.pf-share-stage__glow {
+  width: 300px;
+  height: 300px;
+  margin: -150px 0 0 -150px;
+  background: radial-gradient(circle, var(--pf-s-glow), var(--pf-s-glow2) 45%, transparent 68%);
+  animation: pf-breathe 4.5s ease-in-out infinite;
+}
+
+.pf-share-stage__ring {
+  width: 178px;
+  height: 178px;
+  margin: -89px 0 0 -89px;
+  border: 2px dotted var(--pf-s-ring);
+  opacity: 0.7;
+  animation: pf-spin 120s linear infinite reverse;
+}
+
+.pf-share-stage__emblem {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 140px;
+  height: 140px;
+  filter: drop-shadow(0 12px 30px var(--pf-s-glow));
+}
+
+.pf-share-stage__avatar {
+  width: 112px;
+  height: 112px;
+  border-radius: 50%;
+  object-fit: cover;
+  border: 2px solid var(--pf-s-ring);
+}
+
+.pf-share-stage__mark {
+  width: 84px;
+  height: 84px;
+}
+
+.pf-share-stage__kicker {
+  margin: 18px 0 0;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+  color: var(--pf-s-ring);
+}
+
+.pf-share-stage__name {
+  margin: 6px 0 0;
+  max-width: 100%;
+  font-size: clamp(30px, 6vw, 40px);
+  font-weight: 800;
+  line-height: 1.05;
+  letter-spacing: -0.04em;
+  color: #f0f4fa;
+  overflow-wrap: anywhere;
+}
+
+.pf-share-stage__sub {
+  margin: 8px 0 0;
+  font-size: 11px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: #9aa7bd;
+}
+
+.pf-sheet .pf-share-stage__close {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  color: #f0f4fa;
+  background: rgba(255, 255, 255, 0.06);
 }
 
 /* ── unlock ───────────────────────────────────────────────────────────── */
@@ -2652,6 +2935,11 @@ textarea.pf-input {
     max-height: 88vh;
     border-radius: 22px 22px 0 0;
     padding: 22px 18px calc(22px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .pf-share-stage {
+    margin: -22px -18px 0;
+    padding: 30px 18px 22px;
   }
 
   .pf-unlock__keep {

@@ -3,6 +3,7 @@
 import dynamic from "next/dynamic";
 import { MarketingShell } from "@/components/marketing/MarketingShell";
 import { useAuth } from "@/lib/auth";
+import { ProfileInApp } from "@/features/profile/chrome";
 
 // The app's chrome loads only for someone signed in; a visitor never downloads it.
 const ProfileAppShell = dynamic(() => import("./profile-app-shell"));
@@ -16,5 +17,11 @@ const ProfileAppShell = dynamic(() => import("./profile-app-shell"));
 export function ProfileShell({ signedIn, children }: { signedIn: boolean; children: React.ReactNode }) {
   const { user, loading } = useAuth();
   const inApp = signedIn && (loading || !!user);
-  return inApp ? <ProfileAppShell>{children}</ProfileAppShell> : <MarketingShell>{children}</MarketingShell>;
+  return inApp ? (
+    <ProfileInApp.Provider value>
+      <ProfileAppShell>{children}</ProfileAppShell>
+    </ProfileInApp.Provider>
+  ) : (
+    <MarketingShell>{children}</MarketingShell>
+  );
 }

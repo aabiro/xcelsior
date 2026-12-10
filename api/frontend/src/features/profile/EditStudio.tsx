@@ -4,18 +4,20 @@
  * Edit profile: the owner's studio under the hero. Every pick saves at once and
  * shows on the card before the API answers; a text field saves when it loses
  * focus. A save the API refuses is undone and says so. Options the owner has
- * not unlocked stay visible, locked, with what unlocks them.
+ * not unlocked stay visible, locked, with what unlocks them. The About text is
+ * edited where it shows, in the About section (owner, 2026-12-10); Done, at the
+ * studio's bottom right, closes it.
  */
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { Globe, Lock, Smile } from "lucide-react";
+import { Check, Globe, Lock } from "lucide-react";
 import { GithubIcon } from "@/features/profile/GithubIcon";
+import { HuggingFaceIcon } from "@/features/profile/HuggingFaceIcon";
 import { toast } from "sonner";
 import { useLocale } from "@/lib/locale";
 import { profileApi, type MyProfile, type ProfileLinks, type ProfilePatch, type PublicProfile } from "@/lib/profile-api";
 import BadgeArt from "@/features/profile/BadgeArt";
 import { BACKDROPS, FRAMES, badgeVisual } from "@/features/profile/badge-catalog";
 import {
-  ABOUT_MAX,
   LINK_LIMITS,
   TAGLINE_MAX,
   linkProblem,
@@ -30,7 +32,7 @@ type PatchKey = keyof ProfilePatch;
 
 const LINK_FIELDS: { key: LinkKey; label: string; placeholder: string; Icon: typeof Globe }[] = [
   { key: "github", label: "profile.studio.github", placeholder: "profile.studio.username_ph", Icon: GithubIcon },
-  { key: "huggingface", label: "profile.studio.hf", placeholder: "profile.studio.username_ph", Icon: Smile },
+  { key: "huggingface", label: "profile.studio.hf", placeholder: "profile.studio.username_ph", Icon: HuggingFaceIcon },
   { key: "website", label: "profile.studio.website", placeholder: "profile.studio.website_ph", Icon: Globe },
 ];
 
@@ -149,16 +151,17 @@ function Counter({ value, max, t }: { value: string; max: number; t: Translate }
 export interface EditStudioProps {
   profile: PublicProfile;
   onProfileChange: (next: PublicProfile) => void;
+  /** Closes the studio (its Done button). */
+  onDone?: () => void;
 }
 
-export default function EditStudio({ profile, onProfileChange }: EditStudioProps) {
+export default function EditStudio({ profile, onProfileChange, onDone }: EditStudioProps) {
   const { t: rawT } = useLocale();
   const t = rawT as Translate;
   const [options, setOptions] = useState<Options | null>(null);
   const [loadState, setLoadState] = useState<"loading" | "ready" | "failed">("loading");
   const [attempt, setAttempt] = useState(0);
   const [tagline, setTagline] = useState(profile.tagline);
-  const [about, setAbout] = useState(profile.about);
   const [links, setLinks] = useState<Record<LinkKey, string>>({
     ...profile.links,
     github: normaliseLink("github", profile.links.github || ""),
@@ -222,11 +225,11 @@ export default function EditStudio({ profile, onProfileChange }: EditStudioProps
     [onProfileChange, t],
   );
 
-  const saveText = async (key: "tagline" | "about", value: string, max: number) => {
+  const saveTagline = async (value: string) => {
     const text = value.trim();
-    if (text.length > max || text === latest.current[key]) return;
-    const ok = await save(key === "tagline" ? { tagline: text } : { about: text });
-    if (!ok) (key === "tagline" ? setTagline : setAbout)(latest.current[key]);
+    if (text.length > TAGLINE_MAX || text === latest.current.tagline) return;
+    const ok = await save({ tagline: text });
+    if (!ok) setTagline(latest.current.tagline);
   };
 
   const saveLink = async (key: LinkKey) => {
@@ -270,27 +273,12 @@ export default function EditStudio({ profile, onProfileChange }: EditStudioProps
           value={tagline}
           aria-invalid={tagline.trim().length > TAGLINE_MAX || undefined}
           onChange={(e) => setTagline(e.target.value)}
-          onBlur={() => saveText("tagline", tagline, TAGLINE_MAX)}
+          onBlur={() => saveTagline(tagline)}
           onKeyDown={blurOnEnter}
         />
       </div>
 
       <div className="pf-studio__wide pf-studio__row">
-        <div style={{ flex: "1 1 420px" }}>
-          <label htmlFor="pf-about" className="pf-label pf-mono">
-            {t("profile.studio.about")}
-            <Counter value={about} max={ABOUT_MAX} t={t} />
-          </label>
-          <textarea
-            id="pf-about"
-            className="pf-input"
-            rows={3}
-            value={about}
-            aria-invalid={about.trim().length > ABOUT_MAX || undefined}
-            onChange={(e) => setAbout(e.target.value)}
-            onBlur={() => saveText("about", about, ABOUT_MAX)}
-          />
-        </div>
         <div className="pf-studio__switches">
           <Switch
             on={profile.is_public}
@@ -401,13 +389,15 @@ export default function EditStudio({ profile, onProfileChange }: EditStudioProps
                         void save({ backdrop: o.key });
                       }}
                     >
-                      <span className="pf-tile__label pf-mono">{t(`profile.backdrop.${o.key}`)}</span>
+                      {/* A locked art shows only the lock and what opens it, never its name over the tier (owner, 2026-12-10). */}
                       {locked ? (
                         <span className="pf-lk" aria-hidden="true">
                           <Lock size={13} strokeWidth={2.2} />
                           <span className="pf-mono">{requirementShort(o.requires)}</span>
                         </span>
-                      ) : null}
+                      ) : (
+                        <span className="pf-tile__label pf-mono">{t(`profile.backdrop.${o.key}`)}</span>
+                      )}
                     </button>
                   </LockedTip>
                 );
@@ -457,10 +447,14 @@ export default function EditStudio({ profile, onProfileChange }: EditStudioProps
               <div className="pf-label pf-mono" id="pf-title-label">
                 {t("profile.studio.title_label")}
               </div>
-              <div className="pf-chips" role="group" aria-labelledby="pf-title-label">
+              <p className="pf-studio__hint" id="pf-title-hint">
+                {tf(t, "profile.studio.title_hint", { tier: profile.tier ? tierName(t, profile.tier) : t("profile.tier.operator") })}
+              </p>
+              <div className="pf-chips" role="group" aria-labelledby="pf-title-label" aria-describedby="pf-title-hint">
                 {options.titles.map((o) => {
                   const on = profile.title?.source === o.source && profile.title.key === o.key;
-                  const label = o.source === "tier" ? t(`profile.tier.${o.key}`) : badgeTitle(t, o.key);
+                  // The tier's own entry adds nothing after the tier: it is the "no title" choice.
+                  const label = o.source === "tier" ? t("profile.studio.title_none") : badgeTitle(t, o.key);
                   return (
                     <button
                       key={`${o.source}:${o.key}`}
@@ -507,6 +501,15 @@ export default function EditStudio({ profile, onProfileChange }: EditStudioProps
           </div>
         </>
       )}
+
+      {onDone ? (
+        <div className="pf-studio__wide pf-studio__foot">
+          <button type="button" className="pf-btn pf-btn--pri" onClick={onDone} data-testid="studio-done">
+            <Check size={15} strokeWidth={2.4} aria-hidden="true" />
+            {t("profile.action.done")}
+          </button>
+        </div>
+      ) : null}
     </div>
   );
 }

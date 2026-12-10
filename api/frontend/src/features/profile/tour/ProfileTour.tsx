@@ -16,7 +16,7 @@ import { ArrowLeft, ArrowRight, Check, Compass } from "lucide-react";
 import { useLocale } from "@/lib/locale";
 import { useReducedMotion } from "../motion";
 import { tf, type Translate } from "../text";
-import { PROFILE_TOUR_EVENT, markTourSeen, requestProfileTour, tourDue, type ProfileTourDetail } from "./event";
+import { PROFILE_TOUR_EVENT, TOUR_OPEN_ATTR, markTourSeen, requestProfileTour, tourDue, type ProfileTourDetail } from "./event";
 import { placeCard, planStop, scrollFor, spotFor, type Box, type Frame, type Plan } from "./geometry";
 import { findTarget, presentSteps, stepFrom, tourSteps, type TourStep, type TourTarget } from "./steps";
 import "./tour.css";
@@ -106,6 +106,15 @@ export default function ProfileTour({ handle, host, enabled }: ProfileTourProps)
   const moveRef = useRef<(dir: 1 | -1) => void>(() => {});
   const motionRef = useRef<Motion>({ stage: "rest", since: 0, lastY: 0, still: 0, gone: 0, plan: null, target: null });
   const visible = open && enabled;
+
+  // While the tour runs the page may show what an empty section will hold (the
+  // reviews section's sample review); it reads this mark on the document.
+  useEffect(() => {
+    if (!visible) return;
+    const root = document.documentElement;
+    root.setAttribute(TOUR_OPEN_ATTR, "");
+    return () => root.removeAttribute(TOUR_OPEN_ATTR);
+  }, [visible]);
 
   const goTo = useCallback((step: TourStep, found: TourStep[]) => {
     setPresent(found);

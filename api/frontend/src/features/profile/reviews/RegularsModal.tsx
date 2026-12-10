@@ -1,8 +1,8 @@
 "use client";
 
 /**
- * Every regular: renters who ran a job here and came back. People with a
- * public profile are named and link to it; the rest are only counted.
+ * Everyone who rented here. People with a public profile are named and link
+ * to it, most runs first; the rest are only counted.
  */
 import { useEffect, useId, useRef } from "react";
 import { createPortal } from "react-dom";
@@ -76,7 +76,7 @@ export function RegularsModal({
           <div className="pgx-modal-head">
             <span style={{ display: "flex", flexDirection: "column", gap: 6 }}>
               <h3 id={titleId} className="pgx-modal-title">
-                {t("profile.reviews.regulars_title")}
+                {t("profile.reviews.renters_head")}
               </h3>
               <span className="pgx-mono pgx-rv-sub">{line}</span>
             </span>
@@ -91,17 +91,20 @@ export function RegularsModal({
                   <Avatar name={p.display_name || p.handle} seed={p.handle} src={p.avatar_url} />
                   <span className="pgx-reg-name">@{p.handle}</span>
                   <span className="pgx-mono pgx-reg-meta">
-                    {t("profile.reviews.regular_meta", { runs: p.runs, since: fmtMonthYear(p.since, locale) })}
+                    {t(p.runs === 1 ? "profile.reviews.regular_meta_one" : "profile.reviews.regular_meta", {
+                      runs: p.runs,
+                      since: fmtMonthYear(p.since, locale),
+                    })}
                   </span>
                 </Link>
               ))}
             </div>
           ) : null}
           {regulars.others > 0 ? (
-            <div className="pgx-mono pgx-modal-foot" data-testid="regulars-others">
+            <div className="pgx-mono pgx-modal-foot" data-testid="renters-others">
               {regulars.people.length
-                ? t("profile.reviews.regulars_more", { n: regulars.others })
-                : t("profile.reviews.regulars_unnamed", { n: regulars.others })}
+                ? t("profile.reviews.renters_more", { n: regulars.others })
+                : t("profile.reviews.renters_unnamed", { n: regulars.others })}
             </div>
           ) : null}
         </div>
