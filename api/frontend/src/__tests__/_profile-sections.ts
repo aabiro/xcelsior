@@ -4,10 +4,11 @@
  * the real English dictionary, so a test sees the copy a visitor sees.
  */
 import en from "@/lib/i18n/en";
+import { withMcpToolCount } from "@/lib/mcp-tool-count";
 import type { PublicProfile, Review, ReviewsPage } from "@/lib/profile-api";
 
 export function translate(key: string, vars?: Record<string, string | number>): string {
-  let str = en[key] ?? key;
+  let str = withMcpToolCount(en[key] ?? key);
   if (vars) for (const [k, v] of Object.entries(vars)) str = str.replaceAll(`{${k}}`, String(v));
   return str;
 }
@@ -53,6 +54,7 @@ export function makeProfile(overrides: Partial<PublicProfile> = {}): PublicProfi
     badges: [],
     showcase: [],
     ladder: null,
+    road_ahead: null,
     protection: null,
     stars: { count: 0, starred_by_me: false },
     viewer: { signed_in: true, can_message: false, can_star: true, blocked: false },

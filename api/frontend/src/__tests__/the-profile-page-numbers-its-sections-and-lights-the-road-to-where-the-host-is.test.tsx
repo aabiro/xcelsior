@@ -165,6 +165,46 @@ describe("each kind of profile gets its own page", () => {
   });
 });
 
+// The owner of an account with no machine saw a page that stopped after About
+// and read as broken (2026-12-09): the hero now shows where a host's figures go,
+// and the road below shows what each tier keeps, all locked.
+describe("an owner with no machine sees what hosting unlocks", () => {
+  const ROAD_AHEAD: NonNullable<PublicProfile["road_ahead"]> = {
+    steps: LADDER.steps.map((step, i) => ({ ...step, status: i === 0 ? "next" : "ahead", since: null })),
+  };
+  const mine = () =>
+    makeProfile({ is_owner: true, host: null, tier: null, ladder: null, stats: null, title: null, road_ahead: ROAD_AHEAD });
+
+  it("numbers About and the road, and nothing empty", () => {
+    expect(profileSections(mine()).map((s) => `${s.code} ${s.key}`)).toEqual(["01 about", "02 journey"]);
+    expect(profileSections(visitorView(mine())).map((s) => s.key)).toEqual(["about"]);
+  });
+
+  it("shows the figures' places, one line on what fills them, and a way to start", () => {
+    render(<ProfilePage initial={mine()} />);
+    const traces = screen.getByTestId("stat-traces");
+    expect(traces).toHaveTextContent("Add a GPU and these fill in from your first job.");
+    expect(screen.getByRole("link", { name: "Start hosting" })).toHaveAttribute("href", "/dashboard/hosting");
+    expect(screen.getByRole("heading", { name: /\[ 02 \]\s*Journey/ })).toBeInTheDocument();
+    expect(screen.getAllByText("Keeps 85%").length).toBeGreaterThan(0);
+    expect(screen.queryByRole("heading", { name: /Record|Reviews|Protection/ })).toBeNull();
+  });
+
+  it("says Operator comes with a machine, never that one was admitted", () => {
+    render(<ProfilePage initial={mine()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Operator" }));
+    expect(screen.getByText(/^Add a machine\. It joins at Operator once it passes all \d+ checks\.$/)).toBeInTheDocument();
+    expect(screen.queryByText(/^Admitted:/)).toBeNull();
+  });
+
+  it("shows a visitor none of it", () => {
+    render(<ProfilePage initial={mine()} />);
+    fireEvent.click(screen.getByTestId("view-public"));
+    expect(screen.queryByTestId("stat-traces")).toBeNull();
+    expect(screen.queryByRole("heading", { name: /Journey/ })).toBeNull();
+  });
+});
+
 describe("the road lights up to where the host is", () => {
   it("marks the badge in progress closest to done as Next and lights the road to it", () => {
     const { stops, next, litTo } = buildRoad(host());

@@ -7,6 +7,7 @@
  */
 import { useId, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from "react";
 import {
+  ArrowRight,
   Globe,
   MessageSquare,
   PenLine,
@@ -20,6 +21,7 @@ import {
   Star,
 } from "lucide-react";
 import { toast } from "sonner";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useLocale } from "@/lib/locale";
 import { profileApi, type PublicProfile } from "@/lib/profile-api";
@@ -307,6 +309,43 @@ function Stats({ stats, t, locale, owner, showEarnings }: {
           ) : null}
         </div>
       ))}
+    </div>
+  );
+}
+
+/** The six figures of a host's hero, in their order, with their colours. */
+const TRACE_STATS = [
+  ["uptime", "profile.stat.uptime"],
+  ["success", "profile.stat.success"],
+  ["hours", "profile.stat.hours"],
+  ["gold", "profile.stat.earned"],
+  ["streak", "profile.stat.streak"],
+  ["cyan", "profile.stat.renters"],
+] as const;
+
+/**
+ * The owner of an account with no machine sees where a host's figures go, as
+ * faint traces, with one line on what fills them and a way to start. Without
+ * them the hero stopped short beside the card and read as broken (owner,
+ * 2026-12-09). Visitors see none of it.
+ */
+function StatTraces({ t }: { t: Translate }) {
+  return (
+    <div className="pf-traces" data-testid="stat-traces">
+      <div className="pf-stats pf-stats--trace" aria-hidden="true">
+        {TRACE_STATS.map(([cls, label], i) => (
+          <div key={cls} className={`pf-stat pf-stat--${cls} pf-stat--trace`} style={{ "--i": i } as CSSProperties}>
+            <span className="pf-trace pf-trace--v" />
+            <div className="pf-stat__k pf-mono">{t(label)}</div>
+            <span className="pf-trace pf-trace--q" />
+          </div>
+        ))}
+      </div>
+      <p className="pf-traces__say">{t("profile.ahead.say")}</p>
+      <Link href="/dashboard/hosting" className="pf-btn pf-btn--pri pf-mono pf-traces__go">
+        {t("profile.ahead.start")}
+        <ArrowRight size={16} aria-hidden="true" />
+      </Link>
     </div>
   );
 }
@@ -627,6 +666,8 @@ export default function ProfileHero({
 
           {profile.stats ? (
             <Stats stats={profile.stats} t={t} locale={locale} owner={owner} showEarnings={profile.show_earnings} />
+          ) : owner && profile.road_ahead ? (
+            <StatTraces t={t} />
           ) : null}
         </div>
       </div>

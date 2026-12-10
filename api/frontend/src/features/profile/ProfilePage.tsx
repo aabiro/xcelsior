@@ -44,17 +44,28 @@ const PARTNER_BACKDROP =
 type SectionKey = "about" | "journey" | "gpus" | "badges" | "record" | "protection" | "reviews";
 
 /** The sections this profile shows, in page order, each with its number. */
-export function profileSections(profile: Pick<PublicProfile, "host" | "ladder" | "protection" | "badges">): { key: SectionKey; code: string }[] {
+export function profileSections(
+  profile: Pick<PublicProfile, "host" | "ladder" | "protection" | "badges"> & Partial<Pick<PublicProfile, "is_owner" | "road_ahead">>,
+): { key: SectionKey; code: string }[] {
   const keys: SectionKey[] = ["about"];
   if (profile.host) {
     if (profile.ladder) keys.push("journey");
     keys.push("gpus", "record");
     if (profile.protection) keys.push("protection");
     keys.push("reviews");
+  } else if (profile.is_owner && profile.road_ahead) {
+    // An owner with no machine sees the road it would climb, all locked, and nothing empty.
+    keys.push("journey");
   } else if (profile.badges.some((b) => b.status === "earned")) {
     keys.push("badges");
   }
   return keys.map((key, i) => ({ key, code: String(i + 1).padStart(2, "0") }));
+}
+
+/** The road for an owner with no machine: the ladder's own tiers from `road_ahead`, nothing reached. */
+export function roadAheadView(profile: PublicProfile): PublicProfile {
+  if (profile.ladder || !profile.road_ahead) return profile;
+  return { ...profile, ladder: { current: "operator", steps: profile.road_ahead.steps } };
 }
 
 /** What a visitor sees of the owner's profile: the owner's controls and private figures gone. */
@@ -266,9 +277,13 @@ export default function ProfilePage({ initial }: { initial: PublicProfile }) {
 
           {has("journey") ? (
             <Reveal motion={motion}>
-              <JourneySection profile={shown} code={code("journey")} owner={owner}>
-                <PodSection profile={shown} />
-              </JourneySection>
+              {shown.host ? (
+                <JourneySection profile={shown} code={code("journey")} owner={owner}>
+                  <PodSection profile={shown} />
+                </JourneySection>
+              ) : (
+                <JourneySection profile={roadAheadView(shown)} code={code("journey")} owner={owner} />
+              )}
             </Reveal>
           ) : podOnPage ? (
             // A host not yet admitted has no road to walk, but its rack still shows its cards being checked.

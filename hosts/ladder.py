@@ -459,6 +459,41 @@ def evaluate(cur: Any, user: dict, *, now: float | None = None, history: Any = N
 # ── The profile's view ───────────────────────────────────────────────
 
 
+#: An account with no admitted host has done nothing toward any tier yet.
+_NOTHING_YET = {
+    "days_hosted": 0,
+    "counted_jobs": 0,
+    "success_pct": None,
+    "uptime_30d_pct": None,
+    "clean_days": 0,
+}
+
+
+def road_ahead() -> dict:
+    """The tiers an account with no admitted host would climb: ``{"steps": [TierStep]}``.
+
+    The same keep shares, requirements, perks and unlocks as :func:`ladder_view`,
+    with nothing reached: the first tier is next and the rest are ahead. The
+    profile shows it to its owner, so a page with no machine on it still shows
+    what hosting unlocks instead of nothing.
+    """
+    steps = []
+    for key in TIER_KEYS:
+        backdrop, frame = UNLOCKS[key]
+        steps.append(
+            {
+                "key": key,
+                "status": "next" if key == TIER_KEYS[0] else "ahead",
+                "keeps_bps": 10_000 - cut_bps_for(key),
+                "since": None,
+                "requirements": requirements(key, _NOTHING_YET),
+                "perks": list(PERKS[key]),
+                "unlocks": {"backdrop": backdrop, "frame": frame},
+            }
+        )
+    return {"steps": steps}
+
+
 def _iso(at: float | None) -> str | None:
     if at is None:
         return None

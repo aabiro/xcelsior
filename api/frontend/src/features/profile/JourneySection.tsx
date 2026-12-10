@@ -226,10 +226,13 @@ export default function JourneySection({ profile, code, owner, children }: {
         tagColour = "#ff9ad5";
       } else tagColour = "var(--pf-text-4)";
     }
+    // Operator is reached on admission; an account with no machine has it next.
     const desc =
-      tier === "operator" || !step?.requirements.length
-        ? t("profile.journey.admitted")
-        : requirementsSentence(t, step.requirements, locale);
+      tier === "operator" && status === "next"
+        ? t("profile.journey.admit_next")
+        : tier === "operator" || !step?.requirements.length
+          ? t("profile.journey.admitted")
+          : requirementsSentence(t, step.requirements, locale);
     detail = (
       <>
         <div className="pf-detail__main">
