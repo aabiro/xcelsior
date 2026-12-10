@@ -1,11 +1,13 @@
 /**
- * The selected GPU drawn as a three-fan card in three-quarter view. The fans
- * turn while it works and idle slowly while it waits; an offline card stands
- * still. Illustration only: every figure beside it comes from the worker.
- * The shroud is dark metal; the light theme sets the --pf-ga-* tokens
- * (gpus.css) and draws it in silver with the same dark fans.
+ * The selected GPU drawn in three-quarter view. Eight common cards are drawn
+ * as themselves (GpuArtCards.tsx); any other model is this three-fan card.
+ * The fans turn while it works and idle slowly while it waits; an offline
+ * card stands still. Illustration only: every figure beside it comes from the
+ * worker. This card's shroud is dark metal; the light theme sets the
+ * --pf-ga-* tokens (gpus.css) and draws it in silver with the same dark fans.
  */
 import type { GpuState } from "@/lib/profile-api";
+import { GpuCard, gpuArtKind } from "./GpuArtCards";
 
 const FINS_TOP = Array.from({ length: 52 }, (_, i) => `M${140 + i * 7} 12V68`).join("");
 const FINS_END = Array.from({ length: 26 }, (_, i) => `M6 ${10 + i * 6}H74`).join("");
@@ -14,12 +16,20 @@ const BLADES = [0, 40, 80, 120, 160, 200, 240, 280, 320];
 /** A themed colour: the light theme's --pf-ga-* token, else the dark design's own. */
 const ga = (name: string, dark: string) => `var(--pf-ga-${name}, ${dark})`;
 
-export default function GpuArt({ uid, state, label }: { uid: string; state: GpuState; label: string }) {
+export default function GpuArt({ uid, state, label, model = "" }: { uid: string; state: GpuState; label: string; model?: string }) {
   const fan = state === "busy" ? "pf-bigfan" : state === "idle" ? "pf-bigfan pf-bigfan--slow" : "pf-bigfan pf-bigfan--still";
   const id = (name: string) => `${uid}-${name}`;
   const url = (name: string) => `url(#${id(name)})`;
+  const kind = gpuArtKind(model);
+  if (kind) {
+    return (
+      <svg viewBox="0 30 640 340" width="100%" role="img" aria-label={label} className="pf-gpuart" data-kind={kind}>
+        <GpuCard kind={kind} ctx={{ id, url, state }} />
+      </svg>
+    );
+  }
   return (
-    <svg viewBox="0 30 640 340" width="100%" role="img" aria-label={label} className="pf-gpuart">
+    <svg viewBox="0 30 640 340" width="100%" role="img" aria-label={label} className="pf-gpuart" data-kind="default">
       <defs>
         <linearGradient id={id("shroud")} x1="0" y1="0" x2="0" y2="1">
           <stop offset="0" style={{ stopColor: ga("shroud-a", "#2a3753") }} />
