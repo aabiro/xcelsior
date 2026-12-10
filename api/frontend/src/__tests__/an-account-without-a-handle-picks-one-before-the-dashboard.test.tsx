@@ -61,6 +61,19 @@ describe("where a signed-in account goes before the dashboard", () => {
     );
   });
 
+  it("never stops an approval page for a handle, and still finishes an incomplete profile first", () => {
+    const noHandle = { profile_complete: true, username: null };
+    expect(setupRedirect(noHandle, "/dashboard/launch-plans/plan-1")).toBeNull();
+    expect(setupRedirect(noHandle, "/dashboard/launch-plans/plan-1?from=agent#top")).toBeNull();
+    expect(setupRedirect(noHandle, "/dashboard/mcp/approve?code=abc")).toBeNull();
+    // The list of plans and the MCP page itself are the dashboard, not an approval.
+    expect(setupRedirect(noHandle, "/dashboard/launch-plans")).toBe("/onboarding/handle?redirect=%2Fdashboard%2Flaunch-plans");
+    expect(setupRedirect(noHandle, "/dashboard/mcp")).toBe("/onboarding/handle?redirect=%2Fdashboard%2Fmcp");
+    expect(setupRedirect({ profile_complete: false, username: null }, "/dashboard/launch-plans/plan-1")).toBe(
+      "/onboarding/account?redirect=%2Fdashboard%2Flaunch-plans%2Fplan-1",
+    );
+  });
+
   it("lets an account with a handle stay, and never loops on a payload without the field", () => {
     expect(setupRedirect({ profile_complete: true, username: "ada-gpu" }, "/dashboard")).toBeNull();
     expect(setupRedirect({ profile_complete: true }, "/dashboard")).toBeNull();

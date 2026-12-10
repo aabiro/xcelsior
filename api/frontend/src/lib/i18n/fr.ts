@@ -892,6 +892,7 @@ const fr: Record<string, string> = {
   "dash.launch_plan.other_account_body_unnamed": "Si votre agent utilise un autre compte Xcelsior, passez-y et ce plan s’y ouvrira.",
   "dash.launch_plan.other_account_hint": "Vous êtes déjà dans le bon compte ? Le lien est peut-être incomplet. Demandez-en un nouveau à votre agent.",
   "dash.launch_plan.switch_account": "Changer de compte",
+  "dash.approval.signed_in_as": "Connecté en tant que",
   "dash.launch_plan.back_to_chat_ios": "Pour revenir à votre conversation, touchez OK ou la flèche de retour en haut à gauche de l’écran, ou passez à l’app de votre conversation.",
   "dash.launch_plan.back_to_chat_android": "Pour revenir à votre conversation, utilisez le bouton Retour de votre téléphone, ou passez à l’app de votre conversation.",
   "dash.launch_plan.waiting_for_agent": "En attente du démarrage par votre agent…",

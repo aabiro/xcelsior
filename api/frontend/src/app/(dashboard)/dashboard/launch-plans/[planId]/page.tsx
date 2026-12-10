@@ -20,6 +20,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { BackToChat } from "@/components/launch-plans/back-to-chat";
 import { PlanInAnotherAccount } from "@/components/launch-plans/plan-in-another-account";
+import { ApprovingAs } from "@/components/launch-plans/approving-as";
 import { InstanceStartupSteps } from "@/components/launch-plans/instance-startup-steps";
 import {
   ApiError,
@@ -571,7 +572,13 @@ export default function LaunchPlanApprovalPage() {
         )}
 
         {approvable && (
-          <div className="mt-8 flex flex-col gap-3 sm:flex-row">
+          <div className="mt-8">
+            <ApprovingAs returnTo={`/dashboard/launch-plans/${encodeURIComponent(planId)}`} />
+          </div>
+        )}
+
+        {approvable && (
+          <div className="mt-3 flex flex-col gap-3 sm:flex-row">
             <Button
               onClick={approve}
               disabled={approving || declining}
