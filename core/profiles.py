@@ -1412,7 +1412,19 @@ def reply_to_review(cur: Any, me: dict, review_id: int, reply: str) -> dict:
 
 # ── The embeddable badge ──────────────────────────────────────────────
 
-_CHAR_WIDTH = 6.6
+#: The README badge's measures: a monospace advance with the design's tracking,
+#: its height, side padding and the X mark's box (the official lockup's glyph).
+_CHAR_WIDTH = 7.0
+_HEIGHT = 28
+_PAD = 11
+_MARK_W = 14
+_MARK_H = 11
+_MARK_GAP = 7
+_FONT = "'Geist Mono',ui-monospace,SFMono-Regular,Menlo,Consolas,'DejaVu Sans Mono',monospace"
+_X_MARK = (
+    "M56.5,54 L92.5,54 L122.9,102 L168.5,54 L204.5,54 L138,120 L183.6,186 L147.6,186 "
+    "L117.2,138 L71.6,186 L35.5,186 L102,120 Z"
+)
 
 
 def _pct(value: Any) -> str:
@@ -1452,29 +1464,47 @@ def badge_text(payload: dict, models: list[str]) -> tuple[str, str]:
 
 
 def badge_svg(label: str, message: str) -> str:
-    """A shields-style badge in the brand's colours. Every value is escaped."""
+    """The README badge, drawn as the profile design has it: the X mark and the
+    label on the page's dark ground, the message on the brand gradient, both in
+    upper-case mono. Every value is escaped; ``textLength`` holds each text to
+    its measured width whatever monospace face the viewer has."""
     from html import escape
 
-    lw = int(len(label) * _CHAR_WIDTH + 20)
-    mw = int(len(message) * _CHAR_WIDTH + 20)
+    shown_label, shown_message = label.upper(), message.upper()
+    label_w = len(shown_label) * _CHAR_WIDTH
+    message_w = len(shown_message) * _CHAR_WIDTH
+    lw = int(_PAD + _MARK_W + _MARK_GAP + label_w + _PAD)
+    mw = int(_PAD + message_w + _PAD)
     width = lw + mw
     lab, msg = escape(label, quote=True), escape(message, quote=True)
+    lab_up, msg_up = escape(shown_label, quote=True), escape(shown_message, quote=True)
+    mark_x = _PAD
+    mark_y = (_HEIGHT - _MARK_H) / 2
+    scale = _MARK_W / 169
     return (
-        f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="20" '
-        f'role="img" aria-label="{lab}: {msg}">'
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{_HEIGHT}" '
+        f'viewBox="0 0 {width} {_HEIGHT}" role="img" aria-label="{lab}: {msg}">'
         f"<title>{lab}: {msg}</title>"
-        '<linearGradient id="g" x2="1" y2="0">'
+        '<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="0">'
         '<stop offset="0" stop-color="#38dbff"/><stop offset="1" stop-color="#9b6dff"/>'
         "</linearGradient>"
-        f'<clipPath id="r"><rect width="{width}" height="20" rx="4"/></clipPath>'
+        '<linearGradient id="x" x1="0" y1="0" x2="0" y2="1">'
+        '<stop offset="0" stop-color="#00d4ff"/><stop offset="1" stop-color="#9b6dff"/>'
+        "</linearGradient>"
+        f'<clipPath id="r"><rect width="{width}" height="{_HEIGHT}" rx="7"/></clipPath></defs>'
         '<g clip-path="url(#r)">'
-        f'<rect width="{lw}" height="20" fill="url(#g)"/>'
-        f'<rect x="{lw}" width="{mw}" height="20" fill="#05080f"/>'
+        f'<rect width="{width}" height="{_HEIGHT}" fill="#0c1220"/>'
+        f'<rect x="{lw}" width="{mw}" height="{_HEIGHT}" fill="url(#g)"/>'
         "</g>"
-        '<g font-family="Geist,Verdana,DejaVu Sans,sans-serif" font-size="11" '
-        'text-anchor="middle">'
-        f'<text x="{lw / 2:.1f}" y="14" fill="#05080f" font-weight="600">{lab}</text>'
-        f'<text x="{lw + mw / 2:.1f}" y="14" fill="#f0f4fa">{msg}</text>'
+        f'<rect x="0.5" y="0.5" width="{width - 1}" height="{_HEIGHT - 1}" rx="6.5" '
+        'fill="none" stroke="#ffffff" stroke-opacity="0.12"/>'
+        f'<g transform="translate({mark_x:.1f} {mark_y:.1f}) scale({scale:.4f}) translate(-35.5 -54)">'
+        f'<path d="{_X_MARK}" fill="url(#x)"/></g>'
+        f'<g font-family="{_FONT}" font-size="11" font-weight="700">'
+        f'<text x="{_PAD + _MARK_W + _MARK_GAP:.1f}" y="{_HEIGHT / 2 + 4:.1f}" fill="#f0f4fa" '
+        f'textLength="{label_w:.1f}" lengthAdjust="spacingAndGlyphs">{lab_up}</text>'
+        f'<text x="{lw + _PAD:.1f}" y="{_HEIGHT / 2 + 4:.1f}" fill="#05080f" '
+        f'textLength="{message_w:.1f}" lengthAdjust="spacingAndGlyphs">{msg_up}</text>'
         "</g></svg>"
     )
 
