@@ -21,18 +21,31 @@ setup("the test account signs in through the login form and reaches its dashboar
   expect(response.status(), "the login request was refused").toBe(200);
 
   await page.waitForURL((url) => !url.pathname.startsWith("/login"), { timeout: 30_000 });
-  const landed = new URL(page.url()).pathname;
-  expect(
-    landed.startsWith("/dashboard"),
-    `signed in, but landed on ${landed} instead of the dashboard` +
-      (landed.startsWith("/onboarding") ? " (the test account's profile is incomplete)" : ""),
-  ).toBe(true);
 
   // The cookie session is real: the API knows who this is.
   const me = await page.request.get(`${settings.baseUrl}/api/auth/me`);
   expect(me.status(), "/api/auth/me after sign-in").toBe(200);
-  const body = (await me.json()) as { user?: { email?: string } | null };
+  const body = (await me.json()) as { user?: { email?: string; username?: string | null } | null };
   expect(body.user?.email?.toLowerCase(), "the session belongs to someone else, or no one").toBe(email.toLowerCase());
+
+  // An account with no handle picks one before the dashboard opens. The test
+  // account does it once, through the same step a person sees, and keeps it.
+  if (!body.user?.username) {
+    await page.goto("/onboarding/handle?redirect=%2Fdashboard", { waitUntil: "load" });
+    const handle = page.locator("#onboarding-handle-input");
+    await expect(handle, "the handle step did not show its form").toBeVisible({ timeout: 30_000 });
+    if (!(await handle.inputValue())) await handle.fill(`synthetic-${Date.now().toString(36)}`);
+    const claim = page.getByRole("button", { name: /^continue$/i });
+    await expect(claim, "the suggested handle was not accepted").toBeEnabled({ timeout: 15_000 });
+    await claim.click();
+  }
+  await page.waitForURL((url) => url.pathname.startsWith("/dashboard"), { timeout: 30_000 }).catch(() => {});
+  const landed = new URL(page.url()).pathname;
+  expect(
+    landed.startsWith("/dashboard"),
+    `signed in, but landed on ${landed} instead of the dashboard` +
+      (landed.startsWith("/onboarding") ? " (the test account's setup is incomplete)" : ""),
+  ).toBe(true);
 
   await page.context().storageState({ path: SESSION_FILE });
 });

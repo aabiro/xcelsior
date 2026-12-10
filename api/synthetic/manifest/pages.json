@@ -49,6 +49,10 @@
    "kind": "admin"
   },
   {
+   "path": "/dashboard/admin/partners",
+   "kind": "admin"
+  },
+  {
    "path": "/dashboard/admin/revenue",
    "kind": "admin"
   },

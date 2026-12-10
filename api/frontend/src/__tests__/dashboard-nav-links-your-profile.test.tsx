@@ -23,10 +23,10 @@ describe("the dashboard nav's profile link", () => {
     expect(screen.getByRole("link", { name: /dash\.settings\.tab_profile/ }).getAttribute("href")).toBe("/@ada-gpu");
   });
 
-  it("sends someone without a handle to claim one in Settings", () => {
+  it("sends someone without a handle to claim one, not to Settings", () => {
     render(nav(null));
     expect(screen.getByRole("link", { name: /dash\.settings\.tab_profile/ }).getAttribute("href")).toBe(
-      "/dashboard/settings?tab=profile",
+      "/onboarding/handle?redirect=%2Fdashboard",
     );
   });
 });
