@@ -28,6 +28,7 @@ import { useLocale } from "@/lib/locale";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { CopyableText } from "./copyable-text";
+import { regionLabel, useSubdivisionNames } from "./region-names";
 import { formatModelDisplayName, formatServerlessChip, formatWorkerSecondPrice } from "./format";
 import { EndpointWorkerMonitor } from "./endpoint-worker-monitor";
 import { ServerlessEmptyState, ServerlessSegmentedTabs } from "./serverless-ui";
@@ -102,7 +103,7 @@ export function ServerlessEndpointManagement({
   onCreateEndpoint: () => void;
   onDeleteEndpoint: (endpointId: string) => void;
 }) {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
   const [tab, setTab] = useState<EndpointTab>("tryit");
   const [workers, setWorkers] = useState<ServerlessWorker[]>([]);
   const [jobs, setJobs] = useState<ServerlessJob[]>([]);
@@ -119,6 +120,7 @@ export function ServerlessEndpointManagement({
   }, [endpoints, selectedEndpointId]);
 
   const endpointId = selectedEndpoint?.endpoint_id || "";
+  const regionNames = useSubdivisionNames(selectedEndpoint?.region ? [selectedEndpoint.region] : []);
 
   const loadDetail = useCallback(async () => {
     if (!endpointId) return;
@@ -297,7 +299,7 @@ export function ServerlessEndpointManagement({
               <div className="grid gap-x-6 gap-y-2 text-xs text-text-muted sm:grid-cols-2 xl:grid-cols-3">
                 <span>Endpoint ID <CopyableText text={selectedEndpoint.endpoint_id} /></span>
                 <span>Model {formatModelDisplayName(rawModel) || "-"}</span>
-                <span className="inline-flex items-center gap-1"><Globe className="h-3 w-3" /> {selectedEndpoint.region}</span>
+                <span className="inline-flex items-center gap-1"><Globe className="h-3 w-3" /> {selectedEndpoint.region ? regionLabel(selectedEndpoint.region, locale, regionNames) : "-"}</span>
                 <span>Image {selectedEndpoint.image_ref || selectedEndpoint.docker_image || "-"}</span>
                 <span>{selectedEndpoint.gpu_count || 1} * {selectedEndpoint.gpu_type || selectedEndpoint.gpu_tier || "Auto"}</span>
                 <span>Workers Min {selectedEndpoint.min_workers} - Max {selectedEndpoint.max_workers}</span>

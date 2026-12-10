@@ -6,6 +6,7 @@ import type { ServerlessEndpoint, ServerlessEndpointMetrics } from "@/lib/api";
 import { useLocale } from "@/lib/locale";
 import { formatServerlessChip, formatWorkerSecondPrice } from "./format";
 import { CopyableText } from "./copyable-text";
+import { regionLabel, useSubdivisionNames } from "./region-names";
 
 interface ServerlessOverviewProps {
   endpoint: ServerlessEndpoint;
@@ -41,7 +42,8 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 }
 
 export function ServerlessOverview({ endpoint, metrics }: ServerlessOverviewProps) {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
+  const regionNames = useSubdivisionNames(endpoint.region ? [endpoint.region] : []);
   const activeWorkers = metrics?.active_workers ?? 0;
   const bootingWorkers = metrics?.booting_workers ?? 0;
   const workerConfig = `Min ${endpoint.min_workers} - Max ${endpoint.max_workers}`;
@@ -77,7 +79,7 @@ export function ServerlessOverview({ endpoint, metrics }: ServerlessOverviewProp
         <Row label="GPU config" value={gpuConfig} />
         <Row label="Workers" value={workerConfig} />
         <Row label="Idle timeout" value={`${endpoint.idle_timeout_sec ?? 60}s`} />
-        <Row label="Region" value={endpoint.region || "-"} />
+        <Row label="Region" value={endpoint.region ? regionLabel(endpoint.region, locale, regionNames) : "-"} />
         <Row label="Image" value={endpoint.image_ref || endpoint.docker_image || "-"} />
       </Section>
     </div>
