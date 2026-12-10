@@ -192,7 +192,7 @@ type AddressReview = {
   lines: string[];
 };
 
-/** The free check before a save. It only helps: the save applies the same rules, so a failed check never blocks. */
+/** The free check before a save: its errors stop the save with a reason, and its postal-format address is what is stored. A failed check never blocks; the save applies the same rules. */
 async function checkAddress(address: CapturedAddress): Promise<AddressReview | null> {
   try {
     const result = await apiFetch<AddressReview>("/api/locations/check", { method: "POST", body: JSON.stringify(address) });
@@ -238,13 +238,23 @@ export function AddressLookup({ country, onSelect, editRevision = 0 }: {
   const [dismissed, setDismissed] = useState(false);
   // A search that finds nothing is not a dead end: a new street may simply not be listed yet.
   const [noMatches, setNoMatches] = useState(false);
+  // The address last picked, shown in the box until the person types or edits a field.
+  // The box used to empty on a pick, which read as the address disappearing (owner, 2026-12-09).
+  const [picked, setPicked] = useState("");
+  const pickedCountry = useRef<string | null>(null);
   const requestVersion = useRef(0);
   const session = useRef({ token: "", startedAt: 0 });
   useEffect(() => () => { requestVersion.current++; }, []);
   useEffect(() => {
+    // A pick can set the country; that must not wipe the address it just showed.
+    if (pickedCountry.current !== null && pickedCountry.current === country) {
+      pickedCountry.current = null;
+      return;
+    }
+    pickedCountry.current = null;
     requestVersion.current++;
     session.current = { token: "", startedAt: 0 };
-    setQuery(""); setSuggestions([]); setError(""); setDismissed(false); setNoMatches(false);
+    setQuery(""); setPicked(""); setSuggestions([]); setError(""); setDismissed(false); setNoMatches(false);
   }, [country, editRevision]);
   useEffect(() => {
     const version = ++requestVersion.current;
@@ -301,7 +311,10 @@ export function AddressLookup({ country, onSelect, editRevision = 0 }: {
       }
     }
     if (address && requestVersion.current === version) {
-      onSelect(address); setQuery(""); setLoading(false); setDismissed(true);
+      const label = [item.text, item.description].filter(Boolean).join(", ");
+      if (address.country !== country) pickedCountry.current = address.country;
+      setDismissed(true); setQuery(label); setPicked(label); setLoading(false);
+      onSelect(address);
     }
   }
   const open = suggestions.length > 0 && !dismissed;
@@ -320,9 +333,10 @@ export function AddressLookup({ country, onSelect, editRevision = 0 }: {
         autoCorrect="off" spellCheck={false}
         data-1p-ignore="" data-lpignore="true" data-form-type="other"
         value={query} placeholder="Start typing your address"
-        onChange={(event) => { requestVersion.current++; setQuery(event.target.value); setDismissed(false); }}
+        onChange={(event) => { requestVersion.current++; setQuery(event.target.value); setPicked(""); setDismissed(false); }}
         onBlur={() => { requestVersion.current++; setDismissed(true); setLoading(false); }}
-        onFocus={() => setDismissed(false)}
+        // Coming back to a picked address does not search it again.
+        onFocus={() => { if (!picked || query !== picked) setDismissed(false); }}
         onKeyDown={(event) => {
           if (event.key === "Escape") { requestVersion.current++; setDismissed(true); setLoading(false); }
           if (open && ["ArrowDown", "ArrowUp", "Enter"].includes(event.key)) {
@@ -331,7 +345,11 @@ export function AddressLookup({ country, onSelect, editRevision = 0 }: {
             else setActiveIndex((value) => (value + (event.key === "ArrowUp" ? -1 : 1) + suggestions.length) % suggestions.length);
           }
         }} />
+      {/* A press anywhere on the list keeps focus in the box. On the list's padding
+          or the attribution row it blurred the box, which shut the list before the
+          click landed: the suggestion vanished and nothing filled. */}
       {open && <ul id={`${id}-results`} role="listbox" aria-label="Address suggestions"
+        onMouseDown={(event) => event.preventDefault()}
         className="absolute left-0 right-0 top-full z-50 mt-1.5 max-h-72 w-full overflow-y-auto rounded-xl border border-border-light bg-[var(--popover-solid)] p-1.5 shadow-2xl">
         {suggestions.map((item, index) => <li key={item.id} id={`${id}-result-${index}`} role="option"
           aria-selected={activeIndex === index}
@@ -355,7 +373,7 @@ export function AddressLookup({ country, onSelect, editRevision = 0 }: {
       No matching address found. That&apos;s fine: enter yours in the fields below.
     </p>}
     <p className="text-xs text-text-muted">Search for your address, or enter it below.</p>
-    {query && <Button type="button" variant="outline" size="sm" onClick={() => {
+    {query && query !== picked && <Button type="button" variant="outline" size="sm" onClick={() => {
       requestVersion.current++; session.current = { token: "", startedAt: 0 };
       setDismissed(true); setSuggestions([]); setLoading(false); setError("");
     }}>Enter manually</Button>}
@@ -388,9 +406,6 @@ export function AccountProfileForm({ step = "address", onSaved, settings = false
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [editRevision, setEditRevision] = useState(0);
-  // A changed address is shown back in postal format before it is saved. Search
-  // suggestions are OpenStreetMap's, not the post office's, so they get the same look.
-  const [review, setReview] = useState<AddressReview | null>(null);
   const [savedSnapshot, setSavedSnapshot] = useState(() => ({
     name: (user?.name || "").trim(),
     account_type: user?.account_type || "",
@@ -404,7 +419,7 @@ export function AccountProfileForm({ step = "address", onSaved, settings = false
     postal_code: (user?.postal_code || "").trim(),
   }));
   const manual = (set: (value: string) => void, value: string) => {
-    setEditRevision((revision) => revision + 1); setReview(null); set(value);
+    setEditRevision((revision) => revision + 1); set(value);
   };
   const markEdited = (field: string) => setEdited((prev) => (prev[field] ? prev : { ...prev, [field]: true }));
   const touch = (field: string) => setTouched((prev) => (prev[field] ? prev : { ...prev, [field]: true }));
@@ -472,7 +487,6 @@ export function AccountProfileForm({ step = "address", onSaved, settings = false
         setCountry(address.country); setProvince(address.province); setLine1(address.address_line1);
         setLine2(address.address_line2); setCity(address.city); setPostal(address.postal_code);
       }
-      setReview(null);
       setSavedSnapshot({
         name: (!user?.name?.trim() ? name : user?.name || "").trim(),
         account_type: accountType,
@@ -507,15 +521,19 @@ export function AccountProfileForm({ step = "address", onSaved, settings = false
       }
       if (!isDirty) return;
       const typed: CapturedAddress = { country, province, address_line1: line1, address_line2: line2, city, postal_code: postal };
+      // An address that cannot be valid is stopped with the reason. Anything else
+      // saves at once, in postal format: there is no "is this right?" step
+      // (removed at the owner's request, 2026-12-09).
       if (addressFields && addressDirty) {
         setSaving(true); setError("");
         const checked = await checkAddress(typed);
-        setSaving(false);
-        if (checked) {
-          if (checked.errors.length) { setError(checked.errors.map((item) => item.message).join(" ")); return; }
-          setReview(checked);
+        if (checked?.errors.length) {
+          setSaving(false);
+          setError(checked.errors.map((item) => item.message).join(" "));
           return;
         }
+        await save(checked?.address ?? typed);
+        return;
       }
       await save(typed);
     }}>
@@ -568,10 +586,9 @@ export function AccountProfileForm({ step = "address", onSaved, settings = false
           setLine1(address.address_line1); setLine2(address.address_line2); setCity(address.city);
           setPostal(address.postal_code); setCountry(address.country); setProvince(address.province);
           setTouched((prev) => ({ ...prev, line1: false, city: false, postal: false }));
-          setReview(null);
         }} />
         <LocationFields country={country} province={province} purpose="address" onLabelsChange={setLabels}
-          onCountryChange={(value) => { setReview(null); setCountry(value); }}
+          onCountryChange={setCountry}
           onProvinceChange={(value) => manual(setProvince, value)} onRequirementsChange={setRequiredFields} />
         <div className="space-y-1.5"><Label htmlFor={`${id}-line1`}>Street address</Label>
           <Input id={`${id}-line1`} name="address-line1" autoComplete="address-line1" required={line1Required} maxLength={200} value={line1}
@@ -606,24 +623,9 @@ export function AccountProfileForm({ step = "address", onSaved, settings = false
         </div>
       </>}
       {error && <p role="alert" className="rounded-lg border border-red-400/25 bg-red-400/5 p-3 text-sm text-red-400">{error}</p>}
-      {review ? <div role="group" aria-labelledby={`${id}-review-title`} className="space-y-3 rounded-xl border border-border bg-navy/30 p-4">
-        <p id={`${id}-review-title`} className="text-sm font-medium text-text-primary">Is this address right?</p>
-        <address className="text-sm not-italic leading-relaxed text-text-primary">
-          {review.lines.map((line, index) => <span key={index} className="block">{line}</span>)}
-        </address>
-        {review.warnings.map((warning) => <p key={warning.code} className="text-sm text-accent-gold">{warning.message}</p>)}
-        <div className="flex flex-wrap gap-2">
-          <Button type="button" disabled={saving} onClick={() => void save(review.address)}>
-            {saving ? "Saving…" : settings ? "Yes, save this address" : "Yes, continue"}
-          </Button>
-          <Button type="button" variant="outline" disabled={saving} onClick={() => {
-            setReview(null); document.getElementById(`${id}-line1`)?.focus();
-          }}>Edit address</Button>
-        </div>
-      </div>
-      : <Button className={settings ? "" : "w-full"} type="submit" disabled={saving || !formValid || !isDirty}>
+      <Button className={settings ? "" : "w-full"} type="submit" disabled={saving || !formValid || !isDirty}>
         {saving ? "Saving…" : settings ? "Save profile" : "Continue"}
-      </Button>}
+      </Button>
     </form>
   );
 }
