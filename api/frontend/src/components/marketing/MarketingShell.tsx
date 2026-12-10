@@ -14,10 +14,20 @@ const Footer = dynamic(
 
 const NO_CHAT_PATHS = new Set(["/privacy", "/terms"]);
 
+/**
+ * The AI chat belongs to the marketing pages. Legal pages and people's public
+ * profiles (`/@handle`, served from `/u/handle`) have none (owner, 2026-12-09).
+ */
+export function marketingChatShown(pathname: string | null): boolean {
+  if (!pathname) return true;
+  if (NO_CHAT_PATHS.has(pathname)) return false;
+  return !(pathname.startsWith("/@") || pathname.startsWith("/%40") || pathname.startsWith("/u/"));
+}
+
 export function MarketingShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const { theme } = useTheme();
-  const showChat = !pathname || !NO_CHAT_PATHS.has(pathname);
+  const showChat = marketingChatShown(pathname);
 
   return (
     <MarketingMotion>
