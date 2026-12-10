@@ -5,6 +5,7 @@ import type { MarketplaceListing } from "@/lib/api";
 import { SpotSavingsPill } from "@/components/spot/spot-surface";
 import { EvidenceSummary, VerificationChip } from "@/components/hosts/host-evidence";
 import { useLocale } from "@/lib/locale";
+import { regionLabel, useSubdivisionNames } from "@/features/serverless/region-names";
 
 interface ListingCardProps {
   listing: MarketplaceListing;
@@ -14,14 +15,16 @@ interface ListingCardProps {
 }
 
 export function ListingCard({ listing, onClick, spotRateCad }: ListingCardProps) {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
+  const regionNames = useSubdivisionNames(listing.region ? [listing.region] : []);
   const price = listing.price_per_hour_cad ?? listing.price_per_hour ?? 0;
   const spot = spotRateCad ?? null;
   const savingsPct =
     spot != null && spot > 0 && price > spot
       ? Math.round((1 - spot / price) * 100)
       : null;
-  const region = listing.region || "Global";
+  // A region is a code ("ca-on"); renters read it by name ("Ontario, Canada").
+  const region = listing.region ? regionLabel(listing.region, locale, regionNames) : "Global";
   const model = listing.gpu_model || "GPU";
   const placeable = listing.placeable_vram_gb;
   // A host that shares the card with its own work grants a job less than the
