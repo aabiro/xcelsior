@@ -136,9 +136,9 @@ def test_a_button_needs_both_its_label_and_its_link():
     [
         ("Aaryn Biro", "Aaryn"),
         ("  mel  ", "mel"),
-        ("", "there"),
-        (None, "there"),
-        ("a@b.co", "there"),
+        ("", ""),
+        (None, ""),
+        ("a@b.co", ""),
     ],
 )
 def test_greets_by_first_name(name, greeting):
@@ -154,7 +154,7 @@ def test_render_personalises_identifies_the_sender_and_links_unsubscribe():
     )
     assert rendered.subject == "What's new in Xcelsior: October 2026"
     for part in (rendered.html, rendered.text):
-        assert "Hey Alice," in part
+        assert "Hi Alice," in part
         assert "Xcelsior Compute Inc." in part
         assert "1 Example St" in part and "Toronto" in part
         assert "https://xcelsior.ca/unsubscribe?token=t" in part

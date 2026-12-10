@@ -70,6 +70,10 @@ def _notify_destination_change(provider_id: str, hint: str, payable_after) -> No
     """
 
     try:
+        from ai_assistant_config import BASE_URL
+        from db import UserStore
+        from payout_emails import destination_changed
+        from routes.teams import greeting_name
         from scheduler import send_email
         from stripe_connect import get_stripe_manager
 
@@ -77,15 +81,12 @@ def _notify_destination_change(provider_id: str, hint: str, payable_after) -> No
         email = str(provider.get("email") or "").strip()
         if not email:
             return
-        send_email(
-            "Your Wise payout destination was changed",
-            "The Wise destination for your Xcelsior payouts was set to "
-            f"{hint}.\n\nPayouts to it start after {payable_after}.\n\n"
-            "If you did not make this change, reply to this email or contact "
-            "support@xcelsior.ca now. No payout will be sent to the new "
-            "destination before that time.",
-            to_email=email,
-        )
+        try:
+            name = greeting_name(UserStore.get_user(email))
+        except Exception:  # the greeting must never stop this notice
+            name = ""
+        message = destination_changed(name, hint, payable_after, BASE_URL)
+        send_email(message.subject, message.text, to_email=email, html_body=message.html)
     except Exception as exc:  # the change is already committed and audited
         log.warning("wise destination notice failed provider=%s: %s", provider_id, exc)
 

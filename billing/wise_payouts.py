@@ -1786,24 +1786,12 @@ def notify_topup_needed(*, client: WiseClient | None = None, now: float | None =
         return {**position, "notified": False}
     notified = False
     try:
+        from ai_assistant_config import BASE_URL
+        from payout_emails import topup_needed
         from scheduler import send_email
 
-        notified = bool(
-            send_email(
-                f"Wise balance is short by {micros_to_amount(shortfall)} CAD",
-                "Approved provider payouts need "
-                f"{micros_to_amount(position['committed_micros'])} CAD and the Wise CAD balance "
-                f"holds {micros_to_amount(position['balance_micros'])} CAD.\n\n"
-                f"Add at least {micros_to_amount(shortfall)} CAD to the Wise balance"
-                + (
-                    f" ({micros_to_amount(position['shortfall_if_all_approved_micros'])} CAD to "
-                    "also cover the payouts still waiting for approval)"
-                    if position["pending_approval_micros"]
-                    else ""
-                )
-                + ".\n\nWise cancels a transfer that is not funded within 14 days.",
-            )
-        )
+        message = topup_needed(position, BASE_URL)
+        notified = bool(send_email(message.subject, message.text, html_body=message.html))
     except Exception as exc:
         log.warning("wise top-up notice failed: %s", exc)
     _last_topup_notice = (now, shortfall)

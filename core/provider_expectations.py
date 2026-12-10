@@ -306,40 +306,44 @@ def provider_expectations_summary() -> dict:
 # ── Human-facing copy (built from the numbers above) ──────────────────
 
 
-def provider_welcome_email_text(display_name: str) -> str:
-    """Plain text (paragraphs separated by blank lines) for the provider welcome
-    email. _send_team_email splits on blank lines into styled <p> blocks, so keep
-    each idea as its own paragraph."""
+def provider_welcome_paragraphs() -> tuple[str, ...]:
+    """The provider welcome email's paragraphs, after the greeting.
+
+    ``account_emails.provider_welcome`` draws each one as its own paragraph,
+    so keep each idea as its own string."""
     uptime_weight = round(RELIABILITY_WEIGHTS["uptime_pct"] * 100)
     sla = abs(PENALTY_POINTS[PenaltyType.SLA_BREACH])
-    # An account saved with an empty name must not read "Hi ,".
-    name = (display_name or "").strip()
-    greeting = f"Hi {name}," if name else "Hi there,"
     return (
-        f"{greeting}\n\n"
-        "Welcome — and thanks for putting your GPU on Xcelsior. Here's exactly "
+        "Welcome, and thanks for putting your GPU on Xcelsior. Here's exactly "
         "what we expect and exactly how you get paid more for it, straight out, "
-        "so there are no surprises.\n\n"
-        f"THE ONE GOAL: aim for {RECOMMENDED_WEEKLY_HOURS} online hours a week. "
-        "That's the sweet spot — an evenings-and-weekends rig clears it easily, "
+        "so there are no surprises.",
+        f"The one goal: aim for {RECOMMENDED_WEEKLY_HOURS} online hours a week. "
+        "That's the sweet spot. An evenings-and-weekends rig clears it easily, "
         f"and even {MINIMUM_WEEKLY_HOURS} hours a week keeps you listed and "
-        "earning. We are NOT asking you to run 24/7; predictable part-time beats "
-        "erratic full-time every time.\n\n"
-        "HOW SCORING WORKS, in three lines: (1) You earn points for every "
+        "earning. We are not asking you to run 24/7; predictable part-time beats "
+        "erratic full-time every time.",
+        "How scoring works, in three lines: (1) You earn points for every "
         "completed job and every day you host. (2) Verifying your account and "
         "hardware adds a big one-time boost. (3) Everything is then multiplied by "
-        f"your reliability score — and {uptime_weight}% of that is simply whether "
-        "you're online when you said you would be.\n\n"
-        f"WHAT IT'S WORTH: the host ladder. {ladder_copy()}\n\n"
-        "THE ONE THING THAT HURTS EVERYONE: if you disappear in the middle of a "
-        "job, that customer's work fails over to someone else — they wait, the "
+        f"your reliability score, and {uptime_weight}% of that is simply whether "
+        "you're online when you said you would be.",
+        f"What it's worth: the host ladder. {ladder_copy()}",
+        "The one thing that hurts everyone: if you disappear in the middle of a "
+        "job, that customer's work fails over to someone else. They wait, the "
         "whole network looks less reliable to buyers, and you take a "
-        f"-{sla}-point SLA hit PLUS a drop in your reliability multiplier that "
-        f"scales your ENTIRE score down. {demotion_copy()} If you need to take "
-        "your machine offline, just stop accepting new jobs first.\n\n"
-        "The full breakdown — every tier, every number — is on the Earn page. "
-        "Reply to this email any time; we read every one."
+        f"-{sla}-point SLA hit plus a drop in your reliability multiplier that "
+        f"scales your entire score down. {demotion_copy()} If you need to take "
+        "your machine offline, just stop accepting new jobs first.",
+        "The full breakdown, every tier and every number, is on the Earn page. "
+        "Reply to this email any time; we read every one.",
     )
+
+
+def provider_welcome_email_text(display_name: str) -> str:
+    """The provider welcome as plain text: the greeting, then each paragraph."""
+    from email_brand import greeting
+
+    return "\n\n".join((greeting(display_name), *provider_welcome_paragraphs()))
 
 
 def provider_welcome_notification() -> tuple[str, str]:

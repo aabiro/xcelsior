@@ -43,15 +43,17 @@ from typing import Callable, Iterable
 from urllib.parse import quote
 
 from email_brand import (
-    BORDER,
-    CYAN,
+    BODY,
     FONT,
+    HAIRLINE,
+    INK,
     LEGAL_NAME,
-    LOCKUP_LIGHT_PNG,
-    TEXT,
-    TEXT_MUTED,
-    TEXT_SECONDARY,
-    VIOLET,
+    MUTED,
+    accent_of,
+    button,
+    first_name,
+    footer_html,
+    greeting,
     render_email_layout,
 )
 
@@ -249,14 +251,6 @@ def one_click_url(user_id: str) -> str:
 # ── Rendering ────────────────────────────────────────────────────────
 
 
-def first_name(name: str | None) -> str:
-    """The name to greet someone by: "Aaryn Biro" → "Aaryn"; nothing → "there"."""
-    words = (name or "").strip().split()
-    if not words or "@" in words[0]:
-        return "there"
-    return words[0][:40]
-
-
 @dataclass(frozen=True)
 class Rendered:
     subject: str
@@ -268,113 +262,115 @@ def _esc(text: str) -> str:
     return html.escape(text, quote=True)
 
 
-def _button(label: str, url: str) -> str:
+ACCENT = accent_of("update")
+
+
+def _p(size: int, line: str, color: str, weight: int = 400, extra: str = "") -> str:
     return (
-        '<table role="presentation" cellpadding="0" cellspacing="0" border="0" align="center" '
-        'style="margin:20px auto 4px"><tr>'
-        f'<td align="center" bgcolor="{VIOLET}" style="border-radius:8px;'
-        f'background-color:{VIOLET};background-image:linear-gradient(135deg,#2f7df6,{VIOLET})">'
-        f'<a href="{_esc(url)}" style="display:inline-block;padding:13px 30px;font-family:{FONT};'
-        "font-size:16px;font-weight:600;line-height:1;color:#ffffff;text-decoration:none;"
-        f'border-radius:8px">{_esc(label)}</a></td></tr></table>'
+        f"margin:0;font-family:{FONT};font-size:{size}px;line-height:{line};"
+        f"font-weight:{weight};color:{color};{extra}"
     )
 
 
 def _rule() -> str:
     return (
-        '<tr><td style="padding:28px 32px 0"><div style="height:1px;line-height:1px;font-size:1px;'
-        f'background-color:{BORDER};background-image:linear-gradient(90deg,{CYAN},{VIOLET})">&nbsp;</div>'
-        "</td></tr>"
+        '<tr><td style="padding:32px 40px 0"><div style="height:1px;line-height:1px;'
+        f'font-size:1px;background-color:{HAIRLINE}">&nbsp;</div></td></tr>'
     )
 
 
 def _feature(feature: Feature) -> str:
-    button = (
-        _button(feature.cta_label, feature.cta_url) if feature.cta_url and feature.cta_label else ""
+    link = (
+        f'<p style="{_p(15, "22px", ACCENT, 600, "margin-top:12px")}"><a href="{_esc(feature.cta_url)}" '
+        f'style="color:{ACCENT};text-decoration:underline">{_esc(feature.cta_label)}</a></p>'
+        if feature.cta_url and feature.cta_label
+        else ""
     )
     return (
-        '<tr><td style="padding:28px 32px 0">'
-        f'<img src="{_esc(feature.image)}" width="536" alt="{_esc(feature.image_alt)}" '
-        'style="display:block;width:100%;max-width:536px;height:auto;border:0;border-radius:14px"/>'
-        f'<p style="margin:20px 0 0;font-family:{FONT};font-size:16px;line-height:1.65;color:{TEXT_SECONDARY}">'
-        f'<strong style="color:{TEXT};font-weight:700">{_esc(feature.title)}:</strong> {_esc(feature.body)}</p>'
-        f"{button}</td></tr>"
+        '<tr><td style="padding:32px 40px 0">'
+        f'<img src="{_esc(feature.image)}" width="520" alt="{_esc(feature.image_alt)}" '
+        'style="display:block;width:100%;max-width:520px;height:auto;border:0;border-radius:8px"/>'
+        f'<p style="{_p(18, "26px", INK, 600, "margin-top:20px")}">{_esc(feature.title)}</p>'
+        f'<p style="{_p(16, "26px", BODY, extra="margin-top:6px")}">{_esc(feature.body)}</p>'
+        f"{link}</td></tr>"
     )
 
 
 def render(issue: Issue, name: str | None, unsubscribe_link: str, mailing_address: str) -> Rendered:
     """One recipient's message. Everything that came from a person is escaped."""
-    hello = first_name(name)
+    hello = greeting(name)
     root = base_url()
+    headline = f"What's new in {issue.month_label}"
     features = _rule().join(_feature(f) for f in issue.features)
 
     improvements = ""
     if issue.improvements:
         items = "".join(
-            f'<li style="margin:0 0 10px;font-family:{FONT};font-size:16px;line-height:1.6;color:{TEXT_SECONDARY}">'
-            f'<strong style="color:{TEXT};font-weight:700">{_esc(i.title)}:</strong> {_esc(i.body)}</li>'
+            f'<li style="{_p(16, "26px", BODY, extra="margin:0 0 10px")}">'
+            f'<strong style="color:{INK};font-weight:600">{_esc(i.title)}:</strong> {_esc(i.body)}</li>'
             for i in issue.improvements
         )
         improvements = (
-            _rule() + '<tr><td style="padding:28px 32px 0">'
-            f'<p style="margin:0 0 14px;font-family:{FONT};font-size:17px;font-weight:700;color:{TEXT}">'
-            "Other improvements</p>"
+            _rule() + '<tr><td style="padding:32px 40px 0">'
+            f'<p style="{_p(18, "26px", INK, 600, "margin-bottom:14px")}">Other improvements</p>'
             f'<ul style="margin:0;padding:0 0 0 22px">{items}</ul></td></tr>'
         )
 
     outro = (
-        f'<p style="margin:0 0 16px;font-family:{FONT};font-size:16px;line-height:1.65;color:{TEXT_SECONDARY}">'
-        f"{_esc(issue.outro)}</p>"
+        f'<p style="{_p(16, "26px", BODY, extra="margin-bottom:16px")}">{_esc(issue.outro)}</p>'
         if issue.outro
         else ""
     )
     address = _esc(mailing_address).replace("\n", "<br/>")
+    dashboard = f"{root}/dashboard"
 
     rows = f"""
 <tr><td style="padding:0">
-<a href="{root}" style="text-decoration:none"><img src="{_esc(issue.hero_image)}" width="600" alt="{_esc(issue.hero_alt)}" style="display:block;width:100%;max-width:600px;height:auto;border:0"/></a>
+<a href="{root}" style="text-decoration:none"><img src="{_esc(issue.hero_image)}" width="600" alt="{_esc(issue.hero_alt)}" style="display:block;width:100%;max-width:600px;height:auto;border:0;border-radius:11px 11px 0 0"/></a>
 </td></tr>
-<tr><td style="padding:32px 32px 0">
-<p style="margin:0 0 16px;font-family:{FONT};font-size:17px;line-height:1.5;color:{TEXT}">Hey {_esc(hello)},</p>
-<p style="margin:0;font-family:{FONT};font-size:16px;line-height:1.65;color:{TEXT_SECONDARY}">{_esc(issue.intro)}</p>
+<tr><td style="padding:36px 40px 0">
+<p style="{_p(12, "16px", ACCENT, 600, "letter-spacing:0.08em;text-transform:uppercase;margin-bottom:10px")}">Product update</p>
+<h1 style="{_p(26, "34px", INK, 600, "letter-spacing:-0.01em")}">{_esc(headline)}</h1>
+</td></tr>
+<tr><td style="padding:28px 40px 0">
+<p style="{_p(16, "26px", INK)}">{_esc(hello)}</p>
+<p style="{_p(16, "26px", BODY, extra="margin-top:16px")}">{_esc(issue.intro)}</p>
 </td></tr>
 {features}
 {improvements}
 {_rule()}
-<tr><td style="padding:28px 32px 36px">
+<tr><td style="padding:32px 40px 0">
 {outro}
-<p style="margin:0 0 16px;font-family:{FONT};font-size:16px;line-height:1.65;color:{TEXT_SECONDARY}">Thanks for building on Xcelsior. We&#8217;ll be back next month with more.</p>
-<p style="margin:0;font-family:{FONT};font-size:16px;line-height:1.65;color:{TEXT}">&#8211; The Xcelsior Team</p>
+<p style="{_p(16, "26px", BODY)}">Thanks for building on Xcelsior. We'll be back next month with more.</p>
+<p style="{_p(16, "26px", INK, extra="margin-top:16px")}">The Xcelsior team</p>
 </td></tr>
+<tr><td style="padding:32px 40px 0">{button("Open your dashboard", dashboard, "update")}</td></tr>
 """
-    footer = f"""
-<a href="{root}" style="text-decoration:none"><img src="{root}{LOCKUP_LIGHT_PNG}" width="150" alt="Xcelsior" style="display:block;border:0;width:150px;height:auto"/></a>
-<p style="margin:18px 0 0;font-family:{FONT};font-size:14px;line-height:1.6">
-<a href="{root}/dashboard" style="color:{CYAN};font-weight:600;text-decoration:underline">Open your dashboard &rarr;</a>
-&nbsp;&nbsp;&nbsp;
-<a href="https://docs.xcelsior.ca" style="color:{CYAN};font-weight:600;text-decoration:underline">Docs &rarr;</a>
-</p>
-<p style="margin:16px 0 0;font-family:{FONT};font-size:13px;line-height:1.6;color:{TEXT_MUTED}">Questions? Reply to this email or write to <a href="mailto:support@xcelsior.ca" style="color:{TEXT_SECONDARY};text-decoration:underline">support@xcelsior.ca</a>.</p>
-<p style="margin:16px 0 0;font-family:{FONT};font-size:13px;line-height:1.6;color:{TEXT_MUTED}">&copy; {time.gmtime().tm_year} {LEGAL_NAME}<br/>{address}</p>
-<p style="margin:16px 0 0;font-family:{FONT};font-size:13px;line-height:1.6;color:{TEXT_MUTED}">You&#8217;re getting this because you asked for product updates from Xcelsior. <a href="{_esc(unsubscribe_link)}" style="color:{TEXT_SECONDARY};text-decoration:underline">Unsubscribe</a> &middot; <a href="{root}/privacy" style="color:{TEXT_SECONDARY};text-decoration:underline">Privacy</a></p>
-"""
+    small = _p(12, "18px", MUTED, extra="margin-top:8px")
+    footer = footer_html(
+        "You're getting this because you asked for product updates from Xcelsior.",
+        (
+            ("Unsubscribe", unsubscribe_link),
+            ("Privacy", f"{root}/privacy"),
+            ("Docs", "https://docs.xcelsior.ca"),
+        ),
+        extra=(
+            f'<p style="{small}">{address}</p>'
+            f'<p style="{small}">Questions? Reply to this email or write to '
+            f'<a href="mailto:support@xcelsior.ca" style="color:{MUTED};text-decoration:underline">'
+            "support@xcelsior.ca</a>.</p>"
+        ),
+    )
     body = render_email_layout(issue.subject, issue.preview, rows=rows, footer=footer)
 
-    lines = [
-        f"What's new in Xcelsior: {issue.month_label}",
-        "",
-        f"Hey {hello},",
-        "",
-        issue.intro,
-        "",
-    ]
+    lines = [headline, "", hello, "", issue.intro, ""]
     for f in issue.features:
-        lines += [f"{f.title}: {f.body}"]
+        lines += [f.title, f.body]
         if f.cta_url:
             lines += [f"{f.cta_label}: {f.cta_url}"]
         lines += [""]
     if issue.improvements:
-        lines += ["Other improvements:", ""]
+        lines += ["Other improvements", ""]
         lines += [f"- {i.title}: {i.body}" for i in issue.improvements]
         lines += [""]
     if issue.outro:
@@ -382,14 +378,19 @@ def render(issue: Issue, name: str | None, unsubscribe_link: str, mailing_addres
     lines += [
         "Thanks for building on Xcelsior. We'll be back next month with more.",
         "",
-        "- The Xcelsior Team",
+        "The Xcelsior team",
+        "",
+        "Open your dashboard:",
+        dashboard,
         "",
         "--",
-        LEGAL_NAME,
-        mailing_address,
-        "",
         "You're getting this because you asked for product updates from Xcelsior.",
         f"Unsubscribe: {unsubscribe_link}",
+        f"Privacy: {root}/privacy",
+        "Docs: https://docs.xcelsior.ca",
+        LEGAL_NAME,
+        mailing_address,
+        "Questions? Reply to this email or write to support@xcelsior.ca.",
     ]
     return Rendered(subject=issue.subject, html=body, text="\n".join(lines))
 

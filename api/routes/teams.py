@@ -18,6 +18,8 @@ from scheduler import (
     log,
 )
 from db import UserStore
+import account_emails
+from account_emails import site_root
 
 router = APIRouter()
 
@@ -40,7 +42,10 @@ def greeting_name(user: dict | None) -> str:
 
 
 def hi_line(name: str) -> str:
-    return f"Hi {name}," if name else "Hi there,"
+    """``Hi Ada,`` from a first name or a full one; ``Hi,`` when there is none."""
+    from email_brand import greeting
+
+    return greeting(name)
 
 
 def _send_team_email(
@@ -51,10 +56,13 @@ def _send_team_email(
     cta_label: str = "Go to Dashboard",
     *,
     require_delivery: bool = False,
+    html: str | None = None,
 ):
-    """Send a styled team notification email in a background thread. Best-effort.
+    """Send an account or team email in a background thread. Best-effort.
 
-    Matches the dark-theme style from frontend/src/emails/layout.tsx.
+    ``body_text`` is the plain-text part and ``html`` the same message drawn by
+    ``email_brand`` (the builders in ``account_emails`` return both). A caller
+    with only text gets it laid out the same way.
     """
     from scheduler import ALERT_CONFIG
     import smtplib
@@ -87,40 +95,13 @@ def _send_team_email(
             )
         return
 
-    # Build styled HTML matching the React email templates
-    cta_html = ""
-    if cta_url:
-        cta_html = f"""
-        <div style="text-align:center;margin:32px 0">
-          <a href="{cta_url}" style="display:inline-block;background-color:#dc2626;color:#ffffff;padding:12px 32px;border-radius:8px;font-size:16px;font-weight:600;text-decoration:none">{cta_label}</a>
-        </div>"""
+    if html is None:
+        from account_emails import plain_notice
 
-    # Convert newlines in body to styled paragraphs
-    paragraphs = "".join(
-        f'<p style="color:#94a3b8;font-size:16px;line-height:1.6;margin:0 0 16px">{line}</p>'
-        for line in body_text.strip().split("\n\n")
-        if line.strip()
-    )
-
-    html = f"""<!DOCTYPE html>
-<html><head><meta charset="utf-8"/></head>
-<body style="background-color:#0f172a;color:#f8fafc;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;margin:0;padding:0">
-<div style="max-width:600px;margin:0 auto;padding:40px 24px">
-  <div style="margin-bottom:32px">
-    <img src="https://xcelsior.ca/site-assets/assets/png/app-gradient-rounded-512.png" width="40" height="40" style="vertical-align:middle;border-radius:8px" alt=""/>
-    <a href="https://xcelsior.ca" style="font-size:22px;font-weight:700;color:#f8fafc;text-decoration:none;vertical-align:middle;margin-left:12px">Xcelsior</a>
-  </div>
-  <h1 style="color:#f8fafc;font-size:24px;font-weight:700;line-height:1.3;margin:0 0 16px">{subject}</h1>
-  {paragraphs}
-  {cta_html}
-  <hr style="border:none;border-top:1px solid #334155;margin:32px 0"/>
-  <p style="color:#64748b;font-size:13px;line-height:1.5">
-    Xcelsior Computing Inc. · Canada<br/>
-    <a href="https://xcelsior.ca/privacy" style="color:#38bdf8;text-decoration:underline">Privacy Policy</a> ·
-    <a href="https://xcelsior.ca/terms" style="color:#38bdf8;text-decoration:underline">Terms</a>
-  </p>
-</div>
-</body></html>"""
+        drawn = plain_notice(subject, body_text, (cta_label, cta_url) if cta_url else None)
+        body_text, html = drawn.text, drawn.html
+    text_part: str = body_text
+    html_part: str = html
 
     def _do_send():
         try:
@@ -132,10 +113,8 @@ def _send_team_email(
             msg["To"] = to_email
             if cfg.get("reply_to"):
                 msg["Reply-To"] = cfg["reply_to"]
-            # Plain text fallback
-            msg.attach(MIMEText(body_text, "plain"))
-            # Styled HTML
-            msg.attach(MIMEText(html, "html"))
+            msg.attach(MIMEText(text_part, "plain", "utf-8"))
+            msg.attach(MIMEText(html_part, "html", "utf-8"))
             with smtplib.SMTP(cfg["smtp_host"], cfg["smtp_port"], timeout=10) as server:
                 server.starttls()
                 server.login(cfg["smtp_user"], cfg["smtp_pass"])
@@ -371,12 +350,17 @@ def api_add_team_member(team_id: str, body: AddTeamMemberRequest, request: Reque
         if not ok:
             raise HTTPException(400, "Team is at member capacity")
         broadcast_sse("team_member_added", {"team_id": team_id, "email": member_email})
+        settings_url = f"{site_root()}/dashboard/settings"
+        added = account_emails.team_added(
+            greeting_name(target), str(team["name"]), body.role, settings_url
+        )
         _send_team_email(
             member_email,
-            f"You've been added to team {team['name']}",
-            f"You've been added to the team \"{team['name']}\" on Xcelsior as a {body.role}.\n\nYou can now collaborate with your team, share billing, and manage GPU instances together.",
-            cta_url="https://xcelsior.ca/dashboard/settings",
-            cta_label="View Your Team",
+            added.subject,
+            added.text,
+            cta_url=settings_url,
+            cta_label="View your team",
+            html=added.html,
         )
         return {"ok": True, "message": f"{member_email} added to team as {body.role}"}
 
@@ -395,13 +379,17 @@ def api_add_team_member(team_id: str, body: AddTeamMemberRequest, request: Reque
             "expires_at": time.time() + 7 * 24 * 3600,  # 7 days
         }
     )
-    invite_url = f"https://xcelsior.ca/accept-invite?token={token}"
+    invite_url = f"{site_root()}/accept-invite?token={token}"
+    invited = account_emails.team_invited(
+        greeting_name(user) or str(user["email"]), str(team["name"]), body.role, invite_url
+    )
     _send_team_email(
         member_email,
-        f"You've been invited to join team {team['name']} on Xcelsior",
-        f"{user.get('name', user['email'])} has invited you to join the team \"{team['name']}\" on Xcelsior as a {body.role}.\n\nClick the link below to create your account and join the team.",
+        invited.subject,
+        invited.text,
         cta_url=invite_url,
-        cta_label="Accept Invitation",
+        cta_label="Accept invitation",
+        html=invited.html,
     )
     return {"ok": True, "message": f"Invitation sent to {member_email}", "invited": True}
 
@@ -430,12 +418,17 @@ def api_remove_team_member(team_id: str, email: str, request: Request):
 
     UserStore.remove_team_member(team_id, email)
     # Send email notification (best-effort, non-blocking)
+    dashboard_url = f"{site_root()}/dashboard"
+    removed = account_emails.team_removed(
+        greeting_name(UserStore.get_user(email)), str(team["name"]), dashboard_url
+    )
     _send_team_email(
         email,
-        f"You've been removed from team {team['name']}",
-        f"You've been removed from the team \"{team['name']}\" on Xcelsior.\n\nIf you believe this was a mistake, contact the team owner.",
-        cta_url="https://xcelsior.ca/dashboard/settings",
-        cta_label="Go to Dashboard",
+        removed.subject,
+        removed.text,
+        cta_url=dashboard_url,
+        cta_label="Open your dashboard",
+        html=removed.html,
     )
     return {"ok": True, "message": f"{email} removed from team"}
 

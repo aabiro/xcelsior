@@ -1146,7 +1146,7 @@ def send_free_gpu_alerts(
     from ownership import owner_user_id_of_host
 
     sent: list[str] = []
-    emails: list[tuple[str, str, str, str]] = []  # (to, locale, handle, model)
+    emails: list[tuple[str, str, str, str, str]] = []  # (to, locale, handle, model, name)
     with cursor() as cur:
         cur.execute("""SELECT DISTINCT d.host_id FROM gpu_free_alerts a
                  JOIN host_gpu_devices d ON d.gpu_device_id = a.gpu_device_id
@@ -1177,8 +1177,8 @@ def send_free_gpu_alerts(
             cur.execute(
                 """DELETE FROM gpu_free_alerts a USING users u
                     WHERE a.gpu_device_id = ANY(%(g)s::uuid[]) AND u.user_id = a.user_id
-                RETURNING a.gpu_device_id::text AS gpu, u.email, u.notifications_enabled,
-                          u.preferences""",
+                RETURNING a.gpu_device_id::text AS gpu, u.email, u.name,
+                          u.notifications_enabled, u.preferences""",
                 {"g": free},
             )
             handle = str(owner["username"])
@@ -1186,7 +1186,13 @@ def send_free_gpu_alerts(
                 model = pod["gpus"][str(r["gpu"])]["model"]
                 if gpu_free_emails.wanted(dict(r)):
                     emails.append(
-                        (str(r["email"]), gpu_free_emails.locale_of(dict(r)), handle, str(model))
+                        (
+                            str(r["email"]),
+                            gpu_free_emails.locale_of(dict(r)),
+                            handle,
+                            str(model),
+                            str(r.get("name") or ""),
+                        )
                     )
                 nid = NotificationStore.create(
                     str(r["email"]),
@@ -1208,7 +1214,7 @@ def send_free_gpu_alerts(
 
 
 def _email_free_gpus(
-    emails: list[tuple[str, str, str, str]],
+    emails: list[tuple[str, str, str, str, str]],
     *,
     send: Callable[[str, str, str, str], bool] | None,
     base_url: str | None,
@@ -1235,8 +1241,8 @@ def _email_free_gpus(
 
         base_url = BASE_URL
     root = base_url.rstrip("/")
-    for to, locale, handle, model in emails:
-        message = gpu_free_emails.render(locale, handle=handle, model=model, root=root)
+    for to, locale, handle, model, name in emails:
+        message = gpu_free_emails.render(locale, handle=handle, model=model, root=root, name=name)
         try:
             if not deliver(message.subject, message.text, message.html, to):
                 log.warning("free-GPU email to an account was not sent")
