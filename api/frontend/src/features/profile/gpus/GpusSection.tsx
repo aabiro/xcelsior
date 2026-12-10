@@ -324,6 +324,7 @@ function BenchView({
         <div className="pf-bench__art">
           <GpuArt
             uid={`${uid}-art`}
+            model={gpu.model}
             state={gpu.state}
             label={tf(t, gpu.state === "busy" ? "profile.gpus.art_busy" : "profile.gpus.art", { model: gpu.model })}
           />
