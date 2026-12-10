@@ -41,6 +41,19 @@
   --pg-c4-glow: 0 0 10px rgba(155, 109, 255, 0.55);
   --pg-grad-gold: linear-gradient(100deg, #fff1b8, #ffbf5e 55%, #ff8f8f);
   --pg-grad-brand: linear-gradient(100deg, #38dbff, #9b6dff);
+  /* partner hero figures: value gradient and rule colour */
+  --pg-s-gpus: linear-gradient(100deg, #7ff0ff, #6d8bff);
+  --pg-s-gpus-line: #38dbff;
+  --pg-s-free: linear-gradient(100deg, #6ee7b7, #38dbff);
+  --pg-s-free-line: #34d399;
+  --pg-s-uptime: linear-gradient(100deg, #6ee7b7, #9ff0c9);
+  --pg-s-uptime-line: #34d399;
+  --pg-s-hours: linear-gradient(100deg, #c9b2ff, #ff8fb8);
+  --pg-s-hours-line: #9b6dff;
+  --pg-s-success: linear-gradient(100deg, #fff1b8, #ffbf5e, #ff9f43);
+  --pg-s-success-line: #ffbf5e;
+  --pg-s-renters: linear-gradient(100deg, #ffb4a0, #ff6f91);
+  --pg-s-renters-line: #ff8f8f;
   color: var(--pg-text);
   font-family: var(--font-geist-sans), "Geist", system-ui, sans-serif;
 }
@@ -85,6 +98,18 @@
   --pg-c4-glow: 0 0 8px rgba(124, 77, 255, 0.35);
   --pg-grad-gold: linear-gradient(100deg, #d97706, #c2410c 55%, #be123c);
   --pg-grad-brand: linear-gradient(100deg, #0e7d95, #6d28d9);
+  --pg-s-gpus: linear-gradient(100deg, #0e7d95, #4338ca);
+  --pg-s-gpus-line: #0e7d95;
+  --pg-s-free: linear-gradient(100deg, #047d5a, #0e7d95);
+  --pg-s-free-line: #059669;
+  --pg-s-uptime: linear-gradient(100deg, #047d5a, #0b9e74);
+  --pg-s-uptime-line: #059669;
+  --pg-s-hours: linear-gradient(100deg, #6d28d9, #be185d);
+  --pg-s-hours-line: #7c3aed;
+  --pg-s-success: linear-gradient(100deg, #b45309, #c2410c);
+  --pg-s-success-line: #d97706;
+  --pg-s-renters: linear-gradient(100deg, #be123c, #9d174d);
+  --pg-s-renters-line: #e11d48;
 }
 
 .pgx-mono {

@@ -626,9 +626,9 @@ function PodTab(props: PodTabProps) {
                     {...drag.source(id, "tray", gpu.model)}
                   >
                     <svg viewBox="0 0 84 36" width="46" height="20" aria-hidden="true">
-                      <rect x="1" y="2" width="82" height="32" rx="7" fill="#09101d" stroke="#7ff0ff" strokeOpacity="0.6" strokeWidth="2" />
-                      <circle cx="23" cy="18" r="11.5" fill="#04070d" stroke="#7ff0ff" strokeOpacity="0.5" strokeWidth="2" />
-                      <circle cx="61" cy="18" r="11.5" fill="#04070d" stroke="#7ff0ff" strokeOpacity="0.5" strokeWidth="2" />
+                      <rect className="pf-art-body" x="1" y="2" width="82" height="32" rx="7" fill="#09101d" stroke="#7ff0ff" strokeOpacity="0.6" strokeWidth="2" />
+                      <circle className="pf-art-fan" cx="23" cy="18" r="11.5" fill="#04070d" stroke="#7ff0ff" strokeOpacity="0.5" strokeWidth="2" />
+                      <circle className="pf-art-fan" cx="61" cy="18" r="11.5" fill="#04070d" stroke="#7ff0ff" strokeOpacity="0.5" strokeWidth="2" />
                     </svg>
                     <span className="pf-tchip__t">
                       <span className="pf-tchip__model">{gpu.model}</span>

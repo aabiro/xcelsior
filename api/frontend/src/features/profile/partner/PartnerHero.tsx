@@ -16,7 +16,7 @@ import BadgeArt from "../BadgeArt";
 import { profilePath, profileUrl } from "../format";
 import { protectionView } from "../protection/shield";
 import { SignatureArt, weeklyHours } from "../record/SignatureArt";
-import { fmtMonthDay, fmtMonthYear, fmtNumber, lg, useCountUp, useReducedMotion, type UiLocale } from "../record/kit";
+import { fmtMonthDay, fmtMonthYear, fmtNumber, useCountUp, useReducedMotion, type UiLocale } from "../record/kit";
 import { useProfileRecord } from "../record/useProfileRecord";
 import { usePlace } from "../AboutSection";
 import type { Fleet } from "./fleet";
@@ -188,8 +188,8 @@ export function PartnerHero({ profile, pod, fleet, onLaunch }: { profile: Public
             : obs
               ? t("profile.partner.q_verified", { n: fmtNumber(obs.gpus_verified, locale) })
               : undefined,
-          g: lg("#7ff0ff", "#6d8bff"),
-          line: "#38dbff",
+          g: "var(--pg-s-gpus)",
+          line: "var(--pg-s-gpus-line)",
           qc: "var(--pg-ice)",
         }
       : null,
@@ -201,8 +201,8 @@ export function PartnerHero({ profile, pod, fleet, onLaunch }: { profile: Public
           q: onCore
             ? t("profile.partner.q_on_core")
             : t(fleet.counts.machines === 1 ? "profile.partner.q_machines_one" : "profile.partner.q_machines", { n: fmtNumber(fleet.counts.machines, locale) }),
-          g: lg("#6ee7b7", "#38dbff"),
-          line: "#34d399",
+          g: "var(--pg-s-free)",
+          line: "var(--pg-s-free-line)",
           qc: "var(--pg-green)",
         }
       : null,
@@ -217,8 +217,8 @@ export function PartnerHero({ profile, pod, fleet, onLaunch }: { profile: Public
                   pct: fmtNumber(profile.facts.sla_target_pct, locale, profile.facts.sla_target_pct % 1 ? 1 : 0),
                 })
               : undefined,
-          g: lg("#6ee7b7", "#9ff0c9"),
-          line: "#34d399",
+          g: "var(--pg-s-uptime)",
+          line: "var(--pg-s-uptime-line)",
           qc: "var(--pg-green)",
         }
       : null,
@@ -231,8 +231,8 @@ export function PartnerHero({ profile, pod, fleet, onLaunch }: { profile: Public
             unit: big ? "K" : undefined,
             k: t("profile.partner.st_hours"),
             q: stats && stats.hours_served_7d > 0 ? t("profile.partner.q_week", { n: fmtNumber(Math.round(stats.hours_served_7d), locale) }) : undefined,
-            g: lg("#c9b2ff", "#ff8fb8"),
-            line: "#9b6dff",
+            g: "var(--pg-s-hours)",
+            line: "var(--pg-s-hours-line)",
             qc: "var(--pg-lilac)",
           };
         })()
@@ -243,8 +243,8 @@ export function PartnerHero({ profile, pod, fleet, onLaunch }: { profile: Public
           v: `${pct(obs.job_success_pct, 1)}${pc}`,
           k: t("profile.partner.st_success"),
           q: stats && stats.jobs_run > 0 ? t("profile.partner.q_jobs", { n: fmtNumber(stats.jobs_run, locale) }) : undefined,
-          g: lg("#fff1b8", "#ffbf5e", "#ff9f43"),
-          line: "#ffbf5e",
+          g: "var(--pg-s-success)",
+          line: "var(--pg-s-success-line)",
           qc: "var(--pg-gold)",
         }
       : null,
@@ -254,8 +254,8 @@ export function PartnerHero({ profile, pod, fleet, onLaunch }: { profile: Public
           v: fmtNumber(Math.round(stats.renters * e), locale),
           k: t("profile.partner.st_renters"),
           q: t("profile.partner.q_back", { pct: Math.round((stats.repeat_renters / stats.renters) * 100) }),
-          g: lg("#ffb4a0", "#ff6f91"),
-          line: "#ff8f8f",
+          g: "var(--pg-s-renters)",
+          line: "var(--pg-s-renters-line)",
           qc: "var(--pg-red)",
         }
       : null,
