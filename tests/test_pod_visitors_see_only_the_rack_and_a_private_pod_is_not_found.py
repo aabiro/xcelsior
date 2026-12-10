@@ -108,7 +108,7 @@ def test_free_verified_gpus_are_idle_and_count_toward_the_pod(world, client):
 
     body = _pod(client, owner["handle"]).json()
     assert {g["state"] for g in body["gpus"].values()} == {"idle"}
-    assert body["count"] == 2 and body["level"] == 2
+    assert body["count"] == 2 and body["level"] == 1
     gpu = body["gpus"][gpus[0]]
     assert gpu["checks_passed"] == 7 and gpu["checks_total"] == 7
     assert gpu["verified_at"] is not None

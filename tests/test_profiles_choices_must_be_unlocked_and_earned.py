@@ -72,7 +72,7 @@ def test_an_unknown_field_is_refused(world):
 
 def test_card_art_and_frames_unlock_with_the_tier(world):
     me = world.person()
-    world.host(me)
+    world.host(me, pod_count=0)
     world.fake.tiers[me["user_id"]] = ("operator", 2000)
     options = client.get("/api/profiles/me", headers=me["headers"]).json()["options"]
     backdrops = {b["key"]: b["unlocked"] for b in options["backdrops"]}
@@ -93,12 +93,13 @@ def test_card_art_and_frames_unlock_with_the_tier(world):
     assert profile["backdrop"] == "aurora" and profile["frame"] == "veteran"
 
 
-def test_the_nebula_art_needs_a_pod_of_two_gpus(world):
+def test_the_nebula_art_needs_a_pod_of_one_verified_gpu(world):
+    # One verified GPU racked is a pod (owner, 2026-12-10; it was two).
     me = world.person()
-    world.host(me, pod_count=1)
+    world.host(me, pod_count=0)
     r = _patch(me, {"backdrop": "nebula"})
     assert r.status_code == 422 and _code(r) == "backdrop_locked"
-    world.fake.hosts[me["user_id"]]["pod_count"] = 2
+    world.fake.hosts[me["user_id"]]["pod_count"] = 1
     assert _patch(me, {"backdrop": "nebula"}).status_code == 200
 
 

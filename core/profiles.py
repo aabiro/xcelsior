@@ -87,8 +87,9 @@ BACKDROP_REQUIRES: dict[str, str | None] = {
     "foil": "elite",
     "nebula": "pod",
 }
-#: Verified GPUs racked that make a pod.
-POD_MIN_GPUS = 2
+#: Verified GPUs racked that make a pod: one, so a single card already has a
+#: rack to fill (owner, 2026-12-10; it was two).
+POD_MIN_GPUS = 1
 REVIEW_TAGS = ("uptime", "speed", "card_choice", "value")
 KINDS = ("member", "partner")
 #: A partner's path, in the order the profile draws it. Mirrors ``PartnerStage``

@@ -78,7 +78,7 @@ def test_the_owner_racks_moves_and_unracks_and_each_is_an_event(world, client):
     body = first.json()
     assert body["bays"] == [gpus[0], None, gpus[1], None]
     assert body["tray"] == [gpus[2]]
-    assert body["count"] == 2 and body["level"] == 2
+    assert body["count"] == 2 and body["level"] == 1
 
     second = _rack(client, owner, [gpus[1], gpus[2]]).json()
     assert second["bays"] == [gpus[1], gpus[2], None, None]
@@ -87,7 +87,7 @@ def test_the_owner_racks_moves_and_unracks_and_each_is_an_event(world, client):
     assert _events(owner) == [
         ("racked", gpus[0], 0, None),
         ("racked", gpus[1], 2, None),
-        ("pod_level", None, None, 2),
+        ("pod_level", None, None, 1),
         ("moved", gpus[1], 0, None),
         ("racked", gpus[2], 1, None),
         ("unracked", gpus[0], 0, None),
@@ -138,16 +138,19 @@ def test_a_pod_level_is_recorded_only_the_first_time_it_is_reached(world, client
     _rack(client, owner, gpus[:1])
     _rack(client, owner, gpus[:4])
     levels = [level for kind, _, _, level in _events(owner) if kind == "pod_level"]
-    assert levels == [2, 4]
+    assert levels == [1, 4]
 
 
 def test_an_unverified_gpu_can_be_racked_but_does_not_count(world, client):
     owner = world.person()
-    _, verified = world.host(owner, gpus=1)
     _, checking = world.host(owner, gpus=1, verified=False, checks_passing=3)
+    body = _rack(client, owner, [checking[0]]).json()
+    assert body["count"] == 0 and body["level"] == 0
+    assert [kind for kind, *_ in _events(owner)] == ["racked"]
+    _, verified = world.host(owner, gpus=1)
     body = _rack(client, owner, [verified[0], checking[0]]).json()
-    assert body["count"] == 1 and body["level"] == 0
-    assert [kind for kind, *_ in _events(owner)] == ["racked", "racked"]
+    assert body["count"] == 1 and body["level"] == 1
+    assert [kind for kind, *_ in _events(owner)] == ["racked", "racked", "moved", "pod_level"]
 
 
 def test_a_pause_stops_offering_the_gpu_and_resuming_offers_it_again(world, client):

@@ -112,7 +112,7 @@ def test_rack_moves_are_the_owners_only_and_a_visitor_sees_only_racked_gpus(worl
     assert not any(i["owner_only"] for i in seen)
     # The tray GPU's pause is not shown to a visitor; the racked one's is.
     assert [i["gpu_device_id"] for i in seen if i["kind"] == "paused"] == [gpus[0]]
-    assert [i["params"] for i in seen if i["kind"] == "pod_level"] == [{"level": 2}]
+    assert [i["params"] for i in seen if i["kind"] == "pod_level"] == [{"level": 1}]
 
 
 def test_one_gpus_feed_and_the_machine_it_is_in(world, client):

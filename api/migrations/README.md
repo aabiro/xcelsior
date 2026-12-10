@@ -98,7 +98,13 @@ since spent on other content. The companion anticipated this and instructs
 the implementer to inspect the real head and renumber (§14, §22.10). This
 table is that renumbering, recorded once so no future work guesses.
 
-**Repository head: `189_trusted_browser_second_factor.py`.**
+**Repository head: `190_pod_level_one.py`.**
+
+190 lets a `pod_events` level-up record level 1: one verified GPU racked is a
+pod now (levels 1, 4 and 8; it was 2, 4 and 8). Level 2 stays allowed for the
+events written before. The terms are swapped `NOT VALID` and validated in a
+second unit through `lock_safe`; downgrade refuses while a level-1 event
+exists. Runtime floor 190: the rack change that reaches level 1 writes one.
 
 189 adds `trusted_browsers.second_factor_at`: when a sign-in from that browser
 passed the account's second factor and trusted or renewed it. A password or

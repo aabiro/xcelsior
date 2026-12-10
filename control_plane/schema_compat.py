@@ -130,7 +130,9 @@ from psycopg import Connection
 # (`trusted_browsers.second_factor_at`), which every sign-in on an account with
 # one reads and every "Trust this browser" sign-in writes. A database at 188
 # trusts no browser and asks every one for the code.
-REQUIRED_MIN_REVISION = "189"
+# 190 lets a `pod_events` level-up record level 1 (one verified GPU racked is a
+# pod). A database at 189 refuses the rack change that reaches it.
+REQUIRED_MIN_REVISION = "190"
 REQUIRED_MAX_REVISION: str | None = None
 
 
