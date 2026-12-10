@@ -302,6 +302,10 @@
    "kind": "token"
   },
   {
+   "path": "/sample-profile",
+   "kind": "public"
+  },
+  {
    "path": "/security",
    "kind": "public"
   },
