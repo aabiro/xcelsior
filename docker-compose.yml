@@ -130,6 +130,7 @@ x-api-environment: &api-env
   PAYPAL_PLATFORM_MERCHANT_ID: ${PAYPAL_PLATFORM_MERCHANT_ID:-}
   PAYPAL_PLATFORM_PAYEE_EMAIL: ${PAYPAL_PLATFORM_PAYEE_EMAIL:-}
   PAYPAL_PARTNER_MERCHANT_ID: ${PAYPAL_PARTNER_MERCHANT_ID:-}
+  XCELSIOR_PAYPAL_PAYOUTS_ENABLED: ${XCELSIOR_PAYPAL_PAYOUTS_ENABLED:-}
   # Wise payouts (billing/wise_payouts.py, api/docs/WISE_PAYOUTS_RUNBOOK.md).
   # None of these reached a container before 2026-12-07, so Wise was "off"
   # whatever the host's .env said. Empty means unset: the defaults live in

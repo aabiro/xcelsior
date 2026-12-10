@@ -113,12 +113,15 @@ def test_providers_list(provider_user):
         ), f"user row has provider_id={db_user.get('provider_id')!r} but list returned empty"
 
 
-def test_providers_get(provider_user):
+def test_providers_get(provider_user, monkeypatch):
+    monkeypatch.delenv("XCELSIOR_PAYPAL_PAYOUTS_ENABLED", raising=False)
     pid = provider_user["provider_id"]
     r = client.get(f"/api/providers/{pid}", headers=provider_user["headers"])
     assert r.status_code == 200
     assert r.json().get("ok") is True
     assert r.json()["provider"]["provider_id"] == pid
+    # The earnings page reads this to offer PayPal setup only once it is open.
+    assert r.json()["provider"]["paypal"]["payouts_open"] is False
 
 
 def test_providers_earnings(provider_user):
@@ -183,6 +186,7 @@ def test_providers_paypal_status(provider_user):
     body = r.json()
     assert body.get("ok") is True
     assert "paypal_enabled" in body
+    assert "paypal_payouts_open" in body
     assert body["paypal"]["provider_id"] == pid
 
 
@@ -195,8 +199,8 @@ def test_providers_paypal_onboard_unconfigured(provider_user, monkeypatch):
         f"/api/providers/{pid}/paypal/onboard",
         headers=provider_user["headers"],
     )
-    assert r.status_code in (400, 502)
-    assert r.status_code != 500
+    # Unconfigured PayPal never opens payout setup, so the answer is the plain refusal.
+    assert r.status_code == 409, r.text
 
 
 def test_providers_paypal_refresh(provider_user):

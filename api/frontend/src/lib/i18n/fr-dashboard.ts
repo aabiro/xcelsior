@@ -1053,6 +1053,7 @@ const fr_dashboard: Record<string, string> = {
   "dash.earnings.paypal_ready_hint": "Vous pouvez recevoir des paiements PayPal pour le temps GPU que vous louez.",
   "dash.earnings.paypal_since": "Connecté depuis",
   "dash.earnings.paypal_unavailable": "PayPal Connect n'est pas disponible dans cet environnement.",
+  "dash.earnings.paypal_not_open": "Les versements PayPal ne sont pas encore ouverts. Configurez Stripe pour être payé dès aujourd’hui.",
   "dash.earnings.paypal_status_onboarding": "Intégration",
   "dash.earnings.paypal_status_setup": "Configuration requise",
   "dash.earnings.paypal_redirecting": "Redirection vers PayPal…",

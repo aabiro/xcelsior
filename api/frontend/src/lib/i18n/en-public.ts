@@ -319,6 +319,8 @@ const en_public: Record<string, string> = {
   "status.feature_lightning_desc": "Top up your wallet instantly with a Lightning Network invoice.",
   "status.feature_wise_payouts_name": "Payouts through Wise",
   "status.feature_wise_payouts_desc": "Receive your hosting earnings by Wise transfer.",
+  "status.feature_paypal_payouts_name": "Payouts through PayPal",
+  "status.feature_paypal_payouts_desc": "Receive your hosting earnings in your PayPal account.",
   "security.title": "Security & Trust",
   "security.effective": "Last updated 2026-08-01",
   "security.headline_title": "Agent-safe destructive operations",
