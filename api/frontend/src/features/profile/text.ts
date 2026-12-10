@@ -48,11 +48,6 @@ export function badgeName(t: Translate, key: string): string {
   return v ? t(v.nameKey) : key;
 }
 
-export function badgeTitle(t: Translate, key: string): string {
-  const v = badgeVisual(key);
-  return v ? t(v.titleKey) : key;
-}
-
 /** The badge's description, with its threshold from the API. */
 export function badgeDesc(t: Translate, badge: Pick<Badge, "key" | "requirement">, locale: string): string {
   const v = badgeVisual(badge.key);

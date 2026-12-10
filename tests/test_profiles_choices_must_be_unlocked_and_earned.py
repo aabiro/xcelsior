@@ -1,8 +1,8 @@
 """What the owner may put on their card is what they have unlocked or earned.
 
-Card art and frames unlock with the tier (and the nebula art with a pod of
-two or more racked GPUs), titles are the held tier or an earned badge, and
-the showcase holds at most three earned badges. Links are normalised to
+Card art and frames unlock with the tier (and the nebula art with a pod: one
+verified GPU racked), the title is the held tier and never a badge, and the
+showcase holds at most three earned badges. Links are normalised to
 usernames, a website is an https address or a bare domain, and an account
 without a username has no profile to edit.
 """
@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import pytest
 
-from tests._profile_world import World, client
+from tests._profile_world import World, _cur, client
 
 pytestmark = pytest.mark.needs_db
 
@@ -109,26 +109,39 @@ def test_unknown_art_is_refused_rather_than_ignored(world):
     assert r.status_code == 422 and _code(r) == "invalid_backdrop"
 
 
-def test_a_title_is_the_held_tier_or_an_earned_badge(world):
+def test_the_title_is_the_held_tier_and_never_a_badge(world):
+    # A badge is shown or hidden on the card, never worn as a title (owner, 2026-12-10).
     me = world.person()
     world.host(me)
     world.fake.tiers[me["user_id"]] = ("veteran", 1800)
     world.earn(me, "night_owl")
-    world.fake.badges[me["user_id"]].append(
-        {"key": "iron_streak", "status": "locked", "earned_at": None, "progress": 0.4}
-    )
     titles = client.get("/api/profiles/me", headers=me["headers"]).json()["options"]["titles"]
-    assert titles == [
-        {"source": "tier", "key": "veteran"},
-        {"source": "badge", "key": "night_owl"},
-    ]
-    r = _patch(me, {"title": {"source": "badge", "key": "iron_streak"}})
+    assert titles == [{"source": "tier", "key": "veteran"}]
+    r = _patch(me, {"title": {"source": "badge", "key": "night_owl"}})
     assert r.status_code == 422 and _code(r) == "title_locked"
     r = _patch(me, {"title": {"source": "tier", "key": "elite"}})
     assert r.status_code == 422 and _code(r) == "title_locked"
-    r = _patch(me, {"title": {"source": "badge", "key": "night_owl"}})
+    r = _patch(me, {"title": {"source": "tier", "key": "veteran"}})
     assert r.status_code == 200, r.text
-    assert r.json()["profile"]["title"] == {"source": "badge", "key": "night_owl"}
+    assert r.json()["profile"]["title"] == {"source": "tier", "key": "veteran"}
+
+
+def test_a_badge_title_saved_before_is_no_longer_shown(world):
+    me = world.person()
+    world.host(me)
+    world.fake.tiers[me["user_id"]] = ("veteran", 1800)
+    world.earn(me, "night_owl")
+    assert _patch(me, {"tagline": "Two cards"}).status_code == 200
+    with _cur() as cur:
+        cur.execute(
+            "UPDATE user_profiles SET title_badge = 'night_owl' WHERE user_id = %s",
+            (me["user_id"],),
+        )
+    with _cur() as cur:
+        cur.execute("SELECT title_badge FROM user_profiles WHERE user_id = %s", (me["user_id"],))
+        assert cur.fetchone()["title_badge"] == "night_owl"
+    profile = client.get("/api/profiles/me", headers=me["headers"]).json()["profile"]
+    assert profile["title"] == {"source": "tier", "key": "veteran"}
 
 
 def test_the_showcase_holds_at_most_three_earned_badges_once_each(world):

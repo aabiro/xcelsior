@@ -79,8 +79,6 @@ export default async function Image({ params }: Props) {
   const contours = signatureContours(months, p.handle);
 
   const tierName = p.tier ? t(`profile.tier.${p.tier}`) : null;
-  const badgeTitle =
-    p.title?.source === "badge" && badgeVisual(p.title.key) ? t(badgeVisual(p.title.key)!.titleKey) : null;
   const rank = p.tier ? RANKS[p.tier] : null;
   const verified = p.facts.identity_verified && (p.host ? p.facts.payouts_verified : true);
   // Country first, then the province or state by its ISO name, as the about section reads to a visitor.
@@ -161,9 +159,6 @@ export default async function Image({ params }: Props) {
                 >
                   {up(tierName)}
                 </span>
-                {badgeTitle ? (
-                  <span style={{ fontFamily: MONO, fontSize: 13, letterSpacing: 2, color: MUTED }}>{`· ${up(badgeTitle)}`}</span>
-                ) : null}
               </div>
             ) : null}
             {/* The renderer keeps the name's trailing letter-spacing in its box; the gap takes it back

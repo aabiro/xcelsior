@@ -14,9 +14,10 @@ not found for everyone but its owner, who always gets their own (so they can
 build it before publishing). Earnings are shown only to the owner unless the
 owner chose to show them. Presence is shown only when the owner allows it.
 
-**What a person may choose.** Card art, frames and titles unlock with the
-tier (and the nebula art with a pod); the showcase holds up to three earned
-badges. A choice that is no longer unlocked (a demotion for cause, a pod taken
+**What a person may choose.** Card art and frames unlock with the tier (and
+the nebula art with a pod); the showcase shows up to three earned badges. The
+title is the tier: a badge is shown or hidden, never worn as a title (owner,
+2026-12-10). A choice that is no longer unlocked (a demotion for cause, a pod taken
 apart) is not deleted, it is simply not shown until it unlocks again.
 
 **A partner's path.** LISTED, VERIFIED BY JOBS, CORE, each with the moment it
@@ -344,20 +345,6 @@ def resolve_handle(cur: Any, raw: str) -> tuple[str, str] | None:
     return resolve(cur, raw)
 
 
-# ── Title-conferring badges ───────────────────────────────────────────
-
-
-def title_badges(badges: list[dict]) -> list[str]:
-    """Earned badge keys the card may carry as its title, in catalog order.
-
-    Every earned badge may be worn as a title: the badge shape the catalog
-    returns (``Badge`` in profile-api.ts) carries no title flag, so there is no
-    recorded fact that would set one earned badge apart from another. This is
-    the one place to narrow it if the catalog ever names title badges.
-    """
-    return [str(b["key"]) for b in badges if b.get("status") == "earned"]
-
-
 # ── Composition ───────────────────────────────────────────────────────
 
 
@@ -379,10 +366,12 @@ def _options(tier: str | None, host: dict | None, badges: list[dict], earned: li
     frames = [
         {"key": key, "unlocked": key == "operator" or reached >= i} for i, key in enumerate(TIERS)
     ]
+    # The title is the tier. Badges were once titles too ("First Light" beside
+    # the tier); the owner found that confusing, so a badge is only shown or
+    # hidden (2026-12-10). A stored badge title is no longer offered or shown.
     titles: list[dict] = []
     if tier in TIERS:
         titles.append({"source": "tier", "key": tier})
-    titles.extend({"source": "badge", "key": key} for key in title_badges(badges))
     return {"titles": titles, "backdrops": backdrops, "frames": frames, "earned_badges": earned}
 
 
@@ -580,13 +569,7 @@ def _compose(cur: Any, user: dict, prof: dict | None) -> dict:
     options = _options(tier, host, badges, earned)
     unlocked_backdrops = {b["key"] for b in options["backdrops"] if b["unlocked"]}
     unlocked_frames = {f["key"] for f in options["frames"] if f["unlocked"]}
-    title_keys = {t["key"] for t in options["titles"] if t["source"] == "badge"}
-
-    title: dict | None = None
-    if row.get("title_badge") and row["title_badge"] in title_keys:
-        title = {"source": "badge", "key": str(row["title_badge"])}
-    elif tier:
-        title = {"source": "tier", "key": tier}
+    title: dict | None = {"source": "tier", "key": tier} if tier else None
 
     avatars = _avatar_versions(cur, [uid])
     host_ids: list[str] = []

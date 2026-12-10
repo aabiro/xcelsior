@@ -13,10 +13,7 @@ vi.mock("sonner", () => ({ toast }));
 import EditStudio, { applyPatch, patchFrom, typedLink } from "@/features/profile/EditStudio";
 
 const OPTIONS: MyProfile["options"] = {
-  titles: [
-    { source: "tier", key: "veteran" },
-    { source: "badge", key: "marathon" },
-  ],
+  titles: [{ source: "tier", key: "veteran" }],
   backdrops: [
     { key: "grid", unlocked: true, requires: null },
     { key: "aurora", unlocked: true, requires: "veteran" },
@@ -75,6 +72,18 @@ describe("the card shows at most three badges", () => {
     const { changes } = studio(owner());
     fireEvent.click(await screen.findByTestId("showcase-century"));
     expect(changes[0].showcase).toEqual(["first_light", "clean_30"]);
+  });
+
+  it("shows or hides badges and offers none of them as a title", async () => {
+    studio(owner());
+    await screen.findByTestId("showcase-marathon");
+    expect(screen.getByText("Badges on your card")).toBeInTheDocument();
+    expect(screen.getByText("Tap a badge to show or hide it. Up to three show at once.")).toBeInTheDocument();
+    expect(screen.queryByText("Title")).toBeNull();
+    expect(screen.queryByRole("group", { name: "Title" })).toBeNull();
+    // Each badge is a show/hide toggle, and that is the only place its name appears as a control.
+    expect(screen.getByRole("button", { name: "First Light" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "Marathon" })).toHaveAttribute("aria-pressed", "false");
   });
 });
 

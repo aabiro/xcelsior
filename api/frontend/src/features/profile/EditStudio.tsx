@@ -25,7 +25,7 @@ import {
   toggleShowcase,
   type LinkKey,
 } from "@/features/profile/format";
-import { badgeName, badgeTitle, tf, tierName, type Translate } from "@/features/profile/text";
+import { badgeName, tf, tierName, type Translate } from "@/features/profile/text";
 
 type Options = MyProfile["options"];
 type PatchKey = keyof ProfilePatch;
@@ -442,43 +442,18 @@ export default function EditStudio({ profile, onProfileChange, onDone }: EditStu
             </div>
           </div>
 
-          {options.titles.length ? (
-            <div>
-              <div className="pf-label pf-mono" id="pf-title-label">
-                {t("profile.studio.title_label")}
-              </div>
-              <p className="pf-studio__hint" id="pf-title-hint">
-                {tf(t, "profile.studio.title_hint", { tier: profile.tier ? tierName(t, profile.tier) : t("profile.tier.operator") })}
-              </p>
-              <div className="pf-chips" role="group" aria-labelledby="pf-title-label" aria-describedby="pf-title-hint">
-                {options.titles.map((o) => {
-                  const on = profile.title?.source === o.source && profile.title.key === o.key;
-                  // The tier's own entry adds nothing after the tier: it is the "no title" choice.
-                  const label = o.source === "tier" ? t("profile.studio.title_none") : badgeTitle(t, o.key);
-                  return (
-                    <button
-                      key={`${o.source}:${o.key}`}
-                      type="button"
-                      className="pf-chip pf-mono"
-                      aria-pressed={on}
-                      onClick={() => {
-                        if (!on) void save({ title: { source: o.source, key: o.key } });
-                      }}
-                    >
-                      {label}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          ) : null}
-
           <div>
             <div className="pf-label pf-mono" id="pf-showcase-label">
               {t("profile.studio.showcase")}
             </div>
+            {/* Badges are shown or hidden here; none is worn as a title (owner, 2026-12-10). */}
             {options.earned_badges.some((k) => badgeVisual(k)) ? (
-              <div className="pf-pickers" role="group" aria-labelledby="pf-showcase-label">
+              <p className="pf-studio__hint" id="pf-showcase-hint">
+                {t("profile.studio.showcase_hint")}
+              </p>
+            ) : null}
+            {options.earned_badges.some((k) => badgeVisual(k)) ? (
+              <div className="pf-pickers" role="group" aria-labelledby="pf-showcase-label" aria-describedby="pf-showcase-hint">
                 {options.earned_badges
                   .filter((k) => badgeVisual(k))
                   .map((key) => (
