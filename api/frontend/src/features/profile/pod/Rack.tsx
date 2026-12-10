@@ -88,7 +88,7 @@ export default function Rack(props: RackProps) {
   });
 
   return (
-    <div className={`pf-rk${holo ? " is-holo" : ""}`} role="group" aria-label={aria} data-testid="rack">
+    <div className={`pf-rk${holo ? " is-holo" : ""}`} role="group" aria-label={aria} data-testid="rack" data-tour="rack">
       <svg width="0" height="0" aria-hidden="true" className="pf-defs">
         <defs>
           <linearGradient id={`${uid}-edge`} x1="0" y1="0" x2="1" y2="1">

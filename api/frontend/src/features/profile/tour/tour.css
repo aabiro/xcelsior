@@ -1,0 +1,222 @@
+/*
+ * The profile tour: a lit box over the part of the page being shown, the rest
+ * dimmed lightly around it, and a card beside it. It sits above the site's
+ * sticky bar (z-index 60) and below the tier moment (90). Positions are set
+ * from script each frame; the box glides only while `data-glide="1"`, which
+ * script never sets under prefers-reduced-motion (and profile.css turns every
+ * transition and animation off there too).
+ */
+
+.pf-tour {
+  --pf-tour-dim: rgba(3, 5, 10, 0.5);
+  --pf-tour-ring: #38dbff;
+  --pf-tour-glow: rgba(56, 219, 255, 0.45);
+  --pf-tour-shadow: 0 30px 70px rgba(0, 0, 0, 0.5);
+
+  position: fixed;
+  inset: 0;
+  z-index: 85;
+}
+
+.profile-page[data-theme="light"] .pf-tour {
+  --pf-tour-dim: rgba(15, 24, 48, 0.3);
+  --pf-tour-ring: #0e7d95;
+  --pf-tour-glow: rgba(14, 125, 149, 0.32);
+  --pf-tour-shadow: 0 26px 60px -18px rgba(23, 37, 84, 0.38);
+}
+
+.pf-tour__catch {
+  position: absolute;
+  inset: 0;
+}
+
+/* Opens as the whole screen, then closes in on the first part. */
+.pf-tour__spot {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: 18px;
+  pointer-events: none;
+  box-shadow:
+    0 0 0 2px var(--pf-tour-ring),
+    0 0 28px 6px var(--pf-tour-glow),
+    0 0 0 200vmax var(--pf-tour-dim);
+  will-change: transform, width, height;
+}
+
+.pf-tour__spot[data-glide="1"] {
+  transition:
+    transform 0.48s cubic-bezier(0.2, 0.75, 0.2, 1),
+    width 0.48s cubic-bezier(0.2, 0.75, 0.2, 1),
+    height 0.48s cubic-bezier(0.2, 0.75, 0.2, 1);
+}
+
+.pf-tour__spot::after {
+  content: "";
+  position: absolute;
+  inset: -2px;
+  border-radius: inherit;
+  border: 2px solid var(--pf-tour-ring);
+  opacity: 0;
+}
+
+.is-motion .pf-tour[data-phase="rest"] .pf-tour__spot::after {
+  animation: pf-tour-ping 2.4s ease-out 0.2s infinite;
+}
+
+@keyframes pf-tour-ping {
+  0% { opacity: 0.7; transform: scale(1); }
+  70%, 100% { opacity: 0; transform: scale(1.04); }
+}
+
+.pf-tour__card {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: min(360px, calc(100vw - 24px));
+  max-height: calc(100vh - 24px);
+  overflow: auto;
+  padding: 16px 18px 18px;
+  border-radius: 18px;
+  color: var(--pf-text);
+  background: var(--pf-sheet);
+  border: 1px solid var(--pf-panel-border);
+  box-shadow: var(--pf-tour-shadow);
+  font-family: var(--font-geist-sans), Geist, system-ui, sans-serif;
+  transition: opacity 0.25s ease;
+}
+
+.pf-tour__card:focus {
+  outline: none;
+}
+
+.pf-tour[data-phase="move"] .pf-tour__card {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.pf-tour__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.pf-tour__count {
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--pf-text-4);
+}
+
+.pf-tour__skip {
+  min-height: 36px;
+  margin-right: -8px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--pf-text-3);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: color 0.2s, background 0.2s;
+}
+
+.pf-tour__skip:hover {
+  color: var(--pf-text);
+  background: var(--pf-surface);
+}
+
+.pf-tour__bar {
+  display: block;
+  height: 3px;
+  margin-top: 8px;
+  border-radius: 3px;
+  background: var(--pf-line-2);
+  overflow: hidden;
+}
+
+.pf-tour__bar > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--pf-brand);
+  transition: width 0.4s cubic-bezier(0.2, 0.75, 0.2, 1);
+}
+
+.pf-tour__title {
+  margin: 14px 0 6px;
+  font-size: 19px;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+  line-height: 1.25;
+}
+
+.pf-tour__body {
+  margin: 0;
+  font-size: 14.5px;
+  line-height: 1.5;
+  color: var(--pf-text-2);
+}
+
+.pf-tour__foot {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 18px;
+}
+
+.pf-tour .pf-tour__btn {
+  min-height: 40px;
+  padding: 0 14px;
+}
+
+.pf-tour__skip:focus-visible {
+  outline: 2px solid var(--pf-cyan);
+  outline-offset: 2px;
+}
+
+/* The replay button in the owner's top bar, beside the You / Visitor switch. */
+.pf-tour-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: 12px;
+  border: 1px solid var(--pf-panel-border);
+  background: var(--pf-seg-bg);
+  color: var(--pf-text-3);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: color 0.2s, background 0.2s;
+}
+
+.pf-tour-btn:hover {
+  color: var(--pf-text);
+  background: var(--pf-seg-on);
+}
+
+.pf-tour-btn:focus-visible {
+  outline: 2px solid var(--pf-cyan);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pf-tour__spot,
+  .pf-tour__spot::after,
+  .pf-tour__card,
+  .pf-tour__bar > span {
+    animation: none !important;
+    transition: none !important;
+  }
+}

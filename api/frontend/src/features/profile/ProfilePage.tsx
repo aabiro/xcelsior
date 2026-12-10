@@ -27,6 +27,7 @@ import { PartnerProfile } from "@/features/profile/partner";
 import { PROFILE_LAUNCH_EVENT } from "@/features/profile/partner/launch";
 import PodSection from "@/features/profile/pod/PodSection";
 import GpusSection from "@/features/profile/gpus/GpusSection";
+import { ProfileTour, TourButton } from "@/features/profile/tour";
 import MessageComposer from "@/features/messages/MessageComposer";
 import { BACKDROPS } from "@/features/profile/badge-catalog";
 import { badgeImageSrc, badgeMarkdown } from "@/features/profile/format";
@@ -251,6 +252,7 @@ export default function ProfilePage({ initial }: { initial: PublicProfile }) {
               </span>
             </span>
           ) : null}
+          {owner && !partner ? <TourButton handle={profile.handle} /> : null}
           <div className="pf-seg pf-mono" role="group" aria-label={t("profile.view.label")}>
             <button type="button" aria-pressed={view === "you"} onClick={() => setView("you")}>
               {t("profile.view.you")}
@@ -316,6 +318,8 @@ export default function ProfilePage({ initial }: { initial: PublicProfile }) {
 
       {sharing ? <ShareModal profile={profile} onClose={closeShare} /> : null}
       <UnlockOverlay profile={profile} owner={owner} onShare={openShare} />
+      {/* The owner's first-visit tour; never for a visitor, in the visitor preview, or on a partner's page. */}
+      {isOwner && !partner ? <ProfileTour handle={profile.handle} host={!!profile.host} enabled={owner} /> : null}
     </div>
   );
 }
