@@ -48,21 +48,28 @@ def test_the_email_says_what_the_receipt_says():
         "wallet_debit_micros": 181_067,
         "outstanding_micros": 0,
         "credits_micros": 0,
+        "ended_at": 1_796_867_000.0,
     }
-    message = render_receipt_email(receipt, "https://xcelsior.example")
-    assert message.subject == "Your GPU run receipt"
-    assert "Your run completed." in message.text
-    assert "Billed time · 1 h 30 min 32 s" in message.text
-    assert "Rate at launch · CA$0.12/hr" in message.text
-    assert "Paid from your wallet · CA$0.18" in message.text
-    assert "Run name · fine-tune" in message.text
+    message = render_receipt_email(receipt, "https://xcelsior.example", name="Ada Lovelace")
+    assert message.subject == "Your RTX 3060 run is complete"
+    assert message.text.startswith("Paid from your wallet: CA$0.18\n\nHi Ada,\n\n")
+    assert "Your run is complete. Here's your receipt." in message.text
+    assert "Billed time: 1 h 30 min 32 s" in message.text
+    assert "Rate at launch: $0.12/hr" in message.text
+    assert "Run name: fine-tune" in message.text
+    assert "Ended: Dec 10, 2026, 1:43 AM UTC" in message.text
     for body in (message.text, message.html):
         assert "https://xcelsior.example/dashboard/instances/job-1" in body
         assert "https://xcelsior.example/dashboard/settings" in body
-        assert "CA$0.24" not in body
+        assert "$0.24" not in body
         assert "Pending charge" not in body
         assert "Manage receipt emails" in body
-    assert 'alt="Xcelsior"' in message.html
+        # The currency is named once, on the total.
+        assert body.count("CA$") == 1, body
+    # The mark carries no alt text: the word "Xcelsior" is printed beside it.
+    assert '<img src="https://xcelsior.example/site-assets/assets/png/icon-gradient-512.png"' in (
+        message.html
+    )
 
 
 def test_failed_run_preserves_fractional_billing_and_escapes_the_email():
@@ -81,11 +88,12 @@ def test_failed_run_preserves_fractional_billing_and_escapes_the_email():
         },
         "https://xcelsior.example/",
     )
+    assert message.subject == "Your RTX 2060 run ended with an error"
     assert "Your run ended with an error." in message.text
-    assert "Billed time · 26.5 s" in message.text
-    assert "Run total · CA$0.000589" in message.text
-    assert "Pending charge · CA$0.000589" in message.text
-    assert "Credits and refunds · CA$0.0001" in message.text
+    assert "Billed time: 26.5 s" in message.text
+    assert "Run total: CA$0.000589" in message.text
+    assert "Pending charge: $0.000589" in message.text
+    assert "Credits and refunds: $0.0001" in message.text
     assert "<b>CUDA test</b>" not in message.html
     assert "&lt;b&gt;CUDA test&lt;/b&gt;" in message.html
 
@@ -105,12 +113,12 @@ def test_a_stopped_run_with_no_debit_has_one_clear_total():
         "https://xcelsior.example",
     )
     assert "Your run was stopped." in message.text
-    assert "Run total · No charge" in message.text
-    assert "Billed time · 26 s" in message.text
+    assert "Run total: No charge" in message.text
+    assert "Billed time: 26 s" in message.text
     assert "gantry-rtx2060-cuda-smoke-example" not in message.subject
-    assert message.html.index('aria-label="Run details"') < message.html.index("Run name<br>")
+    assert message.html.index('aria-label="Run details"') < message.html.index("View your receipt")
     for body in (message.text, message.html):
-        assert "CA$0.00" not in body
+        assert "$0.00" not in body
         assert "Paid from wallet" not in body
 
 
@@ -172,7 +180,8 @@ def test_a_finished_run_is_emailed_once(billed_run, started_before_the_run, monk
         mine = delivered_receipts()
         assert len(mine) == 1
         receipt = client.get(f"/api/instances/{job_id}/receipt", headers=headers).json()["receipt"]
-        expected = render_receipt_email(receipt, "https://xcelsior.example")
+        me = client.get("/api/auth/me", headers=headers).json()["user"]
+        expected = render_receipt_email(receipt, "https://xcelsior.example", name=me.get("name"))
         delivered = mine[0]
         assert delivered["Subject"] == expected.subject
         assert delivered.get_content_type() == "multipart/alternative"

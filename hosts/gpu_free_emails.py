@@ -15,22 +15,10 @@ receipt emails (``billing/receipt_emails.py``):
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
-from html import escape
 from typing import Any
 from urllib.parse import quote
 
-from email_brand import (
-    CYAN,
-    FONT,
-    LEGAL_NAME,
-    LOCKUP_LIGHT_PNG,
-    TEXT,
-    TEXT_MUTED,
-    TEXT_SECONDARY,
-    VIOLET,
-    render_email_layout,
-)
+from email_brand import Email, RenderedEmail, compose, greeting
 
 PREFERENCE_KEY = "gpu_free_emails"
 LOCALE_KEY = "locale"
@@ -39,29 +27,34 @@ LOCALES = ("en", "fr")
 COPY = {
     "en": {
         "subject": "A GPU you watched is free",
-        "body": "@{handle}'s {model} is free to launch.",
+        "caption": "Free now on @{handle}'s rack",
+        "body": "@{handle}'s {model} is free to launch. It's first come, first served, so "
+        "if you still want it, now is the time.",
+        "host": "Host",
+        "gpu": "GPU",
         "button": "Open @{handle}'s rack",
         "why": "You asked to hear when this GPU is free. This is the only email about it.",
         "manage": "Manage email notifications",
+        "kicker": "GPU available",
     },
     "fr": {
         "subject": "Un GPU que vous suiviez est libre",
-        "body": "Le {model} de @{handle} est libre : vous pouvez le lancer.",
+        "caption": "Libre maintenant dans le rack de @{handle}",
+        "body": "Le {model} de @{handle} est libre : vous pouvez le lancer. Premier arrivé, "
+        "premier servi : si vous le voulez toujours, c'est le moment.",
+        "host": "Hôte",
+        "gpu": "GPU",
         "button": "Ouvrir le rack de @{handle}",
         "why": (
             "Vous avez demandé à être prévenu quand ce GPU serait libre. "
             "C'est le seul courriel à ce sujet."
         ),
         "manage": "Gérer les notifications par courriel",
+        "kicker": "GPU disponible",
     },
 }
 
-
-@dataclass(frozen=True)
-class GpuFreeEmail:
-    subject: str
-    text: str
-    html: str
+GpuFreeEmail = RenderedEmail
 
 
 def _preferences(user: dict) -> dict:
@@ -97,44 +90,29 @@ def locale_from_cookie(value: Any) -> str | None:
     return value if value in LOCALES else None
 
 
-def render(locale: str, *, handle: str, model: str, root: str) -> GpuFreeEmail:
-    """The email in ``locale`` (``en`` or ``fr``)."""
-    copy = COPY[locale if locale in COPY else "en"]
-    subject = copy["subject"]
+def render(
+    locale: str, *, handle: str, model: str, root: str, name: str | None = None
+) -> RenderedEmail:
+    """The email in ``locale`` (``en`` or ``fr``), greeting ``name`` when there is one."""
+    lang = locale if locale in COPY else "en"
+    copy = COPY[lang]
     body = copy["body"].format(handle=handle, model=model)
-    button = copy["button"].format(handle=handle)
     profile_url = f"{root}/@{quote(handle, safe='')}"
-    settings_url = f"{root}/dashboard/settings"
-    text = "\n".join(
-        [
-            subject,
-            "",
-            body,
-            "",
-            button,
-            profile_url,
-            "",
-            copy["why"],
-            "",
-            LEGAL_NAME,
-            copy["manage"],
-            settings_url,
-        ]
+    return compose(
+        Email(
+            kind="host",
+            subject=copy["subject"],
+            preview=body,
+            caption=copy["caption"].format(handle=handle),
+            headline=model,
+            greeting=greeting(name, lang),
+            lead=(body,),
+            details=((copy["host"], f"@{handle}"), (copy["gpu"], model)),
+            action=(copy["button"].format(handle=handle), profile_url),
+            reason=copy["why"],
+            footer_links=((copy["manage"], f"{root}/dashboard/settings"),),
+            lang=lang,
+            kicker=copy["kicker"],
+        ),
+        root,
     )
-    rows = f"""
-      <tr><td style="padding:30px 24px;font-family:{FONT}">
-        <a href="{escape(root)}" style="text-decoration:none;color:{TEXT}"><img src="{escape(root + LOCKUP_LIGHT_PNG)}" width="150" alt="Xcelsior" style="display:block;width:150px;height:auto;border:0"></a>
-        <h1 style="margin:28px 0 8px;font-size:25px;line-height:1.25;color:{TEXT};font-weight:700">{escape(subject)}</h1>
-        <p dir="auto" style="margin:0 0 24px;font-size:16px;line-height:1.5;color:{TEXT_SECONDARY};overflow-wrap:anywhere">{escape(body)}</p>
-        <table role="presentation" cellpadding="0" cellspacing="0"><tr><td bgcolor="{VIOLET}" style="border-radius:8px">
-          <a href="{escape(profile_url)}" style="display:inline-block;padding:12px 20px;color:#ffffff;font-size:16px;line-height:20px;font-weight:600;text-decoration:none;border-radius:8px">{escape(button)}</a>
-        </td></tr></table>
-        <p style="margin:24px 0 0;font-size:14px;line-height:1.5;color:{TEXT_MUTED}">{escape(copy["why"])}</p>
-      </td></tr>
-"""
-    footer = f"""
-      <p style="margin:0;color:{TEXT_MUTED};font-size:13px;line-height:1.6">{LEGAL_NAME}</p>
-      <p style="margin:4px 0 0;font-size:13px;line-height:1.6"><a href="{escape(settings_url)}" style="color:{CYAN};text-decoration:underline">{escape(copy["manage"])}</a></p>
-"""
-    html = render_email_layout(subject, body, rows=rows, footer=footer, lang=locale)
-    return GpuFreeEmail(subject, text, html)

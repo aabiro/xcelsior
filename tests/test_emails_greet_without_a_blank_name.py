@@ -19,15 +19,20 @@ from provider_expectations import provider_welcome_email_text  # noqa: E402
 def test_empty_or_missing_name_greets_without_one():
     for user in ({"name": ""}, {"name": "   "}, {}, None, {"name": None}):
         assert greeting_name(user) == ""
-        assert hi_line(greeting_name(user)) == "Hi there,"
+        assert hi_line(greeting_name(user)) == "Hi,"
 
 
 def test_a_real_name_is_used_and_trimmed():
     assert hi_line(greeting_name({"name": "  Ada "})) == "Hi Ada,"
+    assert hi_line(greeting_name({"name": "Ada Lovelace"})) == "Hi Ada,"
+
+
+def test_an_address_saved_as_the_name_is_never_used_as_one():
+    assert hi_line(greeting_name({"name": "ada@example.com"})) == "Hi,"
 
 
 def test_provider_welcome_never_reads_hi_comma():
-    assert provider_welcome_email_text("").startswith("Hi there,\n\n")
+    assert provider_welcome_email_text("").startswith("Hi,\n\n")
     assert provider_welcome_email_text("Ada").startswith("Hi Ada,\n\n")
 
 

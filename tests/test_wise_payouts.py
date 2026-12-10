@@ -963,7 +963,7 @@ def notices(monkeypatch):
     monkeypatch.setattr(
         scheduler,
         "send_email",
-        lambda subject, body, to_email=None: sent.append((subject, body)) or True,
+        lambda subject, body, to_email=None, html_body=None: sent.append((subject, body)) or True,
     )
     monkeypatch.setattr(wise, "_last_topup_notice", (0.0, 0))
     return sent

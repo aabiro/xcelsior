@@ -1148,10 +1148,12 @@ class StripeConnectManager:
         intent_id = f"pi_{secrets.token_hex(12)}"
         credit_cents = cad_to_minor(amount_cad)
         credit_cad = round(credit_cents / 100.0, 2)
-        # Dashboard-facing description — keep human-readable like historical deposits.
+        # The line Stripe prints on the customer's receipt, above its own
+        # subtotal, tax and total. It was "Compute credits — $5.00 CAD + tax
+        # $0.65", which said every amount a second time in a second format.
         pi_description = (description or "").strip() or "Compute credits"
         if pi_description.lower() in ("compute credits", "credit deposit", "wallet deposit"):
-            pi_description = f"Compute credits — ${credit_cad:.2f} CAD"
+            pi_description = "Compute credits"
         stripe_intent_id = ""
         client_secret = ""
         tax_info: dict[str, Any] = {
@@ -1180,11 +1182,6 @@ class StripeConnectManager:
                 )
                 charge_cents = int(tax_info.get("amount_total") or credit_cents)
                 tax_cents = int(tax_info.get("tax_amount_cents") or 0)
-                if tax_cents > 0:
-                    pi_description = (
-                        f"Compute credits — ${credit_cad:.2f} CAD"
-                        f" + tax ${tax_cents / 100.0:.2f}"
-                    )
 
                 # Always attach a Stripe Customer so Dashboard shows email/name.
                 from billing import get_billing_engine

@@ -77,7 +77,8 @@ from reputation import get_reputation_engine
 import hashlib as _hashlib
 import httpx as _httpx
 import urllib.parse as _urllib_parse
-from routes.teams import _send_team_email, greeting_name, hi_line
+import account_emails
+from routes.teams import _send_team_email, greeting_name
 from oauth_service import (
     revoke_access_token,
     revoke_client_credentials_jwt,
@@ -2915,16 +2916,14 @@ def api_auth_register(body: RegisterRequest, request: Request):
     base_url = os.environ.get("XCELSIOR_BASE_URL", "https://xcelsior.ca")
     verify_url = f"{base_url}/verify-email?token={verification_token}"
     try:
+        verify = account_emails.verify_email(greeting_name(user), verify_url)
         _send_team_email(
             email,
-            "Verify your email",
-            f"{hi_line(greeting_name(user))}\n\n"
-            "Thanks for signing up for Xcelsior — the global GPU compute marketplace.\n\n"
-            "Please verify your email address by clicking the button below. This link expires in 24 hours.\n\n"
-            f"{verify_url}\n\n"
-            "If you didn't create this account, you can safely ignore this email.",
+            verify.subject,
+            verify.text,
             cta_url=verify_url,
-            cta_label="Verify Email",
+            cta_label="Confirm email",
+            html=verify.html,
         )
     except Exception as e:
         # `log.warning`, not debug: production does not emit debug, so a user
@@ -4496,17 +4495,14 @@ def api_auth_password_reset(req: PasswordResetRequest, request: Request):
         base_url = os.environ.get("XCELSIOR_BASE_URL", "https://xcelsior.ca")
         reset_url = f"{base_url}/reset-password?token={reset_token}"
         try:
+            reset = account_emails.password_reset(greeting_name(user), reset_url)
             _send_team_email(
                 to_email=recipient,
-                subject="Reset your Xcelsior password",
-                body_text=(
-                    f"You requested a password reset for your Xcelsior account.\n\n"
-                    f"Click the link below to set a new password. This link expires in 1 hour.\n\n"
-                    f"{reset_url}\n\n"
-                    f"If you didn't request this, you can safely ignore this email."
-                ),
+                subject=reset.subject,
+                body_text=reset.text,
                 cta_url=reset_url,
-                cta_label="Reset Password",
+                cta_label="Choose a new password",
+                html=reset.html,
             )
         except Exception as exc:
             # A failure here must not change the answer: that would tell the
@@ -4663,27 +4659,30 @@ def api_auth_verify_email(req: VerifyEmailRequest, request: Request):
     try:
         display_name = greeting_name(user)
         if user.get("role") == "provider":
-            from provider_expectations import provider_welcome_email_text
+            from provider_expectations import provider_welcome_paragraphs
 
+            earn_url = "https://docs.xcelsior.ca/earn"
+            welcome = account_emails.provider_welcome(
+                display_name, provider_welcome_paragraphs(), earn_url
+            )
             _send_team_email(
                 email,
-                "Welcome to Xcelsior — here's how you earn",
-                provider_welcome_email_text(display_name),
-                cta_url="https://docs.xcelsior.ca/earn",
+                welcome.subject,
+                welcome.text,
+                cta_url=earn_url,
                 cta_label="See how you earn",
+                html=welcome.html,
             )
         else:
+            dashboard_url = f"{account_emails.site_root()}/dashboard"
+            welcome = account_emails.welcome(display_name, dashboard_url)
             _send_team_email(
                 email,
-                f"Welcome to Xcelsior, {display_name}!" if display_name else "Welcome to Xcelsior!",
-                f"{hi_line(display_name)}\n\n"
-                "Your email is verified and your account is active.\n\n"
-                "From your dashboard you can browse available GPU hosts, "
-                "launch compute instances, and track your usage.\n\n"
-                "We're currently in early access, so if you run into anything or have questions, just reply to this email. "
-                "We'd love to hear from you.",
-                cta_url="https://xcelsior.ca/dashboard",
-                cta_label="Go to Dashboard",
+                welcome.subject,
+                welcome.text,
+                cta_url=dashboard_url,
+                cta_label="Open your dashboard",
+                html=welcome.html,
             )
     except Exception as e:
         log.debug("email notification send failed: %s", e)
@@ -4723,15 +4722,14 @@ def api_auth_resend_verification(req: ResendVerificationRequest, request: Reques
     base_url = os.environ.get("XCELSIOR_BASE_URL", "https://xcelsior.ca")
     verify_url = f"{base_url}/verify-email?token={verification_token}"
     try:
+        verify = account_emails.verify_email(greeting_name(user), verify_url, new_account=False)
         _send_team_email(
             email,
-            "Verify your email",
-            f"{hi_line(greeting_name(user))}\n\n"
-            "Please verify your email address by clicking the button below. This link expires in 24 hours.\n\n"
-            f"{verify_url}\n\n"
-            "If you didn't create this account, you can safely ignore this email.",
+            verify.subject,
+            verify.text,
             cta_url=verify_url,
-            cta_label="Verify Email",
+            cta_label="Confirm email",
+            html=verify.html,
         )
     except Exception as e:
         # `log.warning`, not debug: production does not emit debug, so a user
@@ -4828,18 +4826,15 @@ def api_auth_email_change(body: EmailChangeRequest, request: Request):
     base_url = os.environ.get("XCELSIOR_BASE_URL", "https://xcelsior.ca")
     confirm_url = f"{base_url}/verify-email-change?token={token}"
     try:
+        confirm = account_emails.confirm_new_email(greeting_name(user), new_email, confirm_url)
         _send_team_email(
             new_email,
-            "Confirm your new Xcelsior email",
-            f"{hi_line(greeting_name(user))}\n\n"
-            f"We received a request to change the email on your Xcelsior account to {new_email}.\n\n"
-            "Click the button below to confirm. This link expires in 24 hours, and your account "
-            "keeps using your current email until you confirm.\n\n"
-            f"{confirm_url}\n\n"
-            "If you didn't request this, you can safely ignore this email — nothing will change.",
+            confirm.subject,
+            confirm.text,
             cta_url=confirm_url,
-            cta_label="Confirm New Email",
+            cta_label="Confirm new email",
             require_delivery=True,
+            html=confirm.html,
         )
     except Exception as e:
         # The page said "check your email" while nothing had been sent. Undo
@@ -4890,14 +4885,18 @@ def api_auth_email_change_confirm(body: EmailChangeConfirmRequest, request: Requ
         )
     except Exception as e:
         log.debug("email-change notification failed: %s", e)
+    name = ""
     try:
+        name = greeting_name(UserStore.get_user(new_email))
+        settings_url = f"{account_emails.site_root()}/dashboard/settings#profile"
+        changed = account_emails.email_changed_to(name, new_email, settings_url)
         _send_team_email(
             new_email,
-            "Your Xcelsior email was changed",
-            f"This confirms your Xcelsior account email is now {new_email}.\n\n"
-            "If you didn't make this change, contact support immediately.",
-            cta_url="https://xcelsior.ca/dashboard/settings#profile",
-            cta_label="Go to Settings",
+            changed.subject,
+            changed.text,
+            cta_url=settings_url,
+            cta_label="Open settings",
+            html=changed.html,
         )
     except Exception as e:
         log.debug("email-change confirmation send failed: %s", e)
@@ -4905,14 +4904,14 @@ def api_auth_email_change_confirm(body: EmailChangeConfirmRequest, request: Requ
     # session can request a change, so this is how the owner of the old
     # address learns of one they did not make.
     try:
+        left = account_emails.email_changed_from(name, old_email, new_email)
         _send_team_email(
             old_email,
-            "Your Xcelsior email was changed",
-            f"The email on your Xcelsior account was changed from {old_email} to {new_email}.\n\n"
-            "If you made this change, there is nothing to do. If you didn't, contact "
-            "support@xcelsior.ca right away so we can secure your account.",
+            left.subject,
+            left.text,
             cta_url="mailto:support@xcelsior.ca",
             cta_label="Contact support",
+            html=left.html,
         )
     except Exception as e:
         log.debug("email-change notice to the old address failed: %s", e)
