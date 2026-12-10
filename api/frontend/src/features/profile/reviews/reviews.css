@@ -32,6 +32,15 @@
   line-height: 0.9;
   background-image: var(--pg-grad-gold);
 }
+/* Before the first review the big number is the words themselves. */
+.pgx-rv-none {
+  max-width: 7.5em;
+  font-size: 44px;
+  font-weight: 850;
+  letter-spacing: -0.04em;
+  line-height: 0.95;
+  background-image: var(--pg-grad-gold);
+}
 .pgx-rv-k {
   font-size: 12px;
   letter-spacing: 0.12em;
@@ -85,6 +94,14 @@
   letter-spacing: 0.1em;
   color: var(--pg-text-4);
 }
+/* The four things renters can praise, waiting at zero. */
+.pgx-praise.is-zero .pgx-praise-icon {
+  opacity: 0.45;
+  filter: saturate(0.6);
+}
+.pgx-praise.is-zero .pgx-praise-t {
+  color: var(--pg-text-3);
+}
 
 /* the regulars facepile */
 .pgx-pile {
@@ -102,9 +119,9 @@
   outline-offset: 3px;
 }
 .pgx-pile .pgx-avatar {
-  width: 44px;
-  height: 44px;
-  font-size: 12.5px;
+  width: 48px;
+  height: 48px;
+  font-size: 13px;
   border: 2px solid var(--pg-ring);
   transition: transform 0.2s;
 }
@@ -405,6 +422,38 @@ a.pgx-review-name:hover {
   font-size: 14.5px;
   line-height: 1.5;
 }
+/* No reviews yet: a review-shaped placeholder, so the section keeps its shape. */
+.pgx-review-ghost {
+  background: transparent;
+  border: 1px dashed var(--pg-edge);
+}
+.pgx-ghost-avatar {
+  width: 36px;
+  height: 36px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--pg-line);
+}
+.pgx-ghost-bar {
+  display: block;
+  width: 46%;
+  height: 9px;
+  border-radius: 99px;
+  background: var(--pg-line);
+}
+.pgx-ghost-bar.is-short {
+  width: 28%;
+  height: 7px;
+}
+.pgx-review-ghost .pgx-review-stars {
+  color: var(--pg-edge-2);
+}
+.pgx-ghost-text {
+  color: var(--pg-text-3);
+}
+.pgx-review-ghost .pgx-tag {
+  opacity: 0.55;
+}
 .pgx-more {
   align-self: center;
 }
@@ -503,6 +552,9 @@ a.pgx-reg:hover {
 @media (max-width: 640px) {
   .pgx-rv-count {
     font-size: 72px;
+  }
+  .pgx-rv-none {
+    font-size: 36px;
   }
   .pgx-ran-row {
     grid-template-columns: minmax(0, 1fr) 52px;

@@ -29,10 +29,31 @@ export const AVATAR_COLOURS: [string, string][] = [
 
 /** A stable gradient for a person, so the same renter keeps the same colour everywhere. */
 export function avatarGradient(seed: string): string {
+  const [a, b] = AVATAR_COLOURS[colourIndex(seed)];
+  return grad(a, b);
+}
+
+function colourIndex(seed: string): number {
   let h = 0;
   for (let i = 0; i < seed.length; i++) h = (h * 31 + seed.charCodeAt(i)) >>> 0;
-  const [a, b] = AVATAR_COLOURS[h % AVATAR_COLOURS.length];
-  return grad(a, b);
+  return h % AVATAR_COLOURS.length;
+}
+
+/**
+ * Gradients for a row of overlapping avatars: each person's own, except that
+ * two neighbours never share one (the next colour is taken instead), so the
+ * circles stay apart.
+ */
+export function neighbourGradients(seeds: string[]): string[] {
+  const n = AVATAR_COLOURS.length;
+  let prev = -1;
+  return seeds.map((seed) => {
+    let k = colourIndex(seed);
+    if (k === prev) k = (k + 1) % n;
+    prev = k;
+    const [a, b] = AVATAR_COLOURS[k];
+    return grad(a, b);
+  });
 }
 
 /** Two letters for an avatar without a picture: "Mira Lab" -> "ML", "tjk" -> "TJ". */
