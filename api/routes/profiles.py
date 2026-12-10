@@ -218,6 +218,21 @@ def api_admin_profiles(request: Request, q: str = ""):
         return profiles.admin_accounts(cur, q[:320])
 
 
+@router.get("/api/admin/profiles/sample", tags=["Admin"])
+def api_admin_profiles_sample(request: Request):
+    """The sample profiles admins open at /sample-profile. Admin only; nothing is stored.
+
+    Kestrel (a member's home pod) and Fennick Compute (a partner), at the top of
+    everything, with the ladder, badges, edit options, pod perks, rates and README
+    badge read from the same sources as every real profile (``core/sample_profiles.py``).
+    """
+    _require_admin(request)
+    _require_profile_person(request)
+    from sample_profiles import sample_profiles
+
+    return sample_profiles()
+
+
 @router.put("/api/admin/profiles/{user_id}/kind", tags=["Admin"])
 def api_admin_profile_kind(user_id: str, body: KindBody, request: Request):
     """Make an account a partner (or a member again). Audited.

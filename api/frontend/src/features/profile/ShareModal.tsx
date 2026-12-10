@@ -9,7 +9,7 @@ import { Check, Copy, X } from "lucide-react";
 import { toast } from "sonner";
 import { useLocale } from "@/lib/locale";
 import type { PublicProfile } from "@/lib/profile-api";
-import { badgeMarkdown, profilePath, profileUrl } from "@/features/profile/format";
+import { badgeImageSrc, badgeMarkdown, profileUrl } from "@/features/profile/format";
 import { tf, type Translate } from "@/features/profile/text";
 
 export interface ShareModalProps {
@@ -149,7 +149,7 @@ export default function ShareModal({ profile, onClose }: ShareModalProps) {
             // eslint-disable-next-line @next/next/no-img-element
             <img
               className="pf-badge-preview"
-              src={`${profilePath(profile.handle)}/badge.svg`}
+              src={badgeImageSrc(profile)}
               alt={tf(t, "profile.share.badge_alt", { handle: profile.handle })}
             />
           ) : null}

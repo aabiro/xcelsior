@@ -55,6 +55,7 @@ VERIFICATION = ROOT / "hosts" / "verification.py"
 SETTLEMENT = ROOT / "billing" / "provider_settlement.py"
 LADDER = ROOT / "hosts" / "ladder.py"
 SCHEDULER = ROOT / "workers" / "scheduler.py"
+WORKER_AGENT = ROOT / "workers" / "worker_agent.py"
 
 #: How many outside host accounts make the founding cohort: the first this many
 #: admitted, by admission time, with Xcelsior's own accounts left out (plan
@@ -116,6 +117,12 @@ def _assigned(path: Path, name: str) -> ast.expr:
         ):
             return node.value
     raise RuntimeError(f"{path} no longer assigns {name}")
+
+
+@lru_cache(maxsize=None)
+def worker_agent_version() -> str:
+    """The worker agent's own version (``VERSION`` in ``workers/worker_agent.py``), read without importing it."""
+    return str(ast.literal_eval(_assigned(WORKER_AGENT, "VERSION")))
 
 
 def _keep_pct(cut_bps: int) -> int | float:

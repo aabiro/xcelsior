@@ -29,7 +29,7 @@ import PodSection from "@/features/profile/pod/PodSection";
 import GpusSection from "@/features/profile/gpus/GpusSection";
 import MessageComposer from "@/features/messages/MessageComposer";
 import { BACKDROPS } from "@/features/profile/badge-catalog";
-import { badgeMarkdown, profilePath } from "@/features/profile/format";
+import { badgeImageSrc, badgeMarkdown } from "@/features/profile/format";
 import { useInView, useMounted, useReducedMotion } from "@/features/profile/motion";
 import { tf, type Translate } from "@/features/profile/text";
 import "./profile.css";
@@ -148,7 +148,7 @@ function Footer({ profile, owner, t }: { profile: PublicProfile; owner: boolean;
         <span className="pf-foot-you__label pf-mono">{t("profile.footer.readme")}</span>
         {profile.is_public ? (
           // eslint-disable-next-line @next/next/no-img-element
-          <img src={`${profilePath(profile.handle)}/badge.svg`} alt={tf(t, "profile.share.badge_alt", { handle: profile.handle })} />
+          <img src={badgeImageSrc(profile)} alt={tf(t, "profile.share.badge_alt", { handle: profile.handle })} />
         ) : null}
         <CopyButton
           copied={copied}

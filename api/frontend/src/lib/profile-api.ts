@@ -233,7 +233,12 @@ export interface PublicProfile {
     blocked: boolean;
   };
   partner: PartnerSection | null;
-  share: { url: string; badge_svg_url: string };
+  share: {
+    url: string;
+    badge_svg_url: string;
+    /** A sample profile's badge as a data URI (core/sample_profiles.py); real profiles never carry it. */
+    badge_inline?: string;
+  };
 }
 
 export interface PodGpu {

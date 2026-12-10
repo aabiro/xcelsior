@@ -225,6 +225,15 @@ export function profileUrl(handle: string): string {
   return `${SITE_ORIGIN}${profilePath(handle)}`;
 }
 
+/**
+ * Where the page shows the README badge from: the API's live badge at
+ * `/@handle/badge.svg`, or the badge a sample profile carries inline (the
+ * admin's sample page, where no account stands behind the handle).
+ */
+export function badgeImageSrc(profile: Pick<PublicProfile, "handle" | "share">): string {
+  return profile.share.badge_inline || `${profilePath(profile.handle)}/badge.svg`;
+}
+
 /** The README snippet: the live badge, linking to the profile. */
 export function badgeMarkdown(profile: Pick<PublicProfile, "handle" | "share">): string {
   const url = profile.share.url || profileUrl(profile.handle);
