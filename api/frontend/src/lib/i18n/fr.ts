@@ -2348,7 +2348,6 @@ const fr: Record<string, string> = {
   "profile.action.share": "Partager le profil",
   "profile.action.edit": "Modifier le profil",
   "profile.action.done": "Terminé",
-  "profile.action.preview_tip": "Les visiteurs voient ce bouton",
   "profile.action.blocked_tip": "Vous avez bloqué cette personne",
   "profile.action.no_messages_tip": "Ne reçoit pas de messages",
   "profile.private.badge": "Privé",

@@ -129,11 +129,11 @@ describe("the owner edits; a visitor stars and shares", () => {
     expect(screen.queryByRole("button", { name: "composer for tester" })).toBeNull();
   });
 
-  it("shows the owner the visitor's buttons in the preview, doing nothing", () => {
-    hero(makeProfile({ is_owner: false }), { preview: true });
+  it("shows the owner the visitor's buttons in the preview, doing nothing and with no tooltip on them", () => {
+    hero(makeProfile({ is_owner: false }), { preview: true, composer: true });
     const star = screen.getByTestId("star");
     expect(star).toHaveAttribute("aria-disabled", "true");
-    expect(within(star).getByRole("tooltip")).toHaveTextContent("Visitors see this button");
+    expect(screen.queryAllByRole("tooltip").filter((tip) => tip.closest(".pf-actions"))).toHaveLength(0);
     fireEvent.click(star);
     expect(api.star).not.toHaveBeenCalled();
     expect(screen.queryByTestId("edit")).toBeNull();

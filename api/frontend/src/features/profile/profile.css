@@ -39,6 +39,8 @@
   --pf-brand-shadow: 0 12px 34px rgba(155, 109, 255, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.4);
   --pf-seg-bg: rgba(5, 8, 15, 0.55);
   --pf-seg-on: rgba(255, 255, 255, 0.12);
+  --pf-seg-pressed: var(--pf-seg-on);
+  --pf-seg-pressed-text: var(--pf-text);
   --pf-sheet: #0a0f1a;
   --pf-scrim: rgba(3, 5, 10, 0.72);
   --pf-switch-off: rgba(255, 255, 255, 0.16);
@@ -119,6 +121,9 @@
   --pf-brand-shadow: var(--shadow-cta, 0 16px 32px -10px rgba(109, 40, 217, 0.42));
   --pf-seg-bg: rgba(255, 255, 255, 0.6);
   --pf-seg-on: #ffffff;
+  /* "As you" / "As a visitor": white on near-white could not say which was on. */
+  --pf-seg-pressed: #101a30;
+  --pf-seg-pressed-text: #ffffff;
   --pf-sheet: #f6f8fc;
   --pf-scrim: rgba(15, 24, 48, 0.42);
   --pf-switch-off: rgba(16, 26, 48, 0.2);
@@ -274,8 +279,8 @@
 }
 
 .pf-seg button[aria-pressed="true"] {
-  background: var(--pf-seg-on);
-  color: var(--pf-text);
+  background: var(--pf-seg-pressed);
+  color: var(--pf-seg-pressed-text);
 }
 
 .pf-private {

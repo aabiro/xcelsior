@@ -468,17 +468,11 @@ export default function ProfileHero({
   };
 
   const starDisabled = preview || (viewer.signed_in && !viewer.can_star);
-  const starTip = preview
-    ? t("profile.action.preview_tip")
-    : viewer.blocked
-      ? t("profile.action.blocked_tip")
-      : t("profile.action.star_tip");
+  // The owner's "As a visitor" preview shows the buttons as a visitor sees
+  // them, without a tooltip on each saying so (owner, 2026-12-09).
+  const starTip = preview ? null : viewer.blocked ? t("profile.action.blocked_tip") : t("profile.action.star_tip");
   const messageDisabled = preview || (viewer.signed_in && !viewer.can_message);
-  const messageTip = preview
-    ? t("profile.action.preview_tip")
-    : viewer.blocked
-      ? t("profile.action.blocked_tip")
-      : t("profile.action.no_messages_tip");
+  const messageTip = preview ? null : viewer.blocked ? t("profile.action.blocked_tip") : t("profile.action.no_messages_tip");
 
   return (
     <section aria-label={name}>
@@ -585,20 +579,19 @@ export default function ProfileHero({
                 {onLaunch && host ? (
                   <button
                     type="button"
-                    className="pf-btn pf-btn--pri pf-tipw"
+                    className="pf-btn pf-btn--pri"
                     aria-disabled={preview || undefined}
                     onClick={() => !preview && onLaunch()}
                     data-testid="launch"
                   >
                     <Rocket size={15} strokeWidth={2.2} aria-hidden="true" />
                     {t("profile.action.launch")}
-                    {preview ? <span className="pf-tip" role="tooltip">{t("profile.action.preview_tip")}</span> : null}
                   </button>
                 ) : null}
                 {renderComposer ? (
                   <button
                     type="button"
-                    className="pf-btn pf-btn--sec pf-tipw"
+                    className={`pf-btn pf-btn--sec${messageDisabled && messageTip ? " pf-tipw" : ""}`}
                     aria-expanded={composing}
                     aria-disabled={messageDisabled || undefined}
                     onClick={() => !messageDisabled && setComposing((v) => !v)}
@@ -606,12 +599,12 @@ export default function ProfileHero({
                   >
                     <MessageSquare size={15} aria-hidden="true" />
                     {t("profile.action.message")}
-                    {messageDisabled ? <span className="pf-tip" role="tooltip">{messageTip}</span> : null}
+                    {messageDisabled && messageTip ? <span className="pf-tip" role="tooltip">{messageTip}</span> : null}
                   </button>
                 ) : null}
                 <button
                   type="button"
-                  className="pf-btn pf-btn--sec pf-star pf-tipw"
+                  className={`pf-btn pf-btn--sec pf-star${starTip ? " pf-tipw" : ""}`}
                   aria-pressed={stars.starred_by_me}
                   aria-disabled={starDisabled || undefined}
                   onClick={toggleStar}
@@ -628,7 +621,7 @@ export default function ProfileHero({
                       +1
                     </span>
                   ) : null}
-                  <span className="pf-tip" role="tooltip">{starTip}</span>
+                  {starTip ? <span className="pf-tip" role="tooltip">{starTip}</span> : null}
                 </button>
               </>
             ) : (
