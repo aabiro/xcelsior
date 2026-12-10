@@ -1420,20 +1420,25 @@ def badge_parts(cur: Any, raw_handle: str) -> tuple[str, str] | None:
     except ProfileError:
         return None
     payload = entry["payload"]
-    kind = payload["kind"]
-    label = "Xcelsior partner" if kind == "partner" else "Xcelsior host"
+    models: list[str] = []
+    if payload.get("host") is not None or payload.get("ladder") is not None:
+        from ownership import host_ids_owned_by
+
+        models = _gpu_models(cur, host_ids_owned_by(cur, entry["user"]))
+    return badge_text(payload, models)
+
+
+def badge_text(payload: dict, models: list[str]) -> tuple[str, str]:
+    """(label, message) the badge says for a profile and its GPU models, most numerous first."""
+    label = "Xcelsior partner" if payload["kind"] == "partner" else "Xcelsior host"
     parts: list[str] = []
     if payload.get("tier"):
         parts.append(str(payload["tier"]).capitalize())
     stats = payload.get("stats") or {}
     if stats.get("uptime_30d_pct") is not None:
         parts.append(f"{_pct(stats['uptime_30d_pct'])} uptime")
-    if payload.get("host") is not None or payload.get("ladder") is not None:
-        from ownership import host_ids_owned_by
-
-        models = _gpu_models(cur, host_ids_owned_by(cur, entry["user"]))
-        if models:
-            parts.append(models[0])
+    if models:
+        parts.append(models[0])
     if not parts:
         label = "Xcelsior"
         parts.append(f"@{payload['handle']}")

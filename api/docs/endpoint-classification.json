@@ -295,6 +295,10 @@
     "class": "internal",
     "notes": "platform admin console: the Partners page finds an account by id, email or handle, or lists every partner with its listed, verified and core dates; routes/profiles.py refuses machine, agent and connector credentials, and no agent tool offers it"
   },
+  "GET /api/admin/profiles/sample": {
+    "class": "internal",
+    "notes": "platform admin console: the two sample profiles (Kestrel, Fennick Compute) admins open at /sample-profile, built from core/sample_profiles.py; routes/profiles.py refuses machine, agent and connector credentials, and no agent tool offers it"
+  },
   "GET /api/admin/reconciler/findings": {
     "class": "internal",
     "notes": "platform admin console; operator surface, not the tool surface"

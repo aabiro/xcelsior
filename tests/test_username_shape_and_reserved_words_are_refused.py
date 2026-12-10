@@ -102,7 +102,7 @@ def test_a_handle_outside_the_one_spelling_is_refused_with_its_reason(handle, re
 
 
 def test_a_handle_inside_the_rule_is_accepted():
-    for handle in ("kestrel", "k3s", "kes-trel", "kes_trel_9", "a" * 30):
+    for handle in ("osprey", "k3s", "os-prey", "os_prey_9", "a" * 30):
         assert usernames.problem(handle) is None, handle
 
 

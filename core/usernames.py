@@ -149,6 +149,10 @@ RESERVED = frozenset(
         "nobody",
         "undefined",
         "unknown",
+        # The sample profiles admins open at /sample-profile (core/sample_profiles.py):
+        # no account may hold one, so a sample never stands in for a person.
+        "kestrel",
+        "fennick",
     }
 )
 

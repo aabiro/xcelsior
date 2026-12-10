@@ -37,9 +37,9 @@ POSING = (
 )
 
 PEOPLE = (
-    "kestrel",
-    "kestrel-ops",
-    "admin-kestrel",
+    "osprey",
+    "osprey-ops",
+    "admin-osprey",
     "support-42",
     "lab-team-7",
     "gpu-ninja",
@@ -65,7 +65,7 @@ def test_no_suggestion_is_built_on_a_handle_that_poses_as_the_platform():
 
     for source in ("support-team", "xcelsior-fan", "no_reply"):
         assert usernames.suggestions(NoDatabase(), source) == []
-    assert usernames.suggestion_base("xcelsior-support", "Kestrel") == "kestrel"
+    assert usernames.suggestion_base("xcelsior-support", "Osprey") == "osprey"
 
 
 @pytest.mark.needs_db

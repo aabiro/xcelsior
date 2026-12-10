@@ -277,6 +277,19 @@ function UnlockStage({
 const decided = new Map<string, TierKey | null>();
 const noSubscription = () => () => {};
 
+/**
+ * Show the moment `tier` was reached again, as if this browser last saw `from`.
+ * For the admin's sample page; the profile page must mount again to show it.
+ */
+export function replayTierUnlock(handle: string, from: TierKey, tier: TierKey) {
+  decided.delete(`${handle}:${tier}`);
+  try {
+    window.localStorage.setItem(`${TIER_SEEN_KEY}${handle}`, from);
+  } catch {
+    // Blocked storage: the moment cannot be replayed, and nothing breaks.
+  }
+}
+
 function decide(handle: string, tier: TierKey): TierKey | null {
   const key = `${handle}:${tier}`;
   if (!decided.has(key)) decided.set(key, recordTierSeen(handle, tier));

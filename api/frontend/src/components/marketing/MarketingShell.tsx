@@ -12,11 +12,12 @@ const Footer = dynamic(
   { loading: () => <div className="min-h-[12rem]" aria-hidden /> },
 );
 
-const NO_CHAT_PATHS = new Set(["/privacy", "/terms"]);
+const NO_CHAT_PATHS = new Set(["/privacy", "/terms", "/sample-profile"]);
 
 /**
- * The AI chat belongs to the marketing pages. Legal pages and people's public
- * profiles (`/@handle`, served from `/u/handle`) have none (owner, 2026-12-09).
+ * The AI chat belongs to the marketing pages. Legal pages, people's public
+ * profiles (`/@handle`, served from `/u/handle`) and the admins' sample
+ * profiles have none (owner, 2026-12-09).
  */
 export function marketingChatShown(pathname: string | null): boolean {
   if (!pathname) return true;
