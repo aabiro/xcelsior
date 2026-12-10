@@ -16,7 +16,6 @@ import { cn } from "@/lib/utils";
 import { ThemeAssetIcon } from "@/components/ui/theme-asset-icon";
 import { StartHostingButton } from "@/components/hosting/start-hosting-button";
 import { hostingEnabled } from "@/lib/hosting";
-import ClaimHandleCard from "@/components/profile/ClaimHandleCard";
 import { StarredHostsCard } from "@/components/dashboard/StarredHostsCard";
 
 function OverviewActionVisual({
@@ -199,8 +198,6 @@ export default function DashboardOverview() {
       <div className="dashboard-overview-page-heading site-rails">
         <SectionMarker code="01" label={t("dash.overview.title")} />
       </div>
-
-      <ClaimHandleCard />
 
       <FadeIn className="dashboard-overview-hero">
         <div className="dashboard-overview-hero-head">

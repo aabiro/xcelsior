@@ -37,6 +37,7 @@ import { useDesktopRuntime } from "@/lib/desktop/runtime";
 import { MobileDeployAction } from "@/components/mobile/mobile-deploy-action";
 import { GearOnboarding } from "@/components/onboarding/gear-onboarding";
 import * as api from "@/lib/api";
+import { setupRedirect } from "@/lib/setup-gate";
 import { toast } from "sonner";
 
 const AI_PANEL_KEY = "xcelsior-ai-panel-open";
@@ -148,12 +149,14 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
     return () => clearTimeout(timer);
   }, [isGateLoading, gateDelayElapsed]);
 
+  // An incomplete profile, or an account with no handle yet, is set up first.
+  const setupNeeded = setupRedirect(user, "/dashboard") !== null;
   useEffect(() => {
-    if (user?.profile_complete === false) {
-      const target = typeof window !== "undefined" ? window.location.pathname + window.location.search + window.location.hash : pathname || "/dashboard";
-      router.replace(`/onboarding/account?redirect=${encodeURIComponent(target)}`);
-    }
-  }, [user?.profile_complete, pathname, router]);
+    if (!user) return;
+    const target = typeof window !== "undefined" ? window.location.pathname + window.location.search + window.location.hash : pathname || "/dashboard";
+    const next = setupRedirect(user, target);
+    if (next) router.replace(next);
+  }, [user, pathname, router]);
 
   // Redirect to login if not authenticated. Keep the query and hash, as the
   // proxy's own redirect does: a link like /dashboard/mcp/approve?code=… is
@@ -274,7 +277,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
     );
   }
 
-  if (user.profile_complete === false) return null;
+  if (setupNeeded) return null;
 
   const canAccessRole = (requiredRole: string) => (
     requiredRole === "admin" ? (!!user.is_admin || user.role === "admin") : user.role === requiredRole

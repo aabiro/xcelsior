@@ -279,7 +279,7 @@ export function DashboardNav({
         {[
           ...PINNED_ITEMS,
           {
-            href: profileHandle ? `/@${profileHandle}` : "/dashboard/settings?tab=profile",
+            href: profileHandle ? `/@${profileHandle}` : "/onboarding/handle?redirect=%2Fdashboard",
             key: "dash.settings.tab_profile",
             icon: CircleUser,
           },

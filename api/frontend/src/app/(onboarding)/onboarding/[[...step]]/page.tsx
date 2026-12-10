@@ -22,6 +22,8 @@ function SetupFlow() {
   const router = useRouter(); const params = useParams<{ step?: string[] }>(); const search = useSearchParams();
   const requested = params.step?.[0] || "account";
   const payout = requested === "provider";
+  // An account made before handles existed picks one here and goes straight back.
+  const handleStep = requested === "handle";
   const step = requested === "address" ? "address" : "account";
   const rawTarget = normalizeAuthRedirectPath(search.get("redirect"), "/dashboard");
   const target = rawTarget.startsWith("/onboarding") ? "/dashboard" : rawTarget;
@@ -35,13 +37,17 @@ function SetupFlow() {
     if (!loading && !user) router.replace(`/login?redirect=${encodeURIComponent(`/onboarding/${requested}?redirect=${encodeURIComponent(target)}`)}`);
   }, [loading, user, router, requested, target]);
   useEffect(() => {
-    if (!user || requested === "verification" || requested === "account" || !requested) return;
+    if (!handleStep || !user?.username) return;
+    router.replace(user.profile_complete === false ? `/onboarding/account?redirect=${encodeURIComponent(target)}` : target);
+  }, [handleStep, user, router, target]);
+  useEffect(() => {
+    if (!user || requested === "verification" || requested === "account" || handleStep || !requested) return;
     const missing = user.missing_profile_fields || [];
     const accountMissing = ["name", "email", "account_type", "business_name"].some((field) => missing.includes(field));
     const addressMissing = ["country", "province", "address_line1", "city", "postal_code"].some((field) => missing.includes(field));
     const next = accountMissing ? "account" : requested !== "address" && addressMissing ? "address" : null;
     if (next) router.replace(`/onboarding/${next}?redirect=${encodeURIComponent(target)}${resumePayout ? "&resume=provider" : ""}`);
-  }, [user, requested, resumePayout, router, target]);
+  }, [user, requested, handleStep, resumePayout, router, target]);
   if (loading || !user || requested === "verification") return <p role="status" className="p-8">Loading your account…</p>;
   const titles: Record<string, string> = { account: "Your account", address: "Your address", provider: "Payout details" };
   const flow = [
@@ -52,7 +58,9 @@ function SetupFlow() {
   const missing = user.missing_profile_fields || [];
   const accountComplete = user.profile_complete === true || !["name", "email", "account_type", "business_name"].some((field) => missing.includes(field));
   const addressComplete = user.profile_complete === true || !["country", "province", "address_line1", "city", "postal_code"].some((field) => missing.includes(field));
-  const subtitle = payout
+  const subtitle = handleStep
+    ? t("auth.username.claim_desc")
+    : payout
     ? "Legal name and tax identifier, whenever you want payouts. Stripe setup stays on Earnings."
     : step === "address"
       ? "Search for your address, or enter it yourself. You can update it anytime in Settings."
@@ -74,7 +82,7 @@ function SetupFlow() {
           <p className="mb-3 text-xs font-semibold tracking-[0.18em] text-accent-cyan">ACCOUNT SETUP</p>
           <h2 className="text-2xl font-semibold tracking-tight sm:text-3xl">Welcome to Xcelsior.</h2>
           <p className="mt-3 max-w-sm text-sm leading-relaxed text-text-secondary">A few details to get you started.</p>
-          {!payout && <nav aria-label="Setup progress" className="mt-7 lg:mt-10">
+          {!payout && !handleStep && <nav aria-label="Setup progress" className="mt-7 lg:mt-10">
             <ol className="grid grid-cols-2 gap-2 lg:grid-cols-1 lg:gap-3">
               {flow.map((item, index) => {
                 const active = step === item.id;
@@ -101,12 +109,15 @@ function SetupFlow() {
         <section aria-labelledby="setup-title" className="overflow-hidden rounded-2xl border border-border bg-surface shadow-xl shadow-black/5 sm:rounded-3xl">
           <div className="space-y-6 p-5 sm:p-8 lg:p-10">
             <div className="border-b border-border pb-6">
-              {!payout && <p className="mb-2 text-xs font-medium text-accent-cyan">Step {currentIndex + 1} of {flow.length}</p>}
-              <h1 id="setup-title" className="text-2xl font-semibold tracking-tight sm:text-3xl">{titles[payout ? "provider" : step]}</h1>
+              {!payout && !handleStep && <p className="mb-2 text-xs font-medium text-accent-cyan">Step {currentIndex + 1} of {flow.length}</p>}
+              <h1 id="setup-title" className="text-2xl font-semibold tracking-tight sm:text-3xl">{handleStep ? t("auth.username.onboarding_title") : titles[payout ? "provider" : step]}</h1>
               <p className="mt-2 text-sm leading-relaxed text-text-secondary">{subtitle}</p>
             </div>
+            {handleStep && !user.username && <UsernameClaimForm inputId="onboarding-handle-input" initial={user.username_suggestion ?? ""} autoFocus
+              submitLabel={t("auth.username.continue")} busyLabel={t("auth.username.saving")}
+              onClaimed={async () => { await refreshUser({ throwOnError: true }); }} />}
             {/* A new account picks its handle before anything else on this step. */}
-            {step === "account" && !payout && !user.username && <section aria-labelledby="onboarding-username" className="space-y-3">
+            {!handleStep && step === "account" && !payout && !user.username && <section aria-labelledby="onboarding-username" className="space-y-3">
               <div>
                 <h2 id="onboarding-username" className="text-base font-semibold">{t("auth.username.onboarding_title")}</h2>
                 <p className="mt-1 text-sm leading-relaxed text-text-secondary">{t("auth.username.claim_desc")}</p>
@@ -115,7 +126,7 @@ function SetupFlow() {
                 submitLabel={t("auth.username.continue")} busyLabel={t("auth.username.saving")}
                 onClaimed={async () => { await refreshUser({ throwOnError: true }); }} />
             </section>}
-            {(step === "address" || (step === "account" && Boolean(user.username))) && !payout && <AccountProfileForm key={step} step={step}
+            {!handleStep && (step === "address" || (step === "account" && Boolean(user.username))) && !payout && <AccountProfileForm key={step} step={step}
               onSaved={async () => {
                 if (step === "account") go("address");
                 else if (resumePayout) router.replace(`/onboarding/provider?redirect=${encodeURIComponent(target)}`);
