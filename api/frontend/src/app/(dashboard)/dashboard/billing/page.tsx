@@ -11,6 +11,7 @@ import { Input, Label } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { DepositModal } from "@/components/billing/deposit-modal";
+import { MAX_TOPUP_CAD, MIN_TOPUP_CAD } from "@/lib/topup-bounds";
 
 import { CryptoDepositModal } from "@/components/billing/crypto-deposit-modal";
 import { LightningDepositModal } from "@/components/billing/lightning-deposit-modal";
@@ -859,8 +860,8 @@ export default function BillingPage() {
                 <Input
                   id="reload-amount"
                   type="number"
-                  min="5"
-                  max="10000"
+                  min={MIN_TOPUP_CAD}
+                  max={MAX_TOPUP_CAD}
                   value={autoTopup.amount_cad}
                   onChange={(e) =>
                     setAutoTopup((s) => ({ ...s, amount_cad: Number(e.target.value) }))

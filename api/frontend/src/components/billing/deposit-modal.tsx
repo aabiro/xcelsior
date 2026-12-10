@@ -22,6 +22,7 @@ import { ModalFooter } from "@/components/billing/modal-footer";
 import { AdminCreditForm } from "@/components/billing/admin-credit";
 import { toast } from "sonner";
 import { X, CreditCard, Loader2, CheckCircle, ShieldCheck } from "lucide-react";
+import { MIN_TOPUP_CAD, MAX_TOPUP_CAD } from "@/lib/topup-bounds";
 
 interface DepositModalProps {
   customerId: string;
@@ -35,9 +36,7 @@ type DepositFormProps = DepositModalProps & {
 };
 
 const PRESETS = [10, 25, 50, 100, 250, 500];
-/** The server refuses less (api/routes/billing.py `_MIN_TOPUP_CAD`); a test holds the two equal. */
-export const MIN_TOPUP_CAD = 5;
-export const MAX_TOPUP_CAD = 10000;
+export { MIN_TOPUP_CAD, MAX_TOPUP_CAD };
 
 const money = (n: number) => n.toLocaleString("en-CA", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
@@ -47,7 +46,7 @@ export function topupAmountProblem(raw: string, min = MIN_TOPUP_CAD, max = MAX_T
   if (!text) return null;
   const n = Number(text);
   if (!Number.isFinite(n)) return "Enter an amount in dollars, like 25.";
-  if (n < min) return `The minimum top-up is $${money(min)}.`;
+  if (n < min) return `The smallest payment we can take is $${money(min)}.`;
   if (n > max) return `The most you can add at once is $${money(max)}.`;
   return null;
 }

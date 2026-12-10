@@ -53,7 +53,10 @@ router = APIRouter()
 
 # Billing constants
 _FREE_CREDIT_AMOUNT = 5.0  # CAD
-_MIN_TOPUP_CAD = 5.0
+# The one floor on a top-up is the smallest card payment Stripe takes in CAD.
+# Xcelsior publishes "No minimum spend", so it sets no floor of its own: a
+# $5 minimum contradicted that (owner, 2026-12-09).
+_MIN_TOPUP_CAD = 0.5
 _MAX_TOPUP_CAD = 10000.0
 from reserved_pricing import RESERVED_TIERS as _RESERVED_TIERS
 
@@ -101,13 +104,13 @@ def _allow_direct_wallet_deposit(user: dict) -> bool:
 
 
 def _validate_topup_amount(amount_cad: float, user: dict) -> None:
-    """Enforce wallet top-up bounds. Platform admins may deposit below the minimum."""
+    """Enforce wallet top-up bounds. Platform admins may deposit below the floor."""
     if amount_cad <= 0:
         raise HTTPException(400, "Amount must be greater than zero")
     if amount_cad > _MAX_TOPUP_CAD:
         raise HTTPException(400, f"Amount cannot exceed ${_MAX_TOPUP_CAD:,.0f} CAD")
     if not _is_platform_admin(user) and amount_cad < _MIN_TOPUP_CAD:
-        raise HTTPException(400, f"Minimum top-up is ${_MIN_TOPUP_CAD:.2f} CAD")
+        raise HTTPException(400, f"The smallest payment we can take is ${_MIN_TOPUP_CAD:.2f} CAD")
 
 
 @router.get("/api/billing/wallet/{customer_id}", tags=["Billing"])
