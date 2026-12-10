@@ -48,10 +48,10 @@ export function GpuFans({ state, uid }: { state: PodGpu["state"]; uid: string })
   const colour = state === "off" ? "#3a465c" : "#7ff0ff";
   return (
     <svg viewBox="0 0 84 36" width="84" height="36" aria-hidden="true" className="pf-gc__art">
-      <rect x="1" y="2" width="82" height="32" rx="7" fill="#09101d" stroke={`url(#${uid}-edge)`} strokeWidth="1.2" />
+      <rect className="pf-art-body" x="1" y="2" width="82" height="32" rx="7" fill="#09101d" stroke={`url(#${uid}-edge)`} strokeWidth="1.2" />
       <rect x="16" y="2" width="52" height="1.6" rx="0.8" fill={`url(#${uid}-edge)`} />
-      <circle cx="23" cy="18" r="11.5" fill="#04070d" stroke="#7ff0ff" strokeOpacity="0.45" />
-      <circle cx="61" cy="18" r="11.5" fill="#04070d" stroke="#7ff0ff" strokeOpacity="0.45" />
+      <circle className="pf-art-fan" cx="23" cy="18" r="11.5" fill="#04070d" stroke="#7ff0ff" strokeOpacity="0.45" />
+      <circle className="pf-art-fan" cx="61" cy="18" r="11.5" fill="#04070d" stroke="#7ff0ff" strokeOpacity="0.45" />
       <path className={cls} d={FAN_A} fill="none" stroke={colour} strokeWidth="1.5" strokeLinecap="round" />
       <path className={cls} d={FAN_B} fill="none" stroke={colour} strokeWidth="1.5" strokeLinecap="round" />
       <circle cx="23" cy="18" r="2.4" fill={colour} />

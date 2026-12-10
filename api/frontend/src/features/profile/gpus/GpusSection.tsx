@@ -126,9 +126,9 @@ function GpusView({ profile, code }: { profile: PublicProfile; code: string }) {
                           <stop offset="1" stopColor="#c99a35" />
                         </linearGradient>
                       </defs>
-                      <rect x="2" y="4" width="146" height="50" rx="9" fill="#0c1424" stroke={`url(#${uid}-art${gi}-ring)`} strokeWidth="1.6" />
+                      <rect className="pf-art-body" x="2" y="4" width="146" height="50" rx="9" fill="#0c1424" stroke={`url(#${uid}-art${gi}-ring)`} strokeWidth="1.6" />
                       <rect x="20" y="4" width="110" height="2" rx="1" fill={`url(#${uid}-art${gi}-edge)`} />
-                      <g fill="#04070d" stroke={`url(#${uid}-art${gi}-ring)`} strokeWidth="1.4">
+                      <g className="pf-art-fan" fill="#04070d" stroke={`url(#${uid}-art${gi}-ring)`} strokeWidth="1.4">
                         <circle cx="40" cy="29" r="18" />
                         <circle cx="110" cy="29" r="18" />
                       </g>

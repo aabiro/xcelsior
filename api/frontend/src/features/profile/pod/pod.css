@@ -1,8 +1,10 @@
 /*
- * The pod rack and the launch panel. The rack is drawn as hardware and stays
- * dark in both themes; the panel beside it follows the page's tokens. Status
- * colours: --pf-st-* light the LEDs and the rack, --pf-stt-* are the same
- * colours darkened where they are text on a light page.
+ * The pod rack and the launch panel. The rack is drawn as hardware: dark
+ * metal in the dark theme, light steel with dark posts in the light one (the
+ * --pf-hw-* tokens; each rule's fallback is the dark design, so only the light
+ * block below sets them). The panel beside it follows the page's tokens.
+ * Status colours: --pf-st-* light the LEDs and the rack, --pf-stt-* are the
+ * same colours darkened where they are text on a light page.
  */
 
 .pf-pod,
@@ -40,7 +42,50 @@
   --pf-pod-glow-a: rgba(34, 197, 235, 0.12);
   --pf-pod-glow-b: rgba(139, 80, 245, 0.1);
   --pf-toast-text: #5b21b6;
+  /* The hardware in the light theme: a steel chassis, white bay cards, dark
+     text, small glows. The posts and the fans stay dark, as on the partner
+     fleet's racks. */
+  --pf-hw-text: #0f1830;
+  --pf-hw-text-2: #2a3550;
+  --pf-hw-text-3: #4d5975;
+  --pf-hw-accent: #0b6478;
+  --pf-hw-body: linear-gradient(180deg, #f7f9fd, #e2e7f1);
+  --pf-hw-shadow: inset 0 0 0 1px rgba(16, 26, 48, 0.1), 0 30px 60px rgba(23, 37, 84, 0.24);
+  --pf-hw-head: #ffffff;
+  --pf-hw-head-line: rgba(14, 125, 149, 0.42);
+  --pf-hw-card: linear-gradient(180deg, #ffffff, #eef2f8);
+  --pf-hw-card-line: rgba(16, 26, 48, 0.13);
+  --pf-hw-card-shadow: 0 8px 20px -8px rgba(23, 37, 84, 0.3);
+  --pf-hw-chip-hover: rgba(14, 125, 149, 0.55);
+  --pf-hw-dash: rgba(16, 26, 48, 0.22);
+  --pf-hw-plus: rgba(16, 26, 48, 0.3);
+  --pf-hw-hover: rgba(16, 26, 48, 0.04);
+  --pf-hw-focus: #0f1830;
+  --pf-hw-menu: #ffffff;
+  --pf-hw-menu-line: rgba(16, 26, 48, 0.14);
+  --pf-hw-menu-shadow: 0 24px 50px rgba(23, 37, 84, 0.26);
+  --pf-hw-menu-hover: rgba(16, 26, 48, 0.05);
+  --pf-hw-ghost-shadow: 0 0 18px rgba(14, 125, 149, 0.3), 0 18px 40px rgba(23, 37, 84, 0.28);
+  --pf-hw-veil: repeating-linear-gradient(135deg, rgba(16, 26, 48, 0.035) 0 10px, transparent 10px 20px), rgba(226, 231, 241, 0.42);
+  --pf-hw-veil-line: rgba(16, 26, 48, 0.08);
+  --pf-hw-veil-card: rgba(255, 255, 255, 0.86);
+  --pf-hw-veil-card-line: rgba(16, 26, 48, 0.13);
+  --pf-hw-alert: #b91c1c;
+  --pf-hw-alert-bg: rgba(185, 28, 28, 0.06);
+  --pf-hw-alert-line: rgba(185, 28, 28, 0.35);
+  --pf-hw-live: #047857;
+  --pf-hw-off: #b91c1c;
+  --pf-hw-foil-blend: multiply;
+  --pf-hw-foil-opacity: 0.4;
+  --pf-hw-art-body: #e4e9f2;
+  --pf-hw-art-fan: #1b2538;
+  --pf-led-blur: 5px;
 }
+
+/* The stat a card shows in its status colour is text: on the light theme it
+   takes the darkened colour. */
+[data-theme="light"] .pf-gc__stat,
+[data-theme="light"] .pf-gcard__stat { color: var(--sct); }
 
 .pf-st--idle { --sc: var(--pf-st-idle); --sct: var(--pf-stt-idle); }
 .pf-st--busy { --sc: var(--pf-st-busy); --sct: var(--pf-stt-busy); }
@@ -59,8 +104,12 @@
   flex: none;
   border-radius: 50%;
   background: var(--sc, var(--pf-st-move));
-  box-shadow: 0 0 10px var(--sc, var(--pf-st-move));
+  box-shadow: 0 0 var(--pf-led-blur, 10px) var(--sc, var(--pf-st-move));
 }
+
+/* The small drawn cards' body and fans (Rack.tsx, the tray, the GPU cards). */
+.pf-art-body { fill: var(--pf-hw-art-body, #09101d); }
+.pf-art-fan { fill: var(--pf-hw-art-fan, #04070d); }
 
 .pf-defs {
   position: absolute;
@@ -104,13 +153,9 @@
   position: relative;
   padding: 22px 42px 24px;
   border-radius: 20px;
-  color: #f0f4fa;
-  background: linear-gradient(180deg, #0c1424, #070b15);
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06), 0 40px 80px rgba(0, 0, 0, 0.45);
-}
-
-[data-theme="light"] .pf-rk {
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06), 0 30px 60px rgba(23, 37, 84, 0.28);
+  color: var(--pf-hw-text, #f0f4fa);
+  background: var(--pf-hw-body, linear-gradient(180deg, #0c1424, #070b15));
+  box-shadow: var(--pf-hw-shadow, inset 0 0 0 1px rgba(255, 255, 255, 0.06), 0 40px 80px rgba(0, 0, 0, 0.45));
 }
 
 .pf-rk::before,
@@ -135,6 +180,8 @@
 .pf-rk__foil {
   border-radius: inherit;
   z-index: 1;
+  mix-blend-mode: var(--pf-hw-foil-blend, color-dodge);
+  opacity: var(--pf-hw-foil-opacity, 0.55);
 }
 
 .pf-rk__cap {
@@ -161,8 +208,8 @@
   padding: 12px 16px;
   margin-bottom: 12px;
   border-radius: 12px;
-  background: #0b1322;
-  border: 1px solid rgba(127, 240, 255, 0.32);
+  background: var(--pf-hw-head, #0b1322);
+  border: 1px solid var(--pf-hw-head-line, rgba(127, 240, 255, 0.32));
 }
 
 .pf-rk__by {
@@ -175,7 +222,7 @@
   font-size: 9.5px;
   letter-spacing: 0.2em;
   text-transform: uppercase;
-  color: #7e8fa0;
+  color: var(--pf-hw-text-3, #7e8fa0);
 }
 
 .pf-rk__by-v {
@@ -196,13 +243,13 @@
   letter-spacing: 0.16em;
   text-transform: uppercase;
   --lc: #34d399;
-  color: var(--lc);
+  color: var(--pf-hw-live, var(--lc));
 }
 
-.pf-rk__live.is-off { --lc: #ff8f8f; }
+.pf-rk__live.is-off { --lc: #ff8f8f; color: var(--pf-hw-off, var(--lc)); }
 
 /* On standby the lights are on but steady and grey: nothing is being offered yet. */
-.pf-rk__live.is-standby { --lc: #7e8fa0; }
+.pf-rk__live.is-standby { --lc: #7e8fa0; color: var(--pf-hw-text-3, var(--lc)); }
 .pf-rk__live.is-standby .pf-rk__leds i { box-shadow: none; opacity: 0.7; }
 
 .pf-rk__leds {
@@ -215,7 +262,7 @@
   height: 7px;
   border-radius: 50%;
   background: var(--lc);
-  box-shadow: 0 0 8px var(--lc);
+  box-shadow: 0 0 var(--pf-led-blur, 8px) var(--lc);
 }
 
 .pf-rk__alert {
@@ -225,13 +272,13 @@
   margin: 0 0 12px;
   padding: 12px 14px;
   border-radius: 12px;
-  background: rgba(255, 143, 143, 0.08);
-  border: 1px solid rgba(255, 143, 143, 0.4);
+  background: var(--pf-hw-alert-bg, rgba(255, 143, 143, 0.08));
+  border: 1px solid var(--pf-hw-alert-line, rgba(255, 143, 143, 0.4));
   font-size: 10.5px;
   letter-spacing: 0.1em;
   line-height: 1.5;
   text-transform: uppercase;
-  color: #ffc2c2;
+  color: var(--pf-hw-alert, #ffc2c2);
 }
 
 .pf-rk__alert svg { flex: none; }
@@ -251,10 +298,8 @@
   padding: 16px;
   border-radius: 14px;
   pointer-events: none;
-  background:
-    repeating-linear-gradient(135deg, rgba(255, 255, 255, 0.025) 0 10px, transparent 10px 20px),
-    rgba(7, 11, 21, 0.3);
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.05);
+  background: var(--pf-hw-veil, repeating-linear-gradient(135deg, rgba(255, 255, 255, 0.025) 0 10px, transparent 10px 20px), rgba(7, 11, 21, 0.3));
+  box-shadow: inset 0 0 0 1px var(--pf-hw-veil-line, rgba(255, 255, 255, 0.05));
 }
 
 .pf-rk__veil-card {
@@ -264,8 +309,8 @@
   padding: 12px 16px;
   border-radius: 12px;
   text-align: center;
-  background: rgba(7, 11, 21, 0.72);
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: var(--pf-hw-veil-card, rgba(7, 11, 21, 0.72));
+  border: 1px solid var(--pf-hw-veil-card-line, rgba(255, 255, 255, 0.1));
   -webkit-backdrop-filter: blur(6px);
   backdrop-filter: blur(6px);
 }
@@ -275,13 +320,13 @@
   font-weight: 600;
   letter-spacing: 0.16em;
   text-transform: uppercase;
-  color: #9aa7bd;
+  color: var(--pf-hw-text-2, #9aa7bd);
 }
 
 .pf-rk__veil-t {
   font-size: 13.5px;
   line-height: 1.45;
-  color: #f0f4fa;
+  color: var(--pf-hw-text, #f0f4fa);
 }
 
 .pf-rk__bays {
@@ -301,7 +346,7 @@
   font-size: 9.5px;
   letter-spacing: 0.16em;
   text-transform: uppercase;
-  color: #7e8fa0;
+  color: var(--pf-hw-text-3, #7e8fa0);
 }
 
 .pf-bay {
@@ -311,7 +356,7 @@
   transition: background 0.2s, box-shadow 0.2s;
 }
 
-.pf-bay.is-empty { border: 1.5px dashed rgba(255, 255, 255, 0.16); }
+.pf-bay.is-empty { border: 1.5px dashed var(--pf-hw-dash, rgba(255, 255, 255, 0.16)); }
 .pf-bay.is-ghost { opacity: 0.5; }
 .pf-bay.is-menu { z-index: 20; }
 
@@ -330,10 +375,10 @@
   border-radius: 12px;
   cursor: pointer;
   outline: none;
-  color: #f0f4fa;
-  background: linear-gradient(180deg, #1a2640, #0c1424);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  box-shadow: inset 3px 0 0 var(--sc), 0 10px 24px rgba(0, 0, 0, 0.35);
+  color: var(--pf-hw-text, #f0f4fa);
+  background: var(--pf-hw-card, linear-gradient(180deg, #1a2640, #0c1424));
+  border: 1px solid var(--pf-hw-card-line, rgba(255, 255, 255, 0.1));
+  box-shadow: inset 3px 0 0 var(--sc), var(--pf-hw-card-shadow, 0 10px 24px rgba(0, 0, 0, 0.35));
   transition: transform 0.2s, box-shadow 0.25s, border-color 0.25s, opacity 0.25s;
   -webkit-user-select: none;
   user-select: none;
@@ -348,7 +393,7 @@
   box-shadow: inset 3px 0 0 var(--sc), 0 0 0 1px var(--sc), 0 0 30px color-mix(in srgb, var(--sc) 45%, transparent);
 }
 
-.pf-gc:focus-visible { box-shadow: inset 3px 0 0 var(--sc), 0 0 0 2px #f0f4fa; }
+.pf-gc:focus-visible { box-shadow: inset 3px 0 0 var(--sc), 0 0 0 2px var(--pf-hw-focus, #f0f4fa); }
 .pf-gc.is-dim { opacity: 0.5; }
 .pf-gc.is-drag { opacity: 0.35; }
 
@@ -359,7 +404,7 @@
   font-weight: 600;
   letter-spacing: 0.14em;
   text-transform: uppercase;
-  color: #7e8fa0;
+  color: var(--pf-hw-text-3, #7e8fa0);
 }
 
 .pf-gc__art { flex: none; display: block; }
@@ -385,7 +430,7 @@
   font-size: 9.5px;
   letter-spacing: 0.12em;
   text-transform: uppercase;
-  color: #7e8fa0;
+  color: var(--pf-hw-text-3, #7e8fa0);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -414,7 +459,7 @@
   font-size: 10px;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: #9aa7bd;
+  color: var(--pf-hw-text-2, #9aa7bd);
   font-variant-numeric: tabular-nums;
 }
 
@@ -445,7 +490,7 @@
   box-shadow: 0 8px 22px rgba(52, 211, 153, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.4);
 }
 
-.pf-lpill:focus-visible { outline: 2px solid #f0f4fa; outline-offset: 2px; }
+.pf-lpill:focus-visible { outline: 2px solid var(--pf-hw-focus, #f0f4fa); outline-offset: 2px; }
 
 .pf-bay__open {
   width: 100%;
@@ -457,7 +502,7 @@
   border: 0;
   border-radius: 12px;
   background: transparent;
-  color: #7e8fa0;
+  color: var(--pf-hw-text-3, #7e8fa0);
   font-size: 10.5px;
   letter-spacing: 0.14em;
   text-transform: uppercase;
@@ -466,8 +511,8 @@
 }
 
 .pf-bay__open:hover:not(:disabled) {
-  color: #f0f4fa;
-  background: rgba(255, 255, 255, 0.03);
+  color: var(--pf-hw-text, #f0f4fa);
+  background: var(--pf-hw-hover, rgba(255, 255, 255, 0.03));
 }
 
 .pf-bay__open:focus-visible { outline: 2px solid #7ff0ff; outline-offset: -2px; }
@@ -480,7 +525,7 @@
   border-radius: 50%;
   align-items: center;
   justify-content: center;
-  border: 1.5px solid rgba(255, 255, 255, 0.25);
+  border: 1.5px solid var(--pf-hw-plus, rgba(255, 255, 255, 0.25));
 }
 
 .pf-menu {
@@ -494,9 +539,9 @@
   gap: 2px;
   padding: 6px;
   border-radius: 14px;
-  background: #0c1220;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  box-shadow: 0 24px 50px rgba(0, 0, 0, 0.6);
+  background: var(--pf-hw-menu, #0c1220);
+  border: 1px solid var(--pf-hw-menu-line, rgba(255, 255, 255, 0.14));
+  box-shadow: var(--pf-hw-menu-shadow, 0 24px 50px rgba(0, 0, 0, 0.6));
 }
 
 .pf-menu__head {
@@ -504,7 +549,7 @@
   font-size: 9.5px;
   letter-spacing: 0.16em;
   text-transform: uppercase;
-  color: #7e8fa0;
+  color: var(--pf-hw-text-3, #7e8fa0);
 }
 
 .pf-mi {
@@ -516,7 +561,7 @@
   border: 0;
   border-radius: 9px;
   background: transparent;
-  color: #f0f4fa;
+  color: var(--pf-hw-text, #f0f4fa);
   font-family: inherit;
   font-size: 14px;
   font-weight: 600;
@@ -527,7 +572,7 @@
 
 .pf-mi:hover,
 .pf-mi:focus-visible {
-  background: rgba(255, 255, 255, 0.06);
+  background: var(--pf-hw-menu-hover, rgba(255, 255, 255, 0.06));
   outline: none;
 }
 
@@ -537,11 +582,11 @@
   font-size: 9.5px;
   letter-spacing: 0.12em;
   text-transform: uppercase;
-  color: #7e8fa0;
+  color: var(--pf-hw-text-3, #7e8fa0);
 }
 
 .profile-page .pf-mi--none {
-  color: #9aa7bd;
+  color: var(--pf-hw-text-2, #9aa7bd);
   font-size: 13px;
 }
 
@@ -557,10 +602,10 @@
   font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.06em;
-  color: #f0f4fa;
-  background: linear-gradient(180deg, #1a2640, #0c1424);
-  border: 1px solid #7ff0ff;
-  box-shadow: 0 0 26px rgba(56, 219, 255, 0.45), 0 18px 40px rgba(0, 0, 0, 0.5);
+  color: var(--pf-hw-text, #f0f4fa);
+  background: var(--pf-hw-card, linear-gradient(180deg, #1a2640, #0c1424));
+  border: 1px solid var(--pf-hw-accent, #7ff0ff);
+  box-shadow: var(--pf-hw-ghost-shadow, 0 0 26px rgba(56, 219, 255, 0.45), 0 18px 40px rgba(0, 0, 0, 0.5));
 }
 
 /* ── the panel beside it ──────────────────────────────────────────────── */
@@ -710,6 +755,10 @@
 
 .pf-podv__title.is-dim { opacity: 0.45; }
 
+/* Light: a pod that is not live yet keeps its title vivid enough to read as
+   the gradient it is; at the dark theme's 0.45 it washed out to pastel. */
+[data-theme="light"] .pf-podv__title.is-dim { opacity: 0.8; }
+
 .pf-holo-t {
   background: linear-gradient(100deg, #7ff0ff, #c9a6ff 28%, #ff9ad5 52%, #fde68a 76%, #7ff0ff);
   background-size: 200% 100%;
@@ -723,8 +772,11 @@
   animation: pf-sheen 5s linear infinite;
 }
 
+/* Light: the dark title's own hues (cyan, lilac, pink, gold), fully saturated
+   and darkened only until each stop reads at 3:1 on the light ground (AA for
+   text this large). */
 [data-theme="light"] .pf-holo-t {
-  background-image: var(--pf-t-zenith);
+  background-image: linear-gradient(100deg, #0099ad, #a56bff 28%, #ff2fa8 52%, #a98700 76%, #0099ad);
 }
 
 .pf-podv__count {
@@ -1004,9 +1056,11 @@
   gap: 12px;
 }
 
+/* The cards in the tray share one width, so two GPUs on hosts with names of
+   different lengths do not read as a long card and a short one. */
 .pf-tray {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr));
   align-items: center;
   gap: 10px;
   min-height: 66px;
@@ -1017,7 +1071,7 @@
 }
 
 .pf-tray.is-over {
-  border-color: #7ff0ff;
+  border-color: var(--pf-hw-accent, #7ff0ff);
   background: rgba(56, 219, 255, 0.08);
 }
 
@@ -1027,9 +1081,10 @@
   gap: 10px;
   padding: 8px 12px 8px 10px;
   border-radius: 12px;
-  color: #f0f4fa;
-  background: linear-gradient(180deg, #1a2640, #0c1424);
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: var(--pf-hw-text, #f0f4fa);
+  background: var(--pf-hw-card, linear-gradient(180deg, #1a2640, #0c1424));
+  border: 1px solid var(--pf-hw-card-line, rgba(255, 255, 255, 0.12));
+  box-shadow: var(--pf-hw-card-shadow, none);
   cursor: grab;
   transition: transform 0.2s, border-color 0.2s, opacity 0.2s;
   -webkit-user-select: none;
@@ -1037,7 +1092,7 @@
   -webkit-touch-callout: none;
 }
 
-.pf-tchip:hover { transform: translateY(-2px); border-color: rgba(127, 240, 255, 0.5); }
+.pf-tchip:hover { transform: translateY(-2px); border-color: var(--pf-hw-chip-hover, rgba(127, 240, 255, 0.5)); }
 .pf-tchip.is-sel { border-color: var(--sc); box-shadow: 0 0 0 1px var(--sc); }
 .pf-tchip.is-drag { opacity: 0.35; }
 .pf-tchip:focus-visible { outline: 2px solid var(--pf-cyan); outline-offset: 2px; }
@@ -1046,6 +1101,8 @@
 
 .pf-tchip__t {
   display: flex;
+  flex: 1;
+  min-width: 0;
   flex-direction: column;
   gap: 3px;
 }
@@ -1053,15 +1110,19 @@
 .pf-tchip__model { font-size: 13.5px; font-weight: 700; }
 
 .pf-tchip__sub {
+  overflow: hidden;
   font-size: 9.5px;
   letter-spacing: 0.12em;
   text-transform: uppercase;
-  color: #9aa7bd;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--pf-hw-text-2, #9aa7bd);
 }
 
-.pf-tchip.pf-st--verify .pf-tchip__sub { color: #7ff0ff; }
+.pf-tchip.pf-st--verify .pf-tchip__sub { color: var(--pf-hw-accent, #7ff0ff); }
 
 .pf-tray__empty {
+  grid-column: 1 / -1;
   align-self: center;
   padding: 0 6px;
   font-size: 10px;
@@ -1375,10 +1436,10 @@
   justify-content: center;
   border-radius: 50%;
   border: 1.5px solid var(--pf-line-3);
-  color: #7ff0ff;
+  color: var(--pf-hw-accent, #7ff0ff);
 }
 
-.pf-lx__steps li.is-now .pf-lx__dot { border-color: #7ff0ff; }
+.pf-lx__steps li.is-now .pf-lx__dot { border-color: var(--pf-hw-accent, #7ff0ff); }
 
 .pf-lx__steps li.is-done .pf-lx__dot {
   border-color: transparent;

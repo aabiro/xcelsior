@@ -1,8 +1,10 @@
 /*
  * 03 GPUs: one card per GPU and the selected card's benchmark. The cards and
- * the drawn GPU are hardware and stay dark in both themes; the heading, the
- * figures and the bars follow the page's tokens. Status colours (--sc) come
- * from pod.css.
+ * the drawn GPU are hardware: dark in the dark theme, light cards and a
+ * silver card with dark fans in the light one (--pf-gcard-* and --pf-ga-*
+ * tokens; each rule's fallback is the dark design, so only the light block
+ * sets them). The heading, the figures and the bars follow the page's tokens.
+ * Status colours (--sc) and the --pf-hw-* tokens come from pod.css.
  */
 
 .pf-gpus {
@@ -33,6 +35,28 @@
   --pf-perf-down: #92400e;
   --pf-gcard-shadow: 0 14px 30px -12px rgba(23, 37, 84, 0.35);
   --pf-gcard-shadow-on: 0 20px 44px -10px rgba(109, 40, 217, 0.42);
+  --pf-gcard-text: #0f1830;
+  --pf-gcard-slot: rgba(15, 24, 48, 0.72);
+  --pf-gcard-sub: #4d5975;
+  --pf-gcard-frame: linear-gradient(140deg, rgba(14, 125, 149, 0.42), rgba(109, 40, 217, 0.42));
+  --pf-gcard-bg:
+    radial-gradient(90% 60% at 15% 0%, rgba(56, 219, 255, 0.2), transparent 70%),
+    radial-gradient(90% 60% at 100% 100%, rgba(155, 109, 255, 0.22), transparent 70%),
+    #fbfcfe;
+  --pf-gcard-fail: #b91c1c;
+  /* The drawn GPU (GpuArt.tsx): a silver shroud, the same dark fans. */
+  --pf-ga-shroud-a: #f6f8fc;
+  --pf-ga-shroud-b: #dfe5ef;
+  --pf-ga-shroud-c: #c2cbda;
+  --pf-ga-top-a: #eef2f8;
+  --pf-ga-top-b: #cad2df;
+  --pf-ga-end-a: #d8dee9;
+  --pf-ga-end-b: #a9b3c5;
+  --pf-ga-fin: #6b778e;
+  --pf-ga-band: #aeb8ca;
+  --pf-ga-line: #0f1830;
+  --pf-ga-fan: #161f31;
+  --pf-ga-screw: #8a96ad;
 }
 
 /* ── the cards ────────────────────────────────────────────────────────── */
@@ -52,10 +76,10 @@
   border: 0;
   border-radius: 20px;
   cursor: pointer;
-  color: #f0f4fa;
+  color: var(--pf-gcard-text, #f0f4fa);
   text-align: left;
   font: inherit;
-  background: linear-gradient(140deg, rgba(127, 240, 255, 0.35), rgba(155, 109, 255, 0.35));
+  background: var(--pf-gcard-frame, linear-gradient(140deg, rgba(127, 240, 255, 0.35), rgba(155, 109, 255, 0.35)));
   box-shadow: var(--pf-gcard-shadow);
   transition: transform 0.25s, box-shadow 0.25s;
 }
@@ -84,10 +108,12 @@
   padding: 15px;
   border-radius: 18px;
   overflow: hidden;
-  background:
+  background: var(
+    --pf-gcard-bg,
     radial-gradient(90% 60% at 15% 0%, rgba(56, 219, 255, 0.32), transparent 70%),
     radial-gradient(90% 60% at 100% 100%, rgba(155, 109, 255, 0.42), transparent 70%),
-    #0a1020;
+    #0a1020
+  );
 }
 
 .pf-gcard__top {
@@ -105,16 +131,18 @@
   font-weight: 600;
   letter-spacing: 0.16em;
   text-transform: uppercase;
-  color: rgba(240, 244, 250, 0.8);
+  color: var(--pf-gcard-slot, rgba(240, 244, 250, 0.8));
 }
 
 .pf-gcard__spin {
-  color: #7ff0ff;
+  color: var(--pf-hw-accent, #7ff0ff);
 }
 
 .pf-gcard__art {
   display: block;
 }
+
+.pf-gcard__art .pf-art-body { fill: var(--pf-hw-art-body, #0c1424); }
 
 .pf-gcard__b {
   display: flex;
@@ -133,7 +161,7 @@
 .pf-gcard__sub {
   font-size: 10px;
   letter-spacing: 0.12em;
-  color: #9aa7bd;
+  color: var(--pf-gcard-sub, #9aa7bd);
 }
 
 .pf-gcard__stat {
@@ -273,7 +301,7 @@
   font-weight: 800;
   letter-spacing: -0.03em;
   line-height: 1.1;
-  color: #ff8f8f;
+  color: var(--pf-gcard-fail, #ff8f8f);
 }
 
 .pf-bench__fail svg {
