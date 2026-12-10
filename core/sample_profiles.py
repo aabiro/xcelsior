@@ -573,7 +573,8 @@ def _kestrel(now: float) -> dict:
                 ("lea-p", "Lea", 7, joined + 300 * DAY),
             )
         ],
-        "others": stats["repeat_renters"] - 7,
+        # Everyone who rented here without a public profile: counted, not named.
+        "others": stats["renters"] - 7,
     }
     activity = [
         ("rented", "sample-k-05", now - 2.7 * HOUR, {}, False),
@@ -861,7 +862,7 @@ def _fennick(now: float) -> dict:
             "renters": stats["renters"],
             "returning": stats["repeat_renters"],
             "people": [],
-            "others": stats["repeat_renters"],
+            "others": stats["renters"],
         },
         "activity": [],
         "bench": bench,

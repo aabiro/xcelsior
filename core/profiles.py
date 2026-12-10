@@ -1069,14 +1069,19 @@ def _public_renters(cur: Any, keys: list[str]) -> dict[str, dict]:
 
 
 def regulars(cur: Any, raw_handle: str, viewer: dict | None) -> dict:
-    """Renters who came back (two or more ended jobs). Only public profiles are named."""
+    """Everyone who rented here, and how many came back. Only public profiles are named.
+
+    The page draws these as a facepile of the people who ran jobs on this
+    profile's GPUs (owner, 2026-12-10), most runs first; renters without a
+    public profile are counted in ``others`` and never named.
+    """
     entry = _target(cur, raw_handle, viewer)
     renters = _renters(cur, entry["user"])
     returning = [r for r in renters if int(r["runs"]) >= 2]
-    public = _public_renters(cur, [str(r["renter"]) for r in returning])
+    public = _public_renters(cur, [str(r["renter"]) for r in renters])
     # One person may have paid under two ids; they are named once, with both runs.
     named: dict[str, dict] = {}
-    for r in returning:
+    for r in renters:
         user = public.get(str(r["renter"]))
         if user is None:
             continue
@@ -1102,7 +1107,7 @@ def regulars(cur: Any, raw_handle: str, viewer: dict | None) -> dict:
         "renters": len(renters),
         "returning": len(returning),
         "people": people,
-        "others": sum(1 for r in returning if str(r["renter"]) not in public),
+        "others": sum(1 for r in renters if str(r["renter"]) not in public),
     }
 
 

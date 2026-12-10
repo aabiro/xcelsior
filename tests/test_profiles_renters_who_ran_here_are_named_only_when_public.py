@@ -1,9 +1,11 @@
-"""Regulars are renters who came back, and only those with a public profile are named.
+"""Everyone who rented here is in the facepile, and only those with a public profile are named.
 
-The renter counts come from the track record's counted jobs (the same ones
-behind ``stats.renters``), so a renter it leaves out, such as one paying with
-free credit alone, is in neither count. A returning renter whose profile is
-private is counted in ``others`` and never named.
+The reviews section shows the people who ran jobs on a profile's GPUs, most
+runs first, and how many came back (owner, 2026-12-10). The renter counts come
+from the track record's counted jobs (the same ones behind ``stats.renters``),
+so a renter it leaves out, such as one paying with free credit alone, is in no
+count. A renter whose profile is private is counted in ``others`` and never
+named.
 """
 
 from __future__ import annotations
@@ -22,7 +24,7 @@ def world(monkeypatch):
     w.cleanup()
 
 
-def test_returning_renters_are_named_only_when_their_profile_is_public(world):
+def test_renters_are_named_only_when_their_profile_is_public_once_or_more(world):
     host = world.person(public=True)
     host_id = world.host(host)
     named = world.person(public=True, name="Named Renter")
@@ -39,7 +41,8 @@ def test_returning_renters_are_named_only_when_their_profile_is_public(world):
     assert body["renters"] == 4
     assert body["returning"] == 3
     assert body["others"] == 2
-    assert [p["handle"] for p in body["people"]] == [named["handle"]]
+    assert [p["handle"] for p in body["people"]] == [named["handle"], once["handle"]]
+    assert body["people"][1]["runs"] == 1
     person = body["people"][0]
     assert person["display_name"] == "Named Renter" and person["runs"] == 3 and person["since"]
     text = r.text
@@ -47,7 +50,7 @@ def test_returning_renters_are_named_only_when_their_profile_is_public(world):
         assert hidden not in text
 
 
-def test_a_renter_the_track_record_does_not_count_is_not_a_regular(world):
+def test_a_renter_the_track_record_does_not_count_is_in_no_count(world):
     host = world.person(public=True)
     host_id = world.host(host)
     free_credit = world.person(public=True)
@@ -83,6 +86,6 @@ def test_one_person_paying_under_two_ids_is_named_once(world):
     assert body["others"] == 0
 
 
-def test_regulars_of_a_private_profile_are_not_found(world):
+def test_renters_of_a_private_profile_are_not_found(world):
     host = world.person(public=False)
     assert client.get(f"/api/profiles/{host['handle']}/regulars").status_code == 404
