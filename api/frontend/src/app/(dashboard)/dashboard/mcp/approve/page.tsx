@@ -8,6 +8,7 @@ import { useLocale } from "@/lib/locale";
 import * as api from "@/lib/api";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
+import { ApprovingAs } from "@/components/launch-plans/approving-as";
 
 /**
  * Where a person answers an agent that asked for a permission its key lacks.
@@ -86,12 +87,20 @@ function ApproveRequest() {
         )}
 
         {phase === "missing" && (
-          <Outcome
-            icon={CircleSlash}
-            tone="muted"
-            title={t("dash.mcp.approve.missing_title")}
-            body={t("dash.mcp.approve.missing_body")}
-          />
+          <>
+            <Outcome
+              icon={CircleSlash}
+              tone="muted"
+              title={t("dash.mcp.approve.missing_title")}
+              body={t("dash.mcp.approve.missing_body")}
+            />
+            {/* A request made in another of the person's accounts is missing here too. */}
+            {code ? (
+              <div className="mt-4">
+                <ApprovingAs returnTo={`/dashboard/mcp/approve?code=${encodeURIComponent(code)}`} />
+              </div>
+            ) : null}
+          </>
         )}
 
         {phase === "ready" && request?.status === "expired" && (
@@ -189,7 +198,10 @@ function ApproveRequest() {
               </p>
             )}
 
-            <div className="mt-6 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
+            <div className="mt-6">
+              <ApprovingAs returnTo={`/dashboard/mcp/approve?code=${encodeURIComponent(code)}`} />
+            </div>
+            <div className="mt-3 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
               <button
                 type="button"
                 onClick={() => void decide(false)}

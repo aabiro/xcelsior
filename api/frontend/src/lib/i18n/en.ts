@@ -894,6 +894,7 @@ const en: Record<string, string> = {
   "dash.launch_plan.other_account_body_unnamed": "If your agent uses another Xcelsior account, switch to it and this plan opens there.",
   "dash.launch_plan.other_account_hint": "Already in the right account? The link may be cut short. Ask your agent for a new one.",
   "dash.launch_plan.switch_account": "Switch account",
+  "dash.approval.signed_in_as": "Signed in as",
   "dash.launch_plan.back_to_chat_ios": "To get back to your chat, tap Done or the back arrow at the top left of your screen, or switch to your chat app.",
   "dash.launch_plan.back_to_chat_android": "To get back to your chat, use your phone's Back, or switch to your chat app.",
   "dash.launch_plan.waiting_for_agent": "Waiting for your agent to start it…",

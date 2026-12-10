@@ -161,7 +161,7 @@ export function DashboardShell({ children, variant = "app" }: { children: React.
   }, [isGateLoading, gateDelayElapsed]);
 
   // An incomplete profile, or an account with no handle yet, is set up first.
-  const setupNeeded = !onProfile && setupRedirect(user, "/dashboard") !== null;
+  const setupNeeded = !onProfile && setupRedirect(user, pathname || "/dashboard") !== null;
   useEffect(() => {
     if (!user || onProfile) return;
     const target = typeof window !== "undefined" ? window.location.pathname + window.location.search + window.location.hash : pathname || "/dashboard";
