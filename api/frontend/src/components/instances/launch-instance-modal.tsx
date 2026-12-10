@@ -59,6 +59,7 @@ import {
   SpotSavingsPill,
 } from "@/components/spot/spot-surface";
 import { useInlineAddFunds } from "@/components/billing/use-inline-add-funds";
+import { useStaticBackdrop } from "@/components/ui/use-static-backdrop";
 
 /* ───────────────────────── Constants ───────────────────────── */
 
@@ -131,6 +132,7 @@ export function LaunchInstanceModal({
   const launchBlocked = !team.canWriteInstances;
   const router = useRouter();
   const [step, setStep] = useState<"configure" | "confirm" | "success">("configure");
+  const { panel, onBackdropClick } = useStaticBackdrop(onClose, open);
 
   // Form state
   const [instanceName, setInstanceName] = useState(() => generateFunName());
@@ -582,8 +584,8 @@ export function LaunchInstanceModal({
   if (!open) return null;
 
   return createPortal(
-    <div className="dashboard-site-modal-overlay fixed inset-0 z-[300] flex items-center justify-center" onClick={onClose}>
-      <div className="dashboard-site-modal-panel mx-4 w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl border border-border/50 bg-[var(--popover-solid)]" onClick={(e) => e.stopPropagation()}>
+    <div className="dashboard-site-modal-overlay fixed inset-0 z-[300] flex items-center justify-center" onClick={onBackdropClick}>
+      <div ref={panel} role="dialog" aria-modal="true" aria-label="Launch Instance" className="dashboard-site-modal-panel mx-4 w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl border border-border/50 bg-[var(--popover-solid)]">
         <Card className="border-0 bg-[var(--popover-solid)] shadow-none">
           <CardHeader className="flex flex-row items-center justify-between">
             <div>
