@@ -188,6 +188,12 @@
    "params": false
   },
   {
+   "path": "/api/admin/profiles/sample",
+   "kind": "admin",
+   "module": "profiles",
+   "params": false
+  },
+  {
    "path": "/api/admin/reconciler/findings",
    "kind": "admin",
    "module": "admin",
