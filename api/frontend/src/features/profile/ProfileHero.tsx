@@ -580,7 +580,9 @@ export default function ProfileHero({
                   <span key={popped} className={`pf-star__icon${popped && stars.starred_by_me ? " pf-pop" : ""}`}>
                     <Star size={16} fill={stars.starred_by_me ? "currentColor" : "none"} aria-hidden="true" />
                   </span>
-                  {stars.starred_by_me ? t("profile.action.starred") : t("profile.action.star")} · {formatCount(stars.count, locale)}
+                  {/* Three flex items, so the gap (not a space) sets each side of the dot, as drawn. */}
+                  <span>{stars.starred_by_me ? t("profile.action.starred") : t("profile.action.star")}</span>{" "}
+                  <span>·</span> <span>{formatCount(stars.count, locale)}</span>
                   {popped > 0 && stars.starred_by_me ? (
                     <span key={`p${popped}`} className="pf-star__plus pf-mono is-on" aria-hidden="true">
                       +1

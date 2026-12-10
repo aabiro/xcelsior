@@ -836,7 +836,8 @@
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  min-height: 34px;
+  /* 34px inside a 1px border, as drawn: the design's boxes are content-box. */
+  min-height: 36px;
   padding: 0 12px;
   border-radius: 10px;
   border: 1px solid var(--pf-line-2);
@@ -890,6 +891,21 @@
 
 .pf-star[aria-pressed="true"] {
   border-color: rgba(255, 210, 122, 0.45) !important;
+}
+
+/* Light ground: the dark theme's faint edge left Message, Star and Share with no
+   visible outline, and the starred gold border vanished, so a click looked like
+   nothing happened (owner, 2026-12-09). */
+.profile-page[data-theme="light"] .pf-btn--sec,
+.profile-page[data-theme="light"] .pf-lnk {
+  border-color: rgba(16, 26, 48, 0.28);
+  box-shadow: 0 1px 2px rgba(16, 26, 48, 0.08);
+}
+
+.profile-page[data-theme="light"] .pf-star[aria-pressed="true"] {
+  border-color: rgba(146, 64, 14, 0.6) !important;
+  background: rgba(253, 230, 138, 0.45);
+  color: #7c2d12;
 }
 
 .pf-star__icon {
