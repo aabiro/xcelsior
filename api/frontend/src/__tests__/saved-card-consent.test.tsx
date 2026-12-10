@@ -36,10 +36,11 @@ beforeEach(() => {
 });
 
 describe("saved card consent", () => {
-  it("promises no charge beyond the customer's own top-ups when auto-reload is off", () => {
-    const text = savedCardConsent({ enabled: false, amount_cad: 25, threshold_cad: 5 });
-    expect(text).toBe("It is charged only when you choose to add credits.");
-    expect(savedCardConsent(undefined)).toBe(text);
+  // The owner asked for the second line to go (2026-12-09): with auto-reload off
+  // nothing charges the card unless the customer adds credits.
+  it("says nothing more when auto-reload is off", () => {
+    expect(savedCardConsent({ enabled: false, amount_cad: 25, threshold_cad: 5 })).toBe("");
+    expect(savedCardConsent(undefined)).toBe("");
   });
 
   it("states the auto-reload amount and threshold when it is on", () => {
@@ -48,7 +49,7 @@ describe("saved card consent", () => {
     );
   });
 
-  it("the modal shows that sentence, says it is secure, and turns off Stripe's generic line", async () => {
+  it("the modal says the card is secure, and nothing else, with Stripe's generic line off", async () => {
     render(
       <PaymentMethodModal
         onClose={() => {}}
@@ -58,7 +59,7 @@ describe("saved card consent", () => {
     );
     const consent = await screen.findByTestId("saved-card-consent");
     expect(consent.textContent).toContain("saved securely");
-    expect(consent.textContent).toContain("only when you choose to add credits");
+    expect(consent.textContent?.trim()).toBe("Your card is saved securely with Stripe.");
     expect(document.body.textContent).not.toMatch(/future payments|Embedded checkout|automatic top-ups/i);
     expect((elementProps.last?.options as { terms?: { card?: string } }).terms?.card).toBe("never");
   });
