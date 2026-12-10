@@ -392,7 +392,7 @@ export default function JourneySection({ profile, code, owner, children }: {
         {t("profile.section.journey")}
       </SectionLabel>
 
-      <div className="pf-road-scroll" role="group" aria-label={t("profile.journey.road_label")}>
+      <div className="pf-road-scroll" role="group" aria-label={t("profile.journey.road_label")} data-tour="road">
         <div ref={roadRef} className={`pf-road${seen ? " is-seen" : ""}`}>
           <svg
             className="pf-road__svg"

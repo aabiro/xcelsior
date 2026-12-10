@@ -571,7 +571,7 @@ function PodTab(props: PodTabProps) {
           onNotify={props.onNotify}
         />
       ) : (
-        <div className="pf-levels-wrap">
+        <div className="pf-levels-wrap" data-tour="levels">
           <span className="pf-k pf-mono">
             {next ? tf(t, "profile.pod.meter_next", { n: next - count, level: levelName(t, next) }) : t("profile.pod.meter_full")}
           </span>
@@ -600,7 +600,7 @@ function PodTab(props: PodTabProps) {
 
       {isOwner ? (
         <>
-          <div className="pf-trayw">
+          <div className="pf-trayw" data-tour="tray">
             <span className="pf-k pf-mono">{t(pod.tray.length ? "profile.pod.tray_head" : "profile.pod.tray_head_empty")}</span>
             <div className={`pf-tray${drag.over === "tray" ? " is-over" : ""}`} data-testid="tray" {...drag.target("tray")}>
               {pod.tray.map((id) => {

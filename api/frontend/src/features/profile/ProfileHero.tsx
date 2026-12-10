@@ -113,6 +113,7 @@ function ProfileCard({ profile, months, t, locale }: { profile: PublicProfile; m
       ref={ref}
       className="pf-holo"
       role="img"
+      data-tour="card"
       aria-label={tf(t, "profile.card.aria", { name })}
       onPointerMove={tilt}
       onPointerLeave={untilt}
@@ -331,7 +332,7 @@ const TRACE_STATS = [
  */
 function StatTraces({ t }: { t: Translate }) {
   return (
-    <div className="pf-traces" data-testid="stat-traces">
+    <div className="pf-traces" data-testid="stat-traces" data-tour="start">
       <div className="pf-stats pf-stats--trace" aria-hidden="true">
         {TRACE_STATS.map(([cls, label], i) => (
           <div key={cls} className={`pf-stat pf-stat--${cls} pf-stat--trace`} style={{ "--i": i } as CSSProperties}>
@@ -639,6 +640,7 @@ export default function ProfileHero({
                   aria-controls="pf-studio"
                   onClick={() => setEditing((v) => !v)}
                   data-testid="edit"
+                  data-tour="edit"
                 >
                   <PenLine size={15} aria-hidden="true" />
                   {editing ? t("profile.action.done") : t("profile.action.edit")}
@@ -655,6 +657,7 @@ export default function ProfileHero({
               aria-label={t("profile.action.share")}
               onClick={onShare}
               data-testid="share"
+              data-tour="share"
             >
               <Share2 size={16} aria-hidden="true" />
             </button>

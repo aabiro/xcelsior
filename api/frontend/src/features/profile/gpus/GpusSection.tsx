@@ -81,7 +81,7 @@ function GpusView({ profile, code }: { profile: PublicProfile; code: string }) {
         {t("profile.gpus.label")}
       </SectionLabel>
 
-      <div className="pf-gpus__cards">
+      <div className="pf-gpus__cards" data-tour="gpus">
         {pod
           ? shown.map((id, gi) => {
               const g = pod.gpus[id];

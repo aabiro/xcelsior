@@ -83,7 +83,7 @@ export function RecordSection({ profile, code = "04" }: { profile: PublicProfile
     .join(" ");
 
   return (
-    <section ref={root} id="record" className={cls} aria-labelledby="pgx-record-label">
+    <section ref={root} id="record" className={cls} aria-labelledby="pgx-record-label" data-tour="record">
       <div id="pgx-record-label" className="pgx-mono pgx-sl">
         <b>[ {code} ]</b>
         <i />

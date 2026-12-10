@@ -127,6 +127,7 @@ export function ProtectionSection({
       ref={root}
       id="protection"
       className="pgx pgx-prot"
+      data-tour="protection"
       aria-labelledby={`pgx-prot-${uid}`}
       data-state={warn ? "due" : view.allOk ? "ok" : "partial"}
     >
