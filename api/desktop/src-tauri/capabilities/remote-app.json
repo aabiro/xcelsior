@@ -6,8 +6,7 @@
   "remote": {
     "urls": [
       "https://xcelsior.ca/*",
-      "https://www.xcelsior.ca/*",
-      "http://localhost:3000/*"
+      "https://www.xcelsior.ca/*"
     ]
   },
   "windows": ["main-app"],
