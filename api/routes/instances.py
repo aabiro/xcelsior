@@ -1783,6 +1783,7 @@ def api_cancel_instance(job_id: str, request: Request):
     if not job:
         raise HTTPException(status_code=404, detail=f"Instance {job_id} not found")
     _refuse_serverless_worker(job)
+    _check_not_locked(job)
 
     from abuse_policy import account_suspended, job_blocked
     from db import get_engine
@@ -2090,6 +2091,7 @@ def api_stop_instance(job_id: str, request: Request):
     start creates a fresh attempt from the admitted workload.
     """
     user, job = _authorize_instance_mutation(request, job_id, "stop")
+    _check_not_locked(job)
 
     if job.get("status") != "running":
         raise HTTPException(
@@ -2137,6 +2139,7 @@ def api_start_instance(job_id: str, request: Request):
     available wallet funds. Compute billing starts when the worker runs.
     """
     user, job = _authorize_instance_mutation(request, job_id, "start")
+    _check_not_locked(job)
     customer_id = _canonical_owner_id(user)
     job_owner = (job.get("owner") or "").strip()
 
