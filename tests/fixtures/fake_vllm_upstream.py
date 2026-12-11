@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from typing import Any
 
@@ -27,6 +28,7 @@ class _VLLMHandler(BaseHTTPRequestHandler):
     hold_after_chunks: int = 0
     hold_timeout_sec: float = 15
     stream_release: threading.Event = threading.Event()
+    delay_sec: float = 0
 
     def log_message(self, format, *args):  # noqa: A003
         return
@@ -46,6 +48,9 @@ class _VLLMHandler(BaseHTTPRequestHandler):
         _VLLMHandler.requests_log.append(
             {"path": self.path, "route": route, "stream": stream, "body": payload}
         )
+        delay = float(self.delay_sec or 0)
+        if delay > 0:
+            time.sleep(delay)
 
         if route == "embeddings":
             usage = self.usage_profiles["embed"]
@@ -132,6 +137,7 @@ def start_fake_vllm() -> tuple[HTTPServer, int, threading.Thread]:
     _VLLMHandler.hold_after_chunks = 0
     _VLLMHandler.hold_timeout_sec = 15
     _VLLMHandler.stream_release.set()
+    _VLLMHandler.delay_sec = 0
     server = HTTPServer(("127.0.0.1", 0), _VLLMHandler)
     port = server.server_address[1]
     thread = threading.Thread(target=server.serve_forever, daemon=True)

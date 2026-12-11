@@ -51,7 +51,7 @@ from serverless.openai_proxy import (
     content_events_in_line,
     extract_usage_from_response,
     extract_usage_from_stream_line,
-    proxy_chat_completions,
+    async_proxy_chat_completions,
     stream_line_for_client,
     upstream_stream_body,
     proxy_request,
@@ -524,6 +524,36 @@ def _wait_for_warm_worker(
             break
         summary = _warm_summary(endpoint_id, ensure=False)
         time.sleep(0.5)
+    return worker_row, summary
+
+
+async def _wait_for_warm_worker_async(
+    endpoint_id: str,
+    ep: dict,
+    *,
+    ensure: bool = True,
+    billable: bool = True,
+) -> tuple[dict | None, dict]:
+    """The warm wait used by async routes. Sleeps without holding the loop."""
+    timeout = min(
+        float(ep.get("queue_timeout_sec") or ep.get("request_timeout_sec") or 120),
+        float(ep.get("request_timeout_sec") or 120),
+        45.0,
+    )
+    deadline = time.time() + max(1.0, timeout)
+    summary = _warm_summary(endpoint_id, ensure=ensure, billable=billable)
+    worker_row = _warm_worker_row(endpoint_id)
+    while not worker_row and time.time() < deadline:
+        try:
+            _svc().reconcile_endpoint(endpoint_id)
+        except Exception:
+            pass
+        worker_row = _warm_worker_row(endpoint_id)
+        if worker_row:
+            summary = _warm_summary(endpoint_id, ensure=False)
+            break
+        summary = _warm_summary(endpoint_id, ensure=False)
+        await asyncio.sleep(0.5)
     return worker_row, summary
 
 
@@ -1410,7 +1440,9 @@ async def api_serverless_test_openai_chat(
     if str(ep.get("mode")) != "preset":
         raise HTTPException(400, "OpenAI proxy requires a preset (managed model) endpoint")
     _svc().warm_endpoint(endpoint_id, billable=False)
-    worker_row, warm = _wait_for_warm_worker(endpoint_id, ep, ensure=True, billable=False)
+    worker_row, warm = await _wait_for_warm_worker_async(
+        endpoint_id, ep, ensure=True, billable=False
+    )
     if not worker_row:
         raise HTTPException(
             503,
@@ -1450,7 +1482,7 @@ async def api_serverless_test_openai_chat(
             return StreamingResponse(
                 _stream(), media_type="text/event-stream", headers=SSE_RESPONSE_HEADERS
             )
-        return proxy_chat_completions(worker_row, ep, payload)
+        return await async_proxy_chat_completions(worker_row, ep, payload)
     except OpenAIProxyError as e:
         raise HTTPException(e.status_code, detail={"error": {"code": e.code, "message": e.message}})
 
@@ -1819,7 +1851,7 @@ async def api_serverless_openai_chat(
     worker_row = _warm_worker_row(endpoint_id)
     warm = {"state": "ready"} if worker_row else {}
     if not worker_row:
-        worker_row, warm = _wait_for_warm_worker(endpoint_id, ep, ensure=True)
+        worker_row, warm = await _wait_for_warm_worker_async(endpoint_id, ep, ensure=True)
     if not worker_row:
         raise HTTPException(
             503,
@@ -1937,7 +1969,7 @@ async def api_serverless_openai_chat(
                 )
 
             t0 = time.perf_counter()
-            result = proxy_chat_completions(worker_row, ep, payload)
+            result = await async_proxy_chat_completions(worker_row, ep, payload)
             latency_ms = int((time.perf_counter() - t0) * 1000)
             usage = extract_usage_from_response(result)
             accrue_proxy_token_usage(

@@ -464,3 +464,54 @@ def proxy_chat_completions(
             resp.text[:500] or f"Upstream returned {resp.status_code}",
         )
     return resp.json()
+
+
+async def async_proxy_request(
+    worker_row: dict,
+    endpoint: dict,
+    route: str,
+    *,
+    method: str = "POST",
+    json_body: dict | None = None,
+    headers: dict[str, str] | None = None,
+    timeout_sec: float = 120.0,
+) -> httpx.Response:
+    """Same proxy as ``proxy_request``, without holding the event loop."""
+    capability_gate(route, endpoint, json_body)
+    url = build_upstream_url(worker_row, endpoint, route)
+    hdrs = {"Content-Type": "application/json"}
+    if headers:
+        hdrs.update({k: v for k, v in headers.items() if k.lower() != "host"})
+    try:
+        async with httpx.AsyncClient(timeout=timeout_sec) as client:
+            if method.upper() == "GET":
+                return await client.get(url, headers=hdrs)
+            return await client.post(url, json=json_body or {}, headers=hdrs)
+    except httpx.TimeoutException as e:
+        raise OpenAIProxyError(504, "upstream_timeout", str(e)) from e
+    except httpx.HTTPError as e:
+        raise OpenAIProxyError(502, "upstream_error", str(e)) from e
+
+
+async def async_proxy_chat_completions(
+    worker_row: dict,
+    endpoint: dict,
+    body: dict[str, Any],
+    *,
+    timeout_sec: float | None = None,
+) -> dict[str, Any]:
+    timeout = float(timeout_sec or endpoint.get("request_timeout_sec") or 120)
+    resp = await async_proxy_request(
+        worker_row,
+        endpoint,
+        "chat/completions",
+        json_body=body,
+        timeout_sec=timeout,
+    )
+    if resp.status_code >= 400:
+        raise OpenAIProxyError(
+            resp.status_code,
+            "upstream_http_error",
+            resp.text[:500] or f"Upstream returned {resp.status_code}",
+        )
+    return resp.json()
