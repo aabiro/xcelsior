@@ -13,7 +13,7 @@ Xcelsior and review the requested permissions in the OAuth consent screen.
 
 ### VS Code
 
-[Install in VS Code](https://vscode.dev/redirect/mcp/install?name=io.github.aabiro%2Fxcelsior&config=%7B%22type%22%3A%22http%22%2C%22url%22%3A%22https%3A%2F%2Fmcp.xcelsior.ca%2Fmcp%22%7D)
+[Install in VS Code](https://vscode.dev/redirect/mcp/install?name=xcelsior&config=%7B%22type%22%3A%22http%22%2C%22url%22%3A%22https%3A%2F%2Fmcp.xcelsior.ca%2Fmcp%22%7D)
 and follow the sign-in prompt when the server starts. You can also run
 **MCP: Add Server**, select **HTTP**, and enter the server URL, or add this
 configuration to `.vscode/mcp.json` in your workspace.
@@ -21,13 +21,20 @@ configuration to `.vscode/mcp.json` in your workspace.
 ```json
 {
   "servers": {
-    "io.github.aabiro/xcelsior": {
+    "xcelsior": {
       "type": "http",
       "url": "https://mcp.xcelsior.ca/mcp"
     }
   }
 }
 ```
+
+### Claude
+
+[Connect to Claude](https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=Xcelsior%20GPU%20Cloud&connectorUrl=https%3A%2F%2Fmcp.xcelsior.ca%2Fmcp)
+- the connector name ("Xcelsior GPU Cloud") and the server URL are
+prefilled. A custom connector shows the name it was added with, so keep
+that name rather than shortening it.
 
 ### Try it
 
@@ -58,6 +65,16 @@ response.
    **Settings → AI Agents**.
 5. The client exchanges the code with S256 PKCE at `/oauth/token` for an
    access token bound to `https://mcp.xcelsior.ca/mcp` and a refresh token.
+
+### Server card
+
+The server's public metadata - title, description, icon, endpoint - is
+served pre-auth as an MCP Server Card, for the clients and directories
+that render the server before sign-in:
+
+- Server card: https://mcp.xcelsior.ca/mcp/server-card (the same document
+  is served at `/.well-known/mcp/server-card.json`)
+- Domain catalog: https://mcp.xcelsior.ca/.well-known/ai-catalog.json
 
 ### Automation path — `client_credentials`
 

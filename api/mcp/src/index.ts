@@ -15,6 +15,7 @@ import {
 import { buildWwwAuthenticate } from "./auth/challenge.js";
 import { acquireWatchSlot, checkRateLimit, checkToolLimit, rateLimitReady, recordAuthFailure } from "./rate-limit.js";
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { activeTransports, authFailures, metricsRegistry, rateFailures } from "./observability/metrics.js";
 import { log } from "./observability/logging.js";
 import { TOOL_CONTRACTS } from "./tools/contracts.js";
@@ -31,6 +32,45 @@ const PROFILE_OPTIONS = { companyKnowledge: config.companyKnowledge };
 const PROFILE_SCOPES = scopesForProfile(config.toolProfile, PROFILE_OPTIONS);
 const PROFILE_TOOLS = toolsInProfile(config.toolProfile, PROFILE_OPTIONS);
 const approvalSessions = new ApprovalSessions();
+
+/**
+ * Public pre-auth metadata: the MCP Server Card (SEP-2127 / SEP-1649), the
+ * domain catalog that points at it, and the branded root page. Clients and
+ * directories read these before OAuth exists - the /mcp endpoint itself is
+ * 401 until then, so without them every surface that renders the server
+ * before sign-in shows a bare name and a generic icon. The files live in
+ * assets/ beside dist/, the same shipping path as the icon. The card version
+ * is stamped from PACKAGE_VERSION at serve time so it cannot drift from the
+ * version initialize reports.
+ */
+function readAssetText(name: string): string | null {
+  try {
+    return readFileSync(new URL(`../assets/${name}`, import.meta.url), "utf8");
+  } catch {
+    return null;
+  }
+}
+
+function readAssetJson(name: string): Record<string, unknown> | null {
+  const raw = readAssetText(name);
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+}
+
+const SERVER_CARD: Record<string, unknown> | null = (() => {
+  const card = readAssetJson("server-card.json");
+  return card ? { ...card, version: PACKAGE_VERSION } : null;
+})();
+
+const AI_CATALOG = readAssetJson("ai-catalog.json");
+
+const ROOT_PAGE = readAssetText("root-index.html");
+
+const SERVER_CARD_LINK = `<${config.resourceAudience}/server-card>; rel="service-desc"; type="application/mcp-server-card+json"`;
 
 function readBody(req: http.IncomingMessage): Promise<unknown> {
   return new Promise((resolve, reject) => {
@@ -262,6 +302,55 @@ const httpServer = http.createServer(async (req, res) => {
     return;
   }
 
+  if (path === `${config.mcpPath}/server-card` || path === "/mcp/server-card" || path === "/.well-known/mcp/server-card.json") {
+    // MCP Server Card (SEP-2127; the well-known path is SEP-1649's). Served
+    // pre-auth by design: this is the document clients and directories read
+    // before OAuth exists. The media type and CORS header are the
+    // extension's requirements, not decoration.
+    if (!SERVER_CARD) {
+      json(res, 404, { error: "not_found" });
+      return;
+    }
+    json(res, 200, SERVER_CARD, {
+      "Content-Type": "application/mcp-server-card+json",
+      "Access-Control-Allow-Origin": "*",
+      "Cache-Control": "public, max-age=3600",
+    });
+    return;
+  }
+
+  if (path === "/.well-known/ai-catalog.json") {
+    // SEP-2127 domain catalog: how a crawler that lands on this host finds
+    // the server card.
+    if (!AI_CATALOG) {
+      json(res, 404, { error: "not_found" });
+      return;
+    }
+    json(res, 200, AI_CATALOG, {
+      "Content-Type": "application/ai-catalog+json",
+      "Access-Control-Allow-Origin": "*",
+      "Cache-Control": "public, max-age=3600",
+    });
+    return;
+  }
+
+  if (path === "/" && (req.method === "GET" || req.method === "HEAD")) {
+    // Branded root page. The host root used to fall through to the nginx
+    // default welcome page; the Link header advertises the server card to
+    // anything that lands here.
+    if (!ROOT_PAGE) {
+      json(res, 404, { error: "not_found" });
+      return;
+    }
+    res.writeHead(200, {
+      "Content-Type": "text/html; charset=utf-8",
+      "Cache-Control": "public, max-age=3600",
+      Link: SERVER_CARD_LINK,
+    });
+    res.end(ROOT_PAGE);
+    return;
+  }
+
   if (path === ICON_PATH) {
     // Advertised in serverInfo.icons. Served here, not from xcelsior.ca,
     // because clients only accept an HTTP server's icon from its own origin.
@@ -330,6 +419,9 @@ const httpServer = http.createServer(async (req, res) => {
     json(res, 404, { error: "not_found" });
     return;
   }
+
+  // Advertise the server card on the endpoint itself (SEP-2127 discovery).
+  res.setHeader("Link", SERVER_CARD_LINK);
 
   if (req.method !== "GET" && req.method !== "POST" && req.method !== "DELETE") {
     json(res, 405, { error: "method_not_allowed" });

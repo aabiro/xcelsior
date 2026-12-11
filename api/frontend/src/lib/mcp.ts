@@ -9,7 +9,10 @@
 // different identifier and gets rejected.
 export const MCP_CONNECTOR_URL = "https://mcp.xcelsior.ca/mcp";
 export const MCP_RESOURCE = MCP_CONNECTOR_URL;
-export const MCP_REGISTRY_NAME = "io.github.aabiro/xcelsior";
+// The one canonical registry name. The io.github.aabiro/xcelsior twin was
+// retired on 2026-12-10; this constant is the VS Code gallery identity the
+// dashboard's one-click install hands out, so it must not name the twin.
+export const MCP_REGISTRY_NAME = "ca.xcelsior/gpu-cloud";
 
 export function mcpUrl(): string {
   if (typeof window !== "undefined" && window.location.hostname === "localhost") {

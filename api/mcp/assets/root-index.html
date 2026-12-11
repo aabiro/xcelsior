@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<!-- Xcelsior GPU Cloud - MCP server root page. Source: api/mcp/assets/root-index.html in github.com/aabiro/xcelsior. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Xcelsior GPU Cloud - MCP Server</title>
+<meta name="description" content="Rent GPUs, launch spot instances and run serverless inference on the Xcelsior marketplace. Connect any MCP client to https://mcp.xcelsior.ca/mcp and sign in with OAuth.">
+<link rel="icon" type="image/png" sizes="512x512" href="https://mcp.xcelsior.ca/icon.png">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Xcelsior GPU Cloud - MCP Server">
+<meta property="og:description" content="Rent GPUs, launch spot instances and run serverless inference on the Xcelsior marketplace, from your MCP client.">
+<meta property="og:url" content="https://mcp.xcelsior.ca/">
+<meta property="og:image" content="https://mcp.xcelsior.ca/icon.png">
+<style>
+  html { color-scheme: light dark; }
+  body { max-width: 44em; margin: 3em auto; padding: 0 1.25em;
+         font-family: system-ui, -apple-system, "Segoe UI", sans-serif; line-height: 1.55; }
+  header { display: flex; align-items: center; gap: 1em; }
+  header img { width: 72px; height: 72px; }
+  h1 { font-size: 1.7em; margin: 0; }
+  .tagline { margin: .2em 0 0; opacity: .75; }
+  code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  pre { padding: 1em; border: 1px solid rgba(127,127,127,.35); border-radius: 8px; overflow-x: auto; }
+  a { color: inherit; }
+  ul.links { padding-left: 1.2em; }
+</style>
+</head>
+<body>
+<header>
+  <img src="https://mcp.xcelsior.ca/icon.png" alt="Xcelsior logo" width="72" height="72">
+  <div>
+    <h1>Xcelsior GPU Cloud</h1>
+    <p class="tagline">The MCP server for the Xcelsior GPU marketplace.</p>
+  </div>
+</header>
+
+<p>Rent GPUs, launch spot instances and run serverless inference on the
+Xcelsior marketplace - directly from VS Code, Claude, Cursor, ChatGPT or any
+other MCP client. The server exposes the customer tool surface published in
+the repository (<code>api/mcp/tool-surface.json</code>: 88 tools), guarded by
+scoped OAuth permissions and per-launch spend limits.</p>
+
+<h2>Connect</h2>
+<p>Add this Streamable HTTP server to your client and sign in when prompted:</p>
+<pre>{
+  "servers": {
+    "xcelsior": {
+      "type": "http",
+      "url": "https://mcp.xcelsior.ca/mcp"
+    }
+  }
+}</pre>
+<p>Or with the stdio bridge (token from
+<a href="https://xcelsior.ca/mcp">xcelsior.ca/mcp</a>):</p>
+<pre>npx @xcelsior-gpu/mcp</pre>
+
+<h2>Machine-readable metadata</h2>
+<ul class="links">
+  <li>Server card: <a href="https://mcp.xcelsior.ca/mcp/server-card">https://mcp.xcelsior.ca/mcp/server-card</a></li>
+  <li>OAuth protected-resource metadata: <a href="https://mcp.xcelsior.ca/.well-known/oauth-protected-resource">https://mcp.xcelsior.ca/.well-known/oauth-protected-resource</a></li>
+  <li>Official MCP Registry: <code>ca.xcelsior/gpu-cloud</code> at registry.modelcontextprotocol.io</li>
+</ul>
+
+<h2>More</h2>
+<ul class="links">
+  <li><a href="https://xcelsior.ca/mcp">Xcelsior MCP overview</a></li>
+  <li><a href="https://xcelsior.ca/docs/mcp">Documentation</a></li>
+  <li><a href="https://github.com/aabiro/xcelsior/tree/main/api/mcp">Source and README (api/mcp)</a></li>
+</ul>
+</body>
+</html>
