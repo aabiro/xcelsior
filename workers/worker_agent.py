@@ -208,7 +208,10 @@ PREFER_GVISOR = os.environ.get("XCELSIOR_PREFER_GVISOR", "true").lower() in ("1"
 #: 2.5.3: says why a mount of platform storage failed (worker_nfs.py): the
 #: server refused the export, the server could not be reached, or this host could
 #: not mount at all, so the control plane counts only the host's own failures.
-VERSION = "2.5.3"
+#: 2.5.4: self-update refreshes every signed file the host runs, not only the
+#: ones split out of this file. A host on 2.5.3 ignores a sibling name it does
+#: not already list, so this version has to land before those files can move.
+VERSION = "2.5.4"
 _HOST_SSH_USER_RE = re.compile(r"\A[A-Za-z0-9_.-]{1,64}\Z")
 
 
@@ -1975,19 +1978,28 @@ def _report_agent_degraded(reason: str, *, context: str = "", level: str = "warn
 #: crash on ``import``. Must stay in sync with
 #: scripts/sign-static-agent.py::SIGNABLE / routes/static.py::_SIGNABLE.
 _SIBLING_MODULES = (
-    # Builds every job container's docker run arguments; left out until 2.4.5,
-    # so a fix to it (the nproc ulimit, 2026-12-02) never reached a host.
+    # Same names as sign-static-agent.py SIGNABLE, except worker_agent.py,
+    # which is the upgrade itself. A test fails when the lists diverge.
     "security.py",
+    "nvml_telemetry.py",
     "worker_image_cache.py",
     "worker_nfs.py",
     "worker_nvme_cache.py",
     "worker_luks_volumes.py",
+    "env_config.py",
+    "criu_hosts.py",
+    "egress_isolation.py",
+    "worker_privileged.py",
     "hardware_isolation.py",
     "mining_response.py",
     # Not imported: the benchmark runs its source (run_compute_benchmark).
     "xcelsior_bench.py",
     # The shared-GPU scheduler (XCELSIOR_GPU_SHARING), from 2.4.7.
     "gpu_broker.py",
+    # Not imported by the agent. A host's own services vendor this copy.
+    "gpu_lease_client.py",
+    # The agent venv is built from this file. It is not a Python module.
+    "worker-requirements.txt",
 )
 
 
