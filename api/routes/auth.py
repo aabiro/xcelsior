@@ -1816,7 +1816,14 @@ async def oauth_revoke(request: Request):
     if token.count(".") == 2:
         revoke_client_credentials_jwt(token)
     elif token:
-        revoke_access_token(token)
+        from oauth_service import resolve_opaque_access_token
+
+        if resolve_opaque_access_token(token):
+            revoke_access_token(token)
+        else:
+            # A refresh token is not an access-token cache entry. Revoking it
+            # ends that session. An unknown token still answers success.
+            revoke_refresh_session(token)
     return JSONResponse({"ok": True})
 
 
