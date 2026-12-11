@@ -375,6 +375,50 @@ def _paypal_is_our_customer(custom_id: str) -> bool:
         return False
 
 
+def _paypal_record_money_notice(event_type: str, event: dict, resource: dict) -> None:
+    """Record a PayPal refund or reversal. The wallet balance is left as it is."""
+    from datetime import datetime, timezone
+
+    from payment_notices import record_payment_notice
+
+    kind = "paypal_refund" if event_type == "PAYMENT.CAPTURE.REFUNDED" else "paypal_reversal"
+    event_id = str(event.get("id") or resource.get("id") or "")
+    if not event_id:
+        log.warning("PayPal %s has no id; not recorded", event_type)
+        return
+    custom_id = str(resource.get("custom_id") or "")
+    if not custom_id:
+        units = resource.get("purchase_units") or []
+        custom_id = (units[0].get("custom_id") if units else "") or ""
+    if not _paypal_is_our_customer(custom_id):
+        log.info("PayPal %s %s is not an Xcelsior customer; not recorded", event_type, event_id)
+        return
+    amount = resource.get("amount") or {}
+    try:
+        cad = float(amount.get("value") or 0)
+    except (TypeError, ValueError):
+        cad = 0.0
+    from money import cad_to_micros
+
+    created = event.get("create_time")
+    started = None
+    if isinstance(created, str):
+        try:
+            started = datetime.fromisoformat(created.replace("Z", "+00:00")).astimezone(
+                timezone.utc
+            )
+        except ValueError:
+            started = None
+    record_payment_notice(
+        customer_id=custom_id,
+        kind=kind,
+        amount_micros=cad_to_micros(cad) if cad > 0 else 0,
+        idempotency_key=f"paypal:{event_id}",
+        description=f"PayPal {event_type} {resource.get('id') or event_id}",
+        started_at=started,
+    )
+
+
 def _paypal_credit_capture(
     customer_id: str,
     order_id: str,
@@ -913,11 +957,14 @@ async def api_paypal_webhook(request: Request):
                 merchant_id,
             )
         elif event_type in (
-            "PAYMENT.CAPTURE.DENIED",
             "PAYMENT.CAPTURE.REFUNDED",
             "PAYMENT.CAPTURE.REVERSED",
-            "CHECKOUT.ORDER.CANCELLED",
             "CHECKOUT.PAYMENT-APPROVAL.REVERSED",
+        ):
+            _paypal_record_money_notice(event_type, event, resource)
+        elif event_type in (
+            "PAYMENT.CAPTURE.DENIED",
+            "CHECKOUT.ORDER.CANCELLED",
         ):
             log.info("PayPal webhook %s resource_id=%s", event_type, resource.get("id", ""))
         else:
