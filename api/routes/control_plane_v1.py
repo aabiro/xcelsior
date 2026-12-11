@@ -25,6 +25,7 @@ from routes._deps import (
     _job_access_owner_ids,
     _require_auth,
     _require_scope,
+    _require_team_instance_write,
     _user_owns_job,
     append_user_audit_event,
 )
@@ -414,7 +415,7 @@ def api_v1_mcp_activation_funnel(request: Request):
 @router.get("/api/v1/instances/{job_id}")
 def api_v1_instance(job_id: str, request: Request):
     """Tenant-safe instance detail; cross-tenant identifiers are not-found."""
-    job = dict(_job_for_caller(request, job_id))
+    job = dict(_job_for_caller(request, job_id, scope="instances:read"))
     for field in (
         "init_script",
         "environment",
@@ -460,15 +461,23 @@ def _require_control_plane_read(request: Request) -> dict:
     return user
 
 
-def _job_for_caller(request: Request, job_id: str) -> dict:
+def _job_for_caller(
+    request: Request, job_id: str, *, scope: str | None = None, write: bool = False
+) -> dict:
     """Fetch a job the caller may see, else a not-found problem.
 
-    Cross-tenant access returns **not-found**, not a permission hint (§B5.6 —
-    no existence leak): a customer cannot probe which job ids exist.
+    A missing scope, or a team viewer on a write, is refused before the job
+    is loaded, so the answer is 403 rather than a not-found that depends on
+    whether the id exists. Cross-tenant access, once the caller is allowed
+    to ask, returns **not-found** (§B5.6).
     """
     from scheduler import get_job
 
     user = _require_auth(request)
+    if scope:
+        _require_scope(user, scope)
+    if write:
+        _require_team_instance_write(user)
     job = get_job(job_id)
     if not job or (not _is_platform_admin(user) and not _user_owns_job(user, job)):
         raise ProblemException(
@@ -790,7 +799,7 @@ def api_v1_evict_host_workloads(host_id: str, request: Request, body: _OpIn | No
 def api_v1_instance_control_plane(job_id: str, request: Request):
     """§18/§20.3 — a job's control-plane state: phase, desired state, current
     attempt. Tenant-scoped; a cross-tenant id is not-found (no existence leak)."""
-    job = _job_for_caller(request, job_id)
+    job = _job_for_caller(request, job_id, scope="instances:read")
     attempts = _attempts_for_job(job_id)
     current = attempts[-1] if attempts else None
     return {
@@ -809,7 +818,7 @@ def api_v1_instance_control_plane(job_id: str, request: Request):
 def api_v1_instance_timeline(job_id: str, request: Request):
     """§20.3 — the attempt timeline for a job (reserve → command → lease →
     start → end per attempt). Tenant-scoped; cross-tenant is not-found."""
-    _job_for_caller(request, job_id)
+    _job_for_caller(request, job_id, scope="instances:read")
     return {"ok": True, "job_id": job_id, "attempts": _attempts_for_job(job_id)}
 
 
@@ -822,6 +831,7 @@ def api_v1_instance_receipt(job_id: str, request: Request):
 
     user = _require_auth(request)
     _require_scope(user, "billing:read")
+    _require_scope(user, "instances:read")
     receipt = receipt_for_user(user, job_id)
     if receipt is None:
         raise ProblemException(
@@ -860,7 +870,7 @@ def api_v1_instance_events(
     from control_plane.event_stream import resume_aggregate_after
     from db import _get_pg_pool
 
-    _job_for_caller(request, job_id)
+    _job_for_caller(request, job_id, scope="instances:read")
     with _get_pg_pool().connection() as conn:
         events = resume_aggregate_after(conn, "job", job_id, cursor, limit=limit)
     return {
@@ -1024,7 +1034,7 @@ def api_v1_instance_spend_cap_extend(job_id: str, body: SpendCapExtendIn, reques
 @router.get("/api/v1/instances/{job_id}/attempts")
 def api_v1_instance_attempts(job_id: str, request: Request):
     """§18 — the raw attempt records for a job. Tenant-scoped."""
-    _job_for_caller(request, job_id)
+    _job_for_caller(request, job_id, scope="instances:read")
     return {"ok": True, "job_id": job_id, "attempts": _attempts_for_job(job_id)}
 
 
@@ -1049,7 +1059,7 @@ def api_v1_instance_placement_explanation(job_id: str, request: Request):
     Returns the bounded, pre-computed explanation the scheduler stored (no LLM
     invents a reason). Tenant-scoped; not-found for a cross-tenant id.
     """
-    _job_for_caller(request, job_id)
+    _job_for_caller(request, job_id, scope="instances:read")
     attempts = _attempts_for_job(job_id)
     current = attempts[-1] if attempts else None
     explanation = current.get("placement_explanation") if current else None
@@ -1072,7 +1082,7 @@ def api_v1_instance_retry(job_id: str, request: Request, body: _OpIn | None = No
     """
     from scheduler import requeue_job
 
-    job = _job_for_caller(request, job_id)
+    job = _job_for_caller(request, job_id, scope="instances:write", write=True)
     expected_version = body.expected_version if body else None
     if expected_version is not None and int(job.get("version") or 0) != expected_version:
         raise ProblemException(
