@@ -4081,6 +4081,28 @@ def _open_intro_window(host_id: str, listed_at: float) -> None:
         open_window(cur, _host_owner(cur, host_id), listed_at, PROVIDER_INTRO_FEE_DAYS)
 
 
+def _listed_platform_cut(value, base: float) -> float:
+    """A stored cut of 0% is a real cut. Only a missing cut falls back to the base."""
+    if value is None:
+        return base
+    return float(value)
+
+
+def _fee_split_micros(total_cost_cad: float, cut: float) -> tuple[int, int]:
+    """Platform fee and host payout in micro-CAD. A 0% cut leaves the whole charge."""
+    from decimal import Decimal, ROUND_HALF_UP
+
+    from money import cad_to_micros
+
+    total = cad_to_micros(total_cost_cad)
+    fee = int((Decimal(total) * Decimal(str(cut))).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+    if fee < 0:
+        fee = 0
+    if fee > total:
+        fee = total
+    return fee, total - fee
+
+
 def _platform_cut_for_host(host_id: str) -> float:
     """The platform cut a host's listing shows.
 
@@ -4107,7 +4129,7 @@ def _sync_marketplace_listing(listing: dict) -> bool:
 
     changed = False
     base_cut = base_platform_cut()
-    current_cut = float(listing.get("platform_cut", base_cut) or base_cut)
+    current_cut = _listed_platform_cut(listing.get("platform_cut"), base_cut)
 
     if "total_platform_fees" not in listing:
         listing["total_platform_fees"] = _infer_platform_fees_from_payout(
@@ -4340,9 +4362,12 @@ def marketplace_bill(job_id):
     total_cost = round(duration_hr * rate_per_hour, 6)
 
     base_cut = base_platform_cut()
-    platform_cut = float(listing.get("platform_cut", base_cut) or base_cut)
-    platform_fee = round(total_cost * platform_cut, 6)
-    host_payout = round(total_cost - platform_fee, 6)
+    platform_cut = _listed_platform_cut(listing.get("platform_cut"), base_cut)
+    from money import micros_to_cad
+
+    fee_micros, host_micros = _fee_split_micros(total_cost, platform_cut)
+    platform_fee = micros_to_cad(fee_micros)
+    host_payout = micros_to_cad(host_micros)
 
     # Update listing stats
     listing["total_jobs"] = listing.get("total_jobs", 0) + 1
@@ -4383,7 +4408,7 @@ def marketplace_stats():
             platform_revenue += float(l.get("total_platform_fees", 0) or 0)
             continue
         payout = float(l.get("total_earned", 0) or 0)
-        cut = float(l.get("platform_cut", base_cut) or base_cut)
+        cut = _listed_platform_cut(l.get("platform_cut"), base_cut)
         platform_revenue += _infer_platform_fees_from_payout(payout, cut)
     platform_revenue = round(platform_revenue, 6)
 
