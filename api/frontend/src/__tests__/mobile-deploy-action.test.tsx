@@ -71,6 +71,7 @@ describe("MobileDeployAction", () => {
     "/dashboard/inference/new",
     // An instance's logs and terminal: the dock covered the Terminal card.
     "/dashboard/instances/925934a5",
+    "/dashboard/launch-plans/plan-1",
   ])("keeps editable forms clear on %s", (pathname) => {
     navigation.pathname = pathname;
     const { container } = render(<MobileDeployAction serverlessEnabled canWrite />);

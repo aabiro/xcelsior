@@ -325,8 +325,8 @@ export default function LaunchPlanApprovalPage() {
       </Link>
 
       <div className="rounded-2xl border border-border/70 bg-surface/50 p-6 shadow-xl shadow-black/10 sm:p-8">
-        <div className="flex items-start justify-between gap-4">
-          <div>
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
+          <div className="min-w-0 w-full">
             <div className="mb-2 flex items-center gap-2 text-sm text-accent-cyan">
               <ShieldCheck className="h-4 w-4" /> {t("dash.launch_plan.agent_asks")}
             </div>

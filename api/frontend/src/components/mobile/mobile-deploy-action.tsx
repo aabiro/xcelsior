@@ -38,7 +38,11 @@ const DOCKLESS_PATHS = ["/dashboard/ai", "/dashboard/mcp", "/dashboard/hosts", "
  * sat over the Terminal card (prod, 2026-11-22). Launching another machine is
  * not what that page is for; the instance list keeps the dock.
  */
-const DOCKLESS_PATTERNS = [/^\/dashboard\/instances\/(?!new(?:\/|$))[^/]+/];
+const DOCKLESS_PATTERNS = [
+  /^\/dashboard\/instances\/(?!new(?:\/|$))[^/]+/,
+  // Approve and Decline sit at the bottom of a plan; the dock covered both.
+  /^\/dashboard\/launch-plans\/[^/]+/,
+];
 
 export function isDocklessPath(pathname: string | null | undefined): boolean {
   if (!pathname) return false;
