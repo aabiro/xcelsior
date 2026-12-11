@@ -5,6 +5,7 @@ from pydantic import BaseModel
 
 from routes._deps import (
     _get_current_user,
+    _require_person_present,
     _require_user_grant,
     log,
 )
@@ -287,7 +288,7 @@ def api_privacy_right_to_erasure(request: Request):
         create_deletion_request,
     )
 
-    user = _require_user_grant(request)
+    user = _require_person_present(request)
     idempotency_key = request.headers.get("Idempotency-Key", "").strip()
     try:
         receipt = create_deletion_request(
