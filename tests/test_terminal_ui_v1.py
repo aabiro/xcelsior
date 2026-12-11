@@ -61,7 +61,8 @@ def test_banner_init_script_is_locked_v1(source: str) -> None:
 
 FINAL_SUMMARY_V1 = (
     # (template, is_f_string) — v2 adds password-auth messaging
-    ("[xcelsior] Terminal ready — SSH enabled ({len(keys)} key(s) + password)", True),
+    # v3: with a key, password sign-in is off, so the line names keys only.
+    ("[xcelsior] Terminal ready — SSH enabled ({len(keys)} key(s))", True),
     (
         "[xcelsior] Terminal ready — SSH enabled (password on dashboard; add a key at Settings → SSH Keys for passwordless login)",
         False,
@@ -109,7 +110,7 @@ def test_note_strings_are_locked_v1(source: str) -> None:
 #    this marker will leave the test suite pointing at the wrong baseline.
 # ---------------------------------------------------------------------------
 
-TERMINAL_UI_VERSION = "v2"
+TERMINAL_UI_VERSION = "v3"
 
 
 def test_version_marker_present(source: str) -> None:
