@@ -26,7 +26,7 @@ function Setup2FAPageContent() {
   const searchParams = useSearchParams();
   const { user, loading: authLoading } = useAuth();
   const { t } = useLocale();
-  const redirectTarget = searchParams.get("redirect") || "/dashboard";
+  const redirectTarget = api.normalizeAuthRedirectPath(searchParams.get("redirect"), "/dashboard");
 
   const [checkingMfa, setCheckingMfa] = useState(true);
   const [mfaEnabled, setMfaEnabled] = useState(false);
