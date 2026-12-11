@@ -294,6 +294,20 @@ def append_in(conn, event: Event) -> Event:
             """,
             (event.entity_type, event.entity_id),
         ).fetchone()
+        if row is None:
+            # The hot prefix was moved to cold storage. The chain continues
+            # from the last archived hash instead of starting over.
+            row = cur.execute(
+                """
+                SELECT chain_hash AS event_hash, created_at AS timestamp
+                  FROM events_archive
+                 WHERE entity_type = %s AND entity_id = %s
+                   AND chain_hash <> ''
+                 ORDER BY created_at DESC, id DESC
+                 LIMIT 1
+                """,
+                (event.entity_type, event.entity_id),
+            ).fetchone()
         event.prev_hash = row["event_hash"] if row and row["event_hash"] else ""
 
         # Assign causal time under the lock so stream head (timestamp
@@ -329,6 +343,69 @@ def append_in(conn, event: Event) -> Event:
             ),
         )
     return event
+
+
+def _json_object(value) -> dict:
+    if isinstance(value, dict):
+        return value
+    if not value:
+        return {}
+    return json.loads(value)
+
+
+def _check_linked_row(row: dict, prev_hash: str) -> tuple[dict | None, str, int]:
+    """Check one event against the previous hash.
+
+    Rows archived before the chain fields were stored are an anchor only:
+    their hash is trusted as the checkpoint and is not recomputed.
+    Returns ``(failure, next_prev_hash, checked_increment)``.
+    """
+    if row.get("legacy_anchor_only"):
+        event_hash = row.get("event_hash") or ""
+        return None, event_hash or prev_hash, 0
+
+    event_hash = row.get("event_hash") or ""
+    stored_prev = row.get("prev_hash") or ""
+    stream = (str(row.get("entity_type") or ""), str(row.get("entity_id") or ""))
+    if not event_hash:
+        return None, "", 0
+
+    if stored_prev != prev_hash:
+        return (
+            {
+                "valid": False,
+                "broken_at": row["event_id"],
+                "reason": (
+                    f"prev_hash mismatch at event {row['event_id']} "
+                    f"stream={stream[0]!r}/{stream[1]!r}"
+                ),
+            },
+            prev_hash,
+            1,
+        )
+
+    evt = Event(
+        event_id=row["event_id"],
+        event_type=row["event_type"],
+        entity_type=row["entity_type"],
+        entity_id=row["entity_id"],
+        timestamp=row["timestamp"],
+        actor=row["actor"] or "",
+        data=_json_object(row.get("data")),
+        metadata=_json_object(row.get("metadata")),
+        prev_hash=stored_prev,
+    )
+    if evt.compute_hash() != event_hash:
+        return (
+            {
+                "valid": False,
+                "broken_at": row["event_id"],
+                "reason": f"event_hash tampered at event {row['event_id']}",
+            },
+            prev_hash,
+            1,
+        )
+    return None, event_hash, 1
 
 
 class EventStore:
@@ -378,6 +455,11 @@ class EventStore:
         checked. Otherwise every stream present in the filtered row set is
         verified independently (cross-stream links are not required).
 
+        A full check (no ``limit``) walks each stream's archived prefix first
+        and continues the live rows from the last archived hash. A limited
+        window stays on the hot table, because that window may not start at
+        the head of the stream.
+
         Returns ``{"valid": bool, "events_checked": int, "broken_at": …}``.
         """
         clauses: list[str] = []
@@ -390,6 +472,7 @@ class EventStore:
             params.append(entity_id)
         where = " AND ".join(clauses) if clauses else "TRUE"
 
+        archive_by_stream: dict[tuple[str, str], list[dict]] = {}
         with self._conn() as conn:
             if limit > 0:
                 rows = conn.execute(
@@ -406,65 +489,65 @@ class EventStore:
                                  timestamp ASC, event_id ASC""",
                     params,
                 ).fetchall()
+                archived = conn.execute(
+                    f"""SELECT event_id, event_type, entity_type, entity_id,
+                               created_at AS timestamp, actor, data, metadata,
+                               prev_hash, chain_hash AS event_hash,
+                               prev_hash_recorded
+                          FROM events_archive
+                         WHERE {where}
+                         ORDER BY entity_type ASC, entity_id ASC,
+                                  created_at ASC, id ASC""",
+                    params,
+                ).fetchall()
+                for archived_row in archived:
+                    stream = (
+                        str(archived_row["entity_type"] or ""),
+                        str(archived_row["entity_id"] or ""),
+                    )
+                    item = dict(archived_row)
+                    item["legacy_anchor_only"] = not item.get("prev_hash_recorded")
+                    archive_by_stream.setdefault(stream, []).append(item)
 
-        if not rows:
+        if not rows and not archive_by_stream:
             return {"valid": True, "events_checked": 0, "broken_at": None}
 
         checked = 0
         prev_hash = ""
         prev_stream: tuple[str, str] | None = None
 
+        def _fail(failure: dict, increment: int) -> dict:
+            return {**failure, "events_checked": checked + increment}
+
+        def _walk(chain_rows: list[dict], incoming: str) -> tuple[dict | None, str]:
+            nonlocal checked
+            link = incoming
+            for chain_row in chain_rows:
+                failure, link, increment = _check_linked_row(chain_row, link)
+                if failure:
+                    return _fail(failure, increment), link
+                checked += increment
+            return None, link
+
         for row in rows:
             stream = (str(row["entity_type"] or ""), str(row["entity_id"] or ""))
             if stream != prev_stream:
                 prev_hash = ""
                 prev_stream = stream
+                if limit <= 0:
+                    failure, prev_hash = _walk(archive_by_stream.pop(stream, []), "")
+                    if failure:
+                        return failure
 
-            event_hash = row["event_hash"] or ""
-            stored_prev = row["prev_hash"] or ""
+            failure, prev_hash, increment = _check_linked_row(row, prev_hash)
+            if failure:
+                return _fail(failure, increment)
+            checked += increment
 
-            # Skip hash verification for legacy events (pre-hash-chain)
-            if not event_hash:
-                prev_hash = ""
-                continue
-
-            checked += 1
-            if stored_prev != prev_hash:
-                return {
-                    "valid": False,
-                    "events_checked": checked,
-                    "broken_at": row["event_id"],
-                    "reason": (
-                        f"prev_hash mismatch at event {row['event_id']} "
-                        f"stream={stream[0]!r}/{stream[1]!r}"
-                    ),
-                }
-
-            evt = Event(
-                event_id=row["event_id"],
-                event_type=row["event_type"],
-                entity_type=row["entity_type"],
-                entity_id=row["entity_id"],
-                timestamp=row["timestamp"],
-                actor=row["actor"],
-                data=row["data"] if isinstance(row["data"], dict) else json.loads(row["data"]),
-                metadata=(
-                    row["metadata"]
-                    if isinstance(row["metadata"], dict)
-                    else json.loads(row["metadata"])
-                ),
-                prev_hash=row["prev_hash"] or "",
-            )
-            recomputed = evt.compute_hash()
-            if recomputed != event_hash:
-                return {
-                    "valid": False,
-                    "events_checked": checked,
-                    "broken_at": row["event_id"],
-                    "reason": f"event_hash tampered at event {row['event_id']}",
-                }
-
-            prev_hash = event_hash
+        for stream in sorted(archive_by_stream):
+            failure, _prev = _walk(archive_by_stream[stream], "")
+            if failure:
+                return failure
 
         return {"valid": True, "events_checked": checked, "broken_at": None}
 
@@ -794,9 +877,12 @@ class EventSnapshotManager:
             # chain hash so audit integrity survives compaction (DA§2.2).
             rows = conn.execute(
                 """INSERT INTO events_archive
-                       (event_id, entity_type, entity_id, event_type, data, actor, chain_hash, created_at, archived_at)
+                       (event_id, entity_type, entity_id, event_type, data, actor,
+                        chain_hash, created_at, archived_at, prev_hash, metadata,
+                        prev_hash_recorded)
                    SELECT event_id, entity_type, entity_id, event_type, data, actor,
-                          COALESCE(event_hash, ''), timestamp, %s
+                          COALESCE(event_hash, ''), timestamp, %s,
+                          COALESCE(prev_hash, ''), COALESCE(metadata, '{}'::jsonb), TRUE
                    FROM events
                    WHERE timestamp < %s
                    RETURNING event_id""",
