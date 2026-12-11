@@ -45,12 +45,15 @@ def test_privacy_purge_expired():
     assert "purged" in r.json()
 
 
-def test_privacy_config_save_and_get():
-    org_id = f"org-{uuid.uuid4().hex[:8]}"
+def test_privacy_config_save_and_get(user_headers):
+    # The configuration belongs to the signed-in account. A missing session is
+    # a sign-in prompt, and an id that is not the caller's is refused.
+    email, headers = user_headers
     r = client.post(
         "/api/privacy/config",
+        headers=headers,
         json={
-            "org_id": org_id,
+            "org_id": email,
             "privacy_level": "strict",
             "privacy_officer_name": "Officer",
             "privacy_officer_email": "privacy@xcelsior.ca",
@@ -58,9 +61,9 @@ def test_privacy_config_save_and_get():
     )
     assert r.status_code == 200
     assert r.json().get("ok") is True
-    assert r.json().get("org_id") == org_id
+    assert r.json().get("org_id") == email
 
-    r2 = client.get(f"/api/privacy/config/{org_id}")
+    r2 = client.get(f"/api/privacy/config/{email}", headers=headers)
     assert r2.status_code == 200
     assert r2.json().get("privacy_level") == "strict"
 
