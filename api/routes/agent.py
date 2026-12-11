@@ -985,10 +985,33 @@ def api_mining_alert(alert: MiningAlert, request: Request):
     return reply
 
 
+# A measured score may beat the table, not replace it. Twice the table
+# estimate covers a strong run of that card. 200 XCU is above twice the
+# highest table entry (H100), so a report of 1e9 cannot win placement.
+_BENCHMARK_SCORE_MULTIPLE = 2.0
+_BENCHMARK_SCORE_HARD_MAX = 200.0
+
+
+def _benchmark_score_ceiling(gpu_model: str) -> float:
+    from scheduler import estimate_compute_score
+
+    estimate = float(estimate_compute_score(gpu_model) or 0.0)
+    return min(max(estimate, 0.0) * _BENCHMARK_SCORE_MULTIPLE, _BENCHMARK_SCORE_HARD_MAX)
+
+
 @router.post("/agent/benchmark", tags=["Agent"])
 def api_agent_benchmark(report: BenchmarkReport, request: Request):
     """Receive compute benchmark results from an agent."""
     _require_agent_auth(request, host_id=report.host_id)
+    ceiling = _benchmark_score_ceiling(report.gpu_model)
+    if report.score <= 0 or report.score > ceiling:
+        log.warning(
+            "benchmark score refused model=%s score=%s ceiling=%s",
+            report.gpu_model,
+            report.score,
+            ceiling,
+        )
+        raise HTTPException(422, "Benchmark score is outside the range for this GPU")
     register_compute_score(
         report.host_id,
         report.gpu_model,
