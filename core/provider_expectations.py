@@ -21,8 +21,8 @@
 # --------------------------------------------------------------
 # Every reward a provider unlocks is self-funding:
 #   * A reputation tier (Bronze to Diamond) never changes what a host keeps.
-#   * The host ladder does: an operator keeps 85%, a veteran 87%, an elite or
-#     zenith host 90% (hosts/ladder.py). The difference comes out of the
+#   * The host ladder does: each tier keeps what hosts/ladder.py computes from
+#     its cut and the platform cut. The difference comes out of the
 #     platform's own share of jobs a renter paid for, and only a record of
 #     reliable hosting earns it, so it never pays for anything not delivered.
 #   * Higher search boost = more matched, billable hours — allocation, not cash.
@@ -55,43 +55,59 @@ from reputation import (
 # part-time availability is worth more to the network than erratic full-time,
 # and asking for the impossible just makes people churn.
 
-WEEKLY_UPTIME_GOALS = [
+_WEEKLY_GOAL_FACTS = [
     {
         "key": "casual",
         "label": "Casual",
         "hours_per_week": 20,
         "plain": "~3 hrs a day, or a weekend rig",
-        "unlocks": (
-            "Stay listed and outrun activity decay. You keep earning hosting "
-            "points instead of bleeding them."
-        ),
     },
     {
         "key": "reliable",
         "label": "Reliable",
         "hours_per_week": 40,
         "plain": "evenings + weekends, or an always-on desktop overnight",
-        "unlocks": (
-            "A strong reliability multiplier, and the uptime and job record that "
-            "climbs the host ladder: veteran keeps 87% and is paid twice a week."
-        ),
     },
     {
         "key": "pro",
         "label": "Pro",
         "hours_per_week": 100,
         "plain": "a mostly-on dedicated rig",
-        "unlocks": (
-            "The fastest path to elite and zenith on the host ladder, where you "
-            "keep 90% and are paid every day, and top search placement."
-        ),
     },
 ]
+
+
+def weekly_uptime_goals() -> list[dict]:
+    """Uptime goals, with each keep share read from the host ladder.
+
+    A tier never pays a larger platform cut than the base, so a lower base
+    cut raises what a veteran keeps. The words have to follow that, the same
+    way the welcome email follows ``ladder_table``.
+    """
+    rows = {row["tier"]: row for row in ladder_table()}
+    veteran = _pct(rows["veteran"]["keep_pct"])
+    top = _pct(max(rows["elite"]["keep_pct"], rows["zenith"]["keep_pct"]))
+    unlocks = {
+        "casual": (
+            "Stay listed and outrun activity decay. You keep earning hosting "
+            "points instead of bleeding them."
+        ),
+        "reliable": (
+            "A strong reliability multiplier, and the uptime and job record that "
+            f"climbs the host ladder: veteran keeps {veteran} and is paid twice a week."
+        ),
+        "pro": (
+            "The fastest path to elite and zenith on the host ladder, where you "
+            f"keep {top} and are paid every day, and top search placement."
+        ),
+    }
+    return [{**goal, "unlocks": unlocks[goal["key"]]} for goal in _WEEKLY_GOAL_FACTS]
+
 
 # The single headline number we put in front of a new provider. "Reliable" is the
 # recommended default: meaningful to the network, achievable on a home rig.
 RECOMMENDED_WEEKLY_HOURS = 40
-MINIMUM_WEEKLY_HOURS = WEEKLY_UPTIME_GOALS[0]["hours_per_week"]
+MINIMUM_WEEKLY_HOURS = _WEEKLY_GOAL_FACTS[0]["hours_per_week"]
 
 # Ordered worst→best for display.
 _TIER_ORDER = [
@@ -290,7 +306,7 @@ def provider_expectations_summary() -> dict:
     return {
         "recommended_weekly_hours": RECOMMENDED_WEEKLY_HOURS,
         "minimum_weekly_hours": MINIMUM_WEEKLY_HOURS,
-        "weekly_goals": WEEKLY_UPTIME_GOALS,
+        "weekly_goals": weekly_uptime_goals(),
         "tier_rewards": tier_reward_table(),
         "host_ladder": ladder_table(),
         "reliability_components": reliability_breakdown(),
