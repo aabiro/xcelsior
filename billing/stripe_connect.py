@@ -2203,13 +2203,16 @@ class StripeConnectManager:
         )
         if not transfer_id:
             return
-        # The money came back. Put each paid split on this transfer back on
-        # the host's balance once. A redelivery matches nothing, because the
-        # row is no longer paid.
+        # Only the platform reverses a transfer: an operator, in the Stripe
+        # dashboard, taking a payout back. Putting the share straight back on
+        # the host's balance would pay that money out again on the next
+        # withdrawal. The share is kept, not zeroed, and held for an admin to
+        # pay back or forfeit (provider_payouts.resolve_held_earning). A
+        # redelivery matches nothing, because the row is no longer paid.
         with self._conn() as conn:
             returned = conn.execute(
                 """UPDATE payout_splits
-                      SET settlement_status = 'queued',
+                      SET settlement_status = 'manual_review',
                           withdrawal_id = NULL,
                           stripe_transfer_id = NULL,
                           settlement_error = 'stripe_transfer_reversed',
@@ -2220,8 +2223,8 @@ class StripeConnectManager:
                 (transfer_id,),
             ).fetchall()
         if returned:
-            log.info(
-                "Transfer %s returned %d split(s) to the host balance",
+            log.warning(
+                "Transfer %s reversed: %d split(s) held for an admin",
                 transfer_id,
                 len(returned),
             )
