@@ -1598,6 +1598,17 @@ class VolumeEngine:
             if existing:
                 return {"attachment_id": existing["attachment_id"], "already_attached": True}
 
+            # The volume row is locked, so a second attach waits and then sees
+            # this one. Attaching it somewhere else while it is still mounted
+            # would put one disk on two instances.
+            elsewhere = conn.execute(
+                """SELECT instance_id FROM volume_attachments
+                   WHERE volume_id = %s AND detached_at = 0 AND instance_id <> %s""",
+                (volume_id, instance_id),
+            ).fetchone()
+            if elsewhere:
+                raise ValueError("Volume is already attached")
+
             attachment_id = f"att-{uuid.uuid4().hex[:12]}"
             conn.execute(
                 """INSERT INTO volume_attachments
@@ -1753,13 +1764,23 @@ class VolumeEngine:
             instance_id = str(att["instance_id"])
             mount_path = att.get("mount_path", DEFAULT_MOUNT_PATH)
 
-            # Best-effort unmount (failures must not block DB cleanup)
+            # A failed unmount leaves the attachment. Marking it detached
+            # would let the volume mount on a second instance while the
+            # first container still has it.
             try:
-                self._unmount_from_host(volume_id, instance_id, mount_path)
+                unmounted = self._unmount_from_host(volume_id, instance_id, mount_path)
             except Exception as e:
                 log.warning(
                     "Unmount failed for volume %s on instance %s: %s", volume_id, instance_id, e
                 )
+                unmounted = False
+            if not unmounted:
+                log.warning(
+                    "Unmount failed for volume %s on instance %s; attachment kept",
+                    volume_id,
+                    instance_id,
+                )
+                raise ValueError("Failed to unmount volume; it is still attached")
 
             # Atomic DB update within same transaction
             conn.execute(
@@ -1879,11 +1900,12 @@ class VolumeEngine:
                 (instance_id,),
             ).fetchall()
 
-            # Best-effort unmount (failures must not block DB cleanup)
+            # A failed unmount stays attached so the volume cannot be
+            # mounted on another instance while this one still has it.
             for att in atts:
                 mount_path = att.get("mount_path", DEFAULT_MOUNT_PATH)
                 try:
-                    self._unmount_from_host(att["volume_id"], instance_id, mount_path)
+                    unmounted = self._unmount_from_host(att["volume_id"], instance_id, mount_path)
                 except Exception as e:
                     log.warning(
                         "Unmount failed for volume %s on instance %s: %s",
@@ -1891,9 +1913,15 @@ class VolumeEngine:
                         instance_id,
                         e,
                     )
+                    unmounted = False
+                if not unmounted:
+                    log.warning(
+                        "Unmount failed for volume %s on instance %s; attachment kept",
+                        att["volume_id"],
+                        instance_id,
+                    )
+                    continue
 
-            # Atomic DB update — all volumes detached in one transaction
-            for att in atts:
                 conn.execute(
                     "UPDATE volume_attachments SET detached_at = %s WHERE attachment_id = %s",
                     (now, att["attachment_id"]),
