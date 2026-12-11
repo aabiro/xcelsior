@@ -818,8 +818,16 @@ def _paypal_handle_order_approved(resource: dict) -> None:
     if not customer_id:
         log.warning("PayPal ORDER.APPROVED missing custom_id for order %s", order_id)
         return
+    # The PayPal app is shared. Capture only an order whose custom id is a
+    # customer here, and only after the order PayPal returns still says so.
+    if not _paypal_is_our_customer(customer_id):
+        log.info(
+            "PayPal ORDER.APPROVED %s custom_id is not an Xcelsior customer; not capturing",
+            order_id,
+        )
+        return
     try:
-        data = _paypal_capture_order(order_id)
+        data = _paypal_capture_order(order_id, expected_custom_id=customer_id)
     except HTTPException as exc:
         if exc.status_code == 400:
             log.info("PayPal order %s not capturable (status may have advanced)", order_id)
