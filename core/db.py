@@ -2886,17 +2886,14 @@ class MfaStore:
 
     @staticmethod
     def use_backup_code(email: str, code_hash: str) -> bool:
-        """Mark a backup code as used. Returns True if a valid unused code was found."""
+        """Mark one unused backup code used. Only one caller can win the row."""
         with auth_connection() as conn:
-            row = conn.execute(
-                f"SELECT id FROM mfa_backup_codes WHERE user_id = {_USER_ID_OF} "
+            cur = conn.execute(
+                f"UPDATE mfa_backup_codes SET used = 1 WHERE user_id = {_USER_ID_OF} "
                 "AND code_hash = %s AND used = 0",
                 (email, code_hash),
-            ).fetchone()
-            if not row:
-                return False
-            conn.execute("UPDATE mfa_backup_codes SET used = 1 WHERE id = %s", (row["id"],))
-            return True
+            )
+            return cur.rowcount == 1
 
     # ── Challenges ──
 
