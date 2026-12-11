@@ -1704,9 +1704,9 @@ def api_report_sweep_fingerprint(
     to itself establishes the request was consistent rather than the
     containers.
 
-    Authenticated as the agent, not as a user — the reporter is the worker that
-    ran the collector, and `_require_agent_auth` binds the credential to the
-    host in the usual way.
+    Authenticated as the worker that ran the collector. A per-host token has to
+    be the host recorded on the member's job, and a signed-in customer is
+    refused. The shared fleet bearer still cannot name a host.
 
     **Both halves or neither.** `record_fingerprint` refuses a hash without its
     manifest: a bare mismatch is undiagnosable, and the first time a sweep goes
@@ -1715,7 +1715,8 @@ def api_report_sweep_fingerprint(
     from control_plane.db import control_plane_transaction
     from control_plane.image_sweeps import SweepRefused, record_fingerprint
 
-    _require_agent_auth(request)
+    caller = _caller_for_agent_request(request)
+    _reject_unbound_customer(caller)
 
     try:
         with control_plane_transaction() as conn:
@@ -1724,6 +1725,16 @@ def api_report_sweep_fingerprint(
             ).fetchone()
             if not owner:
                 raise HTTPException(404, "no such sweep")
+            member = conn.execute(
+                """SELECT COALESCE(j.host_id, m.host_id)
+                     FROM image_sweep_members m
+                     LEFT JOIN jobs j ON j.job_id = m.job_id
+                    WHERE m.sweep_id = %s AND m.member_index = %s""",
+                (sweep_id, int(member_index)),
+            ).fetchone()
+            if not member:
+                raise HTTPException(404, "no such sweep member")
+            _require_caller_runs_job(caller, {"host_id": member[0]})
             record_fingerprint(
                 conn,
                 sweep_id,
