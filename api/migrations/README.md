@@ -98,7 +98,18 @@ since spent on other content. The companion anticipated this and instructs
 the implementer to inspect the real head and renumber (§14, §22.10). This
 table is that renumbering, recorded once so no future work guesses.
 
-**Repository head: `190_pod_level_one.py`.**
+**Repository head: `197_token_ledger_usage_estimated.py`.**
+
+197 records when a streamed chat's token count was estimated.
+`serverless_token_ledger.usage_estimated` is false when the count is the
+model's own usage, and true when the client disconnected before that chunk
+arrived and the charge used the content events already sent. One idempotent
+`ADD COLUMN`. It follows 195.
+
+195 keeps, on `events_archive`, the `prev_hash` and `metadata` the hash chain
+is verified from, plus `prev_hash_recorded` so a row archived before those
+fields existed is not recomputed. Each statement is idempotent and runs in
+its own short-lock transaction. Downgrade drops the columns. It follows 190.
 
 190 lets a `pod_events` level-up record level 1: one verified GPU racked is a
 pod now (levels 1, 4 and 8; it was 2, 4 and 8). Level 2 stays allowed for the
