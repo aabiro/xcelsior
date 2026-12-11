@@ -608,7 +608,15 @@ def _charge_serverless_execution(
             requested_micros = gpu_micros
     # The caller holds the endpoint row through debit and totals update. The
     # remaining budget is shared across its workers and cannot be spent twice.
-    remaining_micros = remaining_endpoint_budget_micros(endpoint)
+    # A single-run price is the GPU ceiling, not the blended token meter, so
+    # unbilled tokens must not shrink this debit: they would leave the wallet
+    # short of the approved cap and never be charged themselves.
+    if endpoint.get("single_run") and endpoint.get("spend_limit_micros") is not None:
+        settled = int(endpoint.get("total_cost_micros") or 0)
+        reserved = int(endpoint.get("reserved_cost_micros") or 0)
+        remaining_micros = max(0, int(endpoint["spend_limit_micros"]) - settled - reserved)
+    else:
+        remaining_micros = remaining_endpoint_budget_micros(endpoint)
     amount_micros = (
         requested_micros if remaining_micros is None else min(requested_micros, remaining_micros)
     )
