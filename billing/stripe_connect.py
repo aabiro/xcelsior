@@ -1757,7 +1757,106 @@ class StripeConnectManager:
                     max_attempts,
                     e,
                 )
+                if new_status == "failed":
+                    self._alert_failed_inbox_event(event_id, event_type, str(e))
                 return False
+
+    def _alert_failed_inbox_event(self, event_id: str, event_type: str, error: str) -> None:
+        """One alert when an inbox row is given up. A later retry does not open another."""
+        from datetime import datetime, timezone
+
+        from control_plane import ops_alerts
+        from control_plane.db import control_plane_transaction
+
+        try:
+            with control_plane_transaction() as conn:
+                ops_alerts.record_scheduler_alert(
+                    conn,
+                    kind="stripe_event_failed",
+                    subject=event_id,
+                    started_at=datetime.fromtimestamp(0, timezone.utc),
+                    ended_at=datetime.fromtimestamp(0, timezone.utc),
+                    summary=f"Stripe event {event_id} ({event_type}) failed and was not applied: {error[:200]}",
+                    labels={"event_id": event_id, "event_type": event_type},
+                    severity="critical",
+                )
+        except Exception as exc:
+            log.warning("failed Stripe event %s was not alerted: %s", event_id, exc)
+
+    def retry_failed_event(self, event_id: str) -> bool:
+        """Process a given-up inbox row again. A success credits at most once."""
+        now = time.time()
+        with self._conn() as conn:
+            row = conn.execute(
+                """UPDATE stripe_event_inbox
+                      SET status = 'pending', next_retry_at = %s
+                    WHERE event_id = %s AND status = 'failed'
+                    RETURNING event_id""",
+                (now, event_id),
+            ).fetchone()
+        if not row:
+            return False
+        return self._process_single_event(event_id)
+
+    def reconcile_uncredited_payment_intents(self, stripe_mod=None) -> list[str]:
+        """Alert when Stripe shows a succeeded wallet charge with no deposit.
+
+        ``stripe_mod`` is the client. Tests pass a stub. Nothing here is called
+        unless a client is supplied or Stripe is configured.
+        """
+        client = stripe_mod if stripe_mod is not None else stripe
+        if client is None or not STRIPE_ENABLED and stripe_mod is None:
+            return []
+        listed = client.PaymentIntent.list(limit=100)
+        data = listed.get("data") if isinstance(listed, dict) else getattr(listed, "data", None)
+        missing: list[str] = []
+        for intent in data or []:
+            get = (
+                intent.get if isinstance(intent, dict) else lambda k, i=intent: getattr(i, k, None)
+            )
+            if get("status") != "succeeded":
+                continue
+            meta = get("metadata") or {}
+            if (meta.get("product_type") if isinstance(meta, dict) else None) != "wallet_deposit":
+                continue
+            intent_id = str(get("id") or "")
+            if not intent_id or self._wallet_was_credited_for_intent(intent_id):
+                continue
+            missing.append(intent_id)
+            self._alert_uncredited_intent(intent_id, str((meta or {}).get("customer_id") or ""))
+        return missing
+
+    def _wallet_was_credited_for_intent(self, intent_id: str) -> bool:
+        with self._conn() as conn:
+            row = conn.execute(
+                """SELECT 1 FROM wallet_transactions
+                    WHERE description LIKE %s OR idempotency_key LIKE %s
+                    LIMIT 1""",
+                (f"%{intent_id}%", f"%{intent_id}%"),
+            ).fetchone()
+        return row is not None
+
+    def _alert_uncredited_intent(self, intent_id: str, customer_id: str) -> None:
+        from datetime import datetime, timezone
+
+        from control_plane import ops_alerts
+        from control_plane.db import control_plane_transaction
+
+        try:
+            when = datetime.fromtimestamp(0, timezone.utc)
+            with control_plane_transaction() as conn:
+                ops_alerts.record_scheduler_alert(
+                    conn,
+                    kind="stripe_deposit_missing",
+                    subject=intent_id,
+                    started_at=when,
+                    ended_at=when,
+                    summary=f"Payment intent {intent_id} succeeded and no wallet deposit matches it.",
+                    labels={"intent_id": intent_id, "customer_id": customer_id},
+                    severity="critical",
+                )
+        except Exception as exc:
+            log.warning("uncredited intent %s was not alerted: %s", intent_id, exc)
 
     def _dispatch_event(self, event_type: str, data: dict, event_id: str):
         """Route an event to its handler. Raises on failure for retry."""
