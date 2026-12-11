@@ -613,16 +613,14 @@ def segments(
     if real_keys:
         with _connection() as conn:
             for row in conn.execute(
-                """SELECT owner_id, payload->>'owner' AS payload_owner
+                """SELECT owner_user_id
                      FROM hosts
-                    WHERE owner_id = ANY(%s)
-                       OR payload->>'owner' = ANY(%s)
-                       OR payload->>'owner_id' = ANY(%s)""",
-                (real_keys, real_keys, real_keys),
+                    WHERE owner_user_id = ANY(%s)""",
+                (real_keys,),
             ).fetchall():
-                for value in (row["owner_id"], row["payload_owner"]):
-                    if value:
-                        host_keys.add(str(value))
+                value = row["owner_user_id"]
+                if value:
+                    host_keys.add(str(value))
             for row in conn.execute(
                 """SELECT owner_id AS owner FROM jobs WHERE owner_id = ANY(%s)
                     UNION
@@ -1204,9 +1202,7 @@ def _worker_accounts(real_keys: list[str], since: float, until: float) -> int:
         row = conn.execute(
             """SELECT COUNT(DISTINCT h.host_id) AS n
                  FROM hosts h
-                WHERE (h.owner_id = ANY(%s)
-                       OR h.payload->>'owner' = ANY(%s)
-                       OR h.payload->>'owner_id' = ANY(%s))
+                WHERE h.owner_user_id = ANY(%s)
                   AND (
                         EXISTS (
                           SELECT 1 FROM host_observations o
@@ -1222,7 +1218,7 @@ def _worker_accounts(real_keys: list[str], since: float, until: float) -> int:
                              AND t.last_used_at < to_timestamp(%s)
                         )
                   )""",
-            (real_keys, real_keys, real_keys, since, until, since, until),
+            (real_keys, since, until, since, until),
         ).fetchone()
     return int(row["n"] or 0) if row else 0
 
