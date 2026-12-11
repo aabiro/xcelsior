@@ -9,12 +9,7 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const I18N = join(ROOT, "src", "lib", "i18n");
-const SCAN_ROOTS = [
-  join(ROOT, "src", "app", "(marketing)"),
-  join(ROOT, "src", "components", "marketing"),
-  // The public profile at /@handle renders inside the marketing shell.
-  join(ROOT, "src", "features", "profile"),
-];
+const SCAN_ROOT = join(ROOT, "src");
 
 const KEY_RE = /^[a-z][a-z0-9_]*(\.[a-z0-9_]+)+$/i;
 
@@ -39,22 +34,40 @@ const DYNAMIC_KEY_EXPANSIONS = [
 
 function walk(dir, out = []) {
   for (const entry of readdirSync(dir)) {
+    if (entry === "node_modules" || entry === "__tests__" || entry === "i18n") continue;
     const path = join(dir, entry);
     const stat = statSync(path);
     if (stat.isDirectory()) walk(path, out);
-    else if (entry.endsWith(".tsx") || entry.endsWith(".ts")) out.push(path);
+    else if ((entry.endsWith(".tsx") || entry.endsWith(".ts")) && !entry.includes(".test.")) out.push(path);
   }
   return out;
 }
 
-function loadDictionary() {
-  const enPublic = readFileSync(join(I18N, "en-public.ts"), "utf8");
-  const enDashboard = readFileSync(join(I18N, "en-dashboard.ts"), "utf8");
+function loadKeys(file) {
   const keys = new Set();
   const re = /"([^"]+)":/g;
-  for (const source of [enPublic, enDashboard]) {
-    let m;
-    while ((m = re.exec(source)) !== null) keys.add(m[1]);
+  const source = readFileSync(file, "utf8");
+  let m;
+  while ((m = re.exec(source)) !== null) keys.add(m[1]);
+  return keys;
+}
+
+/** Closed string sets next to `t(\`prefix_${key}\`)` in the same file. */
+function expandLocalTemplates(source) {
+  const arrays = [...source.matchAll(/const\s+([A-Z0-9_]+)\s*=\s*\[([\s\S]*?)\]\s*(?:as const)?;/g)];
+  const withKeys = arrays
+    .map((arr) => ({
+      name: arr[1],
+      values: [...arr[2].matchAll(/\bkey:\s*["']([a-z0-9_]+)["']/g)].map((m) => m[1]),
+    }))
+    .filter((arr) => arr.values.length && source.includes(`${arr.name}.map`));
+  const calls = [...source.matchAll(/t\(\s*`([a-z0-9_.]*)\$\{key\}([a-z0-9_.]*)`/g)];
+  // Several arrays share the name `key`. Expanding every array into every
+  // template invents keys. One array and its templates is unambiguous.
+  if (withKeys.length !== 1 || calls.length === 0) return [];
+  const keys = [];
+  for (const call of calls) {
+    for (const value of withKeys[0].values) keys.push(`${call[1]}${value}${call[2]}`);
   }
   return keys;
 }
@@ -68,18 +81,27 @@ function extractKeys(source) {
   return keys;
 }
 
-const dictionary = loadDictionary();
-const used = new Set(DYNAMIC_KEY_EXPANSIONS);
-for (const file of SCAN_ROOTS.flatMap((dir) => walk(dir))) {
-  const source = readFileSync(file, "utf8");
-  for (const key of extractKeys(source)) used.add(key);
+const english = loadKeys(join(I18N, "en.ts"));
+const french = loadKeys(join(I18N, "fr.ts"));
+const missingFrench = [...english].filter((key) => !french.has(key)).sort();
+if (missingFrench.length) {
+  console.error(`French is missing ${missingFrench.length} English key(s):`);
+  for (const key of missingFrench) console.error(`  - ${key}`);
+  process.exit(1);
 }
 
-const missing = [...used].filter((key) => !dictionary.has(key)).sort();
+const used = new Set(DYNAMIC_KEY_EXPANSIONS);
+for (const file of walk(SCAN_ROOT)) {
+  const source = readFileSync(file, "utf8");
+  for (const key of extractKeys(source)) used.add(key);
+  for (const key of expandLocalTemplates(source)) used.add(key);
+}
+
+const missing = [...used].filter((key) => !english.has(key)).sort();
 if (missing.length) {
-  console.error(`Missing ${missing.length} i18n key(s) in en-public/en-dashboard:`);
+  console.error(`Missing ${missing.length} i18n key(s) in en.ts:`);
   for (const key of missing) console.error(`  - ${key}`);
   process.exit(1);
 }
 
-console.log(`OK - ${used.size} marketing keys present in dictionary.`);
+console.log(`OK - ${used.size} keys present, and French has every English key.`);
