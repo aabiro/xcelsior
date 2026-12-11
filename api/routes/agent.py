@@ -988,15 +988,28 @@ def api_mining_alert(alert: MiningAlert, request: Request):
 # A measured score may beat the table, not replace it. Twice the table
 # estimate covers a strong run of that card. 200 XCU is above twice the
 # highest table entry (H100), so a report of 1e9 cannot win placement.
-_BENCHMARK_SCORE_MULTIPLE = 2.0
+#: The reference table mixes FP32 shader figures (consumer cards) with FP16
+#: tensor figures (A100, H100), and the agent measures an FP16 matmul. A
+#: consumer card measures about twice its table figure: the RTX 3060 tower
+#: benches 26 TFLOPS against 12.7. Four times leaves room for that and still
+#: refuses an absurd score.
+_BENCHMARK_SCORE_MULTIPLE = 4.0
 _BENCHMARK_SCORE_HARD_MAX = 200.0
 
 
 def _benchmark_score_ceiling(gpu_model: str) -> float:
-    from scheduler import estimate_compute_score
+    """The highest score a benchmark for this model may report.
 
-    estimate = float(estimate_compute_score(gpu_model) or 0.0)
-    return min(max(estimate, 0.0) * _BENCHMARK_SCORE_MULTIPLE, _BENCHMARK_SCORE_HARD_MAX)
+    A model the reference table does not list has no figure to compare with,
+    so only the hard maximum applies. The conservative placement estimate of
+    1.0 XCU is not a ceiling: it refused every card newer than the table.
+    """
+    from scheduler import reference_tflops
+
+    tflops = reference_tflops(gpu_model)
+    if tflops is None:
+        return _BENCHMARK_SCORE_HARD_MAX
+    return min(max(tflops / 10.0, 0.0) * _BENCHMARK_SCORE_MULTIPLE, _BENCHMARK_SCORE_HARD_MAX)
 
 
 @router.post("/agent/benchmark", tags=["Agent"])
