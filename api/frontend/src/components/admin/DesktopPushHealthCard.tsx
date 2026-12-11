@@ -7,13 +7,13 @@ import { BellRing, CheckCircle2, ExternalLink, Loader2, Send, TriangleAlert } fr
 import { toast } from "sonner";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import {
-  fetchAdminOverview,
-  sendAdminWebPushTestNotification,
-} from "@/lib/api";
+import { sendAdminWebPushTestNotification } from "@/lib/api";
 import { isWebPushLifecycleMessage } from "@/lib/pwa/web-push";
 
-type WebPushSnapshot = Awaited<ReturnType<typeof fetchAdminOverview>>["web_push"];
+type WebPushSnapshot = Awaited<ReturnType<typeof sendAdminWebPushTestNotification>>["web_push"] & {
+  current_user_subscription_count?: number;
+  notification_retained_total?: number;
+};
 
 type SmokeRun = {
   smokeId: string;
@@ -200,8 +200,8 @@ export function DesktopPushHealthCard({ snapshot, onSnapshotChange }: DesktopPus
           </div>
           <div className="rounded-xl border border-border/70 bg-background/60 p-3">
             <p className="text-[11px] uppercase tracking-wide text-text-muted">Your Browser</p>
-            <p className={`mt-2 text-lg font-semibold ${statusTone(snapshot.current_user_subscription_count)}`}>
-              {snapshot.current_user_subscription_count}
+            <p className={`mt-2 text-lg font-semibold ${snapshot.current_user_subscription_count == null ? "text-text-muted" : statusTone(snapshot.current_user_subscription_count)}`}>
+              {snapshot.current_user_subscription_count ?? "—"}
             </p>
           </div>
         </div>
@@ -225,7 +225,7 @@ export function DesktopPushHealthCard({ snapshot, onSnapshotChange }: DesktopPus
           </div>
           <div className="rounded-xl border border-border/60 bg-surface/40 p-3">
             <p className="text-[11px] uppercase tracking-wide text-text-muted">Retained Notifications</p>
-            <p className="mt-2 text-base font-semibold text-text-primary">{snapshot.notification_retained_total}</p>
+            <p className="mt-2 text-base font-semibold text-text-primary">{snapshot.notification_retained_total ?? "—"}</p>
           </div>
         </div>
 

@@ -145,6 +145,13 @@ def test_the_reported_rate_matches_a_direct_count(jobs_with_known_outcomes):
     assert _failure_rate() == pytest.approx(_authoritative_rate(), abs=0.1)
 
 
+def test_a_window_with_no_finished_jobs_is_not_a_zero_percent_fleet():
+    """Zero finished jobs is an empty rate. It is not a fleet that never failed."""
+    from routes.admin import _fleet_failure_rate
+
+    assert _fleet_failure_rate(time.time() + 86400) is None
+
+
 def test_running_jobs_are_not_in_the_denominator(jobs_with_known_outcomes):
     """A job that has not finished cannot have failed, so it is not a trial."""
     with _get_pg_pool().connection() as conn:

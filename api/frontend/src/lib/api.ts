@@ -3463,60 +3463,142 @@ export async function evaluatePlacement(
 }
 
 // ── Admin ─────────────────────────────────────────────────────────────
-export async function fetchAdminStats() {
-  return apiFetch<{ ok: boolean; total_users: number; active_hosts: number; running_jobs: number; revenue_mtd: number }>(
-    "/api/admin/stats",
-  );
-}
+export type AdminSeriesStatus = "ok" | "empty" | "unavailable";
 
-export async function fetchAdminUsers() {
+export type AdminMoneySeries = {
+  status: AdminSeriesStatus | string;
+  note?: string;
+  definition?: string;
+  micros?: number;
+  cad?: number;
+  billed_jobs?: number;
+  previous?: {
+    status: string;
+    note?: string;
+    micros?: number;
+    cad?: number;
+    billed_jobs?: number;
+    change_pct?: number | null;
+  };
+};
+
+export type AdminCountSeries = {
+  status: AdminSeriesStatus | string;
+  note?: string;
+  definition?: string;
+  count?: number;
+  accounts?: string[];
+  daily?: { date: string; signups: number }[];
+};
+
+export type AdminAdoptionSurface = {
+  status: AdminSeriesStatus | string;
+  id?: string;
+  accounts?: number;
+  definition?: string;
+  history?: string;
+  note?: string;
+};
+
+export async function fetchAdminStats() {
   return apiFetch<{
     ok: boolean;
+    population: string;
+    active_hosts: number;
+    running_jobs: number;
+    total_users?: number;
+    customers?: { status: string; note: string };
+    revenue_mtd: AdminMoneySeries;
+  }>("/api/admin/stats");
+}
+
+export async function fetchAdminUsers(days = 30) {
+  return apiFetch<{
+    ok: boolean;
+    population: string;
+    days: number;
     users: {
-      email: string; customer_id: string; role: string; is_admin?: boolean; is_active: boolean;
+      email: string; customer_id: string; role: string; is_admin?: boolean;
+      is_active: boolean | null;
       is_suspended?: boolean;
-      created_at: string; wallet_balance_cad: number; total_jobs: number;
-      province: string; country: string; team_id?: string | null;
+      is_test?: boolean;
+      test_kind?: "synthetic" | "demo" | null;
+      created_at: string;
+      wallet_balance_cad: number | null;
+      total_jobs: number | null;
+      jobs_status?: string;
+      province: string; country: string;
+      country_name?: string; region_name?: string;
+      team_id?: string | null;
     }[];
-  }>("/api/admin/users");
+    headline: { real_customers: number; test_accounts: number };
+    geography: {
+      status: string;
+      note?: string;
+      places?: { country: string; region: string; label: string; customers: number; accounts: string[] }[];
+    };
+    segments: {
+      status: string;
+      note?: string;
+      role?: { id: string; label: string; definition: string; customers: number; accounts: string[] }[];
+      paying?: { id: string; label: string; definition: string; customers: number; accounts: string[] }[];
+      product?: { id: string; label: string; definition: string; customers: number; accounts: string[] }[];
+    };
+    enrichment_failed?: boolean;
+  }>(`/api/admin/users?days=${days}`);
 }
 
 export async function fetchAdminOverview(days = 30) {
   return apiFetch<{
     ok: boolean;
+    population: string;
     days: number;
+    definition: string;
     kpis: {
-      total_users: number; active_hosts: number; running_jobs: number;
-      total_jobs: number; revenue_mtd: number; revenue_total: number;
-      total_gpu_hours: number; gpu_utilization: number;
-      job_failure_rate: number; arpu: number;
-      total_volumes: number; total_storage_gb: number;
-      attached_volumes: number; volume_revenue: number;
+      total_users: number | null;
+      active_hosts: number;
+      running_jobs: number;
+      job_failure_rate: number | null;
+      signups_window?: number;
+      charged_usage_cad?: number;
+      jobs_window?: number;
+      paying_customers?: number;
+      arpu?: number;
+      revenue_mtd?: number;
     };
     trends?: {
-      users_pct: number; hosts_pct: number; jobs_pct: number; revenue_pct: number;
+      users_pct: number | null;
+      hosts_pct: number | null;
+      jobs_pct: number | null;
+      revenue_pct: number | null;
+      note?: string;
     };
-    daily_revenue: { date: string; revenue: number }[];
-    daily_signups: { date: string; signups: number }[];
-    daily_jobs: { date: string; jobs: number }[];
-    web_push: {
-      configured: number;
-      active_subscriptions: number;
-      revoked_subscriptions: number;
-      stale_subscriptions: number;
-      delivery_attempts_total: number;
-      delivery_success_total: number;
-      delivery_failure_total: number;
-      delivery_revoked_total: number;
-      deliveries_skipped_unconfigured_total: number;
-      deliveries_skipped_no_subscriptions_total: number;
-      last_delivery_attempt_at: number;
-      last_delivery_success_at: number;
-      last_delivery_failure_at: number;
-      last_failure_status_code: number;
-      notification_retained_total: number;
-      current_user_subscription_count: number;
+    charged_usage: AdminMoneySeries;
+    series: {
+      charged_usage: AdminMoneySeries;
+      signups: AdminCountSeries;
+      deposits: AdminMoneySeries;
+      credits: AdminMoneySeries;
+      arpu: AdminMoneySeries & {
+        denominator?: string;
+        denominator_count?: number;
+      };
+      adoption: {
+        status?: string;
+        note?: string;
+        history?: string;
+        worker?: AdminAdoptionSurface;
+        cli?: AdminAdoptionSurface;
+        api?: AdminAdoptionSurface;
+        mcp?: AdminAdoptionSurface;
+      };
+      revenue_mtd: AdminMoneySeries;
     };
+    daily_revenue: { date: string; revenue: number; jobs?: number; micros?: number }[] | null;
+    daily_signups: { date: string; signups: number }[] | null;
+    daily_jobs: { date: string; jobs: number }[] | null;
+    daily_deposits: { date: string; deposits: number; micros?: number }[] | null;
+    product_mix: { product: string; label: string; micros: number; revenue: number; jobs: number }[] | null;
   }>(`/api/admin/overview?days=${days}`);
 }
 
@@ -3553,36 +3635,102 @@ export async function sendAdminWebPushTestNotification() {
 
 export async function fetchAdminRevenue(days = 90) {
   return apiFetch<{
-    ok: boolean; days: number;
-    daily: { date: string; revenue: number; jobs: number; gpu_hours: number }[];
-    by_gpu: { gpu_model: string; revenue: number; jobs: number }[];
-    by_province: { province: string; revenue: number; jobs: number }[];
-    top_customers: { email: string; total_spend: number; jobs: number }[];
-    top_providers: { provider_id: string; earnings: number; jobs: number }[];
+    ok: boolean;
+    population: string;
+    days: number;
+    definition: string;
+    charged_usage: AdminMoneySeries;
+    product_mix: {
+      status: string;
+      definition?: string;
+      note?: string;
+      products?: { product: string; label: string; micros: number; revenue: number; jobs: number }[];
+    };
+    daily: { date: string; revenue: number; jobs: number; gpu_hours: number; micros?: number }[] | null;
+    daily_deposits: { date: string; deposits: number; micros?: number }[] | null;
+    deposits: AdminMoneySeries;
+    credits: AdminMoneySeries;
+    by_gpu: {
+      status: string;
+      note?: string;
+      gpus?: { gpu_model: string; revenue: number; jobs: number; micros?: number }[];
+    };
+    by_host_location: {
+      status: string;
+      note?: string;
+      places?: { country: string; region: string; label: string; revenue: number; jobs: number; micros?: number }[];
+    };
+    top_customers: {
+      status: string;
+      definition?: string;
+      note?: string;
+      customers?: {
+        email: string; total_spend: number; billed_jobs: number; micros?: number;
+        country?: string; region?: string; label?: string;
+      }[];
+    };
+    spot_share: { status: string; pct?: number; definition?: string; note?: string };
+    top_providers: {
+      status: string;
+      definition?: string;
+      note?: string;
+      providers?: { provider_id: string; earnings: number; jobs: number; micros?: number }[];
+    };
   }>(`/api/admin/revenue?days=${days}`);
 }
 
 export async function fetchAdminUnitEconomics(days = 30) {
   return apiFetch<{
-    ok: boolean; days: number;
+    ok: boolean;
+    population: string;
+    days: number;
+    definition: string;
+    charged_usage: AdminMoneySeries;
     marketplace: {
-      gross_cad?: number; provider_payout_cad?: number;
-      platform_margin_cad?: number; margin_pct?: number; payouts?: number;
+      status: string;
+      definition?: string;
+      note?: string;
+      gross_cad?: number;
+      provider_payout_cad?: number;
+      platform_margin_cad?: number;
+      margin_pct?: number | null;
+      payouts?: number;
+      gross_micros?: number;
     };
     serverless: {
-      revenue_cad?: number; token_revenue_cad?: number; gpu_seconds?: number;
-      gpu_hours?: number; billed_cycles?: number;
+      status: string;
+      definition?: string;
+      note?: string;
+      revenue_cad?: number;
+      token_revenue_cad?: number;
+      gpu_seconds?: number;
+      gpu_hours?: number;
+      billed_cycles?: number;
     };
-    serverless_by_model_size: {
-      band: string; gpu_revenue_cad: number; token_revenue_cad: number;
-      gpu_seconds: number; billed_cycles: number;
-    }[];
-    funnel: {
-      signups?: number; deployed_model?: number; ran_inference?: number;
-      paid?: number; activation_pct?: number; paid_pct?: number;
+    serverless_by_model_size:
+      | { band: string; gpu_revenue_cad: number; token_revenue_cad: number; gpu_seconds: number; billed_cycles: number }[]
+      | { status: string; note?: string };
+    journey: {
+      status: string;
+      note?: string;
+      activation_pct?: number | null;
+      paid_pct?: number | null;
+      stages?: { id: string; label: string; definition: string; count: number; accounts: string[] }[];
     };
-    liquidity: { requested?: number; fulfilled?: number; liquidity_pct?: number };
-    weekly: { week: string; revenue: number; gpu_hours: number }[];
+    liquidity: {
+      status: string;
+      definition?: string;
+      note?: string;
+      requested?: number;
+      fulfilled?: number;
+      liquidity_pct?: number | null;
+    };
+    weekly: {
+      status: string;
+      definition?: string;
+      note?: string;
+      weeks?: { week: string; revenue: number; gpu_hours: number; micros?: number; jobs?: number }[];
+    };
   }>(`/api/admin/unit-economics?days=${days}`);
 }
 
