@@ -27,6 +27,13 @@ TASK_SERVICES = {
     "projection_deliver_audit_log": "projector",
     "projection_delivery_retention": "projector",
     "wallet_hold_expiry": "billing",
+    # Releases holds and, past a threshold, writes the alert ledger. The
+    # billing role cannot write ops_alerts, so this uses the API writer.
+    "orphan_wallet_holds": "api",
+    # Reads wallet_transactions and writes ops_alerts. The billing role
+    # cannot write the alert ledger; the reconciler can read billing and
+    # write control-plane alerts.
+    "stripe_deposit_reconcile": "reconciler",
     "host_agent_token_expiry": "reconciler",
     "webhook_processor": "api",  # payment handlers can update identity
     "spot_updater": "api",
