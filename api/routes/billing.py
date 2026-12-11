@@ -754,50 +754,24 @@ def api_paypal_capture_order(req: PayPalCaptureRequest, request: Request):
 
 @router.post("/api/billing/paypal/marketplace/create-order", tags=["Billing"])
 def api_paypal_marketplace_create_order(req: PayPalMarketplaceCreateRequest, request: Request):
-    """Create a provider order using the exact PostgreSQL-settled job amount."""
-    from paypal_connect import get_paypal_manager
-    from provider_settlement import SettlementError
+    """Refuse a customer-driven provider settlement.
 
+    Paying a job from the customer's PayPal route ran the same settlement the
+    host payout uses, so a job could be paid twice or the host's earnings blocked.
+    """
     user = _require_customer_access(request, req.customer_id, billing_write=True)
     _require_scope(user, "billing:write")
     _check_billing_payment_rate_limit(req.customer_id, "paypal-marketplace-create")
-    mgr = get_paypal_manager()
-    if not mgr.get_paypal_profile(req.provider_id):
-        raise HTTPException(404, f"Provider {req.provider_id} not found")
-    try:
-        result = mgr.create_marketplace_order(
-            req.provider_id,
-            req.job_id,
-            expected_customer_id=req.customer_id,
-        )
-    except SettlementError as exc:
-        raise HTTPException(exc.status_code, str(exc)) from exc
-    except RuntimeError as exc:
-        raise HTTPException(400, str(exc)) from exc
-    return {"ok": True, **result}
+    raise HTTPException(403, "A customer wallet cannot settle a provider payout")
 
 
 @router.post("/api/billing/paypal/marketplace/capture-order", tags=["Billing"])
 def api_paypal_marketplace_capture_order(req: PayPalMarketplaceCaptureRequest, request: Request):
-    """Capture a marketplace PayPal order and record the provider/platform split."""
-    from paypal_connect import get_paypal_manager
-    from provider_settlement import SettlementError
-
+    """Refuse a customer-driven capture of a provider settlement."""
     user = _require_customer_access(request, req.customer_id, billing_write=True)
     _require_scope(user, "billing:write")
     _check_billing_payment_rate_limit(req.customer_id, "paypal-marketplace-capture")
-    mgr = get_paypal_manager()
-    try:
-        result = mgr.capture_marketplace_order(
-            req.provider_id,
-            req.order_id,
-            expected_customer_id=req.customer_id,
-        )
-    except SettlementError as exc:
-        raise HTTPException(exc.status_code, str(exc)) from exc
-    except RuntimeError as exc:
-        raise HTTPException(400, str(exc)) from exc
-    return {"ok": True, **result}
+    raise HTTPException(403, "A customer wallet cannot settle a provider payout")
 
 
 def _paypal_verify_webhook_signature(request: Request, event: dict) -> bool:
