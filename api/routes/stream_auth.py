@@ -53,6 +53,12 @@ def refresh_stream_principal(user: dict) -> dict:
         raise HTTPException(401, "Stream session revoked")
     if current.get("auth_type") == "legacy_session":
         token = str(current.get("token") or "")
+        from routes._deps import _presented_token_is_refresh_credential
+
+        # The session row's secret is the refresh token. A stream ticket that
+        # carries it is not a session, same as a bearer that carries it.
+        if _presented_token_is_refresh_credential(token):
+            raise HTTPException(401, "Stream credential revoked")
         live = UserStore.get_session(token)
         if not live or float(live.get("expires_at") or 0) <= time.time():
             raise HTTPException(401, "Stream session revoked")
