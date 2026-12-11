@@ -915,6 +915,33 @@ def batch_queued_settlements(*, provider_id: str | None = None, limit: int = 200
     return {"created": created, "skipped": skipped}
 
 
+def _alert_share_over_cap(provider_id: str) -> None:
+    """One warning when a share can never fit in a payout. Later batches do not open another."""
+    from datetime import datetime, timezone
+
+    from control_plane import ops_alerts
+    from control_plane.db import control_plane_transaction
+
+    started = datetime.fromtimestamp(0, timezone.utc)
+    try:
+        with control_plane_transaction() as alert_conn:
+            ops_alerts.record_scheduler_alert(
+                alert_conn,
+                kind="wise_share_over_cap",
+                subject=provider_id,
+                started_at=started,
+                ended_at=started,
+                summary=(
+                    f"A Wise share for provider {provider_id} is larger than the "
+                    "payout cap and was left unpaid"
+                ),
+                labels={"provider_id": provider_id},
+                severity="warning",
+            )
+    except Exception:
+        log.exception("wise over-cap alert failed for %s", provider_id)
+
+
 def _batch_one_provider(conn, provider_id: str) -> tuple[int | None, str]:
     recipient = conn.execute(
         """
@@ -955,15 +982,23 @@ def _batch_one_provider(conn, provider_id: str) -> tuple[int | None, str]:
     chosen: list[int] = []
     total = 0
     requested = False
+    oversize = False
     for row in rows:
         if str(row["currency"]).upper() != "CAD":
             continue
         share = int(row["provider_share_micros"])
+        # One share larger than the cap can never be paid. Leave it and keep
+        # going, or a smaller share behind it waits forever.
+        if share > cap:
+            oversize = True
+            continue
         if total + share > cap:
             break
         chosen.append(int(row["id"]))
         total += share
         requested = requested or row.get("withdrawal_id") is not None
+    if oversize:
+        _alert_share_over_cap(provider_id)
     if not chosen:
         return None, "over_cap" if rows else "nothing_queued"
     if total < min_payout_micros() and not requested:

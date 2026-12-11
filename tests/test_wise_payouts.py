@@ -560,6 +560,39 @@ def test_the_per_payout_cap_bounds_a_batch(wise_env, provider, monkeypatch):
     ]
 
 
+def test_a_share_larger_than_the_cap_is_skipped_and_a_smaller_share_is_paid(wise_env, provider):
+    fake, client = wise_env
+    tag = provider["tag"]
+    big = _make_job(provider["provider_id"], f"{tag}-big", 3_000_000_000)
+    with _pool().connection() as conn:
+        conn.row_factory = dict_row
+        prepare_settlement(
+            conn, job_id=big, provider_id=provider["provider_id"], rail="wise", cut_bps=1500
+        )
+        conn.execute(
+            "UPDATE payout_splits SET created_at = clock_timestamp() - interval '2 days' "
+            "WHERE job_id = %s",
+            (big,),
+        )
+        conn.commit()
+    _linked(provider, fake, client)
+    _end_cooloff(provider["provider_id"])
+    result = wise.batch_queued_settlements(provider_id=provider["provider_id"])
+    assert len(result["created"]) == 1
+    payout = _one("SELECT amount_micros FROM wise_payouts WHERE id = %s", (result["created"][0],))
+    assert payout["amount_micros"] == 85_000_000 + 17_000_000
+    big_row = _one(
+        "SELECT settlement_status, wise_payout_id FROM payout_splits WHERE job_id = %s", (big,)
+    )
+    assert big_row["settlement_status"] == "queued"
+    assert big_row["wise_payout_id"] is None
+    alert = _one(
+        "SELECT COUNT(*) AS n FROM ops_alerts WHERE fingerprint = %s",
+        (f"wise_share_over_cap:{provider['provider_id']}",),
+    )
+    assert alert["n"] == 1
+
+
 def test_a_split_cannot_be_in_transit_without_a_payout(wise_env, provider):
     import psycopg
 
