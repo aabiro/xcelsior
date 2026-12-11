@@ -41,6 +41,7 @@ from routes._deps import (
     _team_context_for_user as _deps_team_context_for_user,
     _require_admin as _deps_require_admin,
     _require_auth as _deps_require_auth,
+    _require_person_present as _deps_require_person_present,
     _require_user_grant as _deps_require_user_grant,
     _require_write_access as _deps_require_write_access,
     _canonical_owner_id,
@@ -252,6 +253,10 @@ def _check_auth_rate_limit(request: Request) -> None:
 
 def _require_user_grant(request: Request, *, allow_api_key: bool = False) -> dict:
     return _deps_require_user_grant(request, allow_api_key=allow_api_key)
+
+
+def _require_person_present(request: Request) -> dict:
+    return _deps_require_person_present(request)
 
 
 def _build_auth_response(
@@ -1999,7 +2004,7 @@ def _refuse_undelegatable_scopes(scopes: list[str] | None, user: dict) -> None:
 
 @router.post("/api/oauth/clients", tags=["Auth"])
 def api_create_oauth_client(body: OAuthClientCreateRequest, request: Request):
-    user = _require_user_grant(request)
+    user = _require_person_present(request)
     _require_team_instance_write(user)
     if body.client_type not in {"public", "confidential"}:
         raise HTTPException(400, "client_type must be public or confidential")
@@ -2073,7 +2078,7 @@ def api_mcp_quick_connect(
     revokes the key their agent is already using. Keys minted before that
     (no ciphertext) stay masked until regenerated once.
     """
-    user = _require_user_grant(request)
+    user = _require_person_present(request)
     from oauth_service import (
         MCP_QUICK_CONNECT_SCOPES,
         get_or_create_mcp_quick_connect_client,
@@ -2211,7 +2216,7 @@ def api_mcp_quick_connect_permissions(body: McpPermissionsUpdate, request: Reque
 
     Interactive sessions only: a key cannot widen itself.
     """
-    user = _require_user_grant(request)
+    user = _require_person_present(request)
     from db import AgentKeyStore, OAuthStore, auth_transaction
     from oauth_delegation import SYSTEM_PRINCIPAL
     from oauth_service import (
@@ -2689,7 +2694,7 @@ def api_list_agent_keys(request: Request):
 @router.delete("/api/agent-keys/{key_id}", tags=["Auth"])
 def api_revoke_agent_key(key_id: str, request: Request):
     """Revoke a key immediately. Scoped to the owner."""
-    user = _require_user_grant(request)
+    user = _require_person_present(request)
     from db import AgentKeyStore
 
     user_id = str(user.get("user_id") or user.get("email") or "")
@@ -2716,7 +2721,7 @@ def api_rename_agent_key(key_id: str, body: AgentKeyRename, request: Request):
 
 @router.delete("/api/oauth/clients/{client_id}", tags=["Auth"])
 def api_delete_oauth_client(client_id: str, request: Request):
-    user = _require_user_grant(request)
+    user = _require_person_present(request)
     from db import OAuthStore
 
     if _is_platform_admin(user):
@@ -4376,7 +4381,7 @@ def api_auth_delete_account(request: Request):
         create_deletion_request,
     )
 
-    user = _require_user_grant(request)
+    user = _require_person_present(request)
     idempotency_key = request.headers.get("Idempotency-Key", "").strip()
     try:
         receipt = create_deletion_request(
@@ -4586,7 +4591,7 @@ class ChangePasswordRequest(BaseModel):
 @router.post("/api/auth/change-password", tags=["Auth"])
 def api_auth_change_password(request: Request, req: ChangePasswordRequest):
     """Change password for the authenticated user."""
-    user = _require_user_grant(request)
+    user = _require_person_present(request)
     if len(req.new_password) < 8:
         raise HTTPException(400, "New password must be at least 8 characters")
 
@@ -4802,7 +4807,7 @@ def api_auth_email_change(body: EmailChangeRequest, request: Request):
     """Start a verified email change: emails a confirmation link to the NEW
     address. The account keeps its current email until the link is confirmed."""
     _check_auth_rate_limit(request)
-    user = _require_user_grant(request)
+    user = _require_person_present(request)
     current_email = user.get("email") or ""
     new_email = body.new_email.strip().lower()
     if not _EMAIL_RE.match(new_email):
@@ -4948,7 +4953,7 @@ def api_auth_list_sessions(request: Request):
 @router.delete("/api/auth/sessions/{token_prefix}", tags=["Auth"])
 def api_auth_revoke_session(token_prefix: str, request: Request):
     """Revoke a specific session by its token prefix."""
-    user = _require_user_grant(request)
+    user = _require_person_present(request)
 
     sessions = UserStore.list_user_sessions(user["email"])
     for s in sessions:
@@ -5032,7 +5037,7 @@ def api_data_export(request: Request):
     Returns a JSON bundle of all user data: profile, jobs, billing,
     reputation, artifacts, and consent records.
     """
-    user = _require_user_grant(request)
+    user = _require_person_present(request)
     email = user["email"]
     customer_id = ""
 
@@ -5211,7 +5216,7 @@ class OAuthClientUpdateRequest(BaseModel):
 @router.patch("/api/oauth/clients/{client_id}", tags=["Auth"])
 def api_update_oauth_client(client_id: str, body: OAuthClientUpdateRequest, request: Request):
     """Update an OAuth client's metadata (name, redirect URIs, scopes, status)."""
-    user = _require_user_grant(request)
+    user = _require_person_present(request)
     updates = body.model_dump(exclude_unset=True)
     if not updates:
         raise HTTPException(400, "No fields to update")
@@ -5246,7 +5251,7 @@ def api_update_oauth_client(client_id: str, body: OAuthClientUpdateRequest, requ
 @router.post("/api/oauth/clients/{client_id}/rotate-secret", tags=["Auth"])
 def api_rotate_oauth_client_secret(client_id: str, request: Request):
     """Rotate an OAuth client's secret. Returns the new plaintext secret once."""
-    user = _require_user_grant(request)
+    user = _require_person_present(request)
     new_secret = base64.urlsafe_b64encode(os.urandom(32)).decode().rstrip("=")
     hash_, salt = hash_secret(new_secret)
     preview = f"{new_secret[:4]}...{new_secret[-4:]}"

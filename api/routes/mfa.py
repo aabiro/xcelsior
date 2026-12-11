@@ -18,7 +18,7 @@ from routes._deps import (
     _get_current_user as _deps_get_current_user,
     _is_interactive_human,
     _is_platform_admin,
-    _require_user_grant as _deps_require_user_grant,
+    _require_person_present as _deps_require_person_present,
     _apply_browser_trust,
     _clear_mfa_challenge_cookie,
     _MFA_CHALLENGE_COOKIE,
@@ -41,11 +41,11 @@ _WEBAUTHN_RP_NAME = "Xcelsior"
 
 
 def _get_current_user(request: Request) -> dict | None:
-    """Wrapper that rejects machine/API-key principals for MFA routes.
+    """A person at a first-party session. MFA enrolment is an account act.
 
-    MFA management is inherently an interactive-user operation.
+    Login challenges do not call this: they run before a session exists.
     """
-    return _deps_require_user_grant(request)
+    return _deps_require_person_present(request)
 
 
 # ── Helper: _verify_totp_code ──
