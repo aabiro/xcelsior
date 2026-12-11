@@ -46,6 +46,43 @@ def test_a_non_admin_may_grant_ordinary_scopes():
     assert_delegable(["instances:read", "billing:read"], actor=USER) is None
 
 
+def test_a_delegated_caller_cannot_grant_a_scope_it_does_not_hold():
+    """A connector's grant is a ceiling, checked here and not only at the route."""
+    connector = {
+        "auth_type": "oauth_access_token",
+        "session_type": "browser",
+        "client_id": "some-connector",
+        "scopes": ["instances:read"],
+        "is_admin": False,
+    }
+    with pytest.raises(ScopeDelegationError, match="billing:write"):
+        assert_delegable(["billing:write", "instances:write"], actor=connector)
+    assert_delegable(["instances:read"], actor=connector) is None
+
+
+def test_a_browser_session_is_not_limited_to_its_identity_claims():
+    """`profile` and `email` say who the person is, not which API scopes they may grant."""
+    browser = {
+        "auth_type": "oauth_access_token",
+        "session_type": "browser",
+        "client_id": "xcelsior-web",
+        "scopes": ["profile", "email", "offline_access"],
+        "is_admin": False,
+    }
+    assert_delegable(["billing:write", "instances:write"], actor=browser) is None
+
+
+def test_a_delegated_caller_may_grant_a_scope_its_grant_already_contains():
+    """`billing:write` contains `billing:topup`, so holding the broader scope is enough."""
+    connector = {
+        "auth_type": "oauth_access_token",
+        "session_type": "browser",
+        "client_id": "some-connector",
+        "scopes": ["billing:write"],
+    }
+    assert_delegable(["billing:topup"], actor=connector) is None
+
+
 def test_an_admin_may_grant_an_operator_scope():
     """Delegation, not prohibition — an admin *may*, which is why the check is
     about who is asking rather than about the scope alone."""
