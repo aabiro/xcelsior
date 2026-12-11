@@ -1277,6 +1277,22 @@ class TestTiersEndpoint:
         assert set(r.json()["tiers"]) == {"standard", "premium", "dedicated"}
 
 
+def _marketplace_user(email: str) -> tuple[str, str]:
+    body = client.post(
+        "/api/auth/register",
+        json={"email": email, "password": "testpass123"},
+    ).json()
+    return body["access_token"], body["user"]["user_id"]
+
+
+def _assign_host_owner(host_id: str, user_id: str) -> None:
+    with scheduler._atomic_mutation() as conn:
+        conn.execute(
+            "UPDATE hosts SET owner_user_id = %s WHERE host_id = %s",
+            (user_id, host_id),
+        )
+
+
 class TestMarketplaceEndpoints:
     def test_list_rig(self):
         make_host(
@@ -1288,10 +1304,8 @@ class TestMarketplaceEndpoints:
             pending_until_admitted=True,
         )
         _authoritatively_admit("h1")
-        token = client.post(
-            "/api/auth/register",
-            json={"email": "marketplace-list@xcelsior.ca", "password": "testpass123"},
-        ).json()["access_token"]
+        token, user_id = _marketplace_user("marketplace-list@xcelsior.ca")
+        _assign_host_owner("h1", user_id)
         r = client.post(
             "/marketplace/list",
             json={"host_id": "h1", "gpu_model": "RTX 4090", "vram_gb": 24, "price_per_hour": 0.30},
@@ -1371,10 +1385,8 @@ class TestMarketplaceEndpoints:
             pending_until_admitted=True,
         )
         _authoritatively_admit("admitted-v2")
-        token = client.post(
-            "/api/auth/register",
-            json={"email": "marketplace-admitted-v2@xcelsior.ca", "password": "testpass123"},
-        ).json()["access_token"]
+        token, user_id = _marketplace_user("marketplace-admitted-v2@xcelsior.ca")
+        _assign_host_owner("admitted-v2", user_id)
 
         r = client.post(
             "/api/v2/marketplace/offers",
@@ -1402,10 +1414,8 @@ class TestMarketplaceEndpoints:
             pending_until_admitted=True,
         )
         _authoritatively_admit("h1")
-        token = client.post(
-            "/api/auth/register",
-            json={"email": "marketplace-get@xcelsior.ca", "password": "testpass123"},
-        ).json()["access_token"]
+        token, user_id = _marketplace_user("marketplace-get@xcelsior.ca")
+        _assign_host_owner("h1", user_id)
         client.post(
             "/marketplace/list",
             json={"host_id": "h1", "gpu_model": "RTX 4090", "vram_gb": 24, "price_per_hour": 0.30},
@@ -1430,10 +1440,8 @@ class TestMarketplaceEndpoints:
             pending_until_admitted=True,
         )
         _authoritatively_admit("to-remove")
-        token = client.post(
-            "/api/auth/register",
-            json={"email": "marketplace-delete@xcelsior.ca", "password": "testpass123"},
-        ).json()["access_token"]
+        token, user_id = _marketplace_user("marketplace-delete@xcelsior.ca")
+        _assign_host_owner("to-remove", user_id)
         client.post(
             "/marketplace/list",
             json={
@@ -3039,10 +3047,8 @@ class TestGpuAvailability:
         assert search(min_vram_gb=8) == [("whole-4090", 24, 24.0)]
         assert search(min_vram_gb=4.6, gpu_model="RTX 3060") == [("shared-3060", 12, 4.6)]
 
-        token = client.post(
-            "/api/auth/register",
-            json={"email": "shared-listing@xcelsior.ca", "password": "testpass123"},
-        ).json()["access_token"]
+        token, user_id = _marketplace_user("shared-listing@xcelsior.ca")
+        _assign_host_owner("shared-3060", user_id)
         client.post(
             "/marketplace/list",
             json={

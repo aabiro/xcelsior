@@ -102,6 +102,34 @@ def _require_marketplace_eligible_host(host_id: str) -> dict:
     return host
 
 
+def _caller_account(user: dict) -> str:
+    """The account a marketplace write is for. Never a value from the body."""
+    from routes.hosts import account_user_id
+
+    account = account_user_id(user)
+    if not account:
+        raise HTTPException(403, "Host is not owned by the authenticated caller")
+    return account
+
+
+def _require_owned_host(user: dict, host_id: str, *, eligible: bool = True) -> dict:
+    """The host a marketplace write names, which the caller has to own."""
+    from routes.hosts import _owns
+
+    if eligible:
+        host = _require_marketplace_eligible_host(host_id)
+    else:
+        host = next(
+            (entry for entry in list_hosts(active_only=False) if entry.get("host_id") == host_id),
+            None,
+        )
+        if host is None:
+            raise HTTPException(status_code=404, detail=f"Host {host_id} not found")
+    if not _owns(user, host):
+        raise HTTPException(403, "Host is not owned by the authenticated caller")
+    return host
+
+
 @router.post("/marketplace/list", tags=["Marketplace"])
 def api_list_rig(rig: RigListing, request: Request):
     """List an active, authoritatively admitted rig on the marketplace."""
@@ -111,14 +139,14 @@ def api_list_rig(rig: RigListing, request: Request):
     from routes._deps import _require_scope
 
     _require_scope(user, "marketplace:write")
-    _require_marketplace_eligible_host(rig.host_id)
+    _require_owned_host(user, rig.host_id)
     listing = list_rig(
         rig.host_id,
         rig.gpu_model,
         rig.vram_gb,
         rig.price_per_hour,
         rig.description,
-        rig.owner,
+        _caller_account(user),
         rig.region,
         rig.province,
     )
@@ -134,6 +162,7 @@ def api_unlist_rig(host_id: str, request: Request):
     from routes._deps import _require_scope
 
     _require_scope(user, "marketplace:write")
+    _require_owned_host(user, host_id, eligible=False)
     if not unlist_rig(host_id):
         raise HTTPException(status_code=404, detail=f"Listing {host_id} not found")
     return {"ok": True, "unlisted": host_id}
@@ -235,10 +264,10 @@ def api_marketplace_create_offer(body: GPUOfferCreate, request: Request):
     from routes._deps import _require_scope
 
     _require_scope(user, "marketplace:write")
-    _require_marketplace_eligible_host(body.host_id)
+    _require_owned_host(user, body.host_id)
     me = get_marketplace_engine()
     offer = me.upsert_offer(
-        provider_id=user.get("user_id", user.get("email", "")),
+        provider_id=_caller_account(user),
         host_id=body.host_id,
         gpu_model=body.gpu_model,
         gpu_count_total=body.gpu_count_total,
@@ -466,7 +495,14 @@ def api_marketplace_allocate(body: AllocateGPURequest, request: Request):
     from routes._deps import _require_scope
 
     _require_scope(user, "marketplace:write")
+    from routes._deps import _check_job_write_access
+
     me = get_marketplace_engine()
+    offer = me.get_offer(body.offer_id)
+    if not offer:
+        raise HTTPException(404, "No such offer")
+    _require_owned_host(user, str(offer.get("host_id") or ""))
+    _check_job_write_access(user, body.job_id)
     alloc = me.allocate_gpu(
         body.offer_id,
         body.job_id,
