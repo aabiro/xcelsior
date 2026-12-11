@@ -4,7 +4,7 @@ import time
 import uuid
 from contextlib import contextmanager
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
 from events import Event, get_event_store
@@ -46,13 +46,13 @@ class LegalRequestRecord(BaseModel):
 @router.post("/api/transparency/legal-request", tags=["Transparency"])
 def api_record_legal_request(req: LegalRequestRecord, request: Request):
     """Record a legal request (subpoena, warrant, MLAT, etc.)."""
-    from routes._deps import _require_auth, _require_scope
+    from routes._deps import _is_platform_admin, _require_person_present, _require_scope
 
-    # `if user: _require_scope(...)` ran the check only for callers who had
-    # already authenticated, so an anonymous caller skipped it and fell through
-    # to the insert below. Authenticate first, unconditionally; the scope check
-    # narrows further but is no longer the only thing standing here.
-    user = _require_auth(request)
+    # The ledger is evidence. A customer session, an agent key and a connector
+    # token must not write it. A person who is a platform admin may.
+    user = _require_person_present(request)
+    if not _is_platform_admin(user):
+        raise HTTPException(403, "Admin access required")
     _require_scope(user, "transparency:write")
     import uuid
 
@@ -97,11 +97,13 @@ def api_respond_legal_request(
     notes: str = "",
 ):
     """Record response to a legal request."""
-    from routes._deps import _require_auth, _require_scope
+    from routes._deps import _is_platform_admin, _require_person_present, _require_scope
 
     # Sets `complied` and `challenged` — the fields the transparency report is
-    # computed from. Same conditional-scope defect as the insert above.
-    user = _require_auth(request)
+    # computed from. Same person-and-admin rule as recording the request.
+    user = _require_person_present(request)
+    if not _is_platform_admin(user):
+        raise HTTPException(403, "Admin access required")
     _require_scope(user, "transparency:write")
     with _transparency_db() as conn:
         conn.execute(
@@ -120,10 +122,13 @@ def api_transparency_report(request: Request, months: int = 12):
     Returns summary of all legal requests and data disclosures.
     Monthly JSON per REPORT_FEATURE_2.md Phase B §3.
     """
-    from routes._deps import _require_auth, _require_scope
+    from routes._deps import _is_platform_admin, _require_person_present, _require_scope
 
-    # Discloses every legal request and data disclosure in the window.
-    user = _require_auth(request)
+    # The full ledger, not a public aggregate. Same person-and-admin rule
+    # as the writes. A published summary, if one is added, stays on its own route.
+    user = _require_person_present(request)
+    if not _is_platform_admin(user):
+        raise HTTPException(403, "Admin access required")
     _require_scope(user, "transparency:read")
     with _transparency_db() as conn:
         since = time.time() - (months * 30 * 86400)
