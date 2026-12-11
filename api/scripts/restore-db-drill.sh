@@ -121,8 +121,8 @@ if [[ -z "$backup_file" && -n "${XCELSIOR_OBJECT_STORE_BUCKET:-}" ]]; then
     remote_input_dir="$(mktemp -d "${BACKUP_DIR}/.object-restore-XXXXXX")"
     backup_file="$(
         cd "$PROJECT_DIR"
-        "${XCELSIOR_MAINTENANCE_PYTHON:-$PROJECT_DIR/.venv/bin/python}" \
-            -m api.scripts.object_storage_ops latest-postgres "$remote_input_dir"
+        py="$("$(dirname "${BASH_SOURCE[0]}")/with-runtime-secrets.sh" --print-maintenance-python)"
+        "$py" -m api.scripts.object_storage_ops latest-postgres "$remote_input_dir"
     )" || die "off-host download failed"
     backup_source="object_storage"
 elif [[ -z "$backup_file" && "${XCELSIOR_OBJECT_STORE_REQUIRED:-0}" == 1 ]]; then

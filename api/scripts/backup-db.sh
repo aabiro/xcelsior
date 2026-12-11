@@ -205,8 +205,8 @@ chmod 600 "$BACKUP_FILE" "${BACKUP_FILE}.sha256"
 if [[ -n "${XCELSIOR_OBJECT_STORE_BUCKET:-}" ]]; then
     if ! (
         cd "$PROJECT_DIR"
-        "${XCELSIOR_MAINTENANCE_PYTHON:-$PROJECT_DIR/.venv/bin/python}" \
-            -m api.scripts.object_storage_ops put postgres "$BACKUP_FILE"
+        py="$("$SCRIPT_DIR/with-runtime-secrets.sh" --print-maintenance-python)"
+        "$py" -m api.scripts.object_storage_ops put postgres "$BACKUP_FILE"
     ); then
         err "Off-host upload failed; local verified dump retained"
         send_tg_alert "Off-host Postgres backup upload failed"
