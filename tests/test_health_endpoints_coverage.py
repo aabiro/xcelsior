@@ -74,7 +74,9 @@ def test_builds_list():
 
 
 def test_legacy_auth_verify_page():
-    r = client.get("/_internal/legacy-auth/verify")
+    # The form is loopback-only. The default test client is not a loopback peer.
+    loopback = TestClient(app, client=("127.0.0.1", 50000))
+    r = loopback.get("/_internal/legacy-auth/verify")
     assert r.status_code == 200
     assert "text/html" in (r.headers.get("content-type") or "")
     assert "Device" in r.text or "device" in r.text.lower()
@@ -87,13 +89,14 @@ def test_legacy_dashboard():
 
 
 def test_legacy_auth_device_flow():
-    r = client.post("/_internal/legacy-auth/device")
+    loopback = TestClient(app, client=("127.0.0.1", 50000))
+    r = loopback.post("/_internal/legacy-auth/device")
     assert r.status_code == 200
     body = r.json()
     assert body.get("device_code")
     assert body.get("user_code")
 
-    r_poll = client.post(
+    r_poll = loopback.post(
         "/_internal/legacy-auth/token",
         json={
             "device_code": body["device_code"],
@@ -102,7 +105,7 @@ def test_legacy_auth_device_flow():
     )
     assert r_poll.status_code in (428, 410)
 
-    r_verify = client.post(
+    r_verify = loopback.post(
         "/_internal/legacy-auth/verify",
         json={"user_code": "ZZZZ-ZZZZ"},
     )

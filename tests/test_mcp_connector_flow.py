@@ -1074,8 +1074,11 @@ def test_deselecting_offline_access_keeps_mcp_access_without_refresh_credentials
     legacy_refresh = client.post(
         "/api/auth/refresh", headers={"Authorization": f"Bearer {bundle['access_token']}"}
     )
-    assert legacy_refresh.status_code == 400, legacy_refresh.text
-    assert legacy_refresh.json()["error"] == "invalid_grant"
+    # A connector access token is not a person at a first-party session, so the
+    # legacy refresh route refuses it before it can mint one.
+    assert legacy_refresh.status_code == 403, legacy_refresh.text
+    assert "interactive session" in legacy_refresh.text.lower()
+    assert "access_token" not in legacy_refresh.json()
     principal = client.get(
         "/api/auth/introspect", headers={"Authorization": f"Bearer {bundle['access_token']}"}
     )
