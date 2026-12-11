@@ -101,3 +101,44 @@ def test_an_id_that_belongs_to_nobody_is_refused(stranger):
     nobody = "00000000-0000-4000-8000-000000000000"
     assert client.get(f"/api/privacy/consent/{nobody}", headers=headers).status_code == 403
     assert client.get(f"/api/privacy/config/{nobody}", headers=headers).status_code == 403
+
+
+def test_only_a_team_admin_changes_the_teams_privacy_configuration():
+    admin_user, admin_headers = _account()
+    viewer_user, _ = _account()
+    team = client.post(
+        "/api/teams",
+        json={"name": f"Privacy {uuid.uuid4().hex[:6]}", "plan": "free"},
+        headers=admin_headers,
+    )
+    assert team.status_code == 200, team.text[:300]
+    team_id = team.json()["team_id"]
+    # Adding a member sends an invitation; seat the viewer directly, as an
+    # accepted invitation would.
+    from db import UserStore
+
+    assert UserStore.add_team_member(team_id, viewer_user["email"], "viewer")
+    # Membership changes the workspace; sign in again so each token carries it.
+    relogin = {}
+    for who in (admin_user, viewer_user):
+        login = client.post(
+            "/api/auth/login", json={"email": who["email"], "password": "StrongPass123!"}
+        )
+        assert login.status_code == 200, login.text[:300]
+        relogin[who["email"]] = {"Authorization": f"Bearer {login.json()['access_token']}"}
+    admin_headers = relogin[admin_user["email"]]
+    viewer_headers = relogin[viewer_user["email"]]
+    for headers in (admin_headers, viewer_headers):
+        active = client.patch("/api/teams/active", json={"team_id": team_id}, headers=headers)
+        assert active.status_code == 200, active.text[:300]
+
+    config = {"org_id": team_id, "privacy_level": "strict", "privacy_officer_name": "Officer"}
+    saved = client.post("/api/privacy/config", json=config, headers=admin_headers)
+    assert saved.status_code == 200, saved.text[:300]
+
+    hijack = config | {"privacy_officer_name": "Viewer", "privacy_level": "permissive"}
+    refused = client.post("/api/privacy/config", json=hijack, headers=viewer_headers)
+    assert refused.status_code == 403, refused.text[:300]
+    read = client.get(f"/api/privacy/config/{team_id}", headers=viewer_headers)
+    assert read.status_code == 200, read.text[:300]
+    assert read.json().get("privacy_officer_name") == "Officer"

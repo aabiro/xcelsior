@@ -19,7 +19,9 @@ from privacy import (
 router = APIRouter()
 
 
-def _require_own_privacy_subject(user: dict, subject: str, what: str) -> None:
+def _require_own_privacy_subject(
+    user: dict, subject: str, what: str, *, write: bool = False
+) -> None:
     """Refuse a consent record or privacy configuration that is not the caller's.
 
     ``entity_id`` (consent) and ``org_id`` (privacy configuration) came from the
@@ -30,17 +32,28 @@ def _require_own_privacy_subject(user: dict, subject: str, what: str) -> None:
     id that belongs to nobody answered 200. The caller's own identifiers
     (customer, user, email, provider) and its active team are its own; a
     platform admin may act for anyone.
+
+    A change to the team's own record (``write``) needs a team admin. Any
+    member may read it, but a viewer or an ordinary member overwriting the
+    team's privacy officer or retention is a change the team did not make.
     """
-    from routes._deps import _caller_owner_ids, _is_platform_admin, _user_team_id
+    from routes._deps import (
+        _caller_owner_ids,
+        _is_platform_admin,
+        _team_member_role,
+        _user_team_id,
+    )
 
     if _is_platform_admin(user):
         return
-    own = _caller_owner_ids(user)
+    wanted = str(subject or "").strip()
+    if wanted and wanted in _caller_owner_ids(user):
+        return
     team = _user_team_id(user)
-    if team:
-        own.add(team)
-    if str(subject or "").strip() not in own:
+    if not team or wanted != team:
         raise HTTPException(403, f"That {what} is not yours")
+    if write and _team_member_role(user, team) != "admin":
+        raise HTTPException(403, f"Only a team admin can change that {what}")
 
 
 @router.get("/api/privacy/retention-policies", tags=["Privacy"])
@@ -110,7 +123,7 @@ class PrivacyConfigRequest(BaseModel):
 def api_save_privacy_config(req: PrivacyConfigRequest, request: Request):
     """Save privacy configuration for an organization."""
     user = _require_person_present(request)
-    _require_own_privacy_subject(user, req.org_id, "organisation")
+    _require_own_privacy_subject(user, req.org_id, "organisation", write=True)
     lm = get_lifecycle_manager()
     config = PrivacyConfig(
         privacy_level=req.privacy_level,
@@ -161,7 +174,7 @@ def api_record_consent(req: LifecycleConsentRequest, request: Request):
     # Consent asserted by an anonymous caller is not consent.
     user = _require_auth(request)
     _require_scope(user, "privacy:write")
-    _require_own_privacy_subject(user, req.entity_id, "consent record")
+    _require_own_privacy_subject(user, req.entity_id, "consent record", write=True)
     lm = get_lifecycle_manager()
     consent_id = lm.record_consent(req.entity_id, req.consent_type, req.details)
     return {"ok": True, "consent_id": consent_id}
@@ -174,7 +187,7 @@ def api_revoke_consent(entity_id: str, consent_type: str, request: Request):
 
     user = _require_auth(request)
     _require_scope(user, "privacy:write")
-    _require_own_privacy_subject(user, entity_id, "consent record")
+    _require_own_privacy_subject(user, entity_id, "consent record", write=True)
     lm = get_lifecycle_manager()
     lm.revoke_consent(entity_id, consent_type)
     return {"ok": True, "revoked": consent_type}
