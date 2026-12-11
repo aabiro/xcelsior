@@ -14,7 +14,7 @@ import logging
 from collections.abc import Iterable, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field, asdict
-from datetime import datetime
+from datetime import datetime, timezone
 from enum import Enum
 from pathlib import Path
 from typing import Optional
@@ -124,20 +124,19 @@ MONITORING_STARTED = "monitoring_started"
 
 
 def month_bounds(month: str) -> tuple[float, float]:
-    """Epoch start and end of a ``YYYY-MM`` month.
+    """Epoch start and end of a ``YYYY-MM`` month, in UTC.
 
-    Local time on the writer, deliberately: placement's
-    ``host_projection._month_bounds`` recomputes these bounds the same way to
-    clamp the in-progress month, and the two must agree.
+    The server's zone must not move a host's month. Placement recomputes
+    these bounds to clamp the in-progress month, and it has to use UTC too.
     """
-    start = datetime.strptime(month, "%Y-%m")
+    start = datetime.strptime(month, "%Y-%m").replace(tzinfo=timezone.utc)
     days = calendar.monthrange(start.year, start.month)[1]
     begin = start.timestamp()
     return begin, begin + days * 86400.0
 
 
 def month_of(ts: float) -> str:
-    return datetime.fromtimestamp(ts).strftime("%Y-%m")
+    return datetime.fromtimestamp(ts, timezone.utc).strftime("%Y-%m")
 
 
 def _merged(intervals: Iterable[tuple[float, float]]) -> list[tuple[float, float]]:
