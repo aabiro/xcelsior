@@ -1241,8 +1241,9 @@ class TestBillingEndpoints:
 
 class TestTransparency:
     def test_transparency_report(self):
-        """GET /api/transparency/report returns report."""
-        r = client.get("/api/transparency/report")
+        """GET /api/transparency/report returns report to a signed-in admin."""
+        token, _ = _register_user(f"transparency-{time.time_ns()}@xcelsior.ca", is_admin=True)
+        r = client.get("/api/transparency/report", headers=_bearer(token))
         assert r.status_code == 200
         report = r.json()
         assert "summary" in report
@@ -1250,7 +1251,10 @@ class TestTransparency:
 
     def test_transparency_report_months_param(self):
         """Months parameter filters timeframe."""
-        r = client.get("/api/transparency/report?months=6")
+        token, _ = _register_user(
+            f"transparency-months-{time.time_ns()}@xcelsior.ca", is_admin=True
+        )
+        r = client.get("/api/transparency/report?months=6", headers=_bearer(token))
         assert r.status_code == 200
         assert r.json()["period_months"] == 6
 
