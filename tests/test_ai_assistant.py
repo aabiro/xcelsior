@@ -870,7 +870,7 @@ class TestGetBillingSummary:
     @pytest.fixture(autouse=True)
     def _mock_deps(self):
         mock_engine = MagicMock()
-        mock_engine.get_wallet.return_value = {"balance_cents": 5000}
+        mock_engine.get_wallet.return_value = {"balance_micros": 50_000_000}
         mock_conn = MagicMock()
         mock_conn.execute.return_value.fetchall.return_value = [
             {
@@ -898,7 +898,7 @@ class TestGetBillingSummary:
         assert "balance_cad" in result
         assert "recent_usage" in result
         assert isinstance(result["balance_cad"], float)
-        assert result["balance_cad"] == 50.0  # 5000 cents / 100
+        assert result["balance_cad"] == 50.0
 
     def test_recent_usage_is_list(self):
         result = _TOOL_HANDLERS["get_billing_summary"]({}, _user())
@@ -906,7 +906,7 @@ class TestGetBillingSummary:
 
     def test_db_failure_returns_empty_usage(self):
         mock_engine = MagicMock()
-        mock_engine.get_wallet.return_value = {"balance_cents": 1000}
+        mock_engine.get_wallet.return_value = {"balance_micros": 10_000_000}
         from contextlib import contextmanager
 
         @contextmanager
@@ -1509,7 +1509,7 @@ class TestToolCrossCutting:
         mock_rep.compute_score.return_value = _mock_reputation_score()
         me = _mock_marketplace_engine(FAKE_OFFERS)
         mock_billing = MagicMock()
-        mock_billing.get_wallet.return_value = {"balance_cents": 0}
+        mock_billing.get_wallet.return_value = {"balance_micros": 0}
         mock_conn = MagicMock()
         mock_conn.execute.return_value.fetchall.return_value = []
         mock_conn.row_factory = None

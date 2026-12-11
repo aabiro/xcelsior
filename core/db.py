@@ -2076,7 +2076,7 @@ class UserStore:
             ).fetchall()
             for row in rows:
                 k = row["key"]
-                if (k[:12] + "..." + k[-4:]) == preview:
+                if api_key_preview(k) == preview:
                     conn.execute("DELETE FROM api_keys WHERE key = %s", (k,))
                     return True
             return False
@@ -2628,6 +2628,20 @@ class WebPushSubscriptionStore:
                 "UPDATE web_push_subscriptions SET last_used_at = %s WHERE endpoint = %s",
                 (time.time(), endpoint),
             )
+
+
+# Masked API key form. Revocation matches this exact string, and the assistant
+# shows the same one. 12 + 4 is what key deletion has always compared.
+API_KEY_PREVIEW_PREFIX_LEN = 12
+API_KEY_PREVIEW_SUFFIX_LEN = 4
+
+
+def api_key_preview(key: str) -> str:
+    """The masked key name shown to a person and accepted by revocation."""
+    text = key or ""
+    if len(text) <= API_KEY_PREVIEW_PREFIX_LEN + API_KEY_PREVIEW_SUFFIX_LEN:
+        return text
+    return text[:API_KEY_PREVIEW_PREFIX_LEN] + "..." + text[-API_KEY_PREVIEW_SUFFIX_LEN:]
 
 
 # Global event bus instance
