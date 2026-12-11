@@ -839,37 +839,52 @@ def api_execute_pipeline(plan_id: str, request: Request):
     from control_plane.pipelines import required_scopes_for_graph, run_pipeline
 
     user, principal = _resolve_principal(request)
+    refusal = None
+    canonical = None
+    approved_micros = 0
 
     with control_plane_transaction() as conn:
         plan = plans_repo.get_plan_for_update(conn, plan_id)
         if not plan or str(plan["tenant_id"]) != principal.tenant_id:
-            return problem_response(status=404, code="not_found", detail="no such pipeline")
-        if plan["action_type"] != "run_pipeline":
-            return problem_response(
-                status=409, code="wrong_action_type", detail="that plan is not a pipeline"
-            )
-        if plan["status"] == "succeeded":
+            refusal = (404, "not_found", "no such pipeline")
+        elif plan["action_type"] != "run_pipeline":
+            refusal = (409, "wrong_action_type", "that plan is not a pipeline")
+        elif plan["status"] == "succeeded":
             return {**dict(plan["idempotent_response"] or {}), "idempotent": True}
-        if plan["status"] != "approved":
-            return problem_response(
-                status=409,
-                code="approval_required",
-                detail=f"the pipeline is {plan['status']}; approve it before running",
+        elif plan["status"] == "executing":
+            refusal = (409, "already_executing", "this pipeline is already running")
+        elif plan["status"] != "approved":
+            refusal = (
+                409,
+                "approval_required",
+                f"the pipeline is {plan['status']}; approve it before running",
             )
+        else:
+            canonical = dict(plan["canonical_args"])
+            digest = hashlib.sha256(
+                _json.dumps(canonical, sort_keys=True, separators=(",", ":"), default=str).encode()
+            ).hexdigest()
+            if digest != plan["canonical_args_hash"]:
+                # The clause, enforced. Someone changed the graph after it was
+                # approved; the approval covered something else.
+                refusal = (
+                    409,
+                    "argument_hash_mismatch",
+                    "the approved pipeline was altered; approve the new graph",
+                )
+            elif (
+                plans_repo.is_expired(plan) or plans_repo.claim_approved_plan(conn, plan_id) is None
+            ):
+                # Commit the expiry. Raising inside this transaction would roll
+                # the mark back and leave an expired plan looking approved.
+                plans_repo.mark_expired(conn, plan_id)
+                refusal = (409, "plan_expired", "the pipeline has expired")
+            else:
+                approved_micros = int(plan["estimate_micros"] or 0)
 
-        canonical = dict(plan["canonical_args"])
-        digest = hashlib.sha256(
-            _json.dumps(canonical, sort_keys=True, separators=(",", ":"), default=str).encode()
-        ).hexdigest()
-        if digest != plan["canonical_args_hash"]:
-            # The clause, enforced. Someone changed the graph after it was
-            # approved; the approval covered something else.
-            return problem_response(
-                status=409,
-                code="argument_hash_mismatch",
-                detail="the approved pipeline was altered; approve the new graph",
-            )
-        approved_micros = int(plan["estimate_micros"] or 0)
+    if refusal is not None or canonical is None:
+        status, code, detail = refusal or (500, "plan_missing", "the pipeline plan was not loaded")
+        return problem_response(status=status, code=code, detail=detail)
 
     stages = list(canonical.get("stages") or [])
     for scope in required_scopes_for_graph(stages):

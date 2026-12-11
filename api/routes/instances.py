@@ -4664,6 +4664,7 @@ def api_execute_image_sweep_plan(plan_id: str, request: Request):
         )
     customer_id = _user_image_scope_owner_id(user)
     principal = _sweep_plan_principal(user)
+    expired = False
 
     with control_plane_transaction() as conn:
         plan = plans_repo.get_plan_for_update(conn, plan_id)
@@ -4675,6 +4676,8 @@ def api_execute_image_sweep_plan(plan_id: str, request: Request):
             raise PlanConflict("wrong_action_type", "the plan is not for an image sweep")
         if plan["status"] == "succeeded":
             return {**dict(plan["idempotent_response"]), "idempotent": True}
+        if plan["status"] == "executing":
+            raise PlanConflict("already_executing", "this sweep plan is already running")
         if plan["status"] != "approved":
             raise PlanConflict("approval_required", "approve the sweep plan before execution")
         canonical = dict(plan["canonical_args"])
@@ -4686,6 +4689,18 @@ def api_execute_image_sweep_plan(plan_id: str, request: Request):
             # approved 3-member sweep could be edited to 64 between approval
             # and execution, and the approval would still read as given.
             raise PlanConflict("argument_hash_mismatch", "the approved sweep plan was altered")
+        # Claim before this transaction commits. The lock above ends with the
+        # transaction, so a check that leaves the plan `approved` lets a second
+        # execute start the same sweep. Expiry is part of the claim: a plan
+        # past expires_at is not taken.
+        if plans_repo.is_expired(plan) or plans_repo.claim_approved_plan(conn, plan_id) is None:
+            plans_repo.mark_expired(conn, plan_id)
+            expired = True
+        else:
+            expired = False
+
+    if expired:
+        raise PlanConflict("plan_expired", "the sweep plan has expired")
 
     body = _SweepIn.model_validate(canonical)
     # The approved per-member limit, already money (the create route converted
@@ -4700,7 +4715,7 @@ def api_execute_image_sweep_plan(plan_id: str, request: Request):
             customer_id,
             gpu_model=body.gpu_model,
             num_gpus=body.num_gpus,
-            idempotency_key=f"sweep:{image_digest}:{index}",
+            idempotency_key=f"sweep:{plan_id}:{index}",
             # Each member holds its own limit, so the sweep holds count × limit.
             hold_micros=member_cap,
         )
@@ -4752,6 +4767,17 @@ def api_execute_image_sweep_plan(plan_id: str, request: Request):
                 count=body.count,
             )
     except SweepRefused as exc:
+        # Nothing launched. Put the claim back so a corrected request can run;
+        # leaving it executing would make the refusal permanent.
+        with control_plane_transaction() as conn:
+            conn.execute(
+                """
+                UPDATE action_plans
+                   SET status = 'approved', consumed_at = NULL, version = version + 1
+                 WHERE plan_id = %s AND status = 'executing'
+                """,
+                (plan_id,),
+            )
         status = 404 if exc.code == "image_not_found" else 422
         raise HTTPException(status, f"{exc.code}: {exc.detail}") from exc
     with control_plane_transaction() as conn:
