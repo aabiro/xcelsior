@@ -165,6 +165,25 @@ SYSTEM_ALLOWED_SCOPES = frozenset(
 )
 
 
+_FIRST_PARTY_WEB_CLIENT_ID = "xcelsior-web"
+
+
+def _is_delegated_caller(actor: object) -> bool:
+    """True for a third-party authorization-code token, false for a person.
+
+    Mirrors ``routes._deps._is_delegated_connector_token`` without importing
+    that module at import time (it imports the database). A browser session
+    and a connector token both arrive as ``oauth_access_token``; ``client_id``
+    is what separates them, the same pair the token issuer uses for lifetime.
+    """
+    if not isinstance(actor, dict) or actor.get("auth_type") != "oauth_access_token":
+        return False
+    return not (
+        actor.get("session_type", "browser") == "browser"
+        and str(actor.get("client_id") or _FIRST_PARTY_WEB_CLIENT_ID) == _FIRST_PARTY_WEB_CLIENT_ID
+    )
+
+
 def is_platform_admin(actor: object) -> bool:
     """True for a principal the platform treats as an admin.
 
@@ -246,6 +265,19 @@ def assert_delegable(scopes: object, *, actor: object) -> None:
                 "being a system caller."
             )
         return
+
+    # A connector's grant is a ceiling. A browser session's scopes are identity
+    # claims (`profile`, `email`) and are not a ceiling, which is why this
+    # applies only to a delegated caller. Checked before the admin shortcut:
+    # an admin's connector token is still only the scopes that token holds.
+    if isinstance(actor, dict) and _is_delegated_caller(actor):
+        from routes._deps import effective_scopes
+
+        extra = sorted(requested - effective_scopes(actor.get("scopes")))
+        if extra:
+            raise ScopeDelegationError(
+                "A delegated credential cannot grant scopes it does not hold: " + ", ".join(extra)
+            )
 
     if is_platform_admin(actor):
         return
