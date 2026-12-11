@@ -2513,8 +2513,8 @@ def api_analytics_enhanced(
 
 class AutoTopupConfig(BaseModel):
     enabled: bool = True
-    amount_cad: float = 25.0
-    threshold_cad: float = 5.0
+    amount_cad: float = Field(default=25.0, ge=_MIN_TOPUP_CAD, le=_MAX_TOPUP_CAD)
+    threshold_cad: float = Field(default=5.0, ge=0, le=_MAX_TOPUP_CAD)
     stripe_payment_method_id: str = ""
 
 
