@@ -18,6 +18,30 @@ import {
 
 const exec = promisify(execFile);
 
+/**
+ * How to launch a package manager.
+ *
+ * On Windows the names npm, pnpm, yarn and bun are .cmd shims. execFile
+ * refuses those, so the install goes through cmd.exe. Everywhere else the
+ * name is the executable.
+ */
+export function packageManagerInvocation(
+    manager: string,
+    args: string[],
+    platform: NodeJS.Platform = process.platform,
+): { file: string; args: string[] } {
+    if (platform === "win32") {
+        const line = [manager, ...args].map(quoteWindowsCommandArg).join(" ");
+        return { file: "cmd.exe", args: ["/d", "/s", "/c", line] };
+    }
+    return { file: manager, args };
+}
+
+function quoteWindowsCommandArg(arg: string): string {
+    if (/[\s"&|<>^]/.test(arg)) return `"${arg.replaceAll('"', '""')}"`;
+    return arg;
+}
+
 const SDK_PACKAGE = "@xcelsior-gpu/sdk";
 
 export function findProjectRoot(start: string): string {
@@ -114,7 +138,10 @@ export async function checkSdkPackage(): Promise<CheckResult[]> {
     } catch { /* Install missing or unusable dependencies, then verify again. */ }
     try {
         const manager = projectPackageManager(root);
-        await exec(manager, [manager === "npm" ? "install" : "add", SDK_PACKAGE, ...(needsDotenv ? ["dotenv"] : [])], {
+        const install = packageManagerInvocation(manager, [
+            manager === "npm" ? "install" : "add", SDK_PACKAGE, ...(needsDotenv ? ["dotenv"] : []),
+        ]);
+        await exec(install.file, install.args, {
             cwd: root, timeout: 120_000, maxBuffer: 2 * 1024 * 1024, env: packageManagerEnv(),
         });
         await verify();
