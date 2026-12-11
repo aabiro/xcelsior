@@ -137,9 +137,12 @@ from psycopg import Connection
 # hot prefix was archived read them. A database at 190 raises UndefinedColumn
 # on that check.
 # 197 records `serverless_token_ledger.usage_estimated`, which a streamed chat
-# charge writes. A database at 195 refuses that insert. The floor is 197
-# because it is the newer of the two.
-REQUIRED_MIN_REVISION = "197"
+# charge writes. A database at 195 refuses that insert.
+# 199 records `wallets.suspension_reason`, which a deposit reads to decide
+# whether a suspended wallet may come back. A database at 197 raises
+# UndefinedColumn on that read. The floor is 199 because it is the newer
+# of the two.
+REQUIRED_MIN_REVISION = "199"
 REQUIRED_MAX_REVISION: str | None = None
 
 

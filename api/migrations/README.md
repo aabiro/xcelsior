@@ -98,7 +98,14 @@ since spent on other content. The companion anticipated this and instructs
 the implementer to inspect the real head and renumber (§14, §22.10). This
 table is that renumbering, recorded once so no future work guesses.
 
-**Repository head: `197_token_ledger_usage_estimated.py`.**
+**Repository head: `199_wallet_suspension_reason.py`.**
+
+199 records why a wallet was suspended (`wallets.suspension_reason`:
+`low_balance`, `admin`, or `fraud`). A deposit used to reactivate every
+suspended wallet, including one an admin had held. Existing rows have no
+reason and count as low balance only while the balance is at or below zero.
+One idempotent column and a check constraint. It follows 197. Runtime floor
+199: a deposit reads the reason.
 
 197 records when a streamed chat's token count was estimated.
 `serverless_token_ledger.usage_estimated` is false when the count is the
