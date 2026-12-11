@@ -1930,6 +1930,32 @@ export interface components {
             response_format?: {
                 [key: string]: unknown;
             } | null;
+            /** Tool Choice */
+            tool_choice?: string | {
+                [key: string]: unknown;
+            } | null;
+            /** Parallel Tool Calls */
+            parallel_tool_calls?: boolean | null;
+            /** Seed */
+            seed?: number | null;
+            /** Presence Penalty */
+            presence_penalty?: number | null;
+            /** Frequency Penalty */
+            frequency_penalty?: number | null;
+            /** Logprobs */
+            logprobs?: boolean | null;
+            /** Top Logprobs */
+            top_logprobs?: number | null;
+            /** Logit Bias */
+            logit_bias?: {
+                [key: string]: number;
+            } | null;
+            /** N */
+            n?: number | null;
+            /** User */
+            user?: string | null;
+            /** Max Completion Tokens */
+            max_completion_tokens?: number | null;
         } & {
             [key: string]: unknown;
         };

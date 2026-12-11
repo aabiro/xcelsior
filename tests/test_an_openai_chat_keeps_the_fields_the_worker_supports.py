@@ -1,7 +1,9 @@
 """An OpenAI chat keeps the fields the worker supports.
 
-stop, tools, top_p, and response_format are sent upstream. A field the
-worker is not given is refused, rather than dropped.
+stop, tools, top_p, response_format and the other standard OpenAI fields are
+sent upstream. max_completion_tokens becomes max_tokens, and user is never
+sent to the host. A field the worker is not given is refused, rather than
+dropped.
 """
 
 from __future__ import annotations
@@ -75,10 +77,46 @@ def test_supported_chat_fields_are_forwarded_and_unknown_fields_are_refused(fake
     assert sent["tools"][0]["function"]["name"] == "ping"
     assert sent["response_format"] == {"type": "text"}
 
-    refused = client.post(
+    before = len(_VLLMHandler.requests_log)
+    common = client.post(
+        url,
+        headers=headers,
+        json={
+            "model": "Qwen/Qwen3-8B",
+            "messages": messages,
+            "tools": [{"type": "function", "function": {"name": "ping"}}],
+            "tool_choice": "auto",
+            "parallel_tool_calls": False,
+            "seed": 7,
+            "presence_penalty": 0.1,
+            "frequency_penalty": 0.2,
+            "n": 1,
+            "user": "end-user-42",
+            "max_completion_tokens": 64,
+        },
+    )
+    assert common.status_code == 200, common.text[:300]
+    sent = _VLLMHandler.requests_log[before]["body"]
+    assert sent["tool_choice"] == "auto"
+    assert sent["parallel_tool_calls"] is False
+    assert sent["seed"] == 7
+    assert sent["presence_penalty"] == 0.1
+    assert sent["frequency_penalty"] == 0.2
+    assert sent["max_tokens"] == 64
+    assert "max_completion_tokens" not in sent
+    assert "user" not in sent
+
+    more_than_one = client.post(
         url,
         headers=headers,
         json={"model": "Qwen/Qwen3-8B", "messages": messages, "n": 2},
     )
+    assert more_than_one.status_code == 422, more_than_one.text[:300]
+    refused = client.post(
+        url,
+        headers=headers,
+        json={"model": "Qwen/Qwen3-8B", "messages": messages, "frobnicate": True},
+    )
     assert refused.status_code == 400, refused.text[:300]
+    assert "frobnicate" in refused.text
     client.delete(f"/api/v2/serverless/endpoints/{endpoint_id}", headers=headers)
