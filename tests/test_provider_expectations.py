@@ -57,7 +57,7 @@ def test_key_penalties_match_engine_and_are_negative():
 
 
 def test_weekly_goals_are_ordered_and_recommended_is_present():
-    hours = [g["hours_per_week"] for g in pe.WEEKLY_UPTIME_GOALS]
+    hours = [g["hours_per_week"] for g in pe.weekly_uptime_goals()]
     assert hours == sorted(hours)  # ascending: casual -> pro
     assert pe.MINIMUM_WEEKLY_HOURS == hours[0]
     assert pe.RECOMMENDED_WEEKLY_HOURS in hours
@@ -107,6 +107,12 @@ def test_copy_follows_a_change_to_the_base_cut(monkeypatch):
     body = pe.provider_welcome_email_text("Dana")
     assert "keep 88% of what renters pay" in body
     assert "85%" not in body
+    rows = {row["tier"]: row for row in pe.ladder_table()}
+    goals = {goal["key"]: goal["unlocks"] for goal in pe.weekly_uptime_goals()}
+    assert f"veteran keeps {rows['veteran']['keep_pct']:g}%" in goals["reliable"]
+    assert "87%" not in goals["reliable"]
+    top = max(rows["elite"]["keep_pct"], rows["zenith"]["keep_pct"])
+    assert f"keep {top:g}%" in goals["pro"]
 
 
 def test_no_copy_promises_what_the_code_does_not_do():
@@ -115,7 +121,7 @@ def test_no_copy_promises_what_the_code_does_not_do():
         [
             pe.provider_welcome_email_text("Dana"),
             *pe.provider_welcome_notification(),
-            *(g["unlocks"] for g in pe.WEEKLY_UPTIME_GOALS),
+            *(g["unlocks"] for g in pe.weekly_uptime_goals()),
         ]
     ).lower()
     for claim in ("gold host", "diamond", "platinum", "premium", "92%", "smaller cut"):
