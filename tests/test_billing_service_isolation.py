@@ -327,7 +327,11 @@ def test_suspension_sweep_rechecks_funding_after_its_snapshot(restricted_logins,
     billing.deposit(owner, 100)
     with running_instance(owner=owner, cost_per_hour=3.6, age_sec=120) as native:
         with _get_pg_pool().connection() as conn:
-            conn.execute("UPDATE wallets SET status='suspended' WHERE customer_id=%s", (owner,))
+            conn.execute(
+                "UPDATE wallets SET status='suspended', suspension_reason='low_balance' "
+                "WHERE customer_id=%s",
+                (owner,),
+            )
         original = billing.stop_instance
         outcomes = []
 

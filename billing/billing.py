@@ -1991,6 +1991,9 @@ class BillingEngine:
                     idempotency_key or "",
                 ),
             )
+            self._reactivate_after_credit(
+                conn, customer_id, balance_before_micros=int(wallet.get("balance_micros") or 0)
+            )
 
         log.info(
             "%s %s +$%.2f CAD balance=$%.2f", tx_type.upper(), customer_id, amount_cad, new_balance
@@ -2098,7 +2101,9 @@ class BillingEngine:
                 try:
                     with self._conn() as conn:
                         conn.execute(
-                            "UPDATE wallets SET status = 'suspended', updated_at = %s WHERE customer_id = %s",
+                            "UPDATE wallets SET status = 'suspended', "
+                            "suspension_reason = COALESCE(suspension_reason, 'low_balance'), "
+                            "updated_at = %s WHERE customer_id = %s",
                             (now, customer_id),
                         )
                     from db import NotificationStore
@@ -2184,7 +2189,9 @@ class BillingEngine:
                     try:
                         with self._conn() as conn2:
                             conn2.execute(
-                                "UPDATE wallets SET status = 'suspended', updated_at = %s "
+                                "UPDATE wallets SET status = 'suspended', "
+                                "suspension_reason = COALESCE(suspension_reason, 'low_balance'), "
+                                "updated_at = %s "
                                 "WHERE customer_id = %s AND balance_micros <= 0",
                                 (time.time(), customer_id),
                             )
@@ -2248,7 +2255,9 @@ class BillingEngine:
             try:
                 with self._conn() as conn:
                     conn.execute(
-                        "UPDATE wallets SET status = 'suspended', updated_at = %s "
+                        "UPDATE wallets SET status = 'suspended', "
+                        "suspension_reason = COALESCE(suspension_reason, 'low_balance'), "
+                        "updated_at = %s "
                         "WHERE customer_id = %s AND balance_micros <= 0",
                         (time.time(), customer_id),
                     )
@@ -2306,7 +2315,9 @@ class BillingEngine:
                     conn.execute(
                         "UPDATE wallets SET balance_micros=0,"
                         "total_spent_micros=total_spent_micros+%s,grace_until=0,"
-                        "updated_at=%s,status='suspended' WHERE customer_id=%s",
+                        "updated_at=%s,status='suspended',"
+                        "suspension_reason=COALESCE(suspension_reason, 'low_balance') "
+                        "WHERE customer_id=%s",
                         (collected, now, customer_id),
                     )
                     conn.execute(
@@ -2324,7 +2335,9 @@ class BillingEngine:
                     )
                 else:
                     conn.execute(
-                        "UPDATE wallets SET status='suspended',updated_at=%s WHERE customer_id=%s",
+                        "UPDATE wallets SET status='suspended',"
+                        "suspension_reason=COALESCE(suspension_reason, 'low_balance'),"
+                        "updated_at=%s WHERE customer_id=%s",
                         (now, customer_id),
                     )
             if amount_micros > 0:
@@ -3133,17 +3146,53 @@ class BillingEngine:
 
     # ── Wallet Lifecycle ──────────────────────────────────────────────
 
+    def _reactivate_after_credit(
+        self, conn, customer_id: str, *, balance_before_micros: int
+    ) -> bool:
+        """Bring a low-balance suspension back once the balance is above zero.
+
+        A fraud or admin hold stays suspended. A row suspended before the
+        reason was recorded counts as low balance only when it was at or
+        below zero before this credit.
+        """
+        row = conn.execute(
+            """UPDATE wallets
+                  SET status = 'active', suspension_reason = NULL,
+                      grace_until = 0, updated_at = %s
+                WHERE customer_id = %s
+                  AND status = 'suspended'
+                  AND balance_micros > 0
+                  AND (
+                        suspension_reason = 'low_balance'
+                        OR (suspension_reason IS NULL AND %s <= 0)
+                  )
+                RETURNING customer_id""",
+            (time.time(), customer_id, int(balance_before_micros)),
+        ).fetchone()
+        if row:
+            log.info("WALLET %s reactivated", customer_id)
+        return row is not None
+
     def reactivate_wallet(self, customer_id: str) -> dict:
-        """Reactivate a suspended wallet (after successful deposit)."""
+        """Reactivate a wallet suspended for low balance, after a deposit."""
         with self._conn() as conn:
-            conn.execute(
-                """UPDATE wallets
-                   SET status = 'active', grace_until = 0, updated_at = %s
-                   WHERE customer_id = %s AND status = 'suspended'""",
-                (time.time(), customer_id),
+            wallet = conn.execute(
+                "SELECT balance_micros, status FROM wallets WHERE customer_id = %s FOR UPDATE",
+                (customer_id,),
+            ).fetchone()
+            if not wallet:
+                return {"customer_id": customer_id, "status": "active"}
+            if wallet["status"] != "suspended":
+                return {"customer_id": customer_id, "status": wallet["status"]}
+            reactivated = self._reactivate_after_credit(
+                conn,
+                customer_id,
+                balance_before_micros=int(wallet["balance_micros"] or 0),
             )
-        log.info("WALLET %s reactivated", customer_id)
-        return {"customer_id": customer_id, "status": "active"}
+        return {
+            "customer_id": customer_id,
+            "status": "active" if reactivated else "suspended",
+        }
 
     def configure_auto_topup(
         self,
