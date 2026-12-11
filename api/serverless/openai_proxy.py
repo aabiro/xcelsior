@@ -212,12 +212,15 @@ def proxy_request(
     hdrs = {"Content-Type": "application/json"}
     if headers:
         hdrs.update({k: v for k, v in headers.items() if k.lower() != "host"})
+    from serverless.repo import ServerlessRepo
+
     try:
-        with httpx.Client(timeout=timeout_sec) as client:
-            if method.upper() == "GET":
-                resp = client.get(url, headers=hdrs)
-            else:
-                resp = client.post(url, json=json_body or {}, headers=hdrs)
+        with ServerlessRepo().proxied_request(str(worker_row.get("worker_id") or "")):
+            with httpx.Client(timeout=timeout_sec) as client:
+                if method.upper() == "GET":
+                    resp = client.get(url, headers=hdrs)
+                else:
+                    resp = client.post(url, json=json_body or {}, headers=hdrs)
         return resp
     except httpx.TimeoutException as e:
         raise OpenAIProxyError(504, "upstream_timeout", str(e)) from e
@@ -237,22 +240,25 @@ async def async_proxy_stream_lines(
     capability_gate(route, endpoint, json_body)
     url = build_upstream_url(worker_row, endpoint, route)
     timeout = httpx.Timeout(timeout_sec, connect=10.0)
-    async with httpx.AsyncClient(timeout=timeout) as client:
-        async with client.stream(
-            "POST",
-            url,
-            json=json_body or {},
-            headers={"Content-Type": "application/json"},
-        ) as resp:
-            if resp.status_code >= 400:
-                body = (await resp.aread())[:500].decode("utf-8", errors="replace")
-                raise OpenAIProxyError(
-                    resp.status_code,
-                    "upstream_http_error",
-                    body or f"Upstream returned {resp.status_code}",
-                )
-            async for line in resp.aiter_lines():
-                yield line
+    from serverless.repo import ServerlessRepo
+
+    with ServerlessRepo().proxied_request(str(worker_row.get("worker_id") or "")):
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            async with client.stream(
+                "POST",
+                url,
+                json=json_body or {},
+                headers={"Content-Type": "application/json"},
+            ) as resp:
+                if resp.status_code >= 400:
+                    body = (await resp.aread())[:500].decode("utf-8", errors="replace")
+                    raise OpenAIProxyError(
+                        resp.status_code,
+                        "upstream_http_error",
+                        body or f"Upstream returned {resp.status_code}",
+                    )
+                async for line in resp.aiter_lines():
+                    yield line
 
 
 def endpoint_accrues_tokens(endpoint: dict | None) -> bool:
@@ -482,11 +488,14 @@ async def async_proxy_request(
     hdrs = {"Content-Type": "application/json"}
     if headers:
         hdrs.update({k: v for k, v in headers.items() if k.lower() != "host"})
+    from serverless.repo import ServerlessRepo
+
     try:
-        async with httpx.AsyncClient(timeout=timeout_sec) as client:
-            if method.upper() == "GET":
-                return await client.get(url, headers=hdrs)
-            return await client.post(url, json=json_body or {}, headers=hdrs)
+        with ServerlessRepo().proxied_request(str(worker_row.get("worker_id") or "")):
+            async with httpx.AsyncClient(timeout=timeout_sec) as client:
+                if method.upper() == "GET":
+                    return await client.get(url, headers=hdrs)
+                return await client.post(url, json=json_body or {}, headers=hdrs)
     except httpx.TimeoutException as e:
         raise OpenAIProxyError(504, "upstream_timeout", str(e)) from e
     except httpx.HTTPError as e:
