@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import time
@@ -47,9 +48,12 @@ from serverless.openai_proxy import (
     OpenAIProxyError,
     accrue_proxy_token_usage,
     async_proxy_stream_lines,
+    content_events_in_line,
     extract_usage_from_response,
     extract_usage_from_stream_line,
     proxy_chat_completions,
+    stream_line_for_client,
+    upstream_stream_body,
     proxy_request,
     worker_base_url,
 )
@@ -203,6 +207,7 @@ class ChatCompletionRequest(BaseModel):
     max_tokens: int = Field(512, ge=1, le=32768)
     temperature: float = Field(1.0, ge=0.0, le=2.0)
     stream: bool = False
+    stream_options: dict[str, Any] | None = None
 
 
 class ApiKeyCreateRequest(BaseModel):
@@ -1827,7 +1832,7 @@ async def api_serverless_openai_chat(
             },
         )
 
-    payload = body.model_dump()
+    payload = body.model_dump(exclude_none=True)
     idem = (request.headers.get("idempotency-key") or "").strip() or None
     # DA§7.6: legacy prompt-only rows cannot establish full execution context,
     # even for an exact prompt match. Infer and meter normally until cache v2
@@ -1842,46 +1847,88 @@ async def api_serverless_openai_chat(
 
                 async def _stream():
                     last_usage: dict[str, int] | None = None
+                    content_events = 0
                     t0 = time.perf_counter()
                     ttft_ms = 0
-                    try:
-                        async for line in async_proxy_stream_lines(
+                    upstream, client_wants_usage = upstream_stream_body(payload)
+
+                    async def _lines_until_disconnect():
+                        """Stop when the client leaves, even mid-read of the next chunk."""
+                        agen = async_proxy_stream_lines(
                             worker_row,
                             ep,
                             "chat/completions",
-                            json_body={**payload, "stream": True},
+                            json_body=upstream,
                             timeout_sec=timeout,
-                        ):
+                        ).__aiter__()
+
+                        async def _next_line() -> str:
+                            return await agen.__anext__()
+
+                        while True:
                             if await request.is_disconnected():
                                 return
-                            if line:
-                                if (
-                                    ttft_ms == 0
-                                    and line.strip().startswith("data:")
-                                    and "[DONE]" not in line
-                                ):
-                                    ttft_ms = int((time.perf_counter() - t0) * 1000)
-                                parsed = extract_usage_from_stream_line(line)
-                                if parsed:
-                                    last_usage = parsed
-                                yield (line + "\n").encode("utf-8")
-                        yield b"data: [DONE]\n\n"
-                        if last_usage:
-                            latency_ms = int((time.perf_counter() - t0) * 1000)
-                            accrue_proxy_token_usage(
-                                _repo(),
-                                ep,
-                                last_usage,
-                                idempotency_key=stream_idem,
-                                ttft_ms=ttft_ms or latency_ms,
-                                latency_ms=latency_ms,
+                            nxt = asyncio.create_task(_next_line())
+                            while not nxt.done():
+                                if await request.is_disconnected():
+                                    nxt.cancel()
+                                    return
+                                await asyncio.wait({nxt}, timeout=0.05)
+                            try:
+                                yield nxt.result()
+                            except StopAsyncIteration:
+                                return
+
+                    try:
+                        async for line in _lines_until_disconnect():
+                            if not line:
+                                continue
+                            if (
+                                ttft_ms == 0
+                                and line.strip().startswith("data:")
+                                and "[DONE]" not in line
+                            ):
+                                ttft_ms = int((time.perf_counter() - t0) * 1000)
+                            parsed = extract_usage_from_stream_line(line)
+                            if parsed:
+                                last_usage = parsed
+                            content_events += content_events_in_line(line)
+                            forwarded = stream_line_for_client(
+                                line, include_usage=client_wants_usage
                             )
+                            if forwarded:
+                                yield (forwarded + "\n").encode("utf-8")
+                        yield b"data: [DONE]\n\n"
                     except OpenAIProxyError as e:
                         err = format_error_chunk(e.code, e.message)
                         yield err.encode("utf-8")
                     except Exception as e:
                         err = format_error_chunk("stream_error", str(e))
                         yield err.encode("utf-8")
+                    finally:
+                        # A client that leaves mid-stream never delivers the
+                        # usage chunk. Charge the content events already sent,
+                        # and say the count was estimated.
+                        usage = last_usage
+                        estimated = False
+                        if not usage and content_events:
+                            usage = {
+                                "input_tokens": 0,
+                                "output_tokens": content_events,
+                                "cached_tokens": 0,
+                            }
+                            estimated = True
+                        if usage:
+                            latency_ms = int((time.perf_counter() - t0) * 1000)
+                            accrue_proxy_token_usage(
+                                _repo(),
+                                ep,
+                                usage,
+                                idempotency_key=stream_idem,
+                                ttft_ms=ttft_ms or latency_ms,
+                                latency_ms=latency_ms,
+                                usage_estimated=estimated,
+                            )
 
                 return StreamingResponse(
                     _stream(),

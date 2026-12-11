@@ -263,6 +263,63 @@ def endpoint_accrues_tokens(endpoint: dict | None) -> bool:
     return task in ("chat", "embed", "rerank")
 
 
+def upstream_stream_body(payload: dict) -> tuple[dict, bool]:
+    """The body sent upstream, and whether the client asked to see usage.
+
+    Upstream is always asked for a usage chunk. The client receives that chunk
+    only when its own ``stream_options.include_usage`` was true.
+    """
+    body = {key: value for key, value in payload.items() if value is not None}
+    options = body.get("stream_options") or {}
+    if not isinstance(options, dict):
+        options = {}
+    asked = bool(options.get("include_usage"))
+    body["stream_options"] = {**options, "include_usage": True}
+    body["stream"] = True
+    return body, asked
+
+
+def content_events_in_line(line: str) -> int:
+    """How many content deltas this SSE line carries. A usage-only line is zero."""
+    raw = (line or "").strip()
+    if not raw.startswith("data:"):
+        return 0
+    payload = raw[5:].strip()
+    if not payload or payload == "[DONE]":
+        return 0
+    try:
+        data = json.loads(payload)
+    except json.JSONDecodeError:
+        return 0
+    count = 0
+    for choice in data.get("choices") or []:
+        if isinstance(choice, dict) and (choice.get("delta") or {}).get("content"):
+            count += 1
+    return count
+
+
+def stream_line_for_client(line: str, *, include_usage: bool) -> str | None:
+    """The line to forward, or None when the client should not see it."""
+    raw = (line or "").strip()
+    if raw in {"data: [DONE]", "data:[DONE]"}:
+        return None
+    usage = extract_usage_from_stream_line(line)
+    if usage is None or include_usage:
+        return line
+    if not raw.startswith("data:"):
+        return None
+    try:
+        data = json.loads(raw[5:].strip())
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    data.pop("usage", None)
+    if content_events_in_line("data: " + json.dumps(data)) == 0:
+        return None
+    return "data: " + json.dumps(data, separators=(",", ":"))
+
+
 def extract_usage_from_stream_line(line: str) -> dict[str, int] | None:
     """Parse usage from one OpenAI SSE ``data:`` line (final chunk carries usage)."""
     raw = (line or "").strip()
@@ -320,6 +377,7 @@ def accrue_proxy_token_usage(
     idempotency_key: str | None = None,
     ttft_ms: int = 0,
     latency_ms: int = 0,
+    usage_estimated: bool = False,
 ) -> dict[str, Any]:
     """Record token cost from a synchronous OpenAI proxy response (parallel meter)."""
     from serverless.metering import token_cost_metadata
@@ -356,6 +414,8 @@ def accrue_proxy_token_usage(
         model_ref=str(endpoint.get("model_ref") or ""),
         cached_tokens=int(usage.get("cached_tokens") or 0),
     )
+    # The cost function has no estimated flag. The ledger row records it.
+    meta["usage_estimated"] = bool(usage_estimated)
     cost = float(meta.get("total_token_cost_cad") or 0.0)
     if cost <= 0:
         return {"accrued": False, "reason": "zero_cost", "metadata": meta}

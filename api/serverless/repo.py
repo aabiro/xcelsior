@@ -1327,7 +1327,7 @@ class ServerlessRepo:
                 f"""
                 SELECT ledger_id, endpoint_id, idempotency_key,
                        input_tokens, output_tokens, cached_tokens,
-                       ttft_ms, latency_ms,
+                       ttft_ms, latency_ms, usage_estimated,
                        cost_micros::double precision / 1000000.0 AS cost_cad, created_at
                   FROM serverless_token_ledger
                  WHERE {' AND '.join(clauses)}
@@ -1360,8 +1360,8 @@ class ServerlessRepo:
                 INSERT INTO serverless_token_ledger
                     (ledger_id, endpoint_id, idempotency_key,
                      input_tokens, output_tokens, cached_tokens,
-                     ttft_ms, latency_ms, cost_micros, created_at)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                     ttft_ms, latency_ms, cost_micros, usage_estimated, created_at)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 ON CONFLICT (endpoint_id, idempotency_key) DO NOTHING
                 """,
                 (
@@ -1374,6 +1374,7 @@ class ServerlessRepo:
                     max(0, int(ttft_ms or meta.get("ttft_ms") or 0)),
                     max(0, int(latency_ms or meta.get("latency_ms") or 0)),
                     round(float(meta.get("total_token_cost_cad") or 0.0) * 1_000_000),
+                    bool(meta.get("usage_estimated")),
                     now,
                 ),
             )
