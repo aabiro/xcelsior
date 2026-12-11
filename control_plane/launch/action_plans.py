@@ -277,6 +277,28 @@ def mark_consumed(
     return plan
 
 
+def claim_approved_plan(conn: Connection, plan_id: str) -> dict[str, Any] | None:
+    """Move one approved, unexpired plan to executing. None when this caller lost.
+
+    One statement, so two executes cannot both observe ``approved`` and both
+    run. An expired plan does not match and is not claimed.
+    """
+    cur = conn.execute(
+        """
+        UPDATE action_plans
+           SET status = 'executing',
+               consumed_at = clock_timestamp(),
+               version = version + 1
+         WHERE plan_id = %s
+           AND status = 'approved'
+           AND expires_at > clock_timestamp()
+        RETURNING *
+        """,
+        (plan_id,),
+    )
+    return _row_to_dict(cur)
+
+
 def mark_executing(conn: Connection, plan_id: str) -> dict[str, Any]:
     """Claim an approved plan for one executor."""
     cur = conn.execute(
