@@ -264,7 +264,45 @@ export async function checkVersions(onItem?: (v: VersionCheck) => void): Promise
 
 // ── 2. Full GPU detection ───────────────────────────────────────────
 
-export async function detectGpuFull(): Promise<GpuInfo | null> {
+/** One GPU on this machine, as the host picks which to rent out. */
+export interface HostGpu {
+    index: number;
+    uuid: string;
+    name: string;
+    total_vram_gb: number;
+}
+
+export const GPU_UUID = /^GPU-[A-Za-z0-9-]{1,100}$/;
+
+/** Every GPU `nvidia-smi` lists, in its order. Empty when none can be read. */
+export function parseHostGpus(out: string | null): HostGpu[] {
+    if (!out) return [];
+    const gpus: HostGpu[] = [];
+    for (const line of out.split("\n")) {
+        const parts = line.split(",").map((s) => s.trim());
+        if (parts.length < 4) continue;
+        const index = Number(parts[0]);
+        const memory = parseFloat(parts[3]);
+        if (!Number.isInteger(index) || !GPU_UUID.test(parts[1]) || !parts[2]) continue;
+        gpus.push({
+            index,
+            uuid: parts[1],
+            name: parts[2],
+            total_vram_gb: Number.isFinite(memory) ? Math.round(memory / 1024 * 10) / 10 : 0,
+        });
+    }
+    return gpus;
+}
+
+export async function detectHostGpus(): Promise<HostGpu[]> {
+    return parseHostGpus(await run("nvidia-smi", [
+        "--query-gpu=index,uuid,name,memory.total",
+        "--format=csv,noheader,nounits",
+    ]));
+}
+
+/** Full detection of one GPU: the one with `uuid`, or the first one. */
+export async function detectGpuFull(uuid?: string): Promise<GpuInfo | null> {
     const fields = [
         "name", "memory.total", "memory.free",
         "serial", "uuid", "pci.bus_id",
@@ -274,6 +312,7 @@ export async function detectGpuFull(): Promise<GpuInfo | null> {
     const out = await run("nvidia-smi", [
         `--query-gpu=${fields}`,
         "--format=csv,noheader,nounits",
+        ...(uuid && GPU_UUID.test(uuid) ? [`--id=${uuid}`] : []),
     ]);
 
     if (!out) return null;
@@ -296,7 +335,7 @@ export async function detectGpuFull(): Promise<GpuInfo | null> {
 // ── 3. Compute benchmark (FP16 matmul + PCIe + thermal) ─────────────
 
 const BENCHMARK_SCRIPT = `
-import time, json, subprocess
+import os, time, json, subprocess
 
 report = {}
 try:
@@ -374,7 +413,8 @@ try:
             try:
                 tsmi = subprocess.run(
                     ["nvidia-smi", "--query-gpu=temperature.gpu",
-                     "--format=csv,noheader,nounits", "--id=0"],
+                     "--format=csv,noheader,nounits",
+                     "--id=" + (os.environ.get("CUDA_VISIBLE_DEVICES") or "0")],
                     capture_output=True, text=True, timeout=5,
                 )
                 if tsmi.returncode == 0:
@@ -452,6 +492,7 @@ export function parseBenchmarkOutput(stdout: string, stderr = ""): BenchmarkResu
  */
 export async function runComputeBenchmark(
     onPhase?: (msg: string) => void,
+    gpuUuid?: string,
 ): Promise<BenchmarkResult | null> {
     const { spawn } = await import("node:child_process");
     return new Promise<BenchmarkResult>((resolve) => {
@@ -463,7 +504,11 @@ export async function runComputeBenchmark(
 
         let child;
         try {
-            child = spawn("python3", ["-c", BENCHMARK_SCRIPT], { timeout: 300_000 });
+            // CUDA sees only the GPU being rented out; nvidia-smi reads the same one.
+            const env = gpuUuid && GPU_UUID.test(gpuUuid)
+                ? { ...process.env, CUDA_VISIBLE_DEVICES: gpuUuid }
+                : process.env;
+            child = spawn("python3", ["-c", BENCHMARK_SCRIPT], { timeout: 300_000, env });
         } catch (err) {
             finish(emptyBenchmark(err instanceof Error ? err.message : String(err)));
             return;
@@ -843,13 +888,19 @@ export function buildWorkerEnvContent(params: {
     apiToken?: string;
     oauthClientId?: string;
     oauthClientSecret?: string;
+    /** The GPUs to rent out, on a machine with more than one. Empty rents out all. */
+    gpuUuids?: string[];
 }): string {
     // This file is read by systemd and the shared shell installer. Only scalar
     // configuration values are accepted; none may become shell expressions.
-    for (const [name, value] of Object.entries(params)) {
+    const { gpuUuids = [], ...scalars } = params;
+    for (const [name, value] of Object.entries(scalars)) {
         if (value && !/^[A-Za-z0-9_./:@%+=-]+$/.test(value)) {
             throw new Error(`Unsupported characters in worker configuration: ${name}`);
         }
+    }
+    for (const uuid of gpuUuids) {
+        if (!GPU_UUID.test(uuid)) throw new Error("Unsupported characters in worker configuration: gpuUuids");
     }
     const envLines = [
         `XCELSIOR_HOST_ID=${params.hostId}`,
@@ -859,6 +910,10 @@ export function buildWorkerEnvContent(params: {
         // Interactive instances use hardened runc; skip gVisor auto-install on first boot.
         "XCELSIOR_PREFER_GVISOR=false",
     ];
+    if (gpuUuids.length > 0) {
+        // The worker reports, benchmarks and rents out only these; the rest stay the host's.
+        envLines.push(`XCELSIOR_GPU_UUIDS=${gpuUuids.join(",")}`);
+    }
     if (params.oauthClientId && params.oauthClientSecret) {
         envLines.push(`XCELSIOR_OAUTH_CLIENT_ID=${params.oauthClientId}`);
         envLines.push(`XCELSIOR_OAUTH_CLIENT_SECRET=${params.oauthClientSecret}`);
@@ -943,6 +998,7 @@ export async function installWorkerAgent(
     hostIp: string,
     oauthClientId?: string,
     oauthClientSecret?: string,
+    gpuUuids: string[] = [],
 ): Promise<WorkerInstallResult> {
     const { homedir, userInfo } = await import("node:os");
     const { join } = await import("node:path");
@@ -979,6 +1035,7 @@ export async function installWorkerAgent(
             hostId, apiUrl, hostIp, hostSshUser,
             // Don't leave an expiring sign-in token to mask renewal failures.
             apiToken: oauthClientId ? undefined : apiToken, oauthClientId, oauthClientSecret,
+            gpuUuids,
         }));
         // Source the bundled installer with structured arguments. It verifies
         // every signed worker module, installs Python dependencies into a venv,

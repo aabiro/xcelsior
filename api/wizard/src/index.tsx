@@ -101,6 +101,8 @@ export function App() {
     gpuListings,
     gpuOptions,
     imageOptions,
+    hostGpuSelectOptions,
+    hostGpuAlsoSelectOptions,
     instanceInfo,
     validationError,
     confirmError,
@@ -440,7 +442,11 @@ export function App() {
         <Box flexDirection="column" marginTop={1} width={64}>
           {step.type === "select" && step.options && (
             <SelectStep
-              options={step.id === "gpu-pick" ? gpuOptions : step.id === "image-pick" ? imageOptions : step.options}
+              options={step.id === "gpu-pick" ? gpuOptions
+                : step.id === "image-pick" ? imageOptions
+                : step.id === "host-gpu" ? hostGpuSelectOptions
+                : step.id === "host-gpu-also" ? hostGpuAlsoSelectOptions
+                : step.options}
               onSelect={(v) => submitAnswer(v)}
             />
           )}

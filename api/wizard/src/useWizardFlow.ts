@@ -2,7 +2,7 @@
 // Manages step progression, answer collection, auto-checks, device auth,
 // marketplace browsing, payment gating, instance launch, and AI escape hatch.
 
-import { useState, useCallback, useRef, useEffect } from "react";
+import { useState, useCallback, useRef, useEffect, useMemo } from "react";
 import * as path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
@@ -28,7 +28,11 @@ import {
 import { checkDocker, type CheckResult } from "./checks.js";
 import { checkGpuBasic } from "./gpu-detect.js";
 import {
-    checkVersions, detectGpuFull, runComputeBenchmark,
+    HOST_GPUS_ANSWER, hostGpuAlsoOptions, hostGpuOptions, hostGpuPrompt,
+    offeredGpuUuids, pickedHostGpu, storedHostGpus,
+} from "./host-gpus.js";
+import {
+    checkVersions, detectGpuFull, detectHostGpus, runComputeBenchmark,
     runNetworkBenchmark, buildVerificationReport,
     benchmarkUnavailableResults, buildLocalVerificationResults,
     CHECK_REMEDIATION, THERMAL_UNREAD_DETAIL, VERIFICATION_THRESHOLDS,
@@ -121,6 +125,9 @@ export interface UseWizardFlowReturn {
     gpuOptions: { label: string; value: string }[];
     /** Dynamic select options for image-pick */
     imageOptions: { label: string; value: string }[];
+    /** Dynamic select options for host-gpu and host-gpu-also (machines with 2+ GPUs) */
+    hostGpuSelectOptions: { label: string; value: string }[];
+    hostGpuAlsoSelectOptions: { label: string; value: string }[];
     /** Launched instance info */
     instanceInfo: InstanceInfo | null;
     /** Validation error for current step */
@@ -439,6 +446,9 @@ export function useWizardFlow(): UseWizardFlowReturn {
     const [stepIndex, setStepIndex] = useState(initialStepIndex);
     const stepIndexRef = useRef(initialStepIndex);
     const [answers, setAnswers] = useState<Record<string, string | string[]>>(initialAnswers);
+    // The machine's GPUs, for the host-gpu and host-gpu-also choices.
+    const hostGpuSelectOptions = useMemo(() => hostGpuOptions(storedHostGpus(answers)), [answers]);
+    const hostGpuAlsoSelectOptions = useMemo(() => hostGpuAlsoOptions(answers), [answers]);
     const answersRef = useRef<Record<string, string | string[]>>(initialAnswers);
     const completedStepIdsRef = useRef<string[]>(initialCheckpoint?.completedStepIds ?? []);
     const [resumeInfo, setResumeInfo] = useState({
@@ -1242,10 +1252,24 @@ export function useWizardFlow(): UseWizardFlowReturn {
             case "api":
                 return checkApi(API_BASE_URL, currentAnswers["api-key"] as string || "");
             case "gpu": {
+                // Every GPU on the machine: with more than one, the host picks
+                // which one the worker uses (host-gpu) and whether to rent out
+                // the others (host-gpu-also).
+                const hostGpus = await checked(detectHostGpus());
+                const withGpus = { ...answersRef.current, [HOST_GPUS_ANSWER]: JSON.stringify(hostGpus) };
+                answersRef.current = withGpus;
+                setAnswers(withGpus);
                 // Full GPU detection — store result for provider flow
-                const gpuFull = await checked(detectGpuFull());
+                const gpuFull = await checked(detectGpuFull(pickedHostGpu(withGpus)?.uuid));
                 if (gpuFull) {
                     gpuInfoRef.current = gpuFull;
+                    if (hostGpus.length > 1) {
+                        return hostGpus.map((g) => ({
+                            name: `GPU ${g.index}`,
+                            ok: true,
+                            detail: `${g.name} · ${g.total_vram_gb} GB`,
+                        }));
+                    }
                     return [{
                         name: "GPU Detection",
                         ok: true,
@@ -1279,7 +1303,15 @@ export function useWizardFlow(): UseWizardFlowReturn {
                         "Failed — detailed GPU data unavailable (nvidia-smi query failed)",
                     );
                 }
-                const bench = await checked(runComputeBenchmark(streamPhase));
+                const picked = pickedHostGpu(currentAnswers);
+                if (picked && gpuInfoRef.current?.uuid !== picked.uuid) {
+                    const pickedFull = await checked(detectGpuFull(picked.uuid));
+                    if (pickedFull) gpuInfoRef.current = pickedFull;
+                }
+                const bench = await checked(runComputeBenchmark(
+                    streamPhase,
+                    storedHostGpus(currentAnswers).length > 1 ? picked?.uuid : undefined,
+                ));
                 if (!bench || bench.error) {
                     const errorDetail = bench?.error === "no_torch" ? "PyTorch not installed"
                         : bench?.error === "no_cuda" ? "CUDA not available"
@@ -1494,7 +1526,10 @@ export function useWizardFlow(): UseWizardFlowReturn {
                     const hostIp = answersWithWorkerAuth["_host_ip"] as string || "";
                     const oauthClientId = answersWithWorkerAuth["oauth-client-id"] as string | undefined;
                     const oauthClientSecret = answersWithWorkerAuth["oauth-client-secret"] as string | undefined;
-                    const result = await installWorkerAgent(API_BASE_URL, token, hostId, hostIp, oauthClientId, oauthClientSecret);
+                    const result = await installWorkerAgent(
+                        API_BASE_URL, token, hostId, hostIp, oauthClientId, oauthClientSecret,
+                        offeredGpuUuids(answersWithWorkerAuth),
+                    );
                     return [
                         { name: "Worker Agent", ok: result.installed, detail: result.detail },
                     ];
@@ -1752,6 +1787,12 @@ export function useWizardFlow(): UseWizardFlowReturn {
             if (nextStep.id === "gpu-pick") {
                 // Populate options from listings
                 setWizardState("excited");
+                return;
+            }
+
+            if (nextStep.id === "host-gpu") {
+                setWizardMessage(hostGpuPrompt(storedHostGpus(currentAnswers)));
+                setWizardState("idle");
                 return;
             }
 
@@ -2357,6 +2398,8 @@ export function useWizardFlow(): UseWizardFlowReturn {
         gpuListings,
         gpuOptions,
         imageOptions,
+        hostGpuSelectOptions,
+        hostGpuAlsoSelectOptions,
         instanceInfo,
         validationError,
         confirmError,

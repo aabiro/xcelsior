@@ -4,6 +4,8 @@
 // Each step has a type (select, auto-check, text, confirm, device-auth, auto-fetch, done)
 // and a condition function that decides if the step runs based on prior answers.
 
+import { hostGpuCount } from "./host-gpus.js";
+
 export type StepType =
     | "select"
     | "auto-check"
@@ -201,6 +203,15 @@ export const WIZARD_STEPS: WizardStep[] = [
         condition: (a) => a.mode === "provide" || a.mode === "both",
     },
 
+    // ── Step 5a: Provider — which GPU, on a machine with more than one ──
+    {
+        id: "host-gpu",
+        type: "select",
+        prompt: "We've detected more than one GPU. Which one do you want to use for the worker install?",
+        options: [], // the detected GPUs, filled in useWizardFlow
+        condition: (a) => (a.mode === "provide" || a.mode === "both") && hostGpuCount(a) > 1,
+    },
+
     // ── Step 5b: Provider — Version check ──────────────────────────────
     {
         id: "version-check",
@@ -315,6 +326,17 @@ export const WIZARD_STEPS: WizardStep[] = [
         prompt: "Your machine passed our checks. It goes live once verification finishes.",
         confirmLabel: "Continue",
         condition: (a) => a.mode === "provide" || a.mode === "both",
+    },
+
+    // ── Step 7d2: Provider — the other GPUs, on a machine with more than one ──
+    // Asked before the install, so the worker's first report already names
+    // every GPU it rents out and a later change does not read as a swapped card.
+    {
+        id: "host-gpu-also",
+        type: "select",
+        prompt: "Do you also want to rent out your other GPU?",
+        options: [], // names the other GPU(s), filled in useWizardFlow
+        condition: (a) => (a.mode === "provide" || a.mode === "both") && hostGpuCount(a) > 1,
     },
 
     // ── Step 7e: Provider — Worker agent install ───────────────────────

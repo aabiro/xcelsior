@@ -559,8 +559,8 @@ describe("getNextStep edge cases", () => {
 // ══════════════════════════════════════════════════════════════════════
 
 describe("step structure integrity", () => {
-    it("all 35 steps present", () => {
-        expect(WIZARD_STEPS).toHaveLength(35);
+    it("all 37 steps present", () => {
+        expect(WIZARD_STEPS).toHaveLength(37);
     });
 
     it("no duplicate step IDs", () => {
