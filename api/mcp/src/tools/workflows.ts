@@ -589,13 +589,16 @@ export function registerWorkflowTools(
         )) as Record<string, unknown>;
         const finished = data.finished === true;
         const failed = data.failed === true;
+        const notStarted = data.execution_status === "not_started";
         return jsonText({
           ...data,
-          note: finished
-            ? failed
-              ? "The pipeline stopped. Read each stage's failure_code — a 'skipped' stage did not fail, it never ran."
-              : "Every stage finished successfully."
-            : "Still running. Do not report any stage as done unless its state says succeeded.",
+          note: notStarted
+            ? "This pipeline has not started and cannot run yet."
+            : finished
+              ? failed
+                ? "The pipeline stopped. Read each stage's failure_code — a 'skipped' stage did not fail, it never ran."
+                : "Every stage finished successfully."
+              : "Still running. Do not report any stage as done unless its state says succeeded.",
         });
       } catch (e) {
         return jsonText({ error: formatApiError(e) });
