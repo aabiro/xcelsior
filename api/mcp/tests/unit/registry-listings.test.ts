@@ -2,14 +2,15 @@ import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 
 /**
- * Two official-registry listings describe one server.
+ * Two registry listings describe one server, under one name.
  *
  * `server.json` is `ca.xcelsior/gpu-cloud`, proven by a DNS record on
  * xcelsior.ca, so the listing is not tied to the monorepo root's README.
- * It also lists the npm package, whose `mcpName` points at it. The original
- * `io.github.aabiro/xcelsior` (`server.github.json`) is kept, remote only,
- * because the dashboard's VS Code install link names it as its gallery
- * identity.
+ * It also lists the npm package, whose `mcpName` points at it.
+ * `server.github.json` is the copy kept for the GitHub registry: remote
+ * only, and - since the `io.github.aabiro/xcelsior` twin was retired on
+ * 2026-12-10 - it carries the same canonical name. It must never name
+ * the retired twin again.
  *
  * They must not drift: same version as package.json (what the live server
  * reports), same remote, same title and description.
@@ -23,9 +24,9 @@ const dns = read("server.json");
 const github = read("server.github.json");
 
 describe("registry listings", () => {
-  it("name the DNS and GitHub namespaces", () => {
+  it("name the one canonical namespace in both listings", () => {
     expect(dns.name).toBe("ca.xcelsior/gpu-cloud");
-    expect(github.name).toBe("io.github.aabiro/xcelsior");
+    expect(github.name).toBe("ca.xcelsior/gpu-cloud");
   });
 
   it.each([
@@ -45,12 +46,22 @@ describe("registry listings", () => {
     const cli = JSON.parse(
       readFileSync(new URL("../../../mcp-cli/package.json", import.meta.url), "utf8"),
     ) as { name: string; mcpName: string };
+    // The DNS listing lists the package, and the package's mcpName names it.
+    expect(
+      (dns.packages ?? []).some(
+        (p: { identifier?: string }) => p.identifier === cli.name,
+      ),
+    ).toBe(true);
+    expect(cli.mcpName).toBe(dns.name);
+    // The GitHub copy is remote-only by design, so it lists no package.
+    expect(github.packages ?? []).toEqual([]);
+    // The registry refuses a package whose mcpName names another server:
+    // any listing that does list the package must be the one it names.
     for (const listing of [dns, github]) {
       const listsIt = (listing.packages ?? []).some(
         (p: { identifier?: string }) => p.identifier === cli.name,
       );
-      // The registry refuses a package whose mcpName names another server.
-      expect(listsIt).toBe(cli.mcpName === listing.name);
+      if (listsIt) expect(listing.name).toBe(cli.mcpName);
     }
   });
 });
