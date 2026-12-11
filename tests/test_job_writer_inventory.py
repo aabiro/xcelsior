@@ -31,7 +31,6 @@ _JOB_WRITER_ALLOWLIST: dict[str, str] = {
     "api/serverless/service.py": "serverless worker provisioning — distinct lifecycle; B3.1 binds these to fenced attempts",
     "workers/inference.py": "PEL inference job submission — request/response inference, not an interactive instance",
     "api/routes/inference.py": "inference API endpoints — request/response inference, not an interactive instance",
-    "core/ai_assistant.py": "AI assistant _tool_launch_job — a thin convenience wrapper over the REST launch surface",
     "core/cli.py": "local operator/dev CLI — not a network surface",
     "api/routes/control_plane_v1.py": (
         "POST /api/v1/hpc/jobs (blueprint 3.4): a Slurm batch job, not an "
