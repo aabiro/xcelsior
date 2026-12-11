@@ -184,7 +184,7 @@ class TestAutoTopupConfig:
             enabled=True,
             amount_cad=50.0,
             threshold_cad=10.0,
-            stripe_payment_method_id="pm_test123",
+            stripe_payment_method_id="pm_test1234",
         )
         assert result["auto_topup_enabled"] is True
 
