@@ -265,6 +265,17 @@ def main():
 
     register_task("wallet_hold_expiry", _wallet_hold_expiry, 60)
 
+    def _stripe_deposit_reconcile():
+        from stripe_connect import STRIPE_ENABLED, get_stripe_manager
+
+        if not STRIPE_ENABLED:
+            return
+        missing = get_stripe_manager().reconcile_uncredited_payment_intents()
+        if missing:
+            log.warning("stripe deposits missing for %d payment intent(s)", len(missing))
+
+    register_task("stripe_deposit_reconcile", _stripe_deposit_reconcile, 3600)
+
     # 1c. Expire past-deadline per-host agent tokens (blueprint §19.2).
     # Verification already refuses an expired credential; this keeps the
     # one-active-token index and operator views honest about what is live.
