@@ -3834,6 +3834,9 @@ CONTEXT: User has submitted jobs but has no hosts. They are primarily a renter.
 """
 
     # ── Provider wizard instructions ──────────────────────────────────
+    # Same major as MIN_NVIDIA_DRIVER_MAJOR in
+    # api/frontend/src/lib/host-setup-requirements.ts.
+    min_nvidia_driver_major = 550
     provider_wizard = f"""
 PROVIDER ONBOARDING WIZARD:
 When a user wants to provide GPUs, guide them step-by-step:
@@ -3875,7 +3878,7 @@ It will prompt for:
 After setup, the dashboard Hosts page shows the host's status, the rate renters
 pay and what the host earns; Earnings shows payouts. There is no `xcelsior` CLI.
 
-Requirements: Node.js >= 18, NVIDIA drivers >= 550, Docker >= 24.0,
+Requirements: Node.js >= 18, NVIDIA drivers >= {min_nvidia_driver_major}, Docker >= 24.0,
 NVIDIA Container Toolkit/runtime, Ubuntu 22.04+ or WSL2.
 
 **Option B: Manual Setup (no Node.js)**
@@ -3894,10 +3897,10 @@ Register host first at: Dashboard → Hosts → Register Host. Registration rema
 pending and unlisted until authoritative worker verification admits the host.
 
 Troubleshooting:
-- nvidia-smi not found → install a supported NVIDIA driver (550 or newer)
+- nvidia-smi not found → install a supported NVIDIA driver ({min_nvidia_driver_major} or newer)
 - Docker permission denied → `sudo usermod -aG docker $USER`
 - Can't connect → check firewall allows outbound HTTPS to {_BASE_DOMAIN}:443
-- Not picking up jobs → verify pricing via `xcelsior pricing compare`
+- Not picking up jobs → open the host in the dashboard and compare its rate with the published rate card
 """
 
     # ── Renter wizard instructions ────────────────────────────────────
