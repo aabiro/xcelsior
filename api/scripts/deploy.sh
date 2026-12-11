@@ -1067,9 +1067,18 @@ EOF
 
     sync_code_preserve_remote_files_host "$host"
 
+    # A failing rsync must not fall through. sync_code turns errexit off around
+    # this call, and a mirror host invokes it with `||`, which turns errexit
+    # off inside the function. Either way an unchecked failure used to delete
+    # the live tree and move a half-copied one into its place.
+    local rsync_rc=0
     rsync_to_host "$host" "$PROJECT_DIR/" "/opt/xcelsior_new/" \
         "${RSYNC_EXCLUDES[@]}" \
-        --delete
+        --delete || rsync_rc=$?
+    if [[ "$rsync_rc" -ne 0 ]]; then
+        warn "rsync copy to $host failed (exit $rsync_rc); the live tree was not replaced"
+        return "$rsync_rc"
+    fi
 
     sync_code_restore_preserved_files_host "$host"
 
@@ -1097,7 +1106,10 @@ sync_code_mirror_host() {
     local host="$1"
     open_ssh_mux_host "$host" 2>/dev/null || true
     require_release_disk_headroom "$host"
-    sync_code_rsync_host "$host" 0 || warn "Mirror sync failed: $host"
+    sync_code_rsync_host "$host" 0 || {
+        warn "Mirror sync failed: $host"
+        return 1
+    }
 }
 
 start_mirror_syncs() {
