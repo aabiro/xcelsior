@@ -59,7 +59,6 @@ export function Footer() {
                 {t("footer.tagline")}
               </p>
               <div className="site-footer-motto site-mono">
-                <span className="site-footer-motto-emoji" aria-hidden>🍁</span>
                 <span className="site-gradient-text">{t("footer.motto")}</span>
               </div>
             </div>
