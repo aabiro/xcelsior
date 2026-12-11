@@ -90,8 +90,12 @@ def booting(monkeypatch):
         }
         return None, {"endpoint_id": endpoint_id, "state": "booting", "workers": [row]}
 
+    async def wait_async(endpoint_id, ep, **_kw):
+        return wait(endpoint_id, ep, **_kw)
+
     monkeypatch.setattr(sls, "_warm_worker_row", lambda endpoint_id: None)
     monkeypatch.setattr(sls, "_wait_for_warm_worker", wait)
+    monkeypatch.setattr(sls, "_wait_for_warm_worker_async", wait_async)
     monkeypatch.setattr(sls._svc(), "warm_endpoint", lambda *a, **k: {}, raising=False)
     monkeypatch.setattr(sls, "_preflight_dashboard_test", lambda ep: None)
     return attempt
