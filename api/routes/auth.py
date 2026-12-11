@@ -3186,7 +3186,6 @@ def oauth_providers():
     }
 
 
-@router.post("/api/auth/oauth/{provider}", tags=["Auth"])
 def _social_email_is_verified(provider: str, profile: dict) -> bool | None:
     """Whether the provider asserted that the address belongs to this person.
 
@@ -3207,6 +3206,7 @@ def _social_email_is_verified(provider: str, profile: dict) -> bool | None:
     return True
 
 
+@router.post("/api/auth/oauth/{provider}", tags=["Auth"])
 def api_auth_oauth_initiate(provider: str, body: SocialOAuthInitBody | None = None):
     """Initiate OAuth flow — returns the provider's authorization URL.
 
