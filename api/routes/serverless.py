@@ -1471,8 +1471,11 @@ async def api_serverless_test_openai_chat(
                     ):
                         if await request.is_disconnected():
                             return
-                        if line:
-                            yield (line + "\n").encode("utf-8")
+                        if not line:
+                            continue
+                        if line.strip() in {"data: [DONE]", "data:[DONE]"}:
+                            continue
+                        yield (line.rstrip("\r\n") + "\n\n").encode("utf-8")
                     yield b"data: [DONE]\n\n"
                 except OpenAIProxyError as e:
                     yield format_error_chunk(e.code, e.message).encode("utf-8")
@@ -1929,7 +1932,7 @@ async def api_serverless_openai_chat(
                                 line, include_usage=client_wants_usage
                             )
                             if forwarded:
-                                yield (forwarded + "\n").encode("utf-8")
+                                yield (forwarded.rstrip("\r\n") + "\n\n").encode("utf-8")
                         yield b"data: [DONE]\n\n"
                     except OpenAIProxyError as e:
                         err = format_error_chunk(e.code, e.message)

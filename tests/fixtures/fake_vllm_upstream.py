@@ -101,6 +101,7 @@ class _VLLMHandler(BaseHTTPRequestHandler):
                         },
                     }
                     self.wfile.write(f"data: {json.dumps(final)}\n\n".encode())
+                self.wfile.write(b"data: [DONE]\n\n")
                 return
             resp = {
                 "id": "chatcmpl-fake",
