@@ -241,7 +241,8 @@ const TOOL_POLICY: Record<ToolName, ToolPolicy> = {
   get_reputation_history: { readOnly: true, destructive: false, audience: "customer" },
   // `keyed` in the sense the type documents: repeating genuinely has no further
   // effect, because the engine skips already-claimed milestones.
-  claim_reputation_milestones: { readOnly: false, destructive: true, audience: "customer", idempotency: "keyed", version: "2.1.0" },
+  // 3.0.0: confirm:false previews the claim and writes nothing.
+  claim_reputation_milestones: { readOnly: false, destructive: true, audience: "customer", idempotency: "keyed", version: "3.0.0" },
   get_paypal_status: { readOnly: true, destructive: false, audience: "customer" },
   get_wise_status: { readOnly: true, destructive: false, audience: "customer" },
   // `keyed` in the sense the type documents: the provider identity resolves
@@ -264,7 +265,9 @@ const TOOL_POLICY: Record<ToolName, ToolPolicy> = {
   get_hpc_job_output: { readOnly: true, destructive: false, audience: "operator" },
   // `keyed` and genuinely so: the job id is derived from the caller and the
   // required idempotency_key, and the API replays the same admission.
-  submit_hpc_job: { readOnly: false, destructive: false, audience: "operator", idempotency: "keyed" },
+  // 3.0.0: confirm:false previews the submission. Queuing a job changes the
+  // cluster's work, so the hint is set and a client asks before the call.
+  submit_hpc_job: { readOnly: false, destructive: true, audience: "operator", idempotency: "keyed", version: "3.0.0" },
   // Cancelling a finished or already-cancelled job answers already_finished.
   cancel_hpc_job: { readOnly: false, destructive: true, audience: "operator", idempotency: "keyed" },
   // `customer`, not `operator`, and stated rather than derived. A derived
@@ -275,28 +278,25 @@ const TOOL_POLICY: Record<ToolName, ToolPolicy> = {
   get_mcp_action_status: { readOnly: true, destructive: false, audience: "customer" },
   retry_instance: { readOnly: false, destructive: true, audience: "customer", idempotency: "keyed", version: "3.0.0" },
   reconcile_instance: { readOnly: false, destructive: true, audience: "customer", idempotency: "keyed", version: "3.0.0" },
-  // Deliberately **not** destructive. The tool posts to
-  // `/api/v1/hosts/{id}/drain`, which stops *new* placements and returns
-  // "running workloads untouched"; the destructive counterpart is a separate
-  // endpoint behind a separate scope, exposed as `evict_host_workloads`. (The
-  // *legacy* `/host/{id}/drain` did conflate the two; the versioned endpoint
-  // this tool calls does not.) Marking it destructive would make the annotation
-  // disagree with the behaviour, and a reviewer who called it and observed
-  // nothing evicted would be right to distrust every other annotation we
-  // publish.
-  drain_host: { readOnly: false, destructive: false, audience: "operator", idempotency: "keyed" },
-  undrain_host: { readOnly: false, destructive: false, audience: "operator", idempotency: "keyed" },
+  // Drain does not evict running work — that is `evict_host_workloads`, a
+  // separate scope. The hint is still set: stopping new placements changes
+  // the platform, and a client uses the hint to ask before the call.
+  // 3.0.0: confirm:false previews and writes nothing.
+  drain_host: { readOnly: false, destructive: true, audience: "operator", idempotency: "keyed", version: "3.0.0" },
+  undrain_host: { readOnly: false, destructive: true, audience: "operator", idempotency: "keyed", version: "3.0.0" },
   evict_host_workloads: { readOnly: false, destructive: true, audience: "operator", idempotency: "keyed" },
-  retry_agent_command: { readOnly: false, destructive: false, audience: "operator", idempotency: "keyed" },
+  retry_agent_command: { readOnly: false, destructive: true, audience: "operator", idempotency: "keyed", version: "3.0.0" },
   get_wallet_balance: { readOnly: true, destructive: false, audience: "customer" },
   get_wallet_history: { readOnly: true, destructive: false, audience: "customer" },
   list_funding_options: { readOnly: true, destructive: false, audience: "customer" },
   // `keyed` in the strict sense: the route reads an Idempotency-Key header and
   // 409s a reused key carrying a different amount, so a retry cannot quietly
   // become a second deposit.
-  create_crypto_deposit: { readOnly: false, destructive: true, audience: "customer", idempotency: "keyed", version: "2.1.0" },
+  // 3.0.0: confirm:false previews the deposit and creates nothing.
+  create_crypto_deposit: { readOnly: false, destructive: true, audience: "customer", idempotency: "keyed", version: "3.0.0" },
   get_crypto_deposit: { readOnly: true, destructive: false, audience: "customer" },
-  create_lightning_deposit: { readOnly: false, destructive: true, audience: "customer", idempotency: "keyed", version: "2.1.0" },
+  // 3.0.0: confirm:false previews the invoice and creates nothing.
+  create_lightning_deposit: { readOnly: false, destructive: true, audience: "customer", idempotency: "keyed", version: "3.0.0" },
   get_lightning_deposit: { readOnly: true, destructive: false, audience: "customer" },
   get_spend_envelope: { readOnly: true, destructive: false, audience: "customer" },
   estimate_job_cost: { readOnly: true, destructive: false, audience: "customer" },
@@ -310,7 +310,9 @@ const TOOL_POLICY: Record<ToolName, ToolPolicy> = {
   top_up_wallet: { readOnly: false, destructive: true, audience: "customer", idempotency: "none", version: "3.0.0" },
   // An approved widening can enable unattended charges. Without plan_id,
   // repeated widening calls may create separate approval plans.
-  configure_auto_topup: { readOnly: false, destructive: true, audience: "customer", idempotency: "none", version: "2.1.0" },
+  // 3.0.0: confirm:false previews. The first call used to apply a narrowing
+  // immediately, so a client that omitted confirm changed unattended spending.
+  configure_auto_topup: { readOnly: false, destructive: true, audience: "customer", idempotency: "none", version: "3.0.0" },
   // Company knowledge, off by default. Both index the published documentation
   // site and the live marketplace, which change without a deploy on our side.
   // Repeat-safe by nature rather than by key: a second snapshot of the same

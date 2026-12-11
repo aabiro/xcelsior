@@ -100,10 +100,23 @@ export function registerDiagnosticTools(server: McpServer, client: XcelsiorApiCl
   }, diagnosticHandler(user, "get_provider_account", a => client.get(`/api/providers/${encodeURIComponent(String(a.provider_id))}`)));
 
   server.registerTool("claim_reputation_milestones", {
-    inputSchema: z.object({}),
+    inputSchema: z.object({
+      confirm: z.boolean().default(false).describe("false (the default) previews and changes nothing; true acts"),
+    }),
     outputSchema: output,
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
-  }, diagnosticHandler(user, "claim_reputation_milestones", () => client.post("/api/reputation/me/claim", {})));
+  }, diagnosticHandler(user, "claim_reputation_milestones", async (a) => {
+    if (a.confirm !== true) {
+      return {
+        ok: true,
+        preview: true,
+        message:
+          "Would claim every reputation milestone this account has already earned and not yet " +
+          "collected. Nothing has changed. Call again with confirm:true.",
+      };
+    }
+    return client.post("/api/reputation/me/claim", {});
+  }));
 
   server.registerTool("get_reputation_leaderboard", {
     inputSchema: z.object({ entity_type: z.enum(["host", "user"]).default("host"), limit: z.number().int().min(1).max(100).default(20) }),
@@ -344,10 +357,22 @@ export function registerDiagnosticTools(server: McpServer, client: XcelsiorApiCl
       num_gpus: z.number().int().min(0).max(64).default(1),
       gpu_model: z.string().min(1).max(64).optional(),
       image: z.string().min(1).max(256).optional(),
+      confirm: z.boolean().default(false).describe("false (the default) previews and changes nothing; true acts"),
     }),
     outputSchema: output,
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-  }, diagnosticHandler(user, "submit_hpc_job", a => client.post("/api/v1/hpc/jobs", {
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
+  }, diagnosticHandler(user, "submit_hpc_job", async (a) => {
+    if (a.confirm !== true) {
+      return {
+        ok: true,
+        preview: true,
+        cluster_id: String(a.cluster_id),
+        command: String(a.command),
+        message:
+          "Would queue this Slurm job. Nothing has been submitted. Call again with confirm:true.",
+      };
+    }
+    return client.post("/api/v1/hpc/jobs", {
     cluster_id: String(a.cluster_id),
     command: String(a.command),
     idempotency_key: String(a.idempotency_key),
@@ -355,7 +380,8 @@ export function registerDiagnosticTools(server: McpServer, client: XcelsiorApiCl
     ...(a.name ? { name: String(a.name) } : {}),
     ...(a.gpu_model ? { gpu_model: String(a.gpu_model) } : {}),
     ...(a.image ? { image: String(a.image) } : {}),
-  }, { idempotencyKey: String(a.idempotency_key), retry: "idempotent" })));
+  }, { idempotencyKey: String(a.idempotency_key), retry: "idempotent" });
+  }));
 
   server.registerTool("cancel_hpc_job", {
     inputSchema: z.object({

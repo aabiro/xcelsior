@@ -568,7 +568,8 @@ const DESCRIPTIONS: Record<ToolName, string> = {
     "progress: every milestone is re-checked against real account and activity state, so " +
     "anything not genuinely earned is skipped. Free, and it moves no money. Safe to repeat — " +
     "already-claimed milestones are skipped rather than granted twice. Touches only the " +
-    "caller\'s own account, and needs reputation:write.",
+    "caller\'s own account, and needs reputation:write. Call it with confirm:false (the default) " +
+    "first: that describes the claim and changes nothing. Then call again with confirm:true.",
 
   register_provider:
     "Enrol the caller as a GPU provider so they can be paid for hosting: creates their provider " +
@@ -684,7 +685,9 @@ const DESCRIPTIONS: Record<ToolName, string> = {
     "retry with it, never with a new key. A research-only cluster (any Alliance system, such " +
     "as nibi) is refused with research_only_cluster, and a cluster closed to agents with " +
     "agent_access_denied. A charged run debits the wallet from Slurm's accounting after it " +
-    "finishes. Operator tool. Use when an operator asks for work to run on a Slurm cluster.",
+    "finishes. Operator tool. Use when an operator asks for work to run on a Slurm cluster. " +
+    "Call it with confirm:false (the default) first: that previews the job and submits nothing. " +
+    "Then call again with confirm:true.",
 
   cancel_hpc_job:
     "Cancel a Slurm job by its Xcelsior job id. Without confirm:true it returns a preview and " +
@@ -718,13 +721,15 @@ const DESCRIPTIONS: Record<ToolName, string> = {
     "sending work to a host that is misbehaving. Workloads already running on the host keep " +
     "running and keep billing — draining is not eviction. Reversible with undrain_host; to " +
     "actually remove workloads, use evict_host_workloads, which needs a separate scope and its " +
-    "own approval.",
+    "own approval. Call it with confirm:false (the default) first: that previews the host and " +
+    "changes nothing. Then call again with confirm:true.",
 
   undrain_host:
     "Return a drained host to service so the scheduler places new work on it again. Operator " +
     "tool. Use after maintenance completes. Requires expected_version and an idempotency key. " +
     "Affects future placements only; nothing currently running is changed. No direct cost, but " +
-    "the host resumes accepting billable work.",
+    "the host resumes accepting billable work. Call it with confirm:false (the default) first: " +
+    "that previews the host and changes nothing. Then call again with confirm:true.",
 
   evict_host_workloads:
     "Prepare or execute eviction from a drained platform host. Operator tool, separately scoped " +
@@ -740,7 +745,8 @@ const DESCRIPTIONS: Record<ToolName, string> = {
     "Operator tool. Use when a control-plane command failed transiently and must be reissued " +
     "without creating a duplicate. Requires expected_version and an idempotency key, so retrying " +
     "cannot double-apply the command. Costs nothing by itself, but the command it reissues acts " +
-    "on real infrastructure.",
+    "on real infrastructure. Call it with confirm:false (the default) first: that previews the " +
+    "retry and changes nothing. Then call again with confirm:true.",
 
   // ── Permissions ─────────────────────────────────────────────────────────
   get_permissions:
@@ -768,6 +774,8 @@ const DESCRIPTIONS: Record<ToolName, string> = {
     "Create a Lightning invoice to add funds, returning the BOLT11 invoice to pay and when it " +
     "expires. Use when the user wants to fund over Lightning rather than on-chain — it settles " +
     "in seconds instead of waiting for block confirmations, which is the reason to prefer it. " +
+    "Call it with confirm:false (the default) first: that previews the invoice and creates nothing. " +
+    "Then call again with confirm:true. " +
     "Check list_funding_options first: this rail can be configured and still be down, and it " +
     "answers 503 when it is. It creates an invoice, it moves nothing until the invoice is paid. " +
     "Safe to retry with the same idempotency_key; a different amount under a key already used is " +
@@ -782,7 +790,9 @@ const DESCRIPTIONS: Record<ToolName, string> = {
   create_crypto_deposit:
     "Create a Bitcoin deposit and return the address to send to, the exact BTC amount, and when " +
     "the quoted rate expires. Use after list_funding_options shows crypto available and the user " +
-    "wants to fund without a card or a browser — this is the whole rail, no dashboard step. It " +
+    "wants to fund without a card or a browser — this is the whole rail, no dashboard step. " +
+    "Call it with confirm:false (the default) first: that previews the deposit and creates nothing. " +
+    "Then call again with confirm:true. It " +
     "creates a request, it does not move money: nothing is added until the user sends the coins " +
     "and the network confirms, which get_crypto_deposit reports. Safe to retry with the same " +
     "idempotency_key; retrying with a different amount under a key already used is refused " +
@@ -847,7 +857,9 @@ const DESCRIPTIONS: Record<ToolName, string> = {
     "only ever reduces what can happen. " +
     "Every change is recorded on the account, and the response includes the previous settings so " +
     "you can tell the user exactly what changed. " +
-    "Raising a cap is two calls, lowering one is a single call. When a widening needs approval " +
+    "Call it with confirm:false (the default) first: that previews the new settings and the card " +
+    "that will be kept, and changes nothing. Then call again with confirm:true. " +
+    "Raising a cap still needs an approved plan; lowering one applies on that confirmed call. When a widening needs approval " +
     "the response comes back with preview:true, a plan_id and an approval_url instead of a " +
     "change: send the user to that URL, then call this again passing plan_id and nothing else. " +
     "The settings are taken from the approved plan rather than the second call, so an approval " +

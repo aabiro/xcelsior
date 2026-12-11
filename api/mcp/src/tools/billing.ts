@@ -126,14 +126,25 @@ export function registerBillingTools(
           .string()
           .optional()
           .describe("Reuse the same key to retry safely; a new amount under an old key is refused"),
+        confirm: z.boolean().default(false).describe("false (the default) previews and changes nothing; true acts"),
       }),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     },
-    async ({ amount_cad, customer_id, idempotency_key }) => {
+    async ({ amount_cad, customer_id, idempotency_key, confirm }) => {
       const denied = scopeDenied("create_crypto_deposit", user);
       if (denied) return denied;
       const cid = customer_id || user?.customer_id || user?.user_id;
       if (!cid) return jsonText({ error: "customer_id required — authenticate or pass customer_id" });
+      if (!confirm) {
+        return jsonText({
+          ok: true,
+          preview: true,
+          amount_cad,
+          message:
+            `Would create a Bitcoin deposit for $${Number(amount_cad).toFixed(2)}. Nothing has been ` +
+            "created. Call again with confirm:true.",
+        });
+      }
       try {
         return jsonText(
           await client.post(
@@ -182,14 +193,25 @@ export function registerBillingTools(
           .string()
           .optional()
           .describe("Reuse the same key to retry safely; a new amount under an old key is refused"),
+        confirm: z.boolean().default(false).describe("false (the default) previews and changes nothing; true acts"),
       }),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     },
-    async ({ amount_cad, customer_id, idempotency_key }) => {
+    async ({ amount_cad, customer_id, idempotency_key, confirm }) => {
       const denied = scopeDenied("create_lightning_deposit", user);
       if (denied) return denied;
       const cid = customer_id || user?.customer_id || user?.user_id;
       if (!cid) return jsonText({ error: "customer_id required — authenticate or pass customer_id" });
+      if (!confirm) {
+        return jsonText({
+          ok: true,
+          preview: true,
+          amount_cad,
+          message:
+            `Would create a Lightning invoice for $${Number(amount_cad).toFixed(2)}. Nothing has been ` +
+            "created. Call again with confirm:true.",
+        });
+      }
       try {
         return jsonText(
           await client.post(
@@ -338,13 +360,25 @@ export function registerBillingTools(
           .string()
           .optional()
           .describe("An approved plan from a previous widening call; omit on the first call"),
+        confirm: z.boolean().default(false).describe("false (the default) previews and changes nothing; true acts"),
       }),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
     },
-    async ({ enabled, amount_cad, threshold_cad, payment_method_id, plan_id }) => {
+    async ({ enabled, amount_cad, threshold_cad, payment_method_id, plan_id, confirm }) => {
       const denied = scopeDenied("configure_auto_topup", user);
       if (denied) return denied;
       try {
+        if (!plan_id && !confirm) {
+          return jsonText({
+            ok: true,
+            preview: true,
+            enabled,
+            amount_cad,
+            threshold_cad,
+            message:
+              "Would change automatic top-up. Nothing has changed. Call again with confirm:true.",
+          });
+        }
         // The response carries `previous`, so the model can tell the user what
         // actually changed rather than echoing back what it just sent — the
         // difference between "auto top-up is $50" and "I raised it from $20 to
