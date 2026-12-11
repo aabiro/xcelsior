@@ -3190,12 +3190,17 @@ def _social_email_is_verified(provider: str, profile: dict) -> bool | None:
     """Whether the provider asserted that the address belongs to this person.
 
     True and False are assertions. None means the provider sent no claim.
-    Google's userinfo includes ``email_verified``. Hugging Face's OIDC userinfo
-    includes the same claim. Facebook's Graph user node (id, name, email) does
-    not. GitHub is handled earlier: the address used is a verified primary, or
-    the one the profile already returned.
+    Google's v2 userinfo (the endpoint this file calls) names the claim
+    ``verified_email``; the OpenID userinfo names it ``email_verified``. Either
+    is read, so reading only the OpenID name refused every Google sign-in.
+    Hugging Face's OIDC userinfo includes ``email_verified``. Facebook's Graph
+    user node (id, name, email) does not. GitHub is handled earlier: the
+    address used is a verified primary, or the one the profile already
+    returned.
     """
     if provider == "google":
+        if "verified_email" in profile:
+            return bool(profile.get("verified_email"))
         return bool(profile.get("email_verified"))
     if provider == "huggingface":
         if "email_verified" not in profile:
