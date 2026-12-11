@@ -28,14 +28,20 @@ someone to check", which is why this needs a test rather than a code comment.
 from __future__ import annotations
 
 import os
+import uuid
 
 os.environ.setdefault("XCELSIOR_API_TOKEN", "")
 os.environ.setdefault("XCELSIOR_ENV", "test")
+os.environ.setdefault("XCELSIOR_RATE_LIMIT_REQUESTS", "5000")
+os.environ.setdefault("XCELSIOR_AUTH_RATE_LIMIT_REQUESTS", "5000")
 
 import pytest
 from fastapi.testclient import TestClient
+from psycopg.types.json import Jsonb
 
 from api import app
+from db import UserStore, auth_connection
+from oauth_service import issue_agent_api_key, issue_user_tokens
 
 client = TestClient(app)
 
@@ -128,3 +134,134 @@ def test_the_handlers_do_not_make_the_scope_check_conditional():
             "unauthenticated caller skips it entirely"
         )
         assert "_require_scope" in code, f"{name} no longer checks a scope at all"
+        assert "_require_person_present" in code, (
+            f"{name} does not require a person, so an agent key or a connector "
+            "token can still write the ledger"
+        )
+
+
+_LEGAL_REQUEST = {
+    "request_type": "subpoena",
+    "requesting_country": "CA",
+    "authority": "Test Court",
+    "scope": "one account",
+    "notes": "pytest",
+}
+
+
+def _account(*, admin: bool) -> dict:
+    email = f"ledger-{uuid.uuid4().hex[:8]}@xcelsior.ca"
+    reg = client.post(
+        "/api/auth/register",
+        json={"email": email, "password": "LedgerAuth123!", "name": "Ledger"},
+    )
+    assert reg.status_code == 200, reg.text[:300]
+    if admin:
+        UserStore.update_user(email, {"is_admin": True})
+    user = dict(UserStore.get_user(email))
+    client_id = f"led-{uuid.uuid4().hex[:8]}"
+    with auth_connection() as conn:
+        conn.execute(
+            "INSERT INTO oauth_clients (client_id, client_name, client_type, "
+            "scopes, created_at, updated_at) VALUES (%s, %s, 'public', %s, 0, 0)",
+            (
+                client_id,
+                "Ledger probe",
+                Jsonb(
+                    ["instances:read", "transparency:read", "transparency:write", "offline_access"]
+                ),
+            ),
+        )
+    connector = issue_user_tokens(
+        user,
+        None,
+        client_id=client_id,
+        scopes=["instances:read", "offline_access"],
+        session_type="browser",
+    )
+    agent = issue_agent_api_key(
+        user=user,
+        client_id=client_id,
+        scopes=["transparency:read", "transparency:write"],
+        name="ledger",
+    )
+    return {
+        "email": email,
+        "client_id": client_id,
+        "browser": {"Authorization": f"Bearer {reg.json()['access_token']}"},
+        "connector": {"Authorization": f"Bearer {connector['access_token']}"},
+        "agent": {"Authorization": f"Bearer {agent['access_token']}"},
+    }
+
+
+def _drop(account: dict) -> None:
+    with auth_connection() as conn:
+        conn.execute("DELETE FROM agent_api_keys WHERE client_id = %s", (account["client_id"],))
+        conn.execute(
+            "DELETE FROM oauth_refresh_tokens WHERE client_id = %s", (account["client_id"],)
+        )
+        conn.execute("DELETE FROM sessions WHERE client_id = %s", (account["client_id"],))
+        conn.execute("DELETE FROM oauth_clients WHERE client_id = %s", (account["client_id"],))
+        conn.execute("DELETE FROM users WHERE email = %s", (account["email"],))
+
+
+@pytest.mark.enforced_auth
+def test_a_signed_in_customer_cannot_read_or_write_the_legal_request_ledger(auth_enforced):
+    account = _account(admin=False)
+    client.cookies.clear()
+    try:
+        listed = client.get("/api/transparency/report", headers=account["browser"])
+        created = client.post(
+            "/api/transparency/legal-request", json=_LEGAL_REQUEST, headers=account["browser"]
+        )
+        complied = client.post(
+            "/api/transparency/legal-request/does-not-exist/respond",
+            params={"complied": True},
+            headers=account["browser"],
+        )
+        assert listed.status_code == 403, listed.text[:200]
+        assert created.status_code == 403, created.text[:200]
+        assert complied.status_code == 403, complied.text[:200]
+    finally:
+        _drop(account)
+
+
+@pytest.mark.enforced_auth
+def test_an_admins_agent_key_cannot_write_the_legal_request_ledger(auth_enforced):
+    account = _account(admin=True)
+    client.cookies.clear()
+    try:
+        created = client.post(
+            "/api/transparency/legal-request", json=_LEGAL_REQUEST, headers=account["agent"]
+        )
+        listed = client.get("/api/transparency/report", headers=account["agent"])
+        assert created.status_code == 403, created.text[:200]
+        assert listed.status_code == 403, listed.text[:200]
+        connector = client.post(
+            "/api/transparency/legal-request", json=_LEGAL_REQUEST, headers=account["connector"]
+        )
+        assert connector.status_code == 403, connector.text[:200]
+    finally:
+        _drop(account)
+
+
+@pytest.mark.enforced_auth
+def test_an_admin_browser_session_can_record_and_read_the_legal_request_ledger(auth_enforced):
+    account = _account(admin=True)
+    client.cookies.clear()
+    try:
+        created = client.post(
+            "/api/transparency/legal-request", json=_LEGAL_REQUEST, headers=account["browser"]
+        )
+        assert created.status_code == 200, created.text[:300]
+        request_id = created.json()["request_id"]
+        complied = client.post(
+            f"/api/transparency/legal-request/{request_id}/respond",
+            params={"complied": True, "notes": "recorded by an admin"},
+            headers=account["browser"],
+        )
+        assert complied.status_code == 200, complied.text[:300]
+        listed = client.get("/api/transparency/report", headers=account["browser"])
+        assert listed.status_code == 200, listed.text[:300]
+    finally:
+        _drop(account)

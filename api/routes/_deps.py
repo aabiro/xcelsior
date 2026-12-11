@@ -1934,9 +1934,10 @@ def _require_person_present(request: Request) -> dict:
     use this. A connector token, an agent key, a user API key, a
     client-credentials token and the static master token are refused.
     """
-    user = _get_current_user(request)
-    if not user:
-        raise HTTPException(401, "Not authenticated")
+    # ``_require_auth`` keeps the suite's unsigned-admin mode working when auth
+    # is not required. A presented agent key, connector token, user API key,
+    # client-credentials token or master token is still refused.
+    user = _require_auth(request)
     if not _person_is_present(user):
         raise HTTPException(403, "A person signed in to the dashboard is required")
     return user
