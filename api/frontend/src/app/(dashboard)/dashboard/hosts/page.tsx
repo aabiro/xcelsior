@@ -13,6 +13,7 @@ import { Pagination, usePagination } from "@/components/ui/pagination";
 import { Dialog } from "@/components/ui/dialog";
 import { StatCard } from "@/components/ui/stat-card";
 import { GpuModelSelector } from "@/components/ui/gpu-model-selector";
+import { MIN_NVIDIA_DRIVER_MAJOR } from "@/lib/host-setup-requirements";
 import {
   Server, Plus, Search, RefreshCw, ArrowUpDown, ArrowUp, ArrowDown, Terminal,
   Cpu, Check, DollarSign, Activity, Zap, ChevronRight, Info, AlertCircle,
@@ -771,7 +772,7 @@ Then add your API token from Settings → API & SSH (\`XCELSIOR_API_TOKEN\` or O
 
 
 ### Requirements
-- Node.js >= 18, NVIDIA drivers >= 550, Docker >= 24.0, Ubuntu 22.04+ or WSL2
+- Node.js >= 18, NVIDIA drivers >= ${MIN_NVIDIA_DRIVER_MAJOR}, Docker >= 24.0, Ubuntu 22.04+ or WSL2
 
 ## Option B: Manual Setup (no Node.js)
 
@@ -797,7 +798,7 @@ journalctl -u xcelsior-worker -f
 To change a setting (for example a new API key), edit \`~/.xcelsior/worker.env\` and run \`sudo systemctl restart xcelsior-worker\`.
 
 ## Notes
-- \`nvidia-smi\` not found → install a supported NVIDIA driver (550 or newer)
+- \`nvidia-smi\` not found → install a supported NVIDIA driver (${MIN_NVIDIA_DRIVER_MAJOR} or newer)
 - Docker permission denied → \`sudo usermod -aG docker $USER\`
 - Can't connect → check firewall allows outbound HTTPS to ${APP_HOST}:443
 - Not picking up jobs → \`xcelsior pricing compare\` to check competitiveness`;
@@ -1325,7 +1326,7 @@ function SdkSetupView() {
             <p className="text-xs font-medium text-text-primary mb-1.5">Pre-install requirements</p>
             <div className="grid grid-cols-2 gap-x-6 gap-y-1 text-xs text-text-secondary">
               <span>Node.js &ge; 18</span>
-              <span>NVIDIA drivers &ge; 550</span>
+              <span>NVIDIA drivers &ge; {MIN_NVIDIA_DRIVER_MAJOR}</span>
               <span>Docker Engine &ge; 24.0</span>
               <span>Ubuntu 22.04+ or WSL2</span>
             </div>
