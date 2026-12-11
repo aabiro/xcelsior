@@ -1707,6 +1707,12 @@ def _resolve_current_user(request: Request) -> dict | None:
         return machine_principal
 
     session = UserStore.get_session(token)
+    # A refresh token is stored as the session row it rotates. It is accepted
+    # only at the token endpoint. Presented as a bearer or as the session
+    # cookie it is not a session: resolving it here used to sign the caller in
+    # as an unscoped legacy session, which is the whole account.
+    if session and _presented_token_is_refresh_credential(token):
+        return None
     if session:
         created = session.get("created_at") or 0
         if time.time() - created > MAX_SESSION_LIFETIME:
@@ -1737,6 +1743,25 @@ def _resolve_current_user(request: Request) -> dict | None:
             "POST /oauth/clients to create a client, then use client_credentials grant.",
         )
     return None
+
+
+def _presented_token_is_refresh_credential(token: str) -> bool:
+    """True when *token* is an OAuth refresh credential, not a legacy session.
+
+    Refresh tokens and the session they back share one secret. The token
+    endpoint looks the secret up in ``oauth_refresh_tokens``. Everywhere else
+    must treat that same secret as unknown.
+    """
+    if not token:
+        return False
+    from db import auth_connection
+
+    with auth_connection() as conn:
+        row = conn.execute(
+            "SELECT 1 FROM oauth_refresh_tokens WHERE session_token = %s LIMIT 1",
+            (token,),
+        ).fetchone()
+    return row is not None
 
 
 def _get_current_user(request: Request) -> dict | None:
@@ -1883,6 +1908,38 @@ def _is_interactive_human(user: dict) -> bool:
     if user.get("auth_type") in _MACHINE_AUTH_TYPES:
         return False
     return not _is_delegated_connector_token(user)
+
+
+#: Credentials that are not a person at a keyboard, beyond what
+#: `_is_interactive_human` already excludes. A leaked user API key or the
+#: static master token must not delete an account, change its email, or
+#: export it. `wise.py` applies the same set on top of `_is_interactive_human`.
+_NON_PERSON_AUTH_TYPES = frozenset({"master_token", "api_key", "agent_api_key"})
+
+
+def _person_is_present(user: dict | None) -> bool:
+    """True when this principal is a person at a first-party session."""
+    if not user:
+        return False
+    if str(user.get("auth_type") or "") in _NON_PERSON_AUTH_TYPES:
+        return False
+    return _is_interactive_human(user)
+
+
+def _require_person_present(request: Request) -> dict:
+    """Require a person at a first-party session.
+
+    Account-level acts — deletion, email change, export, erasure, password
+    and MFA changes, session revoke, OAuth client and agent-key management —
+    use this. A connector token, an agent key, a user API key, a
+    client-credentials token and the static master token are refused.
+    """
+    user = _get_current_user(request)
+    if not user:
+        raise HTTPException(401, "Not authenticated")
+    if not _person_is_present(user):
+        raise HTTPException(403, "A person signed in to the dashboard is required")
+    return user
 
 
 def _is_agent_launch_credential(user: dict) -> bool:
