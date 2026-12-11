@@ -238,7 +238,17 @@ def test_install_messages_match_the_shared_requirement_copy():
     frontend = (
         ROOT / "api" / "frontend" / "src" / "lib" / "host-setup-requirements.ts"
     ).read_text()
-    assert wizard == frontend
+    # The wizard does not keep a second copy of the driver major. It reads
+    # MIN_NVIDIA_DRIVER_MAJOR from the frontend file at runtime, so the two
+    # sources are not byte-identical. Every sentence the frontend shows must
+    # still be the sentence the wizard shows, with that major filled in.
+    major = re.search(r"export const MIN_NVIDIA_DRIVER_MAJOR = (\d+)", frontend)
+    assert major, "host-setup-requirements.ts no longer exports MIN_NVIDIA_DRIVER_MAJOR"
+    assert not re.search(r"^export const MIN_NVIDIA_DRIVER_MAJOR\s*=", wizard, re.M)
+    rendered_frontend = frontend.replace("${MIN_NVIDIA_DRIVER_MAJOR}", major.group(1))
+    rendered_wizard = wizard.replace("${minNvidiaDriverMajor()}", major.group(1))
+    for sentence in re.findall(r'["`]([^"`]{40,})["`]', rendered_frontend):
+        assert sentence in rendered_wizard, sentence
     for sentence in (
         "This machine is macOS (Darwin), so it cannot host an Xcelsior worker yet.",
         "not Linux, so it cannot host an Xcelsior worker yet.",
