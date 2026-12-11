@@ -113,6 +113,49 @@ describe("widening auto-top-up offers a plan instead of a refusal", () => {
     expect(posted).toEqual(["/api/v2/billing/auto-topup"]);
   });
 
+  it("omits the card when the caller did not name one, and the preview names the card that stays", async () => {
+    const posted: Array<{ path: string; body: unknown }> = [];
+    const handler = captureConfigureAutoTopup({
+      async get() {
+        return {
+          ok: true,
+          auto_topup: {
+            enabled: true,
+            amount_cad: 25,
+            threshold_cad: 5,
+            payment_method_id: "pm_saved",
+            has_payment_method: true,
+          },
+        };
+      },
+      async post(path: string, body?: unknown) {
+        posted.push({ path, body });
+        if (path === "/api/v2/billing/auto-topup") {
+          throw new ApiError("conflict", 409, undefined, { status: 409 });
+        }
+        return { ok: true, preview: true, plan_id: "plan_card", approval_url: "/dashboard/x" };
+      },
+    } as Partial<XcelsiorApiClient>);
+
+    const preview = parse(await handler({ enabled: true, amount_cad: 200, threshold_cad: 50 }));
+    expect(posted).toEqual([]);
+    expect(preview.preview).toBe(true);
+    expect(String(preview.message)).toContain("pm_saved");
+    expect(String(preview.message).toLowerCase()).toContain("keep");
+
+    await handler({ enabled: true, amount_cad: 200, threshold_cad: 50, confirm: true });
+    const bodies = posted.map((entry) => entry.body as Record<string, unknown>);
+    for (const body of bodies) {
+      expect(body).not.toHaveProperty("stripe_payment_method_id");
+      expect(body).not.toHaveProperty("payment_method_id");
+    }
+    expect(posted.map((entry) => entry.path)).toEqual([
+      "/api/v2/billing/auto-topup",
+      "/api/v2/billing/auto-topup-plans",
+    ]);
+    expect(bodies[1]).toMatchObject({ amount_cad: 200, threshold_cad: 50 });
+  });
+
   it("does not treat every failure as a widening", async () => {
     // A 500 must surface as an error, not quietly become a plan the user is
     // asked to approve. Matching on the status is what keeps this honest.
