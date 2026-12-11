@@ -1127,19 +1127,31 @@ def api_register_host(h: HostIn, request: Request):
         entry["admitted"] = False
         entry["status"] = "pending"
 
+    # A measured benchmark is kept. The table estimate is only the stand-in
+    # until a report arrives; writing it on every heartbeat replaced the
+    # measurement and put the host back on the catalogue number.
+    from scheduler import estimate_compute_score, load_compute_scores, register_compute_score
+
+    measured = next(
+        (
+            row
+            for row in load_compute_scores()
+            if row.get("host_id") == h.host_id and row.get("details")
+        ),
+        None,
+    )
+    if measured:
+        entry["compute_score"] = measured["score"]
+    else:
+        score = estimate_compute_score(gpu_model)
+        register_compute_score(h.host_id, gpu_model, score)
+        entry["compute_score"] = score
+
     # Persist the updated entry (country, province, admitted status)
     from scheduler import _atomic_mutation, _upsert_host_row
 
     with _atomic_mutation() as conn:
         _upsert_host_row(conn, entry)
-
-    # A deterministic score is safe to show while pending, but marketplace
-    # publication is reserved for the future authoritative admission path.
-    from scheduler import estimate_compute_score, register_compute_score
-
-    score = estimate_compute_score(gpu_model)
-    register_compute_score(h.host_id, gpu_model, score)
-    entry["compute_score"] = score
 
     # ── Auto-create verification + reputation records ────────────────────
     # Ensures the host appears on the trust page immediately (as "unverified")
