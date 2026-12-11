@@ -35,7 +35,7 @@ def record_payment_notice(
     description: str,
     started_at: datetime | None = None,
 ) -> dict:
-    """Write one ledger row and one alert. A repeated key changes nothing."""
+    """Write one zero-amount ledger row and one alert. A repeated key changes nothing."""
     if kind not in NOTICE_KINDS:
         raise ValueError(f"unknown payment notice {kind}")
     if not idempotency_key:
@@ -61,6 +61,11 @@ def record_payment_notice(
         ).fetchone()
         balance = int(wallet["balance_micros"] or 0) if wallet else 0
         tx_id = f"TX-{int(time.time())}-{os.urandom(8).hex()}"
+        # The row moves nothing, so its amount is zero. wallet_transactions is
+        # a signed ledger: the sum of its amounts is the balance, and the
+        # financial-history disposition refuses a wallet where it is not. The
+        # disputed or refunded amount is in the description and the alert.
+        noted = f"{description} ({amount_micros / 1_000_000:.2f}; balance not changed)"
         conn.execute(
             """INSERT INTO wallet_transactions
                (tx_id, customer_id, tx_type, amount_micros,
@@ -70,9 +75,9 @@ def record_payment_notice(
                 tx_id,
                 customer_id,
                 kind,
-                amount_micros,
+                0,
                 balance,
-                description[:500],
+                noted[:500],
                 time.time(),
                 idempotency_key,
             ),

@@ -50,6 +50,16 @@ def _one(sql: str, params: tuple):
             return cur.execute(sql, params).fetchone()
 
 
+def _ledger_sum(cid: str) -> int:
+    return int(
+        _one(
+            "SELECT COALESCE(sum(amount_micros), 0) AS total FROM wallet_transactions"
+            " WHERE customer_id = %s",
+            (cid,),
+        )["total"]
+    )
+
+
 def _balance(cid: str) -> int:
     return int(
         _one("SELECT balance_micros FROM wallets WHERE customer_id = %s", (cid,))["balance_micros"]
@@ -97,6 +107,8 @@ def test_each_notice_is_recorded_once_and_the_balance_stays_put(customer):
         assert _rows(customer, kind) == 1
         assert _alerts(customer, kind) == 1
     assert _balance(customer) == before
+    # The rows move nothing, so the signed ledger still sums to the balance.
+    assert _ledger_sum(customer) == _balance(customer)
 
 
 def test_a_redelivered_stripe_dispute_and_paypal_reversal_are_recorded_once(customer, monkeypatch):
@@ -128,3 +140,4 @@ def test_a_redelivered_stripe_dispute_and_paypal_reversal_are_recorded_once(cust
     billing_routes._paypal_record_money_notice("PAYMENT.CAPTURE.REVERSED", event, resource)
     assert _rows(customer, "paypal_reversal") == 1
     assert _balance(customer) == before
+    assert _ledger_sum(customer) == _balance(customer)
