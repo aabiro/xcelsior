@@ -201,6 +201,17 @@ def cached_input_price(in_price: float) -> float:
     return round(in_price * CACHED_TOKEN_DISCOUNT, 6)
 
 
+def tokens_to_micros(token_count: int, price_cad_per_million: float) -> int:
+    """Exact micro-CAD for a token count at a per-million rate.
+
+    One million tokens costs ``price`` CAD. A single token is that price
+    divided by one million, rounded half up to the nearest micro-CAD.
+    """
+    count = max(0, int(token_count or 0))
+    per_million = cad_to_micros(price_cad_per_million)
+    return (count * per_million + 500_000) // 1_000_000
+
+
 def token_cost_metadata(
     input_tokens: int,
     output_tokens: int,
@@ -217,8 +228,11 @@ def token_cost_metadata(
     cached = max(0, min(int(cached_tokens or 0), int(input_tokens or 0)))
     computed_in = max(0, int(input_tokens or 0) - cached)
     cached_price = cached_input_price(in_price)
-    in_cost = (computed_in / 1_000_000.0) * in_price + (cached / 1_000_000.0) * cached_price
-    out_cost = (output_tokens / 1_000_000.0) * out_price
+    in_micros = tokens_to_micros(computed_in, in_price) + tokens_to_micros(cached, cached_price)
+    out_micros = tokens_to_micros(int(output_tokens or 0), out_price)
+    total_micros = in_micros + out_micros
+    in_cost = micros_to_cad(in_micros)
+    out_cost = micros_to_cad(out_micros)
     return {
         "input_tokens": int(input_tokens or 0),
         "output_tokens": int(output_tokens or 0),
@@ -227,9 +241,12 @@ def token_cost_metadata(
         "input_price_cad_per_m": in_price,
         "output_price_cad_per_m": out_price,
         "cached_input_price_cad_per_m": cached_price,
-        "input_cost_cad": round(in_cost, 6),
-        "output_cost_cad": round(out_cost, 6),
-        "total_token_cost_cad": round(in_cost + out_cost, 6),
+        "input_cost_cad": in_cost,
+        "output_cost_cad": out_cost,
+        "total_token_cost_cad": micros_to_cad(total_micros),
+        "input_cost_micros": in_micros,
+        "output_cost_micros": out_micros,
+        "total_token_cost_micros": total_micros,
     }
 
 
@@ -577,10 +594,18 @@ def _charge_serverless_execution(
     gpu_seconds = max(0, int(math.ceil(duration_sec)))
     gpu_amount_cad = estimate_cost_cad(gpu_seconds, rate, gpu_count)
     blended_cad = blended_period_amount(gpu_amount_cad, token_cost_cad)
+    rate_micros = int(_quote["rate_per_gpu_micros"])
     if endpoint.get("single_run"):
-        requested_micros = (gpu_seconds * _quote["rate_per_gpu_micros"] * gpu_count + 3599) // 3600
+        requested_micros = (gpu_seconds * rate_micros * gpu_count + 3599) // 3600
     else:
-        requested_micros = cad_to_micros(round(blended_cad if blended_on else gpu_amount_cad, 4))
+        # Half-up to the micro. Rounding the dollar amount to $0.0001 first
+        # moved a slice by up to a ten-thousandth of a dollar.
+        gpu_micros = (gpu_seconds * rate_micros * gpu_count + 1800) // 3600
+        if blended_on:
+            # The blended slice is the higher of GPU time and token cost.
+            requested_micros = max(gpu_micros, cad_to_micros(token_cost_cad or 0))
+        else:
+            requested_micros = gpu_micros
     # The caller holds the endpoint row through debit and totals update. The
     # remaining budget is shared across its workers and cannot be spent twice.
     remaining_micros = remaining_endpoint_budget_micros(endpoint)
