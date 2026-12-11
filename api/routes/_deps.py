@@ -1789,6 +1789,12 @@ def _require_admin(request: Request) -> dict:
     user = _require_auth(request)
     if not _is_platform_admin(user):
         raise HTTPException(403, "Admin access required")
+    # The static master token is the break-glass credential the test suite
+    # and operators already use. An admin's agent key or connector token is not.
+    if str(user.get("auth_type") or "") == "master_token":
+        return user
+    if not _person_is_present(user):
+        raise HTTPException(403, "A person signed in to the dashboard is required")
     return user
 
 
