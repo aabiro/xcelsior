@@ -2686,30 +2686,38 @@ def start_pg_listen(callback, channel="xcelsior_events", *, stop_event=None):
                     # Use select() to wait for notifications without busy-polling
                     poll_timeout = 1.0 if stop_event is not None else 30.0
                     ready = select.select([conn.fileno()], [], [], poll_timeout)
+                    if stop_event is not None and stop_event.is_set():
+                        break
                     if ready == ([], [], []):
-                        # Timeout — send a keepalive query
-                        if stop_event is None or not stop_event.is_set():
-                            conn.execute("SELECT 1")
+                        # Timeout — send a keepalive query. The notifies()
+                        # generator below has already ended, so this does not
+                        # wait on the connection lock.
+                        conn.execute("SELECT 1")
                         continue
 
-                    # Process all pending notifications
-                    gen = conn.notifies()
-                    for notify in gen:
-                        try:
-                            payload = json.loads(notify.payload)
-                            event_type = payload.get("type", "message")
-                            event_data = payload.get("data", {})
-                            cursor = payload.get("cursor")
+                    # Drain every notification already queued. timeout=0 polls
+                    # once and lets the generator finish, which releases the
+                    # connection lock. Leaving notifies() suspended holds that
+                    # lock, and the next keepalive waits forever.
+                    gen = conn.notifies(timeout=0)
+                    try:
+                        for notify in gen:
                             try:
-                                if cursor:
-                                    callback(event_type, event_data, cursor=cursor)
-                                else:
+                                payload = json.loads(notify.payload)
+                                event_type = payload.get("type", "message")
+                                event_data = payload.get("data", {})
+                                cursor = payload.get("cursor")
+                                try:
+                                    if cursor:
+                                        callback(event_type, event_data, cursor=cursor)
+                                    else:
+                                        callback(event_type, event_data)
+                                except TypeError:
                                     callback(event_type, event_data)
-                            except TypeError:
-                                callback(event_type, event_data)
-                        except (json.JSONDecodeError, AttributeError):
-                            pass
-                        break  # One notification per select cycle; re-check
+                            except (json.JSONDecodeError, AttributeError):
+                                pass
+                    finally:
+                        gen.close()
             except Exception as e:
                 if stop_event is not None and stop_event.is_set():
                     break
