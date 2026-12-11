@@ -4,12 +4,10 @@ import { useEffect, useState, useCallback } from "react";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { StatCard } from "@/components/ui/stat-card";
 import { Button } from "@/components/ui/button";
-import { FadeIn, StaggerList, StaggerItem, CountUp, HoverCard } from "@/components/ui/motion";
-import { DesktopPushHealthCard } from "@/components/admin/DesktopPushHealthCard";
+import { FadeIn, HoverCard } from "@/components/ui/motion";
 import {
-  Users, Server, Activity, DollarSign, Clock, Zap,
-  RefreshCw, TrendingUp, LayoutDashboard, Gauge, AlertTriangle, UserCheck,
-  HardDrive, Link2,
+  Users, Server, Activity, DollarSign, RefreshCw, AlertTriangle, UserCheck, Terminal, KeyRound, Cable, Cpu,
+  TrendingUp, TrendingDown,
 } from "lucide-react";
 import * as api from "@/lib/api";
 import { useEventStream } from "@/hooks/useEventStream";
@@ -17,8 +15,7 @@ import {
   AreaChart, Area, BarChart, Bar, Legend,
   XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid,
 } from "@/lib/recharts";
-
-const tooltipStyle = { backgroundColor: "var(--popover-solid)", border: "1px solid var(--color-border)", borderRadius: "8px", color: "var(--color-text-primary)" };
+import { Measured, WindowDays, chartTooltipStyle, formatMoney, trendOf } from "@/components/admin/investor-figures";
 
 const RANGE_PRESETS = [
   { label: "7d", days: 7 },
@@ -28,55 +25,60 @@ const RANGE_PRESETS = [
   { label: "90d", days: 90 },
 ];
 
+const ADOPTION = [
+  { id: "worker", label: "Worker", icon: Cpu },
+  { id: "cli", label: "CLI", icon: Terminal },
+  { id: "api", label: "API", icon: KeyRound },
+  { id: "mcp", label: "MCP", icon: Cable },
+] as const;
+
 export default function AdminOverviewPage() {
   const [data, setData] = useState<Awaited<ReturnType<typeof api.fetchAdminOverview>> | null>(null);
   const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
   const [days, setDays] = useState(30);
 
   const load = useCallback((opts?: { refresh?: boolean }) => {
     if (opts?.refresh) setLoading(true);
-    api.fetchAdminOverview(days).then(setData).finally(() => setLoading(false));
+    api.fetchAdminOverview(days)
+      .then((res) => { setData(res); setFailed(false); })
+      .catch(() => setFailed(true))
+      .finally(() => setLoading(false));
   }, [days]);
 
   useEffect(() => {
     let active = true;
     api.fetchAdminOverview(days)
-      .then((res) => { if (active) setData(res); })
+      .then((res) => { if (active) { setData(res); setFailed(false); } })
+      .catch(() => { if (active) setFailed(true); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [days]);
+
   useEventStream({
     eventTypes: ["job_status", "job_submitted", "host_registered", "host_removed", "user_registered"],
     onEvent: () => load({ refresh: true }),
   });
 
-  const k = data?.kpis;
-  const t = data?.trends;
-  const hasData = k && (k.total_users > 0 || k.total_jobs > 0 || k.active_hosts > 0);
-
-  const trendDir = (pct: number | undefined) =>
-    pct == null || pct === 0 ? undefined : pct > 0 ? "up" as const : "down" as const;
-  const trendVal = (pct: number | undefined) =>
-    pct == null || pct === 0 ? undefined : `${pct > 0 ? "+" : ""}${pct}%`;
+  const usage = data?.charged_usage;
+  const signups = data?.series?.signups;
+  const arpu = data?.series?.arpu;
+  const month = data?.series?.revenue_mtd;
+  const adoption = data?.series?.adoption;
+  const revenueTrend = trendOf(data?.trends?.revenue_pct);
+  const signupTrend = trendOf(data?.trends?.users_pct);
 
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between flex-wrap gap-3">
-        <h1 className="text-2xl font-bold">Admin Overview</h1>
+        <div>
+          <h1 className="text-2xl font-bold">Admin Overview</h1>
+          <p className="mt-1 max-w-2xl text-sm text-text-muted">
+            Real customers only. Synthetic monitors and the demo account stay out of these figures.
+          </p>
+        </div>
         <div className="flex items-center gap-2">
-          <div className="flex items-center gap-1 rounded-lg bg-surface p-1">
-            {RANGE_PRESETS.map((p) => (
-              <button
-                key={p.label}
-                onClick={() => setDays(p.days)}
-                className={`rounded-md px-3 py-1 text-xs font-medium transition-colors ${
-                  days === p.days ? "bg-card text-text-primary shadow-sm" : "text-text-muted hover:text-text-primary"
-                }`}
-              >
-                {p.label}
-              </button>
-            ))}
-          </div>
+          <WindowDays days={days} presets={RANGE_PRESETS} onChange={setDays} />
           <Button variant="outline" size="sm" onClick={() => load({ refresh: true })}>
             <RefreshCw className="h-3.5 w-3.5" /> Refresh
           </Button>
@@ -84,180 +86,204 @@ export default function AdminOverviewPage() {
       </div>
 
       {loading ? (
-        <div className="space-y-6">
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            {[...Array(4)].map((_, i) => <div key={i} className="h-28 rounded-xl bg-surface skeleton-pulse" />)}
-          </div>
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-            {[...Array(3)].map((_, i) => <div key={i} className="h-28 rounded-xl bg-surface skeleton-pulse" />)}
-          </div>
-          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-            {[...Array(2)].map((_, i) => <div key={i} className="h-64 rounded-xl bg-surface skeleton-pulse" />)}
-          </div>
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          {[...Array(4)].map((_, i) => <div key={i} className="h-28 rounded-xl bg-surface skeleton-pulse" />)}
         </div>
-      ) : !hasData ? (
-        <div className="space-y-6">
-          {data?.web_push ? (
-            <FadeIn delay={0.1}>
-              <DesktopPushHealthCard
-                snapshot={data.web_push}
-                onSnapshotChange={(next) => setData((current) => (current ? { ...current, web_push: next } : current))}
-              />
-            </FadeIn>
-          ) : null}
-
-          <div className="flex flex-col items-center justify-center py-20">
-            <div className="flex h-20 w-20 items-center justify-center rounded-2xl bg-surface mb-6">
-              <LayoutDashboard className="h-10 w-10 text-text-muted" />
-            </div>
-            <h3 className="text-xl font-semibold mb-2">No platform data yet</h3>
-            <p className="text-sm text-text-secondary max-w-md text-center mb-6">
-              Once users register, hosts come online, and jobs are submitted, platform metrics will appear here.
-            </p>
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3 w-full max-w-lg">
-              <Card className="p-4 text-center border-dashed">
-                <Users className="h-5 w-5 text-text-muted mx-auto mb-2" />
-                <p className="text-xs text-text-muted">Users</p>
-                <p className="text-lg font-bold font-mono text-text-muted/50">-</p>
-              </Card>
-              <Card className="p-4 text-center border-dashed">
-                <Server className="h-5 w-5 text-text-muted mx-auto mb-2" />
-                <p className="text-xs text-text-muted">Hosts</p>
-                <p className="text-lg font-bold font-mono text-text-muted/50">-</p>
-              </Card>
-              <Card className="p-4 text-center border-dashed">
-                <DollarSign className="h-5 w-5 text-text-muted mx-auto mb-2" />
-                <p className="text-xs text-text-muted">Revenue</p>
-                <p className="text-lg font-bold font-mono text-text-muted/50">-</p>
-              </Card>
-            </div>
-          </div>
-        </div>
+      ) : failed || !data || !usage ? (
+        <Card>
+          <CardContent className="py-10 text-center text-sm text-text-muted">
+            The overview could not be read.
+          </CardContent>
+        </Card>
       ) : (
         <>
-          {/* Primary KPIs */}
-          <StaggerList className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            <StaggerItem><StatCard label="Total Users" value={<CountUp value={k.total_users} />} icon={Users} glow="cyan" trend={trendDir(t?.users_pct)} trendValue={trendVal(t?.users_pct)} /></StaggerItem>
-            <StaggerItem><StatCard label="Active Hosts" value={<CountUp value={k.active_hosts} />} icon={Server} glow="violet" trend={trendDir(t?.hosts_pct)} trendValue={trendVal(t?.hosts_pct)} /></StaggerItem>
-            <StaggerItem><StatCard label="Running Jobs" value={<CountUp value={k.running_jobs} />} icon={Activity} glow="emerald" trend={trendDir(t?.jobs_pct)} trendValue={trendVal(t?.jobs_pct)} /></StaggerItem>
-            <StaggerItem><StatCard label="Revenue MTD" value={<CountUp value={k.revenue_mtd} prefix="$" />} icon={DollarSign} glow="gold" trend={trendDir(t?.revenue_pct)} trendValue={trendVal(t?.revenue_pct)} /></StaggerItem>
-          </StaggerList>
-          <FadeIn delay={0.15}>
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3 lg:grid-cols-6">
-              <StatCard label="Total Jobs" value={<CountUp value={k.total_jobs} />} icon={Zap} />
-              <StatCard label="Total Revenue" value={<CountUp value={k.revenue_total} prefix="$" />} icon={TrendingUp} />
-              <StatCard label="GPU Hours" value={<CountUp value={k.total_gpu_hours} />} icon={Clock} />
-              <StatCard label="GPU Utilization" value={<CountUp value={k.gpu_utilization} suffix="%" />} icon={Gauge} />
-              <StatCard label="Failure Rate" value={<CountUp value={k.job_failure_rate} suffix="%" />} icon={AlertTriangle} />
-              <StatCard label="ARPU" value={<CountUp value={k.arpu} prefix="$" />} icon={UserCheck} />
-            </div>
-          </FadeIn>
-          {/* Volume / Storage KPIs */}
-          {(k.total_volumes > 0 || k.total_storage_gb > 0) && (
-            <FadeIn delay={0.18}>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <Measured
+              seriesId="real-customers"
+              status={data.kpis.total_users == null ? "unavailable" : "ok"}
+              label="Real customers"
+              value={String(data.kpis.total_users ?? "")}
+              note="Accounts that are not the demo account and not a synthetic monitor. This is the stock of accounts, not the change in signups."
+              icon={Users}
+              glow="cyan"
+            />
+            <Measured
+              seriesId="charged-usage"
+              status={usage.status}
+              label={`Charged usage (${data.days}d)`}
+              value={formatMoney(usage.cad)}
+              note={[
+                usage.status === "unavailable" ? "" : `${usage.billed_jobs ?? 0} billed jobs.`,
+                usage.note,
+                usage.previous?.change_pct == null ? usage.previous?.note : "",
+              ].filter(Boolean).join(" ")}
+              icon={DollarSign}
+              glow="gold"
+              {...(usage.status === "unavailable" ? {} : revenueTrend)}
+            />
+            <Measured
+              seriesId="revenue-mtd"
+              status={month?.status || "unavailable"}
+              label="Charged usage, this month"
+              value={formatMoney(month?.cad)}
+              note={month?.note || "From the first of the month through the same moment as this window."}
+              icon={DollarSign}
+              glow="emerald"
+            />
+            <Measured
+              seriesId="arpu"
+              status={arpu?.status || "unavailable"}
+              label="ARPU"
+              value={arpu?.status === "ok" ? formatMoney(arpu.cad) : "—"}
+              note={arpu?.status === "ok"
+                ? `${arpu.denominator_count ?? 0} paying customers in this window.`
+                : (arpu?.note || arpu?.definition)}
+              icon={UserCheck}
+              glow="violet"
+            />
+          </div>
+          {data.definition ? <p className="text-xs leading-relaxed text-text-muted">{data.definition}</p> : null}
+          {data.trends?.note ? <p className="text-xs leading-relaxed text-text-muted">{data.trends.note}</p> : null}
+
+          <section data-series="adoption" data-status={adoption?.worker ? "ok" : (adoption?.status || "unavailable")} data-history={adoption?.history || "unknown"}>
+            <h2 className="mb-2 text-sm font-semibold uppercase tracking-wider text-text-muted">Adoption in this window</h2>
+            {adoption?.worker ? (
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-                <StatCard label="Total Volumes" value={<CountUp value={k.total_volumes} />} icon={HardDrive} />
-                <StatCard label="Storage Provisioned" value={<CountUp value={k.total_storage_gb} suffix=" GB" />} icon={HardDrive} />
-                <StatCard label="Attached Volumes" value={<CountUp value={k.attached_volumes} />} icon={Link2} />
-                <StatCard label="Storage Revenue" value={<CountUp value={k.volume_revenue} prefix="$" />} icon={DollarSign} />
+                {ADOPTION.map((item) => {
+                  const surface = adoption[item.id];
+                  return (
+                    <Measured
+                      key={item.id}
+                      seriesId={`adoption-${item.id}`}
+                      status={surface?.status || "unavailable"}
+                      label={item.label}
+                      value={surface?.accounts == null ? "—" : String(surface.accounts)}
+                      note={surface?.status === "unavailable" ? surface.note : surface?.definition}
+                      icon={item.icon}
+                    />
+                  );
+                })}
               </div>
-            </FadeIn>
-          )}
-
-          {data?.web_push ? (
-            <FadeIn delay={0.2}>
-              <DesktopPushHealthCard
-                snapshot={data.web_push}
-                onSnapshotChange={(next) => setData((current) => (current ? { ...current, web_push: next } : current))}
+            ) : (
+              <Measured
+                seriesId="adoption-unavailable"
+                status="unavailable"
+                label="Adoption"
+                value=""
+                note={adoption?.note || "Adoption could not be read."}
               />
-            </FadeIn>
-          ) : null}
+            )}
+            <p className="mt-2 text-xs leading-relaxed text-text-muted">
+              {adoption?.note || "Periods before these records existed are unknown, not zero."}
+            </p>
+          </section>
 
-          {/* Charts */}
-          <FadeIn delay={0.25}>
+          <FadeIn>
             <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-              {/* Revenue Trend */}
               <HoverCard>
-              <Card className="glow-card brand-top-accent">
-                <CardHeader><CardTitle className="text-sm">Revenue ({days}d)</CardTitle></CardHeader>
-                <CardContent>
-                  {!data?.daily_revenue?.length ? (
-                    <p className="text-sm text-text-muted py-8 text-center">No revenue data yet</p>
-                  ) : (
-                    <div className="h-56">
-                      <ResponsiveContainer width="100%" height="100%" minHeight={200} minWidth={0} debounce={1}>
-                        <AreaChart data={data.daily_revenue}>
-                          <defs>
-                            <linearGradient id="revGrad" x1="0" y1="0" x2="0" y2="1">
-                              <stop offset="5%" stopColor="#10b981" stopOpacity={0.3} />
-                              <stop offset="95%" stopColor="#10b981" stopOpacity={0} />
-                            </linearGradient>
-                          </defs>
-                          <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
-                          <XAxis dataKey="date" tick={{ fill: "#94a3b8", fontSize: 11 }} stroke="#475569" tickFormatter={(v: any) => String(v).slice(5)} />
-                          <YAxis tick={{ fill: "#94a3b8", fontSize: 11 }} stroke="#475569" tickFormatter={(v: any) => `$${v}`} />
-                          <Tooltip contentStyle={tooltipStyle} formatter={(v: any) => [`$${Number(v).toFixed(2)}`, "Revenue"]} />
-                          <Legend wrapperStyle={{ fontSize: 11 }} />
-                          <Area type="monotone" dataKey="revenue" stroke="#10b981" fill="url(#revGrad)" strokeWidth={2} name="Revenue" />
-                        </AreaChart>
-                      </ResponsiveContainer>
-                    </div>
-                  )}
-                </CardContent>
-              </Card>
+                <Card className="glow-card brand-top-accent" data-series="daily-revenue" data-status={data.daily_revenue == null ? "unavailable" : usage.status}>
+                  <CardHeader><CardTitle className="text-sm">Charged usage by day</CardTitle></CardHeader>
+                  <CardContent>
+                    {data.daily_revenue == null ? (
+                      <p className="py-8 text-center text-sm text-text-muted">Unavailable. Charged usage could not be read.</p>
+                    ) : data.daily_revenue.length === 0 ? (
+                      <p className="py-8 text-center text-sm text-text-muted">{usage.note || "No charged usage from real customers in this window."}</p>
+                    ) : (
+                      <div className="h-56">
+                        <ResponsiveContainer width="100%" height="100%" minHeight={200} minWidth={0} debounce={1}>
+                          <AreaChart data={data.daily_revenue}>
+                            <defs>
+                              <linearGradient id="revGrad" x1="0" y1="0" x2="0" y2="1">
+                                <stop offset="5%" stopColor="#10b981" stopOpacity={0.3} />
+                                <stop offset="95%" stopColor="#10b981" stopOpacity={0} />
+                              </linearGradient>
+                            </defs>
+                            <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
+                            <XAxis dataKey="date" tick={{ fill: "#94a3b8", fontSize: 11 }} stroke="#475569" tickFormatter={(v: string) => String(v).slice(5)} />
+                            <YAxis tick={{ fill: "#94a3b8", fontSize: 11 }} stroke="#475569" tickFormatter={(v: number) => `$${v}`} />
+                            <Tooltip contentStyle={chartTooltipStyle} formatter={(v) => [formatMoney(Number(v)), "Charged usage"]} />
+                            <Legend wrapperStyle={{ fontSize: 11 }} />
+                            <Area type="monotone" dataKey="revenue" stroke="#10b981" fill="url(#revGrad)" strokeWidth={2} name="Charged usage" />
+                          </AreaChart>
+                        </ResponsiveContainer>
+                      </div>
+                    )}
+                  </CardContent>
+                </Card>
               </HoverCard>
 
-              {/* Job Activity */}
               <HoverCard>
-              <Card className="glow-card brand-top-accent">
-                <CardHeader><CardTitle className="text-sm">Jobs ({days}d)</CardTitle></CardHeader>
-                <CardContent>
-                  {!data?.daily_jobs?.length ? (
-                    <p className="text-sm text-text-muted py-8 text-center">No job data yet</p>
-                  ) : (
-                    <div className="h-56">
-                      <ResponsiveContainer width="100%" height="100%" minHeight={200} minWidth={0} debounce={1}>
-                        <BarChart data={data.daily_jobs}>
-                          <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
-                          <XAxis dataKey="date" tick={{ fill: "#94a3b8", fontSize: 11 }} stroke="#475569" tickFormatter={(v: any) => String(v).slice(5)} />
-                          <YAxis tick={{ fill: "#94a3b8", fontSize: 11 }} stroke="#475569" />
-                          <Tooltip contentStyle={tooltipStyle} />
-                          <Legend wrapperStyle={{ fontSize: 11 }} />
-                          <Bar dataKey="jobs" fill="#38bdf8" radius={[4, 4, 0, 0]} name="Jobs" />
-                        </BarChart>
-                      </ResponsiveContainer>
-                    </div>
-                  )}
-                </CardContent>
-              </Card>
-              </HoverCard>
-
-              {/* Signups Trend */}
-              <HoverCard className="lg:col-span-2">
-              <Card className="glow-card brand-top-accent">
-                <CardHeader><CardTitle className="text-sm">New Signups ({days}d)</CardTitle></CardHeader>
-                <CardContent>
-                  {!data?.daily_signups?.length ? (
-                    <p className="text-sm text-text-muted py-8 text-center">No signup data yet</p>
-                  ) : (
-                    <div className="h-48">
-                      <ResponsiveContainer width="100%" height="100%" minHeight={200} minWidth={0} debounce={1}>
-                        <BarChart data={data.daily_signups}>
-                          <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
-                          <XAxis dataKey="date" tick={{ fill: "#94a3b8", fontSize: 11 }} stroke="#475569" tickFormatter={(v: any) => String(v).slice(5)} />
-                          <YAxis tick={{ fill: "#94a3b8", fontSize: 11 }} stroke="#475569" allowDecimals={false} />
-                          <Tooltip contentStyle={tooltipStyle} />
-                          <Legend wrapperStyle={{ fontSize: 11 }} />
-                          <Bar dataKey="signups" fill="#8b5cf6" radius={[4, 4, 0, 0]} name="Signups" />
-                        </BarChart>
-                      </ResponsiveContainer>
-                    </div>
-                  )}
-                </CardContent>
-              </Card>
+                <Card className="glow-card brand-top-accent" data-series="signups" data-status={signups?.status || "unavailable"} data-signup-change={signups?.status === "unavailable" ? "" : (signupTrend.trendValue ?? "")}>
+                  <CardHeader>
+                    <CardTitle className="flex items-center gap-2 text-sm">
+                      <span>
+                        Signups
+                        {signups?.status !== "unavailable" && signups?.count != null ? ` · ${signups.count}` : ""}
+                      </span>
+                      {signups?.status !== "unavailable" && signupTrend.trendValue ? (
+                        <span className={`inline-flex items-center gap-0.5 text-xs font-medium ${signupTrend.trend === "down" ? "text-accent-red" : "text-emerald"}`}>
+                          {signupTrend.trend === "down" ? <TrendingDown className="h-3 w-3" /> : <TrendingUp className="h-3 w-3" />}
+                          {signupTrend.trendValue}
+                        </span>
+                      ) : null}
+                    </CardTitle>
+                  </CardHeader>
+                  <CardContent>
+                    {data.daily_signups == null || signups?.status === "unavailable" ? (
+                      <p className="py-8 text-center text-sm text-text-muted">{signups?.note || "Signups could not be read."}</p>
+                    ) : data.daily_signups.length === 0 ? (
+                      <p className="py-8 text-center text-sm text-text-muted">{signups?.note || "No real customers signed up in this window."}</p>
+                    ) : (
+                      <div className="h-56">
+                        <ResponsiveContainer width="100%" height="100%" minHeight={200} minWidth={0} debounce={1}>
+                          <BarChart data={data.daily_signups}>
+                            <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
+                            <XAxis dataKey="date" tick={{ fill: "#94a3b8", fontSize: 11 }} stroke="#475569" tickFormatter={(v: string) => String(v).slice(5)} />
+                            <YAxis tick={{ fill: "#94a3b8", fontSize: 11 }} stroke="#475569" allowDecimals={false} />
+                            <Tooltip contentStyle={chartTooltipStyle} />
+                            <Legend wrapperStyle={{ fontSize: 11 }} />
+                            <Bar dataKey="signups" fill="#8b5cf6" radius={[4, 4, 0, 0]} name="Signups" />
+                          </BarChart>
+                        </ResponsiveContainer>
+                      </div>
+                    )}
+                    {signups?.definition ? <p className="mt-2 text-xs text-text-muted">{signups.definition}</p> : null}
+                  </CardContent>
+                </Card>
               </HoverCard>
             </div>
           </FadeIn>
+
+          <section>
+            <h2 className="mb-2 text-sm font-semibold uppercase tracking-wider text-text-muted">Fleet</h2>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+              <StatCard label="Active hosts" value={String(data.kpis.active_hosts)} icon={Server} glow="violet" />
+              <StatCard label="Running jobs" value={String(data.kpis.running_jobs)} icon={Activity} glow="emerald" />
+              <Measured
+                seriesId="fleet-failure-rate"
+                status={data.kpis.job_failure_rate == null ? "unavailable" : "ok"}
+                label="Fleet failure rate"
+                value={data.kpis.job_failure_rate == null ? "" : `${data.kpis.job_failure_rate}%`}
+                note="Share of finished fleet jobs that failed. Includes jobs with no owner. This is not a customer figure."
+                icon={AlertTriangle}
+              />
+            </div>
+          </section>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <a href="/dashboard/admin/users" className="rounded-xl border border-border bg-surface px-4 py-3 text-sm hover:border-accent-cyan">
+              <span className="font-medium">Who and where</span>
+              <span className="mt-1 block text-xs text-text-muted">Geography, host versus renter, paying, and the directory.</span>
+            </a>
+            <a href="/dashboard/admin/revenue" className="rounded-xl border border-border bg-surface px-4 py-3 text-sm hover:border-accent-cyan">
+              <span className="font-medium">Revenue mix</span>
+              <span className="mt-1 block text-xs text-text-muted">Products, deposits, host location, and top customers.</span>
+            </a>
+            <a href="/dashboard/admin/unit-economics" className="rounded-xl border border-border bg-surface px-4 py-3 text-sm hover:border-accent-cyan">
+              <span className="font-medium">Journey and settlement</span>
+              <span className="mt-1 block text-xs text-text-muted">Signup path, marketplace fee, and serverless comparison.</span>
+            </a>
+          </div>
         </>
       )}
     </div>

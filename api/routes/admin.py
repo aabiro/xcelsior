@@ -25,480 +25,395 @@ from billing import get_billing_engine
 from verification import get_verification_engine
 from events import get_event_store
 from web_push import get_web_push_observability_snapshot
+import admin_investor
 
 router = APIRouter()
 
 
-@router.get("/api/admin/stats", tags=["Admin"])
-def api_admin_stats(request: Request):
-    """Get admin dashboard statistics."""
-    _require_admin(request)
-    hosts = list_hosts(active_only=False)
-    active_hosts = [h for h in hosts if h.get("status") == "active"]
-    jobs = list_jobs()
-    running = [j for j in jobs if j.get("status") in ("running", "assigned")]
-    users = UserStore.list_users()
+def _daily_job_counts(usage: Any) -> list[dict[str, Any]] | None:
+    """Distinct billed jobs per day. A failed read stays missing, not an empty chart."""
+    if not isinstance(usage, dict) or usage.get("status") == "unavailable":
+        return None
+    rows = usage.get("daily")
+    if not isinstance(rows, list):
+        return None
+    return [
+        {"date": row.get("date"), "jobs": row.get("jobs")} for row in rows if isinstance(row, dict)
+    ]
 
-    # Real revenue MTD from billing engine
-    revenue_mtd = 0.0
+
+def _read_series(label: str, read):
+    """A failed supporting read is unavailable and carries no number."""
     try:
-        be = get_billing_engine()
-        import datetime as _dt
-
-        now = _dt.datetime.now(_dt.timezone.utc)
-        month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0).timestamp()
-        with be._conn() as conn:
-            row = conn.execute(
-                "SELECT COALESCE(SUM(total_cost_micros) / 1000000.0, 0) AS rev FROM usage_meters WHERE created_at >= %s",
-                (month_start,),
-            ).fetchone()
-            revenue_mtd = round(float(row["rev"]), 2) if row else 0.0
-    except Exception as e:
-        log.warning("admin_stats: failed to fetch revenue_mtd", exc_info=True)
-
-    return {
-        "ok": True,
-        "total_users": len(users),
-        "active_hosts": len(active_hosts),
-        "running_jobs": len(running),
-        "revenue_mtd": revenue_mtd,
-    }
-
-
-@router.get("/api/admin/users", tags=["Admin"])
-def api_admin_users(request: Request):
-    """List all users for admin panel."""
-    _require_admin(request)
-    users = UserStore.list_users()
-
-    # Gather wallet balances, job counts, and last-activity timestamps in bulk
-    wallet_map: dict[str, float] = {}
-    job_count_map: dict[str, int] = {}
-    last_activity_map: dict[str, float] = {}
-    enrichment_failed = False
-    try:
-        be = get_billing_engine()
-        with be._conn() as conn:
-            # balance_micros is the authoritative column; 087 dropped the float
-            # projection. Converted here rather than in SQL so the rounding is
-            # the same one every other caller gets.
-            for wr in conn.execute("SELECT customer_id, balance_micros FROM wallets").fetchall():
-                wallet_map[wr["customer_id"]] = micros_to_cad(wr["balance_micros"] or 0)
-            for jr in conn.execute(
-                "SELECT owner, COUNT(*) AS cnt, MAX(created_at) AS last_at FROM usage_meters GROUP BY owner"
-            ).fetchall():
-                job_count_map[jr["owner"]] = jr["cnt"]
-                last_activity_map[jr["owner"]] = float(jr["last_at"]) if jr["last_at"] else 0.0
+        return read()
     except Exception:
-        # Non-fatal: the user list is still useful without balances. But it must
-        # not look like every user has $0 — this block silently reported exactly
-        # that for as long as it queried a column 087 had dropped.
-        enrichment_failed = True
-        log.error("admin_users: failed to fetch wallet/job data", exc_info=True)
+        log.warning("admin %s failed", label, exc_info=True)
+        return admin_investor.unavailable(f"{label} could not be read.")
 
-    import datetime as _dt
 
-    now_ts = time.time()
-    active_threshold = now_ts - 30 * 86400  # 30 days
+def _window_usage(real_keys: list[str], bounds: dict) -> dict:
+    current = _read_series(
+        "Charged usage",
+        lambda: admin_investor.charged_usage(
+            real_keys, float(bounds["since"]), float(bounds["until"])
+        ),
+    )
+    if current.get("status") == "unavailable":
+        return current
+    previous = _read_series(
+        "Previous charged usage",
+        lambda: admin_investor.charged_usage(
+            real_keys, float(bounds["previous_since"]), float(bounds["since"])
+        ),
+    )
+    return admin_investor.with_previous(current, previous)
 
-    safe_users = []
-    for u in users:
-        # Convert Unix timestamp to ISO string (fixes 1970 bug)
-        raw_ts = u.get("created_at", "")
-        if isinstance(raw_ts, (int, float)) and raw_ts > 0:
-            created_iso = _dt.datetime.fromtimestamp(raw_ts, tz=_dt.timezone.utc).isoformat()
-        elif isinstance(raw_ts, str) and raw_ts:
-            created_iso = raw_ts
-        else:
-            created_iso = ""
 
-        cid = u.get("customer_id", u.get("email", ""))
-        email = u.get("email", "")
-        last_at = last_activity_map.get(email, 0.0)
-        from abuse_policy import account_suspended
-
-        safe_users.append(
-            {
-                "email": email,
-                # The wallet key — what an admin credit or a billing lookup
-                # for this user is addressed to.
-                "customer_id": cid,
-                "role": u.get("role", "submitter"),
-                "is_admin": True if _is_platform_admin(u) else False,
-                "is_active": last_at >= active_threshold,
-                "is_suspended": account_suspended(u),
-                "created_at": created_iso,
-                "wallet_balance_cad": wallet_map.get(cid, 0.0),
-                "total_jobs": job_count_map.get(email, 0),
-                "province": u.get("province", ""),
-                "country": u.get("country", ""),
-                "team_id": u.get("team_id") or None,
-            }
+def _customer_spend(real_users: list[dict], usage: dict) -> dict:
+    if usage.get("status") == "unavailable":
+        return admin_investor.unavailable(
+            "Charged usage could not be read, so customer spend is unavailable."
         )
-
-    return {"ok": True, "users": safe_users, "enrichment_failed": enrichment_failed}
-
-
-@router.get("/api/admin/overview", tags=["Admin"])
-def api_admin_overview(request: Request, days: int = 30):
-    """Admin overview with KPIs and trend data for a configurable window."""
-    user = _require_admin(request)
-    import datetime as _dt
-
-    days = max(1, min(days, 365))
-    now = _dt.datetime.now(_dt.timezone.utc)
-    now_ts = now.timestamp()
-    thirty_days_ago = now_ts - days * 86400
-    month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0).timestamp()
-
-    hosts = list_hosts(active_only=False)
-    active_hosts = [h for h in hosts if h.get("status") == "active"]
-    jobs = list_jobs()
-    running = [j for j in jobs if j.get("status") in ("running", "assigned")]
-
-    users = UserStore.list_users()
-
-    # Revenue + billing data
-    revenue_mtd = 0.0
-    revenue_total = 0.0
-    total_gpu_hours = 0.0
-    daily_revenue: list[dict] = []
-    daily_signups: list[dict] = []
-    daily_jobs: list[dict] = []
-    try:
-        be = get_billing_engine()
-        with be._conn() as conn:
-            # MTD revenue
-            row = conn.execute(
-                "SELECT COALESCE(SUM(total_cost_micros) / 1000000.0, 0) AS rev FROM usage_meters WHERE created_at >= %s",
-                (month_start,),
-            ).fetchone()
-            revenue_mtd = round(float(row["rev"]), 2) if row else 0.0
-
-            # Total revenue
-            row = conn.execute(
-                "SELECT COALESCE(SUM(total_cost_micros) / 1000000.0, 0) AS rev FROM usage_meters"
-            ).fetchone()
-            revenue_total = round(float(row["rev"]), 2) if row else 0.0
-
-            # Total GPU hours
-            row = conn.execute(
-                "SELECT COALESCE(SUM(gpu_seconds), 0) AS s FROM usage_meters"
-            ).fetchone()
-            total_gpu_hours = round(float(row["s"]) / 3600, 1) if row else 0.0
-
-            # 30-day revenue trend
-            for r in conn.execute(
-                "SELECT to_char(to_timestamp(created_at), 'YYYY-MM-DD') AS day, "
-                "ROUND(SUM(total_cost_micros) / 1000000.0::numeric, 2) AS revenue, COUNT(*) AS jobs "
-                "FROM usage_meters WHERE created_at >= %s GROUP BY day ORDER BY day",
-                (thirty_days_ago,),
-            ).fetchall():
-                daily_revenue.append({"date": r["day"], "revenue": float(r["revenue"])})
-                daily_jobs.append({"date": r["day"], "jobs": r["jobs"]})
-    except Exception as e:
-        log.warning("admin_overview: failed to fetch billing data", exc_info=True)
-
-    # 30-day signup trend
-    try:
-        from db import auth_connection
-
-        with auth_connection() as conn:
-            for r in conn.execute(
-                "SELECT to_char(to_timestamp(created_at), 'YYYY-MM-DD') AS day, COUNT(*) AS signups "
-                "FROM users WHERE created_at >= %s GROUP BY day ORDER BY day",
-                (thirty_days_ago,),
-            ).fetchall():
-                daily_signups.append({"date": r["day"], "signups": r["signups"]})
-    except Exception as e:
-        log.warning("admin_overview: failed to fetch signup data", exc_info=True)
-
-    # Period-over-period trends (this period vs previous period)
-    prev_thirty = thirty_days_ago - days * 86400
-    prev_users = sum(
-        1
-        for u in users
-        if isinstance(u.get("created_at"), (int, float))
-        and prev_thirty <= u["created_at"] < thirty_days_ago
-    )
-    curr_users = sum(
-        1
-        for u in users
-        if isinstance(u.get("created_at"), (int, float)) and u["created_at"] >= thirty_days_ago
-    )
-
-    prev_revenue = 0.0
-    try:
-        be = get_billing_engine()
-        with be._conn() as conn:
-            row = conn.execute(
-                "SELECT COALESCE(SUM(total_cost_micros) / 1000000.0, 0) AS rev FROM usage_meters WHERE created_at >= %s AND created_at < %s",
-                (prev_thirty, thirty_days_ago),
-            ).fetchone()
-            prev_revenue = float(row["rev"]) if row else 0.0
-    except Exception as e:
-        log.debug("previous period revenue comparison failed: %s", e)
-
-    def _pct(curr: float, prev: float) -> float:
-        if prev == 0:
-            return 100.0 if curr > 0 else 0.0
-        return round((curr - prev) / prev * 100, 1)
-
-    curr_revenue = sum(d["revenue"] for d in daily_revenue)
-
-    # Host registration trends (registered_at is a unix timestamp)
-    prev_hosts = sum(
-        1
-        for h in hosts
-        if isinstance(h.get("registered_at"), (int, float))
-        and prev_thirty <= h["registered_at"] < thirty_days_ago
-    )
-    curr_hosts = sum(
-        1
-        for h in hosts
-        if isinstance(h.get("registered_at"), (int, float))
-        and h["registered_at"] >= thirty_days_ago
-    )
-
-    # Job count trends from usage_meters
-    prev_jobs = 0
-    curr_jobs = sum(d.get("jobs", 0) for d in daily_jobs)  # daily_jobs already covers current 30d
-    try:
-        be = get_billing_engine()
-        with be._conn() as conn:
-            row = conn.execute(
-                "SELECT COUNT(*) AS cnt FROM usage_meters WHERE created_at >= %s AND created_at < %s",
-                (prev_thirty, thirty_days_ago),
-            ).fetchone()
-            prev_jobs = int(row["cnt"]) if row else 0
-    except Exception as e:
-        log.debug("previous period jobs comparison failed: %s", e)
-
-    trends = {
-        "users_pct": _pct(curr_users, prev_users),
-        "hosts_pct": _pct(curr_hosts, prev_hosts),
-        "jobs_pct": _pct(curr_jobs, prev_jobs),
-        "revenue_pct": _pct(curr_revenue, prev_revenue),
+    ranked = admin_investor.customers_by_spend(real_users, usage.get("top_customers") or [])
+    return {
+        "status": "empty" if not ranked else "ok",
+        "definition": (
+            "Real customers by charged usage in this window. The job count is "
+            "distinct billed jobs, not usage-meter rows."
+        ),
+        "customers": ranked[:10],
+        "note": "" if ranked else "No real customer was charged in this window.",
     }
 
-    # Computed KPIs
-    gpu_utilization = round(len(active_hosts) / len(hosts) * 100, 1) if hosts else 0.0
-    job_failure_rate = 0.0
+
+def _load_customers() -> dict | None:
     try:
-        be = get_billing_engine()
-        with be._conn() as conn:
-            # `usage_meters` has no `status` column, so this raised UndefinedColumn
-            # on every call and the handler below left the rate at 0.0 — the admin
-            # dashboard has always reported a 0% job failure rate. `usage_meters`
-            # is also the wrong table: it records metered runs, so a job that
-            # failed before it was metered never appears there at all.
-            #
-            # `jobs.phase` is the authoritative outcome — it carries a CHECK
-            # constraint over ('pending','scheduled','starting','running',
-            # 'succeeded','failed','stopped'), while `jobs.status` is the legacy
-            # free-text column. The denominator is terminal jobs only; counting
-            # jobs still running would dilute the rate by how busy the fleet is.
+        return admin_investor.split_population(UserStore.list_users())
+    except Exception:
+        log.warning("admin customers could not be read", exc_info=True)
+        return None
+
+
+def _count_between(rows: list, field: str, start: float, end: float) -> int:
+    return sum(
+        1
+        for row in rows
+        if isinstance(row.get(field), (int, float)) and start <= float(row[field]) < end
+    )
+
+
+def _fleet_failure_rate(since: float) -> float | None:
+    """Fleet outcome, including ownerless jobs. Not a customer figure.
+
+    Do not filter this query to real customers. A job that failed before it
+    had an owner is still a fleet failure, and ``usage_meters`` never sees a
+    job that failed before it was metered.
+    """
+    try:
+        with admin_investor.connect() as conn:
             row = conn.execute(
                 """SELECT COUNT(*) FILTER (WHERE phase = 'failed') AS failed,
                           COUNT(*) AS total
                      FROM jobs
                     WHERE submitted_at >= %s
                       AND phase IN ('succeeded', 'failed', 'stopped')""",
-                (thirty_days_ago,),
+                (since,),
             ).fetchone()
-            if row and row["total"] > 0:
-                job_failure_rate = round(row["failed"] / row["total"] * 100, 1)
-    except Exception as e:
-        log.debug("job failure rate calculation failed: %s", e)
-    arpu = round(curr_revenue / len(users), 2) if users else 0.0
-    web_push = {
-        **get_web_push_observability_snapshot(),
-        "notification_retained_total": 0,
-        "current_user_subscription_count": 0,
+        if row and row["total"] > 0:
+            return round(row["failed"] / row["total"] * 100, 1)
+    except Exception:
+        log.warning("admin fleet failure rate failed", exc_info=True)
+    return None
+
+
+@router.get("/api/admin/stats", tags=["Admin"])
+def api_admin_stats(request: Request):
+    """Fleet counts plus real-customer totals. Test accounts are not customers."""
+    _require_admin(request)
+    hosts = list_hosts(active_only=False)
+    active_hosts = [h for h in hosts if h.get("status") == "active"]
+    jobs = list_jobs()
+    running = [j for j in jobs if j.get("status") in ("running", "assigned")]
+    body: dict[str, Any] = {
+        "ok": True,
+        "population": "real_customers",
+        "active_hosts": len(active_hosts),
+        "running_jobs": len(running),
     }
     try:
-        web_push["notification_retained_total"] = NotificationStore.total_count()
-        web_push["current_user_subscription_count"] = (
-            WebPushSubscriptionStore.count_active_for_user(
-                user.get("email", ""),
-            )
+        population = admin_investor.split_population(UserStore.list_users())
+    except Exception:
+        log.warning("admin_stats: customers could not be read", exc_info=True)
+        body["customers"] = admin_investor.unavailable("Customers could not be read.")
+        body["revenue_mtd"] = admin_investor.unavailable("Charged usage could not be read.")
+        return body
+    body["total_users"] = len(population["real"])
+    import datetime as _dt
+
+    now = _dt.datetime.now(_dt.timezone.utc)
+    month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0).timestamp()
+    body["revenue_mtd"] = _read_series(
+        "Charged usage",
+        lambda: admin_investor.charged_usage(population["real_keys"], month_start, now.timestamp()),
+    )
+    return body
+
+
+@router.get("/api/admin/users", tags=["Admin"])
+def api_admin_users(request: Request, days: int = 30):
+    """Every account, with test accounts marked and kept out of the headlines."""
+    _require_admin(request)
+    users = UserStore.list_users()
+    population = admin_investor.split_population(users)
+    bounds = admin_investor.window_bounds(days)
+
+    wallets = _read_series("Wallet balances", admin_investor.wallet_balances)
+    jobs_by_owner = _read_series("Billed jobs", admin_investor.billed_jobs_by_owner)
+    last_billed = _read_series("Last billed use", admin_investor.last_billed_at_by_owner)
+    usage = _window_usage(population["real_keys"], bounds)
+    if usage.get("status") == "unavailable":
+        segments = admin_investor.unavailable(
+            "Charged usage could not be read, so segments are unavailable."
         )
-    except Exception as e:
-        log.debug("admin_overview: failed to fetch web push data: %s", e)
+    else:
+        segments = _read_series(
+            "Segments",
+            lambda: admin_investor.segments(
+                population["real"],
+                population["real_keys"],
+                usage.get("paying_keys") or [],
+                float(bounds["since"]),
+                float(bounds["until"]),
+            ),
+        )
 
-    # Volume KPIs
-    total_volumes = 0
-    total_storage_gb = 0.0
-    attached_volumes = 0
-    volume_revenue = 0.0
-    try:
-        from volumes import VolumeEngine
+    import datetime as _dt
 
-        ve = VolumeEngine()
-        with ve._conn() as conn:
-            row = conn.execute(
-                "SELECT COUNT(*) AS cnt, COALESCE(SUM(size_gb), 0) AS total_gb, "
-                "COUNT(*) FILTER (WHERE status = 'attached') AS attached "
-                "FROM volumes WHERE status != 'deleted'"
-            ).fetchone()
-            if row:
-                total_volumes = row["cnt"]
-                total_storage_gb = round(float(row["total_gb"]), 1)
-                attached_volumes = row["attached"]
-    except Exception as e:
-        log.debug("admin_overview: failed to fetch volume KPIs: %s", e)
-    try:
-        be = get_billing_engine()
-        with be._conn() as conn:
-            row = conn.execute(
-                "SELECT COALESCE(SUM(amount_micros) / 1000000.0, 0) AS rev FROM billing_cycles "
-                "WHERE gpu_model = 'storage' AND tier = 'volume' AND status = 'charged'"
-            ).fetchone()
-            volume_revenue = round(float(row["rev"]), 2) if row else 0.0
-    except Exception as e:
-        log.debug("admin_overview: volume revenue query failed: %s", e)
+    from abuse_policy import account_suspended
 
-    wallet_deposits_mtd = 0.0
-    spot_revenue_window = 0.0
-    on_demand_revenue_window = 0.0
-    serverless_revenue_window = 0.0
-    storage_billing_window = 0.0
-    daily_deposits: list[dict] = []
-    pricing_mode_totals: list[dict] = []
-    daily_pricing_mix: list[dict] = []
-    try:
-        be = get_billing_engine()
-        with be._conn() as conn:
-            row = conn.execute(
-                """SELECT COALESCE(SUM(amount_micros) / 1000000.0, 0) AS total
-                   FROM wallet_transactions
-                   WHERE tx_type = 'deposit' AND created_at >= %s""",
-                (month_start,),
-            ).fetchone()
-            wallet_deposits_mtd = round(float(row["total"] if row else 0), 2)
+    now_ts = time.time()
+    active_threshold = now_ts - 30 * 86400
+    wallets_ok = isinstance(wallets, dict) and wallets.get("status") != "unavailable"
+    jobs_ok = isinstance(jobs_by_owner, dict) and jobs_by_owner.get("status") != "unavailable"
+    activity_ok = isinstance(last_billed, dict) and last_billed.get("status") != "unavailable"
 
-            for r in conn.execute(
-                """SELECT to_char(to_timestamp(created_at), 'YYYY-MM-DD') AS day,
-                          ROUND(SUM(amount_micros) / 1000000.0::numeric, 2) AS amount
-                   FROM wallet_transactions
-                   WHERE tx_type = 'deposit' AND created_at >= %s
-                   GROUP BY day ORDER BY day""",
-                (thirty_days_ago,),
-            ).fetchall():
-                daily_deposits.append({"date": r["day"], "amount": float(r["amount"])})
-
-            mode_row = conn.execute(
-                """SELECT
-                      ROUND(COALESCE(SUM(CASE WHEN COALESCE(pricing_mode, 'on_demand') = 'spot'
-                          THEN total_cost_micros / 1000000.0 ELSE 0 END), 0)::numeric, 2) AS spot_rev,
-                      ROUND(COALESCE(SUM(CASE WHEN COALESCE(pricing_mode, 'on_demand') != 'spot'
-                          THEN total_cost_micros / 1000000.0 ELSE 0 END), 0)::numeric, 2) AS other_rev
-                   FROM usage_meters WHERE created_at >= %s""",
-                (thirty_days_ago,),
-            ).fetchone()
-            if mode_row:
-                spot_revenue_window = float(mode_row["spot_rev"] or 0)
-                on_demand_revenue_window = float(mode_row["other_rev"] or 0)
-
-            for r in conn.execute(
-                """SELECT COALESCE(pricing_mode, 'on_demand') AS mode,
-                          ROUND(SUM(total_cost_micros) / 1000000.0::numeric, 2) AS revenue,
-                          COUNT(*) AS jobs
-                   FROM usage_meters WHERE created_at >= %s
-                   GROUP BY COALESCE(pricing_mode, 'on_demand')
-                   ORDER BY revenue DESC""",
-                (thirty_days_ago,),
-            ).fetchall():
-                pricing_mode_totals.append(
-                    {
-                        "mode": r["mode"],
-                        "revenue": float(r["revenue"]),
-                        "jobs": int(r["jobs"]),
-                    }
-                )
-
-            mix_by_day: dict[str, dict[str, float]] = {}
-            for r in conn.execute(
-                """SELECT to_char(to_timestamp(created_at), 'YYYY-MM-DD') AS day,
-                          COALESCE(pricing_mode, 'on_demand') AS mode,
-                          ROUND(SUM(total_cost_micros) / 1000000.0::numeric, 2) AS revenue
-                   FROM usage_meters WHERE created_at >= %s
-                   GROUP BY day, COALESCE(pricing_mode, 'on_demand')
-                   ORDER BY day""",
-                (thirty_days_ago,),
-            ).fetchall():
-                day = r["day"]
-                if day not in mix_by_day:
-                    mix_by_day[day] = {
-                        "date": day,
-                        "spot": 0.0,
-                        "on_demand": 0.0,
-                        "reserved": 0.0,
-                    }
-                mode = str(r["mode"])
-                amount = float(r["revenue"])
-                if mode == "spot":
-                    mix_by_day[day]["spot"] += amount
-                elif mode.startswith("reserved"):
-                    mix_by_day[day]["reserved"] += amount
-                else:
-                    mix_by_day[day]["on_demand"] += amount
-            daily_pricing_mix = list(mix_by_day.values())
-
-            sl_row = conn.execute(
-                """SELECT COALESCE(SUM(amount_micros) / 1000000.0, 0) AS total
-                   FROM billing_cycles
-                   WHERE resource_type IN ('serverless_gpu', 'serverless_gpu_cold_start')
-                     AND status = 'charged' AND period_start >= %s""",
-                (thirty_days_ago,),
-            ).fetchone()
-            serverless_revenue_window = round(float(sl_row["total"] if sl_row else 0), 2)
-
-            st_row = conn.execute(
-                """SELECT COALESCE(SUM(amount_micros) / 1000000.0, 0) AS total
-                   FROM billing_cycles
-                   WHERE resource_type = 'volume' AND status = 'charged' AND period_start >= %s""",
-                (thirty_days_ago,),
-            ).fetchone()
-            storage_billing_window = round(float(st_row["total"] if st_row else 0), 2)
-    except Exception as e:
-        log.debug("admin_overview: billing insights failed: %s", e)
-
-    usage_window = spot_revenue_window + on_demand_revenue_window
-    spot_share_pct = round(spot_revenue_window / usage_window * 100, 1) if usage_window > 0 else 0.0
+    safe_users = []
+    for user in users:
+        raw_ts = user.get("created_at", "")
+        if isinstance(raw_ts, (int, float)) and raw_ts > 0:
+            created_iso = _dt.datetime.fromtimestamp(raw_ts, tz=_dt.timezone.utc).isoformat()
+        elif isinstance(raw_ts, str) and raw_ts:
+            created_iso = raw_ts
+        else:
+            created_iso = ""
+        kind = admin_investor.is_test_account(user)
+        keys = admin_investor.owner_keys(user)
+        customer_id = user.get("customer_id") or user.get("email") or ""
+        country_name, region_name = admin_investor.customer_place(
+            user.get("country"), user.get("province")
+        )
+        if not jobs_ok:
+            total_jobs = None
+            jobs_status = "unavailable"
+        else:
+            job_ids: set[str] = set()
+            for key in keys:
+                job_ids |= jobs_by_owner.get(key, set())
+            total_jobs = len(job_ids)
+            jobs_status = "ok"
+        if not activity_ok:
+            is_active = None
+        else:
+            last_at = max((float(last_billed.get(key) or 0) for key in keys), default=0.0)
+            is_active = last_at >= active_threshold
+        if not wallets_ok:
+            balance = None
+        else:
+            # A wallet may be keyed by customer id, user id, or email.
+            balance = 0.0
+            for key in keys:
+                if str(key) in wallets:
+                    balance = wallets[str(key)]
+                    break
+        safe_users.append(
+            {
+                "email": user.get("email", ""),
+                "customer_id": customer_id,
+                "role": user.get("role", "submitter"),
+                "is_admin": True if _is_platform_admin(user) else False,
+                "is_active": is_active,
+                "is_suspended": account_suspended(user),
+                "is_test": kind is not None,
+                "test_kind": kind,
+                "created_at": created_iso,
+                "wallet_balance_cad": balance,
+                "total_jobs": total_jobs,
+                "jobs_status": jobs_status,
+                "province": user.get("province", ""),
+                "country": user.get("country", ""),
+                "country_name": country_name,
+                "region_name": region_name,
+                "team_id": user.get("team_id") or None,
+            }
+        )
 
     return {
         "ok": True,
-        "days": days,
-        "kpis": {
-            "total_users": len(users),
-            "active_hosts": len(active_hosts),
-            "running_jobs": len(running),
-            "total_jobs": len(jobs),
-            "revenue_mtd": revenue_mtd,
-            "revenue_total": revenue_total,
-            "total_gpu_hours": total_gpu_hours,
-            "gpu_utilization": gpu_utilization,
-            "job_failure_rate": job_failure_rate,
-            "arpu": arpu,
-            "total_volumes": total_volumes,
-            "total_storage_gb": total_storage_gb,
-            "attached_volumes": attached_volumes,
-            "volume_revenue": volume_revenue,
-            "wallet_deposits_mtd": wallet_deposits_mtd,
-            "spot_revenue_window": spot_revenue_window,
-            "spot_share_pct": spot_share_pct,
-            "serverless_revenue_window": serverless_revenue_window,
-            "storage_billing_window": storage_billing_window,
+        "population": "real_customers",
+        "days": bounds["days"],
+        "users": safe_users,
+        "headline": {
+            "real_customers": len(population["real"]),
+            "test_accounts": len(population["test"]),
         },
-        "trends": trends,
-        "daily_revenue": daily_revenue,
-        "daily_signups": daily_signups,
-        "daily_jobs": daily_jobs,
+        "geography": _read_series(
+            "Geography", lambda: admin_investor.geography(population["real"])
+        ),
+        "segments": segments,
+        "enrichment_failed": not (wallets_ok and jobs_ok and activity_ok),
+    }
+
+
+@router.get("/api/admin/overview", tags=["Admin"])
+def api_admin_overview(request: Request, days: int = 30):
+    """Real-customer headlines and adoption. Fleet figures stay labeled as fleet."""
+    _require_admin(request)
+    bounds = admin_investor.window_bounds(days)
+    since = float(bounds["since"])
+    until = float(bounds["until"])
+    previous_since = float(bounds["previous_since"])
+    hosts = list_hosts(active_only=False)
+    active_hosts = [host for host in hosts if host.get("status") == "active"]
+    jobs = list_jobs()
+    running = [job for job in jobs if job.get("status") in ("running", "assigned")]
+    population = _load_customers()
+    if population is None:
+        missing = admin_investor.unavailable("Customers could not be read.")
+        usage = missing
+        signups = missing
+        previous_signups = missing
+        deposits = missing
+        credits = missing
+        adoption = missing
+        arpu_series = missing
+        real_count = None
+        revenue_mtd = missing
+    else:
+        usage = _window_usage(population["real_keys"], bounds)
+        signups = admin_investor.signups(population["real"], since, until)
+        previous_signups = admin_investor.signups(population["real"], previous_since, since)
+        movements = _read_series(
+            "Wallet movements",
+            lambda: admin_investor.wallet_movements(population["real_keys"], since, until),
+        )
+        if movements.get("status") == "unavailable":
+            deposits = movements
+            credits = movements
+            daily_deposits = None
+        else:
+            deposits = movements["deposits"]
+            credits = movements["credits"]
+            daily_deposits = movements["daily_deposits"]
+        adoption = admin_investor.adoption(
+            population["real_user_ids"], population["real_keys"], since, until
+        )
+        if usage.get("status") == "unavailable":
+            arpu_series = admin_investor.unavailable("Charged usage could not be read.")
+        else:
+            paying = admin_investor.paying_customer_count(
+                population["real"], usage.get("paying_keys") or []
+            )
+            arpu_series = admin_investor.arpu(int(usage.get("micros") or 0), paying)
+        real_count = len(population["real"])
+        import datetime as _dt
+
+        month_start = (
+            _dt.datetime.fromtimestamp(until, tz=_dt.timezone.utc)
+            .replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+            .timestamp()
+        )
+        revenue_mtd = _read_series(
+            "Charged usage",
+            lambda: admin_investor.charged_usage(population["real_keys"], month_start, until),
+        )
+
+    if population is None:
+        daily_deposits = None
+
+    previous_value = usage.get("previous")
+    previous = cast(dict[str, Any], previous_value) if isinstance(previous_value, dict) else {}
+    if usage.get("status") == "unavailable" or previous.get("status") == "unavailable":
+        revenue_pct = None
+        jobs_pct = None
+    else:
+        revenue_pct = previous.get("change_pct")
+        if previous.get("billed_jobs") is None:
+            jobs_pct = None
+        else:
+            jobs_pct = admin_investor.change_pct(
+                int(usage.get("billed_jobs") or 0), int(previous.get("billed_jobs") or 0)
+            )
+    signup_now = None if signups.get("status") == "unavailable" else signups.get("count")
+    signup_prev = (
+        None if previous_signups.get("status") == "unavailable" else previous_signups.get("count")
+    )
+    users_pct = (
+        None
+        if signup_now is None or signup_prev is None
+        else admin_investor.change_pct(int(signup_now), int(signup_prev))
+    )
+    kpis: dict[str, Any] = {
+        "total_users": real_count,
+        "active_hosts": len(active_hosts),
+        "running_jobs": len(running),
+        "job_failure_rate": _fleet_failure_rate(since),
+    }
+    if signups.get("status") != "unavailable":
+        kpis["signups_window"] = signups.get("count")
+    if usage.get("status") != "unavailable":
+        kpis["charged_usage_cad"] = usage.get("cad")
+        kpis["jobs_window"] = usage.get("billed_jobs")
+    if arpu_series.get("status") != "unavailable":
+        kpis["paying_customers"] = arpu_series.get("denominator_count")
+    if arpu_series.get("status") == "ok":
+        kpis["arpu"] = arpu_series.get("cad")
+    if revenue_mtd.get("status") != "unavailable":
+        kpis["revenue_mtd"] = revenue_mtd.get("cad")
+
+    return {
+        "ok": True,
+        "population": "real_customers",
+        "days": bounds["days"],
+        "definition": admin_investor.CHARGED_USAGE_DEFINITION,
+        "kpis": kpis,
+        "trends": {
+            "users_pct": users_pct,
+            "hosts_pct": admin_investor.change_pct(
+                _count_between(hosts, "registered_at", since, until),
+                _count_between(hosts, "registered_at", previous_since, since),
+            ),
+            "jobs_pct": jobs_pct,
+            "revenue_pct": revenue_pct,
+            "note": (
+                "A missing percent means the previous window was zero or could not be read. "
+                "That is not a 100% increase."
+            ),
+        },
+        "charged_usage": usage,
+        "series": {
+            "charged_usage": usage,
+            "signups": signups,
+            "deposits": deposits,
+            "credits": credits,
+            "arpu": arpu_series,
+            "adoption": adoption,
+            "revenue_mtd": revenue_mtd,
+        },
+        "daily_revenue": None if usage.get("status") == "unavailable" else usage.get("daily"),
+        "daily_signups": None if signups.get("status") == "unavailable" else signups.get("daily"),
+        "daily_jobs": _daily_job_counts(usage),
         "daily_deposits": daily_deposits,
-        "daily_pricing_mix": daily_pricing_mix,
-        "pricing_mode_totals": pricing_mode_totals,
-        "web_push": web_push,
+        "product_mix": (None if usage.get("status") == "unavailable" else usage.get("by_product")),
     }
 
 
@@ -764,333 +679,169 @@ def api_admin_remove_team_member(team_id: str, email: str, request: Request):
 
 @router.get("/api/admin/revenue", tags=["Admin"])
 def api_admin_revenue(request: Request, days: int = 90):
-    """Admin revenue breakdown — by day, GPU model, province, top customers/providers."""
+    """Charged usage for real customers, with deposits kept out of the total."""
     _require_admin(request)
-    import datetime as _dt
-
-    since = time.time() - days * 86400
-    result: dict = {"ok": True, "days": days}
-
-    try:
-        be = get_billing_engine()
-    except Exception as e:
-        log.warning("admin_revenue: failed to get billing engine", exc_info=True)
-        result.update(daily=[], by_gpu=[], by_province=[], top_customers=[], top_providers=[])
+    bounds = admin_investor.window_bounds(days)
+    since = float(bounds["since"])
+    until = float(bounds["until"])
+    result: dict[str, Any] = {
+        "ok": True,
+        "population": "real_customers",
+        "days": bounds["days"],
+        "definition": admin_investor.CHARGED_USAGE_DEFINITION,
+    }
+    population = _load_customers()
+    if population is None:
+        missing = admin_investor.unavailable("Customers could not be read.")
+        result.update(
+            charged_usage=missing,
+            product_mix=missing,
+            daily=None,
+            daily_deposits=None,
+            deposits=missing,
+            credits=missing,
+            by_gpu=missing,
+            by_host_location=missing,
+            top_customers=missing,
+            spot_share=missing,
+            top_providers=missing,
+        )
         return result
 
-    # Daily revenue
-    try:
-        with be._conn() as conn:
-            rows = conn.execute(
-                "SELECT to_char(to_timestamp(created_at), 'YYYY-MM-DD') AS day, "
-                "ROUND(SUM(total_cost_micros) / 1000000.0::numeric, 2) AS revenue, COUNT(*) AS jobs, "
-                "ROUND(SUM(gpu_seconds)::numeric / 3600, 1) AS gpu_hours "
-                "FROM usage_meters WHERE created_at >= %s GROUP BY day ORDER BY day",
-                (since,),
-            ).fetchall()
-            result["daily"] = [
-                {
-                    "date": r["day"],
-                    "revenue": float(r["revenue"]),
-                    "jobs": r["jobs"],
-                    "gpu_hours": float(r["gpu_hours"]),
-                }
-                for r in rows
-            ]
-    except Exception as e:
-        log.warning("admin_revenue: failed to fetch daily revenue", exc_info=True)
-        result["daily"] = []
+    usage = _window_usage(population["real_keys"], bounds)
+    result["charged_usage"] = usage
+    result["top_customers"] = _customer_spend(population["real"], usage)
+    if usage.get("status") == "unavailable":
+        missed = admin_investor.unavailable("Charged usage could not be read.")
+        result["product_mix"] = missed
+        result["daily"] = None
+        result["by_gpu"] = missed
+        result["by_host_location"] = missed
+        result["spot_share"] = missed
+    else:
+        products = usage.get("by_product") or []
+        result["product_mix"] = {
+            "status": usage.get("status"),
+            "definition": (
+                "Charged usage split into on-demand, spot, reserved, serverless, and storage."
+            ),
+            "products": products,
+            "note": usage.get("note") or "",
+        }
+        result["daily"] = usage.get("daily") or []
+        gpus = usage.get("by_gpu") or []
+        result["by_gpu"] = {
+            "status": "empty" if not gpus else "ok",
+            "gpus": gpus,
+            "note": "" if gpus else "No GPU charged usage in this window.",
+        }
+        places = usage.get("by_host_location") or []
+        result["by_host_location"] = {
+            "status": "empty" if not places else "ok",
+            "places": places,
+            "note": usage.get("host_location_note")
+            or "Host location is where the machine ran, not where the customer is.",
+        }
+        result["spot_share"] = admin_investor.spot_share(products)
 
-    # By GPU model
-    try:
-        with be._conn() as conn:
-            rows = conn.execute(
-                "SELECT COALESCE(gpu_model, 'Unknown') AS gpu_model, ROUND(SUM(total_cost_micros) / 1000000.0::numeric, 2) AS revenue, COUNT(*) AS jobs "
-                "FROM usage_meters WHERE created_at >= %s GROUP BY COALESCE(gpu_model, 'Unknown') ORDER BY revenue DESC",
-                (since,),
-            ).fetchall()
-            result["by_gpu"] = [
-                {"gpu_model": r["gpu_model"], "revenue": float(r["revenue"]), "jobs": r["jobs"]}
-                for r in rows
-            ]
-    except Exception as e:
-        log.warning("admin_revenue: failed to fetch revenue by GPU", exc_info=True)
-        result["by_gpu"] = []
+    movements = _read_series(
+        "Wallet movements",
+        lambda: admin_investor.wallet_movements(population["real_keys"], since, until),
+    )
+    if movements.get("status") == "unavailable":
+        result["deposits"] = movements
+        result["credits"] = movements
+        result["daily_deposits"] = None
+    else:
+        result["deposits"] = movements["deposits"]
+        result["credits"] = movements["credits"]
+        result["daily_deposits"] = movements["daily_deposits"]
 
-    # By province
-    try:
-        with be._conn() as conn:
-            rows = conn.execute(
-                "SELECT COALESCE(province, 'Unknown') AS province, ROUND(SUM(total_cost_micros) / 1000000.0::numeric, 2) AS revenue, COUNT(*) AS jobs "
-                "FROM usage_meters WHERE created_at >= %s GROUP BY COALESCE(province, 'Unknown') ORDER BY revenue DESC",
-                (since,),
-            ).fetchall()
-            result["by_province"] = [
-                {"province": r["province"], "revenue": float(r["revenue"]), "jobs": r["jobs"]}
-                for r in rows
-            ]
-    except Exception as e:
-        log.warning("admin_revenue: failed to fetch revenue by province", exc_info=True)
-        result["by_province"] = []
-
-    # Top customers (by spend)
-    try:
-        with be._conn() as conn:
-            rows = conn.execute(
-                "SELECT owner AS email, ROUND(SUM(total_cost_micros) / 1000000.0::numeric, 2) AS total_spend, COUNT(*) AS jobs "
-                "FROM usage_meters WHERE created_at >= %s GROUP BY owner ORDER BY total_spend DESC LIMIT 10",
-                (since,),
-            ).fetchall()
-            result["top_customers"] = [
-                {"email": r["email"], "total_spend": float(r["total_spend"]), "jobs": r["jobs"]}
-                for r in rows
-            ]
-    except Exception as e:
-        log.warning("admin_revenue: failed to fetch top customers", exc_info=True)
-        result["top_customers"] = []
-
-    # Top providers (by earnings)
-    try:
-        with be._conn() as conn:
-            rows = conn.execute(
-                "SELECT provider_id, ROUND(SUM(provider_payout_micros)::numeric / 1000000, 2) AS earnings, COUNT(*) AS jobs "
-                "FROM payout_ledger WHERE created_at >= %s GROUP BY provider_id ORDER BY earnings DESC LIMIT 10",
-                (since,),
-            ).fetchall()
-            result["top_providers"] = [
-                {
-                    "provider_id": r["provider_id"],
-                    "earnings": float(r["earnings"]),
-                    "jobs": r["jobs"],
-                }
-                for r in rows
-            ]
-    except Exception as e:
-        log.warning("admin_revenue: failed to fetch top providers", exc_info=True)
-        result["top_providers"] = []
-
-    try:
-        with be._conn() as conn:
-            rows = conn.execute(
-                """SELECT COALESCE(pricing_mode, 'on_demand') AS mode,
-                          ROUND(SUM(total_cost_micros) / 1000000.0::numeric, 2) AS revenue,
-                          COUNT(*) AS jobs
-                   FROM usage_meters WHERE created_at >= %s
-                   GROUP BY COALESCE(pricing_mode, 'on_demand')
-                   ORDER BY revenue DESC""",
-                (since,),
-            ).fetchall()
-            result["by_pricing_mode"] = [
-                {"mode": r["mode"], "revenue": float(r["revenue"]), "jobs": r["jobs"]} for r in rows
-            ]
-            dep_rows = conn.execute(
-                """SELECT to_char(to_timestamp(created_at), 'YYYY-MM-DD') AS day,
-                          ROUND(SUM(amount_micros) / 1000000.0::numeric, 2) AS deposits
-                   FROM wallet_transactions
-                   WHERE tx_type = 'deposit' AND created_at >= %s
-                   GROUP BY day ORDER BY day""",
-                (since,),
-            ).fetchall()
-            result["daily_deposits"] = [
-                {"date": r["day"], "deposits": float(r["deposits"])} for r in dep_rows
-            ]
-    except Exception as e:
-        log.warning("admin_revenue: failed to fetch pricing/deposit breakdown", exc_info=True)
-        result["by_pricing_mode"] = []
-        result["daily_deposits"] = []
-
+    providers = _read_series(
+        "Provider settlement",
+        lambda: admin_investor.provider_earnings(population["real_keys"], since, until),
+    )
+    if isinstance(providers, dict) and providers.get("status") == "unavailable":
+        result["top_providers"] = providers
+    else:
+        result["top_providers"] = {
+            "status": "empty" if not providers else "ok",
+            "definition": (
+                "Provider settlement in this window for real-customer jobs and jobs with "
+                "no owner. This is not customer revenue."
+            ),
+            "providers": providers,
+            "note": "" if providers else "No provider settlement in this window.",
+        }
     return result
 
 
 @router.get("/api/admin/unit-economics", tags=["Admin"])
 def api_admin_unit_economics(request: Request, days: int = 30):
-    """Phase-0 truth: are we making money (margin) and where do users drop off (funnel)."""
+    """Charged usage, marketplace settlement, and the signup journey. Not one sum."""
     _require_admin(request)
-    since = time.time() - days * 86400
-    result: dict = {"ok": True, "days": days}
-    try:
-        be = get_billing_engine()
-    except Exception:
-        log.warning("unit_economics: no billing engine", exc_info=True)
-        return {**result, "marketplace": {}, "serverless": {}, "funnel": {}, "weekly": []}
+    bounds = admin_investor.window_bounds(days)
+    since = float(bounds["since"])
+    until = float(bounds["until"])
+    result: dict[str, Any] = {
+        "ok": True,
+        "population": "real_customers",
+        "days": bounds["days"],
+        "definition": admin_investor.CHARGED_USAGE_DEFINITION,
+    }
+    population = _load_customers()
+    if population is None:
+        missing = admin_investor.unavailable("Customers could not be read.")
+        result.update(
+            charged_usage=missing,
+            marketplace=missing,
+            serverless=missing,
+            serverless_by_model_size=missing,
+            journey=missing,
+            liquidity=missing,
+            weekly=missing,
+        )
+        return result
 
-    # ── Marketplace margin (dedicated): gross charged vs paid to providers ──
-    try:
-        with be._conn() as conn:
-            r = conn.execute(
-                "SELECT ROUND(COALESCE(SUM(amount_micros) / 1000000.0,0)::numeric,2) AS gross, "
-                "ROUND(COALESCE(SUM(provider_payout_micros),0)::numeric / 1000000,2) AS payout, "
-                "ROUND(COALESCE(SUM(platform_fee_micros) / 1000000,0)::numeric,2) AS margin, "
-                "COUNT(*) AS payouts FROM payout_ledger WHERE created_at >= %s",
-                (since,),
-            ).fetchone()
-            gross = float(r["gross"]) if r else 0.0
-            margin = float(r["margin"]) if r else 0.0
-            result["marketplace"] = {
-                "gross_cad": gross,
-                "provider_payout_cad": float(r["payout"]) if r else 0.0,
-                "platform_margin_cad": margin,
-                "margin_pct": round(margin / gross * 100, 1) if gross > 0 else 0.0,
-                "payouts": int(r["payouts"]) if r else 0,
-            }
-    except Exception:
-        log.warning("unit_economics: marketplace margin failed", exc_info=True)
-        result["marketplace"] = {}
-
-    # ── Serverless revenue + GPU-seconds (what customers paid us) ──
-    try:
-        with be._conn() as conn:
-            r = conn.execute(
-                "SELECT ROUND(COALESCE(SUM(amount_micros) / 1000000.0,0)::numeric,2) AS revenue, "
-                "ROUND(COALESCE(SUM(token_cost_micros) / 1000000,0)::numeric,2) AS token_cost, "
-                "COALESCE(SUM(duration_seconds),0) AS gpu_seconds, COUNT(*) AS cycles "
-                "FROM billing_cycles WHERE created_at >= %s AND status = 'charged' "
-                "AND resource_type LIKE 'serverless%%'",
-                (since,),
-            ).fetchone()
-            gpu_seconds = int(r["gpu_seconds"]) if r else 0
-            result["serverless"] = {
-                "revenue_cad": float(r["revenue"]) if r else 0.0,
-                "token_revenue_cad": float(r["token_cost"]) if r else 0.0,
-                "gpu_seconds": gpu_seconds,
-                "gpu_hours": round(gpu_seconds / 3600, 1),
-                "billed_cycles": int(r["cycles"]) if r else 0,
-            }
-    except Exception:
-        log.warning("unit_economics: serverless revenue failed", exc_info=True)
-        result["serverless"] = {}
-
-    # ── Serverless margin signal by model-size band (Phase 1 exit criterion) ──
-    # billing_cycles has no separate GPU-infra-cost ledger for serverless, so
-    # "margin" here is the same gpu-vs-token comparison the blended meter uses:
-    # per size band, is token revenue outpacing the GPU-seconds cost we'd have
-    # charged otherwise? That answers "which model sizes are worth pricing by
-    # tokens" without inventing unmeasured COGS numbers.
-    try:
-        from serverless.metering import infer_model_params_b
-
-        with be._conn() as conn:
-            rows = conn.execute(
-                "SELECT model_ref, "
-                "ROUND(COALESCE(SUM(amount_micros) / 1000000.0,0)::numeric,4) AS gpu_revenue, "
-                "ROUND(COALESCE(SUM(token_cost_micros) / 1000000,0)::numeric,4) AS token_cost, "
-                "COALESCE(SUM(duration_seconds),0) AS gpu_seconds, COUNT(*) AS cycles "
-                "FROM billing_cycles WHERE created_at >= %s AND status = 'charged' "
-                "AND resource_type = 'serverless_gpu' AND model_ref <> '' "
-                "GROUP BY model_ref",
-                (since,),
-            ).fetchall()
-
-        bands: dict[str, dict[str, float | int]] = {}
-        band_labels = ["≤9B", "10–34B", "35–80B", "80B+ / MoE"]
-        for row in rows:
-            params_b = infer_model_params_b(row["model_ref"])
-            if params_b is None:
-                label = "unknown"
-            elif params_b <= 9.0:
-                label = band_labels[0]
-            elif params_b <= 34.0:
-                label = band_labels[1]
-            elif params_b <= 80.0:
-                label = band_labels[2]
-            else:
-                label = band_labels[3]
-            bucket = bands.setdefault(
-                label,
-                {
-                    "gpu_revenue_cad": 0.0,
-                    "token_revenue_cad": 0.0,
-                    "gpu_seconds": 0,
-                    "billed_cycles": 0,
-                },
-            )
-            bucket["gpu_revenue_cad"] = round(
-                bucket["gpu_revenue_cad"] + float(row["gpu_revenue"] or 0.0), 4
-            )
-            bucket["token_revenue_cad"] = round(
-                bucket["token_revenue_cad"] + float(row["token_cost"] or 0.0), 4
-            )
-            bucket["gpu_seconds"] += int(row["gpu_seconds"] or 0)
-            bucket["billed_cycles"] += int(row["cycles"] or 0)
-
-        result["serverless_by_model_size"] = [
-            {"band": label, **bands[label]} for label in band_labels + ["unknown"] if label in bands
-        ]
-    except Exception:
-        log.warning("unit_economics: serverless model-size margin failed", exc_info=True)
-        result["serverless_by_model_size"] = []
-
-    # ── Activation funnel (all-time): of everyone who signed up, how far did they get? ──
-    try:
-        with be._conn() as conn:
-
-            def _count(sql: str) -> int:
-                row = conn.execute(sql).fetchone()
-                return int(row["c"]) if row and row.get("c") is not None else 0
-
-            signups = _count("SELECT COUNT(*) AS c FROM users")
-            deployed = _count(
-                "SELECT COUNT(DISTINCT owner_id) AS c FROM serverless_endpoints WHERE deleted_at = 0"
-            )
-            ran = _count("SELECT COUNT(DISTINCT customer_id) AS c FROM billing_cycles")
-            paid = _count(
-                "SELECT COUNT(DISTINCT customer_id) AS c FROM billing_cycles "
-                "WHERE amount_micros > 0 AND status = 'charged'"
-            )
-            result["funnel"] = {
-                "signups": signups,
-                "deployed_model": deployed,
-                "ran_inference": ran,
-                "paid": paid,
-                "activation_pct": round(ran / signups * 100, 1) if signups > 0 else 0.0,
-                "paid_pct": round(paid / signups * 100, 1) if signups > 0 else 0.0,
-            }
-    except Exception:
-        log.warning("unit_economics: funnel failed", exc_info=True)
-        result["funnel"] = {}
-
-    # ── Supply liquidity: of jobs requested, how many got a GPU (host assigned)? ──
-    try:
-        with be._conn() as conn:
-            r = conn.execute(
-                "SELECT COUNT(*) AS requested, "
-                "COUNT(*) FILTER (WHERE host_id IS NOT NULL AND host_id <> '') AS fulfilled "
-                "FROM jobs WHERE submitted_at >= %s",
-                (since,),
-            ).fetchone()
-            requested = int(r["requested"]) if r else 0
-            fulfilled = int(r["fulfilled"]) if r else 0
-            result["liquidity"] = {
-                "requested": requested,
-                "fulfilled": fulfilled,
-                "liquidity_pct": round(fulfilled / requested * 100, 1) if requested > 0 else 0.0,
-            }
-    except Exception:
-        log.warning("unit_economics: liquidity failed", exc_info=True)
-        result["liquidity"] = {}
-
-    # ── Weekly trend: revenue + GPU-hours (last 8 ISO weeks) ──
-    try:
-        with be._conn() as conn:
-            rows = conn.execute(
-                "SELECT to_char(to_timestamp(created_at), 'IYYY-\"W\"IW') AS week, "
-                "ROUND(COALESCE(SUM(total_cost_micros) / 1000000.0,0)::numeric,2) AS revenue, "
-                "ROUND(COALESCE(SUM(gpu_seconds),0)::numeric/3600,1) AS gpu_hours "
-                "FROM usage_meters WHERE created_at >= %s GROUP BY week ORDER BY week",
-                (time.time() - 56 * 86400,),
-            ).fetchall()
-            result["weekly"] = [
-                {
-                    "week": r["week"],
-                    "revenue": float(r["revenue"]),
-                    "gpu_hours": float(r["gpu_hours"]),
-                }
-                for r in rows
-            ]
-    except Exception:
-        log.warning("unit_economics: weekly trend failed", exc_info=True)
-        result["weekly"] = []
-
+    usage = _window_usage(population["real_keys"], bounds)
+    result["charged_usage"] = usage
+    if usage.get("status") == "unavailable":
+        result["weekly"] = admin_investor.unavailable("Charged usage could not be read.")
+    else:
+        weeks = admin_investor.weekly_from_daily(usage.get("daily") or [])
+        result["weekly"] = {
+            "status": "empty" if not weeks else "ok",
+            "definition": (
+                "Charged usage in this window, summed by ISO week. "
+                "The same figure as overview and revenue."
+            ),
+            "weeks": weeks,
+            "note": "" if weeks else "No charged usage from real customers in this window.",
+        }
+    result["marketplace"] = _read_series(
+        "Marketplace settlement",
+        lambda: admin_investor.marketplace_settlement(population["real_keys"], since, until),
+    )
+    detail = _read_series(
+        "Serverless",
+        lambda: admin_investor.serverless_detail(population["real_keys"], since, until),
+    )
+    if detail.get("status") == "unavailable":
+        result["serverless"] = detail
+        result["serverless_by_model_size"] = detail
+    else:
+        result["serverless_by_model_size"] = detail["by_model_size"]
+        result["serverless"] = {
+            key: value for key, value in detail.items() if key != "by_model_size"
+        }
+    result["journey"] = _read_series(
+        "Journey",
+        lambda: admin_investor.journey(population["real"], since, until),
+    )
+    result["liquidity"] = _read_series(
+        "Fleet liquidity",
+        lambda: admin_investor.fleet_liquidity(population["real_keys"], since, until),
+    )
     return result
 
 
