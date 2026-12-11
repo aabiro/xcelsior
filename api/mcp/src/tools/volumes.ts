@@ -316,7 +316,7 @@ export function registerVolumeTools(
         return jsonText(
           await client.post(
             `/api/v2/volumes/${encodeURIComponent(volume_id)}/snapshots`,
-            name ? { name } : {},
+            name ? { label: name } : {},
           ),
         );
       } catch (e) {
