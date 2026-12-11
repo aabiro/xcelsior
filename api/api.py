@@ -57,7 +57,7 @@ from routes._deps import (
     _get_current_user,
     _get_real_client_ip,
     broadcast_sse,
-    AGENT_RATE_LIMIT_EXEMPT_PREFIXES,
+    path_is_agent_rate_limit_exempt,
     PUBLIC_PATHS,
     PUBLIC_PATH_PREFIXES,
 )
@@ -843,7 +843,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         path = request.url.path
         if path in PUBLIC_PATHS:
             return await call_next(request)
-        if path.startswith(AGENT_RATE_LIMIT_EXEMPT_PREFIXES):
+        if path_is_agent_rate_limit_exempt(path):
             return await call_next(request)
 
         now = time.time()
