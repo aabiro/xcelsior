@@ -5017,13 +5017,30 @@ def estimate_compute_score(gpu_model, benchmark_result=None):
     if benchmark_result and "tflops" in benchmark_result:
         return round(benchmark_result["tflops"] / 10.0, 2)
 
-    # Fuzzy match GPU model to reference table
-    for ref_name, tflops in GPU_REFERENCE_TFLOPS.items():
-        if ref_name.lower() in gpu_model.lower():
-            return round(tflops / 10.0, 2)
+    tflops = reference_tflops(gpu_model)
+    if tflops is not None:
+        return round(tflops / 10.0, 2)
 
     # Unknown GPU — conservative estimate
     return 1.0
+
+
+def reference_tflops(gpu_model) -> float | None:
+    """The reference figure for a GPU model, or None when the table has none.
+
+    A table name matches only as whole words, and the longest match wins.
+    Matching any substring in table order read an RTX 3060 Ti as an RTX 3060
+    and an L40S as an L4.
+    """
+    import re
+
+    text = str(gpu_model or "").lower()
+    best: tuple[int, float] | None = None
+    for ref_name, tflops in GPU_REFERENCE_TFLOPS.items():
+        pattern = r"(?<![a-z0-9])" + re.escape(ref_name.lower()) + r"(?![a-z0-9])"
+        if re.search(pattern, text) and (best is None or len(ref_name) > best[0]):
+            best = (len(ref_name), float(tflops))
+    return best[1] if best else None
 
 
 def _upsert_compute_score(scores: list, entry: dict) -> list:
