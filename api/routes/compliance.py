@@ -114,24 +114,24 @@ def api_provider_gst_threshold(provider_id: str, request: Request):
 
     _require_provider_access(request, provider_id)
     billing = get_billing_engine()
-    now = time.time()
-    one_year_ago = now - (365.25 * 86400)
 
     try:
         with billing._conn() as conn:
-            # `provider_payout_micros`, not `provider_payout_cad`.
-            #
-            # The column has been `_micros` since money moved to integer
-            # micro-CAD; this query was left behind on the old name, so it
-            # raised `UndefinedColumn` on every call. The handler caught that
-            # and reported $0.00 — meaning this endpoint has always told every
-            # provider they are below the GST/HST threshold, whatever their
-            # payouts. Nothing surfaced it because the failure was swallowed
-            # and the zero looked like an answer.
+            # Taxable supplies are the host's share of settled jobs, in
+            # payout_splits. payout_ledger is not written by the payout path,
+            # so summing it reported every host as under the threshold.
+            # The window is the current calendar quarter and the three before
+            # it. A withdrawal is the same money leaving, not a second supply.
             row = conn.execute(
-                "SELECT COALESCE(SUM(provider_payout_micros), 0) AS total_micros "
-                "FROM payout_ledger WHERE provider_id = %s AND created_at >= %s",
-                (provider_id, one_year_ago),
+                """
+                SELECT COALESCE(SUM(provider_share_micros), 0) AS total_micros
+                  FROM payout_splits
+                 WHERE provider_id = %s
+                   AND created_at >= date_trunc('quarter', clock_timestamp())
+                                    - interval '9 months'
+                   AND (currency IS NULL OR currency = 'CAD')
+                """,
+                (provider_id,),
             ).fetchone()
             total_payouts = micros_to_cad(row["total_micros"] if row else 0)
     except Exception:
@@ -158,8 +158,10 @@ def api_provider_gst_threshold(provider_id: str, request: Request):
         "provider_id": provider_id,
         "exceeded": exceeded,
         "total_payouts_cad": round(total_payouts, 2),
+        "total_revenue_cad": round(total_payouts, 2),
         "threshold_cad": GST_SMALL_SUPPLIER_THRESHOLD_CAD,
         "must_register_gst": exceeded,
+        "must_register": exceeded,
         "message": (
             "Provider should register for GST/HST — payouts exceed $30,000."
             if exceeded
