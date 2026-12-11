@@ -18,6 +18,7 @@ from routes._deps import (
     _require_inference_endpoint_access,
     _require_inference_endpoint_write,
     _require_inference_job_access,
+    _is_agent_launch_credential,
     _require_scope,
     _require_team_instance_write,
     broadcast_sse,
@@ -247,6 +248,9 @@ def api_v1_inference_sync(body: V1InferenceRequest, request: Request):
     If stream=true, returns SSE text/event-stream with token deltas.
     """
     user = _require_auth(request)
+    _require_scope(user, "inference:write")
+    if _is_agent_launch_credential(user):
+        raise HTTPException(403, "Agent credentials cannot call this inference route")
     _require_team_instance_write(user)
     customer_id = _effective_billing_customer_id(user) or "anon"
     inputs_list = [body.inputs] if isinstance(body.inputs, str) else body.inputs
@@ -331,6 +335,9 @@ def api_v1_inference_sync(body: V1InferenceRequest, request: Request):
 def api_v1_inference_async(body: V1InferenceRequest, request: Request):
     """Asynchronous inference — returns job_id immediately for polling."""
     user = _require_auth(request)
+    _require_scope(user, "inference:write")
+    if _is_agent_launch_credential(user):
+        raise HTTPException(403, "Agent credentials cannot call this inference route")
     _require_team_instance_write(user)
     customer_id = _effective_billing_customer_id(user) or "anon"
     inputs_list = [body.inputs] if isinstance(body.inputs, str) else body.inputs
