@@ -24,6 +24,7 @@ import { scopesForProfile, toolsInProfile } from "./tools/profiles.js";
 import { instrumentMcpAnalytics, shutdownMcpAnalytics } from "./analytics.js";
 import { shutdownObservability } from "./observability/setup.js";
 import { ICON_PATH, httpIcons, readIcon } from "./icon.js";
+import { loadRootPage } from "./root-page.js";
 import { ApprovalSessions, approvalSessionHeader, wantsApprovalSession } from "./lib/approval-sessions.js";
 
 const config = loadConfig();
@@ -68,7 +69,10 @@ const SERVER_CARD: Record<string, unknown> | null = (() => {
 
 const AI_CATALOG = readAssetJson("ai-catalog.json");
 
-const ROOT_PAGE = readAssetText("root-index.html");
+const ROOT_PAGE = loadRootPage(
+  new URL("../assets/root-index.html", import.meta.url),
+  new URL("../tool-surface.json", import.meta.url),
+);
 
 const SERVER_CARD_LINK = `<${config.resourceAudience}/server-card>; rel="service-desc"; type="application/mcp-server-card+json"`;
 
