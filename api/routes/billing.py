@@ -3000,13 +3000,16 @@ def _apply_auto_topup(
     the failure mode being a widening that leaves no `auto_topup_widened` event
     because it came in via the door that forgot to log one.
     """
-    be.configure_auto_topup(
-        customer_id=customer_id,
-        enabled=body.enabled,
-        amount_cad=body.amount_cad,
-        threshold_cad=body.threshold_cad,
-        stripe_payment_method_id=body.stripe_payment_method_id,
-    )
+    try:
+        be.configure_auto_topup(
+            customer_id=customer_id,
+            enabled=body.enabled,
+            amount_cad=body.amount_cad,
+            threshold_cad=body.threshold_cad,
+            stripe_payment_method_id=body.stripe_payment_method_id,
+        )
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
 
     from routes._deps import append_user_audit_event
 

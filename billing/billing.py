@@ -3204,6 +3204,14 @@ class BillingEngine:
     ) -> dict:
         """Configure auto-top-up for a customer wallet."""
         wallet = self.get_wallet(customer_id)
+        supplied = str(stripe_payment_method_id or "").strip()
+        if supplied:
+            if not is_plausible_payment_method_id(supplied):
+                raise ValueError("That payment method id is not a saved card")
+            payment_method = supplied
+        else:
+            # A missing or empty id is "keep the card", not "erase it".
+            payment_method = str(wallet.get("stripe_payment_method_id") or "")
         with self._conn() as conn:
             conn.execute(
                 """UPDATE wallets
@@ -3219,7 +3227,7 @@ class BillingEngine:
                     # rounding drift accumulate every time it is read back.
                     cad_to_micros(amount_cad),
                     cad_to_micros(threshold_cad),
-                    stripe_payment_method_id,
+                    payment_method,
                     time.time(),
                     customer_id,
                 ),
