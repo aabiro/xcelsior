@@ -145,11 +145,7 @@ def bound_billing_inputs(spec, spec_hash, attempt_hash, quote, host_id):
     if mode == "spot" and quote.get("spot_rate_cad") != spec.get("spot_rate_cad"):
         raise ValueError("spot quote differs from admitted locked price")
     ceiling = spec.get("max_price_per_hour")
-    if (
-        ceiling is not None
-        and float(ceiling) > 0
-        and float(rate) * (count if mode == "spot" else 1) > float(ceiling)
-    ):
+    if ceiling is not None and float(ceiling) > 0 and float(rate) > float(ceiling):
         raise ValueError("billing quote exceeds admitted price ceiling")
     return {
         **spec,
@@ -198,7 +194,10 @@ def capture_billing_snapshot(payload: dict, owner_id: str | None, host: dict) ->
             ):
                 raise ValueError("Host GPU differs from the approved Stripe Price")
     else:
-        effective = rate * count if mode == "spot" else rate
+        effective = rate
+    # The ceiling is the per-GPU rate the customer approved. Placement
+    # compares one GPU's price to it, and the charge multiplies by the
+    # GPU count afterwards. Spot used to compare the whole job.
     if ceiling is not None and float(ceiling) > 0 and effective > float(ceiling):
         raise ValueError("captured rate exceeds the approved ceiling")
     return {
