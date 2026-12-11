@@ -2,7 +2,7 @@ import { describe, expect, it, vi, afterEach } from "vitest";
 import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { configDirectory } from "../config-files.js";
-import { checkSdkProject, projectPackageManager, writeSdkEnvSnippet, buildSdkClientModule, packageManagerEnv } from "../sdk-checks.js";
+import { checkSdkProject, projectPackageManager, writeSdkEnvSnippet, buildSdkClientModule, packageManagerEnv, packageManagerInvocation } from "../sdk-checks.js";
 
 function project(dependencies: Record<string, string> = {}) {
     const root = join(configDirectory(), "project");
@@ -89,5 +89,27 @@ describe("package manager environment", () => {
             npm_package_name: "@xcelsior-gpu/wizard", npm_lifecycle_event: "dev", npm_execpath: "/npm-cli.js",
         });
         expect(env).toEqual({ PATH: "/usr/bin", HOME: "/home/user", XCELSIOR_CONFIG_DIR: "/tmp/x" });
+    });
+});
+
+describe("Windows package manager", () => {
+    it("runs npm through cmd.exe when process.platform is win32", () => {
+        const descriptor = Object.getOwnPropertyDescriptor(process, "platform");
+        Object.defineProperty(process, "platform", { configurable: true, value: "win32" });
+        try {
+            expect(packageManagerInvocation("npm", ["install", "@xcelsior-gpu/sdk"])).toEqual({
+                file: "cmd.exe",
+                args: ["/d", "/s", "/c", "npm install @xcelsior-gpu/sdk"],
+            });
+        } finally {
+            if (descriptor) Object.defineProperty(process, "platform", descriptor);
+        }
+    });
+
+    it("keeps the executable name on other platforms", () => {
+        expect(packageManagerInvocation("pnpm", ["add", "@xcelsior-gpu/sdk"], "linux")).toEqual({
+            file: "pnpm",
+            args: ["add", "@xcelsior-gpu/sdk"],
+        });
     });
 });
