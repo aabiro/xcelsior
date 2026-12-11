@@ -1,4 +1,4 @@
-"""A reversed Stripe transfer puts the host's share back on the balance once."""
+"""A reversed Stripe transfer holds the host's share, once, until an admin pays or forfeits it."""
 
 from __future__ import annotations
 
@@ -79,11 +79,27 @@ def paid_split():
         conn.commit()
 
 
-def test_a_reversed_transfer_returns_the_share_once(paid_split):
+def _held(provider_id: str) -> list[dict]:
+    from provider_payouts import list_held_earnings
+
+    return [row for row in list_held_earnings(limit=500) if row["provider_id"] == provider_id]
+
+
+def test_a_reversed_transfer_holds_the_share_once_until_an_admin_decides(paid_split):
     provider, transfer = paid_split
     assert _earnings(provider) == 0
     mgr = StripeConnectManager()
     mgr._handle_transfer_reversed({"id": transfer, "amount_reversed": 850, "metadata": {}})
-    assert _earnings(provider) == 8_500_000
+    # Only the platform reverses a transfer. The share is kept, not zeroed,
+    # and it is not withdrawable again until an admin says so.
+    assert _earnings(provider) == 0
+    held = _held(provider)
+    assert len(held) == 1
     mgr._handle_transfer_reversed({"id": transfer, "amount_reversed": 850, "metadata": {}})
+    assert len(_held(provider)) == 1
+    assert _earnings(provider) == 0
+
+    from provider_payouts import resolve_held_earning
+
+    assert resolve_held_earning(held[0]["job_id"], pay=True, actor="test-admin") == 1
     assert _earnings(provider) == 8_500_000
