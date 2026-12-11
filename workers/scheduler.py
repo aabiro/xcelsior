@@ -5026,10 +5026,22 @@ def estimate_compute_score(gpu_model, benchmark_result=None):
     return 1.0
 
 
-def register_compute_score(host_id, gpu_model, score, benchmark_details=None):
-    """Register a compute score for a host."""
-    scores = load_compute_scores()
+def _upsert_compute_score(scores: list, entry: dict) -> list:
+    for i, s in enumerate(scores):
+        if s["host_id"] == entry["host_id"]:
+            scores[i] = entry
+            return scores
+    scores.append(entry)
+    return scores
 
+
+def register_compute_score(host_id, gpu_model, score, benchmark_details=None):
+    """Register a compute score for a host.
+
+    The score list is one JSON value. Two hosts saved at the same time used
+    to each write the list they had read, so one host's score disappeared.
+    The row is locked for the read-modify-write.
+    """
     entry = {
         "host_id": host_id,
         "gpu_model": gpu_model,
@@ -5037,16 +5049,28 @@ def register_compute_score(host_id, gpu_model, score, benchmark_details=None):
         "details": benchmark_details,
         "run_at": time.time(),
     }
+    namespace = _namespace_key(COMPUTE_SCORES_FILE)
+    backend = _active_backend()
+    if backend == "postgres":
+        from psycopg.types.json import Jsonb
 
-    # Update existing or append
-    for i, s in enumerate(scores):
-        if s["host_id"] == host_id:
-            scores[i] = entry
-            break
+        with _atomic_mutation() as conn:
+            conn.execute(
+                """INSERT INTO state(namespace, payload) VALUES (%s, %s)
+                   ON CONFLICT(namespace) DO NOTHING""",
+                (namespace, Jsonb([])),
+            )
+            row = conn.execute(
+                "SELECT payload FROM state WHERE namespace = %s FOR UPDATE",
+                (namespace,),
+            ).fetchone()
+            payload = row["payload"] if isinstance(row, dict) else row[0]
+            scores = _coerce_list(DatabaseOps.decode_payload(payload))
+            scores = _upsert_compute_score(scores, entry)
+            DatabaseOps.upsert_state(conn, namespace, scores, backend=backend)
     else:
-        scores.append(entry)
-
-    save_compute_scores(scores)
+        scores = _upsert_compute_score(load_compute_scores(), entry)
+        save_compute_scores(scores)
     _set_host_fields(host_id, compute_score=score)
 
     log.info("COMPUTE SCORE host=%s gpu=%s score=%.2f XCU", host_id, gpu_model, score)
