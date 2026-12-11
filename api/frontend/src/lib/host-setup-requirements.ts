@@ -26,8 +26,11 @@ export const HOST_FAIL_OPENSSL =
 export const HOST_FAIL_DOCKER_MISSING =
     "docker is not installed, so rented GPUs cannot start containers. Install Docker Engine, start it, and add your user to the docker group: https://docs.docker.com/engine/install/";
 
+/** Major version the worker documents as the oldest NVIDIA driver it will run. */
+export const MIN_NVIDIA_DRIVER_MAJOR = 550;
+
 export const HOST_FAIL_NVIDIA_SMI =
-    "nvidia-smi is not installed, so no NVIDIA driver was found. Install a supported NVIDIA driver (550 or newer), then run nvidia-smi once to confirm a GPU is listed: https://www.nvidia.com/Download/index.aspx";
+    `nvidia-smi is not installed, so no NVIDIA driver was found. Install a supported NVIDIA driver (${MIN_NVIDIA_DRIVER_MAJOR} or newer), then run nvidia-smi once to confirm a GPU is listed: https://www.nvidia.com/Download/index.aspx`;
 
 export const HOST_FAIL_GPU =
     "nvidia-smi is installed but it did not list a usable NVIDIA GPU, so this machine cannot host yet. Seat a supported NVIDIA GPU, confirm the driver loaded (nvidia-smi prints a GPU name), and run the installer again.";

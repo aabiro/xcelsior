@@ -23,6 +23,7 @@ import {
   Radio,
 } from "lucide-react";
 import QRCode from "qrcode";
+import { MAX_LIGHTNING_CAD, MIN_LIGHTNING_CAD } from "@/lib/lightning-bounds";
 import { motion, AnimatePresence } from "framer-motion";
 
 interface LightningDepositModalProps {
@@ -143,7 +144,7 @@ export function LightningDepositModal({
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const numericAmount = parseFloat(amount);
-  const isValid = !isNaN(numericAmount) && numericAmount >= 1 && numericAmount <= 1000;
+  const isValid = !isNaN(numericAmount) && numericAmount >= MIN_LIGHTNING_CAD && numericAmount <= MAX_LIGHTNING_CAD;
 
   // Generate QR code, violet/purple for Lightning
   useEffect(() => {
@@ -380,7 +381,7 @@ export function LightningDepositModal({
                   </div>
                   {showAmountError && !isValid && (
                     <p className="text-xs text-accent-red mt-1.5 flex items-center gap-1">
-                      <AlertTriangle className="h-3 w-3" /> Enter between $1.00 and $1,000.00 CAD
+                      <AlertTriangle className="h-3 w-3" /> Enter between ${MIN_LIGHTNING_CAD.toFixed(2)} and ${MAX_LIGHTNING_CAD.toLocaleString("en-CA", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} CAD
                     </p>
                   )}
                 </div>

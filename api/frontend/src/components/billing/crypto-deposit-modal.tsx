@@ -26,6 +26,7 @@ import {
   AlertTriangle,
 } from "lucide-react";
 import QRCode from "qrcode";
+import { MAX_TOPUP_CAD, MIN_TOPUP_CAD } from "@/lib/topup-bounds";
 import { motion, AnimatePresence } from "framer-motion";
 
 interface CryptoDepositModalProps {
@@ -239,7 +240,7 @@ export function CryptoDepositModal({
 
   const numericAmount = parseFloat(amount);
   const isValid =
-    !isNaN(numericAmount) && numericAmount >= 1 && numericAmount <= 10000;
+    !isNaN(numericAmount) && numericAmount >= MIN_TOPUP_CAD && numericAmount <= MAX_TOPUP_CAD;
 
   // Generate QR code, white on transparent with Bitcoin-orange accents
   useEffect(() => {
@@ -511,7 +512,7 @@ export function CryptoDepositModal({
                   </div>
                   {showAmountError && !isValid && (
                     <p className="text-xs text-accent-red mt-1.5 flex items-center gap-1">
-                      <AlertTriangle className="h-3 w-3" /> Enter between $1.00 and $10,000.00 CAD
+                      <AlertTriangle className="h-3 w-3" /> Enter between ${MIN_TOPUP_CAD.toFixed(2)} and ${MAX_TOPUP_CAD.toLocaleString("en-CA", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} CAD
                     </p>
                   )}
                 </div>
