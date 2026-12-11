@@ -2194,32 +2194,37 @@ class StripeConnectManager:
     def _handle_transfer_reversed(self, data: dict):
         transfer_id = data["id"]
         meta = data.get("metadata", {})
-        job_id = meta.get("job_id", "")
-        provider_id = meta.get("provider_id", "")
-        amount_cents = data.get("amount_reversed", 0)
         log.warning(
-            "Transfer REVERSED: %s job=%s provider=%s amount=%d cents",
+            "Transfer REVERSED: %s job=%s provider=%s amount=%s cents",
             transfer_id,
-            job_id,
-            provider_id,
-            amount_cents,
+            meta.get("job_id", ""),
+            meta.get("provider_id", ""),
+            data.get("amount_reversed", 0),
         )
-        # Claw back from provider's pending balance tracking
-        if provider_id:
-            with self._conn() as conn:
-                conn.execute(
-                    """UPDATE payout_splits
-                          SET platform_share_micros = total_micros,
-                              provider_share_micros = 0,
-                              settlement_status = 'manual_review',
-                              settlement_error = 'stripe_transfer_reversed',
-                              updated_at = clock_timestamp()
-                        WHERE job_id = %s
-                          AND provider_id = %s
-                          AND settlement_key IS NOT NULL
-                          AND stripe_transfer_id = %s""",
-                    (job_id, provider_id, transfer_id),
-                )
+        if not transfer_id:
+            return
+        # The money came back. Put each paid split on this transfer back on
+        # the host's balance once. A redelivery matches nothing, because the
+        # row is no longer paid.
+        with self._conn() as conn:
+            returned = conn.execute(
+                """UPDATE payout_splits
+                      SET settlement_status = 'queued',
+                          withdrawal_id = NULL,
+                          stripe_transfer_id = NULL,
+                          settlement_error = 'stripe_transfer_reversed',
+                          updated_at = clock_timestamp()
+                    WHERE stripe_transfer_id = %s
+                      AND settlement_status = 'paid'
+                    RETURNING id, provider_id, provider_share_micros""",
+                (transfer_id,),
+            ).fetchall()
+        if returned:
+            log.info(
+                "Transfer %s returned %d split(s) to the host balance",
+                transfer_id,
+                len(returned),
+            )
 
     def _handle_payout_paid(self, data: dict):
         log.info("Payout paid: %s", data.get("id", ""))
