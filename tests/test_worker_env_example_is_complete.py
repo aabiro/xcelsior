@@ -91,6 +91,11 @@ NOT_WORKER_CONFIG = frozenset(
         # config directory at start and only reads it to leave an existing
         # value alone; the worker needs nothing configured for it.
         "DOCKER_CONFIG",
+        # Unset resolves to production, which is the safe default on a rented
+        # machine. A worker env file is disclosed to the host operator, and a
+        # value of dev or test lets the shipped security helper use its
+        # hardcoded development key. Operators do not set this here.
+        "XCELSIOR_ENV",
         # The control plane's key for user secrets, read by security.py, which
         # ships with the agent for its container arguments. The worker never
         # encrypts or decrypts a secret, and a worker env file is disclosed to
@@ -116,6 +121,34 @@ NOT_WORKER_CONFIG = frozenset(
 )
 
 
+def _is_os_environ(node: ast.AST) -> bool:
+    """True for the ``os.environ`` attribute itself."""
+    return (
+        isinstance(node, ast.Attribute)
+        and node.attr == "environ"
+        and isinstance(node.value, ast.Name)
+        and node.value.id == "os"
+    )
+
+
+def _is_process_environ(node: ast.AST) -> bool:
+    """True for ``os.environ.get`` / ``os.getenv``.
+
+    A SHOUT_CASE key on any other dict — privileged.conf, a container
+    environment being built — is not a variable the host operator sets.
+    """
+    if not isinstance(node, ast.Attribute):
+        return False
+    if node.attr == "getenv" and isinstance(node.value, ast.Name) and node.value.id == "os":
+        return True
+    if node.attr != "get":
+        return False
+    # `from os import environ` is how worker_image_cache.py reads its sizes.
+    if isinstance(node.value, ast.Name) and node.value.id == "environ":
+        return True
+    return _is_os_environ(node.value)
+
+
 def _env_names_read_by(path: Path) -> set[str]:
     """Every literal env var name the module reads, via AST."""
     tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
@@ -129,14 +162,16 @@ def _env_names_read_by(path: Path) -> set[str]:
     for node in ast.walk(tree):
         # os.environ.get("X") / os.getenv("X")
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
-            if node.func.attr in ("get", "getenv") and node.args:
+            if node.func.attr in ("get", "getenv") and node.args and _is_process_environ(node.func):
                 name = _literal(node.args[0])
-                # `.get` is common on plain dicts; keep only SHOUT_CASE names,
-                # which is what an env var looks like and a dict key rarely is.
                 if name and name.isupper() and "_" in name:
                     found.add(name)
         # os.environ["X"]
-        if isinstance(node, ast.Subscript):
+        if (
+            isinstance(node, ast.Subscript)
+            and isinstance(node.value, ast.Attribute)
+            and _is_os_environ(node.value)
+        ):
             name = _literal(node.slice)
             if name and name.isupper() and "_" in name:
                 found.add(name)
