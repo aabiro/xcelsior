@@ -782,10 +782,25 @@ def api_get_pipeline(plan_id: str, request: Request):
         summary = pipeline_state(conn, plan_id)
         spent = spent_so_far(conn, plan_id)
 
+    # No stages means the pipeline was never started. `finished` stays false
+    # so a caller does not treat that as every stage having succeeded.
+    # `execution_status` is the value a status client must read instead.
+    if int(summary.get("total") or 0) == 0:
+        execution_status = "not_started"
+        status_detail = "This pipeline has not started and cannot run yet."
+    elif summary["finished"]:
+        execution_status = "finished"
+        status_detail = "Every stage finished."
+    else:
+        execution_status = "running"
+        status_detail = "This pipeline is running."
+
     return {
         "ok": True,
         "plan_id": plan_id,
         "approval_state": owner[1],
+        "execution_status": execution_status,
+        "status_detail": status_detail,
         "finished": summary["finished"],
         "failed": summary["failed"],
         # The ceiling and the spend against it, together. Returned by the same
