@@ -801,7 +801,7 @@ To change a setting (for example a new API key), edit \`~/.xcelsior/worker.env\`
 - \`nvidia-smi\` not found → install a supported NVIDIA driver (${MIN_NVIDIA_DRIVER_MAJOR} or newer)
 - Docker permission denied → \`sudo usermod -aG docker $USER\`
 - Can't connect → check firewall allows outbound HTTPS to ${APP_HOST}:443
-- Not picking up jobs → \`xcelsior pricing compare\` to check competitiveness`;
+- Not picking up jobs → open the host in the dashboard and compare its rate with the published rate card`;
 
 function SdkIntegrateInfoCard({ compact = false }: { compact?: boolean }) {
   return (

@@ -1,6 +1,7 @@
 "use client";
 
 import { apiFetch } from "@/lib/api";
+import { knownVramGb, sumKnownVram } from "./host-vram";
 
 import React, { useState, useEffect } from "react";
 import { useAuth } from "@/lib/auth";
@@ -380,17 +381,17 @@ export default function ControlPlaneAdminPage() {
   const drainingHosts = hosts.filter(h => h.status === "draining");
   const deadHosts = hosts.filter(h => h.status === "dead");
 
-  const totalFleetVram = hosts.reduce((sum, h) => sum + (h.vram_gb || 24), 0);
+  const totalFleetVram = sumKnownVram(hosts);
   const totalAllocatedVram = hosts.reduce((sum, h) => sum + (h.allocated_vram_gb || 0), 0);
   const fleetVramPercent = totalFleetVram > 0 ? Math.min(100, Math.round((totalAllocatedVram / totalFleetVram) * 100)) : 0;
 
-  const activeFleetVram = activeHosts.reduce((sum, h) => sum + (h.vram_gb || 24), 0);
+  const activeFleetVram = sumKnownVram(activeHosts);
   const activeAllocatedVram = activeHosts.reduce((sum, h) => sum + (h.allocated_vram_gb || 0), 0);
   const schedulableVram = Math.max(0, activeFleetVram - activeAllocatedVram);
 
   const gpuModelsDistribution = hosts.reduce<Record<string, { count: number; totalVram: number; allocatedVram: number }>>((acc, h) => {
     const model = h.gpu_model || "Unknown";
-    const vram = h.vram_gb || 24;
+    const vram = knownVramGb(h.vram_gb) ?? 0;
     const alloc = h.allocated_vram_gb || 0;
     if (!acc[model]) {
       acc[model] = { count: 0, totalVram: 0, allocatedVram: 0 };
@@ -976,8 +977,8 @@ export default function ControlPlaneAdminPage() {
 
                       // Calculate mock vram utilization progress for rich UI
                       const vramAllocated = host.allocated_vram_gb || 0;
-                      const vramTotal = host.vram_gb || 24;
-                      const vramPercent = Math.min(100, Math.round((vramAllocated / vramTotal) * 100));
+                      const vramTotal = knownVramGb(host.vram_gb);
+                      const vramPercent = vramTotal ? Math.min(100, Math.round((vramAllocated / vramTotal) * 100)) : 0;
 
                       return (
                         <Card key={host.host_id} className={cn(
@@ -1006,7 +1007,7 @@ export default function ControlPlaneAdminPage() {
                               </div>
                               <div className="flex items-center gap-1.5 text-xs font-semibold text-text-muted">
                                 <Cpu className="h-3.5 w-3.5" />
-                                {host.gpu_model || "NVIDIA RTX 4090"}
+                                {host.gpu_model || "Unknown"}
                               </div>
                             </div>
 
@@ -1014,7 +1015,7 @@ export default function ControlPlaneAdminPage() {
                             <div className="space-y-2 rounded-lg bg-surface-hover p-3 border border-border/40 my-3">
                               <div className="flex justify-between text-xs">
                                 <span className="text-text-muted font-medium">GPU VRAM Allocated</span>
-                                <span className="font-bold text-text-primary">{vramAllocated} / {vramTotal} GB ({vramPercent}%)</span>
+                                <span className="font-bold text-text-primary">{vramTotal == null ? "VRAM not reported" : `${vramAllocated} / ${vramTotal} GB (${vramPercent}%)`}</span>
                               </div>
                               <div className="h-2 rounded-full bg-background overflow-hidden border border-border/40">
                                 <div
@@ -1027,7 +1028,7 @@ export default function ControlPlaneAdminPage() {
                                 />
                               </div>
                               <div className="flex justify-between text-[10px] text-text-muted">
-                                <span>Free VRAM: {Math.max(0, vramTotal - vramAllocated)} GB</span>
+                                <span>Free VRAM: {vramTotal == null ? "—" : `${Math.max(0, vramTotal - vramAllocated)} GB`}</span>
                                 <span>Shared Instances: {host.instance_count ?? 0}</span>
                               </div>
                             </div>

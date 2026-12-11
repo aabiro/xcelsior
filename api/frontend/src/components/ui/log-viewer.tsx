@@ -22,7 +22,7 @@ interface LogViewerProps {
   wsConnected?: boolean;
 }
 
-function mergeLogs(base: InstanceLog[], extra: InstanceLog[]): InstanceLog[] {
+export function mergeLogs(base: InstanceLog[], extra: InstanceLog[]): InstanceLog[] {
   const seen = new Set<string>();
   const merged: InstanceLog[] = [];
 
@@ -61,7 +61,7 @@ export function LogViewer({ jobId, live = false, refreshToken, wsLogs, wsConnect
   // Load historical logs (re-fetch when refreshToken changes after requeue/relaunch)
   useEffect(() => {
     fetchInstanceLogs(jobId, 300)
-      .then((r) => setLogs(r.logs || []))
+      .then((r) => setLogs((live) => mergeLogs(r.logs || [], live)))
       .catch((e) => console.error("Failed to load logs", e));
   }, [jobId, refreshToken]);
 

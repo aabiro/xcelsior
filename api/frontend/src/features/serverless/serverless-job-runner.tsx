@@ -64,10 +64,17 @@ export function ServerlessJobRunner({
     return res.warm;
   };
 
-  const stop = () => {
+  const stop = async () => {
+    if (activeJobId) {
+      try {
+        await api.cancelServerlessJob(endpoint.endpoint_id, activeJobId);
+      } catch (error) {
+        toast.error(error instanceof Error ? error.message : "Could not stop the job");
+        return;
+      }
+    }
     esRef.current?.close();
     esRef.current = null;
-    if (activeJobId) api.cancelServerlessJob(endpoint.endpoint_id, activeJobId).catch(() => {});
     setActiveJobId(null);
     setRunning(false);
   };
