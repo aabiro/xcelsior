@@ -1375,6 +1375,97 @@ class BillingEngine:
             log.debug("expire_stale_wallet_holds skipped: %s", exc)
             return 0
 
+    # A hold whose launch never became a job, or whose job has already ended,
+    # is not protecting anything. Leave a live job's hold alone. The grace
+    # period is long enough that a launch still placing is not swept.
+    ORPHAN_HOLD_GRACE_SEC = 900
+    ORPHAN_HOLD_ALERT_AT = 25
+    _TERMINAL_JOB_STATUSES = (
+        "succeeded",
+        "failed",
+        "cancelled",
+        "canceled",
+        "preempted",
+        "lost",
+        "fenced",
+        "completed",
+        "stopped",
+        "expired",
+    )
+
+    def release_orphaned_wallet_holds(
+        self,
+        *,
+        grace_sec: int | None = None,
+        limit: int = 500,
+        alert_at: int | None = None,
+    ) -> dict:
+        """Release active holds whose job is terminal or was never placed."""
+        now = time.time()
+        grace = self.ORPHAN_HOLD_GRACE_SEC if grace_sec is None else int(grace_sec)
+        threshold = self.ORPHAN_HOLD_ALERT_AT if alert_at is None else int(alert_at)
+        cutoff = now - grace
+        with self._conn() as conn:
+            rows = conn.execute(
+                """
+                UPDATE wallet_holds
+                   SET status = 'released', released_at = %s, updated_at = %s
+                 WHERE hold_id IN (
+                     SELECT h.hold_id
+                       FROM wallet_holds h
+                       LEFT JOIN jobs j ON j.job_id = h.job_id
+                      WHERE h.status = 'held'
+                        AND h.created_at <= %s
+                        AND (j.job_id IS NULL OR j.status = ANY(%s))
+                      ORDER BY h.created_at
+                      LIMIT %s
+                        FOR UPDATE OF h SKIP LOCKED
+                 )
+                 RETURNING hold_id, job_id, customer_id, amount_micros
+                """,
+                (now, now, cutoff, list(self._TERMINAL_JOB_STATUSES), max(1, int(limit))),
+            ).fetchall()
+        released = [
+            {
+                "hold_id": str(r["hold_id"]),
+                "job_id": r["job_id"],
+                "customer_id": r["customer_id"],
+                "amount_micros": int(r["amount_micros"] or 0),
+            }
+            for r in rows or []
+        ]
+        if released:
+            log.info(
+                "ORPHAN HOLD RELEASE count=%d holds=%s",
+                len(released),
+                ",".join(item["hold_id"] for item in released),
+            )
+        if len(released) > threshold:
+            self._alert_orphan_holds(len(released))
+        return {"released": released, "count": len(released)}
+
+    def _alert_orphan_holds(self, count: int) -> None:
+        from datetime import datetime, timezone
+
+        from control_plane import ops_alerts
+        from control_plane.db import control_plane_transaction
+
+        try:
+            when = datetime.now(timezone.utc)
+            with control_plane_transaction() as conn:
+                ops_alerts.record_scheduler_alert(
+                    conn,
+                    kind="orphan_wallet_holds",
+                    subject="sweep",
+                    started_at=when,
+                    ended_at=when,
+                    summary=f"Released {count} wallet holds whose jobs were terminal or never placed.",
+                    labels={"count": str(count)},
+                    severity="warning",
+                )
+        except Exception as exc:
+            log.warning("orphan hold sweep was not alerted: %s", exc)
+
     def wallet_has_available_funds(
         self, customer_id: str, *, required_cad: float = 0.0, own_job_id: str | None = None
     ) -> dict:
