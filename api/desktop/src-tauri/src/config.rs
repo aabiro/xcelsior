@@ -63,4 +63,23 @@ mod tests {
         assert_eq!(config.deep_link_scheme, "xcelsior");
         assert!(config.bundle_targets.iter().any(|target| target == "msi"));
     }
+
+    #[test]
+    fn the_release_capability_does_not_grant_localhost_the_shell_bridge() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let release = std::fs::read_to_string(root.join("capabilities/remote-app.json"))
+            .expect("release capability");
+        assert!(
+            !release.contains("localhost"),
+            "a release capability must not name localhost"
+        );
+        let dev = std::fs::read_to_string(root.join("capabilities/dev/remote-app-dev.json"))
+            .expect("dev capability");
+        assert!(dev.contains("http://localhost:3000/*"));
+        let build_rs = std::fs::read_to_string(root.join("build.rs")).expect("build.rs");
+        assert!(
+            build_rs.contains("PROFILE") && build_rs.contains("./capabilities/*.json"),
+            "the release build must not recurse into capabilities/dev"
+        );
+    }
 }

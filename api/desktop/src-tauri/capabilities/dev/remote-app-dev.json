@@ -1,0 +1,16 @@
+{
+  "$schema": "../../gen/schemas/desktop-schema.json",
+  "identifier": "remote-app-dev",
+  "description": "Grants the shell command bridge to the local dashboard. Included only when cargo builds the debug profile.",
+  "local": false,
+  "remote": {
+    "urls": [
+      "http://localhost:3000/*"
+    ]
+  },
+  "windows": ["main-app"],
+  "permissions": [
+    "core:default",
+    "default"
+  ]
+}
