@@ -12,7 +12,7 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, StreamingResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from routes._deps import (
     _effective_billing_customer_id,
@@ -214,6 +214,34 @@ class ChatCompletionRequest(BaseModel):
     tools: list[dict[str, Any]] | None = None
     top_p: float | None = Field(None, ge=0.0, le=1.0)
     response_format: dict[str, Any] | None = None
+    # Standard OpenAI chat fields the worker accepts as written. Clients and
+    # frameworks send these routinely; refusing them broke ordinary calls.
+    tool_choice: str | dict[str, Any] | None = None
+    parallel_tool_calls: bool | None = None
+    seed: int | None = None
+    presence_penalty: float | None = Field(None, ge=-2.0, le=2.0)
+    frequency_penalty: float | None = Field(None, ge=-2.0, le=2.0)
+    logprobs: bool | None = None
+    top_logprobs: int | None = Field(None, ge=0, le=20)
+    logit_bias: dict[str, float] | None = None
+    # One answer per request: the limit and the token reservation count one.
+    n: int | None = Field(None, ge=1, le=1)
+    # Accepted and never forwarded. An end-user id is the caller's, not the
+    # host's.
+    user: str | None = None
+    # OpenAI's newer name for max_tokens. It becomes max_tokens, so the limit
+    # and the reservation read one number.
+    max_completion_tokens: int | None = Field(None, ge=1, le=32768)
+
+    @model_validator(mode="after")
+    def _one_token_limit(self) -> "ChatCompletionRequest":
+        if self.max_completion_tokens is not None:
+            self.max_tokens = self.max_completion_tokens
+        return self
+
+    def upstream_payload(self) -> dict[str, Any]:
+        """The body the worker receives: no unset fields, no caller identity."""
+        return self.model_dump(exclude_none=True, exclude={"user", "max_completion_tokens"})
 
 
 def _reject_unsupported_chat_fields(body: ChatCompletionRequest) -> None:
@@ -1479,7 +1507,7 @@ async def api_serverless_test_openai_chat(
                 }
             },
         )
-    payload = body.model_dump()
+    payload = body.upstream_payload()
     try:
         if body.stream:
             timeout = float(ep.get("request_timeout_sec") or 120)
@@ -1893,7 +1921,7 @@ async def api_serverless_openai_chat(
             },
         )
 
-    payload = body.model_dump(exclude_none=True)
+    payload = body.upstream_payload()
     idem = (request.headers.get("idempotency-key") or "").strip() or None
     # DA§7.6: legacy prompt-only rows cannot establish full execution context,
     # even for an exact prompt match. Infer and meter normally until cache v2

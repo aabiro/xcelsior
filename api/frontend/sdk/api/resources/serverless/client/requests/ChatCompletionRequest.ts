@@ -20,8 +20,20 @@ export interface ChatCompletionRequest {
     tools?: Record<string, unknown>[] | null;
     top_p?: number | null;
     response_format?: Record<string, unknown> | null;
+    tool_choice?: ChatCompletionRequest.ToolChoice | null;
+    parallel_tool_calls?: boolean | null;
+    seed?: number | null;
+    presence_penalty?: number | null;
+    frequency_penalty?: number | null;
+    logprobs?: boolean | null;
+    top_logprobs?: number | null;
+    logit_bias?: Record<string, number | null> | null;
+    n?: number | null;
+    user?: string | null;
+    max_completion_tokens?: number | null;
 }
 
 export namespace ChatCompletionRequest {
     export type Stop = string | string[];
+    export type ToolChoice = string | Record<string, unknown>;
 }
