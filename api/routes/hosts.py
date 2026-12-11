@@ -2028,6 +2028,50 @@ def machine_credential_may_not_delete(user: dict, entry: dict | None) -> bool:
     return str(entry.get("admission_state") or "").strip().lower() == "admitted"
 
 
+def _active_host_work(host_id: str) -> dict:
+    """Jobs, instances, serverless workers, and GPU allocations still on a host.
+
+    Deleting the host cascades allocations and drops the container with no
+    drain, so this is the list a delete has to refuse with.
+    """
+    interactive, serverless = _blocking_host_jobs(host_id)
+    seen = {job.get("job_id") for job in (*interactive, *serverless)}
+    other = []
+    for job in list_jobs():
+        if job.get("host_id") != host_id or job.get("status") not in _BLOCKING_JOB_STATUSES:
+            continue
+        if job.get("job_id") in seen:
+            continue
+        other.append(job)
+
+    from db import _get_pg_pool
+
+    try:
+        with _get_pg_pool().connection() as conn:
+            rows = conn.execute(
+                """SELECT a.allocation_id
+                     FROM gpu_allocations a
+                     JOIN gpu_offers o ON o.offer_id = a.offer_id
+                    WHERE o.host_id = %s AND a.released_at = 0""",
+                (host_id,),
+            ).fetchall()
+    except Exception as exc:
+        log.error("host delete work lookup failed (fail-closed): %s", exc)
+        raise HTTPException(503, "Could not confirm this host has no active work") from exc
+
+    def _brief(job: dict, kind: str) -> dict:
+        return {"job_id": job.get("job_id"), "status": job.get("status"), "kind": kind}
+
+    return {
+        "jobs": [
+            *[_brief(job, "instance") for job in interactive],
+            *[_brief(job, "serverless") for job in serverless],
+            *[_brief(job, "job") for job in other],
+        ],
+        "allocations": [row[0] for row in rows],
+    }
+
+
 @router.delete("/api/hosts/{host_id}", tags=["Hosts"])
 @router.delete("/host/{host_id}", tags=["Hosts"])
 def api_remove_host(host_id: str, request: Request):
@@ -2063,6 +2107,13 @@ def api_remove_host(host_id: str, request: Request):
             "evidence. Revoke admission first "
             "(POST /api/admin/hosts/{host_id}/admission-decisions, action=revoke), "
             "or remove the host as an operator.",
+        )
+
+    work = _active_host_work(host_id)
+    if work["jobs"] or work["allocations"]:
+        raise HTTPException(
+            409,
+            {"message": "Host still has active work", **work},
         )
 
     remove_host(host_id)
