@@ -40,7 +40,11 @@ def job_id():
 
 
 def test_agent_ssh_status(job_id):
-    r = client.post(
+    # The module client just signed in as the instance owner. A customer
+    # session must not be able to write SSH state; this smoke call is the
+    # worker, which in tests presents no credential.
+    worker = TestClient(app)
+    r = worker.post(
         f"/agent/ssh-status/{job_id}",
         json={
             "ok": True,
