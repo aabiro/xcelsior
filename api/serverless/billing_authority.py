@@ -12,7 +12,10 @@ def remaining_endpoint_budget_micros(endpoint: dict) -> int | None:
     limit = endpoint.get("spend_limit_micros")
     if limit is None:
         return None
-    return max(0, int(limit) - int(endpoint.get("total_cost_micros") or 0))
+    settled = int(endpoint.get("total_cost_micros") or 0)
+    in_flight = int(endpoint.get("unbilled_token_cost_micros") or 0)
+    reserved = int(endpoint.get("reserved_cost_micros") or 0)
+    return max(0, int(limit) - settled - in_flight - reserved)
 
 
 def final_billing_recorded_sql(w: str = "w", e: str = "e", a: str = "a") -> str:
