@@ -365,7 +365,10 @@ def api_mfa_totp_verify(request: Request, req: TotpVerifyRequest):
     if not totp_method or not totp_method.get("secret"):
         raise HTTPException(400, "No TOTP method found. Run setup first.")
 
-    if not _accept_totp_once(totp_method, req.code):
+    # Enrolment proves the authenticator. It does not spend the login step:
+    # the same 30s code is what the person then types to finish signing in,
+    # and that sign-in is the use `_accept_totp_once` refuses to repeat.
+    if not _verify_totp_code(str(totp_method.get("secret") or ""), req.code):
         raise HTTPException(400, "Invalid code. Please try again.")
 
     # Enable the method
