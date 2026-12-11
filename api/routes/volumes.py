@@ -19,7 +19,26 @@ from routes._deps import (
 from scheduler import (
     log,
 )
-from volumes import get_volume_engine, VOLUME_PRICE_PER_GB_MONTH_CAD
+from volumes import (
+    ATTACHABLE_INSTANCE_STATUSES,
+    VOLUME_PRICE_PER_GB_MONTH_CAD,
+    get_volume_engine,
+)
+
+
+def _require_instance_volume_write(user: dict, instance_id: str, *, attach: bool) -> None:
+    """The caller must be able to write the instance, and an attach needs it running."""
+    from routes._deps import _check_job_write_access
+    from scheduler import get_job
+
+    _check_job_write_access(user, instance_id)
+    if not attach:
+        return
+    job = get_job(instance_id)
+    status = str((job or {}).get("status") or "")
+    if status not in ATTACHABLE_INSTANCE_STATUSES:
+        raise HTTPException(409, "Instance cannot take a volume in its current state")
+
 
 router = APIRouter()
 
@@ -213,6 +232,7 @@ def api_volume_attach(volume_id: str, body: VolumeAttachRequest, request: Reques
     if not vol:
         raise HTTPException(404, "Volume not found")
     _require_volume_write(user, vol)
+    _require_instance_volume_write(user, body.instance_id, attach=True)
     try:
         region_warning = ve.attach_region_warning(volume_id, body.instance_id)
         att = ve.attach_volume(volume_id, body.instance_id, body.mount_path, body.mode)
@@ -223,6 +243,8 @@ def api_volume_attach(volume_id: str, body: VolumeAttachRequest, request: Reques
         if region_warning:
             resp["region_warning"] = region_warning
         return resp
+    except PermissionError:
+        raise HTTPException(403, "Not authorised to attach this volume to the instance")
     except ValueError as e:
         raise HTTPException(400, str(e))
 
@@ -242,8 +264,9 @@ def api_volume_detach(volume_id: str, request: Request):
         raise HTTPException(404, "Volume not found")
     _require_volume_write(user, vol)
     # Detach using atomic FOR UPDATE inside detach_volume
-    if vol.get("status") != "attached":
+    if vol.get("status") != "attached" or not vol.get("attached_to"):
         raise HTTPException(400, "Volume is not attached to any instance")
+    _require_instance_volume_write(user, str(vol["attached_to"]), attach=False)
     try:
         ve.detach_volume(volume_id, instance_id=None)
         broadcast_sse("volume.detached", {"volume_id": volume_id})
