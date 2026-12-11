@@ -141,6 +141,51 @@ def test_the_env_is_carried_into_the_new_tree(opt: Path) -> None:
     assert not (opt / "xcelsior_env_keep" / ".env").exists(), "a second copy was left behind"
 
 
+def test_the_tarball_path_keeps_the_env_and_the_release_state(opt: Path) -> None:
+    """The tarball fallback used to save only the two compose files.
+
+    It now calls the same preserve and restore the rsync path uses. An extract
+    leaves a new tree with neither .env nor releases/; both have to come back
+    before the swap.
+    """
+    body = _function("sync_code_tarball")
+    assert "sync_code_preserve_remote_files_host" in body
+    assert "sync_code_restore_preserved_files_host" in body
+    assert "xcelsior_preserve_" not in body
+
+    frozen = opt / "xcelsior" / "releases" / "cp" / "source" / "backup-db.sh"
+    frozen.parent.mkdir(parents=True)
+    frozen.write_text("#!/bin/sh\n")
+    frozen.chmod(0o700)
+    _run_remote("sync_code_preserve_remote_files_host", opt)
+    new = opt / "xcelsior_new"
+    new.mkdir()
+    (new / "api.py").write_text("shipped\n")
+    _run_remote("sync_code_restore_preserved_files_host", opt)
+    shutil.rmtree(opt / "xcelsior")
+    new.rename(opt / "xcelsior")
+
+    assert (opt / "xcelsior" / ".env").read_text() == "XCELSIOR_STRIPE_MODE=live\n"
+    assert frozen.read_text() == "#!/bin/sh\n"
+    assert (opt / "xcelsior" / "api.py").read_text() == "shipped\n"
+
+
+def test_the_swap_keeps_the_maintenance_venv(opt: Path) -> None:
+    venv_py = opt / "xcelsior" / ".venv" / "bin" / "python"
+    venv_py.parent.mkdir(parents=True)
+    venv_py.write_text("#!/bin/sh\n")
+    venv_py.chmod(0o755)
+    _run_remote("sync_code_preserve_remote_files_host", opt)
+    new = opt / "xcelsior_new"
+    new.mkdir()
+    (new / "api.py").write_text("shipped\n")
+    _run_remote("sync_code_restore_preserved_files_host", opt)
+    shutil.rmtree(opt / "xcelsior")
+    new.rename(opt / "xcelsior")
+    assert (opt / "xcelsior" / ".venv" / "bin" / "python").read_text() == "#!/bin/sh\n"
+    assert (opt / "xcelsior" / ".env").read_text() == "XCELSIOR_STRIPE_MODE=live\n"
+
+
 def test_host_release_state_survives_the_swap(opt: Path) -> None:
     # Systemd units execute frozen operator scripts from here; the 2026-10-25
     # deploy deleted the directory and the nightly backup failed (203/EXEC).
