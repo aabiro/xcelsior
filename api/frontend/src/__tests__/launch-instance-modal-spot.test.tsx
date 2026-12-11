@@ -12,6 +12,7 @@ const apiMocks = vi.hoisted(() => ({
   fetchServiceTierCatalog: vi.fn(),
   fetchSpotFeatureStatus: vi.fn(),
   classifyLaunchError: vi.fn(),
+  apiFetch: vi.fn(async () => ({ subdivisions: [{ code: "ON", name: "Ontario", region: "ca-on" }] })),
 }));
 
 vi.mock("@/lib/api", () => apiMocks);
@@ -331,5 +332,24 @@ describe("LaunchInstanceModal", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: /^standard/i })).toHaveAttribute("aria-pressed", "true"), slow);
     expect(screen.getByRole("button", { name: /^dedicated/i })).toBeDisabled();
     expect(screen.getByRole("button", { name: /^continue$/i })).toBeEnabled();
+  });
+
+  it("shows a listing's region by name, country first", async () => {
+    render(
+      <LaunchInstanceModal
+        open
+        onClose={() => {}}
+        listing={{
+          host_id: "h",
+          gpu_model: "RTX 3060",
+          vram_gb: 12,
+          price_per_hour_cad: 0.12,
+          status: "active",
+          region: "ca-on",
+        }}
+      />,
+    );
+    expect(await screen.findByText("Canada, Ontario")).toBeInTheDocument();
+    expect(screen.queryByText("ca-on")).toBeNull();
   });
 });

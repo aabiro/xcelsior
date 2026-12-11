@@ -23,7 +23,7 @@ export function ListingCard({ listing, onClick, spotRateCad }: ListingCardProps)
     spot != null && spot > 0 && price > spot
       ? Math.round((1 - spot / price) * 100)
       : null;
-  // A region is a code ("ca-on"); renters read it by name ("Ontario, Canada").
+  // A region is a code ("ca-on"); renters read it by name, country first ("Canada, Ontario").
   const region = listing.region ? regionLabel(listing.region, locale, regionNames) : "Global";
   const model = listing.gpu_model || "GPU";
   const placeable = listing.placeable_vram_gb;

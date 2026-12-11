@@ -24,6 +24,7 @@ import { cn } from "@/lib/utils";
 import { LaunchInstanceModal } from "@/components/instances/launch-instance-modal";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { useLocale } from "@/lib/locale";
+import { regionLabel, useSubdivisionNames } from "@/features/serverless/region-names";
 import { getTeamContext } from "@/lib/team-context";
 import { TeamContextBanner } from "@/components/team/team-context-banner";
 import {
@@ -33,9 +34,26 @@ import {
   shouldSurfaceVolumeStatus,
 } from "./volume-ui";
 
-const PRICE_PER_GB = 0.03;
-
 type SortKey = "name" | "size_gb" | "status" | "region" | "monthly_cost";
+
+/** The per-GB rate the volume list already carries. Never a number typed on this page. */
+export function storageRate(volumes: { price_per_gb_month_cad?: number }[]): number | null {
+  for (const volume of volumes) {
+    if (typeof volume.price_per_gb_month_cad === "number") return volume.price_per_gb_month_cad;
+  }
+  return null;
+}
+
+/** Monthly charge from the volume's own quote, then the list rate. Null when the API sent neither. */
+export function quotedMonthly(
+  volume: { size_gb: number; monthly_cost_cad?: number; price_per_gb_month_cad?: number },
+  rate: number | null,
+): number | null {
+  if (typeof volume.monthly_cost_cad === "number") return volume.monthly_cost_cad;
+  const perGb = typeof volume.price_per_gb_month_cad === "number" ? volume.price_per_gb_month_cad : rate;
+  if (typeof perGb !== "number") return null;
+  return volume.size_gb * perGb;
+}
 type SortDir = "asc" | "desc";
 
 function CopyableId({ id }: { id: string }) {
@@ -65,7 +83,7 @@ function volumeActionError(err: unknown, viewerMessage: string): string {
 
 export default function VolumesPage() {
   const { user } = useAuth();
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
   const team = getTeamContext(user);
   const canWrite = team.canWriteInstances;
   // Remembered for this tab: a return visit paints the last lists at once and
@@ -320,13 +338,17 @@ export default function VolumesPage() {
 
   const totalStorage = volumes.reduce((sum, v) => sum + (v.size_gb || 0), 0);
   const attachedCount = volumes.filter((v) => v.status === "attached").length;
-  const estimatedCost = (newSize * PRICE_PER_GB).toFixed(2);
+  const rate = storageRate(volumes);
+  const estimatedMonthly = rate == null ? null : newSize * rate;
+  const estimatedCost = estimatedMonthly == null ? "—" : estimatedMonthly.toFixed(2);
   const runningInstances = instances.filter((i) => i.status === "running");
   const regions = [...new Set([
-    ...gpus.map((g) => g.region).filter(Boolean),
-    ...volumes.map((v) => v.region).filter(Boolean),
+    ...gpus.map((g) => g.region).filter((region): region is string => Boolean(region)),
+    ...volumes.map((v) => v.region).filter((region): region is string => Boolean(region)),
   ])];
-  const totalMonthlyCost = volumes.reduce((sum, v) => sum + (v.monthly_cost_cad ?? v.size_gb * PRICE_PER_GB), 0);
+  const regionNames = useSubdivisionNames(regions);
+  const namedRegion = (code?: string | null) => (code ? regionLabel(code, locale, regionNames) : "");
+  const totalMonthlyCost = volumes.reduce((sum, v) => sum + (quotedMonthly(v, rate) ?? 0), 0);
 
   // Filter & sort
   const filtered = volumes
@@ -341,7 +363,7 @@ export default function VolumesPage() {
         case "size_gb": cmp = (a.size_gb || 0) - (b.size_gb || 0); break;
         case "status": cmp = (a.status || "").localeCompare(b.status || ""); break;
         case "region": cmp = (a.region || "").localeCompare(b.region || ""); break;
-        case "monthly_cost": cmp = (a.monthly_cost_cad ?? a.size_gb * PRICE_PER_GB) - (b.monthly_cost_cad ?? b.size_gb * PRICE_PER_GB); break;
+        case "monthly_cost": cmp = (quotedMonthly(a, rate) ?? 0) - (quotedMonthly(b, rate) ?? 0); break;
       }
       return sortDir === "asc" ? cmp : -cmp;
     });
@@ -480,7 +502,7 @@ export default function VolumesPage() {
                 >
                   <option value="">Any region</option>
                   {regions.map((r) => (
-                    <option key={r} value={r}>{r}</option>
+                    <option key={r} value={r}>{namedRegion(r)}</option>
                   ))}
                 </select>
                 <ChevronDown className="absolute right-2 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-text-muted pointer-events-none" />
@@ -516,7 +538,7 @@ export default function VolumesPage() {
           </button>
           <div className="rounded-lg border border-border/60 bg-surface-hover/40 p-3 space-y-1">
             <div className="flex items-center justify-between text-sm">
-              <span className="text-text-muted">${PRICE_PER_GB}/GB/month &middot; {newSize} GB</span>
+              <span className="text-text-muted">{rate == null ? `${newSize} GB` : `$${rate}/GB/month · ${newSize} GB`}</span>
               <span className="font-semibold text-accent-violet">${estimatedCost}/mo</span>
             </div>
             <p className="text-xs text-text-muted">
@@ -698,6 +720,7 @@ export default function VolumesPage() {
               </thead>
               <tbody>
                 {pageItems.map((vol, idx) => {
+                  const monthly = quotedMonthly(vol, rate);
                   const attachedInstance = vol.status === "attached"
                     ? instances.find((inst) =>
                         inst.attached_volumes?.some((av) => av.volume_id === vol.volume_id)
@@ -790,13 +813,13 @@ export default function VolumesPage() {
 
                       {/* Region */}
                       <td className="py-4 px-4 text-center">
-                        <span className="text-sm text-text-secondary">{vol.region || "-"}</span>
+                        <span className="text-sm text-text-secondary">{namedRegion(vol.region) || "-"}</span>
                       </td>
 
                       {/* Cost */}
                       <td className="py-4 px-4 text-center">
                         <span className="font-mono text-sm font-medium text-accent-violet">
-                          ${(vol.monthly_cost_cad ?? vol.size_gb * PRICE_PER_GB).toFixed(2)}/mo
+                          {monthly == null ? "—" : `$${monthly.toFixed(2)}/mo`}
                         </span>
                       </td>
 

@@ -6,6 +6,7 @@ import { useSearchParams, useRouter } from "next/navigation";
 import { Search, RefreshCw, Zap, X, Cpu, Globe2 } from "lucide-react";
 import { useApi } from "@/lib/use-api";
 import { useLocale } from "@/lib/locale";
+import { regionLabel, useSubdivisionNames } from "@/features/serverless/region-names";
 import { useRemembered } from "@/lib/use-remembered";
 import type { MarketplaceListing } from "@/lib/api";
 import { LaunchInstanceModal } from "@/components/instances/launch-instance-modal";
@@ -26,7 +27,7 @@ export default function MarketplacePage() {
   const [spotRates, setSpotRates] = useRemembered<Record<string, number>>("marketplace.spotRates", {});
   const [page, setPage] = useState(1);
   const api = useApi();
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
   const searchParams = useSearchParams();
   const router = useRouter();
 
@@ -82,6 +83,7 @@ export default function MarketplacePage() {
     () => [...new Set(listings.map((l) => l.region).filter((v): v is string => !!v))],
     [listings],
   );
+  const regionNames = useSubdivisionNames(regions);
 
   const filtered = useMemo(() => {
     return listings
@@ -256,7 +258,7 @@ export default function MarketplacePage() {
           icon={<Globe2 className="h-3 w-3" />}
           options={[
             { value: "all", label: "All regions" },
-            ...regions.map((r) => ({ value: r, label: r })),
+            ...regions.map((r) => ({ value: r, label: regionLabel(r, locale, regionNames) })),
           ]}
         />
 

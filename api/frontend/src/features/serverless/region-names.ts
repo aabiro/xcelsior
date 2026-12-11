@@ -5,7 +5,7 @@ import { apiFetch } from "@/lib/api";
 
 /**
  * A deploy region code ("ca-on") is a country and one of its states or
- * provinces. People pick "Canada", then "Ontario"; the code stays underneath.
+ * provinces. People read the country first ("Canada, Ontario"); the code stays underneath.
  */
 export function regionParts(code: string): { country: string; subdivision: string } {
   const match = /^([a-z]{2})-([a-z0-9]{1,3})$/i.exec(code.trim());
@@ -69,5 +69,5 @@ export function subdivisionName(code: string, names: Subdivisions): string {
 export function regionLabel(code: string, locale: string, names: Subdivisions): string {
   const { country } = regionParts(code);
   if (!country) return code;
-  return `${subdivisionName(code, names)}, ${countryName(country, locale)}`;
+  return `${countryName(country, locale)}, ${subdivisionName(code, names)}`;
 }

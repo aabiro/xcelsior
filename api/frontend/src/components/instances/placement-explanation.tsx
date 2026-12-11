@@ -35,6 +35,8 @@
 
 import { Clock, MapPin, Cpu, Info } from "lucide-react";
 import type { PlacementExplanationPayload } from "@/lib/api";
+import { useLocale } from "@/lib/locale";
+import { regionLabel, regionParts, useSubdivisionNames } from "@/features/serverless/region-names";
 
 /**
  * Constraint codes from `control_plane/scheduler/filters.py`, as a phrase that
@@ -68,7 +70,7 @@ export function hasPhrase(code: string): boolean {
  * matches 2 × H100 with 80 GB in Ontario" is true and reveals nothing about
  * which hosts exist or what state they are in.
  */
-export function summarySentence(payload: PlacementExplanationPayload): string {
+export function summarySentence(payload: PlacementExplanationPayload, regionName?: string): string {
   const r = payload.request ?? {};
   const parts: string[] = [];
   if (r.num_gpus && r.num_gpus > 1) parts.push(`${r.num_gpus} × ${r.gpu_model ?? "GPU"}`);
@@ -76,7 +78,8 @@ export function summarySentence(payload: PlacementExplanationPayload): string {
   else parts.push("a GPU");
   if (r.vram_needed_gb) parts.push(`with ${r.vram_needed_gb} GB`);
   const what = parts.join(" ");
-  const where = r.region ? ` in ${r.region}` : "";
+  const place = regionName || r.region;
+  const where = place ? ` in ${place}` : "";
   return `No host is currently available matching ${what}${where}.`;
 }
 
@@ -87,6 +90,11 @@ export interface PlacementExplanationProps {
 }
 
 export function PlacementExplanation({ payload, explained }: PlacementExplanationProps) {
+  const { locale } = useLocale();
+  const regionCode = payload?.request?.region ?? "";
+  const regionNames = useSubdivisionNames(regionParts(regionCode).country ? [regionCode] : []);
+  const regionName = regionParts(regionCode).country ? regionLabel(regionCode, locale, regionNames) : regionCode;
+
   if (!explained || !payload) {
     return (
       <div
@@ -138,7 +146,7 @@ export function PlacementExplanation({ payload, explained }: PlacementExplanatio
         <Clock className="mt-0.5 h-4 w-4 shrink-0 text-accent-gold" />
         <div className="min-w-0">
           <p data-testid="placement-summary" className="text-xs font-medium text-accent-gold">
-            {summarySentence(payload)}
+            {summarySentence(payload, regionName)}
           </p>
           <p className="mt-0.5 text-[11px] text-text-muted">
             Checked {payload.hosts_considered} host
