@@ -161,6 +161,18 @@ def test_teams_switch_active_team(team_ctx):
         headers=team_ctx["leader_headers"],
     )
     assert leader_invite.status_code == 200
+    assert leader_invite.json().get("invited") is True
+    pending = [
+        row
+        for row in UserStore.get_pending_invites_for_email(second_email)
+        if row["team_id"] == team_ctx["team_id"]
+    ]
+    assert len(pending) == 1, pending
+    accepted = client.post(
+        f"/api/teams/invite/{pending[0]['token']}/accept",
+        headers=second_headers,
+    )
+    assert accepted.status_code == 200, accepted.text[:300]
 
     switch_ok = client.patch(
         "/api/teams/active",

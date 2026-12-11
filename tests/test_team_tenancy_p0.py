@@ -37,6 +37,22 @@ def _register_and_login(label: str) -> dict:
     }
 
 
+def _accept_invitation(team_id: str, member: dict) -> None:
+    """The add route invites a known person; membership starts when they accept."""
+    invites = [
+        row
+        for row in UserStore.get_pending_invites_for_email(member["email"])
+        if row["team_id"] == team_id
+    ]
+    assert len(invites) == 1, invites
+    accepted = client.post(
+        f"/api/teams/invite/{invites[0]['token']}/accept",
+        headers=member["headers"],
+    )
+    assert accepted.status_code == 200, accepted.text[:200]
+    assert accepted.json().get("accepted") is True
+
+
 def _fund_wallet(customer_id: str, headers: dict) -> None:
     r = client.post(
         f"/api/billing/wallet/{customer_id}/deposit",
@@ -73,8 +89,8 @@ def team_setup():
         headers=admin["headers"],
     )
     assert add.status_code == 200, add.text[:200]
-    add_body = add.json()
-    assert not add_body.get("invited"), f"member not added directly: {add_body}"
+    assert add.json().get("invited") is True, add.text[:200]
+    _accept_invitation(team_id, member)
 
     return {
         "admin": admin,
