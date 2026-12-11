@@ -1777,8 +1777,70 @@ class StripeConnectManager:
             self._handle_payout_failed(data)
         elif event_type == "checkout.session.completed":
             self._handle_checkout_completed(data, event_id)
+        elif event_type in (
+            "charge.dispute.created",
+            "charge.dispute.closed",
+            "charge.refunded",
+        ):
+            self._handle_balance_notice(event_type, data, event_id)
         else:
             log.debug("Unhandled event type: %s", event_type)
+
+    def _customer_for_charge_event(self, data: dict) -> str:
+        meta = data.get("metadata") or {}
+        customer_id = str(meta.get("customer_id") or "").strip()
+        if customer_id:
+            return customer_id
+        payment_intent = data.get("payment_intent") or ""
+        if isinstance(payment_intent, dict):
+            payment_intent = payment_intent.get("id") or ""
+        if not payment_intent:
+            return ""
+        with self._conn() as conn:
+            row = conn.execute(
+                "SELECT customer_id FROM payment_intents WHERE stripe_intent_id = %s",
+                (str(payment_intent),),
+            ).fetchone()
+        return str(row["customer_id"]) if row and row.get("customer_id") else ""
+
+    def _handle_balance_notice(self, event_type: str, data: dict, event_id: str) -> None:
+        """Record a dispute or refund. The wallet balance is left as it is."""
+        from datetime import datetime, timezone
+
+        from payment_notices import record_payment_notice
+
+        if event_type == "charge.dispute.created":
+            kind = "dispute_created"
+        elif event_type == "charge.dispute.closed":
+            status = str(data.get("status") or "").lower()
+            if status == "won":
+                kind = "dispute_won"
+            elif status == "lost":
+                kind = "dispute_lost"
+            else:
+                log.info("Dispute %s closed as %s; not a won or lost notice", event_id, status)
+                return
+        else:
+            kind = "charge_refunded"
+        customer_id = self._customer_for_charge_event(data)
+        if not customer_id:
+            log.warning("Stripe %s %s has no Xcelsior customer; not recorded", event_type, event_id)
+            return
+        cents = int(data.get("amount_refunded") or data.get("amount") or 0)
+        created = data.get("created")
+        started = (
+            datetime.fromtimestamp(float(created), timezone.utc)
+            if isinstance(created, (int, float))
+            else None
+        )
+        record_payment_notice(
+            customer_id=customer_id,
+            kind=kind,
+            amount_micros=cents * 10_000,
+            idempotency_key=f"stripe:{event_id}",
+            description=f"Stripe {event_type} {data.get('id') or event_id}",
+            started_at=started,
+        )
 
     def _handle_account_updated(self, data: dict):
         acct_id = data["id"]
