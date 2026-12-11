@@ -132,7 +132,14 @@ from psycopg import Connection
 # trusts no browser and asks every one for the code.
 # 190 lets a `pod_events` level-up record level 1 (one verified GPU racked is a
 # pod). A database at 189 refuses the rack change that reaches it.
-REQUIRED_MIN_REVISION = "190"
+# 195 keeps `prev_hash`, `metadata`, and `prev_hash_recorded` on
+# `events_archive`. Chain verification and the next event on a stream whose
+# hot prefix was archived read them. A database at 190 raises UndefinedColumn
+# on that check.
+# 197 records `serverless_token_ledger.usage_estimated`, which a streamed chat
+# charge writes. A database at 195 refuses that insert. The floor is 197
+# because it is the newer of the two.
+REQUIRED_MIN_REVISION = "197"
 REQUIRED_MAX_REVISION: str | None = None
 
 
