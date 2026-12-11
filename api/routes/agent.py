@@ -344,6 +344,116 @@ def _require_agent_auth(request: Request, *, host_id: str | None = None) -> dict
     return user
 
 
+def _caller_for_agent_request(request: Request) -> dict | None:
+    """The principal on a worker route.
+
+    ``None`` means a test replaced ``_require_agent_auth`` and disabled it.
+    In the test environment the unauthenticated bypass runs before the
+    bearer is read, so a presented session or client credential is resolved
+    here. A per-host token or gateway identity is already bound and is
+    returned as-is.
+    """
+    principal = _require_agent_auth(request)
+    if principal is None:
+        return None
+    if (
+        principal.get("admitted_host_id")
+        or principal.get("host_id")
+        or principal.get("agent_gateway")
+    ):
+        return principal
+    if principal.get("unauth") or principal.get("test"):
+        from routes._deps import _get_current_user
+
+        resolved = _get_current_user(request)
+        return resolved if resolved is not None else principal
+    return principal
+
+
+def _bound_worker_host(caller: dict) -> str:
+    """The host a per-host token or the private gateway proved it is.
+
+    A bare ``host_id`` is not enough: tests stub auth with that key, and it
+    does not by itself prove the caller runs there.
+    """
+    if caller.get("host_token") or caller.get("agent_gateway") or caller.get("admitted_host_id"):
+        return str(caller.get("admitted_host_id") or caller.get("host_id") or "").strip()
+    return ""
+
+
+def _is_worker_credential(caller: dict) -> bool:
+    """A worker mode: per-host token, gateway, shared bearer, or client credentials.
+
+    A signed-in customer is none of these. Client credentials still have to
+    own the host that runs the job; that check is separate. A stub principal
+    that is neither a person nor one of these modes is handled by the caller.
+    """
+    if _bound_worker_host(caller) or caller.get("agent_gateway"):
+        return True
+    if caller.get("unauth") or caller.get("test"):
+        return True
+    auth = str(caller.get("auth_type") or "")
+    grant = str(caller.get("grant_type") or "")
+    return auth in {"master_token", "client_credentials"} or grant == "client_credentials"
+
+
+def _is_customer_principal(caller: dict) -> bool:
+    """A person signed in, as opposed to a worker credential or an auth stub."""
+    if _is_worker_credential(caller):
+        return False
+    return bool(str(caller.get("user_id") or "").strip() or str(caller.get("email") or "").strip())
+
+
+def _reject_unbound_customer(caller: dict | None) -> None:
+    if caller is not None and _is_customer_principal(caller):
+        raise HTTPException(403, "Worker host binding required")
+
+
+def _require_caller_runs_job(caller: dict | None, job: dict | None) -> str | None:
+    """Host id to put in a write's WHERE, after proving the caller runs the job.
+
+    ``None`` leaves the write unscoped: auth was stubbed. ``""`` is an
+    unbound worker credential (the shared fleet bearer, or the test
+    bypass with no credential) and a job that has no host. The shared
+    bearer cannot name a host, so it is not refused — hosts that still
+    use it need a per-host token. A different host's token, or a client
+    credential whose account does not own the job's host, is refused.
+    """
+    if caller is None:
+        return None
+    _reject_unbound_customer(caller)
+    job_host = str((job or {}).get("host_id") or "").strip()
+    bound = _bound_worker_host(caller)
+    if bound:
+        if not job or bound != job_host:
+            raise HTTPException(403, "Job is not running on this host")
+        return job_host
+    auth = str(caller.get("auth_type") or "")
+    grant = str(caller.get("grant_type") or "")
+    if auth == "client_credentials" or grant == "client_credentials":
+        if not job or not job_host:
+            raise HTTPException(403, "Job is not running on this host")
+        from routes.hosts import _owns
+
+        host = next(
+            (item for item in list_hosts(active_only=False) if item.get("host_id") == job_host),
+            None,
+        )
+        if not _owns(caller, host):
+            raise HTTPException(403, "Job is not running on this host")
+        return job_host
+    if (
+        caller.get("unauth")
+        or caller.get("test")
+        or auth == "master_token"
+        or not _is_customer_principal(caller)
+    ):
+        # Shared bearer, the test bypass, or an auth stub. None of them can
+        # name a host. A missing job is the route's 404, not a binding failure.
+        return job_host
+    raise HTTPException(403, "Worker host binding required")
+
+
 # Critical container log patterns to detect image pull / launch errors
 _IMAGE_PULL_PATTERNS = (
     "manifest unknown",
@@ -977,7 +1087,8 @@ def api_agent_popular_images(request: Request):
     Agents call this during idle time to pre-cache frequently-used images,
     reducing cold-start latency for future jobs.
     """
-    _require_agent_auth(request)
+    caller = _caller_for_agent_request(request)
+    _reject_unbound_customer(caller)
     # Aggregate image usage from completed/running jobs
     jobs = list_jobs()
     image_counts: dict[str, int] = defaultdict(int)
@@ -1222,7 +1333,8 @@ async def api_agent_logs(job_id: str, request: Request):
     Accepts JSON body (LogBatch) or gzip-compressed JSON.
     Persists to job_logs table, pushes to in-memory buffer + SSE.
     """
-    _require_agent_auth(request)
+    caller = _caller_for_agent_request(request)
+    _reject_unbound_customer(caller)
     # Basic shape validation on job_id (prevents injection of rows with weird
     # keys). Accept hex/slug forms used by our job-id generator.
     if not job_id or len(job_id) > 128 or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_\-]*", job_id):
@@ -1276,6 +1388,7 @@ async def api_agent_logs(job_id: str, request: Request):
         # a second per running job, and loading the whole jobs table here held
         # the loop for 0.2 s per batch on prod and 9 s on a 137k-job database.
         job = await asyncio.to_thread(get_job, job_id)
+        _require_caller_runs_job(caller, job)
         if not job:
             return {"ok": True, "accepted": 0, "dropped": "unknown_job"}
         if job.get("status") in {"completed", "failed", "cancelled", "terminated", "preempted"}:
@@ -1391,7 +1504,7 @@ def api_agent_ssh_keys(job_id: str, request: Request):
     Requires authentication — this endpoint previously leaked every user's
     authorized public keys to any unauthenticated caller who guessed a job id.
     """
-    _require_agent_auth(request)
+    caller = _caller_for_agent_request(request)
     from db import UserStore
     from scheduler import get_job
 
@@ -1399,6 +1512,7 @@ def api_agent_ssh_keys(job_id: str, request: Request):
     # statement timeout on large databases; the worker then logged "No SSH
     # keys" and silently skipped key injection (CVP-01 T1, defect D1).
     job = get_job(job_id)
+    _require_caller_runs_job(caller, job)
     if not job:
         raise HTTPException(404, "Job not found")
 
@@ -1441,7 +1555,13 @@ async def api_agent_ssh_status(job_id: str, request: Request):
     etc.). This is fire-and-forget from the worker — failures here
     must not break the worker's run loop.
     """
-    _require_agent_auth(request)
+    caller = _caller_for_agent_request(request)
+    from scheduler import get_job
+
+    job = get_job(job_id)
+    job_host = _require_caller_runs_job(caller, job)
+    if not job:
+        raise HTTPException(404, "Job not found")
     try:
         body = await request.json()
     except Exception:
@@ -1531,20 +1651,31 @@ async def api_agent_ssh_status(job_id: str, request: Request):
                    host_key_fingerprint =
                        COALESCE(%s, jobs.host_key_fingerprint)
                  WHERE job_id = %s
+                   AND (
+                        %s::text IS NULL
+                        OR (%s = '' AND host_id IS NULL)
+                        OR host_id = %s
+                   )
                 """,
                 (
                     _json.dumps(status),
                     host_key_fingerprint,
                     host_key_fingerprint,
                     job_id,
+                    job_host,
+                    job_host or "",
+                    job_host or "",
                 ),
             )
+            return cur.rowcount
 
     try:
-        await asyncio.to_thread(_persist_status)
+        written = await asyncio.to_thread(_persist_status)
     except Exception as e:
         log.warning("ssh-status persist failed for job %s: %s", job_id, e)
         raise HTTPException(500, "Failed to persist ssh status")
+    if not written:
+        raise HTTPException(403, "Job is not running on this host")
     return {"ok": True}
 
 
