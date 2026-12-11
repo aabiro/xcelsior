@@ -12,7 +12,7 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from routes._deps import (
     _effective_billing_customer_id,
@@ -202,12 +202,35 @@ class RunJobRequest(BaseModel):
 
 
 class ChatCompletionRequest(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
     model: str
     messages: list[dict[str, Any]] = Field(default_factory=list)
     max_tokens: int = Field(512, ge=1, le=32768)
     temperature: float = Field(1.0, ge=0.0, le=2.0)
     stream: bool = False
     stream_options: dict[str, Any] | None = None
+    stop: str | list[str] | None = None
+    tools: list[dict[str, Any]] | None = None
+    top_p: float | None = Field(None, ge=0.0, le=1.0)
+    response_format: dict[str, Any] | None = None
+
+
+def _reject_unsupported_chat_fields(body: ChatCompletionRequest) -> None:
+    """Fields the worker is given are kept. Anything else is a 400, not a drop."""
+    unknown = sorted((body.model_extra or {}).keys())
+    if not unknown:
+        return
+    raise HTTPException(
+        400,
+        detail={
+            "error": {
+                "code": "unsupported_field",
+                "message": "Unsupported chat fields: " + ", ".join(unknown),
+                "fields": unknown,
+            }
+        },
+    )
 
 
 class ApiKeyCreateRequest(BaseModel):
@@ -1437,6 +1460,7 @@ async def api_serverless_test_openai_chat(
     _require_serverless_endpoint_write(user, ep)
     _require_reusable_endpoint(ep)
     _preflight_dashboard_test(ep)
+    _reject_unsupported_chat_fields(body)
     if str(ep.get("mode")) != "preset":
         raise HTTPException(400, "OpenAI proxy requires a preset (managed model) endpoint")
     _svc().warm_endpoint(endpoint_id, billable=False)
@@ -1830,6 +1854,7 @@ def api_serverless_cancel_job(
 async def api_serverless_openai_chat(
     endpoint_id: str, body: ChatCompletionRequest, request: Request, endpoint_slug: str = ""
 ):
+    _reject_unsupported_chat_fields(body)
     _user, key_row, _ep = _resolve_serverless_endpoint_auth(request, endpoint_id, write=True)
     _require_reusable_endpoint(_ep)
     try:
