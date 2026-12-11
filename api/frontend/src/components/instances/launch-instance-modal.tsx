@@ -51,6 +51,7 @@ import {
 import { toast } from "sonner";
 import { useAuth } from "@/lib/auth";
 import { useLocale } from "@/lib/locale";
+import { regionLabel, useSubdivisionNames } from "@/features/serverless/region-names";
 import { getTeamContext } from "@/lib/team-context";
 import {
   SpotInterruptWarning,
@@ -127,7 +128,7 @@ export function LaunchInstanceModal({
   initialPricingMode,
 }: LaunchInstanceModalProps) {
   const { user } = useAuth();
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
   const team = getTeamContext(user);
   const launchBlocked = !team.canWriteInstances;
   const router = useRouter();
@@ -150,6 +151,10 @@ export function LaunchInstanceModal({
 
   // Volume picker state
   const [availableVolumes, setAvailableVolumes] = useState<Volume[]>([]);
+  const regionNames = useSubdivisionNames(
+    [listing?.region ?? "", ...availableVolumes.map((volume) => volume.region)].filter(Boolean),
+  );
+  const namedRegion = (code?: string | null) => (code ? regionLabel(code, locale, regionNames) : "");
   const [selectedVolumeIds, setSelectedVolumeIds] = useState<string[]>([]);
 
   // Template image
@@ -592,7 +597,7 @@ export function LaunchInstanceModal({
               <CardTitle>Launch Instance</CardTitle>
               <CardDescription>
                 {listing
-                  ? `${listing.gpu_model} · ${listing.region || "Global"}`
+                  ? `${listing.gpu_model} · ${namedRegion(listing.region) || "Global"}`
                   : "Configure and launch a new GPU instance"}
               </CardDescription>
             </div>
@@ -619,7 +624,7 @@ export function LaunchInstanceModal({
                     <div className="flex-1">
                       <p className="text-sm font-medium">{listing.gpu_model}</p>
                       <div className="flex gap-3 text-xs text-text-muted">
-                        <span className="flex items-center gap-1"><MapPin className="h-3 w-3" /> {listing.region || "Global"}</span>
+                        <span className="flex items-center gap-1"><MapPin className="h-3 w-3" /> {namedRegion(listing.region) || "Global"}</span>
                         <span className="flex items-center gap-1"><Zap className="h-3 w-3" /> {listing.vram_gb || "-"}GB VRAM</span>
                       </div>
                     </div>
@@ -984,7 +989,7 @@ export function LaunchInstanceModal({
                                   <span className="text-[10px] text-text-muted font-mono">${vol.monthly_cost_cad.toFixed(2)}/month</span>
                                 )}
                                 {vol.region && (
-                                  <span className="text-[10px] text-text-muted/60">{vol.region}</span>
+                                  <span className="text-[10px] text-text-muted/60">{namedRegion(vol.region)}</span>
                                 )}
                               </div>
                             </div>

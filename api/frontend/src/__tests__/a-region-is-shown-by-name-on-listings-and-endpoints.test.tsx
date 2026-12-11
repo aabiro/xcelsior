@@ -37,7 +37,7 @@ describe("a region is shown by name", () => {
       host_id: "h", gpu_model: "RTX 3060", vram_gb: 12, price_per_hour_cad: 0.12, status: "active", region: "ca-on",
     } as MarketplaceListing;
     render(<ListingCard listing={listing} onClick={() => {}} />);
-    expect(await screen.findByText("Ontario, Canada")).toBeInTheDocument();
+    expect(await screen.findByText("Canada, Ontario")).toBeInTheDocument();
     expect(screen.queryByText("ca-on")).toBeNull();
   });
 
@@ -46,7 +46,7 @@ describe("a region is shown by name", () => {
       endpoint_id: "ep_1", name: "chat", region: "us-or", min_workers: 0, max_workers: 2, gpu_count: 1, gpu_type: "L4", status: "ready",
     } as unknown as ServerlessEndpoint;
     render(<ServerlessOverview endpoint={endpoint} metrics={null} />);
-    expect(await screen.findByText("Oregon, United States")).toBeInTheDocument();
+    expect(await screen.findByText("United States, Oregon")).toBeInTheDocument();
     expect(screen.queryByText("us-or")).toBeNull();
   });
 });

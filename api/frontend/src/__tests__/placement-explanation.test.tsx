@@ -1,5 +1,5 @@
 import React from "react";
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 
 /**
@@ -19,6 +19,19 @@ import { render, screen } from "@testing-library/react";
  * That must read as "no explanation was recorded", never as an empty reason,
  * and never as a spinner that resolves to nothing.
  */
+
+vi.mock("@/lib/api", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/api")>();
+  return {
+    ...actual,
+    apiFetch: vi.fn(async (path: string) => {
+      if (String(path).includes("/api/locations")) {
+        return { subdivisions: [{ code: "ON", name: "Ontario", region: "ca-on" }] };
+      }
+      return {};
+    }),
+  };
+});
 
 import {
   PlacementExplanation,
@@ -48,6 +61,17 @@ describe("while queued", () => {
     expect(text).toContain("H100");
     expect(text).toContain("80 GB");
     expect(text).toContain("Ontario");
+  });
+
+  it("names a region code with the country first", async () => {
+    render(
+      <PlacementExplanation
+        explained
+        payload={{ ...QUEUED, request: { ...QUEUED.request, region: "ca-on" } }}
+      />,
+    );
+    expect(await screen.findByText(/Canada, Ontario/)).toBeInTheDocument();
+    expect(screen.queryByText(/ca-on/)).toBeNull();
   });
 
   it("ranks constraints by how many hosts failed them", () => {
