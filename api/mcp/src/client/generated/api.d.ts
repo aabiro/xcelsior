@@ -1263,9 +1263,9 @@ export interface paths {
          *     to itself establishes the request was consistent rather than the
          *     containers.
          *
-         *     Authenticated as the agent, not as a user — the reporter is the worker that
-         *     ran the collector, and `_require_agent_auth` binds the credential to the
-         *     host in the usual way.
+         *     Authenticated as the worker that ran the collector. A per-host token has to
+         *     be the host recorded on the member's job, and a signed-in customer is
+         *     refused. The shared fleet bearer still cannot name a host.
          *
          *     **Both halves or neither.** `record_fingerprint` refuses a hash without its
          *     manifest: a bare mismatch is undiagnosable, and the first time a sweep goes
@@ -1914,6 +1914,24 @@ export interface components {
              * @default false
              */
             stream: boolean;
+            /** Stream Options */
+            stream_options?: {
+                [key: string]: unknown;
+            } | null;
+            /** Stop */
+            stop?: string | string[] | null;
+            /** Tools */
+            tools?: {
+                [key: string]: unknown;
+            }[] | null;
+            /** Top P */
+            top_p?: number | null;
+            /** Response Format */
+            response_format?: {
+                [key: string]: unknown;
+            } | null;
+        } & {
+            [key: string]: unknown;
         };
         /** ChatFeedbackRequest */
         ChatFeedbackRequest: {

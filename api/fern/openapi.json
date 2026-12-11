@@ -4189,11 +4189,15 @@
           },
           "amount_cad": {
             "type": "number",
+            "maximum": 10000.0,
+            "minimum": 0.5,
             "title": "Amount Cad",
             "default": 25.0
           },
           "threshold_cad": {
             "type": "number",
+            "maximum": 10000.0,
+            "minimum": 0.0,
             "title": "Threshold Cad",
             "default": 5.0
           },
@@ -4238,8 +4242,78 @@
             "type": "boolean",
             "title": "Stream",
             "default": false
+          },
+          "stream_options": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stream Options"
+          },
+          "stop": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stop"
+          },
+          "tools": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tools"
+          },
+          "top_p": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Top P"
+          },
+          "response_format": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Response Format"
           }
         },
+        "additionalProperties": true,
         "type": "object",
         "required": [
           "model"
