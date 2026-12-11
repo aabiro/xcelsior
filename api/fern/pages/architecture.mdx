@@ -37,7 +37,7 @@ slug: architecture
 | `scheduler.py` | Job queue, host registry, allocation, spot pricing, preemption |
 | `worker_agent.py` | Pull-based GPU agent, telemetry, mining detection, Docker execution |
 | `security.py` | 4-layer defense: version gating, least-privilege, egress, gVisor |
-| `billing.py` | CAD pricing, 13-province GST/HST, wallets, escrow, Stripe Connect |
+| `billing.py` | CAD pricing, wallets, and Stripe Connect |
 | `events.py` | Append-only event store, tamper-evident hashing, state machine |
 | `verification.py` | GPU fingerprint verification, re-verification scheduling |
 | `artifacts.py` | B2/R2 artifact storage, policy-based routing, presigned URLs |
@@ -50,7 +50,7 @@ slug: architecture
 ### Job Lifecycle
 
 1. **Submit** → `POST /instance` creates instance with `queued` status
-2. **Schedule** → `POST /queue/process` runs allocation algorithm
+2. **Schedule** → the scheduler places the queued instance. Callers do not start that step.
 3. **Assign** → Job matched to admitted host with sufficient VRAM
 4. **Execute** → Worker agent pulls job, runs in sandboxed container
 5. **Complete** → Results uploaded as artifacts, billing finalized
@@ -59,7 +59,7 @@ slug: architecture
 ### Host Admission
 
 1. **Register** → Worker agent calls `PUT /host` (status: `pending`)
-2. **Version Check** → `POST /agent/versions` triggers `admit_node()`
+2. **Version Check** → `POST /agent/versions` records the versions the worker reports. It does not admit the host.
 3. **Gate** → CUDA ≥535, Docker ≥24, runc ≥1.1.14, nvidia-ctk ≥1.17
 4. **Activate** → `admitted=True`, host enters allocation pool
 5. **Monitor** → Telemetry every 5s, mining detection active

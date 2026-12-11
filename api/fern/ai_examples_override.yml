@@ -305,7 +305,7 @@ paths:
             num_gpus: 4
             host_id: null
             gpu_model: NVIDIA A100
-            nfs_server: 10.0.0.5
+            nfs_server: 192.0.2.10
             nfs_path: /mnt/data/datasets
             nfs_mount_point: /data
             image: xcelsior/ml-training:2.3.0

@@ -82,17 +82,10 @@ curl -X POST https://xcelsior.ca/instance \
   -d '{"name": "spot-job", "vram_needed_gb": 8, "pricing_mode": "spot"}'
 ```
 
-## Provider Payouts
+## Provider payouts
 
-Providers receive payouts via Stripe Connect:
+Register a provider account with `POST /api/providers/register`. That starts Stripe Connect onboarding in the dashboard. Earnings from completed jobs land in the provider balance, minus the platform fee.
 
-1. **Onboard** via `POST /api/providers/onboard` (KYC/KYB)
-2. **Earn** from completed jobs (minus platform fee)
-3. **Payout** automatically to connected bank account
+Withdraw the whole balance with `POST /api/providers/{provider_id}/withdrawals`. The caller has to be signed in to the dashboard. The destination is Stripe or Wise, whichever the provider chose.
 
-### Stripe Connect Flow
-
-```
-Submitter pays → Platform holds in escrow → Job completes →
-Provider gets (price - platform_fee) → Platform keeps fee
-```
+Automatic withdrawals are off until the provider turns them on with `PATCH /api/providers/{provider_id}/payout-settings` (`auto_withdraw: true`, and a payout method). They then run on the payout days of that provider's ladder tier, in UTC, with the same first-withdrawal hold and review as a withdrawal the provider requests. At most one automatic withdrawal a day.

@@ -58,11 +58,7 @@ The scheduler uses a 3-step filtering process:
 2. **Admission Gate**, Only `admitted = true` hosts considered
 3. **Runtime**, hardened container isolation on every host
 
-Trigger scheduling manually:
-
-```bash
-POST /queue/process
-```
+The scheduler places a queued instance on its own. `POST /queue/process` is a retired admin route and does not allocate work.
 
 ## Spot Instances
 

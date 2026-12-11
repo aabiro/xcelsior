@@ -73,20 +73,13 @@ python cli.py run my-model 8.0
 Or via the API:
 
 ```bash
-curl -X POST http://localhost:8000/instance \
+curl -X POST https://xcelsior.ca/instance \
   -H "Authorization: Bearer $XCELSIOR_BEARER_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"name": "llama-inference", "vram_needed_gb": 8.0, "priority": 5}'
 ```
 
-## Trigger Scheduling
-
-```bash
-curl -X POST http://localhost:8000/queue/process \
-  -H "Authorization: Bearer $XCELSIOR_BEARER_TOKEN"
-```
-
-The scheduler will allocate the job to an admitted host with sufficient VRAM.
+The scheduler allocates a queued instance to an admitted host with enough free VRAM. Nothing in this flow asks you to call the scheduler yourself.
 
 ## Production Deployment
 
