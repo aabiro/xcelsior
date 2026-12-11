@@ -693,7 +693,7 @@ def _build_tools() -> list[dict]:
         },
         {
             "name": "launch_job",
-            "description": "Launch a new compute job on the Xcelsior platform. REQUIRES USER CONFIRMATION.",
+            "description": "Prepare a GPU launch for approval. REQUIRES USER CONFIRMATION. Creates a launch plan and returns its approval link. Nothing starts until that plan is approved.",
             "input_schema": {
                 "type": "object",
                 "properties": {
@@ -1447,9 +1447,8 @@ def _tool_get_sla_terms(args: dict, _user: dict) -> dict:
 
 
 def _tool_launch_job(args: dict, user: dict) -> dict:
-    """Actually execute the job launch after confirmation."""
+    """Prepare a launch plan after confirmation. The instance starts only once that plan is approved."""
     import re as _re
-    from scheduler import submit_job
 
     image = args.get("docker_image", "")
     if not image:
@@ -1462,7 +1461,13 @@ def _tool_launch_job(args: dict, user: dict) -> dict:
         return {
             "error": f"Invalid docker image format: {image!r}. Expected format: 'registry/image:tag'."
         }
-    from routes._deps import _effective_billing_customer_id, _require_team_instance_write
+    from routes._deps import (
+        _canonical_owner_id,
+        _effective_billing_customer_id,
+        _require_team_instance_write,
+        _snapshot_principals,
+        _user_team_id,
+    )
 
     from fastapi import HTTPException
 
@@ -1471,7 +1476,6 @@ def _tool_launch_job(args: dict, user: dict) -> dict:
     except HTTPException:
         return {"error": "Team viewers cannot launch instances."}
     customer_id = _effective_billing_customer_id(user)
-    from routes._deps import _snapshot_principals
     from snapshot_image_access import foreign_snapshot_problem
 
     image_principals = _snapshot_principals(user)
@@ -1489,24 +1493,37 @@ def _tool_launch_job(args: dict, user: dict) -> dict:
         return {
             "error": "Insufficient wallet balance — please deposit credits before launching jobs."
         }
-    job = submit_job(
-        name=args.get("name", "ai-assisted-job"),
-        vram_needed_gb=args.get("vram_needed_gb", DEFAULT_GPU_VRAM_GB),
-        priority=1,
-        tier=args.get("tier", "standard"),
-        # Every customer launch is quoted from the GPU's Stripe Price.
-        gpu_model=args.get("gpu_model") or None,
-        num_gpus=args.get("gpu_count", 1),
-        image=args.get("docker_image", ""),
-        owner=customer_id,
-        image_principals=image_principals,
+    from control_plane.launch.service import Principal, preview
+
+    spec = {
+        "name": args.get("name") or "ai-assisted-job",
+        "vram_needed_gb": args.get("vram_needed_gb", DEFAULT_GPU_VRAM_GB),
+        "priority": 1,
+        "tier": args.get("tier") or "standard",
+        "gpu_model": args.get("gpu_model") or None,
+        "num_gpus": int(args.get("gpu_count") or 1),
+        "image": image,
+    }
+    for field in ("max_spend_micros", "max_runtime_minutes"):
+        if args.get(field) is not None:
+            spec[field] = args[field]
+    result = preview(
+        spec,
+        principal=Principal(
+            principal_id=_canonical_owner_id(user),
+            tenant_id=customer_id,
+            client_id=user.get("client_id"),
+            team_id=_user_team_id(user),
+            scopes=tuple(user.get("scopes") or ()),
+        ),
     )
-    if not job or not job.get("job_id", job.get("id")):
-        return {"error": "Failed to submit job. Please try again."}
+    if not result.get("ok") or not result.get("plan_id"):
+        return {"error": "The launch could not be prepared for approval."}
     return {
-        "job_id": job.get("job_id", job.get("id", "")),
-        "status": "queued",
-        "message": "Job submitted successfully.",
+        "plan_id": result["plan_id"],
+        "status": result.get("status") or "pending",
+        "approval_url": result.get("approval_url"),
+        "message": "Launch is waiting for approval. Nothing starts until that plan is approved.",
     }
 
 
@@ -3884,7 +3901,7 @@ When a user wants to rent GPU compute, guide them step-by-step:
 2. Use `recommend_gpu` to suggest the optimal GPU configuration.
 3. Use `estimate_cost` to show them pricing for different durations and tiers.
 4. Use `search_marketplace` to show real-time availability for recommended GPUs.
-5. If they're ready, help them launch a job using `launch_job` (will require confirmation).
+5. If they're ready, prepare a launch with `launch_job` (will require confirmation). It returns an approval link and does not start the instance.
 6. Explain pricing tiers: spot (cheapest, interruptible), on-demand (reliable), reserved (discount).
 7. Explain the $5 welcome bonus for new accounts: save a card and complete a card top-up of at least $5 before claiming it.
 """

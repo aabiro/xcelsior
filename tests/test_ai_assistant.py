@@ -1101,20 +1101,29 @@ class TestGetReputation:
 
 
 class TestLaunchJob:
-    """Tests for _tool_launch_job — mocked scheduler."""
+    """Tests for _tool_launch_job — it prepares a plan and does not start a job."""
 
     @pytest.fixture(autouse=True)
     def _mock_deps(self):
         mock_wallet = {"balance_cad": 10000.0, "status": "active", "grace_until": 0}
         with (
-            patch("scheduler.submit_job", return_value={"job_id": "j-new-123"}) as self.mock_submit,
+            patch("scheduler.submit_job") as self.mock_submit,
+            patch(
+                "control_plane.launch.service.preview",
+                return_value={
+                    "ok": True,
+                    "plan_id": "plan-1",
+                    "status": "pending",
+                    "approval_url": "/dashboard/launch-plans/plan-1",
+                },
+            ) as self.mock_preview,
             patch("billing.get_billing_engine") as mock_be,
         ):
             mock_be.return_value.get_wallet.return_value = mock_wallet
             yield
 
     def test_passes_docker_image(self):
-        result = _TOOL_HANDLERS["launch_job"](
+        _TOOL_HANDLERS["launch_job"](
             {
                 "name": "test-job",
                 "vram_needed_gb": 24,
@@ -1124,38 +1133,41 @@ class TestLaunchJob:
             },
             _user(),
         )
-        self.mock_submit.assert_called_once()
-        call_kwargs = self.mock_submit.call_args
-        assert call_kwargs.kwargs.get("image") == "pytorch/pytorch:2.1-cuda12.1"
+        self.mock_submit.assert_not_called()
+        assert self.mock_preview.call_args.args[0]["image"] == "pytorch/pytorch:2.1-cuda12.1"
 
     def test_forwards_gpu_model_for_the_stripe_quote(self):
         _TOOL_HANDLERS["launch_job"](
             {"name": "j", "gpu_model": "RTX 4090", "docker_image": "test:latest"}, _user()
         )
-        assert self.mock_submit.call_args.kwargs.get("gpu_model") == "RTX 4090"
+        assert self.mock_preview.call_args.args[0]["gpu_model"] == "RTX 4090"
 
-    def test_returns_job_id(self):
+    def test_returns_the_approval_link_and_no_job(self):
         result = _TOOL_HANDLERS["launch_job"](
             {"name": "my-job", "docker_image": "test:latest"}, _user()
         )
-        assert result["job_id"] == "j-new-123"
-        assert result["status"] == "queued"
+        assert "job_id" not in result
+        assert result["plan_id"] == "plan-1"
+        assert result["status"] == "pending"
+        assert result["approval_url"] == "/dashboard/launch-plans/plan-1"
 
     def test_default_values(self):
-        result = _TOOL_HANDLERS["launch_job"]({"docker_image": "test:latest"}, _user())
-        call_kwargs = self.mock_submit.call_args
-        assert call_kwargs.kwargs.get("tier") == "standard"
-        assert call_kwargs.kwargs.get("num_gpus") == 1
+        _TOOL_HANDLERS["launch_job"]({"docker_image": "test:latest"}, _user())
+        spec = self.mock_preview.call_args.args[0]
+        assert spec["tier"] == "standard"
+        assert spec["num_gpus"] == 1
 
     def test_missing_docker_image(self):
         result = _TOOL_HANDLERS["launch_job"]({"name": "my-job"}, _user())
         assert "error" in result
         assert "docker_image" in result["error"]
+        self.mock_preview.assert_not_called()
 
-    def test_submit_failure(self):
-        self.mock_submit.return_value = {}
+    def test_preview_failure_starts_nothing(self):
+        self.mock_preview.return_value = {"ok": False}
         result = _TOOL_HANDLERS["launch_job"]({"docker_image": "test:latest"}, _user())
         assert "error" in result
+        self.mock_submit.assert_not_called()
 
 
 class TestStopJob:
@@ -2631,7 +2643,15 @@ class TestToolInputValidation:
     def test_launch_job_valid_image(self):
         mock_wallet = {"balance_cad": 10000.0, "status": "active", "grace_until": 0}
         with (
-            patch("scheduler.submit_job", return_value={"job_id": "j-1"}),
+            patch(
+                "control_plane.launch.service.preview",
+                return_value={
+                    "ok": True,
+                    "plan_id": "plan-1",
+                    "status": "pending",
+                    "approval_url": "/dashboard/launch-plans/plan-1",
+                },
+            ),
             patch("billing.get_billing_engine") as mock_be,
         ):
             mock_be.return_value.get_wallet.return_value = mock_wallet
@@ -2639,6 +2659,7 @@ class TestToolInputValidation:
                 {"docker_image": "nvcr.io/nvidia/pytorch:24.01-py3", "name": "ok"}, _user()
             )
         assert "error" not in result
+        assert result["plan_id"] == "plan-1"
 
     def test_estimate_cost_invalid_gpu_count(self):
         result = _TOOL_HANDLERS["estimate_cost"](
