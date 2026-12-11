@@ -18,6 +18,22 @@ def remaining_endpoint_budget_micros(endpoint: dict) -> int | None:
     return max(0, int(limit) - settled - in_flight - reserved)
 
 
+def slice_debit_room_micros(endpoint: dict) -> int | None:
+    """How much one billing slice may still debit under the endpoint's cap.
+
+    Admission counts unbilled tokens as spent, so new work stops at the cap.
+    The slice is what bills those tokens. Subtracting them here as well cut
+    the slice short by the very amount it was charging: at the cap it charged
+    nothing, and tokens already served were never billed.
+    """
+    limit = endpoint.get("spend_limit_micros")
+    if limit is None:
+        return None
+    settled = int(endpoint.get("total_cost_micros") or 0)
+    reserved = int(endpoint.get("reserved_cost_micros") or 0)
+    return max(0, int(limit) - settled - reserved)
+
+
 def final_billing_recorded_sql(w: str = "w", e: str = "e", a: str = "a") -> str:
     """SQL: released worker ``w`` (endpoint ``e``, attempt ``a``) has been billed to its end.
 
