@@ -20,6 +20,13 @@ class _VLLMHandler(BaseHTTPRequestHandler):
         "embed": {"prompt_tokens": 12000, "completion_tokens": 0, "cached_tokens": 4000},
     }
     requests_log: list[dict[str, Any]] = []
+    # Content deltas for a stream. Usage is sent only when the request asks,
+    # the way vLLM does. ``hold_after_chunks`` pauses after that many content
+    # events so a test can close the client before the usage chunk.
+    stream_contents: list[str] = ["Signal"]
+    hold_after_chunks: int = 0
+    hold_timeout_sec: float = 15
+    stream_release: threading.Event = threading.Event()
 
     def log_message(self, format, *args):  # noqa: A003
         return
@@ -60,23 +67,35 @@ class _VLLMHandler(BaseHTTPRequestHandler):
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream")
                 self.end_headers()
-                chunk1 = {
-                    "choices": [{"delta": {"content": "Signal"}, "index": 0}],
-                }
-                self.wfile.write(f"data: {json.dumps(chunk1)}\n\n".encode())
-                final = {
-                    "choices": [{"delta": {}, "index": 0}],
-                    "usage": {
-                        "prompt_tokens": usage["prompt_tokens"],
-                        "completion_tokens": usage["completion_tokens"],
-                        "prompt_tokens_details": {"cached_tokens": usage["cached_tokens"]},
-                        "completion_tokens_details": {
-                            "accepted_tokens": usage.get("accepted_tokens", 0),
-                            "rejected_tokens": usage.get("rejected_tokens", 0),
+                contents = list(self.stream_contents or ["Signal"])
+                hold_after = int(self.hold_after_chunks or 0)
+                for index, text in enumerate(contents, start=1):
+                    chunk = {"choices": [{"delta": {"content": text}, "index": 0}]}
+                    try:
+                        self.wfile.write(f"data: {json.dumps(chunk)}\n\n".encode())
+                        self.wfile.flush()
+                    except (BrokenPipeError, ConnectionResetError):
+                        return
+                    if hold_after and index >= hold_after:
+                        # A client that left, or a stream that died here, never
+                        # gets a usage chunk. Timing out the hold is that case.
+                        if not self.stream_release.wait(timeout=float(self.hold_timeout_sec)):
+                            return
+                options = payload.get("stream_options") or {}
+                if isinstance(options, dict) and options.get("include_usage"):
+                    final = {
+                        "choices": [{"delta": {}, "index": 0}],
+                        "usage": {
+                            "prompt_tokens": usage["prompt_tokens"],
+                            "completion_tokens": usage["completion_tokens"],
+                            "prompt_tokens_details": {"cached_tokens": usage["cached_tokens"]},
+                            "completion_tokens_details": {
+                                "accepted_tokens": usage.get("accepted_tokens", 0),
+                                "rejected_tokens": usage.get("rejected_tokens", 0),
+                            },
                         },
-                    },
-                }
-                self.wfile.write(f"data: {json.dumps(final)}\n\n".encode())
+                    }
+                    self.wfile.write(f"data: {json.dumps(final)}\n\n".encode())
                 return
             resp = {
                 "id": "chatcmpl-fake",
@@ -109,6 +128,10 @@ class _VLLMHandler(BaseHTTPRequestHandler):
 def start_fake_vllm() -> tuple[HTTPServer, int, threading.Thread]:
     """Bind ephemeral port; return (server, port, thread)."""
     _VLLMHandler.requests_log.clear()
+    _VLLMHandler.stream_contents = ["Signal"]
+    _VLLMHandler.hold_after_chunks = 0
+    _VLLMHandler.hold_timeout_sec = 15
+    _VLLMHandler.stream_release.set()
     server = HTTPServer(("127.0.0.1", 0), _VLLMHandler)
     port = server.server_address[1]
     thread = threading.Thread(target=server.serve_forever, daemon=True)
