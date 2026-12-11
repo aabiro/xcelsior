@@ -1014,69 +1014,69 @@ def api_submit_instance(j: JobIn, request: Request):
             hold_micros=max_spend_micros,
         )
 
-        # ── Concurrent instance cap (personal or shared team pool) ──
-        _enforce_concurrency_limit(user)
+        try:
+            # ── Concurrent instance cap (personal or shared team pool) ──
+            _enforce_concurrency_limit(user)
 
-        # ── Validate volume_ids ownership and status ─────────────
-        validated_volume_ids = None
-        if j.volume_ids:
-            from volumes import get_volume_engine
+            # ── Validate volume_ids ownership and status ─────────────
+            validated_volume_ids = None
+            if j.volume_ids:
+                from volumes import get_volume_engine
 
-            ve = get_volume_engine()
-            validated_volume_ids = []
-            seen_vids: set[str] = set()
-            for vid in j.volume_ids:
-                if vid in seen_vids:
-                    continue  # deduplicate
-                seen_vids.add(vid)
-                try:
-                    vol = ve.get_volume(vid)
-                except Exception:
-                    raise HTTPException(status_code=404, detail=f"Volume {vid} not found")
-                if not vol:
-                    raise HTTPException(status_code=404, detail=f"Volume {vid} not found")
-                if not _user_can_access_volume(user, vol):
-                    raise HTTPException(status_code=404, detail=f"Volume {vid} not found")
-                if vol.get("status") not in ("available", "attached"):
+                ve = get_volume_engine()
+                validated_volume_ids = []
+                seen_vids: set[str] = set()
+                for vid in j.volume_ids:
+                    if vid in seen_vids:
+                        continue  # deduplicate
+                    seen_vids.add(vid)
+                    try:
+                        vol = ve.get_volume(vid)
+                    except Exception:
+                        raise HTTPException(status_code=404, detail=f"Volume {vid} not found")
+                    if not vol:
+                        raise HTTPException(status_code=404, detail=f"Volume {vid} not found")
+                    if not _user_can_access_volume(user, vol):
+                        raise HTTPException(status_code=404, detail=f"Volume {vid} not found")
+                    if vol.get("status") not in ("available", "attached"):
+                        raise HTTPException(
+                            status_code=409,
+                            detail=f"Volume {vid} is {vol.get('status', 'unknown')} and cannot be attached",
+                        )
+                    validated_volume_ids.append(vid)
+
+            if j.pricing_mode == "spot":
+                from spot.feature import spot_global_enabled
+
+                if not spot_global_enabled():
+                    raise HTTPException(
+                        503,
+                        detail="Spot instances are temporarily unavailable. Please use on-demand or try again later.",
+                    )
+
+            if j.pricing_mode == "spot" and launch_tier != "standard":
+                raise HTTPException(
+                    status_code=400,
+                    detail="Spot instances use the standard service tier only",
+                )
+
+            if j.pricing_mode == "spot" and target_host:
+                if not target_host.get("spot_enabled", True):
                     raise HTTPException(
                         status_code=409,
-                        detail=f"Volume {vid} is {vol.get('status', 'unknown')} and cannot be attached",
+                        detail=f"Host {target_host_id} does not accept spot instances",
                     )
-                validated_volume_ids.append(vid)
+                spot_probe = {
+                    "num_gpus": j.num_gpus,
+                    "pricing_mode": "spot",
+                    "preemptible": True,
+                }
+                if not host_accepts_spot_job(target_host, spot_probe, list_jobs()):
+                    raise HTTPException(
+                        status_code=409,
+                        detail=f"Host {target_host_id} has no free spot GPU capacity",
+                    )
 
-        if j.pricing_mode == "spot":
-            from spot.feature import spot_global_enabled
-
-            if not spot_global_enabled():
-                raise HTTPException(
-                    503,
-                    detail="Spot instances are temporarily unavailable. Please use on-demand or try again later.",
-                )
-
-        if j.pricing_mode == "spot" and launch_tier != "standard":
-            raise HTTPException(
-                status_code=400,
-                detail="Spot instances use the standard service tier only",
-            )
-
-        if j.pricing_mode == "spot" and target_host:
-            if not target_host.get("spot_enabled", True):
-                raise HTTPException(
-                    status_code=409,
-                    detail=f"Host {target_host_id} does not accept spot instances",
-                )
-            spot_probe = {
-                "num_gpus": j.num_gpus,
-                "pricing_mode": "spot",
-                "preemptible": True,
-            }
-            if not host_accepts_spot_job(target_host, spot_probe, list_jobs()):
-                raise HTTPException(
-                    status_code=409,
-                    detail=f"Host {target_host_id} has no free spot GPU capacity",
-                )
-
-        try:
             job = submit_job(
                 j.name,
                 vram_needed,

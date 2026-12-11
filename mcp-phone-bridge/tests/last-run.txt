@@ -1,0 +1,5 @@
+PASS url-elicitation: tool result completed; capabilities={"elicitation": {"form": {}, "url": {}}}; server elicitation={"id": 424242, "action": "accept", "content": null, "error": null}
+PASS form-elicitation: tool result completed; capabilities={"elicitation": {"form": {}, "url": {}}}; server elicitation={"id": 424242, "action": "accept", "content": {"confirm": true}, "error": null}
+PASS url-elicitation-required-retry: tool result completed; capabilities={"elicitation": {"form": {}, "url": {}}}; server elicitation=null
+PASS no-elicit-regression: tool result completed; capabilities={}; server elicitation=null
+ALL TESTS PASSED
