@@ -5,13 +5,13 @@ for the content events already sent. That count is not the model's own usage,
 so the ledger row says so.
 
 Revision ID: 197
-Revises: 190
+Revises: 195
 """
 
 from alembic import op
 
 revision = "197"
-down_revision = "190"
+down_revision = "195"
 branch_labels = None
 depends_on = None
 
