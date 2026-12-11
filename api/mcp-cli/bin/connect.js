@@ -10,6 +10,23 @@ import { spawn } from "node:child_process";
 import { pathToFileURL } from "node:url";
 
 export const DEFAULT_URL = "https://mcp.xcelsior.ca/mcp";
+// Same range posthog-node and @posthog/mcp declare, and the same range the
+// server package.json engines field already uses.
+export const NODE_ENGINE = "^20.20.0 || >=22.22.0";
+
+/** True when `version` is inside ^20.20.0 or at least 22.22.0. */
+export function nodeSatisfiesEngine(version) {
+  const [major, minor, patch] = String(version).split(".").map((part) => Number(part) || 0);
+  const atLeast = (maj, min, pat) =>
+    major > maj || (major === maj && (minor > min || (minor === min && patch >= pat)));
+  return (major === 20 && atLeast(20, 20, 0)) || atLeast(22, 22, 0);
+}
+
+/** A sentence for stderr when this Node is outside NODE_ENGINE, or null. */
+export function olderNodeMessage(version) {
+  if (nodeSatisfiesEngine(version)) return null;
+  return `[xcelsior-mcp] This package needs Node.js ${NODE_ENGINE}. You are running ${version}.`;
+}
 // The line mcp-remote prints once the proxy is up. A minor range, so the text
 // this waits for stays the same; if it ever changes, the sign-off is simply
 // not printed and nothing else is affected.
@@ -45,6 +62,12 @@ export function createLogRelay(write) {
 }
 
 export function connect(argv = process.argv.slice(3), env = process.env) {
+  const tooOld = olderNodeMessage(process.versions.node);
+  if (tooOld) {
+    process.stderr.write(`${tooOld}\n`);
+    process.exitCode = 1;
+    return null;
+  }
   const url = argv.find((arg) => /^https?:\/\//.test(arg)) || env.XCELSIOR_MCP_URL || DEFAULT_URL;
   // Tests point this at a stand-in; in use it is always npx.
   const command = env.XCELSIOR_MCP_REMOTE_COMMAND
@@ -63,7 +86,7 @@ export function connect(argv = process.argv.slice(3), env = process.env) {
   }
   child.on("error", (err) => {
     process.stderr.write(
-      `[xcelsior-mcp] connect needs npx (Node.js 18 or later): ${err.message}\n`,
+      `[xcelsior-mcp] connect needs npx (Node.js ${NODE_ENGINE}): ${err.message}\n`,
     );
     process.exitCode = 1;
   });

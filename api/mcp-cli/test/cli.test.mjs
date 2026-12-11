@@ -13,6 +13,8 @@ test("cli package metadata and entrypoint are valid", () => {
   assert.equal(cliPkg.name, "@xcelsior-gpu/mcp");
   assert.equal(cliPkg.bin["xcelsior-mcp"], "bin/xcelsior-mcp.js");
   assert.ok(existsSync(resolve(root, "bin/xcelsior-mcp.js")));
+  assert.equal(cliPkg.engines.node, "^20.20.0 || >=22.22.0");
+  assert.equal(cliPkg.engines.node, serverPkg.engines.node);
 });
 
 test("runtime dependencies stay aligned with @xcelsior-gpu/mcp-server", () => {
@@ -80,4 +82,17 @@ process.stdin.on("end", () => { process.stderr.write("[7] url=" + process.argv[2
   assert.equal(lines.filter((l) => l === connectModule.SIGN_OFF).length, 1);
   assert.ok(lines.includes(`[7] url=${connectModule.DEFAULT_URL}`), "defaults to the hosted server");
   assert.equal(code, 3, "the child's exit code is ours");
+});
+
+test("an older Node is told the range this package needs", () => {
+  const { nodeSatisfiesEngine, olderNodeMessage, NODE_ENGINE } = connectModule;
+  assert.equal(nodeSatisfiesEngine("20.20.0"), true);
+  assert.equal(nodeSatisfiesEngine("20.19.9"), false);
+  assert.equal(nodeSatisfiesEngine("21.7.3"), false);
+  assert.equal(nodeSatisfiesEngine("22.21.0"), false);
+  assert.equal(nodeSatisfiesEngine("22.22.0"), true);
+  assert.equal(nodeSatisfiesEngine("24.16.0"), true);
+  assert.equal(olderNodeMessage("20.20.0"), null);
+  assert.match(olderNodeMessage("18.20.8"), new RegExp(NODE_ENGINE.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+  assert.match(olderNodeMessage("18.20.8"), /18\.20\.8/);
 });
