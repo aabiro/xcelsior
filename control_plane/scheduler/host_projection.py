@@ -54,10 +54,8 @@ one. So those propagate.
 
 from __future__ import annotations
 
-import calendar
 import logging
 import time
-from datetime import datetime
 from typing import Any, Iterable, Sequence
 
 from control_plane.scheduler.preference import OBSERVATION_WINDOW_DAYS
@@ -123,20 +121,20 @@ def assert_evidence_shape(hosts: Sequence[dict], *, require_price: bool = False)
 def _month_bounds(month: str) -> tuple[float, float]:
     """Epoch start and end of a `YYYY-MM` row, **the way `sla.py` computes them**.
 
-    `sla.py` writes `total_seconds = days_in_month * 86400` from
-    `datetime.strptime(month, "%Y-%m").timestamp()`, which is local time on the
-    writer. Recomputing it identically here — rather than in SQL, where the
-    session timezone would silently differ — keeps the clamp consistent with the
-    numbers it is clamping.
+    Read from `sla.month_bounds` itself, in UTC, rather than recomputed here or
+    in SQL, where the session timezone would silently differ. A local-time copy
+    gave a different month than the writer whenever this process was not in
+    UTC, so the clamp disagreed with the numbers it was clamping.
     """
-    start = datetime.strptime(month, "%Y-%m")
-    days = calendar.monthrange(start.year, start.month)[1]
-    begin = start.timestamp()
-    return begin, begin + days * 86400.0
+    from sla import month_bounds
+
+    return month_bounds(month)
 
 
 def _cutoff_month(now: float, window_days: int) -> str:
-    return datetime.fromtimestamp(now - window_days * 24 * 3600).strftime("%Y-%m")
+    from sla import month_of
+
+    return month_of(now - window_days * 24 * 3600)
 
 
 def project_placement_evidence(

@@ -19,7 +19,7 @@ from __future__ import annotations
 import os
 import time
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 
 import pytest
 
@@ -118,8 +118,8 @@ def _sla(conn, host_id, month, *, total_seconds, downtime_seconds):
 
 
 def _month(offset_months: int, now: float) -> str:
-    """`YYYY-MM` `offset_months` before the month containing `now`."""
-    ref = datetime.fromtimestamp(now)
+    """`YYYY-MM` `offset_months` before the month containing `now`, in UTC like `sla.py`."""
+    ref = datetime.fromtimestamp(now, timezone.utc)
     year, month = ref.year, ref.month - offset_months
     while month <= 0:
         month += 12
@@ -128,7 +128,7 @@ def _month(offset_months: int, now: float) -> str:
 
 
 def _month_start(month: str) -> float:
-    return datetime.strptime(month, "%Y-%m").timestamp()
+    return datetime.strptime(month, "%Y-%m").replace(tzinfo=timezone.utc).timestamp()
 
 
 # ── The naming test ───────────────────────────────────────────────────
@@ -427,3 +427,23 @@ def test_a_verified_stamp_nobody_has_rechecked_refuses_as_overdue(hosts):
     refusal = choose_host(merged, PlacementPreference(require_verified=True))
     assert isinstance(refusal, PlacementRefused)
     assert refusal.code == "verification_overdue"
+
+
+def test_placement_reads_a_month_in_utc_like_the_sla_writer(monkeypatch):
+    # The SLA writer bounds a month at midnight UTC. Placement clamps the
+    # month it reads with the same bounds, whatever zone this process is in.
+    import time as _time
+
+    from control_plane.scheduler import host_projection
+    from sla import month_bounds, month_of
+
+    monkeypatch.setenv("TZ", "America/Toronto")
+    _time.tzset()
+    try:
+        assert host_projection._month_bounds("2026-12") == month_bounds("2026-12")
+        # 2026-12-01 02:00 UTC is still November in Toronto, but December in UTC.
+        ts = 1_796_090_400.0
+        assert host_projection._cutoff_month(ts, 0) == month_of(ts) == "2026-12"
+    finally:
+        monkeypatch.delenv("TZ")
+        _time.tzset()
