@@ -1875,6 +1875,7 @@ async def api_serverless_openai_chat(
 
     if str(ep.get("mode")) != "preset":
         raise HTTPException(400, "OpenAI proxy requires a preset (managed model) endpoint")
+    _check_endpoint_budget(ep)
 
     worker_row = _warm_worker_row(endpoint_id)
     warm = {"state": "ready"} if worker_row else {}
@@ -2043,6 +2044,7 @@ def api_serverless_openai_embeddings(
         raise HTTPException(404, "Endpoint not found")
     if str(ep.get("mode")) != "preset":
         raise HTTPException(400, "OpenAI proxy requires a preset (managed) endpoint")
+    _check_endpoint_budget(ep)
     try:
         ServerlessService.wallet_preflight(str(ep["owner_id"]))
     except WalletPreflightError as e:
