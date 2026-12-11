@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import os
 import secrets
+import time
 import uuid
 
 os.environ.setdefault("XCELSIOR_ENV", "test")
@@ -95,13 +96,26 @@ def challenged(response) -> bool:
     return False
 
 
+# A TOTP code is accepted once per 30s step. A later sign-in in the same step
+# is a replay, so these tests wait for the next slice instead of presenting it again.
+_spent_totp_steps: set[tuple[str, int]] = set()
+
+
+def _fresh_totp(secret: str) -> str:
+    if (secret, int(time.time()) // 30) in _spent_totp_steps:
+        time.sleep(30 - (time.time() % 30) + 0.2)
+    code = pyotp.TOTP(secret).now()
+    _spent_totp_steps.add((secret, int(time.time()) // 30))
+    return code
+
+
 def pass_the_code(account: dict, started, token: str | None = None):
     r = client.post(
         "/api/auth/mfa/verify",
         json={
             "challenge_id": started.json()["challenge_id"],
             "method": "totp",
-            "code": pyotp.TOTP(account["totp"]).now(),
+            "code": _fresh_totp(account["totp"]),
         },
         headers=cookie_header(token),
     )
