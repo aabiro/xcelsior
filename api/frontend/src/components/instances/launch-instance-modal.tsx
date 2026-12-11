@@ -300,7 +300,7 @@ export function LaunchInstanceModal({
   const priceSummary = (
     <div className="rounded-lg border border-border p-3 bg-surface space-y-2" aria-live="polite">
       <div className="flex items-center justify-between gap-3">
-        <span className="text-sm text-text-secondary">Estimated credit usage (CAD)</span>
+        <span className="text-sm text-text-secondary">Estimated credit usage</span>
         <span className="text-lg font-bold font-mono" data-testid="launch-total">
           {totalPerHour != null ? hourlyPrice(totalPerHour) : "Unavailable"}
         </span>
@@ -865,7 +865,7 @@ export function LaunchInstanceModal({
 
                 {/* Queue bidding is off server-side (QUEUE_BIDS_ENABLED); the catalog then has no bid unit and the field is not shown. */}
                 {bidUnit && <div className="space-y-1.5 rounded-lg border border-border p-3">
-                  <Label htmlFor="launch-queue-bid" className="text-xs">Additional queue bid (CAD / GPU-hour)</Label>
+                  <Label htmlFor="launch-queue-bid" className="text-xs">Additional queue bid (/hr per GPU)</Label>
                   <Input id="launch-queue-bid" type="number" min="0" step={bidUnit.unit_amount_micros / 1_000_000} value={queueBid} onChange={(event) => setQueueBid(event.target.value)} />
                   <p className="text-[11px] text-text-muted">Optional. Moves your job ahead within its service tier. Added to the running compute rate; no charge while waiting.</p>
                   <details className="text-[11px] text-text-muted"><summary className="cursor-pointer">How queue aging works</summary><p className="mt-1">Every 15 minutes adds free scheduling credit equal to 10% of your original bid. Your bid plus that credit can promote queue position by one tier. Promoted jobs join a FIFO section behind customers who purchased that tier. Your price and hardware isolation stay unchanged.</p></details>

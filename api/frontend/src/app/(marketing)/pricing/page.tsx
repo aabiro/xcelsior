@@ -61,8 +61,8 @@ export default async function PricingPage() {
     mainEntity: [
       {
         "@type": "Question",
-        name: "What currency are prices in?",
-        acceptedAnswer: { "@type": "Answer", text: "All pricing is in Canadian Dollars (CAD). No USD conversion." },
+        name: "How are rates shown?",
+        acceptedAnswer: { "@type": "Answer", text: "Rates are shown per hour (/hr)." },
       },
       {
         "@type": "Question",
