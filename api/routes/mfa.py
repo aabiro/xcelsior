@@ -51,12 +51,76 @@ def _get_current_user(request: Request) -> dict | None:
 # ── Helper: _verify_totp_code ──
 
 
+_MFA_ATTEMPTS_PER_CHALLENGE = 5
+_MFA_ATTEMPTS_PER_ACCOUNT = 10
+
+
 def _verify_totp_code(secret: str, code: str) -> bool:
     """Verify a TOTP code against the current time slice only."""
     import pyotp
 
     totp = pyotp.TOTP(secret)
     return totp.verify(code, valid_window=0)
+
+
+def _accept_totp_once(method: dict, code: str) -> bool:
+    """Accept a TOTP code once per 30s step. A repeat of that step is refused."""
+    import pyotp
+
+    secret = str(method.get("secret") or "")
+    if not secret or not pyotp.TOTP(secret).verify(code, valid_window=0):
+        return False
+    step = int(time.time()) // 30
+    method_id = method.get("id")
+    if not method_id:
+        return True
+    from db import auth_connection
+
+    with auth_connection() as conn:
+        cur = conn.execute(
+            "UPDATE mfa_methods SET sign_count = %s "
+            "WHERE id = %s AND (sign_count IS NULL OR sign_count <> %s)",
+            (step, method_id, step),
+        )
+    return cur.rowcount == 1
+
+
+def _note_mfa_failure(challenge: dict) -> None:
+    """Count a wrong code against this challenge and against the account."""
+    raw = challenge.get("challenge_data")
+    try:
+        data = json.loads(raw) if isinstance(raw, str) and raw else {}
+    except json.JSONDecodeError:
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+    data["attempts"] = int(data.get("attempts") or 0) + 1
+    from db import auth_connection
+
+    with auth_connection() as conn:
+        conn.execute(
+            "UPDATE mfa_challenges SET challenge_data = %s WHERE challenge_id = %s",
+            (json.dumps(data), challenge["challenge_id"]),
+        )
+        rows = conn.execute(
+            "SELECT challenge_data FROM mfa_challenges WHERE user_id = %s",
+            (challenge.get("user_id"),),
+        ).fetchall()
+    account_attempts = 0
+    for row in rows:
+        blob = row["challenge_data"]
+        try:
+            parsed = json.loads(blob) if isinstance(blob, str) and blob else {}
+        except json.JSONDecodeError:
+            parsed = {}
+        if isinstance(parsed, dict):
+            account_attempts += int(parsed.get("attempts") or 0)
+    if (
+        data["attempts"] >= _MFA_ATTEMPTS_PER_CHALLENGE
+        or account_attempts >= _MFA_ATTEMPTS_PER_ACCOUNT
+    ):
+        MfaStore.delete_challenge(challenge["challenge_id"])
+        raise HTTPException(429, "Too many attempts. Sign in again.")
 
 
 # ── Helper: _hash_backup_code ──
@@ -301,7 +365,7 @@ def api_mfa_totp_verify(request: Request, req: TotpVerifyRequest):
     if not totp_method or not totp_method.get("secret"):
         raise HTTPException(400, "No TOTP method found. Run setup first.")
 
-    if not _verify_totp_code(totp_method["secret"], req.code):
+    if not _accept_totp_once(totp_method, req.code):
         raise HTTPException(400, "Invalid code. Please try again.")
 
     # Enable the method
@@ -948,7 +1012,8 @@ def api_mfa_verify_login(req: MfaVerifyLogin, request: Request):
         method = MfaStore.get_method_by_type(email, "totp")
         if not method or not method.get("secret"):
             raise HTTPException(400, "TOTP not configured")
-        if not _verify_totp_code(method["secret"], req.code):
+        if not _accept_totp_once(method, req.code):
+            _note_mfa_failure(challenge)
             raise HTTPException(400, "Invalid code")
         return _complete_mfa_login(email, req.challenge_id, request)
 
@@ -968,6 +1033,7 @@ def api_mfa_verify_login(req: MfaVerifyLogin, request: Request):
             raise HTTPException(400, "Code expired")
         pending_data = json.loads(pending["challenge_data"])
         if _hash_backup_code(req.code) != pending_data["code_hash"]:
+            _note_mfa_failure(challenge)
             raise HTTPException(400, "Invalid code")
         MfaStore.delete_challenge(sms_login_id)
         return _complete_mfa_login(email, req.challenge_id, request)
@@ -975,6 +1041,7 @@ def api_mfa_verify_login(req: MfaVerifyLogin, request: Request):
     elif req.method == "backup":
         code_hash = _hash_backup_code(req.code)
         if not MfaStore.use_backup_code(email, code_hash):
+            _note_mfa_failure(challenge)
             raise HTTPException(400, "Invalid backup code")
         return _complete_mfa_login(email, req.challenge_id, request)
 
