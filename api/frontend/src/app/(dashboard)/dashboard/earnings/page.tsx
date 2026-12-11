@@ -19,6 +19,7 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { useAuth } from "@/lib/auth";
 import { useRemembered } from "@/lib/use-remembered";
 import { useLocale } from "@/lib/locale";
+import { gstReading, type GstReading } from "./gst-reading";
 import * as api from "@/lib/api";
 import type { Payout } from "@/lib/api";
 import { toast } from "sonner";
@@ -65,10 +66,7 @@ export default function EarningsPage() {
   const [payouts, setPayouts] = useRemembered<Payout[]>("earnings.payouts", []);
   const [introFee, setIntroFee] = useRemembered<{ window_days: number; active: boolean; days_remaining: number } | null>("earnings.introFee", null);
   const [provider, setProvider] = useRemembered<ProviderInfo | null>("earnings.provider", null);
-  const [gst, setGst] = useRemembered<{
-    total_revenue_cad: number; threshold_cad: number;
-    must_register: boolean;
-  } | null>("earnings.gst", null);
+  const [gst, setGst] = useRemembered<GstReading | null>("earnings.gst", null);
   const [loading, setLoading] = useRemembered("earnings.loading", true);
   const [onboarding, setOnboarding] = useState(false);
   const [handledStripeReturn, setHandledStripeReturn] = useState(false);
@@ -110,11 +108,7 @@ export default function EarningsPage() {
         setProvider(providerRes.value.provider as ProviderInfo);
       }
       if (gstRes.status === "fulfilled") {
-        setGst({
-          total_revenue_cad: gstRes.value.total_revenue_cad,
-          threshold_cad: gstRes.value.threshold_cad,
-          must_register: gstRes.value.must_register,
-        });
+        setGst(gstReading(gstRes.value));
       }
       if (paypalFlagRes.status === "fulfilled") {
         setPlatformPayPal(Boolean(paypalFlagRes.value?.enabled));
@@ -606,17 +600,21 @@ export default function EarningsPage() {
 
           <div className="grid grid-cols-1 gap-4">
             {/* GST Threshold */}
-            <Card className={gst?.must_register ? "border-gold/30 bg-gold/5" : ""}>
+            <Card className={gst?.determinable && gst.mustRegister ? "border-gold/30 bg-gold/5" : ""}>
               <CardHeader className="pb-2">
                 <CardTitle className="text-base">{t("dash.earnings.gst_title")}</CardTitle>
                 <CardDescription>{t("dash.earnings.gst_desc")}</CardDescription>
               </CardHeader>
               <CardContent>
-                {(gst?.total_revenue_cad ?? 0) <= 0 ? (
+                {!gst?.determinable ? (
+                  <p className="text-sm text-text-secondary" data-testid="gst-unknown">
+                    {gst?.message || "Revenue could not be read, so registration status cannot be determined."}
+                  </p>
+                ) : (gst.totalRevenueCad ?? 0) <= 0 ? (
                   <div className="rounded-lg border border-dashed border-border/70 bg-surface/40 px-4 py-8 text-center">
                     <p className="text-sm text-text-secondary">{t("dash.earnings.gst_empty")}</p>
                     <p className="mt-1 text-xs text-text-muted">
-                      ${(gst?.threshold_cad ?? 30000).toLocaleString()} CAD
+                      ${(gst.thresholdCad ?? 30000).toLocaleString()} CAD
                     </p>
                   </div>
                 ) : (
@@ -624,13 +622,13 @@ export default function EarningsPage() {
                     <div className="flex items-center justify-between">
                       <div>
                         <p className="text-lg font-bold font-mono">
-                          ${(gst?.total_revenue_cad ?? 0).toLocaleString("en-CA", { minimumFractionDigits: 2 })}
+                          ${(gst.totalRevenueCad ?? 0).toLocaleString("en-CA", { minimumFractionDigits: 2 })}
                         </p>
                         <p className="text-xs text-text-muted">
-                          of ${(gst?.threshold_cad ?? 30000).toLocaleString()} threshold
+                          of ${(gst.thresholdCad ?? 30000).toLocaleString()} threshold
                         </p>
                       </div>
-                      {gst?.must_register ? (
+                      {gst.mustRegister ? (
                         <div className="flex items-center gap-1.5 text-gold">
                           <AlertTriangle className="h-4 w-4" />
                           <span className="text-sm font-medium">Registration required</span>
@@ -644,8 +642,8 @@ export default function EarningsPage() {
                     </div>
                     <div className="mt-3 h-2 rounded-full bg-background overflow-hidden">
                       <div
-                        className={`h-full rounded-full transition-all ${gst?.must_register ? "bg-gold" : "bg-emerald"}`}
-                        style={{ width: `${Math.min(((gst?.total_revenue_cad ?? 0) / (gst?.threshold_cad ?? 30000)) * 100, 100)}%` }}
+                        className={`h-full rounded-full transition-all ${gst.mustRegister ? "bg-gold" : "bg-emerald"}`}
+                        style={{ width: `${Math.min(((gst.totalRevenueCad ?? 0) / (gst.thresholdCad ?? 30000)) * 100, 100)}%` }}
                       />
                     </div>
                   </>
