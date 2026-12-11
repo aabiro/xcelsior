@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { useApi } from "@/lib/use-api";
 import { useAuth } from "@/lib/auth";
+import { useRemembered } from "@/lib/use-remembered";
 import { useLocale } from "@/lib/locale";
 import { useEventStream } from "@/hooks/useEventStream";
 import { toast } from "sonner";
@@ -252,22 +253,28 @@ function generateInsights(
 // ── Main Page ──────────────────────────────────────────────────────────
 
 export default function AnalyticsPage() {
-  const [data, setData] = useState<any>(null);
-  const [enhanced, setEnhanced] = useState<EnhancedAnalytics | null>(null);
-  const [gpuBreakdown, setGpuBreakdown] = useState<any[]>([]);
-  const [provinceBreakdown, setProvinceBreakdown] = useState<any[]>([]);
-  const [previousSummary, setPreviousSummary] = useState<any | null>(null);
+  // What the page loads (and the range and tab it was loaded for) is remembered
+  // for this tab, so a return visit paints it at once and the load below
+  // refreshes it. `loading` is this visit's request; the skeleton is only for
+  // a page that has never loaded, so a refresh (or a live event) no longer
+  // blanks the charts.
+  const [data, setData] = useRemembered<any>("analytics.usage", null);
+  const [enhanced, setEnhanced] = useRemembered<EnhancedAnalytics | null>("analytics.enhanced", null);
+  const [gpuBreakdown, setGpuBreakdown] = useRemembered<any[]>("analytics.gpuBreakdown", []);
+  const [provinceBreakdown, setProvinceBreakdown] = useRemembered<any[]>("analytics.provinceBreakdown", []);
+  const [previousSummary, setPreviousSummary] = useRemembered<any | null>("analytics.previousSummary", null);
+  const [loaded, setLoaded] = useRemembered("analytics.loaded", false);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [range, setRange] = useState(30);
-  const [tab, setTab] = useState<Tab | null>(null);
-  const [marketplaceStats, setMarketplaceStats] = useState<{ total_offers: number; total_gpus: number; avg_price: number } | null>(null);
-  const [leaderboardCount, setLeaderboardCount] = useState(0);
-  const [gpuModelsAvailable, setGpuModelsAvailable] = useState(0);
-  const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
+  const [range, setRange] = useRemembered("analytics.range", 30);
+  const [tab, setTab] = useRemembered<Tab | null>("analytics.tab", null);
+  const [marketplaceStats, setMarketplaceStats] = useRemembered<{ total_offers: number; total_gpus: number; avg_price: number } | null>("analytics.marketplaceStats", null);
+  const [leaderboardCount, setLeaderboardCount] = useRemembered("analytics.leaderboardCount", 0);
+  const [gpuModelsAvailable, setGpuModelsAvailable] = useRemembered("analytics.gpuModelsAvailable", 0);
+  const [lastUpdated, setLastUpdated] = useRemembered<Date | null>("analytics.lastUpdated", null);
   const [aiOpen, setAiOpen] = useState(false);
-  const [walletKpis, setWalletKpis] = useState({ balance: 0, deposited: 0, spent: 0 });
-  const [spotPrices, setSpotPrices] = useState<{ model: string; price: number }[]>([]);
+  const [walletKpis, setWalletKpis] = useRemembered("analytics.walletKpis", { balance: 0, deposited: 0, spent: 0 });
+  const [spotPrices, setSpotPrices] = useRemembered<{ model: string; price: number }[]>("analytics.spotPrices", []);
   const sseDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const api = useApi();
   const { user } = useAuth();
@@ -339,8 +346,12 @@ export default function AnalyticsPage() {
       toast.error(msg);
     } finally {
       setLoading(false);
+      setLoaded(true);
     }
-  }, [api, range]);
+  }, [
+    api, range, setData, setEnhanced, setSpotPrices, setGpuBreakdown, setProvinceBreakdown, setPreviousSummary,
+    setMarketplaceStats, setLeaderboardCount, setGpuModelsAvailable, setLastUpdated, setLoaded,
+  ]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -388,7 +399,7 @@ export default function AnalyticsPage() {
         setWalletKpis(kpis);
       })
       .catch(() => {});
-  }, [billingCustomerId, api]);
+  }, [billingCustomerId, api, setWalletKpis]);
 
   // ── Derived data ──────────────────────────────────────────────────
 
@@ -480,7 +491,7 @@ export default function AnalyticsPage() {
   useEffect(() => {
     if (loading || tab !== null) return;
     setTab("overview");
-  }, [isAdmin, isProvider, loading, tab]);
+  }, [isAdmin, isProvider, loading, tab, setTab]);
 
   const activeTab: Tab = tab ?? "overview";
 
@@ -495,7 +506,7 @@ export default function AnalyticsPage() {
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [activeTab, availableTabs]);
+  }, [activeTab, availableTabs, setTab]);
 
   // Format last updated time
   const lastUpdatedLabel = lastUpdated
@@ -590,8 +601,8 @@ export default function AnalyticsPage() {
         })}
       </div>
 
-      {/* ── Loading State (shimmer skeletons) ─────────────── */}
-      {loading ? (
+      {/* ── Loading State (shimmer skeletons): first load only ── */}
+      {loading && !loaded ? (
         <div className="space-y-6">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
             {[...Array(4)].map((_, i) => (

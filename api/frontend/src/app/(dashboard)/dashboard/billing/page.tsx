@@ -27,6 +27,7 @@ import {
   ArrowRight,
 } from "lucide-react";
 import { useAuth } from "@/lib/auth";
+import { useRemembered } from "@/lib/use-remembered";
 import { useLocale } from "@/lib/locale";
 import { getBillingCustomerId, getTeamContext } from "@/lib/team-context";
 import { TeamContextBanner } from "@/components/team/team-context-banner";
@@ -100,41 +101,46 @@ export default function BillingPage() {
   const isPlatformAdmin = !!user?.is_admin || user?.role === "admin";
   const canManageBilling = team.canManageBilling;
 
-  const [wallet, setWallet] = useState<Wallet | null>(null);
-  const [transactions, setTransactions] = useState<WalletTransaction[]>([]);
-  const [invoices, setInvoices] = useState<Invoice[]>([]);
+  // What the page loads is remembered for this tab, so coming back to Billing
+  // paints the last figures at once while the loads below refresh them.
+  const [wallet, setWallet] = useRemembered<Wallet | null>("billing.wallet", null);
+  const [transactions, setTransactions] = useRemembered<WalletTransaction[]>("billing.transactions", []);
+  const [invoices, setInvoices] = useRemembered<Invoice[]>("billing.invoices", []);
   const [selectedStatement, setSelectedStatement] = useState<{ customerId: string; invoice: Invoice } | null>(null);
   const [statementPage, setStatementPage] = useState(0);
-  const [usage, setUsage] = useState<{
+  const [usage, setUsage] = useRemembered<{
     job_count: number; total_gpu_hours: number; total_cost_cad: number;
     hosts_used: number;
-  } | null>(null);
-  const [reservedTiers, setReservedTiers] = useState<Record<string, {
+  } | null>("billing.usage", null);
+  const [reservedTiers, setReservedTiers] = useRemembered<Record<string, {
     commitment: string; discount_pct: number; description: string;
     min_hours_per_day: number; sample_hourly_rates_cad: Record<string, number>;
-  }> | null>(null);
-  const [reservations, setReservations] = useState<ReservedCommitment[]>([]);
-  const [reservationSummary, setReservationSummary] = useState<{
+  }> | null>("billing.reservedTiers", null);
+  const [reservations, setReservations] = useRemembered<ReservedCommitment[]>("billing.reservations", []);
+  const [reservationSummary, setReservationSummary] = useRemembered<{
     active_count: number; total_count: number;
     realized_savings_cad: number; projected_monthly_savings_cad: number;
-  } | null>(null);
-  const [paymentMethods, setPaymentMethods] = useState<SavedPaymentMethod[]>([]);
-  const [walletPaymentMethods, setWalletPaymentMethods] = useState<api.SavedWalletPaymentMethod[]>([]);
-  const [cardsLoading, setCardsLoading] = useState(true);
+  } | null>("billing.reservationSummary", null);
+  const [paymentMethods, setPaymentMethods] = useRemembered<SavedPaymentMethod[]>("billing.paymentMethods", []);
+  const [walletPaymentMethods, setWalletPaymentMethods] = useRemembered<api.SavedWalletPaymentMethod[]>("billing.walletPaymentMethods", []);
+  const [cardsLoading, setCardsLoading] = useRemembered("billing.cardsLoading", true);
   const [cardsFailed, setCardsFailed] = useState(false);
   const cardRequest = useRef(0);
   const invalidateCardRequest = useCallback(() => { cardRequest.current++; }, []);
   const closeAddCard = useCallback(() => setShowAddCard(false), []);
   const [showAddCard, setShowAddCard] = useState(false);
-  const [autoTopup, setAutoTopup] = useState<{
+  // The saved auto-reload settings are remembered; the form starts from them
+  // and its unsaved edits are not.
+  const [savedAutoTopup, setSavedAutoTopup] = useRemembered<{
     enabled: boolean;
     amount_cad: number;
     threshold_cad: number;
     payment_method_id: string;
-  }>({ enabled: false, amount_cad: 25, threshold_cad: 5, payment_method_id: "" });
+  }>("billing.autoTopup", { enabled: false, amount_cad: 25, threshold_cad: 5, payment_method_id: "" });
+  const [autoTopup, setAutoTopup] = useState(savedAutoTopup);
   const [savingTopup, setSavingTopup] = useState(false);
   const [openingPortal, setOpeningPortal] = useState(false);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useRemembered("billing.loading", true);
   const [showDeposit, setShowDeposit] = useState(false);
 
   const searchParams = useSearchParams();
@@ -152,7 +158,7 @@ export default function BillingPage() {
   // Charges the bank stopped. Loaded regardless of `?resume=`, because a
   // challenge nobody completed is exactly the thing that should be visible
   // without a link to find it — the wallet showed no trace of one before.
-  const [pendingVerification, setPendingVerification] = useState<api.PendingVerification[]>([]);
+  const [pendingVerification, setPendingVerification] = useRemembered<api.PendingVerification[]>("billing.pendingVerification", []);
   useEffect(() => {
     if (!customerId) return;
     let cancelled = false;
@@ -169,7 +175,7 @@ export default function BillingPage() {
     return () => {
       cancelled = true;
     };
-  }, [customerId]);
+  }, [customerId, setPendingVerification]);
 
   const clearResumeParam = useCallback(() => {
     const next = new URLSearchParams(Array.from(searchParams.entries()));
@@ -181,17 +187,18 @@ export default function BillingPage() {
   const [showCryptoDeposit, setShowCryptoDeposit] = useState(false);
   const [showLightningDeposit, setShowLightningDeposit] = useState(false);
   const [showResetConfirm, setShowResetConfirm] = useState(false);
-  const [btcStatus, setBtcStatus] = useState(DEFAULT_BTC_STATUS);
-  const [lnStatus, setLnStatus] = useState(DEFAULT_LIGHTNING_STATUS);
-  const [paymentRailsLoading, setPaymentRailsLoading] = useState(true);
+  const [btcStatus, setBtcStatus] = useRemembered("billing.btcStatus", DEFAULT_BTC_STATUS);
+  const [lnStatus, setLnStatus] = useRemembered("billing.lnStatus", DEFAULT_LIGHTNING_STATUS);
+  const [paymentRailsLoading, setPaymentRailsLoading] = useRemembered("billing.paymentRailsLoading", true);
 
   const [csvLoading, setCsvLoading] = useState(false);
   const [subscribing, setSubscribing] = useState<string | null>(null);
   const [resettingWallet, setResettingWallet] = useState(false);
-  const [freeCreditsAvailable, setFreeCreditsAvailable] = useState(false);
+  const [freeCreditsAvailable, setFreeCreditsAvailable] = useRemembered("billing.freeCreditsAvailable", false);
   const [claimingCredits, setClaimingCredits] = useState(false);
   const [freeCreditAnimationState, setFreeCreditAnimationState] = useState<FreeCreditAnimationState>("idle");
-  const [displayWalletBalance, setDisplayWalletBalance] = useState(0);
+  // Starts at the remembered balance, so a return visit never paints $0.00 first.
+  const [displayWalletBalance, setDisplayWalletBalance] = useState(() => wallet?.balance_cad ?? 0);
   const [creditTransfer, setCreditTransfer] = useState<CreditTransfer | null>(null);
 
   const walletValueRef = useRef<HTMLSpanElement | null>(null);
@@ -199,9 +206,12 @@ export default function BillingPage() {
   const freeCreditTimersRef = useRef<number[]>([]);
   const hasCryptoPaymentRails = true; // Always show crypto deposit options
 
-  const load = useCallback(async () => {
+  // The figures stay painted while they refresh (on arrival, and after a
+  // deposit or a plan change). The skeleton shows on a first visit, and when
+  // asked for: a workspace change or the Refresh button.
+  const load = useCallback(async (opts?: { showSkeleton?: boolean }) => {
     if (!customerId) return;
-    setLoading(true);
+    if (opts?.showSkeleton) setLoading(true);
     try {
       const [walletRes, histRes, invoiceRes, usageRes, plansRes, reservationsRes] = await Promise.allSettled([
         api.fetchWallet(customerId),
@@ -235,7 +245,10 @@ export default function BillingPage() {
     } finally {
       setLoading(false);
     }
-  }, [customerId]);
+  }, [
+    customerId, setWallet, setTransactions, setInvoices, setUsage, setReservedTiers, setReservations,
+    setReservationSummary, setLoading,
+  ]);
 
   const clearFreeCreditTimers = useCallback(() => {
     for (const timerId of freeCreditTimersRef.current) {
@@ -266,7 +279,7 @@ export default function BillingPage() {
   useEffect(() => { load(); }, [load]);
 
   useEffect(() => {
-    const onTeamChanged = () => { void load(); };
+    const onTeamChanged = () => { void load({ showSkeleton: true }); };
     window.addEventListener("xcelsior-team-changed", onTeamChanged);
     return () => window.removeEventListener("xcelsior-team-changed", onTeamChanged);
   }, [load]);
@@ -294,25 +307,33 @@ export default function BillingPage() {
     setCardsLoading(false);
     if (topupRes.status === "fulfilled") {
       const at = topupRes.value.auto_topup;
-      setAutoTopup({
+      const next = {
         enabled: at.enabled,
         amount_cad: at.amount_cad || 25,
         threshold_cad: at.threshold_cad || 5,
         // Fall back to the first saved card so the selector isn't empty.
         payment_method_id: at.payment_method_id || cards[0]?.id || "",
-      });
+      };
+      setAutoTopup(next);
+      setSavedAutoTopup(next);
     }
     if (pmRes.status === "rejected") throw pmRes.reason;
-  }, [customerId]);
+  }, [customerId, setCardsLoading, setPaymentMethods, setWalletPaymentMethods, setSavedAutoTopup]);
 
+  // The cards on screen belong to this wallet: remembered for it, or loaded
+  // for it. A different wallet (a workspace change) clears them first.
+  const cardsFor = useRef(customerId);
   useEffect(() => {
-    setPaymentMethods([]);
-    setWalletPaymentMethods([]);
+    if (cardsFor.current !== customerId) {
+      cardsFor.current = customerId;
+      setPaymentMethods([]);
+      setWalletPaymentMethods([]);
+    }
     void loadPaymentMethods().catch(() => {});
     const refresh = () => { void loadPaymentMethods().catch(() => {}); };
     window.addEventListener("xcelsior-team-changed", refresh);
     return () => { invalidateCardRequest(); window.removeEventListener("xcelsior-team-changed", refresh); };
-  }, [loadPaymentMethods, invalidateCardRequest]);
+  }, [customerId, loadPaymentMethods, invalidateCardRequest, setPaymentMethods, setWalletPaymentMethods]);
 
   const handleSaveAutoTopup = useCallback(
     async (next: Partial<typeof autoTopup>) => {
@@ -335,6 +356,7 @@ export default function BillingPage() {
           threshold_cad: merged.threshold_cad,
         });
         setAutoTopup(merged);
+        setSavedAutoTopup(merged);
         toast.success("Auto-reload settings saved");
       } catch (err) {
         toast.error(err instanceof Error ? err.message : "Could not save auto-reload");
@@ -342,7 +364,7 @@ export default function BillingPage() {
         setSavingTopup(false);
       }
     },
-    [autoTopup],
+    [autoTopup, setSavedAutoTopup],
   );
 
   const handleDeleteCard = useCallback(
@@ -382,8 +404,8 @@ export default function BillingPage() {
     const btcTimer = window.setTimeout(() => btcCtrl.abort(), 4000);
     const lnTimer = window.setTimeout(() => lnCtrl.abort(), 4000);
 
-    setPaymentRailsLoading(true);
-
+    // No reset to "loading" here: a first visit starts there, and a return
+    // visit keeps the remembered rails on screen while they are checked again.
     Promise.allSettled([
       api.checkCryptoEnabled({ signal: btcCtrl.signal }),
       api.checkLightningEnabled({ signal: lnCtrl.signal }),
@@ -433,7 +455,7 @@ export default function BillingPage() {
       btcCtrl.abort();
       lnCtrl.abort();
     };
-  }, []);
+  }, [setBtcStatus, setLnStatus, setPaymentRailsLoading]);
 
   // Check if free signup credits are available
   useEffect(() => {
@@ -441,7 +463,7 @@ export default function BillingPage() {
     api.checkFreeCreditsStatus(customerId)
       .then((r) => setFreeCreditsAvailable(!r.claimed))
       .catch(() => setFreeCreditsAvailable(false));
-  }, [customerId]);
+  }, [customerId, setFreeCreditsAvailable]);
 
   useEffect(() => {
     if (freeCreditAnimationState !== "idle") return;
@@ -473,6 +495,8 @@ export default function BillingPage() {
     creditTransfer,
     customerId,
     freeCreditAnimationState,
+    setFreeCreditsAvailable,
+    setTransactions,
   ]);
 
   useEffect(() => () => {
@@ -674,7 +698,7 @@ export default function BillingPage() {
               {csvLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
               {t("dash.billing.export_csv")}
             </Button>
-            <Button variant="outline" size="sm" onClick={load}>
+            <Button variant="outline" size="sm" onClick={() => void load({ showSkeleton: true })}>
               <RefreshCw className="h-3.5 w-3.5" /> {t("common.refresh")}
             </Button>
             {canManageBilling && (
@@ -761,7 +785,9 @@ export default function BillingPage() {
               <Button variant="outline" size="sm" onClick={() => void loadPaymentMethods().catch(() => {})}>Retry</Button>
             </div>
           )}
-          {cardsLoading && <p role="status" className="text-sm text-text-muted">Loading saved cards…</p>}
+          {cardsLoading && paymentMethods.length === 0 && walletPaymentMethods.length === 0 && (
+            <p role="status" className="text-sm text-text-muted">Loading saved cards…</p>
+          )}
           {!cardsLoading && !cardsFailed && paymentMethods.length === 0 ? (
             <p className="text-sm text-text-muted">No saved cards yet.</p>
           ) : (
@@ -957,8 +983,9 @@ export default function BillingPage() {
           {/* Welcome $5 Bonus Banner */}
           <AnimatePresence>
             {freeCreditsAvailable && canManageBilling && (
+              // Appears at full opacity; only its exit after a claim animates.
               <motion.div
-                initial={{ opacity: 0, y: -8 }}
+                initial={false}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -8, height: 0, marginTop: 0 }}
                 transition={{ duration: 0.3 }}

@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { FadeIn, StaggerList, StaggerItem } from "@/components/ui/motion";
 import { useAuth } from "@/lib/auth";
+import { useRemembered } from "@/lib/use-remembered";
 import * as api from "@/lib/api";
 import type { Volume, Instance, GpuAvailability, Host, VolumeSnapshot } from "@/lib/api";
 import { useEventStream } from "@/hooks/useEventStream";
@@ -67,10 +68,12 @@ export default function VolumesPage() {
   const { t } = useLocale();
   const team = getTeamContext(user);
   const canWrite = team.canWriteInstances;
-  const [volumes, setVolumes] = useState<Volume[]>([]);
-  const [instances, setInstances] = useState<Instance[]>([]);
-  const [gpus, setGpus] = useState<GpuAvailability[]>([]);
-  const [loading, setLoading] = useState(true);
+  // Remembered for this tab: a return visit paints the last lists at once and
+  // the fetches below refresh them.
+  const [volumes, setVolumes] = useRemembered<Volume[]>("volumes.list", []);
+  const [instances, setInstances] = useRemembered<Instance[]>("volumes.instances", []);
+  const [gpus, setGpus] = useRemembered<GpuAvailability[]>("volumes.gpus", []);
+  const [loading, setLoading] = useRemembered("volumes.loading", true);
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState("");
   const [newSize, setNewSize] = useState(50);
@@ -87,7 +90,7 @@ export default function VolumesPage() {
   const [sortDir, setSortDir] = useState<SortDir>("asc");
   const [page, setPage] = useState(1);
   const [launchVolumeId, setLaunchVolumeId] = useState<string | null>(null);
-  const [hosts, setHosts] = useState<Host[]>([]);
+  const [hosts, setHosts] = useRemembered<Host[]>("volumes.hosts", []);
   const [snapshotsVolId, setSnapshotsVolId] = useState<string | null>(null);
   const [snapshots, setSnapshots] = useState<VolumeSnapshot[]>([]);
   const [snapshotsLoading, setSnapshotsLoading] = useState(false);
@@ -104,7 +107,7 @@ export default function VolumesPage() {
     ])
       .catch(() => toast.error(t("dash.volumes.load_failed")))
       .finally(() => setLoading(false));
-  }, [t]);
+  }, [t, setVolumes, setInstances, setGpus, setHosts, setLoading]);
 
   useEffect(() => {
     let active = true;
@@ -117,7 +120,7 @@ export default function VolumesPage() {
       .catch(() => { if (active) toast.error(t("dash.volumes.load_failed")); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [t]);
+  }, [t, setVolumes, setInstances, setGpus, setHosts, setLoading]);
 
   useEffect(() => {
     const onTeamChanged = () => { load(); };

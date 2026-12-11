@@ -15,9 +15,11 @@ import { usePathname } from "next/navigation";
 import { getMe, logout as apiLogout, refreshToken } from "@/lib/api";
 import { needsSessionOnMount } from "@/lib/session-routes";
 import { setSessionHint, clearSessionHint, hasSessionHint } from "@/lib/session-hint";
+import { forgetPages } from "@/lib/page-memory";
 
 /** Revoke the session server-side then redirect to the login page. */
 function forceLogout(reason: string) {
+  forgetPages();
   apiLogout()
     .catch(() => {})
     .finally(() => {
@@ -203,6 +205,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
     phReset();
     clearSessionHint();
+    forgetPages();
     setUser(null);
     if (typeof window !== "undefined") {
       // Switch account on a plan page signs in again straight back to it.

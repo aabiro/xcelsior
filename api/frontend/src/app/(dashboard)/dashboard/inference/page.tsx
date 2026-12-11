@@ -10,6 +10,7 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Cpu, Loader2, Plus, RefreshCw, Rocket, Sparkles, Zap } from "lucide-react";
 import { FadeIn } from "@/components/ui/motion";
 import { useAuth } from "@/lib/auth";
+import { useRemembered } from "@/lib/use-remembered";
 import { useLocale } from "@/lib/locale";
 import * as api from "@/lib/api";
 import type { ServerlessEndpoint } from "@/lib/api";
@@ -37,11 +38,13 @@ export default function InferencePage() {
   const searchParams = useSearchParams();
   const team = getTeamContext(user);
   const canWrite = team.canWriteInstances;
-  const [endpoints, setEndpoints] = useState<ServerlessEndpoint[]>([]);
-  const [gpuData, setGpuData] = useState<DeployGpuData>(EMPTY_DEPLOY_GPU_DATA);
-  const [loading, setLoading] = useState(true);
+  // Remembered for this tab: a return visit paints the last endpoints at once
+  // and the fetches below refresh them.
+  const [endpoints, setEndpoints] = useRemembered<ServerlessEndpoint[]>("inference.endpoints", []);
+  const [gpuData, setGpuData] = useRemembered<DeployGpuData>("inference.gpuData", EMPTY_DEPLOY_GPU_DATA);
+  const [loading, setLoading] = useRemembered("inference.loading", true);
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
-  const [tokenQuotes, setTokenQuotes] = useState<Record<string, TokenPricingQuote>>({});
+  const [tokenQuotes, setTokenQuotes] = useRemembered<Record<string, TokenPricingQuote>>("inference.tokenQuotes", {});
   const [activeTab, setActiveTab] = useState<"endpoints" | "catalog">("endpoints");
   const [createOpen, setCreateOpen] = useState(false);
 
@@ -61,7 +64,7 @@ export default function InferencePage() {
     } finally {
       setLoading(false);
     }
-  }, [t]);
+  }, [t, setEndpoints, setGpuData, setLoading]);
 
   useEffect(() => { void load(false); }, [load]);
 
@@ -77,7 +80,7 @@ export default function InferencePage() {
         /* token table is optional */
       }
     })();
-  }, []);
+  }, [setTokenQuotes]);
 
   useEffect(() => {
     const onTeamChanged = () => { void load(false); };
