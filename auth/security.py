@@ -952,6 +952,12 @@ def get_gpu_telemetry():
             return collect_all_gpus()
     except ImportError:
         pass
+    try:
+        from nvml_telemetry import is_offered
+    except ImportError:  # an older nvml_telemetry: every GPU, as it offered then
+
+        def is_offered(gpu_uuid) -> bool:
+            return True
 
     # Legacy fallback: nvidia-smi subprocess
     try:
@@ -960,7 +966,7 @@ def get_gpu_telemetry():
                 "nvidia-smi",
                 "--query-gpu=index,utilization.gpu,utilization.memory,"
                 "pcie.link.gen.current,pcie.link.width.current,"
-                "power.draw,temperature.gpu",
+                "power.draw,temperature.gpu,uuid",
                 "--format=csv,noheader,nounits",
             ],
             capture_output=True,
@@ -973,7 +979,7 @@ def get_gpu_telemetry():
         gpus = []
         for line in result.stdout.strip().split("\n"):
             parts = [p.strip() for p in line.split(",")]
-            if len(parts) >= 7:
+            if len(parts) >= 8 and is_offered(parts[7]):
                 gpus.append(
                     {
                         "index": int(parts[0]),

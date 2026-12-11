@@ -17,6 +17,7 @@
 
 import logging
 import os
+import re
 import time
 from collections import deque
 from typing import Any, Optional
@@ -44,7 +45,35 @@ pynvml: Any
 # ── Thermal rolling average ──────────────────────────────────────────
 
 _thermal_history: dict[int, deque] = {}  # gpu_index → recent temp readings
-THERMAL_HISTORY_SIZE = int(os.environ.get("XCELSIOR_THERMAL_HISTORY_SIZE", "60"))
+THERMAL_HISTORY_SIZE = int(os.environ.get("XCELSIOR_THERMAL_HISTORY_SIZE") or "60")
+
+
+# ── The GPUs this host offers ─────────────────────────────────────────
+
+_GPU_UUID_RE = re.compile(r"GPU-[A-Za-z0-9-]{1,100}")
+
+
+def offered_gpu_uuids() -> frozenset[str] | None:
+    """The GPUs this host offers to Xcelsior (``XCELSIOR_GPU_UUIDS``), or None for all.
+
+    A comma- or space-separated list of NVIDIA GPU UUIDs (``nvidia-smi -L``).
+    Unset or empty offers every GPU, as before the setting existed. A GPU left
+    off the list is not Xcelsior's: it is not reported, benchmarked, listed,
+    watched for outside use or given to a renter, so the host can keep it for
+    its own work. An entry that is not a UUID matches no GPU; it is never read
+    as "all".
+    """
+    raw = os.environ.get("XCELSIOR_GPU_UUIDS") or ""
+    entries = [part for part in re.split(r"[\s,]+", raw.strip()) if part]
+    if not entries:
+        return None
+    return frozenset(e for e in entries if _GPU_UUID_RE.fullmatch(e))
+
+
+def is_offered(gpu_uuid: Any) -> bool:
+    """Whether the GPU with this UUID is one this host offers."""
+    offered = offered_gpu_uuids()
+    return offered is None or str(gpu_uuid or "") in offered
 
 
 def _get_thermal_avg(gpu_index: int, current_temp: float) -> float:
@@ -139,7 +168,11 @@ def get_gpu_pci_info(handle) -> dict:
 
 
 def collect_gpu_inventory() -> Optional[list[dict]]:
-    """Complete physical identity without importing torch or starting CUDA."""
+    """Complete physical identity of the offered GPUs, without importing torch or CUDA.
+
+    ``device_index`` stays the GPU's physical NVML index when another GPU is
+    left out of the offer.
+    """
     if not _nvml_initialized:
         return None
     try:
@@ -147,6 +180,8 @@ def collect_gpu_inventory() -> Optional[list[dict]]:
         for index in range(pynvml.nvmlDeviceGetCount()):
             handle = pynvml.nvmlDeviceGetHandleByIndex(index)
             gpu_uuid = pynvml.nvmlDeviceGetUUID(handle)
+            if not is_offered(_decoded(gpu_uuid)):
+                continue
             model = pynvml.nvmlDeviceGetName(handle)
             memory = pynvml.nvmlDeviceGetMemoryInfo(handle)
             pci = get_gpu_pci_info(handle)
@@ -180,7 +215,7 @@ def _board_serial(value: Any) -> str:
 
 
 def collect_gpu_identities() -> Optional[list[dict]]:
-    """Every GPU's UUID, board serial and PCI bus id, for the verification baseline.
+    """Every offered GPU's UUID, board serial and PCI bus id, for the verification baseline.
 
     Unlike `get_gpu_serial`, the serial here is only ever the board serial:
     consumer cards do not expose one, and reporting the UUID in its place would
@@ -196,6 +231,9 @@ def collect_gpu_identities() -> Optional[list[dict]]:
             identities = []
             for index in range(pynvml.nvmlDeviceGetCount()):
                 handle = pynvml.nvmlDeviceGetHandleByIndex(index)
+                gpu_uuid = _decoded(pynvml.nvmlDeviceGetUUID(handle))
+                if not is_offered(gpu_uuid):
+                    continue
                 try:
                     serial = _board_serial(pynvml.nvmlDeviceGetSerial(handle))
                 except Exception:
@@ -204,7 +242,7 @@ def collect_gpu_identities() -> Optional[list[dict]]:
                 identities.append(
                     {
                         "index": index,
-                        "gpu_uuid": _decoded(pynvml.nvmlDeviceGetUUID(handle)),
+                        "gpu_uuid": gpu_uuid,
                         "serial": serial,
                         "pci_bus_id": get_gpu_pci_info(handle).get("bus_id") or "",
                         "model": _decoded(pynvml.nvmlDeviceGetName(handle)),
@@ -241,6 +279,8 @@ def collect_gpu_identities() -> Optional[list[dict]]:
             index, total_mb = int(parts[0]), int(float(parts[5]))
         except ValueError:
             return None
+        if not is_offered(parts[1]):
+            continue
         identities.append(
             {
                 "index": index,
@@ -447,9 +487,9 @@ def collect_gpu_telemetry(gpu_index: int = 0) -> Optional[dict]:
 
 
 def collect_all_gpus() -> list[dict]:
-    """Collect telemetry for all GPUs on the system.
+    """Collect telemetry for every GPU this host offers.
 
-    Returns list of telemetry dicts, one per GPU.
+    Returns list of telemetry dicts, one per offered GPU.
     Falls back to nvidia-smi subprocess if NVML is not available.
     """
     if not _nvml_initialized:
@@ -462,7 +502,7 @@ def collect_all_gpus() -> list[dict]:
     results = []
     for i in range(count):
         data = collect_gpu_telemetry(i)
-        if data:
+        if data and is_offered(data.get("gpu_uuid")):
             results.append(data)
     return results
 
@@ -551,7 +591,7 @@ def _fallback_nvidia_smi() -> list[dict]:
         gpus = []
         for line in result.stdout.strip().split("\n"):
             parts = [p.strip() for p in line.split(",")]
-            if len(parts) >= 13:
+            if len(parts) >= 13 and is_offered(parts[9]):
                 total_mb = float(parts[10]) if parts[10] not in ("[N/A]", "") else 0
                 used_mb = float(parts[11]) if parts[11] not in ("[N/A]", "") else 0
                 free_mb = float(parts[12]) if parts[12] not in ("[N/A]", "") else 0
@@ -597,8 +637,25 @@ def _fallback_nvidia_smi() -> list[dict]:
 # ── Convenience: GPU Info for Host Registration ──────────────────────
 
 
+def first_offered_index() -> Optional[int]:
+    """The NVML index of the first GPU this host offers, or None when it offers none."""
+    if not _nvml_initialized:
+        return None
+    offered = offered_gpu_uuids()
+    if offered is None:
+        return 0 if get_device_count() > 0 else None
+    for index in range(get_device_count()):
+        try:
+            handle = pynvml.nvmlDeviceGetHandleByIndex(index)
+            if _decoded(pynvml.nvmlDeviceGetUUID(handle)) in offered:
+                return index
+        except Exception as e:
+            log.debug("NVML UUID read failed for GPU %d: %s", index, e)
+    return None
+
+
 def get_gpu_info_nvml() -> Optional[dict]:
-    """Get GPU model, total VRAM, free VRAM via NVML for host registration.
+    """Get GPU model, total VRAM, free VRAM of the first offered GPU via NVML.
 
     Drop-in replacement for worker_agent.get_gpu_info() but uses NVML
     instead of nvidia-smi subprocess.
@@ -607,7 +664,10 @@ def get_gpu_info_nvml() -> Optional[dict]:
         return None
 
     try:
-        handle = pynvml.nvmlDeviceGetHandleByIndex(0)
+        index = first_offered_index()
+        if index is None:
+            return None
+        handle = pynvml.nvmlDeviceGetHandleByIndex(index)
         name = pynvml.nvmlDeviceGetName(handle)
         if isinstance(name, bytes):
             name = name.decode()
@@ -627,13 +687,17 @@ def get_gpu_info_nvml() -> Optional[dict]:
 # ── Convenience: Verification Report ─────────────────────────────────
 
 
-def build_verification_report(gpu_index: int = 0) -> Optional[dict]:
+def build_verification_report(gpu_index: Optional[int] = None) -> Optional[dict]:
     """Build a complete verification report for verification.py to consume.
 
     This replaces the torch-based run_compute_benchmark() approach for
     the identity/VRAM/thermal/PCIe checks. The compute benchmark
     (TFLOPS matmul) still requires torch and runs separately.
     """
+    if gpu_index is None:
+        gpu_index = first_offered_index()
+        if gpu_index is None:
+            return None
     data = collect_gpu_telemetry(gpu_index)
     if not data:
         return None

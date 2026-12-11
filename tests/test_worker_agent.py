@@ -188,7 +188,10 @@ class TestApiHelpers:
 
 class TestGetGpuInfo:
     def test_parses_nvidia_smi(self, monkeypatch):
-        fake_output = "NVIDIA GeForce RTX 4090, 24564, 22000\n"
+        # uuid, name, memory.total, memory.free: the UUID picks the offered GPU (2.5.5).
+        fake_output = (
+            "GPU-1a2b3c4d-0000-1111-2222-333344445555, NVIDIA GeForce RTX 4090, 24564, 22000\n"
+        )
 
         def fake_run(*a, **kw):
             return subprocess.CompletedProcess(a, 0, stdout=fake_output, stderr="")

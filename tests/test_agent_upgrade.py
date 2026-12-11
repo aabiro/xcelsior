@@ -97,12 +97,12 @@ def test_upgrade_agent_skip_when_already_at_target(fake_agent_file, monkeypatch)
     target_sha = "a" * 64
     monkeypatch.setattr(worker_agent, "_self_sha256", lambda: target_sha)
     # And min_version <= our VERSION
-    assert worker_agent.VERSION == "2.5.4"
+    assert worker_agent.VERSION == "2.5.5"
     ok = worker_agent._handle_upgrade_agent(
         {
             "url": "https://x/",
             "sha256": target_sha,
-            "min_version": "2.0.0",  # we're at 2.5.4
+            "min_version": "2.0.0",  # we're at 2.5.5
         }
     )
     # Returned True (skipped cleanly) and didn't download anything.
@@ -116,8 +116,8 @@ def test_self_sha256_matches_disk():
     assert worker_agent._self_sha256() == expected
 
 
-def test_version_bumped_to_2_5_4():
-    """Lock: the agent that refreshes every signed sibling ships as v2.5.4.
+def test_version_bumped_to_2_5_5():
+    """Lock: the agent that offers only the GPUs a host names ships as v2.5.5.
 
     2.3.0 sent GPU identity and allocatable VRAM (Phase 0, 2026-11-22). 2.4.0
     added each GPU's outside use to the observation (2026-11-25). 2.4.1 writes a
@@ -173,8 +173,14 @@ def test_version_bumped_to_2_5_4():
     GPU lease client. A host still on 2.5.3 ignores those names, so the files
     stay as the installer left them until this version is what is running
     (2026-12-11).
+    2.5.5 offers only the GPUs named in XCELSIOR_GPU_UUIDS when it is set, so a
+    host with two GPUs can keep one for its own work: the kept GPU is not
+    reported, benchmarked, watched for outside use or given to a renter. An
+    empty setting in the env file takes its default, and an instance whose
+    renter has an SSH key accepts key sign-in only. nvml_telemetry.py and
+    security.py change with it (2026-12-11).
     """
-    assert worker_agent.VERSION == "2.5.4"
+    assert worker_agent.VERSION == "2.5.5"
 
 
 #: The sibling modules as released under this agent version. An upgrade at the
@@ -182,10 +188,10 @@ def test_version_bumped_to_2_5_4():
 #: already at that sha), so a sibling changed under an old version never reaches
 #: a host: 77870bf9 changed worker_image_cache.py alone under 2.4.7.
 SIBLINGS_RELEASED_UNDER = {
-    "version": "2.5.4",
+    "version": "2.5.5",
     "sha256": {
-        "security.py": "d30a0854161ccd781e0c8a763955c8085e4e8ede3ca05261dc9d3e204c24c7f3",
-        "nvml_telemetry.py": "f355a3bbdc3ad57548a0cea6e02ac718667e0de3b7cf7c7d07d915a66a8cac78",
+        "security.py": "3697cbfa6308cd6b1d1ad7536313ca4441fe569654d6db0a750254d2638e655a",
+        "nvml_telemetry.py": "7eaf9302f75bbd9235c3d78bc5d6c885bdc65907f9ee749d711030f91d75cc16",
         "worker_image_cache.py": "062a3ae504e7193da6221ebfcbc0317a150efe86c9c338f943a3107b8be3b5a9",
         "worker_nfs.py": "4645a694f93c3bb6a2ab942a90ac0b05ee5521d43c0eca0e6f90ebf004bacbee",
         "worker_nvme_cache.py": "4f0bc295ce693b6a0b625e454c87bb2c2a0e4937880ba72c23e21e5288b2c19c",

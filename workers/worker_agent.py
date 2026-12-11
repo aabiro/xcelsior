@@ -13,6 +13,21 @@
 
 import os
 
+
+def drop_empty_settings(environ) -> list[str]:
+    """Remove every ``XCELSIOR_*`` setting whose value is empty, so its default applies.
+
+    The worker env template lists every setting with an empty value, and a
+    systemd ``EnvironmentFile`` line ``KEY=`` sets ``KEY`` to "". Read as "",
+    ``int("")`` stops the agent at import, and a socket path or a checkpoint
+    directory of "" resolves to the working directory. Empty means "not set".
+    """
+    empty = [k for k, v in environ.items() if k.startswith("XCELSIOR_") and not v.strip()]
+    for key in empty:
+        del environ[key]
+    return empty
+
+
 # Auto-load .env file (must be before any os.environ reads) — except under the
 # test suite. `.env` is the developer's own config, and it holds real
 # credentials; loaded here, it silently filled every variable `.env.test` did
@@ -23,6 +38,7 @@ from dotenv import load_dotenv
 
 if not os.environ.get("XCELSIOR_SKIP_DOTENV"):
     load_dotenv()
+    drop_empty_settings(os.environ)
 
 import base64
 import json
@@ -120,6 +136,24 @@ except ImportError:
         return None
 
 
+try:
+    from nvml_telemetry import offered_gpu_uuids
+except ImportError:  # an nvml_telemetry.py older than 2.5.5 beside this agent
+
+    def offered_gpu_uuids():
+        if (os.environ.get("XCELSIOR_GPU_UUIDS") or "").strip():
+            # The host asked to keep GPUs back, and this copy cannot tell which
+            # ones those are. Offer none rather than all.
+            return frozenset()
+        return None
+
+
+def gpu_is_offered(gpu_uuid) -> bool:
+    """Whether this host offers the GPU with this UUID (XCELSIOR_GPU_UUIDS; unset is all)."""
+    offered = offered_gpu_uuids()
+    return offered is None or str(gpu_uuid or "") in offered
+
+
 # ── Configuration ─────────────────────────────────────────────────────
 
 # Required
@@ -211,7 +245,10 @@ PREFER_GVISOR = os.environ.get("XCELSIOR_PREFER_GVISOR", "true").lower() in ("1"
 #: 2.5.4: self-update refreshes every signed file the host runs, not only the
 #: ones split out of this file. A host on 2.5.3 ignores a sibling name it does
 #: not already list, so this version has to land before those files can move.
-VERSION = "2.5.4"
+#: 2.5.5: offers only the GPUs in XCELSIOR_GPU_UUIDS when it is set, so a host
+#: keeps another GPU for its own work; an empty setting in worker.env takes its
+#: default; an instance with an SSH key accepts key sign-in only.
+VERSION = "2.5.5"
 _HOST_SSH_USER_RE = re.compile(r"\A[A-Za-z0-9_.-]{1,64}\Z")
 
 
@@ -570,7 +607,7 @@ def get_gpu_info():
         result = subprocess.run(
             [
                 "nvidia-smi",
-                "--query-gpu=name,memory.total,memory.free",
+                "--query-gpu=uuid,name,memory.total,memory.free",
                 "--format=csv,noheader,nounits",
             ],
             capture_output=True,
@@ -578,13 +615,19 @@ def get_gpu_info():
             check=True,
             timeout=10,
         )
-        lines = result.stdout.strip().split("\n")
-        if not lines or not lines[0]:
+        lines = [line for line in result.stdout.strip().split("\n") if line.strip()]
+        if not lines:
             raise RuntimeError("No GPU found in nvidia-smi output")
-
-        parts = [p.strip() for p in lines[0].split(",")]
-        if len(parts) != 3:
-            raise RuntimeError(f"Unexpected nvidia-smi format: {lines[0]}")
+        rows = [[p.strip() for p in line.split(",")] for line in lines]
+        for row in rows:
+            if len(row) != 4:
+                raise RuntimeError(f"Unexpected nvidia-smi format: {lines[0]}")
+        offered = [row for row in rows if gpu_is_offered(row[0])]
+        if not offered:
+            raise RuntimeError(
+                "XCELSIOR_GPU_UUIDS names no GPU on this machine (nvidia-smi -L lists them)"
+            )
+        parts = offered[0][1:]
 
         return _finish(
             {
@@ -1131,15 +1174,21 @@ def bench_each_gpu(
     that would hide exactly what the run found. ``benches`` is in card order;
     its first entry is the card the verification's flat fields describe.
     Without identities (neither NVML nor nvidia-smi answered) the one run is on
-    CUDA's first device, as before.
+    CUDA's first device, as before, unless the host offers only some of its
+    GPUs (XCELSIOR_GPU_UUIDS): then nothing runs, because that device may be
+    one the host kept.
     """
     cards = sorted(
         (i for i in identities or [] if isinstance(i, dict)),
         key=lambda i: i["index"] if type(i.get("index")) is int else 1 << 16,
     )
     uuids = [str(i.get("gpu_uuid") or "") for i in cards]
-    uuids = [u for u in uuids if u.startswith("GPU-")]
+    uuids = [u for u in uuids if u.startswith("GPU-") and gpu_is_offered(u)]
     if not uuids:
+        if offered_gpu_uuids() is not None:
+            # CUDA's first device may be a GPU the host kept for itself.
+            log.warning("Benchmark skipped: the GPUs in XCELSIOR_GPU_UUIDS could not be read")
+            return [], [], []
         bench = run_compute_benchmark()
         return ([bench] if bench else []), [], []
     try:
@@ -4522,6 +4571,12 @@ def _handle_start_attempt(cmd: dict) -> None:
         _v2_abort_claimed_start(auth, "gpu_allocation_authority_missing")
         v2_nack_command(command_id, "gpu_allocation_authority_missing", retryable=False)
         return
+    if not all(gpu_is_offered(u) for u in devices):
+        # The host keeps this GPU for its own work (XCELSIOR_GPU_UUIDS). The
+        # server placed from an inventory that still listed it.
+        _v2_abort_claimed_start(auth, "gpu_not_offered")
+        v2_nack_command(command_id, "gpu_not_offered", retryable=False)
+        return
     auth["gpu_device_uuids"] = list(devices)
 
     runtime_environment = None
@@ -5011,7 +5066,8 @@ def _start_gpu_broker() -> None:
         gpus = collect_gpu_inventory() or []
         if len(gpus) != 1:
             log.warning(
-                "GPU sharing is built for single-GPU hosts; this one reports %d. Not sharing.",
+                "GPU sharing is built for hosts that offer one GPU; this one offers %d. "
+                "Not sharing.",
                 len(gpus),
             )
             return
@@ -5275,6 +5331,8 @@ def gpu_outside_use() -> dict[str, dict] | None:
         fields = [field.strip() for field in line.split(",")]
         if len(fields) != 3 or not fields[0].startswith("GPU-") or not fields[1].isdigit():
             return None
+        if not gpu_is_offered(fields[0]):
+            continue  # a GPU the host kept for itself: its processes are the host's own
         # used_memory reads "[N/A]" where the driver will not say; the process still counts.
         rows.append((fields[0], int(fields[1]), int(fields[2]) if fields[2].isdigit() else 0))
     broker = _gpu_broker
@@ -5791,7 +5849,7 @@ def run_verification_cycle(gpu_info: dict, versions: dict):
 
 
 def collect_gpu_identities_for_verification() -> list[dict] | None:
-    """Every GPU's UUID, board serial and PCI bus id, for the server's baseline.
+    """Every offered GPU's UUID, board serial and PCI bus id, for the server's baseline.
 
     Imported here rather than with the other NVML helpers: `nvml_telemetry.py`
     is not one of the sibling modules `upgrade_agent` refreshes, so a host can
@@ -5829,6 +5887,8 @@ def collect_gpu_identities_for_verification() -> list[dict] | None:
         parts = [p.strip() for p in line.split(",")]
         if len(parts) < 6 or not parts[1].startswith("GPU-"):
             return None
+        if not gpu_is_offered(parts[1]):
+            continue
         serial = parts[2]
         if serial.upper() in ("", "[N/A]", "N/A", "0") or serial.startswith("GPU-"):
             serial = ""
@@ -7010,12 +7070,12 @@ def run_job(job):
         if is_interactive:
             log.info("INTERACTIVE MODE for job %s — container will stay running", job_id)
             # --- Interactive terminal UI (stdout banner + status notes) ---
-            # This whole section is LOCKED at TERMINAL_UI_VERSION = "v2" per
+            # This whole section is LOCKED at TERMINAL_UI_VERSION = "v3" per
             # user approval on 2026-04-22. Do not edit the echo lines, the
             # final 'Terminal ready …' summary lines, or the 'Tip:'/'SSH
             # daemon …'/'OpenSSH server …' notes without bumping the version
             # marker AND updating tests/test_terminal_ui_v1.py in lockstep.
-            TERMINAL_UI_VERSION = "v2"  # noqa: F841 — referenced by tests via regex
+            TERMINAL_UI_VERSION = "v3"  # noqa: F841 — referenced by tests via regex
             # Override entrypoint with an init script that prints startup info
             # (forwarded to UI via LogForwarder) then keeps the container alive.
             init_script = (
@@ -8738,7 +8798,10 @@ def _inject_ssh_keys(job_id: str, container_name: str, interactive: bool = False
             # base images has to be known before anything depends on the value.
             _log_container_host_key_fingerprint(container_name, job_id)
             # Ensure PermitRootLogin is enabled and configure keepalive so SSH
-            # sessions don't get cut by NAT/firewall idle timeouts.
+            # sessions don't get cut by NAT/firewall idle timeouts. A password
+            # is a second way in that a key holder never needs, open to anyone
+            # who reaches the port; with a key, password sign-in is off.
+            password_auth = "no" if keys else "yes"
             subprocess.run(
                 [
                     "docker",
@@ -8746,47 +8809,48 @@ def _inject_ssh_keys(job_id: str, container_name: str, interactive: bool = False
                     container_name,
                     "sh",
                     "-c",
-                    # Allow root login via either SSH key or password. We generate
-                    # a strong random password per instance (see below) so users
-                    # can still connect even if they haven't uploaded a public key.
+                    # Root signs in with the renter's SSH key. Only without a
+                    # key is there a password: a strong random one per instance
+                    # (see below), so a renter without a key can still connect.
                     "sed -i 's/^#*PermitRootLogin.*/PermitRootLogin yes/' /etc/ssh/sshd_config 2>/dev/null || true; "
-                    "sed -i 's/^#*PasswordAuthentication.*/PasswordAuthentication yes/' /etc/ssh/sshd_config 2>/dev/null || true; "
+                    f"sed -i 's/^#*PasswordAuthentication.*/PasswordAuthentication {password_auth}/' /etc/ssh/sshd_config 2>/dev/null || true; "
                     "sed -i 's/^#*KbdInteractiveAuthentication.*/KbdInteractiveAuthentication no/' /etc/ssh/sshd_config 2>/dev/null || true; "
                     "sed -i 's/^#*ChallengeResponseAuthentication.*/ChallengeResponseAuthentication no/' /etc/ssh/sshd_config 2>/dev/null || true; "
                     "sed -i '/^ClientAliveInterval/d;/^ClientAliveCountMax/d;/^TCPKeepAlive/d' /etc/ssh/sshd_config 2>/dev/null || true; "
-                    "printf '\\nPermitRootLogin yes\\nPasswordAuthentication yes\\nKbdInteractiveAuthentication no\\nClientAliveInterval 30\\nClientAliveCountMax 6\\nTCPKeepAlive yes\\n' >> /etc/ssh/sshd_config",
+                    f"printf '\\nPermitRootLogin yes\\nPasswordAuthentication {password_auth}\\nKbdInteractiveAuthentication no\\nClientAliveInterval 30\\nClientAliveCountMax 6\\nTCPKeepAlive yes\\n' >> /etc/ssh/sshd_config",
                 ],
                 capture_output=True,
                 timeout=_remaining(5),
             )
 
-            # Generate a strong random root password per instance so users can
-            # connect even without an uploaded SSH key. This matches the UX of
-            # Lambda / RunPod / Paperspace — the dashboard surfaces it in the
+            # Without an SSH key, a strong random root password per instance,
+            # so the renter can still connect. The dashboard surfaces it in the
             # connection panel, and it's unique-per-job so compromise is scoped.
             # 20 chars, URL/terminal-safe alphabet (no ambiguous 0/O/1/l/I).
-            _pw_alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789"
-            root_password = "".join(secrets.choice(_pw_alphabet) for _ in range(20))
-            try:
-                pw_set = subprocess.run(
-                    [
-                        "docker",
-                        "exec",
-                        "-i",
-                        container_name,
-                        "chpasswd",
-                    ],
-                    input=f"root:{root_password}\n".encode(),
-                    capture_output=True,
-                    timeout=_remaining(5),
-                )
-                if pw_set.returncode != 0:
-                    err = pw_set.stderr.decode(errors="replace").strip()
-                    log.warning("chpasswd failed in %s: %s", container_name, err)
-                    root_password = ""  # don't surface a password that wasn't set
-            except Exception as e:
-                log.warning("chpasswd exception in %s: %s", container_name, e)
-                root_password = ""
+            # With a key there is none: password sign-in is off (above).
+            if not keys:
+                _pw_alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789"
+                root_password = "".join(secrets.choice(_pw_alphabet) for _ in range(20))
+                try:
+                    pw_set = subprocess.run(
+                        [
+                            "docker",
+                            "exec",
+                            "-i",
+                            container_name,
+                            "chpasswd",
+                        ],
+                        input=f"root:{root_password}\n".encode(),
+                        capture_output=True,
+                        timeout=_remaining(5),
+                    )
+                    if pw_set.returncode != 0:
+                        err = pw_set.stderr.decode(errors="replace").strip()
+                        log.warning("chpasswd failed in %s: %s", container_name, err)
+                        root_password = ""  # don't surface a password that wasn't set
+                except Exception as e:
+                    log.warning("chpasswd exception in %s: %s", container_name, e)
+                    root_password = ""
 
             # Common CLI tools (rsync, git, curl, jq) — best-effort apt/apk install.
             try:
@@ -8977,7 +9041,7 @@ def _inject_ssh_keys(job_id: str, container_name: str, interactive: bool = False
         # --- Compose final summary based on observed state ---
         # When sshd isn't in the image, SSH keys do nothing — don't mention them.
         if sshd_started and keys:
-            final_msg = f"[xcelsior] Terminal ready — SSH enabled ({len(keys)} key(s) + password)"
+            final_msg = f"[xcelsior] Terminal ready — SSH enabled ({len(keys)} key(s))"
         elif sshd_started and root_password:
             final_msg = "[xcelsior] Terminal ready — SSH enabled (password on dashboard; add a key at Settings → SSH Keys for passwordless login)"
         elif sshd_started:
