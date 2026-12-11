@@ -527,13 +527,6 @@ def _gpu_info_from_env() -> dict | None:
     except ValueError:
         total_vram = 0.0
     if total_vram <= 0:
-        try:
-            from host_metadata import default_vram_gb
-
-            total_vram = default_vram_gb(model)
-        except Exception:
-            total_vram = 0.0
-    if total_vram <= 0:
         return None
     return {
         "gpu_model": model,
