@@ -12,10 +12,19 @@ const values = [
   { icon: "users", title: "about.val_community_title", desc: "about.val_community_desc" },
 ] as const;
 
-const milestoneGroups = [
-  { year: "about.journey_2025_title", events: ["about.journey_2025_p1", "about.journey_2025_p2", "about.journey_2025_p3"] },
-  { year: "about.journey_2026_title", events: ["about.journey_2026_p1"] },
-];
+// One entry per step, in order. The month label shows once, on the first step
+// of that month. Dates come from the git history and the company record: first
+// commit 2026-02-09, incorporation 2026-06-06, serverless GA with live billing
+// 2026-06-08, hosted MCP server 2026-06-16, Slurm lab validation 2026-11-07,
+// Xcelsior MCP post 2026-11-11. Nothing here may predate February 2026.
+const milestones = [
+  { whenKey: "about.journey_2026_02", textKey: "about.journey_2026_02_start" },
+  { whenKey: "about.journey_2026_06", textKey: "about.journey_2026_06_inc" },
+  { whenKey: "about.journey_2026_06", textKey: "about.journey_2026_06_serverless" },
+  { whenKey: "about.journey_2026_06", textKey: "about.journey_2026_06_mcp" },
+  { whenKey: "about.journey_2026_11", textKey: "about.journey_2026_11_mcp" },
+  { whenKey: "about.journey_2026_11", textKey: "about.journey_2026_11_slurm" },
+] as const;
 
 function ThemeIcon({ name }: { name: string }) {
   return (
@@ -93,15 +102,15 @@ export function AboutContent() {
         <section className="site-rails site-section">
           <SectionMarker code="02" label={t("about.journey_title")} />
           <div className="site-timeline">
-            {milestoneGroups.flatMap((group) =>
-              group.events.map((eventKey, ei) => (
-                <div key={eventKey} className="site-timeline-item">
-                  <span className="site-timeline-dot" />
-                  {ei === 0 && <span className="site-timeline-year">{t(group.year)}</span>}
-                  <p className="site-timeline-copy">{t(eventKey)}</p>
-                </div>
-              )),
-            )}
+            {milestones.map((m, i) => (
+              <div key={m.textKey} className="site-timeline-item">
+                <span className="site-timeline-dot" />
+                {(i === 0 || milestones[i - 1].whenKey !== m.whenKey) && (
+                  <span className="site-timeline-year">{t(m.whenKey)}</span>
+                )}
+                <p className="site-timeline-copy">{t(m.textKey)}</p>
+              </div>
+            ))}
           </div>
         </section>
 
