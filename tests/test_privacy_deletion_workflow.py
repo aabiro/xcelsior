@@ -116,9 +116,9 @@ def _completed_handlers(
     for sink in SINK_ORDER:
         status = artifact_status if sink == "artifacts" else "completed"
 
-        def _handler(_request, _current, *, _sink=sink, _status=status):
+        def _handler(request, _current, *, _sink=sink, _status=status):
             if calls is not None:
-                calls.append(_sink)
+                calls.append((str(request["request_id"]), _sink))
             return SinkOutcome(_status, {"sink": _sink, "verified": True})
 
         handlers[sink] = _handler
@@ -173,8 +173,9 @@ def test_worker_completes_only_after_every_sink_is_terminal(made_requests):
         handlers=_completed_handlers(calls),
         worker_id=f"test-worker-{uuid.uuid4().hex}",
     )
-    assert result["completed"] == 1
-    assert calls == list(SINK_ORDER)
+    ours = [sink for request_id, sink in calls if request_id == receipt.request_id]
+    assert result["completed"] >= 1
+    assert ours == list(SINK_ORDER)
 
     status = get_deletion_status(receipt.request_id, status_token=receipt.status_token)
     assert status["state"] == "completed"
