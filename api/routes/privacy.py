@@ -79,11 +79,10 @@ def api_retention_summary(request: Request):
 @router.post("/api/privacy/purge-expired", tags=["Privacy"])
 def api_purge_expired(request: Request):
     """Purge all expired retention records (daily maintenance)."""
-    from routes._deps import _require_auth, _require_scope
+    from routes._deps import _require_admin
 
-    # Destroys retention records. Reachable anonymously until now.
-    user = _require_auth(request)
-    _require_scope(user, "privacy:write")
+    # Destroys retention records. A platform admin, signed in, may run it.
+    _require_admin(request)
     lm = get_lifecycle_manager()
     count = lm.purge_expired()
     return {"ok": True, "purged": count}
@@ -110,10 +109,9 @@ class PrivacyConfigRequest(BaseModel):
 @router.post("/api/privacy/config", tags=["Privacy"])
 def api_save_privacy_config(req: PrivacyConfigRequest, request: Request):
     """Save privacy configuration for an organization."""
-    from routes._deps import _require_auth, _require_scope
+    from routes._deps import _require_admin
 
-    user = _require_auth(request)
-    _require_scope(user, "privacy:write")
+    user = _require_admin(request)
     _require_own_privacy_subject(user, req.org_id, "organisation")
     lm = get_lifecycle_manager()
     config = PrivacyConfig(
@@ -137,11 +135,10 @@ def api_save_privacy_config(req: PrivacyConfigRequest, request: Request):
 @router.get("/api/privacy/config/{org_id}", tags=["Privacy"])
 def api_get_privacy_config(org_id: str, request: Request):
     """Get privacy configuration for an organization (defaults to STRICT)."""
-    from routes._deps import _require_auth, _require_scope
+    from routes._deps import _require_admin
 
     # A named organisation's configuration, not the platform's published policy.
-    user = _require_auth(request)
-    _require_scope(user, "privacy:read")
+    user = _require_admin(request)
     _require_own_privacy_subject(user, org_id, "organisation")
     lm = get_lifecycle_manager()
     config = lm.get_config(org_id)
