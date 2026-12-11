@@ -67,6 +67,18 @@ def tenancy_ctx():
         headers=owner["headers"],
     )
     assert add.status_code == 200, add.text[:200]
+    assert add.json().get("invited") is True, add.text[:200]
+    pending = [
+        row
+        for row in UserStore.get_pending_invites_for_email(viewer["email"])
+        if row["team_id"] == team_id
+    ]
+    assert len(pending) == 1, pending
+    accepted = client.post(
+        f"/api/teams/invite/{pending[0]['token']}/accept",
+        headers=viewer["headers"],
+    )
+    assert accepted.status_code == 200, accepted.text[:200]
 
     created = client.post(
         "/api/v2/serverless/endpoints",
