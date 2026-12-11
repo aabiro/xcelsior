@@ -369,14 +369,21 @@ export function registerBillingTools(
       if (denied) return denied;
       try {
         if (!plan_id && !confirm) {
+          const current = (await client.get("/api/v2/billing/auto-topup")) as {
+            auto_topup?: { payment_method_id?: string };
+          };
+          const kept = String(current.auto_topup?.payment_method_id ?? "").trim();
           return jsonText({
             ok: true,
             preview: true,
             enabled,
             amount_cad,
             threshold_cad,
-            message:
-              "Would change automatic top-up. Nothing has changed. Call again with confirm:true.",
+            payment_method_id: payment_method_id || kept,
+            kept_card: !payment_method_id,
+            message: payment_method_id
+              ? `Would charge ${payment_method_id}. Nothing has changed. Call again with confirm:true.`
+              : `Would keep the saved card${kept ? ` ${kept}` : ""}. Nothing has changed. Call again with confirm:true.`,
           });
         }
         // The response carries `previous`, so the model can tell the user what
@@ -394,12 +401,11 @@ export function registerBillingTools(
             ),
           );
         }
-        const body = {
-          enabled,
-          amount_cad,
-          threshold_cad,
-          stripe_payment_method_id: payment_method_id ?? "",
-        };
+        // An omitted card must stay omitted. Sending "" stores an empty id
+        // and the next unattended charge has no card to use. The plan is
+        // built from this same body, so an approval keeps the card too.
+        const body: Record<string, unknown> = { enabled, amount_cad, threshold_cad };
+        if (payment_method_id) body.stripe_payment_method_id = payment_method_id;
         try {
           return jsonText(await client.post("/api/v2/billing/auto-topup", body));
         } catch (inner) {
