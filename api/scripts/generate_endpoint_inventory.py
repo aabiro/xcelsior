@@ -123,6 +123,16 @@ _AUTH_CALLS = (
     # The synthetic monitor's shared secret (routes/admin.py): 401 for any
     # other bearer, 503 until it is configured.
     "_require_synthetic_monitor",
+    # Account deletion, export, password and MFA changes: a person at a
+    # first-party session. No credential is 401; a machine credential is 403.
+    "_require_person_present",
+    # Worker routes: a customer credential cannot act as a host, and a host
+    # credential can write only a job it is running.
+    "_reject_unbound_customer",
+    "_require_caller_runs_job",
+    # Marketplace writes: the host in the body has to be one this account owns.
+    "_caller_account",
+    "_require_owned_host",
 )
 
 

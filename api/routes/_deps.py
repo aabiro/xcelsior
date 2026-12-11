@@ -1945,12 +1945,15 @@ def _require_person_present(request: Request) -> dict:
     Account-level acts — deletion, email change, export, erasure, password
     and MFA changes, session revoke, OAuth client and agent-key management —
     use this. A connector token, an agent key, a user API key, a
-    client-credentials token and the static master token are refused.
+    client_credentials token and the static master token are refused.
     """
-    # ``_require_auth`` keeps the suite's unsigned-admin mode working when auth
-    # is not required. A presented agent key, connector token, user API key,
+    # No credential is 401. ``_require_auth`` would otherwise invent an anonymous
+    # admin while auth is relaxed, and the route then looked that fiction up
+    # and answered 404. A presented agent key, connector token, user API key,
     # client-credentials token or master token is still refused.
-    user = _require_auth(request)
+    user = _get_current_user(request)
+    if not user:
+        raise HTTPException(401, "Authentication required")
     if not _person_is_present(user):
         raise HTTPException(403, "A person signed in to the dashboard is required")
     return user

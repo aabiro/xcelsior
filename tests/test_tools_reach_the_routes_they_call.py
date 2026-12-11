@@ -51,7 +51,7 @@ TOOLS_DIR = ROOT / "api" / "mcp" / "src" / "tools"
 #: `_require_user_grant`'s own docstring: "Rejects client_credentials (machine)
 #: tokens outright". It is the correct guard for MFA, password and account
 #: deletion — and wrong for anything an agent is meant to do.
-HUMAN_ONLY = {"_require_user_grant"}
+HUMAN_ONLY = {"_require_user_grant", "_require_person_present"}
 
 #: `client.get("/x")`, `client.post<T>(`/x/${y}`, …)` — verb, then first argument.
 CALL = re.compile(
