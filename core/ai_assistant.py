@@ -3,6 +3,7 @@
 # and requires user confirmation for write actions.
 
 import asyncio
+import copy
 import hashlib
 import hmac
 import json
@@ -2257,37 +2258,78 @@ del _schema_names, _handler_names  # clean up module namespace
 _tool_cache: dict[str, tuple[float, dict]] = {}
 _CACHE_TTL = 30  # seconds
 
+# These read tools answer from more than the user, the billing customer, and
+# the active team: admin role, the caller's name, or every workspace they
+# belong to. A shared entry would be wrong for the next call, so they are
+# not cached.
+_NOT_CACHED_TOOLS = frozenset(
+    {
+        "get_account_info",
+        "list_jobs",
+        "get_job_details",
+        "list_volumes",
+        "get_inference_endpoints",
+    }
+)
 
-def _cache_key(name: str, args: dict) -> str:
-    """Build a deterministic cache key from tool name + sorted args."""
-    return f"{name}:{json.dumps(args, sort_keys=True, default=str)}"
+
+def _cache_scope(user: dict) -> str | None:
+    """User, billing customer, and active team. None if the caller cannot be named."""
+    try:
+        from routes._deps import _effective_billing_customer_id, _user_team_id
+
+        user_id = str(user.get("user_id") or "")
+        email = str(user.get("email") or "").strip().lower()
+        customer_id = str(_effective_billing_customer_id(user) or "")
+        team_id = str(_user_team_id(user) or "")
+    except Exception:
+        log.debug("Tool cache skipped; caller scope unavailable", exc_info=True)
+        return None
+    return json.dumps([user_id, email, customer_id, team_id], separators=(",", ":"))
 
 
-def _get_cached(name: str, args: dict) -> dict | None:
-    key = _cache_key(name, args)
+def _cache_key(scope: str, name: str, args: dict) -> str:
+    """Caller scope plus tool name and sorted arguments."""
+    return f"{scope}:{name}:{json.dumps(args, sort_keys=True, default=str)}"
+
+
+def _cacheable(name: str, user: dict) -> str | None:
+    if name in WRITE_TOOLS or name in _NOT_CACHED_TOOLS:
+        return None
+    return _cache_scope(user)
+
+
+def _get_cached(scope: str, name: str, args: dict) -> dict | None:
+    key = _cache_key(scope, name, args)
     entry = _tool_cache.get(key)
     if entry:
         ts, result = entry
         if time.time() - ts < _CACHE_TTL:
-            return result
+            return copy.deepcopy(result)
         del _tool_cache[key]
     return None
 
 
-def _set_cached(name: str, args: dict, result: dict):
-    _tool_cache[_cache_key(name, args)] = (time.time(), result)
+def _set_cached(scope: str, name: str, args: dict, result: dict):
+    try:
+        stored = copy.deepcopy(result)
+    except Exception:
+        log.debug("Tool cache skipped; result is not copyable", exc_info=True)
+        return
+    _tool_cache[_cache_key(scope, name, args)] = (time.time(), stored)
 
 
 async def _exec_tool_cached(name: str, args: dict, user: dict) -> dict:
-    """Execute a tool with 30-second TTL caching (read-only tools only)."""
-    if name not in WRITE_TOOLS:
-        cached = _get_cached(name, args)
+    """Execute a tool with a 30-second cache scoped to the caller."""
+    scope = _cacheable(name, user)
+    if scope is not None:
+        cached = _get_cached(scope, name, args)
         if cached is not None:
             log.debug("Cache hit for tool %s", name)
             return cached
     result = await _exec_tool(name, args, user)
-    if name not in WRITE_TOOLS and "error" not in result:
-        _set_cached(name, args, result)
+    if scope is not None and "error" not in result:
+        _set_cached(scope, name, args, result)
     return result
 
 
