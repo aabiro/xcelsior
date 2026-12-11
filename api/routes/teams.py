@@ -342,29 +342,8 @@ def api_add_team_member(team_id: str, body: AddTeamMemberRequest, request: Reque
 
     member_email = body.email.strip().lower()
 
-    # Check if user already exists
-    target = UserStore.get_user(member_email)
-    if target:
-        # User exists — add directly
-        ok = UserStore.add_team_member(team_id, member_email, body.role)
-        if not ok:
-            raise HTTPException(400, "Team is at member capacity")
-        broadcast_sse("team_member_added", {"team_id": team_id, "email": member_email})
-        settings_url = f"{site_root()}/dashboard/settings"
-        added = account_emails.team_added(
-            greeting_name(target), str(team["name"]), body.role, settings_url
-        )
-        _send_team_email(
-            member_email,
-            added.subject,
-            added.text,
-            cta_url=settings_url,
-            cta_label="View your team",
-            html=added.html,
-        )
-        return {"ok": True, "message": f"{member_email} added to team as {body.role}"}
-
-    # User doesn't exist yet — create a pending invite
+    # An existing account is invited too. Adding them here switched their
+    # active team without their acceptance.
     import secrets as _secrets
 
     token = _secrets.token_urlsafe(32)
