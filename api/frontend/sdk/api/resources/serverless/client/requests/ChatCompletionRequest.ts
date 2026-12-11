@@ -15,4 +15,13 @@ export interface ChatCompletionRequest {
     max_tokens?: number;
     temperature?: number;
     stream?: boolean;
+    stream_options?: Record<string, unknown> | null;
+    stop?: ChatCompletionRequest.Stop | null;
+    tools?: Record<string, unknown>[] | null;
+    top_p?: number | null;
+    response_format?: Record<string, unknown> | null;
+}
+
+export namespace ChatCompletionRequest {
+    export type Stop = string | string[];
 }
