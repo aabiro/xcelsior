@@ -555,6 +555,7 @@ describe.runIf(enabled)("§26.4 real MCP + API + PostgreSQL + Redis", () => {
       reason: "MCP separation test",
       expected_version: version,
       idempotency_key: randomUUID(),
+      confirm: true,
     });
     expect(drained.ok).toBe(true);
     const stillRunning = await call(clientA, "get_instance", { job_id: worker.job_id });

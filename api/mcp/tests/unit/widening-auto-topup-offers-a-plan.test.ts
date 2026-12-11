@@ -67,7 +67,7 @@ describe("widening auto-top-up offers a plan instead of a refusal", () => {
       },
     } as Partial<XcelsiorApiClient>);
 
-    const out = parse(await handler(WIDENING));
+    const out = parse(await handler({ ...WIDENING, confirm: true }));
 
     expect(posted.map((p) => p.path)).toEqual([
       "/api/v2/billing/auto-topup",
@@ -108,7 +108,7 @@ describe("widening auto-top-up offers a plan instead of a refusal", () => {
       },
     } as Partial<XcelsiorApiClient>);
 
-    await handler({ enabled: false, amount_cad: 10, threshold_cad: 5 });
+    await handler({ enabled: false, amount_cad: 10, threshold_cad: 5, confirm: true });
 
     expect(posted).toEqual(["/api/v2/billing/auto-topup"]);
   });
@@ -124,7 +124,7 @@ describe("widening auto-top-up offers a plan instead of a refusal", () => {
       },
     } as Partial<XcelsiorApiClient>);
 
-    const out = parse(await handler(WIDENING));
+    const out = parse(await handler({ ...WIDENING, confirm: true }));
 
     expect(posted).toEqual(["/api/v2/billing/auto-topup"]);
     expect(String(out.error)).toContain("500");

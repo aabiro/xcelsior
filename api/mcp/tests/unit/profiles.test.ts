@@ -130,16 +130,16 @@ describe("annotation accuracy", () => {
     ].sort());
   });
 
-  it("flags every customer write destructive, and operator writes only when irreversible", () => {
+  it("flags every write destructive, except a permission request that grants nothing", () => {
     // The Connectors Directory requires destructiveHint on any tool that
-    // modifies or deletes data, so on the public surface every write carries
-    // it. Operator tools are never published there and keep the narrower
-    // reading: drain_host stops new placements and leaves running work alone,
-    // so it is not flagged. See the note above TOOL_POLICY in contracts.ts.
+    // modifies or deletes data, and a client uses the hint to ask first.
+    // Operator tools change the platform even when they do not evict a
+    // workload, so they carry the hint too. request_permission only records
+    // a request the user approves; it grants nothing.
     const wrong: string[] = [];
     for (const [name, c] of Object.entries(TOOL_CONTRACTS)) {
       if (c.annotations.readOnlyHint) continue;
-      const want = name === "request_permission" ? false : c.tenantClass === "tenant" ? true : IRREVERSIBLE_TOOLS.has(name as never);
+      const want = name !== "request_permission";
       if (c.annotations.destructiveHint !== want) wrong.push(`${name}: ${c.annotations.destructiveHint}`);
     }
     expect(wrong).toEqual([]);

@@ -133,7 +133,7 @@
     },
     {
       "name": "configure_auto_topup",
-      "version": "2.1.0",
+      "version": "3.0.0",
       "tenantClass": "tenant",
       "requiredScopes": [
         "billing:topup"
@@ -165,6 +165,10 @@
         },
         "plan_id": {
           "type": "string",
+          "optional": true
+        },
+        "confirm": {
+          "type": "boolean",
           "optional": true
         }
       },
