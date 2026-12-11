@@ -108,6 +108,7 @@ from oauth_service import (
     issue_user_tokens,
     redirect_uri_matches,
     revoke_refresh_session,
+    revoke_sessions_or_raise,
     rotate_refresh_token,
     consume_social_oauth_state,
     store_social_oauth_state,
@@ -3023,21 +3024,14 @@ def api_auth_login(body: LoginRequest, request: Request):
         raise HTTPException(401, _LOGIN_REFUSED)
     email = str(user["email"])
 
-    # OAuth-only account — no password has been set yet
+    # An account with no password does the same hash work and returns the same
+    # refusal as a wrong password. Naming the provider told a caller the
+    # address was registered.
     if not user.get("password_hash") or not user.get("salt"):
-        provider = user.get("oauth_provider", "OAuth")
-        return JSONResponse(
-            status_code=403,
-            content={
-                "ok": False,
-                "oauth_account": True,
-                "oauth_provider": provider,
-                "error": {
-                    "code": "oauth_only",
-                    "message": f"This account was created with {provider.title()}. Please sign in with {provider.title()}, or use 'Forgot password' to set a password.",
-                },
-            },
-        )
+        user_id = str(user.get("user_id") or "")
+        _take_login_attempt(user_id or email)
+        _hash_password(body.password, user.get("salt") or _NO_ACCOUNT_SALT)
+        raise HTTPException(401, _LOGIN_REFUSED)
 
     user_id = str(user.get("user_id") or "")
     trusted_id = trusted_browsers.recognise(_presented_trusted_browser(request), user_id)
@@ -4666,6 +4660,13 @@ def api_auth_change_password(request: Request, req: ChangePasswordRequest):
     _keep_only_this_trusted_browser(
         request, str(stored.get("user_id") or user.get("user_id") or "")
     )
+    # The password is the thing the other sessions were trusted with. Keep the
+    # session that just changed it; drop every other session and its refresh token.
+    current = str(user.get("session_token") or "")
+    others = [token for token in UserStore.list_session_tokens(user["email"]) if token != current]
+    revoke_sessions_or_raise(others)
+    for token in others:
+        UserStore.delete_session(token)
 
     return {"ok": True, "message": "Password changed successfully"}
 

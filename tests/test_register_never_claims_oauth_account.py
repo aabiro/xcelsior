@@ -7,9 +7,10 @@ tokens. The provider verified the *original* owner, not the caller, so anyone
 who knew the address of a Google/GitHub user could sign in as them with a
 password of their choosing.
 
-Registering now answers 409 `oauth_only`, the same guidance the login door
-gives, and changes nothing. A password is added through the emailed reset link,
-which proves the requester holds the address.
+Registering now answers 409 `oauth_only` and changes nothing. The password
+login door answers the same 401 as a wrong password, so it does not reveal
+that the address is registered. A password is added through the emailed reset
+link, which proves the requester holds the address.
 """
 
 from __future__ import annotations
@@ -73,5 +74,6 @@ def test_the_attacker_password_does_not_log_in(oauth_only_user):
         "/api/auth/login",
         json={"email": oauth_only_user, "password": "AttackerChosen123!"},
     )
-    assert login.status_code == 403
-    assert login.json()["error"]["code"] == "oauth_only"
+    assert login.status_code == 401
+    assert "oauth" not in login.text.lower()
+    assert "access_token" not in login.json()
