@@ -1011,6 +1011,37 @@ class ServerlessRepo:
                 (time.time(), key_id),
             )
 
+    @contextmanager
+    def proxied_request(self, worker_id: str):
+        """A proxied request is load: it holds a slot and refreshes activity.
+
+        Managed workers do not send their own heartbeat. Without this, the
+        reaper and the autoscaler treat a worker that is serving as idle.
+        """
+        wid = str(worker_id or "").strip()
+
+        def _touch(delta: int) -> None:
+            if not wid:
+                return
+            now = time.time()
+            with self._conn() as conn:
+                conn.execute(
+                    """
+                    UPDATE serverless_workers
+                    SET current_concurrency = GREATEST(0, current_concurrency + %s),
+                        last_heartbeat_at = %s,
+                        updated_at = %s
+                    WHERE worker_id = %s AND released_at IS NULL
+                    """,
+                    (delta, now, now, wid),
+                )
+
+        _touch(1)
+        try:
+            yield
+        finally:
+            _touch(-1)
+
     # ── Dispatcher / reconcile helpers ────────────────────────────────
 
     def find_ready_worker_with_capacity(
