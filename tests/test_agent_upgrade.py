@@ -378,6 +378,20 @@ def test_upgrade_agent_ignores_unknown_module_names(fake_agent_file, monkeypatch
     assert fake_agent_file.read_bytes() == new_bytes
 
 
+def test_a_gpu_model_override_without_vram_does_not_guess_from_the_catalog(monkeypatch):
+    """The catalog lives with the API, not on the worker install.
+
+    The worker's PYTHONPATH is its lib directory. host_metadata is not shipped
+    there, and importing it needs the GPU catalog beside that file, so this
+    fallback never filled VRAM on a host. Detection and XCELSIOR_GPU_VRAM_GB
+    are what a host uses.
+    """
+    monkeypatch.setenv("XCELSIOR_GPU_MODEL", "RTX 4090")
+    monkeypatch.delenv("XCELSIOR_GPU_VRAM_GB", raising=False)
+    assert worker_agent._gpu_info_from_env() is None
+    assert "host_metadata" not in Path(worker_agent.__file__).read_text()
+
+
 def test_self_update_ships_every_signed_file_the_host_runs():
     """The signer, the static route and the agent list the same files.
 
