@@ -132,6 +132,14 @@ describe("volume tools", () => {
     expect(result.preview).toBe(true);
   });
 
+  it("sends a snapshot label, which is the field the volume route stores", async () => {
+    const { call, posts } = harness();
+    await call("snapshot_volume", { volume_id: "vol-1", name: "before-training", confirm: true });
+    expect(posts).toHaveLength(1);
+    expect(posts[0].path).toBe("/api/v2/volumes/vol-1/snapshots");
+    expect(posts[0].body).toEqual({ label: "before-training" });
+  });
+
   it("the retention clock tells the user to move work somewhere without one", async () => {
     const { call, gets } = harness();
     const result = await call("get_artifact_expiry", { job_id: "job-7" });
