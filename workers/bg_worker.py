@@ -265,6 +265,15 @@ def main():
 
     register_task("wallet_hold_expiry", _wallet_hold_expiry, 60)
 
+    def _orphan_wallet_holds():
+        from billing import get_billing_engine
+
+        result = get_billing_engine().release_orphaned_wallet_holds()
+        if result["count"]:
+            log.info("orphan_wallet_holds: released %d hold(s)", result["count"])
+
+    register_task("orphan_wallet_holds", _orphan_wallet_holds, 300)
+
     def _stripe_deposit_reconcile():
         from stripe_connect import STRIPE_ENABLED, get_stripe_manager
 
