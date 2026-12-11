@@ -55,7 +55,7 @@ def api_gst_threshold_status(request: Request):
             # Count distinct quarters
             qrow = conn.execute(
                 "SELECT COUNT(DISTINCT (EXTRACT(YEAR FROM to_timestamp(started_at))::int * 4 "
-                "+ EXTRACT(MONTH FROM to_timestamp(started_at))::int / 4)) AS q_count "
+                "+ (EXTRACT(MONTH FROM to_timestamp(started_at))::int - 1) / 3 + 1)) AS q_count "
                 "FROM usage_meters WHERE started_at >= %s",
                 (one_year_ago,),
             ).fetchone()
