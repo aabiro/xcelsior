@@ -97,12 +97,12 @@ def test_upgrade_agent_skip_when_already_at_target(fake_agent_file, monkeypatch)
     target_sha = "a" * 64
     monkeypatch.setattr(worker_agent, "_self_sha256", lambda: target_sha)
     # And min_version <= our VERSION
-    assert worker_agent.VERSION == "2.5.3"
+    assert worker_agent.VERSION == "2.5.4"
     ok = worker_agent._handle_upgrade_agent(
         {
             "url": "https://x/",
             "sha256": target_sha,
-            "min_version": "2.0.0",  # we're at 2.5.3
+            "min_version": "2.0.0",  # we're at 2.5.4
         }
     )
     # Returned True (skipped cleanly) and didn't download anything.
@@ -116,8 +116,8 @@ def test_self_sha256_matches_disk():
     assert worker_agent._self_sha256() == expected
 
 
-def test_version_bumped_to_2_5_3():
-    """Lock: the agent that says why a storage mount failed ships as v2.5.3.
+def test_version_bumped_to_2_5_4():
+    """Lock: the agent that refreshes every signed sibling ships as v2.5.4.
 
     2.3.0 sent GPU identity and allocatable VRAM (Phase 0, 2026-11-22). 2.4.0
     added each GPU's outside use to the observation (2026-11-25). 2.4.1 writes a
@@ -168,8 +168,13 @@ def test_version_bumped_to_2_5_3():
     all. Before it every such failure was the platform's on the ladder and the
     host's for verification, because the record could not say which side failed;
     now only the host's own counts. worker_nfs.py changes with it (2026-12-09).
+    2.5.4 refreshes every signed file a host runs, including nvml telemetry,
+    env config, checkpoint probes, egress rules, the privileged helper, and the
+    GPU lease client. A host still on 2.5.3 ignores those names, so the files
+    stay as the installer left them until this version is what is running
+    (2026-12-11).
     """
-    assert worker_agent.VERSION == "2.5.3"
+    assert worker_agent.VERSION == "2.5.4"
 
 
 #: The sibling modules as released under this agent version. An upgrade at the
@@ -177,17 +182,24 @@ def test_version_bumped_to_2_5_3():
 #: already at that sha), so a sibling changed under an old version never reaches
 #: a host: 77870bf9 changed worker_image_cache.py alone under 2.4.7.
 SIBLINGS_RELEASED_UNDER = {
-    "version": "2.5.3",
+    "version": "2.5.4",
     "sha256": {
         "security.py": "d30a0854161ccd781e0c8a763955c8085e4e8ede3ca05261dc9d3e204c24c7f3",
+        "nvml_telemetry.py": "f355a3bbdc3ad57548a0cea6e02ac718667e0de3b7cf7c7d07d915a66a8cac78",
         "worker_image_cache.py": "062a3ae504e7193da6221ebfcbc0317a150efe86c9c338f943a3107b8be3b5a9",
         "worker_nfs.py": "4645a694f93c3bb6a2ab942a90ac0b05ee5521d43c0eca0e6f90ebf004bacbee",
         "worker_nvme_cache.py": "4f0bc295ce693b6a0b625e454c87bb2c2a0e4937880ba72c23e21e5288b2c19c",
         "worker_luks_volumes.py": "d717cf4a0386415bcde62ffbb55bacc6be96755ebc7b2da671ac8ad8b766d06b",
+        "env_config.py": "98666f091fe24d0f8a87ff6e1a330887abf44bae626de0d15cb377aa02dcdff6",
+        "criu_hosts.py": "4e1a1f66795f634e8401d915546eef7b174a91f86711733a56cd70c0625d79d0",
+        "egress_isolation.py": "38d7c5a02c3c3e8da4f53aa5306c6691c276a1410c00ce0bddd34a340e431542",
+        "worker_privileged.py": "15755cc9c4437e9944cfa0cf99f74aefe1a025e906f134d7be13c465cb59a4b1",
         "hardware_isolation.py": "f6e4b207f4d7b642296c338fc5989d399ebfea22e20756995b0a8269aee5d85d",
         "mining_response.py": "ab518f17181db045b0787ef6cd85c941048d0a5e4b8fd3f6f77af93262fde576",
         "xcelsior_bench.py": "3638d4f524b9425f8e983f7c6494d3d57c07b6f45b44c9475be7f9c7179ffb92",
         "gpu_broker.py": "c2b33684f994ad9c0d07a2af972bf65418d9e5d9842826a9a0a49b29ab079475",
+        "gpu_lease_client.py": "bbe4554b32c13502c10050b5e931ca08a8e6c57745c47c902093e05022536e20",
+        "worker-requirements.txt": "f18d48ccac360a3ce396515937ebae4887c1dc6b0f98c5cf808f3a9b8ca62d84",
     },
 }
 
@@ -364,3 +376,89 @@ def test_upgrade_agent_ignores_unknown_module_names(fake_agent_file, monkeypatch
     # Unknown module name is skipped (not fatal); main upgrade still proceeds.
     assert exits == [0]
     assert fake_agent_file.read_bytes() == new_bytes
+
+
+def test_self_update_ships_every_signed_file_the_host_runs():
+    """The signer, the static route and the agent list the same files.
+
+    worker_agent.py is the upgrade itself. Everything else is fetched with it.
+    """
+    import ast
+    import importlib.util
+    import re
+
+    root = Path(__file__).resolve().parent.parent
+    spec = importlib.util.spec_from_file_location(
+        "sign_static_agent_lists", root / "api" / "scripts" / "sign-static-agent.py"
+    )
+    signer = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(signer)
+    static_src = (root / "api" / "routes" / "static.py").read_text()
+    match = re.search(r"^_SIGNABLE = frozenset\(\s*\{(.*?)\}\s*\)", static_src, re.M | re.S)
+    assert match, "_SIGNABLE not found"
+    names_only = "\n".join(
+        line for line in match.group(1).splitlines() if not line.strip().startswith("#")
+    )
+    static_names = set(ast.literal_eval("{" + names_only + "}"))
+    signed = set(signer.SIGNABLE)
+    assert static_names == signed
+    assert set(worker_agent._SIBLING_MODULES) == signed - {"worker_agent.py"}
+
+
+def test_self_update_fetches_every_sibling_and_a_bad_signature_stops_it(
+    fake_agent_file, tmp_path, monkeypatch
+):
+    new_bytes = b"# new agent\nVERSION = '99.0.0'\n"
+    agent_sha = hashlib.sha256(new_bytes).hexdigest()
+    bodies = {name: f"# {name}\n".encode() for name in worker_agent._SIBLING_MODULES}
+    shas = {name: hashlib.sha256(body).hexdigest() for name, body in bodies.items()}
+    for name in bodies:
+        (tmp_path / name).write_bytes(b"# previous\n")
+
+    def _dir(_name: str) -> Path:
+        return tmp_path
+
+    monkeypatch.setattr(worker_agent, "_sibling_module_dir", _dir)
+    exits: list[int] = []
+    monkeypatch.setattr(worker_agent.os, "_exit", lambda code: exits.append(code))
+
+    fetched: list[str] = []
+
+    def _get(url, timeout=None, stream=None):
+        name = url.rsplit("/", 1)[-1]
+        fetched.append(name)
+        payload = new_bytes if name == "worker_agent.py" else bodies[name]
+        return _fake_response(200, payload)
+
+    with patch.object(worker_agent.requests, "get", side_effect=_get):
+        worker_agent._handle_upgrade_agent(
+            {
+                "url": "https://x/static/worker_agent.py",
+                "sha256": agent_sha,
+                "modules": shas,
+            }
+        )
+    assert exits == [0]
+    assert set(fetched) >= set(bodies) | {"worker_agent.py"}
+    for name, body in bodies.items():
+        assert (tmp_path / name).read_bytes() == body
+
+    original = fake_agent_file.read_bytes()
+    for name in bodies:
+        (tmp_path / name).write_bytes(b"# previous\n")
+    exits.clear()
+    bad = dict(shas)
+    victim = "egress_isolation.py"
+    bad[victim] = "0" * 64
+    with patch.object(worker_agent.requests, "get", side_effect=_get):
+        ok = worker_agent._handle_upgrade_agent(
+            {
+                "url": "https://x/static/worker_agent.py",
+                "sha256": agent_sha,
+                "modules": bad,
+            }
+        )
+    assert ok is False
+    assert exits == []
+    assert fake_agent_file.read_bytes() == original
+    assert (tmp_path / victim).read_bytes() == b"# previous\n"
