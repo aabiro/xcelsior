@@ -912,11 +912,11 @@ class ConsentGateMiddleware:
     wrapper had to strip ``Content-Length`` to make room. Removing them removes
     that cost too.
 
-    Consent-before-billing stays. It is not a regional rule; charging
-    someone who has not agreed to be charged is wrong everywhere.
+    Billing consent is not decided here. Nothing sent the X-Customer-ID
+    header this used to read, and signup does not store a billing-consent
+    row, so deriving the customer and refusing the launch would refuse
+    every launch. The charge path remains responsible for consent.
     """
-
-    CONSENT_REQUIRED_PATHS = {"/api/jobs", "/api/v2/marketplace/allocate"}
 
     def __init__(self, app):
         self.app = app
@@ -926,27 +926,16 @@ class ConsentGateMiddleware:
             await self.app(scope, receive, send)
             return
 
-        method = scope.get("method", "")
         path = scope.get("path", "")
-        raw_headers = dict(scope.get("headers", []))
-
-        # Consent check — only blocks early, never buffers response
-        if method == "POST" and path in self.CONSENT_REQUIRED_PATHS:
-            customer_id = raw_headers.get(b"x-customer-id", b"").decode()
-            if customer_id:
-                try:
-                    from privacy import get_consent_manager
-
-                    cm = get_consent_manager()
-                    if not cm.has_consent(customer_id, "billing"):
-                        response = JSONResponse(
-                            status_code=403,
-                            content={"error": "Billing consent required before charging"},
-                        )
-                        await response(scope, receive, send)
-                        return
-                except Exception as e:
-                    log.debug("Consent check skipped: %s", e)
+        # The legacy password form is an internal loopback. The peer address
+        # is the connection, not a forwarded header.
+        if path.startswith("/_internal/legacy-auth"):
+            client = scope.get("client")
+            peer = client[0] if client else ""
+            if peer not in {"127.0.0.1", "::1"}:
+                response = JSONResponse(status_code=403, content={"detail": "Forbidden"})
+                await response(scope, receive, send)
+                return
 
         # scope["state"] follows the ASGI spec — it is always a plain dict.
         # Starlette's Request.state wraps it via State(_state=scope["state"]),
