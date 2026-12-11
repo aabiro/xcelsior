@@ -64,6 +64,7 @@ def account():
 @pytest.mark.parametrize(
     "provider,profile",
     [
+        ("google", {"email": None, "verified_email": False, "name": "A"}),
         ("google", {"email": None, "email_verified": False, "name": "A"}),
         ("huggingface", {"email": None, "email_verified": False, "name": "A"}),
         ("huggingface", {"email": None, "name": "A"}),
@@ -85,13 +86,16 @@ def test_an_unverified_provider_email_does_not_sign_in_to_the_account(
     assert int(after.get("email_verified") or 0) == int(before.get("email_verified") or 0)
 
 
-def test_a_verified_google_email_can_sign_in_to_the_account(monkeypatch, account):
+@pytest.mark.parametrize("claim", ["verified_email", "email_verified"])
+def test_a_verified_google_email_can_sign_in_to_the_account(monkeypatch, account, claim):
+    # Google's v2 userinfo, the endpoint this app calls, answers with
+    # ``verified_email``. The OpenID userinfo name is ``email_verified``.
     UserStore.update_user(account, {"email_verified": 0})
     response = _callback(
         monkeypatch,
         "google",
         account,
-        {"email": account, "email_verified": True, "name": "A"},
+        {"email": account, claim: True, "name": "A"},
     )
     assert response.status_code in (302, 307), response.headers.get("location")
     assert "oauth_email_unverified" not in (response.headers.get("location") or "")
