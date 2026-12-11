@@ -8,6 +8,8 @@ from pydantic import BaseModel, Field
 
 from routes._deps import (
     _get_current_user,
+    _require_person_present,
+    _require_scope,
     log,
 )
 from scheduler import (
@@ -199,6 +201,13 @@ def _require_ai_enabled():
         raise HTTPException(404, "AI assistant is not enabled.")
 
 
+def _refuse_unscoped_launch(user: dict, message: str) -> None:
+    """A credential that cannot launch an instance cannot ask the assistant to."""
+    text = (message or "").lower()
+    if "launch" in text:
+        _require_scope(user, "instances:write")
+
+
 # ── Model: AiChatRequest ──
 
 
@@ -223,6 +232,7 @@ async def api_ai_chat(body: AiChatRequest, request: Request):
     user = _get_current_user(request)
     if not user:
         raise HTTPException(401, "Not authenticated")
+    _refuse_unscoped_launch(user, body.message)
 
     user_id = user.get("user_id", user.get("email", ""))
     if not check_ai_rate_limit(user_id):
@@ -299,9 +309,7 @@ def api_ai_delete_conversation(conversation_id: str, request: Request):
 async def api_ai_confirm(body: AiConfirmRequest, request: Request):
     """Approve or reject a pending AI tool action."""
     _require_ai_enabled()
-    user = _get_current_user(request)
-    if not user:
-        raise HTTPException(401, "Not authenticated")
+    user = _require_person_present(request)
 
     user_id = user.get("user_id", user.get("email", ""))
     if not check_ai_rate_limit(user_id):
