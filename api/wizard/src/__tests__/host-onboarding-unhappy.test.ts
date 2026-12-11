@@ -1,10 +1,20 @@
 import { describe, expect, it, vi, afterEach } from "vitest";
-import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { configDirectory } from "../config-files.js";
 import { checkSdkApi, checkSdkPackage, checkSdkProject } from "../sdk-checks.js";
 import { installWorkerAgent } from "../provider-checks.js";
-import { explainInstallFailure, HOST_FAIL_LINUX_DARWIN, SDK_FAIL_CREDENTIALS, SDK_FAIL_INSTALL, SDK_FAIL_NO_PACKAGE, SDK_FAIL_PYTHON } from "../host-requirements.js";
+import { explainInstallFailure, HOST_FAIL_LINUX_DARWIN, HOST_FAIL_NVIDIA_SMI, SDK_FAIL_CREDENTIALS, SDK_FAIL_INSTALL, SDK_FAIL_NO_PACKAGE, SDK_FAIL_PYTHON } from "../host-requirements.js";
+
+const requirements = readFileSync(join(
+    dirname(fileURLToPath(import.meta.url)),
+    "../../../frontend/src/lib/host-setup-requirements.ts",
+), "utf8");
+const driverMajor = requirements.match(/export const MIN_NVIDIA_DRIVER_MAJOR = (\d+)/)?.[1];
+if (!driverMajor) throw new Error("host-setup-requirements.ts no longer exports MIN_NVIDIA_DRIVER_MAJOR");
+const driverSentence =
+    `nvidia-smi is not installed, so no NVIDIA driver was found. Install a supported NVIDIA driver (${driverMajor} or newer), then run nvidia-smi once to confirm a GPU is listed: https://www.nvidia.com/Download/index.aspx`;
 
 vi.mock("node:child_process", () => ({
     execFile: vi.fn((_file: string, _args: string[], _opts: unknown, callback?: (err: Error) => void) => {
@@ -33,12 +43,14 @@ describe("worker install unhappy path", () => {
 
     it("surfaces the installer sentence instead of a stack trace", () => {
         const text = explainInstallFailure(
-            "\u001b[0;31m[✗]\u001b[0m nvidia-smi is not installed, so no NVIDIA driver was found. Install a supported NVIDIA driver (550 or newer), then run nvidia-smi once to confirm a GPU is listed: https://www.nvidia.com/Download/index.aspx\n",
+            `\u001b[0;31m[✗]\u001b[0m ${driverSentence}\n`,
             "Error: Command failed: bash -c source install.sh\n    at ChildProcess.<anonymous>",
             "Command failed",
         );
         expect(text).toContain("nvidia-smi is not installed");
-        expect(text).toContain("Install a supported NVIDIA driver");
+        expect(text).toContain(`Install a supported NVIDIA driver (${driverMajor} or newer)`);
+        expect(HOST_FAIL_NVIDIA_SMI).toBe(driverSentence);
+        expect(readFileSync(new URL("../host-requirements.ts", import.meta.url), "utf8")).not.toMatch(/driver \(\d+ or newer\)/);
         expect(text).not.toContain("at ChildProcess");
     });
 });
