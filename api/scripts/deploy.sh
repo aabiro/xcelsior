@@ -1049,6 +1049,11 @@ fi
 if [ -d /opt/xcelsior/releases ] && [ ! -e /opt/xcelsior_new/releases ]; then
     mv /opt/xcelsior/releases /opt/xcelsior_new/releases
 fi
+# Backup timers and maintenance scripts run this interpreter. Both copy paths
+# exclude it, and the swap deletes the old tree, so a deploy used to remove it.
+if [ -d /opt/xcelsior/.venv ] && [ ! -e /opt/xcelsior_new/.venv ]; then
+    mv /opt/xcelsior/.venv /opt/xcelsior_new/.venv
+fi
 EOF
 }
 
@@ -1204,12 +1209,14 @@ done
     log "Using remote staging path: $remote_tarball"
     rm -f "$tarball"
 
+    # Same keep list as the rsync path. The inline copy only saved the two
+    # compose files, so the tarball fallback — and a deploy that asks for the
+    # tarball — deleted production's .env and releases/.
+    sync_code_preserve_remote_files_host "$REMOTE_HOST"
+
     ssh_cmd "DEPLOY_ARCHIVE='$remote_tarball' DEPLOY_ARCHIVE_EXT='$tar_ext' bash -s" << 'EOF'
 set -e
 sudo mkdir -p /opt/xcelsior /opt/xcelsior_new
-for f in docker-compose.override.yml docker-compose.prod.yml; do
-    [ -f "/opt/xcelsior/$f" ] && sudo cp "/opt/xcelsior/$f" "/tmp/xcelsior_preserve_$f" || true
-done
 sudo rm -rf /opt/xcelsior_new/*
 case "$DEPLOY_ARCHIVE_EXT" in
     zst) zstd -d -c "$DEPLOY_ARCHIVE" | sudo tar -xf - -C /opt/xcelsior_new ;;
@@ -1217,14 +1224,16 @@ case "$DEPLOY_ARCHIVE_EXT" in
     tar) sudo tar -xf "$DEPLOY_ARCHIVE" -C /opt/xcelsior_new ;;
     *) sudo tar -xf "$DEPLOY_ARCHIVE" -C /opt/xcelsior_new ;;
 esac
-for f in docker-compose.override.yml docker-compose.prod.yml; do
-    [ -f "/tmp/xcelsior_preserve_$f" ] && sudo cp "/tmp/xcelsior_preserve_$f" "/opt/xcelsior_new/$f" || true
-    sudo rm -f "/tmp/xcelsior_preserve_$f"
-done
+rm -f "$DEPLOY_ARCHIVE"
+EOF
+
+    sync_code_restore_preserved_files_host "$REMOTE_HOST"
+
+    ssh_cmd << 'EOF'
+set -e
 sudo rm -rf /opt/xcelsior
 sudo mv /opt/xcelsior_new /opt/xcelsior
 sudo chown -R $USER:$USER /opt/xcelsior
-rm -f "$DEPLOY_ARCHIVE"
 EOF
 
     sync_code_push_env
