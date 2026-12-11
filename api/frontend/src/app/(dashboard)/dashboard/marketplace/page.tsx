@@ -6,6 +6,7 @@ import { useSearchParams, useRouter } from "next/navigation";
 import { Search, RefreshCw, Zap, X, Cpu, Globe2 } from "lucide-react";
 import { useApi } from "@/lib/use-api";
 import { useLocale } from "@/lib/locale";
+import { useRemembered } from "@/lib/use-remembered";
 import type { MarketplaceListing } from "@/lib/api";
 import { LaunchInstanceModal } from "@/components/instances/launch-instance-modal";
 import { ListingCard } from "@/components/marketplace/listing-card";
@@ -13,14 +14,16 @@ import { Pagination, usePagination } from "@/components/ui/pagination";
 import { toast } from "sonner";
 
 export default function MarketplacePage() {
-  const [listings, setListings] = useState<MarketplaceListing[]>([]);
-  const [loading, setLoading] = useState(true);
+  // Remembered for this tab: a return visit paints the last listings at once
+  // and the fetch below refreshes them.
+  const [listings, setListings] = useRemembered<MarketplaceListing[]>("marketplace.listings", []);
+  const [loading, setLoading] = useRemembered("marketplace.loading", true);
   const [search, setSearch] = useState("");
   const [gpuFilter, setGpuFilter] = useState("all");
   const [regionFilter, setRegionFilter] = useState("all");
   const [sortBy, setSortBy] = useState("price_asc");
   const [rentListing, setRentListing] = useState<MarketplaceListing | null>(null);
-  const [spotRates, setSpotRates] = useState<Record<string, number>>({});
+  const [spotRates, setSpotRates] = useRemembered<Record<string, number>>("marketplace.spotRates", {});
   const [page, setPage] = useState(1);
   const api = useApi();
   const { t } = useLocale();
@@ -44,7 +47,7 @@ export default function MarketplacePage() {
       .then((res) => setListings(res.listings || []))
       .catch(() => toast.error("Failed to load marketplace"))
       .finally(() => setLoading(false));
-  }, [api]);
+  }, [api, setListings, setLoading]);
 
   useEffect(() => {
     let active = true;
@@ -53,7 +56,7 @@ export default function MarketplacePage() {
       .catch(() => { if (active) toast.error("Failed to load marketplace"); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [api]);
+  }, [api, setListings, setLoading]);
 
   useEffect(() => {
     let active = true;
@@ -69,7 +72,7 @@ export default function MarketplacePage() {
       })
       .catch(() => {});
     return () => { active = false; };
-  }, [api]);
+  }, [api, setSpotRates]);
 
   const gpuModels = useMemo(
     () => [...new Set(listings.map((l) => l.gpu_model).filter((v): v is string => !!v))],

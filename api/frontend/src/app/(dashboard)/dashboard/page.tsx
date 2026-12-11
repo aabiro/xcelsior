@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useCallback } from "react";
 import Link from "next/link";
 import { Badge } from "@/components/ui/badge";
 import { FadeIn } from "@/components/ui/motion";
@@ -8,6 +8,7 @@ import { Zap, Users, Cpu, Plus } from "lucide-react";
 import { useApi } from "@/lib/use-api";
 import { useLocale } from "@/lib/locale";
 import { useAuth } from "@/lib/auth";
+import { useRemembered } from "@/lib/use-remembered";
 import { FirstRunCard } from "@/components/onboarding/first-run-card";
 import type { Host, Instance, ReputationEntry } from "@/lib/api";
 import { useEventStream } from "@/hooks/useEventStream";
@@ -129,6 +130,17 @@ function DashboardSection({
   );
 }
 
+/** Placeholder rows a data card shows on a first visit, before its list arrives. */
+function LoadingRows() {
+  return (
+    <div className="dashboard-data-list" role="status" aria-label="Loading">
+      {[0, 1, 2].map((i) => (
+        <div key={i} className="dashboard-data-row min-h-[64px] skeleton-pulse" aria-hidden />
+      ))}
+    </div>
+  );
+}
+
 function rankClass(index: number) {
   if (index === 0) return "dashboard-rank dashboard-rank-gold";
   if (index === 1) return "dashboard-rank dashboard-rank-silver";
@@ -141,10 +153,12 @@ function tierClass(tierKey: string) {
 }
 
 export default function DashboardOverview() {
-  const [hosts, setHosts] = useState<Host[]>([]);
-  const [instances, setInstances] = useState<Instance[]>([]);
-  const [leaderboard, setLeaderboard] = useState<ReputationEntry[]>([]);
-  const [loading, setLoading] = useState(true);
+  // Remembered for this tab: coming back to Overview paints the last figures at
+  // once, and the fetch below refreshes them.
+  const [hosts, setHosts] = useRemembered<Host[]>("overview.hosts", []);
+  const [instances, setInstances] = useRemembered<Instance[]>("overview.instances", []);
+  const [leaderboard, setLeaderboard] = useRemembered<ReputationEntry[]>("overview.leaderboard", []);
+  const [loading, setLoading] = useRemembered("overview.loading", true);
   const api = useApi();
   const { t } = useLocale();
   const { user } = useAuth();
@@ -160,7 +174,7 @@ export default function DashboardOverview() {
       if (l.status === "fulfilled") setLeaderboard(l.value.leaderboard || []);
       setLoading(false);
     });
-  }, [api]);
+  }, [api, setHosts, setInstances, setLeaderboard, setLoading]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -173,18 +187,6 @@ export default function DashboardOverview() {
   const activeHosts = admittedHosts.filter((h) => h.status === "active").length;
   const runningInstances = instances.filter((j) => j.status === "running").length;
   const queuedInstances = instances.filter((j) => j.status === "queued").length;
-
-  if (loading) {
-    return (
-      <div className="dashboard-overview">
-        <div className="dashboard-overview-loading-grid">
-          {[...Array(4)].map((_, i) => (
-            <div key={i} className="dashboard-overview-loading-card skeleton-pulse" />
-          ))}
-        </div>
-      </div>
-    );
-  }
 
   const heroStats = [
     { label: t("dash.overview.active_hosts"), value: activeHosts, tone: "cyan" },
@@ -219,7 +221,14 @@ export default function DashboardOverview() {
               <div key={stat.label} className="dashboard-overview-hero-stat">
                 <div className="dashboard-overview-hero-stat-label">{stat.label}</div>
                 <div className="dashboard-overview-hero-stat-value-row">
-                  <div className="dashboard-overview-hero-stat-value">{stat.value}</div>
+                  {/* First visit: the page is in place and only the figures wait. */}
+                  {loading ? (
+                    <div className="dashboard-overview-hero-stat-value" aria-hidden>
+                      <span className="inline-block h-[38px] w-14 rounded-lg bg-[var(--surface-2)] skeleton-pulse" />
+                    </div>
+                  ) : (
+                    <div className="dashboard-overview-hero-stat-value">{stat.value}</div>
+                  )}
                   <span className={`dashboard-overview-hero-stat-dot dashboard-overview-hero-stat-dot--${stat.tone}`} />
                 </div>
               </div>
@@ -230,7 +239,7 @@ export default function DashboardOverview() {
 
       <FirstRunCard
         customerId={user?.customer_id || user?.user_id}
-        show={instances.length === 0}
+        show={!loading && instances.length === 0}
       />
 
       <DashboardSection code="02" label="Rent + Host">
@@ -264,7 +273,9 @@ export default function DashboardOverview() {
               <h3 className="text-sm font-semibold text-[var(--text)]">{t("dash.overview.recent_instances")}</h3>
             </div>
             <div className="dashboard-data-card-body">
-              {instances.length === 0 ? (
+              {loading ? (
+                <LoadingRows />
+              ) : instances.length === 0 ? (
                 <p className="text-sm text-[var(--text-4)]">{t("dash.overview.no_instances")}</p>
               ) : (
                 <div className="dashboard-data-list">
@@ -295,7 +306,9 @@ export default function DashboardOverview() {
               <h3 className="text-sm font-semibold text-[var(--text)]">{t("dash.overview.top_providers")}</h3>
             </div>
             <div className="dashboard-data-card-body">
-              {leaderboard.length === 0 ? (
+              {loading ? (
+                <LoadingRows />
+              ) : leaderboard.length === 0 ? (
                 <p className="text-sm text-[var(--text-4)]">{t("dash.overview.no_leaderboard")}</p>
               ) : (
                 <div className="dashboard-data-list">

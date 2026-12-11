@@ -1,42 +1,33 @@
 "use client";
 
-import { motion, type Variants } from "framer-motion";
-import type { HTMLAttributes, ReactNode } from "react";
+import { motion } from "framer-motion";
+import type { ReactNode } from "react";
 
-// ── Fade-in wrapper ─────────────────────────────────────────────────
+// Page content paints at full opacity, in place, the moment it renders.
+//
+// These wrappers used to fade and slide every block of a page in from opacity
+// 0 (FadeIn, StaggerList/StaggerItem, CountUp, ScrollReveal). On every sidebar
+// click the page arrived as a dark area with half-transparent content drifting
+// in over it, which the owner saw as a blackout and a translucent transition
+// (2026-12-09). They keep their names and props so callers need not change, but
+// render their children as they are. Motion stays on things that open and close
+// over the page: dialogs, popovers, drawers, menus and the AI panel.
+
+// ── Block wrapper (formerly a fade-in) ──────────────────────────────
 
 export function FadeIn({
   children,
-  delay = 0,
   className,
 }: {
   children: ReactNode;
+  /** Ignored: content no longer waits to appear. Kept so callers compile unchanged. */
   delay?: number;
   className?: string;
 }) {
-  return (
-    <motion.div
-      initial={{ opacity: 0, y: 12 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.35, delay, ease: "easeOut" }}
-      className={className}
-    >
-      {children}
-    </motion.div>
-  );
+  return <div className={className}>{children}</div>;
 }
 
-// ── Staggered list container + child ────────────────────────────────
-
-const staggerContainer: Variants = {
-  hidden: {},
-  show: { transition: { staggerChildren: 0.06 } },
-};
-
-const staggerItem: Variants = {
-  hidden: { opacity: 0, y: 16 },
-  show: { opacity: 1, y: 0, transition: { duration: 0.3, ease: "easeOut" } },
-};
+// ── List container + item (formerly staggered) ─────────────────────
 
 export function StaggerList({
   children,
@@ -45,16 +36,7 @@ export function StaggerList({
   children: ReactNode;
   className?: string;
 }) {
-  return (
-    <motion.div
-      variants={staggerContainer}
-      initial="hidden"
-      animate="show"
-      className={className}
-    >
-      {children}
-    </motion.div>
-  );
+  return <div className={className}>{children}</div>;
 }
 
 export function StaggerItem({
@@ -64,43 +46,26 @@ export function StaggerItem({
   children: ReactNode;
   className?: string;
 }) {
-  return (
-    <motion.div variants={staggerItem} className={className}>
-      {children}
-    </motion.div>
-  );
+  return <div className={className}>{children}</div>;
 }
 
-// ── Count-up stat ───────────────────────────────────────────────────
+// ── Stat value (formerly faded in) ─────────────────────────────────
 
 export function CountUp({
   value,
   prefix = "",
   suffix = "",
-  duration = 1.2,
 }: {
   value: number;
   prefix?: string;
   suffix?: string;
+  /** Ignored: the figure shows its value at once. Kept so callers compile unchanged. */
   duration?: number;
 }) {
   return (
-    <motion.span
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      transition={{ duration: 0.3 }}
-    >
-      <motion.span
-        // Uses Framer's animate-values trick, animate a CSS variable and read it
-        initial={{ "--count": 0 } as Record<string, number>}
-        animate={{ "--count": value } as Record<string, number>}
-        transition={{ duration, ease: "easeOut" }}
-        style={{ counterSet: `count var(--count)` } as React.CSSProperties}
-      >
-        {/* Fall back to final value immediately, no counter-set browser support needed */}
-      </motion.span>
+    <span>
       {prefix}{typeof value === "number" ? value.toLocaleString() : value}{suffix}
-    </motion.span>
+    </span>
   );
 }
 
@@ -124,7 +89,7 @@ export function HoverCard({
   );
 }
 
-// ── Scroll-triggered reveal ─────────────────────────────────────────
+// ── Section wrapper (formerly revealed on scroll) ──────────────────
 
 export function ScrollReveal({
   children,
@@ -133,15 +98,5 @@ export function ScrollReveal({
   children: ReactNode;
   className?: string;
 }) {
-  return (
-    <motion.div
-      initial={{ opacity: 0, y: 30 }}
-      whileInView={{ opacity: 1, y: 0 }}
-      viewport={{ once: true, margin: "-60px" }}
-      transition={{ duration: 0.5, ease: "easeOut" }}
-      className={className}
-    >
-      {children}
-    </motion.div>
-  );
+  return <div className={className}>{children}</div>;
 }

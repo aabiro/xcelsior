@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useCallback, useMemo } from "react";
+import { useEffect, useCallback, useMemo } from "react";
 import Link from "next/link";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { StatCard } from "@/components/ui/stat-card";
@@ -13,6 +13,7 @@ import {
   AreaChart, Area, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid,
 } from "@/lib/recharts";
 import * as api from "@/lib/api";
+import { useRemembered } from "@/lib/use-remembered";
 import type { SpotPricePoint } from "@/lib/api";
 import { openLaunchModal } from "@/lib/launch-modal";
 import { toast } from "sonner";
@@ -25,13 +26,17 @@ import {
 } from "@/components/spot/spot-surface";
 
 export default function SpotPricingPage() {
-  const [spotPrices, setSpotPrices] = useState<SpotPricePoint[]>([]);
-  const [history, setHistory] = useState<Record<string, SpotPricePoint[]>>({});
-  const [loading, setLoading] = useState(true);
-  const [selectedModel, setSelectedModel] = useState("");
+  // Remembered for this tab: a return visit paints the last prices and chart at
+  // once and the fetches below refresh them.
+  const [spotPrices, setSpotPrices] = useRemembered<SpotPricePoint[]>("spot.prices", []);
+  const [history, setHistory] = useRemembered<Record<string, SpotPricePoint[]>>("spot.history", {});
+  const [loading, setLoading] = useRemembered("spot.loading", true);
+  const [selectedModel, setSelectedModel] = useRemembered("spot.selectedModel", "");
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  // The spinner is for a first visit and the Refresh button; arriving again
+  // keeps the remembered prices on screen while they refresh.
+  const load = useCallback(async (opts?: { refresh?: boolean }) => {
+    if (opts?.refresh) setLoading(true);
     try {
       const res = await api.fetchSpotPricesV2();
       const prices = res.spot_prices || [];
@@ -44,7 +49,7 @@ export default function SpotPricingPage() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [setSpotPrices, setSelectedModel, setLoading]);
 
   const loadHistory = useCallback(async (model: string) => {
     try {
@@ -53,7 +58,7 @@ export default function SpotPricingPage() {
     } catch {
       // history is optional
     }
-  }, []);
+  }, [setHistory]);
 
   useEffect(() => { load(); }, [load]);
   useEffect(() => {
@@ -94,7 +99,7 @@ export default function SpotPricingPage() {
             </p>
           </div>
         <div className="flex gap-2">
-          <Button variant="outline" size="sm" onClick={load}>
+          <Button variant="outline" size="sm" onClick={() => void load({ refresh: true })}>
             <RefreshCw className="h-3.5 w-3.5" /> Refresh
           </Button>
           <button

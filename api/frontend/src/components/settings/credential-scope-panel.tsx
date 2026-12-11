@@ -1,6 +1,5 @@
 "use client";
 
-import { motion } from "framer-motion";
 import {
   Building2,
   Eye,
@@ -69,12 +68,7 @@ export function CredentialScopePanel({ team, clientCount, className }: Credentia
     : t("dash.settings.credentials.personal_workspace");
 
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 6 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.35, ease: "easeOut" }}
-      className={cn("relative overflow-hidden rounded-2xl", className)}
-    >
+    <div className={cn("relative overflow-hidden rounded-2xl", className)}>
       <div
         className="absolute inset-0 rounded-2xl bg-gradient-to-br from-accent-cyan/20 via-transparent to-accent-gold/15 opacity-80"
         aria-hidden
@@ -153,7 +147,7 @@ export function CredentialScopePanel({ team, clientCount, className }: Credentia
           />
         </div>
       </div>
-    </motion.div>
+    </div>
   );
 }
 

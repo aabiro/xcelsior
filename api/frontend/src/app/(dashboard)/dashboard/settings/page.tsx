@@ -13,6 +13,7 @@ import {
   ChevronLeft, ChevronRight, Pencil, Mail, MailCheck,
 } from "lucide-react";
 import { useAuth } from "@/lib/auth";
+import { useRemembered } from "@/lib/use-remembered";
 import { useLocale } from "@/lib/locale";
 import * as api from "@/lib/api";
 import type { ConsentRecord, OAuthClientInfo, TeamInfo, TeamMember, UserSshKey } from "@/lib/api";
@@ -31,7 +32,6 @@ import { AgentKeysPanel } from "@/components/settings/AgentKeysPanel";
 import { TrustedBrowsersCard } from "@/components/settings/TrustedBrowsersCard";
 import { COUNTRY_CODES } from "@/lib/country-codes";
 import { FadeIn, StaggerList, StaggerItem } from "@/components/ui/motion";
-import { motion, AnimatePresence } from "framer-motion";
 import { cn } from "@/lib/utils";
 import { describePasskeyRegistrationError } from "@/lib/passkeys";
 import { getTeamContext } from "@/lib/team-context";
@@ -152,15 +152,18 @@ export default function SettingsPage() {
   // Profile
   const [name, setName] = useState(user?.name || "");
   const email = user?.email || "";
-  const [notifications, setNotifications] = useState(true);
-  const [savedNotifications, setSavedNotifications] = useState(true);
+  // What the account has loaded is remembered for this tab, so coming back to
+  // Settings paints it at once while the loads below refresh it. Drafts and
+  // in-flight flags are not remembered.
+  const [savedNotifications, setSavedNotifications] = useRemembered("settings.notifications", true);
+  const [notifications, setNotifications] = useState(savedNotifications);
   const [saving, setSaving] = useState(false);
 
-  const [oauthClients, setOauthClients] = useState<OAuthClientInfo[]>([]);
+  const [oauthClients, setOauthClients] = useRemembered<OAuthClientInfo[]>("settings.oauthClients", []);
   // SSH
-  const [sshPubKey, setSshPubKey] = useState("");
+  const [sshPubKey, setSshPubKey] = useRemembered("settings.sshPubKey", "");
   const [generatingSsh, setGeneratingSsh] = useState(false);
-  const [userSshKeys, setUserSshKeys] = useState<UserSshKey[]>([]);
+  const [userSshKeys, setUserSshKeys] = useRemembered<UserSshKey[]>("settings.sshKeys", []);
   const [newSshKeyName, setNewSshKeyName] = useState("");
   const [newSshKeyValue, setNewSshKeyValue] = useState("");
   const [addingSshKey, setAddingSshKey] = useState(false);
@@ -175,10 +178,10 @@ export default function SettingsPage() {
   const [showConfirmPw, setShowConfirmPw] = useState(false);
 
   // MFA
-  const [mfaEnabled, setMfaEnabled] = useState(false);
-  const [mfaMethods, setMfaMethods] = useState<api.MfaMethod[]>([]);
-  const [smsAvailable, setSmsAvailable] = useState(true);
-  const [mfaBackupRemaining, setMfaBackupRemaining] = useState(0);
+  const [mfaEnabled, setMfaEnabled] = useRemembered("settings.mfaEnabled", false);
+  const [mfaMethods, setMfaMethods] = useRemembered<api.MfaMethod[]>("settings.mfaMethods", []);
+  const [smsAvailable, setSmsAvailable] = useRemembered("settings.smsAvailable", true);
+  const [mfaBackupRemaining, setMfaBackupRemaining] = useRemembered("settings.mfaBackupRemaining", 0);
   const [mfaLoading, setMfaLoading] = useState(false);
   // TOTP setup
   const [totpSetup, setTotpSetup] = useState<{ secret: string; uri: string; methodId: number } | null>(null);
@@ -200,16 +203,16 @@ export default function SettingsPage() {
   const [passkeyRemoving, setPasskeyRemoving] = useState<number | null>(null);
 
   // Consent
-  const [consents, setConsents] = useState<ConsentRecord[]>([]);
+  const [consents, setConsents] = useRemembered<ConsentRecord[]>("settings.consents", []);
 
   // Deletion
   const [deleteConfirm, setDeleteConfirm] = useState("");
   const [deleting, setDeleting] = useState(false);
 
   // Teams
-  const [teams, setTeams] = useState<TeamInfo[]>([]);
-  const [activeTeam, setActiveTeam] = useState<TeamInfo | null>(null);
-  const [teamMembers, setTeamMembers] = useState<TeamMember[]>([]);
+  const [teams, setTeams] = useRemembered<TeamInfo[]>("settings.teams", []);
+  const [activeTeam, setActiveTeam] = useRemembered<TeamInfo | null>("settings.activeTeam", null);
+  const [teamMembers, setTeamMembers] = useRemembered<TeamMember[]>("settings.teamMembers", []);
   const [newTeamName, setNewTeamName] = useState("");
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteRole, setInviteRole] = useState("member");
@@ -220,7 +223,7 @@ export default function SettingsPage() {
   const [deleteTeamConfirm, setDeleteTeamConfirm] = useState(false);
 
   // Sessions
-  const [sessions, setSessions] = useState<api.SessionInfo[]>([]);
+  const [sessions, setSessions] = useRemembered<api.SessionInfo[]>("settings.sessions", []);
   const [sessionsLoading, setSessionsLoading] = useState(false);
   const [revokingSession, setRevokingSession] = useState<string | null>(null);
 
@@ -292,7 +295,7 @@ export default function SettingsPage() {
       const detail = await api.fetchTeam(selected.team_id);
       setTeamMembers(detail.members || []);
     } catch { /* no teams yet */ }
-  }, [user?.team_id]);
+  }, [user?.team_id, setTeams, setActiveTeam, setTeamMembers]);
 
   // Which team this tab manages. Choosing one here does not change the active
   // workspace: that is the top bar's switcher, the one place it is shown.
@@ -315,7 +318,7 @@ export default function SettingsPage() {
       setMfaBackupRemaining(res.backup_codes_remaining || 0);
       setSmsAvailable(res.sms_available !== false);
     } catch { /* MFA not available yet */ }
-  }, []);
+  }, [setMfaEnabled, setMfaMethods, setMfaBackupRemaining, setSmsAvailable]);
 
   const loadSessions = useCallback(async () => {
     setSessionsLoading(true);
@@ -336,7 +339,7 @@ export default function SettingsPage() {
       setSessions([...seen.values()].sort((a, b) => (b.last_active ?? 0) - (a.last_active ?? 0)));
     } catch { /* sessions not available yet */ }
     finally { setSessionsLoading(false); }
-  }, []);
+  }, [setSessions]);
 
   useEffect(() => {
     api.apiFetch<{ notifications?: boolean }>("/api/users/me/preferences")
@@ -368,7 +371,7 @@ export default function SettingsPage() {
     loadTeams();
     loadMfa();
     loadSessions();
-  }, [userId, loadTeams, loadMfa, loadSessions]);
+  }, [userId, loadTeams, loadMfa, loadSessions, setSavedNotifications, setOauthClients, setSshPubKey, setUserSshKeys, setConsents]);
 
   useEffect(() => {
     const onTeamChanged = () => {
@@ -379,7 +382,7 @@ export default function SettingsPage() {
     };
     window.addEventListener("xcelsior-team-changed", onTeamChanged);
     return () => window.removeEventListener("xcelsior-team-changed", onTeamChanged);
-  }, [loadTeams]);
+  }, [loadTeams, setOauthClients]);
 
   // ── Handlers ──────────────────────────────────────────────────────
 
@@ -782,14 +785,9 @@ export default function SettingsPage() {
           </FadeIn>
         }
         content={
-          <AnimatePresence mode="wait">
-            <motion.div
-              key={activeTab}
-              initial={{ opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -8 }}
-              transition={{ duration: 0.2, ease: "easeOut" }}
-            >
+          // A tab paints at full opacity the moment it is chosen: no fade out
+          // and in, which showed one tab through the other.
+          <div key={activeTab}>
           {activeTab === "profile" && user && (
             <ProfileTab
               t={t} user={user} name={name} setName={setName} email={email}
@@ -838,7 +836,7 @@ export default function SettingsPage() {
               onPasskeyAdd={handlePasskeyAdd} onPasskeyDelete={handlePasskeyDelete}
               onRegenerateBackupCodes={handleRegenerateBackupCodes}
               onDisableAllMfa={handleDisableAllMfa}
-              sessions={sessions} sessionsLoading={sessionsLoading}
+              sessions={sessions} sessionsLoading={sessionsLoading && sessions.length === 0}
               revokingSession={revokingSession} onRevokeSession={handleRevokeSession}
             />
           )}
@@ -898,8 +896,7 @@ export default function SettingsPage() {
               userId={userId}
             />
           )}
-            </motion.div>
-          </AnimatePresence>
+          </div>
         }
       />
     </SettingsPageFrame>

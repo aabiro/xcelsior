@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { useRemembered } from "@/lib/use-remembered";
 import Link from "next/link";
 import { Check, ChevronRight, Loader2, RefreshCw, Server, ShieldCheck, SlidersHorizontal } from "lucide-react";
 import { useAuth } from "@/lib/auth";
@@ -22,8 +23,10 @@ const STEPS = [
 export default function HostingPage() {
   const { user } = useAuth();
   const enabled = hostingEnabled(user);
-  const [hosts, setHosts] = useState<Host[]>([]);
-  const [loading, setLoading] = useState(true);
+  // Remembered for this tab: a return visit paints the last machines at once
+  // and the load below refreshes them.
+  const [hosts, setHosts] = useRemembered<Host[]>("hosting.hosts", []);
+  const [loading, setLoading] = useRemembered("hosting.loading", true);
   const [error, setError] = useState("");
   const load = useCallback(async () => {
     if (!enabled || !user) return;
@@ -37,7 +40,7 @@ export default function HostingPage() {
         : response.hosts);
     } catch (error) { setError(error instanceof Error ? error.message : "Could not load your machines."); }
     finally { setLoading(false); }
-  }, [enabled, user]);
+  }, [enabled, user, setHosts, setLoading]);
   useEffect(() => {
     if (!enabled) return;
     void load();

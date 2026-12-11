@@ -19,6 +19,7 @@ import { RefreshCw as Restart } from "lucide-react";
 import { useApi } from "@/lib/use-api";
 import { useLocale } from "@/lib/locale";
 import { useAuth } from "@/lib/auth";
+import { useRemembered } from "@/lib/use-remembered";
 import { getTeamContext } from "@/lib/team-context";
 import type { InstanceConcurrencyInfo } from "@/lib/api";
 import { TeamContextBanner } from "@/components/team/team-context-banner";
@@ -297,9 +298,11 @@ function RowActions({
 export default function InstancesPage() {
   const { user } = useAuth();
   const team = getTeamContext(user);
-  const [instances, setInstances] = useState<Instance[]>([]);
-  const [concurrency, setConcurrency] = useState<InstanceConcurrencyInfo | null>(null);
-  const [loading, setLoading] = useState(true);
+  // Remembered for this tab: a return visit paints the last list at once and
+  // the fetch below refreshes it.
+  const [instances, setInstances] = useRemembered<Instance[]>("instances.list", []);
+  const [concurrency, setConcurrency] = useRemembered<InstanceConcurrencyInfo | null>("instances.concurrency", null);
+  const [loading, setLoading] = useRemembered("instances.loading", true);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
   const [sortKey, setSortKey] = useState<SortKey>("created_at");
@@ -324,7 +327,7 @@ export default function InstancesPage() {
       })
       .catch(() => toast.error("Failed to load instances"))
       .finally(() => setLoading(false));
-  }, [api]);
+  }, [api, setInstances, setConcurrency, setLoading]);
 
   useEffect(() => {
     let active = true;
@@ -337,7 +340,7 @@ export default function InstancesPage() {
       .catch(() => { if (active) toast.error("Failed to load instances"); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [api]);
+  }, [api, setInstances, setConcurrency, setLoading]);
 
   useEffect(() => {
     const onTeamChanged = () => { load(); };

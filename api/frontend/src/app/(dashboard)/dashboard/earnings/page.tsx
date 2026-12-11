@@ -17,6 +17,7 @@ import type { ProviderAccount } from "@/lib/api";
 import { StripeLogo } from "@/components/ui/payment-logos";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { useAuth } from "@/lib/auth";
+import { useRemembered } from "@/lib/use-remembered";
 import { useLocale } from "@/lib/locale";
 import * as api from "@/lib/api";
 import type { Payout } from "@/lib/api";
@@ -54,25 +55,27 @@ export default function EarningsPage() {
   const providerId = user?.provider_id || "";
   const customerId = user?.customer_id || user?.user_id || "";
 
-  const [earnings, setEarnings] = useState<{
+  // Remembered for this tab: a return visit paints the last figures at once and
+  // the load below refreshes them.
+  const [earnings, setEarnings] = useRemembered<{
     total_jobs: number; total_earned_cad: number;
     total_platform_cad: number; total_tax_cad: number;
     spot_earned_cad?: number; on_demand_earned_cad?: number;
-  } | null>(null);
-  const [payouts, setPayouts] = useState<Payout[]>([]);
-  const [introFee, setIntroFee] = useState<{ window_days: number; active: boolean; days_remaining: number } | null>(null);
-  const [provider, setProvider] = useState<ProviderInfo | null>(null);
-  const [gst, setGst] = useState<{
+  } | null>("earnings.earnings", null);
+  const [payouts, setPayouts] = useRemembered<Payout[]>("earnings.payouts", []);
+  const [introFee, setIntroFee] = useRemembered<{ window_days: number; active: boolean; days_remaining: number } | null>("earnings.introFee", null);
+  const [provider, setProvider] = useRemembered<ProviderInfo | null>("earnings.provider", null);
+  const [gst, setGst] = useRemembered<{
     total_revenue_cad: number; threshold_cad: number;
     must_register: boolean;
-  } | null>(null);
-  const [loading, setLoading] = useState(true);
+  } | null>("earnings.gst", null);
+  const [loading, setLoading] = useRemembered("earnings.loading", true);
   const [onboarding, setOnboarding] = useState(false);
   const [handledStripeReturn, setHandledStripeReturn] = useState(false);
   const [stripeError, setStripeError] = useState<string | null>(null);
   const [justConnected, setJustConnected] = useState(false);
   const [pollingStatus, setPollingStatus] = useState(false);
-  const [platformPayPal, setPlatformPayPal] = useState(false);
+  const [platformPayPal, setPlatformPayPal] = useRemembered("earnings.platformPayPal", false);
   const [confirmStripeDisconnect, setConfirmStripeDisconnect] = useState(false);
   const [stripeDisconnecting, setStripeDisconnecting] = useState(false);
   const sellerReady = Boolean(provider?.seller_profile_complete);
@@ -80,9 +83,11 @@ export default function EarningsPage() {
   // cannot open: its session request is refused until one is created.
   const stripeAccount = Boolean(provider?.stripe_connected) || provider?.status === "active";
 
-  const load = useCallback(async () => {
+  // The skeleton is for a first visit and the Refresh button: arriving again,
+  // or reloading after a change, keeps the figures on screen while they refresh.
+  const load = useCallback(async (opts?: { refresh?: boolean }) => {
     if (!providerId && !customerId) return;
-    setLoading(true);
+    if (opts?.refresh) setLoading(true);
     try {
       // Try providerId first, fall back to customerId for provider lookup
       // (registerProvider uses customerId as provider_id when no providerId exists)
@@ -119,7 +124,7 @@ export default function EarningsPage() {
     } finally {
       setLoading(false);
     }
-  }, [providerId, customerId]);
+  }, [providerId, customerId, setEarnings, setPayouts, setIntroFee, setProvider, setGst, setPlatformPayPal, setLoading]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -192,7 +197,7 @@ export default function EarningsPage() {
       }
     }, 2000);
     return () => clearInterval(interval);
-  }, [pollingStatus, providerId, customerId, load, refreshUser]);
+  }, [pollingStatus, providerId, customerId, load, refreshUser, setProvider]);
 
   const handleStripeDisconnect = async () => {
     setConfirmStripeDisconnect(false);
@@ -283,7 +288,7 @@ export default function EarningsPage() {
       {/* Header */}
       <div className="flex items-center justify-between">
         <h1 className="text-2xl font-bold">{t("dash.earnings.title")}</h1>
-        <Button variant="outline" size="sm" onClick={load}>
+        <Button variant="outline" size="sm" onClick={() => void load({ refresh: true })}>
           <RefreshCw className="h-3.5 w-3.5" /> {t("common.refresh")}
         </Button>
       </div>

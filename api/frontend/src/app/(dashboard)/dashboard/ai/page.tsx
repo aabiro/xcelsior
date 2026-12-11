@@ -217,7 +217,9 @@ export default function AiAssistantPage() {
         onClose={dismissOnboarding}
         onComplete={() => inputRef.current?.focus()}
       />
-      <AnimatePresence mode="wait">
+      {/* initial={false}: arriving at the page paints it at once. The crossfade
+          is kept for moving the chat between this page and the side panel. */}
+      <AnimatePresence mode="wait" initial={false}>
       {panelActive ? (
         <motion.div
           key="panel-active-placeholder"
