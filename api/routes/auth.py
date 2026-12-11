@@ -4290,20 +4290,44 @@ def api_auth_delete_avatar(request: Request):
     return {"ok": True}
 
 
+def _oauth_refresh_record(refresh_token: str) -> dict | None:
+    from db import OAuthStore
+    from oauth_service import hash_token
+
+    if not refresh_token:
+        return None
+    return OAuthStore.get_refresh_token(hash_token(refresh_token))
+
+
+def _refresh_record_is_interactive(record: dict) -> bool:
+    """Only the first-party browser session may be renewed here.
+
+    A connector's refresh token is a delegation. Renewing it on this route
+    minted an unscoped session. The token endpoint still rotates it.
+    """
+    return (
+        str(record.get("session_type") or "") == "browser"
+        and str(record.get("client_id") or "") == "xcelsior-web"
+    )
+
+
 @router.post("/api/auth/refresh", tags=["Auth"], deprecated=True)
 def api_auth_refresh(request: Request):
     """Refresh an existing session token.
 
     Returns a new token with a fresh 30-day expiry.
     """
+    from routes._deps import _person_is_present
+
     user = _get_current_user(request)
-    if user and user.get("auth_type") == "api_key":
+    if user and not _person_is_present(user):
         raise HTTPException(403, "Interactive session authentication required")
-    if user and user.get("auth_type") == "client_credentials":
-        raise HTTPException(403, "Interactive user authentication required")
 
     refresh_token = _current_refresh_token(request, user)
-    if refresh_token:
+    record = _oauth_refresh_record(refresh_token)
+    if record is not None:
+        if not _refresh_record_is_interactive(record):
+            raise HTTPException(403, "Interactive session authentication required")
         try:
             token_bundle = rotate_refresh_token(refresh_token, request)
         except OAuthGrantError as exc:
