@@ -271,6 +271,13 @@ PUBLIC_PATH_PREFIXES = (
 AGENT_RATE_LIMIT_EXEMPT_PREFIXES = ("/host", "/agent/")
 
 
+def path_is_agent_rate_limit_exempt(path: str) -> bool:
+    """Worker heartbeats are exempt. ``/host`` must not also exempt ``/hosts``."""
+    if path == "/host" or path.startswith("/host/"):
+        return True
+    return path.startswith("/agent/")
+
+
 # ── SSE Infrastructure ───────────────────────────────────────────────
 
 _sse_subscribers: list[asyncio.Queue] = []
