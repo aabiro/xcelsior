@@ -15,7 +15,7 @@ const api = vi.hoisted(() => ({
     registerHost: vi.fn(), reportVersions: vi.fn(), reportBenchmark: vi.fn(),
 }));
 const machine = vi.hoisted(() => ({
-    detectGpuFull: vi.fn(), checkVersions: vi.fn(), setupNetworking: vi.fn(),
+    detectGpuFull: vi.fn(), detectHostGpus: vi.fn(), checkVersions: vi.fn(), setupNetworking: vi.fn(),
     runComputeBenchmark: vi.fn(), runNetworkBenchmark: vi.fn(), installWorkerAgent: vi.fn(),
 }));
 const docker = vi.hoisted(() => ({ checkDocker: vi.fn() }));
@@ -104,6 +104,9 @@ beforeEach(() => {
     api.reportBenchmark.mockReset().mockResolvedValue({ ok: true, xcu: 850 });
     docker.checkDocker.mockReset().mockResolvedValue([{ name: "Docker", ok: true, detail: "24.0.7" }]);
     machine.detectGpuFull.mockReset().mockResolvedValue(gpu);
+    machine.detectHostGpus.mockReset().mockResolvedValue([
+        { index: 0, uuid: gpu.uuid, name: "NVIDIA GeForce RTX 4090", total_vram_gb: 24 },
+    ]);
     machine.checkVersions.mockReset().mockResolvedValue(versions);
     machine.setupNetworking.mockReset().mockResolvedValue({ method: "headscale", ip: "100.64.0.9", detail: "Mesh connected" });
     machine.runComputeBenchmark.mockReset().mockResolvedValue(bench);
@@ -156,6 +159,46 @@ describe("provider journey through the flow controller", () => {
             expect(visited).not.toContain("launch-instance");
         }
     });
+
+    it("on a one-GPU machine asks nothing about GPUs and leaves the worker offering every GPU", async () => {
+        render(<Probe />);
+        await settle();
+        const visited = await drive({ "spot-enabled": "no", "want-launch": "no" }, "done");
+        expect(visited).not.toContain("host-gpu");
+        expect(visited).not.toContain("host-gpu-also");
+        expect(machine.installWorkerAgent.mock.calls[0][6]).toEqual([]);
+    });
+
+    it.each([["no", ["GPU-3060"]], ["yes", ["GPU-4090", "GPU-3060"]]])(
+        "on a two-GPU machine benchmarks and registers the GPU picked, and rents out the other only on yes (%s)",
+        async (also, offered) => {
+            machine.detectHostGpus.mockResolvedValue([
+                { index: 0, uuid: "GPU-4090", name: "NVIDIA GeForce RTX 4090", total_vram_gb: 24 },
+                { index: 1, uuid: "GPU-3060", name: "NVIDIA GeForce RTX 3060", total_vram_gb: 12 },
+            ]);
+            const rtx3060 = { ...gpu, gpu_model: "RTX 3060", total_vram_gb: 12, uuid: "GPU-3060" };
+            machine.detectGpuFull.mockImplementation(async (uuid?: string) => (uuid === "GPU-3060" ? rtx3060 : gpu));
+            // The benchmark measures the GPU it was given.
+            machine.runComputeBenchmark.mockImplementation(async (_phase: unknown, uuid?: string) => (
+                uuid === "GPU-3060" ? { ...bench, gpu_model: "RTX 3060", total_vram_gb: 12, tflops: 26 } : bench
+            ));
+            api.getPlatformRate.mockResolvedValue({
+                gpu_model: "RTX 3060", vram_gb: 12, rate_per_hour: 0.12, standard_variant: true,
+            });
+            render(<Probe />);
+            await settle();
+            const visited = await drive(
+                { "host-gpu": "GPU-3060", "host-gpu-also": also, "spot-enabled": "no", "want-launch": "no" },
+                "done",
+            );
+            expect(visited.indexOf("host-gpu")).toBe(visited.indexOf("gpu-detect") + 1);
+            expect(visited.indexOf("host-gpu-also")).toBeLessThan(visited.indexOf("worker-install"));
+            expect(flow.hostGpuSelectOptions.map((o) => o.value)).toEqual(["GPU-4090", "GPU-3060"]);
+            expect(machine.runComputeBenchmark.mock.calls[0][1]).toBe("GPU-3060");
+            expect(api.registerHost.mock.calls[0][2].gpu_model).toBe("RTX 3060");
+            expect(machine.installWorkerAgent.mock.calls[0][6]).toEqual(offered);
+        },
+    );
 
     it("registers the set rate for the GPU: a host picks no price", async () => {
         render(<Probe />);
