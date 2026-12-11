@@ -1158,15 +1158,40 @@ class BillingEngine:
         """
         with self._conn() as conn:
             row = conn.execute(
-                "SELECT * FROM usage_meters WHERE job_id = %s",
+                """SELECT MIN(owner) AS owner,
+                          COALESCE(SUM(total_cost_micros), 0) AS total_cost_micros,
+                          COUNT(*) AS n
+                     FROM usage_meters WHERE job_id = %s""",
+                (job_id,),
+            ).fetchone()
+            charged = conn.execute(
+                """SELECT COALESCE(SUM(-amount_micros), 0) AS charged_micros
+                     FROM wallet_transactions
+                    WHERE job_id = %s AND tx_type = 'charge' AND amount_micros < 0""",
+                (job_id,),
+            ).fetchone()
+            already = conn.execute(
+                """SELECT COALESCE(SUM(amount_micros), 0) AS refunded_micros
+                     FROM wallet_transactions
+                    WHERE job_id = %s AND tx_type = 'refund' AND amount_micros > 0""",
                 (job_id,),
             ).fetchone()
 
-        if not row:
+        if not row or not row["n"]:
             return {"refund": False, "reason": "No usage record found"}
 
-        # SELECT * no longer yields a float twin; derive from the integer.
-        cost = micros_to_cad(row["total_cost_micros"] or 0)
+        meter_micros = int(row["total_cost_micros"] or 0)
+        charged_micros = int(charged["charged_micros"] or 0) if charged else 0
+        refunded_micros = int(already["refunded_micros"] or 0) if already else 0
+        # A job is the sum of its attempts. When the wallet was actually
+        # charged, the refund cannot exceed that charge minus what was
+        # already returned. A meter with no charge row still refunds the meter.
+        if charged_micros:
+            room = max(0, charged_micros - refunded_micros)
+            basis_micros = min(meter_micros, room)
+        else:
+            basis_micros = meter_micros
+        cost = micros_to_cad(basis_micros)
 
         # Classify failure type and determine refund
         if exit_code == 137:
