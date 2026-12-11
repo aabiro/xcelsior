@@ -3186,6 +3186,26 @@ def oauth_providers():
 
 
 @router.post("/api/auth/oauth/{provider}", tags=["Auth"])
+def _social_email_is_verified(provider: str, profile: dict) -> bool | None:
+    """Whether the provider asserted that the address belongs to this person.
+
+    True and False are assertions. None means the provider sent no claim.
+    Google's userinfo includes ``email_verified``. Hugging Face's OIDC userinfo
+    includes the same claim. Facebook's Graph user node (id, name, email) does
+    not. GitHub is handled earlier: the address used is a verified primary, or
+    the one the profile already returned.
+    """
+    if provider == "google":
+        return bool(profile.get("email_verified"))
+    if provider == "huggingface":
+        if "email_verified" not in profile:
+            return None
+        return bool(profile.get("email_verified"))
+    if provider == "facebook":
+        return None
+    return True
+
+
 def api_auth_oauth_initiate(provider: str, body: SocialOAuthInitBody | None = None):
     """Initiate OAuth flow — returns the provider's authorization URL.
 
@@ -3359,6 +3379,12 @@ def api_auth_oauth_callback(provider: str, request: Request):
     if not email:
         return RedirectResponse("/dashboard?error=oauth_no_email")
 
+    # Google sends email_verified. Hugging Face's userinfo sends it when the
+    # address is confirmed. Facebook's user node does not send it at all, so a
+    # missing flag is not a verification. An unverified address must not be
+    # attached to an account that already exists.
+    email_is_verified = _social_email_is_verified(provider, profile)
+
     # Find or create user
     user = UserStore.get_user(email)
 
@@ -3381,9 +3407,15 @@ def api_auth_oauth_callback(provider: str, request: Request):
             "oauth_subject": facebook_subject,
             "created_at": time.time(),
         }
+        if email_is_verified is False:
+            return RedirectResponse("/dashboard?error=oauth_email_unverified")
         UserStore.create_user(user)
-        # OAuth users are auto-verified (provider verified their email)
-        verified: dict[str, Any] = {"email_verified": 1}
+        # Record verification only when the provider asserted it. A missing
+        # flag (Facebook) creates the account and does not mark the address
+        # verified, so it cannot be used to take over a password account.
+        verified: dict[str, Any] = {}
+        if email_is_verified is True:
+            verified["email_verified"] = 1
         if facebook_subject:
             verified["oauth_subject"] = facebook_subject
         if provider_login:
@@ -3393,15 +3425,18 @@ def api_auth_oauth_callback(provider: str, request: Request):
         # Update name if it was empty
         if not user.get("name") and name:
             user["name"] = name
-        # Always update oauth_provider on login so we track the most recent.
-        #
-        # `email_verified` is set here for the same reason the new-account branch
-        # sets it: the provider just verified this address. Without it an account
-        # that registered by password and never verified stays at 0 forever —
-        # refused on the password door with "please verify your email" while
-        # signing in fine through this one. The flag was not a stale cache of a
-        # fact; it was a fact the system had just been told and discarded.
-        updates: dict[str, Any] = {"oauth_provider": provider, "email_verified": 1}
+        # An address the provider did not verify must not sign in to, or be
+        # linked onto, an account that already exists. A provider that sends
+        # no flag (Facebook) may return a person to the account it created.
+        same_provider = str(user.get("oauth_provider") or "") == provider
+        if email_is_verified is not True and not (email_is_verified is None and same_provider):
+            return RedirectResponse("/dashboard?error=oauth_email_unverified")
+        # `email_verified` is set when the provider asserted it. Without that
+        # assertion an account that registered by password stays unverified,
+        # and this sign-in does not flip the flag.
+        updates: dict[str, Any] = {"oauth_provider": provider}
+        if email_is_verified is True:
+            updates["email_verified"] = 1
         if facebook_subject:
             updates["oauth_subject"] = facebook_subject
         prefs = _parse_user_preferences(user)
