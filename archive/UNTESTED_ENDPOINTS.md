@@ -1,8 +1,8 @@
 # Untested endpoints — coverage-gap worklist
 
-_Regenerated 2026-12-10 by `scripts/regenerate_untested_endpoints.py`: a route/CLI command counts as covered when **either** its path (prefix before `{…}`) **or** its handler function name appears anywhere under `tests/`._ CLI commands require a `test_cmd_*` smoke test in `tests/test_cli*.py`._
+_Regenerated 2026-12-11 by `scripts/regenerate_untested_endpoints.py`: a route/CLI command counts as covered when **either** its path (prefix before `{…}`) **or** its handler function name appears anywhere under `tests/`._ CLI commands require a `test_cmd_*` smoke test in `tests/test_cli*.py`._
 
-**19 of 660 routes (2%)** and **0 of 46 CLI commands** (0%) have no test signal.
+**8 of 664 routes (1%)** and **0 of 46 CLI commands** (0%) have no test signal.
 
 Workflow per item: write a `TestClient` (or CLI) test → if it works, tick the box; if it 500s/throws, fix-or-delete then tick. Caveat: a few may be exercised transitively; confirm with the test.
 
@@ -14,7 +14,7 @@ Workflow per item: write a `TestClient` (or CLI) test → if it works, tick the 
 
 > Re-measure with `scripts/measure_route_execution.py` after a coverage run. Prefer it to the count above whenever the two are used to decide whether something is covered.
 
-## Routes (19 untested)
+## Routes (8 untested)
 
 ### `routes/action_plans.py` (0 untested)
 - [x] `POST /api/v1/launch-plans` — `api_create_launch_plan`
@@ -35,7 +35,7 @@ Workflow per item: write a `TestClient` (or CLI) test → if it works, tick the 
 - [x] `PUT /api/v1/spend-envelopes/{client_id}` — `api_put_spend_envelope`
 - [x] `DELETE /api/v1/spend-envelopes/{client_id}` — `api_delete_spend_envelope`
 
-### `routes/admin.py` (3 untested)
+### `routes/admin.py` (2 untested)
 - [x] `GET /api/admin/activity` — `api_admin_activity`  ✓ test_admin_endpoints_coverage.py
 - [x] `GET /api/admin/agent-tokens/coverage` — `api_admin_agent_token_coverage`
 - [x] `POST /api/admin/agent/rollout` — `api_admin_agent_rollout`  ✓ test_admin_endpoints_coverage.py
@@ -57,7 +57,7 @@ Workflow per item: write a `TestClient` (or CLI) test → if it works, tick the 
 - [x] `POST /api/admin/reconciler/findings/{finding_id}/write-off` — `api_admin_reconciler_write_off`
 - [x] `POST /api/admin/reconciler/reconcile-host/{host_id}` — `api_admin_reconcile_host`  ✓ test_admin_endpoints_coverage.py
 - [x] `GET /api/admin/revenue` — `api_admin_revenue`  ✓ test_admin_endpoints_coverage.py
-- [ ] `GET /api/admin/security/mining` — `api_admin_mining_episodes`
+- [x] `GET /api/admin/security/mining` — `api_admin_mining_episodes`
 - [ ] `POST /api/admin/security/mining/{job_id}/decision` — `api_admin_mining_decision`
 - [x] `GET /api/admin/stats` — `api_admin_stats`
 - [x] `GET /api/admin/teams` — `api_admin_teams`  ✓ test_admin_endpoints_coverage.py
@@ -116,7 +116,7 @@ Workflow per item: write a `TestClient` (or CLI) test → if it works, tick the 
 - [x] `GET /api/artifacts/{job_id}` — `api_list_artifacts`  ✓ test_artifacts_endpoints_coverage.py
 - [x] `GET /api/artifacts/{job_id}/expiry` — `api_artifact_expiry`  ✓ test_artifacts_endpoints_coverage.py
 
-### `routes/auth.py` (1 untested)
+### `routes/auth.py` (0 untested)
 - [x] `GET /.well-known/jwks.json` — `oauth_jwks_document`  ✓ test_untested_endpoints_coverage.py
 - [x] `GET /.well-known/oauth-authorization-server` — `oauth_authorization_server_metadata`
 - [x] `GET /api/agent-keys` — `api_list_agent_keys`  ✓ test_untested_endpoints_coverage.py
@@ -184,7 +184,7 @@ Workflow per item: write a `TestClient` (or CLI) test → if it works, tick the 
 - [x] `POST /oauth/authorize` — `oauth_authorize_decision`
 - [x] `POST /oauth/device/authorize` — `oauth_device_authorize`  ✓ test_auth_endpoints_coverage.py
 - [x] `POST /oauth/register` — `oauth_dynamic_client_registration`
-- [ ] `POST /oauth/revoke` — `oauth_revoke`
+- [x] `POST /oauth/revoke` — `oauth_revoke`
 - [x] `POST /oauth/token` — `oauth_token`  ✓ test_hosts_endpoints_coverage.py
 
 ### `routes/autoscale.py` (0 untested)
@@ -375,7 +375,7 @@ Workflow per item: write a `TestClient` (or CLI) test → if it works, tick the 
 ### `routes/hosts.py` (0 untested)
 - [x] `POST /api/hosts/register` — `api_register_host_web`  ✓ test_hosts_endpoints_coverage.py
 - [x] `GET /api/hosts/{host_id}` — `api_get_host`  ✓ test_hosts_endpoints_coverage.py
-- [x] `DELETE /api/hosts/{host_id}` — `api_list_compute_scores`  ✓ test_hosts_endpoints_coverage.py
+- [x] `DELETE /api/hosts/{host_id}` — `api_check_hosts`  ✓ test_hosts_endpoints_coverage.py
 - [x] `PATCH /api/hosts/{host_id}/availability` — `api_update_host_availability`  ✓ test_hosts_endpoints_coverage.py
 - [x] `POST /api/hosts/{host_id}/drain` — `machine_credential_may_not_delete`  ✓ test_hosts_endpoints_coverage.py
 - [x] `POST /api/hosts/{host_id}/enrollment` — `api_undrain_host`  ✓ test_hosts_endpoints_coverage.py
@@ -383,17 +383,19 @@ Workflow per item: write a `TestClient` (or CLI) test → if it works, tick the 
 - [x] `GET /api/hosts/{host_id}/maintenance` — `api_enroll_host`  ✓ test_hosts_endpoints_coverage.py
 - [x] `GET /api/hosts/{host_id}/spot-preview` — `api_host_spot_preview`  ✓ test_hosts_endpoints_coverage.py
 - [x] `PATCH /api/hosts/{host_id}/spot-settings` — `api_update_host_spot_settings`  ✓ test_hosts_endpoints_coverage.py
-- [x] `POST /api/hosts/{host_id}/undrain` — `api_check_hosts`  ✓ test_hosts_endpoints_coverage.py
+- [x] `POST /api/hosts/{host_id}/undrain` — `_brief`  ✓ test_hosts_endpoints_coverage.py
 - [x] `GET /api/locations` — `api_location_catalog`  ✓ test_hosts_endpoints_coverage.py
 - [x] `POST /api/locations/check` — `api_address_check`  ✓ test_hosts_endpoints_coverage.py
 - [x] `POST /api/locations/resolve` — `api_address_resolve`  ✓ test_hosts_endpoints_coverage.py
 - [x] `POST /api/locations/search` — `api_address_search`  ✓ test_hosts_endpoints_coverage.py
 - [x] `PUT /host` — `api_register_host`  ✓ test_hosts_endpoints_coverage.py
 - [x] `GET /host/{host_id}` — `api_list_hosts`  ✓ test_hosts_endpoints_coverage.py
-- [x] `POST /host/{host_id}/drain` — `api_remove_host`  ✓ test_hosts_endpoints_coverage.py
+- [x] `DELETE /host/{host_id}` — `api_get_compute_score`  ✓ test_hosts_endpoints_coverage.py
+- [x] `POST /host/{host_id}/drain` — `_active_host_work`  ✓ test_hosts_endpoints_coverage.py
 - [x] `GET /host/{host_id}/maintenance` — `api_drain_host`  ✓ test_hosts_endpoints_coverage.py
-- [x] `POST /host/{host_id}/undrain` — `api_get_compute_score`  ✓ test_hosts_endpoints_coverage.py
+- [x] `POST /host/{host_id}/undrain` — `api_remove_host`  ✓ test_hosts_endpoints_coverage.py
 - [x] `GET /hosts` — `api_host_maintenance`  ✓ test_hosts_endpoints_coverage.py
+- [x] `POST /hosts/check` — `api_list_compute_scores`  ✓ test_hosts_endpoints_coverage.py
 
 ### `routes/inference.py` (0 untested)
 - [x] `POST /api/inference` — `api_inference_submit`
@@ -508,10 +510,10 @@ Workflow per item: write a `TestClient` (or CLI) test → if it works, tick the 
 - [x] `DELETE /api/notifications/{notification_id}` — `api_delete_notification`  ✓ test_notifications_endpoints_coverage.py
 - [x] `POST /api/notifications/{notification_id}/read` — `api_mark_notification_read`  ✓ test_notifications_endpoints_coverage.py
 
-### `routes/payouts.py` (7 untested)
+### `routes/payouts.py` (6 untested)
 - [ ] `GET /api/admin/held-earnings` — `api_admin_held_earnings`
 - [ ] `POST /api/admin/held-earnings/{job_id}/{decision}` — `api_admin_resolve_held`
-- [ ] `POST /api/admin/providers/{provider_id}/deductions` — `api_admin_add_deduction`
+- [x] `POST /api/admin/providers/{provider_id}/deductions` — `api_admin_add_deduction`
 - [ ] `PUT /api/admin/providers/{provider_id}/payout-minimum` — `api_admin_payout_minimum`
 - [ ] `GET /api/admin/withdrawals` — `api_admin_withdrawals`
 - [ ] `POST /api/admin/withdrawals/{withdrawal_id}/approve` — `api_admin_approve_withdrawal`
@@ -612,10 +614,12 @@ Workflow per item: write a `TestClient` (or CLI) test → if it works, tick the 
 - [x] `POST /api/v1/serverless/endpoint-plans/{plan_id}/execute` — `api_v1_execute_serverless_endpoint_plan`
 - [x] `POST /api/v1/serverless/job-plans` — `api_prepare_serverless_job`
 - [x] `POST /api/v1/serverless/job-plans/{plan_id}/execute` — `api_execute_serverless_job`
-- [x] `GET /api/v2/inference/endpoints` — `api_inference_compat_get_endpoint`  ✓ test_untested_endpoints_coverage.py
-- [x] `POST /api/v2/inference/endpoints` — `api_inference_compat_delete_endpoint`  ✓ test_untested_endpoints_coverage.py
-- [x] `GET /api/v2/inference/endpoints/{endpoint_id}` — `api_inference_compat_endpoint_health`
-- [x] `DELETE /api/v2/inference/endpoints/{endpoint_id}` — `api_inference_compat_endpoint_usage`
+- [x] `GET /api/v2/inference/endpoints` — `api_inference_compat_list_endpoints`  ✓ test_untested_endpoints_coverage.py
+- [x] `POST /api/v2/inference/endpoints` — `api_inference_compat_create_endpoint`  ✓ test_untested_endpoints_coverage.py
+- [x] `GET /api/v2/inference/endpoints/{endpoint_id}` — `api_inference_compat_get_endpoint`
+- [x] `DELETE /api/v2/inference/endpoints/{endpoint_id}` — `api_inference_compat_delete_endpoint`
+- [x] `GET /api/v2/inference/endpoints/{endpoint_id}/health` — `api_inference_compat_endpoint_health`
+- [x] `GET /api/v2/inference/endpoints/{endpoint_id}/usage` — `api_inference_compat_endpoint_usage`
 - [x] `GET /api/v2/serverless/batches/{batch_id}` — `api_serverless_get_batch`  ✓ test_untested_endpoints_coverage.py
 - [x] `GET /api/v2/serverless/enabled` — `api_serverless_enabled`
 - [x] `POST /api/v2/serverless/endpoints` — `api_serverless_create_endpoint`
@@ -640,23 +644,23 @@ Workflow per item: write a `TestClient` (or CLI) test → if it works, tick the 
 - [x] `GET /api/v2/serverless/endpoints/{endpoint_id}/workers` — `api_serverless_list_workers`
 - [x] `POST /api/v2/serverless/github/resolve` — `api_serverless_github_resolve`  ✓ test_untested_endpoints_coverage.py
 - [x] `GET /api/v2/serverless/preset-token-pricing` — `api_preset_token_pricing`  ✓ test_untested_endpoints_coverage.py
-- [x] `POST /api/v2/serverless/workers/{worker_id}/exited` — `api_serverless_worker_get_job`
-- [x] `POST /api/v2/serverless/workers/{worker_id}/heartbeat` — `api_serverless_worker_claim_job`
-- [x] `POST /api/v2/serverless/workers/{worker_id}/jobs/claim` — `api_serverless_worker_complete_job`
-- [x] `GET /api/v2/serverless/workers/{worker_id}/jobs/{job_id}` — `api_serverless_worker_job_event`
-- [x] `POST /api/v2/serverless/workers/{worker_id}/jobs/{job_id}/complete` — `api_inference_compat_list_endpoints`
-- [x] `POST /api/v2/serverless/workers/{worker_id}/jobs/{job_id}/events` — `api_inference_compat_create_endpoint`
-- [x] `POST /api/v2/serverless/workers/{worker_id}/ready` — `api_serverless_worker_exited`
+- [x] `POST /api/v2/serverless/workers/{worker_id}/exited` — `api_serverless_worker_exited`
+- [x] `POST /api/v2/serverless/workers/{worker_id}/heartbeat` — `api_serverless_worker_heartbeat`
+- [x] `POST /api/v2/serverless/workers/{worker_id}/jobs/claim` — `api_serverless_worker_claim_job`
+- [x] `GET /api/v2/serverless/workers/{worker_id}/jobs/{job_id}` — `api_serverless_worker_get_job`
+- [x] `POST /api/v2/serverless/workers/{worker_id}/jobs/{job_id}/complete` — `api_serverless_worker_complete_job`
+- [x] `POST /api/v2/serverless/workers/{worker_id}/jobs/{job_id}/events` — `api_serverless_worker_job_event`
+- [x] `POST /api/v2/serverless/workers/{worker_id}/ready` — `api_serverless_worker_ready`
 - [x] `POST /v1/serverless/{endpoint_id}/cancel/{job_id}` — `_stream`  ✓ test_chat_endpoints_coverage.py
-- [x] `POST /v1/serverless/{endpoint_id}/openai/v1/chat/completions` — `api_serverless_openai_models`
-- [x] `POST /v1/serverless/{endpoint_id}/openai/v1/embeddings` — `_require_worker_callback`
-- [x] `GET /v1/serverless/{endpoint_id}/openai/v1/models` — `api_serverless_worker_ready`
+- [x] `POST /v1/serverless/{endpoint_id}/openai/v1/chat/completions` — `_next_line`
+- [x] `POST /v1/serverless/{endpoint_id}/openai/v1/embeddings` — `api_serverless_openai_embeddings`
+- [x] `GET /v1/serverless/{endpoint_id}/openai/v1/models` — `api_serverless_openai_models`
 - [x] `POST /v1/serverless/{endpoint_id}/run` — `api_serverless_run`
 - [x] `POST /v1/serverless/{endpoint_id}/runsync` — `api_serverless_job_status`
 - [x] `GET /v1/serverless/{endpoint_id}/status/{job_id}` — `_on_disconnect`
 - [x] `GET /v1/serverless/{endpoint_id}/stream/{job_id}` — `api_serverless_cancel_job`
-- [x] `POST /v1/serverless/{endpoint_id}/{endpoint_slug}/cancel/{job_id}` — `api_serverless_openai_embeddings`
-- [x] `GET /v1/serverless/{endpoint_id}/{endpoint_slug}/openai/v1/models` — `api_serverless_worker_heartbeat`
+- [x] `POST /v1/serverless/{endpoint_id}/{endpoint_slug}/cancel/{job_id}` — `_lines_until_disconnect`
+- [x] `GET /v1/serverless/{endpoint_id}/{endpoint_slug}/openai/v1/models` — `_require_worker_callback`
 - [x] `POST /v1/serverless/{endpoint_id}/{endpoint_slug}/run` — `api_serverless_runsync`
 - [x] `POST /v1/serverless/{endpoint_id}/{endpoint_slug}/runsync` — `api_serverless_job_stream`
 - [x] `GET /v1/serverless/{endpoint_id}/{endpoint_slug}/status/{job_id}` — `_gen`  ✓ test_billing_endpoints_coverage.py
@@ -744,15 +748,15 @@ Workflow per item: write a `TestClient` (or CLI) test → if it works, tick the 
 - [x] `DELETE /api/v2/volumes/{volume_id}/snapshots/{snapshot_id}` — `api_volume_snapshot_delete`  ✓ test_volumes_endpoints_coverage.py
 - [x] `POST /api/v2/volumes/{volume_id}/snapshots/{snapshot_id}/restore` — `api_volume_snapshot_restore`  ✓ test_volumes_endpoints_coverage.py
 
-### `routes/wise.py` (8 untested)
-- [ ] `GET /api/admin/wise/payouts` — `api_admin_wise_payouts`
-- [ ] `POST /api/admin/wise/payouts/batch` — `api_admin_wise_batch`
-- [ ] `POST /api/admin/wise/payouts/{payout_id}/approve` — `api_admin_wise_approve`
-- [ ] `POST /api/admin/wise/payouts/{payout_id}/reject` — `api_admin_wise_reject`
-- [ ] `POST /api/admin/wise/payouts/{payout_id}/release` — `api_admin_wise_release`
-- [ ] `POST /api/admin/wise/payouts/{payout_id}/sync` — `api_admin_wise_sync`
-- [ ] `POST /api/admin/wise/providers/{provider_id}/recipient` — `api_admin_wise_link_recipient`
-- [ ] `GET /api/admin/wise/status` — `api_admin_wise_status`
+### `routes/wise.py` (0 untested)
+- [x] `GET /api/admin/wise/payouts` — `api_admin_wise_payouts`
+- [x] `POST /api/admin/wise/payouts/batch` — `api_admin_wise_batch`
+- [x] `POST /api/admin/wise/payouts/{payout_id}/approve` — `api_admin_wise_approve`
+- [x] `POST /api/admin/wise/payouts/{payout_id}/reject` — `api_admin_wise_reject`
+- [x] `POST /api/admin/wise/payouts/{payout_id}/release` — `api_admin_wise_release`
+- [x] `POST /api/admin/wise/payouts/{payout_id}/sync` — `api_admin_wise_sync`
+- [x] `POST /api/admin/wise/providers/{provider_id}/recipient` — `api_admin_wise_link_recipient`
+- [x] `GET /api/admin/wise/status` — `api_admin_wise_status`
 - [x] `POST /api/billing/wise/webhook` — `api_wise_webhook`
 - [x] `GET /api/providers/{provider_id}/wise` — `api_provider_wise_status`  ✓ test_compliance_endpoints_coverage.py
 - [x] `POST /api/providers/{provider_id}/wise/disconnect` — `api_provider_wise_disconnect`  ✓ test_compliance_endpoints_coverage.py
