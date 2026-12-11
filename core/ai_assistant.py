@@ -40,8 +40,6 @@ from ai_assistant_config import (
     ERROR_BODY_PREVIEW_LEN,
     FEATURE_AI_ASSISTANT,
     FORBIDDEN_DOC_ROOTS,
-    KEY_PREVIEW_PREFIX_LEN,
-    KEY_PREVIEW_SUFFIX_LEN,
     MAX_DOCKER_IMAGE_LEN,
     MAX_GPU_COUNT,
     MAX_GPU_RECOMMENDATIONS,
@@ -1038,7 +1036,7 @@ def _tool_get_billing_summary(_args: dict, user: dict) -> dict:
     customer_id = _effective_billing_customer_id(user)
     engine = get_billing_engine()
     wallet = engine.get_wallet(customer_id)
-    balance_cents = wallet.get("balance_cents", 0) if wallet else 0
+    balance_micros = int((wallet or {}).get("balance_micros") or 0)
     # Recent usage from usage_meters — use _ai_db() for consistent connection handling
     try:
         with _ai_db() as conn:
@@ -1053,8 +1051,10 @@ def _tool_get_billing_summary(_args: dict, user: dict) -> dict:
     except Exception as e:
         log.error("Failed to fetch usage meters: %s", e)
         meters = []
+    from money import micros_to_cad
+
     return {
-        "balance_cad": round(balance_cents / 100.0, 2),
+        "balance_cad": micros_to_cad(balance_micros),
         "recent_usage": [dict(m) for m in meters],
     }
 
@@ -1555,7 +1555,9 @@ def _tool_create_api_key(args: dict, user: dict) -> dict:
     }
     UserStore.create_api_key(key_data)
     # Return masked preview only — the full key is shown once in the UI's key-creation dialog
-    preview = key_value[:KEY_PREVIEW_PREFIX_LEN] + "..." + key_value[-KEY_PREVIEW_SUFFIX_LEN:]
+    from db import api_key_preview
+
+    preview = api_key_preview(key_value)
     return {
         "key_preview": preview,
         "name": key_data["name"],
@@ -1702,20 +1704,14 @@ def _tool_list_checkpoints(args: dict, user: dict) -> dict:
 
 def _tool_list_api_keys(_args: dict, user: dict) -> dict:
     """List user's API keys (values redacted to preview format)."""
-    from db import UserStore
+    from db import UserStore, api_key_preview
 
     keys = UserStore.list_api_keys(user["email"])
     return {
         "api_keys": [
             {
                 "name": k.get("name", ""),
-                "preview": (
-                    k.get("key", "")[:KEY_PREVIEW_PREFIX_LEN]
-                    + "..."
-                    + k.get("key", "")[-KEY_PREVIEW_SUFFIX_LEN:]
-                    if k.get("key")
-                    else ""
-                ),
+                "preview": api_key_preview(k.get("key", "")),
                 "scope": k.get("scope", "full-access"),
                 "created_at": k.get("created_at", 0),
                 "last_used": k.get("last_used", 0),
@@ -1746,9 +1742,16 @@ def _tool_revoke_api_key(args: dict, user: dict) -> dict:
 # ── New comprehensive tool handlers ───────────────────────────────────
 
 
+def _billing_customer_id(user: dict) -> str:
+    """The customer the dashboard bills: the active workspace, or the person."""
+    from routes._deps import _effective_billing_customer_id
+
+    return _effective_billing_customer_id(user)
+
+
 def _tool_get_wallet_transactions(args: dict, user: dict) -> dict:
     """Get user's wallet transaction history."""
-    user_id = user.get("user_id", user.get("email", ""))
+    customer_id = _billing_customer_id(user)
     limit = min(int(args.get("limit") or 20), 100)
     tx_type = args.get("tx_type", "")
     try:
@@ -1758,14 +1761,14 @@ def _tool_get_wallet_transactions(args: dict, user: dict) -> dict:
                     "SELECT tx_id, tx_type, amount_micros / 1000000.0 AS amount_cad, balance_after_micros / 1000000.0 AS balance_after_cad, description, job_id, created_at "
                     "FROM wallet_transactions WHERE customer_id = %s AND tx_type = %s "
                     "ORDER BY created_at DESC LIMIT %s",
-                    (user_id, tx_type, limit),
+                    (customer_id, tx_type, limit),
                 ).fetchall()
             else:
                 rows = conn.execute(
                     "SELECT tx_id, tx_type, amount_micros / 1000000.0 AS amount_cad, balance_after_micros / 1000000.0 AS balance_after_cad, description, job_id, created_at "
                     "FROM wallet_transactions WHERE customer_id = %s "
                     "ORDER BY created_at DESC LIMIT %s",
-                    (user_id, limit),
+                    (customer_id, limit),
                 ).fetchall()
         return {"transactions": [dict(r) for r in rows], "count": len(rows)}
     except Exception as e:
@@ -1775,7 +1778,7 @@ def _tool_get_wallet_transactions(args: dict, user: dict) -> dict:
 
 def _tool_get_invoices(args: dict, user: dict) -> dict:
     """Get user's invoice history."""
-    user_id = user.get("user_id", user.get("email", ""))
+    customer_id = _billing_customer_id(user)
     limit = min(int(args.get("limit") or 10), 50)
     try:
         with _ai_db() as conn:
@@ -1786,7 +1789,7 @@ def _tool_get_invoices(args: dict, user: dict) -> dict:
                 "total_micros::double precision / 1000000.0 AS total_cad, "
                 "status, created_at "
                 "FROM invoices WHERE customer_id = %s ORDER BY created_at DESC LIMIT %s",
-                (user_id, limit),
+                (customer_id, limit),
             ).fetchall()
         return {"invoices": [dict(r) for r in rows], "count": len(rows)}
     except Exception as e:
@@ -2153,7 +2156,7 @@ def _tool_get_provider_info(_args: dict, user: dict) -> dict:
 
 def _tool_get_crypto_deposits(args: dict, user: dict) -> dict:
     """Get user's BTC/crypto deposit history."""
-    user_id = user.get("user_id", user.get("email", ""))
+    customer_id = _billing_customer_id(user)
     limit = min(int(args.get("limit") or 10), 50)
     try:
         with _ai_db() as conn:
@@ -2162,7 +2165,7 @@ def _tool_get_crypto_deposits(args: dict, user: dict) -> dict:
                 "amount_micros::double precision / 1000000.0 AS amount_cad, btc_cad_rate, "
                 "status, confirmations, txid, created_at, confirmed_at, credited_at "
                 "FROM crypto_deposits WHERE customer_id = %s ORDER BY created_at DESC LIMIT %s",
-                (user_id, limit),
+                (customer_id, limit),
             ).fetchall()
         return {"deposits": [dict(r) for r in rows], "count": len(rows)}
     except Exception as e:
@@ -2172,7 +2175,7 @@ def _tool_get_crypto_deposits(args: dict, user: dict) -> dict:
 
 def _tool_get_billing_cycles(args: dict, user: dict) -> dict:
     """Get detailed billing cycle records for the user's jobs."""
-    user_id = user.get("user_id", user.get("email", ""))
+    customer_id = _billing_customer_id(user)
     limit = min(int(args.get("limit") or 10), 50)
     job_id = args.get("job_id", "")
     try:
@@ -2184,7 +2187,7 @@ def _tool_get_billing_cycles(args: dict, user: dict) -> dict:
                     "amount_micros / 1000000.0 AS amount_cad, status, created_at "
                     "FROM billing_cycles WHERE customer_id = %s AND job_id = %s "
                     "ORDER BY created_at DESC LIMIT %s",
-                    (user_id, job_id, limit),
+                    (customer_id, job_id, limit),
                 ).fetchall()
             else:
                 rows = conn.execute(
@@ -2192,7 +2195,7 @@ def _tool_get_billing_cycles(args: dict, user: dict) -> dict:
                     "rate_per_hour, gpu_model, tier, "
                     "amount_micros / 1000000.0 AS amount_cad, status, created_at "
                     "FROM billing_cycles WHERE customer_id = %s ORDER BY created_at DESC LIMIT %s",
-                    (user_id, limit),
+                    (customer_id, limit),
                 ).fetchall()
         return {"billing_cycles": [dict(r) for r in rows], "count": len(rows)}
     except Exception as e:
