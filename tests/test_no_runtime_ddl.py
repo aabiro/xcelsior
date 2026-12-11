@@ -8,8 +8,10 @@ residual tables formerly created only by ensure now live in Alembic
 
 from __future__ import annotations
 
+import ast
 import inspect
 import re
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -142,6 +144,127 @@ def test_residual_tables_exist_via_alembic_not_ensure():
                 (table, column),
             ).fetchone()
             assert row is not None, f"missing {table}.{column} (migration 061)"
+
+
+# SQL that changes schema. A mention in a docstring does not count: the
+# keyword has to be the start of a statement inside a string.
+_DDL_STATEMENT = re.compile(
+    r"(?im)^\s*(CREATE|ALTER|DROP|TRUNCATE)\s+"
+    r"(TABLE|INDEX|SCHEMA|DATABASE|SEQUENCE|TYPE|VIEW|FUNCTION|TRIGGER|"
+    r"EXTENSION|POLICY|UNIQUE|COLUMN|MATERIALIZED)\b"
+)
+
+# Each entry is a file, or a file and the function that contains the SQL.
+# Anything else that still carries schema SQL fails the scan below.
+_RUNTIME_DDL_ALLOWLIST = {
+    "core/db.py:_ensure_sqlite_tables": (
+        "SQLite tables for the local scheduler backend and for tests. "
+        "Postgres schema comes from Alembic."
+    ),
+    "billing/bitcoin.py:_ensure_sqlite_tables": (
+        "SQLite shim so tests can exercise deposit rows. " "The Postgres tables belong to Alembic."
+    ),
+    "control_plane/audit_partitions.py": (
+        "This module creates and drops monthly audit partitions. That DDL is its job."
+    ),
+}
+
+
+def _statement_strings(node: ast.AST) -> list[tuple[int, str]]:
+    """String literals in ``node``, excluding docstrings, including f-string text."""
+    found: list[tuple[int, str]] = []
+
+    def visit(current: ast.AST) -> None:
+        docstring: ast.AST | None = None
+        if isinstance(current, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            body = current.body
+            if (
+                body
+                and isinstance(body[0], ast.Expr)
+                and isinstance(body[0].value, ast.Constant)
+                and isinstance(body[0].value.value, str)
+            ):
+                docstring = body[0]
+        for child in ast.iter_child_nodes(current):
+            if child is docstring:
+                continue
+            if isinstance(child, ast.Constant) and isinstance(child.value, str):
+                found.append((child.lineno, child.value))
+            elif isinstance(child, ast.JoinedStr):
+                parts = [
+                    part.value
+                    for part in child.values
+                    if isinstance(part, ast.Constant) and isinstance(part.value, str)
+                ]
+                if parts:
+                    found.append((child.lineno, "".join(parts)))
+            visit(child)
+
+    visit(node)
+    return found
+
+
+def _ddl_sites() -> list[str]:
+    """Tracked modules, outside migrations and tests, that still contain schema SQL."""
+    tracked = subprocess.check_output(["git", "ls-files", "*.py"], text=True).splitlines()
+    sites: list[str] = []
+    for rel in tracked:
+        if rel.startswith(("api/migrations/", "tests/")):
+            continue
+        path = PROJECT_ROOT / rel
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=rel)
+
+        def walk(node: ast.AST, qual: str) -> None:
+            here = qual
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                here = f"{qual}.{node.name}" if qual else node.name
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                for lineno, text in _statement_strings(node):
+                    # Nested functions report their own SQL when the walk reaches them.
+                    if any(
+                        isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef))
+                        for child in node.body
+                    ):
+                        # Still scan this function's own strings; nested ones are visited below.
+                        pass
+                    if _DDL_STATEMENT.search(text):
+                        # Ignore SQL that lives in a nested function: that function is visited on its own.
+                        nested = False
+                        for child in ast.walk(node):
+                            if child is node:
+                                continue
+                            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                                for inner_line, _inner in _statement_strings(child):
+                                    if inner_line == lineno:
+                                        nested = True
+                        if not nested:
+                            sites.append(f"{rel}:{here}")
+            for child in ast.iter_child_nodes(node):
+                if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                    walk(
+                        child,
+                        (
+                            here
+                            if isinstance(
+                                node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+                            )
+                            else qual
+                        ),
+                    )
+
+        walk(tree, "")
+    return sorted(set(sites))
+
+
+def test_application_code_does_not_create_schema_at_runtime():
+    """Schema SQL lives in Alembic, the SQLite test shims, or the partition keeper."""
+    unexpected = []
+    for site in _ddl_sites():
+        rel = site.split(":", 1)[0]
+        if site in _RUNTIME_DDL_ALLOWLIST or rel in _RUNTIME_DDL_ALLOWLIST:
+            continue
+        unexpected.append(site)
+    assert unexpected == []
 
 
 def test_pool_init_path_calls_seed_only_helper():
