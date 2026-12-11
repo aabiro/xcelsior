@@ -2,6 +2,35 @@
 // A row is pass or fail only after that fact was observed. Unmeasured rows
 // stay unresolved so a browser hint cannot pass GPU, Docker, or systemd.
 
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const DRIVER_REQUIREMENTS = "frontend/src/lib/host-setup-requirements.ts";
+
+/** The major exported by the frontend host-setup file. This package does not keep its own. */
+export function minNvidiaDriverMajor(): number {
+    const start = dirname(fileURLToPath(import.meta.url));
+    let dir = start;
+    for (let i = 0; i < 8; i++) {
+        for (const path of [join(dir, "api", DRIVER_REQUIREMENTS), join(dir, DRIVER_REQUIREMENTS)]) {
+            if (!existsSync(path)) continue;
+            const match = readFileSync(path, "utf8").match(/export const MIN_NVIDIA_DRIVER_MAJOR = (\d+)/);
+            if (!match) throw new Error("host-setup-requirements.ts no longer exports MIN_NVIDIA_DRIVER_MAJOR");
+            return Number(match[1]);
+        }
+        const parent = dirname(dir);
+        if (parent === dir) break;
+        dir = parent;
+    }
+    for (const path of [join(start, "nvidia-driver-major.json"), join(start, "..", "nvidia-driver-major.json")]) {
+        if (!existsSync(path)) continue;
+        const major = JSON.parse(readFileSync(path, "utf8")).major;
+        if (typeof major === "number") return major;
+    }
+    throw new Error("MIN_NVIDIA_DRIVER_MAJOR is not available");
+}
+
 export const HOST_FAIL_LINUX_DARWIN =
     "This machine is macOS (Darwin), so it cannot host an Xcelsior worker yet. Use a Linux host. WSL2 counts only when systemd is actually running (the systemctl command is available).";
 
@@ -27,7 +56,7 @@ export const HOST_FAIL_DOCKER_MISSING =
     "docker is not installed, so rented GPUs cannot start containers. Install Docker Engine, start it, and add your user to the docker group: https://docs.docker.com/engine/install/";
 
 export const HOST_FAIL_NVIDIA_SMI =
-    "nvidia-smi is not installed, so no NVIDIA driver was found. Install a supported NVIDIA driver (550 or newer), then run nvidia-smi once to confirm a GPU is listed: https://www.nvidia.com/Download/index.aspx";
+    `nvidia-smi is not installed, so no NVIDIA driver was found. Install a supported NVIDIA driver (${minNvidiaDriverMajor()} or newer), then run nvidia-smi once to confirm a GPU is listed: https://www.nvidia.com/Download/index.aspx`;
 
 export const HOST_FAIL_GPU =
     "nvidia-smi is installed but it did not list a usable NVIDIA GPU, so this machine cannot host yet. Seat a supported NVIDIA GPU, confirm the driver loaded (nvidia-smi prints a GPU name), and run the installer again.";
