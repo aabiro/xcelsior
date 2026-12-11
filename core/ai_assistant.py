@@ -1684,6 +1684,13 @@ def _tool_list_checkpoints(args: dict, user: dict) -> dict:
     job_id = args.get("job_id", "")
     if not job_id:
         return {"error": "Job ID is required."}
+    from routes._deps import _check_job_access
+    from fastapi import HTTPException
+
+    try:
+        _check_job_access(user, job_id)
+    except HTTPException:
+        return {"error": f"Job {job_id} not found."}
 
     # Checkpoints are stored in checkpoints/ckpt-{job_id}-{timestamp}/
     ckpt_dir = _os.path.join(_os.path.dirname(__file__), "checkpoints")

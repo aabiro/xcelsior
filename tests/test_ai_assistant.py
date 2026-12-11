@@ -1400,7 +1400,11 @@ class TestListVolumes:
 
 
 class TestListCheckpoints:
-    """Tests for _tool_list_checkpoints — reads filesystem."""
+    """Tests for _tool_list_checkpoints — reads filesystem for a job the caller can see."""
+
+    @pytest.fixture(autouse=True)
+    def _caller_can_read_the_job(self, monkeypatch):
+        monkeypatch.setattr("routes._deps._check_job_access", lambda *_args, **_kwargs: None)
 
     def test_no_job_id(self):
         result = _TOOL_HANDLERS["list_checkpoints"]({"job_id": ""}, _user())
