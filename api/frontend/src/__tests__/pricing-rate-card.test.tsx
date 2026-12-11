@@ -113,7 +113,7 @@ describe("host GPU picker", () => {
       ? card : { gpus: [], inventory: fleet });
   }
 
-  it("offers only live inventory, even when busy, using its measured memory", async () => {
+  it("lists a supported model that nobody hosts yet, and uses measured memory when a machine has it", async () => {
     const { GpuModelSelector } = await import("@/components/ui/gpu-model-selector");
     hostBackend();
     const selected = vi.fn();
@@ -123,19 +123,22 @@ describe("host GPU picker", () => {
     fireEvent.click(await screen.findByRole("option", { name: /RTX 3060/ }));
     expect(selected).toHaveBeenCalledWith({ model: "RTX 3060", vram_gb: 8 });
     fireEvent.focus(screen.getByRole("combobox"));
-    expect(screen.queryByRole("option", { name: /B200/ })).toBeNull();
+    expect(screen.getByRole("option", { name: /B200/ })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: /H100/ })).toBeInTheDocument();
     expect(screen.queryByRole("option", { name: /Mystery/ })).toBeNull();
     expect(mocks.apiFetch).toHaveBeenCalledWith("/api/pricing/reference");
     expect(mocks.apiFetch).toHaveBeenCalledWith("/api/v2/gpu/available");
   });
 
-  it("reports an empty fleet without listing priced models", async () => {
+  it("still lists published models when the fleet is empty", async () => {
     const { GpuModelSelector } = await import("@/components/ui/gpu-model-selector");
     hostBackend([]);
-    render(<GpuModelSelector value="" onChange={vi.fn()} />);
+    const selected = vi.fn();
+    render(<GpuModelSelector value="" onChange={selected} />);
     fireEvent.focus(screen.getByRole("combobox"));
-    expect(await screen.findByText("No GPUs are listed in the live inventory.")).toBeInTheDocument();
-    expect(screen.queryByRole("option")).toBeNull();
+    fireEvent.click(await screen.findByRole("option", { name: /H100/ }));
+    expect(selected).toHaveBeenCalledWith({ model: "H100", vram_gb: 80 });
+    expect(screen.queryByRole("option", { name: /Mystery/ })).toBeNull();
   });
 
   it("supports keyboard selection and gives each picker's options valid distinct IDs", async () => {
@@ -146,14 +149,14 @@ describe("host GPU picker", () => {
     const [first, second] = screen.getAllByRole("combobox");
     expect(first.getAttribute("aria-controls")).not.toBe(second.getAttribute("aria-controls"));
     fireEvent.focus(first);
-    const option = await screen.findByRole("option", { name: /RTX 3060/ });
+    const option = await screen.findByRole("option", { name: /B200/ });
     expect(first.getAttribute("aria-activedescendant")).toBe(option.id);
     expect(option.id).not.toMatch(/\s/);
     fireEvent.keyDown(first, { key: "Escape" });
     expect(first).toHaveAttribute("aria-expanded", "false");
     fireEvent.keyDown(first, { key: "ArrowDown" });
     fireEvent.keyDown(first, { key: "Enter" });
-    expect(selected).toHaveBeenCalledWith({ model: "RTX 3060", vram_gb: 8 });
+    expect(selected).toHaveBeenCalledWith({ model: "B200", vram_gb: 192 });
   });
 
   it("reports a failed load and retries", async () => {

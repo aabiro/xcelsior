@@ -16,9 +16,10 @@ interface GpuModel {
 type RateCard = { pricing?: Record<string, { vram_gb?: number; base_rate_cad?: number }> };
 
 /**
- * The rate card prices models; it does not prove anyone hosts them. Only
- * actual inventory supplies choices, including busy machines. The frontend
- * catalog only supplies a display label and group heading, never capacity.
+ * A host can register any model the rate card publishes, including one nobody
+ * hosts yet. Live inventory only supplies measured memory when a machine
+ * already has that card. The frontend catalog supplies a display label and
+ * group heading, never the list and never capacity.
  */
 function useInventoryModels() {
   const [models, setModels] = useState<GpuModel[] | null>(null);
@@ -32,11 +33,21 @@ function useInventoryModels() {
     ])
       .then(([inventory, card]) => {
         if (!active) return;
-        const rows = deployGpuOptions({ gpus: inventory.gpus ?? [], inventory: inventory.inventory })
-          .filter((gpu) => gpu.vramGb > 0 && (card.pricing?.[gpu.model]?.base_rate_cad ?? 0) > 0)
-          .map((gpu) => {
-            const known = getGpuModel(gpu.model);
-            return { value: gpu.model, label: known?.label ?? gpu.model, vram_gb: gpu.vramGb, category: known?.category ?? "Other" };
+        const measured = new Map(
+          deployGpuOptions({ gpus: inventory.gpus ?? [], inventory: inventory.inventory })
+            .filter((gpu) => gpu.vramGb > 0)
+            .map((gpu) => [gpu.model, gpu.vramGb]),
+        );
+        const rows = Object.entries(card.pricing ?? {})
+          .filter(([, rate]) => (rate.vram_gb ?? 0) > 0 && (rate.base_rate_cad ?? 0) > 0)
+          .map(([model, rate]) => {
+            const known = getGpuModel(model);
+            return {
+              value: model,
+              label: known?.label ?? model,
+              vram_gb: measured.get(model) ?? rate.vram_gb ?? 0,
+              category: known?.category ?? "Other",
+            };
           });
         setModels(rows);
         setFailed(false);
@@ -244,7 +255,7 @@ export function GpuModelSelector({
             <div className="px-3 py-2 text-sm text-text-muted" role="status">Loading GPUs&hellip;</div>
           ) : Object.keys(filtered).length === 0 ? (
             <div className="px-3 py-2 text-sm text-text-muted">
-              {search.trim() ? <>No GPUs match &ldquo;{search}&rdquo;</> : "No GPUs are listed in the live inventory."}
+              {search.trim() ? <>No GPUs match &ldquo;{search}&rdquo;</> : "No supported GPUs are published."}
             </div>
           ) : (
             Object.entries(filtered).map(([category, models]) => (
