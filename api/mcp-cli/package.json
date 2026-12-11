@@ -17,7 +17,7 @@
     "dist"
   ],
   "engines": {
-    "node": ">=18"
+    "node": "^20.20.0 || >=22.22.0"
   },
   "publishConfig": {
     "access": "public"
