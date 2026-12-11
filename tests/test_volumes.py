@@ -154,8 +154,10 @@ class TestVolumeEngineAttach:
         _call_idx = {"i": 0}
 
         vol_row = {"volume_id": "vol-abc", "status": vol_status, "owner_id": "user-1"}
+        job_row = {"owner_id": "user-1", "status": "running"}
         rows = [
             vol_row,  # SELECT ... FOR UPDATE
+            job_row,  # instance owner and status
             existing_att,  # existing attachment check
         ]
 

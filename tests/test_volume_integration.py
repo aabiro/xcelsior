@@ -251,6 +251,9 @@ class TestVolumeLifecycle:
                     ]
                     result.fetchall.return_value = found
 
+                elif "select owner_id, status from jobs" in sql_lower:
+                    result.fetchone.return_value = {"owner_id": "user-1", "status": "running"}
+
                 elif "select distinct j.host_id" in sql_lower and "volume_attachments" in sql_lower:
                     # get_volume_host_ids
                     vol_ids = params[0]

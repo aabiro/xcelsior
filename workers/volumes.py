@@ -37,6 +37,10 @@ MANAGED_VOLUME_HOST_DIR = "/mnt/xcelsior-volumes"
 DEFAULT_MOUNT_PATH = "/workspace"
 HOT_MOUNT_POLL_TIMEOUT_SEC = int(os.environ.get("XCELSIOR_HOT_MOUNT_TIMEOUT_SEC", "45"))
 NFS_SERVER = os.environ.get("XCELSIOR_NFS_SERVER", "")
+
+# A volume is mounted into a live container. `running` is the only status
+# that has one; queued, starting and stopped instances are refused.
+ATTACHABLE_INSTANCE_STATUSES = frozenset({"running"})
 # SSH target for provision/destroy (may differ from mount server when API colocates NFS).
 NFS_SSH_HOST = os.environ.get("XCELSIOR_NFS_SSH_HOST", "") or NFS_SERVER
 NFS_SSH_USER = os.environ.get("XCELSIOR_NFS_SSH_USER", "") or os.environ.get(
@@ -1581,6 +1585,10 @@ class VolumeEngine:
             if vol["status"] not in ("available", "attached"):
                 raise ValueError(f"Volume status '{vol['status']}' cannot be attached")
 
+            # Same rule as the route, so a caller that skips it cannot mount
+            # one customer's volume into another's instance.
+            self._require_instance_accepts_volume(conn, vol, instance_id)
+
             # Check not already attached to this instance
             existing = conn.execute(
                 """SELECT attachment_id FROM volume_attachments
@@ -1628,6 +1636,24 @@ class VolumeEngine:
             "mount_path": mount_path,
             "mode": mode,
         }
+
+    def _require_instance_accepts_volume(self, conn, vol: dict, instance_id: str) -> None:
+        """The instance must belong to the volume's owner and be running.
+
+        A missing instance and a foreign instance raise the same error so a
+        caller learns neither that the instance exists nor who owns it.
+        """
+        job = conn.execute(
+            "SELECT owner_id, status FROM jobs WHERE job_id = %s",
+            (instance_id,),
+        ).fetchone()
+        vol_owner = str(vol.get("owner_id") or "").strip()
+        job_owner = str((job or {}).get("owner_id") or "").strip()
+        if not job or not vol_owner or vol_owner != job_owner:
+            raise PermissionError("Not authorised to attach this volume to the instance")
+        status = str(job.get("status") or "")
+        if status not in ATTACHABLE_INSTANCE_STATUSES:
+            raise ValueError(f"Instance status '{status}' cannot take a volume")
 
     def _mount_on_host(self, volume_id: str, instance_id: str, mount_path: str, mode: str) -> bool:
         """Hot-attach: NFS-mount on GPU host and bind into the running container."""
