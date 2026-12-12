@@ -27,12 +27,14 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
 
-# Activate uv-managed .venv (preferred) or legacy venv/
-if [[ -z "${VIRTUAL_ENV:-}" ]]; then
-    if [[ -d ".venv" ]]; then
-        # shellcheck disable=SC1091
-        source .venv/bin/activate
-    elif [[ -d "venv" ]]; then
+# Activate the uv-managed .venv, even over a virtualenv the calling shell has
+# active: another project's venv runs the suite on the wrong packages. Without
+# a .venv, an active virtualenv is used, else legacy venv/.
+if [[ -d ".venv" ]]; then
+    # shellcheck disable=SC1091
+    source .venv/bin/activate
+elif [[ -z "${VIRTUAL_ENV:-}" ]]; then
+    if [[ -d "venv" ]]; then
         # shellcheck disable=SC1091
         source venv/bin/activate
     elif command -v uv >/dev/null 2>&1; then
