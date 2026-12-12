@@ -33,6 +33,17 @@ MIN_NVIDIA_DRIVER_MAJOR = 570
 REFERENCE_CHECKPOINT_GPU = "RTX 2060"
 REFERENCE_CHECKPOINT_DRIVER = "580"
 _CHECKPOINT_DIR = Path(os.environ.get("XCELSIOR_CHECKPOINT_DIR", "checkpoints"))
+# One path segment. A slash or ".." in a job id becomes a directory escape
+# once the name is joined under /tmp/xcelsior-checkpoints.
+_CHECKPOINT_PART = re.compile(r"^[A-Za-z0-9._-]{1,200}$")
+
+
+def checkpoint_part_is_safe(value: str) -> bool:
+    """True when `value` cannot escape a checkpoint directory."""
+    text = str(value or "")
+    if not text or ".." in text or "/" in text or "\\" in text or text.startswith("-"):
+        return False
+    return _CHECKPOINT_PART.fullmatch(text) is not None
 
 
 def cuda_driver_requirements() -> dict[str, Any]:
@@ -150,27 +161,39 @@ def host_checkpoint_class(host: dict[str, Any] | None) -> str:
 
 
 def job_has_checkpoint(job: dict[str, Any] | None) -> bool:
+    """True only for a successful checkpoint that names its image.
+
+    A name with no success flag, or success with no name, is not a checkpoint.
+    Callers were treating the name alone as proof, including records that never
+    finished and records with no creation time.
+    """
     if not job:
         return False
     meta = job.get("resume_from")
-    return isinstance(meta, dict) and bool(meta.get("success") or meta.get("checkpoint_name"))
+    if not isinstance(meta, dict) or meta.get("success") is not True:
+        return False
+    return checkpoint_part_is_safe(str(meta.get("checkpoint_name") or ""))
 
 
 def job_is_resumable(job: dict[str, Any] | None) -> bool:
-    """A job can resume from checkpoint when metadata is present and not expired."""
+    """A job can resume when its checkpoint succeeded, is named, and is inside the TTL.
+
+    A missing, zero, or non-numeric ``created_at`` is not resumable. The old
+    check skipped the TTL in those cases, so an undated name stayed resumable
+    forever.
+    """
     if not job_has_checkpoint(job):
         return False
-    # job_has_checkpoint() already rejects None; restate it for the reader
-    # (and the type checker) rather than relying on that coupling.
-    if job is None:
-        return False
     meta = job.get("resume_from") or {}
-    if meta.get("success") is False:
+    try:
+        created = float(meta.get("created_at"))
+    except (TypeError, ValueError):
         return False
-    created = float(meta.get("created_at") or 0)
-    if created and (time.time() - created) > float(
-        os.environ.get("XCELSIOR_CHECKPOINT_TTL_SEC", "86400")
-    ):
+    # NaN compares false against every bound, which would skip the TTL.
+    if created != created or created <= 0:
+        return False
+    ttl = float(os.environ.get("XCELSIOR_CHECKPOINT_TTL_SEC", "86400"))
+    if (time.time() - created) > ttl:
         return False
     return True
 
@@ -194,10 +217,13 @@ def docker_checkpoint_local(
     """Create a local Docker CRIU checkpoint (worker-agent path)."""
     container_name = (container_name or "").strip()
     job_id = (job_id or "").strip()
-    if not container_name or not job_id:
+    if not checkpoint_part_is_safe(container_name) or not checkpoint_part_is_safe(job_id):
+        log.error("checkpoint name rejected container=%s job=%s", container_name, job_id)
         return None
 
     checkpoint_name = f"ckpt-{job_id}-{int(time.time())}"
+    if not checkpoint_part_is_safe(checkpoint_name):
+        return None
     remote_dir = Path(f"/tmp/xcelsior-checkpoints/{checkpoint_name}")
     local_dir = _CHECKPOINT_DIR / checkpoint_name
     local_dir.mkdir(parents=True, exist_ok=True)

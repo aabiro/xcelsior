@@ -8,6 +8,7 @@ import math
 import os
 import re
 import shlex
+import shutil
 import smtplib
 import subprocess
 import threading
@@ -3523,11 +3524,21 @@ def checkpoint_container(host_id: str, job_id: str, container_name: str = "") ->
         # Match the worker container naming convention: xcl-{job_id}
         container_name = f"xcl-{job_id}"
 
-    # Validate inputs to prevent path traversal / injection
+    # Validate inputs to prevent path traversal / injection.
+    # _validate_name allows "/" and "..". Those are safe for the local realpath
+    # check below and unsafe in the remote directory, which is not resolved here.
     _validate_name(job_id, "job_id")
     _validate_name(container_name, "container name")
+    from criu_hosts import checkpoint_part_is_safe
+
+    if not checkpoint_part_is_safe(job_id) or not checkpoint_part_is_safe(container_name):
+        log.error("CHECKPOINT NAME REJECTED job=%s container=%s", job_id, container_name)
+        return None
 
     checkpoint_name = f"ckpt-{job_id}-{int(time.time())}"
+    if not checkpoint_part_is_safe(checkpoint_name):
+        log.error("CHECKPOINT NAME REJECTED job=%s name=%s", job_id, checkpoint_name)
+        return None
     checkpoint_path = os.path.join(CHECKPOINT_DIR, checkpoint_name)
 
     # Ensure checkpoint_path stays under CHECKPOINT_DIR
@@ -3547,11 +3558,12 @@ def checkpoint_container(host_id: str, job_id: str, container_name: str = "") ->
     try:
         os.makedirs(CHECKPOINT_DIR, exist_ok=True)
 
-        remote_ckpt_dir = f"/tmp/xcelsior-checkpoints/{shlex.quote(checkpoint_name)}"
+        remote_ckpt_dir = f"/tmp/xcelsior-checkpoints/{checkpoint_name}"
+        quoted_remote = shlex.quote(remote_ckpt_dir)
         docker_cmd = (
-            f"mkdir -p {remote_ckpt_dir} && "
+            f"mkdir -p {quoted_remote} && "
             f"docker checkpoint create "
-            f"--checkpoint-dir={remote_ckpt_dir} "
+            f"--checkpoint-dir={quoted_remote} "
             f"--leave-running=false "
             f"{shlex.quote(container_name)} {shlex.quote(checkpoint_name)}"
         )
@@ -3624,10 +3636,43 @@ def resume_from_checkpoint(job_id: str, target_host_id: str, checkpoint_meta: di
     _validate_name(container, "container name")
 
     # Look up target host IP
+    target_ip = ""
+
+    def _restart_source_if_stopped(*, already_tried: bool = False) -> None:
+        """Put the source container back. Checkpoint already stopped it.
+
+        ``already_tried`` is for a same-host start that just failed: repeating
+        that command does not help. A cross-host failure, or a start we killed
+        ourselves, still needs one start on the source.
+        """
+        if "source_restarted" in checkpoint_meta:
+            return
+        if not source_ip or not checkpoint_name:
+            return
+        if already_tried and target_ip and source_ip == target_ip:
+            checkpoint_meta["source_restarted"] = False
+            return
+        remote = checkpoint_path or f"/tmp/xcelsior-checkpoints/{checkpoint_name}"
+        src_cmd = (
+            f"docker start "
+            f"--checkpoint-dir={shlex.quote(remote)} "
+            f"--checkpoint={shlex.quote(checkpoint_name)} "
+            f"{shlex.quote(container)}"
+        )
+        src_rc, _, src_err = ssh_exec(source_ip, src_cmd, timeout=120)
+        checkpoint_meta["source_restarted"] = src_rc == 0
+        if src_rc != 0:
+            log.error(
+                "RESUME SOURCE RESTART FAILED job=%s: %s",
+                job_id,
+                (src_err or "")[:300],
+            )
+
     with _db_connection() as conn:
         target_host = _get_host_by_id_conn(conn, target_host_id)
     if not target_host or not target_host.get("ip"):
         log.error("RESUME FAILED: target host %s not found or missing IP", target_host_id)
+        _restart_source_if_stopped()
         return False
     target_ip = target_host["ip"]
 
@@ -3645,9 +3690,17 @@ def resume_from_checkpoint(job_id: str, target_host_id: str, checkpoint_meta: di
         # Hosts don't have SSH keys to each other, so we pull to the
         # scheduler first, then push to the target.
         if source_ip and source_ip != target_ip:
+            os.makedirs(CHECKPOINT_DIR, exist_ok=True)
             local_staging = os.path.join(CHECKPOINT_DIR, checkpoint_name)
-            os.makedirs(local_staging, exist_ok=True)
+            # scp -r host:/dir/name existing-name/ nests a second copy inside
+            # name/name, and docker start then looks in the empty parent.
+            # Copy into the parent so the image lands at parent/name.
+            if os.path.isdir(local_staging) and not os.path.islink(local_staging):
+                shutil.rmtree(local_staging)
+            elif os.path.lexists(local_staging):
+                os.remove(local_staging)
 
+            pull_dest = CHECKPOINT_DIR if CHECKPOINT_DIR.endswith(os.sep) else CHECKPOINT_DIR + os.sep
             # Pull from source host to scheduler
             pull_cmd = [
                 "scp",
@@ -3659,7 +3712,7 @@ def resume_from_checkpoint(job_id: str, target_host_id: str, checkpoint_meta: di
                 "-o",
                 "PasswordAuthentication=no",
                 f"{SSH_USER}@{source_ip}:{remote_ckpt_dir}",
-                local_staging,
+                pull_dest,
             ]
             pull_result = subprocess.run(pull_cmd, capture_output=True, text=True, timeout=300)
             if pull_result.returncode != 0:
@@ -3668,6 +3721,7 @@ def resume_from_checkpoint(job_id: str, target_host_id: str, checkpoint_meta: di
                     job_id,
                     (pull_result.stderr or "")[:300],
                 )
+                _restart_source_if_stopped()
                 return False
 
             # Push from scheduler to target host
@@ -3690,6 +3744,7 @@ def resume_from_checkpoint(job_id: str, target_host_id: str, checkpoint_meta: di
                     job_id,
                     (push_result.stderr or "")[:300],
                 )
+                _restart_source_if_stopped()
                 return False
 
             log.info(
@@ -3719,19 +3774,23 @@ def resume_from_checkpoint(job_id: str, target_host_id: str, checkpoint_meta: di
                     target_host_id,
                 )
                 ssh_exec(target_ip, f"docker kill {shlex.quote(container)}")
+                _restart_source_if_stopped()
                 return False
             log.info("RESUME SUCCESS job=%s on host=%s", job_id, target_host_id)
             return True
-        else:
-            log.error(
-                "RESUME FAILED job=%s: %s",
-                job_id,
-                (stderr or "")[:300],
-            )
+
+        log.error(
+            "RESUME FAILED job=%s: %s",
+            job_id,
+            (stderr or "")[:300],
+        )
+        _restart_source_if_stopped(already_tried=True)
     except subprocess.TimeoutExpired:
         log.error("RESUME TRANSFER TIMEOUT job=%s", job_id)
+        _restart_source_if_stopped()
     except Exception as e:
         log.error("RESUME EXCEPTION job=%s: %s", job_id, e)
+        _restart_source_if_stopped()
 
     return False
 
@@ -3780,10 +3839,14 @@ def remediate_unhealthy_host(host_id: str) -> list[dict]:
             requeued.append(result)
 
     # Step 3: Record remediation
+    with_checkpoint = sum(
+        1 for row in requeued if isinstance(row, dict) and row.get("resume_from")
+    )
     log.warning(
-        "REMEDIATE COMPLETE host=%s: %d jobs checkpointed and requeued",
+        "REMEDIATE COMPLETE host=%s: %d jobs requeued, %d with a checkpoint",
         host_id,
         len(requeued),
+        with_checkpoint,
     )
 
     return requeued

@@ -92,6 +92,30 @@ class MigrationOutcome:
         }
 
 
+def _resume_failed_detail(checkpoint: dict) -> str:
+    """Say what happened to the source after a target resume failed.
+
+    ``docker checkpoint create --leave-running=false`` stops the source. The
+    old sentence said the container was frozen rather than removed, which is
+    still the case when nobody tried to start it again.
+    """
+    restarted = checkpoint.get("source_restarted") if isinstance(checkpoint, dict) else None
+    if restarted is True:
+        return (
+            "the target did not resume the checkpoint; the source container "
+            "was started again from that checkpoint"
+        )
+    if restarted is False:
+        return (
+            "the checkpoint was taken but the target did not resume it; the "
+            "source container was stopped and starting it again failed"
+        )
+    return (
+        "the checkpoint was taken but the target did not resume it; the "
+        "source container was frozen rather than removed"
+    )
+
+
 def _refused(job_id, source, target, refusal: PlacementRefused) -> MigrationOutcome:
     return MigrationOutcome(
         ok=False,
@@ -207,10 +231,7 @@ def migrate_job(
             state_before=state_before,
             checkpoint=checkpoint,
             failure_code="resume_failed",
-            detail=(
-                "the checkpoint was taken but the target did not resume it; the "
-                "source container was frozen rather than removed"
-            ),
+            detail=_resume_failed_detail(checkpoint),
         )
 
     # ── 5. Prove it resumed, rather than assume it ───────────────────

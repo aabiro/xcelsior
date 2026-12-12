@@ -248,7 +248,10 @@ PREFER_GVISOR = os.environ.get("XCELSIOR_PREFER_GVISOR", "true").lower() in ("1"
 #: 2.5.5: offers only the GPUs in XCELSIOR_GPU_UUIDS when it is set, so a host
 #: keeps another GPU for its own work; an empty setting in worker.env takes its
 #: default; an instance with an SSH key accepts key sign-in only.
-VERSION = "2.5.5"
+#: 2.5.6: a checkpoint record counts only when it succeeded, names one safe
+#: path segment, and has a creation time. A name alone, a slash, or ".." is
+#: not a checkpoint (criu_hosts.py).
+VERSION = "2.5.6"
 _HOST_SSH_USER_RE = re.compile(r"\A[A-Za-z0-9_.-]{1,64}\Z")
 
 

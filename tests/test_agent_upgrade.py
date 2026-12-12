@@ -97,12 +97,12 @@ def test_upgrade_agent_skip_when_already_at_target(fake_agent_file, monkeypatch)
     target_sha = "a" * 64
     monkeypatch.setattr(worker_agent, "_self_sha256", lambda: target_sha)
     # And min_version <= our VERSION
-    assert worker_agent.VERSION == "2.5.5"
+    assert worker_agent.VERSION == "2.5.6"
     ok = worker_agent._handle_upgrade_agent(
         {
             "url": "https://x/",
             "sha256": target_sha,
-            "min_version": "2.0.0",  # we're at 2.5.5
+            "min_version": "2.0.0",  # we're at 2.5.6
         }
     )
     # Returned True (skipped cleanly) and didn't download anything.
@@ -116,8 +116,8 @@ def test_self_sha256_matches_disk():
     assert worker_agent._self_sha256() == expected
 
 
-def test_version_bumped_to_2_5_5():
-    """Lock: the agent that offers only the GPUs a host names ships as v2.5.5.
+def test_version_bumped_to_2_5_6():
+    """Lock: the agent that refuses an unnamed or undated checkpoint ships as v2.5.6.
 
     2.3.0 sent GPU identity and allocatable VRAM (Phase 0, 2026-11-22). 2.4.0
     added each GPU's outside use to the observation (2026-11-25). 2.4.1 writes a
@@ -179,8 +179,11 @@ def test_version_bumped_to_2_5_5():
     empty setting in the env file takes its default, and an instance whose
     renter has an SSH key accepts key sign-in only. nvml_telemetry.py and
     security.py change with it (2026-12-11).
+    2.5.6 refuses a checkpoint record that did not succeed, that has no image
+    name, or that has no creation time, and it refuses a checkpoint name that
+    contains a slash or "..". criu_hosts.py changes with it (2026-12-12).
     """
-    assert worker_agent.VERSION == "2.5.5"
+    assert worker_agent.VERSION == "2.5.6"
 
 
 #: The sibling modules as released under this agent version. An upgrade at the
@@ -188,7 +191,7 @@ def test_version_bumped_to_2_5_5():
 #: already at that sha), so a sibling changed under an old version never reaches
 #: a host: 77870bf9 changed worker_image_cache.py alone under 2.4.7.
 SIBLINGS_RELEASED_UNDER = {
-    "version": "2.5.5",
+    "version": "2.5.6",
     "sha256": {
         "security.py": "3697cbfa6308cd6b1d1ad7536313ca4441fe569654d6db0a750254d2638e655a",
         "nvml_telemetry.py": "7eaf9302f75bbd9235c3d78bc5d6c885bdc65907f9ee749d711030f91d75cc16",
@@ -197,7 +200,7 @@ SIBLINGS_RELEASED_UNDER = {
         "worker_nvme_cache.py": "4f0bc295ce693b6a0b625e454c87bb2c2a0e4937880ba72c23e21e5288b2c19c",
         "worker_luks_volumes.py": "d717cf4a0386415bcde62ffbb55bacc6be96755ebc7b2da671ac8ad8b766d06b",
         "env_config.py": "98666f091fe24d0f8a87ff6e1a330887abf44bae626de0d15cb377aa02dcdff6",
-        "criu_hosts.py": "4e1a1f66795f634e8401d915546eef7b174a91f86711733a56cd70c0625d79d0",
+        "criu_hosts.py": "ad94446bcdcafc431b1da6f00573faa4500fd39e53378ff023269fc63428aaf8",
         "egress_isolation.py": "38d7c5a02c3c3e8da4f53aa5306c6691c276a1410c00ce0bddd34a340e431542",
         "worker_privileged.py": "15755cc9c4437e9944cfa0cf99f74aefe1a025e906f134d7be13c465cb59a4b1",
         "hardware_isolation.py": "f6e4b207f4d7b642296c338fc5989d399ebfea22e20756995b0a8269aee5d85d",

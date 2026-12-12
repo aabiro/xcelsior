@@ -1302,7 +1302,8 @@ def _enrich_instance(
 
         enrich_job_resumable(j)
     except Exception:
-        j.setdefault("resumable", bool(j.get("resume_from")))
+        # Fail closed. A bare resume_from dict is not evidence of a checkpoint.
+        j.setdefault("resumable", False)
     if hid and host and host.get("checkpoint_class"):
         j.setdefault("host_checkpoint_class", host.get("checkpoint_class"))
 

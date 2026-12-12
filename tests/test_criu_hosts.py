@@ -57,6 +57,37 @@ def test_job_resumable_requires_success_meta():
         }
     )
     assert not job_is_resumable({"resume_from": {"success": False}})
+    # A name without a recorded success used to count as a checkpoint.
+    assert not job_is_resumable({"resume_from": {"checkpoint_name": "ckpt-j1"}})
+    # Success with no image name cannot be restored.
+    assert not job_is_resumable(
+        {"resume_from": {"success": True, "checkpoint_name": "", "created_at": __import__("time").time()}}
+    )
+    # Missing, zero, or non-numeric clocks used to skip the TTL forever.
+    assert not job_is_resumable(
+        {"resume_from": {"success": True, "checkpoint_name": "ckpt-j1"}}
+    )
+    assert not job_is_resumable(
+        {"resume_from": {"success": True, "checkpoint_name": "ckpt-j1", "created_at": 0}}
+    )
+    assert not job_is_resumable(
+        {
+            "resume_from": {
+                "success": True,
+                "checkpoint_name": "ckpt-j1",
+                "created_at": "not-a-time",
+            }
+        }
+    )
+    assert not job_is_resumable(
+        {
+            "resume_from": {
+                "success": True,
+                "checkpoint_name": "ckpt-j1",
+                "created_at": 1,
+            }
+        }
+    )
 
 
 def test_enrich_job_resumable():
@@ -149,6 +180,21 @@ def test_rtx_2060_driver_580_qualifies_for_gpu_criu_gate():
     assert driver_ver >= MIN_NVIDIA_DRIVER_MAJOR
     probe = probe_checkpoint_stack(force_class=CHECKPOINT_CLASS_GPU_CRIU)
     assert probe["nvidia_driver_version"] >= MIN_NVIDIA_DRIVER_MAJOR
+
+
+def test_docker_checkpoint_rejects_path_escape(monkeypatch, tmp_path):
+    monkeypatch.setenv("XCELSIOR_CHECKPOINT_DIR", str(tmp_path))
+    called = []
+
+    def fake_run(cmd, **kwargs):
+        called.append(cmd)
+        return 0, "", ""
+
+    with patch("criu_hosts._run", side_effect=fake_run):
+        assert docker_checkpoint_local("ctr", "../evil") is None
+        assert docker_checkpoint_local("ctr", "ok/../../etc") is None
+        assert docker_checkpoint_local("../ctr", "job1") is None
+    assert called == []
 
 
 def test_probe_empty_without_criu(monkeypatch):
