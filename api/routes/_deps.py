@@ -401,26 +401,26 @@ def _build_notification_payload(event_type: str, data: dict) -> dict | None:
     }
 
 
-def _deliver_notifications(event_type: str, data: dict):
+_JOB_EVENTS = (
+    "job_submitted",
+    "job_status",
+    "job_completed",
+    "job_failed",
+    "preemption_scheduled",
+)
+
+
+def _deliver_notifications(event_type: str, data: dict, cursor: str | None = None):
     notification = _build_notification_payload(event_type, data)
     if not notification:
         return
     try:
-        if event_type in (
-            "job_submitted",
-            "job_status",
-            "job_completed",
-            "job_failed",
-            "preemption_scheduled",
-        ):
-            job_id = data.get("job_id", "")
-            jobs = list_jobs()
-            job = next((j for j in jobs if j.get("job_id") == job_id), None)
-            owner_email = job.get("owner_email", job.get("user_email", "")) if job else ""
-            if owner_email:
-                user = UserStore.get_user(owner_email)
-                if user and user.get("notifications_enabled", 1):
-                    NotificationStore.create(owner_email, **notification)
+        if event_type in _JOB_EVENTS:
+            # The renter's, read from the job's owner, once per event however
+            # many API workers hear it (core/rental_notices.py).
+            from rental_notices import tell_renter
+
+            owner_email = tell_renter(event_type, data, notification, cursor=cursor)
             if event_type == "job_failed":
                 for u in UserStore.list_users():
                     if u.get("role") == "admin" and u["email"] != owner_email:
@@ -453,7 +453,9 @@ def broadcast_sse(event_type: str, data: dict, *, cursor: str | None = None):
                 dead.append(q)
         for q in dead:
             _sse_subscribers.remove(q)
-    _threading.Thread(target=_deliver_notifications, args=(event_type, data), daemon=True).start()
+    _threading.Thread(
+        target=_deliver_notifications, args=(event_type, data, cursor), daemon=True
+    ).start()
 
 
 # ── Auth Helpers ──────────────────────────────────────────────────────
