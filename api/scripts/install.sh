@@ -939,7 +939,6 @@ XCELSIOR_SCHEDULER_URL=$XCELSIOR_API
 XCELSIOR_HOST_IP=$HOST_IP
 XCELSIOR_MANAGED_HARDWARE_ONLY=${XCELSIOR_MANAGED_HARDWARE_ONLY:-false}
 XCELSIOR_DEDICATED_HOST_ENABLED=${XCELSIOR_DEDICATED_HOST_ENABLED:-false}
-PYTHONPATH=$CONFIG_DIR/lib
 EOF
     if [ -n "$API_TOKEN" ]; then
         printf 'XCELSIOR_API_TOKEN=%s\n' "$API_TOKEN" >> "$ENV_FILE"
@@ -1040,7 +1039,7 @@ prepare_egress_proxy_access() {
 EOF
         fi
         if command -v aa-status >/dev/null 2>&1 && sudo aa-status --enabled; then
-            sudo apparmor_parser -r /etc/apparmor.d/usr.sbin.squid
+            quietly sudo apparmor_parser -r /etc/apparmor.d/usr.sbin.squid
         fi
     fi
 }
@@ -1158,8 +1157,21 @@ EOF
     warn "Details: sudo python3 /usr/local/lib/xcelsior/egress_isolation.py verify"
 }
 
+# The worker's modules are in $LIB_DIR, and the unit says so. A PYTHONPATH line in
+# worker.env would win over the unit (systemd lets EnvironmentFile override
+# Environment), and installers before 2026-12-12 wrote one pointing at
+# ~/.xcelsior/lib, which the sandboxed service cannot read and which holds no
+# modules: the worker then stopped at its first import on every start.
+drop_stale_pythonpath() {
+    if grep -q '^PYTHONPATH=' "$ENV_FILE" 2>/dev/null; then
+        sed -i '/^PYTHONPATH=/d' "$ENV_FILE"
+        _log "Removed PYTHONPATH from $ENV_FILE; the worker service sets it to $LIB_DIR."
+    fi
+}
+
 install_systemd() {
     install_egress_isolation
+    drop_stale_pythonpath
 
     local unit_tmp groups=""
     unit_tmp="$(mktemp)"
