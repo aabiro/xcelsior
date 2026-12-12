@@ -9,12 +9,15 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
 cd "$PROJECT_DIR"
 
-# The same interpreter run-tests.sh uses: the uv-managed .venv.
-if [[ -z "${VIRTUAL_ENV:-}" ]]; then
-  if [[ -d .venv ]]; then
-    # shellcheck source=/dev/null
-    source .venv/bin/activate
-  elif [[ -d venv ]]; then
+# The same interpreter run-tests.sh uses: the uv-managed .venv, even over a
+# virtualenv the calling shell has active. On 2026-12-12 a deploy run from a
+# shell with another project's venv active stopped here on "No module named
+# 'docker'", after the release was live, and the synthetic gate never ran.
+if [[ -d .venv ]]; then
+  # shellcheck source=/dev/null
+  source .venv/bin/activate
+elif [[ -z "${VIRTUAL_ENV:-}" ]]; then
+  if [[ -d venv ]]; then
     # shellcheck source=/dev/null
     source venv/bin/activate
   elif command -v uv >/dev/null 2>&1; then
