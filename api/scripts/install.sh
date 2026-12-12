@@ -1270,7 +1270,7 @@ print(int(float(host.get("last_seen") or 0)), host.get("status", ""), str(host.g
 # A host that also works on this machine must not start GPU work on a card a
 # customer's rental holds: a process of its own there is an SLA breach against
 # the host. The beacon tells it, on the machine: one line in each new terminal,
-# and a desktop pop-up when a rental starts or ends. It reads Docker's own record
+# and a pop-up on the machine's screen when a rental starts or ends. It reads Docker's own record
 # of the containers the worker started (label xcelsior.managed=true), so it is
 # right even while the worker restarts, and it runs as the installing user, who
 # can already reach Docker. Existing hosts add it with: install.sh --beacon
@@ -1286,7 +1286,7 @@ _beacon_script() {
 """xcelsior-beacon: is an Xcelsior rental running on this machine's GPU?
 
   xcelsior-beacon status         one line per rental on a GPU; nothing when none
-  xcelsior-beacon watch [--once] a desktop pop-up when a rental starts or ends
+  xcelsior-beacon watch [--once] a pop-up on this machine's screen when a rental starts or ends
 
 Reads Docker's record of the containers the Xcelsior worker started (label
 xcelsior.managed=true). Installed by install.sh --beacon; runs as you.
@@ -1472,7 +1472,7 @@ install_beacon() {
     sudo install -m 0644 "$tmp/beacon.sh" "$BEACON_SHELL"
     sudo install -m 0644 "$tmp/profile.sh" "$BEACON_PROFILE"
     rm -rf "$tmp"
-    # A desktop terminal starts a non-login shell, which reads ~/.bashrc only.
+    # A terminal opened on the screen starts a non-login shell, which reads ~/.bashrc only.
     if [ -f "$HOME/.bashrc" ] && ! grep -qF "$BEACON_SHELL" "$HOME/.bashrc"; then
         printf '\n# Xcelsior: a heads-up while a rental runs on this GPU (install.sh --beacon)\n[ -r %s ] && . %s\n' \
             "$BEACON_SHELL" "$BEACON_SHELL" >> "$HOME/.bashrc"
@@ -1484,8 +1484,8 @@ install_beacon() {
 install_beacon_popup() {
     _open_log
     if ! command -v notify-send >/dev/null 2>&1 || [ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
-        info "Desktop pop-ups need a desktop session: run install.sh --beacon in a terminal on the desktop"
-        _log "No desktop session here (notify-send, DISPLAY or WAYLAND_DISPLAY missing)."
+        info "No pop-ups from this terminal: it is not on the machine's own screen (an SSH session, say). For pop-ups too, run install.sh --beacon in a terminal on that screen."
+        _log "No screen session here (notify-send, DISPLAY or WAYLAND_DISPLAY missing)."
         return 0
     fi
     local unit_dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
@@ -1505,9 +1505,9 @@ EOF
     if systemctl --user daemon-reload >> "$INSTALL_LOG" 2>&1 \
         && systemctl --user enable "$BEACON_UNIT" >> "$INSTALL_LOG" 2>&1 \
         && systemctl --user restart "$BEACON_UNIT" >> "$INSTALL_LOG" 2>&1; then
-        ok "Desktop pop-up when a rental starts or ends (runs as you: systemctl --user status $BEACON_UNIT)"
+        ok "Pop-up on this screen when a rental starts or ends (runs as you: systemctl --user status $BEACON_UNIT)"
     else
-        warn "The desktop pop-up did not start; details in $INSTALL_LOG"
+        warn "The pop-up did not start; details in $INSTALL_LOG"
     fi
 }
 
