@@ -101,8 +101,8 @@ a hardcoded placeholder would either be a lie now or stale later.
 
 ### 4a. Long description
 
-> Xcelsior is a distributed GPU marketplace where independent hosts compete on
-> price. Connect it to your assistant to discover live GPU availability and spot
+> Xcelsior is a GPU compute marketplace with transparent pricing and
+> infrastructure for teams worldwide. Connect it to your assistant to discover live GPU availability and spot
 > pricing, estimate what a job will cost before you commit, launch and monitor
 > training runs, and call serverless inference endpoints billed per token.
 > Endpoints can scale to zero GPU workers. Model-cache storage is billed

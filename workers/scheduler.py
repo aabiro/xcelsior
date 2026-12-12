@@ -4189,7 +4189,8 @@ def list_rig(
 ):
     """
     List a rig on the marketplace.
-    Hosts set their price. Xcelsior takes its cut on every job.
+    ``price_per_hour`` is stored as the host's ask, which nothing bills: a launch
+    is billed the published rate for its GPU model. Xcelsior takes its cut on every job.
     """
     from host_metadata import normalize_region
 

@@ -3,9 +3,10 @@
 # Per Report #1.B: "Standard llms.txt for AI agents"
 # See https://llmstxt.org for specification
 
-> Xcelsior is a distributed GPU compute marketplace for AI/ML workloads where
-> independent hosts compete on price. Rent GPUs on-demand or spot, billed by the
-> second, or run serverless inference billed per token. Every capability is reachable
+> Xcelsior is a GPU compute marketplace with transparent pricing and infrastructure
+> for teams worldwide. Every GPU model has one published on-demand rate, the same on
+> any host. Rent GPUs on-demand or spot, billed by the second, or run serverless
+> inference billed per token. Every capability is reachable
 > three ways: the REST API, a hosted MCP server, and an in-app AI assistant.
 
 ## Overview
