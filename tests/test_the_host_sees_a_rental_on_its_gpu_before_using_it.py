@@ -3,7 +3,7 @@
 A host that also works on its machine must not start GPU work on a card a
 customer holds: a process of its own there counts as an SLA breach. The beacon
 (`install.sh --beacon`, also part of --agent-only and --update) tells it on the
-machine: one line in each new terminal, and a desktop pop-up when a rental
+machine: one line in each new terminal, and a pop-up on its screen when a rental
 starts or ends. It reads the containers the worker started from Docker
 (label xcelsior.managed=true) and runs as the installing user.
 
@@ -107,7 +107,7 @@ def test_free_gpus_and_an_unreachable_docker_say_nothing(tmp_path):
     assert (down.returncode, down.stdout) == (0, "")
 
 
-def test_the_desktop_pops_up_when_a_rental_starts_and_when_it_ends(tmp_path):
+def test_the_screen_pops_up_when_a_rental_starts_and_when_it_ends(tmp_path):
     env, fake, beacon = _machine(tmp_path)
     popups = fake / "popups"
     _rent(fake, CDI_ON_A)
@@ -159,7 +159,7 @@ systemctl() { echo "systemctl $*" >> "$FAKE/systemctl"; }
 """
 
 
-def test_the_installer_adds_the_terminal_line_and_the_desktop_pop_up(tmp_path):
+def test_the_installer_adds_the_terminal_line_and_the_pop_up(tmp_path):
     env, fake, _ = _machine(tmp_path, ROOT=str(tmp_path / "root"), DISPLAY=":0")
     bashrc = tmp_path / ".bashrc"
     bashrc.write_text("# the host's own settings\n")
@@ -177,15 +177,15 @@ def test_the_installer_adds_the_terminal_line_and_the_desktop_pop_up(tmp_path):
     calls = (fake / "systemctl").read_text().splitlines()
     assert "systemctl --user enable xcelsior-beacon.service" in calls
     assert "systemctl --user restart xcelsior-beacon.service" in calls
-    assert "Desktop pop-up when a rental starts or ends" in result.stdout
+    assert "Pop-up on this screen when a rental starts or ends" in result.stdout
 
 
-def test_without_a_desktop_the_installer_adds_only_the_terminal_line(tmp_path):
+def test_over_ssh_the_installer_adds_only_the_terminal_line(tmp_path):
     env, fake, _ = _machine(tmp_path, ROOT=str(tmp_path / "root"))
     result = without_terminal(f"{SUDO_INTO_ROOT}\ninstall_beacon", env)
     assert result.returncode == 0, result.stdout + result.stderr
     assert not (tmp_path / ".config/systemd/user/xcelsior-beacon.service").exists()
-    assert "run install.sh --beacon in a terminal on the desktop" in result.stdout
+    assert "run install.sh --beacon in a terminal on that screen" in result.stdout
 
 
 def test_uninstall_takes_the_line_out_of_bashrc(tmp_path):
