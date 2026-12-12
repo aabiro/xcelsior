@@ -53,6 +53,303 @@ ok()    { echo -e "${GREEN}[✓]${NC} $*"; }
 warn()  { echo -e "${YELLOW}[!]${NC} $*"; }
 fail()  { echo -e "${RED}[✗]${NC} $*"; exit 1; }
 
+# ── Output: one line per step ────────────────────────────────────────
+# Long steps (downloads, Python packages, Tailscale, the proxy) write their
+# output to the install log behind a spinner. The host sees one line per
+# step, and the last lines of the log only when a step fails.
+
+INSTALL_LOG="${XCELSIOR_INSTALL_LOG:-$CONFIG_DIR/install.log}"
+SPINNER_FRAMES=(⠋ ⠙ ⠹ ⠸ ⠼ ⠴ ⠦ ⠧ ⠇ ⠏)
+STEP_TOTAL=0
+STEP_NOW=0
+
+_open_log() {
+    [ -n "${_LOG_READY:-}" ] && return 0
+    if ! { mkdir -p "$(dirname "$INSTALL_LOG")" && touch "$INSTALL_LOG"; } 2>/dev/null; then
+        INSTALL_LOG="$(mktemp)"
+    fi
+    chmod 600 "$INSTALL_LOG" 2>/dev/null || true
+    _LOG_READY=1
+}
+
+_log() {
+    _open_log
+    printf '%s\n' "$*" >> "$INSTALL_LOG" 2>/dev/null || true
+}
+
+_show_log_tail() {
+    echo -e "${RED}[✗]${NC} $1 failed. The last lines of $INSTALL_LOG:"
+    tail -n 20 "$INSTALL_LOG" 2>/dev/null | sed 's/^/    /'
+}
+
+# step <title>: "Step 2 of 5  Connecting your account", on the manual paths only
+# (main sets STEP_TOTAL; the wizard sources these functions without it).
+step() {
+    [ "$STEP_TOTAL" -gt 0 ] || return 0
+    STEP_NOW=$((STEP_NOW + 1))
+    if [ "$STEP_NOW" -gt 1 ]; then
+        echo ""
+    fi
+    echo -e "${CYAN}Step $STEP_NOW of $STEP_TOTAL${NC}  $*"
+}
+
+_spinner_on() { [ -t 1 ] && [ "${TERM:-dumb}" != dumb ]; }
+
+# run_step [--sudo] <label> <command...>: runs a long step with its output in
+# the install log and a spinner on a terminal. A failure shows the log's last
+# lines and stops the installer.
+run_step() {
+    local needs_sudo="" label pid rc=0 frame=0
+    if [ "$1" = "--sudo" ]; then
+        needs_sudo=1
+        shift
+    fi
+    label="$1"
+    shift
+    _log "── $label"
+    if _spinner_on && [ -n "$needs_sudo" ] && [ "$(id -u)" != 0 ]; then
+        # Asked here, in the open: a password prompt under the spinner is hidden.
+        sudo -v || fail "Administrator access is needed for: $label"
+    fi
+    "$@" >> "$INSTALL_LOG" 2>&1 &
+    pid=$!
+    if _spinner_on; then
+        while kill -0 "$pid" 2>/dev/null; do
+            printf '\r\033[K%s %s' "${SPINNER_FRAMES[frame % ${#SPINNER_FRAMES[@]}]}" "$label"
+            frame=$((frame + 1))
+            sleep 0.1
+        done
+        printf '\r\033[K'
+    fi
+    wait "$pid" || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        _show_log_tail "$label"
+        exit "$rc"
+    fi
+}
+
+# quietly <command...>: a short command whose chatter ("Created symlink ...")
+# belongs in the log. A failure still shows the log's last lines and stops.
+quietly() {
+    local rc=0
+    _open_log
+    "$@" >> "$INSTALL_LOG" 2>&1 || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        _show_log_tail "$*"
+        exit "$rc"
+    fi
+}
+
+# ── Questions ────────────────────────────────────────────────────────
+# Answers are read from the terminal, never from stdin. Under
+# `curl ... | bash` stdin is the script itself: a plain `read` met its end,
+# and set -e stopped a first install without a word, right after it began
+# to ask for the Host ID.
+
+have_terminal() { { : </dev/tty; } 2>/dev/null; }
+
+# ask <variable> <prompt> [secret]
+ask() {
+    local _answer=""
+    if [ "${3:-}" = secret ]; then
+        IFS= read -rsp "$2" _answer </dev/tty || true
+        echo "" >&2
+    else
+        IFS= read -rp "$2" _answer </dev/tty || true
+    fi
+    printf -v "$1" '%s' "$_answer"
+}
+
+_trim() {
+    local s="$1"
+    s="${s#"${s%%[![:space:]]*}"}"
+    printf '%s' "${s%"${s##*[![:space:]]}"}"
+}
+
+# ── Which GPUs this machine rents out ────────────────────────────────
+# On a machine with more than one GPU the host ticks the ones to rent out.
+# worker.env's XCELSIOR_GPU_UUIDS then names them, and the worker never
+# reports, benchmarks or rents out another (agent 2.5.5). One GPU: no
+# question and no setting, so the worker offers every GPU, as before. The
+# wizard asks the same question in its own steps.
+
+GPU_UUID_RE='^GPU-[A-Za-z0-9-]{1,100}$'
+HOST_GPUS=()        # "index|uuid|label" per GPU, in nvidia-smi's order
+GPU_PICKED=()       # 1 = rent out, 0 = keep, per HOST_GPUS entry
+RENTED_GPU_UUIDS="" # comma-separated; empty on a one-GPU machine
+
+# Prints "index|uuid|label" per GPU, in nvidia-smi's order (PCI bus order,
+# which follows the slots on most boards). Labels read "RTX 4090 · 24 GB", as
+# in the wizard.
+list_host_gpus() {
+    local out index uuid name mib tenths size
+    out="$(nvidia-smi --query-gpu=index,uuid,name,memory.total --format=csv,noheader,nounits 2>/dev/null)" || return 0
+    while IFS=',' read -r index uuid name mib _; do
+        index="$(_trim "$index")"
+        uuid="$(_trim "$uuid")"
+        name="$(_trim "$name")"
+        mib="$(_trim "$mib")"
+        mib="${mib%%.*}"
+        if ! [[ "$index" =~ ^[0-9]+$ && "$uuid" =~ $GPU_UUID_RE && -n "$name" ]]; then
+            continue
+        fi
+        name="${name#NVIDIA }"
+        name="${name#GeForce }"
+        if [[ "$mib" =~ ^[0-9]+$ ]] && [ "$mib" -gt 0 ]; then
+            tenths=$(((mib * 10 + 512) / 1024))
+            size="$((tenths / 10))"
+            if [ $((tenths % 10)) -ne 0 ]; then
+                size="$size.$((tenths % 10))"
+            fi
+            name="$name · $size GB"
+        fi
+        printf '%s|%s|%s\n' "$index" "$uuid" "$name"
+    done <<< "$out"
+}
+
+_gpu_index() { printf '%s' "${1%%|*}"; }
+_gpu_uuid() {
+    local rest="${1#*|}"
+    printf '%s' "${rest%%|*}"
+}
+_gpu_label() { printf '%s' "${1##*|}"; }
+
+_draw_gpu_picker() {
+    local cursor="$1" note="$2" redraw="$3" i row mark pointer
+    if [ "$redraw" = 1 ]; then
+        printf '\033[%dA' "$((${#HOST_GPUS[@]} + 2))" >&3
+    fi
+    printf '\r\033[K  Which GPUs do you want to rent out?\n' >&3
+    if [ -n "$note" ]; then
+        printf '\r\033[K  %b%s%b\n' "$YELLOW" "$note" "$NC" >&3
+    else
+        printf '\r\033[K  \033[2m↑/↓ move · space select · enter confirm\033[0m\n' >&3
+    fi
+    for i in "${!HOST_GPUS[@]}"; do
+        row="${HOST_GPUS[$i]}"
+        mark="[ ]"
+        if [ "${GPU_PICKED[$i]}" = 1 ]; then
+            mark="${GREEN}[x]${NC}"
+        fi
+        pointer="  "
+        if [ "$i" = "$cursor" ]; then
+            pointer="${CYAN}›${NC} "
+        fi
+        printf '\r\033[K  %b%b GPU %s  %s\n' "$pointer" "$mark" "$(_gpu_index "$row")" "$(_gpu_label "$row")" >&3
+    done
+}
+
+# Arrow keys (or j/k) move, space ticks, enter confirms.
+_pick_gpus_with_keys() {
+    local cursor=0 key rest note="" redraw=0 last=$((${#HOST_GPUS[@]} - 1)) i any
+    exec 3<>/dev/tty
+    trap 'printf "\033[?25h" >/dev/tty 2>/dev/null; exit 130' INT TERM
+    printf '\033[?25l' >&3
+    while :; do
+        _draw_gpu_picker "$cursor" "$note" "$redraw"
+        redraw=1
+        note=""
+        key=""
+        if ! IFS= read -rsn1 key <&3; then
+            break
+        fi
+        case "$key" in
+            $'\033')
+                rest=""
+                IFS= read -rsn2 -t 0.1 rest <&3 || true
+                case "$rest" in
+                    "[A" | "OA") if [ "$cursor" -gt 0 ]; then cursor=$((cursor - 1)); fi ;;
+                    "[B" | "OB") if [ "$cursor" -lt "$last" ]; then cursor=$((cursor + 1)); fi ;;
+                esac
+                ;;
+            k) if [ "$cursor" -gt 0 ]; then cursor=$((cursor - 1)); fi ;;
+            j) if [ "$cursor" -lt "$last" ]; then cursor=$((cursor + 1)); fi ;;
+            " ") GPU_PICKED[cursor]=$((1 - GPU_PICKED[cursor])) ;;
+            "" | $'\r' | $'\n')
+                any=0
+                for i in "${!GPU_PICKED[@]}"; do
+                    if [ "${GPU_PICKED[$i]}" = 1 ]; then any=1; fi
+                done
+                if [ "$any" = 1 ]; then
+                    break
+                fi
+                note="Pick at least one GPU to rent out (space selects it)."
+                ;;
+        esac
+    done
+    printf '\033[?25h' >&3
+    trap - INT TERM
+    exec 3>&-
+}
+
+# A terminal that cannot draw the picker (TERM=dumb) gets a typed answer.
+_pick_gpus_by_number() {
+    local answer row i token found matched tokens
+    echo "  This machine has ${#HOST_GPUS[@]} GPUs:"
+    for row in "${HOST_GPUS[@]}"; do
+        echo "    GPU $(_gpu_index "$row")  $(_gpu_label "$row")"
+    done
+    while :; do
+        ask answer "  Which GPUs do you want to rent out? Their numbers, separated by spaces [all]: "
+        read -ra tokens <<< "${answer//,/ }"
+        if [ "${#tokens[@]}" -eq 0 ]; then
+            for i in "${!HOST_GPUS[@]}"; do GPU_PICKED[i]=1; done
+            return 0
+        fi
+        for i in "${!HOST_GPUS[@]}"; do GPU_PICKED[i]=0; done
+        matched=1
+        for token in "${tokens[@]}"; do
+            found=0
+            for i in "${!HOST_GPUS[@]}"; do
+                if [ "$(_gpu_index "${HOST_GPUS[$i]}")" = "$token" ]; then
+                    GPU_PICKED[i]=1
+                    found=1
+                fi
+            done
+            if [ "$found" = 0 ]; then matched=0; fi
+        done
+        if [ "$matched" = 1 ]; then
+            return 0
+        fi
+        warn "Use the GPU numbers listed above, for example: 0 1"
+    done
+}
+
+_scan_gpus() { list_host_gpus > "$1"; }
+
+choose_rented_gpus() {
+    local listing i row rented="" kept=""
+    RENTED_GPU_UUIDS=""
+    listing="$(mktemp)"
+    run_step "Scanning for GPUs" _scan_gpus "$listing"
+    mapfile -t HOST_GPUS < "$listing"
+    rm -f "$listing"
+    if [ "${#HOST_GPUS[@]}" -lt 2 ]; then
+        return 0
+    fi
+    GPU_PICKED=()
+    for i in "${!HOST_GPUS[@]}"; do GPU_PICKED[i]=1; done
+    ok "Found ${#HOST_GPUS[@]} GPUs"
+    if [ "${TERM:-dumb}" = dumb ]; then
+        _pick_gpus_by_number
+    else
+        _pick_gpus_with_keys
+    fi
+    for i in "${!HOST_GPUS[@]}"; do
+        row="${HOST_GPUS[$i]}"
+        if [ "${GPU_PICKED[$i]}" = 1 ]; then
+            RENTED_GPU_UUIDS="${RENTED_GPU_UUIDS:+$RENTED_GPU_UUIDS,}$(_gpu_uuid "$row")"
+            rented="${rented:+$rented, }GPU $(_gpu_index "$row") $(_gpu_label "$row")"
+        else
+            kept="${kept:+$kept, }GPU $(_gpu_index "$row") $(_gpu_label "$row")"
+        fi
+    done
+    ok "Renting out: $rented"
+    if [ -n "$kept" ]; then
+        info "Kept for your own work: $kept"
+    fi
+}
+
 # ── Platform guard (B10) ─────────────────────────────────────────────
 
 check_platform() {
@@ -92,7 +389,20 @@ check_nvidia() {
         || [ -z "$gpu" ]; then
         fail "nvidia-smi is installed but it did not list a usable NVIDIA GPU, so this machine cannot host yet. Seat a supported NVIDIA GPU, confirm the driver loaded (nvidia-smi prints a GPU name), and run the installer again."
     fi
-    ok "GPU detected: $(printf '%s\n' "$gpu" | head -1)"
+    local line names=() count
+    while IFS= read -r line; do
+        line="$(_trim "$line")"
+        if [ -n "$line" ]; then
+            line="${line#NVIDIA }"
+            names+=("${line#GeForce }")
+        fi
+    done <<< "$gpu"
+    count="${#names[@]}"
+    if [ "$count" -gt 1 ]; then
+        ok "$count GPUs detected: $(printf '%s, ' "${names[@]}" | sed 's/, $//')"
+    else
+        ok "GPU detected: ${names[0]}"
+    fi
 }
 
 check_docker() {
@@ -142,10 +452,11 @@ detect_network() {
     for provider in "https://api.ipify.org" "https://ifconfig.me/ip" "https://icanhazip.com"; do
         HOST_IP=$(curl -fsSL --max-time 5 "$provider" 2>/dev/null | tr -d '[:space:]' || true)
         if [ -n "$HOST_IP" ]; then
+            # Enrollment (step 4) replaces it with this machine's private network address.
             if _is_private_ip "$HOST_IP"; then
-                warn "Detected RFC1918/CGNAT IP $HOST_IP from $provider — mesh networking recommended"
+                info "Network address for now: $HOST_IP (a private range, replaced once this machine joins the Xcelsior private network)"
             else
-                warn "Using public IP: $HOST_IP (mesh networking recommended for security)"
+                info "Network address for now: $HOST_IP (replaced once this machine joins the Xcelsior private network)"
             fi
             return
         fi
@@ -218,12 +529,15 @@ download_static_file() {
     ok "Downloaded $name (sha256=$actual_sha)"
 }
 
-setup_agent_venv() {
-    info "Creating Python venv at $VENV_DIR..."
+_make_agent_venv() {
     (cd / && sudo -H -u "$SERVICE_USER" python3 -m venv "$VENV_DIR")
-    (cd / && sudo -H -u "$SERVICE_USER" "$VENV_PYTHON" -m pip install --upgrade pip wheel >/dev/null)
-    (cd / && sudo -H -u "$SERVICE_USER" "$VENV_PYTHON" -m pip install -r "$INSTALL_DIR/worker-requirements.txt")
-    ok "Worker dependencies installed in venv"
+    (cd / && sudo -H -u "$SERVICE_USER" "$VENV_PYTHON" -m pip install --disable-pip-version-check --upgrade pip wheel)
+    (cd / && sudo -H -u "$SERVICE_USER" "$VENV_PYTHON" -m pip install --disable-pip-version-check -r "$INSTALL_DIR/worker-requirements.txt")
+}
+
+setup_agent_venv() {
+    run_step --sudo "Installing the worker's Python packages" _make_agent_venv
+    ok "Python packages installed ($VENV_DIR)"
 }
 
 ensure_service_user() {
@@ -265,7 +579,6 @@ _env_value() {
 
 install_privd() {
     local helper="$1" roots extra
-    info "Installing xcelsior-privd (root helper for mounts and encrypted volumes)..."
     sudo install -d -m 0755 "$PRIVD_DIR" /etc/xcelsior
     # Root runs this copy, never the worker-owned one in $LIB_DIR.
     sudo install -o root -g root -m 0644 "$helper" "$PRIVD_DIR/worker_privileged.py"
@@ -323,8 +636,8 @@ EOF
     sudo install -m 0644 "$unit_tmp" /etc/systemd/system/xcelsior-privd@.service
     rm -f "$unit_tmp"
     sudo systemctl daemon-reload
-    sudo systemctl enable --now xcelsior-privd.socket >/dev/null
-    ok "xcelsior-privd listening on /run/xcelsior-privd.sock (settings: $PRIVD_CONF)"
+    quietly sudo systemctl enable --now xcelsior-privd.socket
+    ok "Root helper for mounts and encrypted volumes is ready (xcelsior-privd, settings in $PRIVD_CONF)"
 }
 
 _set_env() {
@@ -354,11 +667,13 @@ _api_bearer() {
         | python3 -c 'import json, sys; print(json.load(sys.stdin)["access_token"])'
 }
 
+_install_tailscale() { curl -fsSL https://tailscale.com/install.sh | sh; }
+
 join_mesh() {
     local login_server="$1" auth_key="$2" host_id="$3"
     if ! command -v tailscaled >/dev/null 2>&1; then
-        info "Installing Tailscale (used only for the Xcelsior private network)..."
-        curl -fsSL https://tailscale.com/install.sh | sh >/dev/null
+        run_step --sudo "Installing Tailscale (used only for the Xcelsior private network)" _install_tailscale
+        ok "Tailscale installed"
     fi
     if ! systemctl is-active --quiet tailscaled-xcelsior 2>/dev/null; then
         local unit_tmp
@@ -379,7 +694,7 @@ EOF
         sudo install -m 0644 "$unit_tmp" /etc/systemd/system/tailscaled-xcelsior.service
         rm -f "$unit_tmp"
         sudo systemctl daemon-reload
-        sudo systemctl enable --now tailscaled-xcelsior >/dev/null
+        quietly sudo systemctl enable --now tailscaled-xcelsior
         sleep 2
     fi
     sudo tailscale --socket="$MESH_SOCKET" up --login-server="$login_server" \
@@ -387,6 +702,11 @@ EOF
     sudo tailscale --socket="$MESH_SOCKET" set --operator="$SERVICE_USER" >/dev/null 2>&1 || true
     _set_env XCELSIOR_TAILSCALE_SOCKET "$MESH_SOCKET"
     ok "Joined the Xcelsior private network as $(sudo tailscale --socket="$MESH_SOCKET" ip -4 | head -n1)"
+}
+
+_download_spire() {
+    curl -fsSL -o "$1" \
+        "https://github.com/spiffe/spire/releases/download/v$SPIRE_VERSION/spire-$SPIRE_VERSION-linux-$2-musl.tar.gz"
 }
 
 install_spire_agent() {
@@ -398,10 +718,8 @@ install_spire_agent() {
         *) fail "No SPIRE agent build for $(uname -m)" ;;
     esac
     if [ ! -x /opt/spire/bin/spire-agent ] || ! /opt/spire/bin/spire-agent --version 2>&1 | grep -q "$SPIRE_VERSION"; then
-        info "Installing spire-agent $SPIRE_VERSION..."
         tarball="$(mktemp)"
-        curl -fsSL -o "$tarball" \
-            "https://github.com/spiffe/spire/releases/download/v$SPIRE_VERSION/spire-$SPIRE_VERSION-linux-$arch-musl.tar.gz"
+        run_step "Downloading the host identity agent (spire-agent $SPIRE_VERSION)" _download_spire "$tarball" "$arch"
         echo "$sha  $tarball" | sha256sum -c --quiet - || { rm -f "$tarball"; fail "spire-agent checksum mismatch"; }
         sudo install -d -m 0755 /opt/spire/bin
         tar -xzf "$tarball" -O "spire-$SPIRE_VERSION/bin/spire-agent" | sudo tee /opt/spire/bin/spire-agent >/dev/null
@@ -478,8 +796,8 @@ EOF
     sudo install -m 0644 "$unit_tmp" /etc/systemd/system/xcelsior-svid.timer
     rm -f "$unit_tmp"
     sudo systemctl daemon-reload
-    sudo systemctl enable --now spire-agent >/dev/null
-    sudo systemctl enable --now xcelsior-svid.timer >/dev/null
+    quietly sudo systemctl enable --now spire-agent
+    quietly sudo systemctl enable --now xcelsior-svid.timer
     sudo systemctl start xcelsior-svid.service || fail "No identity from the SPIRE agent (journalctl -u spire-agent -u xcelsior-svid)"
     ok "Host identity issued: $(openssl x509 -in "$SVID_DIR/svid.0.pem" -noout -subject 2>/dev/null)"
 }
@@ -567,14 +885,9 @@ migrate_agent_tls() {
 
 # ── Agent install (B1) ───────────────────────────────────────────────
 
-install_agent() {
-    mkdir -p "$CONFIG_DIR"
-    ensure_service_user
-
-    local stage
-    stage="$(mktemp -d)"
+download_worker_files() {
+    local stage="$1"
     mkdir -p "$stage/lib"
-    info "Downloading worker agent and dependencies..."
     download_static_file "worker_agent.py" "$stage/worker_agent.py"
     download_static_file "security.py" "$stage/lib/security.py"
     download_static_file "nvml_telemetry.py" "$stage/lib/nvml_telemetry.py"
@@ -592,6 +905,75 @@ install_agent() {
     download_static_file "gpu_broker.py" "$stage/lib/gpu_broker.py"
     download_static_file "gpu_lease_client.py" "$stage/lib/gpu_lease_client.py"
     download_static_file "worker-requirements.txt" "$stage/worker-requirements.txt"
+}
+
+# A first install asks for this host's ID and key, and which GPUs to rent out.
+configure_worker() {
+    local HOST_ID="" API_TOKEN="" OAUTH_CLIENT_ID="" OAUTH_CLIENT_SECRET=""
+    have_terminal || fail "No terminal is attached, so the installer cannot ask for this host's ID and API key. Run it in a terminal (curl -fsSL $XCELSIOR_API/install.sh | bash -s -- --agent-only works there), or write $ENV_FILE before running it."
+    mkdir -p "$CONFIG_DIR"
+    echo "  Your Host ID is on Dashboard → Hosts. API keys are in Settings → API & SSH ($XCELSIOR_API/dashboard/settings)."
+    ask HOST_ID "  Host ID [$(hostname)]: "
+    HOST_ID="$(_trim "$HOST_ID")"
+    HOST_ID="${HOST_ID:-$(hostname)}"
+    ask API_TOKEN "  API key (or press Enter to use an OAuth client instead): " secret
+    API_TOKEN="$(_trim "$API_TOKEN")"
+    if [ -z "$API_TOKEN" ]; then
+        ask OAUTH_CLIENT_ID "  OAuth client ID: "
+        ask OAUTH_CLIENT_SECRET "  OAuth client secret: " secret
+        OAUTH_CLIENT_ID="$(_trim "$OAUTH_CLIENT_ID")"
+        OAUTH_CLIENT_SECRET="$(_trim "$OAUTH_CLIENT_SECRET")"
+        if [ -z "$OAUTH_CLIENT_ID" ] || [ -z "$OAUTH_CLIENT_SECRET" ]; then
+            fail "An API key, or an OAuth client ID and secret, is needed to connect this machine. Create one in Dashboard -> Settings -> API & SSH at $XCELSIOR_API/dashboard/settings"
+        fi
+    fi
+
+    choose_rented_gpus
+    detect_network
+
+    # Private from its first byte: the key is written before any chmod could run.
+    (umask 077 && : > "$ENV_FILE")
+    cat > "$ENV_FILE" <<EOF
+XCELSIOR_HOST_ID=$HOST_ID
+XCELSIOR_SCHEDULER_URL=$XCELSIOR_API
+XCELSIOR_HOST_IP=$HOST_IP
+XCELSIOR_MANAGED_HARDWARE_ONLY=${XCELSIOR_MANAGED_HARDWARE_ONLY:-false}
+XCELSIOR_DEDICATED_HOST_ENABLED=${XCELSIOR_DEDICATED_HOST_ENABLED:-false}
+PYTHONPATH=$CONFIG_DIR/lib
+EOF
+    if [ -n "$API_TOKEN" ]; then
+        printf 'XCELSIOR_API_TOKEN=%s\n' "$API_TOKEN" >> "$ENV_FILE"
+    fi
+    if [ -n "$OAUTH_CLIENT_ID" ]; then
+        printf 'XCELSIOR_OAUTH_CLIENT_ID=%s\n' "$OAUTH_CLIENT_ID" >> "$ENV_FILE"
+        printf 'XCELSIOR_OAUTH_CLIENT_SECRET=%s\n' "$OAUTH_CLIENT_SECRET" >> "$ENV_FILE"
+    fi
+    if [ -n "$RENTED_GPU_UUIDS" ]; then
+        printf 'XCELSIOR_GPU_UUIDS=%s\n' "$RENTED_GPU_UUIDS" >> "$ENV_FILE"
+    fi
+    chmod 600 "$ENV_FILE"
+    ok "Settings saved to $ENV_FILE"
+}
+
+install_agent() {
+    mkdir -p "$CONFIG_DIR"
+
+    # The questions come first, so the rest runs without the host watching it.
+    step "Connecting your account"
+    if [ ! -f "$ENV_FILE" ]; then
+        configure_worker
+    else
+        ok "Using the settings in $ENV_FILE"
+        # shellcheck disable=SC1090
+        source "$ENV_FILE"
+    fi
+
+    step "Downloading the worker"
+    ensure_service_user
+    local stage
+    stage="$(mktemp -d)"
+    run_step "Downloading the worker files" download_worker_files "$stage"
+    ok "Worker files downloaded ($(wc -w <<< "$SIGNABLE_FILES") files, every checksum and signature verified)"
     sudo install -o "$SERVICE_USER" -g "$SERVICE_USER" -m 0755 "$stage/worker_agent.py" "$AGENT_PATH"
     sudo install -o "$SERVICE_USER" -g "$SERVICE_USER" -m 0644 "$stage"/lib/*.py "$LIB_DIR/"
     sudo install -o "$SERVICE_USER" -g "$SERVICE_USER" -m 0644 "$stage/worker-requirements.txt" "$INSTALL_DIR/"
@@ -614,64 +996,9 @@ install_agent() {
             done
             [ "$_staged" -gt 0 ] && ok "Staged $_staged host tools at $TOOLS_DIR"
         fi
-    else
-        info "Skipping host-tool staging (use image-bundled tools or XCELSIOR_STAGE_HOST_TOOLS=1)"
     fi
 
-    if [ ! -f "$ENV_FILE" ]; then
-        echo ""
-        info "Configure your worker agent:"
-        read -rp "  Host ID (hostname): " HOST_ID
-        HOST_ID="${HOST_ID:-$(hostname)}"
-        info "Both API keys and OAuth client credentials are supported."
-        read -rp "  Auth method [api-key/oauth-client]: " AUTH_METHOD
-        AUTH_METHOD="${AUTH_METHOD:-api-key}"
-        API_TOKEN=""
-        OAUTH_CLIENT_ID=""
-        OAUTH_CLIENT_SECRET=""
-        case "$AUTH_METHOD" in
-            api-key|api|1)
-                read -rsp "  API Key: " API_TOKEN
-                echo ""
-                [ -z "$API_TOKEN" ] && fail "API key is required — create one in Dashboard -> Settings -> API & SSH at $XCELSIOR_API/dashboard/settings"
-                ;;
-            oauth-client|oauth|2)
-                read -rp "  OAuth Client ID: " OAUTH_CLIENT_ID
-                read -rsp "  OAuth Client Secret: " OAUTH_CLIENT_SECRET
-                echo ""
-                [ -z "$OAUTH_CLIENT_ID" ] && fail "OAuth client ID is required"
-                [ -z "$OAUTH_CLIENT_SECRET" ] && fail "OAuth client secret is required"
-                ;;
-            *)
-                fail "Unknown auth method '$AUTH_METHOD' — use 'api-key' or 'oauth-client'"
-                ;;
-        esac
-
-        detect_network
-
-        cat > "$ENV_FILE" <<EOF
-XCELSIOR_HOST_ID=$HOST_ID
-XCELSIOR_SCHEDULER_URL=$XCELSIOR_API
-XCELSIOR_HOST_IP=$HOST_IP
-XCELSIOR_MANAGED_HARDWARE_ONLY=${XCELSIOR_MANAGED_HARDWARE_ONLY:-false}
-XCELSIOR_DEDICATED_HOST_ENABLED=${XCELSIOR_DEDICATED_HOST_ENABLED:-false}
-PYTHONPATH=$CONFIG_DIR/lib
-EOF
-        if [ -n "$API_TOKEN" ]; then
-            printf 'XCELSIOR_API_TOKEN=%s\n' "$API_TOKEN" >> "$ENV_FILE"
-        fi
-        if [ -n "$OAUTH_CLIENT_ID" ]; then
-            printf 'XCELSIOR_OAUTH_CLIENT_ID=%s\n' "$OAUTH_CLIENT_ID" >> "$ENV_FILE"
-            printf 'XCELSIOR_OAUTH_CLIENT_SECRET=%s\n' "$OAUTH_CLIENT_SECRET" >> "$ENV_FILE"
-        fi
-        chmod 600 "$ENV_FILE"
-        ok "Configuration saved to $ENV_FILE"
-    else
-        ok "Existing config found at $ENV_FILE"
-        # shellcheck disable=SC1090
-        source "$ENV_FILE"
-    fi
-
+    step "Joining the private network"
     migrate_agent_tls
     install_privd "$stage/lib/worker_privileged.py"
     rm -rf "$stage"
@@ -718,13 +1045,16 @@ EOF
     fi
 }
 
+_install_squid() {
+    sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq squid \
+        || { sudo apt-get update -qq \
+            && sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq squid; }
+}
+
 install_egress_isolation() {
     info "Setting up network protection for rented containers..."
     if ! command -v squid >/dev/null 2>&1; then
-        sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq squid >/dev/null 2>&1 \
-            || { sudo apt-get update -qq >/dev/null 2>&1 \
-                 && sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq squid >/dev/null; } \
-            || fail "Could not install squid, which protects rented containers"
+        run_step --sudo "Installing squid, which protects rented containers" _install_squid
     fi
     # The resource-abuse response reads one container's open connections
     # through the root helper, which needs the conntrack tool where the kernel
@@ -831,8 +1161,6 @@ EOF
 install_systemd() {
     install_egress_isolation
 
-    info "Installing systemd service..."
-
     local unit_tmp groups=""
     unit_tmp="$(mktemp)"
     if getent group docker >/dev/null 2>&1; then
@@ -884,7 +1212,7 @@ EOF
     sudo install -m 0644 "$unit_tmp" /etc/systemd/system/xcelsior-worker.service
     rm -f "$unit_tmp"
     sudo systemctl daemon-reload
-    sudo systemctl enable xcelsior-worker
+    quietly sudo systemctl enable xcelsior-worker
     sudo systemctl restart xcelsior-worker
     ok "Worker agent installed and running as systemd service"
     info "View logs: journalctl -u xcelsior-worker -f"
@@ -927,7 +1255,8 @@ print(int(float(host.get("last_seen") or 0)), host.get("status", ""), str(host.g
 
 install_registry_login() {
     if ! grep -qE '^(XCELSIOR_REGISTRY_URL|XCELSIOR_REGISTRY_USERNAME)=' "$ENV_FILE" 2>/dev/null; then
-        warn "No registry credentials in $ENV_FILE — skipping docker login service."
+        # The usual case: no private registry, nothing to warn about.
+        _log "No registry credentials in $ENV_FILE; no docker login service."
         return 0
     fi
 
@@ -971,7 +1300,7 @@ EOF
     rm -f "$unit_tmp"
 
     sudo systemctl daemon-reload
-    sudo systemctl enable xcelsior-registry-login
+    quietly sudo systemctl enable xcelsior-registry-login
     sudo systemctl start xcelsior-registry-login || warn "Registry login failed — see journalctl -u xcelsior-registry-login"
 }
 
@@ -979,14 +1308,18 @@ EOF
 
 run_wizard() {
     info "Checking for Node.js..."
-    if command -v npx >/dev/null 2>&1; then
+    if ! command -v npx >/dev/null 2>&1; then
+        warn "Node.js/npx not found — using direct agent install instead"
+    elif ! have_terminal; then
+        warn "No terminal is attached, so the wizard cannot run — using direct agent install instead"
+    else
         info "Launching interactive wizard..."
-        if npx --yes "$WIZARD_PACKAGE"; then
+        # The wizard reads keys from the terminal. Under `curl ... | bash` its
+        # stdin would otherwise be the end of this script.
+        if npx --yes "$WIZARD_PACKAGE" </dev/tty; then
             return 0
         fi
         warn "Wizard failed (network, npm, or package error) — falling back to direct agent install"
-    else
-        warn "Node.js/npx not found — using direct agent install instead"
     fi
     install_agent
     install_registry_login
@@ -1030,6 +1363,7 @@ do_uninstall() {
 do_update() {
     install_agent
     if systemctl list-unit-files xcelsior-worker.service >/dev/null 2>&1; then
+        step "Starting the worker"
         install_systemd
         verify_host_online || true
     fi
@@ -1051,6 +1385,13 @@ main() {
         --uninstall) check_platform; do_uninstall; exit 0 ;;
     esac
 
+    # The manual paths count their steps; the wizard shows its own.
+    case "$mode" in
+        --agent-only|-a|--update|-u) STEP_TOTAL=5 ;;
+    esac
+    _log "== install.sh $mode, $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+
+    step "Checking this machine"
     check_platform
     check_deps
     check_nvidia
@@ -1062,6 +1403,7 @@ main() {
             ;;
         --agent-only|-a)
             install_agent
+            step "Starting the worker"
             install_registry_login
             install_systemd
             verify_host_online || true
@@ -1078,6 +1420,7 @@ main() {
     echo ""
     ok "Local setup complete. Check the dashboard for host admission status."
     info "Dashboard: $XCELSIOR_API/dashboard/hosts"
+    info "Install log: $INSTALL_LOG"
     echo ""
 }
 
