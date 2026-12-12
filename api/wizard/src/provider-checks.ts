@@ -985,6 +985,27 @@ async function installPlatformHostPublicKey(
     }
 }
 
+/**
+ * The install.sh steps the wizard runs, in order. The worker must be active
+ * before the step's status is read; the beacon (a terminal line and desktop
+ * pop-up while a rental runs on this machine's GPU) comes after that, and a
+ * beacon that cannot be added never fails the worker's installation.
+ */
+export const WORKER_INSTALL_STEPS = `
+set -euo pipefail
+source "$1"
+sudo() { if [ "$(id -u)" = 0 ]; then "$@"; else command sudo -n "$@"; fi; }
+check_platform
+check_deps
+check_nvidia
+check_docker
+install_agent
+install_registry_login
+install_systemd
+systemctl is-active --quiet xcelsior-worker
+install_beacon || true
+`;
+
 /** Resolve the installed package asset, or the repository copy during development. */
 export function workerInstallerPath(): string {
     return fileURLToPath(new URL(import.meta.url.includes("/dist/")
@@ -1040,19 +1061,7 @@ export async function installWorkerAgent(
         // Source the bundled installer with structured arguments. It verifies
         // every signed worker module, installs Python dependencies into a venv,
         // and installs the same service as the documented manual setup.
-        await exec("bash", ["-c", `
-set -euo pipefail
-source "$1"
-sudo() { if [ "$(id -u)" = 0 ]; then "$@"; else command sudo -n "$@"; fi; }
-check_platform
-check_deps
-check_nvidia
-check_docker
-install_agent
-install_registry_login
-install_systemd
-systemctl is-active --quiet xcelsior-worker
-`, "xcelsior-worker-install", workerInstallerPath()], {
+        await exec("bash", ["-c", WORKER_INSTALL_STEPS, "xcelsior-worker-install", workerInstallerPath()], {
             timeout: 360_000, maxBuffer: 4 * 1024 * 1024,
             env: { ...process.env, XCELSIOR_API_URL: apiUrl, XCELSIOR_CONFIG_DIR: configDir },
         });
