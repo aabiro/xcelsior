@@ -1,6 +1,6 @@
 {
   "name": "@xcelsior-gpu/wizard",
-  "version": "0.1.11",
+  "version": "0.1.12",
   "description": "Xcelsior interactive CLI wizard — Ink-based setup & onboarding",
   "homepage": "https://docs.xcelsior.ca",
   "repository": {
@@ -11,7 +11,14 @@
   "bugs": {
     "url": "https://github.com/aabiro/xcelsior/issues"
   },
-  "keywords": ["xcelsior", "gpu", "compute", "cli", "onboarding", "ink"],
+  "keywords": [
+    "xcelsior",
+    "gpu",
+    "compute",
+    "cli",
+    "onboarding",
+    "ink"
+  ],
   "license": "BUSL-1.1",
   "type": "module",
   "bin": {
