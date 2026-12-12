@@ -45,8 +45,8 @@ const DESCRIPTIONS: Record<ToolName, string> = {
     "Get live interruptible (spot) hourly rates in CAD for each GPU model. Use when the workload " +
     "can checkpoint and resume, which is most training and batch work — spot is materially " +
     "cheaper than on-demand and is the right default there. Do not use for a workload that " +
-    "cannot tolerate preemption. Read-only and free; prices are set by competing third-party " +
-    "hosts and move throughout the day.",
+    "cannot tolerate preemption. Read-only and free; spot rates start from Xcelsior's published " +
+    "rate card and move with live supply and demand throughout the day.",
 
   get_pricing_reference:
     "Get Xcelsior's on-demand hourly rate table in CAD, by GPU model. Use when quoting a price " +
@@ -61,8 +61,8 @@ const DESCRIPTIONS: Record<ToolName, string> = {
     "with the last and next check, the latest xcelsior-bench run (date, version, verdict, fp16 " +
     "TFLOPS, memory bandwidth, allocatable VRAM, peak temperature and thermal-throttle share under " +
     "sustained load), reputation tier and score, and the 30-day job success rate (runs not ended " +
-    "by a host fault). price_per_hour_cad is the price a launch is billed; ask_cents_per_hour is " +
-    "the host's own ask. Use when the user has a constraint to satisfy — a region, a VRAM floor, " +
+    "by a host fault). price_per_hour_cad is the price a launch is billed, from the published " +
+    "rate card; ask_cents_per_hour is not billed. Use when the user has a constraint to satisfy — a region, a VRAM floor, " +
     "a trusted host — or wants to compare hosts. Read-only and free. Listings belong to " +
     "independent hosts and change without notice.",
 
