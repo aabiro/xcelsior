@@ -1265,6 +1265,261 @@ print(int(float(host.get("last_seen") or 0)), host.get("status", ""), str(host.g
     return 1
 }
 
+# ── Beacon: a heads-up on this machine while a rental runs on its GPU ──
+#
+# A host that also works on this machine must not start GPU work on a card a
+# customer's rental holds: a process of its own there is an SLA breach against
+# the host. The beacon tells it, on the machine: one line in each new terminal,
+# and a desktop pop-up when a rental starts or ends. It reads Docker's own record
+# of the containers the worker started (label xcelsior.managed=true), so it is
+# right even while the worker restarts, and it runs as the installing user, who
+# can already reach Docker. Existing hosts add it with: install.sh --beacon
+
+BEACON_BIN=/usr/local/bin/xcelsior-beacon
+BEACON_SHELL=/usr/local/lib/xcelsior/beacon.sh
+BEACON_PROFILE=/etc/profile.d/xcelsior-beacon.sh
+BEACON_UNIT=xcelsior-beacon.service
+
+_beacon_script() {
+    cat <<'PY'
+#!/usr/bin/env python3
+"""xcelsior-beacon: is an Xcelsior rental running on this machine's GPU?
+
+  xcelsior-beacon status         one line per rental on a GPU; nothing when none
+  xcelsior-beacon watch [--once] a desktop pop-up when a rental starts or ends
+
+Reads Docker's record of the containers the Xcelsior worker started (label
+xcelsior.managed=true). Installed by install.sh --beacon; runs as you.
+"""
+
+import datetime
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+
+GPU_UUID = re.compile(r"GPU-[0-9A-Za-z-]+")
+INTERVAL_SEC = 5
+
+
+def _run(*cmd):
+    try:
+        done = subprocess.run(cmd, capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return done.stdout if done.returncode == 0 else None
+
+
+def _gpu_names():
+    out = _run("nvidia-smi", "--query-gpu=index,uuid,name", "--format=csv,noheader")
+    names = {}
+    for line in (out or "").splitlines():
+        parts = [part.strip() for part in line.split(",")]
+        if len(parts) >= 3:
+            name = parts[2]
+            for prefix in ("NVIDIA ", "GeForce "):
+                name = name.removeprefix(prefix)
+            names[parts[1]] = (parts[0], name)
+    return names
+
+
+def _which(uuids, names, every):
+    known = [names[u] for u in uuids if u in names]
+    if every and not uuids:
+        return "Every GPU"
+    if not known:
+        return "A GPU"
+    models = ", ".join(dict.fromkeys(name for _, name in known))
+    if len(known) == 1:
+        return f"GPU {known[0][0]} ({models})"
+    indexes = [index for index, _ in known]
+    return f"GPUs {', '.join(indexes[:-1])} and {indexes[-1]} ({models})"
+
+
+def _started(container):
+    stamp = str((container.get("State") or {}).get("StartedAt") or "")[:19]
+    try:
+        return datetime.datetime.fromisoformat(stamp + "+00:00").timestamp()
+    except ValueError:
+        return time.time()
+
+
+def rentals():
+    """{container id: (which GPU, started)}, or None when Docker cannot say."""
+    ids = _run("docker", "ps", "-q", "--filter", "label=xcelsior.managed=true")
+    if ids is None:
+        return None
+    ids = ids.split()
+    if not ids:
+        return {}
+    try:
+        containers = json.loads(_run("docker", "inspect", *ids) or "")
+    except ValueError:
+        return None
+    names = _gpu_names()
+    found = {}
+    for container in containers:
+        host = container.get("HostConfig") or {}
+        requests = host.get("DeviceRequests") or []
+        uuids = list(dict.fromkeys(GPU_UUID.findall(json.dumps([requests, host.get("Devices")]))))
+        every = any((r or {}).get("Count") == -1 for r in requests)
+        found[str(container.get("Id", ""))[:12]] = (_which(uuids, names, every), _started(container))
+    return found
+
+
+def _since(started):
+    when = datetime.datetime.fromtimestamp(started)
+    if when.date() == datetime.date.today():
+        return when.strftime("%H:%M")
+    return when.strftime("%b %d %H:%M")
+
+
+def _is_are(which):
+    return "are" if which.startswith(("GPUs", "Every")) else "is"
+
+
+def status():
+    found = rentals() or {}
+    for which, started in sorted(found.values()):
+        line = (
+            f"Heads up: {which} {_is_are(which)} running an Xcelsior rental (since {_since(started)})."
+            " Your own GPU work on it counts against this host until the rental ends."
+        )
+        print(f"\033[33m{line}\033[0m" if sys.stdout.isatty() else line)
+    return 0
+
+
+def _state_path():
+    base = os.environ.get("XDG_RUNTIME_DIR") or os.path.join(os.path.expanduser("~"), ".cache")
+    return os.path.join(base, "xcelsior-beacon.json")
+
+
+def _notify(title, body, urgency):
+    _run("notify-send", "--app-name=Xcelsior", f"--urgency={urgency}", title, body)
+
+
+def watch_once():
+    found = rentals()
+    if found is None:
+        return
+    path = _state_path()
+    try:
+        with open(path) as fh:
+            told = json.load(fh)
+    except (OSError, ValueError):
+        told = {}
+    for cid, (which, started) in found.items():
+        if cid not in told:
+            _notify(
+                f"{which} {_is_are(which)} rented now",
+                f"A customer's instance started at {_since(started)}."
+                " Don't start your own GPU work on it until it ends.",
+                "critical",  # stays on screen until dismissed
+            )
+    for cid, which in told.items():
+        if cid not in found:
+            _notify(
+                f"{which} {_is_are(which)} free again", "The rental ended. It is yours to use.", "normal"
+            )
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as fh:
+        json.dump({cid: which for cid, (which, _) in found.items()}, fh)
+
+
+def main(argv):
+    command = argv[1] if len(argv) > 1 else "status"
+    if command == "status":
+        return status()
+    if command == "watch":
+        while True:
+            watch_once()
+            if "--once" in argv:
+                return 0
+            time.sleep(INTERVAL_SEC)
+    print(__doc__, file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
+PY
+}
+
+_beacon_shell() {
+    cat <<EOF
+# Xcelsior: one line in a new terminal while a rental runs on this machine's GPU
+# (install.sh --beacon). Nothing when the GPUs are free.
+case \$- in *i*) ;; *) return 0 ;; esac
+if [ -z "\${XCELSIOR_BEACON_SHOWN:-}" ] && command -v xcelsior-beacon >/dev/null 2>&1; then
+    XCELSIOR_BEACON_SHOWN=1
+    timeout 3 $BEACON_BIN status 2>/dev/null
+fi
+true
+EOF
+}
+
+install_beacon() {
+    local tmp
+    tmp="$(mktemp -d)"
+    _beacon_script > "$tmp/xcelsior-beacon"
+    _beacon_shell > "$tmp/beacon.sh"
+    printf '%s\n' "# Xcelsior: login shells (ssh) show the rental heads-up too." \
+        "[ -r $BEACON_SHELL ] && . $BEACON_SHELL" > "$tmp/profile.sh"
+    sudo install -d -m 0755 "$(dirname "$BEACON_SHELL")"
+    sudo install -m 0755 "$tmp/xcelsior-beacon" "$BEACON_BIN"
+    sudo install -m 0644 "$tmp/beacon.sh" "$BEACON_SHELL"
+    sudo install -m 0644 "$tmp/profile.sh" "$BEACON_PROFILE"
+    rm -rf "$tmp"
+    # A desktop terminal starts a non-login shell, which reads ~/.bashrc only.
+    if [ -f "$HOME/.bashrc" ] && ! grep -qF "$BEACON_SHELL" "$HOME/.bashrc"; then
+        printf '\n# Xcelsior: a heads-up while a rental runs on this GPU (install.sh --beacon)\n[ -r %s ] && . %s\n' \
+            "$BEACON_SHELL" "$BEACON_SHELL" >> "$HOME/.bashrc"
+    fi
+    ok "Heads-up in each new terminal while a rental runs on this machine's GPU"
+    install_beacon_popup
+}
+
+install_beacon_popup() {
+    _open_log
+    if ! command -v notify-send >/dev/null 2>&1 || [ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
+        info "Desktop pop-ups need a desktop session: run install.sh --beacon in a terminal on the desktop"
+        _log "No desktop session here (notify-send, DISPLAY or WAYLAND_DISPLAY missing)."
+        return 0
+    fi
+    local unit_dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+    mkdir -p "$unit_dir"
+    cat > "$unit_dir/$BEACON_UNIT" <<EOF
+[Unit]
+Description=Xcelsior: a pop-up when a rental starts or ends on this machine's GPU
+
+[Service]
+ExecStart=$BEACON_BIN watch
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=default.target
+EOF
+    if systemctl --user daemon-reload >> "$INSTALL_LOG" 2>&1 \
+        && systemctl --user enable "$BEACON_UNIT" >> "$INSTALL_LOG" 2>&1 \
+        && systemctl --user restart "$BEACON_UNIT" >> "$INSTALL_LOG" 2>&1; then
+        ok "Desktop pop-up when a rental starts or ends (runs as you: systemctl --user status $BEACON_UNIT)"
+    else
+        warn "The desktop pop-up did not start; details in $INSTALL_LOG"
+    fi
+}
+
+uninstall_beacon() {
+    systemctl --user disable --now "$BEACON_UNIT" >/dev/null 2>&1 || true
+    rm -f "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/$BEACON_UNIT"
+    sudo rm -f "$BEACON_BIN" "$BEACON_SHELL" "$BEACON_PROFILE"
+    if [ -f "$HOME/.bashrc" ]; then
+        sed -i "\#xcelsior-beacon\|install.sh --beacon\|$BEACON_SHELL#d" "$HOME/.bashrc"
+    fi
+}
+
 install_registry_login() {
     if ! grep -qE '^(XCELSIOR_REGISTRY_URL|XCELSIOR_REGISTRY_USERNAME)=' "$ENV_FILE" 2>/dev/null; then
         # The usual case: no private registry, nothing to warn about.
@@ -1349,6 +1604,7 @@ Usage:
   bash install.sh [--wizard | -w]     Interactive onboarding wizard (default)
   bash install.sh [--agent-only | -a] Install worker agent only
   bash install.sh [--update | -u]     Re-download agent + restart service
+  bash install.sh [--beacon]          Heads-up on this machine while a rental runs on its GPU
   bash install.sh [--uninstall]       Remove systemd units (keeps ~/.xcelsior, /opt/xcelsior)
   bash install.sh [--help | -h]       Show this help
 
@@ -1368,6 +1624,7 @@ do_uninstall() {
         /etc/systemd/system/xcelsior-privd@.service \
         /usr/local/bin/xcelsior-registry-login.sh
     sudo rm -rf "$PRIVD_DIR"
+    uninstall_beacon
     sudo systemctl daemon-reload
     ok "Systemd units removed (config kept at $CONFIG_DIR, agent at $INSTALL_DIR, user '$SERVICE_USER' kept)"
 }
@@ -1377,6 +1634,7 @@ do_update() {
     if systemctl list-unit-files xcelsior-worker.service >/dev/null 2>&1; then
         step "Starting the worker"
         install_systemd
+        install_beacon
         verify_host_online || true
     fi
 }
@@ -1395,6 +1653,12 @@ main() {
     case "$mode" in
         --help|-h) show_help; exit 0 ;;
         --uninstall) check_platform; do_uninstall; exit 0 ;;
+        --beacon)
+            _log "== install.sh --beacon, $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            install_beacon
+            info "Install log: $INSTALL_LOG"
+            exit 0
+            ;;
     esac
 
     # The manual paths count their steps; the wizard shows its own.
@@ -1418,6 +1682,7 @@ main() {
             step "Starting the worker"
             install_registry_login
             install_systemd
+            install_beacon
             verify_host_online || true
             ;;
         --update|-u)
