@@ -446,6 +446,12 @@ def api_v2_attempt_status(req: AttemptStatusRequest, request: Request):
             status_code=400,
             detail={"error": {"code": exc.code, "message": str(exc)}},
         )
+    if result.changed:
+        # The host's owner hears that a customer is on its GPU, or has left it
+        # (core/rental_notices.py). Off this request, and it never raises.
+        from rental_notices import tell_host_later
+
+        tell_host_later(req.job_id, req.attempt_id, req.host_id, result.status)
     if result.terminal and result.changed and result.status == "failed":
         # After the commit, so the attempt is settled whatever happens here.
         # Only host-fault failures count; repeated ones de-verify the host.
