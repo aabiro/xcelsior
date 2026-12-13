@@ -13,6 +13,8 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
+from tests._source_tree import iter_source_files, read_source
+
 ROOT = Path(__file__).resolve().parent.parent
 PACKAGES = ("api", "auth", "billing", "control_plane", "core", "hosts", "privacy", "workers")
 SKIP_PARTS = {"node_modules", "migrations", "tests", "frontend", "mcp", "mcp-cli", "wizard"}
@@ -77,21 +79,21 @@ NOT_MONEY = {
 
 def _four_decimal_roundings() -> set[tuple[str, str]]:
     found = set()
-    for package in PACKAGES:
-        for path in (ROOT / package).rglob("*.py"):
-            if SKIP_PARTS & set(path.relative_to(ROOT).parts):
-                continue
-            tree = ast.parse(path.read_text(encoding="utf-8"))
-            for node in ast.walk(tree):
-                if (
-                    isinstance(node, ast.Call)
-                    and isinstance(node.func, ast.Name)
-                    and node.func.id == "round"
-                    and len(node.args) == 2
-                    and isinstance(node.args[1], ast.Constant)
-                    and node.args[1].value == 4
-                ):
-                    found.add((path.relative_to(ROOT).as_posix(), ast.unparse(node.args[0])))
+    for path, relative in iter_source_files():
+        parts = set(relative.split("/"))
+        if relative.split("/")[0] not in PACKAGES or SKIP_PARTS & parts:
+            continue
+        tree = ast.parse(read_source(path))
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Name)
+                and node.func.id == "round"
+                and len(node.args) == 2
+                and isinstance(node.args[1], ast.Constant)
+                and node.args[1].value == 4
+            ):
+                found.add((relative, ast.unparse(node.args[0])))
     return found
 
 
