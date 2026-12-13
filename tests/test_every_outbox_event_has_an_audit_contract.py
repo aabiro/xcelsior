@@ -13,6 +13,7 @@ import ast
 import pathlib
 
 from analytics.contracts import CONTRACTS
+from tests._source_tree import iter_source_files, read_source
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 PACKAGES = ("api", "auth", "billing", "control_plane", "core", "hosts", "privacy", "workers")
@@ -45,22 +46,22 @@ def _call_name(call: ast.Call) -> str | None:
 
 def _emitted() -> dict[str, str]:
     found: dict[str, str] = {}
-    for package in PACKAGES:
-        for path in (ROOT / package).rglob("*.py"):
-            if SKIP_PARTS.intersection(path.relative_to(ROOT).parts):
+    for path, relative in iter_source_files():
+        parts = relative.split("/")
+        if parts[0] not in PACKAGES or SKIP_PARTS.intersection(parts):
+            continue
+        tree = ast.parse(read_source(path))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call) or _call_name(node) in NOT_OUTBOX_CALLS:
                 continue
-            tree = ast.parse(path.read_text(encoding="utf-8"))
-            for node in ast.walk(tree):
-                if not isinstance(node, ast.Call) or _call_name(node) in NOT_OUTBOX_CALLS:
-                    continue
-                for keyword in node.keywords:
-                    value = keyword.value
-                    if (
-                        keyword.arg == "event_type"
-                        and isinstance(value, ast.Constant)
-                        and isinstance(value.value, str)
-                    ):
-                        found.setdefault(value.value, f"{path.relative_to(ROOT)}:{node.lineno}")
+            for keyword in node.keywords:
+                value = keyword.value
+                if (
+                    keyword.arg == "event_type"
+                    and isinstance(value, ast.Constant)
+                    and isinstance(value.value, str)
+                ):
+                    found.setdefault(value.value, f"{relative}:{node.lineno}")
     return found
 
 
