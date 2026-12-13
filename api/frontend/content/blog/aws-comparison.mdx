@@ -1,86 +1,97 @@
 ---
 title: "Xcelsior vs. AWS: A Practical Cost Comparison"
-description: "A real-world pricing comparison between Xcelsior and AWS for GPU compute workloads."
+description: "A real-world pricing comparison of Xcelsior and AWS for GPU compute, using an 8x A100 80GB training workload over a one-month sprint."
 date: "2026-01-20"
 author: "Xcelsior Team"
 tags: ["pricing", "AWS", "comparison", "CAD"]
-seoDescription: "A real-world pricing comparison of Xcelsior and AWS for GPU compute, using an 8x A100 80GB training workload over a one-month sprint."
 ---
 
-## The Headline Number
+> Prices in this post are from January 2026. Rates move, so check the [pricing page](/pricing) for what you'd pay today.
 
-For a typical ML training workload running 8x A100 80GB GPUs over a one-month sprint, here's what you'd pay:
+If you've ever left a `p4d.24xlarge` running over a weekend, you already know why this post exists. GPU bills add up fast, and the hyperscaler sticker price is only part of it.
+
+So we priced one ordinary job both ways: training on 8x A100 80GB for a one-month sprint.
+
+## The headline number
 
 | | **AWS (p4d.24xlarge)** | **Xcelsior** |
 |---|---|---|
 | On-demand hourly rate | $32.77 USD/hr | $15.12 CAD/hr |
-| Monthly cost (720 hrs) | $23,594 USD (~$32,130 CAD) | $10,886 CAD |
+| One month (720 hrs) | $23,594 USD (~$32,130 CAD) | $10,886 CAD |
 
-That's **$32,130 vs. $10,886** for the same workload, a 66% reduction.
+![Monthly cost of 8x A100 80GB: about $32,130 CAD on AWS versus $10,886 CAD on Xcelsior](/blog/diagrams/a100-monthly-aws-vs-xcelsior.svg)
 
-## Why the Gap Exists
+That's **$32,130 vs. $10,886** for the same month of compute, about 66% less.
 
-Two structural reasons explain the price difference:
+---
 
-### 1. No Hyperscaler Margin
+## Where the gap comes from
 
-AWS, Google, and Azure price GPU compute with 60-80% gross margins. Xcelsior operates as a marketplace connecting GPU owners directly with users. The platform takes a transparent commission, and competitive supply keeps prices down.
+### 1. There's no hyperscaler margin
 
-### 2. Canadian Dollar Advantage
+AWS, Google and Azure run their GPU fleets at healthy margins, and you pay for the data centres too. Xcelsior is a marketplace: people who already own GPUs list them, and you rent them directly. Every GPU model has one published rate, the platform takes a commission, and there's no facility to pay off.
 
-AWS prices in USD. When the Canadian dollar sits at 0.72-0.74 USD (as it has for most of 2025-2026), every AWS bill comes with a built-in 30%+ currency penalty for Canadian businesses. Xcelsior prices natively in CAD.
+### 2. You pay in Canadian dollars
 
-## Real-World Scenario: Fine-Tuning an LLM
+AWS bills in USD. With the Canadian dollar sitting around 0.72 to 0.74 USD through most of 2025 and 2026, every AWS bill costs a Canadian team 30% or more on top of the USD sticker price. Xcelsior prices in CAD from the start, so if your budget is in CAD, there's no conversion step.
 
-Let's walk through a concrete example. You're fine-tuning a 7B parameter model on a proprietary dataset:
+---
 
-**Requirements:**
+## A smaller job: fine-tuning a 7B model
+
+Say you're fine-tuning a 7B model on your own dataset. You need:
+
 - 4x A100 80GB
-- ~200 hours of training time
+- About 200 hours of training
 
-**AWS (p4d.24xlarge):**
-- You're forced into the full `p4d.24xlarge` (8x A100) since AWS doesn't offer 4-GPU configs
+**On AWS**, A100s come as the 8-GPU `p4d.24xlarge`, so you rent all eight to use four:
+
 - 200 hours × $32.77 USD = **$6,554 USD (~$8,930 CAD)**
 
-**Xcelsior:**
-- Select exactly 4x A100 80GB, pay only for what you need
+**On Xcelsior**, you rent the four you need:
+
 - 200 hours × $7.56 CAD = **$1,512 CAD**
-- Transparent, CAD-native pricing with no egress fees
-- Scoped credentials and human-approved action plans by default
+- No hidden egress fees
+- Scoped credentials, and nothing costly or destructive runs without your approval
 
-**Savings: $8,930 → $1,512 (83% reduction)**
+That's **$8,930 down to $1,512**, about 83% less.
 
-## Spot Pricing: Even Cheaper
+---
 
-Xcelsior's spot pricing offers published interruptible GPU rates at 40-60% below on-demand, no bidding required. For fault-tolerant workloads like hyperparameter sweeps, this pushes costs even lower.
+## Spot pricing for jobs that can restart
 
-Current spot prices (as of writing):
-- RTX 4090: from $0.18 CAD/hr
-- A100 80GB: from $0.95 CAD/hr
-- H100 SXM: from $1.79 CAD/hr
+If your job checkpoints and can survive an interruption, spot rates were 40 to 60% below on-demand when we wrote this. They're published rates, so there's no bidding war to win. Hyperparameter sweeps and batch evaluation are a good fit.
 
-## What About Reserved Instances?
+Spot rates in January 2026 started at:
 
-AWS offers 1-year and 3-year reserved pricing that reduces costs by 30-60%. Even at the best reserved rate, Xcelsior's on-demand pricing is competitive.
+- RTX 4090: $0.18 CAD/hr
+- A100 80GB: $0.95 CAD/hr
+- H100 SXM: $1.79 CAD/hr
+
+## What about AWS reserved instances?
+
+Reserved pricing cuts AWS rates by 30 to 60%, but you commit for one or three years. Even then, Xcelsior's on-demand rate came out lower:
 
 | | **AWS 1yr Reserved** | **AWS 3yr Reserved** | **Xcelsior On-Demand** |
 |---|---|---|---|
 | A100 monthly (8x) | ~$19,200 CAD | ~$14,400 CAD | $10,886 CAD |
 
-And with reserved instances, you're locked in. On Xcelsior, you scale up and down as needed.
-
-## The Full Picture
-
-Price matters. But the real value proposition is price **plus** operational controls:
-
-- **Controls**: Scoped access, approval before anything destructive, and an exportable audit trail
-- **Flexibility**: Billed by the second, no long-term commitments
-- **Currency**: No CAD→USD conversion losses
-
-## Try It
-
-Sign up at [xcelsior.ca](https://xcelsior.ca) and run your first job. No credit card required for the free tier, 10 hours of RTX 4090 compute to test your workloads.
+And on Xcelsior you can stop when the sprint ends. There's nothing to sell back.
 
 ---
 
-*Prices current as of January 2026. AWS pricing from aws.amazon.com/ec2/pricing. Exchange rate: 1 USD = 1.362 CAD.*
+## Price isn't the whole story
+
+Cheap compute you can't control is a liability. What you get alongside the price:
+
+- **Controls:** scoped access, approval before anything destructive, and an audit trail you can export
+- **Flexibility:** billed by the second, with no long-term commitment
+- **Currency:** CAD pricing, so no conversion surprises
+
+## Try it
+
+[Create an account](/register), pick a GPU, and run your first job. If your workload looks different from the ones above, tell us at [support@xcelsior.ca](mailto:support@xcelsior.ca) and we'll help you price it.
+
+---
+
+*Prices as of January 2026. AWS pricing from aws.amazon.com/ec2/pricing. Exchange rate: 1 USD = 1.362 CAD.*

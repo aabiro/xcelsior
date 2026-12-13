@@ -8,61 +8,63 @@ seoTitle: "Xcelsior MCP: {mcpToolCount} Scoped Tools for GPU Agents"
 seoDescription: "Connect Claude, ChatGPT, Cursor or VS Code to Xcelsior's GPU cloud over MCP, with paste-and-consent OAuth 2.1 and strict spend guardrails."
 ---
 
-AI coding and research agents can write PyTorch training loops, debug CUDA kernels, and package Docker images — right up until they need an actual GPU. At that point, the workflow usually drops back to a human opening tabs, copying long-lived API keys into plaintext config files, clicking through instance forms, and hoping an autonomous loop does not leave eight GPUs running overnight.
+Your coding agent can write a PyTorch training loop, debug a CUDA kernel and build the Docker image. Then it needs a GPU, and you're back in the browser: copying a long-lived API key into a config file, clicking through a launch form, and hoping the loop doesn't leave eight GPUs running all night.
 
-**Xcelsior MCP** is our hosted Model Context Protocol server at [https://mcp.xcelsior.ca/mcp](https://mcp.xcelsior.ca/mcp), published in the official MCP Registry as `io.github.aabiro/xcelsior`.
+**Xcelsior MCP** fixes that. It's our hosted Model Context Protocol server at [https://mcp.xcelsior.ca/mcp](https://mcp.xcelsior.ca/mcp), listed in the official MCP Registry as `io.github.aabiro/xcelsior`.
 
-With **{mcpToolCount} scoped customer tools**, an AI assistant or autonomous workflow can discover live GPU availability, quote and execute approval-gated launch plans, manage serverless inference endpoints, attach persistent volumes, inspect telemetry, and track CAD billing — end to end, without ever touching an un-scoped API key.
-
----
-
-## Paste One URL, Approve in the Browser
-
-For interactive clients that support remote MCP and a compatible OAuth flow, start with the Streamable HTTP URL `https://mcp.xcelsior.ca/mcp`. Client setup varies; the [connection guide](/mcp) covers the available paths for editors and assistants.
-
-There is no client secret to generate and nothing to paste into an environment file. When your client connects, Xcelsior runs a standards-compliant OAuth 2.1 handshake bound directly to `https://mcp.xcelsior.ca/mcp`:
-
-1. **Automatic discovery.** Calling `/mcp` unauthenticated returns `401` with `WWW-Authenticate` pointing to `/.well-known/oauth-protected-resource`, advertising the authorization server and canonical resource identifier.
-2. **Client identity.** Supported clients identify themselves via **Client ID Metadata Documents (CIMD)**, **RFC 7591 dynamic client registration** at `/oauth/register`, or the public `xcelsior-connector` client.
-3. **Explicit scope consent.** You sign in on Xcelsior and approve the exact scopes requested. Approvals are remembered per client, per scope set, and per resource, and can be revoked in one click under **Dashboard → Settings → AI Agents**.
-4. **Short-lived, resource-bound tokens.** The client exchanges the authorization code using **S256 PKCE** at `/oauth/token` for a ~1-hour access token (`aud: https://mcp.xcelsior.ca/mcp`) paired with a rotating 30-day refresh token.
+It gives your agent **{mcpToolCount} scoped tools**. It can check live GPU availability, quote a launch and run it once you approve, manage serverless inference endpoints, attach persistent volumes, read telemetry and track CAD billing. It never holds an unscoped API key.
 
 ---
 
-## {mcpToolCount} Tools Built Around Real Spend & Security Boundaries
+## Paste one URL, approve in the browser
 
-Exposing a cloud control plane to an LLM by blindly wrapping every REST route is a recipe for accidental spend and privilege escalation. Every tool on Xcelsior MCP is backed by an explicit contract, output schema, and cumulative scope check.
+If your client supports remote MCP with OAuth, point it at `https://mcp.xcelsior.ca/mcp`. Setup differs a little between clients, and the [connection guide](/mcp) walks through each one.
 
-| Domain | What Your Agent Can Do |
+There's no client secret to generate and nothing to drop into a `.env` file. When your client connects, Xcelsior runs a standard OAuth 2.1 flow bound to `https://mcp.xcelsior.ca/mcp`:
+
+![How an MCP client connects: call /mcp, identify the client, approve scopes in the browser, receive a short-lived token](/blog/diagrams/mcp-oauth-flow.svg)
+
+1. **Discovery.** An unauthenticated call to `/mcp` returns `401`, with `WWW-Authenticate` pointing at `/.well-known/oauth-protected-resource`. That document names the authorization server and the resource identifier.
+2. **Client identity.** Your client identifies itself with a **Client ID Metadata Document (CIMD)**, **RFC 7591 dynamic client registration** at `/oauth/register`, or the public `xcelsior-connector` client.
+3. **You approve the scopes.** You sign in to Xcelsior and see exactly which scopes the client wants. Approvals are remembered per client, scope set and resource, and you can revoke one in a click under **Dashboard → Settings → AI Agents**.
+4. **Short-lived, resource-bound tokens.** The client swaps the code at `/oauth/token` using **S256 PKCE** and gets an access token that lasts about an hour (`aud: https://mcp.xcelsior.ca/mcp`), plus a rotating 30-day refresh token.
+
+---
+
+## {mcpToolCount} tools, each with a spending and security boundary
+
+Wrapping every REST route as a tool and handing it to an LLM is how you get surprise invoices. Every Xcelsior MCP tool has an explicit contract, an output schema and a scope check.
+
+| Area | What your agent can do |
 |---|---|
-| Discovery & Pricing | Query live marketplace GPU offers, compare spot vs. on-demand CAD rates, and simulate placement feasibility (`/api/v1/placements/simulate`) before spending a cent |
-| Approval-Gated Compute | Quote instances and multi-node image sweeps as immutable plans first; `create_instance` and `create_image_sweep` execute only what was approved, binding GPU count and rate by hash |
-| Lifecycle, Logs & SSH | Monitor container states, stream or download instance logs, manage SSH keys, and stop or tear down workloads cleanly |
-| Serverless & Volumes | Create and scale serverless inference endpoints, preview artifact promotions, and provision persistent volumes |
-| Billing & Spend Guardrails | Inspect CAD wallet balances, itemized usage statements, and top-up status with strict least-privilege scopes |
-| Provider Accounts & Payouts | Register a provider account, inspect earnings and Wise/PayPal payout status, and request a provider payout with the required scopes |
+| Discovery & pricing | Query live GPU offers, compare spot and on-demand CAD rates, and simulate placement (`/api/v1/placements/simulate`) before spending anything |
+| Approval-gated compute | Quote instances and multi-node image sweeps as fixed plans first. `create_instance` and `create_image_sweep` run only what you approved, with GPU count and rate bound by hash |
+| Lifecycle, logs & SSH | Watch container state, stream or download logs, manage SSH keys, and stop or tear down workloads |
+| Serverless & volumes | Create and scale serverless inference endpoints, preview artifact promotions, and provision persistent volumes |
+| Billing & guardrails | Check your CAD wallet balance, itemized usage and top-up status, with least-privilege scopes |
+| Provider accounts & payouts | Register as a provider, check earnings and Wise or PayPal payout status, and request a payout |
 
-Two architectural rules enforce safety at the protocol boundary:
+Two rules hold at the protocol boundary:
 
-- **No wildcard scope.** Xcelsior MCP has no `"all"` or `"api"` super-scope that bypasses domain checks. Tool requirements use cumulative `allOf` evaluation by default, and unknown tool names fail closed.
-- **Narrowed financial scopes.** Topping up your own wallet uses a dedicated `billing:topup` scope rather than full `billing:write`, and adding new payment cards stays strictly on first-party browser pages — an agent only ever references payment methods already on file.
-
----
-
-## Headless Agents, CI Pipelines, and `npx`
-
-Not every agent has a human sitting at a browser to click an OAuth consent screen. For CI runners, scheduled jobs, and autonomous background services, Xcelsior supports two headless paths out of the box:
-
-- **OAuth `client_credentials` machine clients.** Mint a dedicated machine client with narrowed scopes in **Dashboard → Settings → Connect AI Agents** and exchange `client_id` + `client_secret` at `https://xcelsior.ca/oauth/token` (`grant_type=client_credentials` and `resource=https://mcp.xcelsior.ca/mcp`) for resource-bound bearer tokens over Streamable HTTP. Machine-token lifetimes are configured separately from the interactive one-hour access tokens; check the token response's `expires_in` value.
-- **Local stdio bridge via npm (`@xcelsior-gpu/mcp`).** For local MCP hosts that speak stdio rather than remote Streamable HTTP, run `npx -y @xcelsior-gpu/mcp` with `XCELSIOR_ACCESS_TOKEN` set in the environment.
+- **There's no wildcard scope.** No `"all"` or `"api"` super-scope gets around the per-domain checks. A tool needs every scope it lists (`allOf`), and an unknown tool name fails closed.
+- **Money scopes are narrow.** Topping up your own wallet needs only `billing:topup`, not full `billing:write`. Adding a payment card only happens on Xcelsior's own pages in your browser, so an agent can use cards you've already saved but never add one.
 
 ---
 
-## Try It Now
+## Headless agents, CI and `npx`
 
-- **Hosted MCP endpoint:** `https://mcp.xcelsior.ca/mcp`
-- **MCP Registry entry:** `io.github.aabiro/xcelsior`
-- **Stdio CLI package:** `npx @xcelsior-gpu/mcp`
-- **Setup guide & agent credentials:** [xcelsior.ca/mcp](https://xcelsior.ca/mcp) and [docs.xcelsior.ca](https://docs.xcelsior.ca)
+Not every agent has a person at a browser to click Approve. For CI runners, scheduled jobs and background services there are two headless options:
 
-Connect your editor or assistant, ask it what GPUs are available right now, and let us know what you build at [support@xcelsior.ca](mailto:support@xcelsior.ca).
+- **OAuth `client_credentials` machine clients.** Create a machine client with narrow scopes under **Dashboard → Settings → Connect AI Agents**. Exchange its `client_id` and `client_secret` at `https://xcelsior.ca/oauth/token` (`grant_type=client_credentials`, `resource=https://mcp.xcelsior.ca/mcp`) for a bearer token bound to the MCP server. Machine tokens have their own lifetime, so read `expires_in` from the token response.
+- **A local stdio bridge (`@xcelsior-gpu/mcp`).** If your MCP host speaks stdio instead of Streamable HTTP, run `npx -y @xcelsior-gpu/mcp` with `XCELSIOR_ACCESS_TOKEN` set.
+
+---
+
+## Try it
+
+- **Hosted endpoint:** `https://mcp.xcelsior.ca/mcp`
+- **MCP Registry:** `io.github.aabiro/xcelsior`
+- **Stdio package:** `npx @xcelsior-gpu/mcp`
+- **Setup guide and agent credentials:** [xcelsior.ca/mcp](https://xcelsior.ca/mcp) and [docs.xcelsior.ca](https://docs.xcelsior.ca)
+
+Connect your editor or assistant and ask it which GPUs are free right now. Then tell us what you built at [support@xcelsior.ca](mailto:support@xcelsior.ca).

@@ -4,33 +4,41 @@ description: "Xcelsior's Slurm adapter is Slurm-native and integration-ready, va
 date: "2026-02-15"
 author: "Xcelsior Team"
 tags: ["HPC", "Slurm", "compute"]
-updated: "2026-11-07"
+updated: "2026-12-13"
 ---
 
-> **Correction, 7 November 2026.** An earlier version of this post said Slurm support was "available now for all Xcelsior accounts", with full Slurm compatibility, scheduler placement and live telemetry. That overstated it. The Slurm integration is restricted to Xcelsior operators and is not yet open to customers. This version describes what actually exists.
+> **Correction, 7 November 2026.** An earlier version of this post said Slurm support was "available now for all Xcelsior accounts", with full Slurm compatibility, scheduler placement and live telemetry. That overstated it. The Slurm integration is restricted to Xcelsior operators and isn't open to customers yet. This version describes what actually exists.
 
-## What exists today
+This is the short, honest status page for Slurm on Xcelsior. If you want the design behind it, read [Slurm at Xcelsior: Scheduling Across Clusters Without Giving Up Accounting](/blog/slurm-at-xcelsior).
 
-- **A Slurm adapter.** It writes a batch script from a job description, submits it with `sbatch`, follows the job through `squeue` and `sacct`, cancels it with `scancel`, and reads the job's output.
+---
+
+## What works today
+
+- **A Slurm adapter.** It writes a batch script from a job description, submits it with `sbatch`, follows it through `squeue` and `sacct`, cancels it with `scancel`, and reads the job's output.
 - **Cluster profiles.** Each profile describes one cluster: its partitions, its GPU model, how it expects GPUs to be requested, and its walltime limits.
-- **Usage read from Slurm's own accounting.** The adapter reads start time, end time and elapsed seconds from the cluster's accounting database, not from a polling clock. Billing doesn't use these figures yet; when it does, a delay in checking a job won't be able to change its bill.
+- **A background reconciler.** Dashboards and tools read Xcelsior's copy of each job's state, so nobody's page load turns into a `squeue` call on your head node.
+- **Usage from Slurm's own accounting.** Start, end and elapsed time come from `slurmdbd`, not from a polling clock, so a slow check can never make a job look longer than it ran.
+- **Shadow billing.** Since 10 November 2026, finished runs are priced in shadow mode next to the existing meters. Nobody is charged from these numbers yet.
 - **A lab validation.** On 7 November 2026 the adapter passed its full test suite on a two-node lab cluster: one GPU node and one CPU node.
 
-## What it is not, yet
+## What it isn't yet
 
-- **Not open to customer accounts.** The HPC dashboard and the Slurm API are restricted to Xcelsior operators.
-- **No partner cluster is connected.** Jobs run only on Xcelsior's own lab cluster today.
-- **No script upload.** The adapter takes a job description (command, GPUs, walltime) and writes the batch script itself. You can't paste an `sbatch` script.
-- **No placement across clusters yet.** Xcelsior's scheduler does not route jobs into Slurm today.
+- **Not open to customer accounts.** The HPC dashboard and the Slurm API are limited to Xcelsior operators.
+- **No partner cluster is connected.** Jobs run only on Xcelsior's own lab cluster.
+- **No script upload.** You describe the job (command, GPUs, walltime) and the adapter writes the batch script. You can't paste your own `sbatch` script.
+- **No placement across clusters.** Xcelsior's scheduler doesn't route jobs into Slurm yet.
+
+---
 
 ## What comes next
 
-1. A reconciler that keeps every job's state current without adding load to the cluster, so dashboards and agents read Xcelsior's copy instead of asking the cluster.
-2. Submission that is safe to retry, and billing from Slurm accounting, first run in shadow mode next to the existing meters.
+1. A full week of shadow billing that stays within 1% of Slurm's own totals, including requeue and suspend cases.
+2. Live billing from Slurm accounting, once that holds.
 3. Partner Slurm clusters, once a partner route is live.
 
 We'll update this post when Slurm jobs open to customers.
 
 ---
 
-*Have questions or feature requests? Reach out at [support@xcelsior.ca](mailto:support@xcelsior.ca).*
+*Run a Slurm cluster and want to talk about connecting it? Email [support@xcelsior.ca](mailto:support@xcelsior.ca).*

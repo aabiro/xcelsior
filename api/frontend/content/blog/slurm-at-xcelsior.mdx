@@ -10,17 +10,19 @@ seoTitle: "Slurm at Xcelsior: Cross-Cluster GPU Scheduling"
 
 Slurm schedules GPUs inside a cluster. Xcelsior schedules across clusters.
 
-Inside a single research lab or university supercomputer, Slurm is already the right tool for the job. It understands node topology, `gres/gpu` bindings, partition limits, fair-share queues, and preemption policies that sites have spent years tuning. Replacing Slurm inside an existing HPC site is neither realistic nor desirable.
+Inside a single research lab or university supercomputer, Slurm is already the right tool for the job. It understands node topology, `gres/gpu` bindings, partition limits, fair-share queues, and preemption policies that sites have spent years tuning. Nobody wants to rip that out, and we don't want to either.
 
-What Slurm does not try to be is a cross-site control plane with tenant isolation, wallet preflight, scoped agent tools, and per-run financial settlement. That is the layer Xcelsior is building on top of it — treating each Slurm cluster as a first-class execution target alongside individual container hosts, without asking an HPC operator to rip out `slurmctld` or `slurmdbd`.
+What Slurm does not try to be is a cross-site control plane with tenant isolation, wallet preflight, scoped agent tools, and per-run financial settlement. That's the layer Xcelsior is building on top. Each Slurm cluster becomes an execution target next to our single container hosts, and the operator keeps `slurmctld` and `slurmdbd` exactly as they are.
 
-*Status note (November 2026): Xcelsior's Slurm stack is lab-validated and currently restricted to Xcelsior operators while shadow-billing validation runs. No external partner cluster is connected yet, and Slurm submission is not yet open to customer accounts. For a plain checklist of what is live versus still gated, see [HPC & Slurm Integration: Where It Stands](/blog/hpc-slurm-launch).*
+![Xcelsior's control plane above two Slurm clusters, reached over SSH with pinned host keys, and a pool of single container hosts](/blog/diagrams/slurm-across-clusters.svg)
+
+> **Status, November 2026.** The Slurm stack is lab-validated and limited to Xcelsior operators while shadow billing runs. No partner cluster is connected yet, and customers can't submit Slurm jobs yet. For a plain list of what's live and what isn't, see [HPC & Slurm Integration: Where It Stands](/blog/hpc-slurm-launch).
 
 ---
 
 ## Why an Adapter Instead of Raw Script Passthrough
 
-Handing a tenant's arbitrary `sbatch` script directly to a shared login node makes every site quirk and shell escape the platform's problem. Instead, Xcelsior's Slurm adapter translates a structured job specification — command, GPU count, CPU and memory bounds, walltime, and environment — into a deterministic batch script rendered by Xcelsior itself.
+If you pass a tenant's raw `sbatch` script straight to a shared login node, every site quirk and every shell escape becomes your problem. So the adapter takes a structured job spec instead (command, GPU count, CPU and memory bounds, walltime and environment) and renders the batch script itself, the same way every time.
 
 - **Structured submission via `sbatch`.** Jobs are submitted once from a claimed `slurm_submissions` row (`slurm:<cluster_id>`), eliminating duplicate submissions on worker retry while keeping `jobs.host_id` cleanly separated from single-host container leases.
 - **State reconciliation off the hot path.** Dashboards, API reads, and MCP operator tools never shell out to `squeue` on request. A background reconciler polls each cluster on its configured `poll_interval_seconds` window (`30` to `3600` seconds) and projects state into PostgreSQL so reads touch Xcelsior's copy rather than adding load to the cluster controller.
@@ -32,7 +34,7 @@ Handing a tenant's arbitrary `sbatch` script directly to a shared login node mak
 
 No two Slurm installations express GPU requests or walltime rules identically. One cluster expects `--gpus-per-node`, another requires `--gres=gpu:<model>:<count>` on a named partition, and sites differ on whether a suspended job continues holding device memory.
 
-Rather than scattering per-site conditionals across scheduler code, Xcelsior models each site as a typed **cluster profile** in the `slurm_clusters` registry:
+Rather than scattering `if cluster == ...` checks through the scheduler, Xcelsior models each site as a typed **cluster profile** in the `slurm_clusters` registry:
 
 | Profile Field | What It Governs |
 |---|---|
@@ -45,28 +47,28 @@ Rather than scattering per-site conditionals across scheduler code, Xcelsior mod
 
 ## Pinned-Host-Key Transport: Zero Trust-on-First-Use
 
-Connecting a cloud control plane to an HPC head node over SSH normally invites two operational hazards: ambient `~/.ssh` state leaking across environments, and multiplexed sockets outliving a key rotation.
+SSH from a cloud control plane to an HPC head node has two classic failure modes: whatever is lying around in `~/.ssh` leaks between environments, and a multiplexed socket outlives a key rotation.
 
-Xcelsior's transport layer (`slurm_transport.py`) eliminates both:
+The transport layer (`slurm_transport.py`) closes both:
 
 1. **Private runner configuration.** Every runner materializes its own `-F` SSH config and `known_hosts` file in a `0700` directory. The default location is `/dev/shm` on Linux; operators can configure a different runtime directory. A credential referenced as `env:NAME` is written to a private file for the runner's lifetime and removed when that context closes. Ambient `~/.ssh` configuration is not used.
-2. **Mandatory host-key pinning.** Each cluster's public host key is pinned at registration with `StrictHostKeyChecking yes`. If a head node's key changes unexpectedly, the runner aborts with `host_key_mismatch` — never prompting and never trusting on first use.
+2. **Mandatory host-key pinning.** Each cluster's public host key is pinned at registration with `StrictHostKeyChecking yes`. If a head node's key changes unexpectedly, the runner aborts with `host_key_mismatch`. It never prompts and never trusts on first use.
 3. **Trust-bound `ControlMaster` sockets.** Consecutive `squeue`, `sacct`, log-tail, and `scancel` calls can share a persistent `ControlMaster` (`120s` persist window). The socket filename includes a digest of the pinned host key and credential reference, so changing either selects a new socket and requires a fresh handshake. Rotating key material under the same credential reference requires closing the old master explicitly; the socket name does not fingerprint the private key's contents.
 
 ---
 
 ## Billing From `sacct`, Never From a Polling Clock
 
-If a control plane bills a batch job by recording when its poller first noticed the job start and when its poller first noticed it finish, any network hiccup or polling interval inflates the customer's bill. Worse, if Slurm requeues or preempts a job under the same Slurm job ID, a naive query sees only the final allocation and silently drops earlier runs.
+If a control plane bills a batch job by recording when its poller first noticed the job start and when its poller first noticed it finish, any network hiccup or polling interval inflates the customer's bill. It gets worse: when Slurm requeues or preempts a job under the same job ID, a naive query sees only the last allocation and quietly drops the earlier runs.
 
 Xcelsior derives billable time strictly from Slurm's own accounting database (`slurmdbd`) via `sacct -D -X`, emitting one auditable `slurm_billing_segments` row per allocation run:
 
 | Accounting Rule | How Xcelsior Settles the Segment |
 |---|---|
-| `never_started` | Cancelled or rejected before `Start` in `slurmdbd` — bills zero seconds |
-| `ran_to_end` | `COMPLETED`, `FAILED`, `OUT_OF_MEMORY`, `DEADLINE`, or post-start `CANCELLED` — bills `ElapsedRaw` |
-| `timeout_capped_to_limit` | `TIMEOUT` — bills `min(ElapsedRaw, timelimit)` so Slurm's `KillWait` teardown lag is never charged to the tenant |
-| `preempted_to_preemption` | `PREEMPTED` — bills `ElapsedRaw` up to the exact preemption timestamp |
+| `never_started` | Cancelled or rejected before `Start` in `slurmdbd`: bills zero seconds |
+| `ran_to_end` | `COMPLETED`, `FAILED`, `OUT_OF_MEMORY`, `DEADLINE`, or post-start `CANCELLED`: bills `ElapsedRaw` |
+| `timeout_capped_to_limit` | `TIMEOUT`: bills `min(ElapsedRaw, timelimit)` so Slurm's `KillWait` teardown lag is never charged to the tenant |
+| `preempted_to_preemption` | `PREEMPTED`: bills `ElapsedRaw` up to the exact preemption timestamp |
 | `requeued_run` | Earlier `REQUEUED`, `NODE_FAIL`, or `BOOT_FAIL` runs settle as distinct rows alongside the subsequent retry |
 | `suspended_gres_held` / `suspended_gres_released` | Adds suspended seconds only when the cluster profile declares `suspend_holds_gres = true` |
 

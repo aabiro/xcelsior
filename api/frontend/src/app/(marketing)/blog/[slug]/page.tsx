@@ -1,6 +1,6 @@
 import { notFound } from "next/navigation";
 import Link from "next/link";
-import { ArrowLeft, Calendar, Tag } from "lucide-react";
+import { ArrowLeft, Calendar, Clock, Info, Tag } from "lucide-react";
 import type { Metadata } from "next";
 import { getAllPosts, getPostBySlug, getRelatedPosts, metaDescription } from "@/lib/blog";
 import { formatBlogDate } from "@/lib/format-date";
@@ -53,6 +53,8 @@ export default async function BlogPostPage({ params }: Props) {
   if (!post) notFound();
 
   const related = getRelatedPosts(post);
+  const heroImage = post.image ?? `/blog/${slug}/image`;
+  const minutes = readingMinutes(post.content);
   const url = `https://xcelsior.ca/blog/${slug}`;
   const jsonLd = {
     "@context": "https://schema.org",
@@ -104,6 +106,11 @@ export default async function BlogPostPage({ params }: Props) {
               </span>
               <span>&middot;</span>
               <span>{post.author}</span>
+              <span>&middot;</span>
+              <span className="site-blog-meta-item">
+                <Clock className="site-meta-icon" />
+                {minutes} min read
+              </span>
               {post.updated && post.updated !== post.date ? (
                 <>
                   <span>&middot;</span>
@@ -125,89 +132,24 @@ export default async function BlogPostPage({ params }: Props) {
             </div>
           </header>
 
-          <div className="site-prose">
-            {groupFences(post.content.split("\n")).map((line, i) => {
-              if (typeof line !== "string") {
-                return (
-                  <pre key={i} className="site-prose-pre">
-                    <code className={line.lang ? `language-${line.lang}` : undefined}>{line.code}</code>
-                  </pre>
-                );
-              }
-              const trimmed = line.trim();
-              if (!trimmed) return null;
+          <figure className="site-article-hero">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={heroImage}
+              alt={post.title}
+              width={1200}
+              height={630}
+              className="site-article-hero-img"
+            />
+          </figure>
 
-              if (trimmed.startsWith("> ")) {
-                return (
-                  <blockquote key={i} className="site-prose-blockquote">
-                    <p className="site-prose-p">{renderInline(trimmed.slice(2))}</p>
-                  </blockquote>
-                );
-              }
-
-              if (trimmed.startsWith("## ")) {
-                return (
-                  <h2 key={i} className="site-prose-h2">
-                    {trimmed.slice(3)}
-                  </h2>
-                );
-              }
-              if (trimmed.startsWith("### ")) {
-                return (
-                  <h3 key={i} className="site-prose-h3">
-                    {trimmed.slice(4)}
-                  </h3>
-                );
-              }
-
-              if (trimmed === "---") return <hr key={i} className="site-prose-hr" />;
-
-              if (trimmed.startsWith("- ")) {
-                return (
-                  <li key={i} className="site-prose-li site-prose-li-disc">
-                    {renderInline(trimmed.slice(2))}
-                  </li>
-                );
-              }
-              if (/^\d+\.\s/.test(trimmed)) {
-                const text = trimmed.replace(/^\d+\.\s/, "");
-                return (
-                  <li key={i} className="site-prose-li site-prose-li-decimal">
-                    {renderInline(text)}
-                  </li>
-                );
-              }
-
-              if (trimmed.startsWith("|")) {
-                if (trimmed.replace(/[|\-\s]/g, "") === "") return null;
-                const cells = trimmed
-                  .split("|")
-                  .filter(Boolean)
-                  .map((cell) => cell.trim());
-                return (
-                  <div key={i} className="site-prose-table-row">
-                    {cells.map((cell, j) => (
-                      <span key={j} className={j === 0 ? "site-prose-table-cell site-prose-table-cell-heading" : "site-prose-table-cell"}>
-                        {renderInline(cell)}
-                      </span>
-                    ))}
-                  </div>
-                );
-              }
-
-              return (
-                <p key={i} className="site-prose-p">
-                  {renderInline(trimmed)}
-                </p>
-              );
-            })}
-          </div>
+          <div className="site-prose">{renderBlocks(parseBlocks(post.content))}</div>
         </article>
 
         {related.length > 0 ? (
           <nav className="site-article-related" aria-label="Related posts">
             <h2 className="site-prose-h2">Related posts</h2>
-            <ul>
+            <ul className="site-prose-list">
               {related.map((other) => (
                 <li key={other.slug} className="site-prose-li site-prose-li-disc">
                   <Link href={`/blog/${other.slug}`} className="site-inline-link">
@@ -229,29 +171,137 @@ export default async function BlogPostPage({ params }: Props) {
   );
 }
 
-type CodeBlock = { lang: string; code: string };
+type Block =
+  | { kind: "h2" | "h3" | "p" | "quote"; text: string }
+  | { kind: "hr" }
+  | { kind: "code"; lang: string; code: string }
+  | { kind: "ul" | "ol"; items: string[] }
+  | { kind: "table"; rows: string[][] }
+  | { kind: "img"; alt: string; src: string };
 
-/** Keep fenced code blocks whole, so diagrams keep their line breaks. */
-function groupFences(lines: string[]): (string | CodeBlock)[] {
-  const out: (string | CodeBlock)[] = [];
-  let block: { lang: string; lines: string[] } | null = null;
-  for (const line of lines) {
-    const fence = /^\s*```(\S*)\s*$/.exec(line);
-    if (block) {
-      if (fence) {
-        out.push({ lang: block.lang, code: block.lines.join("\n") });
-        block = null;
-      } else {
-        block.lines.push(line);
-      }
-    } else if (fence) {
-      block = { lang: fence[1], lines: [] };
-    } else {
-      out.push(line);
+/** Average reading speed of 230 words a minute, rounded up, at least one. */
+function readingMinutes(content: string): number {
+  const words = content.split(/\s+/).filter(Boolean).length;
+  return Math.max(1, Math.ceil(words / 230));
+}
+
+/**
+ * Split post markdown into blocks. Fenced code stays whole (so diagrams keep
+ * their line breaks), and consecutive list items share one ul or ol.
+ */
+function parseBlocks(content: string): Block[] {
+  const blocks: Block[] = [];
+  const lines = content.split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    const trimmed = lines[i].trim();
+    if (!trimmed) continue;
+
+    const fence = /^```(\S*)$/.exec(trimmed);
+    if (fence) {
+      const code: string[] = [];
+      while (++i < lines.length && !/^\s*```\s*$/.test(lines[i])) code.push(lines[i]);
+      blocks.push({ kind: "code", lang: fence[1], code: code.join("\n") });
+      continue;
     }
+
+    const last = blocks[blocks.length - 1];
+    const image = /^!\[([^\]]*)\]\(([^)\s]+)\)$/.exec(trimmed);
+    if (image) blocks.push({ kind: "img", alt: image[1], src: image[2] });
+    else if (trimmed.startsWith("### ")) blocks.push({ kind: "h3", text: trimmed.slice(4) });
+    else if (trimmed.startsWith("## ")) blocks.push({ kind: "h2", text: trimmed.slice(3) });
+    else if (trimmed === "---") blocks.push({ kind: "hr" });
+    else if (trimmed.startsWith("> ")) blocks.push({ kind: "quote", text: trimmed.slice(2) });
+    else if (/^[-*] /.test(trimmed)) {
+      if (last?.kind === "ul") last.items.push(trimmed.slice(2));
+      else blocks.push({ kind: "ul", items: [trimmed.slice(2)] });
+    } else if (/^\d+\.\s/.test(trimmed)) {
+      const text = trimmed.replace(/^\d+\.\s/, "");
+      if (last?.kind === "ol") last.items.push(text);
+      else blocks.push({ kind: "ol", items: [text] });
+    } else if (trimmed.startsWith("|")) {
+      if (trimmed.replace(/[|\-\s:]/g, "") === "") continue;
+      const cells = trimmed
+        .replace(/^\|/, "")
+        .replace(/\|$/, "")
+        .split("|")
+        .map((cell) => cell.trim());
+      if (last?.kind === "table") last.rows.push(cells);
+      else blocks.push({ kind: "table", rows: [cells] });
+    } else blocks.push({ kind: "p", text: trimmed });
   }
-  if (block) out.push({ lang: block.lang, code: block.lines.join("\n") });
-  return out;
+  return blocks;
+}
+
+function renderBlocks(blocks: Block[]): React.ReactNode[] {
+  return blocks.map((block, i) => {
+    switch (block.kind) {
+      case "h2":
+        return <h2 key={i} className="site-prose-h2">{renderInline(block.text)}</h2>;
+      case "h3":
+        return <h3 key={i} className="site-prose-h3">{renderInline(block.text)}</h3>;
+      case "hr":
+        return <hr key={i} className="site-prose-hr" />;
+      case "code":
+        return (
+          <pre key={i} className="site-prose-pre">
+            <code className={block.lang ? `language-${block.lang}` : undefined}>{block.code}</code>
+          </pre>
+        );
+      case "quote":
+        return (
+          <aside key={i} className="site-prose-callout">
+            <Info className="site-prose-callout-icon" aria-hidden />
+            <p className="site-prose-p">{renderInline(block.text)}</p>
+          </aside>
+        );
+      case "img":
+        return (
+          <figure key={i} className="site-prose-figure">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={block.src} alt={block.alt} loading="lazy" className="site-prose-img" />
+            {block.alt ? <figcaption className="site-prose-caption">{block.alt}</figcaption> : null}
+          </figure>
+        );
+      case "ul":
+      case "ol": {
+        const List = block.kind;
+        const style = block.kind === "ul" ? "site-prose-li-disc" : "site-prose-li-decimal";
+        return (
+          <List key={i} className="site-prose-list">
+            {block.items.map((item, j) => (
+              <li key={j} className={`site-prose-li ${style}`}>
+                {renderInline(item)}
+              </li>
+            ))}
+          </List>
+        );
+      }
+      case "table":
+        return (
+          <div key={i} className="site-prose-table" role="table">
+            {block.rows.map((cells, r) => (
+              <div key={r} role="row" className="site-prose-table-row">
+                {cells.map((cell, c) => (
+                  <span
+                    key={c}
+                    role={r === 0 ? "columnheader" : "cell"}
+                    className={
+                      c === 0 || r === 0
+                        ? "site-prose-table-cell site-prose-table-cell-heading"
+                        : "site-prose-table-cell"
+                    }
+                  >
+                    {renderInline(cell)}
+                  </span>
+                ))}
+              </div>
+            ))}
+          </div>
+        );
+      default:
+        return <p key={i} className="site-prose-p">{renderInline(block.text)}</p>;
+    }
+  });
 }
 
 function renderInline(text: string): React.ReactNode {

@@ -1,109 +1,72 @@
 ---
-title: "Under the Hood: Engineering a Transaction-Safe GPU Cloud for the Agentic Era"
-description: "A deep dive into the architecture of Xcelsior's GPU cloud, covering deterministic scheduling, local retrieval stacks, and strict transaction decoupling for AI agent workloads."
+title: "Under the Hood: Engineering a Transaction-Safe GPU Cloud for AI Agents"
+description: "How Xcelsior keeps two schedulers from booking the same GPU, stops a cut-off host from acting on a job it lost, and keeps analytics out of the critical path."
 date: "2026-07-19"
 author: "Xcelsior Engineering"
 tags: ["Engineering", "Architecture", "Distributed Systems", "Security", "Privacy", "Performance"]
 seoTitle: "Engineering a Transaction-Safe GPU Cloud"
-seoDescription: "Inside Xcelsior's GPU cloud: deterministic scheduling, local retrieval and strict transaction decoupling for AI agent workloads."
+updated: "2026-12-13"
+seoDescription: "How Xcelsior stops double-booked GPUs, fences off hosts that lost a job, and keeps analytics out of the critical path. Row locks, fencing tokens, outbox."
 ---
 
-At Xcelsior, our mission has always been clear: to provide high-performance, ultra-low-latency GPU compute and serverless inference for mission-critical enterprise workloads.
+When an agent calls `create_instance`, a lot happens in a few hundred milliseconds. We estimate the cost, check the wallet, find a GPU, allocate a volume and dispatch the job. If two of those requests race, or a step half-fails, the result isn't a slow page. It's two jobs on one GPU, a wallet that goes negative, or a check that quietly lets something through.
 
-But as AI shifts from isolated chat prompts to autonomous, long-running AI agents orchestrated via the **Model Context Protocol (MCP)**, the underlying infrastructure demands more than just raw floating-point performance. It requires absolute architectural certainty.
-
-When an AI agent invokes an MCP tool like `create_instance` to spin up a fine-tuning job, a sequence of critical operations triggers instantly: cost estimation, wallet balance verification, hardware availability checks, volume allocation, and workload dispatching. If any single piece of that chain stumbles or races against another request, the system risks double-allocating a physical GPU, letting an account drop into negative balances, or silently failing open.
-
-To solve this, we have engineered Xcelsior around a hardened, deterministic **distributed control plane**. Here is a look at the core design choices making Xcelsior the most reliable AI infrastructure layer available.
+Humans clicking buttons rarely hit those races. Agents running in loops hit them all the time. This post covers three design choices that keep Xcelsior correct when that happens, and one thing we deliberately turned off.
 
 ---
 
-## 1. Eliminating the Chaos of Global Memory Locks
+## 1. Let the database decide who gets the GPU
 
-In early iterations of cloud schedulers, concurrency is often managed via in-memory process locks. While this works beautifully inside a single application thread, it completely breaks down in a real production environment running multiple API replicas, background workers, and autoscaling loops.
-
-If two schedulers look at the same database simultaneously, they can easily double-book a single physical GPU.
+The first version of most schedulers guards placement with an in-process lock. That holds until you run a second API replica, a background worker and an autoscaler. Then two schedulers read the same table at the same moment:
 
 ```text
-Scheduler Replicas Concurrency Race:
-
-Replica A: Reads GPU 0 (Appears Free) ---> Writes Job 1 to GPU 0
-Replica B: Reads GPU 0 (Appears Free) ---> Writes Job 2 to GPU 0
-Result: Exploding workloads and corrupted state.
+Replica A: reads GPU 0 (looks free) ---> assigns Job 1 to GPU 0
+Replica B: reads GPU 0 (looks free) ---> assigns Job 2 to GPU 0
+Result: two jobs, one GPU, and state nobody can trust.
 ```
 
-To eliminate this entirely, Xcelsior utilizes a strict **"One Authority Per Fact" relational data model** backed by PostgreSQL. Placement is handled through an atomic, transaction-isolated pipeline:
+We moved that decision into PostgreSQL. Each fact has one owner in the schema, and placement runs as a single transaction:
 
-*Claim Queue* → *Filter Constraints* → *Score Candidates* → *Lock Rows Concurrently* → *Bind Command*
+*Claim from the queue* → *Filter by constraints* → *Score candidates* → *Lock the rows* → *Bind*
 
-By leveraging advanced row-level locking primitives like `FOR UPDATE SKIP LOCKED`, multiple active-active scheduler replicas can safely steal work from the queue without ever stepping on each other's toes or double-allocating a single fractional slot of VRAM.
-
----
-
-## 2. Guarding the Edge with Attempt-Scoped Fencing
-
-Orchestrating raw iron over a distributed topology means designing for the inevitability of network partitions. If a worker host loses connectivity to the control plane, a naive scheduler might assume it died, lease the job to a new host, and accidentally trigger a "split-brain" scenario where two physical machines are running the exact same workload.
-
-Xcelsior solves this through **Fencing Tokens** and **Attempt-Scoped Leases**. Every execution workflow is bound to a unique triplet:
-
-*< Attempt ID, Host ID, Fencing Token >*
-
-The fencing token is a database-driven, monotonically increasing integer. When a worker agent polls for commands or checks its execution lease, it must match the current authoritative token.
-
-If a network partition occurs and a job is reassigned, the fencing token increments. Even if the partitioned host continues running, any attempt it makes to stream logs, request storage keys, register routes, or tick a billing meter will be instantly rejected by the control plane because its token is stale. It is a fail-closed, zero-compromise security posture.
+The claim uses `FOR UPDATE SKIP LOCKED`, so several scheduler replicas can pull from the same queue at once. If one replica holds a row, the others skip it and move on instead of waiting or double-booking.
 
 ---
 
-## 3. The Local Retrieval Stack: Low-Latency, Private Semantic Caching
+## 2. Fence off hosts that lost their job
 
-To optimize the cost and latency of serverless inference, Xcelsior implements an advanced **Semantic Cache (v2)**. However, a major differentiator is our approach to data privacy and performance: we refuse to stream user prompts or private corporate contexts to third-party embedding APIs over the public internet to compute similarity weights.
+GPU hosts sit on real networks, and networks split. If a host stops answering, the control plane has to assume it's gone and move the job. But the host may still be alive and still running the work. Now two machines think they own the same job.
 
-Instead, our retrieval workers run fully localized embedding and reranking models directly on the iron:
+We handle this with attempt-scoped leases and fencing tokens. Every run is tied to an attempt ID, a host ID and a fencing token, which is a number the database increases every time the job moves.
 
-* **Voyage-3 & Voyage-3-Code:** Mounted locally to compute incredibly dense, context-aware mathematical vector representations of inbound code and documentation queries.
-* **Cohere Rerank v3.5:** Used to evaluate lexical and vector candidate fusions to ensure maximum retrieval precision before an inference pass ever fires.
+![After a partition the fencing token moves from 7 to 8. The old host's calls with token 7 are rejected; the new host's calls with token 8 are accepted.](/blog/diagrams/fencing-tokens.svg)
 
-```text
-Inbound Agent Prompt
-   │
-   v
-[Isolated GPU Cluster] ──> Local Voyage-3 Embeddings ──> pgvector Metadata Filter
-   │
-   v
-Local Cohere Reranking ──> Calibrated Semantic Match ──> Safe Cache Return (Zero Egress)
-```
-
-By storing these vectors inside a localized `pgvector` schema right alongside our relational metadata, we apply strict cross-tenant isolation filters *before* the nearest-neighbor search executes, ensuring no user prompt can ever bleed past a confidentiality boundary.
+Every call a worker makes (polling for commands, renewing its lease, streaming logs, asking for storage keys, ticking a billing meter) carries its token, and the control plane compares it with the current one. When a job moves, the token goes up. The old host can keep running, but every call it makes is rejected because its token is stale. It can't write logs, read secrets or bill anyone.
 
 ---
 
-## 4. Decoupling Operations from Analytics via the Transactional Outbox
+## 3. Keep analytics out of the critical path
 
-A common architectural trap is attempting to write operational data to a transactional system while simultaneously updating analytics dashboards or third-party tracking tools. If an analytics landing zone suffers a minor blip, it shouldn't freeze an engineer's ability to claim a GPU or finalize a wallet ledger transaction.
+You want job events in your dashboards and in your warehouse. You don't want a slow analytics write to stop someone from getting a GPU or closing out a wallet entry.
 
-Xcelsior strictly decouples these concerns through the **Transactional Outbox Pattern**.
+So we use a transactional outbox. When a job changes state, the same transaction that updates the job and the wallet also inserts an event row. Either all three happen or none do.
 
-```text
-[Core Business Transaction]
-   │── Mutates Job State (PostgreSQL)
-   │── Commits Wallet Balance (PostgreSQL)
-   └── Inserts "job.v1.terminal" Event (Outbox Table)
-               │
-               v (Atomic Commit)
-   [Outbox Dispatcher Daemon]
-               │
-               ├──> Streams SSE/Websockets to Frontend UI
-               └──> Batches Parquet Manifests to BigQuery OLAP
-```
+![One PostgreSQL transaction updates job state, commits the wallet entry and inserts an outbox event; a dispatcher then feeds the live UI and the analytics warehouse.](/blog/diagrams/transactional-outbox.svg)
 
-When a state transition occurs, an outbox row is inserted inside the *exact same* database transaction. An independent, highly scalable dispatcher daemon then claims those rows using non-blocking loops, safely mapping them to immutable cold-storage Parquet manifests or feeding them directly to **Google BigQuery** for internal fleet utilization, unit economics, and multi-month financial auditing.
-
-Our operational system remains blindingly fast, while our analytical layer remains entirely comprehensive and completely separate from the execution critical path.
+A separate dispatcher claims new outbox rows and fans them out: server-sent events and websockets for the live UI, and Parquet batches into BigQuery for fleet utilization, unit economics and financial audits. If BigQuery has a bad afternoon, the outbox simply grows until it catches up. Scheduling and billing never wait on it.
 
 ---
 
-## Moving Forward
+## What we turned off: approximate prompt caching
 
-Building a cloud platform tailored for the next generation of AI agents means treating infrastructure state with the discipline of a financial ledger. By standardizing on transaction-isolated scheduling primitives, attempt-scoped hardware fencing, localized retrieval networks, and outbox-driven analytics, Xcelsior provides a bulletproof foundation for enterprise workloads that require absolute reliability and security without sacrificing operational velocity.
+We used to reuse inference responses when a new prompt was close enough to an old one. We've retired that. Matching on prompt text alone can't prove the rest of the context was the same: the model version, the tenant, the policy in force. A cache that might hand one customer's answer to another isn't worth the latency it saves.
 
-We are rolling out these hardened core upgrades across our clusters over the coming weeks. Keep an eye on your dashboard—your autonomous workloads are about to get a lot safer.
+The next version has to bind the model, tenant and policy revisions into the cache key and pass its own rollout checks before it serves anything. Our retrieval workers already load their embedding and reranking models from local files pinned by checksum, so prompts don't go out to a hosted embedding API.
+
+---
+
+## The common thread
+
+Treat infrastructure state the way you'd treat a ledger. One owner per fact, every change in a transaction, and stale actors rejected rather than trusted. None of this is exotic. It's what lets an agent run your GPU workloads at 3 a.m. without anyone checking its work by hand.
+
+If you're building something similar and want to compare notes, email [support@xcelsior.ca](mailto:support@xcelsior.ca).

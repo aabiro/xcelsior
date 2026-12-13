@@ -3278,16 +3278,73 @@ html:has(.site-nav) {
   white-space: pre;
 }
 
-.site-prose-blockquote {
-  margin: 0 0 20px;
-  padding: 12px 18px;
+.site-prose-callout {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  margin: 0 0 22px;
+  padding: 14px 18px;
+  border: 1px solid var(--edge);
   border-left: 3px solid var(--cyan);
-  border-radius: 0 10px 10px 0;
+  border-radius: 0 12px 12px 0;
   background: var(--surface-1);
 }
 
-.site-prose-blockquote .site-prose-p {
+.site-prose-callout .site-prose-p {
   margin: 0;
+}
+
+.site-prose-callout-icon {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin-top: 5px;
+  color: var(--cyan);
+}
+
+.site-prose-list {
+  margin: 0 0 18px;
+  padding: 0;
+}
+
+.site-prose-list .site-prose-li {
+  margin-bottom: 8px;
+}
+
+.site-prose-table {
+  margin: 0 0 22px;
+  overflow-x: auto;
+}
+
+.site-prose-figure {
+  margin: 8px 0 26px;
+}
+
+.site-prose-img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--edge);
+  border-radius: 14px;
+}
+
+.site-prose-caption {
+  margin-top: 10px;
+  color: var(--text-3);
+  font-size: 13px;
+  text-align: center;
+}
+
+.site-article-hero {
+  margin: 0 0 36px;
+}
+
+.site-article-hero-img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--edge);
+  border-radius: 16px;
 }
 
 .site-article-related {

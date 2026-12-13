@@ -7,19 +7,19 @@ tags: ["H100", "pricing", "GPU rental", "cost comparison"]
 seoDescription: "H100s are the gold standard for AI training, but expensive. How to find affordable H100 rental, with real pricing comparisons and tips to cut costs."
 ---
 
-## The H100 Problem
+> Prices in this guide are from April 2026. Check the [pricing page](/pricing) for today's rates and what's available right now.
 
-NVIDIA's H100 is the most sought-after GPU for AI training. With 80GB of HBM3 memory and massive tensor core throughput, it's the chip that powers GPT-scale model training. The problem? It's expensive:
+The H100 is the card everyone wants for training. 80GB of HBM3 and a lot of tensor throughput make it the default for anything big. It's also the card that makes finance ask questions:
 
-- **Buying outright**: $30,000-$40,000 per card (if you can find one)
-- **AWS (p5.48xlarge, 8x H100)**: ~$98/hr USD, that's ~$135 CAD/hr
-- **Reserved pricing**: Requires 1-3 year commits at $50,000+ USD
+- **Buying one:** $30,000 to $40,000 per card, if you can get it
+- **AWS p5.48xlarge (8x H100):** about $98 USD/hr, or roughly $135 CAD/hr
+- **Reserved capacity:** one to three year commitments starting around $50,000 USD
 
-The math gets even worse once you factor in USD/CAD exchange rates, egress fees, and long-term reservation lock-in.
+Add exchange rates, egress fees and reservation lock-in, and an experiment can cost more than the model is worth. Here's how to keep it down.
 
-## H100 Rental Pricing Comparison (2026)
+---
 
-Here's what you'd pay for a single H100 80GB GPU hour across major providers:
+## What one H100 hour cost in April 2026
 
 | Provider | Price/hr | Currency |
 |---|---|---|
@@ -29,58 +29,64 @@ Here's what you'd pay for a single H100 80GB GPU hour across major providers:
 | CoreWeave | $4.76 | USD |
 | **Xcelsior** | **$4.50** | **CAD** |
 
-At current exchange rates, Xcelsior's CAD pricing works out to roughly $3.25 USD, **40% cheaper** than AWS.
+![H100 80GB price per GPU-hour in USD: AWS $5.60, Azure $5.40, CoreWeave $4.76, Lambda $3.99, Xcelsior about $3.25](/blog/diagrams/h100-hourly-prices.svg)
 
-## Why H100s Are Cheaper on Xcelsior
+Converted, Xcelsior's rate was about $3.25 USD, roughly 40% below AWS.
 
-Xcelsior is a marketplace, not a hyperscaler. That means:
+## Why it's cheaper here
 
-- **No data-centre overhead**, GPU capacity comes from verified providers who already own the hardware. No billion-dollar facility costs to amortize.
-- **Set prices**, every GPU model has one published rate, so the same card costs the same on any host. Hosts compete on verification and reliability, not on undercutting each other.
-- **CAD-native**, No currency conversion markup. You pay in Canadian dollars, providers receive Canadian dollars.
-- **No minimums**, billed by the second. No reserved instance commitments.
+Xcelsior is a marketplace, not a hyperscaler:
 
-## How to Cut H100 Costs Further
-
-### 1. Use Spot Pricing
-
-Xcelsior's [spot pricing](https://xcelsior.ca/pricing) offers interruptible H100 rates well below on-demand for fault-tolerant workloads. If your job can checkpoint and resume, this can reduce your effective rate significantly.
-
-### 2. Optimize Your Training
-
-Before throwing more H100 hours at the problem:
-
-- **Mixed precision training**, Use FP16/BF16 to nearly double throughput
-- **Gradient checkpointing**, Trade compute for VRAM, use fewer GPUs
-- **Efficient data loading**, Don't let your H100s sit idle waiting for data
-- **Checkpointing**, Xcelsior supports automatic checkpointing so interrupted jobs resume, not restart
-
-### 3. Consider Multi-GPU vs. Single-GPU
-
-An 8x H100 node is great for large-scale training, but many workloads can be broken into smaller parallel jobs on fewer GPUs. Running 4 separate 1x H100 jobs on Xcelsior may be cheaper than a single 4x H100 reserved instance on AWS.
-
-### 4. Use RTX 4090s for Development
-
-H100s are for production training runs. For prototyping, hyperparameter sweeps, and small-scale experiments, an RTX 4090 at ~$0.80 CAD/hr on Xcelsior gives you 24GB VRAM at a fraction of the cost.
-
-## When to Use an H100
-
-H100s make sense for:
-
-- **Large language model training** (7B+ parameters)
-- **Multi-node distributed training** with fast NVLink/InfiniBand
-- **Production inference** serving at scale
-- **Large batch sizes** that benefit from 80GB HBM3
-
-For fine-tuning, LoRA, inference on smaller models, or development work, A100s ($3.20 CAD/hr) or RTX 4090s ($0.80 CAD/hr) often deliver better cost-efficiency.
-
-## Getting Started
-
-1. **Sign up** at [xcelsior.ca/register](https://xcelsior.ca/register)
-2. **Browse H100 availability** on the [marketplace](https://xcelsior.ca/dashboard)
-3. **Launch an instance**, select H100, configure VRAM and isolation tier
-4. **SSH in** and start training
+- **No data centre to pay off.** The GPUs belong to verified providers who already own the hardware.
+- **One published rate per model.** The same card costs the same on any host. Hosts compete on verification and reliability, not on undercutting each other.
+- **Priced in CAD.** No conversion markup. You pay in Canadian dollars and providers are paid in Canadian dollars.
+- **No minimums.** Billing is per second, with no reservation required.
 
 ---
 
-*H100 access shouldn't require a six-figure commitment. Billed by the second, with no minimums.*
+## Five ways to spend less on H100 time
+
+### 1. Use spot for anything that can restart
+
+[Spot rates](/pricing) are well below on-demand. If your training loop saves checkpoints, an interruption costs you a few minutes, not the run.
+
+### 2. Make each hour count
+
+Before you add GPUs, get more out of the ones you have:
+
+- **Mixed precision:** BF16 or FP16 can nearly double throughput on an H100
+- **Gradient checkpointing:** trade some compute for memory, so a model fits on fewer cards
+- **Data loading:** profile your input pipeline. An H100 waiting on a slow dataloader bills the same as one that's busy
+- **Checkpoint to a persistent volume:** if a run stops, it picks up from the last save instead of starting over
+
+### 3. Split work across smaller jobs
+
+An 8x H100 node is great for large distributed training. A lot of work isn't that: sweeps, evals and ablations often run fine as separate single-GPU jobs. Four 1x H100 jobs can cost less than a 4x reserved instance sitting half idle.
+
+### 4. Develop on cheaper cards
+
+Prototype on an RTX 4090 (about $0.80 CAD/hr in April 2026, 24GB of VRAM) and move to H100s when the code is ready for a real run.
+
+### 5. Be honest about whether you need an H100
+
+H100s earn their price on:
+
+- **LLM training** at 7B parameters and up
+- **Multi-node training** over fast NVLink or InfiniBand
+- **High-volume inference** in production
+- **Large batches** that need all 80GB
+
+For fine-tuning, LoRA, inference on smaller models or day-to-day development, an A100 (about $3.20 CAD/hr) or an RTX 4090 usually gives you more per dollar.
+
+---
+
+## Getting started
+
+1. [Create an account](/register)
+2. Open the [dashboard](/dashboard) and check H100 availability
+3. Launch an instance and pick your VRAM and isolation tier
+4. SSH in and start training
+
+---
+
+*H100 access shouldn't take a six-figure commitment. Billed by the second, with no minimums.*
