@@ -341,11 +341,10 @@ def settle_attempt_meter(conn, attempt_id: str, meter_id: str) -> UsageMeter | N
             f"""SELECT m.*, a.job_id AS attempt_job_id, a.host_id AS attempt_host_id,
                       a.status AS attempt_status,
                       {billable_end_sql("a")} AS attempt_ended,
-                      j.payload->'automatic_resume' AS automatic_resume,
+                      a.pause_windows AS attempt_pause_windows,
                       EXTRACT(EPOCH FROM clock_timestamp())::float8 AS checked_at
                  FROM usage_meters m
                  JOIN job_attempts a ON a.attempt_id::text = m.attempt_id
-                 LEFT JOIN jobs j ON j.job_id = a.job_id
                 WHERE m.meter_id = %s AND m.attempt_id = %s
                   FOR UPDATE OF m""",
             (meter_id, attempt_id),
@@ -393,9 +392,7 @@ def settle_attempt_meter(conn, attempt_id: str, meter_id: str) -> UsageMeter | N
             return _usage_meter_from_row(serverless)
         # Automatic Resume pauses are not billed. The wallet slices take out the
         # same seconds (_gpu_attempt_owed), or settlement would refuse the job.
-        duration = billable_attempt_seconds(
-            row.get("automatic_resume"), row["attempt_id"], started, ended
-        )
+        duration = billable_attempt_seconds(row.get("attempt_pause_windows"), started, ended)
         gpu_count = int((row.get("pricing_snapshot") or {}).get("num_gpus") or 1)
         cost = round(duration / 3600 * rate * (1 - discount), 4)
         if row.get("pricing_snapshot"):
@@ -3787,8 +3784,7 @@ class BillingEngine:
 
         snapshot_row = conn.execute(
             """SELECT a.placement_explanation->'billing_snapshot'->'service_tier_quote' AS pricing_snapshot,
-                      a.attempt_id::text AS attempt_id,
-                      j.payload->'automatic_resume' AS automatic_resume
+                      a.pause_windows AS pause_windows
                  FROM jobs j JOIN job_attempts a ON a.job_id=j.job_id
                    AND a.attempt_id=COALESCE(%s::uuid,j.active_attempt_id)
                 WHERE j.job_id=%s AND a.host_id=%s""",
@@ -3804,10 +3800,7 @@ class BillingEngine:
         # means an earlier unpaid shortfall is owed again by the next slice.
         # Automatic Resume pauses are taken out exactly as the meter takes them.
         billed_seconds = billable_attempt_seconds(
-            (snapshot_row or {}).get("automatic_resume"),
-            (snapshot_row or {}).get("attempt_id"),
-            attempt_started,
-            period_end,
+            (snapshot_row or {}).get("pause_windows"), attempt_started, period_end
         )
         if hourly_micros is not None:
             owed_micros = usage_charge_micros(hourly_micros, billed_seconds)

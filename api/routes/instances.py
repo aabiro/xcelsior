@@ -1252,9 +1252,9 @@ def _billable_elapsed(elapsed: float, started: float, resume_report: dict | None
         return elapsed
     from control_plane.attempt_billing import billable_attempt_seconds
 
-    return billable_attempt_seconds(
-        resume_report, resume_report["attempt_id"], started, started + elapsed
-    )
+    # The stored report carries the attempt's own windows, as the control plane
+    # timed them (control_plane.automatic_resume.record_pause_windows).
+    return billable_attempt_seconds(resume_report["pause_windows"], started, started + elapsed)
 
 
 def _enrich_instance(

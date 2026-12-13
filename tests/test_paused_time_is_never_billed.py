@@ -2,79 +2,103 @@
 
 While a host restarts, its agent has saved the job and stopped the container;
 the attempt stays ``running`` and its lease window bounds the pause. The agent
-reports each pause as a window in ``jobs.payload->'automatic_resume'``. The rate
+reports whether the job is paused; the control plane times each pause itself
+and keeps the windows on the attempt (``job_attempts.pause_windows``). The rate
 does not change; the paused seconds are taken out.
 
 Provider settlement pays only when a job's wallet charges equal its terminal
 meter to the micro, so the meter and every wallet slice take out exactly the
-same seconds, from one function: ``billable_attempt_seconds``.
+same seconds, from one function: ``billable_attempt_seconds``. That is also why
+a host's own times are never used: a window it moved back into time a slice
+already charged would leave the charges above the meter.
 """
 
 from __future__ import annotations
 
+import time
 import uuid
 
 import pytest
 
 from control_plane.attempt_billing import billable_attempt_seconds
+from control_plane.automatic_resume import MAX_PAUSE_WINDOWS, record_pause_windows
 
-ATTEMPT = "00000000-0000-4000-8000-0000000000aa"
 START, END = 1_000_000.0, 1_003_600.0
 
 
-def _resume(*windows, attempt_id: str = ATTEMPT) -> dict:
-    return {
-        "attempt_id": attempt_id,
-        "protected": True,
-        "reason": "protected",
-        "state": "resumed",
-        "pause_windows": [list(w) for w in windows],
-    }
-
-
 def test_with_no_windows_an_attempt_bills_its_whole_running_time():
-    assert billable_attempt_seconds(None, ATTEMPT, START, END) == END - START
-    assert billable_attempt_seconds(_resume(), ATTEMPT, START, END) == END - START
+    assert billable_attempt_seconds(None, START, END) == END - START
+    assert billable_attempt_seconds([], START, END) == END - START
 
 
 def test_a_closed_window_inside_the_attempt_is_taken_out():
-    assert billable_attempt_seconds(_resume((START + 600, START + 900)), ATTEMPT, START, END) == (
-        3300.0
-    )
+    assert billable_attempt_seconds([[START + 600, START + 900]], START, END) == 3300.0
 
 
 def test_a_window_that_began_before_the_attempt_counts_only_from_its_start():
-    assert billable_attempt_seconds(_resume((START - 500, START + 100)), ATTEMPT, START, END) == (
-        3500.0
-    )
+    assert billable_attempt_seconds([[START - 500, START + 100]], START, END) == 3500.0
 
 
 def test_an_open_window_counts_until_the_end_of_the_period():
-    report = _resume((START + 3000, None))
-    assert billable_attempt_seconds(report, ATTEMPT, START, END) == 3000.0
-    assert billable_attempt_seconds(report, ATTEMPT, START, START + 3300) == 3000.0
-
-
-def test_a_window_reported_for_another_attempt_is_ignored():
-    report = _resume((START + 600, START + 900), attempt_id=str(uuid.uuid4()))
-    assert billable_attempt_seconds(report, ATTEMPT, START, END) == 3600.0
+    windows = [[START + 3000, None]]
+    assert billable_attempt_seconds(windows, START, END) == 3000.0
+    assert billable_attempt_seconds(windows, START, START + 3300) == 3000.0
 
 
 def test_overlapping_windows_are_not_taken_out_twice():
-    report = _resume(
-        (START + 100, START + 400), (START + 300, START + 700), (START + 700, START + 800)
-    )
-    assert billable_attempt_seconds(report, ATTEMPT, START, END) == 2900.0
+    windows = [[START + 100, START + 400], [START + 300, START + 700], [START + 700, START + 800]]
+    assert billable_attempt_seconds(windows, START, END) == 2900.0
 
 
 def test_billable_time_never_goes_below_zero():
-    report = _resume((START - 10, END + 10))
-    assert billable_attempt_seconds(report, ATTEMPT, START, END) == 0.0
+    assert billable_attempt_seconds([[START - 10, END + 10]], START, END) == 0.0
 
 
-def test_a_malformed_stored_report_takes_nothing_out():
-    report = _resume((START + 900, START + 600))  # ends before it starts
-    assert billable_attempt_seconds(report, ATTEMPT, START, END) == 3600.0
+def test_a_malformed_stored_list_takes_nothing_out():
+    assert billable_attempt_seconds([[START + 900, START + 600]], START, END) == 3600.0
+    assert billable_attempt_seconds({"pause_windows": []}, START, END) == 3600.0
+
+
+# The control plane's clock, not the host's, times each window.
+NOW = 2_000_000.0
+
+
+def test_a_pause_starts_when_the_control_plane_hears_of_it_not_when_the_host_says():
+    assert record_pause_windows(None, [[NOW - 3600, None]], NOW) == [[NOW, None]]
+
+
+def test_a_repeated_pause_report_changes_nothing():
+    assert record_pause_windows([[NOW, None]], [[1.0, None]], NOW + 60) == [[NOW, None]]
+
+
+def test_a_pause_ends_when_the_control_plane_hears_the_job_runs_again():
+    assert record_pause_windows([[NOW, None]], [[1.0, 2.0]], NOW + 60) == [[NOW, NOW + 60]]
+
+
+def test_a_host_cannot_remove_or_move_a_window():
+    stored = [[NOW, NOW + 60]]
+    assert record_pause_windows(stored, [], NOW + 600) == stored
+    assert record_pause_windows(stored, [[NOW - 900, NOW + 900]], NOW + 600) == stored
+
+
+def test_a_second_pause_is_a_second_window():
+    stored = [[NOW, NOW + 60]]
+    reported = [[1.0, 2.0], [3.0, None]]
+    assert record_pause_windows(stored, reported, NOW + 600) == [[NOW, NOW + 60], [NOW + 600, None]]
+
+
+def test_a_host_that_does_not_know_it_paused_is_running_again():
+    # The response to its pause report was lost, so the host gave up the pause.
+    assert record_pause_windows([[NOW, None]], [], NOW + 5) == [[NOW, NOW + 5]]
+
+
+def test_a_pause_past_the_last_window_is_billed():
+    full = [[NOW + i, NOW + i] for i in range(MAX_PAUSE_WINDOWS)]
+    assert record_pause_windows(full, [[1.0, None]], NOW + 900) == full
+
+
+def test_a_window_never_ends_before_it_started():
+    assert record_pause_windows([[NOW, None]], [], NOW - 1) == [[NOW, NOW]]
 
 
 def _report_pause(native: dict, windows: list) -> None:
@@ -103,6 +127,8 @@ def _report_pause(native: dict, windows: list) -> None:
 @pytest.mark.needs_db
 @pytest.mark.parametrize("still_paused", [False, True])
 def test_the_wallet_charges_exactly_what_the_meter_says_for_a_paused_attempt(still_paused):
+    from psycopg.types.json import Jsonb
+
     from billing import get_billing_engine
     from db import _get_pg_pool
     from tests.fixtures.native_runtime import running_instance
@@ -119,7 +145,26 @@ def test_the_wallet_charges_exactly_what_the_meter_says_for_a_paused_attempt(sti
         windows: list = [[started + 600.0, started + 1200.0]]
         if still_paused:
             windows.append([started + 3000.0, None])
-        _report_pause(native, windows)
+        # Windows the control plane timed an hour ago, as a report then would
+        # have left them. Then the job's stored report names another attempt
+        # with no pauses, as a later attempt's first report does: the attempt's
+        # bill must not change.
+        with _get_pg_pool().connection() as conn:
+            conn.execute(
+                "UPDATE job_attempts SET pause_windows=%s WHERE attempt_id=%s",
+                (Jsonb(windows), native["authority"]["attempt_id"]),
+            )
+            later = {
+                "attempt_id": str(uuid.uuid4()),
+                "protected": False,
+                "reason": "off",
+                "state": "running",
+                "pause_windows": [],
+            }
+            conn.execute(
+                "UPDATE jobs SET payload=payload||%s WHERE job_id=%s",
+                (Jsonb({"automatic_resume": later}), job_id),
+            )
         billed = [
             engine.bill_running_period(job_id, period_end=started + k * 300.04)["billed"]
             for k in range(1, 11)
@@ -141,3 +186,30 @@ def test_the_wallet_charges_exactly_what_the_meter_says_for_a_paused_attempt(sti
         f"slices charged {charged} micros but the meter says {metered}; provider "
         "settlement refuses any job whose charges and meter differ"
     )
+
+
+@pytest.mark.needs_db
+def test_a_report_leaves_the_control_planes_windows_on_the_attempt():
+    from db import _get_pg_pool
+    from tests.fixtures.native_runtime import running_instance
+
+    with running_instance(age_sec=7200) as native:
+        attempt_id = native["authority"]["attempt_id"]
+        before = time.time()
+        # Backdated an hour by the host: the control plane uses its own clock.
+        _report_pause(native, [[before - 3600, None]])
+        heard = time.time()
+        _report_pause(native, [[before - 3600, before - 3000]])
+        # A later report that drops the window changes nothing.
+        _report_pause(native, [])
+        with _get_pg_pool().connection() as conn:
+            stored, report = conn.execute(
+                "SELECT a.pause_windows, j.payload->'automatic_resume' FROM job_attempts a "
+                "JOIN jobs j ON j.job_id=a.job_id WHERE a.attempt_id=%s",
+                (attempt_id,),
+            ).fetchone()
+    assert len(stored) == 1
+    start, end = stored[0]
+    assert before - 1 <= start <= heard + 1, "the pause starts when the control plane heard"
+    assert start <= end <= time.time() + 1
+    assert report["pause_windows"] == stored, "the renter sees the windows billing uses"

@@ -5,7 +5,10 @@ stops the container; when the agent starts again it restores the job into a fres
 container on the same GPU. The attempt stays ``running`` throughout. The agent
 reports what happened as the ``automatic_resume`` runtime metadata key of
 ``POST /agent/v2/attempts/status``, which is merged into ``jobs.payload`` (the
-whole object each time) and is renter-visible there. It holds no secret.
+whole object each time) and is renter-visible there. It holds no secret. Its
+pause windows are not the host's: the control plane times them itself, keeps
+them on the attempt (``job_attempts.pause_windows``) and writes that list into
+the stored report (:func:`record_pause_windows`).
 
 This module is the one source for that report's vocabulary and limits, for the
 renter's words about it, and for the outbox events a state change appends. The
@@ -132,7 +135,17 @@ def validate_automatic_resume(value: Any, *, attempt_id: str | None) -> dict[str
         raise ValueError("automatic_resume.reason is not a known reason")
     if value["state"] not in STATES:
         raise ValueError("automatic_resume.state is not a known state")
-    windows = value["pause_windows"]
+    return {
+        "attempt_id": canonical_attempt_id(reported) if attempt_id is not None else reported,
+        "protected": value["protected"],
+        "reason": value["reason"],
+        "state": value["state"],
+        "pause_windows": _pause_windows(value["pause_windows"]),
+    }
+
+
+def _pause_windows(windows: Any) -> list[list[float | None]]:
+    """``windows`` normalized, or ``ValueError`` saying which rule it breaks."""
     if not isinstance(windows, (list, tuple)) or len(windows) > MAX_PAUSE_WINDOWS:
         raise ValueError(f"automatic_resume.pause_windows must be at most {MAX_PAUSE_WINDOWS}")
     normalized: list[list[float | None]] = []
@@ -151,13 +164,46 @@ def validate_automatic_resume(value: Any, *, attempt_id: str | None) -> dict[str
         if end is None or end < start:
             raise ValueError("a pause window must end at or after its start")
         normalized.append([start, end])
-    return {
-        "attempt_id": canonical_attempt_id(reported) if attempt_id is not None else reported,
-        "protected": value["protected"],
-        "reason": value["reason"],
-        "state": value["state"],
-        "pause_windows": normalized,
-    }
+    return normalized
+
+
+def stored_pause_windows(value: Any) -> list[list[float | None]]:
+    """An attempt's ``job_attempts.pause_windows``, or none when it is unset or malformed.
+
+    Only the control plane writes that column, so a malformed value is a bug;
+    taking nothing out bills the time rather than guessing at a pause.
+    """
+    if value is None:
+        return []
+    try:
+        return _pause_windows(value)
+    except ValueError:
+        return []
+
+
+def record_pause_windows(stored: Any, reported: Any, now: float) -> list[list[float | None]]:
+    """The attempt's pause windows after a report, timed by the control plane.
+
+    From the host's report only one fact is taken: whether its job is paused
+    now, which is whether the report's last window is open. A window opens at
+    ``now`` (the control plane's clock) when a report first shows the job
+    paused, and closes at ``now`` when one first shows it running again. The
+    host's own times are never used, so it cannot remove, move or backdate a
+    window. A backdated pause would reach into time a wallet slice already
+    charged, leave the charges above the meter, and settlement would refuse
+    the job. The agent reports the pause before it freezes the job and the
+    return after the job runs again, so the control plane's window covers the
+    real pause. After ``MAX_PAUSE_WINDOWS`` windows a further pause is billed.
+    """
+    windows = stored_pause_windows(stored)
+    host_paused = bool(reported) and reported[-1][1] is None
+    paused = bool(windows) and windows[-1][1] is None
+    if host_paused and not paused and len(windows) < MAX_PAUSE_WINDOWS:
+        windows.append([now, None])
+    elif paused and not host_paused:
+        opened = windows[-1][0] or now  # a start is always set; the "or" is for the checker
+        windows[-1] = [opened, max(now, opened)]
+    return windows
 
 
 def report_for_attempt(value: Any, attempt_id: Any) -> dict[str, Any] | None:

@@ -5,9 +5,10 @@ The agent sends ``automatic_resume`` as runtime metadata on
 it is in the pause/restore cycle, and the windows it was paused. The control
 plane refuses a report that breaks the shape (unknown reason or state, more than
 50 windows, a window that ends before it starts, an open window that is not the
-last, another attempt's id), merges a good one into ``jobs.payload``, and on a
-change of state appends one outbox event and writes one plain line to the
-renter's instance log. The instance response carries ``resume_protection``.
+last, another attempt's id), merges a good one into ``jobs.payload`` with the
+pause windows the control plane timed itself, and on a change of state appends
+one outbox event and writes one plain line to the renter's instance log. The
+instance response carries ``resume_protection``.
 """
 
 from __future__ import annotations
@@ -92,7 +93,8 @@ def test_each_change_of_state_is_told_once_and_a_repeat_is_not():
 
 def _tell_each_change(native: dict, job_id: str, attempt_id: str, live_buffers) -> None:
     """Pause, repeat the pause, resume, pause again, then fail to restore."""
-    t = time.time() - 600
+    t = time.time() - 600  # the host's times; the control plane keeps its own
+    heard_from = time.time()
     assert _post(native, _report(attempt_id)).status_code == 200
     paused = _report(attempt_id, state="paused", pause_windows=[[t, None]])
     for _ in range(2):
@@ -111,6 +113,16 @@ def _tell_each_change(native: dict, job_id: str, attempt_id: str, live_buffers) 
     )
     assert _post(native, failed).status_code == 200
 
+    heard_until = time.time()
+
+    with _get_pg_pool().connection() as conn:
+        windows = conn.execute(
+            "SELECT pause_windows FROM job_attempts WHERE attempt_id=%s", (attempt_id,)
+        ).fetchone()[0]
+    assert len(windows) == 2, "two pauses, each timed by the control plane"
+    flat = [moment for window in windows for moment in window]
+    assert flat == sorted(flat) and heard_from - 1 <= flat[0] and flat[-1] <= heard_until + 1
+
     events, lines = _told(job_id)
     assert [e[0] for e in events] == [
         "job.v1.automatic_resume_paused",
@@ -121,12 +133,12 @@ def _tell_each_change(native: dict, job_id: str, attempt_id: str, live_buffers) 
     assert events[0][1] == {
         "attempt_id": attempt_id,
         "reason": "protected",
-        "last_window": [t, None],
+        "last_window": [windows[0][0], None],
     }
     assert events[3][1] == {
         "attempt_id": attempt_id,
         "reason": "restore_failed",
-        "last_window": [t + 120, t + 180],
+        "last_window": windows[1],
     }
     assert lines == [
         RENTER_LOG_LINES["paused"],
@@ -142,7 +154,7 @@ def _tell_each_change(native: dict, job_id: str, attempt_id: str, live_buffers) 
         stored = conn.execute(
             "SELECT payload->'automatic_resume' FROM jobs WHERE job_id=%s", (job_id,)
         ).fetchone()[0]
-    assert stored == failed
+    assert stored == {**failed, "pause_windows": windows}
 
 
 @pytest.mark.needs_db

@@ -31,9 +31,7 @@ def billable_end_sql(attempt: str = "a") -> str:
         ELSE {a}.ended_at END)::float8"""
 
 
-def billable_attempt_seconds(
-    automatic_resume: Any, attempt_id: Any, started: float, ended: float
-) -> float:
+def billable_attempt_seconds(pause_windows: Any, started: float, ended: float) -> float:
     """Seconds an attempt bills between ``started`` and ``ended``, pauses taken out.
 
     The one authority for that number: the meter (``settle_attempt_meter``),
@@ -41,21 +39,22 @@ def billable_attempt_seconds(
     estimate on the instance response all read it, because provider settlement
     refuses a job whose charges and meter differ by a single micro.
 
-    ``automatic_resume`` is ``jobs.payload->'automatic_resume'``. Its pause
-    windows count only when it names this attempt. Each window is clamped to
+    ``pause_windows`` is the attempt's own ``job_attempts.pause_windows``, which
+    only the control plane writes, from its own clock
+    (``automatic_resume.record_pause_windows``). Each window is clamped to
     ``[started, ended]``, an open window ends at ``ended``, and overlapping
     windows are merged first so no second is taken out twice. With no pauses
     this is exactly ``ended - started``. Never below zero.
     """
-    from control_plane.automatic_resume import report_for_attempt
+    from control_plane.automatic_resume import stored_pause_windows
 
     elapsed = ended - started
-    report = report_for_attempt(automatic_resume, attempt_id)
-    if report is None or not report["pause_windows"]:
+    windows = stored_pause_windows(pause_windows)
+    if not windows:
         return elapsed if elapsed > 0 else 0.0
     spans = sorted(
-        (max(start, started), min(ended if end is None else end, ended))
-        for start, end in report["pause_windows"]
+        (max(start or 0.0, started), min(ended if end is None else end, ended))
+        for start, end in windows
     )
     paused = 0.0
     merged_start: float | None = None

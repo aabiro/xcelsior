@@ -98,7 +98,15 @@ since spent on other content. The companion anticipated this and instructs
 the implementer to inspect the real head and renumber (§14, §22.10). This
 table is that renumbering, recorded once so no future work guesses.
 
-**Repository head: `200_attempt_checkpoint_keys.py`.**
+**Repository head: `201_attempt_pause_windows.py`.**
+
+201 adds `job_attempts.pause_windows`: each attempt's Automatic Resume pause
+windows, written only by the control plane from its own clock when a report
+first shows the job paused or running again. The meter, the wallet slices and
+the instance estimate read it, so a later attempt's report or a host editing
+its own windows cannot change what an attempt was billed. One idempotent
+nullable column, so only the catalog changes. It follows 200. Runtime floor
+201: meter settlement reads it.
 
 200 adds `attempt_checkpoint_keys`: one Automatic Resume checkpoint key per
 attempt, encrypted with `security.encrypt_secret`, released only to the host

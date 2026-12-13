@@ -145,7 +145,10 @@ from psycopg import Connection
 # 200 adds `attempt_checkpoint_keys`, which every terminal attempt report and
 # lease expiry update to erase the attempt's Automatic Resume key. A database
 # at 199 raises UndefinedTable there and fails every terminal status report.
-REQUIRED_MIN_REVISION = "200"
+# 201 adds `job_attempts.pause_windows`, which every Automatic Resume report
+# writes and the meter and wallet slices read. A database at 200 raises
+# UndefinedColumn on every meter settlement.
+REQUIRED_MIN_REVISION = "201"
 REQUIRED_MAX_REVISION: str | None = None
 
 

@@ -28,6 +28,7 @@ from control_plane.attempt_billing import sync_attempt_billing
 from control_plane.automatic_resume import (
     EVENT_TYPES as RESUME_EVENT_TYPES,
     RENTER_LOG_LINES,
+    record_pause_windows,
     report_for_attempt,
     validate_automatic_resume,
 )
@@ -173,6 +174,23 @@ def report_attempt_status(
                 )
             except ValueError as exc:
                 raise AttemptStatusRejected("invalid_runtime_metadata", str(exc)) from exc
+            # The windows billing reads are the control plane's, on the attempt
+            # row locked above; the stored report carries the same list.
+            timed = conn.execute(
+                "SELECT pause_windows, EXTRACT(EPOCH FROM clock_timestamp())::float8 AS now "
+                "FROM job_attempts WHERE attempt_id=%s",
+                (attempt_id,),
+            ).fetchone()
+            stored_windows = _get(timed, "pause_windows", 0)
+            windows = record_pause_windows(
+                stored_windows, resume_report["pause_windows"], float(_get(timed, "now", 1))
+            )
+            if windows != (stored_windows or []):
+                conn.execute(
+                    "UPDATE job_attempts SET pause_windows=%s WHERE attempt_id=%s",
+                    (Jsonb(windows), attempt_id),
+                )
+            resume_report = {**resume_report, "pause_windows": windows}
             runtime_metadata = {**runtime_metadata, "automatic_resume": resume_report}
             # Compared before the merge below replaces it, under the job lock.
             prior = conn.execute(
