@@ -517,9 +517,10 @@ const DESCRIPTIONS: Record<ToolName, string> = {
 
   get_my_reputation:
     "Get the caller's own reputation score and trust tier. Use when a provider asks how they " +
-    "are rated, why their tier changed, or what their standing is — tier drives the platform " +
-    "commission they pay, their ranking in search, and the pricing premium they can charge, so " +
-    "it is the lever behind earnings rather than a vanity number. Someone who hosts no hardware " +
+    "are rated, why their tier changed, or what their standing is — tier sets the search boost " +
+    "placement ranks their hosts by, so it decides how often they get work rather than being a " +
+    "vanity number. It does not change the platform commission (the host ladder sets that) or " +
+    "the rate renters pay. Someone who hosts no hardware " +
     "comes back as a new user with no score, which is itself the answer. Read-only and free.",
 
   get_reputation_journey:
@@ -532,8 +533,10 @@ const DESCRIPTIONS: Record<ToolName, string> = {
     "is deliberately outside the default connector's grant.",
 
   get_trust_tiers:
-    "List every trust tier with its score threshold and what it unlocks — platform commission, " +
-    "search boost and pricing premium. Use when a provider asks what a higher tier is worth or " +
+    "List every trust tier with its score threshold, its search boost (how placement weights " +
+    "the host) and what it takes to reach it. Every tier pays the same platform commission — " +
+    "only the host ladder lowers it — and pricing_premium_pct changes no price a renter pays, " +
+    "so never tell a provider a tier earns them more per hour. Use when a provider asks what a higher tier is worth or " +
     "what it takes to reach one, and pair it with get_my_reputation to say how far away they " +
     "are. The numbers come from the live scoring engine rather than documentation, so quote " +
     "what this returns instead of any figure you remember. Read-only and free.",
@@ -566,7 +569,7 @@ const DESCRIPTIONS: Record<ToolName, string> = {
     "creates a one-time grant per milestone and returns what was awarded with the refreshed " +
     "score and tier. Use when get_reputation_journey shows milestones ready to claim — each " +
     "grant adds points and, for the security milestones, a verification badge, which can move " +
-    "the provider into a higher tier and lower the commission they pay. It cannot invent " +
+    "the provider into a higher tier and a larger search boost. It cannot invent " +
     "progress: every milestone is re-checked against real account and activity state, so " +
     "anything not genuinely earned is skipped. Free, and it moves no money. Safe to repeat — " +
     "already-claimed milestones are skipped rather than granted twice. Touches only the " +
