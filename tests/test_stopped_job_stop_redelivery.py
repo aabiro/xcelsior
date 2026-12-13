@@ -11,6 +11,9 @@ from control_plane import db_roles
 from tests.test_from_empty_bootstrap import empty_db  # noqa: F401
 from tests.test_migration_from_production_snapshot import _alembic, _connect
 from tests.test_db_service_roles import provisioned_roles  # noqa: F401
+from tests._parallel_db import POSTGRES_ROLES_GROUP
+
+pytestmark = pytest.mark.xdist_group(POSTGRES_ROLES_GROUP)
 
 
 @pytest.fixture

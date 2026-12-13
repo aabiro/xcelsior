@@ -10,8 +10,9 @@ from control_plane.attempts import report_attempt_status
 from control_plane.billing_controller import reconcile_billing_meters
 from tests.test_db_service_roles import provisioned_roles  # noqa: F401
 from tests.test_job_reconcile_observations import placed, _observe  # noqa: F401
+from tests._parallel_db import POSTGRES_ROLES_GROUP
 
-pytestmark = pytest.mark.needs_db
+pytestmark = [pytest.mark.needs_db, pytest.mark.xdist_group(POSTGRES_ROLES_GROUP)]
 FLAG = "XCELSIOR_RECONCILE_ACTION_BILLING_ACTIVE_METER_MISSING"
 
 

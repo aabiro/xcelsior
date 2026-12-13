@@ -11,6 +11,9 @@ from db import _get_pg_pool
 from tests.fixtures.native_runtime import running_instance
 from tests.test_db_service_roles import provisioned_roles  # noqa: F401
 from tests.test_host_admission import host, helper_key  # noqa: F401
+from tests._parallel_db import POSTGRES_ROLES_GROUP
+
+pytestmark = pytest.mark.xdist_group(POSTGRES_ROLES_GROUP)
 
 
 def test_marketplace_provider_comes_from_native_host_identity(host):

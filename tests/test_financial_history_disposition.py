@@ -17,6 +17,9 @@ from tests.test_db_role_workflows import restricted_logins  # noqa: F401
 from tests.test_db_service_roles import provisioned_roles  # noqa: F401
 from tests.test_from_empty_bootstrap import empty_db  # noqa: F401
 from tests._ledger import charge, fund, ledger_sum, unique_customer
+from tests._parallel_db import POSTGRES_ROLES_GROUP
+
+pytestmark = pytest.mark.xdist_group(POSTGRES_ROLES_GROUP)
 
 CHARGE_MICROS = 100
 

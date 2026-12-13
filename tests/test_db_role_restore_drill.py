@@ -4,14 +4,19 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 
 import psycopg
+import pytest
 from sqlalchemy.engine import make_url
 
 from tests._db_helpers import allow_test_login
+from tests._parallel_db import POSTGRES_ROLES_GROUP
 from tests.test_db_service_roles import provisioned_roles
+
+pytestmark = pytest.mark.xdist_group(POSTGRES_ROLES_GROUP)
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -71,9 +76,6 @@ def test_real_strict_role_restore_is_disposable_and_never_migrates_the_source(
     )
     with psycopg.connect(dsn, autocommit=True) as admin:
         before_revision = admin.execute("SELECT version_num FROM alembic_version").fetchall()
-        before_databases = admin.execute(
-            "SELECT datname FROM pg_database ORDER BY datname"
-        ).fetchall()
         before_jobs = admin.execute("SELECT count(*) FROM jobs").fetchone()
         allow_test_login(admin, "xcelsior_migrator", dsn)
         try:
@@ -95,10 +97,14 @@ def test_real_strict_role_restore_is_disposable_and_never_migrates_the_source(
                 admin.execute("SELECT version_num FROM alembic_version").fetchall()
                 == before_revision
             )
-            assert (
-                admin.execute("SELECT datname FROM pg_database ORDER BY datname").fetchall()
-                == before_databases
-            )
+            # The drill's own database is gone. Not "the server's databases are
+            # as they were": another worker of a parallel run creates and drops
+            # databases of its own meanwhile, and the drill touches only this one.
+            restored = re.search(r"creating isolated database (\S+)", result.stdout)
+            assert restored, result.stdout
+            assert not admin.execute(
+                "SELECT 1 FROM pg_database WHERE datname = %s", (restored.group(1),)
+            ).fetchone()
             assert admin.execute("SELECT count(*) FROM jobs").fetchone() == before_jobs
             assert "XCELSIOR_POSTGRES_DSN_MIGRATOR" in json.loads(observed.read_text())
             assert env["XCELSIOR_POSTGRES_DSN_MIGRATOR"] not in observed.read_text()

@@ -26,6 +26,9 @@ from tests.test_control_plane_v1_drain_evict import (
     _OWNED,
     client,
 )  # noqa: F401
+from tests._parallel_db import POSTGRES_ROLES_GROUP
+
+pytestmark = pytest.mark.xdist_group(POSTGRES_ROLES_GROUP)
 
 
 def setup(fleet, *, count=1, fields=None):

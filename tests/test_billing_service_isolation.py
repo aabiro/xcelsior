@@ -14,6 +14,9 @@ from control_plane.billing_effects import publish_committed_effects
 from tests.test_db_role_workflows import restricted_logins  # noqa: F401
 from tests.test_db_service_roles import provisioned_roles  # noqa: F401
 from tests.fixtures.native_runtime import running_instance
+from tests._parallel_db import POSTGRES_ROLES_GROUP
+
+pytestmark = pytest.mark.xdist_group(POSTGRES_ROLES_GROUP)
 
 
 def _wallet_account(owner: str) -> None:

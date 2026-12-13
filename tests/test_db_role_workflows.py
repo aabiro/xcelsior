@@ -24,6 +24,9 @@ from tests.test_serverless_worker_attempt_binding import (
     _mk_serverless_job,
     _worker_row,
 )
+from tests._parallel_db import POSTGRES_ROLES_GROUP
+
+pytestmark = pytest.mark.xdist_group(POSTGRES_ROLES_GROUP)
 
 
 @pytest.fixture

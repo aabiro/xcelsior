@@ -23,6 +23,9 @@ import pytest
 
 from control_plane import db_roles
 from tests._db_helpers import allow_test_login
+from tests._parallel_db import POSTGRES_ROLES_GROUP
+
+pytestmark = [pytest.mark.xdist_group(POSTGRES_ROLES_GROUP)]
 
 try:
     import psycopg
@@ -40,13 +43,15 @@ try:
             ).fetchone()[0]
         )
 except Exception as _exc:  # pragma: no cover - skip path
-    pytestmark = pytest.mark.skip(f"no postgres available: {_exc}")
+    pytestmark.append(pytest.mark.skip(f"no postgres available: {_exc}"))
     _pool = None
     _can_create_role = False
 else:
     if not _can_create_role:  # pragma: no cover - skip path
-        pytestmark = pytest.mark.skip(
-            "connecting role lacks CREATEROLE; run provision_db_roles.py as an admin"
+        pytestmark.append(
+            pytest.mark.skip(
+                "connecting role lacks CREATEROLE; run provision_db_roles.py as an admin"
+            )
         )
 
 

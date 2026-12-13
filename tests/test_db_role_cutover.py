@@ -16,6 +16,9 @@ from sqlalchemy.engine import make_url
 from migrations.connection import migration_dsn, require_migration_identity
 from scripts.transfer_db_ownership import MIGRATOR, ownership_plan, transfer
 from tests.test_db_service_roles import provisioned_roles
+from tests._parallel_db import POSTGRES_ROLES_GROUP
+
+pytestmark = pytest.mark.xdist_group(POSTGRES_ROLES_GROUP)
 
 ROOT = Path(__file__).resolve().parents[1]
 
