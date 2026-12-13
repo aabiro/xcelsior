@@ -21,6 +21,7 @@ import { Badge } from "@/components/ui/badge";
 import * as api from "@/lib/api";
 import type { HpcCluster, HpcJob, HpcJobScope } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
+import { canSeeHpcConsole } from "@/lib/hpc-access";
 import { useLocale } from "@/lib/locale";
 import { cn } from "@/lib/utils";
 import { attentionItems, formatDuration, summarise, type AttentionItem, type HpcTab } from "./hpc-format";
@@ -38,8 +39,9 @@ const TABS: HpcTab[] = ["fleet", "jobs", "ledger", "submissions", "submit"];
 export default function HpcPage() {
   const { user } = useAuth();
   const router = useRouter();
-  // Internal operator console: every route behind it is platform-admin only.
-  const hasHpcAccess = !!user?.is_admin;
+  // The console is one account's view. Another admin who opens the address
+  // is sent back to the dashboard.
+  const hasHpcAccess = canSeeHpcConsole(user);
 
   useEffect(() => {
     if (user && !hasHpcAccess) router.replace("/dashboard");

@@ -9,6 +9,7 @@ import {
   Globe, CreditCard, Download, Building2,
 } from "lucide-react";
 import { DashboardNav } from "@/components/nav/dashboard-nav";
+import { canSeeHpcConsole } from "@/lib/hpc-access";
 import { WorkspaceSwitch } from "@/components/hosting/workspace-switch";
 import { useWorkspaceMode } from "@/lib/use-workspace-mode";
 import { UserAvatar } from "@/components/user/user-avatar";
@@ -350,6 +351,7 @@ export function DashboardShell({ children, variant = "app" }: { children: React.
           t={t}
           onNavigate={mobile ? () => setMobileOpen(false) : undefined}
           profileHandle={user?.username ?? null}
+          showHpc={canSeeHpcConsole(user)}
         />
       </div>
 

@@ -40,6 +40,8 @@ type NavItemDef = {
   icon: LucideIcon;
   badge?: string;
   roles?: string[];
+  /** Shown only when the signed-in account is the one the shell names. */
+  ownerOnly?: boolean;
   serverlessOnly?: boolean;
   modes?: WorkspaceMode[];
 };
@@ -73,7 +75,7 @@ const NAV_GROUPS: NavGroupDef[] = [
       { href: "/dashboard/instances", key: "dash.instances", icon: Monitor, modes: ["rent"] },
       { href: "/dashboard/templates", key: "dash.templates", icon: Layers, modes: ["rent"] },
       { href: "/dashboard/inference", key: "dash.inference", icon: Zap, serverlessOnly: true, modes: ["rent"] },
-      { href: "/dashboard/hpc", key: "dash.hpc", icon: Cpu, roles: ["admin"], modes: ["rent"] },
+      { href: "/dashboard/hpc", key: "dash.hpc", icon: Cpu, ownerOnly: true, modes: ["rent"] },
     ],
   },
   {
@@ -141,9 +143,11 @@ function filterItem(
   canAccessRole: (r: string) => boolean,
   showServerless: boolean,
   mode: WorkspaceMode,
+  showHpc: boolean,
 ): boolean {
   if (item.modes && !item.modes.includes(mode)) return false;
   if (item.serverlessOnly && !showServerless) return false;
+  if (item.ownerOnly && !showHpc) return false;
   if (item.roles && !item.roles.some(canAccessRole)) return false;
   return true;
 }
@@ -211,6 +215,7 @@ export function DashboardNav({
   onNavigate,
   mode = "rent",
   profileHandle = null,
+  showHpc = false,
 }: {
   collapsed: boolean;
   mobile: boolean;
@@ -221,6 +226,8 @@ export function DashboardNav({
   mode?: WorkspaceMode;
   /** The signed-in person's handle: their profile is `/@handle`; without one the link claims it in Settings. */
   profileHandle?: string | null;
+  /** True only for the account allowed to open the HPC / Slurm console. */
+  showHpc?: boolean;
 }) {
   const pathname = usePathname();
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>(readGroupsOpen);
@@ -232,12 +239,12 @@ export function DashboardNav({
     () =>
       NAV_GROUPS.map((g) => ({
         ...g,
-        items: g.items.filter((item) => filterItem(item, canAccessRole, showServerless, mode)),
+        items: g.items.filter((item) => filterItem(item, canAccessRole, showServerless, mode, showHpc)),
       })).filter((g) => {
         if (g.roles && !g.roles.some(canAccessRole)) return false;
         return g.items.length > 0;
       }),
-    [canAccessRole, showServerless, mode],
+    [canAccessRole, showServerless, mode, showHpc],
   );
 
   const activeGroupId = useMemo(() => {
@@ -281,7 +288,7 @@ export function DashboardNav({
             key: "dash.settings.tab_profile",
             icon: CircleUser,
           },
-        ].filter(item => filterItem(item, canAccessRole, showServerless, mode)).map((item) => (
+        ].filter(item => filterItem(item, canAccessRole, showServerless, mode, showHpc)).map((item) => (
           <NavLink
             key={item.href}
             item={item}

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { act, render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import type { HpcBilling, HpcCluster, HpcJob, HpcSubmission } from "@/lib/api";
+import { HPC_CONSOLE_USER_ID } from "@/lib/hpc-access";
 import {
   attentionItems,
   billingRuleLabel,
@@ -46,7 +47,10 @@ vi.mock("next/navigation", async () => {
 vi.mock("@/lib/locale", () => ({ useLocale: () => ({ t: (key: string) => key }) }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
-let currentUser: { is_admin?: boolean; role?: string } | null = { is_admin: true };
+let currentUser: { is_admin?: boolean; role?: string; user_id?: string } | null = {
+  is_admin: true,
+  user_id: HPC_CONSOLE_USER_ID,
+};
 vi.mock("@/lib/auth", () => ({ useAuth: () => ({ user: currentUser }) }));
 
 const NOW = Date.now();
@@ -192,7 +196,7 @@ function navigate(url: string) {
 
 describe("HPC operator console", () => {
   beforeEach(() => {
-    currentUser = { is_admin: true };
+    currentUser = { is_admin: true, user_id: HPC_CONSOLE_USER_ID };
     nav.search = "";
     nav.replace.mockReset().mockImplementation((url: string) => {
       if (url.startsWith("/dashboard/hpc")) act(() => navigate(url));
@@ -229,6 +233,13 @@ describe("HPC operator console", () => {
     registerHpcCluster.mockReset().mockResolvedValue({ ok: true, cluster: { cluster_id: "nibi", profile_key: "nibi", research_only: true, transport: "registry" } });
     submitSlurmInstance.mockReset().mockResolvedValue({ slurm_job_id: "77", cluster_id: "nibi", script: "#!/bin/bash\n#SBATCH --gpus-per-node=h100:2" });
     cancelSlurmJob.mockReset().mockResolvedValue({ cancelled: true, slurm_job_id: "4242" });
+  });
+
+  it("sends every other account back to the dashboard, admin included", async () => {
+    currentUser = { is_admin: true, user_id: "user-someone-else" };
+    render(<HpcPage />);
+    await waitFor(() => expect(nav.replace).toHaveBeenCalledWith("/dashboard"));
+    expect(screen.queryByRole("heading", { name: "dash.hpc.title" })).toBeNull();
   });
 
   it("shows each cluster's health from the read model", async () => {

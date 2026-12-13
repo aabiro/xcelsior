@@ -22,7 +22,8 @@ const PAGES: Array<{ path: string; heading?: RegExp }> = [
   { path: "/dashboard/earnings" },
   { path: "/dashboard/events" },
   { path: "/dashboard/hosts" },
-  { path: "/dashboard/hpc" },
+  // /dashboard/hpc is one account's console. The demo session is sent back
+  // to /dashboard, so this sweep does not open it.
   { path: "/dashboard/inference" },
   { path: "/dashboard/instances" },
   { path: "/dashboard/marketplace" },
