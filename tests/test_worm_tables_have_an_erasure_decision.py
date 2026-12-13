@@ -54,6 +54,11 @@ ACKNOWLEDGED_UNRESOLVED = {
     "audit_events_v2",  # 072 — the audit stream
     "audit_checkpoints",  # 075 — signed Merkle manifests over it
     "placement_decisions",  # 105/106 — the placement trail, P5 clause 3
+    # 202 — the money ledger. Financial records, kept whole by design; the
+    # retention basis and period are a maintainer decision still owed (see
+    # verify_subject_absence).
+    "ledger_transactions",
+    "ledger_postings",
 }
 
 

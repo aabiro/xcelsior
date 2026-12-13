@@ -1255,6 +1255,18 @@ def verify_subject_absence(request: Mapping[str, Any], _sink: Mapping[str, Any])
     rows non-attributable with no UPDATE or DELETE. Recorded as the escape
     hatch; deliberately not built, because nothing requires it today.
 
+    **The money ledger is append-only too, and its basis is not yet decided.**
+    Migration 202 made `ledger_transactions` and `ledger_postings` refuse
+    UPDATE, DELETE and TRUNCATE: they are a customer's financial record, and
+    the definitive billing rules require every cent to stay in it. They are
+    not partitioned, so the audit tables' 24-month partition drop cannot be
+    their mechanism. Books-and-records and anti-money-laundering rules usually
+    oblige a seller to keep such records for years, which points to retention
+    under a legal-obligation basis with a period of its own, but no one has
+    ruled on it: the basis, the period and the disclosure are owed by the
+    maintainer (with an accountant or lawyer), and until then both tables stay
+    in the test's acknowledged-unresolved set.
+
     `tests/test_worm_tables_have_an_erasure_decision.py` derives both sides —
     the WORM set from `pg_trigger`, the reachable set from this function's own
     source — so a **new** append-only table cannot join the unresolved set

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Say, before the deploy, whether migration 200 will convert this database's wallet rows.
+"""Say, before the deploy, whether migration 202 will convert this database's wallet rows.
 
-Migration 200 replays every ``wallet_transactions`` row into the double-entry
+Migration 202 replays every ``wallet_transactions`` row into the double-entry
 ledger and refuses, changing nothing, if any charge overdraws the replayed
 balance, a row has an unknown type, a payment notice has no recorded amount, a
 customer has rows but no wallet, or any wallet's balance differs from its
@@ -31,7 +31,7 @@ PROJECT = Path(__file__).resolve().parent.parent
 if str(PROJECT) not in sys.path:
     sys.path.insert(0, str(PROJECT))
 
-MIGRATION = PROJECT / "migrations" / "versions" / "200_double_entry_ledger.py"
+MIGRATION = PROJECT / "migrations" / "versions" / "202_double_entry_ledger.py"
 
 
 def _load_migration():

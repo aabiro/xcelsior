@@ -2,7 +2,7 @@
 
 _Regenerated 2026-12-13 by `scripts/regenerate_untested_endpoints.py`: a route/CLI command counts as covered when **either** its path (prefix before `{…}`) **or** its handler function name appears anywhere under `tests/`._ CLI commands require a `test_cmd_*` smoke test in `tests/test_cli*.py`._
 
-**8 of 666 routes (1%)** and **0 of 46 CLI commands** (0%) have no test signal.
+**8 of 663 routes (1%)** and **0 of 46 CLI commands** (0%) have no test signal.
 
 Workflow per item: write a `TestClient` (or CLI) test → if it works, tick the box; if it 500s/throws, fix-or-delete then tick. Caveat: a few may be exercised transitively; confirm with the test.
 
@@ -95,8 +95,6 @@ Workflow per item: write a `TestClient` (or CLI) test → if it works, tick the 
 - [x] `GET /api/telemetry/all` — `api_all_telemetry`
 
 ### `routes/agent_v2.py` (0 untested)
-- [x] `POST /agent/v2/attempts/checkpoint-key` — `api_v2_checkpoint_key`
-- [x] `POST /agent/v2/attempts/checkpoint-key/erase` — `api_v2_checkpoint_key_erase`
 - [x] `POST /agent/v2/attempts/status` — `api_v2_attempt_status`  ✓ test_hosts_endpoints_coverage.py
 - [x] `POST /agent/v2/commands/claim` — `api_v2_commands_claim`
 - [x] `POST /agent/v2/commands/{command_id}/ack` — `api_v2_command_ack`
@@ -234,7 +232,6 @@ Workflow per item: write a `TestClient` (or CLI) test → if it works, tick the 
 - [x] `GET /api/billing/wallet/{customer_id}/depletion` — `api_wallet_depletion`  ✓ test_agent_endpoints_coverage.py
 - [x] `POST /api/billing/wallet/{customer_id}/deposit` — `api_deposit`  ✓ test_agent_endpoints_coverage.py
 - [x] `GET /api/billing/wallet/{customer_id}/history` — `api_wallet_history`  ✓ test_agent_endpoints_coverage.py
-- [x] `POST /api/billing/wallet/{customer_id}/reset-testing` — `api_reset_wallet_testing_state`  ✓ test_agent_endpoints_coverage.py
 - [x] `GET /api/billing/webhooks/health` — `api_payment_webhooks_health`
 - [x] `POST /api/pricing/estimate` — `api_estimate_cost`
 - [x] `GET /api/pricing/models` — `api_pricing_models`  ✓ test_billing_endpoints_coverage.py

@@ -64,46 +64,36 @@ def test_charge_zero_balance_suspends(billing_engine, monkeypatch):
     assert result["action"] == "account_suspended"
 
 
-def test_successful_charge_enqueues_meter(billing_engine, monkeypatch):
-    be, wallet = billing_engine
-    wallet["balance_cad"] = 20.0
+def test_successful_charge_enqueues_meter(monkeypatch):
+    """A charge the wallet covers posts to the ledger and hands its usage to the Stripe meter.
 
-    class _Conn:
-        def __enter__(self):
-            return self
+    Runs on real PostgreSQL: the ledger writer takes the wallet row lock and
+    writes postings, which a hand-made fake connection cannot stand in for.
+    """
+    import uuid
 
-        def __exit__(self, *a):
-            return False
+    import stripe_meters
+    from billing import BillingEngine
 
-        def execute(self, *a, **k):
-            m = MagicMock()
-            m.fetchone.return_value = {"balance_micros": 19_000_000, "balance_cad": 19.0}
-            return m
-
-    monkeypatch.setattr(be, "_conn", lambda: _Conn())
+    be = BillingEngine()
+    customer = f"cust-hard-stop-{uuid.uuid4().hex[:10]}"
+    be.deposit(customer, 20.0, "test funds")
     enqueued = {}
 
     def fake_enqueue(**kwargs):
         enqueued.update(kwargs)
         return {"enqueued": True}
 
-    monkeypatch.setattr(
-        "stripe_meters.enqueue_usage_from_charge",
-        fake_enqueue,
-        raising=False,
-    )
-    # charge imports inside try — patch module path used at call site
-    import stripe_meters
-
     monkeypatch.setattr(stripe_meters, "enqueue_usage_from_charge", fake_enqueue)
 
     with patch.object(be, "maybe_warn_low_balance", return_value={"warned": False}):
         result = be.charge(
-            "cust-test", 1.0, job_id="job-3", description="Serverless worker (60s @ 0.5/hr)"
+            customer, 1.0, job_id="job-3", description="Serverless worker (60s @ 0.5/hr)"
         )
 
     assert result["charged"] is True
-    assert enqueued.get("customer_id") == "cust-test"
+    assert be.get_wallet(customer)["balance_micros"] == 19_000_000
+    assert enqueued.get("customer_id") == customer
     assert enqueued.get("amount_cad") == 1.0
 
 

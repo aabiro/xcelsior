@@ -1146,6 +1146,54 @@ class TestBillingEndpoints:
         )
         assert r.status_code == 401
 
+    def test_the_welcome_credit_is_platform_credit_and_its_status_says_claimed(self, monkeypatch):
+        """A claimed welcome credit is platform credit in the ledger, claimed once.
+
+        The removed wallet-reset test was this route's only coverage; the
+        definitive billing rules make welcome credit platform credit, which
+        pays hosts in full, so the kind it lands in is asserted here too.
+        """
+        import routes._deps as _deps_mod
+        from billing import BillingEngine
+        from db import pg_transaction
+
+        monkeypatch.setattr(_deps_mod, "AUTH_REQUIRED", True)
+        reg = client.post(
+            "/api/auth/register",
+            json={"email": "welcome-claim@xcelsior.ca", "password": "testpass123"},
+        ).json()
+        headers = {"Authorization": f"Bearer {reg['access_token']}"}
+        customer_id = reg["user"]["customer_id"]
+        monkeypatch.setattr(BillingEngine, "welcome_bonus_eligible", lambda self, cid: True)
+
+        before = client.get(f"/api/billing/free-credits/{customer_id}/status", headers=headers)
+        assert before.status_code == 200
+        assert before.json()["claimed"] is False
+
+        claim = client.post(f"/api/billing/free-credits/{customer_id}", headers=headers)
+        assert claim.status_code == 200
+
+        after = client.get(f"/api/billing/free-credits/{customer_id}/status", headers=headers)
+        assert after.status_code == 200
+        assert after.json()["claimed"] is True
+        with pg_transaction() as conn:
+            paid, platform, unfunded = conn.execute(
+                "SELECT paid_credit_micros, platform_credit_micros, unfunded_credit_micros "
+                "FROM wallets WHERE customer_id = %s",
+                (customer_id,),
+            ).fetchone()
+        assert platform > 0 and paid == 0 and unfunded == 0
+
+        again = client.post(f"/api/billing/free-credits/{customer_id}", headers=headers)
+        with pg_transaction() as conn:
+            credits = conn.execute(
+                "SELECT count(*) FROM ledger_transactions WHERE customer_id = %s "
+                "AND idempotency_key = %s",
+                (customer_id, f"free-credits-{customer_id}"),
+            ).fetchone()[0]
+        assert again.status_code in (200, 409)
+        assert credits == 1
+
     def test_billing_refund(self):
         """POST /api/billing/refund processes a refund for the caller's job."""
         resp = _submit_job("refund-test", 8)
