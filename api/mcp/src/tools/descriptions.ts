@@ -110,7 +110,7 @@ const DESCRIPTIONS: Record<ToolName, string> = {
     "substitutes for approval. Every launch needs a spending limit: max_minutes or max_spend_cad " +
     "when preparing the plan, and the instance stops itself when it reaches that limit. Tell the " +
     "user the limit, about how long it lasts and when the approval expires. Executing starts " +
-    "hourly CAD billing against the wallet until the limit is reached or the instance is " +
+    "per-second billing against the wallet until the limit is reached or the instance is " +
     "cancelled or terminated. When the user expects terminal access, follow the execution " +
     "with watch_instance using terminal_watch. Send the user the returned copy-paste SSH command " +
     "when it is ready, alongside the host-key fingerprint when available.",
