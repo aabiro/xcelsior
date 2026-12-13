@@ -506,10 +506,20 @@ def _as_root_owned(monkeypatch):
     monkeypatch.setattr(wp.os, "stat", lambda *a, **k: rooted(real_stat(*a, **k)))
     monkeypatch.setattr(wp.os, "fstat", lambda fd: rooted(real_fstat(fd)))
     monkeypatch.setattr(wp.os, "fchown", lambda fd, uid, gid: changed.append((fd, uid, gid)))
-    # The worker's service account, as the user database would return it.
+    _service_account(monkeypatch)
+    return changed
+
+
+def _service_account(monkeypatch):
+    """The worker's service account, as the user database would return it.
+
+    Faked, never looked up: a host without the account runs its worker as root,
+    and `resume_own` then hands nothing over and checks nothing. The developer
+    machine has the account and hosted CI does not, so a test that relied on
+    the real lookup passed on one and failed on the other.
+    """
     account = SimpleNamespace(pw_uid=1001, pw_gid=1001)
     monkeypatch.setattr(wp, "pwd", SimpleNamespace(getpwnam=lambda name: account))
-    return changed
 
 
 def _docker(
@@ -591,7 +601,8 @@ def test_resume_own_hands_over_only_root_files_with_one_link(resume_conf, monkey
     assert {(uid, gid) for _fd, uid, gid in changed} == {(1001, 1001)}
 
 
-def test_resume_own_refuses_a_link_anywhere_in_the_path(resume_conf, tmp_path):
+def test_resume_own_refuses_a_link_anywhere_in_the_path(resume_conf, monkeypatch, tmp_path):
+    _service_account(monkeypatch)
     (tmp_path / "elsewhere" / RESUME_ATTEMPT).mkdir(parents=True)
     (tmp_path / "resume").mkdir()
     os.symlink(tmp_path / "elsewhere", tmp_path / "resume" / "job1")
