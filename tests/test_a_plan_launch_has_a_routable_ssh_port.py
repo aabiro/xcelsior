@@ -12,6 +12,7 @@ route the instance anyway.
 from __future__ import annotations
 
 from pathlib import Path
+import random
 import uuid
 
 import pytest
@@ -22,7 +23,15 @@ from ssh_gateway import expected_public_ssh_port
 ROOT = Path(__file__).resolve().parent.parent
 
 
-@pytest.mark.parametrize("plan_id", [str(uuid.uuid4()) for _ in range(20)] + ["plan-1", ""])
+#: Twenty plan ids shaped like the real ones, the same on every collection: a
+#: parallel run collects on every worker and refuses to start when the test
+#: ids differ, and a failure names an id that reproduces.
+_PLAN_IDS = [
+    str(uuid.UUID(int=random.Random(seed).getrandbits(128), version=4)) for seed in range(20)
+]
+
+
+@pytest.mark.parametrize("plan_id", _PLAN_IDS + ["plan-1", ""])
 def test_a_plan_job_id_derives_the_port_the_gateway_routes(plan_id):
     job_id = _deterministic_job_id(plan_id)
     assert job_id == _deterministic_job_id(plan_id), "a replayed execute must upsert one job"
