@@ -101,8 +101,22 @@ def in_terminal(
     fd, terminal = os.openpty()
     # setsid -c makes the pseudo-terminal (its stdin) the controlling terminal;
     # then stdin becomes a pipe at its end, as after `curl ... |`.
+    # env --default-signal=INT gives the installer Ctrl-C as a host's terminal
+    # does. A test run started in the background (`&`, nohup) ignores SIGINT,
+    # every child inherits that, and a shell cannot trap a signal ignored on
+    # entry, so Ctrl-C did nothing and the checklist waited out the timeout.
     proc = subprocess.Popen(
-        ["setsid", "-c", "/bin/bash", "-c", 'exec "$@" < <(:)', "installer", *_bash(script)],
+        [
+            "env",
+            "--default-signal=INT",
+            "setsid",
+            "-c",
+            "/bin/bash",
+            "-c",
+            'exec "$@" < <(:)',
+            "installer",
+            *_bash(script),
+        ],
         stdin=terminal,
         stdout=terminal,
         stderr=terminal,
