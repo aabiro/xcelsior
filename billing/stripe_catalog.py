@@ -14,6 +14,7 @@ import os
 import re
 from pathlib import Path
 from typing import Any
+from money import CURRENCY_LOWER
 
 log = logging.getLogger("xcelsior.stripe_catalog")
 
@@ -182,7 +183,7 @@ def build_invoice_line_items(
             out.append(
                 {
                     "price_data": {
-                        "currency": "cad",
+                        "currency": CURRENCY_LOWER,
                         "unit_amount": max(1, int(round(subtotal * 100))),
                         "product": product_id,
                     },
@@ -193,7 +194,7 @@ def build_invoice_line_items(
             out.append(
                 {
                     "price_data": {
-                        "currency": "cad",
+                        "currency": CURRENCY_LOWER,
                         "unit_amount": max(1, int(round(subtotal * 100))),
                         "product_data": {
                             "name": li.get("description") or "Xcelsior usage",

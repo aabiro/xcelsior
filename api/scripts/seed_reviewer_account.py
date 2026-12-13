@@ -93,6 +93,7 @@ def _customer_id(user: dict) -> str:
 
 def check() -> int:
     from db import UserStore
+    from money import CURRENCY
 
     user = UserStore.get_user(REVIEWER_EMAIL)
     if not user:
@@ -110,7 +111,7 @@ def check() -> int:
     instances = _reviewer_instances(_customer_id(user))
     print(f"[reviewer-seed]   instances   = {len(instances)}")
     balance = _wallet_balance(_customer_id(user))
-    print(f"[reviewer-seed]   wallet      = ${balance:.2f} CAD")
+    print(f"[reviewer-seed]   wallet      = ${balance:.2f} {CURRENCY}")
 
     problems = []
     if drift:
@@ -157,6 +158,7 @@ def _reviewer_instances(customer_id: str) -> list:
 
 def seed() -> int:
     from db import UserStore
+    from money import CURRENCY
     from routes._deps import _hash_password
 
     password = _password()
@@ -200,7 +202,7 @@ def seed() -> int:
             get_billing_engine().deposit(
                 customer_id, STARTING_CREDIT_CAD, "Connector reviewer sample credit"
             )
-            print(f"[reviewer-seed] credited ${STARTING_CREDIT_CAD:.2f} CAD")
+            print(f"[reviewer-seed] credited ${STARTING_CREDIT_CAD:.2f} {CURRENCY}")
         except Exception as exc:  # noqa: BLE001
             print(f"[reviewer-seed] (non-fatal) credit skipped: {exc}")
 

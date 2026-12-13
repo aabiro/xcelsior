@@ -49,6 +49,7 @@ from decimal import Decimal
 from pathlib import Path
 from types import ModuleType
 from typing import Any
+from money import CURRENCY_LOWER
 
 _HERE = Path(__file__).resolve().parent
 ROOT = _HERE.parent.parent if _HERE.parent.name == "api" else _HERE.parent
@@ -217,7 +218,7 @@ def _price(
         "active": True,
         "billing_scheme": "per_unit",
         "created": CREATED,
-        "currency": "cad",
+        "currency": CURRENCY_LOWER,
         "custom_unit_amount": None,
         "livemode": False,
         "lookup_key": lookup_key,

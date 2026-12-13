@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import dynamic from "next/dynamic";
 import { loadPricing } from "./rates";
+import { CURRENCY } from "@/lib/currency";
 
 const PricingContent = dynamic(
   () => import("./content").then((mod) => mod.PricingContent),
@@ -48,7 +49,7 @@ export default async function PricingPage() {
       "@type": "Offer",
       name: `${g.model} On-Demand`,
       price: g.onDemand.toFixed(2),
-      priceCurrency: "CAD",
+      priceCurrency: CURRENCY,
       unitText: "per hour",
       // In stock only when the live fleet has one free right now.
       availability: fleet[g.model] ? "https://schema.org/InStock" : "https://schema.org/OutOfStock",

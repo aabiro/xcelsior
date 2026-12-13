@@ -15,6 +15,7 @@ from __future__ import annotations
 import logging
 import os
 from typing import Any, cast
+from money import CURRENCY_LOWER
 
 log = logging.getLogger("xcelsior.stripe_tax")
 
@@ -100,7 +101,7 @@ def calculate_wallet_deposit_tax(
     amount_cents: int,
     address: dict | None = None,
     ip_address: str = "",
-    currency: str = "cad",
+    currency: str = CURRENCY_LOWER,
     reference: str = "wallet_deposit",
     stripe_mod=None,
 ) -> dict[str, Any]:

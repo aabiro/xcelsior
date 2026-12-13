@@ -21,6 +21,7 @@ from serverless.billing_authority import capture_quote
 from serverless.openai_proxy import OpenAIProxyError, capability_gate, model_task
 from serverless.repo import EndpointCreate, ServerlessRepo
 from security import decrypt_secret, encrypt_secret
+from money import CURRENCY
 
 ACTION_TYPE = "run_serverless_job"
 REQUIRED_SCOPES = ACTION_REQUIRED_SCOPES[ACTION_TYPE]
@@ -118,7 +119,7 @@ def _preview_response(plan: dict, canonical: dict) -> dict:
         "endpoint_id": canonical["endpoint_id"],
         "model_ref": canonical["model_ref"],
         "estimate": {
-            "currency": "CAD",
+            "currency": CURRENCY,
             "billing_basis": "gpu_seconds",
             "rate_per_gpu_micros_per_hour": canonical["rate_per_gpu_micros"],
             "approved_max_micros": int(plan["estimate_micros"]),
@@ -215,7 +216,7 @@ def prepare(
             quote_id=quote_id,
             pricing_version=quote["version"],
             estimate_micros=max_cost,
-            currency="CAD",
+            currency=CURRENCY,
             price_tolerance_bps=0,
             required_scopes=REQUIRED_SCOPES,
             approval_mode="human",

@@ -68,7 +68,7 @@ from contextlib import contextmanager
 from decimal import Decimal, InvalidOperation
 from typing import Any, Callable
 
-from money import MICROS_PER_CAD, micros_to_cad
+from money import CURRENCY, CURRENCY_LOWER, MICROS_PER_CAD, micros_to_cad
 from provider_settlement import (
     MICROS_PER_CENT,
     SettlementError,
@@ -483,7 +483,7 @@ def _accrue_job(conn, job_id: str) -> str:
         fault = _failure_fault(conn, job)
     else:
         return "not_final"
-    if str(job.get("default_currency") or "").upper() != "CAD":
+    if str(job.get("default_currency") or "").upper() != CURRENCY:
         return "unsupported_currency"
 
     try:
@@ -536,7 +536,7 @@ def _accrue_job(conn, job_id: str) -> str:
             attempt_count, created_at, updated_at, legacy_imported
         )
         VALUES (
-            %(job_id)s, %(provider_id)s, %(customer_id)s, %(customer_id)s, 'CAD',
+            %(job_id)s, %(provider_id)s, %(customer_id)s, %(customer_id)s, %(currency)s,
             %(source_total_micros)s, %(total_micros)s, %(provider_share_micros)s,
             %(platform_share_micros)s, %(gst_hst_micros)s, %(rounding_adjustment_micros)s,
             %(platform_cut_bps)s, %(tax_rate_bps)s,
@@ -552,6 +552,7 @@ def _accrue_job(conn, job_id: str) -> str:
             "job_id": job_id,
             "provider_id": provider_id,
             "customer_id": customer_id,
+            "currency": CURRENCY,
             "status": status,
             "error": error,
             "settlement_key": settlement_key(job_id) + suffix,
@@ -748,7 +749,7 @@ def get_balance(provider_id: str) -> dict:
     history = [_public_withdrawal(dict(row)) for row in withdrawals]
     open_withdrawal = next((w for w in history if w["status"] in OPEN_STATES), None)
     return {
-        "currency": "CAD",
+        "currency": CURRENCY,
         "available_micros": available,
         "available_cad": micros_to_cad(available),
         "earnings_micros": int(sums["earnings"]),
@@ -866,11 +867,11 @@ def request_withdrawal(
               FROM payout_splits
              WHERE provider_id = %s AND payment_rail = 'balance'
                AND settlement_status = 'queued' AND withdrawal_id IS NULL
-               AND currency = 'CAD' AND provider_share_micros > 0
+               AND currency = %s AND provider_share_micros > 0
              ORDER BY id
                FOR UPDATE
             """,
-            (provider_id,),
+            (provider_id, CURRENCY),
         ).fetchall()
         deductions = conn.execute(
             """
@@ -909,13 +910,14 @@ def request_withdrawal(
                 adjustments_micros, split_count, status, hold_until, review_reason,
                 requested_by, idempotency_key, created_at, updated_at
             )
-            VALUES (%s, %s, %s, 'CAD', %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             RETURNING *
             """,
             (
                 provider_id,
                 provider_id,
                 method,
+                CURRENCY,
                 amount,
                 earnings,
                 owed,
@@ -1177,7 +1179,7 @@ def _pay_one_stripe(withdrawal: dict) -> str:
         if not transfer_id:
             transfer = client.Transfer.create(
                 amount=int(decision["need_cents"]),
-                currency="cad",
+                currency=CURRENCY_LOWER,
                 destination=str(provider["stripe_account_id"]),
                 transfer_group=f"withdrawal-{wid}",
                 metadata={"withdrawal_id": str(wid), "provider_id": provider_id},

@@ -1,11 +1,13 @@
 "use client";
 
 import { ObfuscationSafeMailto } from "@/components/marketing/ObfuscationSafeMailto";
+import { CURRENCY, currencyName } from "@/lib/currency";
 import { useLocale } from "@/lib/locale";
 
 /** `embedded` renders the text alone, for a dialog that supplies its own title. */
 export function TermsContent({ embedded = false }: { embedded?: boolean } = {}) {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
+  const money = { currency: CURRENCY, currencyName: currencyName(locale) };
 
   const text = (
       <>
@@ -23,7 +25,7 @@ export function TermsContent({ embedded = false }: { embedded?: boolean } = {}) 
               <li>{t("terms.s2_p2")}</li>
               <li>{t("terms.s2_p3")}</li>
               <li>{t("terms.s2_p4")}</li>
-              <li>{t("terms.s2_p5")}</li>
+              <li>{t("terms.s2_p5", money)}</li>
             </ul>
           </Section>
 
@@ -51,7 +53,7 @@ export function TermsContent({ embedded = false }: { embedded?: boolean } = {}) 
 
           <Section title={`5. ${t("terms.s5_title")}`}>
             <ul className="site-legal-list">
-              <li>{t("terms.s5_p1")}</li>
+              <li>{t("terms.s5_p1", money)}</li>
               <li>{t("terms.s5_p2")}</li>
               <li>{t("terms.s5_p3")}</li>
               <li>{t("terms.s5_p4")}</li>

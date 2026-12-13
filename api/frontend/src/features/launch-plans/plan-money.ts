@@ -7,10 +7,11 @@
  */
 import type { LaunchPlanSpendCap } from "@/lib/api";
 import type { Locale } from "@/lib/locale";
+import { CURRENCY } from "@/lib/currency";
 
 const MICROS_FORMAT: Intl.NumberFormatOptions = {
   style: "currency",
-  currency: "CAD",
+  currency: CURRENCY,
   minimumFractionDigits: 2,
   maximumFractionDigits: 6,
 };

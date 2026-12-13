@@ -10,7 +10,7 @@ from __future__ import annotations
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Any, Callable
 
-from money import micros_to_cad
+from money import CURRENCY, CURRENCY_LOWER, micros_to_cad
 
 POLICY_VERSION = "service-tiers-v1"
 QUEUE_BID_POLICY_VERSION = "tier-bid-aging-v1"
@@ -58,7 +58,7 @@ def normalize_tier(tier: str | None) -> str:
 
 def stripe_amount_micros(price: dict[str, Any]) -> int:
     """Stripe decimal cents -> exact ledger micro-CAD; refuse unsupported prices."""
-    if price.get("currency") != "cad" or price.get("billing_scheme") != "per_unit":
+    if price.get("currency") != CURRENCY_LOWER or price.get("billing_scheme") != "per_unit":
         raise ValueError("Compute prices must use CAD per-unit pricing")
     amount = price.get("unit_amount_decimal")
     if amount is None:
@@ -151,7 +151,7 @@ def tier_catalog(
     addon = by_tier.get("gpu-exclusive")
     return {
         "ok": True,
-        "currency": "CAD",
+        "currency": CURRENCY,
         "gpu_model": gpu_model,
         "mode": mode,
         "vram_gb": base["vram_gb"],
@@ -316,7 +316,7 @@ def quote_tier(
         raise TierPricingUnavailable("Queue aging requires the next tier's Stripe Price")
     return {
         **selected,
-        "currency": "CAD",
+        "currency": CURRENCY,
         "gpu_model": catalog["gpu_model"],
         "mode": mode,
         "num_gpus": num_gpus,
@@ -345,7 +345,7 @@ def quote_tier(
 
 def validate_tier_snapshot(snapshot: dict[str, Any]) -> int:
     """Validate a server-written quote and return its exact hourly ledger rate."""
-    if snapshot.get("policy_version") != POLICY_VERSION or snapshot.get("currency") != "CAD":
+    if snapshot.get("policy_version") != POLICY_VERSION or snapshot.get("currency") != CURRENCY:
         raise ValueError("Invalid service-tier pricing policy or currency")
     tier = normalize_tier(snapshot.get("tier"))
     if not str(snapshot.get("stripe_price_id", "")).startswith("price_"):

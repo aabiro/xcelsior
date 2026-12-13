@@ -41,7 +41,7 @@ LIVE_OFFER_HOST_SQL = (
 # at 40% while billing offered a year at 45%, so the quote depended on which
 # endpoint a customer reached.
 from control_plane.contracts import require_whole_gpu_count
-from money import micros_to_cad
+from money import CURRENCY, micros_to_cad
 from reserved_pricing import RESERVED_TIERS as _RESERVED_TIERS
 
 RESERVED_DISCOUNTS = {
@@ -129,7 +129,7 @@ class MarketplaceEngine:
                         spot_enabled, spot_min_cents,
                         currency, region, province, available, created_at, updated_at)
                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                               'CAD', %s, %s, true, %s, %s)""",
+                               %s, %s, %s, true, %s, %s)""",
                     (
                         offer_id,
                         provider_id,
@@ -142,6 +142,7 @@ class MarketplaceEngine:
                         spot_multiplier,
                         spot_enabled,
                         spot_min_cents,
+                        CURRENCY,
                         region,
                         province,
                         now,
@@ -713,7 +714,7 @@ class MarketplaceEngine:
             "active_allocations": active_allocs["active"] or 0,
             "gpus_in_use": int(active_allocs["gpus_allocated"] or 0),
             "active_reservations": reservations["active"] or 0,
-            "currency": "CAD",
+            "currency": CURRENCY,
         }
 
 

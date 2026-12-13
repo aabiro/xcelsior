@@ -40,6 +40,7 @@ from control_plane.db import run_transaction
 from control_plane.outbox import append_event
 from host_metadata import normalize_host_region
 from security import check_node_versions, recommend_runtime
+from money import CURRENCY
 
 COMPATIBILITY_SCHEMA_VERSION = "host-compatibility.v1"
 SESSION_TTL_SECONDS = 15 * 60
@@ -1022,7 +1023,7 @@ def _sync_marketplace(
             )
             VALUES (
                 %s, %s, %s, %s, %s, %s, %s, %s, 0.6, %s, %s,
-                'CAD', %s, %s, TRUE, %s, %s
+                %s, %s, %s, TRUE, %s, %s
             )
             """,
             (
@@ -1036,6 +1037,7 @@ def _sync_marketplace(
                 ask_cents,
                 spot_enabled,
                 spot_min_cents,
+                CURRENCY,
                 region,
                 province,
                 now_epoch,

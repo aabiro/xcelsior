@@ -45,7 +45,13 @@ for _pkg in ("api", "workers", "core", "billing", ""):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-from money import MICROS_PER_CAD, cad_to_micros, micros_to_cad  # noqa: E402
+from money import (
+    cad_to_micros,
+    CURRENCY,
+    CURRENCY_LOWER,
+    MICROS_PER_CAD,
+    micros_to_cad,
+)  # noqa: E402
 from reserved_pricing import RESERVED_TIERS_BY_KEY  # noqa: E402
 from service_tier_pricing import stripe_amount_micros  # noqa: E402
 from stripe_catalog import variant_sku  # noqa: E402
@@ -444,10 +450,10 @@ def _seed_wallet_topup_presets(stripe, dry_run: bool, product_id: str) -> list[d
             continue
         pr = stripe.Price.create(
             product=product_id,
-            currency="cad",
+            currency=CURRENCY_LOWER,
             unit_amount=int(amount * 100),
             lookup_key=lk,
-            nickname=f"Wallet top-up ${amount} CAD",
+            nickname=f"Wallet top-up ${amount} {CURRENCY}",
             metadata={"product_type": "wallet_deposit", "amount_cad": str(amount)},
         )
         out.append({"amount_cad": amount, "price_id": pr.id, "lookup_key": lk})
@@ -529,7 +535,7 @@ def _seed_platform_services(stripe, dry_run: bool, manifest: dict) -> int:
             else:
                 pr = stripe.Price.create(
                     product=product_id,
-                    currency="cad",
+                    currency=CURRENCY_LOWER,
                     unit_amount_decimal=_decimal_cents(micros),
                     lookup_key=lk,
                     **price_fields,
@@ -649,7 +655,7 @@ def _seed_gpu_catalog(
 
             price_payload = {
                 "product": product_id,
-                "currency": "cad",
+                "currency": CURRENCY_LOWER,
                 "nickname": price_row["nickname"],
                 "lookup_key": lk,
                 "unit_amount_decimal": want_decimal,

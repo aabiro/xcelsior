@@ -11,6 +11,7 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { WiseLogo } from "@/components/ui/payment-logos";
 import * as api from "@/lib/api";
 import { errorMessage } from "@/lib/api-errors";
+import { CURRENCY } from "@/lib/currency";
 
 /**
  * Wise bank-transfer payouts on the earnings page.
@@ -41,7 +42,7 @@ export function WisePayoutCard({ providerId }: { providerId: string }) {
   const [loading, setLoading] = useState(true);
   const [email, setEmail] = useState("");
   const [holder, setHolder] = useState("");
-  const [currency, setCurrency] = useState("CAD");
+  const [currency, setCurrency] = useState(CURRENCY);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [confirmDisconnect, setConfirmDisconnect] = useState(false);
@@ -54,7 +55,7 @@ export function WisePayoutCard({ providerId }: { providerId: string }) {
       setStatus(res.wise);
       setLoadError(null);
       const offered = res.wise.currencies ?? [];
-      if (offered.length && !offered.includes("CAD")) setCurrency(offered[0]);
+      if (offered.length && !offered.includes(CURRENCY)) setCurrency(offered[0]);
     } catch (err) {
       setLoadError(errorMessage(err, "Wise payout status could not be loaded."));
     } finally {
@@ -114,7 +115,7 @@ export function WisePayoutCard({ providerId }: { providerId: string }) {
         </CardTitle>
         <CardDescription className="mt-1">
           Earnings queued for Wise go to your bank in one transfer once they reach the minimum
-          {status ? ` (${cad(status.minimum_payout_cad)} CAD)` : ""}.
+          {status ? ` (${cad(status.minimum_payout_cad)} ${CURRENCY})` : ""}.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-3">
@@ -211,7 +212,7 @@ export function WisePayoutCard({ providerId }: { providerId: string }) {
                   value={currency}
                   onChange={(e) => setCurrency(e.target.value)}
                 >
-                  {(status.currencies.length ? status.currencies : ["CAD"]).map((code) => (
+                  {(status.currencies.length ? status.currencies : [CURRENCY]).map((code) => (
                     <option key={code} value={code}>
                       {code}
                     </option>
@@ -233,12 +234,12 @@ export function WisePayoutCard({ providerId }: { providerId: string }) {
 
             <div className="rounded-lg border border-border/50 bg-background/40 px-3 py-2.5 text-xs text-text-secondary">
               <p data-testid="wise-queued">
-                Queued for Wise: <span className="font-semibold text-text-primary">{cad(status.queued_cad)} CAD</span>
+                Queued for Wise: <span className="font-semibold text-text-primary">{cad(status.queued_cad)} {CURRENCY}</span>
                 {" "}from {status.queued_jobs} {status.queued_jobs === 1 ? "job" : "jobs"}
               </p>
               {status.latest_payout && (
                 <p className="mt-1">
-                  Last payout: {cad(status.latest_payout.amount_micros / 1_000_000)} CAD,{" "}
+                  Last payout: {cad(status.latest_payout.amount_micros / 1_000_000)} {CURRENCY},{" "}
                   {status.latest_payout.status.replaceAll("_", " ")}
                   {status.latest_payout.sent_at ? `, sent ${when(status.latest_payout.sent_at)}` : ""}
                 </p>

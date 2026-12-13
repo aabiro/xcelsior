@@ -69,6 +69,7 @@ from ai_assistant_config import (
     sign_confirmation_id,
     verify_confirmation_token,
 )
+from money import CURRENCY
 
 log = logging.getLogger("xcelsior.ai_assistant")
 
@@ -1171,7 +1172,7 @@ def _tool_get_pricing(_args: dict, _user: dict) -> dict:
     if not pricing:
         return {"error": "Stripe compute pricing is unavailable right now."}
     return {
-        "currency": "CAD",
+        "currency": CURRENCY,
         # Per model's default variant: Standard Stripe Price per GPU-hour by
         # mode (base_rate_cad = on-demand, spot_cad, reserved_*_cad), plus the
         # Premium and Dedicated on-demand Prices.
@@ -1422,7 +1423,7 @@ def _tool_estimate_cost(args: dict, _user: dict) -> dict:
         "form_factor": on_demand["form_factor"],
         "gpu_count": gpu_count,
         "hours": hours,
-        "currency": "CAD",
+        "currency": CURRENCY,
         "base_rate_cad_per_gpu_hr": on_demand["rate_per_gpu_cad"],
         "rates_cad_per_gpu_hr": {mode: e["rate_per_gpu_cad"] for mode, e in estimates.items()},
         "stripe_price_ids": {mode: e["stripe_price_id"] for mode, e in estimates.items()},

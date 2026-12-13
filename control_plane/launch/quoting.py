@@ -21,7 +21,7 @@ import uuid
 from dataclasses import dataclass, replace
 from typing import Any
 
-from money import cad_to_micros
+from money import cad_to_micros, CURRENCY
 
 # Bump when the quoting *method* changes (not when a rate changes). The
 # per-quote ``pricing_version`` below also encodes the rate, so a rate move
@@ -77,7 +77,7 @@ def quote_launch(
     *,
     runway_hours: float = DEFAULT_RUNWAY_HOURS,
     host: dict[str, Any] | None = None,
-    currency: str = "CAD",
+    currency: str = CURRENCY,
 ) -> Quote:
     """Quote a canonical spec. Pure with respect to persistence; no writes.
 

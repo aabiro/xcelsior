@@ -22,7 +22,7 @@ from dataclasses import dataclass, field, asdict
 from enum import Enum
 from typing import Any, Optional, cast
 
-from money import cad_to_micros, cad_to_minor
+from money import cad_to_micros, cad_to_minor, CURRENCY, CURRENCY_LOWER
 from seller_identity import (
     SellerProfileRequired,
     normalize_seller_profile,
@@ -211,7 +211,7 @@ def _available_cad_cents(stripe_mod=None) -> int:
                 entry.get("currency") if isinstance(entry, dict) else getattr(entry, "currency", "")
             )
             amount = entry.get("amount") if isinstance(entry, dict) else getattr(entry, "amount", 0)
-            if str(currency).lower() == "cad":
+            if str(currency).lower() == CURRENCY_LOWER:
                 total += int(amount or 0)
         return total
     except Exception as exc:
@@ -295,7 +295,7 @@ def _stripe_create_transfer(
         raise RuntimeError("Stripe SDK unavailable — cannot create Transfer")
     kwargs = {
         "amount": amount_cents,
-        "currency": "cad",
+        "currency": CURRENCY_LOWER,
         "destination": destination,
         "metadata": {
             "job_id": job_id,
@@ -357,7 +357,7 @@ class ProviderAccount:
     created_at: float = 0.0
     onboarded_at: float = 0.0
     # Payout
-    default_currency: str = "cad"
+    default_currency: str = CURRENCY_LOWER
     payout_schedule: str = "weekly"  # daily, weekly, monthly
 
 
@@ -368,7 +368,7 @@ class PaymentIntent:
     intent_id: str
     customer_id: str
     amount_cents: int
-    currency: str = "cad"
+    currency: str = CURRENCY_LOWER
     status: str = "created"
     stripe_intent_id: str = ""
     description: str = ""
@@ -1176,7 +1176,7 @@ class StripeConnectManager:
                     amount_cents=credit_cents,
                     address=address,
                     ip_address=ip_address,
-                    currency="cad",
+                    currency=CURRENCY_LOWER,
                     reference=f"wallet:{customer_id}:{intent_id}",
                     stripe_mod=client,
                 )
@@ -1193,7 +1193,7 @@ class StripeConnectManager:
                 # Dynamic payment methods (Dashboard-configured).
                 pi_kwargs: dict[str, Any] = {
                     "amount": charge_cents,
-                    "currency": "cad",
+                    "currency": CURRENCY_LOWER,
                     "customer": cust_id,
                     "automatic_payment_methods": {"enabled": True},
                     "metadata": {
@@ -1249,11 +1249,12 @@ class StripeConnectManager:
                 """INSERT INTO payment_intents
                    (intent_id, customer_id, amount_cents, currency, status,
                     stripe_intent_id, description, created_at)
-                   VALUES (%s, %s, %s, 'cad', 'created', %s, %s, %s)""",
+                   VALUES (%s, %s, %s, %s, 'created', %s, %s, %s)""",
                 (
                     intent_id,
                     customer_id,
                     credit_cents,
+                    CURRENCY_LOWER,
                     stripe_intent_id,
                     pi_description,
                     time.time(),
@@ -2113,7 +2114,7 @@ class StripeConnectManager:
                 f"purchase_{si_id}",
                 user=payer,
                 billing_address=stripe_addr,
-                custom_data={"value": amount_cad, "currency": "CAD", "content_type": "product"},
+                custom_data={"value": amount_cad, "currency": CURRENCY, "content_type": "product"},
                 external_id=customer_id,
                 consent=consent,
                 fbp=meta.get("fbp"),

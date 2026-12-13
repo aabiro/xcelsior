@@ -39,8 +39,9 @@
 
 import { CheckCircle2, XCircle, Loader2, Circle, MinusCircle } from "lucide-react";
 import type { PipelineStage } from "@/lib/api";
+import { CURRENCY } from "@/lib/currency";
 
-const CAD = new Intl.NumberFormat("en-CA", { style: "currency", currency: "CAD" });
+const CAD = new Intl.NumberFormat("en-CA", { style: "currency", currency: CURRENCY });
 
 /** Micros → CAD. Integer micros are the money type; this only formats. */
 function cad(micros: number): string {

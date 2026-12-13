@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { useLocale } from "@/lib/locale";
 import * as api from "@/lib/api";
+import { CURRENCY } from "@/lib/currency";
 
 export function UsageStatementDialog({ customerId, invoice, onClose, onDownload }: {
   customerId: string;
@@ -23,7 +24,7 @@ export function UsageStatementDialog({ customerId, invoice, onClose, onDownload 
     month: "long", year: "numeric", timeZone: "UTC",
   });
   const money = (amount: number, maximumFractionDigits = 2) => amount.toLocaleString(locale === "fr" ? "fr-CA" : "en-CA", {
-    style: "currency", currency: "CAD", minimumFractionDigits: 2, maximumFractionDigits,
+    style: "currency", currency: CURRENCY, minimumFractionDigits: 2, maximumFractionDigits,
   });
 
   useEffect(() => {
@@ -35,7 +36,7 @@ export function UsageStatementDialog({ customerId, invoice, onClose, onDownload 
   }, [customerId, invoice.period_start, invoice.period_end, requestKey]);
 
   return (
-    <Dialog open onClose={onClose} title={t("dash.billing.statement_title")} description={`${month} · CAD`} maxWidth="max-w-3xl">
+    <Dialog open onClose={onClose} title={t("dash.billing.statement_title")} description={`${month} · ${CURRENCY}`} maxWidth="max-w-3xl">
       {failed ? (
         <div role="alert" className="flex items-center justify-between gap-3 py-4">
           <p className="text-sm text-text-muted">{t("dash.billing.statement_error")}</p>
@@ -57,8 +58,8 @@ export function UsageStatementDialog({ customerId, invoice, onClose, onDownload 
                   <tr>
                     <th scope="col" className="pb-3 pr-4">{t("dash.billing.statement_description")}</th>
                     <th scope="col" className="pb-3 pr-4 text-right">{t("dash.billing.statement_quantity")}</th>
-                    <th scope="col" className="pb-3 pr-4 text-right">{t("dash.billing.statement_rate")}</th>
-                    <th scope="col" className="pb-3 text-right">{t("dash.billing.statement_amount")}</th>
+                    <th scope="col" className="pb-3 pr-4 text-right">{t("dash.billing.statement_rate", { currency: CURRENCY })}</th>
+                    <th scope="col" className="pb-3 text-right">{t("dash.billing.statement_amount", { currency: CURRENCY })}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -82,7 +83,7 @@ export function UsageStatementDialog({ customerId, invoice, onClose, onDownload 
             </div>
           )}
           <div className="flex items-center justify-between gap-4 border-t border-border pt-4">
-            <span className="text-sm font-medium">{t("dash.billing.statement_total")}</span>
+            <span className="text-sm font-medium">{t("dash.billing.statement_total", { currency: CURRENCY })}</span>
             <span className="font-mono text-xl font-semibold">{money(statement.total_cad)}</span>
           </div>
           <p className="text-xs leading-relaxed text-text-muted">{t("dash.billing.invoices_desc")}</p>

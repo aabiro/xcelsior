@@ -40,10 +40,11 @@ import {
   positiveMicros,
 } from "@/features/launch-plans/plan-money";
 import { useLocale } from "@/lib/locale";
+import { CURRENCY } from "@/lib/currency";
 
 const CAD = new Intl.NumberFormat("en-CA", {
   style: "currency",
-  currency: "CAD",
+  currency: CURRENCY,
   minimumFractionDigits: 2,
 });
 
@@ -467,7 +468,7 @@ export default function LaunchPlanApprovalPage() {
                 size: modelCache.volume_size_gb,
                 rate: new Intl.NumberFormat(locale === "fr" ? "fr-CA" : "en-CA", {
                   style: "currency",
-                  currency: "CAD",
+                  currency: CURRENCY,
                   maximumFractionDigits: 6,
                 }).format(modelCache.monthly_micros_per_volume / 1_000_000),
               })}

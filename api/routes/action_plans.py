@@ -45,6 +45,7 @@ from routes._deps import (
 )
 from routes.instances import JobIn
 from routes.problem import ProblemException, problem_response
+from money import CURRENCY
 
 log = logging.getLogger("xcelsior")
 
@@ -715,7 +716,7 @@ def api_create_pipeline(body: PipelineIn, request: Request):
             quote_id=f"pipeline:{graph_hash[:20]}",
             pricing_version="pipeline-v1",
             estimate_micros=total_micros,
-            currency="CAD",
+            currency=CURRENCY,
             price_tolerance_bps=DEFAULT_TOLERANCE_BPS,
             required_scopes=required,
             approval_mode="human",
@@ -747,7 +748,7 @@ def api_create_pipeline(body: PipelineIn, request: Request):
         # The ceiling, stated before approval rather than after — a total the
         # user is agreeing to, not an estimate they will be reconciled against.
         "approved_max_micros": total_micros,
-        "currency": "CAD",
+        "currency": CURRENCY,
         "required_scopes": required,
         "approval_url": f"/dashboard/launch-plans/{plan_id}",
         "expires_at": plan["expires_at"].isoformat(),
@@ -813,7 +814,7 @@ def api_get_pipeline(plan_id: str, request: Request):
         # against it rather than only reporting the overrun afterwards.
         "approved_max_micros": int(owner[2] or 0),
         "spent_micros": spent,
-        "currency": owner[3] or "CAD",
+        "currency": owner[3] or CURRENCY,
         "stages": [
             {
                 "index": r[0],

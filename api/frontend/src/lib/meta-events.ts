@@ -1,6 +1,7 @@
 /** First-party Meta click ids and browser Pixel helpers. Nothing runs without marketing consent. */
 
 import { hasMarketingConsent, readConsent } from "./cookie-consent";
+import { CURRENCY } from "@/lib/currency";
 
 const MAX_AGE = 60 * 60 * 24 * 90;
 const CONSENT_URL = "/api/meta/consent";
@@ -102,7 +103,7 @@ export function trackPageView(pathname: string) {
   const eventId = newMetaEventId();
   trackBrowserEvent("PageView", {}, eventId);
   if (pathname === "/pricing" || pathname.startsWith("/gpus") || pathname.startsWith("/gpu-availability")) {
-    trackBrowserEvent("ViewContent", { content_category: "gpu_compute", currency: "CAD" }, newMetaEventId());
+    trackBrowserEvent("ViewContent", { content_category: "gpu_compute", currency: CURRENCY }, newMetaEventId());
   }
 }
 

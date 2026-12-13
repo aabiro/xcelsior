@@ -51,7 +51,7 @@ from typing import Any
 
 import httpx
 
-from money import MICROS_PER_CAD
+from money import CURRENCY, MICROS_PER_CAD
 
 log = logging.getLogger("xcelsior.wise")
 
@@ -984,7 +984,7 @@ def _batch_one_provider(conn, provider_id: str) -> tuple[int | None, str]:
     requested = False
     oversize = False
     for row in rows:
-        if str(row["currency"]).upper() != "CAD":
+        if str(row["currency"]).upper() != CURRENCY:
             continue
         share = int(row["provider_share_micros"])
         # One share larger than the cap can never be paid. Leave it and keep
@@ -1013,11 +1013,12 @@ def _batch_one_provider(conn, provider_id: str) -> tuple[int | None, str]:
             target_currency, wise_recipient_id, recipient_fingerprint,
             customer_transaction_id, status
         )
-        VALUES (%s, 'CAD', %s, %s, %s, %s, %s, %s, 'pending_approval')
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'pending_approval')
         RETURNING id
         """,
         (
             provider_id,
+            CURRENCY,
             total,
             len(chosen),
             recipient["target_currency"],
@@ -1787,7 +1788,7 @@ def funding_position(*, client: WiseClient | None = None) -> dict:
     owns_client = client is None
     wise = client or WiseClient()
     try:
-        balance = wise.available_micros("CAD")
+        balance = wise.available_micros(CURRENCY)
     finally:
         if owns_client:
             wise.close()

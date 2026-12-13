@@ -1,6 +1,7 @@
 /** API client, all requests use httpOnly cookie auth (credentials: include). */
 
 import { metaRequestHeaders, newMetaEventId, trackBrowserEvent } from "./meta-events";
+import { CURRENCY } from "@/lib/currency";
 
 let _refreshing: Promise<boolean> | null = null;
 const _BROWSER_OAUTH_STATE_KEY = "xcelsior.browser_oauth";
@@ -1051,7 +1052,7 @@ export async function createPaymentIntent(
   description?: string,
 ) {
   const eventId = newMetaEventId();
-  trackBrowserEvent("InitiateCheckout", { value: amountCad, currency: "CAD" }, eventId);
+  trackBrowserEvent("InitiateCheckout", { value: amountCad, currency: CURRENCY }, eventId);
   return apiFetch<{
     ok: boolean;
     intent: {

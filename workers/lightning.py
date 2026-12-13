@@ -10,7 +10,7 @@ import ssl
 from decimal import Decimal
 from psycopg.rows import dict_row
 from db import pg_transaction, pg_connection
-from money import cad_to_minor, minor_to_cad
+from money import cad_to_minor, CURRENCY, CURRENCY_LOWER, minor_to_cad
 import time
 import urllib.error
 import urllib.request
@@ -193,7 +193,7 @@ def get_btc_cad_rate() -> float:
         )
         with urllib.request.urlopen(req, timeout=5) as resp:
             data = json.loads(resp.read())
-            rate = float(data["bitcoin"]["cad"])
+            rate = float(data["bitcoin"][CURRENCY_LOWER])
             _ln_rate_cache["rate"] = rate
             _ln_rate_cache["fetched_at"] = now
             return rate
@@ -336,7 +336,7 @@ def create_deposit(customer_id: str, amount_cad: float, idempotency_key: str = "
         raise RuntimeError("Lightning deposits are not enabled")
 
     if amount_cad < LN_MIN_CAD or amount_cad > LN_MAX_CAD:
-        raise ValueError(f"Amount must be between ${LN_MIN_CAD} and ${LN_MAX_CAD} CAD")
+        raise ValueError(f"Amount must be between ${LN_MIN_CAD} and ${LN_MAX_CAD} {CURRENCY}")
 
     rate = get_btc_cad_rate()
     amount_btc = round(amount_cad / rate, 8)
@@ -348,7 +348,7 @@ def create_deposit(customer_id: str, amount_cad: float, idempotency_key: str = "
 
     deposit_id = f"ln-{uuid.uuid4().hex[:12]}"
     label = f"xcelsior-{deposit_id}"
-    description = f"Xcelsior deposit ${amount_cad:.2f} CAD"
+    description = f"Xcelsior deposit ${amount_cad:.2f} {CURRENCY}"
     now = time.time()
 
     invoice = create_invoice(amount_msat, label, description)
@@ -366,7 +366,7 @@ def create_deposit(customer_id: str, amount_cad: float, idempotency_key: str = "
                 amount_cad_minor, btc_cad_rate_exact,
                 status, created_at_ts, expires_at_ts,
                 idempotency_key)
-               VALUES (%s, %s, %s, 'CAD', %s, %s, %s, %s, %s, %s, %s, %s,
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
                        'pending', to_timestamp(%s), to_timestamp(%s), %s)
                ON CONFLICT (customer_id, idempotency_key)
                     WHERE idempotency_key IS NOT NULL AND idempotency_key <> ''
@@ -378,6 +378,7 @@ def create_deposit(customer_id: str, amount_cad: float, idempotency_key: str = "
                 # rule for jobs: billing already treats the paying customer
                 # as the tenant until real workspaces land.
                 customer_id,
+                CURRENCY,
                 label,
                 invoice["bolt11"],
                 invoice["payment_hash"],

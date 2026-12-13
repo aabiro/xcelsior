@@ -18,6 +18,7 @@ from control_plane.db import control_plane_transaction
 from control_plane.launch import action_plans as plans_repo
 from control_plane.launch import quoting, spend_cap, spend_counters
 from control_plane.launch import approval_notice
+from money import CURRENCY
 
 _JOB_SQL = """SELECT j.job_id, j.status, j.host_id, j.spec, j.active_attempt_id,
                      COALESCE(j.spec->>'owner', j.spec->>'owner_id', j.owner_id) AS owner,
@@ -200,7 +201,7 @@ def preview_extension(
             quote_id=quote_id or f"extend:{digest[:20]}",
             pricing_version="extend-v1",
             estimate_micros=add,
-            currency="CAD",
+            currency=CURRENCY,
             # The amount is the approval; there is no rate to drift.
             price_tolerance_bps=0,
             required_scopes=["instances:operate"],

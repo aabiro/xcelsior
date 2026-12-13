@@ -22,6 +22,7 @@ from pydantic import BaseModel
 
 from db import _get_pg_pool
 from psycopg.rows import dict_row
+from money import CURRENCY, CURRENCY_LOWER
 
 log = logging.getLogger("xcelsior.stripe_connect_v2")
 
@@ -915,10 +916,7 @@ _DASHBOARD_HTML = f"""<!DOCTYPE html>
       <div>
         <label for="prod-currency">Currency</label>
         <select id="prod-currency">
-          <option value="usd">USD</option>
-          <option value="cad">CAD</option>
-          <option value="eur">EUR</option>
-          <option value="gbp">GBP</option>
+          <option value="{CURRENCY_LOWER}">{CURRENCY}</option>
         </select>
       </div>
     </div>

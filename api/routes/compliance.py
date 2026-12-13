@@ -16,7 +16,7 @@ from db import UserStore
 from stripe_connect import get_stripe_manager
 from events import Event, get_event_store
 from billing import PROVINCE_TAX_RATES, get_billing_engine, get_tax_rate_for_province
-from money import micros_to_cad
+from money import CURRENCY, micros_to_cad
 
 router = APIRouter()
 
@@ -129,9 +129,9 @@ def api_provider_gst_threshold(provider_id: str, request: Request):
                  WHERE provider_id = %s
                    AND created_at >= date_trunc('quarter', clock_timestamp())
                                     - interval '9 months'
-                   AND (currency IS NULL OR currency = 'CAD')
+                   AND (currency IS NULL OR currency = %s)
                 """,
-                (provider_id,),
+                (provider_id, CURRENCY),
             ).fetchone()
             total_payouts = micros_to_cad(row["total_micros"] if row else 0)
     except Exception:

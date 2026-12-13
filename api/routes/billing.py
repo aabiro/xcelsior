@@ -10,7 +10,7 @@ import time
 
 import env_config
 
-from money import cad_to_micros, micros_to_cad
+from money import cad_to_micros, CURRENCY, micros_to_cad
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Literal, cast
@@ -108,9 +108,11 @@ def _validate_topup_amount(amount_cad: float, user: dict) -> None:
     if amount_cad <= 0:
         raise HTTPException(400, "Amount must be greater than zero")
     if amount_cad > _MAX_TOPUP_CAD:
-        raise HTTPException(400, f"Amount cannot exceed ${_MAX_TOPUP_CAD:,.0f} CAD")
+        raise HTTPException(400, f"Amount cannot exceed ${_MAX_TOPUP_CAD:,.0f} {CURRENCY}")
     if not _is_platform_admin(user) and amount_cad < _MIN_TOPUP_CAD:
-        raise HTTPException(400, f"The smallest payment we can take is ${_MIN_TOPUP_CAD:.2f} CAD")
+        raise HTTPException(
+            400, f"The smallest payment we can take is ${_MIN_TOPUP_CAD:.2f} {CURRENCY}"
+        )
 
 
 @router.get("/api/billing/wallet/{customer_id}", tags=["Billing"])
@@ -270,7 +272,7 @@ def api_create_payment_intent(req: PaymentIntentRequest, request: Request):
         user=user,
         request=request,
         billing_address=addr or None,
-        custom_data={"value": req.amount_cad, "currency": "CAD"},
+        custom_data={"value": req.amount_cad, "currency": CURRENCY},
     )
     return {"ok": True, "intent": result}
 
@@ -319,7 +321,7 @@ def _paypal_payee() -> dict[str, str] | None:
 def _paypal_purchase_unit(customer_id: str, amount_cad: float) -> dict:
     unit: dict = {
         "amount": {
-            "currency_code": "CAD",
+            "currency_code": CURRENCY,
             "value": f"{amount_cad:.2f}",
         },
         "description": f"Xcelsior compute credits — {customer_id}",
@@ -447,7 +449,7 @@ def _paypal_credit_capture(
             "Purchase",
             f"purchase_{capture_id or order_id}",
             user=payer,
-            custom_data={"value": amount_cad, "currency": "CAD", "content_type": "product"},
+            custom_data={"value": amount_cad, "currency": CURRENCY, "content_type": "product"},
             external_id=customer_id,
         )
     except Exception:
@@ -467,7 +469,7 @@ def _paypal_settled_cad(capture: dict) -> float | None:
     if (capture.get("status") or "") != "COMPLETED":
         return None
     amount = capture.get("amount") or {}
-    if (amount.get("currency_code") or "").upper() != "CAD":
+    if (amount.get("currency_code") or "").upper() != CURRENCY:
         return None
     try:
         value = float(amount.get("value") or 0)
@@ -515,7 +517,7 @@ def _paypal_capture_order(
         raise HTTPException(400, f"PayPal order status: {status or 'unknown'}")
     units = order.get("purchase_units") or []
     currency = ((units[0].get("amount") or {}).get("currency_code") if units else "") or ""
-    if currency.upper() != "CAD":
+    if currency.upper() != CURRENCY:
         log.warning("PayPal capture refused: order %s is in %r, not CAD", order_id, currency)
         raise HTTPException(400, "Only PayPal orders in CAD can add credits")
     cap_resp = httpx.post(
@@ -1359,7 +1361,7 @@ def api_download_invoice(
             [
                 item["description"],
                 f"  {item['quantity']:.4f} {item['unit']} at "
-                f"${item['unit_price_cad']:.6f}/unit: ${item['subtotal_cad']:.6f} CAD",
+                f"${item['unit_price_cad']:.6f}/unit: ${item['subtotal_cad']:.6f} {CURRENCY}",
             ]
         )
     lines += [
@@ -1502,7 +1504,7 @@ def api_crypto_rate():
         raise HTTPException(503, "Bitcoin deposits are not enabled")
     try:
         rate = _btc_mod.get_btc_cad_rate()
-        return {"ok": True, "btc_cad": rate, "currency": "CAD"}
+        return {"ok": True, "btc_cad": rate, "currency": CURRENCY}
     except Exception as e:
         raise HTTPException(502, f"Unable to fetch rate: {e}")
 
@@ -1607,7 +1609,7 @@ def api_ln_rate():
         raise HTTPException(503, "Lightning module not available")
     try:
         rate = _ln_mod.get_btc_cad_rate()
-        return {"ok": True, "btc_cad": rate, "currency": "CAD"}
+        return {"ok": True, "btc_cad": rate, "currency": CURRENCY}
     except RuntimeError as e:
         raise HTTPException(503, str(e))
 
@@ -1648,7 +1650,7 @@ def api_reference_pricing():
         raise HTTPException(503, detail="Stripe compute pricing is unavailable")
     return {
         "ok": True,
-        "currency": "CAD",
+        "currency": CURRENCY,
         "source": "gpu_pricing",
         "pricing": pricing,
         "reference": build_reference_list(pricing),
@@ -1779,7 +1781,7 @@ def api_pricing_rates(
     total_per_hour = quote["total_per_hour_cad"]
     return {
         "ok": True,
-        "currency": "CAD",
+        "currency": CURRENCY,
         "gpu_model": gpu_model,
         "vram_gb": quote["vram_gb"],
         "tier": quote["tier"],
@@ -1894,7 +1896,7 @@ def api_reserved_plans():
             if mode and rates.get(f"{mode}_cad")
         }
         enriched[tier_key] = {**tier, "sample_hourly_rates_cad": samples}
-    return {"ok": True, "currency": "CAD", "reserved_tiers": enriched}
+    return {"ok": True, "currency": CURRENCY, "reserved_tiers": enriched}
 
 
 @router.post("/api/pricing/reserve", tags=["Billing"])
@@ -3008,7 +3010,7 @@ def _apply_auto_topup(
                 "AddPaymentInfo",
                 f"pm_{user.get('user_id') or customer_id}_{payment_method}",
                 user=user,
-                custom_data={"currency": "CAD"},
+                custom_data={"currency": CURRENCY},
             )
         except Exception:
             log.debug("meta add payment info skipped", exc_info=True)
@@ -3134,7 +3136,7 @@ def api_billing_auto_topup_plan(body: AutoTopupConfig, request: Request):
             quote_id=f"auto-topup:{canonical_hash[:20]}",
             pricing_version="auto-topup-v1",
             estimate_micros=estimate_micros,
-            currency="CAD",
+            currency=CURRENCY,
             price_tolerance_bps=DEFAULT_TOLERANCE_BPS,
             required_scopes=["billing:topup"],
             approval_mode="human",

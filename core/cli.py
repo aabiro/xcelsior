@@ -50,6 +50,7 @@ from scheduler import (
     load_autoscale_pool,
     autoscale_cycle,
 )
+from money import CURRENCY
 
 
 def cmd_run(args):
@@ -526,7 +527,7 @@ def cmd_wallet(args):
     be = get_billing_engine()
     wallet = be.get_wallet(args.customer_id)
     print(f"Customer: {args.customer_id}")
-    print(f"  Balance: ${wallet.get('balance_cad', 0):.2f} CAD")
+    print(f"  Balance: ${wallet.get('balance_cad', 0):.2f} {CURRENCY}")
     print(f"  Deposits: ${wallet.get('total_deposits_cad', 0):.2f}")
     print(f"  Spent:    ${wallet.get('total_spent_cad', 0):.2f}")
 
@@ -538,7 +539,7 @@ def cmd_deposit(args):
     be = get_billing_engine()
     result = be.deposit(args.customer_id, args.amount)
     print(f"Deposited ${args.amount:.2f} CAD into {args.customer_id}")
-    print(f"  New balance: ${result.get('balance_cad', 0):.2f} CAD")
+    print(f"  New balance: ${result.get('balance_cad', 0):.2f} {CURRENCY}")
 
 
 def cmd_invoice(args):

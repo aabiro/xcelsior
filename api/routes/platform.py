@@ -17,6 +17,7 @@ from serverless.capacity_planner import demand_breach_alert, forecast_gpu_demand
 from serverless.metering import pricing_for_endpoint, token_pricing_quote
 from serverless.repo import ServerlessRepo
 from serverless.service import ServerlessService, WalletPreflightError
+from money import CURRENCY
 
 router = APIRouter()
 
@@ -128,7 +129,9 @@ def api_should_i_run_pel_job(body: ShouldIRunPelRequest, request: Request):
 
     est_total = max(token_cost, gpu_cost)
     if est_total > balance:
-        reasons.append(f"Estimated cost ${est_total:.4f} CAD exceeds wallet ${balance:.2f} CAD")
+        reasons.append(
+            f"Estimated cost ${est_total:.4f} {CURRENCY} exceeds wallet ${balance:.2f} {CURRENCY}"
+        )
 
     return {
         "ok": True,

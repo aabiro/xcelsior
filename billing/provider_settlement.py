@@ -25,7 +25,7 @@ from dataclasses import asdict, dataclass
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, Iterable
 
-from money import MICROS_PER_CAD, micros_to_cad
+from money import CURRENCY, MICROS_PER_CAD, micros_to_cad
 
 MICROS_PER_CENT = MICROS_PER_CAD // 100
 _ALLOWED_RAILS = {"stripe", "paypal", "wise"}
@@ -479,7 +479,7 @@ def prepare_settlement(
         )
 
     currency = str(auth.get("default_currency") or "").upper()
-    if currency != "CAD":
+    if currency != CURRENCY:
         raise SettlementNotEligible(
             "unsupported_currency",
             "Provider settlement currently requires a PostgreSQL currency of CAD",

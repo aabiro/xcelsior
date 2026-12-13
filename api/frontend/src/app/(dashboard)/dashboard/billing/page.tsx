@@ -37,6 +37,7 @@ import { AnimatePresence, animate, motion, type AnimationPlaybackControls } from
 import {
   BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid,
 } from "@/lib/recharts";
+import { CURRENCY } from "@/lib/currency";
 
 const FREE_CREDIT_AMOUNT = 5;
 const FREE_CREDIT_TRANSFER_DURATION_S = 2.2;
@@ -525,7 +526,7 @@ export default function BillingPage() {
         setWallet((w) => (
           w
             ? { ...w, balance_cad: nextBalance }
-            : { customer_id: customerId, balance_cad: nextBalance, currency: "CAD" }
+            : { customer_id: customerId, balance_cad: nextBalance, currency: CURRENCY }
         ));
         toast.success(t("dash.billing.credits_claimed_toast"));
       }
@@ -854,7 +855,7 @@ export default function BillingPage() {
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5">
                 <Label htmlFor="reload-amount" className="text-xs text-text-secondary">
-                  Reload amount (CAD)
+                  Reload amount ({CURRENCY})
                 </Label>
                 <Input
                   id="reload-amount"
@@ -870,7 +871,7 @@ export default function BillingPage() {
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="reload-threshold" className="text-xs text-text-secondary">
-                  When balance below (CAD)
+                  When balance below ({CURRENCY})
                 </Label>
                 <Input
                   id="reload-threshold"

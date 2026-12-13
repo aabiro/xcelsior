@@ -16,6 +16,18 @@ from __future__ import annotations
 
 from decimal import ROUND_HALF_UP, Decimal
 
+# ── The currency ──────────────────────────────────────────────────────
+#: The one currency Xcelsior charges, credits and pays out in (ISO 4217).
+#: The billing rules name it once, as the ``currency`` setting of
+#: ``pricing_config``. That table arrives with the pricing engine, and this
+#: constant then reads it, so the currency changes in one place, together with
+#: prices. Until then this is the one place the code names it.
+#: ``tests/test_the_currency_is_named_once.py`` fails on any other literal, and
+#: the frontend reads it from ``release-facts.json``.
+CURRENCY = "CAD"
+#: The same currency as Stripe, CoinGecko and the payment tables write it.
+CURRENCY_LOWER = CURRENCY.lower()
+
 # CAD has two minor digits. Kept explicit rather than assumed, so a
 # future zero-decimal currency (JPY) does not silently inherit a x100.
 MINOR_UNITS_PER_MAJOR = 100

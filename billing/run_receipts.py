@@ -43,7 +43,7 @@ import math
 from decimal import Decimal
 from typing import Any
 
-from money import cad_to_micros
+from money import cad_to_micros, CURRENCY
 
 RECEIPT_VERSION = 1
 HOURLY_ROUNDED_LABEL = "if billed in whole hours at the same rate"
@@ -199,7 +199,7 @@ def build_receipt(conn, job: dict) -> dict:
         "name": job.get("name") or None,
         "status": status,
         "final": status in TERMINAL_JOB_STATES and all(line["closed"] for line in lines),
-        "currency": "CAD",
+        "currency": CURRENCY,
         "gpu_model": job.get("gpu_model") or (first or {}).get("gpu_model"),
         "gpu_count": int(job.get("num_gpus") or 1),
         "pricing_mode": job.get("pricing_mode") or (first or {}).get("pricing_mode"),

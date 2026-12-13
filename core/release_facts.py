@@ -19,7 +19,9 @@ Each value is read from the one file that decides it, so a copy cannot drift:
   (``TIER_CUT_BPS`` in ``hosts/ladder.py``) and the new provider's 0% window
   (``PROVIDER_INTRO_FEE_DAYS`` in ``workers/scheduler.py``). These are the
   defaults the code ships with; a deployment that overrides one by its
-  environment variable should regenerate the copy.
+  environment variable should regenerate the copy;
+- the currency ("CAD"): ``CURRENCY`` in ``billing/money.py``, the one place
+  the code names it, until the pricing engine's ``pricing_config`` holds it.
 
 Code reads these functions. Text that is served (``llms.txt``) holds
 placeholders such as ``{mcpToolCount}`` and is rendered when it is read. Files
@@ -56,6 +58,7 @@ SETTLEMENT = ROOT / "billing" / "provider_settlement.py"
 LADDER = ROOT / "hosts" / "ladder.py"
 SCHEDULER = ROOT / "workers" / "scheduler.py"
 WORKER_AGENT = ROOT / "workers" / "worker_agent.py"
+MONEY = ROOT / "billing" / "money.py"
 
 #: How many outside host accounts make the founding cohort: the first this many
 #: admitted, by admission time, with Xcelsior's own accounts left out (plan
@@ -207,6 +210,11 @@ def spire_version() -> str:
     return match.group(1)
 
 
+def currency() -> str:
+    """The one currency, as ISO 4217 writes it: ``CURRENCY`` in ``billing/money.py``."""
+    return str(ast.literal_eval(_assigned(MONEY, "CURRENCY")))
+
+
 #: Placeholder -> the function that fills it. Only the ones a text uses are
 #: computed, so rendering a document that names no assistant count never
 #: imports the assistant.
@@ -220,6 +228,7 @@ PLACEHOLDERS: dict[str, Callable[[], object]] = {
     "{keepStartPct}": keep_start_pct,
     "{keepTopPct}": keep_top_pct,
     "{introFeeDays}": intro_fee_days,
+    "{currency}": currency,
 }
 
 _PLACEHOLDER = re.compile(r"\{[A-Za-z]+\}")
@@ -247,6 +256,7 @@ def frontend_facts() -> dict:
         "keepStartPct": keep_start_pct(),
         "keepTopPct": keep_top_pct(),
         "introFeeDays": intro_fee_days(),
+        "currency": currency(),
     }
 
 

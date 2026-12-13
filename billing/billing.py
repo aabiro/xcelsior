@@ -11,13 +11,12 @@ import math
 import os
 import time
 
-from money import cad_to_micros, micros_to_cad, cad_to_minor, minor_to_cad
+from money import cad_to_micros, cad_to_minor, CURRENCY, CURRENCY_LOWER, micros_to_cad, minor_to_cad
 import double_entry
 import uuid
 from contextlib import contextmanager, nullcontext
 from dataclasses import asdict, dataclass, field
 from decimal import Decimal
-from enum import Enum
 from typing import Any, Optional, cast
 from psycopg.types.json import Jsonb
 
@@ -26,23 +25,6 @@ log = logging.getLogger("xcelsior")
 #: How often the periodic biller charges running compute (the bg_worker
 #: ``billing_cycle`` task). One slice is this much time at the workload's rate.
 PERIODIC_BILLING_INTERVAL_SEC = 300
-
-
-# ── Currency ─────────────────────────────────────────────────────────
-
-
-class Currency(str, Enum):
-    CAD = "CAD"
-    USD = "USD"
-
-
-# Default: price in CAD. This is a deliberate strategic decision per
-# REPORT_MARKETING_FINAL.md — most competitors price in USD, which
-# creates currency risk and procurement complexity for Canadian buyers.
-DEFAULT_CURRENCY = Currency.CAD
-
-# Approximate CAD/USD rate for display purposes (not for billing)
-CAD_USD_RATE = float(os.environ.get("XCELSIOR_CAD_USD_RATE", "0.73"))
 
 
 # ── Province-Aware GST/HST Rates ─────────────────────────────────────
@@ -462,7 +444,7 @@ class Invoice:
     invoice_id: str = field(default_factory=lambda: f"INV-{int(time.time())}-{os.urandom(8).hex()}")
     customer_id: str = ""
     customer_name: str = ""
-    currency: str = Currency.CAD
+    currency: str = CURRENCY
 
     # Period
     period_start: float = 0.0
@@ -1067,7 +1049,7 @@ class BillingEngine:
             "on_demand_spend_cad": round(rows["on_demand_cost"] or 0, 2),
             "hosts_used": rows["hosts_used"] or 0,
             "tiers_used": rows["tiers_used"] or 0,
-            "currency": "CAD",
+            "currency": CURRENCY,
         }
 
     # ── Reserved Commitments (UI-5.2) ─────────────────────────────────
@@ -3382,10 +3364,10 @@ class BillingEngine:
             intents = conn.execute(
                 """SELECT stripe_intent_id FROM payment_intents
                    WHERE customer_id = %s AND status = 'succeeded'
-                     AND currency = 'cad' AND amount_cents >= 500
+                     AND currency = %s AND amount_cents >= 500
                      AND stripe_intent_id IS NOT NULL AND stripe_intent_id <> ''
                    ORDER BY created_at DESC""",
-                (customer_id,),
+                (customer_id, CURRENCY_LOWER),
             ).fetchall()
         for row in intents:
             intent = stripe_mod.PaymentIntent.retrieve(
@@ -3395,7 +3377,7 @@ class BillingEngine:
             if (
                 intent["customer"] != stripe_customer_id
                 or intent["status"] != "succeeded"
-                or intent["currency"] != "cad"
+                or intent["currency"] != CURRENCY_LOWER
                 or intent["amount_received"] < 500
             ):
                 continue
@@ -3405,7 +3387,7 @@ class BillingEngine:
                 and not isinstance(charge, str)
                 and charge["customer"] == stripe_customer_id
                 and charge["payment_intent"] == row["stripe_intent_id"]
-                and charge["currency"] == "cad"
+                and charge["currency"] == CURRENCY_LOWER
                 and charge["paid"]
                 and charge["captured"]
                 and charge["amount_captured"] >= 500
@@ -4239,7 +4221,7 @@ class BillingEngine:
                 """INSERT INTO payment_intents
                      (intent_id, customer_id, amount_cents, currency,
                       status, stripe_intent_id, description, created_at)
-                   VALUES (%s, %s, %s, 'cad', %s, %s, %s, %s)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
                    ON CONFLICT (stripe_intent_id)
                      WHERE stripe_intent_id IS NOT NULL
                        AND stripe_intent_id <> ''
@@ -4248,6 +4230,7 @@ class BillingEngine:
                     intent_id,
                     customer_id,
                     amount_cents,
+                    CURRENCY_LOWER,
                     status,
                     stripe_intent_id,
                     description,
@@ -4329,7 +4312,7 @@ class BillingEngine:
         try:
             intent = _stripe_mod.PaymentIntent.create(
                 amount=amount_cents,
-                currency="cad",
+                currency=CURRENCY_LOWER,
                 customer=stripe_customer_id,
                 payment_method=payment_method_id,
                 off_session=True,
@@ -4599,7 +4582,7 @@ class BillingEngine:
     # ── FINTRAC Compliance ────────────────────────────────────────────
 
     def fintrac_check_transaction(
-        self, customer_id: str, amount_cad: float, currency: str = "CAD"
+        self, customer_id: str, amount_cad: float, currency: str = CURRENCY
     ) -> Optional[dict]:
         """Check if a transaction triggers FINTRAC reporting requirements.
 
@@ -4643,7 +4626,7 @@ class BillingEngine:
                 report_type="LVCTR",
                 trigger_amount=total_24h + amount_cad,
                 trigger_currency=currency,
-                notes=f"24-hour aggregate: {total_24h + amount_cad:.2f} CAD",
+                notes=f"24-hour aggregate: {total_24h + amount_cad:.2f} {CURRENCY}",
             )
 
         return report
@@ -4653,7 +4636,7 @@ class BillingEngine:
         customer_id: str,
         report_type: str,
         trigger_amount: float,
-        trigger_currency: str = "CAD",
+        trigger_currency: str = CURRENCY,
         notes: str = "",
     ) -> dict:
         now = time.time()

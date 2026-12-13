@@ -32,6 +32,7 @@ from routes._deps import (
 from routes.hosts import _resolve_host_id
 from routes.problem import ProblemException
 from control_plane.launch.spend_cap import MAX_RUNTIME_MINUTES, MAX_SPEND_MICROS
+from money import CURRENCY
 
 router = APIRouter(tags=["Control plane v1"])
 
@@ -640,7 +641,7 @@ def api_v1_create_eviction_plan(host_id: str, request: Request, body: _EvictionP
             quote_id=f"eviction:{digest[:20]}",
             pricing_version="not-applicable",
             estimate_micros=0,
-            currency="CAD",
+            currency=CURRENCY,
             price_tolerance_bps=DEFAULT_TOLERANCE_BPS,
             required_scopes=["hosts:evict"],
             approval_mode="human",

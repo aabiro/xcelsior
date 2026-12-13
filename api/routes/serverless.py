@@ -67,6 +67,7 @@ from serverless.repo import (
     WORKER_STATE_IDLE,
     WORKER_STATE_READY,
 )
+from money import CURRENCY
 from serverless.batch_api import create_batch, enqueue_batch_requests, get_batch
 from serverless.metering import pricing_for_endpoint, token_pricing_quote
 from serverless.service import ServerlessService, WalletPreflightError, get_serverless_service
@@ -806,7 +807,7 @@ def api_v1_serverless_endpoint_plan(body: ServerlessEndpointCreate, request: Req
             quote_id=f"serverless:{canonical_hash[:20]}",
             pricing_version=str(pricing.get("pricing_version") or "serverless-v1"),
             estimate_micros=estimate_micros,
-            currency="CAD",
+            currency=CURRENCY,
             price_tolerance_bps=DEFAULT_TOLERANCE_BPS,
             required_scopes=["inference:write"],
             approval_mode=decision.approval_mode,
@@ -833,7 +834,7 @@ def api_v1_serverless_endpoint_plan(body: ServerlessEndpointCreate, request: Req
         "estimate": {
             **pricing,
             "approved_max_micros": estimate_micros,
-            "currency": "CAD",
+            "currency": CURRENCY,
             "model_cache_storage": cache_storage,
         },
         "availability": {"policy_valid": True},

@@ -13,6 +13,7 @@ import urllib.parse
 import urllib.request
 import uuid
 from contextlib import contextmanager
+from money import CURRENCY, CURRENCY_LOWER
 
 log = logging.getLogger("xcelsior")
 
@@ -370,7 +371,7 @@ def get_btc_cad_rate() -> float:
         req = urllib.request.Request(url, headers={"Accept": "application/json"})
         with urllib.request.urlopen(req, timeout=10) as resp:
             data = json.loads(resp.read())
-            rate = float(data["bitcoin"]["cad"])
+            rate = float(data["bitcoin"][CURRENCY_LOWER])
             _rate_cache["rate"] = rate
             _rate_cache["fetched_at"] = now
             log.info("BTC/CAD rate: $%.2f", rate)
@@ -916,7 +917,7 @@ def fintrac_check_btc_deposit(customer_id: str, amount_cad: float) -> dict | Non
             customer_id=customer_id,
             report_type="LVCTR",
             trigger_amount=amount_cad,
-            notes=f"Single BTC deposit: ${amount_cad:.2f} CAD",
+            notes=f"Single BTC deposit: ${amount_cad:.2f} {CURRENCY}",
         )
         return report
 

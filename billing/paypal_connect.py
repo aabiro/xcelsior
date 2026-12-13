@@ -13,7 +13,7 @@ from typing import Any, Optional
 
 import httpx
 
-from money import cad_to_micros
+from money import cad_to_micros, CURRENCY
 from provider_settlement import (
     SettlementConflict,
     SettlementNotFound,
@@ -138,7 +138,7 @@ def platform_payee() -> dict[str, str] | None:
 
 def wallet_purchase_unit(customer_id: str, amount_cad: float) -> dict:
     unit: dict[str, Any] = {
-        "amount": {"currency_code": "CAD", "value": f"{amount_cad:.2f}"},
+        "amount": {"currency_code": CURRENCY, "value": f"{amount_cad:.2f}"},
         "description": f"Xcelsior compute credits — {customer_id}",
         "custom_id": customer_id,
     }
@@ -656,7 +656,7 @@ class PayPalConnectManager:
                 data = cap_resp.json()
             capture = data["purchase_units"][0]["payments"]["captures"][0]
             capture_amount = capture.get("amount") or {}
-            capture_currency = str(capture_amount.get("currency_code") or "CAD").upper()
+            capture_currency = str(capture_amount.get("currency_code") or CURRENCY).upper()
             if capture_currency != str(claimed["currency"]).upper():
                 raise RuntimeError("PayPal capture currency does not match settlement authority")
             if cad_to_micros(str(capture_amount.get("value") or "0")) != int(

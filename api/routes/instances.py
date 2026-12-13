@@ -92,6 +92,7 @@ _ACTIVE_STATUSES = {"queued", "assigned", "starting", "running"}
 # deployment ever shards across multiple API replicas, move to Redis.
 # ---------------------------------------------------------------------------
 from collections import deque as _deque  # noqa: E402
+from money import CURRENCY  # noqa: E402
 
 _SNAPSHOT_RATE_LIMIT = int(os.environ.get("XCELSIOR_SNAPSHOT_RATE_LIMIT", "5"))
 _SNAPSHOT_RATE_WINDOW_SEC = int(os.environ.get("XCELSIOR_SNAPSHOT_RATE_WINDOW_SEC", "3600"))
@@ -4648,7 +4649,7 @@ def api_create_image_sweep(body: _SweepIn, request: Request):
             # plan read can say how long each member's limit lasts.
             pricing_version=f"sweep-v1:{hourly_micros}",
             estimate_micros=estimate_micros,
-            currency="CAD",
+            currency=CURRENCY,
             price_tolerance_bps=DEFAULT_TOLERANCE_BPS,
             required_scopes=["instances:write"],
             approval_mode=decision.approval_mode,

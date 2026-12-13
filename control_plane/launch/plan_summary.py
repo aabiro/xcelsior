@@ -16,6 +16,7 @@ from typing import Any
 from control_plane.db import control_plane_transaction
 from control_plane.launch import action_plans as plans_repo
 from control_plane.launch import quoting, spend_cap
+from money import CURRENCY
 
 #: `GET /api/v1/launch-plans?status=…`: the plans waiting for a person, or all.
 LIST_STATUSES = ("pending", "all")
@@ -127,7 +128,7 @@ def summarize(plan: Mapping[str, Any]) -> dict[str, Any]:
         "status": plan.get("status"),
         "approval_mode": plan.get("approval_mode"),
         "estimate_micros": int(plan.get("estimate_micros") or 0),
-        "currency": plan.get("currency") or "CAD",
+        "currency": plan.get("currency") or CURRENCY,
         "spend_cap": plan_spend_cap(plan),
         "display_name": display_name(action_type, args),
         "job_id": job_id or plan.get("job_id"),

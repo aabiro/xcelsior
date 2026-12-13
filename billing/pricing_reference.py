@@ -19,7 +19,7 @@ import logging
 import re
 from typing import Any
 
-from money import micros_to_cad
+from money import CURRENCY, micros_to_cad
 
 log = logging.getLogger("xcelsior.pricing_reference")
 
@@ -180,7 +180,7 @@ def estimate_job_cost(
         "rate_per_gpu_cad": micros_to_cad(quote["unit_amount_micros"]),
         "rate_cad_per_hour": micros_to_cad(quote["total_rate_micros"]),
         "gross_cost_cad": micros_to_cad(cost_micros),
-        "currency": "CAD",
+        "currency": CURRENCY,
     }
 
 

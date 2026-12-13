@@ -27,6 +27,7 @@ _HERE = Path(__file__).resolve().parent
 ROOT = _HERE.parent.parent if _HERE.parent.name == "api" else _HERE.parent
 sys.path[:0] = [str(ROOT / "billing"), str(ROOT / "core"), str(ROOT)]
 from service_tier_pricing import APPROVED_PRICE_FACTORS, POLICY_VERSION, stripe_amount_micros
+from money import CURRENCY_LOWER
 
 
 class StripeMcp:
@@ -350,7 +351,7 @@ def main():
         base = item["base"]
         parameters = {
             "product": base["product"],
-            "currency": "cad",
+            "currency": CURRENCY_LOWER,
             "unit_amount_decimal": item["amount_decimal"],
             "recurring": {
                 key: value

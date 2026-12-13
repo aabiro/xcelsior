@@ -6,5 +6,6 @@
   "foundingCohortSize": 25,
   "keepStartPct": 85,
   "keepTopPct": 90,
-  "introFeeDays": 30
+  "introFeeDays": 30,
+  "currency": "CAD"
 }
