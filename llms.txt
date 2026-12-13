@@ -3,8 +3,8 @@
 > Xcelsior is a GPU compute marketplace with transparent pricing and infrastructure
 > for teams worldwide. Every GPU model has one published on-demand rate, the same on
 > any host. Rent GPUs on-demand or spot, billed by the second, or run serverless
-> inference endpoints. Every capability is reachable
-> three ways: the REST API, a hosted MCP server, and an in-app AI assistant.
+> inference endpoints. Drive it three ways: the REST API,
+> a hosted MCP server, and an in-app AI assistant.
 
 Website: https://xcelsior.ca · API reference: https://docs.xcelsior.ca ·
 OpenAPI: https://xcelsior.ca/openapi.json · MCP: https://mcp.xcelsior.ca/mcp
