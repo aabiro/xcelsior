@@ -1,13 +1,13 @@
-# Xcelsior — LLM-Optimized Documentation
-# https://xcelsior.ca
-# Per Report #1.B: "Standard llms.txt for AI agents"
-# See https://llmstxt.org for specification
+# Xcelsior
 
 > Xcelsior is a GPU compute marketplace with transparent pricing and infrastructure
 > for teams worldwide. Every GPU model has one published on-demand rate, the same on
 > any host. Rent GPUs on-demand or spot, billed by the second, or run serverless
 > inference endpoints. Every capability is reachable
 > three ways: the REST API, a hosted MCP server, and an in-app AI assistant.
+
+Website: https://xcelsior.ca · API reference: https://docs.xcelsior.ca ·
+OpenAPI: https://xcelsior.ca/openapi.json · MCP: https://mcp.xcelsior.ca/mcp
 
 ## Overview
 
@@ -16,8 +16,9 @@ marketplace. Providers register GPU hosts; submitters run inference and
 training jobs. The platform handles scheduling, billing, SLA enforcement,
 artifact storage, and trust/reputation scoring.
 
-**Stack**: Python 3.12, FastAPI, PostgreSQL 16 (primary), SQLite (auxiliary),
-Headscale (mesh networking), Docker + gVisor (container isolation).
+**Stack**: Python 3.12, FastAPI, PostgreSQL, Redis; a Headscale mesh between
+the control plane and hosts; workloads in Docker containers, sandboxed with
+gVisor or Kata where the host supports it.
 
 **Pricing**: Each GPU model has one published hourly rate, the same on any
 host, and instances are billed by the second. Spot rates start from the same
@@ -65,11 +66,17 @@ it is unrelated to the GPU onboarding wizard. You connect an assistant to it.
   Dashboard → Settings → Connect AI Agents, then `POST https://xcelsior.ca/oauth/token`
   with `grant_type=client_credentials`, `resource=https://mcp.xcelsior.ca/mcp`,
   and the client ID and secret; send `Authorization: Bearer <access_token>`.
-- Local stdio, for a process that already holds a token: `XCELSIOR_ACCESS_TOKEN=... npx @xcelsior-gpu/mcp`
+- Local stdio, for a process that already holds a token: `XCELSIOR_ACCESS_TOKEN=... npx @xcelsior-gpu/mcp`.
+  Without a token, `npx @xcelsior-gpu/mcp connect` signs in through the browser
+  and connects to the hosted server.
 - Health: `GET https://xcelsior.ca/mcp/health`
-- Scopes: `instances:read`, `instances:write`, `billing:read`, `gpu:read`, `marketplace:read`, or `api`
-- Tools: {mcpToolCount} customer tools across discovery, compute (`create_instance`, `watch_instance`), billing, guardrails (`should_i_run_this`), serverless, provider payouts (Stripe, PayPal, Wise), and workflows
+- Scopes: each tool needs its own scope (for example `instances:read`,
+  `instances:write`, `billing:read`, `marketplace:read`). Call `get_permissions`
+  to see what a connection holds and `request_permission` to ask for more.
+- Tools: {mcpToolCount} customer tools across discovery, compute (`create_instance`, `watch_instance`), volumes and snapshots, SSH keys, billing and top-ups, guardrails (`should_i_run_this`), serverless, reputation, provider payouts (Stripe, PayPal, Wise), and workflows
+- Every tool that acts takes `confirm:false` for a preview first; launches run only from a plan the user approves.
 - Resources: `xcelsior://docs/llms`, `xcelsior://pricing/reference`
+- Prompts: `diagnose-queued-instance`, `cheapest-gpu-now`, `fine-tune`, `serverless-inference`
 - Setup guides for every client: https://xcelsior.ca/mcp
 
 ## Xcel AI (In-App Assistant)
@@ -100,8 +107,8 @@ Endpoints:
 - `POST /api/ai/chat` — send a message; returns the reply plus any tool calls made
 - `POST /api/ai/confirm` — approve or reject a pending write action
 - `GET /api/ai/suggestions` — context-aware next-step prompts
-- `GET /api/ai/conversations` · `GET /api/ai/conversations/{id}` — conversation history
-- `GET /api/ai/analytics` — assistant usage stats
+- `GET /api/ai/conversations` · `GET /api/ai/conversations/{conversation_id}` — conversation history
+- `POST /api/ai/analytics` — ask about your own dashboard analytics; streams the answer (SSE)
 
 Support chat (RAG over product documentation, separate from the tool-calling assistant):
 - `POST /api/chat` · `GET /api/chat/suggestions` · `GET /api/chat/history/{conversation_id}`
@@ -130,7 +137,7 @@ Requires Node.js ≥ 18. No global install. First prompt picks the track:
 ## API Base URL
 
 - Production: `https://xcelsior.ca`
-- Development: `http://localhost:8000`
+- Development: `http://localhost:9500` (the default `XCELSIOR_API_PORT`)
 
 ## Authentication
 
@@ -142,24 +149,46 @@ Authorization: Bearer <token>
 
 Bearer auth can use a user API key, an OAuth user access token, or an OAuth machine token.
 
-Public endpoints (no auth): `/`, `/docs`, `/openapi.json`, `/dashboard`,
-`/healthz`, `/readyz`, `/metrics`, `/api/stream`, `/api/transparency/report`.
+Scoped tokens (OAuth and machine clients) are checked against the scope each
+route needs; a missing scope answers `403` and names the scope required.
+
+Public endpoints (no auth): `/`, `/docs`, `/openapi.json`, `/llms.txt`,
+`/healthz`, `/readyz`, `/metrics`, `/api/pricing/reference`, `/spot-prices`,
+`/api/v2/gpu/available`, `/.well-known/oauth-authorization-server`.
+
+OAuth: `GET /oauth/authorize`, `POST /oauth/token` (authorization code with
+PKCE, refresh, client credentials), `POST /oauth/device/authorize` (device
+flow, used by the CLI and wizard).
 
 ## Core Endpoints
 
-### Hosts
-- `PUT /host` — Register/update a GPU host (admission-gated)
-- `GET /hosts` — List hosts (query: `active_only`)
-- `DELETE /host/{host_id}` — Remove a host
+The curated public surface is in `GET /openapi.json` and at
+https://docs.xcelsior.ca. Internal, worker, admin and callback routes are
+left out of both, and out of this list.
 
 ### Instances (Jobs)
-- `POST /instance` — Submit an instance (fields: name, vram_needed_gb, gpu_model, pricing_mode, git_repo, init_script)
+- `POST /instance` — Submit an instance (fields include name, gpu_model, vram_needed_gb, num_gpus, pricing_mode, tier, image, git_repo, init_script, volume_ids, and a spending limit: max_spend_micros or max_runtime_minutes)
 - Agents (MCP tokens and `xcel_ai_` agent keys) cannot use `POST /instance`; it answers `409 launch_plan_required`. Launch through a plan instead: `POST /api/v1/launch-plans` (same fields; free, allocates nothing), the user approves it in the dashboard at its `approval_url` (an agent credential cannot approve), then `POST /api/v1/launch-plans/{plan_id}/execute`. Execute is exactly-once per plan.
+- `POST /api/v1/launch-plans/quote` — Price a launch without creating a plan
+- `GET /api/v1/launch-plans/{plan_id}` · `POST /api/v1/launch-plans/{plan_id}/revoke` — Read or withdraw a plan
+- `GET /api/v1/spend-envelope` — The standing spending limits a machine credential runs under
 - `GET /instances` — List instances
 - `GET /instance/{job_id}` — Get instance details
-- `GET /api/instances/{job_id}/telemetry` — GPU telemetry for running instance
-- `POST /instances/{job_id}/cancel` — Cancel instance
-- `POST /queue/process` — Trigger scheduler allocation
+- `GET /instances/{job_id}/logs` — Container logs
+- `GET /api/instances/{job_id}/telemetry` — GPU telemetry for your own running instance
+- `GET /api/instances/{job_id}/receipt` — What a finished run cost, line by line
+- `POST /instances/{job_id}/cancel` · `POST /instances/{job_id}/terminate` — Stop work
+- `GET /tiers` — Service tiers (Standard, Premium, Dedicated) and their queue and isolation policies
+
+### Volumes, SSH keys
+- `GET /api/v2/volumes` · `POST /api/v2/volumes` — List or create persistent volumes (billed per GB-month while they exist)
+- `GET|PATCH|DELETE /api/v2/volumes/{volume_id}` · `POST /api/v2/volumes/{volume_id}/attach` · `POST /api/v2/volumes/{volume_id}/detach`
+- `GET /api/ssh/keys` · `POST /api/ssh/keys` · `DELETE /api/ssh/keys/{key_id}`
+
+### Hosts (for GPU providers)
+- `PUT /host` — Register/update a GPU host (admission-gated; the worker agent does this)
+- `GET /hosts` — List hosts (scope `hosts:read`; query: `active_only`)
+- `DELETE /host/{host_id}` — Remove a host
 
 ### Spot Pricing
 - `GET /api/v2/marketplace/spot-prices` — Current spot rate per GPU model, with the on-demand rate and the saving
@@ -167,9 +196,12 @@ Public endpoints (no auth): `/`, `/docs`, `/openapi.json`, `/dashboard`,
 - `POST /instance` with `pricing_mode: "spot"` — Submit an interruptible spot instance. The spot rate locks when you submit. There is no bidding: when on-demand work needs the GPU, a spot instance is preempted.
 
 ### Marketplace
-- `POST /marketplace/list` — List a rig for rent
-- `GET /marketplace` — Browse available rigs
-- `DELETE /marketplace/{host_id}` — Unlist a rig
+- `GET /api/v2/gpu/available` — Free GPUs by model and region, with capacity counts
+- `GET /marketplace` · `GET /marketplace/search` · `POST /api/v2/marketplace/search` — Browse and filter listings; each carries the price a launch is billed (`price_per_hour_cad`) and its host's evidence
+- `GET /api/v2/hosts/{host_id}/evidence` — One host's verification, benchmark, reputation and job success rate
+- `GET /marketplace/stats` · `GET /api/v2/marketplace/stats` — Marketplace totals
+- `POST /api/v2/marketplace/reservations` · `DELETE /api/v2/marketplace/reservations/{reservation_id}` — Reserved commitments (1, 3, 6 or 12 months)
+- `POST /marketplace/list` · `DELETE /marketplace/{host_id}` — A provider lists or unlists their own rig (scope `marketplace:write`)
 
 ### Billing
 Usage draws from a prepaid wallet. Add credit by card or PayPal (below), or
@@ -190,31 +222,31 @@ disabled.
 - `POST /api/artifacts/upload` — Get presigned upload URL (B2/R2/local)
 - `POST /api/artifacts/download` — Get presigned download URL
 - `GET /api/artifacts/{job_id}` — List job artifacts
+- `GET /api/artifacts/{job_id}/expiry` — When a job's artifacts are deleted
 
 ### Reputation & Trust
-- `GET /api/reputation/{entity_id}` — Trust score and tier
-- `GET /api/reputation/leaderboard` — Top providers
-- `POST /api/reputation/verify` — Submit verification (email/phone/gov_id/incorporation)
+- `GET /api/reputation/{entity_id}` — Trust score and tier (scope `reputation:read`)
+- `GET /api/reputation/leaderboard` — Top providers (scope `reputation:read`)
 
 ### Verification
-- `POST /api/verify/{host_id}` — Run hardware verification checks
+- Hosts are verified from reports their own worker agent sends; nobody can verify a host by hand-entering numbers.
+- `GET /api/verify/{host_id}/status` — One host's verification status
 - `GET /api/verified-hosts` — List verified hosts with scores
 
 ### SLA
-- `POST /api/sla/enforce` — Run monthly SLA enforcement for a host
-- `GET /api/sla/{host_id}` — Get SLA record and uptime percentage
+- `GET /api/sla/{host_id}` — A host's SLA record and measured uptime (scope `sla:read`)
 - `GET /api/sla/violations/{host_id}` — Violation history
 - `GET /api/sla/downtimes` — Active downtime periods
 
-### Provider Onboarding (Stripe Connect)
-- `POST /api/providers/register` — Create provider account (company name, BN, email)
+### Provider Onboarding
+- `POST /api/providers/register` — Create a provider account (individual or company; companies add corporation name, BN and GST/HST number)
 - `GET /api/providers/{provider_id}` — Provider details
 - `POST /api/providers/{provider_id}/incorporation` — Link incorporation file
-- `POST /api/providers/webhook` — Stripe webhook handler
+- Payouts go to Stripe Connect, PayPal or Wise; see the MCP provider tools.
 
 ### Compliance
 - `GET /api/compliance/status` — Platform controls and posture
-- `GET /api/compliance/tax-rates` — Sales tax rates
+- `GET /api/compliance/tax-rates` — Sales tax rates by province
 
 ### Privacy
 - `POST /api/privacy/config` — Set org privacy config (privacy officer, retention)
@@ -223,9 +255,8 @@ disabled.
 - `GET /api/privacy/retention-policies` — View retention policies
 
 ### Telemetry
-- `POST /agent/telemetry` — GPU telemetry push (utilization, temp, memory, power)
-- `GET /api/telemetry/all` — All hosts' latest telemetry
-- `GET /api/stream` — SSE event stream (real-time updates)
+- `POST /agent/telemetry` — GPU telemetry push from a host's worker agent (utilization, temp, memory, power)
+- `GET /api/stream` — SSE event stream for the signed-in account (real-time updates)
 
 ### Health
 - `GET /healthz` — Liveness probe
@@ -233,26 +264,30 @@ disabled.
 - `GET /metrics` — Prometheus-style metrics snapshot
 
 ### Serverless Inference (autoscaling GPU endpoints)
-Management API (session auth):
+Management API:
 - `GET /api/v2/serverless/enabled` — Feature flag probe
-- `POST /api/v2/serverless/endpoints` — Create endpoint (preset vLLM or custom Docker)
+- `POST /api/v2/serverless/endpoints` — Create endpoint (preset vLLM or custom Docker). Agent credentials get `409 launch_plan_required`: use `POST /api/v1/serverless/endpoint-plans` and execute the approved plan.
 - `GET /api/v2/serverless/endpoints` — List endpoints
-- `GET /api/v2/serverless/endpoints/{id}/health` — Worker health
-- `GET /api/v2/serverless/endpoints/{id}/usage` — Metrics and cost
-- `POST /api/v2/serverless/endpoints/{id}/keys` — Issue per-endpoint API key (`xcel_` prefix)
+- `GET|PATCH|DELETE /api/v2/serverless/endpoints/{endpoint_id}` — Read, change or delete one endpoint
+- `GET /api/v2/serverless/endpoints/{endpoint_id}/health` — Worker health
+- `GET /api/v2/serverless/endpoints/{endpoint_id}/usage` — Metrics and cost
+- `POST|GET /api/v2/serverless/endpoints/{endpoint_id}/keys` · `DELETE .../keys/{key_id}` — Per-endpoint API keys (`xcel_` prefix)
+- `POST /api/v1/serverless/job-plans` → `POST /api/v1/serverless/job-plans/{plan_id}/execute` — One capped, approved invocation
 
 Job API (per-endpoint key or session):
-- `POST /v1/serverless/{id}/run` — Async enqueue → `{id, status: IN_QUEUE}`
-- `POST /v1/serverless/{id}/runsync` — Sync wait (timeout bounded)
-- `GET /v1/serverless/{id}/status/{job_id}` — Poll status/output
-- `GET /v1/serverless/{id}/stream/{job_id}` — SSE token stream
-- `POST /v1/serverless/{id}/cancel/{job_id}` — Cancel job
+- `POST /v1/serverless/{endpoint_id}/run` — Async enqueue → `{id, status: IN_QUEUE}`
+- `POST /v1/serverless/{endpoint_id}/runsync` — Sync wait (timeout bounded)
+- `GET /v1/serverless/{endpoint_id}/status/{job_id}` — Poll status/output
+- `GET /v1/serverless/{endpoint_id}/stream/{job_id}` — SSE token stream
+- `POST /v1/serverless/{endpoint_id}/cancel/{job_id}` — Cancel job
 
 OpenAI-compatible (change base_url + key):
-- `POST /v1/serverless/{id}/openai/v1/chat/completions` — Chat (streaming SSE supported)
-- `GET /v1/serverless/{id}/openai/v1/models` — List models
+- `POST /v1/serverless/{endpoint_id}/openai/v1/chat/completions` — Chat (streaming SSE supported)
+- `GET /v1/serverless/{endpoint_id}/openai/v1/models` — List models
 
 Legacy aliases: `/api/v2/inference/endpoints/*` → same handlers.
+
+Single-call inference: `POST /v1/inference` (sync) · `POST /v1/inference/async` → `GET /v1/inference/{job_id}`.
 
 OpenAI SDK example:
 ```python
@@ -263,11 +298,11 @@ client = OpenAI(
 )
 ```
 
-TypeScript SDK: `client.serverless.createEndpoint()`, `.runJob()`, `.chatCompletions()`.
+TypeScript SDK (`@xcelsior-gpu/sdk`): `client.serverless.createEndpoint()`, `.run()`, `.runJobSync()`, `.chatCompletions()`.
 
 ### OpenAPI (client-facing)
-- `GET /openapi.json` — Curated public spec (~70 paths, 79 operations). Internal/admin routes excluded.
-- Full Fern source: `fern/openapi.json` (regenerate via `python3 scripts/generate_public_openapi.py`).
+- `GET /openapi.json` — The curated public spec; internal, worker, admin and callback routes are excluded.
+- The docs site and the TypeScript SDK are generated from the same spec (`api/scripts/generate_public_openapi.py`).
 
 ## Data Models
 
@@ -287,15 +322,25 @@ TypeScript SDK: `client.serverless.createEndpoint()`, `.runJob()`, `.chatComplet
 `cost_per_hour` is the host's ask. Renters are not billed it: a launch is
 billed the published rate for the GPU model.
 
-### JobIn (POST /job)
+### Instance (POST /instance, or the body of POST /api/v1/launch-plans)
 ```json
 {
   "name": "llama-finetune",
+  "gpu_model": "RTX 4090",
   "vram_needed_gb": 20.0,
-  "priority": 5,
-  "tier": "dedicated"
+  "num_gpus": 1,
+  "pricing_mode": "on_demand",
+  "tier": "standard",
+  "image": "nvcr.io/nvidia/pytorch:24.01-py3",
+  "max_runtime_minutes": 120
 }
 ```
+
+`pricing_mode` is `on_demand` or `spot`. `tier` is a service tier from
+`GET /tiers` (`standard`, `premium` or `dedicated`). A spending limit is
+`max_runtime_minutes` or `max_spend_micros`, never both; the instance stops
+itself before it is reached. A plan prepared by an agent or machine credential
+must carry one.
 
 ### Provider Registration (POST /api/providers/register)
 ```json
@@ -310,34 +355,41 @@ billed the published rate for the GPU model.
 }
 ```
 
-## Trust Tiers
+## Host SLA targets
 
-| Tier | Uptime SLA | Use Case |
-|------|-----------|----------|
-| community | 99.0% | R&D, experimentation |
-| secure | 99.5% | Production inference |
-| dedicated | 99.9% | Production workloads needing the highest availability |
+Each host carries an SLA tier with a monthly availability target, measured
+from its heartbeats. When a host's month ends below its target, each customer
+billed on it while it was down gets a wallet credit: a share of what they
+spent on that host that month, larger the further it fell short
+(`GET /api/sla/targets`).
+
+| SLA tier | Monthly availability target |
+|------|-----------|
+| community | 99.0% |
+| secure | 99.5% |
+| dedicated | 99.9% |
+
+These are host SLA tiers, separate from the Standard, Premium and Dedicated
+service tiers a renter picks at launch.
 
 ## Reputation Tiers
 
-| Tier | Score | Perks |
+Hosts earn a reputation score; the tier weights how placement ranks the
+host. A tier changes no price and no platform cut.
+
+| Tier | Score | Placement weight |
 |------|-------|-------|
-| Bronze | 0-299 | Baseline access |
-| Silver | 300-599 | Priority payouts, 1.1x visibility |
-| Gold | 600-899 | Verified badge, 1.25x visibility |
-| Platinum | 900+ | 1.5x visibility |
+| New user | 0-99 | 0.8x |
+| Bronze | 100-249 | 1.0x |
+| Silver | 250-449 | 1.1x |
+| Gold | 450-649 | 1.25x |
+| Platinum | 650-849 | 1.5x |
+| Diamond | 850+ | 2.0x |
 
-## Sales Tax (applies to Canadian customers)
+## Sales Tax
 
-Rates returned by `GET /api/compliance/tax-rates`.
-
-| Province | Rate |
-|----------|------|
-| ON | 13% HST |
-| QC | 14.975% (GST+QST) |
-| BC | 12% (GST+PST) |
-| AB | 5% GST |
-| Atlantic | 15% HST |
+Sales tax on a Canadian purchase is calculated when credit is bought, by
+province. Current rates: `GET /api/compliance/tax-rates`.
 
 ## Error Format
 

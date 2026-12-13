@@ -108,8 +108,8 @@ not the front door for a person connecting an assistant.
 `https://mcp.xcelsior.ca/mcp` — the exact URL a user pastes, path included.
 Protected-resource metadata, the `resource` parameter on authorization and
 token requests, and the `aud` claim all carry that one value. Tokens issued
-before the migration carry the bare origin `https://mcp.xcelsior.ca` and remain
-valid until **2026-11-30**, after which they are rejected like any other
+before the migration carry the bare origin `https://mcp.xcelsior.ca`; they were
+accepted until **2026-11-30** and are now rejected like any other
 wrong-audience token.
 
 ## Trust surfaces
@@ -202,7 +202,7 @@ human-openable URL and an internal id. Enable with
 directory submission.
 
 **Resources:** `xcelsior://docs/llms`, `xcelsior://pricing/reference`
-**Prompts:** `cheapest-gpu-now`, `ca-fine-tune`, `serverless-inference`
+**Prompts:** `diagnose-queued-instance`, `cheapest-gpu-now`, `fine-tune`, `serverless-inference`
 
 `create_instance` and `create_serverless_endpoint` always create a
 server-bound action plan first. `confirm:true` expresses intent but never

@@ -7,8 +7,6 @@
 **Launch it, connect to it, spend on it and tear it down — through scoped MCP tools,
 without ever opening a browser. Every host admission-gated before it takes work.**
 
-[![CI](https://github.com/aabiro/xcelsior/actions/workflows/ci.yml/badge.svg)](https://github.com/aabiro/xcelsior/actions/workflows/ci.yml)
-[![Frontend CI](https://github.com/aabiro/xcelsior/actions/workflows/frontend.yml/badge.svg)](https://github.com/aabiro/xcelsior/actions/workflows/frontend.yml)
 [![License: BSL 1.1](https://img.shields.io/badge/License-BSL_1.1-blue.svg)](LICENSE)
 [![Python 3.12+](https://img.shields.io/badge/python-3.12+-blue.svg)](https://www.python.org/downloads/)
 [![TypeScript SDK](https://img.shields.io/badge/SDK-TypeScript-3178C6.svg)](https://docs.xcelsior.ca)
@@ -103,18 +101,19 @@ curl -X POST https://xcelsior.ca/instance \
 git clone https://github.com/aabiro/xcelsior.git && cd xcelsior
 uv sync && cp .env.example .env
 
-# API
-uvicorn api:app --reload --port 8000
+# API on :9500 and the Next.js app on :3000 (sets PYTHONPATH from pyproject.toml)
+./run-dev.sh
 
-# Worker (separate terminal)
-XCELSIOR_HOST_ID=my-gpu XCELSIOR_SCHEDULER_URL=http://localhost:8000 python worker_agent.py
+# Worker and CLI (separate terminal), on the module path run-dev.sh sets
+export PYTHONPATH=archive:billing:workers:auth:hosts:privacy:api:core:.
+XCELSIOR_HOST_ID=my-gpu XCELSIOR_SCHEDULER_URL=http://localhost:9500 uv run python workers/worker_agent.py
 
 # Submit a job
-python cli.py run my-model 8.0
+uv run python core/cli.py run --model my-model --vram 8
 ```
 
-> **Dashboard** → `http://localhost:8000/dashboard`
-> **Health** → `http://localhost:8000/healthz`
+> **Dashboard** → `http://localhost:3000/dashboard`
+> **Health** → `http://localhost:9500/healthz`
 > **Worker Auth** → hosted/prod workers can use either `XCELSIOR_API_TOKEN` or `XCELSIOR_OAUTH_CLIENT_ID` + `XCELSIOR_OAUTH_CLIENT_SECRET`. If both are set, the worker prefers OAuth.
 
 ---
@@ -138,7 +137,7 @@ sequenceDiagram
 
     alt Admitted
         A-->>H: status = active → enters allocation pool
-        loop Every 5s
+        loop Every 10s
             H->>A: POST /agent/telemetry
         end
     else Rejected
@@ -146,32 +145,34 @@ sequenceDiagram
     end
 ```
 
-**Minimum versions** — runc ≥ 1.1.14 · nvidia-ctk ≥ 1.17.8 · Docker ≥ 24.0 · Driver ≥ 535
+**Minimum versions** — runc ≥ 1.1.12 · nvidia-ctk ≥ 1.17.8 · Docker ≥ 24.0 · Driver ≥ 550 (`MINIMUM_VERSIONS` in `auth/security.py`)
 
 ---
 
 ## Project Structure
 
 ```
-api.py            FastAPI gateway (public API, SSE, dashboard)
-scheduler.py      Job queue, host allocation, spot pricing, preemption
-worker_agent.py   Pull-based GPU agent, telemetry, Docker execution
-security.py       4-layer defense: version gating → gVisor/Kata
-billing.py        metering, wallet holds, escrow, tax, payout rails
-events.py         Append-only event store, tamper-evident hashing
-reputation.py     Multi-factor scoring, Bronze→Diamond tiers
-privacy.py        data retention, consent, export and erasure
-verification.py   GPU fingerprint verification, re-verification scheduling
-artifacts.py      Two-tier B2/R2 storage, policy-based routing
-db.py             PostgreSQL ↔ SQLite dual-write, LISTEN/NOTIFY
-cli.py            Full CLI for jobs, hosts, billing, marketplace
-ai_assistant.py   Hexara AI assistant with tool-calling & onboarding wizards
-routes/           Modular API route handlers (agent, instances, admin, etc.)
-frontend/         Next.js 15 dashboard + marketing site (xcelsior.ca)
-wizard/           Onboarding wizard: rent, provide, or SDK setup (TypeScript)
-fern/             API documentation (docs.xcelsior.ca)
-scripts/          Deployment, install, and bootstrap scripts
-tests/            1400+ backend tests (pytest) + 17 frontend tests (vitest)
+api/api.py               FastAPI gateway (public API, SSE)
+api/routes/              API route handlers (agent, instances, billing, admin, etc.)
+api/frontend/            Next.js 16 website + dashboard (xcelsior.ca), English and French
+api/mcp/                 Hosted MCP server (mcp.xcelsior.ca)
+api/mcp-cli/             @xcelsior-gpu/mcp: stdio MCP package and browser sign-in
+api/wizard/              Onboarding wizard: rent, provide, or SDK setup (TypeScript)
+api/fern/                Public OpenAPI and API documentation (docs.xcelsior.ca)
+api/scripts/             Deployment, install, and bootstrap scripts
+workers/scheduler.py     Job queue, host allocation, spot pricing
+workers/worker_agent.py  Pull-based GPU agent, telemetry, Docker execution
+control_plane/           Placement, reservations, leases, billing snapshots, preemption
+auth/security.py         Version gating, least-privilege containers, egress rules, gVisor/Kata
+billing/                 Metering, wallet holds, tax, payouts (Stripe Connect, PayPal, Wise)
+core/events.py           Event-sourced job state machine, auditable history
+core/reputation.py       Multi-factor scoring, New user → Diamond tiers
+privacy/                 Data retention, consent, export and erasure
+hosts/verification.py    GPU verification checks and re-verification
+core/artifacts.py        Presigned-URL artifact storage (B2/R2)
+core/cli.py              CLI for jobs, hosts, billing, marketplace
+core/ai_assistant.py     Xcel AI: the in-app tool-calling assistant
+tests/                   Backend tests (pytest); frontend tests run with vitest
 ```
 
 ---
@@ -200,25 +201,27 @@ sudo cp xcelsior-*.service /etc/systemd/system/
 sudo systemctl daemon-reload && sudo systemctl enable --now xcelsior-api xcelsior-health
 ```
 
-See `.env.example` for all 50+ configuration variables.
+See `.env.example` for every configuration variable.
 
 ---
 
 ## Testing
 
 ```bash
-# Backend (1400+ tests)
-uv run pytest tests/ -v                 # full suite
-uv run pytest tests/ -v --cov=.         # with coverage
+# Backend
+./run-tests.sh quick                    # fast unit tests
+./run-tests.sh                          # full suite
 
-# Frontend (17 tests)
-cd frontend && npm test                 # vitest
+# Frontend
+cd api/frontend && npm test             # vitest
 
 # Linting
-ruff check . && black --check *.py routes/*.py tests/
+.venv/bin/ruff check . && .venv/bin/black --check <files you changed>
 ```
 
-CI runs automatically on push to `main` and on PRs — see [CI](.github/workflows/ci.yml) and [Frontend CI](.github/workflows/frontend.yml).
+Hosted GitHub Actions does not run on this repository, so run the gates
+yourself before calling a change done; [AGENTS.md](AGENTS.md) ("Before you say
+it works") lists every one.
 
 ---
 
