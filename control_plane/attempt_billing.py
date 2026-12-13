@@ -31,25 +31,28 @@ def billable_end_sql(attempt: str = "a") -> str:
         ELSE {a}.ended_at END)::float8"""
 
 
-def billable_attempt_seconds(pause_windows: Any, started: float, ended: float) -> float:
-    """Seconds an attempt bills between ``started`` and ``ended``, pauses taken out.
+def billable_attempt_seconds(
+    pause_windows: Any, started: float, ended: float, suspend_windows: Any = None
+) -> float:
+    """Seconds an attempt bills between ``started`` and ``ended``, pauses and suspends taken out.
 
     The one authority for that number: the meter (``settle_attempt_meter``),
     periodic billing and the spending limit (``_gpu_attempt_owed``) and the live
     estimate on the instance response all read it, because provider settlement
     refuses a job whose charges and meter differ by a single micro.
 
-    ``pause_windows`` is the attempt's own ``job_attempts.pause_windows``, which
-    only the control plane writes, from its own clock
-    (``automatic_resume.record_pause_windows``). Each window is clamped to
+    ``pause_windows`` is the attempt's own ``job_attempts.pause_windows`` and
+    ``suspend_windows`` its ``job_attempts.suspend_windows``, both written only
+    by the control plane from its own clock (``automatic_resume.record_pause_windows``
+    and :func:`record_suspend_windows`). Each window is clamped to
     ``[started, ended]``, an open window ends at ``ended``, and overlapping
-    windows are merged first so no second is taken out twice. With no pauses
+    windows are merged first so no second is taken out twice. With no windows
     this is exactly ``ended - started``. Never below zero.
     """
     from control_plane.automatic_resume import stored_pause_windows
 
     elapsed = ended - started
-    windows = stored_pause_windows(pause_windows)
+    windows = stored_pause_windows(pause_windows) + stored_pause_windows(suspend_windows)
     if not windows:
         return elapsed if elapsed > 0 else 0.0
     spans = sorted(
@@ -72,6 +75,33 @@ def billable_attempt_seconds(pause_windows: Any, started: float, ended: float) -
         paused += merged_end - merged_start
     billable = elapsed - paused
     return billable if billable > 0 else 0.0
+
+
+def record_suspend_windows(stored: Any, suspended: bool, now: float) -> list[list[float | None]]:
+    """The attempt's resource-abuse suspend windows after a report, timed by the control plane.
+
+    The definitive billing rules (What can go wrong, Decided December 13): a
+    resource-abuse suspend is the same family as a host failure, so billing
+    covers the seconds before the suspend and never the suspended gap. A window
+    opens at ``now`` (the control plane's clock) when a report first shows the
+    container suspended, and closes at ``now`` when one first shows it is not.
+    The host's own ``suspended_at`` and ``resumed_at`` are never used: a
+    backdated window would reach into seconds a wallet slice already charged,
+    and billing refuses an attempt that owes less than it paid. A run that is
+    resumed bills again from the resume; one terminated while suspended bills
+    nothing after the suspend, because an open window ends where the attempt
+    does. After ``MAX_PAUSE_WINDOWS`` windows a further suspend is billed.
+    """
+    from control_plane.automatic_resume import MAX_PAUSE_WINDOWS, stored_pause_windows
+
+    windows = stored_pause_windows(stored)
+    open_now = bool(windows) and windows[-1][1] is None
+    if suspended and not open_now and len(windows) < MAX_PAUSE_WINDOWS:
+        windows.append([now, None])
+    elif open_now and not suspended:
+        opened = windows[-1][0] or now  # a start is always set; the "or" is for the checker
+        windows[-1] = [opened, max(now, opened)]
+    return windows
 
 
 def sync_serverless_meter(conn, meter_id: str, *, ended: float | None = None) -> dict | None:

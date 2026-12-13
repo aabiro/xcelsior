@@ -17,6 +17,7 @@ import uuid
 import pytest
 
 from billing import get_billing_engine
+from service_tier_pricing import usage_charge_micros
 from control_plane.db import run_transaction
 from control_plane.leases import expire_stale_leases
 from db import _get_pg_pool
@@ -66,8 +67,9 @@ def test_a_lost_gpu_attempt_meter_and_final_slice_stop_at_lease_expiry():
                 (job_id,),
             ).fetchone()
         assert completed == pytest.approx(expiry, abs=1e-6), "the meter closes at lease expiry"
-        # 0.001 CAD/s for the ~1800 s the lease covered, not the 3600 s to the sweep.
-        assert meter_cost == pytest.approx(round((expiry - started) * 0.001, 4) * 1e6)
+        # 0.001 CAD/s for the ~1800 s the lease covered, not the 3600 s to the sweep,
+        # rounded once to the micro.
+        assert meter_cost == usage_charge_micros(3_600_000, expiry - started)
 
         before = engine.get_wallet(owner)["balance_micros"]
         assert engine.auto_billing_cycle()["errors"] == 0

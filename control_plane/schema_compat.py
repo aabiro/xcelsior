@@ -151,9 +151,12 @@ from psycopg import Connection
 # 202 replaces the single-entry wallet rows with the double-entry ledger
 # (`ledger_transactions`, `ledger_postings`, `payment_notices`) and splits the
 # wallet balance into credit kinds. Every money writer and reader uses them, so
-# a database at 201 fails the first deposit or charge with UndefinedTable. The
-# floor is 202 because it is the newest of these.
-REQUIRED_MIN_REVISION = "202"
+# a database at 201 fails the first deposit or charge with UndefinedTable.
+# 203 adds `job_attempts.suspend_windows` and `billing_cycles.attempt_id`, which
+# every GPU slice and meter settlement reads and writes. A database at 202
+# raises UndefinedColumn on the first slice. The floor is 203 because it is the
+# newest of these.
+REQUIRED_MIN_REVISION = "203"
 REQUIRED_MAX_REVISION: str | None = None
 
 

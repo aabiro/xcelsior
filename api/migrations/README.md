@@ -98,7 +98,15 @@ since spent on other content. The companion anticipated this and instructs
 the implementer to inspect the real head and renumber (§14, §22.10). This
 table is that renumbering, recorded once so no future work guesses.
 
-**Repository head: `202_double_entry_ledger.py`.**
+**Repository head: `203_suspend_windows_and_billing_cycle_attempts.py`.**
+
+203 adds `job_attempts.suspend_windows`, the seconds a resource-abuse suspend
+kept the attempt's container paused, timed by the control plane, which the
+meter and the wallet slices take out as they take out Automatic Resume pauses.
+It adds `billing_cycles.attempt_id`, so what an attempt has paid is the sum of
+its own GPU rows, and gives each existing GPU row the attempt that was running
+when its period started. It follows 202 and runs in the same billing-stopped
+deploy. Runtime floor 203.
 
 202 replaces `wallet_transactions` with a double-entry ledger
 (`ledger_transactions`, `ledger_postings`) and moves disputes, card refunds and
@@ -107,8 +115,10 @@ PayPal reversals, which moved no money, to `payment_notices`. Wallets gain
 `balance_micros` becomes a column generated from their sum. The ledger tables
 refuse UPDATE, DELETE and TRUNCATE, and every transaction must balance at
 commit. `billing/double_entry.py` is the only writer and holds the rules. The
-upgrade replays every old row under those rules in one transaction, refuses to
-run if any wallet's balance differs from its replay, then drops
+upgrade replays every old row under those rules in one transaction, writes off
+as unfunded credit the shortfall of any charge the old wallet let go below zero,
+refuses to run if any wallet's balance differs from its replay less those
+write-offs, then drops
 `wallet_transactions`. Run it with billing stopped. It follows 201. Runtime
 floor 202: every money writer and reader uses the new tables.
 

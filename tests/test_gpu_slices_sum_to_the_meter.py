@@ -14,6 +14,8 @@ from __future__ import annotations
 
 import uuid
 
+import pytest
+
 from billing import get_billing_engine
 from db import _get_pg_pool
 from tests.fixtures.native_runtime import running_instance
@@ -75,8 +77,10 @@ def test_jittered_periodic_slices_and_the_final_slice_equal_the_meter():
         assert cycles == (11, metered)
 
 
-def test_a_slice_is_never_negative_after_earlier_rounding():
-    """Slices rounded under the old rule may have overpaid; the next is clamped at zero."""
+def test_a_slice_after_an_overpaid_one_is_refused_not_clamped():
+    """An attempt that owes less than it paid is an error billing reports, not a zero charge."""
+    from billing import BillingInvariantError
+
     owner = f"slice-clamp-{uuid.uuid4().hex[:10]}"
     engine = get_billing_engine()
     engine.deposit(owner, 100)
@@ -92,6 +96,6 @@ def test_a_slice_is_never_negative_after_earlier_rounding():
                 (job_id,),
             )
         before = engine.get_wallet(owner)["balance_micros"]
-        result = engine.bill_running_period(job_id, period_end=started + 300.2)
-        assert result["billed"] is False
+        with pytest.raises(BillingInvariantError):
+            engine.bill_running_period(job_id, period_end=started + 300.2)
         assert engine.get_wallet(owner)["balance_micros"] == before

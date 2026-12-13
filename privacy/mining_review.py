@@ -30,6 +30,7 @@ from db import DatabaseOps, get_engine
 log = logging.getLogger("xcelsior.mining")
 
 RUNGS = ("flag", "throttle", "suspend", "terminate")
+SUSPEND = "suspend"
 DECISIONS = ("clear", "terminate")
 REASON = "mining_detected"
 PRIOR = 0.05
@@ -92,6 +93,39 @@ def _emit(job_id: str, owner: str, host_id: str, record: dict) -> None:
         )
     except Exception as exc:
         log.warning("mining alert not sent for %s: %s", job_id, exc)
+
+
+def _record_suspend_window(conn, job_id: str, *, suspended: bool) -> None:
+    """Open or close the running attempt's suspend window, from the control plane's clock.
+
+    A resource-abuse suspend is never billed (``record_suspend_windows``). The
+    job lock, then the billing period lock, as an attempt report takes them;
+    the clock is read only once both are held, so no billing pass can have
+    charged past the moment a window opens.
+    """
+    from psycopg.types.json import Jsonb
+
+    from control_plane.attempt_billing import record_suspend_windows
+    from control_plane.billing_effects import serialize_native_period
+
+    conn.execute("SELECT job_id FROM jobs WHERE job_id=%s FOR UPDATE", (job_id,)).fetchone()
+    serialize_native_period(conn, job_id)
+    row = conn.execute(
+        """SELECT a.attempt_id, a.suspend_windows FROM jobs j
+             JOIN job_attempts a ON a.attempt_id=j.active_attempt_id
+            WHERE j.job_id=%s AND a.status='running' FOR UPDATE OF a""",
+        (job_id,),
+    ).fetchone()
+    if row is None:
+        return  # no running attempt: nothing is billing
+    attempt_id = row["attempt_id"] if isinstance(row, dict) else row[0]
+    stored = row["suspend_windows"] if isinstance(row, dict) else row[1]
+    windows = record_suspend_windows(stored, suspended, time.time())
+    if windows != (stored or []):
+        conn.execute(
+            "UPDATE job_attempts SET suspend_windows=%s WHERE attempt_id=%s",
+            (Jsonb(windows), attempt_id),
+        )
 
 
 def record_episode(
@@ -173,6 +207,8 @@ def record_episode(
                     backend=backend,
                 )
         DatabaseOps.upsert_state(conn, ns, record, backend=backend)
+        if backend == "postgres" and SUSPEND in (rung, previous_rung):
+            _record_suspend_window(conn, job_id, suspended=rung == SUSPEND and not closed)
     if rung and rung != previous_rung:
         _emit(job_id, owner, host_id, record)
     return {

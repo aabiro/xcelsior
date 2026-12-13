@@ -27,6 +27,16 @@ log = logging.getLogger("xcelsior")
 PERIODIC_BILLING_INTERVAL_SEC = 300
 
 
+class BillingInvariantError(RuntimeError):
+    """An attempt owes less than it has already paid.
+
+    Owed only grows with billable seconds, so this means the charges or the
+    windows that take seconds out were changed behind billing's back. Billing
+    refuses the slice and says so rather than clamping to zero, which would
+    hide an overcharge.
+    """
+
+
 # ── Province-Aware GST/HST Rates ─────────────────────────────────────
 # From REPORT_FEATURE_FINAL.md: "Canadian GST/HST rules for digital-economy
 # distribution platform operators can impose collection obligations."
@@ -325,6 +335,7 @@ def settle_attempt_meter(conn, attempt_id: str, meter_id: str) -> UsageMeter | N
                       a.status AS attempt_status,
                       {billable_end_sql("a")} AS attempt_ended,
                       a.pause_windows AS attempt_pause_windows,
+                      a.suspend_windows AS attempt_suspend_windows,
                       EXTRACT(EPOCH FROM clock_timestamp())::float8 AS checked_at
                  FROM usage_meters m
                  JOIN job_attempts a ON a.attempt_id::text = m.attempt_id
@@ -373,17 +384,26 @@ def settle_attempt_meter(conn, attempt_id: str, meter_id: str) -> UsageMeter | N
         serverless = sync_serverless_meter(conn, meter_id, ended=ended)
         if serverless is not None:
             return _usage_meter_from_row(serverless)
-        # Automatic Resume pauses are not billed. The wallet slices take out the
-        # same seconds (_gpu_attempt_owed), or settlement would refuse the job.
-        duration = billable_attempt_seconds(row.get("attempt_pause_windows"), started, ended)
+        # Automatic Resume pauses and resource-abuse suspends are not billed.
+        # The wallet slices take out the same seconds (_gpu_attempt_owed), or
+        # settlement would refuse the job.
+        duration = billable_attempt_seconds(
+            row.get("attempt_pause_windows"),
+            started,
+            ended,
+            row.get("attempt_suspend_windows"),
+        )
         gpu_count = int((row.get("pricing_snapshot") or {}).get("num_gpus") or 1)
-        cost = round(duration / 3600 * rate * (1 - discount), 4)
-        if row.get("pricing_snapshot"):
-            from service_tier_pricing import validate_tier_snapshot, usage_charge_micros
+        from service_tier_pricing import validate_tier_snapshot, usage_charge_micros
 
-            cost = micros_to_cad(
-                usage_charge_micros(validate_tier_snapshot(row["pricing_snapshot"]), duration)
-            )
+        # One rounding for every run: the hourly rate in micros times the
+        # billable seconds, rounded once to the micro, as the slices charge.
+        hourly_micros = (
+            validate_tier_snapshot(row["pricing_snapshot"])
+            if row.get("pricing_snapshot")
+            else cad_to_micros(rate * (1 - discount))
+        )
+        cost = micros_to_cad(usage_charge_micros(hourly_micros, duration))
         updated = cur.execute(
             """UPDATE usage_meters SET completed_at=%s, duration_sec=%s,
                       gpu_seconds=%s, total_cost_micros=%s
@@ -583,14 +603,14 @@ class BillingEngine:
         # captured rate. Host location never changes the compute amount.
         spot_discount = 0.0
 
-        duration_hr = duration / 3600
-        cost = round(duration_hr * base_rate, 4)
-        if job.get("service_tier_quote"):
-            from service_tier_pricing import validate_tier_snapshot, usage_charge_micros
+        from service_tier_pricing import validate_tier_snapshot, usage_charge_micros
 
-            cost = micros_to_cad(
-                usage_charge_micros(validate_tier_snapshot(job["service_tier_quote"]), duration)
-            )
+        hourly_micros = (
+            validate_tier_snapshot(job["service_tier_quote"])
+            if job.get("service_tier_quote")
+            else cad_to_micros(base_rate)
+        )
+        cost = micros_to_cad(usage_charge_micros(hourly_micros, duration))
 
         attempt_id = resolve_meter_attempt_id(job)
 
@@ -3537,6 +3557,58 @@ class BillingEngine:
 
     # ── Auto-Billing Cycle (Running Instances) ────────────────────────
 
+    def _gpu_attempt_terms(self, conn, job_row: dict) -> tuple[str | None, dict, Any, Any]:
+        """``(attempt_id, pricing_snapshot, pause_windows, suspend_windows)`` of the attempt billed.
+
+        The attempt is the job's terminal attempt when one is named, else its
+        active one: the same attempt ``pinned_period_rate`` qualified.
+        """
+        row = (
+            conn.execute(
+                """SELECT a.attempt_id::text AS attempt_id,
+                      a.placement_explanation->'billing_snapshot'->'service_tier_quote' AS pricing_snapshot,
+                      a.pause_windows AS pause_windows, a.suspend_windows AS suspend_windows
+                 FROM jobs j JOIN job_attempts a ON a.job_id=j.job_id
+                   AND a.attempt_id=COALESCE(%s::uuid,j.active_attempt_id)
+                WHERE j.job_id=%s AND a.host_id=%s""",
+                (
+                    job_row.get("_terminal_attempt_id"),
+                    job_row["job_id"],
+                    job_row.get("host_id") or "",
+                ),
+            ).fetchone()
+            or {}
+        )
+        return (
+            row.get("attempt_id"),
+            row.get("pricing_snapshot") or {},
+            row.get("pause_windows"),
+            row.get("suspend_windows"),
+        )
+
+    @staticmethod
+    def _gpu_owed_micros(
+        pricing_snapshot: dict, rate_per_hour: float, billed_seconds: float
+    ) -> tuple[int, int]:
+        """``(owed_micros, hourly_micros)`` for ``billed_seconds`` of one attempt.
+
+        Bill the attempt cumulatively: a slice is what the attempt owes from
+        its start, rounded once to the micro, less what it has already paid.
+        Rounding every slice separately drifted from the meter, which rounds the
+        whole duration once, and provider settlement refuses any job whose
+        charges differ from its meter by a single micro. It also means an
+        earlier unpaid shortfall is owed again by the next slice. A tier run and
+        any other run round the same way (``usage_charge_micros``).
+        """
+        from service_tier_pricing import validate_tier_snapshot, usage_charge_micros
+
+        hourly_micros = (
+            validate_tier_snapshot(pricing_snapshot)
+            if pricing_snapshot
+            else cad_to_micros(rate_per_hour)
+        )
+        return int(usage_charge_micros(hourly_micros, billed_seconds)), int(hourly_micros)
+
     def _gpu_attempt_owed(
         self,
         conn,
@@ -3550,36 +3622,17 @@ class BillingEngine:
         Returns ``(pricing_snapshot, owed_micros, hourly_micros)``. The one
         authority for the amount, shared by periodic billing and the spending
         limit, so a limit is judged in exactly the money the bill will charge.
+        Automatic Resume pauses and resource-abuse suspends are taken out
+        exactly as the meter takes them.
         """
-        from service_tier_pricing import validate_tier_snapshot, usage_charge_micros
         from control_plane.attempt_billing import billable_attempt_seconds
 
-        snapshot_row = conn.execute(
-            """SELECT a.placement_explanation->'billing_snapshot'->'service_tier_quote' AS pricing_snapshot,
-                      a.pause_windows AS pause_windows
-                 FROM jobs j JOIN job_attempts a ON a.job_id=j.job_id
-                   AND a.attempt_id=COALESCE(%s::uuid,j.active_attempt_id)
-                WHERE j.job_id=%s AND a.host_id=%s""",
-            (job_row.get("_terminal_attempt_id"), job_row["job_id"], job_row.get("host_id") or ""),
-        ).fetchone()
-        pricing_snapshot = (snapshot_row or {}).get("pricing_snapshot") or {}
-        hourly_micros = validate_tier_snapshot(pricing_snapshot) if pricing_snapshot else None
-        # Bill the attempt cumulatively: a slice is what the attempt owes from
-        # its start through period_end, rounded once, less what it has already
-        # paid. Rounding every slice separately drifted from the meter, which
-        # rounds the whole duration once, and provider settlement refuses any
-        # job whose charges differ from its meter by a single micro. It also
-        # means an earlier unpaid shortfall is owed again by the next slice.
-        # Automatic Resume pauses are taken out exactly as the meter takes them.
-        billed_seconds = billable_attempt_seconds(
-            (snapshot_row or {}).get("pause_windows"), attempt_started, period_end
+        _attempt, pricing_snapshot, pauses, suspends = self._gpu_attempt_terms(conn, job_row)
+        billed_seconds = billable_attempt_seconds(pauses, attempt_started, period_end, suspends)
+        owed_micros, hourly_micros = self._gpu_owed_micros(
+            pricing_snapshot, rate_per_hour, billed_seconds
         )
-        if hourly_micros is not None:
-            owed_micros = usage_charge_micros(hourly_micros, billed_seconds)
-        else:
-            owed_micros = cad_to_micros(round((billed_seconds / 3600) * rate_per_hour, 4))
-            hourly_micros = cad_to_micros(rate_per_hour)
-        return pricing_snapshot, int(owed_micros), int(hourly_micros)
+        return pricing_snapshot, owed_micros, hourly_micros
 
     def _bill_gpu_period(
         self,
@@ -3625,20 +3678,34 @@ class BillingEngine:
         duration_sec = period_end - period_start
         if duration_sec <= 0 or duration_sec < min_seconds:
             return None
+        from control_plane.attempt_billing import billable_attempt_seconds
 
-        pricing_snapshot, owed_micros, _hourly = self._gpu_attempt_owed(
-            conn, job_row, rate_per_hour, attempt_started, period_end
+        attempt_id, pricing_snapshot, pauses, suspends = self._gpu_attempt_terms(conn, job_row)
+        if not attempt_id:
+            raise ValueError("wallet billing requires the attempt it charges")
+
+        def billable(start: float, end: float) -> float:
+            return billable_attempt_seconds(pauses, start, end, suspends)
+
+        owed_micros, _hourly = self._gpu_owed_micros(
+            pricing_snapshot, rate_per_hour, billable(attempt_started, period_end)
         )
         paid_micros = int(
             conn.execute(
                 """SELECT COALESCE(SUM(amount_micros),0)::bigint AS paid FROM billing_cycles
-                    WHERE job_id=%s AND resource_type='gpu' AND status='charged'
-                      AND period_end>%s AND period_start<%s""",
-                (job_id, attempt_started, period_end),
+                    WHERE attempt_id=%s::uuid AND resource_type='gpu' AND status='charged'""",
+                (str(attempt_id),),
             ).fetchone()["paid"]
         )
-        amount_micros = max(0, owed_micros - paid_micros)
+        if owed_micros < paid_micros:
+            raise BillingInvariantError(
+                f"attempt {attempt_id} of job {job_id} owes {owed_micros} micros through "
+                f"{period_end:.3f} but has paid {paid_micros}"
+            )
+        amount_micros = owed_micros - paid_micros
         amount_cad = micros_to_cad(amount_micros)
+        # Seconds this period bills: wall time less pauses and suspends.
+        billable_sec = billable(period_start, period_end)
         if amount_micros <= 0:
             if not job_row.get("_terminal_attempt_id"):
                 return None
@@ -3650,7 +3717,7 @@ class BillingEngine:
                 customer_id,
                 amount_cad,
                 job_id=job_id,
-                description=f"{description_prefix}: {gpu_model} ({duration_sec/60:.1f}min)",
+                description=f"{description_prefix}: {gpu_model} ({billable_sec/60:.1f}min)",
                 conn=conn,
                 collect_partial=True,
             )
@@ -3659,7 +3726,6 @@ class BillingEngine:
         collected = int(charge_result.get("collected_micros") or 0)
         if charge_result.get("charged"):
             rows = [("charged", period_start, period_end, amount_micros)]
-            paid_seconds = duration_sec
         elif 0 < collected < amount_micros:
             # The balance paid for the start of the period. The rest is an
             # unpaid shortfall: the stop keys on it, and because the paid
@@ -3669,28 +3735,29 @@ class BillingEngine:
                 ("charged", period_start, split, collected),
                 ("failed", split, period_end, amount_micros - collected),
             ]
-            paid_seconds = split - period_start
         else:
             rows = [("failed", period_start, period_end, amount_micros)]
-            paid_seconds = 0.0
+        paid_seconds = sum(billable(s, e) for status, s, e, _m in rows if status == "charged")
 
         cycle_id = ""
         for status, row_start, row_end, row_micros in rows:
             cycle_id = f"BC-{int(now)}-{os.urandom(8).hex()}"
             conn.execute(
                 """INSERT INTO billing_cycles
-                   (cycle_id, job_id, customer_id, host_id, resource_type, period_start,
-                    period_end, duration_seconds, rate_per_hour, gpu_model, tier,
+                   (cycle_id, job_id, attempt_id, customer_id, host_id, resource_type,
+                    period_start, period_end, duration_seconds, rate_per_hour, gpu_model, tier,
                     amount_micros, status, pricing_mode, created_at, pricing_snapshot)
-                   VALUES (%s, %s, %s, %s, 'gpu', %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+                   VALUES (%s, %s, %s::uuid, %s, %s, 'gpu', %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                           %s, %s)""",
                 (
                     cycle_id,
                     job_id,
+                    str(attempt_id),
                     customer_id,
                     host_id,
                     row_start,
                     row_end,
-                    row_end - row_start,
+                    billable(row_start, row_end),
                     rate_per_hour,
                     gpu_model,
                     tier,
@@ -3930,9 +3997,11 @@ class BillingEngine:
                      AND a.started_at IS NOT NULL""",
             ).fetchall()
 
-        # A container the resource-abuse response has paused is not computing:
-        # it is not billed while suspended, and after a resume the clock
-        # restarts at the resume (CVP-01 §3, suspend rung).
+        # A container the resource-abuse response has paused is not computing,
+        # so it is not billed while suspended. The suspended gap is kept out of
+        # every later slice and the meter by the attempt's suspend windows,
+        # which the control plane times (record_suspend_windows); this skip
+        # only saves a pass that would owe nothing.
         paused_episodes: dict = {}
         try:
             from db import DatabaseOps
@@ -3969,9 +4038,6 @@ class BillingEngine:
                     ).fetchone()
 
                     period_start = last["period_end"] if last else float(job["started_at"])
-                    resumed_at = episode.get("resumed_at")
-                    if isinstance(resumed_at, (int, float)) and resumed_at > float(period_start):
-                        period_start = float(resumed_at)
                     period_end = now
 
                     result = self._bill_gpu_period(
