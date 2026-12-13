@@ -98,10 +98,34 @@ def test_rows_sharing_a_timestamp_are_ordered_by_their_balance_chain_not_refused
     assert verdict["rows_sharing_a_timestamp"] == 2
 
 
+def test_a_wallet_the_old_rows_took_below_zero_converts_with_its_shortfall_written_off(
+    old_tables,
+):
+    script = _script()
+    customer = f"dry-{uuid.uuid4().hex[:8]}"
+    _insert(
+        old_tables,
+        customer,
+        [
+            ("TX-8-a", "credit", 1_000_000, 8.0, 1_000_000, "admin"),
+            ("TX-8-b", "charge", -1_250_000, 9.0, -250_000, ""),
+            ("TX-8-c", "charge", -100_000, 10.0, -350_000, ""),
+        ],
+        -350_000,
+    )
+    verdict = script.check(old_tables, script._load_migration())
+    assert verdict["convertible"] is True, verdict
+    assert verdict["write_offs"] == 2
+    assert verdict["written_off_micros"] == 350_000
+    assert verdict["customers_written_off"] == 1
+    assert verdict["wallets_below_zero"] == 1
+
+
 @pytest.mark.parametrize(
     "rows, balance, reason",
     [
-        ([("TX-1-a", "charge", -1, 1.0, None, "")], 0, "overdraws"),
+        # An overdraw the wallet does not show: written off, the sums still differ.
+        ([("TX-1-a", "charge", -1, 1.0, None, "")], 0, "differ from their replayed rows"),
         ([("TX-1-a", "mystery", 5, 1.0, 5, "")], 5, "unknown type"),
         ([("TX-1-a", "deposit", 5, 1.0, 5, "stripe:evt_x")], 6, "differ from their replayed rows"),
     ],

@@ -339,11 +339,51 @@ def test_the_conversion_posts_old_rows_as_the_ledger_would_post_them(customer):
     assert tuple(balances[customer][a] for a in double_entry.SPEND_ORDER) == _kinds(customer)[:3]
 
 
-def test_the_conversion_refuses_a_charge_the_history_cannot_cover():
+def test_a_charge_the_history_cannot_cover_is_preceded_by_a_labelled_write_off_of_the_shortfall():
+    """The old wallet let a charge go below zero; no unpaid usage survives the conversion."""
     migration = _migration()
-    rows = [_row("c", "deposit", DOLLAR, at=1), _row("c", "charge", -DOLLAR - 1, at=2)]
-    with pytest.raises(migration.ConversionRefused):
-        migration.replay(rows)
+    rows = [
+        _row("c", "deposit", DOLLAR, at=1, key="stripe:evt_paid"),
+        _row("c", "charge", -DOLLAR - 7, at=2),
+        _row("c", "credit", 5, at=3, key="admin-credit:c:1"),
+        _row("c", "charge", -9, at=4),
+    ]
+    transactions, _notices, balances = migration.check_conversion(rows, {"c": -11})
+    assert [tx["tx_type"] for tx in transactions] == [
+        "deposit",
+        "credit",
+        "charge",
+        "credit",
+        "credit",
+        "charge",
+    ]
+    write_offs = [tx for tx in transactions if tx["tx_id"].endswith("-write-off")]
+    assert [tx["postings"] for tx in write_offs] == [
+        {"customer_unfunded": 7, "unfunded_grants": -7},
+        {"customer_unfunded": 4, "unfunded_grants": -4},
+    ]
+    assert all(tx["description"] == migration.WRITE_OFF_DESCRIPTION for tx in write_offs)
+    assert [tx["idempotency_key"] for tx in write_offs] == [
+        "conversion-write-off:TX-2-charge",
+        "conversion-write-off:TX-4-charge",
+    ]
+    # Paid money pays first and is never written off; the wallet ends at zero.
+    assert transactions[2]["postings"] == {
+        "customer_paid": -DOLLAR,
+        "customer_unfunded": -7,
+        "usage_revenue": DOLLAR + 7,
+    }
+    assert migration.written_off(transactions) == {"c": 11}
+    assert balances["c"] == {"customer_paid": 0, "customer_platform": 0, "customer_unfunded": 0}
+    assert all(tx["balance_after_micros"] >= 0 for tx in transactions)
+
+
+def test_a_write_off_the_wallet_does_not_show_is_refused():
+    """Only a wallet the rows really took below zero may be written off."""
+    migration = _migration()
+    rows = [_row("c", "charge", -5, at=1)]
+    with pytest.raises(migration.ConversionRefused, match="differ"):
+        migration.check_conversion(rows, {"c": 0})
 
 
 def test_the_conversion_skips_rows_that_moved_nothing_and_moves_notices_out_of_the_ledger():

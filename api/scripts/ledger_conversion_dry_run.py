@@ -2,10 +2,11 @@
 """Say, before the deploy, whether migration 202 will convert this database's wallet rows.
 
 Migration 202 replays every ``wallet_transactions`` row into the double-entry
-ledger and refuses, changing nothing, if any charge overdraws the replayed
-balance, a row has an unknown type, a payment notice has no recorded amount, a
-customer has rows but no wallet, or any wallet's balance differs from its
-replay. The hourly wallet reconciler checks only that each balance equals its
+ledger and refuses, changing nothing, if a row has an unknown type, a payment
+notice has no recorded amount, a customer has rows but no wallet, or any
+wallet's balance differs from its replay less its write-offs. A charge the old
+wallet let overdraw is converted with a write-off of the shortfall; this
+reports how many and how much, by customer count only. The hourly wallet reconciler checks only that each balance equals its
 rows' sum, so a database it calls clean can still be refused here. Run this
 first; it runs the migration's own ``check_conversion`` on one consistent,
 read-only snapshot and writes nothing.
@@ -35,7 +36,7 @@ MIGRATION = PROJECT / "migrations" / "versions" / "202_double_entry_ledger.py"
 
 
 def _load_migration():
-    spec = importlib.util.spec_from_file_location("migration_200_dry_run", MIGRATION)
+    spec = importlib.util.spec_from_file_location("migration_202_dry_run", MIGRATION)
     if spec is None or spec.loader is None:
         raise RuntimeError(f"cannot load {MIGRATION}")
     module = importlib.util.module_from_spec(spec)
@@ -75,6 +76,7 @@ def check(conn, migration) -> dict:
         transactions, notices, _balances = migration.check_conversion(rows, wallets)
     except migration.ConversionRefused as refused:
         return {"convertible": False, "reason": str(refused), **summary}
+    write_offs = migration.written_off(transactions)
     by_kind: Counter[str] = Counter()
     for tx in transactions:
         for account, micros in tx["postings"].items():
@@ -85,6 +87,14 @@ def check(conn, migration) -> dict:
         "ledger_transactions": len(transactions),
         "payment_notices": len(notices),
         "credit_by_kind_micros": dict(sorted(by_kind.items())),
+        "write_offs": sum(
+            1
+            for tx in transactions
+            if tx["idempotency_key"].startswith(migration.WRITE_OFF_KEY_PREFIX)
+        ),
+        "written_off_micros": sum(write_offs.values()),
+        "customers_written_off": len(write_offs),
+        "wallets_below_zero": sum(1 for micros in wallets.values() if micros < 0),
         **summary,
     }
 

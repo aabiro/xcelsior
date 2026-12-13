@@ -51,20 +51,28 @@ against a database before the deploy:
   before this revision, so none is posted); any other deposit is unfunded;
 * a credit under a ``free-credits-`` (welcome) or ``sla:`` key is platform
   credit; any other credit (admin, test-mode top-up) is unfunded;
-* a charge spends paid, then platform, then unfunded credit;
+* a charge spends paid, then platform, then unfunded credit. The old wallet let
+  a charge take the balance below zero; the rules allow no unpaid usage, so a
+  charge the replayed balance cannot cover is preceded by a write-off: a credit
+  of exactly the shortfall, as unfunded credit against ``unfunded_grants``,
+  under a ``conversion-write-off:<charge tx_id>`` key and labelled as such. No
+  paid money is touched, and a wallet that was below zero converts at the
+  balance its later rows leave;
 * a refund goes back to the kinds that job's charges spent, last-spent first.
   A refund larger than its job's charges, or with no job, could not be written
   after this revision; the part with no charge behind it is posted as platform
   credit against ``usage_refunds``, which is what it was: credit Xcelsior gave.
 
 ``balance_after_micros`` is recomputed from the replay. The migration refuses
-to run, and changes nothing, if any charge overdraws the replayed balance, if a
-customer has rows but no wallet, or if any wallet's balance differs from its
-replay. Then ``billing_history_dispositions.credit_tx_id`` is pointed at
+to run, and changes nothing, if a customer has rows but no wallet, or if any
+wallet's balance differs from its replay less its write-offs. Then
+``billing_history_dispositions.credit_tx_id`` is pointed at
 ``ledger_transactions`` and ``wallet_transactions`` is dropped.
 
 Downgrade rebuilds ``wallet_transactions`` from the ledger and the notices,
-makes ``balance_micros`` an ordinary column again, and drops the rest.
+makes ``balance_micros`` an ordinary column again, and drops the rest. A
+write-off comes back as the credit row it is, so a wallet that was below zero
+stays at its converted balance.
 """
 
 from __future__ import annotations
@@ -361,6 +369,22 @@ _FUNDING = {
     "customer_unfunded": "unfunded_grants",
 }
 
+#: The idempotency-key prefix and description of a conversion write-off.
+WRITE_OFF_KEY_PREFIX = "conversion-write-off:"
+WRITE_OFF_DESCRIPTION = (
+    "Written off at the ledger conversion: usage this wallet could not cover "
+    "(the rules allow no unpaid usage)"
+)
+
+
+def written_off(transactions: list[dict]) -> dict[str, int]:
+    """Each customer's total conversion write-off, in micros."""
+    totals: dict[str, int] = defaultdict(int)
+    for tx in transactions:
+        if tx["idempotency_key"].startswith(WRITE_OFF_KEY_PREFIX):
+            totals[tx["customer_id"]] += tx["amount_micros"]
+    return dict(totals)
+
 
 def _moves_money(row) -> bool:
     return row["tx_type"] in TX_TYPES and int(row["amount_micros"] or 0) != 0
@@ -387,8 +411,8 @@ def history_order(rows) -> list[dict]:
     the next row is the one whose balance before it (``balance_after_micros``
     minus its amount) is the balance the previous row left. Ordering such ties
     by ``tx_id``, which is random, could replay a charge before the deposit
-    that paid for it and refuse a history that never overdrew. Rows the chain
-    cannot place keep ``tx_id`` order.
+    that paid for it and write off a shortfall that never happened. Rows the
+    chain cannot place keep ``tx_id`` order.
     """
     by_customer: dict[str, list[dict]] = defaultdict(list)
     for row in rows:
@@ -424,8 +448,10 @@ def replay(rows) -> tuple[list[dict], list[dict], dict[str, dict[str, int]]]:
 
     ``rows`` are dicts with the ``wallet_transactions`` columns, in any order.
     Returns the transactions (each with its ``postings``), the notices, and each
-    customer's final balance by account. Raises :class:`ConversionRefused` on a
-    charge the replayed balance cannot cover or a notice with no amount.
+    customer's final balance by account. A charge the replayed balance cannot
+    cover is preceded by a write-off of exactly the shortfall (:func:`written_off`).
+    Raises :class:`ConversionRefused` on a notice with no amount, an unknown row
+    type, or a row whose sign contradicts its type.
     """
     ordered = history_order(rows)
     balances: dict[str, dict[str, int]] = defaultdict(lambda: dict.fromkeys(SPEND_ORDER, 0))
@@ -471,6 +497,27 @@ def replay(rows) -> tuple[list[dict], list[dict], dict[str, dict[str, int]]]:
         elif tx_type == "charge":
             if amount > 0:
                 raise ConversionRefused(f"charge {row['tx_id']} adds money")
+            short = -amount - sum(balance.values())
+            if short > 0:
+                # The old wallet let this charge take it below zero. The rules
+                # allow no unpaid usage, so the shortfall is written off as free
+                # credit just before the charge, recorded as its own
+                # transaction, and the charge then spends it.
+                balance["customer_unfunded"] += short
+                transactions.append(
+                    {
+                        "tx_id": f"{row['tx_id']}-write-off",
+                        "customer_id": customer,
+                        "tx_type": "credit",
+                        "amount_micros": short,
+                        "balance_after_micros": sum(balance.values()),
+                        "description": WRITE_OFF_DESCRIPTION,
+                        "job_id": "",
+                        "idempotency_key": f"{WRITE_OFF_KEY_PREFIX}{row['tx_id']}",
+                        "created_at": float(row["created_at"] or 0),
+                        "postings": {"customer_unfunded": short, "unfunded_grants": -short},
+                    }
+                )
             remaining = -amount
             for account in SPEND_ORDER:
                 take = min(remaining, balance[account])
@@ -478,11 +525,6 @@ def replay(rows) -> tuple[list[dict], list[dict], dict[str, dict[str, int]]]:
                     postings[account] = -take
                     open_charges[(customer, job)][account] += take
                     remaining -= take
-            if remaining:
-                raise ConversionRefused(
-                    f"charge {row['tx_id']} for {customer} overdraws the replayed balance "
-                    f"by {remaining} micros"
-                )
             postings["usage_revenue"] = -amount
         else:  # refund
             if amount < 0:
@@ -523,8 +565,9 @@ def check_conversion(
 ) -> tuple[list[dict], list[dict], dict[str, dict[str, int]]]:
     """Replay ``rows`` and refuse unless every wallet keeps its balance.
 
-    ``wallet_balances`` is each customer's ``wallets.balance_micros``. Returns
-    what :func:`replay` returns. Raises :class:`ConversionRefused` on anything
+    ``wallet_balances`` is each customer's ``wallets.balance_micros``. Each
+    wallet must equal its replayed balance less what the replay wrote off for
+    it; any other difference is refused. Returns what :func:`replay` returns. Raises :class:`ConversionRefused` on anything
     the migration would refuse, so the dry-run script and the migration refuse
     the same histories.
     """
@@ -535,10 +578,11 @@ def check_conversion(
             f"{len(without_wallet)} customers have wallet rows but no wallet, "
             f"first {without_wallet[:5]}"
         )
+    write_offs = written_off(transactions)
     mismatched = sorted(
         customer
         for customer, micros in wallet_balances.items()
-        if micros != sum(balances.get(customer, {}).values())
+        if micros + write_offs.get(customer, 0) != sum(balances.get(customer, {}).values())
     )
     if mismatched:
         raise ConversionRefused(
