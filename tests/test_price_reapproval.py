@@ -48,8 +48,6 @@ def scratch():
             conn.execute("DELETE FROM action_plans WHERE plan_id=%s", (pid,))
         for cid in made["customers"]:
             conn.execute("DELETE FROM wallet_holds WHERE customer_id=%s", (cid,))
-            conn.execute("DELETE FROM wallet_transactions WHERE customer_id=%s", (cid,))
-            conn.execute("DELETE FROM wallets WHERE customer_id=%s", (cid,))
         conn.commit()
 
 

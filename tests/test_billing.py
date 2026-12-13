@@ -21,6 +21,7 @@ from billing import (
     UsageMeter,
     get_tax_rate_for_province,
 )
+from tests._ledger import charge, fund, unique_customer
 
 
 def _engine() -> BillingEngine:
@@ -163,20 +164,30 @@ class TestWallets:
         # Zero balance → hard stop / suspend (no free-ride grace charges).
         assert result.get("action") in ("hard_stop", "account_suspended")
 
-    def test_reset_wallet_testing_state_clears_balance_and_history(self):
+    def test_a_wallet_keeps_its_history_and_the_engine_offers_no_way_to_wipe_it(self):
+        """A wallet's history is its ledger, which is append-only.
+
+        This once proved a testing helper could zero a wallet and delete its
+        history. Migration 202 removed that helper with the old wallet rows: a
+        balance is the sum of its postings, and a mistake is corrected by a new
+        transaction. So the engine has no method that resets a wallet, and both
+        deposits stay in the history the customer sees.
+        """
         eng = _engine()
-        cid = _unique_cust("cust-reset")
+        cid = _unique_cust("cust-history")
         eng.deposit(cid, 10.0, idempotency_key=f"free-credits-{cid}")
         eng.deposit(cid, 5.0, description="Manual top-up")
-        reset = eng.reset_wallet_testing_state(cid)
         wallet = eng.get_wallet(cid)
 
-        assert reset["promo_available"] is True
-        assert reset["cleared_transactions"] == 2
-        assert wallet["balance_cad"] == pytest.approx(0.0, abs=0.01)
-        assert wallet["total_deposited_cad"] == pytest.approx(0.0, abs=0.01)
-        assert wallet["status"] == "active"
-        assert eng.get_wallet_history(cid) == []
+        assert wallet["balance_cad"] == pytest.approx(15.0, abs=0.01)
+        assert wallet["total_deposited_cad"] == pytest.approx(15.0, abs=0.01)
+        history = eng.get_wallet_history(cid)
+        assert sorted(h["amount_micros"] for h in history) == [5_000_000, 10_000_000]
+        assert not [
+            name
+            for name in dir(eng)
+            if not name.startswith("__") and "reset" in name.lower() and "wallet" in name.lower()
+        ]
 
 
 # ── Metering ─────────────────────────────────────────────────────────
@@ -262,12 +273,25 @@ class TestRefunds:
         # Unique per run: a job is refunded at most once, and the database
         # outlives the test process.
         job_id = f"j-ref-hw-{uuid.uuid4().hex[:8]}"
-        job = {"job_id": job_id, "started_at": now - 60, "completed_at": now, "owner": "u1"}
+        owner = unique_customer("u-ref-hw")
+        job = {"job_id": job_id, "started_at": now - 60, "completed_at": now, "owner": owner}
         host = {"host_id": "h1", "gpu_model": "A100", "cost_per_hour": 1.0}
         eng.meter_job(job, host)
+        # A refund returns what the job was charged, so charge it first.
+        with eng._conn() as conn:
+            cost = int(
+                conn.execute(
+                    "SELECT SUM(total_cost_micros) AS c FROM usage_meters WHERE job_id = %s",
+                    (job_id,),
+                ).fetchone()["c"]
+            )
+            fund(conn, owner, cost, kind="paid")
+            charge(conn, owner, cost, job_id=job_id)
         result = eng.process_refund(job_id, exit_code=-1, failure_reason="hardware failure")
+        assert cost > 0
         assert result["refund"] is True
         assert result["refund_percentage"] == 1.0
+        assert eng.get_wallet(owner)["paid_credit_micros"] == cost
 
     def test_user_oom_no_refund(self):
         eng = _engine()

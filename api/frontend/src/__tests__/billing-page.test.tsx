@@ -19,7 +19,6 @@ const apiMocks = vi.hoisted(() => ({
   deletePaymentMethod: vi.fn(),
   checkCryptoEnabled: vi.fn(),
   checkLightningEnabled: vi.fn(),
-  resetWalletTestingState: vi.fn(),
   checkFreeCreditsStatus: vi.fn(),
   claimFreeCredits: vi.fn(),
   // Charges the bank stopped pending verification. The page loads these on
@@ -162,12 +161,6 @@ vi.setConfig({ testTimeout: 15_000 });
     apiMocks.checkCryptoEnabled.mockResolvedValue({ ok: true, enabled: false });
     apiMocks.checkLightningEnabled.mockResolvedValue({ ok: true, enabled: false });
     apiMocks.checkFreeCreditsStatus.mockResolvedValue({ ok: true, claimed: false });
-    apiMocks.resetWalletTestingState.mockResolvedValue({
-      ok: true,
-      wallet: { customer_id: "cust-1", balance_cad: 0, currency: "CAD" },
-      cleared_transactions: 2,
-      promo_available: true,
-    });
     apiMocks.claimFreeCredits.mockResolvedValue({
       ok: true,
       amount_cad: 5,
@@ -258,11 +251,14 @@ describe("BillingPage free credits flow", () => {
     expect(screen.queryByText(/1970/)).toBeNull();
   });
 
-  it("hides the reset control for non-admin users", async () => {
+  it("offers no way to reset a wallet, even to an admin, because the ledger is append-only", async () => {
+    authMocks.useAuth.mockReturnValue({
+      user: { user_id: "user-1", customer_id: "cust-1", is_admin: true },
+    });
     render(<BillingPage />);
 
     await screen.findByText("dash.billing.wallet_credits");
-    expect(screen.queryByRole("button", { name: /dash\.billing\.admin_reset_action/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /reset wallet/i })).not.toBeInTheDocument();
   });
 
   it("renders low-balance banner when wallet.low_balance is set", async () => {
@@ -303,35 +299,6 @@ describe("BillingPage free credits flow", () => {
     expect(screen.getByRole("button", { name: /Top up now/i })).toBeInTheDocument();
     // Hard-stop supersedes low-balance banner
     expect(screen.queryByTestId("wallet-low-balance-banner")).not.toBeInTheDocument();
-  });
-
-  it("lets admins reset wallet testing state and restores the promo banner", async () => {
-    authMocks.useAuth.mockReturnValue({
-      user: { user_id: "user-1", customer_id: "cust-1", is_admin: true },
-    });
-    apiMocks.fetchWallet.mockResolvedValue({
-      ok: true,
-      wallet: { customer_id: "cust-1", balance_cad: 15, currency: "CAD" },
-    });
-    apiMocks.checkFreeCreditsStatus.mockResolvedValue({ ok: true, claimed: true });
-
-    render(<BillingPage />);
-
-    await screen.findByText("dash.billing.wallet_credits");
-    expect(screen.queryByText("dash.billing.free_credits_title")).not.toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: /dash\.billing\.admin_reset_action/i }));
-    await screen.findByText("dash.billing.admin_reset_confirm_title");
-
-    fireEvent.click(screen.getByRole("button", { name: /dash\.billing\.admin_reset_confirm_action/i }));
-
-    await waitFor(() => {
-      expect(apiMocks.resetWalletTestingState).toHaveBeenCalledWith("cust-1");
-    });
-    await screen.findByText("dash.billing.free_credits_title");
-    await waitFor(() => {
-      expect(screen.getAllByText("$0.00").length).toBeGreaterThan(0);
-    });
   });
 
   it("disables bitcoin deposits when the backend reports the service unavailable", async () => {

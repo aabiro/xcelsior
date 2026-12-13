@@ -3,7 +3,7 @@
 The public payout APIs identify a job and a rail; they never supply money.
 Eligibility is reconstructed under a job row lock from:
 
-* ``wallet_transactions.amount_micros`` — exact amount actually charged;
+* ``ledger_transactions.amount_micros`` — exact amount actually charged;
 * ``usage_meters.total_cost_micros`` — terminal usage evidence (for a
   serverless worker, the slices its biller charged; see
   ``control_plane.attempt_billing.sync_serverless_meter``);
@@ -321,7 +321,7 @@ def reconciled_charge(
     charge_rows = conn.execute(
         """
         SELECT customer_id, -SUM(amount_micros)::bigint AS charged_micros
-          FROM wallet_transactions
+          FROM ledger_transactions
          WHERE job_id = %s
            AND tx_type = 'charge'
            AND amount_micros < 0
@@ -497,11 +497,9 @@ def prepare_settlement(
             "The job's charge is under one cent, which no payout rail can pay",
         )
     # Imported here: provider_payouts imports this module.
-    from provider_payouts import charge_cuts, charged_at, refuse_unpayable
+    from provider_payouts import charge_cuts, refuse_unpayable
 
-    refuse_unpayable(
-        conn, customer_id=customer_id, provider_id=provider_id, at=charged_at(conn, job_id)
-    )
+    refuse_unpayable(conn, customer_id=customer_id, provider_id=provider_id, job_id=job_id)
     tax_bps, _description = tax_rate_bps_for_province(str(auth.get("province") or ""))
     if cut_bps is None:
         exact = split_charges(

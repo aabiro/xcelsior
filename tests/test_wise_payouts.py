@@ -25,7 +25,9 @@ from psycopg.rows import dict_row
 
 import wise_payouts as wise
 from provider_settlement import claim_settlements, prepare_settlement
+import double_entry
 from tests._db_helpers import insert_host_row
+from tests._ledger import fund
 
 PROFILE = 30000000
 
@@ -219,14 +221,14 @@ def _make_job(provider_id: str, suffix: str, source_micros: int) -> str:
                 customer_id,
             ),
         )
-        conn.execute(
-            """
-            INSERT INTO wallet_transactions (
-                tx_id, customer_id, tx_type, amount_micros,
-                balance_after_micros, description, job_id, created_at)
-            VALUES (%s, %s, 'charge', %s, 0, 'wise test charge', %s, %s)
-            """,
-            (f"tx-wise-{suffix}", customer_id, -source_micros, job_id, now - 1),
+        fund(conn, customer_id, source_micros, kind="paid", now=now - 2)
+        double_entry.post_charge(
+            conn,
+            customer_id,
+            source_micros,
+            description="wise test charge",
+            job_id=job_id,
+            now=now - 1,
         )
         conn.execute(
             """
@@ -286,7 +288,6 @@ def provider():
         conn.execute("DELETE FROM wise_payouts WHERE provider_id = %s", (provider_id,))
         conn.execute("DELETE FROM provider_wise_recipients WHERE provider_id = %s", (provider_id,))
         conn.execute("DELETE FROM usage_meters WHERE meter_id LIKE %s", (f"meter-wise-{tag}-%",))
-        conn.execute("DELETE FROM wallet_transactions WHERE tx_id LIKE %s", (f"tx-wise-{tag}-%",))
         conn.execute("DELETE FROM jobs WHERE job_id LIKE %s", (f"job-wise-{tag}-%",))
         conn.execute("DELETE FROM hosts WHERE host_id LIKE %s", (f"host-wise-{tag}-%",))
         conn.execute("DELETE FROM provider_accounts WHERE provider_id = %s", (provider_id,))

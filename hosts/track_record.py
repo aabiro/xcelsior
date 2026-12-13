@@ -184,14 +184,13 @@ def renter_kind(cur: Any, renter: str, owner: Owner, cache: dict) -> str:
 def _counted_job_ids(cur: Any, job_ids: list[str], owner: Owner, cache: dict) -> dict[str, str]:
     """The renter's id for each job a renter paid for; excluded jobs are absent.
 
-    A renter who spent only credit given with no payment behind it (the old $10
-    welcome bonus, seeds) is left out: ``provider_payouts._funded`` at the job's
-    last charge, the same test that writes ``not_revenue:free_credit``. The
-    charge is read under the job's owner, the only customer settlement accepts
-    for a job (``provider_settlement.reconciled_charge``), which also lets the
-    wallet's customer index find it.
+    A job spent only from unfunded credit (admin, demo and test grants) is left
+    out: the same ledger test that writes ``not_revenue:free_credit``
+    (``provider_payouts._funding``). The charge is read under the job's owner,
+    the only customer settlement accepts for a job
+    (``provider_settlement.reconciled_charge``).
     """
-    from provider_payouts import _funded
+    from provider_payouts import _funding
 
     if not job_ids:
         return {}
@@ -206,17 +205,6 @@ def _counted_job_ids(cur: Any, job_ids: list[str], owner: Owner, cache: dict) ->
         (job_ids,),
     )
     rows = [dict(r) for r in cur.fetchall()]
-    renters = sorted({str(r["renter"]) for r in rows if r["renter"]})
-    cur.execute(
-        """
-        SELECT job_id, MAX(created_at) AS at
-          FROM wallet_transactions
-         WHERE customer_id = ANY(%s) AND tx_type = 'charge' AND job_id = ANY(%s)
-         GROUP BY job_id
-        """,
-        (renters, job_ids),
-    )
-    charged = {str(r["job_id"]): r["at"] for r in cur.fetchall()}
     counted: dict[str, str] = {}
     for row in rows:
         job_id = str(row["job_id"])
@@ -227,10 +215,8 @@ def _counted_job_ids(cur: Any, job_ids: list[str], owner: Owner, cache: dict) ->
         payer = str(row.get("renter") or "")
         kind = renter_kind(cur, payer, owner, cache)
         renter = ""
-        if kind == "customer":
-            at = _epoch(charged.get(job_id))
-            if at is None or _funded(cur, payer, at):
-                renter = payer
+        if kind == "customer" and _funding(cur.connection, payer, job_id) != "unfunded":
+            renter = payer
         cache[job_id] = renter
         if renter:
             counted[job_id] = renter

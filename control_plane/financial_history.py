@@ -4,8 +4,6 @@ from decimal import Decimal, ROUND_HALF_EVEN
 import hashlib
 import json
 import math
-import time
-
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
@@ -81,7 +79,7 @@ def qualify_cluster(conn, job_id, period_start):
             raise ValueError("rounded union price differs from the recorded charge")
         transactions = cur.execute(
             """SELECT tx_id,job_id,customer_id,tx_type,amount_micros,balance_after_micros,created_at
-                 FROM wallet_transactions WHERE job_id=%s AND created_at BETWEEN %s AND %s
+                 FROM ledger_transactions WHERE job_id=%s AND created_at BETWEEN %s AND %s
                  ORDER BY created_at,tx_id""",
             (
                 job_id,
@@ -102,7 +100,7 @@ def qualify_cluster(conn, job_id, period_start):
         ):
             raise ValueError("debit cluster contains intervening wallet changes")
         if cur.execute(
-            "SELECT 1 FROM wallet_transactions WHERE job_id=%s AND tx_type IN ('refund','credit') AND tx_id NOT LIKE 'TX-history-%%' LIMIT 1",
+            "SELECT 1 FROM ledger_transactions WHERE job_id=%s AND tx_type IN ('refund','credit') AND tx_id NOT LIKE 'TX-history-%%' LIMIT 1",
             (job_id,),
         ).fetchone():
             raise ValueError("existing historical job credits require separate disposition")
@@ -126,7 +124,9 @@ def qualify_cluster(conn, job_id, period_start):
 
 
 def apply_cluster(conn, plan, *, max_credit_micros):
-    """Caller owns commit; ledger, balance and immutable receipt are all-or-none."""
+    """Caller owns commit; the ledger refund and the immutable receipt are all-or-none."""
+    import double_entry
+
     with conn.cursor(row_factory=dict_row) as cur:
         cur.execute(
             "SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", (plan["disposition_key"],)
@@ -145,15 +145,12 @@ def apply_cluster(conn, plan, *, max_credit_micros):
         ).fetchone()
         if wallet is None:
             raise ValueError("recorded wallet is missing")
-        # Lock the exact evidence rows after the wallet, matching normal debit
-        # order. Any change between preview and application invalidates the plan.
+        # Lock the cycle rows after the wallet, matching normal debit order.
+        # Ledger rows are append-only, so they cannot change and need no lock;
+        # the wallet lock stops any new charge or refund for this owner.
         cur.execute(
             "SELECT cycle_id FROM billing_cycles WHERE cycle_id=ANY(%s) ORDER BY cycle_id FOR UPDATE",
             ([row["cycle_id"] for row in plan["evidence"]["cycles"]],),
-        ).fetchall()
-        cur.execute(
-            "SELECT tx_id FROM wallet_transactions WHERE tx_id=ANY(%s) ORDER BY tx_id FOR UPDATE",
-            ([row["tx_id"] for row in plan["evidence"]["transactions"]],),
         ).fetchall()
         qualified = qualify_cluster(
             conn, plan["evidence"]["job_id"], plan["evidence"]["period_start"]
@@ -164,21 +161,19 @@ def apply_cluster(conn, plan, *, max_credit_micros):
         if not 0 < credit <= max_credit_micros:
             raise ValueError("credit exceeds the explicit adjustment budget")
         ledger = cur.execute(
-            "SELECT COALESCE(sum(amount_micros),0) AS balance FROM wallet_transactions WHERE customer_id=%s",
+            "SELECT COALESCE(sum(amount_micros),0) AS balance FROM ledger_transactions WHERE customer_id=%s",
             (owner,),
         ).fetchone()["balance"]
         if ledger != wallet["balance_micros"]:
-            raise ValueError("wallet does not reconcile with its signed ledger")
+            raise ValueError("wallet does not reconcile with its ledger")
         tx_id = "TX-history-" + evidence_hash(plan["disposition_key"])
-        balance = wallet["balance_micros"] + credit
-        cur.execute(
-            "UPDATE wallets SET balance_micros=%s,total_refunded_micros=COALESCE(total_refunded_micros,0)+%s,updated_at=%s WHERE customer_id=%s",
-            (balance, credit, time.time(), owner),
-        )
-        cur.execute(
-            """INSERT INTO wallet_transactions(tx_id,customer_id,tx_type,amount_micros,balance_after_micros,description,job_id,created_at)
-            VALUES(%s,%s,'refund',%s,%s,'Qualified duplicate historical volume interval',%s,%s)""",
-            (tx_id, owner, credit, balance, plan["evidence"]["job_id"], time.time()),
+        double_entry.post_refund(
+            conn,
+            owner,
+            credit,
+            job_id=plan["evidence"]["job_id"],
+            description="Qualified duplicate historical volume interval",
+            tx_id=tx_id,
         )
         cur.execute(
             """INSERT INTO billing_history_dispositions(disposition_key,tenant_id,job_id,policy_version,disposition,evidence,evidence_sha256,credit_micros,credit_tx_id,created_by)

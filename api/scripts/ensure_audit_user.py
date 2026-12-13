@@ -158,7 +158,7 @@ def provision_db(cfg: dict[str, str], *, write_env: bool) -> dict[str, str]:
         )
         action = "created"
         try:
-            get_billing_engine().deposit(customer_id, 0.0, "Audit account bootstrap")
+            get_billing_engine().get_wallet(customer_id)
         except Exception:
             pass
 

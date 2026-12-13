@@ -214,7 +214,7 @@ def _sql_literals(text: str):
 
     Working from the AST rather than from raw lines is what makes this precise.
     `billing.py` has a local named `amount_cad` — a perfectly live variable —
-    inside functions that also run queries against `wallet_transactions`. Any
+    inside functions that also run queries against the money ledger. Any
     line-window heuristic flags it, and seven such false positives is enough to
     make people delete the test. A column reference lives inside the query
     string or it is not a column reference.
@@ -339,7 +339,7 @@ def test_retired_set_covers_the_known_drops():
     for column, table in (
         ("balance_cad", "wallets"),
         ("total_cost_cad", "usage_meters"),
-        ("amount_cad", "wallet_transactions"),
+        ("amount_cad", "wallet_holds"),
     ):
         assert table in retired.get(column, set()), (
             f"{table}.{column} is no longer in the retired set; 085/087 "

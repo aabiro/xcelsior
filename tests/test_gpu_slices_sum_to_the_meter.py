@@ -35,7 +35,7 @@ def _exact_meter_start(job_id: str) -> float:
 def _charged_and_metered(job_id: str) -> tuple[int, int]:
     with _get_pg_pool().connection() as conn:
         charged = conn.execute(
-            "SELECT COALESCE(-SUM(amount_micros),0) FROM wallet_transactions "
+            "SELECT COALESCE(-SUM(amount_micros),0) FROM ledger_transactions "
             "WHERE job_id=%s AND tx_type='charge'",
             (job_id,),
         ).fetchone()[0]

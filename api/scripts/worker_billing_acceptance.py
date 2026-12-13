@@ -535,7 +535,7 @@ else:
                 )
                 require(
                     conn.execute(
-                        "SELECT count(*) FROM wallet_transactions WHERE job_id=%s", (job_id,)
+                        "SELECT count(*) FROM ledger_transactions WHERE job_id=%s", (job_id,)
                     ).fetchone()
                     == (0,),
                     "meter repair must not create wallet transactions",

@@ -682,6 +682,7 @@ class SLAEngine:
                             f"{record.uptime_pct:.2f}% uptime, {record.credit_pct:g}% credit"
                         ),
                         idempotency_key=f"sla:{host_id}:{month}:{customer_id}",
+                        kind="platform",
                     )
                 except Exception:
                     log.exception("SLA credit failed: host=%s customer=%s", host_id, customer_id)

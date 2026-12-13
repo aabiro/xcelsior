@@ -18,6 +18,7 @@ import slurm_adapter as sa
 from api import app
 from db import pg_connection, pg_transaction
 from routes.problem import PROBLEM_MEDIA_TYPE
+from tests._ledger import fund
 
 client = TestClient(app)
 
@@ -497,12 +498,7 @@ class TestSubmit:
         me = client.get("/api/auth/me", headers=hpc["a"]).json()
         customer = (me.get("user") or me).get("customer_id")
         with pg_transaction() as conn:  # registration made the wallet, empty
-            conn.execute(
-                "INSERT INTO wallets (customer_id, balance_micros, status, created_at, updated_at) "
-                "VALUES (%s, 5000000, 'active', 1794000000, 1794000000) "
-                "ON CONFLICT (customer_id) DO UPDATE SET balance_micros = 5000000",
-                (customer,),
-            )
+            fund(conn, customer, 5_000_000)
         assert _submit(hpc, hpc["a"]).status_code == 202
 
     def test_placement_off_is_unavailable(self, hpc, monkeypatch):

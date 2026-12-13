@@ -49,8 +49,6 @@ def cleanup():
                 pass
         for cid in ids["customers"]:
             conn.execute("DELETE FROM wallet_holds WHERE customer_id=%s", (cid,))
-            conn.execute("DELETE FROM wallet_transactions WHERE customer_id=%s", (cid,))
-            conn.execute("DELETE FROM wallets WHERE customer_id=%s", (cid,))
         for host in ids["hosts"]:
             conn.execute("DELETE FROM hosts WHERE host_id=%s", (host,))
         conn.commit()

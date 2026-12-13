@@ -70,8 +70,7 @@ def owner(monkeypatch):
         conn.execute("DELETE FROM pipeline_stages WHERE tenant_id = %s", (tenant,))
         conn.execute("DELETE FROM action_plans WHERE tenant_id = %s", (tenant,))
         conn.execute("DELETE FROM mcp_client_policies WHERE tenant_id = %s", (tenant,))
-        for table in ("wallet_holds", "wallet_transactions", "wallets"):
-            conn.execute(f"DELETE FROM {table} WHERE customer_id = %s", (tenant,))
+        conn.execute("DELETE FROM wallet_holds WHERE customer_id = %s", (tenant,))
         conn.commit()
 
 

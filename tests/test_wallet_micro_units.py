@@ -7,9 +7,13 @@ than 70.00. Per operation that is negligible; what breaks is that
 is the comparison `DA§8.7`'s finance reconciliation makes, so the drift
 turns a reconciliation report permanently noisy.
 
-Migration 068 makes the minor column authoritative and projects the float
-from it, with a **bidirectional** trigger so a rolling deploy where one
-replica still writes floats does not lose that write.
+Migration 068 made the minor column authoritative, and migration 087 removed
+the float twins. Migration 202 replaced the wallet's own transaction rows with
+a double-entry ledger (`ledger_transactions`, `ledger_postings`) and split the
+balance into three kinds of credit, with `wallets.balance_micros` generated as
+their sum. Money now moves only through `billing/double_entry.py`, so these
+tests move it through `tests/_ledger.py` under a new customer id each run, and
+leave the rows behind because the ledger is append-only.
 """
 
 from __future__ import annotations
@@ -19,44 +23,43 @@ import uuid
 
 import pytest
 
+import double_entry
 from db import pg_transaction
 from money import cad_to_micros, micros_to_cad
+from tests._ledger import charge, fund, open_wallet, unique_customer
 
 WALLET_MINOR_TABLES = {
     "wallets": (
+        "paid_credit_micros",
+        "platform_credit_micros",
+        "unfunded_credit_micros",
         "balance_micros",
         "total_deposited_micros",
         "total_spent_micros",
         "total_refunded_micros",
     ),
-    "wallet_transactions": ("amount_micros", "balance_after_micros"),
+    "ledger_transactions": ("amount_micros", "balance_after_micros"),
+    "ledger_postings": ("amount_micros",),
+    "payment_notices": ("amount_micros",),
     "wallet_holds": ("amount_micros",),
 }
+
+LEDGER_TABLES = ("ledger_transactions", "ledger_postings")
 
 
 @pytest.fixture
 def wallet():
-    created: list[str] = []
+    """An open wallet under a new id, with an optional opening paid balance."""
 
     def _make(balance_micros: int = 0) -> str:
-        customer_id = f"wtest-{uuid.uuid4().hex[:10]}"
+        customer_id = unique_customer("wtest")
         with pg_transaction() as conn:
-            conn.execute(
-                "INSERT INTO wallets (customer_id, balance_micros) VALUES (%s, %s)",
-                (customer_id, balance_micros),
-            )
-        created.append(customer_id)
+            open_wallet(conn, customer_id)
+            if balance_micros:
+                fund(conn, customer_id, balance_micros, kind="paid")
         return customer_id
 
-    yield _make
-
-    if created:
-        with pg_transaction() as conn:
-            conn.execute(
-                "DELETE FROM wallet_transactions WHERE customer_id = ANY(%s)",
-                (created,),
-            )
-            conn.execute("DELETE FROM wallets WHERE customer_id = ANY(%s)", (created,))
+    return _make
 
 
 def _row(customer_id: str):
@@ -93,20 +96,16 @@ def test_micros_to_cad_round_trips():
 
 
 def test_integer_accumulation_does_not_drift(wallet):
-    """The regression, driven against the real column.
+    """The regression, driven through the real ledger.
 
     A float balance incremented 1000 times by $0.07 lands on
-    69.99999999999966. The integer column must land on exactly 7000.
+    69.99999999999966. The integer balance must land on exactly $70.
     """
     customer_id = wallet(0)
 
     with pg_transaction() as conn:
         for _ in range(1000):
-            conn.execute(
-                "UPDATE wallets SET balance_micros = balance_micros + 70000 "
-                "WHERE customer_id = %s",
-                (customer_id,),
-            )
+            fund(conn, customer_id, 70_000, kind="platform")
 
     row = _row(customer_id)
     assert row is not None
@@ -114,29 +113,30 @@ def test_integer_accumulation_does_not_drift(wallet):
 
 
 def test_ledger_sum_equals_stored_balance(wallet):
-    """The equality finance reconciliation depends on (`DA§8.7`)."""
+    """The equality finance reconciliation depends on (`DA§8.7`).
+
+    Two hundred random credits and charges: the ledger rows, the customer
+    postings and the stored balance must all come to the same integer.
+    """
     customer_id = wallet(0)
-    postings = [random.randint(-5000, 5000) for _ in range(200)]
+    postings = [1_000_000] + [random.choice((-1, 1)) * random.randint(1, 5000) for _ in range(199)]
 
     with pg_transaction() as conn:
-        running = 0
         for i, amount in enumerate(postings):
-            running += amount
-            conn.execute(
-                "UPDATE wallets SET balance_micros = balance_micros + %s " "WHERE customer_id = %s",
-                (amount, customer_id),
-            )
-            conn.execute(
-                """INSERT INTO wallet_transactions
-                   (tx_id, customer_id, tx_type, amount_micros,
-                    balance_after_micros, description, created_at, idempotency_key)
-                   VALUES (%s, %s, 'adjust', %s, %s, '', 0, %s)""",
-                (f"tx-{customer_id}-{i}", customer_id, amount, running, f"key-{customer_id}-{i}"),
-            )
+            if amount > 0:
+                fund(conn, customer_id, amount, kind="paid")
+            else:
+                charge(conn, customer_id, -amount, job_id=f"job-{customer_id}-{i}")
 
     with pg_transaction() as conn:
         ledger_sum = conn.execute(
-            "SELECT sum(amount_micros) FROM wallet_transactions WHERE customer_id = %s",
+            "SELECT sum(amount_micros) FROM ledger_transactions WHERE customer_id = %s",
+            (customer_id,),
+        ).fetchone()
+        customer_postings = conn.execute(
+            """SELECT sum(p.amount_micros) FROM ledger_postings p
+                 JOIN ledger_transactions t ON t.tx_id = p.tx_id
+                WHERE t.customer_id = %s AND p.account LIKE 'customer_%%'""",
             (customer_id,),
         ).fetchone()
         stored = conn.execute(
@@ -144,8 +144,8 @@ def test_ledger_sum_equals_stored_balance(wallet):
             (customer_id,),
         ).fetchone()
 
-    assert ledger_sum is not None and stored is not None
-    assert ledger_sum[0] == stored[0] == sum(postings), (
+    assert ledger_sum is not None and customer_postings is not None and stored is not None
+    assert ledger_sum[0] == customer_postings[0] == stored[0] == sum(postings), (
         "the ledger sum and the stored balance disagree; this is exactly "
         "the discrepancy a finance reconciliation would report"
     )
@@ -181,15 +181,24 @@ def test_accumulating_totals_cannot_go_negative(wallet):
             )
 
 
-def test_balance_may_be_negative(wallet):
-    """Overdraft/grace is legitimate; only the totals are monotonic."""
-    customer_id = wallet(0)
+def test_no_kind_of_credit_and_so_no_balance_can_go_negative(wallet):
+    """Overdraft is gone: each kind of credit has a floor of zero.
+
+    The wallet once allowed a negative balance as a grace period. With prepaid
+    credit split by kind, the database refuses a negative kind and the ledger
+    refuses a charge the balance cannot cover, writing nothing.
+    """
     with pg_transaction() as conn:
-        conn.execute(
-            "UPDATE wallets SET balance_micros = -5000000 WHERE customer_id = %s",
-            (customer_id,),
-        )
-    assert _row(customer_id) == (-5_000_000,)
+        checks = {r[0] for r in conn.execute("""SELECT pg_get_constraintdef(oid) FROM pg_constraint
+                    WHERE conrelid = 'wallets'::regclass AND contype = 'c'""").fetchall()}
+    for kind in ("paid", "platform", "unfunded"):
+        assert f"CHECK (({kind}_credit_micros >= 0))" in checks
+
+    customer_id = wallet(1_000_000)
+    with pytest.raises(double_entry.InsufficientBalance):
+        with pg_transaction() as conn:
+            charge(conn, customer_id, 1_000_001, job_id=f"job-{customer_id}")
+    assert _row(customer_id) == (1_000_000,)
 
 
 def test_no_float_money_column_survives_on_wallets():
@@ -203,7 +212,8 @@ def test_no_float_money_column_survives_on_wallets():
     with _get_pg_pool().connection() as conn:
         rows = conn.execute("""SELECT column_name FROM information_schema.columns
                 WHERE table_schema = 'public'
-                  AND table_name IN ('wallets', 'wallet_transactions',
+                  AND table_name IN ('wallets', 'ledger_transactions',
+                                     'ledger_postings', 'payment_notices',
                                      'wallet_holds', 'usage_meters',
                                      'payout_splits')
                   AND column_name LIKE '%_cad'""").fetchall()
@@ -218,6 +228,28 @@ def test_no_projection_trigger_survives():
         rows = conn.execute("""SELECT tg.tgname FROM pg_trigger tg
                  JOIN pg_class cl ON cl.oid = tg.tgrelid
                 WHERE NOT tg.tgisinternal
-                  AND cl.relname IN ('wallets', 'wallet_transactions',
+                  AND cl.relname IN ('wallets', 'payment_notices',
                                      'wallet_holds', 'usage_meters')""").fetchall()
     assert not [r[0] for r in rows], f"projection triggers still present: {rows}"
+
+
+def test_the_ledger_tables_carry_only_their_integrity_triggers():
+    """Each ledger table refuses rewrites and truncation and must balance at commit.
+
+    These are the only triggers on the ledger. None of them computes or copies
+    a money value, so none of them can be a float projection.
+    """
+    from db import _get_pg_pool
+
+    with _get_pg_pool().connection() as conn:
+        rows = conn.execute(
+            """SELECT cl.relname, tg.tgname FROM pg_trigger tg
+                 JOIN pg_class cl ON cl.oid = tg.tgrelid
+                WHERE NOT tg.tgisinternal AND cl.relname = ANY(%s)""",
+            (list(LEDGER_TABLES),),
+        ).fetchall()
+    assert sorted(rows) == sorted(
+        (table, f"{table}_{suffix}")
+        for table in LEDGER_TABLES
+        for suffix in ("append_only", "balanced", "no_truncate")
+    )

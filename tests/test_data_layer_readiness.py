@@ -14,6 +14,7 @@ from psycopg.types.json import Jsonb
 
 from billing import get_billing_engine
 from db import _get_pg_pool
+from tests._ledger import charge
 from tests.fixtures.native_runtime import running_instance
 from tests.test_gpu_billing_writes_its_cycle_row import (
     unclaimed_running_job as running_job,
@@ -341,8 +342,10 @@ def test_insufficient_native_slice_collects_the_balance_then_stops_and_suspends(
     cursor ends at the split. The wallet is suspended whatever was left.
     """
     instance, owner, billing = compute
+    # Spend the deposit down to one cent through the ledger, as earlier work would.
     with _get_pg_pool().connection() as conn:
-        conn.execute("UPDATE wallets SET balance_micros=10000 WHERE customer_id=%s", (owner,))
+        charge(conn, owner, billing.get_wallet(owner)["balance_micros"] - 10000)
+    assert billing.get_wallet(owner)["balance_micros"] == 10000
     billing.auto_billing_cycle()
     with _get_pg_pool().connection() as conn:
         assert conn.execute(

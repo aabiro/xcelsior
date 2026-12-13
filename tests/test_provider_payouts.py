@@ -20,9 +20,11 @@ import psycopg
 import pytest
 from psycopg.rows import dict_row
 
+import double_entry
 import provider_payouts as payouts
 from provider_settlement import SettlementConflict, prepare_settlement
 from tests._db_helpers import insert_host_row
+from tests._ledger import fund, open_wallet
 
 
 def _pool():
@@ -121,7 +123,9 @@ class Seeder:
         """One more charge on the job, with the closed meter that matches it.
 
         ``paid``: the customer first tops up the same amount by card (a
-        Stripe deposit); otherwise the charge spends free credit.
+        Stripe deposit). Otherwise the charge spends the credit the wallet
+        already holds, and whatever it lacks is unfunded credit (an admin or
+        test grant), so the charge spends free credit.
         """
 
         customer_id = customer_id or f"customer-pay-{self.tag}"
@@ -130,15 +134,23 @@ class Seeder:
         n = uuid.uuid4().hex[:8]
         with _pool().connection() as conn:
             if paid:
-                self.deposit(conn, customer_id, micros, f"stripe:evt_test_{self.tag}_{n}", now - 2)
-            conn.execute(
-                """
-                INSERT INTO wallet_transactions (
-                    tx_id, customer_id, tx_type, amount_micros,
-                    balance_after_micros, description, job_id, created_at)
-                VALUES (%s, %s, 'charge', %s, 0, 'payout test charge', %s, %s)
-                """,
-                (f"tx-pay-{self.tag}-{n}", customer_id, -micros, job_id, now - 1),
+                fund(conn, customer_id, micros, kind="paid", now=now - 2)
+            else:
+                open_wallet(conn, customer_id)
+                with conn.cursor(row_factory=dict_row) as cur:
+                    held = cur.execute(
+                        "SELECT balance_micros FROM wallets WHERE customer_id = %s",
+                        (customer_id,),
+                    ).fetchone()["balance_micros"]
+                if micros > held:
+                    fund(conn, customer_id, micros - held, kind="unfunded", now=now - 2)
+            double_entry.post_charge(
+                conn,
+                customer_id,
+                micros,
+                description="payout test charge",
+                job_id=job_id,
+                now=now - 1,
             )
             conn.execute(
                 """
@@ -159,29 +171,6 @@ class Seeder:
                 ),
             )
             conn.commit()
-
-    def deposit(
-        self, conn, customer_id: str, micros: int, key: str, at: float, tx_type: str = "deposit"
-    ) -> None:
-        """Money into a wallet: a deposit (``key`` says whether a payment rail
-        wrote it) or, with ``tx_type="credit"``, credit Xcelsior granted."""
-
-        conn.execute(
-            """
-            INSERT INTO wallet_transactions (
-                tx_id, customer_id, tx_type, amount_micros,
-                balance_after_micros, description, idempotency_key, created_at)
-            VALUES (%s, %s, %s, %s, 0, 'payout test deposit', %s, %s)
-            """,
-            (
-                f"tx-pay-{self.tag}-dep-{uuid.uuid4().hex[:8]}",
-                customer_id,
-                tx_type,
-                micros,
-                key,
-                at,
-            ),
-        )
 
 
 @pytest.fixture
@@ -243,7 +232,6 @@ def provider(monkeypatch):
         )
         conn.execute("DELETE FROM provider_withdrawals WHERE provider_id = %s", (provider_id,))
         conn.execute("DELETE FROM usage_meters WHERE meter_id LIKE %s", (f"meter-pay-{tag}-%",))
-        conn.execute("DELETE FROM wallet_transactions WHERE tx_id LIKE %s", (f"tx-pay-{tag}-%",))
         conn.execute("DELETE FROM job_attempts WHERE job_id LIKE %s", (f"job-pay-{tag}-%",))
         conn.execute("DELETE FROM jobs WHERE job_id LIKE %s", (f"job-pay-{tag}-%",))
         conn.execute("DELETE FROM hosts WHERE host_id = %s", (seeder.host_id,))
@@ -501,69 +489,86 @@ def test_a_provider_renting_their_own_machine_is_held(provider):
     assert "own machine" in reasons[own]
 
 
-def test_credit_given_with_no_payment_behind_it_never_pays_a_host(provider):
-    """The old $10 bonus and seeds are not revenue; credit Xcelsior grants now is covered."""
+def test_only_unfunded_credit_is_kept_from_a_host_and_a_mix_waits_for_an_admin(provider):
+    """Paid and platform credit pay the host; unfunded credit never leaves as cash."""
 
     tag = provider.tag
     now = time.time()
-    legacy = f"customer-legacy-{tag}"
+    unfunded = f"customer-unfunded-{tag}"
     bonus = f"customer-bonus-{tag}"
     sla = f"customer-sla-{tag}"
     goodwill = f"customer-goodwill-{tag}"
     test_mode = f"customer-testmode-{tag}"
+    mixed = f"customer-mixed-{tag}"
     with _pool().connection() as conn:
-        # The old welcome bonus was written as a deposit, with no payment behind it.
-        provider.deposit(conn, legacy, 10_000_000, f"free-credits-{legacy}", now - 5)
-        # Today's: a $5 card top-up, then the $5 bonus as a credit.
-        provider.deposit(conn, bonus, 5_000_000, f"stripe:evt_topup_{tag}", now - 6)
-        provider.deposit(conn, bonus, 5_000_000, f"free-credits-{bonus}", now - 5, "credit")
-        provider.deposit(conn, sla, 2_000_000, f"sla:host-x:2026-11:{sla}", now - 5, "credit")
-        provider.deposit(
-            conn, goodwill, 3_000_000, f"admin-credit:{goodwill}:{tag}", now - 5, "credit"
-        )
-        provider.deposit(conn, test_mode, 5_000_000, f"stripe:evt_test_{tag}", now - 5, "credit")
+        # A seed or demo grant: unfunded credit with nothing behind it.
+        fund(conn, unfunded, 10_000_000, kind="unfunded", now=now - 5)
+        # A $5 card top-up, then the $5 welcome credit Xcelsior pays for.
+        fund(conn, bonus, 5_000_000, kind="paid", now=now - 6)
+        fund(conn, bonus, 5_000_000, kind="platform", now=now - 5)
+        # An SLA credit, also Xcelsior's to pay for.
+        fund(conn, sla, 2_000_000, kind="platform", now=now - 5)
+        # An admin's goodwill grant and a test-mode top-up are unfunded.
+        fund(conn, goodwill, 3_000_000, kind="unfunded", now=now - 5)
+        fund(conn, test_mode, 5_000_000, kind="unfunded", now=now - 5)
+        # $5 by card and $5 of unfunded credit, spent together on one job.
+        fund(conn, mixed, 5_000_000, kind="paid", now=now - 6)
+        fund(conn, mixed, 5_000_000, kind="unfunded", now=now - 5)
         conn.commit()
 
-    free = provider.job(500, customer=legacy, paid=False)
-    covered = {
-        provider.job(1_000, customer=bonus, paid=False),  # $5 paid + $5 bonus
-        provider.job(200, customer=sla, paid=False),
+    free = {
+        provider.job(500, customer=unfunded, paid=False),
         provider.job(300, customer=goodwill, paid=False),
+        provider.job(500, customer=test_mode, paid=False),
     }
-    test_money = provider.job(500, customer=test_mode, paid=False)
+    welcome = provider.job(1_000, customer=bonus, paid=False)  # $5 paid + $5 welcome
+    sla_job = provider.job(200, customer=sla, paid=False)
     paid = provider.job(1_000)
-    assert _accrue(provider) == {"not_revenue": 2, "accrued": 4}
+    both = provider.job(1_000, customer=mixed, paid=False)
+    assert _accrue(provider) == {"not_revenue": 3, "accrued": 3, "held": 1}
     by_job = {r["job_id"]: r for r in _splits(provider.provider_id)}
-    for job in (free, test_money):
+    for job in free:
         assert by_job[job]["settlement_status"] == "superseded"
         assert by_job[job]["settlement_error"] == "not_revenue:free_credit"
-    for job in covered | {paid}:
+    for job in (welcome, sla_job, paid):
         assert by_job[job]["settlement_status"] == "queued"
+    # A job bought with platform credit alone pays the host its full share.
+    assert by_job[sla_job]["source_total_micros"] == 2_000_000
+    assert by_job[sla_job]["provider_share_micros"] == 1_700_000
+    assert by_job[welcome]["provider_share_micros"] == 8_500_000
     # Nothing about free credit waits for an admin: the rule decided it.
-    assert not any(h["job_id"] == free for h in payouts.list_held_earnings(limit=500))
+    held = {h["job_id"] for h in payouts.list_held_earnings(limit=500)}
+    assert not held & free
 
-    # Spending past what was paid and granted is not covered.
+    # Part paid, part unfunded: an admin decides, and nothing is paid until then.
+    assert by_job[both]["settlement_status"] == "manual_review"
+    assert by_job[both]["settlement_error"] == "hold:partly_unfunded"
+    assert both in held
+    balance = payouts.get_balance(provider.provider_id)
+    assert balance["held_micros"] == 8_500_000 and balance["held_jobs"] == 1
+
+    # Spending past what was paid and granted is spending unfunded credit.
     over = provider.job(100, customer=bonus, paid=False)
     assert _accrue(provider) == {"not_revenue": 1}
     assert {r["job_id"]: r for r in _splits(provider.provider_id)}[over][
         "settlement_error"
     ] == "not_revenue:free_credit"
 
-    # Once the legacy renter pays by card, what they spend after that is covered;
-    # the bonus they spent before still counts as spent.
+    # Once the unfunded renter pays by card, what they spend after that is paid
+    # credit, which is spent before what is left of the grant.
     with _pool().connection() as conn:
-        provider.deposit(conn, legacy, 10_000_000, f"stripe:evt_late_{tag}", time.time() - 1.5)
+        fund(conn, unfunded, 10_000_000, kind="paid", now=time.time() - 1.5)
         conn.commit()
-    later = provider.job(500, customer=legacy, paid=False)
+    later = provider.job(500, customer=unfunded, paid=False)
     assert _accrue(provider) == {"accrued": 1}
     assert {r["job_id"]: r for r in _splits(provider.provider_id)}[later][
         "settlement_status"
     ] == "queued"
 
-    # Every payment rail counts as a deposit; a deposit under any other key does not.
+    # Every payment rail makes paid credit; a deposit under any other key does not.
     for key in ("paypal-ORDER1", "btc-deposit:d1", "ln-deposit:l1", "stripe:evt_1"):
-        assert key.startswith(payouts.PAID_DEPOSIT_KEY_PREFIXES)
-    assert not "free-credits-x".startswith(payouts.PAID_DEPOSIT_KEY_PREFIXES)
+        assert double_entry.is_paid_deposit_key(key)
+    assert not double_entry.is_paid_deposit_key("free-credits-x")
 
 
 def test_an_admins_decision_on_a_held_share_says_who_made_it(provider):

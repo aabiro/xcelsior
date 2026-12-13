@@ -98,7 +98,7 @@ def test_insufficient_pending_failed_or_foreign_currency_does_not_qualify(
 def test_card_without_a_payment_and_manual_deposits_do_not_qualify(account):
     engine, cid, _, retrieve = account
     engine.deposit(cid, 100)
-    engine.grant_credit(cid, 10, "Old promotional credit")
+    engine.grant_credit(cid, 10, "Old promotional credit", kind="platform")
     assert not engine.welcome_bonus_eligible(cid)
     retrieve.assert_not_called()
 
@@ -205,11 +205,20 @@ def test_concurrent_claims_award_five_once_as_promotional_credit(account, claim)
     assert wallet["balance_cad"] == 5
     assert wallet["total_deposited_cad"] == 0
     with engine._conn() as conn:
-        row = conn.execute(
-            "SELECT tx_type, amount_micros FROM wallet_transactions WHERE customer_id = %s", (cid,)
-        ).fetchone()
-    assert row["tx_type"] == "credit"
-    assert row["amount_micros"] == 5_000_000
+        rows = conn.execute(
+            """SELECT t.tx_type, p.account, p.amount_micros
+                 FROM ledger_transactions t
+                 JOIN ledger_postings p USING (tx_id)
+                WHERE t.customer_id = %s
+                ORDER BY p.account""",
+            (cid,),
+        ).fetchall()
+    # Xcelsior pays for welcome credit: platform credit, booked against promotions.
+    assert [(r["tx_type"], r["account"], r["amount_micros"]) for r in rows] == [
+        ("credit", "customer_platform", 5_000_000),
+        ("credit", "platform_promotions", -5_000_000),
+    ]
+    assert wallet["platform_credit_micros"] == 5_000_000
 
 
 def test_old_ten_dollar_bonus_is_preserved_and_cannot_be_claimed_again(account, claim):

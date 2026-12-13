@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from control_plane.db_roles import (
+    RUNTIME_APPEND_ONLY_TABLES,
     RUNTIME_READ_ONLY_TABLES,
     RUNTIME_NON_DELETABLE_TABLES,
     SERVICE_ROLES,
@@ -136,6 +137,13 @@ def role_violations(conn, service: str, *, check_session: bool = True) -> list[s
                 )
                 if cur.fetchone()[0]:
                     issues.append(f"{name} can erase durable fences: {schema}.{table}")
+            if table in RUNTIME_APPEND_ONLY_TABLES:
+                cur.execute(
+                    "SELECT has_table_privilege(%s,%s,'UPDATE,DELETE')",
+                    (name, f"{schema}.{table}"),
+                )
+                if cur.fetchone()[0]:
+                    issues.append(f"{name} can rewrite an append-only table: {schema}.{table}")
             if extra:
                 issues.append(f"{name} has non-DML authority on {schema}.{table}")
         cur.execute(

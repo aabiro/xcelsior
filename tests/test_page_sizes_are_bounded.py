@@ -2,7 +2,7 @@
 
 Fifteen handlers took `limit: int = <n>` straight off the query string with no
 ceiling, so `?limit=100000000` was a valid request. Most of these read tables
-that grow without bound — `wallet_transactions`, `job_attempts`,
+that grow without bound — the wallet ledger, `job_attempts`,
 `serverless_token_ledger` — and the value goes into `LIMIT %s` unchanged, so one
 authenticated request could ask the database for every row it has and the API to
 serialise all of them.

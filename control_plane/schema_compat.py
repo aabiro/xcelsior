@@ -148,7 +148,12 @@ from psycopg import Connection
 # 201 adds `job_attempts.pause_windows`, which every Automatic Resume report
 # writes and the meter and wallet slices read. A database at 200 raises
 # UndefinedColumn on every meter settlement.
-REQUIRED_MIN_REVISION = "201"
+# 202 replaces the single-entry wallet rows with the double-entry ledger
+# (`ledger_transactions`, `ledger_postings`, `payment_notices`) and splits the
+# wallet balance into credit kinds. Every money writer and reader uses them, so
+# a database at 201 fails the first deposit or charge with UndefinedTable. The
+# floor is 202 because it is the newest of these.
+REQUIRED_MIN_REVISION = "202"
 REQUIRED_MAX_REVISION: str | None = None
 
 

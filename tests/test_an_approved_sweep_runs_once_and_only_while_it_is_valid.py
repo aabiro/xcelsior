@@ -58,8 +58,6 @@ def tenant():
         conn.execute("DELETE FROM user_images WHERE owner_id = %s", (tag,))
         conn.execute("DELETE FROM action_plans WHERE tenant_id = %s", (tag,))
         conn.execute("DELETE FROM wallet_holds WHERE customer_id = %s", (tag,))
-        conn.execute("DELETE FROM wallet_transactions WHERE customer_id = %s", (tag,))
-        conn.execute("DELETE FROM wallets WHERE customer_id = %s", (tag,))
         conn.commit()
 
 

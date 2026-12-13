@@ -424,7 +424,7 @@ def wallet_movements(real_keys: list[str], since: float, until: float) -> dict[s
                 """SELECT tx_type,
                           to_char(to_timestamp(created_at), 'YYYY-MM-DD') AS day,
                           COALESCE(SUM(amount_micros), 0)::bigint AS micros
-                     FROM wallet_transactions
+                     FROM ledger_transactions
                     WHERE created_at >= %s AND created_at < %s
                       AND tx_type IN ('deposit', 'credit')
                       AND customer_id = ANY(%s)

@@ -13,6 +13,8 @@ import pytest
 
 from billing import BillingEngine
 
+from tests._ledger import charge, fund, unique_customer
+
 try:
     from db import _get_pg_pool
 
@@ -26,24 +28,31 @@ except Exception as _e:  # pragma: no cover
 
 @pytest.fixture
 def wallet():
-    cid = f"react-{uuid.uuid4().hex[:12]}"
+    cid = unique_customer("react")
     engine = BillingEngine()
     engine.get_wallet(cid)
     yield cid, engine
-    if _pool is None:
-        return
-    with _pool.connection() as conn:
-        conn.execute("DELETE FROM wallet_transactions WHERE customer_id = %s", (cid,))
-        conn.execute("DELETE FROM wallets WHERE customer_id = %s", (cid,))
-        conn.commit()
 
 
 def _suspend(cid: str, *, reason: str | None, balance_micros: int = 0) -> None:
+    """Suspend the wallet with ``balance_micros`` in it.
+
+    The balance is generated from the ledger, so the test spends or adds the
+    difference through it rather than writing a number.
+    """
     with _pool.connection() as conn:
+        current = int(
+            conn.execute(
+                "SELECT balance_micros FROM wallets WHERE customer_id = %s", (cid,)
+            ).fetchone()[0]
+        )
+        if current > balance_micros:
+            charge(conn, cid, current - balance_micros, job_id=f"spend-{uuid.uuid4().hex[:8]}")
+        elif current < balance_micros:
+            fund(conn, cid, balance_micros - current, kind="unfunded")
         conn.execute(
-            "UPDATE wallets SET status = 'suspended', suspension_reason = %s, "
-            "balance_micros = %s WHERE customer_id = %s",
-            (reason, balance_micros, cid),
+            "UPDATE wallets SET status = 'suspended', suspension_reason = %s WHERE customer_id = %s",
+            (reason, cid),
         )
         conn.commit()
 
@@ -92,7 +101,7 @@ def test_paypal_lightning_and_bitcoin_deposits_reactivate_a_low_balance_wallet(w
 def test_an_admin_credit_and_an_sla_credit_reactivate_a_low_balance_wallet(wallet):
     cid, engine = wallet
     _suspend(cid, reason="low_balance")
-    engine.grant_credit(cid, 3.0, "Admin credit", idempotency_key=f"admin-{cid}")
+    engine.grant_credit(cid, 3.0, "Admin credit", idempotency_key=f"admin-{cid}", kind="unfunded")
     assert _status(cid) == "active"
 
     _suspend(cid, reason="low_balance", balance_micros=0)
@@ -101,6 +110,7 @@ def test_an_admin_credit_and_an_sla_credit_reactivate_a_low_balance_wallet(walle
         1.5,
         f"SLA credit {cid}",
         idempotency_key=f"sla:host:{cid}",
+        kind="platform",
     )
     assert _status(cid) == "active"
 

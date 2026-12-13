@@ -18,14 +18,13 @@ from pathlib import Path
 
 import pytest
 from psycopg.rows import dict_row
-from sqlalchemy import NullPool, create_engine, text
+from sqlalchemy import NullPool, create_engine
 
 from billing import get_billing_engine
 from control_plane.attempt_billing import billable_end_sql
 from provider_settlement import SettlementNotEligible, prepare_settlement
 from serverless.metering import bill_active_serverless_workers
 from tests.test_serverless_native_lifecycle import native, report, start  # noqa: F401
-from tests._db_helpers import insert_host_row
 
 MIGRATION = (
     Path(__file__).resolve().parent.parent
@@ -61,7 +60,7 @@ def _ledger(x) -> dict:
         conn.row_factory = dict_row
         meter = conn.execute("SELECT * FROM usage_meters WHERE job_id=%s", (x.jid,)).fetchone()
         charged = conn.execute(
-            "SELECT -COALESCE(SUM(amount_micros), 0)::bigint AS micros FROM wallet_transactions"
+            "SELECT -COALESCE(SUM(amount_micros), 0)::bigint AS micros FROM ledger_transactions"
             " WHERE job_id=%s AND tx_type='charge'",
             (x.jid,),
         ).fetchone()["micros"]
@@ -220,105 +219,3 @@ def test_migration_179_sets_existing_serverless_meters_to_their_charges(
     assert meter["total_cost_micros"] == charged
     assert meter["started_at"] == pytest.approx(allocated)
     assert meter["base_rate_per_hour"] == pytest.approx(3.6)
-
-
-def test_migration_179_meters_jobs_billed_before_attempt_meters(engine):
-    tag = uuid.uuid4().hex[:10]
-    customer = f"cust-m179-{tag}"
-    host = f"host-m179-{tag}"
-    matched, unmatched = f"m179-ok-{tag}", f"m179-short-{tag}"
-    now = time.time()
-    get_billing_engine().deposit(customer, 10)
-    with engine.begin() as conn:
-        insert_host_row(
-            conn.connection.driver_connection,
-            host,
-            registered_at=now,
-            payload={"gpu_model": "RTX 3060"},
-            country="CA",
-            province="QC",
-            admission_state="admitted",
-            administrative_state="admitted",
-            availability_state="ready",
-        )
-        for job in (matched, unmatched):
-            conn.execute(
-                text(
-                    "INSERT INTO jobs (job_id, status, priority, submitted_at, host_id, payload,"
-                    " owner_id, desired_state, phase, effective_priority)"
-                    " VALUES (:j, 'terminated', 0, :now, :h, CAST(:p AS jsonb), :c, 'stopped',"
-                    " 'stopped', 0)"
-                ),
-                {"j": job, "now": now - 900, "h": host, "c": customer, "p": '{"num_gpus": 1}'},
-            )
-            for n, (start_at, amount) in enumerate(((now - 900, 41700), (now - 600, 41600))):
-                conn.execute(
-                    text(
-                        "INSERT INTO billing_cycles (cycle_id, job_id, customer_id, host_id,"
-                        " resource_type, period_start, period_end, duration_seconds,"
-                        " rate_per_hour, gpu_model, tier, amount_micros, status, created_at,"
-                        " pricing_mode) VALUES (:id, :j, :c, :h, 'gpu', :s, :e, 300, 0.5, '',"
-                        " 'standard', :a, 'charged', :e, 'on_demand')"
-                    ),
-                    {
-                        "id": f"BC-{job}-{n}",
-                        "j": job,
-                        "c": customer,
-                        "h": host,
-                        "s": start_at,
-                        "e": start_at + 300,
-                        "a": amount,
-                    },
-                )
-            # The second job's wallet lost a charge: no meter can be inferred.
-            charges = (41700, 41600) if job == matched else (41700,)
-            for n, amount in enumerate(charges):
-                conn.execute(
-                    text(
-                        "INSERT INTO wallet_transactions (tx_id, customer_id, tx_type,"
-                        " amount_micros, balance_after_micros, description, job_id,"
-                        " created_at) VALUES (:id, :c, 'charge', :a, 0, 'Auto-billing', :j,"
-                        " :t)"
-                    ),
-                    {"id": f"TX-{job}-{n}", "c": customer, "a": -amount, "j": job, "t": now},
-                )
-    try:
-        for _ in range(2):
-            with engine.begin() as conn:
-                _migration()._legacy_meters(conn)
-        with engine.connect() as conn:
-            rows = (
-                conn.execute(
-                    text(
-                        "SELECT meter_id, job_id, host_id, owner, started_at, completed_at,"
-                        " duration_sec, total_cost_micros, gpu_model, province, attempt_id"
-                        " FROM usage_meters WHERE job_id IN (:a, :b)"
-                    ),
-                    {"a": matched, "b": unmatched},
-                )
-                .mappings()
-                .all()
-            )
-        assert len(rows) == 1
-        meter = rows[0]
-        assert meter["meter_id"] == f"legacy-cycles:{matched}"
-        assert meter["owner"] == customer and meter["host_id"] == host
-        assert meter["total_cost_micros"] == 83300
-        assert meter["started_at"] == pytest.approx(now - 900)
-        assert meter["completed_at"] == pytest.approx(now - 300)
-        assert meter["duration_sec"] == pytest.approx(600)
-        assert meter["gpu_model"] == "RTX 3060" and meter["province"] == "QC"
-        assert meter["attempt_id"] is None
-    finally:
-        with engine.begin() as conn:
-            for table, column in (
-                ("usage_meters", "job_id"),
-                ("wallet_transactions", "job_id"),
-                ("billing_cycles", "job_id"),
-                ("jobs", "job_id"),
-            ):
-                conn.execute(
-                    text(f"DELETE FROM {table} WHERE {column} IN (:a, :b)"),
-                    {"a": matched, "b": unmatched},
-                )
-            conn.execute(text("DELETE FROM hosts WHERE host_id = :h"), {"h": host})

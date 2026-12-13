@@ -19,6 +19,7 @@ import uuid
 
 import pytest
 from tests._db_helpers import insert_host_row
+from tests._ledger import fund
 
 try:
     from db import _get_pg_pool
@@ -42,7 +43,6 @@ def cleanup_ids():
     ids = {
         "jobs": [],
         "hosts": [],
-        "wallets": [],
         "agent_commands_hosts": [],
     }
     yield ids
@@ -59,8 +59,6 @@ def cleanup_ids():
             conn.execute("DELETE FROM agent_commands WHERE host_id=%s", (hid,))
         for hid in ids["hosts"]:
             conn.execute("DELETE FROM hosts WHERE host_id=%s", (hid,))
-        for cid in ids["wallets"]:
-            conn.execute("DELETE FROM wallets WHERE customer_id=%s", (cid,))
         conn.commit()
 
 
@@ -123,20 +121,10 @@ def _mkjob(
 
 
 def _mkwallet(cleanup, customer_id, balance_cad=10.0):
-    now = time.time()
+    """Fund the owner's wallet through the ledger; it outlives the test."""
     with _pool.connection() as conn:
-        conn.execute(
-            """INSERT INTO wallets
-               (customer_id, balance_micros, total_deposited_micros, total_spent_micros,
-                total_refunded_micros, status, created_at, updated_at)
-               VALUES (%s, (%s * 1000000)::bigint, (%s * 1000000)::bigint, 0, 0,
-                       'active', %s, %s)
-               ON CONFLICT (customer_id) DO UPDATE SET
-                   balance_micros=EXCLUDED.balance_micros""",
-            (customer_id, balance_cad, balance_cad, now, now),
-        )
+        fund(conn, customer_id, int(round(balance_cad * 1_000_000)))
         conn.commit()
-    cleanup["wallets"].append(customer_id)
 
 
 def _mk_attempt_history(job_id, host_id, *, active=False):
@@ -280,11 +268,12 @@ def test_billing_stop_args_shape_complete(cleanup_ids, captured_enqueue):
 
 def test_start_fenced_history_requeues_without_start_container(cleanup_ids, captured_enqueue):
     """P5.5 resume: stopped fenced job → queued for new attempt, no start_container."""
-    _mkwallet(cleanup_ids, "v2-start@test")
+    owner = f"v2-start-{uuid.uuid4().hex[:8]}@test"
+    _mkwallet(cleanup_ids, owner)
     _mkhost(cleanup_ids, "h-v2-stopped")
     job_id = _mkjob(
         cleanup_ids,
-        owner="v2-start@test",
+        owner=owner,
         host_id="h-v2-stopped",
         status="stopped",
         container_name="xcl-v2-stopped",
@@ -317,11 +306,12 @@ def test_restart_active_fenced_attempt_enqueues_stop_with_restart_intent(
     cleanup_ids, captured_enqueue
 ):
     """P5.5 restart (running): fenced stop_attempt intent=restart, no legacy enqueue."""
-    _mkwallet(cleanup_ids, "v2-restart@test")
+    owner = f"v2-restart-{uuid.uuid4().hex[:8]}@test"
+    _mkwallet(cleanup_ids, owner)
     _mkhost(cleanup_ids, "h-v2-running")
     job_id = _mkjob(
         cleanup_ids,
-        owner="v2-restart@test",
+        owner=owner,
         host_id="h-v2-running",
         status="running",
         container_name="xcl-v2-running",

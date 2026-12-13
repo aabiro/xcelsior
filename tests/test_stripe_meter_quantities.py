@@ -87,7 +87,7 @@ def test_a_debit_survives_postcommit_interruption_with_exactly_one_meter_event(m
         assert not engine.bill_running_period(job_id, period_end=end)["billed"]
         with _get_pg_pool().connection() as conn:
             rows = conn.execute(
-                "SELECT w.amount_micros, m.value, m.status FROM wallet_transactions w "
+                "SELECT w.amount_micros, m.value, m.status FROM ledger_transactions w "
                 "LEFT JOIN stripe_meter_event_outbox m ON m.idempotency_key=w.tx_id "
                 "AND m.customer_id=w.customer_id AND m.event_name=%s "
                 "WHERE w.job_id=%s AND w.tx_type='charge'",

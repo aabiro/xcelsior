@@ -12,6 +12,7 @@ import os
 import time
 
 from money import cad_to_micros, micros_to_cad, cad_to_minor, minor_to_cad
+import double_entry
 import uuid
 from contextlib import contextmanager, nullcontext
 from dataclasses import asdict, dataclass, field
@@ -1167,33 +1168,22 @@ class BillingEngine:
                      FROM usage_meters WHERE job_id = %s""",
                 (job_id,),
             ).fetchone()
-            charged = conn.execute(
-                """SELECT COALESCE(SUM(-amount_micros), 0) AS charged_micros
-                     FROM wallet_transactions
-                    WHERE job_id = %s AND tx_type = 'charge' AND amount_micros < 0""",
-                (job_id,),
-            ).fetchone()
-            already = conn.execute(
-                """SELECT COALESCE(SUM(amount_micros), 0) AS refunded_micros
-                     FROM wallet_transactions
-                    WHERE job_id = %s AND tx_type = 'refund' AND amount_micros > 0""",
-                (job_id,),
-            ).fetchone()
-
-        if not row or not row["n"]:
-            return {"refund": False, "reason": "No usage record found"}
+            if not row or not row["n"]:
+                return {"refund": False, "reason": "No usage record found"}
+            # A job is the sum of its attempts. A refund returns what the
+            # owner was actually charged for it, net of earlier refunds, and
+            # never more than the meter says the job cost.
+            room_micros = double_entry.refundable_micros(conn, row["owner"], job_id)
+            already_refunded = (
+                conn.execute(
+                    "SELECT 1 FROM ledger_transactions WHERE idempotency_key = %s",
+                    (f"refund:{job_id}",),
+                ).fetchone()
+                is not None
+            )
 
         meter_micros = int(row["total_cost_micros"] or 0)
-        charged_micros = int(charged["charged_micros"] or 0) if charged else 0
-        refunded_micros = int(already["refunded_micros"] or 0) if already else 0
-        # A job is the sum of its attempts. When the wallet was actually
-        # charged, the refund cannot exceed that charge minus what was
-        # already returned. A meter with no charge row still refunds the meter.
-        if charged_micros:
-            room = max(0, charged_micros - refunded_micros)
-            basis_micros = min(meter_micros, room)
-        else:
-            basis_micros = meter_micros
+        basis_micros = min(meter_micros, room_micros)
         cost = micros_to_cad(basis_micros)
 
         # Classify failure type and determine refund
@@ -1222,7 +1212,9 @@ class BillingEngine:
             refund_pct = 0.5
             classification = "unknown"
 
-        refund_amount = round(cost * refund_pct, 4)
+        # In whole micros, rounded down, so a partial refund never exceeds its share.
+        refund_micros = basis_micros * round(refund_pct * 100) // 100
+        refund_amount = micros_to_cad(refund_micros)
 
         result = {
             "job_id": job_id,
@@ -1236,21 +1228,26 @@ class BillingEngine:
             "is_host_fault": classification in ("hardware_error", "gpu_error", "network_error"),
         }
 
-        if refund_amount > 0:
-            # One refund per job. The key is the job, not the classification:
-            # a second call with a different exit code is a second claim on
-            # the same spend, and crediting it would refund money twice.
-            credited = self._credit_wallet(
-                row["owner"],
-                refund_amount,
-                f"Refund for job {job_id} ({classification})",
-                idempotency_key=f"refund:{job_id}",
-            )
-            if credited.get("dedup"):
-                result["refund"] = False
-                result["refund_amount_cad"] = 0.0
-                result["already_refunded"] = True
-                result["reason"] = "This job has already been refunded"
+        # One refund per job. The key is the job, not the classification: a
+        # second call with a different exit code is a second claim on the same
+        # spend, and crediting it would refund money twice. A concurrent call
+        # that wrote the key first is found under the wallet lock.
+        if not already_refunded and refund_micros > 0:
+            try:
+                already_refunded = self.refund_micros(
+                    row["owner"],
+                    refund_micros,
+                    description=f"Refund for job {job_id} ({classification})",
+                    job_id=job_id,
+                    idempotency_key=f"refund:{job_id}",
+                )["dedup"]
+            except double_entry.IdempotencyConflict:
+                already_refunded = True
+        if already_refunded:
+            result["refund"] = False
+            result["refund_amount_cad"] = 0.0
+            result["already_refunded"] = True
+            result["reason"] = "This job has already been refunded"
 
         log.info(
             "REFUND job=%s classification=%s refund=$%.4f CAD (%.0f%%)",
@@ -1286,10 +1283,10 @@ class BillingEngine:
                 now = time.time()
                 connection.execute(
                     """INSERT INTO wallets
-                       (customer_id, balance_micros, total_deposited_micros,
+                       (customer_id, total_deposited_micros,
                         total_spent_micros, total_refunded_micros,
                         grace_until, status, created_at, updated_at)
-                       VALUES (%s, 0, 0, 0, 0, 0, 'active', %s, %s)""",
+                       VALUES (%s, 0, 0, 0, 0, 'active', %s, %s)""",
                     (customer_id, now, now),
                 )
                 row = {
@@ -1974,14 +1971,27 @@ class BillingEngine:
         amount_cad: float,
         description: str = "Credit deposit",
         idempotency_key: str = "",
+        *,
+        tax_micros: int = 0,
     ) -> dict:
         """Deposit credits into a customer wallet.
 
-        If idempotency_key is provided, the deposit is deduplicated:
-        a second call with the same key returns the original result.
+        Under a payment rail's idempotency key the deposit is paid credit, and
+        ``tax_micros`` is the sales tax collected on top of it; any other
+        deposit is unfunded credit (``double_entry.post_deposit``). With a key,
+        a second call returns the original transaction with ``dedup=True``.
         """
         return self._add_to_wallet(
-            customer_id, amount_cad, description, idempotency_key, tx_type="deposit"
+            customer_id,
+            lambda conn, micros: double_entry.post_deposit(
+                conn,
+                customer_id,
+                micros,
+                description=description,
+                idempotency_key=idempotency_key,
+                tax_micros=tax_micros,
+            ),
+            amount_cad,
         )
 
     def grant_credit(
@@ -1990,134 +2000,59 @@ class BillingEngine:
         amount_cad: float,
         description: str,
         idempotency_key: str = "",
+        *,
+        kind: double_entry.GrantKind,
     ) -> dict:
-        """Credit a wallet with no payment behind it — a platform admin's grant.
+        """Credit a wallet with no payment behind it.
 
-        Recorded as ``tx_type='credit'``, never ``'deposit'``: the admin revenue
-        reports sum deposits as cash received, and the FINTRAC 24-hour aggregate
-        sums them toward the LVCTR threshold. A grant is neither, and
-        ``total_deposited_micros`` stays a count of money actually paid in.
+        ``kind`` is ``"platform"`` for credit Xcelsior pays for (welcome, SLA
+        and failure credit), on which hosts earn in full, or ``"unfunded"`` for
+        credit with nothing behind it (admin and test-mode grants), on which
+        hosts earn nothing. Recorded as ``tx_type='credit'``, never
+        ``'deposit'``: nothing was paid in.
         """
         return self._add_to_wallet(
-            customer_id, amount_cad, description, idempotency_key, tx_type="credit"
+            customer_id,
+            lambda conn, micros: double_entry.post_credit(
+                conn,
+                customer_id,
+                micros,
+                kind=kind,
+                description=description,
+                idempotency_key=idempotency_key,
+            ),
+            amount_cad,
         )
 
-    def _add_to_wallet(
-        self,
-        customer_id: str,
-        amount_cad: float,
-        description: str,
-        idempotency_key: str,
-        *,
-        tx_type: str,
-    ) -> dict:
-        self._ensure_wallet_table()
-        paid_in = tx_type == "deposit"
-
-        # Idempotency check
-        if idempotency_key and paid_in:
-            with self._conn() as conn:
-                existing = conn.execute(
-                    "SELECT tx_id, balance_after_micros / 1000000.0 AS balance_after_cad FROM wallet_transactions WHERE idempotency_key = %s",
-                    (idempotency_key,),
-                ).fetchone()
-                if existing:
-                    log.info(
-                        "Idempotent deposit skipped (key=%s, existing tx=%s)",
-                        idempotency_key,
-                        existing["tx_id"],
-                    )
-                    return {
-                        "tx_id": existing["tx_id"],
-                        "balance_cad": existing["balance_after_cad"],
-                        "dedup": True,
-                    }
-
-        wallet = self.get_wallet(customer_id)
-        tx_id = f"TX-{int(time.time())}-{os.urandom(8).hex()}"
-
+    def _add_to_wallet(self, customer_id: str, post, amount_cad: float) -> dict:
+        """Post a deposit or credit and bring a low-balance suspension back."""
+        amount_micros = cad_to_micros(amount_cad)
+        self.get_wallet(customer_id)
         with self._conn() as conn:
-            if not paid_in:
-                # Serialize grant retries with the balance update. Checking in
-                # a separate transaction lets two requests both miss the key.
-                wallet_row = conn.execute(
-                    "SELECT customer_id FROM wallets WHERE customer_id = %s FOR UPDATE",
+            balance_before = int(
+                conn.execute(
+                    "SELECT balance_micros FROM wallets WHERE customer_id = %s FOR UPDATE",
                     (customer_id,),
-                ).fetchone()
-                if not wallet_row:
-                    raise ValueError("Wallet no longer exists")
-                if idempotency_key:
-                    existing = conn.execute(
-                        "SELECT tx_id, customer_id, amount_micros, tx_type, description, "
-                        "balance_after_micros FROM wallet_transactions WHERE idempotency_key = %s",
-                        (idempotency_key,),
-                    ).fetchone()
-                    if existing:
-                        if (
-                            existing["customer_id"] != customer_id
-                            or existing["amount_micros"] != cad_to_micros(amount_cad)
-                            or existing["tx_type"] != tx_type
-                            or existing["description"] != description
-                        ):
-                            raise ValueError(
-                                "This request ID was already used for a different credit grant"
-                            )
-                        return {
-                            "tx_id": existing["tx_id"],
-                            "balance_cad": micros_to_cad(existing["balance_after_micros"]),
-                            "dedup": True,
-                        }
-            # Atomic: increment balance and get new value in one statement
-            row = conn.execute(
-                # Integer minor units: the arithmetic itself must be exact
-                # (companion §4.4 rule 6). 087 dropped the balance_cad column
-                # and the trigger that projected it, so the float for legacy
-                # readers is derived in the RETURNING clause instead — it is a
-                # presentation value and never the accumulator.
-                """UPDATE wallets
-                   SET balance_micros = balance_micros + %s,
-                       total_deposited_micros = total_deposited_micros + %s,
-                       updated_at = %s
-                   WHERE customer_id = %s
-                   RETURNING balance_micros, balance_micros / 1000000.0 AS balance_cad""",
-                (
-                    cad_to_micros(amount_cad),
-                    cad_to_micros(amount_cad) if paid_in else 0,
-                    time.time(),
-                    customer_id,
-                ),
-            ).fetchone()
-            # Read the derived float for the legacy response shape; the
-            # authoritative value is balance_micros.
-            new_balance = (
-                micros_to_cad(row["balance_micros"])
-                if row and row.get("balance_micros") is not None
-                else round(wallet["balance_cad"] + amount_cad, 4)
+                ).fetchone()["balance_micros"]
             )
-            conn.execute(
-                """INSERT INTO wallet_transactions
-                   (tx_id, customer_id, tx_type, amount_micros,
-                    balance_after_micros, description, created_at, idempotency_key)
-                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s)""",
-                (
-                    tx_id,
-                    customer_id,
-                    tx_type,
-                    cad_to_micros(amount_cad),
-                    cad_to_micros(new_balance),
-                    description,
-                    time.time(),
-                    idempotency_key or "",
-                ),
-            )
-            self._reactivate_after_credit(
-                conn, customer_id, balance_before_micros=int(wallet.get("balance_micros") or 0)
-            )
-
+            posted = post(conn, amount_micros)
+            if not posted.dedup:
+                self._reactivate_after_credit(
+                    conn, customer_id, balance_before_micros=balance_before
+                )
         log.info(
-            "%s %s +$%.2f CAD balance=$%.2f", tx_type.upper(), customer_id, amount_cad, new_balance
+            "%s %s +%d micros balance=%d micros%s",
+            posted.tx_type.upper(),
+            customer_id,
+            amount_micros,
+            posted.balance_micros,
+            " (repeat)" if posted.dedup else "",
         )
-        return {"tx_id": tx_id, "balance_cad": new_balance}
+        return {
+            "tx_id": posted.tx_id,
+            "balance_cad": micros_to_cad(posted.balance_micros),
+            "dedup": posted.dedup,
+        }
 
     def low_balance_threshold_cad(self, customer_id: str) -> float:
         """Warn when available balance falls at or below this CAD amount.
@@ -2276,76 +2211,57 @@ class BillingEngine:
                 "action": action,
             }
 
-        tx_id = f"TX-{int(time.time())}-{os.urandom(8).hex()}"
         amount_micros = cad_to_micros(amount_cad)
         now = time.time()
 
-        with self._conn() as conn:
-            # Atomic floor: refuse concurrent races that would go negative.
-            row = conn.execute(
-                """UPDATE wallets
-                   SET balance_micros = balance_micros - %s,
-                       total_spent_micros = total_spent_micros + %s,
-                       grace_until = 0,
-                       updated_at = %s
-                   WHERE customer_id = %s
-                     AND balance_micros >= %s
-                   RETURNING balance_micros, balance_micros / 1000000.0 AS balance_cad""",
-                (amount_micros, amount_micros, now, customer_id, amount_micros),
-            ).fetchone()
-            if not row:
-                # Concurrent winner already debited — re-read actual balance.
-                log.warning(
-                    "WALLET %s hard-stop race ($%.4f needed) job=%s",
+        try:
+            with self._conn() as conn:
+                posted = double_entry.post_charge(
+                    conn,
                     customer_id,
-                    amount_cad,
-                    job_id,
+                    amount_micros,
+                    description=description,
+                    job_id=job_id,
+                    now=now,
                 )
-                fresh = self.get_wallet(customer_id)
-                actual = float(fresh.get("balance_cad") or 0)
-                suspended = (fresh.get("status") or "") == "suspended" or actual <= 0
-                if actual <= 0 and (fresh.get("status") or "") != "suspended":
-                    try:
-                        with self._conn() as conn2:
-                            conn2.execute(
-                                "UPDATE wallets SET status = 'suspended', "
-                                "suspension_reason = COALESCE(suspension_reason, 'low_balance'), "
-                                "updated_at = %s "
-                                "WHERE customer_id = %s AND balance_micros <= 0",
-                                (time.time(), customer_id),
-                            )
-                    except Exception:
-                        pass
-                    suspended = True
-                return {
-                    "charged": False,
-                    "reason": "insufficient_balance",
-                    "balance_cad": actual,
-                    "required_cad": amount_cad,
-                    "action": "account_suspended" if suspended else "hard_stop",
-                    "hard_stop": suspended or actual <= 0,
-                    "low_balance": actual <= self.low_balance_threshold_cad(customer_id),
-                }
-            new_balance = (
-                micros_to_cad(row["balance_micros"])
-                if row.get("balance_micros") is not None
-                else round(balance - amount_cad, 4)
+                conn.execute(
+                    "UPDATE wallets SET grace_until = 0 WHERE customer_id = %s", (customer_id,)
+                )
+        except double_entry.InsufficientBalance:
+            # Concurrent winner already debited — re-read actual balance.
+            log.warning(
+                "WALLET %s hard-stop race ($%.4f needed) job=%s",
+                customer_id,
+                amount_cad,
+                job_id,
             )
-            conn.execute(
-                """INSERT INTO wallet_transactions
-                   (tx_id, customer_id, tx_type, amount_micros,
-                    balance_after_micros, description, job_id, created_at)
-                   VALUES (%s, %s, 'charge', %s, %s, %s, %s, %s)""",
-                (
-                    tx_id,
-                    customer_id,
-                    -cad_to_micros(amount_cad),
-                    cad_to_micros(new_balance),
-                    description,
-                    job_id,
-                    now,
-                ),
-            )
+            fresh = self.get_wallet(customer_id)
+            actual = float(fresh.get("balance_cad") or 0)
+            suspended = (fresh.get("status") or "") == "suspended" or actual <= 0
+            if actual <= 0 and (fresh.get("status") or "") != "suspended":
+                try:
+                    with self._conn() as conn2:
+                        conn2.execute(
+                            "UPDATE wallets SET status = 'suspended', "
+                            "suspension_reason = COALESCE(suspension_reason, 'low_balance'), "
+                            "updated_at = %s "
+                            "WHERE customer_id = %s AND balance_micros <= 0",
+                            (time.time(), customer_id),
+                        )
+                except Exception:
+                    pass
+                suspended = True
+            return {
+                "charged": False,
+                "reason": "insufficient_balance",
+                "balance_cad": actual,
+                "required_cad": amount_cad,
+                "action": "account_suspended" if suspended else "hard_stop",
+                "hard_stop": suspended or actual <= 0,
+                "low_balance": actual <= self.low_balance_threshold_cad(customer_id),
+            }
+        tx_id = posted.tx_id
+        new_balance = micros_to_cad(posted.balance_micros)
 
         log.info(
             "CHARGE %s -$%.4f CAD job=%s balance=$%.4f",
@@ -2430,35 +2346,21 @@ class BillingEngine:
                 now = time.time()
                 if collect_partial and balance > 0:
                     collected = balance
-                    tx_id = f"TX-{int(now)}-{os.urandom(6).hex()}"
-                    conn.execute(
-                        "UPDATE wallets SET balance_micros=0,"
-                        "total_spent_micros=total_spent_micros+%s,grace_until=0,"
-                        "updated_at=%s,status='suspended',"
-                        "suspension_reason=COALESCE(suspension_reason, 'low_balance') "
-                        "WHERE customer_id=%s",
-                        (collected, now, customer_id),
-                    )
-                    conn.execute(
-                        "INSERT INTO wallet_transactions(tx_id,customer_id,tx_type,amount_micros,"
-                        "balance_after_micros,description,job_id,created_at) "
-                        "VALUES(%s,%s,'charge',%s,0,%s,%s,%s)",
-                        (
-                            tx_id,
-                            customer_id,
-                            -collected,
-                            f"{description} (partial: balance exhausted)",
-                            job_id,
-                            now,
-                        ),
-                    )
-                else:
-                    conn.execute(
-                        "UPDATE wallets SET status='suspended',"
-                        "suspension_reason=COALESCE(suspension_reason, 'low_balance'),"
-                        "updated_at=%s WHERE customer_id=%s",
-                        (now, customer_id),
-                    )
+                    tx_id = double_entry.post_charge(
+                        conn,
+                        customer_id,
+                        collected,
+                        description=f"{description} (partial: balance exhausted)",
+                        job_id=job_id,
+                        now=now,
+                    ).tx_id
+                conn.execute(
+                    "UPDATE wallets SET status='suspended',"
+                    "suspension_reason=COALESCE(suspension_reason, 'low_balance'),"
+                    "grace_until=CASE WHEN %s THEN 0 ELSE grace_until END,"
+                    "updated_at=%s WHERE customer_id=%s",
+                    (collected > 0, now, customer_id),
+                )
             if amount_micros > 0:
                 notification_ids = self._record_wallet_alerts(
                     conn,
@@ -2493,19 +2395,15 @@ class BillingEngine:
                 )
             return result
         now = time.time()
-        remaining = balance - amount_micros
-        conn.execute(
-            "UPDATE wallets SET balance_micros=%s,total_spent_micros=total_spent_micros+%s,"
-            "grace_until=0,updated_at=%s,status=CASE WHEN %s=0 THEN 'suspended' ELSE status END "
-            "WHERE customer_id=%s",
-            (remaining, amount_micros, now, remaining, customer_id),
+        posted = double_entry.post_charge(
+            conn, customer_id, amount_micros, description=description, job_id=job_id, now=now
         )
-        tx_id = f"TX-{int(now)}-{os.urandom(6).hex()}"
+        remaining, tx_id = posted.balance_micros, posted.tx_id
         conn.execute(
-            "INSERT INTO wallet_transactions(tx_id,customer_id,tx_type,amount_micros,"
-            "balance_after_micros,description,job_id,created_at) "
-            "VALUES(%s,%s,'charge',%s,%s,%s,%s,%s)",
-            (tx_id, customer_id, -amount_micros, remaining, description, job_id, now),
+            "UPDATE wallets SET grace_until=0,"
+            "status=CASE WHEN %s=0 THEN 'suspended' ELSE status END "
+            "WHERE customer_id=%s",
+            (remaining, customer_id),
         )
         return {
             "charged": True,
@@ -2593,100 +2491,38 @@ class BillingEngine:
             )
         return notices
 
-    def _credit_wallet(
-        self,
-        customer_id: str,
-        amount_cad: float,
-        description: str = "Refund credit",
-        idempotency_key: str = "",
-    ) -> dict:
-        """Internal: credit a wallet (for refunds).
-
-        With an ``idempotency_key``, a repeat credits nothing and returns the
-        original transaction with ``dedup=True``. The check runs under the
-        wallet row lock, so two concurrent calls cannot both miss the key.
-        """
-        credit = self.refund_micros(
-            customer_id,
-            cad_to_micros(amount_cad),
-            description=description,
-            idempotency_key=idempotency_key,
-        )
-        return {
-            "tx_id": credit["tx_id"],
-            "balance_cad": micros_to_cad(credit["balance_micros"]),
-            "dedup": credit["dedup"],
-        }
-
     def refund_micros(
         self,
         customer_id: str,
         amount_micros: int,
         *,
         description: str,
+        job_id: str,
         idempotency_key: str = "",
-        job_id: str = "",
         conn=None,
     ) -> dict:
-        """Credit a refund to a wallet, on the caller's connection when given one.
+        """Return part of a job's charges to the wallet, on the caller's connection if given.
 
-        With an ``idempotency_key``, a repeat credits nothing and returns the
-        original transaction with ``dedup=True``. The check runs under the
-        wallet row lock, so two concurrent calls cannot both miss the key.
+        The refund goes back to the credit kinds the job's charges spent and
+        never exceeds them net of earlier refunds
+        (``double_entry.post_refund``). With an ``idempotency_key``, a repeat
+        credits nothing and returns the original transaction with
+        ``dedup=True``; the check runs under the wallet row lock.
         """
-        if type(amount_micros) is not int or amount_micros < 0:
-            raise ValueError("a refund is a non-negative whole number of micros")
-        self._ensure_wallet_table()
-        tx_id = f"TX-{int(time.time())}-{os.urandom(8).hex()}"
-
-        with nullcontext(conn) if conn is not None else self._conn() as conn:
-            if idempotency_key:
-                conn.execute(
-                    "SELECT customer_id FROM wallets WHERE customer_id = %s FOR UPDATE",
-                    (customer_id,),
-                ).fetchone()
-                existing = conn.execute(
-                    "SELECT tx_id, balance_after_micros FROM wallet_transactions "
-                    "WHERE idempotency_key = %s",
-                    (idempotency_key,),
-                ).fetchone()
-                if existing:
-                    return {
-                        "tx_id": existing["tx_id"],
-                        "balance_micros": int(existing["balance_after_micros"]),
-                        "dedup": True,
-                    }
-            row = conn.execute(
-                """UPDATE wallets
-                   SET balance_micros = balance_micros + %s,
-                       total_refunded_micros = total_refunded_micros + %s,
-                       updated_at = %s
-                   WHERE customer_id = %s
-                   RETURNING balance_micros""",
-                (amount_micros, amount_micros, time.time(), customer_id),
-            ).fetchone()
-            new_balance = (
-                int(row["balance_micros"])
-                if row and row.get("balance_micros") is not None
-                else amount_micros
+        with nullcontext(conn) if conn is not None else self._conn() as connection:
+            posted = double_entry.post_refund(
+                connection,
+                customer_id,
+                amount_micros,
+                job_id=job_id,
+                description=description,
+                idempotency_key=idempotency_key,
             )
-            conn.execute(
-                """INSERT INTO wallet_transactions
-                   (tx_id, customer_id, tx_type, amount_micros,
-                    balance_after_micros, description, created_at, idempotency_key, job_id)
-                   VALUES (%s, %s, 'refund', %s, %s, %s, %s, %s, %s)""",
-                (
-                    tx_id,
-                    customer_id,
-                    amount_micros,
-                    new_balance,
-                    description,
-                    time.time(),
-                    idempotency_key or "",
-                    job_id,
-                ),
-            )
-        return {"tx_id": tx_id, "balance_micros": new_balance, "dedup": False}
+        return {
+            "tx_id": posted.tx_id,
+            "balance_micros": posted.balance_micros,
+            "dedup": posted.dedup,
+        }
 
     def get_wallet_history(
         self,
@@ -2708,14 +2544,14 @@ class BillingEngine:
         with self._conn() as conn:
             if before is None:
                 rows = conn.execute(
-                    """SELECT * FROM wallet_transactions
+                    """SELECT * FROM ledger_transactions
                        WHERE customer_id = %s
                        ORDER BY created_at DESC, tx_id DESC LIMIT %s""",
                     (customer_id, limit),
                 ).fetchall()
             else:
                 rows = conn.execute(
-                    """SELECT * FROM wallet_transactions
+                    """SELECT * FROM ledger_transactions
                        WHERE customer_id = %s AND (created_at, tx_id) < (%s, %s)
                        ORDER BY created_at DESC, tx_id DESC LIMIT %s""",
                     (customer_id, before[0], before[1], limit),
@@ -2727,58 +2563,12 @@ class BillingEngine:
         self._ensure_wallet_table()
         with self._conn() as conn:
             row = conn.execute(
-                "SELECT COUNT(*) AS n FROM wallet_transactions WHERE customer_id = %s",
+                "SELECT COUNT(*) AS n FROM ledger_transactions WHERE customer_id = %s",
                 (customer_id,),
             ).fetchone()
         if row is None:
             return 0
         return int(row["n"] if isinstance(row, dict) else row[0])
-
-    def reset_wallet_testing_state(self, customer_id: str) -> dict:
-        """Reset a wallet to a clean promo-testing state.
-
-        This intentionally clears wallet transactions so any one-time promo
-        idempotency markers, such as the signup credit, can be exercised again.
-        """
-        self._ensure_wallet_table()
-        self.get_wallet(customer_id)
-
-        with self._conn() as conn:
-            cleared = (
-                conn.execute(
-                    "DELETE FROM wallet_transactions WHERE customer_id = %s",
-                    (customer_id,),
-                ).rowcount
-                or 0
-            )
-            conn.execute(
-                """UPDATE wallets
-                   -- Write the integer columns. The _cad pair is a projection
-                   -- maintained by wallets_project_money; every other money
-                   -- path already writes micros, and writing the float here
-                   -- was the last place application code touched one.
-                   SET balance_micros = 0,
-                       total_deposited_micros = 0,
-                       total_spent_micros = 0,
-                       total_refunded_micros = 0,
-                       grace_until = 0,
-                       status = 'active',
-                       updated_at = %s
-                   WHERE customer_id = %s""",
-                (time.time(), customer_id),
-            )
-
-        wallet = self.get_wallet(customer_id)
-        log.info(
-            "WALLET RESET %s cleared_transactions=%s",
-            customer_id,
-            cleared,
-        )
-        return {
-            "wallet": wallet,
-            "cleared_transactions": cleared,
-            "promo_available": True,
-        }
 
     # ── Instance Lifecycle: Stop / Start / Restart / Terminate ───────
 
@@ -4836,10 +4626,14 @@ class BillingEngine:
         window_start = now - 86400
         with self._conn() as conn:
             row = conn.execute(
-                """SELECT COALESCE(SUM(ABS(amount_micros / 1000000.0)), 0) as total_24h
-                   FROM wallet_transactions
-                   WHERE customer_id = %s AND created_at >= %s AND tx_type = 'deposit'""",
-                (customer_id, window_start),
+                # Money received through a payment rail, tax included: the
+                # payments-clearing side of the customer's paid deposits.
+                """SELECT COALESCE(-SUM(p.amount_micros), 0) / 1000000.0 AS total_24h
+                     FROM ledger_transactions t
+                     JOIN ledger_postings p ON p.tx_id = t.tx_id
+                    WHERE t.customer_id = %s AND t.created_at >= %s
+                      AND p.account = %s""",
+                (customer_id, window_start, double_entry.PAYMENTS_CLEARING),
             ).fetchone()
 
         total_24h = float(row["total_24h"]) if row else 0.0
@@ -5218,7 +5012,7 @@ class BillingEngine:
                     continue
                 credited = conn.execute(
                     """SELECT COALESCE(SUM(amount_micros), 0)::bigint AS credited
-                         FROM wallet_transactions
+                         FROM ledger_transactions
                         WHERE job_id = %s AND tx_type = 'refund' AND idempotency_key LIKE %s""",
                     (job_id, f"spend-cap:{job_id}:%"),
                 ).fetchone()

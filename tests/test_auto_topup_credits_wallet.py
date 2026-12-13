@@ -52,7 +52,7 @@ try:
 
     _pool = _get_pg_pool()
     with _pool.connection() as _conn:
-        _conn.execute("SELECT idempotency_key FROM wallet_transactions LIMIT 0")
+        _conn.execute("SELECT idempotency_key FROM ledger_transactions LIMIT 0")
     _PG_AVAILABLE = True
 except Exception:
     _PG_AVAILABLE = False
@@ -70,14 +70,22 @@ def _clean():
         yield
         return
     pool = _get_pg_pool()
-    for _ in range(2):
+
+    def clean() -> None:
+        # Wallets and their ledger rows stay: the ledger is append-only and every
+        # test uses a new customer id. The sweep reads every armed wallet, so a
+        # wallet an earlier test armed is disarmed instead of deleted.
         with pool.connection() as conn:
-            conn.execute("DELETE FROM wallet_transactions WHERE customer_id LIKE 'topup-test-%%'")
-            conn.execute("DELETE FROM wallets WHERE customer_id LIKE 'topup-test-%%'")
+            conn.execute(
+                "UPDATE wallets SET auto_topup_enabled = false"
+                " WHERE customer_id LIKE 'topup-test-%%' AND auto_topup_enabled"
+            )
             conn.execute("DELETE FROM payment_intents WHERE customer_id LIKE 'topup-test-%%'")
             conn.commit()
-        yield
-        return
+
+    clean()
+    yield
+    clean()
 
 
 def _arm_wallet(engine: BillingEngine, customer_id: str) -> None:

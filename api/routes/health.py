@@ -1624,7 +1624,7 @@ def metrics_prometheus():
         with pool2.connection() as conn2:
             conn2.row_factory = _dr2
             dep_row = conn2.execute(
-                "SELECT COUNT(*) as cnt FROM wallet_transactions WHERE description LIKE '%grace%' OR description LIKE '%suspend%'"
+                "SELECT COUNT(*) as cnt FROM ledger_transactions WHERE description LIKE '%grace%' OR description LIKE '%suspend%'"
             ).fetchone()
             dep_cnt = dep_row["cnt"] if dep_row else 0
         lines.extend(

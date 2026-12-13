@@ -83,7 +83,7 @@ def cycles(x):
 def refunds(x):
     with x.pool.connection() as conn:
         return conn.execute(
-            "SELECT amount_micros, job_id FROM wallet_transactions "
+            "SELECT amount_micros, job_id FROM ledger_transactions "
             "WHERE customer_id=%s AND tx_type='refund'",
             (x.owner,),
         ).fetchall()

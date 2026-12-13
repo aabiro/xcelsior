@@ -1375,6 +1375,3 @@ paths:
   /api/admin/users/{email}/toggle-admin:
     post:
       x-fern-ignore: true
-  /api/billing/wallet/{customer_id}/reset-testing:
-    post:
-      x-fern-ignore: true

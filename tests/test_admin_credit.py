@@ -66,11 +66,20 @@ def test_admin_credit_funds_the_wallet_as_a_credit_not_a_deposit(customer):
     be = get_billing_engine()
     with be._conn() as conn:
         row = conn.execute(
-            "SELECT tx_type, description FROM wallet_transactions WHERE tx_id = %s",
+            "SELECT tx_type, description FROM ledger_transactions WHERE tx_id = %s",
             (r.json()["tx_id"],),
         ).fetchone()
+        postings = conn.execute(
+            "SELECT account, amount_micros FROM ledger_postings WHERE tx_id = %s ORDER BY account",
+            (r.json()["tx_id"],),
+        ).fetchall()
     assert row["tx_type"] == "credit"
     assert row["description"] == "Admin credit: Testing the launch flow"
+    # Nothing was paid for it, so it is unfunded credit and a host earns nothing on it.
+    assert [(p["account"], p["amount_micros"]) for p in postings] == [
+        ("customer_unfunded", 25_000_000),
+        ("unfunded_grants", -25_000_000),
+    ]
 
 
 def test_a_customer_cannot_credit_even_their_own_wallet(customer):
@@ -156,7 +165,7 @@ def test_simultaneous_retries_return_the_same_grant(customer):
 
     def grant():
         start.wait(timeout=10)
-        return be.grant_credit(cid, 25, "Admin credit: concurrent retry", key)
+        return be.grant_credit(cid, 25, "Admin credit: concurrent retry", key, kind="unfunded")
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         futures = [pool.submit(grant) for _ in range(2)]

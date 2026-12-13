@@ -108,7 +108,7 @@ I would ship this version. The original budget is defensible but optimizes for c
 | All of `routes/admin.py` (26) | Cross-tenant; outside MCP trust boundary |
 | Webhooks (`paypal/webhook`, `connect/webhooks`, provider webhook) | Machine-to-machine |
 | HTML renderers (`/connect/dashboard`, storefront, success, static) | Not agent surface |
-| `POST .../reset-testing`, `free-credits`, `bill-all` | Test or unbounded privilege |
+| `free-credits`, `bill-all` | Test or unbounded privilege |
 | `GET /api/billing/export/caf/...` | Dead program (CAF ended) |
 | Raw `routes/terminal.py` shell | Arbitrary code execution |
 | Agent worker endpoints (`/agent/*`, `/agent/v2/*`) | Host-side protocol, not user |

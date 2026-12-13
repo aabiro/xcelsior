@@ -130,9 +130,9 @@ def paid_fleet(monkeypatch):
             "UPDATE stripe_compute_prices SET active=FALSE WHERE stripe_product_id=%s",
             (f"prod_tier_{marker}",),
         )
+        # The ledger is append-only and the owner is unique per run, so the
+        # wallet and its ledger rows stay; only the open holds are cleared.
         conn.execute("DELETE FROM wallet_holds WHERE customer_id=%s", (owner,))
-        conn.execute("DELETE FROM wallet_transactions WHERE customer_id=%s", (owner,))
-        conn.execute("DELETE FROM wallets WHERE customer_id=%s", (owner,))
 
 
 def submit(fleet, tier="standard", **kw):
@@ -431,7 +431,7 @@ def test_snapshot_and_wallet_cycle_keep_exact_price_after_catalog_retirement(pai
             (job["job_id"],),
         ).fetchone()
         ledger = conn.execute(
-            "SELECT amount_micros FROM wallet_transactions WHERE job_id=%s AND tx_type='charge'",
+            "SELECT amount_micros FROM ledger_transactions WHERE job_id=%s AND tx_type='charge'",
             (job["job_id"],),
         ).fetchone()
     assert cycle[0] == expected == -ledger[0]

@@ -1,17 +1,19 @@
-"""A wallet's balance is the sum of its ledger rows, to the micro.
+"""Each of a wallet's credit balances is the sum of its ledger postings, to the micro.
 
-Every path that moves ``wallets.balance_micros`` writes the matching
-``wallet_transactions`` row in the same transaction (a deposit, a credit, a
-charge, a refund, a wallet reset that deletes both). So for every customer:
+A wallet holds three balances, one per credit kind (``paid_credit_micros``,
+``platform_credit_micros``, ``unfunded_credit_micros``), and ``balance_micros``
+is generated from their sum. The only writer of those columns is
+``billing/double_entry.py``, which changes them in the same transaction as the
+ledger transaction and postings that move them. So for every customer and kind:
 
-    wallets.balance_micros == SUM(wallet_transactions.amount_micros)
+    wallets.<kind column> == SUM(ledger_postings.amount_micros)
+                             over that customer's postings to that kind's account
 
-Nothing checked that. A path that moved the balance without its row, or wrote
-a row without moving the balance, would leave a customer able to spend money
-they never paid, or unable to spend money they did, and no test or sweep would
-notice. This sweep compares the two for every wallet in one statement, so it
-sees one consistent snapshot: a charge committing mid-sweep is either wholly
-counted or wholly not.
+The database already refuses an unbalanced transaction and any change to a
+posted one. What it cannot refuse is a statement that updates a kind column by
+hand. This sweep would see one: it compares every wallet's columns with its
+postings in one statement, so it reads one consistent snapshot, and a charge
+committing mid-sweep is either wholly counted or wholly not.
 
 **Findings are recorded, never repaired** (Track B B0.3 rule 17). Which side is
 wrong is a person's decision; rewriting a balance from here would be a second,
@@ -28,42 +30,52 @@ from psycopg import Connection
 from psycopg.rows import dict_row
 
 from control_plane.reconcile import _open_finding
+from double_entry import KIND_COLUMNS
 
 log = logging.getLogger("xcelsior.control_plane.wallet_reconcile")
 
 RESOURCE_TYPE = "wallet"
-FINDING_BALANCE_NOT_LEDGER_SUM = "wallet_balance_not_ledger_sum"
+FINDING_KINDS_NOT_POSTINGS = "wallet_kinds_not_ledger_postings"
 
 #: The most disagreeing wallets one sweep records. A bound keeps one sweep's
 #: transaction short if something went badly wrong across many wallets; the
 #: next sweep records the rest.
 DEFAULT_REPORT_LIMIT = int(os.environ.get("XCELSIOR_WALLET_RECONCILE_LIMIT", "500"))
 
-#: Every customer whose balance and ledger disagree, or who has ledger rows and
-#: no wallet. ``%(ids)s`` narrows the comparison to given customers, or is NULL
-#: for all of them. One statement, so one snapshot.
-_DISAGREEING_SQL = """
+#: The wallet's kind columns, in a fixed order, each with its ledger account.
+_KINDS = sorted((column, account) for account, column in KIND_COLUMNS.items())
+
+_LEDGER_SUMS = ",\n               ".join(
+    f"SUM(p.amount_micros) FILTER (WHERE p.account = '{account}')::bigint AS {column}"
+    for column, account in _KINDS
+)
+_SELECTED = ",\n           ".join(
+    f"w.{column} AS w_{column}, COALESCE(l.{column}, 0)::bigint AS l_{column}"
+    for column, _ in _KINDS
+)
+_DIFFERS = " OR ".join(f"w.{column} <> COALESCE(l.{column}, 0)" for column, _ in _KINDS)
+_ACCOUNTS = ", ".join(f"'{account}'" for _, account in _KINDS)
+
+#: Every wallet whose kind columns disagree with its postings. ``%(ids)s``
+#: narrows the comparison to given customers, or is NULL for all of them. One
+#: statement, so one snapshot. Every ledger transaction belongs to a wallet
+#: (a foreign key), so scanning the wallets finds every disagreement.
+_DISAGREEING_SQL = f"""
     WITH ledger AS (
-        SELECT customer_id,
-               SUM(amount_micros)::bigint AS ledger_micros,
-               COUNT(*)::bigint AS ledger_rows
-          FROM wallet_transactions
-         WHERE %(ids)s::text[] IS NULL OR customer_id = ANY(%(ids)s::text[])
-         GROUP BY customer_id
-    ), balances AS (
-        SELECT customer_id, balance_micros
-          FROM wallets
-         WHERE %(ids)s::text[] IS NULL OR customer_id = ANY(%(ids)s::text[])
+        SELECT t.customer_id,
+               {_LEDGER_SUMS}
+          FROM ledger_transactions t
+          JOIN ledger_postings p ON p.tx_id = t.tx_id
+         WHERE p.account IN ({_ACCOUNTS})
+           AND (%(ids)s::text[] IS NULL OR t.customer_id = ANY(%(ids)s::text[]))
+         GROUP BY t.customer_id
     )
-    SELECT COALESCE(b.customer_id, l.customer_id) AS customer_id,
-           b.customer_id IS NOT NULL AS has_wallet,
-           COALESCE(b.balance_micros, 0)::bigint AS balance_micros,
-           COALESCE(l.ledger_micros, 0)::bigint AS ledger_micros,
-           COALESCE(l.ledger_rows, 0)::bigint AS ledger_rows
-      FROM balances b
-      FULL JOIN ledger l ON l.customer_id = b.customer_id
-     WHERE b.customer_id IS NULL
-        OR COALESCE(b.balance_micros, 0) <> COALESCE(l.ledger_micros, 0)
+    SELECT w.customer_id,
+           {_SELECTED}
+      FROM wallets w
+      LEFT JOIN ledger l ON l.customer_id = w.customer_id
+     WHERE (%(ids)s::text[] IS NULL OR w.customer_id = ANY(%(ids)s::text[]))
+       AND ({_DIFFERS})
      ORDER BY 1
      LIMIT %(limit)s
 """
@@ -82,26 +94,27 @@ def _disagreeing(conn: Connection, *, ids: list[str] | None, limit: int) -> list
         return cur.execute(_DISAGREEING_SQL, {"ids": ids, "limit": limit}).fetchall()
 
 
+def _kinds(row: dict, side: str) -> dict[str, int]:
+    return {column: int(row[f"{side}_{column}"]) for column, _ in _KINDS}
+
+
 def _summary(row: dict) -> str:
-    if not row["has_wallet"]:
-        return (
-            f"{row['ledger_rows']} ledger rows summing to {row['ledger_micros']} micros "
-            "belong to a customer with no wallet"
-        )
-    difference = int(row["balance_micros"]) - int(row["ledger_micros"])
-    return (
-        f"balance is {row['balance_micros']} micros but its ledger rows sum to "
-        f"{row['ledger_micros']} micros ({difference:+d} micros)"
+    wallet, ledger = _kinds(row, "w"), _kinds(row, "l")
+    return "; ".join(
+        f"{column} is {wallet[column]} micros but its postings sum to {ledger[column]} "
+        f"({wallet[column] - ledger[column]:+d})"
+        for column in wallet
+        if wallet[column] != ledger[column]
     )
 
 
 def reconcile_wallet_balances(
     conn: Connection, *, limit: int = DEFAULT_REPORT_LIMIT
 ) -> WalletReconcileResult:
-    """Record each wallet whose balance is not its ledger sum; resolve ones that agree again.
+    """Record each wallet whose kind balances are not its postings; resolve ones that agree again.
 
-    Reads ``wallets`` and ``wallet_transactions``; writes only
-    ``reconciliation_findings``.
+    Reads ``wallets``, ``ledger_transactions`` and ``ledger_postings``; writes
+    only ``reconciliation_findings``.
     """
 
     limit = max(1, int(limit))
@@ -116,16 +129,11 @@ def reconcile_wallet_balances(
             resource_type=RESOURCE_TYPE,
             resource_id=customer_id,
             tenant_id=customer_id,
-            finding_type=FINDING_BALANCE_NOT_LEDGER_SUM,
+            finding_type=FINDING_KINDS_NOT_POSTINGS,
             severity="error",
             summary=_summary(row),
-            desired={"balance_micros": int(row["ledger_micros"])},
-            observed={
-                "has_wallet": bool(row["has_wallet"]),
-                "balance_micros": int(row["balance_micros"]),
-                "ledger_micros": int(row["ledger_micros"]),
-                "ledger_rows": int(row["ledger_rows"]),
-            },
+            desired=_kinds(row, "l"),
+            observed=_kinds(row, "w"),
         )
         if opened:
             result.opened.append(opened)
@@ -139,7 +147,7 @@ def reconcile_wallet_balances(
             SELECT finding_id, resource_id FROM reconciliation_findings
              WHERE resource_type = %s AND finding_type = %s AND resolved_at IS NULL
             """,
-            (RESOURCE_TYPE, FINDING_BALANCE_NOT_LEDGER_SUM),
+            (RESOURCE_TYPE, FINDING_KINDS_NOT_POSTINGS),
         ).fetchall()
     if open_findings:
         ids = sorted({str(row["resource_id"]) for row in open_findings})

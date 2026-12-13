@@ -1,8 +1,9 @@
 """Record a dispute, refund, or reversal without moving the wallet.
 
-Until the maintainer decides how those events change a balance, each one is a
-ledger row and an alert. The balance stays where it was. Delivering the same
-event again finds the row and does not open a second alert.
+These events move no money on the wallet, so they are not ledger
+transactions: each is one ``payment_notices`` row and one alert. The balance
+stays where it was. Delivering the same event again finds the row by its key
+and does not open a second alert.
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ from datetime import datetime, timezone
 
 log = logging.getLogger("xcelsior")
 
+#: The migration that created ``payment_notices`` checks the same set.
 NOTICE_KINDS = frozenset(
     {
         "dispute_created",
@@ -35,7 +37,7 @@ def record_payment_notice(
     description: str,
     started_at: datetime | None = None,
 ) -> dict:
-    """Write one zero-amount ledger row and one alert. A repeated key changes nothing."""
+    """Write one notice row and one alert. A repeated key changes nothing."""
     if kind not in NOTICE_KINDS:
         raise ValueError(f"unknown payment notice {kind}")
     if not idempotency_key:
@@ -47,43 +49,33 @@ def record_payment_notice(
     from billing import get_billing_engine
 
     engine = get_billing_engine()
+    notice_id = f"PN-{int(time.time())}-{os.urandom(8).hex()}"
     with engine._conn() as conn:
-        existing = conn.execute(
-            "SELECT tx_id FROM wallet_transactions WHERE idempotency_key = %s",
-            (idempotency_key,),
-        ).fetchone()
-        if existing:
-            return {"recorded": False, "dedup": True, "tx_id": existing["tx_id"]}
-
-        wallet = conn.execute(
-            "SELECT balance_micros FROM wallets WHERE customer_id = %s FOR UPDATE",
-            (customer_id,),
-        ).fetchone()
-        balance = int(wallet["balance_micros"] or 0) if wallet else 0
-        tx_id = f"TX-{int(time.time())}-{os.urandom(8).hex()}"
-        # The row moves nothing, so its amount is zero. wallet_transactions is
-        # a signed ledger: the sum of its amounts is the balance, and the
-        # financial-history disposition refuses a wallet where it is not. The
-        # disputed or refunded amount is in the description and the alert.
-        noted = f"{description} ({amount_micros / 1_000_000:.2f}; balance not changed)"
-        conn.execute(
-            """INSERT INTO wallet_transactions
-               (tx_id, customer_id, tx_type, amount_micros,
-                balance_after_micros, description, created_at, idempotency_key)
-               VALUES (%s, %s, %s, %s, %s, %s, %s, %s)""",
+        inserted = conn.execute(
+            """INSERT INTO payment_notices
+               (notice_id, customer_id, kind, amount_micros, description,
+                idempotency_key, created_at)
+               VALUES (%s, %s, %s, %s, %s, %s, %s)
+               ON CONFLICT (idempotency_key) DO NOTHING
+               RETURNING notice_id""",
             (
-                tx_id,
+                notice_id,
                 customer_id,
                 kind,
-                0,
-                balance,
-                noted[:500],
-                time.time(),
+                amount_micros,
+                description[:500],
                 idempotency_key,
+                time.time(),
             ),
-        )
+        ).fetchone()
+        if inserted is None:
+            existing = conn.execute(
+                "SELECT notice_id FROM payment_notices WHERE idempotency_key = %s",
+                (idempotency_key,),
+            ).fetchone()
+            return {"recorded": False, "dedup": True, "notice_id": existing["notice_id"]}
     _alert(kind, idempotency_key, description, amount_micros, customer_id, started_at)
-    return {"recorded": True, "dedup": False, "tx_id": tx_id, "balance_micros": balance}
+    return {"recorded": True, "dedup": False, "notice_id": notice_id}
 
 
 def _alert(

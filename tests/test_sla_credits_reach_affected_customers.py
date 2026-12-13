@@ -234,10 +234,19 @@ def test_the_credit_goes_to_customers_on_the_host_during_the_outage_by_their_own
 
     with get_billing_engine()._conn() as conn:
         tx = conn.execute(
-            "SELECT tx_type FROM wallet_transactions WHERE idempotency_key = %s",
+            "SELECT tx_type, tx_id FROM ledger_transactions WHERE idempotency_key = %s",
             (f"sla:{host_id}:{month}:{on_host}",),
         ).fetchone()
+        postings = conn.execute(
+            "SELECT account, amount_micros FROM ledger_postings WHERE tx_id = %s ORDER BY account",
+            (tx["tx_id"],),
+        ).fetchall()
     assert tx["tx_type"] == "credit", "a service credit is not money received"
+    # Xcelsior pays for the credit it owes, so it is platform credit.
+    assert [(p["account"], p["amount_micros"]) for p in postings] == [
+        ("customer_platform", 2_500_000),
+        ("platform_promotions", -2_500_000),
+    ]
 
     row = engine.get_host_sla(host_id, month)
     assert row is not None and row.credit_pct == 25.0

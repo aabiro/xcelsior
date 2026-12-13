@@ -856,8 +856,6 @@ class TestCompleteWorkerCutover:
                 conn.execute("DELETE FROM usage_meters WHERE job_id=%s", (jid,))
                 conn.execute("UPDATE jobs SET wallet_hold_id=NULL WHERE job_id=%s", (jid,))
                 conn.execute("DELETE FROM wallet_holds WHERE customer_id=%s", (owner,))
-                conn.execute("DELETE FROM wallet_transactions WHERE customer_id=%s", (owner,))
-                conn.execute("DELETE FROM wallets WHERE customer_id=%s", (owner,))
 
     def test_host_commands_use_claim_ack_without_destructive_drain(self, fleet):
         jid, hid, refs = _place_one(fleet, "host-control-" + uuid.uuid4().hex[:8])

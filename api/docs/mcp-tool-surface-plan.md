@@ -93,8 +93,8 @@ tool is checked against all seven.
    hardcoded `false` for every tool, and `drain_host` is absent from `DESTRUCTIVE`. Both wrong.
 6. **≤100 actions, hard.** Gemini Enterprise caps custom MCP data stores at 100 actions. We budget
    to **~92** to leave headroom, and treat the cap as a design constraint rather than a surprise.
-7. **Never expose admin, test, or bulk-mutation endpoints.** `reset-testing`, `free-credits` grant,
-   `bill-all`, raw webhook receivers, and everything in `routes/admin.py` stay off the surface
+7. **Never expose admin, test, or bulk-mutation endpoints.** `free-credits` grant, `bill-all`,
+   raw webhook receivers, and everything in `routes/admin.py` stay off the surface
    permanently. These are recorded in §7 so the exclusion is deliberate and reviewable.
 
 ---
@@ -341,7 +341,6 @@ Recorded so the exclusion is a decision, not an oversight. Reviewed at each gate
 
 | Endpoint / group | Why never exposed |
 |---|---|
-| `POST /api/billing/wallet/{id}/reset-testing` | test-only; trivially destroys balance state |
 | `POST /api/billing/free-credits/{id}` | grants money; admin privilege, not user capability |
 | `POST /billing/bill-all` | unbounded bulk mutation; no safe agent framing |
 | `POST /api/billing/paypal/webhook`, `POST /api/connect/webhooks` | machine-to-machine receivers; not agent surface |

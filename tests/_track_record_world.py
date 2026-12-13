@@ -2,8 +2,10 @@
 
 Rows go straight into the tables the platform writes (hosts, admission
 decisions, liveness, attempts, meters, the failure log), so the rollup, the
-ladder and the badges read them exactly as they read production's. Every row
-a world creates is removed by :meth:`World.cleanup`.
+ladder and the badges read them exactly as they read production's. Money goes
+through the ledger's own writer (``tests/_ledger.py``), under renter ids no
+other run uses. Every other row a world creates is removed by
+:meth:`World.cleanup`; ledger rows are append-only and stay.
 """
 
 from __future__ import annotations
@@ -19,6 +21,8 @@ from typing import Any
 
 from psycopg.rows import dict_row
 from tests._db_helpers import insert_host_row
+from tests._ledger import charge as ledger_charge
+from tests._ledger import fund as ledger_fund
 
 DAY = 86_400
 UTC = dt.timezone.utc
@@ -251,7 +255,7 @@ class World:
         ``failure``: a host-fault code; the job fails and the failure log
         records it against the host, as ``failure_fault`` does.
         ``charge``: ``"paid"`` or ``"free"``: a charge on the job, after a card
-        deposit or with only granted credit behind it.
+        deposit or spending unfunded credit (an admin or test grant).
         """
         job_id = self._id("job")
         end = start + seconds
@@ -317,22 +321,28 @@ class World:
             )
         if charge:
             if charge == "paid":
-                self.sql(
-                    """INSERT INTO wallet_transactions (tx_id, customer_id, tx_type,
-                           amount_micros, balance_after_micros, description, idempotency_key,
-                           created_at)
-                       VALUES (%s, %s, 'deposit', 10000000, 0, 'test', %s, %s)""",
-                    (f"tx-{job_id}-dep", renter, f"stripe:evt_{job_id}", start - 60),
-                )
-            self.sql(
-                """INSERT INTO wallet_transactions (tx_id, customer_id, tx_type, amount_micros,
-                       balance_after_micros, description, job_id, created_at)
-                   VALUES (%s, %s, 'charge', %s, 0, 'test', %s, %s)""",
-                (f"tx-{job_id}-chg", renter, -CHARGE_MICROS, job_id, end),
-            )
-            self.customers.append(renter)
+                self.fund(renter, 10_000_000, kind="paid", at=start - 60)
+            else:
+                self.fund(renter, CHARGE_MICROS, kind="unfunded", at=start - 60)
+            self.charge(renter, job_id, CHARGE_MICROS, at=end)
         self.jobs.append(job_id)
         return job_id
+
+    # ── Money ────────────────────────────────────────────────────────
+
+    def fund(self, renter: str, micros: int, *, kind: str, at: float) -> None:
+        """Credit of one kind (``paid``, ``platform`` or ``unfunded``) into a wallet."""
+        with pool().connection() as conn:
+            ledger_fund(conn, renter, micros, kind=kind, now=at)
+            conn.commit()
+        self.customers.append(renter)
+
+    def charge(self, renter: str, job_id: str, micros: int, *, at: float) -> None:
+        """One charge on ``job_id``, spent from what the renter's wallet holds."""
+        with pool().connection() as conn:
+            ledger_charge(conn, renter, micros, job_id=job_id, now=at)
+            conn.commit()
+        self.customers.append(renter)
 
     # ── Cleanup ──────────────────────────────────────────────────────
 
@@ -341,11 +351,8 @@ class World:
 
         clear_cache()
         hosts, jobs, users = self.hosts, self.jobs, self.users
-        customers = sorted(set(self.customers))
         for query, params in (
             ("DELETE FROM payout_splits WHERE job_id = ANY(%s)", (jobs,)),
-            ("DELETE FROM wallet_transactions WHERE job_id = ANY(%s)", (jobs,)),
-            ("DELETE FROM wallet_transactions WHERE customer_id = ANY(%s)", (customers,)),
             ("DELETE FROM job_failure_log WHERE job_id = ANY(%s)", (jobs,)),
             ("DELETE FROM usage_meters WHERE job_id = ANY(%s)", (jobs,)),
             ("DELETE FROM jobs WHERE job_id = ANY(%s)", (jobs,)),

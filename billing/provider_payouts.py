@@ -21,12 +21,13 @@ Who paid decides what accrues (owner's decisions, 2026-12-08):
   verified xcelsior.ca account) on Xcelsior's own machines are not revenue:
   written ``superseded`` (``not_revenue:*``), never paid. On anyone else's
   machine Xcelsior pays that host like any renter.
-* A renter's money counts, and so does credit Xcelsior grants on purpose (the
-  $5 welcome bonus that needs a $5 card top-up first, an SLA credit, an
-  admin's credit): Xcelsior covers it, because the host did the work. Credit
-  given before that, with no payment behind it (the old $10 welcome bonus,
-  "Account created", seeds), never pays a host: such a job is written
-  ``not_revenue:free_credit`` (see :func:`_funded`).
+* The ledger says which credit each charge was spent from. Paid credit
+  counts, and so does platform credit Xcelsior grants on purpose (the $5
+  welcome bonus that needs a $5 card top-up first, an SLA credit): Xcelsior
+  covers it, because the host did the work. Unfunded credit (admin, demo and
+  test grants) never pays a host: a job spent only from it is written
+  ``not_revenue:free_credit``, and one that mixed it with other credit is
+  held for review as ``hold:partly_unfunded`` (see :func:`_funding`).
 * A provider renting their own machine is held for review: a stolen card
   spent on your own machine would otherwise come back out as a clean payout.
 
@@ -88,16 +89,6 @@ OPEN_STATES = ("held", "review", "processing")
 PAID_JOB_STATUSES = ("completed", "terminated", "stopped", "cancelled")
 PAID_JOB_PHASES = ("succeeded",)
 ADJUSTMENT_REASONS = ("dispute", "host_fault_refund", "correction")
-#: Wallet deposits that are money actually received, by the idempotency key
-#: each payment rail writes: Stripe's webhook (``billing/stripe_connect.py``),
-#: PayPal (``api/routes/billing.py``), Bitcoin (``workers/scheduler.py``) and
-#: Lightning (``workers/lightning.py``). Every other deposit was never paid
-#: for: the old $10 welcome bonus, "Account created", demo and audit seeds.
-PAID_DEPOSIT_KEY_PREFIXES = ("stripe:", "paypal-", "btc-deposit:", "ln-deposit:")
-#: A credit (``BillingEngine.grant_credit``) is one Xcelsior chose to give,
-#: and Xcelsior covers it, except a Stripe test-mode top-up: a monitor's test
-#: money, written as a credit under the Stripe webhook's key.
-TEST_MODE_CREDIT_KEY_PREFIX = "stripe:"
 #: A verified address here is Xcelsior's own account (staff, demo, audit bots).
 PLATFORM_EMAIL_DOMAIN = "xcelsior.ca"
 #: Renters that are Xcelsior itself (see :func:`_customer_kind`).
@@ -340,58 +331,23 @@ def _customer_kind(customer_id: str, *, provider_id: str) -> str:
     return "customer"
 
 
-def _funded(conn, customer_id: str, at: float) -> bool:
-    """Whether money or credit Xcelsior covers paid for everything spent by ``at``.
+def _funding(conn, customer_id: str, job_id: str) -> str:
+    """Which credit paid for the job: ``funded``, ``partly_unfunded`` or ``unfunded``.
 
-    Spent is the customer's charges less refunds up to ``at``. Funded is their
-    deposits from a payment rail (:data:`PAID_DEPOSIT_KEY_PREFIXES`) and the
-    credits Xcelsior granted them (all but a test-mode top-up) up to ``at``. A
-    job charged at ``at`` pays its host only when funded is at least spent, so
-    credit given away with no payment behind it never leaves as cash. It errs
-    one way: such credit spent before the customer's first payment still
-    counts as spent.
+    Read from the ledger: what the job's charges took from each of the
+    renter's credit kinds, net of refunds (``double_entry.job_spend_by_kind``).
+    Paid credit and platform credit (welcome, SLA and failure credits Xcelsior
+    chose to give) pay the host. Unfunded credit (admin, demo and test grants)
+    never leaves as cash: a job spent only from it is not revenue, and a job
+    that mixed it with paid or platform credit is held for an admin's review.
     """
+    import double_entry
 
-    row = conn.execute(
-        """
-        SELECT
-          COALESCE(SUM(amount_micros) FILTER (
-              WHERE (tx_type = 'deposit' AND idempotency_key LIKE ANY(%(paid)s))
-                 OR (tx_type = 'credit'
-                     AND COALESCE(idempotency_key, '') NOT LIKE %(test_mode)s)), 0
-          )::bigint AS funded,
-          COALESCE(-SUM(amount_micros) FILTER (
-              WHERE tx_type IN ('charge', 'refund')), 0)::bigint AS spent
-          FROM wallet_transactions
-         WHERE customer_id = %(customer_id)s AND created_at <= %(at)s
-        """,
-        {
-            "customer_id": customer_id,
-            "at": float(at),
-            "paid": [prefix + "%" for prefix in PAID_DEPOSIT_KEY_PREFIXES],
-            "test_mode": TEST_MODE_CREDIT_KEY_PREFIX + "%",
-        },
-    ).fetchone()
-    return int(row["funded"]) >= int(row["spent"])
-
-
-def charged_at(conn, job_id: str, *, by: float | None = None) -> float:
-    """When the job was last charged (at or before ``by``), as epoch seconds.
-
-    The moment :func:`payout_decision` asks whether the renter's spending was
-    paid for. Each charge's cut is taken at its own moment (:func:`charge_cuts`).
-    """
-
-    row = conn.execute(
-        """
-        SELECT MAX(created_at) AS at FROM wallet_transactions
-         WHERE job_id = %s AND tx_type = 'charge'
-           AND (%s::double precision IS NULL OR created_at <= %s::double precision)
-        """,
-        (job_id, by, by),
-    ).fetchone()
-    at = row["at"]
-    return float(at.timestamp() if hasattr(at, "timestamp") else at or 0)
+    spent = double_entry.job_spend_by_kind(conn, customer_id, job_id)
+    unfunded = spent.get(double_entry.CUSTOMER_UNFUNDED, 0)
+    if not unfunded:
+        return "funded"
+    return "unfunded" if unfunded == sum(spent.values()) else "partly_unfunded"
 
 
 def charge_cuts(
@@ -411,7 +367,7 @@ def charge_cuts(
     rows = conn.execute(
         """
         SELECT -amount_micros::bigint AS micros, created_at
-          FROM wallet_transactions
+          FROM ledger_transactions
          WHERE job_id = %s AND tx_type = 'charge' AND amount_micros < 0
          ORDER BY created_at, tx_id
         """,
@@ -443,21 +399,23 @@ _DECISION_MESSAGES = {
     "if at all, from the provider's balance",
     "not_revenue:free_credit": "This job was paid with credit no payment stood behind, "
     "so it pays no provider",
+    "hold:partly_unfunded": "Part of this job was paid with credit no payment stood behind; "
+    "its share is held for an admin's review",
     "fault:host": "The job failed on the host's side; its share is held for an admin's review",
     "fault:unknown": "The job's failure is unclear; its share is held for an admin's review",
 }
 
 
 def payout_decision(
-    conn, *, customer_id: str, provider_id: str, at: float, fault: str = "none"
+    conn, *, customer_id: str, provider_id: str, job_id: str, fault: str = "none"
 ) -> tuple[str, str, str]:
     """Whether a job's split may be paid: ``(settlement_status, settlement_error, outcome)``.
 
-    ``queued`` (payable) only when Xcelsior is not paying itself, the renter's
-    spending by ``at`` was paid for (:func:`_funded`), the failure, if any,
-    was not the host's or unclear, and the renter is not the provider. The one
-    decision for every split: the balance accrual writes it on the row, and the
-    internal per-job settlement refuses anything not ``queued``.
+    ``queued`` (payable) only when Xcelsior is not paying itself, the job was
+    paid for with paid or platform credit (:func:`_funding`), the failure, if
+    any, was not the host's or unclear, and the renter is not the provider.
+    The one decision for every split: the balance accrual writes it on the
+    row, and the internal per-job settlement refuses anything not ``queued``.
     """
 
     kind = _customer_kind(customer_id, provider_id=provider_id)
@@ -465,8 +423,12 @@ def payout_decision(
     if ours and _platform_provider(provider_id):
         label = "internal" if kind == "platform" else kind
         return "superseded", f"not_revenue:{label}", "not_revenue"
-    if not ours and not _funded(conn, customer_id, at):
-        return "superseded", "not_revenue:free_credit", "not_revenue"
+    if not ours:
+        funding = _funding(conn, customer_id, job_id)
+        if funding == "unfunded":
+            return "superseded", "not_revenue:free_credit", "not_revenue"
+        if funding == "partly_unfunded":
+            return "manual_review", "hold:partly_unfunded", "held"
     if fault in ("host", "unknown"):
         return "manual_review", f"fault:{fault}", "held"
     if kind == "own":
@@ -474,11 +436,11 @@ def payout_decision(
     return "queued", "", "accrued"
 
 
-def refuse_unpayable(conn, *, customer_id: str, provider_id: str, at: float) -> None:
+def refuse_unpayable(conn, *, customer_id: str, provider_id: str, job_id: str) -> None:
     """Raise ``SettlementNotEligible`` unless :func:`payout_decision` says the job is payable."""
 
     status, error, _ = payout_decision(
-        conn, customer_id=customer_id, provider_id=provider_id, at=at
+        conn, customer_id=customer_id, provider_id=provider_id, job_id=job_id
     )
     if status != "queued":
         message = _DECISION_MESSAGES.get(
@@ -557,7 +519,7 @@ def _accrue_job(conn, job_id: str) -> str:
         conn,
         customer_id=customer_id,
         provider_id=provider_id,
-        at=charged_at(conn, job_id),
+        job_id=job_id,
         fault=fault,
     )
     suffix = "" if count == 0 else f":{count + 1}"
@@ -613,7 +575,7 @@ def accrue_earnings(*, limit: int = 200, job_id: str | None = None) -> dict:
               JOIN provider_accounts pa ON pa.provider_id = h.provider_id
               JOIN (
                     SELECT job_id, -SUM(amount_micros)::bigint AS charged
-                      FROM wallet_transactions
+                      FROM ledger_transactions
                      WHERE tx_type = 'charge' AND amount_micros < 0
                        AND COALESCE(job_id, '') <> ''
                        AND (%(job_id)s::text IS NULL OR job_id = %(job_id)s::text)
@@ -1533,6 +1495,11 @@ def _held_reason(error: str) -> str:
         return "The job failed and it is not yet clear why. Support reviews it before it is paid."
     if error == "hold:own_job":
         return "You rented your own machine. Support checks how it was paid for before it is paid."
+    if error == "hold:partly_unfunded":
+        return (
+            "Part of this job was paid with promotional credit. "
+            "Support reviews it before it is paid."
+        )
     return ""
 
 

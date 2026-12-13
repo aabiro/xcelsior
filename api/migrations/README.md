@@ -98,7 +98,19 @@ since spent on other content. The companion anticipated this and instructs
 the implementer to inspect the real head and renumber (§14, §22.10). This
 table is that renumbering, recorded once so no future work guesses.
 
-**Repository head: `201_attempt_pause_windows.py`.**
+**Repository head: `202_double_entry_ledger.py`.**
+
+202 replaces `wallet_transactions` with a double-entry ledger
+(`ledger_transactions`, `ledger_postings`) and moves disputes, card refunds and
+PayPal reversals, which moved no money, to `payment_notices`. Wallets gain
+`paid_credit_micros`, `platform_credit_micros` and `unfunded_credit_micros`, and
+`balance_micros` becomes a column generated from their sum. The ledger tables
+refuse UPDATE, DELETE and TRUNCATE, and every transaction must balance at
+commit. `billing/double_entry.py` is the only writer and holds the rules. The
+upgrade replays every old row under those rules in one transaction, refuses to
+run if any wallet's balance differs from its replay, then drops
+`wallet_transactions`. Run it with billing stopped. It follows 201. Runtime
+floor 202: every money writer and reader uses the new tables.
 
 201 adds `job_attempts.pause_windows`: each attempt's Automatic Resume pause
 windows, written only by the control plane from its own clock when a report

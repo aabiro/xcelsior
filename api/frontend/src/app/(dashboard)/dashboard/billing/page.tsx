@@ -9,7 +9,6 @@ import { StatCard } from "@/components/ui/stat-card";
 import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
-import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { DepositModal } from "@/components/billing/deposit-modal";
 import { MAX_TOPUP_CAD, MIN_TOPUP_CAD } from "@/lib/topup-bounds";
 
@@ -54,7 +53,7 @@ const STATEMENTS_PAGE_SIZE = 3;
 
 // Refunds are credited to the wallet ledger as `tx_type = 'refund'` with a
 // description like "Refund for job <id> (<classification>)" (see
-// billing.py process_refund/_credit_wallet). Map the classification to a
+// billing.py process_refund). Map the classification to a
 // human-readable reason and whether it was the host's fault vs. user error.
 const REFUND_REASONS: Record<string, { label: string; hostFault: boolean }> = {
   hardware_error: { label: "Hardware failure", hostFault: true },
@@ -98,7 +97,6 @@ export default function BillingPage() {
   const { t } = useLocale();
   const team = getTeamContext(user);
   const customerId = getBillingCustomerId(user);
-  const isPlatformAdmin = !!user?.is_admin || user?.role === "admin";
   const canManageBilling = team.canManageBilling;
 
   // What the page loads is remembered for this tab, so coming back to Billing
@@ -186,14 +184,12 @@ export default function BillingPage() {
 
   const [showCryptoDeposit, setShowCryptoDeposit] = useState(false);
   const [showLightningDeposit, setShowLightningDeposit] = useState(false);
-  const [showResetConfirm, setShowResetConfirm] = useState(false);
   const [btcStatus, setBtcStatus] = useRemembered("billing.btcStatus", DEFAULT_BTC_STATUS);
   const [lnStatus, setLnStatus] = useRemembered("billing.lnStatus", DEFAULT_LIGHTNING_STATUS);
   const [paymentRailsLoading, setPaymentRailsLoading] = useRemembered("billing.paymentRailsLoading", true);
 
   const [csvLoading, setCsvLoading] = useState(false);
   const [subscribing, setSubscribing] = useState<string | null>(null);
-  const [resettingWallet, setResettingWallet] = useState(false);
   const [freeCreditsAvailable, setFreeCreditsAvailable] = useRemembered("billing.freeCreditsAvailable", false);
   const [claimingCredits, setClaimingCredits] = useState(false);
   const [freeCreditAnimationState, setFreeCreditAnimationState] = useState<FreeCreditAnimationState>("idle");
@@ -537,29 +533,6 @@ export default function BillingPage() {
       toast.error(error instanceof Error ? error.message : "Failed to claim free credits");
     } finally {
       setClaimingCredits(false);
-    }
-  };
-
-  const handleResetWalletTestingState = async () => {
-    if (!customerId || !isPlatformAdmin || resettingWallet) return;
-    setResettingWallet(true);
-    try {
-      const result = await api.resetWalletTestingState(customerId);
-      clearFreeCreditTimers();
-      stopWalletAnimation();
-      setClaimingCredits(false);
-      setCreditTransfer(null);
-      setFreeCreditAnimationState("idle");
-      setWallet(result.wallet);
-      setTransactions([]);
-      setDisplayWalletBalance(result.wallet.balance_cad ?? 0);
-      setFreeCreditsAvailable(result.promo_available);
-      setShowResetConfirm(false);
-      toast.success(t("dash.billing.admin_reset_success"));
-    } catch {
-      toast.error(t("dash.billing.admin_reset_failed"));
-    } finally {
-      setResettingWallet(false);
     }
   };
 
@@ -1227,24 +1200,6 @@ export default function BillingPage() {
                     </p>
                   )}
                 </div>
-                {isPlatformAdmin && (
-                  <div className="flex flex-col gap-3 rounded-lg border border-accent-red/20 bg-accent-red/5 p-3 sm:flex-row sm:items-center sm:justify-between">
-                    <div>
-                      <p className="text-sm font-medium text-accent-red">{t("dash.billing.admin_reset_title")}</p>
-                      <p className="text-xs text-text-secondary">{t("dash.billing.admin_reset_desc")}</p>
-                    </div>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="border-accent-red/30 text-accent-red hover:bg-accent-red/10"
-                      onClick={() => setShowResetConfirm(true)}
-                      disabled={resettingWallet || freeCreditFlowActive}
-                    >
-                      {resettingWallet ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RotateCcw className="h-3.5 w-3.5" />}
-                      {t("dash.billing.admin_reset_action")}
-                    </Button>
-                  </div>
-                )}
               </CardContent>
             </Card>
           </div>
@@ -1783,18 +1738,6 @@ export default function BillingPage() {
         />
       )}
 
-      <ConfirmDialog
-        open={showResetConfirm}
-        title={t("dash.billing.admin_reset_confirm_title")}
-        description={t("dash.billing.admin_reset_confirm_desc")}
-        confirmLabel={t("dash.billing.admin_reset_confirm_action")}
-        cancelLabel={t("common.cancel")}
-        variant="danger"
-        onConfirm={() => { void handleResetWalletTestingState(); }}
-        onCancel={() => {
-          if (!resettingWallet) setShowResetConfirm(false);
-        }}
-      />
     </div>
   );
 }

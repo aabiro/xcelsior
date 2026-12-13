@@ -24,7 +24,9 @@ from provider_settlement import (
     prepare_settlement,
     split_source_micros,
 )
+import double_entry
 from tests._db_helpers import insert_host_row
+from tests._ledger import fund
 
 
 def _pool():
@@ -46,7 +48,12 @@ def _require_080() -> None:
 
 
 @pytest.fixture
-def settlement_authority():
+def settlement_authority(request):
+    """One finished job a renter paid for by card, metered and charged.
+
+    Parametrize indirectly with a micros amount to charge something other
+    than $10.005.
+    """
     _require_080()
     suffix = uuid.uuid4().hex[:12]
     provider_id = f"provider-settle-{suffix}"
@@ -54,8 +61,8 @@ def settlement_authority():
     host_id = f"host-settle-{suffix}"
     job_id = f"job-settle-{suffix}"
     meter_id = f"meter-settle-{suffix}"
-    tx_id = f"tx-settle-{suffix}"
-    source_micros = 10_005_000  # $10.005 -> one explicit rail-cent adjustment.
+    # $10.005 by default -> one explicit rail-cent adjustment.
+    source_micros = getattr(request, "param", 10_005_000)
     now = time.time()
 
     with _pool().connection() as conn:
@@ -110,15 +117,14 @@ def settlement_authority():
                 customer_id,
             ),
         )
-        conn.execute(
-            """
-            INSERT INTO wallet_transactions (
-                tx_id, customer_id, tx_type, amount_micros,
-                balance_after_micros, description, job_id, created_at
-            )
-            VALUES (%s, %s, 'charge', %s, 0, 'settlement test charge', %s, %s)
-            """,
-            (tx_id, customer_id, -source_micros, job_id, now - 1),
+        fund(conn, customer_id, source_micros, kind="paid", now=now - 2)
+        double_entry.post_charge(
+            conn,
+            customer_id,
+            source_micros,
+            description="settlement test charge",
+            job_id=job_id,
+            now=now - 1,
         )
         conn.execute(
             """
@@ -148,7 +154,6 @@ def settlement_authority():
         "host_id": host_id,
         "job_id": job_id,
         "meter_id": meter_id,
-        "tx_id": tx_id,
         "source_micros": source_micros,
     }
     yield authority
@@ -156,7 +161,6 @@ def settlement_authority():
     with _pool().connection() as conn:
         conn.execute("DELETE FROM payout_splits WHERE job_id = %s", (job_id,))
         conn.execute("DELETE FROM usage_meters WHERE meter_id = %s", (meter_id,))
-        conn.execute("DELETE FROM wallet_transactions WHERE tx_id = %s", (tx_id,))
         conn.execute("DELETE FROM jobs WHERE job_id = %s", (job_id,))
         conn.execute("DELETE FROM hosts WHERE host_id = %s", (host_id,))
         conn.execute(
@@ -258,18 +262,13 @@ def test_a_host_is_not_paid_while_the_charges_and_the_meter_differ_by_a_micro(
         )
 
 
+@pytest.mark.parametrize("settlement_authority", [4_000], indirect=True)
 def test_a_charge_under_one_cent_is_not_eligible_rather_than_an_error(settlement_authority):
     """A launch canary's minute costs a fraction of a cent: the payout route
     answered 500 with split_source_micros's ValueError (2026-12-08)."""
     a = settlement_authority
     with _pool().connection() as conn:
         conn.row_factory = dict_row
-        conn.execute(
-            "UPDATE wallet_transactions SET amount_micros=-4000 WHERE tx_id=%s", (a["tx_id"],)
-        )
-        conn.execute(
-            "UPDATE usage_meters SET total_cost_micros=4000 WHERE meter_id=%s", (a["meter_id"],)
-        )
         with pytest.raises(SettlementNotEligible) as refused:
             prepare_settlement(conn, job_id=a["job_id"], provider_id=a["provider_id"], rail="wise")
         assert refused.value.reason == "below_minimum_unit"

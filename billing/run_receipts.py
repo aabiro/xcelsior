@@ -13,7 +13,7 @@ Where each number comes from:
   (``attempt_billing.sync_serverless_meter``).
 * **Paid** — the ``billing_cycles`` rows the billing loop charged for the job
   (``gpu``, or ``serverless_gpu`` for a serverless worker),
-  and the ``wallet_transactions`` debits it made. A receipt is ``reconciled``
+  and the ``ledger_transactions`` charges it made. A receipt is ``reconciled``
   only when owed, charged and debited agree to the micro.
 * **Locked rate** — the rate the attempt was billed at: the service-tier quote's
   ``total_rate_micros`` when the meter carries one, otherwise the meter's
@@ -161,7 +161,7 @@ def build_receipt(conn, job: dict) -> dict:
     wallet = conn.execute(
         """SELECT tx_type, COALESCE(SUM(amount_micros), 0)::bigint AS micros,
                   COUNT(*) AS n
-             FROM wallet_transactions
+             FROM ledger_transactions
             WHERE job_id = %s AND customer_id = %s AND tx_type IN ('charge', 'refund', 'credit')
             GROUP BY tx_type""",
         (job_id, job.get("owner") or ""),

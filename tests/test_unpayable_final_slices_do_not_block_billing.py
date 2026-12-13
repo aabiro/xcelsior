@@ -26,6 +26,7 @@ from tests.fixtures.native_runtime import running_instance
 from tests.native_jobs import admit_fixture_job
 from tests.test_data_layer_readiness import finish_compute
 from tests._db_helpers import insert_host_row
+from tests._ledger import charge
 
 
 def _stuck_attempts(owner: str, count: int, *, ended_ago_sec: float) -> tuple[str, list[str]]:
@@ -85,16 +86,14 @@ def _stuck_attempts(owner: str, count: int, *, ended_ago_sec: float) -> tuple[st
     return host_id, jobs
 
 
-def _cleanup(host_id: str, jobs: list[str], owners: list[str]) -> None:
+def _cleanup(host_id: str, jobs: list[str]) -> None:
+    """Remove the stuck work; the owners' wallets and ledger rows stay, as the ledger is append-only."""
     with _get_pg_pool().connection() as conn:
         for job_id in jobs:
             conn.execute("DELETE FROM billing_cycles WHERE job_id=%s", (job_id,))
             conn.execute("DELETE FROM usage_meters WHERE job_id=%s", (job_id,))
             conn.execute("DELETE FROM jobs WHERE job_id=%s", (job_id,))
         conn.execute("DELETE FROM hosts WHERE host_id=%s", (host_id,))
-        for owner in owners:
-            conn.execute("DELETE FROM wallet_transactions WHERE customer_id=%s", (owner,))
-            conn.execute("DELETE FROM wallets WHERE customer_id=%s", (owner,))
 
 
 def test_more_than_a_batch_of_stuck_final_slices_cannot_starve_a_payable_one():
@@ -118,7 +117,7 @@ def test_more_than_a_batch_of_stuck_final_slices_cannot_starve_a_payable_one():
                 "payable final slice was never billed"
             )
     finally:
-        _cleanup(host_id, stuck, [stuck_owner, owner])
+        _cleanup(host_id, stuck)
 
 
 def test_a_failed_final_slice_is_retried_only_once_the_wallet_can_pay_it():
@@ -150,13 +149,8 @@ def test_a_failed_final_slice_is_retried_only_once_the_wallet_can_pay_it():
                     time.time() - 60,
                 ),
             )
-            conn.execute("UPDATE wallets SET balance_micros=100000 WHERE customer_id=%s", (owner,))
-            conn.execute(
-                "INSERT INTO wallet_transactions(tx_id,customer_id,tx_type,amount_micros,"
-                "balance_after_micros,description,created_at) VALUES(%s,%s,'charge',%s,100000,"
-                "'test drawdown',%s)",
-                ("TX-test-" + uuid.uuid4().hex[:8], owner, -99_900_000, time.time()),
-            )
+            balance = engine.get_wallet(owner, conn=conn)["balance_micros"]
+            charge(conn, owner, balance - 100_000)
         # Any later wallet change (another job's charge, a deposit) used to
         # re-qualify the failed slice.
         with _get_pg_pool().connection() as conn:

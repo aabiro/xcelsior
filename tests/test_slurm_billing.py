@@ -15,6 +15,7 @@ from psycopg.types.json import Jsonb
 import slurm_adapter as sa
 import slurm_billing as sb
 from db import pg_connection, pg_transaction
+from tests._ledger import fund
 
 
 def _run(**overrides):
@@ -207,13 +208,7 @@ def _settle(runs, *, holds=True):
             """,
             (cluster_id, Jsonb(card), holds),
         )
-        conn.execute(
-            """
-            INSERT INTO wallets (customer_id, balance_micros, status, created_at, updated_at)
-            VALUES (%s, %s, 'active', 1794000000, 1794000000)
-            """,
-            (customer, 100_000_000),
-        )
+        fund(conn, customer, 100_000_000)
     sa.register_slurm_job(
         job_id,
         "4242",
@@ -264,7 +259,7 @@ def _settle(runs, *, holds=True):
             debit = conn.execute(
                 """
                 SELECT COALESCE(SUM(-amount_micros), 0)
-                  FROM wallet_transactions
+                  FROM ledger_transactions
                  WHERE customer_id = %s AND tx_type = 'charge'
                 """,
                 (customer,),
@@ -279,11 +274,9 @@ def _settle(runs, *, holds=True):
         }
     finally:
         with pg_transaction() as conn:
-            conn.execute("DELETE FROM wallet_transactions WHERE customer_id = %s", (customer,))
             conn.execute("DELETE FROM slurm_job_mappings WHERE cluster_id = %s", (cluster_id,))
             conn.execute("DELETE FROM slurm_clusters WHERE cluster_id = %s", (cluster_id,))
             conn.execute("DELETE FROM jobs WHERE job_id = %s", (job_id,))
-            conn.execute("DELETE FROM wallets WHERE customer_id = %s", (customer,))
 
 
 def test_a_job_that_never_started_settles_at_zero_and_leaves_reserved():
@@ -422,13 +415,7 @@ def test_settling_twice_does_not_charge_again():
             """,
             (cluster_id, Jsonb(card)),
         )
-        conn.execute(
-            """
-            INSERT INTO wallets (customer_id, balance_micros, status, created_at, updated_at)
-            VALUES (%s, 100000000, 'active', 1794000000, 1794000000)
-            """,
-            (customer,),
-        )
+        fund(conn, customer, 100_000_000)
     sa.register_slurm_job(job_id, "5151", cluster_id=cluster_id, attempt_id=str(attempt_id))
     try:
         with pg_connection() as conn:
@@ -469,7 +456,7 @@ def test_settling_twice_does_not_charge_again():
             debit = conn.execute(
                 """
                 SELECT COALESCE(SUM(-amount_micros), 0)
-                  FROM wallet_transactions
+                  FROM ledger_transactions
                  WHERE customer_id = %s AND tx_type = 'charge'
                 """,
                 (customer,),
@@ -477,11 +464,9 @@ def test_settling_twice_does_not_charge_again():
         assert int(debit) == 10_000
     finally:
         with pg_transaction() as conn:
-            conn.execute("DELETE FROM wallet_transactions WHERE customer_id = %s", (customer,))
             conn.execute("DELETE FROM slurm_job_mappings WHERE cluster_id = %s", (cluster_id,))
             conn.execute("DELETE FROM slurm_clusters WHERE cluster_id = %s", (cluster_id,))
             conn.execute("DELETE FROM jobs WHERE job_id = %s", (job_id,))
-            conn.execute("DELETE FROM wallets WHERE customer_id = %s", (customer,))
 
 
 def test_placement_and_the_shadow_write_do_not_call_charging():

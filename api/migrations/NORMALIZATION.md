@@ -114,7 +114,8 @@ Left without a key, each for a reason:
 **b. History that must outlive what it describes: no key, by design.** A key
 would either block deleting the parent or delete the history with it, and
 ledger, audit and legal retention forbid both (data-architecture companion
-§4.3). Ledgers and billing (`wallet_transactions`, `invoices`,
+§4.3). Ledgers and billing (`ledger_transactions`, `ledger_postings`,
+`payment_notices`, `invoices`,
 `billing_cycles`, `payout_ledger`, `payout_splits`, `usage_meters`,
 `serverless_token_ledger`, `slurm_billing_segments`, `payment_intents`,
 `crypto_deposits`, `ln_deposits`, `fintrac_reports`, `wise_payouts`,

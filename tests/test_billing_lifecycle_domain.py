@@ -12,6 +12,7 @@ import uuid
 
 import pytest
 from tests._db_helpers import insert_host_row
+from tests._ledger import fund
 
 try:
     from db import _get_pg_pool
@@ -26,7 +27,7 @@ except Exception as _e:  # pragma: no cover
 
 @pytest.fixture
 def cleanup():
-    ids = {"jobs": [], "hosts": [], "wallets": []}
+    ids = {"jobs": [], "hosts": []}
     yield ids
     if _pool is None:
         return
@@ -40,8 +41,6 @@ def cleanup():
             conn.execute("DELETE FROM jobs WHERE job_id=%s", (jid,))
         for hid in ids["hosts"]:
             conn.execute("DELETE FROM hosts WHERE host_id=%s", (hid,))
-        for cid in ids["wallets"]:
-            conn.execute("DELETE FROM wallets WHERE customer_id=%s", (cid,))
         conn.commit()
 
 
@@ -63,20 +62,10 @@ def _mk_host(cleanup, host_id):
 
 
 def _mk_wallet(cleanup, customer_id, balance=50.0):
-    now = time.time()
+    """Fund a fresh owner's wallet through the ledger; it outlives the test."""
     with _pool.connection() as conn:
-        conn.execute(
-            """INSERT INTO wallets
-               (customer_id, balance_micros, total_deposited_micros, total_spent_micros,
-                total_refunded_micros, status, created_at, updated_at)
-               VALUES (%s, (%s * 1000000)::bigint, (%s * 1000000)::bigint, 0, 0,
-                       'active', %s, %s)
-               ON CONFLICT (customer_id) DO UPDATE SET
-                   balance_micros=EXCLUDED.balance_micros""",
-            (customer_id, balance, balance, now, now),
-        )
+        fund(conn, customer_id, int(round(balance * 1_000_000)))
         conn.commit()
-    cleanup["wallets"].append(customer_id)
 
 
 def _mk_job(cleanup, *, owner, host_id, status="running"):

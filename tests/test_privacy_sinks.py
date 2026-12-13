@@ -125,13 +125,11 @@ def subject(monkeypatch):
         )
         conn.execute("DELETE FROM user_encryption_keys WHERE user_id = %s", (user_id,))
         conn.execute("DELETE FROM wallet_holds WHERE customer_id = %s", (customer_id,))
-        conn.execute(
-            "DELETE FROM wallet_transactions WHERE customer_id = %s",
-            (customer_id,),
-        )
+        # The wallet and its ledger rows stay: the ledger is append-only, a
+        # wallet with ledger rows is part of that record, and the customer id
+        # is new each run.
         conn.execute("DELETE FROM payment_intents WHERE customer_id = %s", (customer_id,))
         conn.execute("DELETE FROM invoices WHERE customer_id = %s", (customer_id,))
-        conn.execute("DELETE FROM wallets WHERE customer_id = %s", (customer_id,))
         conn.execute(
             "DELETE FROM privacy_deletion_sink_status WHERE request_id = %s",
             (receipt.request_id,),
@@ -247,6 +245,10 @@ def test_authority_revokes_access_anonymizes_identity_and_retains_finance(subjec
             """,
             (customer_id,),
         ).fetchone()
+        ledger_rows = conn.execute(
+            "SELECT count(*) FROM ledger_transactions WHERE customer_id = %s",
+            (customer_id,),
+        ).fetchone()[0]
     assert user[0].endswith("@deleted.invalid")
     assert user[0] != email
     assert user[1] == "Deleted account"
@@ -260,6 +262,7 @@ def test_authority_revokes_access_anonymizes_identity_and_retains_finance(subjec
     assert consents == 0
     assert key[0] is False and key[1] == "DESTROYED"
     assert int(wallet[0]) == 10_000_000
+    assert ledger_rows == 1, "erasure must keep the finance record it says it retains"
     assert wallet[1] is False
     assert wallet[2] is None
 

@@ -21,7 +21,7 @@ TASK_SERVICES = {
     # provider_tier_history and user_badges.
     "track_record_cycle": "api",
     "billing_meter_reconcile": "api",  # enforcing repair can write meters
-    # Reads wallets and wallet_transactions; writes reconciliation_findings only.
+    # Reads wallets and the ledger; writes reconciliation_findings only.
     "wallet_balance_reconcile": "reconciler",
     "job_reconciliation_recovery": "reconciler",
     "audit_checkpoint": "projector",
@@ -32,7 +32,7 @@ TASK_SERVICES = {
     # Releases holds and, past a threshold, writes the alert ledger. The
     # billing role cannot write ops_alerts, so this uses the API writer.
     "orphan_wallet_holds": "api",
-    # Reads wallet_transactions and writes ops_alerts. The billing role
+    # Reads ledger_transactions and writes ops_alerts. The billing role
     # cannot write the alert ledger; the reconciler can read billing and
     # write control-plane alerts.
     "stripe_deposit_reconcile": "reconciler",

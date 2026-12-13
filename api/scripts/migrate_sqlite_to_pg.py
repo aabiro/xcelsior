@@ -158,8 +158,9 @@ MIGRATIONS = [
     ("billing", "usage_meters", "usage_meters"),
     ("billing", "invoices", "invoices"),
     ("billing", "payout_ledger", "payout_ledger"),
-    ("billing", "wallets", "wallets"),
-    ("billing", "wallet_transactions", "wallet_transactions"),
+    # Wallets are not copied: a wallet's balance is generated from its ledger
+    # (migration 202), and money enters the ledger only through
+    # billing/double_entry.py, never by copying rows.
     # Reputation
     ("reputation", "reputation_scores", "reputation_scores"),
     ("reputation", "reputation_events", "reputation_events"),

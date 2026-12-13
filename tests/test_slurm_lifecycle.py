@@ -19,6 +19,7 @@ import slurm_billing as sb
 import slurm_lifecycle as lc
 from control_plane.scheduler.config import slurm_charging_enabled, slurm_placement_mode
 from db import pg_connection, pg_transaction
+from tests._ledger import fund, open_wallet
 
 CARD = {"gpu_hour_micros": 3_600_000}  # 1,000 micros per GPU-second
 
@@ -94,11 +95,10 @@ def placed():
                 """,
                 (name, cluster_id, job_id, attempt_id, customer, charge),
             )
-            conn.execute(
-                "INSERT INTO wallets (customer_id, balance_micros, status, created_at, updated_at) "
-                "VALUES (%s, %s, 'active', 1794000000, 1794000000)",
-                (customer, balance),
-            )
+            if balance:
+                fund(conn, customer, balance)
+            else:
+                open_wallet(conn, customer)
         sa.register_slurm_job(
             job_id,
             "7001",
@@ -122,10 +122,6 @@ def placed():
     with pg_transaction() as conn:
         for ctx in made:
             conn.execute("DELETE FROM outbox_events WHERE aggregate_id = %s", (ctx["job_id"],))
-            conn.execute(
-                "DELETE FROM wallet_transactions WHERE customer_id = %s", (ctx["customer"],)
-            )
-            conn.execute("DELETE FROM wallets WHERE customer_id = %s", (ctx["customer"],))
             conn.execute(
                 "DELETE FROM slurm_job_mappings WHERE cluster_id = %s", (ctx["cluster_id"],)
             )
@@ -185,7 +181,7 @@ def _state(ctx) -> dict:
             (ctx["attempt_id"],),
         ).fetchone()
         debit = conn.execute(
-            "SELECT COALESCE(SUM(-amount_micros), 0) FROM wallet_transactions "
+            "SELECT COALESCE(SUM(-amount_micros), 0) FROM ledger_transactions "
             "WHERE customer_id = %s AND tx_type = 'charge'",
             (ctx["customer"],),
         ).fetchone()[0]

@@ -46,28 +46,17 @@ def _owner(w: World):
 def _job_charged(w: World, host: str, renter: str, *charged_days_ago: float) -> str:
     """A job billed $1 at each of ``charged_days_ago``; the meter covers every charge."""
     job = w.job(host, renter, start=w.now - 10 * DAY, seconds=9 * DAY)
-    w.sql(
-        """INSERT INTO wallet_transactions (tx_id, customer_id, tx_type, amount_micros,
-               balance_after_micros, description, idempotency_key, created_at)
-           VALUES (%s, %s, 'deposit', 10000000, 0, 'card', %s, %s)""",
-        (f"tx-{job}-dep", renter, f"stripe:evt_{job}", w.now - 11 * DAY),
-    )
-    w.customers.append(renter)
-    for n, ago in enumerate(charged_days_ago):
-        _charge(w, job, renter, w.now - ago * DAY, n)
+    w.fund(renter, 10_000_000, kind="paid", at=w.now - 11 * DAY)
+    for ago in charged_days_ago:
+        _charge(w, job, renter, w.now - ago * DAY)
     return job
 
 
-def _charge(w: World, job: str, renter: str, at: float, n: int) -> None:
-    w.sql(
-        """INSERT INTO wallet_transactions (tx_id, customer_id, tx_type, amount_micros,
-               balance_after_micros, description, job_id, created_at)
-           VALUES (%s, %s, 'charge', %s, 0, 'period', %s, %s)""",
-        (f"tx-{job}-chg{n}", renter, -CHARGE_MICROS, job, at),
-    )
+def _charge(w: World, job: str, renter: str, at: float) -> None:
+    w.charge(renter, job, CHARGE_MICROS, at=at)
     w.sql(
         """UPDATE usage_meters SET total_cost_micros = (
-               SELECT -SUM(amount_micros) FROM wallet_transactions
+               SELECT -SUM(amount_micros) FROM ledger_transactions
                 WHERE job_id = %s AND tx_type = 'charge')
             WHERE job_id = %s""",
         (job, job),
@@ -133,7 +122,7 @@ def test_a_job_that_keeps_billing_splits_only_its_new_charges_at_their_own_cut(w
     _accrue(job)
 
     world.tier(me, "veteran", world.now - 3 * DAY, reason="demoted_for_cause")
-    _charge(world, job, renter, world.now - 1 * DAY, 1)  # billed again after the demotion
+    _charge(world, job, renter, world.now - 1 * DAY)  # billed again after the demotion
     _accrue(job)
 
     first, second = _splits(world, job)

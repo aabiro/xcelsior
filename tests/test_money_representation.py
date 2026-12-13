@@ -45,7 +45,12 @@ PROJECTED_FLOAT_COLUMNS = {
         "total_spent_cad",
         "total_refunded_cad",
     ),
-    "wallet_transactions": ("amount_cad", "balance_after_cad"),
+    # Migration 202 moved wallet history into the double-entry ledger. Its
+    # tables never had a float twin, and a write that gave them one would be
+    # the same inversion, so they are watched under the names they now carry.
+    "ledger_transactions": ("amount_cad", "balance_after_cad"),
+    "ledger_postings": ("amount_cad",),
+    "payment_notices": ("amount_cad",),
     "wallet_holds": ("amount_cad",),
     "usage_meters": ("total_cost_cad",),
 }

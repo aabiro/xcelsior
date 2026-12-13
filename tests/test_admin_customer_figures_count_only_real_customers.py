@@ -26,6 +26,7 @@ from db import _get_pg_pool
 from demo_account import DEMO_EMAIL
 from money import micros_to_cad
 from tests._db_helpers import db_now, insert_host_row
+from tests._ledger import fund
 
 client = TestClient(app)
 
@@ -105,7 +106,6 @@ def _insert(conn, now: float) -> dict:
         "host_ids": [host_id, synthetic_host],
         "meter_ids": [],
         "cycle_id": cycle_id,
-        "tx_ids": [f"tx-dep-{token[:12]}", f"tx-cr-{token[:12]}"],
         "session_tokens": [],
         "api_key": f"key-real-{token}",
         "created_demo": False,
@@ -235,20 +235,10 @@ def _insert(conn, now: float) -> dict:
            )""",
         (cycle_id, real_customer, stamp, stamp + 3600, STORAGE_MICROS, stamp),
     )
-    conn.execute(
-        """INSERT INTO wallet_transactions (
-               tx_id, customer_id, tx_type, amount_micros, balance_after_micros,
-               description, job_id, created_at
-           ) VALUES (%s, %s, 'deposit', %s, %s, 'fixture deposit', '', %s)""",
-        (made["tx_ids"][0], real_customer, DEPOSIT_MICROS, DEPOSIT_MICROS, stamp),
-    )
-    conn.execute(
-        """INSERT INTO wallet_transactions (
-               tx_id, customer_id, tx_type, amount_micros, balance_after_micros,
-               description, job_id, created_at
-           ) VALUES (%s, %s, 'credit', %s, %s, 'fixture credit', '', %s)""",
-        (made["tx_ids"][1], real_customer, CREDIT_MICROS, CREDIT_MICROS, stamp),
-    )
+    # A card deposit and an admin grant, written as the payment webhook and the
+    # admin credit route write them. Neither is revenue.
+    fund(conn, real_customer, DEPOSIT_MICROS, kind="paid", now=stamp)
+    fund(conn, real_customer, CREDIT_MICROS, kind="unfunded", now=stamp)
 
     def add_session(user_id, client_id):
         session_token = f"sess-{uuid.uuid4().hex}"
@@ -278,7 +268,6 @@ def _cleanup(conn, made: dict) -> None:
     conn.execute("DELETE FROM api_keys WHERE key = %s", (made["api_key"],))
     conn.execute("DELETE FROM usage_meters WHERE meter_id = ANY(%s)", (made["meter_ids"],))
     conn.execute("DELETE FROM billing_cycles WHERE cycle_id = %s", (made["cycle_id"],))
-    conn.execute("DELETE FROM wallet_transactions WHERE tx_id = ANY(%s)", (made["tx_ids"],))
     conn.execute("DELETE FROM jobs WHERE job_id = %s", (made["job_id"],))
     conn.execute("DELETE FROM hosts WHERE host_id = ANY(%s)", (made["host_ids"],))
     emails = [made["real_email"], made["marked_email"], made["synthetic_email"]]

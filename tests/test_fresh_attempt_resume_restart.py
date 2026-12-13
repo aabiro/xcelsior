@@ -16,6 +16,7 @@ import uuid
 
 import pytest
 from tests._db_helpers import insert_host_row
+from tests._ledger import fund
 
 try:
     from db import _get_pg_pool
@@ -35,7 +36,7 @@ else:
 
 @pytest.fixture
 def cleanup_ids():
-    ids = {"jobs": [], "hosts": [], "wallets": []}
+    ids = {"jobs": [], "hosts": []}
     yield ids
     if _pool is None:
         return
@@ -48,8 +49,6 @@ def cleanup_ids():
             conn.execute("DELETE FROM jobs WHERE job_id=%s", (jid,))
         for hid in ids["hosts"]:
             conn.execute("DELETE FROM hosts WHERE host_id=%s", (hid,))
-        for cid in ids["wallets"]:
-            conn.execute("DELETE FROM wallets WHERE customer_id=%s", (cid,))
         conn.commit()
 
 
@@ -92,21 +91,10 @@ def _mkhost(cleanup, host_id):
 
 
 def _mkwallet(cleanup, customer_id, balance=50.0):
-    now = time.time()
+    """Fund the owner's wallet through the ledger; it outlives the test."""
     with _pool.connection() as conn:
-        conn.execute(
-            """INSERT INTO wallets
-                   (customer_id, balance_micros, total_deposited_micros,
-                    total_spent_micros, total_refunded_micros, status,
-                    created_at, updated_at)
-               VALUES (%s, (%s * 1000000)::bigint, (%s * 1000000)::bigint, 0, 0,
-                       'active', %s, %s)
-               ON CONFLICT (customer_id) DO UPDATE SET
-                   balance_micros=EXCLUDED.balance_micros""",
-            (customer_id, balance, balance, now, now),
-        )
+        fund(conn, customer_id, int(round(balance * 1_000_000)))
         conn.commit()
-    cleanup["wallets"].append(customer_id)
 
 
 def _mkjob(cleanup, *, owner, host_id, status, container_name=None):
@@ -184,7 +172,7 @@ def _mk_lease(job_id, host_id, attempt_id):
 
 
 def test_start_stopped_fenced_requeues(cleanup_ids, captured_enqueue):
-    owner = "rr-start@test"
+    owner = f"rr-start-{uuid.uuid4().hex[:8]}@test"
     host = f"h-rr-s-{uuid.uuid4().hex[:6]}"
     _mkwallet(cleanup_ids, owner)
     _mkhost(cleanup_ids, host)
@@ -217,7 +205,7 @@ def test_start_stopped_fenced_requeues(cleanup_ids, captured_enqueue):
 
 
 def test_start_idempotent_when_already_queued(cleanup_ids, captured_enqueue):
-    owner = "rr-idem@test"
+    owner = f"rr-idem-{uuid.uuid4().hex[:8]}@test"
     host = f"h-rr-i-{uuid.uuid4().hex[:6]}"
     _mkwallet(cleanup_ids, owner)
     _mkhost(cleanup_ids, host)
@@ -234,7 +222,7 @@ def test_start_idempotent_when_already_queued(cleanup_ids, captured_enqueue):
 
 
 def test_restart_running_fenced_enqueues_stop_attempt(cleanup_ids, captured_enqueue):
-    owner = "rr-run@test"
+    owner = f"rr-run-{uuid.uuid4().hex[:8]}@test"
     host = f"h-rr-r-{uuid.uuid4().hex[:6]}"
     _mkwallet(cleanup_ids, owner)
     _mkhost(cleanup_ids, host)
@@ -274,7 +262,7 @@ def test_restart_ack_projects_to_queued(cleanup_ids, captured_enqueue):
     Also proves lifecycle_intent is *consumed* so a later normal stop on a
     new attempt settles to ``stopped`` (not sticky requeue).
     """
-    owner = "rr-ack@test"
+    owner = f"rr-ack-{uuid.uuid4().hex[:8]}@test"
     host = f"h-rr-a-{uuid.uuid4().hex[:6]}"
     _mkwallet(cleanup_ids, owner)
     _mkhost(cleanup_ids, host)
@@ -381,7 +369,7 @@ def test_restart_ack_projects_to_queued(cleanup_ids, captured_enqueue):
 
 
 def test_restart_stopped_fenced_requeues(cleanup_ids, captured_enqueue):
-    owner = "rr-st@test"
+    owner = f"rr-st-{uuid.uuid4().hex[:8]}@test"
     host = f"h-rr-st-{uuid.uuid4().hex[:6]}"
     _mkwallet(cleanup_ids, owner)
     _mkhost(cleanup_ids, host)
@@ -397,7 +385,7 @@ def test_restart_stopped_fenced_requeues(cleanup_ids, captured_enqueue):
 
 
 def test_start_without_fenced_history_is_refused(cleanup_ids, captured_enqueue):
-    owner = "rr-leg@test"
+    owner = f"rr-leg-{uuid.uuid4().hex[:8]}@test"
     host = f"h-rr-l-{uuid.uuid4().hex[:6]}"
     _mkwallet(cleanup_ids, owner)
     _mkhost(cleanup_ids, host)

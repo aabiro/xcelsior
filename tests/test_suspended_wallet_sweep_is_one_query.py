@@ -110,15 +110,11 @@ def test_a_funded_active_wallet_is_not_swept(monkeypatch):
         "stop_instance",
         lambda job_id, *, reason, expected_authority: (stopped.append(job_id) or {"stopped": True}),
     )
-    try:
-        with running_instance(owner=owner, cost_per_hour=1.0) as native:
-            engine.stop_jobs_for_suspended_wallets()
-            assert native["job_id"] not in stopped
-            with _get_pg_pool().connection() as conn:
-                conn.execute("UPDATE wallets SET status='suspended' WHERE customer_id=%s", (owner,))
-            engine.stop_jobs_for_suspended_wallets()
-            assert native["job_id"] in stopped, "a suspended wallet with a balance is swept"
-    finally:
+    # The wallet keeps its deposit's ledger rows, so it stays; its id is this run's own.
+    with running_instance(owner=owner, cost_per_hour=1.0) as native:
+        engine.stop_jobs_for_suspended_wallets()
+        assert native["job_id"] not in stopped
         with _get_pg_pool().connection() as conn:
-            conn.execute("DELETE FROM wallet_transactions WHERE customer_id=%s", (owner,))
-            conn.execute("DELETE FROM wallets WHERE customer_id=%s", (owner,))
+            conn.execute("UPDATE wallets SET status='suspended' WHERE customer_id=%s", (owner,))
+        engine.stop_jobs_for_suspended_wallets()
+        assert native["job_id"] in stopped, "a suspended wallet with a balance is swept"

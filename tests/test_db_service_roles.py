@@ -636,7 +636,7 @@ def test_strict_scheduled_task_executes_with_its_own_login(provisioned_roles, mo
             observed.append(conn.execute("SELECT current_user, session_user").fetchone())
             # Read authority alone is insufficient: the task must write using
             # its billing identity, then the executor must settle as reconciler.
-            conn.execute("UPDATE wallets SET balance_micros = balance_micros WHERE false")
+            conn.execute("UPDATE wallets SET status = status WHERE false")
 
     try:
         scheduled_tasks.register_task("identity-proof", task, 60, service="billing")

@@ -2859,12 +2859,11 @@ def api_auth_register(body: RegisterRequest, request: Request):
         },
     )
 
-    # Create initial wallet
+    # Create the empty wallet
     try:
-        be = get_billing_engine()
-        be.deposit(customer_id, 0.0, "Account created")
+        get_billing_engine().get_wallet(customer_id)
     except Exception as e:
-        log.debug("initial deposit creation failed: %s", e)
+        log.debug("initial wallet creation failed: %s", e)
 
     if synthetic:
         # The monitor verifies through the real endpoint with this token; the

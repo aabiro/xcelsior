@@ -248,10 +248,34 @@ BEGIN
 
     IF EXISTS (
         SELECT 1
-        FROM wallet_transactions
-        WHERE amount_micros IS NULL OR balance_after_micros IS NULL
+        FROM ledger_transactions t
+        JOIN ledger_postings p USING (tx_id)
+        GROUP BY t.tx_id, t.amount_micros
+        HAVING sum(p.amount_micros) <> 0
+            OR coalesce(sum(p.amount_micros) FILTER (
+                   WHERE p.account IN ('customer_paid', 'customer_platform',
+                                       'customer_unfunded')), 0) <> t.amount_micros
     ) THEN
-        RAISE EXCEPTION 'wallet transaction has an unprojected exact-money value';
+        RAISE EXCEPTION 'ledger transaction does not balance';
+    END IF;
+
+    IF EXISTS (
+        SELECT 1
+        FROM wallets w
+        LEFT JOIN (
+            SELECT t.customer_id,
+                   coalesce(sum(p.amount_micros) FILTER (WHERE p.account = 'customer_paid'), 0) AS paid,
+                   coalesce(sum(p.amount_micros) FILTER (WHERE p.account = 'customer_platform'), 0) AS platform,
+                   coalesce(sum(p.amount_micros) FILTER (WHERE p.account = 'customer_unfunded'), 0) AS unfunded
+            FROM ledger_transactions t
+            JOIN ledger_postings p USING (tx_id)
+            GROUP BY t.customer_id
+        ) l ON l.customer_id = w.customer_id
+        WHERE w.paid_credit_micros <> coalesce(l.paid, 0)
+           OR w.platform_credit_micros <> coalesce(l.platform, 0)
+           OR w.unfunded_credit_micros <> coalesce(l.unfunded, 0)
+    ) THEN
+        RAISE EXCEPTION 'wallet credit differs from its ledger postings';
     END IF;
 END
 $invariants$;
@@ -269,7 +293,7 @@ read -r users wallets transactions jobs hosts invoices <<<"$(
         --command='SELECT
             (SELECT count(*) FROM users),
             (SELECT count(*) FROM wallets),
-            (SELECT count(*) FROM wallet_transactions),
+            (SELECT count(*) FROM ledger_transactions),
             (SELECT count(*) FROM jobs),
             (SELECT count(*) FROM hosts),
             (SELECT count(*) FROM invoices)'
@@ -299,7 +323,7 @@ evidence = {
     "row_counts": {
         "users": int("$users"),
         "wallets": int("$wallets"),
-        "wallet_transactions": int("$transactions"),
+        "ledger_transactions": int("$transactions"),
         "jobs": int("$jobs"),
         "hosts": int("$hosts"),
         "invoices": int("$invoices"),

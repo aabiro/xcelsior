@@ -1,17 +1,19 @@
 """A dispute, refund, or reversal is written down once and does not move money.
 
 The wallet keeps the credit until the maintainer decides how to take it back.
-Redelivering the same event must not add a second ledger row or a second alert.
+Each event is one ``payment_notices`` row carrying the amount the processor
+reported, and no ledger transaction. Redelivering the same event must not add a
+second notice or a second alert.
 """
 
 from __future__ import annotations
-
-import uuid
 
 import pytest
 
 from billing import BillingEngine
 from payment_notices import NOTICE_KINDS, record_payment_notice
+
+from tests._ledger import unique_customer
 
 try:
     from db import _get_pg_pool
@@ -26,7 +28,7 @@ except Exception as _e:  # pragma: no cover
 
 @pytest.fixture
 def customer():
-    cid = f"notice-{uuid.uuid4().hex[:12]}"
+    cid = unique_customer("notice")
     engine = BillingEngine()
     engine.deposit(cid, 25.0, description="seed", idempotency_key=f"seed-{cid}")
     yield cid
@@ -37,8 +39,6 @@ def customer():
             "DELETE FROM ops_alerts WHERE labels->>'customer_id' = %s",
             (cid,),
         )
-        conn.execute("DELETE FROM wallet_transactions WHERE customer_id = %s", (cid,))
-        conn.execute("DELETE FROM wallets WHERE customer_id = %s", (cid,))
         conn.commit()
 
 
@@ -53,7 +53,7 @@ def _one(sql: str, params: tuple):
 def _ledger_sum(cid: str) -> int:
     return int(
         _one(
-            "SELECT COALESCE(sum(amount_micros), 0) AS total FROM wallet_transactions"
+            "SELECT COALESCE(sum(amount_micros), 0) AS total FROM ledger_transactions"
             " WHERE customer_id = %s",
             (cid,),
         )["total"]
@@ -66,13 +66,22 @@ def _balance(cid: str) -> int:
     )
 
 
-def _rows(cid: str, kind: str) -> int:
+def _ledger_rows(cid: str) -> int:
     return int(
-        _one(
-            "SELECT count(*) AS n FROM wallet_transactions WHERE customer_id = %s AND tx_type = %s",
-            (cid, kind),
-        )["n"]
+        _one("SELECT count(*) AS n FROM ledger_transactions WHERE customer_id = %s", (cid,))["n"]
     )
+
+
+def _notices(cid: str, kind: str) -> list[dict]:
+    from psycopg.rows import dict_row
+
+    with _pool.connection() as conn:
+        with conn.cursor(row_factory=dict_row) as cur:
+            return cur.execute(
+                "SELECT notice_id, amount_micros, description FROM payment_notices"
+                " WHERE customer_id = %s AND kind = %s",
+                (cid, kind),
+            ).fetchall()
 
 
 def _alerts(cid: str, kind: str) -> int:
@@ -86,6 +95,7 @@ def _alerts(cid: str, kind: str) -> int:
 
 def test_each_notice_is_recorded_once_and_the_balance_stays_put(customer):
     before = _balance(customer)
+    ledger_rows = _ledger_rows(customer)
     for kind in sorted(NOTICE_KINDS):
         key = f"{kind}:{customer}"
         first = record_payment_notice(
@@ -103,11 +113,15 @@ def test_each_notice_is_recorded_once_and_the_balance_stays_put(customer):
             description=f"{kind} for {customer}",
         )
         assert first["recorded"] is True and first["dedup"] is False
-        assert second["dedup"] is True and second["tx_id"] == first["tx_id"]
-        assert _rows(customer, kind) == 1
+        assert second["dedup"] is True and second["notice_id"] == first["notice_id"]
+        notices = _notices(customer, kind)
+        assert len(notices) == 1
+        assert notices[0]["notice_id"] == first["notice_id"]
+        assert notices[0]["amount_micros"] == 10_000_000
         assert _alerts(customer, kind) == 1
     assert _balance(customer) == before
-    # The rows move nothing, so the signed ledger still sums to the balance.
+    # A notice is not a ledger transaction, so the ledger still sums to the balance.
+    assert _ledger_rows(customer) == ledger_rows
     assert _ledger_sum(customer) == _balance(customer)
 
 
@@ -115,6 +129,7 @@ def test_a_redelivered_stripe_dispute_and_paypal_reversal_are_recorded_once(cust
     from stripe_connect import StripeConnectManager
 
     before = _balance(customer)
+    ledger_rows = _ledger_rows(customer)
     manager = StripeConnectManager()
     dispute = {
         "id": "dp_notice",
@@ -124,7 +139,8 @@ def test_a_redelivered_stripe_dispute_and_paypal_reversal_are_recorded_once(cust
     }
     manager._dispatch_event("charge.dispute.created", dispute, f"evt_{customer}_dispute")
     manager._dispatch_event("charge.dispute.created", dispute, f"evt_{customer}_dispute")
-    assert _rows(customer, "dispute_created") == 1
+    disputes = _notices(customer, "dispute_created")
+    assert [n["amount_micros"] for n in disputes] == [25_000_000]
     assert _alerts(customer, "dispute_created") == 1
 
     import routes.billing as billing_routes
@@ -138,6 +154,8 @@ def test_a_redelivered_stripe_dispute_and_paypal_reversal_are_recorded_once(cust
     }
     billing_routes._paypal_record_money_notice("PAYMENT.CAPTURE.REVERSED", event, resource)
     billing_routes._paypal_record_money_notice("PAYMENT.CAPTURE.REVERSED", event, resource)
-    assert _rows(customer, "paypal_reversal") == 1
+    reversals = _notices(customer, "paypal_reversal")
+    assert [n["amount_micros"] for n in reversals] == [12_500_000]
     assert _balance(customer) == before
+    assert _ledger_rows(customer) == ledger_rows
     assert _ledger_sum(customer) == _balance(customer)

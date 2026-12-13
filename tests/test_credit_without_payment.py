@@ -11,6 +11,9 @@ that no payment stands behind.
   named, for whatever currency the order was in. PayPal's JS SDK creates orders
   with only the public client id, so the order's currency is the buyer's choice:
   10 000 JPY credited 10 000 CAD.
+
+A refund is now also capped by what the job was charged in the ledger, so the
+refund tests charge the job before they refund it.
 """
 
 import os
@@ -26,6 +29,8 @@ from fastapi.testclient import TestClient
 
 from api import app
 from billing import get_billing_engine
+
+from tests._ledger import charge, fund
 
 client = TestClient(app)
 
@@ -72,6 +77,24 @@ def _metered_job(owner: str, hours: float = 1.0, rate: float = 4.0, job_id: str 
     return job_id
 
 
+def _charged_job(owner: str, hours: float = 1.0, rate: float = 4.0) -> str:
+    """A metered job whose cost was charged to ``owner``'s paid credit."""
+    job_id = _metered_job(owner, hours=hours, rate=rate)
+    cost_micros = round(hours * rate * 1_000_000)
+    with get_billing_engine()._conn() as conn:
+        fund(conn, owner, cost_micros, kind="paid")
+        charge(conn, owner, cost_micros, job_id=job_id)
+    return job_id
+
+
+def _paid_credit(cid: str) -> int:
+    with get_billing_engine()._conn() as conn:
+        row = conn.execute(
+            "SELECT paid_credit_micros FROM wallets WHERE customer_id = %s", (cid,)
+        ).fetchone()
+    return int(row["paid_credit_micros"])
+
+
 def _refund(job_id: str, headers: dict, exit_code: int = 255, reason: str = "hardware"):
     return client.post(
         "/api/billing/refund",
@@ -105,14 +128,17 @@ def test_a_job_owner_cannot_refund_their_own_job(customer):
 
 def test_an_admin_refund_credits_a_job_once(customer):
     cid = customer["customer_id"]
-    job_id = _metered_job(cid)
+    job_id = _charged_job(cid)
     before = _balance(cid)
+    paid_before = _paid_credit(cid)
 
     first = _refund(job_id, _admin_headers())
     assert first.status_code == 200, first.text
     refunded = first.json()["refund_amount_cad"]
-    assert refunded > 0
+    assert refunded == pytest.approx(4.0)
     assert _balance(cid) == pytest.approx(before + refunded)
+    # The job was paid from paid credit, so that is where the refund goes back.
+    assert _paid_credit(cid) == paid_before + 4_000_000
 
     again = _refund(job_id, _admin_headers())
     assert again.status_code == 200, again.text
@@ -123,7 +149,7 @@ def test_an_admin_refund_credits_a_job_once(customer):
 
 def test_a_second_classification_does_not_refund_the_same_job_again(customer):
     cid = customer["customer_id"]
-    job_id = _metered_job(cid)
+    job_id = _charged_job(cid)
     be = get_billing_engine()
     before = _balance(cid)
 
@@ -135,7 +161,7 @@ def test_a_second_classification_does_not_refund_the_same_job_again(customer):
     assert _balance(cid) == pytest.approx(before + half["refund_amount_cad"])
     with be._conn() as conn:
         rows = conn.execute(
-            "SELECT COUNT(*) AS n FROM wallet_transactions WHERE idempotency_key = %s",
+            "SELECT COUNT(*) AS n FROM ledger_transactions WHERE idempotency_key = %s",
             (f"refund:{job_id}",),
         ).fetchone()
     assert rows["n"] == 1
@@ -441,7 +467,13 @@ def test_an_sla_credit_is_recorded_as_a_credit_not_a_deposit(customer):
     be = get_billing_engine()
     with be._conn() as conn:
         tx = conn.execute(
-            "SELECT tx_type FROM wallet_transactions WHERE idempotency_key = %s",
+            """SELECT t.tx_type, p.account, p.amount_micros
+                 FROM ledger_transactions t
+                 JOIN ledger_postings p USING (tx_id)
+                WHERE t.idempotency_key = %s AND p.account LIKE 'customer_%%'""",
             (f"sla:{host_id}:{month}:{cid}",),
-        ).fetchone()
-    assert tx["tx_type"] == "credit"
+        ).fetchall()
+    # A service credit Xcelsior pays for: platform credit, not cash received.
+    assert [(r["tx_type"], r["account"], r["amount_micros"]) for r in tx] == [
+        ("credit", "customer_platform", 3_000_000)
+    ]

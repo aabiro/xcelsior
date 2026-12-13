@@ -127,17 +127,17 @@ def test_provisioning_removes_unqualified_column_grants(provisioned_roles):
     from scripts.provision_db_roles import apply_plan, build_plan
 
     with psycopg.connect(os.environ["XCELSIOR_POSTGRES_DSN"]) as admin:
-        admin.execute("GRANT UPDATE(balance_micros) ON wallets TO xcelsior_readonly")
+        admin.execute("GRANT UPDATE(paid_credit_micros) ON wallets TO xcelsior_readonly")
         assert admin.execute(
-            "SELECT has_column_privilege('xcelsior_readonly','wallets','balance_micros','UPDATE')"
+            "SELECT has_column_privilege('xcelsior_readonly','wallets','paid_credit_micros','UPDATE')"
         ).fetchone() == (True,)
         apply_plan(admin, build_plan(admin, login_services=set(), passwords={}))
         assert admin.execute(
-            "SELECT has_column_privilege('xcelsior_readonly','wallets','balance_micros','UPDATE')"
+            "SELECT has_column_privilege('xcelsior_readonly','wallets','paid_credit_micros','UPDATE')"
         ).fetchone() == (False,)
         admin.execute("SET LOCAL ROLE xcelsior_readonly")
         with pytest.raises(InsufficientPrivilege):
-            admin.execute("UPDATE wallets SET balance_micros=balance_micros WHERE false")
+            admin.execute("UPDATE wallets SET paid_credit_micros=paid_credit_micros WHERE false")
         admin.rollback()
 
 

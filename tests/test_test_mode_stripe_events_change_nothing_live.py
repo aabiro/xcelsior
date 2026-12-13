@@ -42,9 +42,9 @@ def customer():
     customer_id = f"testmode-{secrets.token_hex(4)}"
     BillingEngine().get_wallet(customer_id)
     yield customer_id
+    # The wallet and its ledger rows stay: the ledger is append-only, and the
+    # customer id is new each run.
     with _get_pg_pool().connection() as conn:
-        conn.execute("DELETE FROM wallet_transactions WHERE customer_id = %s", (customer_id,))
-        conn.execute("DELETE FROM wallets WHERE customer_id = %s", (customer_id,))
         conn.execute(
             "DELETE FROM stripe_event_inbox WHERE payload->'data'->'object'->'metadata'->>'customer_id' = %s",
             (customer_id,),
@@ -98,11 +98,22 @@ def test_a_test_mode_deposit_credits_nothing_in_a_live_deployment(monkeypatch, c
     assert _status(event_id) == "ignored"
 
 
+def _kinds(customer_id: str) -> dict[str, int]:
+    with _get_pg_pool().connection() as conn:
+        row = conn.execute(
+            "SELECT paid_credit_micros, platform_credit_micros, unfunded_credit_micros"
+            " FROM wallets WHERE customer_id = %s",
+            (customer_id,),
+        ).fetchone()
+    return {"paid": int(row[0]), "platform": int(row[1]), "unfunded": int(row[2])}
+
+
 def test_the_same_event_in_live_mode_still_credits(monkeypatch, customer):
     """The control: the guard is about the mode, not about deposits."""
     monkeypatch.setattr(stripe_connect, "_STRIPE_MODE", "live")
     event_id = _deliver(customer, livemode=True)
     assert BillingEngine().get_wallet(customer)["balance_cad"] == pytest.approx(500.0)
+    assert _kinds(customer) == {"paid": 500_000_000, "platform": 0, "unfunded": 0}
     assert _status(event_id) == "processed"
 
 
@@ -158,8 +169,6 @@ def accounts():
 
     with _get_pg_pool().connection() as conn:
         for customer_id in made:
-            conn.execute("DELETE FROM wallet_transactions WHERE customer_id = %s", (customer_id,))
-            conn.execute("DELETE FROM wallets WHERE customer_id = %s", (customer_id,))
             conn.execute("DELETE FROM payment_intents WHERE customer_id = %s", (customer_id,))
         conn.commit()
     with auth_connection() as conn:
@@ -217,7 +226,7 @@ def _ledger(customer_id: str) -> list[tuple[str, int]]:
         return [
             (r[0], int(r[1]))
             for r in conn.execute(
-                "SELECT tx_type, amount_micros FROM wallet_transactions WHERE customer_id = %s",
+                "SELECT tx_type, amount_micros FROM ledger_transactions WHERE customer_id = %s",
                 (customer_id,),
             ).fetchall()
         ]
@@ -234,6 +243,8 @@ def test_a_synthetic_accounts_test_mode_top_up_is_credited_as_a_credit(monkeypat
     assert wallet["balance_cad"] == pytest.approx(5.0)
     assert _ledger(customer) == [("credit", 5_000_000)], "test money was recorded as a deposit"
     assert int(wallet.get("total_deposited_micros") or 0) == 0
+    # Test money has nothing behind it, so a host earns nothing on what it buys.
+    assert _kinds(customer) == {"paid": 0, "platform": 0, "unfunded": 5_000_000}
 
 
 def test_the_amount_is_the_registered_one_not_the_events(monkeypatch, accounts):

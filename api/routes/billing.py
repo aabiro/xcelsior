@@ -993,15 +993,6 @@ def api_deposit(customer_id: str, req: DepositRequest, request: Request):
     return {"ok": True, **result}
 
 
-@router.post("/api/billing/wallet/{customer_id}/reset-testing", tags=["Billing"])
-def api_reset_wallet_testing_state(customer_id: str, request: Request):
-    """Reset wallet balance and promo state for admin testing."""
-    _require_admin(request)
-    be = get_billing_engine()
-    result = be.reset_wallet_testing_state(customer_id)
-    return {"ok": True, **result}
-
-
 @router.post("/api/billing/wallet/{customer_id}/admin-credit", tags=["Billing"])
 def api_admin_credit(customer_id: str, req: AdminCreditRequest, request: Request):
     """Credit a wallet without a payment. Platform admins only, in every environment.
@@ -1032,6 +1023,7 @@ def api_admin_credit(customer_id: str, req: AdminCreditRequest, request: Request
             amount,
             f"Admin credit: {reason}",
             idempotency_key=f"admin-credit:{customer_id}:{req.idempotency_key}",
+            kind="unfunded",
         )
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
@@ -1073,7 +1065,7 @@ def api_claim_free_credits(customer_id: str, request: Request):
     be._ensure_wallet_table()
     with be._conn() as conn:
         existing = conn.execute(
-            "SELECT tx_id, amount_micros FROM wallet_transactions WHERE customer_id = %s "
+            "SELECT tx_id, amount_micros FROM ledger_transactions WHERE customer_id = %s "
             "AND idempotency_key = %s",
             (customer_id, idempotency_key),
         ).fetchone()
@@ -1100,6 +1092,7 @@ def api_claim_free_credits(customer_id: str, request: Request):
         _FREE_CREDIT_AMOUNT,
         "Welcome bonus — $5 free credits",
         idempotency_key=idempotency_key,
+        kind="platform",
     )
     already_claimed = result.get("dedup", False)
     return {
@@ -1127,7 +1120,7 @@ def api_free_credits_status(customer_id: str, request: Request):
     be._ensure_wallet_table()
     with be._conn() as conn:
         row = conn.execute(
-            "SELECT tx_id FROM wallet_transactions WHERE idempotency_key = %s",
+            "SELECT tx_id FROM ledger_transactions WHERE idempotency_key = %s",
             (f"free-credits-{customer_id}",),
         ).fetchone()
     return {"ok": True, "claimed": row is not None}
@@ -2452,14 +2445,14 @@ def api_analytics_enhanced(
                     "avg_util": float(prov_summary["avg_util"]) if prov_summary else 0,
                 }
 
-            # ── 10. Wallet balance trend (from wallet_transactions) ──
+            # ── 10. Wallet balance trend (from ledger_transactions) ──
             try:
                 wallet_rows = conn.execute(
                     "SELECT to_char(to_timestamp(created_at), 'YYYY-MM-DD') AS date, "
                     "tx_type, "
                     "SUM(amount_micros) / 1000000.0 AS total_amount, "
                     "COUNT(*) AS tx_count "
-                    "FROM wallet_transactions "
+                    "FROM ledger_transactions "
                     "WHERE customer_id = %s AND created_at >= %s "
                     "GROUP BY date, tx_type ORDER BY date",
                     [customer_id, since],

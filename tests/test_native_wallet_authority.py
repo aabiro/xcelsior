@@ -8,6 +8,7 @@ from psycopg.types.json import Jsonb
 from fastapi import HTTPException
 
 from billing import get_billing_engine
+from tests._ledger import charge
 from tests.test_serverless_native_lifecycle import native, start  # noqa: F401
 
 
@@ -58,7 +59,9 @@ def test_depletion_reports_missing_quote_instead_of_fabricating_rate(running):
     assert result["alert_30min"] and result["alert_5min"]
     assert not result["alert_depleted"]
     with x.pool.connection() as conn:
-        conn.execute("UPDATE wallets SET balance_micros=0 WHERE customer_id=%s", (x.owner,))
+        # Spend the whole balance on this job, as the billing loop would.
+        balance = engine.get_wallet(x.owner, conn=conn)["balance_micros"]
+        charge(conn, x.owner, balance, job_id=x.jid)
     depleted = engine.time_to_zero(x.owner)
     assert depleted["seconds_to_zero"] is None
     assert depleted["alert_30min"] and depleted["alert_5min"] and depleted["alert_depleted"]

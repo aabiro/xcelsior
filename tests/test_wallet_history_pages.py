@@ -5,13 +5,16 @@ route now pages with a keyset cursor (`before` = the last row's
 `(created_at, tx_id)`), not an offset: a ledger grows at the head while someone
 reads it, and with offsets each new charge shifts the rows under the reader so
 page two repeats page one's last row.
+
+The rows are real ledger transactions, posted through `tests/_ledger.py` at
+chosen instants under a new customer id, and left behind afterwards because the
+ledger is append-only.
 """
 
 from __future__ import annotations
 
 import os
 import time
-import uuid
 
 import pytest
 
@@ -23,42 +26,28 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 import routes.billing as billing_routes  # noqa: E402
 from api import app  # noqa: E402
+from tests._ledger import fund, unique_customer  # noqa: E402
 
 client = TestClient(app)
 
 
-def _insert(customer_id: str, tx_id: str, created_at: float, micros: int = 1_000_000) -> None:
-    from db import pg_connection
-
-    with pg_connection() as conn:
-        conn.execute(
-            """INSERT INTO wallet_transactions
-               (tx_id, customer_id, tx_type, description, created_at, amount_micros, balance_after_micros)
-               VALUES (%s, %s, 'deposit', %s, %s, %s, 0)""",
-            (tx_id, customer_id, f"tx {tx_id}", created_at, micros),
-        )
+def _post(customer_id: str, created_at: float, micros: int = 1_000_000) -> str:
+    """Deposit ``micros`` at ``created_at`` and return the ledger row's id."""
+    with billing_routes.get_billing_engine()._conn() as conn:
+        return fund(conn, customer_id, micros, kind="paid", now=created_at).tx_id
 
 
 @pytest.fixture
 def ledger(monkeypatch):
     """Seven transactions; three share one instant, so the tiebreak is exercised."""
-    from db import pg_connection
-
     monkeypatch.setattr(billing_routes, "_require_customer_access", lambda *a, **k: None)
-    billing_routes.get_billing_engine().get_wallet(cid := f"cust-pages-{uuid.uuid4().hex[:8]}")
+    cid = unique_customer("cust-pages")
     base = time.time() - 10_000
     times = [base + 1, base + 2, base + 3, base + 3, base + 3, base + 4, base + 5]
-    for i, at in enumerate(times):
-        _insert(cid, f"{cid}-tx{i}", at)
+    posted = [(at, _post(cid, at)) for at in times]
     # Newest first, ties broken by tx_id descending: the order the API promises.
-    expected = [
-        f"{cid}-tx{i}"
-        for i, _ in sorted(enumerate(times), key=lambda p: (p[1], f"{cid}-tx{p[0]}"), reverse=True)
-    ]
-    yield cid, expected
-    with pg_connection() as conn:
-        conn.execute("DELETE FROM wallet_transactions WHERE customer_id = %s", (cid,))
-        conn.execute("DELETE FROM wallets WHERE customer_id = %s", (cid,))
+    expected = [tx_id for _, tx_id in sorted(posted, reverse=True)]
+    return cid, expected
 
 
 def _page(cid: str, limit: int, before: str | None = None) -> dict:
@@ -89,7 +78,7 @@ def test_paging_visits_every_row_once_newest_first(ledger):
 def test_a_charge_landing_mid_read_does_not_shift_the_next_page(ledger):
     cid, expected = ledger
     first = _page(cid, 3)
-    _insert(cid, f"{cid}-new", time.time())  # newest of all, arrives while reading
+    _post(cid, time.time())  # newest of all, arrives while reading
     second = _page(cid, 3, first["next_cursor"])
     assert [t["tx_id"] for t in second["transactions"]] == expected[
         3:6

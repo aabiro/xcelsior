@@ -26,7 +26,7 @@ try:
 
     _pool = _get_pg_pool()
     with _pool.connection() as _conn:
-        _conn.execute("SELECT idempotency_key FROM wallet_transactions LIMIT 0")
+        _conn.execute("SELECT idempotency_key FROM ledger_transactions LIMIT 0")
     _PG_AVAILABLE = True
 except Exception:
     _PG_AVAILABLE = False
@@ -36,14 +36,22 @@ pg = pytest.mark.skipif(not _PG_AVAILABLE, reason="PostgreSQL not available")
 
 @pytest.fixture(autouse=True)
 def _clean_payment_data():
-    """Clean payment-related tables before each test."""
+    """Clean payment-related tables before each test.
+
+    Wallets and ledger rows are append-only, so each test uses a customer id
+    of its own instead of deleting them.
+    """
     if _PG_AVAILABLE:
         pool = _get_pg_pool()
         with pool.connection() as conn:
-            conn.execute("DELETE FROM wallet_transactions WHERE customer_id LIKE 'pay-test-%%'")
-            conn.execute("DELETE FROM wallets WHERE customer_id LIKE 'pay-test-%%'")
             conn.execute("DELETE FROM fintrac_reports WHERE customer_id LIKE 'pay-test-%%'")
     yield
+
+
+def _customer(label: str) -> str:
+    from tests._ledger import unique_customer
+
+    return unique_customer(f"pay-test-{label}")
 
 
 def _engine() -> BillingEngine:
@@ -132,13 +140,57 @@ class TestStripeWebhookDepositIdempotency:
                 ),
             )
 
-        event_data = {"id": stripe_intent_id}
+        event_data = {"id": stripe_intent_id, "amount": 500, "amount_received": 500}
         event_id = f"evt_{secrets.token_hex(8)}"
         mgr._handle_payment_succeeded(event_data, event_id)
         mgr._handle_payment_succeeded(event_data, event_id)
 
         wallet = be.get_wallet(customer_id)
         assert wallet["balance_cad"] == pytest.approx(5.00, abs=0.01)
+        assert wallet["paid_credit_micros"] == 5_000_000
+
+    @pg
+    def test_the_sales_tax_on_a_card_payment_is_owed_not_credited(self):
+        """A $5.00 top-up in Ontario charges $5.65; the $0.65 is HST owed."""
+        import secrets
+
+        from stripe_connect import StripeConnectManager
+
+        be = _engine()
+        customer_id = f"pay-test-stripe-tax-{secrets.token_hex(4)}"
+        stripe_intent_id = f"pi_stripe_{secrets.token_hex(6)}"
+        be.get_wallet(customer_id)
+        mgr = StripeConnectManager()
+        with mgr._conn() as conn:
+            conn.execute(
+                """INSERT INTO payment_intents
+                   (intent_id, customer_id, amount_cents, currency, status,
+                    stripe_intent_id, description, created_at)
+                   VALUES (%s, %s, 500, 'cad', 'created', %s, 'test', %s)""",
+                (f"pi_local_{secrets.token_hex(6)}", customer_id, stripe_intent_id, time.time()),
+            )
+
+        event_id = f"evt_{secrets.token_hex(8)}"
+        mgr._handle_payment_succeeded(
+            {"id": stripe_intent_id, "amount": 565, "amount_received": 565}, event_id
+        )
+
+        wallet = be.get_wallet(customer_id)
+        assert wallet["paid_credit_micros"] == 5_000_000
+        assert wallet["balance_cad"] == pytest.approx(5.00, abs=0.01)
+        with mgr._conn() as conn:
+            postings = conn.execute(
+                """SELECT p.account, p.amount_micros
+                     FROM ledger_transactions t JOIN ledger_postings p USING (tx_id)
+                    WHERE t.idempotency_key = %s
+                    ORDER BY p.account""",
+                (f"stripe:{event_id}",),
+            ).fetchall()
+        assert [(r["account"], r["amount_micros"]) for r in postings] == [
+            ("customer_paid", 5_000_000),
+            ("payments_clearing", -5_650_000),
+            ("tax_payable", 650_000),
+        ]
 
 
 class TestDepositIdempotency:
@@ -147,28 +199,31 @@ class TestDepositIdempotency:
     @pg
     def test_duplicate_deposit_rejected(self):
         be = _engine()
-        be.get_wallet("pay-test-idem-1")
-        be.deposit("pay-test-idem-1", 25.00, idempotency_key="pi_test_abc123")
-        be.deposit("pay-test-idem-1", 25.00, idempotency_key="pi_test_abc123")
-        wallet = be.get_wallet("pay-test-idem-1")
+        cid = _customer("idem-1")
+        be.get_wallet(cid)
+        be.deposit(cid, 25.00, idempotency_key=f"pi_test_abc123-{cid}")
+        be.deposit(cid, 25.00, idempotency_key=f"pi_test_abc123-{cid}")
+        wallet = be.get_wallet(cid)
         assert wallet["balance_cad"] == pytest.approx(25.00, abs=0.01)
 
     @pg
     def test_different_keys_both_apply(self):
         be = _engine()
-        be.get_wallet("pay-test-idem-2")
-        be.deposit("pay-test-idem-2", 10.00, idempotency_key="pi_test_001")
-        be.deposit("pay-test-idem-2", 15.00, idempotency_key="pi_test_002")
-        wallet = be.get_wallet("pay-test-idem-2")
+        cid = _customer("idem-2")
+        be.get_wallet(cid)
+        be.deposit(cid, 10.00, idempotency_key=f"pi_test_001-{cid}")
+        be.deposit(cid, 15.00, idempotency_key=f"pi_test_002-{cid}")
+        wallet = be.get_wallet(cid)
         assert wallet["balance_cad"] == pytest.approx(25.00, abs=0.01)
 
     @pg
     def test_no_key_always_applies(self):
         be = _engine()
-        be.get_wallet("pay-test-idem-3")
-        be.deposit("pay-test-idem-3", 5.00)
-        be.deposit("pay-test-idem-3", 5.00)
-        wallet = be.get_wallet("pay-test-idem-3")
+        cid = _customer("idem-3")
+        be.get_wallet(cid)
+        be.deposit(cid, 5.00)
+        be.deposit(cid, 5.00)
+        wallet = be.get_wallet(cid)
         assert wallet["balance_cad"] == pytest.approx(10.00, abs=0.01)
 
 
@@ -178,21 +233,25 @@ class TestAutoTopupConfig:
     @pg
     def test_configure_auto_topup(self):
         be = _engine()
-        be.get_wallet("pay-test-topup-1")
+        cid = _customer("topup-1")
+        be.get_wallet(cid)
         result = be.configure_auto_topup(
-            customer_id="pay-test-topup-1",
+            customer_id=cid,
             enabled=True,
             amount_cad=50.0,
             threshold_cad=10.0,
             stripe_payment_method_id="pm_test1234",
         )
         assert result["auto_topup_enabled"] is True
+        # Leave no armed wallet behind for another test's auto-top-up sweep.
+        be.configure_auto_topup(cid, enabled=False)
 
     @pg
     def test_disable_auto_topup(self):
         be = _engine()
-        be.get_wallet("pay-test-topup-2")
-        result = be.configure_auto_topup("pay-test-topup-2", enabled=False)
+        cid = _customer("topup-2")
+        be.get_wallet(cid)
+        result = be.configure_auto_topup(cid, enabled=False)
         assert result["auto_topup_enabled"] is False
 
 

@@ -1197,7 +1197,9 @@ class StripeConnectManager:
                     "customer": cust_id,
                     "automatic_payment_methods": {"enabled": True},
                     "metadata": {
-                        "xcelsior_customer_id": customer_id,
+                        # The same key charge_saved_card writes: the webhook
+                        # credits from it when no payment_intents row exists.
+                        "customer_id": customer_id,
                         "xcelsior_intent_id": intent_id,
                         "product_type": "wallet_deposit",
                         "xcelsior_sku": "xcelsior-compute-credits",
@@ -1829,7 +1831,7 @@ class StripeConnectManager:
     def _wallet_was_credited_for_intent(self, intent_id: str) -> bool:
         with self._conn() as conn:
             row = conn.execute(
-                """SELECT 1 FROM wallet_transactions
+                """SELECT 1 FROM ledger_transactions
                     WHERE description LIKE %s OR idempotency_key LIKE %s
                     LIMIT 1""",
                 (f"%{intent_id}%", f"%{intent_id}%"),
@@ -2027,19 +2029,23 @@ class StripeConnectManager:
                 amount_cad,
                 f"Stripe test-mode top-up {si_id} (synthetic monitor)",
                 idempotency_key=f"stripe:{event_id}",
+                kind="unfunded",
             )
             log.info(
                 "Synthetic account %s credited $%.2f in test mode", row["customer_id"], amount_cad
             )
             return
 
+        metadata = data.get("metadata") or {}
+        received_cents = int(data.get("amount_received") or data.get("amount") or 0)
         if row:
             customer_id, amount_cents = row["customer_id"], row["amount_cents"]
             source = "payment_intents"
         else:
-            metadata = data.get("metadata") or {}
             customer_id = (metadata.get("customer_id") or "").strip()
-            amount_cents = data.get("amount_received") or data.get("amount") or 0
+            # The credit is the pre-tax amount the intent was created for; the
+            # amount received includes any sales tax charged on top of it.
+            amount_cents = int(metadata.get("credit_amount_cents") or received_cents)
             if not customer_id or metadata.get("product_type") != "wallet_deposit":
                 # Not a wallet deposit of ours — a Connect charge, or an intent
                 # created outside this system. Nothing to credit.
@@ -2061,6 +2067,18 @@ class StripeConnectManager:
         from billing import get_billing_engine
 
         amount_cad = round(amount_cents / 100.0, 2)
+        # Whatever Stripe received above the credit is the sales tax charged on
+        # top of it. The ledger books it as tax owed, not as wallet credit, so
+        # the money received equals credit plus tax exactly.
+        tax_cents = received_cents - int(amount_cents) if received_cents else 0
+        if tax_cents < 0:
+            log.error(
+                "Stripe %s received %s cents for a %s cent credit; booking no tax",
+                si_id,
+                received_cents,
+                amount_cents,
+            )
+            tax_cents = 0
         engine = get_billing_engine()
         # Idempotent deposit using event_id as idempotency_key
         engine.deposit(
@@ -2068,6 +2086,7 @@ class StripeConnectManager:
             amount_cad,
             description=f"Stripe deposit {si_id}",
             idempotency_key=f"stripe:{event_id}",
+            tax_micros=tax_cents * 10_000,
         )
         log.info(
             "Wallet credited: %s +$%.2f from %s (via %s)",

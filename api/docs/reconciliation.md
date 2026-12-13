@@ -202,17 +202,20 @@ job without established execution authority.
 
 ## Wallet balance against its ledger
 
-A wallet's `balance_micros` is the sum of its `wallet_transactions.amount_micros`,
-to the micro. Every writer that moves a balance writes the matching ledger row in
-the same transaction, so a disagreement means money moved with no record of why.
+A wallet's three credit columns (`paid_credit_micros`, `platform_credit_micros`,
+`unfunded_credit_micros`) each equal the sum of the wallet's `ledger_postings` on
+the matching customer account, to the micro, and `balance_micros` is generated
+from them. `billing/double_entry.py` writes the postings and the columns in the
+same transaction, so a disagreement means money moved with no record of why.
 
 The `wallet_balance_reconcile` maintenance task checks this every 3600 seconds
 under the reconciler identity, which reads billing tables and writes only
 `reconciliation_findings`. It is report-only and has no enforce mode: it never
 changes a balance or a ledger row, because only a person can tell which side is
-wrong. Each disagreeing customer gets one open `wallet_balance_not_ledger_sum`
-finding (severity `error`) with the balance, the ledger sum and the row count.
-Ledger rows for a customer with no wallet are reported the same way. A finding
+wrong. Each disagreeing customer gets one open `wallet_kinds_not_ledger_postings`
+finding (severity `error`) with the three columns as the wallet holds them and as
+the postings sum them. Postings for a customer with no wallet are reported the
+same way. A finding
 resolves on the first sweep where the two agree again.
 
 `XCELSIOR_WALLET_RECONCILE_LIMIT` (default 500) caps how many disagreeing

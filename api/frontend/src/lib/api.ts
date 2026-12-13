@@ -1022,13 +1022,6 @@ export async function adminCreditWallet(
   );
 }
 
-export async function resetWalletTestingState(customerId: string) {
-  return apiFetch<{ ok: boolean; wallet: Wallet; cleared_transactions: number; promo_available: boolean }>(
-    `/api/billing/wallet/${encodeURIComponent(customerId)}/reset-testing`,
-    { method: "POST" },
-  );
-}
-
 export async function claimFreeCredits(customerId: string) {
   return apiFetch<{ ok: boolean; amount_cad: number; balance_cad: number; already_claimed: boolean }>(
     `/api/billing/free-credits/${encodeURIComponent(customerId)}`,

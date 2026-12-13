@@ -7,13 +7,14 @@ list in this test is a stub.
 from __future__ import annotations
 
 import time
-import uuid
 
 import pytest
 from psycopg.types.json import Jsonb
 
 from billing import BillingEngine
 from stripe_connect import StripeConnectManager
+
+from tests._ledger import unique_customer
 
 try:
     from db import _get_pg_pool
@@ -28,7 +29,7 @@ except Exception as _e:  # pragma: no cover
 
 @pytest.fixture
 def customer():
-    cid = f"inbox-{uuid.uuid4().hex[:12]}"
+    cid = unique_customer("inbox")
     BillingEngine().get_wallet(cid)
     yield cid
     if _pool is None:
@@ -38,8 +39,6 @@ def customer():
             "DELETE FROM ops_alerts WHERE fingerprint LIKE %s OR labels->>'customer_id' = %s",
             (f"%{cid}%", cid),
         )
-        conn.execute("DELETE FROM wallet_transactions WHERE customer_id = %s", (cid,))
-        conn.execute("DELETE FROM wallets WHERE customer_id = %s", (cid,))
         conn.execute("DELETE FROM stripe_event_inbox WHERE event_id LIKE %s", (f"%{cid}%",))
         conn.commit()
 
@@ -116,6 +115,25 @@ def test_eight_failures_raise_one_alert_and_a_retry_credits_once(customer, monke
     assert manager.retry_failed_event(event_id) is True
     assert manager.retry_failed_event(event_id) is False
     assert BillingEngine().get_wallet(customer)["balance_cad"] == pytest.approx(25.0)
+    # Money a card paid is paid credit, and it was posted once.
+    with _pool.connection() as conn:
+        with conn.cursor(row_factory=dict_row) as cur:
+            wallet = cur.execute(
+                "SELECT paid_credit_micros, platform_credit_micros, unfunded_credit_micros"
+                " FROM wallets WHERE customer_id = %s",
+                (customer,),
+            ).fetchone()
+            deposits = cur.execute(
+                "SELECT count(*) AS n FROM ledger_transactions"
+                " WHERE customer_id = %s AND tx_type = 'deposit'",
+                (customer,),
+            ).fetchone()
+    assert wallet == {
+        "paid_credit_micros": 25_000_000,
+        "platform_credit_micros": 0,
+        "unfunded_credit_micros": 0,
+    }
+    assert deposits["n"] == 1
     assert _alert_count("stripe_event_failed", event_id) == 1
 
 

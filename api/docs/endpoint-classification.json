@@ -1963,10 +1963,6 @@
     "class": "internal",
     "notes": "card and subscription management. The plan puts adding a card out of the agent surface entirely: card data belongs on a first-party page and the agent only ever references what is already on file"
   },
-  "POST /api/billing/wallet/{customer_id}/reset-testing": {
-    "class": "internal",
-    "notes": "operator, testing and compliance surface — refunds, the billing sweep, test-state reset; not a tenant capability"
-  },
   "POST /api/billing/wise/webhook": {
     "class": "internal",
     "notes": "processor webhook; machine-to-machine and RSA-SHA256 signature-verified against Wise's pinned public key, the caller is Wise and never an agent"

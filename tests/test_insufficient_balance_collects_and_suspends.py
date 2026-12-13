@@ -40,7 +40,7 @@ def _ledger(owner: str) -> tuple[int, int, str]:
             "SELECT balance_micros,status FROM wallets WHERE customer_id=%s", (owner,)
         ).fetchone()
         journal = conn.execute(
-            "SELECT COALESCE(SUM(amount_micros),0) FROM wallet_transactions WHERE customer_id=%s",
+            "SELECT COALESCE(SUM(amount_micros),0) FROM ledger_transactions WHERE customer_id=%s",
             (owner,),
         ).fetchone()[0]
     return int(balance), int(journal), str(status)
@@ -91,7 +91,7 @@ def test_partial_balance_is_collected_the_wallet_suspended_and_the_job_stopped()
             ).fetchone()
             assert stop is not None, "the existing stop path must fire"
             charge_tx = conn.execute(
-                "SELECT amount_micros,balance_after_micros FROM wallet_transactions "
+                "SELECT amount_micros,balance_after_micros FROM ledger_transactions "
                 "WHERE customer_id=%s AND tx_type='charge'",
                 (owner,),
             ).fetchall()
@@ -111,7 +111,7 @@ def test_partial_balance_is_collected_the_wallet_suspended_and_the_job_stopped()
                 "SELECT total_cost_micros FROM usage_meters WHERE job_id=%s", (job_id,)
             ).fetchone()[0]
             paid = conn.execute(
-                "SELECT -SUM(amount_micros) FROM wallet_transactions "
+                "SELECT -SUM(amount_micros) FROM ledger_transactions "
                 "WHERE job_id=%s AND tx_type='charge'",
                 (job_id,),
             ).fetchone()[0]
@@ -156,7 +156,7 @@ def test_volume_charge_the_balance_cannot_cover_suspends_without_a_partial_debit
 
 @pytest.fixture
 def stopped_job():
-    made: dict[str, list[str]] = {"customers": [], "jobs": [], "hosts": []}
+    made: dict[str, list[str]] = {"jobs": [], "hosts": []}
 
     def make(owner: str) -> str:
         job_id = f"j-slice-{uuid.uuid4().hex[:8]}"
@@ -188,7 +188,6 @@ def stopped_job():
                           spec_hash,clock_timestamp() FROM jobs WHERE job_id=%s""",
                 (str(uuid.uuid4()), job_id),
             )
-        made["customers"].append(owner)
         made["jobs"].append(job_id)
         made["hosts"].append(host_id)
         return job_id
@@ -200,9 +199,6 @@ def stopped_job():
             conn.execute("DELETE FROM jobs WHERE job_id=%s", (job_id,))
         for host_id in made["hosts"]:
             conn.execute("DELETE FROM hosts WHERE host_id=%s", (host_id,))
-        for owner in made["customers"]:
-            conn.execute("DELETE FROM wallet_transactions WHERE customer_id=%s", (owner,))
-            conn.execute("DELETE FROM wallets WHERE customer_id=%s", (owner,))
 
 
 def test_start_and_restart_require_one_billing_slice(stopped_job, monkeypatch):

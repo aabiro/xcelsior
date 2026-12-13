@@ -24,6 +24,7 @@ from run_receipts import (  # noqa: E402
     encode_cursor,
     hourly_rounded_micros,
 )
+from tests._ledger import fund, ledger_sum  # noqa: E402
 
 # ── Pure parts ───────────────────────────────────────────────────────
 
@@ -79,6 +80,14 @@ def _register(client, prefix: str) -> tuple[dict, str]:
     ]
 
 
+def _card_deposit(customer_id: str) -> None:
+    """Ten dollars paid in by card, as the payment webhook posts it."""
+    from db import _get_pg_pool
+
+    with _get_pg_pool().connection() as conn:
+        fund(conn, customer_id, 10_000_000, kind="paid")
+
+
 @pytest.fixture
 def billed_run():
     """A 90-second native run at 3.60/hr, finished and billed, owned by a real user."""
@@ -90,7 +99,7 @@ def billed_run():
     client = _client()
     owner_headers, customer_id = _register(client, "receipt-owner")
     engine = get_billing_engine()
-    engine.deposit(customer_id, 10.0, description="receipt test")
+    _card_deposit(customer_id)
     try:
         with running_instance(owner=customer_id, cost_per_hour=3.6, age_sec=90) as native:
             finish_compute(native)
@@ -99,7 +108,6 @@ def billed_run():
     finally:
         with _get_pg_pool().connection() as conn:
             conn.execute("DELETE FROM billing_cycles WHERE customer_id=%s", (customer_id,))
-            conn.execute("DELETE FROM wallet_transactions WHERE customer_id=%s", (customer_id,))
 
 
 def test_a_finished_run_reconciles_to_the_micro(billed_run):
@@ -115,11 +123,7 @@ def test_a_finished_run_reconciles_to_the_micro(billed_run):
             "SELECT duration_sec, total_cost_micros FROM usage_meters WHERE job_id=%s",
             (native["job_id"],),
         ).fetchone()
-        debits = conn.execute(
-            "SELECT -COALESCE(SUM(amount_micros),0) FROM wallet_transactions "
-            "WHERE customer_id=%s AND job_id=%s AND tx_type='charge'",
-            (customer_id, native["job_id"]),
-        ).fetchone()[0]
+        debits = -ledger_sum(conn, customer_id, tx_type="charge", job_id=native["job_id"])
     assert receipt["billed_seconds"] == pytest.approx(float(meter[0]))
     assert 89 <= receipt["billed_seconds"] <= 95
     assert receipt["total_micros"] == meter[1] > 0
@@ -176,12 +180,11 @@ def test_the_list_pages_with_a_cursor(billed_run):
 
 
 def test_a_run_in_progress_has_no_receipt_yet():
-    from billing import get_billing_engine
     from tests.fixtures.native_runtime import running_instance
 
     client = _client()
     headers, customer_id = _register(client, "receipt-running")
-    get_billing_engine().deposit(customer_id, 10.0, description="receipt test")
+    _card_deposit(customer_id)
     with running_instance(owner=customer_id, cost_per_hour=3.6, age_sec=60) as native:
         r = client.get(f"/api/instances/{native['job_id']}/receipt", headers=headers)
         assert r.status_code == 409, r.text

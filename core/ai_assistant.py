@@ -1783,14 +1783,14 @@ def _tool_get_wallet_transactions(args: dict, user: dict) -> dict:
             if tx_type:
                 rows = conn.execute(
                     "SELECT tx_id, tx_type, amount_micros / 1000000.0 AS amount_cad, balance_after_micros / 1000000.0 AS balance_after_cad, description, job_id, created_at "
-                    "FROM wallet_transactions WHERE customer_id = %s AND tx_type = %s "
+                    "FROM ledger_transactions WHERE customer_id = %s AND tx_type = %s "
                     "ORDER BY created_at DESC LIMIT %s",
                     (customer_id, tx_type, limit),
                 ).fetchall()
             else:
                 rows = conn.execute(
                     "SELECT tx_id, tx_type, amount_micros / 1000000.0 AS amount_cad, balance_after_micros / 1000000.0 AS balance_after_cad, description, job_id, created_at "
-                    "FROM wallet_transactions WHERE customer_id = %s "
+                    "FROM ledger_transactions WHERE customer_id = %s "
                     "ORDER BY created_at DESC LIMIT %s",
                     (customer_id, limit),
                 ).fetchall()

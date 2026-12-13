@@ -368,7 +368,7 @@ def _refund_failed_single_run(billing_engine, repo, worker: dict, endpoint: dict
     # more than the slices charged.
     already = int(
         conn.execute(
-            "SELECT COALESCE(SUM(amount_micros), 0)::bigint AS micros FROM wallet_transactions "
+            "SELECT COALESCE(SUM(amount_micros), 0)::bigint AS micros FROM ledger_transactions "
             "WHERE job_id=%s AND customer_id=%s AND tx_type='refund'",
             (job_id, str(endpoint["owner_id"])),
         ).fetchone()["micros"]

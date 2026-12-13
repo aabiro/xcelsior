@@ -242,7 +242,12 @@ CONTROL_TABLES = frozenset(
 BILLING_TABLES = frozenset(
     {
         "wallets",
-        "wallet_transactions",
+        # The double-entry ledger (202). Written only by billing/double_entry.py;
+        # append-only (RUNTIME_APPEND_ONLY_TABLES).
+        "ledger_transactions",
+        "ledger_postings",
+        # Disputes, card refunds and reversals: recorded, never edited.
+        "payment_notices",
         "wallet_holds",
         "usage_meters",
         "invoices",
@@ -405,6 +410,15 @@ RUNTIME_READ_ONLY_TABLES = frozenset(
 # an explicit identity removal and cascades through the host-owned registry.
 RUNTIME_NON_DELETABLE_TABLES = frozenset({"host_observation_sessions"})
 
+# A ledger transaction is never edited; a mistake is answered by a new one.
+# Runtime writers may add rows and read them. The ledger tables' own triggers
+# also refuse UPDATE, DELETE and TRUNCATE for every role, the owner included
+# (migration 202); a payment notice is a record of an event and is kept as
+# written.
+RUNTIME_APPEND_ONLY_TABLES = frozenset(
+    {"ledger_transactions", "ledger_postings", "payment_notices"}
+)
+
 
 def domain_of(table: str) -> str | None:
     """Return the logical domain owning ``table`` (schema-qualified aware).
@@ -554,7 +568,7 @@ SERVICE_ROLES: dict[str, ServiceRole] = {
 DENIAL_CONTRACT: tuple[tuple[str, str, str], ...] = (
     # "no access to secrets or arbitrary billing mutation"
     ("scheduler", "wallets", "UPDATE"),
-    ("scheduler", "wallet_transactions", "INSERT"),
+    ("scheduler", "ledger_transactions", "INSERT"),
     ("scheduler", "users", "UPDATE"),
     ("scheduler", "api_keys", "UPDATE"),
     # "ledger and meter rights; no host command rights"
@@ -585,6 +599,15 @@ DENIAL_CONTRACT: tuple[tuple[str, str, str], ...] = (
     ("retrieval", "agent_commands", "INSERT"),
     # projector reads everything but only settles the outbox
     ("projector", "jobs", "UPDATE"),
+    # the ledger takes new transactions, never edits, from any runtime writer
+    ("billing", "ledger_transactions", "UPDATE"),
+    ("billing", "ledger_postings", "UPDATE"),
+    ("billing", "ledger_postings", "DELETE"),
+    ("api", "ledger_transactions", "DELETE"),
+    ("api", "ledger_postings", "UPDATE"),
+    ("api", "payment_notices", "UPDATE"),
+    # the reconciler reads the ledger and never writes money
+    ("reconciler", "ledger_postings", "INSERT"),
 )
 
 
@@ -686,15 +709,14 @@ def grant_statements(
             if not exists(domain, table):
                 continue
             # Runtime audit writers must not rewrite the migration stamp.
-            verbs = (
-                "SELECT"
-                if table in RUNTIME_READ_ONLY_TABLES and role.runtime
-                else (
-                    "SELECT, INSERT, UPDATE"
-                    if table in RUNTIME_NON_DELETABLE_TABLES and role.runtime
-                    else "SELECT, INSERT, UPDATE, DELETE"
-                )
-            )
+            if role.runtime and table in RUNTIME_READ_ONLY_TABLES:
+                verbs = "SELECT"
+            elif role.runtime and table in RUNTIME_APPEND_ONLY_TABLES:
+                verbs = "SELECT, INSERT"
+            elif role.runtime and table in RUNTIME_NON_DELETABLE_TABLES:
+                verbs = "SELECT, INSERT, UPDATE"
+            else:
+                verbs = "SELECT, INSERT, UPDATE, DELETE"
             # REVOKE ALL, which this plan runs first, strips REFERENCES and
             # TRIGGER from the table owner. PostgreSQL then refuses the
             # foreign keys and triggers the migrator has to create. Put those

@@ -72,8 +72,6 @@ def scratch():
             )
             conn.execute("DELETE FROM billing_cycles WHERE customer_id=%s", (cid,))
             conn.execute("DELETE FROM wallet_holds WHERE customer_id=%s", (cid,))
-            conn.execute("DELETE FROM wallet_transactions WHERE customer_id=%s", (cid,))
-            conn.execute("DELETE FROM wallets WHERE customer_id=%s", (cid,))
         conn.commit()
 
 
@@ -615,9 +613,13 @@ def test_a_restart_may_use_the_money_held_for_its_own_budget(scratch):
 
 
 def _charged_cycle(conn, owner: str, job_id: str, amount: int) -> None:
+    """A GPU cycle the billing loop charged: the cycle row and its wallet charge."""
     import time as _time
 
+    from tests._ledger import charge
+
     now = _time.time()
+    charge(conn, owner, amount, job_id=job_id, now=now)
     conn.execute(
         """INSERT INTO billing_cycles (cycle_id, job_id, customer_id, host_id, resource_type,
                                        period_start, period_end, duration_seconds,
