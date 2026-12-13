@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useMemo } from "react";
-import dynamic from "next/dynamic";
 import Link from "next/link";
 import { AuthAwareLink } from "@/components/marketing/auth-aware-link";
 import posthog from "posthog-js";
@@ -10,18 +9,11 @@ import { useLocale } from "@/lib/locale";
 import { gpuTierBadge, marketingGpuLabel } from "@/lib/marketing-gpu";
 import { formatHourlyRate } from "@/lib/hourly-rate";
 
-const SavingsCalculator = dynamic(
-  () => import("./calculator").then((mod) => mod.SavingsCalculator),
-  { loading: () => <div className="site-table-wrap" style={{ height: 220 }} aria-hidden /> },
-);
-
 interface GpuRow {
   model: string;
   vram: number;
   onDemand: number;
   spot: number | null;
-  reserved1m: number | null;
-  reserved1y: number | null;
 }
 
 const plans = [
@@ -34,13 +26,16 @@ const plans = [
     features: ["pricing.tier_ondemand_i1", "pricing.tier_ondemand_i2", "pricing.tier_ondemand_i3", "pricing.tier_ondemand_i4"],
     featured: false,
   },
+  // Reserved plans are not sold here: the dashboard hides them
+  // (RESERVED_PLANS_ENABLED) and no rate path applies a commitment's discount
+  // to a run, so a "Reserved" card advertised a price nobody could be billed.
   {
-    icon: "star",
-    title: "pricing.tier_reserved_title",
-    desc: "pricing.tier_reserved_desc",
-    price: "pricing.tier_reserved_from",
+    icon: "dollar",
+    title: "pricing.tier_spot_title",
+    desc: "pricing.tier_spot_desc",
+    price: "pricing.tier_spot_from",
     unit: "pricing.tier_ondemand_unit",
-    features: ["pricing.tier_reserved_i1", "pricing.tier_reserved_i2", "pricing.tier_reserved_i3", "pricing.tier_reserved_i4"],
+    features: ["pricing.tier_spot_i1", "pricing.tier_spot_i2", "pricing.tier_spot_i3", "pricing.tier_spot_i4"],
     featured: true,
   },
 ] as const;
@@ -83,17 +78,13 @@ export function PricingContent({ gpus }: { gpus: GpuRow[] }) {
     if (!gpu.onDemand || gpu.spot === null) return best;
     return Math.max(best, Math.round((1 - gpu.spot / gpu.onDemand) * 100));
   }, 0);
-  const maxReservedSaving = gpus.reduce((best, gpu) => {
-    if (!gpu.onDemand || gpu.reserved1y === null) return best;
-    return Math.max(best, Math.round((1 - gpu.reserved1y / gpu.onDemand) * 100));
-  }, 0);
   // Each plan's from-price is the cheapest row this page lists, never a fixed figure.
   const fromPrices: Record<string, number | null> = {
     "pricing.tier_ondemand_from": gpus.length ? Math.min(...gpus.map((gpu) => gpu.onDemand)) : null,
-    "pricing.tier_reserved_from": minimum(gpus.map((gpu) => gpu.reserved1y)),
+    "pricing.tier_spot_from": cheapestSpot,
   };
+  const onDemandFrom = fromPrices["pricing.tier_ondemand_from"];
   const spotSavingLabel = cheapestSpot === null ? "—" : `${maxSpotSaving}%`;
-  const reservedSavingLabel = fromPrices["pricing.tier_reserved_from"] === null ? "—" : `${maxReservedSaving}%`;
   const bestGpu = [...gpus].filter(gpu => gpu.spot !== null).sort((a, b) => a.spot! - b.spot!)[0];
   const rows = useMemo(
     () => [...gpus].sort((a, b) => (a.spot ?? Infinity) - (b.spot ?? Infinity) || a.model.localeCompare(b.model)),
@@ -119,8 +110,8 @@ export function PricingContent({ gpus }: { gpus: GpuRow[] }) {
                 <AuthAwareLink intent="launch" className="site-button site-button-primary">
                   {t("pricing.cta_start")}
                 </AuthAwareLink>
-                <Link href="#calculator" className="site-button site-button-ghost">
-                  {t("pricing.savings_calculator")}
+                <Link href="#rates" className="site-button site-button-ghost">
+                  {t("pricing.see_rates")}
                 </Link>
               </div>
             </div>
@@ -151,7 +142,7 @@ export function PricingContent({ gpus }: { gpus: GpuRow[] }) {
                 {[
                   [t("pricing.col_spot"), `${rateLabel(cheapestSpot)}/hr`, cheapestSpot === null ? "0%" : "100%"],
                   [t("pricing.stat_spot_save"), spotSavingLabel, `${Math.min(maxSpotSaving, 100)}%`],
-                  [t("pricing.tier_reserved_title"), reservedSavingLabel, `${Math.min(maxReservedSaving, 100)}%`],
+                  [t("pricing.col_ondemand"), `${rateLabel(onDemandFrom)}/hr`, onDemandFrom === null ? "0%" : "100%"],
                 ].map(([label, value, width]) => (
                   <div key={label} className="site-meter">
                     <div className="site-meter-label">
@@ -184,8 +175,8 @@ export function PricingContent({ gpus }: { gpus: GpuRow[] }) {
               <div className="site-kpi-value">{spotSavingLabel}</div>
             </div>
             <div className="site-kpi">
-              <div className="site-kpi-label">{t("pricing.tier_reserved_badge")}</div>
-              <div className="site-kpi-value">{reservedSavingLabel}</div>
+              <div className="site-kpi-label">{t("pricing.col_ondemand")}</div>
+              <div className="site-kpi-value">{rateLabel(onDemandFrom)}</div>
             </div>
           </div>
         </div>
@@ -204,7 +195,7 @@ export function PricingContent({ gpus }: { gpus: GpuRow[] }) {
                 {/* Kept on every card, empty when there is nothing to say, so the
                     titles, prices and rules line up across the row. */}
                 <div className="site-product-badge site-plan-badge" aria-hidden={!plan.featured}>
-                  {plan.featured && fromPrices[plan.price] !== null ? t("pricing.tier_reserved_saving", { pct: maxReservedSaving }) : "\u00a0"}
+                  {plan.featured && fromPrices[plan.price] !== null && maxSpotSaving > 0 ? t("pricing.tier_spot_saving", { pct: maxSpotSaving }) : "\u00a0"}
                 </div>
                 <h3 className="site-card-title">{t(plan.title)}</h3>
                 <p className="site-card-copy">{t(plan.desc)}</p>
@@ -228,7 +219,7 @@ export function PricingContent({ gpus }: { gpus: GpuRow[] }) {
           </div>
         </section>
 
-        <section className="site-rails site-section">
+        <section id="rates" className="site-rails site-section">
           <SectionMarker code="02" label={t("pricing.fleet_title")} />
           <p className="site-section-copy">{t("pricing.fleet_desc")}</p>
           <div className="site-table-wrap" style={{ marginTop: 36 }}>
@@ -239,12 +230,10 @@ export function PricingContent({ gpus }: { gpus: GpuRow[] }) {
                   <th>{t("pricing.col_vram")}</th>
                   <th>{t("pricing.col_spot")}</th>
                   <th>{t("pricing.col_ondemand")}</th>
-                  <th>{t("pricing.col_reserved1")}</th>
-                  <th>{t("pricing.col_reserved12")}</th>
                 </tr>
               </thead>
               <tbody>
-                {!rows.length && <tr><td colSpan={6}>{t("pricing.rates_unavailable")}</td></tr>}
+                {!rows.length && <tr><td colSpan={4}>{t("pricing.rates_unavailable")}</td></tr>}
                 {rows.map((gpu) => (
                   <tr key={gpu.model}>
                     <td className="site-table-feature">
@@ -254,18 +243,11 @@ export function PricingContent({ gpus }: { gpus: GpuRow[] }) {
                     <td>{gpu.vram} GB</td>
                     <td className="site-table-x">{rateLabel(gpu.spot)}</td>
                     <td>{formatHourlyRate(gpu.onDemand)}</td>
-                    <td>{rateLabel(gpu.reserved1m)}</td>
-                    <td>{rateLabel(gpu.reserved1y)}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
-        </section>
-
-        <section id="calculator" className="site-rails site-section">
-          <SectionMarker code="03" label={t("pricing.savings_calculator")} />
-          <SavingsCalculator gpus={gpus.map((gpu) => ({ model: gpu.model, onDemand: gpu.onDemand, reserved: gpu.reserved1y }))} />
         </section>
 
         <section className="site-rails site-cta">

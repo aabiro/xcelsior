@@ -1,12 +1,12 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { loadPricing } from "@/app/(marketing)/pricing/rates";
-import { SavingsCalculator } from "@/app/(marketing)/pricing/calculator";
 
 // The pricing page read a hard-coded six-GPU list when the rate card was slow,
 // and derived spot/reserved rates by fixed ratios. Its share image showed
 // three invented prices. Everything now reads the published rate card
-// (owner, 2026-11-23).
+// (owner, 2026-11-23). The card's reserved columns are not shown: no checkout
+// sells a reserved plan and no bill applies one.
 
 vi.mock("@/lib/locale", () => ({ useLocale: () => ({ t: (key: string) => key }) }));
 const mocks = vi.hoisted(() => ({ apiFetch: vi.fn() }));
@@ -43,21 +43,21 @@ function backend({ cardOk = true, spot = {} as Record<string, number>, fleet = i
 afterEach(() => vi.unstubAllGlobals());
 
 describe("pricing rates", () => {
-  it("uses the rate card as published, with no invented spot or reserved rate", async () => {
+  it("uses the rate card as published, with no invented spot rate and no reserved rate", async () => {
     backend();
     const { rows } = await loadPricing();
     const r3060 = rows.find((row) => row.model === "RTX 3060");
-    expect(r3060).toEqual({ model: "RTX 3060", vram: 12, onDemand: 0.12, spot: null, reserved1m: null, reserved1y: null });
+    expect(r3060).toEqual({ model: "RTX 3060", vram: 12, onDemand: 0.12, spot: null });
+    expect(rows.find((row) => row.model === "H100")).not.toHaveProperty("reserved1y");
     // A row without its memory on the card is left out, not guessed at 24 GB.
     expect(rows.some((row) => row.model === "Mystery")).toBe(false);
   });
 
   it("prefers the live spot market and computes savings from the rows", async () => {
     backend({ spot: { H100: 1.56 } });
-    const { rows, maxSpotSaving, maxReservedSaving } = await loadPricing();
+    const { rows, maxSpotSaving } = await loadPricing();
     expect(rows.find((row) => row.model === "H100")?.spot).toBe(1.56);
     expect(maxSpotSaving).toBe(60); // B200 and RTX 2060 card spot
-    expect(maxReservedSaving).toBe(45);
   });
 
   it("always lists the GPUs in the live fleet", async () => {
@@ -81,24 +81,6 @@ describe("pricing rates", () => {
     const result = await loadPricing();
     expect(result.rows).toEqual([]);
     expect(result.maxSpotSaving).toBeNull();
-    expect(result.maxReservedSaving).toBeNull();
-  });
-});
-
-describe("savings calculator", () => {
-  it("uses the published reserved rate, not a fixed 45 % discount", () => {
-    render(<SavingsCalculator gpus={[{ model: "RTX 2060", onDemand: 0.1, reserved: 0.075 }]} />);
-    expect(screen.getAllByText("$17.60").length).toBeGreaterThan(0);
-    expect(screen.getByText("$13.20")).toBeInTheDocument();
-    fireEvent.change(screen.getAllByRole("spinbutton")[0], { target: { value: "10" } });
-    expect(screen.getByText("$16.50")).toBeInTheDocument();
-  });
-
-  it("says so when there is no rate to estimate from", () => {
-    const { container } = render(<SavingsCalculator gpus={[]} />);
-    expect(screen.getByRole("combobox")).toBeDisabled();
-    expect(screen.getByRole("option")).toHaveTextContent("pricing.rates_unavailable");
-    expect(Array.from(container.querySelectorAll(".site-result-value")).map((el) => el.textContent)).toEqual(["—", "—", "—"]);
   });
 });
 

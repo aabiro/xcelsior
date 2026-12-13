@@ -8,18 +8,14 @@ const PricingContent = dynamic(
   { loading: () => <div className="min-h-[40vh]" aria-hidden /> },
 );
 
-/** Savings in the description come from the rate card, like the page's own figures. */
-function describe(spot: number | null, reserved: number | null): string {
-  const parts = [
-    spot ? `spot up to ${spot}% off` : null,
-    reserved ? `reserved plans up to ${reserved}% off` : null,
-  ].filter(Boolean);
-  return parts.length ? `One published rate per GPU, ${parts.join(", ")}.` : "One published rate per GPU.";
+/** The spot figure in the description comes from the rate card, like the page's own. */
+function describe(spot: number | null): string {
+  return spot ? `One published rate per GPU, spot up to ${spot}% off.` : "One published rate per GPU.";
 }
 
 export async function generateMetadata(): Promise<Metadata> {
-  const { maxSpotSaving, maxReservedSaving } = await loadPricing();
-  const summary = describe(maxSpotSaving, maxReservedSaving);
+  const { maxSpotSaving } = await loadPricing();
+  const summary = describe(maxSpotSaving);
   return {
     title: "Pricing",
     description: `GPU compute pricing. ${summary}`,
@@ -37,13 +33,13 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 export default async function PricingPage() {
-  const { rows: gpus, fleet, maxReservedSaving } = await loadPricing();
+  const { rows: gpus, fleet } = await loadPricing();
 
   const productJsonLd = {
     "@context": "https://schema.org",
     "@type": "Product",
     name: "Xcelsior GPU Compute",
-    description: "GPU compute marketplace. On-demand, spot, and reserved pricing.",
+    description: "GPU compute marketplace. On-demand and spot rates, billed by the second.",
     brand: { "@type": "Brand", name: "Xcelsior" },
     offers: gpus.map((g) => ({
       "@type": "Offer",
@@ -67,12 +63,10 @@ export default async function PricingPage() {
       },
       {
         "@type": "Question",
-        name: "How much can I save with reserved pricing?",
+        name: "How is usage billed?",
         acceptedAnswer: {
           "@type": "Answer",
-          text: maxReservedSaving
-            ? `Reserved 1-year plans save up to ${maxReservedSaving}% compared to on-demand pricing.`
-            : "Reserved plans are priced below on-demand; see the published rates on this page.",
+          text: "By the second, from your prepaid wallet. An on-demand run keeps the rate it was placed at; a spot run keeps the rate it was submitted at and can be preempted.",
         },
       },
     ],

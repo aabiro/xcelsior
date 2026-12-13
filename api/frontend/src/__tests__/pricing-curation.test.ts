@@ -6,8 +6,6 @@ const row = (model: string, vram: number, onDemand: number): PricingCardRow => (
   vram,
   onDemand,
   spot: +(onDemand * 0.4).toFixed(3),
-  reserved1m: +(onDemand * 0.8).toFixed(3),
-  reserved1y: +(onDemand * 0.55).toFixed(3),
 });
 
 const MARQUEE = [

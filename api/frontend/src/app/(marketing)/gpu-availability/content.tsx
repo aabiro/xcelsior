@@ -159,7 +159,8 @@ function availabilityMeta(gpu: MarketingGpuRow, t: (key: string) => string) {
 
   return {
     color: isFlagshipOrDc ? "var(--cyan)" : "var(--gold)",
-    label: isFlagshipOrDc ? t("gpus.on_request_reserved") : t("gpus.on_request"),
+    // No row says "By reservation": no reserved plan can be bought or billed.
+    label: t("gpus.on_request"),
     pulse: false,
     tone: isFlagshipOrDc ? ("cyan" as const) : ("gold" as const),
   };

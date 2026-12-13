@@ -9,6 +9,9 @@ import { curatePricingGpus, type PricingCardRow } from "@/lib/marketing-gpu";
  *
  * It replaced a hard-coded six-GPU fallback list and spot/reserved rates
  * derived by fixed ratios (x0.4, x0.8, x0.55) — prices no one had set.
+ *
+ * The card's reserved columns are not read: no checkout sells a reserved plan
+ * and no bill applies one, so the page shows no reserved price.
  */
 
 const BACKEND = process.env.NEXT_PUBLIC_API_URL || process.env.INTERNAL_API_URL || "https://xcelsior.ca";
@@ -17,8 +20,6 @@ interface RateCardEntry {
   vram_gb?: number;
   base_rate_cad: number;
   spot_cad?: number | null;
-  reserved_1mo_cad?: number | null;
-  reserved_1yr_cad?: number | null;
 }
 
 interface FleetRow {
@@ -33,7 +34,6 @@ export interface PricingData {
   /** Models with at least one listed GPU in the live fleet, and how many are free now. */
   fleet: Record<string, number>;
   maxSpotSaving: number | null;
-  maxReservedSaving: number | null;
 }
 
 async function fetchJson<T>(path: string, revalidate: number): Promise<T | null> {
@@ -80,8 +80,6 @@ export async function loadPricing(max = 10): Promise<PricingData> {
       vram: rate.vram_gb as number,
       onDemand: rate.base_rate_cad,
       spot: liveSpot[model] ?? rate.spot_cad ?? null,
-      reserved1m: rate.reserved_1mo_cad ?? null,
-      reserved1y: rate.reserved_1yr_cad ?? null,
     }));
 
   // GPUs a renter can take today are always listed, whatever the marquee order.
@@ -90,6 +88,5 @@ export async function loadPricing(max = 10): Promise<PricingData> {
     rows,
     fleet,
     maxSpotSaving: savings(rows, (row) => row.spot),
-    maxReservedSaving: savings(rows, (row) => row.reserved1y),
   };
 }

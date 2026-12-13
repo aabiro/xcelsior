@@ -124,8 +124,6 @@ export type PricingCardRow = {
   vram: number;
   onDemand: number;
   spot: number | null;
-  reserved1m: number | null;
-  reserved1y: number | null;
 };
 
 /**
