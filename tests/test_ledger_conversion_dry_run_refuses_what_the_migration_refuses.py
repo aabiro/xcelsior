@@ -11,6 +11,7 @@ search path reads before the real tables.
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
 import uuid
 from pathlib import Path
@@ -30,12 +31,27 @@ def _script():
     return module
 
 
+@contextlib.contextmanager
+def _autocommit_connection():
+    """A pooled connection set up as the script sets up its own, put back as it was found.
+
+    The pool hands the same connection to later tests; one left in autocommit
+    makes the ledger's commit-time balance check fire after each statement.
+    """
+    with _get_pg_pool().connection() as conn:
+        autocommit, row_factory = conn.autocommit, conn.row_factory
+        conn.row_factory = dict_row
+        conn.autocommit = True
+        try:
+            yield conn
+        finally:
+            conn.autocommit, conn.row_factory = autocommit, row_factory
+
+
 @pytest.fixture
 def old_tables():
     """A connection whose ``wallets`` and ``wallet_transactions`` are pre-ledger, temporary copies."""
-    with _get_pg_pool().connection() as conn:
-        conn.row_factory = dict_row
-        conn.autocommit = True
+    with _autocommit_connection() as conn:
         conn.execute(
             "CREATE TEMP TABLE wallet_transactions (tx_id TEXT PRIMARY KEY, customer_id TEXT, "
             "tx_type TEXT, description TEXT DEFAULT '', job_id TEXT DEFAULT '', "
@@ -143,9 +159,7 @@ def test_a_history_the_migration_would_refuse_is_reported_with_the_reason(
 
 def test_a_converted_database_is_reported_as_nothing_to_convert():
     script = _script()
-    with _get_pg_pool().connection() as conn:
-        conn.row_factory = dict_row
-        conn.autocommit = True
+    with _autocommit_connection() as conn:
         verdict = script.check(conn, script._load_migration())
     assert verdict["convertible"] is None
     assert "already converted" in verdict["reason"]
