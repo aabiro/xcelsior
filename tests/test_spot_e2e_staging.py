@@ -397,6 +397,10 @@ class TestStagingChecklistApiSurface:
         from api import app
 
         _host("api-h")
+        # The request carries no credentials, so it launches as the anonymous
+        # principal, whose wallet must cover the hold. Funded here: it was
+        # funded only when another file that funds it had run first.
+        fund_test_owner("anonymous")
         with TestClient(app) as client:
             r = client.post(
                 "/instance",
