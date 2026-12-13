@@ -84,3 +84,14 @@ def cad_to_micros(amount_cad: float | str | Decimal) -> int:
 def micros_to_cad(amount_micros: int) -> float:
     """Integer micro-CAD -> dollars, for float-typed legacy interfaces."""
     return int(amount_micros) / MICROS_PER_CAD
+
+
+def round_to_micro(amount_cad: float | str | Decimal) -> float:
+    """A CAD amount or rate rounded half-up to the micro, as a float.
+
+    The micro is the one precision money is stored, charged and shown at. A
+    float-typed amount or rate that must be rounded goes through here, never
+    ``round(x, 4)``, so what a page shows, what a quote locks and what a bill
+    charges agree to the micro.
+    """
+    return micros_to_cad(cad_to_micros(amount_cad))

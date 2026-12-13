@@ -67,7 +67,7 @@ from serverless.repo import (
     WORKER_STATE_IDLE,
     WORKER_STATE_READY,
 )
-from money import CURRENCY
+from money import CURRENCY, round_to_micro
 from serverless.batch_api import create_batch, enqueue_batch_requests, get_batch
 from serverless.metering import pricing_for_endpoint, token_pricing_quote
 from serverless.service import ServerlessService, WalletPreflightError, get_serverless_service
@@ -415,8 +415,8 @@ def _check_endpoint_budget(ep: dict) -> None:
                         f"Endpoint spend limit reached: accrued ${accrued:.2f} of "
                         f"${limit_f:.2f} CAD. Raise the endpoint budget to resume."
                     ),
-                    "accrued_cad": round(accrued, 4),
-                    "spend_limit_cad": round(limit_f, 4),
+                    "accrued_cad": round_to_micro(accrued),
+                    "spend_limit_cad": round_to_micro(limit_f),
                 }
             },
         )

@@ -12,7 +12,7 @@ import uuid
 from contextlib import nullcontext
 from typing import TYPE_CHECKING, Any
 
-from money import cad_to_micros, micros_to_cad
+from money import cad_to_micros, micros_to_cad, round_to_micro
 from serverless.billing_authority import slice_debit_room_micros
 
 if TYPE_CHECKING:
@@ -285,7 +285,7 @@ def _gpu_rate(cursor, gpu_tier: str, region: str) -> float:
         (gpu_tier, region, region),
     ).fetchone()
     if row and row.get("price"):
-        return round(float(row["price"]) / 100.0, 4)
+        return round_to_micro(float(row["price"]) / 100.0)
     row = cursor.execute(
         """
             SELECT MIN((payload->>'cost_per_hour')::float) AS price FROM hosts
@@ -294,7 +294,7 @@ def _gpu_rate(cursor, gpu_tier: str, region: str) -> float:
         (gpu_tier,),
     ).fetchone()
     if row and row.get("price"):
-        return round(float(row["price"]), 4)
+        return round_to_micro(float(row["price"]))
     # Fall back to the active on-demand price catalog before a host is online.
     row = cursor.execute(
         """
@@ -305,7 +305,7 @@ def _gpu_rate(cursor, gpu_tier: str, region: str) -> float:
         (gpu_tier,),
     ).fetchone()
     if row and row.get("price"):
-        return round(float(row["price"]), 4)
+        return round_to_micro(float(row["price"]))
     log.warning("No pricing data for GPU %s in %s", gpu_tier, region)
     return 0.0
 

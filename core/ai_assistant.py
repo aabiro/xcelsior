@@ -69,7 +69,7 @@ from ai_assistant_config import (
     sign_confirmation_id,
     verify_confirmation_token,
 )
-from money import CURRENCY
+from money import CURRENCY, round_to_micro
 
 log = logging.getLogger("xcelsior.ai_assistant")
 
@@ -1328,7 +1328,7 @@ def _build_gpu_recommendations(
             continue
 
         gpus_needed = max(profile["gpus"], 1)
-        hourly = round(info["base_rate_cad"] * gpus_needed, 4)
+        hourly = round_to_micro(info["base_rate_cad"] * gpus_needed)
         avail = available_models.get(gpu_name, {})
         live_price = avail.get("min_price") if avail else None
 
@@ -2057,14 +2057,16 @@ def _tool_get_spot_price_history(args: dict, _user: dict) -> dict:
             ).fetchall()
         data = [
             {
-                "price_cad_per_hour": round(r["clearing_price_cents"] / 100, 4),
+                "price_cad_per_hour": round_to_micro(r["clearing_price_cents"] / 100),
                 "supply_count": r["supply_count"],
                 "demand_count": r["demand_count"],
                 "recorded_at": r["recorded_at"],
             }
             for r in rows
         ]
-        avg_price = round(sum(d["price_cad_per_hour"] for d in data) / len(data), 4) if data else 0
+        avg_price = (
+            round_to_micro(sum(d["price_cad_per_hour"] for d in data) / len(data)) if data else 0
+        )
         return {
             "gpu_model": gpu_model,
             "days": days,

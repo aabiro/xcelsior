@@ -11,12 +11,20 @@ import math
 import os
 import time
 
-from money import cad_to_micros, cad_to_minor, CURRENCY, CURRENCY_LOWER, micros_to_cad, minor_to_cad
+from money import (
+    cad_to_micros,
+    cad_to_minor,
+    CURRENCY,
+    CURRENCY_LOWER,
+    micros_to_cad,
+    minor_to_cad,
+    round_to_micro,
+)
 import double_entry
 import uuid
 from contextlib import contextmanager, nullcontext
 from dataclasses import asdict, dataclass, field
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, Optional, cast
 from psycopg.types.json import Jsonb
 
@@ -989,10 +997,19 @@ class BillingEngine:
     ) -> dict:
         """Record a payout to a compute provider (Stripe Connect ready).
 
-        Platform takes a percentage; remainder goes to provider.
+        Platform takes a percentage; remainder goes to provider. In micros,
+        and the host's share rounds down (definitive billing rules, rule 7).
         """
-        fee = round(gross_amount_cad * platform_fee_pct, 4)
-        payout = round(gross_amount_cad - fee, 4)
+        from decimal import ROUND_FLOOR
+
+        gross_micros = cad_to_micros(gross_amount_cad)
+        payout_micros = int(
+            (Decimal(gross_micros) * (1 - Decimal(str(platform_fee_pct)))).to_integral_value(
+                rounding=ROUND_FLOOR
+            )
+        )
+        fee_micros = gross_micros - payout_micros
+        fee, payout = micros_to_cad(fee_micros), micros_to_cad(payout_micros)
         payout_id = f"PAY-{int(time.time())}-{os.urandom(8).hex()}"
 
         with self._conn() as conn:
@@ -1005,9 +1022,9 @@ class BillingEngine:
                     payout_id,
                     provider_id,
                     job_id,
-                    round(gross_amount_cad * 1_000_000),
-                    round(fee * 1_000_000),
-                    round(payout * 1_000_000),
+                    gross_micros,
+                    fee_micros,
+                    payout_micros,
                     "pending",
                     time.time(),
                 ),
@@ -1644,13 +1661,13 @@ class BillingEngine:
             try:
                 from spot_pricing import compute_live_spot_quote
 
-                return round(max(0.01, compute_live_spot_quote(model).rate_cad * n), 4)
+                return round_to_micro(max(0.01, compute_live_spot_quote(model).rate_cad * n))
             except Exception:
-                return round(max(0.01, 0.20 * n), 4)
+                return round_to_micro(max(0.01, 0.20 * n))
         # On-demand: prefer host rate, else a conservative default per GPU.
         if host and host.get("cost_per_hour") is not None:
-            return round(max(0.01, float(host["cost_per_hour"]) * n), 4)
-        return round(max(0.01, 0.20 * n), 4)
+            return round_to_micro(max(0.01, float(host["cost_per_hour"]) * n))
+        return round_to_micro(max(0.01, 0.20 * n))
 
     def create_wallet_hold(
         self,
@@ -4150,12 +4167,19 @@ class BillingEngine:
                         from volumes import VOLUME_PRICE_PER_GB_MONTH_CAD
 
                         HOURS_PER_MONTH = 730  # industry standard (365.25 × 24 / 12)
-                        rate_per_sec = (VOLUME_PRICE_PER_GB_MONTH_CAD * size_gb) / (
-                            HOURS_PER_MONTH * 3600
+                        # The GB-month price in micros times GB-seconds, rounded
+                        # once to the micro.
+                        vamount_micros = int(
+                            (
+                                Decimal(cad_to_micros(VOLUME_PRICE_PER_GB_MONTH_CAD))
+                                * Decimal(str(size_gb))
+                                * Decimal(str(vduration_sec))
+                                / (HOURS_PER_MONTH * 3600)
+                            ).quantize(Decimal(1), rounding=ROUND_HALF_UP)
                         )
-                        vamount = round(rate_per_sec * vduration_sec, 4)
+                        vamount = micros_to_cad(vamount_micros)
 
-                        if vamount <= 0:
+                        if vamount_micros <= 0:
                             continue
 
                         # Charge the wallet
@@ -4201,7 +4225,7 @@ class BillingEngine:
                                 round(VOLUME_PRICE_PER_GB_MONTH_CAD * size_gb / HOURS_PER_MONTH, 6),
                                 "storage",
                                 "volume",
-                                round(vamount * 1_000_000),
+                                vamount_micros,
                                 vstatus,
                                 now,
                             ),
@@ -5157,7 +5181,7 @@ class BillingEngine:
         return {
             "customer_id": customer_id,
             "balance_cad": balance,
-            "burn_rate_per_hour": round(burn_per_hour, 4),
+            "burn_rate_per_hour": round_to_micro(burn_per_hour),
             "burn_rate_per_second": round(burn_per_second, 6),
             "seconds_to_zero": (
                 round(seconds_to_zero, 1)

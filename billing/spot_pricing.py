@@ -14,6 +14,8 @@ from collections import defaultdict
 from dataclasses import dataclass
 from typing import Any, Callable, cast
 
+from money import round_to_micro
+
 log = logging.getLogger("xcelsior.spot_pricing")
 
 SPOT_UPDATE_INTERVAL = int(os.environ.get("XCELSIOR_SPOT_UPDATE_INTERVAL", "600"))
@@ -39,8 +41,8 @@ class SpotQuote:
         return {
             "gpu_model": self.gpu_model,
             "spot_cents": self.spot_cents,
-            "rate_cad": round(self.rate_cad, 4),
-            "on_demand_cad": round(self.on_demand_cad, 4),
+            "rate_cad": round_to_micro(self.rate_cad),
+            "on_demand_cad": round_to_micro(self.on_demand_cad),
             "savings_pct": self.savings_pct,
             "supply": self.supply,
             "demand": self.demand,
@@ -115,9 +117,9 @@ def effective_spot_rate_cad(gpu_model: str, spot_min_cents: int) -> dict[str, An
         "gpu_model": gpu_model,
         "suggested_min_cents": suggested_spot_min_cents(gpu_model),
         "spot_min_cents": int(spot_min_cents or 0),
-        "live_spot_cad": round(quote.rate_cad, 4),
-        "on_demand_cad": round(on_demand, 4),
-        "effective_spot_cad": round(effective, 4),
+        "live_spot_cad": round_to_micro(quote.rate_cad),
+        "on_demand_cad": round_to_micro(on_demand),
+        "effective_spot_cad": round_to_micro(effective),
         "savings_pct": savings,
         "floor_at_or_above_on_demand": bool(on_demand > 0 and floor_cad >= on_demand),
     }
@@ -135,7 +137,7 @@ def apply_surge(base_cad: float, demand: int, supply: int) -> float:
     if base_cad <= 0:
         return 0.0
     multiplier = 1.0 + demand_factor(demand, supply)
-    return round(base_cad * multiplier, 4)
+    return round_to_micro(base_cad * multiplier)
 
 
 def _pg_available() -> bool:
@@ -363,7 +365,7 @@ def compute_live_spot_quote(
         on_demand_cad = host_mins.get(gpu_model, 0.20)
 
     if spot_base is None:
-        spot_base = round(on_demand_cad * 0.4, 4)
+        spot_base = round_to_micro(on_demand_cad * 0.4)
 
     rate_cad = apply_surge(spot_base, demand, supply)
     rate_cad = min(rate_cad, on_demand_cad)

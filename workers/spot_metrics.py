@@ -5,6 +5,8 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from money import round_to_micro
+
 log = logging.getLogger("xcelsior.spot_metrics")
 
 try:
@@ -80,7 +82,7 @@ def refresh_spot_gauges(jobs: list[dict] | None = None) -> dict[str, Any]:
     return {
         "jobs_running": running_spot,
         "preemptions_total": _preemptions_count,
-        "rates_cad": {k: round(float(v), 4) for k, v in rates.items()},
+        "rates_cad": {k: round_to_micro(float(v)) for k, v in rates.items()},
     }
 
 

@@ -92,7 +92,7 @@ _ACTIVE_STATUSES = {"queued", "assigned", "starting", "running"}
 # deployment ever shards across multiple API replicas, move to Redis.
 # ---------------------------------------------------------------------------
 from collections import deque as _deque  # noqa: E402
-from money import CURRENCY  # noqa: E402
+from money import CURRENCY, micros_to_cad, round_to_micro  # noqa: E402
 
 _SNAPSHOT_RATE_LIMIT = int(os.environ.get("XCELSIOR_SNAPSHOT_RATE_LIMIT", "5"))
 _SNAPSHOT_RATE_WINDOW_SEC = int(os.environ.get("XCELSIOR_SNAPSHOT_RATE_WINDOW_SEC", "3600"))
@@ -1451,7 +1451,7 @@ def _enrich_instance(
         ):
             rate_hr, _ = resolve_compute_rate_cad(j, host)
             if rate_hr > 0:
-                j["rate_per_hour_cad"] = round(rate_hr, 4)
+                j["rate_per_hour_cad"] = round_to_micro(rate_hr)
     except Exception:
         pass
     if not j.get("rate_per_hour_cad") and pricing_mode != "spot":
@@ -1461,14 +1461,13 @@ def _enrich_instance(
 
             with _get_pg_pool().connection() as conn:
                 row = conn.execute(
-                    """SELECT MIN(base_rate_micros)::double precision / 1000000.0 FROM gpu_pricing
+                    """SELECT MIN(base_rate_micros)::bigint FROM gpu_pricing
                        WHERE tier = %s AND pricing_mode = 'on_demand' AND active = TRUE""",
                     (tier,),
                 ).fetchone()
             if row and row[0]:
-                j["rate_per_hour_cad"] = round(
-                    float(row[0]) * max(1, int(j.get("num_gpus", 1) or 1)),
-                    4,
+                j["rate_per_hour_cad"] = micros_to_cad(
+                    int(row[0]) * max(1, int(j.get("num_gpus", 1) or 1))
                 )
                 j["rate_is_estimate"] = True
         except Exception:
@@ -1481,7 +1480,6 @@ def _enrich_instance(
     billed_row = (billed if billed is not None else _billed_compute([job_key])).get(job_key)
     billed_micros = int(billed_row["micros"]) if billed_row else 0
     if j.get("cost_cad") is None:
-        from money import micros_to_cad
 
         if j.get("status") == "running":
             elapsed = _billable_elapsed(float(j.get("elapsed_sec") or 0), started, resume_report)
@@ -1547,13 +1545,13 @@ def _enrich_instance(
                 # connection for subsequent callers.
                 with conn.cursor(row_factory=dict_row) as cur:
                     cur.execute(
-                        """SELECT COALESCE(SUM(amount_micros), 0)::double precision / 1000000.0 AS total
+                        """SELECT COALESCE(SUM(amount_micros), 0)::bigint AS total_micros
                            FROM billing_cycles
                            WHERE job_id = ANY(%s) AND gpu_model = 'storage' AND tier = 'volume'""",
                         (volume_ids,),
                     )
                     row = cur.fetchone()
-            j["storage_cost_cad"] = round(float(row["total"]), 4) if row else 0
+            j["storage_cost_cad"] = micros_to_cad(int(row["total_micros"])) if row else 0
         except Exception:
             j.setdefault("storage_cost_cad", 0)
     else:
