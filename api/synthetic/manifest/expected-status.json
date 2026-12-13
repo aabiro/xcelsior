@@ -453,7 +453,7 @@
   "GET /api/teams/invite/{token}": 404,
   "GET /api/teams/me": 200,
   "GET /api/telemetry/all": 200,
-  "GET /api/transparency/report": 200,
+  "GET /api/transparency/report": 403,
   "GET /api/trust-tiers": 200,
   "GET /api/users/me/preferences": 200,
   "GET /api/v1/billing/receipts": 200,
