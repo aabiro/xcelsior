@@ -49,6 +49,9 @@ ACKNOWLEDGED_UNMAPPED = {
     "XCELSIOR_TEST_BASE": "test script, never runs in a container",
     "XCELSIOR_DEMO_EMAIL": "seed script, never runs in a container",
     "XCELSIOR_REVIEWER_EMAIL": "seed script, never runs in a container",
+    # The phone bridge is a client: it runs in the connecting agent's sandbox,
+    # and production's MCP endpoint is the one it connects to everywhere.
+    "XCELSIOR_MCP_ENDPOINT": "phone-bridge client CLI, never runs in a container",
 }
 
 #: Migrations run once against a database and never read a URL to talk to
