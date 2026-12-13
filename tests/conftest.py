@@ -178,6 +178,9 @@ _INTENDED_API_TOKEN = os.environ.get("XCELSIOR_API_TOKEN") or "test-token-not-fo
 
 import pytest
 
+#: The controller's `--dist`, as its workers receive it (`pytest_configure_node`).
+_DIST_KEY = "xcelsior_dist"
+
 
 @pytest.hookimpl(tryfirst=True)
 def pytest_cmdline_main(config):
@@ -186,9 +189,24 @@ def pytest_cmdline_main(config):
     xdist's own default (`load`) ignores `xdist_group`, so the role tests that
     must share one worker would run beside each other. An explicit `--dist`
     is left as given.
+
+    A worker rebuilds its options from the command line, not from the
+    controller's, so the controller hands its choice to each worker
+    (`pytest_configure_node`) and the worker takes it here. Without it the
+    workers do not tag grouped tests, and the scheduler scatters every group.
     """
+    workerinput = getattr(config, "workerinput", None)
+    if workerinput is not None:
+        if workerinput.get(_DIST_KEY) == "loadgroup":
+            config.option.loadgroup = True
+        return
     if getattr(config.option, "numprocesses", None) and config.option.dist == "no":
         config.option.dist = "loadgroup"
+
+
+@pytest.hookimpl(optionalhook=True)
+def pytest_configure_node(node):
+    node.workerinput[_DIST_KEY] = node.config.getvalue("dist")
 
 
 @pytest.hookimpl(tryfirst=True, optionalhook=True)
@@ -223,8 +241,26 @@ def pytest_addoption(parser):
     )
 
 
+@pytest.hookimpl(trylast=True)
 def pytest_collection_modifyitems(config, items):
-    """Keep only this shard's files under `--shard K/N`."""
+    """Keep only this shard's files under `--shard K/N`.
+
+    Last, after xdist has tagged each grouped test with its group, so a worker
+    can refuse to run a group it would scatter.
+    """
+    workerinput = getattr(config, "workerinput", None)
+    if workerinput is not None and workerinput.get(_DIST_KEY) == "loadgroup":
+        untagged = [
+            item.nodeid
+            for item in items
+            if item.get_closest_marker("xdist_group") and "@" not in item.nodeid
+        ]
+        if untagged:
+            raise pytest.UsageError(
+                f"{len(untagged)} grouped tests reached the scheduler without their "
+                f"xdist group (first: {untagged[0]}), so the group would be split "
+                "across workers"
+            )
     spec = config.getoption("--shard")
     if not spec:
         return
