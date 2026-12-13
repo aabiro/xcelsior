@@ -31,6 +31,13 @@ from tests.test_mcp_connector_flow import (  # noqa: F401 - _clean_state is an a
 
 SCOPES = "instances:read instances:write instances:operate offline_access"
 
+#: The launch's spending limit. A limit must cover five minutes at the quoted
+#: rate, and the rate is the imported catalog's: CA$0.05 covered five minutes of
+#: an RTX 4090 at the live price and not at the synthetic catalog's, so the test
+#: failed wherever that catalog is imported (hosted CI, and local runs without
+#: the live export). CA$1.00 covers five minutes at either, many times over.
+SPEND_LIMIT_MICROS = 1_000_000
+
 
 @pytest.fixture
 def chatgpt(monkeypatch):
@@ -120,7 +127,7 @@ def _prepare_launch(token: str, plans: list[str]) -> str:
             "num_gpus": 1,
             "interactive": True,
             "image": "nvidia/cuda:12.4.1-devel-ubuntu22.04",
-            "max_spend_micros": 50_000,
+            "max_spend_micros": SPEND_LIMIT_MICROS,
         },
         headers={"Authorization": f"Bearer {token}"},
     )
@@ -158,7 +165,7 @@ def test_the_sign_in_window_asks_and_hands_back_either_way(
     asked = _ask(token, plan_id)
     assert asked.status_code == 200, asked.text
     assert "RTX 4090" in asked.json()["summary"]
-    assert "at most CA$0.05" in asked.json()["summary"]
+    assert "at most CA$1.00" in asked.json()["summary"]
 
     page, verifier = _authorize(chatgpt)
     assert "Approve a launch" in page
