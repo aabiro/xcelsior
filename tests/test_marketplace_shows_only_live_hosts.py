@@ -91,8 +91,16 @@ def test_a_stale_offer_cannot_be_fetched_or_allocated(fleet):
     assert me.get_offer(fleet["offers"]["live"])["offer_id"] == fleet["offers"]["live"]
 
 
-def test_stale_offers_set_no_price(fleet):
-    """The stale offers ask 20 cents against the live host's 35: they must not be the price."""
+def test_stale_offers_set_no_price(fleet, monkeypatch):
+    """The stale offers ask 20 cents against the live host's 35: they must not be the price.
+
+    The spot market is held empty so this reads the on-demand price alone. With
+    no spot history in the database, `get_current_spot_prices` quotes every
+    catalogue model live, this fleet's model included, and that quote (a few
+    cents) undercuts 35 and is returned instead. The test then passed only when
+    an earlier test had left spot history for other models behind.
+    """
+    monkeypatch.setattr(MarketplaceEngine, "get_current_spot_prices", lambda self: {})
     me = MarketplaceEngine()
     cents, _ = me.get_effective_rate(f"cust-{uuid.uuid4().hex[:6]}", fleet["model"])
     assert cents == 35

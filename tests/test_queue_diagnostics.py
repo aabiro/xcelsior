@@ -11,6 +11,7 @@ Covers:
 import os
 import time
 import tempfile
+import uuid
 import logging
 
 import pytest
@@ -218,19 +219,26 @@ class TestPersistQueueReason:
 class TestNotifyRenterQueueBlock:
     """Test renter notification creation and throttle."""
 
-    def _create_test_user(self, email="test@xcelsior.ca", user_id="test-user-1"):
+    def _create_test_user(self, name: str) -> tuple[str, str]:
+        """A renter of this test's own: (user_id, email).
+
+        Never a shared address. `test@xcelsior.ca` is also used by other test
+        files, under other ids, so creating it here could fail ("already
+        exists", swallowed) and leave the job's owner without an account; the
+        notification then had nowhere to go, depending on which files ran first
+        on the same database.
+        """
         from db import UserStore
 
-        try:
-            UserStore.create_user(
-                {"email": email, "user_id": user_id, "name": "Test User", "role": "renter"}
-            )
-        except Exception:
-            pass  # already exists
-        return user_id
+        tag = uuid.uuid4().hex[:8]
+        user_id, email = f"{name}-{tag}", f"{name}-{tag}@xcelsior.ca"
+        UserStore.create_user(
+            {"email": email, "user_id": user_id, "name": "Test User", "role": "renter"}
+        )
+        return user_id, email
 
     def test_creates_notification(self):
-        user_id = self._create_test_user()
+        user_id, email = self._create_test_user("queue-notify")
         job = {"job_id": "j-notify-1", "name": "test-notif", "owner": user_id}
         scheduler._renter_notified.clear()
 
@@ -240,13 +248,13 @@ class TestNotifyRenterQueueBlock:
 
         from db import NotificationStore
 
-        notifs = NotificationStore.list_for_user("test@xcelsior.ca", limit=10)
+        notifs = NotificationStore.list_for_user(email, limit=10)
         queue_notifs = [n for n in notifs if n.get("type") == "job_queue_blocked"]
         assert len(queue_notifs) >= 1
         assert "test-notif" in queue_notifs[0]["title"]
 
     def test_throttle_within_15_minutes(self):
-        user_id = self._create_test_user("throttle@test.ca", "throttle-user")
+        user_id, email = self._create_test_user("queue-throttle")
         job = {"job_id": "j-throttle", "name": "test", "owner": user_id}
         now = time.time()
         scheduler._renter_notified.clear()
@@ -257,7 +265,7 @@ class TestNotifyRenterQueueBlock:
         count1 = len(
             [
                 n
-                for n in NotificationStore.list_for_user("throttle@test.ca", limit=50)
+                for n in NotificationStore.list_for_user(email, limit=50)
                 if n.get("type") == "job_queue_blocked"
             ]
         )
@@ -267,14 +275,14 @@ class TestNotifyRenterQueueBlock:
         count2 = len(
             [
                 n
-                for n in NotificationStore.list_for_user("throttle@test.ca", limit=50)
+                for n in NotificationStore.list_for_user(email, limit=50)
                 if n.get("type") == "job_queue_blocked"
             ]
         )
         assert count2 == count1
 
     def test_throttle_expires_after_15_minutes(self):
-        user_id = self._create_test_user("expire@test.ca", "expire-user")
+        user_id, email = self._create_test_user("queue-expire")
         job = {"job_id": "j-expire", "name": "test", "owner": user_id}
         now = time.time()
         scheduler._renter_notified.clear()
@@ -285,7 +293,7 @@ class TestNotifyRenterQueueBlock:
         count1 = len(
             [
                 n
-                for n in NotificationStore.list_for_user("expire@test.ca", limit=50)
+                for n in NotificationStore.list_for_user(email, limit=50)
                 if n.get("type") == "job_queue_blocked"
             ]
         )
@@ -295,7 +303,7 @@ class TestNotifyRenterQueueBlock:
         count2 = len(
             [
                 n
-                for n in NotificationStore.list_for_user("expire@test.ca", limit=50)
+                for n in NotificationStore.list_for_user(email, limit=50)
                 if n.get("type") == "job_queue_blocked"
             ]
         )
