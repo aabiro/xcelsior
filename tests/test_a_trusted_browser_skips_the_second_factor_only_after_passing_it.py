@@ -96,17 +96,22 @@ def challenged(response) -> bool:
     return False
 
 
-# A TOTP code is accepted once per 30s step. A later sign-in in the same step
-# is a replay, so these tests wait for the next slice instead of presenting it again.
-_spent_totp_steps: set[tuple[str, int]] = set()
-
-
 def _fresh_totp(secret: str) -> str:
-    if (secret, int(time.time()) // 30) in _spent_totp_steps:
-        time.sleep(30 - (time.time() % 30) + 0.2)
-    code = pyotp.TOTP(secret).now()
-    _spent_totp_steps.add((secret, int(time.time()) // 30))
-    return code
+    """The current code, presented as if the last one was a step ago.
+
+    A TOTP code is accepted once per 30 s step: the method records the step it
+    last accepted, and a later sign-in in the same step is a replay. These
+    tests sign in several times a minute, and waited for the next step each
+    time, nine minutes a run. Moving the recorded step back one is what the
+    next step would look like to the server, without the wait.
+    """
+    with auth_connection() as conn:
+        conn.execute(
+            "UPDATE mfa_methods SET sign_count = sign_count - 1 "
+            "WHERE method_type = 'totp' AND secret = %s AND sign_count = %s",
+            (secret, int(time.time()) // 30),
+        )
+    return pyotp.TOTP(secret).now()
 
 
 def pass_the_code(account: dict, started, token: str | None = None):
