@@ -224,6 +224,40 @@ def test_provider_settlement_refuses_open_usage_even_with_matching_charge(
         )
 
 
+@pytest.mark.parametrize("meter_drift_micros", [1, -1])
+def test_a_host_is_not_paid_while_the_charges_and_the_meter_differ_by_a_micro(
+    settlement_authority, meter_drift_micros
+):
+    """Phase 0 pin (invariant I9): host pay waits for charges to equal the meter exactly.
+
+    Only the meter moves here, so the same test holds when the ledger replaces
+    the wallet rows that record the charge.
+    """
+    a = settlement_authority
+    with _pool().connection() as conn:
+        conn.row_factory = dict_row
+        conn.execute(
+            "UPDATE usage_meters SET total_cost_micros=total_cost_micros+%s WHERE meter_id=%s",
+            (meter_drift_micros, a["meter_id"]),
+        )
+        with pytest.raises(SettlementNotEligible, match="do not reconcile") as refused:
+            prepare_settlement(
+                conn,
+                job_id=a["job_id"],
+                provider_id=a["provider_id"],
+                rail="stripe",
+                expected_customer_id=a["customer_id"],
+                cut_bps=1500,
+            )
+        assert refused.value.reason == "billing_not_reconciled"
+        assert (
+            conn.execute(
+                "SELECT count(*) AS n FROM payout_splits WHERE job_id=%s", (a["job_id"],)
+            ).fetchone()["n"]
+            == 0
+        )
+
+
 def test_a_charge_under_one_cent_is_not_eligible_rather_than_an_error(settlement_authority):
     """A launch canary's minute costs a fraction of a cent: the payout route
     answered 500 with split_source_micros's ValueError (2026-12-08)."""
