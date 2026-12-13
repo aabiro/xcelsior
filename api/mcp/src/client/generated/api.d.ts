@@ -1820,6 +1820,22 @@ export interface components {
              */
             stripe_payment_method_id: string;
         };
+        /**
+         * AutomaticResume
+         * @description Where the attempt is in the Automatic Resume cycle; renter-visible, no secret.
+         */
+        AutomaticResume: {
+            /** Attempt Id */
+            attempt_id: string;
+            /** Protected */
+            protected: boolean;
+            /** Reason */
+            reason: string;
+            /** State */
+            state: string;
+            /** Pause Windows */
+            pause_windows: (number | null)[][];
+        };
         /** BatchCreateRequest */
         BatchCreateRequest: {
             /** Requests */
@@ -1985,6 +2001,32 @@ export interface components {
              * @default 1
              */
             quantity: number;
+        };
+        /** CheckpointKeyEraseRequest */
+        CheckpointKeyEraseRequest: {
+            /** Host Id */
+            host_id: string;
+            /** Job Id */
+            job_id: string;
+            /** Attempt Id */
+            attempt_id: string;
+            /** Fencing Token */
+            fencing_token: number;
+            /** Reason */
+            reason: string;
+            /** Blob Sha256 */
+            blob_sha256?: string | null;
+        };
+        /** CheckpointKeyRequest */
+        CheckpointKeyRequest: {
+            /** Host Id */
+            host_id: string;
+            /** Job Id */
+            job_id: string;
+            /** Attempt Id */
+            attempt_id: string;
+            /** Fencing Token */
+            fencing_token: number;
         };
         /** CommandAckRequest */
         CommandAckRequest: {
@@ -3715,6 +3757,7 @@ export interface components {
             } | null;
             /** Resumable */
             resumable?: boolean | null;
+            automatic_resume?: components["schemas"]["AutomaticResume"] | null;
         };
         /** SLAEnforceRequest */
         SLAEnforceRequest: {

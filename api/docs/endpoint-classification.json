@@ -1531,6 +1531,14 @@
     "class": "internal",
     "notes": "worker-agent callbacks, authenticated by the fleet secret"
   },
+  "POST /agent/v2/attempts/checkpoint-key": {
+    "class": "internal",
+    "notes": "worker-agent v2 callbacks; not a user surface. Releases an Automatic Resume checkpoint key only to the host running the attempt."
+  },
+  "POST /agent/v2/attempts/checkpoint-key/erase": {
+    "class": "internal",
+    "notes": "worker-agent v2 callbacks; not a user surface. The host attests it deleted its checkpoint image."
+  },
   "POST /agent/v2/attempts/status": {
     "class": "internal",
     "notes": "worker-agent v2 callbacks; not a user surface"

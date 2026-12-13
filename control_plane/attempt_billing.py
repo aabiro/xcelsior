@@ -31,6 +31,50 @@ def billable_end_sql(attempt: str = "a") -> str:
         ELSE {a}.ended_at END)::float8"""
 
 
+def billable_attempt_seconds(
+    automatic_resume: Any, attempt_id: Any, started: float, ended: float
+) -> float:
+    """Seconds an attempt bills between ``started`` and ``ended``, pauses taken out.
+
+    The one authority for that number: the meter (``settle_attempt_meter``),
+    periodic billing and the spending limit (``_gpu_attempt_owed``) and the live
+    estimate on the instance response all read it, because provider settlement
+    refuses a job whose charges and meter differ by a single micro.
+
+    ``automatic_resume`` is ``jobs.payload->'automatic_resume'``. Its pause
+    windows count only when it names this attempt. Each window is clamped to
+    ``[started, ended]``, an open window ends at ``ended``, and overlapping
+    windows are merged first so no second is taken out twice. With no pauses
+    this is exactly ``ended - started``. Never below zero.
+    """
+    from control_plane.automatic_resume import report_for_attempt
+
+    elapsed = ended - started
+    report = report_for_attempt(automatic_resume, attempt_id)
+    if report is None or not report["pause_windows"]:
+        return elapsed if elapsed > 0 else 0.0
+    spans = sorted(
+        (max(start, started), min(ended if end is None else end, ended))
+        for start, end in report["pause_windows"]
+    )
+    paused = 0.0
+    merged_start: float | None = None
+    merged_end = 0.0
+    for low, high in spans:
+        if high <= low:
+            continue
+        if merged_start is None or low > merged_end:
+            if merged_start is not None:
+                paused += merged_end - merged_start
+            merged_start, merged_end = low, high
+        else:
+            merged_end = max(merged_end, high)
+    if merged_start is not None:
+        paused += merged_end - merged_start
+    billable = elapsed - paused
+    return billable if billable > 0 else 0.0
+
+
 def sync_serverless_meter(conn, meter_id: str, *, ended: float | None = None) -> dict | None:
     """Make a serverless worker's usage meter say what its customer was charged.
 

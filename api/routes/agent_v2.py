@@ -17,9 +17,11 @@ import os
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request, Response
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from control_plane.attempts import AttemptStatusRejected, report_attempt_status
+from control_plane.automatic_resume import MAX_PAUSE_WINDOWS, validate_automatic_resume
+from control_plane.checkpoint_keys import erase_checkpoint_key_for_host, issue_checkpoint_key
 from control_plane.observations import ingest_observation
 from control_plane.commands import (
     CommandProtocolError,
@@ -37,7 +39,7 @@ from control_plane.leases import (
     renew_lease,
 )
 from routes.agent import _require_agent_auth
-from routes._deps import _get_real_client_ip, otel_span
+from routes._deps import _get_real_client_ip, log, otel_span
 from metrics_catalog import WORKER_GPU_OUTSIDE_USE_UNAVAILABLE_TOTAL
 
 router = APIRouter()
@@ -52,6 +54,9 @@ FEATURES = (
     "attempts.runtime_metadata",
     "leases.gpu_device_binding",
     "leases.start_authority",
+    # POST /agent/v2/attempts/checkpoint-key[/erase] and the
+    # ``automatic_resume`` runtime metadata key (Automatic Resume, phase 1).
+    "attempts.checkpoint_key",
 )
 
 
@@ -386,6 +391,24 @@ def api_v2_observations(report: ObservationReport, request: Request):
 # ── Fenced attempt status (§8.1 write gate) ──────────────────────────
 
 
+class AutomaticResume(BaseModel):
+    """Where the attempt is in the Automatic Resume cycle; renter-visible, no secret."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    attempt_id: str = Field(min_length=1, max_length=64)
+    protected: bool
+    reason: str = Field(min_length=1, max_length=32)
+    state: str = Field(min_length=1, max_length=32)
+    #: ``[start, end]`` epoch seconds; ``end`` is null while still paused.
+    pause_windows: list[list[float | None]] = Field(max_length=MAX_PAUSE_WINDOWS)
+
+    @model_validator(mode="after")
+    def _well_formed(self) -> "AutomaticResume":
+        # The control plane checks again, with the reporting attempt's id.
+        validate_automatic_resume(self.model_dump(), attempt_id=None)
+        return self
+
+
 class RuntimeMetadata(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     container_id: str | None = Field(default=None, max_length=128)
@@ -395,6 +418,7 @@ class RuntimeMetadata(BaseModel):
     error_message: str | None = Field(default=None, max_length=500)
     resume_from: dict[str, Any] | None = None
     resumable: bool | None = None
+    automatic_resume: AutomaticResume | None = None
 
 
 class AttemptStatusRequest(BaseModel):
@@ -446,6 +470,16 @@ def api_v2_attempt_status(req: AttemptStatusRequest, request: Request):
             status_code=400,
             detail={"error": {"code": exc.code, "message": str(exc)}},
         )
+    if result.renter_log is not None:
+        # Committed to job_logs with the report; this reaches open log viewers.
+        # Best effort, like every lifecycle line: the report is already settled.
+        try:
+            from routes.instances import push_job_log
+
+            ts, level, line = result.renter_log
+            push_job_log(req.job_id, line, level, ts, persist=False)
+        except Exception:
+            log.debug("live resume log push skipped", exc_info=True)
     if result.changed:
         # The host's owner hears that a customer is on its GPU, or has left it
         # (core/rental_notices.py). Off this request, and it never raises.
@@ -464,6 +498,81 @@ def api_v2_attempt_status(req: AttemptStatusRequest, request: Request):
         "changed": result.changed,
         "terminal": result.terminal,
     }
+
+
+# ── Checkpoint key custody (Automatic Resume, phase 1) ───────────────
+
+
+class CheckpointKeyRequest(BaseModel):
+    host_id: str = Field(min_length=1, max_length=128)
+    job_id: str = Field(min_length=1, max_length=128)
+    attempt_id: str = Field(min_length=1, max_length=64)
+    fencing_token: int = Field(ge=1)
+
+
+@router.post("/agent/v2/attempts/checkpoint-key", tags=["AgentV2"])
+def api_v2_checkpoint_key(req: CheckpointKeyRequest, request: Request, response: Response):
+    """The attempt's checkpoint key, for the host running it under a live lease.
+
+    Issued on the first request and the same key after, until it is erased;
+    then a new one. 409 ``fencing_violation`` = authority is gone; 409
+    ``checkpoint_key_refused`` = the attempt is not running under a live lease.
+    """
+    _require_agent_auth(request, host_id=req.host_id)
+    try:
+        key = run_transaction(
+            lambda c: issue_checkpoint_key(
+                c,
+                job_id=req.job_id,
+                attempt_id=req.attempt_id,
+                host_id=req.host_id,
+                fencing_token=req.fencing_token,
+            ),
+            what="v2_checkpoint_key",
+        )
+    except LeaseError as exc:  # FencingViolation, CheckpointKeyRefused
+        raise _lease_conflict(exc)
+    response.headers["Cache-Control"] = "no-store"
+    return {"key": key}
+
+
+class CheckpointKeyEraseRequest(CheckpointKeyRequest):
+    reason: str = Field(min_length=1, max_length=4096)
+    blob_sha256: str | None = Field(default=None, max_length=128)
+
+
+@router.post("/agent/v2/attempts/checkpoint-key/erase", tags=["AgentV2"])
+def api_v2_checkpoint_key_erase(req: CheckpointKeyEraseRequest, request: Request):
+    """A host attests it deleted its checkpoint image; the key is erased.
+
+    Needs the attempt to be this host's under this fence, not a live lease: a
+    host must be able to attest deletion for an attempt it already lost.
+    Idempotent; the first erasure's time and reason are kept.
+    """
+    _require_agent_auth(request, host_id=req.host_id)
+    try:
+        erased_now = run_transaction(
+            lambda c: erase_checkpoint_key_for_host(
+                c,
+                job_id=req.job_id,
+                attempt_id=req.attempt_id,
+                host_id=req.host_id,
+                fencing_token=req.fencing_token,
+                reason=req.reason,
+            ),
+            what="v2_checkpoint_key_erase",
+        )
+    except LeaseError as exc:  # FencingViolation
+        raise _lease_conflict(exc)
+    log.info(
+        "checkpoint deletion attested job=%s attempt=%s host=%s key_erased_now=%s blob_sha256=%r",
+        req.job_id,
+        req.attempt_id[:8],
+        req.host_id,
+        erased_now,
+        req.blob_sha256,
+    )
+    return {"erased": True}
 
 
 # ── Per-host credential rotation (§19.2) ─────────────────────────────

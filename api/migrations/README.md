@@ -98,7 +98,15 @@ since spent on other content. The companion anticipated this and instructs
 the implementer to inspect the real head and renumber (§14, §22.10). This
 table is that renumbering, recorded once so no future work guesses.
 
-**Repository head: `199_wallet_suspension_reason.py`.**
+**Repository head: `200_attempt_checkpoint_keys.py`.**
+
+200 adds `attempt_checkpoint_keys`: one Automatic Resume checkpoint key per
+attempt, encrypted with `security.encrypt_secret`, released only to the host
+running that attempt. Erasing a key sets `key_ciphertext` to NULL and records
+`erased_at` and `erase_reason`; the row stays. Control domain, with a
+`tenant_id` and a tenant-first index like every governed table. One idempotent
+`CREATE TABLE IF NOT EXISTS`. It follows 199. Runtime floor 200: a terminal
+attempt report erases its key.
 
 199 records why a wallet was suspended (`wallets.suspension_reason`:
 `low_balance`, `admin`, or `fraud`). A deposit used to reactivate every

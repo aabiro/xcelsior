@@ -3697,6 +3697,61 @@
         "type": "object",
         "title": "AutoTopupConfig"
       },
+      "AutomaticResume": {
+        "properties": {
+          "attempt_id": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Attempt Id"
+          },
+          "protected": {
+            "type": "boolean",
+            "title": "Protected"
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 32,
+            "minLength": 1,
+            "title": "Reason"
+          },
+          "state": {
+            "type": "string",
+            "maxLength": 32,
+            "minLength": 1,
+            "title": "State"
+          },
+          "pause_windows": {
+            "items": {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            "type": "array",
+            "maxItems": 50,
+            "title": "Pause Windows"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "attempt_id",
+          "protected",
+          "reason",
+          "state",
+          "pause_windows"
+        ],
+        "title": "AutomaticResume",
+        "description": "Where the attempt is in the Automatic Resume cycle; renter-visible, no secret."
+      },
       "BatchCreateRequest": {
         "properties": {
           "requests": {
@@ -4175,6 +4230,95 @@
         ],
         "title": "CheckoutRequest",
         "description": "Body for POST /api/connect/checkout."
+      },
+      "CheckpointKeyEraseRequest": {
+        "properties": {
+          "host_id": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Host Id"
+          },
+          "job_id": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Job Id"
+          },
+          "attempt_id": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Attempt Id"
+          },
+          "fencing_token": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Fencing Token"
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 4096,
+            "minLength": 1,
+            "title": "Reason"
+          },
+          "blob_sha256": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Blob Sha256"
+          }
+        },
+        "type": "object",
+        "required": [
+          "host_id",
+          "job_id",
+          "attempt_id",
+          "fencing_token",
+          "reason"
+        ],
+        "title": "CheckpointKeyEraseRequest"
+      },
+      "CheckpointKeyRequest": {
+        "properties": {
+          "host_id": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Host Id"
+          },
+          "job_id": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Job Id"
+          },
+          "attempt_id": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Attempt Id"
+          },
+          "fencing_token": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Fencing Token"
+          }
+        },
+        "type": "object",
+        "required": [
+          "host_id",
+          "job_id",
+          "attempt_id",
+          "fencing_token"
+        ],
+        "title": "CheckpointKeyRequest"
       },
       "CommandAckRequest": {
         "properties": {
@@ -8286,6 +8430,16 @@
               }
             ],
             "title": "Resumable"
+          },
+          "automatic_resume": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AutomaticResume"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,

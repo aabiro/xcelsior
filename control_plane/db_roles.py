@@ -150,6 +150,9 @@ CONTROL_TABLES = frozenset(
         "agent_rollouts",
         "host_agent_tokens",
         "serverless_attempt_credentials",
+        # One Automatic Resume checkpoint key per attempt (200), encrypted. The
+        # API issues it; status reports and lease expiry erase it.
+        "attempt_checkpoint_keys",
         "node_versions",
         "host_observations",
         "host_observation_sessions",

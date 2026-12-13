@@ -101,8 +101,19 @@ def validate_sink_mapping(event_type: str, sink: str, classification: str | None
 # ── The registry ──────────────────────────────────────────────────────
 # Canonical §16.2/DA§8.3 domain events + the names Track A already emits.
 # Nothing carries a credential_secret field — that is the point.
-def _job(evt: str) -> EventContract:
-    return EventContract(evt, 1, "internal", {"job_id": "internal", "tenant_id": "internal"})
+def _job(evt: str, **fields: str) -> EventContract:
+    return EventContract(
+        evt, 1, "internal", {"job_id": "internal", "tenant_id": "internal", **fields}
+    )
+
+
+#: Automatic Resume state changes (control_plane/automatic_resume.py), read by
+#: renters at GET /api/v1/instances/{job_id}/events.
+_AUTOMATIC_RESUME_FIELDS = {
+    "attempt_id": "internal",
+    "reason": "internal",
+    "last_window": "internal",
+}
 
 
 CONTRACTS: tuple[EventContract, ...] = (
@@ -232,6 +243,9 @@ CONTRACTS: tuple[EventContract, ...] = (
     _job("job.v1.instance_stopped"),
     _job("job.v1.instance_restarted"),
     _job("job.v1.instance_terminated"),
+    _job("job.v1.automatic_resume_paused", **_AUTOMATIC_RESUME_FIELDS),
+    _job("job.v1.automatic_resume_resumed", **_AUTOMATIC_RESUME_FIELDS),
+    _job("job.v1.automatic_resume_failed", **_AUTOMATIC_RESUME_FIELDS),
     EventContract("host.v1.status_changed", 1, "internal", {"host_id": "internal"}),
     EventContract("host.v1.removed", 1, "internal", {"host_id": "internal"}),
     EventContract("pricing.v1.spot_prices_updated", 1, "public", {"gpu_model": "public"}),

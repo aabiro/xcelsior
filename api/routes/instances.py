@@ -1224,19 +1224,55 @@ def _billed_compute(job_ids: list[str]) -> dict[str, dict]:
         return {}
 
 
+def _latest_attempts(job_ids: list[str]) -> dict[str, str]:
+    """Each job's newest attempt id (its active one while it runs); empty when unreachable."""
+    wanted = sorted({job_id for job_id in job_ids if job_id})
+    if not wanted:
+        return {}
+    try:
+        from psycopg.rows import tuple_row
+
+        from db import _get_pg_pool
+
+        with _get_pg_pool().connection() as conn, conn.cursor(row_factory=tuple_row) as cur:
+            rows = cur.execute(
+                "SELECT DISTINCT ON (job_id) job_id, attempt_id::text FROM job_attempts "
+                "WHERE job_id = ANY(%s) ORDER BY job_id, attempt_number DESC",
+                (wanted,),
+            ).fetchall()
+        return {str(job_id): str(attempt_id) for job_id, attempt_id in rows}
+    except Exception as exc:
+        log.warning("latest attempt lookup failed (%s)", type(exc).__name__)
+        return {}
+
+
+def _billable_elapsed(elapsed: float, started: float, resume_report: dict | None) -> float:
+    """Elapsed seconds less Automatic Resume pauses, by the meter's own rule."""
+    if resume_report is None:
+        return elapsed
+    from control_plane.attempt_billing import billable_attempt_seconds
+
+    return billable_attempt_seconds(
+        resume_report, resume_report["attempt_id"], started, started + elapsed
+    )
+
+
 def _enrich_instance(
     j: dict,
     host_map: dict[str, dict],
     *,
     reveal_ssh_password: bool = False,
     billed: dict[str, dict] | None = None,
+    attempts: dict[str, str] | None = None,
 ) -> dict:
     """Shared enrichment for every instance response — list and detail.
 
     Adds docker_image mapping, host GPU info, elapsed/duration, connection
     details, and cost computation.  Single source of truth — no drift.
     ``billed`` is a prefetched :func:`_billed_compute` result for a list;
-    without it the job's own meters are read.
+    without it the job's own meters are read. ``attempts`` is a prefetched
+    :func:`_latest_attempts` result, read only for jobs that carry an
+    Automatic Resume report.
     """
     # Map internal 'image' → frontend 'docker_image'
     if j.get("image") is not None and not j.get("docker_image"):
@@ -1306,6 +1342,17 @@ def _enrich_instance(
         j.setdefault("resumable", False)
     if hid and host and host.get("checkpoint_class"):
         j.setdefault("host_checkpoint_class", host.get("checkpoint_class"))
+
+    # Automatic Resume: the agent's report counts only for the job's newest
+    # attempt, so an earlier attempt's pauses or protection never show here.
+    from control_plane.automatic_resume import report_for_attempt, resume_protection
+
+    job_key = str(j.get("job_id") or "")
+    resume_report = None
+    if j.get("automatic_resume") is not None:
+        latest = (attempts if attempts is not None else _latest_attempts([job_key])).get(job_key)
+        resume_report = report_for_attempt(j.get("automatic_resume"), latest)
+    j["resume_protection"] = resume_protection(resume_report)
 
     # Elapsed / duration
     started = float(j.get("started_at") or 0)
@@ -1416,15 +1463,15 @@ def _enrich_instance(
 
     # Cost. Finished runs show what their closed meters billed. The run in
     # progress adds a live estimate (elapsed × the known rate) and says so. No
-    # rate is assumed: an unknown rate leaves the estimate unknown.
-    job_key = str(j.get("job_id") or "")
+    # rate is assumed: an unknown rate leaves the estimate unknown. Elapsed
+    # time leaves out Automatic Resume pauses, which are never billed.
     billed_row = (billed if billed is not None else _billed_compute([job_key])).get(job_key)
     billed_micros = int(billed_row["micros"]) if billed_row else 0
     if j.get("cost_cad") is None:
         from money import micros_to_cad
 
         if j.get("status") == "running":
-            elapsed = float(j.get("elapsed_sec") or 0)
+            elapsed = _billable_elapsed(float(j.get("elapsed_sec") or 0), started, resume_report)
             rate = j.get("rate_per_hour_cad")
             if rate is not None and float(rate) >= 0 and not j.get("rate_is_estimate"):
                 j["cost_cad"] = round(
@@ -1441,7 +1488,7 @@ def _enrich_instance(
         ):
             # Ran, but no meter has closed yet (the billing loop settles it on its
             # next pass): an estimate from the known rate, labelled as one.
-            elapsed = float(j.get("elapsed_sec") or 0)
+            elapsed = _billable_elapsed(float(j.get("elapsed_sec") or 0), started, resume_report)
             j["cost_cad"] = round((elapsed / 3600) * float(j["rate_per_hour_cad"]), 6)
             j["cost_is_estimate"] = True
         elif started <= 0 and j.get("status") in ("failed", "cancelled", "terminated"):
@@ -1515,8 +1562,11 @@ def api_list_instances(request: Request, status: str | None = None):
     hosts = list_hosts()
     host_map = {h["host_id"]: h for h in hosts}
     billed = _billed_compute([str(j.get("job_id") or "") for j in jobs])
+    attempts = _latest_attempts(
+        [str(j.get("job_id") or "") for j in jobs if j.get("automatic_resume") is not None]
+    )
     for j in jobs:
-        _enrich_instance(j, host_map, billed=billed)
+        _enrich_instance(j, host_map, billed=billed, attempts=attempts)
     return {
         "instances": jobs,
         "concurrency": {

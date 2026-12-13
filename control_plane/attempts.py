@@ -25,6 +25,13 @@ from psycopg.types.json import Jsonb
 
 from control_plane.leases import require_current_fence
 from control_plane.attempt_billing import sync_attempt_billing
+from control_plane.automatic_resume import (
+    EVENT_TYPES as RESUME_EVENT_TYPES,
+    RENTER_LOG_LINES,
+    report_for_attempt,
+    validate_automatic_resume,
+)
+from control_plane.checkpoint_keys import ATTEMPT_ENDED, erase_checkpoint_key
 from control_plane.serverless_workers import sync_serverless_attempt
 from control_plane.state import job_phase
 
@@ -72,6 +79,9 @@ class AttemptStatusResult:
     status: str
     changed: bool
     terminal: bool
+    #: ``(ts, level, line)`` of a renter log line this report wrote to
+    #: ``job_logs``, for the caller to push to live viewers after commit.
+    renter_log: tuple[float, str, str] | None = None
 
 
 def _get(row: Any, key: str, index: int) -> Any:
@@ -135,6 +145,7 @@ def report_attempt_status(
             f"attempt is {current}; cannot move backward to {status}",
         )
 
+    renter_log: tuple[float, str, str] | None = None
     if runtime_metadata:
         allowed = {
             "container_id",
@@ -144,6 +155,7 @@ def report_attempt_status(
             "error_message",
             "resume_from",
             "resumable",
+            "automatic_resume",
         }
         if set(runtime_metadata).difference(allowed):
             raise AttemptStatusRejected(
@@ -152,6 +164,27 @@ def report_attempt_status(
         port = runtime_metadata.get("public_ssh_port")
         if port is not None and (type(port) is not int or not 10000 <= port <= 65000):
             raise AttemptStatusRejected("invalid_runtime_metadata", "Invalid public SSH port")
+        resume_report = None
+        announce_resume = False
+        if "automatic_resume" in runtime_metadata:
+            try:
+                resume_report = validate_automatic_resume(
+                    runtime_metadata["automatic_resume"], attempt_id=attempt_id
+                )
+            except ValueError as exc:
+                raise AttemptStatusRejected("invalid_runtime_metadata", str(exc)) from exc
+            runtime_metadata = {**runtime_metadata, "automatic_resume": resume_report}
+            # Compared before the merge below replaces it, under the job lock.
+            prior = conn.execute(
+                "SELECT payload->'automatic_resume' AS automatic_resume FROM jobs WHERE job_id=%s",
+                (job_id,),
+            ).fetchone()
+            prior_report = report_for_attempt(
+                _get(prior, "automatic_resume", 0) if prior is not None else None, attempt_id
+            )
+            announce_resume = resume_report["state"] in RESUME_EVENT_TYPES and (
+                prior_report is None or prior_report["state"] != resume_report["state"]
+            )
         conn.execute(
             "UPDATE jobs SET payload=COALESCE(payload,'{}'::jsonb) || %s::jsonb, "
             "version=version+1, updated_at=clock_timestamp() "
@@ -159,6 +192,10 @@ def report_attempt_status(
             "AND payload IS DISTINCT FROM COALESCE(payload,'{}'::jsonb) || %s::jsonb",
             (Jsonb(runtime_metadata), job_id, attempt_id, Jsonb(runtime_metadata)),
         )
+        if resume_report is not None and announce_resume:
+            renter_log = _announce_automatic_resume(
+                conn, job_id=job_id, attempt_id=attempt_id, report=resume_report
+            )
         error_message = runtime_metadata.get("error_message")
         if error_message is not None and not isinstance(error_message, str):
             raise AttemptStatusRejected("invalid_runtime_metadata", "Invalid error message")
@@ -184,7 +221,9 @@ def report_attempt_status(
     if current == status:
         sync_attempt_billing(conn, attempt_id)
         sync_serverless_attempt(conn, job_id=job_id, attempt_id=attempt_id)
-        return AttemptStatusResult(job_id, attempt_id, status, False, status in _TERMINAL)
+        return AttemptStatusResult(
+            job_id, attempt_id, status, False, status in _TERMINAL, renter_log
+        )
 
     terminal = status in _TERMINAL
     stored_status = "cancelled" if status == "stopped" else status
@@ -445,6 +484,8 @@ def report_attempt_status(
             """,
             (attempt_id,),
         )
+        # An ended attempt is never restored: its checkpoint key goes with it.
+        erase_checkpoint_key(conn, attempt_id, ATTEMPT_ENDED)
     else:
         conn.execute(
             """
@@ -512,4 +553,40 @@ def report_attempt_status(
         status,
         " [terminal]" if terminal else "",
     )
-    return AttemptStatusResult(job_id, attempt_id, status, True, terminal)
+    return AttemptStatusResult(job_id, attempt_id, status, True, terminal, renter_log)
+
+
+def _announce_automatic_resume(
+    conn: Connection, *, job_id: str, attempt_id: str, report: dict[str, Any]
+) -> tuple[float, str, str]:
+    """One outbox event and one renter log line for a change of resume state."""
+    from control_plane.outbox import append_event
+
+    state = str(report["state"])
+    attempt_id = str(report["attempt_id"])  # canonical, as validated
+    windows = report["pause_windows"]
+    last_window = windows[-1] if windows else None
+    append_event(
+        conn,
+        aggregate_type="job",
+        aggregate_id=job_id,
+        event_type=RESUME_EVENT_TYPES[state],
+        payload={
+            "attempt_id": attempt_id,
+            "reason": report["reason"],
+            "last_window": last_window,
+        },
+        idempotency_key=(
+            f"automatic_resume:{attempt_id}:{state}:{len(windows)}:"
+            f"{last_window[0] if last_window else 'none'}"
+        ),
+    )
+    level, line = RENTER_LOG_LINES[state]
+    # The renter's instance log reads job_logs; writing it here commits the line
+    # with the state it describes.
+    row = conn.execute(
+        "INSERT INTO job_logs (job_id, ts, level, line) "
+        "VALUES (%s, EXTRACT(EPOCH FROM clock_timestamp()), %s, %s) RETURNING ts",
+        (job_id, level, line),
+    ).fetchone()
+    return float(_get(row, "ts", 0)), level, line

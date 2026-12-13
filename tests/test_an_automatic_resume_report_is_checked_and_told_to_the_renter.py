@@ -1,0 +1,248 @@
+"""An Automatic Resume report is checked, stored, and told to the renter once per change.
+
+The agent sends ``automatic_resume`` as runtime metadata on
+``POST /agent/v2/attempts/status``: whether the job is protected and why, where
+it is in the pause/restore cycle, and the windows it was paused. The control
+plane refuses a report that breaks the shape (unknown reason or state, more than
+50 windows, a window that ends before it starts, an open window that is not the
+last, another attempt's id), merges a good one into ``jobs.payload``, and on a
+change of state appends one outbox event and writes one plain line to the
+renter's instance log. The instance response carries ``resume_protection``.
+"""
+
+from __future__ import annotations
+
+import json
+import time
+
+import pytest
+from fastapi.testclient import TestClient
+
+from api import app
+from control_plane.automatic_resume import (
+    EVENT_TYPES,
+    MAX_PAUSE_WINDOWS,
+    PROTECTION_MESSAGES,
+    REASONS,
+    RENTER_LOG_LINES,
+    validate_automatic_resume,
+)
+from db import _get_pg_pool
+from routes.instances import _enrich_instance
+from tests.fixtures.native_runtime import running_instance
+
+client = TestClient(app)
+
+STATUS = "/agent/v2/attempts/status"
+ATTEMPT = "00000000-0000-4000-8000-000000000001"
+
+
+def _report(attempt_id: str, **overrides) -> dict:
+    return {
+        "attempt_id": attempt_id,
+        "protected": True,
+        "reason": "protected",
+        "state": "running",
+        "pause_windows": [],
+        **overrides,
+    }
+
+
+def _post(native: dict, report: dict):
+    body = {
+        "job_id": native["job_id"],
+        "host_id": native["host_id"],
+        **native["authority"],
+        "status": "running",
+        "runtime_metadata": {"automatic_resume": report},
+    }
+    # Encoded here, not by the client, so a non-finite number reaches the server
+    # as Python's json writes it ("Infinity"), which the server's parser accepts.
+    return client.post(
+        STATUS, content=json.dumps(body), headers={"Content-Type": "application/json"}
+    )
+
+
+def _told(job_id: str) -> tuple[list[tuple[str, dict]], list[tuple[str, str]]]:
+    with _get_pg_pool().connection() as conn:
+        events = conn.execute(
+            "SELECT event_type, payload FROM outbox_events WHERE aggregate_id=%s "
+            "AND event_type LIKE 'job.v1.automatic_resume_%%' ORDER BY created_at, event_id",
+            (job_id,),
+        ).fetchall()
+        lines = conn.execute(
+            "SELECT level, line FROM job_logs WHERE job_id=%s AND line = ANY(%s) ORDER BY ts, id",
+            (job_id, [line for _level, line in RENTER_LOG_LINES.values()]),
+        ).fetchall()
+    return [(e[0], e[1]) for e in events], [(r[0], r[1]) for r in lines]
+
+
+@pytest.mark.needs_db
+def test_each_change_of_state_is_told_once_and_a_repeat_is_not():
+    from routes.instances import _job_log_buffers
+
+    with running_instance() as native:
+        job_id, attempt_id = native["job_id"], native["authority"]["attempt_id"]
+        try:
+            _tell_each_change(native, job_id, attempt_id, _job_log_buffers)
+        finally:
+            with _get_pg_pool().connection() as conn:
+                conn.execute("DELETE FROM job_logs WHERE job_id=%s", (job_id,))
+
+
+def _tell_each_change(native: dict, job_id: str, attempt_id: str, live_buffers) -> None:
+    """Pause, repeat the pause, resume, pause again, then fail to restore."""
+    t = time.time() - 600
+    assert _post(native, _report(attempt_id)).status_code == 200
+    paused = _report(attempt_id, state="paused", pause_windows=[[t, None]])
+    for _ in range(2):
+        response = _post(native, paused)
+        assert response.status_code == 200, response.text
+    resumed = _report(attempt_id, state="resumed", pause_windows=[[t, t + 60]])
+    assert _post(native, resumed).status_code == 200
+    again = _report(attempt_id, state="paused", pause_windows=[[t, t + 60], [t + 120, None]])
+    assert _post(native, again).status_code == 200
+    failed = _report(
+        attempt_id,
+        protected=False,
+        reason="restore_failed",
+        state="restore_failed",
+        pause_windows=[[t, t + 60], [t + 120, t + 180]],
+    )
+    assert _post(native, failed).status_code == 200
+
+    events, lines = _told(job_id)
+    assert [e[0] for e in events] == [
+        "job.v1.automatic_resume_paused",
+        "job.v1.automatic_resume_resumed",
+        "job.v1.automatic_resume_paused",
+        "job.v1.automatic_resume_failed",
+    ]
+    assert events[0][1] == {
+        "attempt_id": attempt_id,
+        "reason": "protected",
+        "last_window": [t, None],
+    }
+    assert events[3][1] == {
+        "attempt_id": attempt_id,
+        "reason": "restore_failed",
+        "last_window": [t + 120, t + 180],
+    }
+    assert lines == [
+        RENTER_LOG_LINES["paused"],
+        RENTER_LOG_LINES["resumed"],
+        RENTER_LOG_LINES["paused"],
+        RENTER_LOG_LINES["restore_failed"],
+    ]
+    resume_lines = {line for _level, line in RENTER_LOG_LINES.values()}
+    live = [e["line"] for e in live_buffers.get(job_id, []) if e["line"] in resume_lines]
+    assert live == [line for _level, line in lines], "open viewers hear each line too"
+
+    with _get_pg_pool().connection() as conn:
+        stored = conn.execute(
+            "SELECT payload->'automatic_resume' FROM jobs WHERE job_id=%s", (job_id,)
+        ).fetchone()[0]
+    assert stored == failed
+
+
+@pytest.mark.needs_db
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"reason": "maybe"},
+        {"state": "sleeping"},
+        {"protected": "yes"},
+        {"pause_windows": [[1.0, 2.0]] * (MAX_PAUSE_WINDOWS + 1)},
+        {"pause_windows": [[10.0, None], [20.0, 30.0]]},
+        {"pause_windows": [[20.0, 10.0]]},
+        {"pause_windows": [[0.0, 10.0]]},
+        {"pause_windows": [[True, None]]},
+        {"pause_windows": [[float("inf"), None]]},
+        {"pause_windows": [[10.0]]},
+        {"extra": 1},
+    ],
+)
+def test_a_report_that_breaks_the_shape_is_refused(change):
+    with running_instance() as native:
+        response = _post(native, _report(native["authority"]["attempt_id"], **change))
+        assert response.status_code == 422, response.text
+
+
+@pytest.mark.needs_db
+def test_a_report_naming_another_attempt_is_refused():
+    with running_instance() as native:
+        response = _post(native, _report(ATTEMPT))
+        assert response.status_code == 400, response.text
+        assert response.json()["error"]["code"] == "invalid_runtime_metadata"
+        with _get_pg_pool().connection() as conn:
+            stored = conn.execute(
+                "SELECT payload->'automatic_resume' FROM jobs WHERE job_id=%s",
+                (native["job_id"],),
+            ).fetchone()[0]
+        assert stored is None
+
+
+def test_the_control_plane_checks_the_attempt_id_itself():
+    """report_attempt_status is called without the route too, so it checks again."""
+    good = _report(ATTEMPT, state="paused", pause_windows=[[5, None]])
+    assert validate_automatic_resume(good, attempt_id=ATTEMPT.upper())["attempt_id"] == ATTEMPT
+    with pytest.raises(ValueError):
+        validate_automatic_resume(good, attempt_id="00000000-0000-4000-8000-000000000002")
+
+
+def test_the_instance_shows_protection_only_for_its_newest_attempt():
+    report = _report(ATTEMPT)
+    current = {"job_id": "j1", "status": "running", "automatic_resume": report}
+    _enrich_instance(current, {}, billed={}, attempts={"j1": ATTEMPT})
+    assert current["resume_protection"] == {
+        "protected": True,
+        "reason": "protected",
+        "message": PROTECTION_MESSAGES["protected"],
+    }
+    stale = {"job_id": "j1", "status": "running", "automatic_resume": report}
+    _enrich_instance(stale, {}, billed={}, attempts={"j1": "another-attempt"})
+    assert stale["resume_protection"] == {
+        "protected": False,
+        "reason": "off",
+        "message": PROTECTION_MESSAGES["off"],
+    }
+
+
+def test_an_instance_with_no_report_is_not_protected():
+    j = {"job_id": "j1", "status": "running"}
+    _enrich_instance(j, {}, billed={}, attempts={})
+    assert j["resume_protection"]["protected"] is False
+    assert j["resume_protection"]["reason"] == "off"
+
+
+def test_the_live_estimate_leaves_out_paused_time():
+    started = 1_000_000.0
+    report = _report(ATTEMPT, state="resumed", pause_windows=[[started + 600, started + 1200]])
+    j = {
+        "job_id": "j1",
+        "status": "running",
+        "started_at": started,
+        "elapsed_sec": 3600.0,
+        "rate_per_hour_cad": 3.6,
+        "automatic_resume": report,
+    }
+    _enrich_instance(j, {}, billed={}, attempts={"j1": ATTEMPT})
+    assert j["cost_cad"] == 3.0
+    assert j["elapsed_sec"] == 3600.0, "elapsed time is still wall-clock time"
+
+
+def test_every_reason_has_one_renter_message_and_every_event_is_registered():
+    from analytics.contracts import CONTRACTS
+
+    assert set(PROTECTION_MESSAGES) == REASONS
+    registered = {c.event_type for c in CONTRACTS}
+    assert set(EVENT_TYPES.values()) <= registered
+    for message in [*PROTECTION_MESSAGES.values(), *(l for _lvl, l in RENTER_LOG_LINES.values())]:
+        assert "—" not in message and "–" not in message, message
+
+
+def test_the_agent_and_the_control_plane_name_the_same_reasons():
+    """The agent ships separately and keeps its own copy; this fails on drift."""
+    import criu_hosts
+
+    assert criu_hosts.RESUME_REASONS == REASONS

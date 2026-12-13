@@ -142,7 +142,10 @@ from psycopg import Connection
 # whether a suspended wallet may come back. A database at 197 raises
 # UndefinedColumn on that read. The floor is 199 because it is the newer
 # of the two.
-REQUIRED_MIN_REVISION = "199"
+# 200 adds `attempt_checkpoint_keys`, which every terminal attempt report and
+# lease expiry update to erase the attempt's Automatic Resume key. A database
+# at 199 raises UndefinedTable there and fails every terminal status report.
+REQUIRED_MIN_REVISION = "200"
 REQUIRED_MAX_REVISION: str | None = None
 
 

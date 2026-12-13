@@ -8,10 +8,13 @@ import requests
 
 import worker_agent as worker
 
+#: What a complete server advertises. ``FEATURES[:-1]`` must stay incomplete,
+#: so a feature the worker does not require goes before the last entry.
 FEATURES = [
     "commands.host_claim_ack",
     "commands.session_fencing",
     "attempts.runtime_metadata",
+    "attempts.checkpoint_key",
     "leases.gpu_device_binding",
     "leases.start_authority",
 ]

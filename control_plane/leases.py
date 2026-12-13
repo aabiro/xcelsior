@@ -532,7 +532,12 @@ def _expire_lease_row(conn: Connection, row: Any, *, lock_nowait: bool) -> dict[
         from control_plane.db_roles import current_service
 
         defer_settlement = current_service() in {"scheduler", "reconciler"}
-        lock_tables = ["job_attempts", "gpu_device_allocations", "agent_commands"]
+        lock_tables = [
+            "job_attempts",
+            "gpu_device_allocations",
+            "agent_commands",
+            "attempt_checkpoint_keys",
+        ]
         if not defer_settlement:
             lock_tables.extend(["usage_meters", "serverless_workers"])
         for table in lock_tables:
@@ -615,6 +620,10 @@ def _expire_lease_row(conn: Connection, row: Any, *, lock_nowait: bool) -> dict[
     )
     # A worker that already reported its attempt terminal proved the stop.
     hold = was == "active" and fenced.rowcount == 1
+    # A lost attempt is never restored: its Automatic Resume key goes with it.
+    from control_plane.checkpoint_keys import ATTEMPT_ENDED, erase_checkpoint_key
+
+    erase_checkpoint_key(conn, attempt_id, ATTEMPT_ENDED)
     if current_authority:
         from control_plane.db_roles import current_service
 
