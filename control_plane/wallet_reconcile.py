@@ -43,39 +43,47 @@ FINDING_KINDS_NOT_POSTINGS = "wallet_kinds_not_ledger_postings"
 DEFAULT_REPORT_LIMIT = int(os.environ.get("XCELSIOR_WALLET_RECONCILE_LIMIT", "500"))
 
 #: The wallet's kind columns, in a fixed order, each with its ledger account.
-_KINDS = sorted((column, account) for account, column in KIND_COLUMNS.items())
-
-_LEDGER_SUMS = ",\n               ".join(
-    f"SUM(p.amount_micros) FILTER (WHERE p.account = '{account}')::bigint AS {column}"
-    for column, account in _KINDS
+#: The statement below spells them out; this fails at import if they drift.
+_KINDS = (
+    ("paid_credit_micros", "customer_paid"),
+    ("platform_credit_micros", "customer_platform"),
+    ("unfunded_credit_micros", "customer_unfunded"),
 )
-_SELECTED = ",\n           ".join(
-    f"w.{column} AS w_{column}, COALESCE(l.{column}, 0)::bigint AS l_{column}"
-    for column, _ in _KINDS
-)
-_DIFFERS = " OR ".join(f"w.{column} <> COALESCE(l.{column}, 0)" for column, _ in _KINDS)
-_ACCOUNTS = ", ".join(f"'{account}'" for _, account in _KINDS)
+if sorted(_KINDS) != sorted((column, account) for account, column in KIND_COLUMNS.items()):
+    raise RuntimeError("wallet_reconcile names other credit kinds than double_entry.KIND_COLUMNS")
 
 #: Every wallet whose kind columns disagree with its postings. ``%(ids)s``
 #: narrows the comparison to given customers, or is NULL for all of them. One
 #: statement, so one snapshot. Every ledger transaction belongs to a wallet
 #: (a foreign key), so scanning the wallets finds every disagreement.
-_DISAGREEING_SQL = f"""
+_DISAGREEING_SQL = """
     WITH ledger AS (
         SELECT t.customer_id,
-               {_LEDGER_SUMS}
+               SUM(p.amount_micros) FILTER (WHERE p.account = 'customer_paid')::bigint
+                   AS paid_credit_micros,
+               SUM(p.amount_micros) FILTER (WHERE p.account = 'customer_platform')::bigint
+                   AS platform_credit_micros,
+               SUM(p.amount_micros) FILTER (WHERE p.account = 'customer_unfunded')::bigint
+                   AS unfunded_credit_micros
           FROM ledger_transactions t
           JOIN ledger_postings p ON p.tx_id = t.tx_id
-         WHERE p.account IN ({_ACCOUNTS})
+         WHERE p.account IN ('customer_paid', 'customer_platform', 'customer_unfunded')
            AND (%(ids)s::text[] IS NULL OR t.customer_id = ANY(%(ids)s::text[]))
          GROUP BY t.customer_id
     )
     SELECT w.customer_id,
-           {_SELECTED}
+           w.paid_credit_micros AS w_paid_credit_micros,
+           COALESCE(l.paid_credit_micros, 0)::bigint AS l_paid_credit_micros,
+           w.platform_credit_micros AS w_platform_credit_micros,
+           COALESCE(l.platform_credit_micros, 0)::bigint AS l_platform_credit_micros,
+           w.unfunded_credit_micros AS w_unfunded_credit_micros,
+           COALESCE(l.unfunded_credit_micros, 0)::bigint AS l_unfunded_credit_micros
       FROM wallets w
       LEFT JOIN ledger l ON l.customer_id = w.customer_id
      WHERE (%(ids)s::text[] IS NULL OR w.customer_id = ANY(%(ids)s::text[]))
-       AND ({_DIFFERS})
+       AND (w.paid_credit_micros <> COALESCE(l.paid_credit_micros, 0)
+            OR w.platform_credit_micros <> COALESCE(l.platform_credit_micros, 0)
+            OR w.unfunded_credit_micros <> COALESCE(l.unfunded_credit_micros, 0))
      ORDER BY 1
      LIMIT %(limit)s
 """

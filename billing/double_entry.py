@@ -50,6 +50,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Literal
 
+from psycopg import sql
 from psycopg.rows import dict_row
 
 CUSTOMER_PAID = "customer_paid"
@@ -437,22 +438,25 @@ def _post(
         )
         total_column = _TOTAL_COLUMNS[tx_type]
         add_to_total = (
-            f", {total_column} = COALESCE({total_column}, 0) + {abs(amount_micros):d}"
+            sql.SQL(", {column} = COALESCE({column}, 0) + %s").format(
+                column=sql.Identifier(total_column)
+            )
             if total_column
-            else ""
+            else sql.SQL("")
         )
         cur.execute(
-            f"""UPDATE wallets
-                   SET paid_credit_micros = %s,
-                       platform_credit_micros = %s,
-                       unfunded_credit_micros = %s,
-                       updated_at = %s{add_to_total}
-                 WHERE customer_id = %s""",
+            sql.SQL("""UPDATE wallets
+                      SET paid_credit_micros = %s,
+                          platform_credit_micros = %s,
+                          unfunded_credit_micros = %s,
+                          updated_at = %s{add_to_total}
+                    WHERE customer_id = %s""").format(add_to_total=add_to_total),
             (
                 after[CUSTOMER_PAID],
                 after[CUSTOMER_PLATFORM],
                 after[CUSTOMER_UNFUNDED],
                 now,
+                *((abs(amount_micros),) if total_column else ()),
                 customer_id,
             ),
         )

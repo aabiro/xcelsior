@@ -21,11 +21,15 @@ REPO = pathlib.Path(__file__).resolve().parent.parent
 CODE_SUFFIXES = (".py", ".sh", ".sql", ".ts", ".tsx", ".js", ".yml", ".yaml", ".json")
 
 #: The migration that drops the old table, and the test that proves its
-#: conversion, must name it; archived records describe the past.
+#: conversion, must name it; archived records describe the past. The dry run
+#: reads the old table, read-only, before the deploy that drops it; delete it
+#: once production has run migration 200.
 MAY_NAME_THE_OLD_TABLE = (
     "api/migrations/versions/",
     "archive/",
+    "api/scripts/ledger_conversion_dry_run.py",
     "tests/test_the_ledger_replaces_the_wallet_rows.py",
+    "tests/test_ledger_conversion_dry_run_refuses_what_the_migration_refuses.py",
     "tests/test_only_the_ledger_module_moves_wallet_money.py",
 )
 

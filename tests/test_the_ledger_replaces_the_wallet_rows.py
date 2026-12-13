@@ -370,3 +370,25 @@ def test_the_conversion_books_a_refund_with_no_charge_behind_it_as_platform_cred
     assert transactions[0]["postings"] == {"customer_platform": 700, "usage_refunds": -700}
     assert transactions[0]["job_id"] == transactions[0]["tx_id"]
     assert balances["c"]["customer_platform"] == 700
+
+
+def test_rows_sharing_a_timestamp_replay_in_the_order_their_balance_chain_shows():
+    """A random tx_id must not put a charge before the deposit that paid for it."""
+    deposit = {**_row("c", "deposit", DOLLAR, at=5, key="stripe:evt_tie"), "tx_id": "TX-5-ffff"}
+    charge = {**_row("c", "charge", -DOLLAR, at=5), "tx_id": "TX-5-0000"}
+    deposit["balance_after_micros"], charge["balance_after_micros"] = DOLLAR, 0
+    assert sorted([deposit, charge], key=lambda r: r["tx_id"])[0] is charge
+    transactions, _notices, balances = _migration().replay([charge, deposit])
+    assert [tx["tx_type"] for tx in transactions] == ["deposit", "charge"]
+    assert balances["c"] == {"customer_paid": 0, "customer_platform": 0, "customer_unfunded": 0}
+
+
+def test_a_refused_conversion_rolls_the_new_schema_back_with_it(monkeypatch):
+    """Schema and conversion are one unit: a refusal cannot leave empty ledger tables behind."""
+    migration = _migration()
+    units = []
+    monkeypatch.setattr(
+        migration, "apply_in_own_transactions", lambda u, **_kw: units.extend(list(u))
+    )
+    migration.upgrade()
+    assert len(units) == 1, [label for label, _apply in units]

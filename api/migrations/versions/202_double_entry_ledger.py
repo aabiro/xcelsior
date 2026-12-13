@@ -34,10 +34,14 @@ does not import application code, so the conversion below applies the same
 rules to the old rows, and ``tests/test_the_ledger_replaces_the_wallet_rows.py``
 fails if the two ever disagree.
 
-**Conversion**, in one transaction holding ``wallets`` and
-``wallet_transactions`` exclusively (there are no live customers; the
-maintainer runs this deploy with billing stopped). Each customer's rows are
-replayed in ``(created_at, tx_id)`` order:
+**Conversion**, in the same transaction that creates the schema, holding
+``wallets`` and ``wallet_transactions`` exclusively (there are no live
+customers; the maintainer runs this deploy with billing stopped), so a refusal
+leaves nothing behind. Each customer's rows are replayed in the order they were
+written: by ``created_at``, and rows sharing a ``created_at`` in the order their
+``balance_after_micros`` chain shows (:func:`history_order`).
+``api/scripts/ledger_conversion_dry_run.py`` runs the same replay read-only
+against a database before the deploy:
 
 * a zero or NULL amount on a money row moves nothing and is skipped; a
   payment-notice row moves to ``payment_notices`` with the amount its
@@ -125,13 +129,14 @@ TABLES = (
 
 
 def _quoted(values) -> str:
-    for value in values:
-        if "'" in value:
-            raise ValueError(f"unexpected quote in {value!r}")
     return ", ".join(f"'{value}'" for value in values)
 
 
-CREATE_TRANSACTIONS = f"""
+# The statements below are written out in full, not built from the tuples
+# above, so no SQL here is assembled from strings. ``_check_statements`` at the
+# end of this module fails at import if a statement and its tuple drift apart.
+
+CREATE_TRANSACTIONS = """
     CREATE TABLE IF NOT EXISTS ledger_transactions (
         tx_id                 TEXT PRIMARY KEY,
         customer_id           TEXT NOT NULL REFERENCES wallets (customer_id),
@@ -142,7 +147,8 @@ CREATE_TRANSACTIONS = f"""
         job_id                TEXT NOT NULL DEFAULT '',
         idempotency_key       TEXT NOT NULL DEFAULT '',
         created_at            DOUBLE PRECISION NOT NULL,
-        CONSTRAINT ck_ledger_transactions_type CHECK (tx_type IN ({_quoted(TX_TYPES)})),
+        CONSTRAINT ck_ledger_transactions_type
+            CHECK (tx_type IN ('deposit', 'credit', 'charge', 'refund')),
         CONSTRAINT ck_ledger_transactions_sign
             CHECK ((tx_type = 'charge') = (amount_micros < 0) AND amount_micros <> 0),
         CONSTRAINT ck_ledger_transactions_balance CHECK (balance_after_micros >= 0),
@@ -150,18 +156,22 @@ CREATE_TRANSACTIONS = f"""
     )
 """
 
-CREATE_POSTINGS = f"""
+CREATE_POSTINGS = """
     CREATE TABLE IF NOT EXISTS ledger_postings (
         tx_id          TEXT NOT NULL REFERENCES ledger_transactions (tx_id),
         account        TEXT NOT NULL,
         amount_micros  BIGINT NOT NULL,
         PRIMARY KEY (tx_id, account),
-        CONSTRAINT ck_ledger_postings_account CHECK (account IN ({_quoted(ACCOUNTS)})),
+        CONSTRAINT ck_ledger_postings_account CHECK (account IN (
+            'customer_paid', 'customer_platform', 'customer_unfunded', 'payments_clearing',
+            'tax_payable', 'platform_promotions', 'unfunded_grants', 'usage_revenue',
+            'usage_refunds'
+        )),
         CONSTRAINT ck_ledger_postings_nonzero CHECK (amount_micros <> 0)
     )
 """
 
-CREATE_NOTICES = f"""
+CREATE_NOTICES = """
     CREATE TABLE IF NOT EXISTS payment_notices (
         notice_id        TEXT PRIMARY KEY,
         customer_id      TEXT NOT NULL,
@@ -170,7 +180,10 @@ CREATE_NOTICES = f"""
         description      TEXT NOT NULL DEFAULT '',
         idempotency_key  TEXT NOT NULL,
         created_at       DOUBLE PRECISION NOT NULL,
-        CONSTRAINT ck_payment_notices_kind CHECK (kind IN ({_quoted(NOTICE_KINDS)})),
+        CONSTRAINT ck_payment_notices_kind CHECK (kind IN (
+            'dispute_created', 'dispute_won', 'dispute_lost', 'charge_refunded',
+            'paypal_refund', 'paypal_reversal'
+        )),
         CONSTRAINT ck_payment_notices_amount CHECK (amount_micros >= 0),
         CONSTRAINT ck_payment_notices_key CHECK (idempotency_key <> ''),
         CONSTRAINT uq_payment_notices_key UNIQUE (idempotency_key)
@@ -192,7 +205,7 @@ CREATE_INDEXES = (
     "ON payment_notices (customer_id, created_at)",
 )
 
-BALANCED_FUNCTION = f"""
+BALANCED_FUNCTION = """
     CREATE OR REPLACE FUNCTION ledger_transaction_must_balance() RETURNS trigger
     LANGUAGE plpgsql
     SET search_path = pg_catalog, public
@@ -205,7 +218,9 @@ BALANCED_FUNCTION = f"""
         v_amount BIGINT;
     BEGIN
         SELECT COUNT(*), COALESCE(SUM(amount_micros), 0),
-               COALESCE(SUM(amount_micros) FILTER (WHERE account IN ({_quoted(SPEND_ORDER)})), 0)
+               COALESCE(SUM(amount_micros) FILTER (WHERE account IN (
+                   'customer_paid', 'customer_platform', 'customer_unfunded'
+               )), 0)
           INTO v_lines, v_sum, v_customer
           FROM ledger_postings WHERE tx_id = v_tx_id;
         SELECT amount_micros INTO v_amount FROM ledger_transactions WHERE tx_id = v_tx_id;
@@ -248,25 +263,84 @@ TRIGGERS = (
         "ON ledger_postings DEFERRABLE INITIALLY DEFERRED FOR EACH ROW "
         "EXECUTE FUNCTION ledger_transaction_must_balance()",
     ),
-    *(
-        trigger
-        for table in ("ledger_transactions", "ledger_postings")
-        for trigger in (
-            (
-                f"{table}_append_only",
-                table,
-                f"CREATE TRIGGER {table}_append_only BEFORE UPDATE OR DELETE ON {table} "
-                "FOR EACH ROW EXECUTE FUNCTION ledger_append_only()",
-            ),
-            (
-                f"{table}_no_truncate",
-                table,
-                f"CREATE TRIGGER {table}_no_truncate BEFORE TRUNCATE ON {table} "
-                "FOR EACH STATEMENT EXECUTE FUNCTION ledger_append_only()",
-            ),
-        )
+    (
+        "ledger_transactions_append_only",
+        "ledger_transactions",
+        "CREATE TRIGGER ledger_transactions_append_only BEFORE UPDATE OR DELETE "
+        "ON ledger_transactions FOR EACH ROW EXECUTE FUNCTION ledger_append_only()",
+    ),
+    (
+        "ledger_transactions_no_truncate",
+        "ledger_transactions",
+        "CREATE TRIGGER ledger_transactions_no_truncate BEFORE TRUNCATE "
+        "ON ledger_transactions FOR EACH STATEMENT EXECUTE FUNCTION ledger_append_only()",
+    ),
+    (
+        "ledger_postings_append_only",
+        "ledger_postings",
+        "CREATE TRIGGER ledger_postings_append_only BEFORE UPDATE OR DELETE "
+        "ON ledger_postings FOR EACH ROW EXECUTE FUNCTION ledger_append_only()",
+    ),
+    (
+        "ledger_postings_no_truncate",
+        "ledger_postings",
+        "CREATE TRIGGER ledger_postings_no_truncate BEFORE TRUNCATE "
+        "ON ledger_postings FOR EACH STATEMENT EXECUTE FUNCTION ledger_append_only()",
     ),
 )
+
+#: ``DROP TRIGGER`` for each trigger above, so a re-run replaces them.
+DROP_TRIGGERS = (
+    "DROP TRIGGER IF EXISTS ledger_transactions_balanced ON ledger_transactions",
+    "DROP TRIGGER IF EXISTS ledger_postings_balanced ON ledger_postings",
+    "DROP TRIGGER IF EXISTS ledger_transactions_append_only ON ledger_transactions",
+    "DROP TRIGGER IF EXISTS ledger_transactions_no_truncate ON ledger_transactions",
+    "DROP TRIGGER IF EXISTS ledger_postings_append_only ON ledger_postings",
+    "DROP TRIGGER IF EXISTS ledger_postings_no_truncate ON ledger_postings",
+)
+
+ADD_KIND_COLUMNS = (
+    "ALTER TABLE wallets ADD COLUMN IF NOT EXISTS paid_credit_micros BIGINT NOT NULL DEFAULT 0 "
+    "CONSTRAINT ck_wallets_paid_credit_micros_non_negative CHECK (paid_credit_micros >= 0)",
+    "ALTER TABLE wallets ADD COLUMN IF NOT EXISTS platform_credit_micros BIGINT NOT NULL "
+    "DEFAULT 0 CONSTRAINT ck_wallets_platform_credit_micros_non_negative "
+    "CHECK (platform_credit_micros >= 0)",
+    "ALTER TABLE wallets ADD COLUMN IF NOT EXISTS unfunded_credit_micros BIGINT NOT NULL "
+    "DEFAULT 0 CONSTRAINT ck_wallets_unfunded_credit_micros_non_negative "
+    "CHECK (unfunded_credit_micros >= 0)",
+)
+
+DROP_KIND_COLUMNS = (
+    "ALTER TABLE wallets DROP COLUMN IF EXISTS paid_credit_micros",
+    "ALTER TABLE wallets DROP COLUMN IF EXISTS platform_credit_micros",
+    "ALTER TABLE wallets DROP COLUMN IF EXISTS unfunded_credit_micros",
+)
+
+
+def _check_statements() -> None:
+    """Each list a statement spells out is exactly the tuple it stands for."""
+    lists = (
+        (CREATE_TRANSACTIONS, "tx_type", TX_TYPES),
+        (CREATE_POSTINGS, "account", ACCOUNTS),
+        (CREATE_NOTICES, "kind", NOTICE_KINDS),
+        (BALANCED_FUNCTION, "account", SPEND_ORDER),
+    )
+    for statement, column, names in lists:
+        pattern = re.compile(r"\b" + re.escape(column) + r" IN \(([^)]*)\)")
+        listed = pattern.search(" ".join(statement.split()))
+        if listed is None or listed.group(1).strip() != _quoted(names):
+            raise RuntimeError("migration 200 lists other values than " + repr(names))
+    # "ALTER TABLE wallets ADD COLUMN IF NOT EXISTS <column> ..." and
+    # "ALTER TABLE wallets DROP COLUMN IF EXISTS <column>".
+    added = tuple(statement.split()[8] for statement in ADD_KIND_COLUMNS)
+    dropped = tuple(statement.split()[7] for statement in DROP_KIND_COLUMNS)
+    if added != tuple(KIND_COLUMNS.values()) or dropped != added:
+        raise RuntimeError("migration 200 changes other wallet columns than " + repr(KIND_COLUMNS))
+    if {name for name, _table, _definition in TRIGGERS} != {s.split()[4] for s in DROP_TRIGGERS}:
+        raise RuntimeError("migration 200 drops other triggers than it creates")
+
+
+_check_statements()
 
 
 class ConversionRefused(RuntimeError):
@@ -288,6 +362,63 @@ _FUNDING = {
 }
 
 
+def _moves_money(row) -> bool:
+    return row["tx_type"] in TX_TYPES and int(row["amount_micros"] or 0) != 0
+
+
+def _next_in_chain(candidates: list[dict], before: int) -> dict:
+    """The row written next: the one whose balance before it is ``before``."""
+    for row in candidates:
+        if not _moves_money(row):
+            return row  # a notice or zero row moves nothing; its place is immaterial
+    for row in candidates:
+        after = row["balance_after_micros"]
+        if after is not None and int(after) - int(row["amount_micros"]) == before:
+            return row
+    return candidates[0]
+
+
+def history_order(rows) -> list[dict]:
+    """Each customer's wallet rows in the order they were written.
+
+    Rows sort by ``created_at``. Every writer recorded the balance it left in
+    ``balance_after_micros`` while holding the wallet row lock, so for rows of
+    one customer that share a ``created_at`` the chain says which came first:
+    the next row is the one whose balance before it (``balance_after_micros``
+    minus its amount) is the balance the previous row left. Ordering such ties
+    by ``tx_id``, which is random, could replay a charge before the deposit
+    that paid for it and refuse a history that never overdrew. Rows the chain
+    cannot place keep ``tx_id`` order.
+    """
+    by_customer: dict[str, list[dict]] = defaultdict(list)
+    for row in rows:
+        by_customer[row["customer_id"]].append(row)
+    ordered: list[dict] = []
+    for customer in sorted(by_customer):
+        mine = sorted(
+            by_customer[customer], key=lambda r: (float(r["created_at"] or 0), r["tx_id"])
+        )
+        balance = 0
+        start = 0
+        while start < len(mine):
+            at = float(mine[start]["created_at"] or 0)
+            end = start
+            while end < len(mine) and float(mine[end]["created_at"] or 0) == at:
+                end += 1
+            pending = mine[start:end]
+            while pending:
+                row = _next_in_chain(pending, balance) if len(pending) > 1 else pending[0]
+                pending.remove(row)
+                ordered.append(row)
+                if _moves_money(row):
+                    after = row["balance_after_micros"]
+                    balance = (
+                        int(after) if after is not None else balance + int(row["amount_micros"])
+                    )
+            start = end
+    return ordered
+
+
 def replay(rows) -> tuple[list[dict], list[dict], dict[str, dict[str, int]]]:
     """Turn one database's wallet rows into ledger transactions and notices.
 
@@ -296,9 +427,7 @@ def replay(rows) -> tuple[list[dict], list[dict], dict[str, dict[str, int]]]:
     customer's final balance by account. Raises :class:`ConversionRefused` on a
     charge the replayed balance cannot cover or a notice with no amount.
     """
-    ordered = sorted(
-        rows, key=lambda r: (r["customer_id"], float(r["created_at"] or 0), r["tx_id"])
-    )
+    ordered = history_order(rows)
     balances: dict[str, dict[str, int]] = defaultdict(lambda: dict.fromkeys(SPEND_ORDER, 0))
     #: (customer, job) -> account -> micros the job's charges still hold there
     open_charges: dict[tuple[str, str], dict[str, int]] = defaultdict(
@@ -389,6 +518,35 @@ def replay(rows) -> tuple[list[dict], list[dict], dict[str, dict[str, int]]]:
     return transactions, notices, {c: dict(b) for c, b in balances.items()}
 
 
+def check_conversion(
+    rows, wallet_balances: dict[str, int]
+) -> tuple[list[dict], list[dict], dict[str, dict[str, int]]]:
+    """Replay ``rows`` and refuse unless every wallet keeps its balance.
+
+    ``wallet_balances`` is each customer's ``wallets.balance_micros``. Returns
+    what :func:`replay` returns. Raises :class:`ConversionRefused` on anything
+    the migration would refuse, so the dry-run script and the migration refuse
+    the same histories.
+    """
+    transactions, notices, balances = replay(rows)
+    without_wallet = sorted({row["customer_id"] for row in rows} - wallet_balances.keys())
+    if without_wallet:
+        raise ConversionRefused(
+            f"{len(without_wallet)} customers have wallet rows but no wallet, "
+            f"first {without_wallet[:5]}"
+        )
+    mismatched = sorted(
+        customer
+        for customer, micros in wallet_balances.items()
+        if micros != sum(balances.get(customer, {}).values())
+    )
+    if mismatched:
+        raise ConversionRefused(
+            f"{len(mismatched)} wallets differ from their replayed rows, first {mismatched[:5]}"
+        )
+    return transactions, notices, balances
+
+
 def _create_schema(conn) -> None:
     for statement in (
         CREATE_TRANSACTIONS,
@@ -399,8 +557,9 @@ def _create_schema(conn) -> None:
         APPEND_ONLY_FUNCTION,
     ):
         conn.execute(text(statement))
-    for name, table, definition in TRIGGERS:
-        conn.execute(text(f"DROP TRIGGER IF EXISTS {name} ON {table}"))
+    for statement in DROP_TRIGGERS:
+        conn.execute(text(statement))
+    for _name, _table, definition in TRIGGERS:
         conn.execute(text(definition))
 
 
@@ -410,35 +569,14 @@ def _convert(conn) -> None:
         return  # converted on an earlier run whose version stamp did not commit
     conn.execute(text("LOCK TABLE wallets, wallet_transactions IN ACCESS EXCLUSIVE MODE"))
     rows = [dict(r) for r in conn.execute(text("SELECT * FROM wallet_transactions")).mappings()]
-    transactions, notices, balances = replay(rows)
-
     wallets = {
         r["customer_id"]: int(r["balance_micros"] or 0)
         for r in conn.execute(text("SELECT customer_id, balance_micros FROM wallets")).mappings()
     }
-    without_wallet = sorted({row["customer_id"] for row in rows} - wallets.keys())
-    if without_wallet:
-        raise ConversionRefused(
-            f"{len(without_wallet)} customers have wallet rows but no wallet, "
-            f"first {without_wallet[:5]}"
-        )
-    mismatched = sorted(
-        customer
-        for customer, micros in wallets.items()
-        if micros != sum(balances.get(customer, {}).values())
-    )
-    if mismatched:
-        raise ConversionRefused(
-            f"{len(mismatched)} wallets differ from their replayed rows, first {mismatched[:5]}"
-        )
+    transactions, notices, balances = check_conversion(rows, wallets)
 
-    for column in KIND_COLUMNS.values():
-        conn.execute(
-            text(
-                f"ALTER TABLE wallets ADD COLUMN IF NOT EXISTS {column} BIGINT NOT NULL DEFAULT 0 "
-                f"CONSTRAINT ck_wallets_{column}_non_negative CHECK ({column} >= 0)"
-            )
-        )
+    for statement in ADD_KIND_COLUMNS:
+        conn.execute(text(statement))
     for customer, by_account in balances.items():
         conn.execute(
             text(
@@ -510,9 +648,18 @@ def _convert(conn) -> None:
     )
 
 
+def _create_schema_and_convert(conn) -> None:
+    _create_schema(conn)
+    _convert(conn)
+
+
 def upgrade():
+    # One unit, so one transaction: if the conversion refuses, the new tables,
+    # triggers and wallet columns roll back with it and the database is exactly
+    # as it was. As two units the schema committed first, so a refused
+    # conversion left empty ledger tables behind for any new code to read.
     apply_in_own_transactions(
-        [("ledger schema", _create_schema), ("convert wallet rows", _convert)], tables=TABLES
+        [("ledger schema and wallet row conversion", _create_schema_and_convert)], tables=TABLES
     )
 
 
@@ -577,8 +724,8 @@ def _revert(conn) -> None:
     conn.execute(text("UPDATE wallets SET balance_before_ledger = balance_micros"))
     conn.execute(text("ALTER TABLE wallets DROP COLUMN balance_micros"))
     conn.execute(text("ALTER TABLE wallets RENAME COLUMN balance_before_ledger TO balance_micros"))
-    for column in KIND_COLUMNS.values():
-        conn.execute(text(f"ALTER TABLE wallets DROP COLUMN IF EXISTS {column}"))
+    for statement in DROP_KIND_COLUMNS:
+        conn.execute(text(statement))
     for statement in (
         "DROP TABLE IF EXISTS ledger_postings",
         "DROP TABLE IF EXISTS ledger_transactions",
