@@ -153,7 +153,7 @@ export default function RootLayout({
               logo: `${BRAND_ASSET_ORIGIN}${SITE_ASSETS.appGradientRounded512}`,
               description:
                 "Rent verified GPUs billed by the second, at one published rate per GPU. Drive the whole platform from any MCP agent or from Xcel AI in the dashboard, with dynamic spot pricing.",
-              foundingDate: "2024",
+              foundingDate: "2026-02",
               address: {
                 "@type": "PostalAddress",
                 addressCountry: "CA",
