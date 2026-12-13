@@ -200,6 +200,28 @@ Gates: `tests/test_active_meter_repair.py`, `tests/test_billing_controller.py`,
 No job controller action creates a meter, assumes an exit code, or restarts a
 job without established execution authority.
 
+## Wallet balance against its ledger
+
+A wallet's `balance_micros` is the sum of its `wallet_transactions.amount_micros`,
+to the micro. Every writer that moves a balance writes the matching ledger row in
+the same transaction, so a disagreement means money moved with no record of why.
+
+The `wallet_balance_reconcile` maintenance task checks this every 3600 seconds
+under the reconciler identity, which reads billing tables and writes only
+`reconciliation_findings`. It is report-only and has no enforce mode: it never
+changes a balance or a ledger row, because only a person can tell which side is
+wrong. Each disagreeing customer gets one open `wallet_balance_not_ledger_sum`
+finding (severity `error`) with the balance, the ledger sum and the row count.
+Ledger rows for a customer with no wallet are reported the same way. A finding
+resolves on the first sweep where the two agree again.
+
+`XCELSIOR_WALLET_RECONCILE_LIMIT` (default 500) caps how many disagreeing
+customers one sweep records. A capped sweep logs that it was truncated. Open
+findings are rechecked by customer, so a finding never resolves just because
+the cap left it out of a sweep.
+
+Gate: `tests/test_a_wallet_balance_is_its_ledger_sum.py`.
+
 ## Acceptance and remaining work
 
 The PostgreSQL gates are `tests/test_job_reconcile_queue.py`,

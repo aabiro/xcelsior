@@ -188,6 +188,15 @@ def main():
 
     register_task("billing_meter_reconcile", _billing_meter_reconcile, 300)
 
+    # 1a-ii-b. A wallet's balance is the sum of its ledger rows, to the micro.
+    # Report-only: a disagreement becomes a finding a person resolves.
+    def _wallet_balance_reconcile():
+        from control_plane.wallet_reconcile import reconcile_wallet_balances_task
+
+        reconcile_wallet_balances_task()
+
+    register_task("wallet_balance_reconcile", _wallet_balance_reconcile, 3600)
+
     # Bounded anti-entropy scan: recover requests missed before trigger cutover
     # or lost to operator cleanup; active jobs then retain periodic requests.
     from control_plane.reconcile_requests import recover_job_requests_task

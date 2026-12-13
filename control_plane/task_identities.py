@@ -21,6 +21,8 @@ TASK_SERVICES = {
     # provider_tier_history and user_badges.
     "track_record_cycle": "api",
     "billing_meter_reconcile": "api",  # enforcing repair can write meters
+    # Reads wallets and wallet_transactions; writes reconciliation_findings only.
+    "wallet_balance_reconcile": "reconciler",
     "job_reconciliation_recovery": "reconciler",
     "audit_checkpoint": "projector",
     "projection_fanout_prepare": "projector",
