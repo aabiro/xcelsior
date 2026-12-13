@@ -221,9 +221,9 @@ cd api/frontend && npm test             # vitest
 .venv/bin/ruff check . && .venv/bin/black --check <files you changed>
 ```
 
-Hosted GitHub Actions does not run on this repository, so run the gates
-yourself before calling a change done; [AGENTS.md](AGENTS.md) ("Before you say
-it works") lists every one.
+Hosted GitHub Actions runs `ci.yml` on every pull request and push to `main`,
+but it reports after the push, so run the gates yourself before calling a change
+done; [AGENTS.md](AGENTS.md) ("Before you say it works") lists every one.
 
 ---
 

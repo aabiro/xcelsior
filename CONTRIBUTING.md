@@ -14,9 +14,14 @@ CI runs the same checks locally:
 ```bash
 uv run ruff check .
 uv run black --check *.py routes/*.py tests/
-./run-tests.sh          # full suite (excludes live e2e)
+./run-tests.sh          # full suite (excludes live e2e), on parallel workers
+./run-tests.sh -n 0     # the same, serially
 ./run-tests.sh quick    # ~15s unit tests
 ```
+
+A parallel run gives each pytest-xdist worker a copy of a migrated template
+database, so the database role needs `CREATEDB`; `tests/_parallel_db.py` says
+how it works.
 
 Pre-commit runs ruff + black + whitespace hygiene on every commit; it mirrors
 what CI enforces, so a clean local commit won't be surprised by a red PR.

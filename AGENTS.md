@@ -30,8 +30,12 @@ the MCP server.
 
 ## Before you say it works
 
-Hosted GitHub Actions does not run on this repository, so a green push proves
-nothing. Run the gates yourself:
+Hosted GitHub Actions runs `ci.yml` on every pull request and every push to
+`main` while the repository variable `HOSTED_ACTIONS` is `enabled`
+(`api/scripts/ci-runner/README.md`): lint, the pyright gate, the migration
+gates (`control-plane`) and the full suite split across a matrix of runners
+(`test (K/N)`). It reports only after you push, so run the gates yourself
+first:
 
 ```bash
 .venv/bin/ruff check .
@@ -39,9 +43,14 @@ nothing. Run the gates yourself:
 .venv/bin/python api/scripts/pyright_gate.py
 ./run-tests.sh tests/test_<area>.py     # one file
 ./run-tests.sh quick                    # fast unit tests
-./run-tests.sh                          # full suite
+./run-tests.sh                          # full suite, on parallel workers
+./run-tests.sh -n 0                     # full suite, serially
 ```
 
+- The suite runs on pytest-xdist workers by default, each on its own copy of
+  the migrated test database. A test that changes the server's roles joins the
+  `postgres_roles` xdist group (`tests/_parallel_db.py`), and a test may not
+  assume the list of databases holds still.
 - Use `.venv` (Python 3.12, synced from `uv.lock`). A different interpreter or
   black version gives different answers than the gate.
 - Format only the files you change; the tree is black-clean, so a file that
