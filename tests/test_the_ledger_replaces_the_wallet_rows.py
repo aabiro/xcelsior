@@ -33,7 +33,7 @@ DOLLAR = 1_000_000
 
 
 def _migration():
-    spec = importlib.util.spec_from_file_location("migration_200", MIGRATION)
+    spec = importlib.util.spec_from_file_location("migration_202", MIGRATION)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module

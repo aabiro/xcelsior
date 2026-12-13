@@ -1,4 +1,4 @@
-"""The pre-deploy dry run says whether migration 200 will convert a database, and changes nothing.
+"""The pre-deploy dry run says whether migration 202 will convert a database, and changes nothing.
 
 The wallet reconciler only checks that each balance equals its rows' sum, so a
 database it calls clean can still be refused by the migration's replay (a
