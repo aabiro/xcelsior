@@ -24,7 +24,7 @@ const SHARE_IMAGE = {
 export const metadata: Metadata = {
   title: "Xcelsior MCP, AI Agent GPU Control",
   description:
-    "Let AI agents control real GPUs. Xcelsior MCP turns natural language into compute, instantly, securely, and globally.",
+    "Let AI agents control real GPUs. Xcelsior MCP turns natural language into compute: every launch carries a spending limit and runs only from a plan you approve or a spending policy you set.",
   alternates: { canonical: "https://xcelsior.ca/mcp" },
   openGraph: {
     title: SHARE_TITLE,

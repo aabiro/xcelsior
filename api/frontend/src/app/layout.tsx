@@ -40,7 +40,7 @@ export const metadata: Metadata = {
     template: "%s | Xcelsior",
   },
   description:
-    "Rent verified GPUs billed by the second, at one published rate per GPU. Drive the whole platform from any MCP agent or from Xcel AI in the dashboard, with dynamic spot pricing.",
+    "Rent GPUs from independent hosts, billed by the second at one published rate per GPU, with published spot rates. Drive it from any MCP agent or from Xcel AI in the dashboard.",
   keywords: [
     "GPU compute",
     "MCP",
@@ -72,7 +72,7 @@ export const metadata: Metadata = {
     ],
     title: "Xcelsior — The Agent-Native GPU Cloud",
     description:
-      "Rent verified GPUs billed by the second, at one published rate per GPU. Drive the whole platform from any MCP agent or from Xcel AI in the dashboard, with dynamic spot pricing.",
+      "Rent GPUs from independent hosts, billed by the second at one published rate per GPU, with published spot rates. Drive it from any MCP agent or from Xcel AI in the dashboard.",
     url: "https://xcelsior.ca",
     siteName: "Xcelsior",
     locale: "en_CA",
@@ -152,7 +152,7 @@ export default function RootLayout({
               url: "https://xcelsior.ca",
               logo: `${BRAND_ASSET_ORIGIN}${SITE_ASSETS.appGradientRounded512}`,
               description:
-                "Rent verified GPUs billed by the second, at one published rate per GPU. Drive the whole platform from any MCP agent or from Xcel AI in the dashboard, with dynamic spot pricing.",
+                "Rent GPUs from independent hosts, billed by the second at one published rate per GPU, with published spot rates. Drive it from any MCP agent or from Xcel AI in the dashboard.",
               foundingDate: "2026-02",
               address: {
                 "@type": "PostalAddress",

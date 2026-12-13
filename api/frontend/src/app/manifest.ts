@@ -6,7 +6,7 @@ export default function manifest(): MetadataRoute.Manifest {
     name: "Xcelsior, Agent-Native GPU Compute Marketplace",
     short_name: "Xcelsior",
     description:
-      "Rent verified GPUs billed by the second, at one published rate per GPU, with spot rates that are never above on-demand and serverless inference endpoints. Drive it all from any MCP agent, or from Xcel AI in the dashboard.",
+      "Rent GPUs from independent hosts, billed by the second at one published rate per GPU, with spot rates that are never above on-demand and serverless inference endpoints. Drive it from any MCP agent, or from Xcel AI in the dashboard.",
     id: "/",
     start_url: "/",
     scope: "/",
