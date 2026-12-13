@@ -66,6 +66,12 @@ if os.environ.get("CI"):
     os.environ["XCELSIOR_DB_BACKEND"] = "postgres"
     os.environ["XCELSIOR_BG_TASKS"] = "false"
 
+# A pytest-xdist worker runs on a database of its own, copied from the migrated
+# template, so workers never see each other's rows. Before anything reads a DSN.
+from tests._parallel_db import use_worker_database
+
+use_worker_database()
+
 # .env.test is gitignored — GitHub Actions has no local secrets file. These defaults
 # must be set before any test module imports api (e.g. test_auto_launch), otherwise
 # cookies use secure+production domain (BASE_URL defaults to https://xcelsior.ca) and
@@ -171,6 +177,40 @@ _INTENDED_API_TOKEN = os.environ.get("XCELSIOR_API_TOKEN") or "test-token-not-fo
 
 
 import pytest
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_cmdline_main(config):
+    """`-n N` without `--dist` distributes by file and xdist group (below).
+
+    xdist's own default (`load`) ignores `xdist_group`, so the role tests that
+    must share one worker would run beside each other. An explicit `--dist`
+    is left as given.
+    """
+    if getattr(config.option, "numprocesses", None) and config.option.dist == "no":
+        config.option.dist = "loadgroup"
+
+
+@pytest.hookimpl(tryfirst=True, optionalhook=True)
+def pytest_xdist_make_scheduler(config, log):
+    """Hand each test file, and each xdist group, to one worker whole.
+
+    xdist's `loadgroup` keeps a group together but splits a file test by test,
+    so a module's tests ran on several workers: its module fixtures were built
+    once on each, and a test that reads what an earlier one in its file left
+    ran without it. Files go whole, as in a serial run, those with the most
+    tests first.
+    """
+    if config.getvalue("dist") != "loadgroup":
+        return None
+    from xdist.scheduler import LoadGroupScheduling
+
+    class FileAndGroupScheduling(LoadGroupScheduling):
+        def _split_scope(self, nodeid: str) -> str:
+            scope = super()._split_scope(nodeid)
+            return scope if scope != nodeid else nodeid.split("::", 1)[0]
+
+    return FileAndGroupScheduling(config, log)
 
 
 def pytest_collection_finish(session):

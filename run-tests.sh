@@ -21,6 +21,14 @@
 #   -x / --failfast             Stop on first failure
 #   -s                          Show print output (no capture)
 #   --coverage                  Run with coverage report
+#   -n N / --numprocesses N     Run on N parallel workers; -n 0 runs serially
+#
+# Parallel runs (pytest-xdist): the suite and the targets of several files run
+# on worker processes, each on a Postgres database of its own copied from a
+# migrated template (tests/_parallel_db.py). The default is half the CPUs, at
+# most 8, and fewer when memory is short; XCELSIOR_TEST_WORKERS or -n sets it.
+# A single file (ai, e2e, live, or a path) runs serially unless -n says
+# otherwise: a file runs on one worker either way.
 # ─────────────────────────────────────────────────────────────────────────────
 set -euo pipefail
 
@@ -48,6 +56,7 @@ fi
 PYTEST_ARGS=()
 EXTRA_ARGS=()
 TARGET=""
+WORKERS="${XCELSIOR_TEST_WORKERS:-}"
 
 # ── Parse arguments ──────────────────────────────────────────────────────
 while [[ $# -gt 0 ]]; do
@@ -58,6 +67,8 @@ while [[ $# -gt 0 ]]; do
         --coverage)     EXTRA_ARGS+=("--cov=." "--cov-report=term-missing" "--cov-report=html"); shift ;;
         -k)             EXTRA_ARGS+=("-k" "$2"); shift 2 ;;
         -k=*)           EXTRA_ARGS+=("-k" "${1#-k=}"); shift ;;
+        -n|--numprocesses) WORKERS="$2"; shift 2 ;;
+        -n=*|--numprocesses=*) WORKERS="${1#*=}"; shift ;;
         -*)             EXTRA_ARGS+=("$1"); shift ;;
         *)              TARGET="$1"; shift ;;
     esac
@@ -81,6 +92,7 @@ case "${TARGET}" in
         ;;
     ai)
         PYTEST_ARGS=(tests/test_ai_assistant.py)
+        WORKERS="${WORKERS:-0}"  # one file
         echo "▸ Running AI assistant tests…"
         ;;
     billing)
@@ -178,10 +190,12 @@ case "${TARGET}" in
         ;;
     e2e)
         PYTEST_ARGS=(tests/test_e2e.py)
+        WORKERS="${WORKERS:-0}"  # one file
         echo "▸ Running e2e tests (offline)…"
         ;;
     live)
         PYTEST_ARGS=(tests/test_e2e_live.py)
+        WORKERS="${WORKERS:-0}"  # one file
         echo "▸ Running LIVE e2e tests (requires running server)…"
         ;;
     phases)
@@ -195,6 +209,9 @@ case "${TARGET}" in
         ;;
     *)
         # If it's a file path, use it directly
+        # One file runs on one worker either way, so it runs serially
+        # unless -n or XCELSIOR_TEST_WORKERS asks for workers.
+        WORKERS="${WORKERS:-0}"
         if [[ -f "$TARGET" ]]; then
             PYTEST_ARGS=("$TARGET")
             echo "▸ Running $TARGET…"
@@ -211,6 +228,28 @@ case "${TARGET}" in
         fi
         ;;
 esac
+
+# ── Workers ──────────────────────────────────────────────────────────────
+#
+# Half the CPUs, at most 8, and no more than the available memory carries at
+# about 1.5 GB a worker (a worker imports the whole suite to collect it). Each
+# worker also holds its own Postgres connections, which is the other reason
+# for the cap.
+if [[ -z "$WORKERS" ]]; then
+    cpus="$(nproc 2>/dev/null || echo 2)"
+    mem_kb="$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo 2>/dev/null || echo 0)"
+    WORKERS=$(( cpus / 2 ))
+    (( WORKERS > 8 )) && WORKERS=8
+    if (( mem_kb > 0 )); then
+        by_memory=$(( mem_kb / 1572864 ))
+        (( by_memory < WORKERS )) && WORKERS=$by_memory
+    fi
+    (( WORKERS < 1 )) && WORKERS=1
+fi
+if ! [[ "$WORKERS" =~ ^[0-9]+$ ]]; then
+    echo "✗ -n takes a number of workers (0 runs serially), not '$WORKERS'."
+    exit 1
+fi
 
 # ── Bring the test database to head ──────────────────────────────────────
 #
@@ -229,8 +268,7 @@ esac
 # So the suite migrates its own database before running. `tests/
 # test_the_test_database_is_at_head.py` stays as the backstop for anyone
 # invoking pytest directly.
-if [[ -z "${XCELSIOR_SKIP_TEST_DB_MIGRATE:-}" ]]; then
-    TEST_DSN="$(python - <<'PYEOF'
+TEST_DSN="$(python - <<'PYEOF'
 import os
 from dotenv import load_dotenv
 for candidate in (".env.test", ".env"):
@@ -239,6 +277,19 @@ for candidate in (".env.test", ".env"):
 print(os.environ.get("XCELSIOR_POSTGRES_DSN") or os.environ.get("DATABASE_URL") or "")
 PYEOF
 )"
+if [[ -n "$TEST_DSN" && "$WORKERS" -gt 0 ]]; then
+    # A parallel run never uses the run's database: each worker copies the
+    # template, so the template is what must be at head. It is created when
+    # missing, even under XCELSIOR_SKIP_TEST_DB_MIGRATE, which only skips
+    # migrating one that exists.
+    echo "▸ Bringing the parallel run's template database to head…"
+    if ! TEMPLATE_DSN="$(PYTHONPATH="$SCRIPT_DIR" python -m tests._parallel_db template "$TEST_DSN")"; then
+        echo "✗ Could not prepare the template database the workers copy."
+        echo "  Run serially with -n 0 to use the run's own database instead."
+        exit 1
+    fi
+    export XCELSIOR_TEST_TEMPLATE_DSN="$TEMPLATE_DSN"
+elif [[ -z "${XCELSIOR_SKIP_TEST_DB_MIGRATE:-}" ]]; then
     if [[ -n "$TEST_DSN" ]]; then
         echo "▸ Migrating the test database to head…"
         # `alembic upgrade head` is a no-op once there, so this costs a
@@ -257,4 +308,7 @@ PYEOF
 fi
 
 # ── Run ──────────────────────────────────────────────────────────────────
-python -m pytest "${PYTEST_ARGS[@]}" "${EXTRA_ARGS[@]}" -q --tb=short -p no:sugar -p no:rich
+if [[ "$WORKERS" -gt 0 ]]; then
+    echo "▸ $WORKERS parallel workers (-n 0 runs serially)"
+fi
+python -m pytest "${PYTEST_ARGS[@]}" "${EXTRA_ARGS[@]}" -n "$WORKERS" -q --tb=short -p no:sugar -p no:rich
