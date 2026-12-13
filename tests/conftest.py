@@ -213,6 +213,36 @@ def pytest_xdist_make_scheduler(config, log):
     return FileAndGroupScheduling(config, log)
 
 
+def pytest_addoption(parser):
+    parser.addoption(
+        "--shard",
+        metavar="K/N",
+        default=None,
+        help="run the K-th of N shards of whole test files, balanced by recorded "
+        "time (hosted CI's matrix; tests/_shards.py)",
+    )
+
+
+def pytest_collection_modifyitems(config, items):
+    """Keep only this shard's files under `--shard K/N`."""
+    spec = config.getoption("--shard")
+    if not spec:
+        return
+    from tests import _shards
+
+    try:
+        k, n = _shards.parse(spec)
+    except ValueError as exc:
+        raise pytest.UsageError(str(exc)) from None
+    files = [item.nodeid.split("::", 1)[0] for item in items]
+    placed = _shards.assign(files, n, _shards.load_weights())
+    keep, drop = [], []
+    for item, f in zip(items, files):
+        (keep if placed[f] == k else drop).append(item)
+    config.hook.pytest_deselected(items=drop)
+    items[:] = keep
+
+
 def pytest_collection_finish(session):
     """Re-assert the canonical test env after ALL test modules have imported.
 
