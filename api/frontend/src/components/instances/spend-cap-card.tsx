@@ -30,9 +30,11 @@ import {
 import { formatDuration, formatMicros } from "@/lib/format-units";
 import { useLocale } from "@/lib/locale";
 import { cn } from "@/lib/utils";
+import { MONEY_REFRESH_MS } from "@/hooks/useSteadyValue";
 
 /** The instance page polls the instance every 5 s while it is live; this follows it. */
-const REFRESH_EVERY_MS = 5_000;
+// Spend figures move once a minute, like every running cost on screen.
+const REFRESH_EVERY_MS = MONEY_REFRESH_MS;
 
 type Unit = "minutes" | "amount";
 

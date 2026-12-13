@@ -32,6 +32,7 @@ vi.mock("next/navigation", () => ({
 }));
 
 import { SpendCapCard, type SpendCapCardProps } from "@/components/instances/spend-cap-card";
+import { MONEY_REFRESH_MS } from "@/hooks/useSteadyValue";
 
 const capped = {
   ok: true,
@@ -218,7 +219,7 @@ describe("budget panel", () => {
     ).toBeInTheDocument();
   });
 
-  it("re-reads the limit on the page's live cadence while the instance runs", async () => {
+  it("re-reads the spend once a minute while the instance runs, like every running cost", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     fetchCap.mockResolvedValue(capped);
     renderCard({ live: true });
@@ -226,7 +227,11 @@ describe("budget panel", () => {
     await act(async () => {});
     expect(fetchCap).toHaveBeenCalledTimes(1);
     await act(async () => {
-      vi.advanceTimersByTime(5_000);
+      vi.advanceTimersByTime(MONEY_REFRESH_MS - 1);
+    });
+    expect(fetchCap).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      vi.advanceTimersByTime(1);
     });
     expect(fetchCap).toHaveBeenCalledTimes(2);
   });

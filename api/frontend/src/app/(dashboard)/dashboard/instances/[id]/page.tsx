@@ -33,6 +33,7 @@ import { ArtifactRetentionCard } from "@/components/instances/artifact-retention
 import { DesiredObservedBadge, type ObservationStatus } from "@/components/instances/desired-observed-badge";
 import { ResumeProtection } from "@/components/instances/resume-protection";
 import { CostMeterCard } from "@/components/instances/cost-meter-card";
+import { useSteadyValue } from "@/hooks/useSteadyValue";
 import { SpendCapCard } from "@/components/instances/spend-cap-card";
 import { ReceiptCard } from "@/components/instances/receipt-card";
 import { GpuTelemetryCard } from "@/components/instances/gpu-telemetry-card";
@@ -473,6 +474,12 @@ export default function InstanceDetailPage() {
     }
   }
 
+  // Money on screen moves once a minute while the instance runs, not with
+  // every 5-second status poll.
+  const steadyCost = useSteadyValue(instance?.cost_cad, {
+    live: instance?.status === "running",
+  });
+
   if (loading) {
     return (
       <div className="space-y-6">
@@ -897,8 +904,8 @@ export default function InstanceDetailPage() {
             <p className="font-medium font-mono">
               {receipt
                 ? formatMicros(receipt.total_micros, { exact: true })
-                : instance.cost_cad != null
-                  ? `${instance.cost_is_estimate ? "~" : ""}$${instance.cost_cad.toFixed(2)}`
+                : steadyCost != null
+                  ? `${instance.cost_is_estimate ? "~" : ""}$${steadyCost.toFixed(2)}`
                   : "-"}
             </p>
           </div>
@@ -940,8 +947,8 @@ export default function InstanceDetailPage() {
                 ? `$${instance.spot_rate_cad.toFixed(2)}/hr`
                 : instance.rate_per_hour_cad != null
                   ? `$${instance.rate_per_hour_cad.toFixed(2)}/hr${instance.rate_is_estimate ? " (est.)" : ""}`
-                  : instance.cost_cad != null && instance.elapsed_sec
-                    ? `~$${((instance.cost_cad / (instance.elapsed_sec / 3600)) || 0).toFixed(2)}/hr`
+                  : steadyCost != null && instance.elapsed_sec
+                    ? `~$${((steadyCost / (instance.elapsed_sec / 3600)) || 0).toFixed(2)}/hr`
                     : "-"}
             </p>
           </div>
@@ -950,8 +957,8 @@ export default function InstanceDetailPage() {
             <p className="font-mono font-medium mt-0.5">
               {receipt
                 ? formatMicros(receipt.total_micros, { exact: true })
-                : instance.cost_cad != null
-                  ? `${instance.cost_is_estimate ? "~" : ""}$${instance.cost_cad.toFixed(2)}`
+                : steadyCost != null
+                  ? `${instance.cost_is_estimate ? "~" : ""}$${steadyCost.toFixed(2)}`
                   : "-"}
             </p>
           </div>
