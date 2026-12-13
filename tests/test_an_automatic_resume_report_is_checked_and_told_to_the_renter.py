@@ -282,3 +282,17 @@ def test_the_agent_and_the_control_plane_name_the_same_reasons():
     import criu_hosts
 
     assert criu_hosts.RESUME_REASONS == REASONS
+
+
+def test_the_dashboard_says_what_the_api_says_about_protection_in_both_languages():
+    import json
+    import re
+    from pathlib import Path
+
+    i18n = Path(__file__).resolve().parents[1] / "api" / "frontend" / "src" / "lib" / "i18n"
+    entry = re.compile(r'^\s*"dash\.instances\.resume_([a-z_]+)":\s*(".*"),\s*$', re.M)
+    for name in ("en.ts", "en-dashboard.ts", "fr.ts", "fr-dashboard.ts"):
+        found = {k: json.loads(v) for k, v in entry.findall((i18n / name).read_text())}
+        assert set(found) - {"title"} == set(PROTECTION_MESSAGES), name
+        if name.startswith("en"):
+            assert {k: found[k] for k in PROTECTION_MESSAGES} == PROTECTION_MESSAGES, name

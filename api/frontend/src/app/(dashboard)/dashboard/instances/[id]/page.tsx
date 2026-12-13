@@ -31,6 +31,7 @@ import type {
 } from "@/lib/api";
 import { ArtifactRetentionCard } from "@/components/instances/artifact-retention-card";
 import { DesiredObservedBadge, type ObservationStatus } from "@/components/instances/desired-observed-badge";
+import { ResumeProtection } from "@/components/instances/resume-protection";
 import { CostMeterCard } from "@/components/instances/cost-meter-card";
 import { SpendCapCard } from "@/components/instances/spend-cap-card";
 import { ReceiptCard } from "@/components/instances/receipt-card";
@@ -963,6 +964,8 @@ export default function InstanceDetailPage() {
           <p className="text-xs text-text-muted mt-3">{t("dash.instances.spot_rate_locked")}</p>
         )}
       </Card>
+
+      {(isRunning || isTransitional) && <ResumeProtection instance={instance} />}
 
       {/* Attached Volumes */}
       {instance.attached_volumes && instance.attached_volumes.length > 0 && (

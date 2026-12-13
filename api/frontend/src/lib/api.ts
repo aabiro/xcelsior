@@ -4518,6 +4518,8 @@ export interface Instance {
     encrypted: boolean;
   }[];
   storage_cost_cad?: number;
+  /** Automatic Resume: whether a restart of this machine would save and continue the job. */
+  resume_protection?: { protected: boolean; reason: string; message: string };
   volume_ids?: string[];
   // Queue diagnostics
   queue_reason?: string;
