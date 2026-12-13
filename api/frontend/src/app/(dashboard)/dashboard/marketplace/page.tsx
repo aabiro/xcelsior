@@ -147,8 +147,8 @@ export default function MarketplacePage() {
               {t("dash.market.title")}
             </h1>
             <p className="max-w-xl text-sm text-text-secondary">
-              GPU compute on verified hardware. Transparent prices, hourly
-              billing, no commitment.
+              GPU compute from independent hosts. Published rates, billed by
+              the second, no commitment.
             </p>
             <div className="flex items-center gap-2 pt-2">
               <button

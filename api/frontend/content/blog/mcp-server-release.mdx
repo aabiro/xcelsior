@@ -12,7 +12,7 @@ Your coding agent can write a PyTorch training loop, debug a CUDA kernel and bui
 
 **Xcelsior MCP** fixes that. It's our hosted Model Context Protocol server at [https://mcp.xcelsior.ca/mcp](https://mcp.xcelsior.ca/mcp), listed in the official MCP Registry as `io.github.aabiro/xcelsior`.
 
-It gives your agent **{mcpToolCount} scoped tools**. It can check live GPU availability, quote a launch and run it once you approve, manage serverless inference endpoints, attach persistent volumes, read telemetry and track CAD billing. It never holds an unscoped API key.
+It gives your agent **{mcpToolCount} scoped tools**. It can check live GPU availability, quote a launch and run it once you approve, manage serverless inference endpoints, attach persistent volumes, read telemetry and track billing. It never holds an unscoped API key.
 
 ---
 
@@ -37,11 +37,11 @@ Wrapping every REST route as a tool and handing it to an LLM is how you get surp
 
 | Area | What your agent can do |
 |---|---|
-| Discovery & pricing | Query live GPU offers, compare spot and on-demand CAD rates, and simulate placement (`/api/v1/placements/simulate`) before spending anything |
+| Discovery & pricing | Query live GPU offers, compare spot and on-demand rates, and simulate placement (`/api/v1/placements/simulate`) before spending anything |
 | Approval-gated compute | Quote instances and multi-node image sweeps as fixed plans first. `create_instance` and `create_image_sweep` run only what you approved, with GPU count and rate bound by hash |
 | Lifecycle, logs & SSH | Watch container state, stream or download logs, manage SSH keys, and stop or tear down workloads |
 | Serverless & volumes | Create and scale serverless inference endpoints, preview artifact promotions, and provision persistent volumes |
-| Billing & guardrails | Check your CAD wallet balance, itemized usage and top-up status, with least-privilege scopes |
+| Billing & guardrails | Check your wallet balance, itemized usage and top-up status, with least-privilege scopes |
 | Provider accounts & payouts | Register as a provider, check earnings and Wise or PayPal payout status, and request a payout |
 
 Two rules hold at the protocol boundary:

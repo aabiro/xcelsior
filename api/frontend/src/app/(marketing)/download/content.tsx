@@ -53,7 +53,7 @@ const PLATFORMS = [
   {
     id: "macos" as Platform,
     label: "macOS",
-    desc: "Apple Silicon & Intel",
+    desc: "Apple Silicon",
     file: "Xcelsior_0.1.0_aarch64.dmg",
     icon: Monitor,
   },

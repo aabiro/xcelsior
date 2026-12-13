@@ -136,10 +136,10 @@ export default function SpotPricingPage() {
           <CardContent className="p-4 space-y-2">
             <div className="flex items-center gap-2 text-sm font-medium">
               <Zap className="h-4 w-4 text-emerald" />
-              Fixed spot rates
+              Published spot rates
             </div>
             <p className="text-xs text-text-secondary leading-relaxed">
-              Published hourly prices, no bidding wars. Your rate is locked at launch and billed from wallet credits like on-demand.
+              Published hourly rates, no bidding. Your rate locks when you submit and is billed from wallet credits like on-demand.
             </p>
           </CardContent>
         </Card>
