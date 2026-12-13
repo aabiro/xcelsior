@@ -1,6 +1,6 @@
 # @xcelsior-gpu/mcp
 
-Stdio Model Context Protocol client for the [Xcelsior](https://xcelsior.ca) GPU platform.
+Stdio Model Context Protocol server for the [Xcelsior](https://xcelsior.ca) GPU platform: your MCP client starts it with `npx` and it calls the Xcelsior API with your token.
 
 ## Quick start
 

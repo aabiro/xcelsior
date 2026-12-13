@@ -4,8 +4,9 @@
 
 ### GPU compute your agent can run end to end
 
-**Launch it, connect to it, spend on it and tear it down — through scoped MCP tools,
-without ever opening a browser. Every host admission-gated before it takes work.**
+**Launch it, connect to it, spend on it and tear it down — through scoped MCP tools.
+Every launch runs from a plan a person approves, or under a spending policy they set.
+Every host admission-gated before it takes work.**
 
 [![License: BSL 1.1](https://img.shields.io/badge/License-BSL_1.1-blue.svg)](LICENSE)
 [![Python 3.12+](https://img.shields.io/badge/python-3.12+-blue.svg)](https://www.python.org/downloads/)
@@ -32,7 +33,7 @@ graph TB
     subgraph platform["Xcelsior Platform"]
         api["FastAPI Gateway · public API + dashboard"]
         scheduler["Scheduler · Job matching & admission"]
-        db[("PostgreSQL 16 + SQLite auxiliaries")]
+        db[("PostgreSQL + Redis")]
         billing["Billing · metering · holds · payouts"]
         reputation["Reputation · 6-tier trust scoring"]
     end
@@ -60,10 +61,11 @@ graph TB
 | | |
 |---|---|
 | **Global supply** | Capacity from independent hosts worldwide. Each GPU model is billed one published rate on any host; placement weighs availability, measured performance, and host reputation. |
-| **4-Layer Security** | Version gating → least-privilege Docker → egress firewall → gVisor / Kata sandbox. |
-| **Agent-Native Surface** | MCP tools with per-tool scopes — launch, connect, spend, snapshot, terminate. No dashboard step in any of it. |
+| **Layered Security** | Version gating → least-privilege Docker → egress rules and mining detection → gVisor / Kata sandbox where the host supports it. |
+| **Agent-Native Surface** | MCP tools with per-tool scopes — launch, connect, spend, snapshot, terminate. Every action previews first, and every launch carries a spending limit. |
+| **Serverless Inference** | vLLM presets or custom Docker handlers behind autoscaling workers, with OpenAI-compatible routes; running workers bill GPU time by the second. |
 | **Metered Billing** | Per-second metering against wallet holds that expire; Stripe, PayPal, and Wise payout rails; spending widened only through an approvable plan. |
-| **Reputation Engine** | Multi-factor scoring with 7-day grace decay. Bronze → Silver → Gold → Platinum → Diamond tiers. |
+| **Reputation Engine** | Multi-factor scoring with 7-day grace decay. New user → Bronze → Silver → Gold → Platinum → Diamond tiers, which weight placement. |
 | **Private Mesh** | Headscale overlay network — GPU workers never exposed to the public internet. |
 | **Admission Gating** | Hosts must pass version checks + GPU fingerprinting before receiving any work. |
 | **Spot Instances** | Interruptible GPUs at published spot rates (no bidding). Capacity-based preemption when on-demand needs capacity. |

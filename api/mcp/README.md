@@ -172,16 +172,25 @@ those deletion credentials.
 
 ## Tools (v2)
 
-- **Discovery:** `list_available_gpus`, `get_spot_prices`, `get_pricing_reference`, `search_marketplace`, `list_tiers`
-- **Compute:** `list_instances`, `get_instance`, `get_instance_logs`, `create_instance`, `stop_instance`, `cancel_instance`, `terminate_instance`, `get_instance_budget`, `extend_instance_budget`
-- **Billing:** `get_wallet_balance`, `estimate_job_cost`, `list_invoices`
-- **Guardrails:** `should_i_run_this` (estimate + wallet + optional `max_hourly_cad`)
-- **Workflows:** `run_training_job`, `schedule_under_budget`
-- **Serverless:** `list_serverless_endpoints`, `create_serverless_endpoint`, `run_serverless_job`, `get_serverless_job_status`
-- **Monitoring:** `watch_instance` (poll status + telemetry + logs)
-- **Diagnostics:** `explain_instance_placement`, `simulate_instance_placement`,
+- **Discovery:** `list_available_gpus`, `get_spot_prices`, `get_pricing_reference`, `search_marketplace`, `get_host_evidence`, `list_tiers`
+- **Compute:** `list_instances`, `get_instance`, `get_instance_logs`, `create_instance`, `open_instance_access`, `stop_instance`, `cancel_instance`, `terminate_instance`, `get_instance_budget`, `extend_instance_budget`, `get_instance_receipt`, `revoke_launch_plan`
+- **Images:** `create_instance_snapshot`, `list_user_images`, `delete_user_image`, `create_image_sweep`, `get_image_sweep`
+- **Storage:** `list_volumes`, `get_volume`, `create_volume`, `attach_volume`, `detach_volume`, `delete_volume`, `snapshot_volume`, `list_volume_snapshots`, `restore_volume_snapshot`, `promote_artifact_to_volume`, `get_promotion_status`, `get_artifact_expiry`
+- **SSH keys:** `list_ssh_keys`, `register_ssh_key`, `delete_ssh_key`
+- **Billing:** `get_wallet_balance`, `get_wallet_history`, `get_spend_envelope`, `estimate_job_cost`, `list_invoices`, `list_payment_methods`, `list_funding_options`, `list_pending_verifications`, `top_up_wallet`, `get_auto_topup`, `configure_auto_topup`
+- **Guardrails:** `should_i_run_this` (estimate + wallet + optional `max_hourly_cad`), `should_i_run_pel_job` (serverless)
+- **Workflows:** `run_training_job`, `schedule_under_budget`, `run_pipeline`, `get_pipeline_status`
+- **Serverless:** `list_serverless_endpoints`, `get_serverless_endpoint`, `get_serverless_endpoint_health`, `create_serverless_endpoint`, `delete_serverless_endpoint`, `run_serverless_job`, `get_serverless_job_status`, `list_serverless_endpoint_jobs`, `cancel_serverless_job`
+- **Monitoring:** `watch_instance` (poll status + telemetry + logs), `get_event_history`
+- **Diagnostics:** `explain_instance_placement`, `simulate_instance_placement`, `evaluate_placement_preference`,
   `get_instance_timeline`, `get_active_lease`, `get_mcp_action_status`
 - **Operations (tenant):** `retry_instance`, `reconcile_instance`
+- **Reputation:** `get_my_reputation`, `get_reputation_breakdown`, `get_reputation_history`, `get_reputation_journey`, `get_reputation_leaderboard`, `get_trust_tiers`
+- **Providers:** `list_providers`, `register_provider`, `get_provider_account`, `get_provider_earnings`, `get_paypal_status`, `get_wise_status`
+- **Permissions:** `get_permissions`, `request_permission`
+
+The published list, with each tool's scopes and annotations, is
+[`tool-surface.json`](tool-surface.json).
 
 `list_available_gpus` keeps rentable GPUs in `gpus` and also returns `capacity`
 (online/ready hosts and total/free/allocated/held/unavailable GPU counts), an

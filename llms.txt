@@ -12,9 +12,11 @@ OpenAPI: https://xcelsior.ca/openapi.json · MCP: https://mcp.xcelsior.ca/mcp
 ## Overview
 
 Xcelsior aggregates consumer and data-center GPUs into a managed compute
-marketplace. Providers register GPU hosts; submitters run inference and
-training jobs. The platform handles scheduling, billing, SLA enforcement,
-artifact storage, and trust/reputation scoring.
+marketplace. Providers register GPU hosts and are verified from their own
+worker agent's reports; renters run training, inference and interactive
+instances, attach persistent volumes, and pay from a prepaid wallet. The
+platform handles scheduling, billing, host SLA credits, artifact storage, and
+trust/reputation scoring.
 
 **Stack**: Python 3.12, FastAPI, PostgreSQL, Redis; a Headscale mesh between
 the control plane and hosts; workloads in Docker containers, sandboxed with
@@ -45,9 +47,9 @@ latency to a specific place; otherwise the whole marketplace is available.
 | **Xcelsior MCP** | external agents — Claude, Cursor, ChatGPT, any MCP client | `/mcp` |
 | **Xcel AI** | in-app, no setup — chat in the dashboard | `/dashboard/ai` |
 
-MCP and Xcel AI expose comparable capability. Use MCP when the agent lives
-outside Xcelsior; use Xcel AI when you want the same power with nothing to
-install.
+Use MCP when the agent lives outside Xcelsior; it has the widest tool set,
+including volumes, snapshots, pipelines and provider payout status. Use Xcel AI for
+the everyday tasks with nothing to install or connect.
 
 ## Xcelsior MCP (AI Agents)
 
@@ -73,7 +75,7 @@ it is unrelated to the GPU onboarding wizard. You connect an assistant to it.
 - Scopes: each tool needs its own scope (for example `instances:read`,
   `instances:write`, `billing:read`, `marketplace:read`). Call `get_permissions`
   to see what a connection holds and `request_permission` to ask for more.
-- Tools: {mcpToolCount} customer tools across discovery, compute (`create_instance`, `watch_instance`), volumes and snapshots, SSH keys, billing and top-ups, guardrails (`should_i_run_this`), serverless, reputation, provider payouts (Stripe, PayPal, Wise), and workflows
+- Tools: {mcpToolCount} customer tools across discovery, compute (`create_instance`, `watch_instance`), volumes and snapshots, SSH keys, billing and top-ups, guardrails (`should_i_run_this`), serverless, reputation, provider accounts and payout status (Stripe, PayPal, Wise), and workflows
 - Every tool that acts takes `confirm:false` for a preview first; launches run only from a plan the user approves.
 - Resources: `xcelsior://docs/llms`, `xcelsior://pricing/reference`
 - Prompts: `diagnose-queued-instance`, `cheapest-gpu-now`, `fine-tune`, `serverless-inference`
@@ -82,10 +84,10 @@ it is unrelated to the GPU onboarding wizard. You connect an assistant to it.
 ## Xcel AI (In-App Assistant)
 
 Xcel is a tool-calling assistant built into the dashboard at `/dashboard/ai`. It
-drives the platform in natural language with no client, no key, and no config —
-the same class of capability as the MCP server, for users who are already signed in.
+drives the platform in natural language with no client, no key, and no config,
+for users who are already signed in.
 
-**What it can do** — {xcelAiToolCount} tools across the full product surface:
+**What it can do** — {xcelAiToolCount} tools across compute, discovery, cost, storage, serverless, credentials, the provider side and the account:
 
 | Area | Tools |
 |---|---|
