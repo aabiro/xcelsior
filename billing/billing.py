@@ -3946,6 +3946,9 @@ class BillingEngine:
                     settled += int(
                         bool(result["charge_result"].get("charged")) and result["amount_cad"] > 0
                     )
+            except BillingInvariantError as exc:
+                errors += 1
+                log.error("native terminal billing refused: %s", exc)
             except Exception as exc:
                 errors += 1
                 log.error("native terminal billing pending (%s)", type(exc).__name__)
