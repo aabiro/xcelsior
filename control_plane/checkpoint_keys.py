@@ -7,8 +7,10 @@ is 32 random bytes, sent as standard base64 with padding, and stored encrypted
 with ``security.encrypt_secret``. It is never logged and never written to
 ``jobs.payload`` or any response but the issuing one.
 
-Erasing a key (``key_ciphertext`` NULL) makes every copy of the image
-unreadable. The host erases it when it deletes its image; the control plane
+Erasing a key (``key_ciphertext`` NULL) makes every sealed copy of the image
+unreadable. It does not reach the plaintext dump Docker writes before the agent
+seals it (``criu_hosts.pause_job``): that file is deleted after sealing, and
+deleting it does not overwrite the disk blocks it used. The host erases it when it deletes its image; the control plane
 erases it when the attempt ends (status report or lease expiry). The row is
 kept as the record of when and why.
 

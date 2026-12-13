@@ -612,3 +612,23 @@ def test_a_cold_start_after_an_unsaved_pause_never_reads_as_protected(agent, mon
         "restore_failed",
     )
     assert record["pause_windows"][0][1] is not None
+
+
+def test_the_agents_resume_limits_are_the_control_planes():
+    from control_plane.automatic_resume import MAX_PAUSE_WINDOWS, STATES
+    from routes.agent_v2 import FEATURES
+
+    assert worker._RESUME_MAX_WINDOWS == MAX_PAUSE_WINDOWS
+    assert set(worker._RESUME_STATES) == STATES
+    assert worker._RESUME_FEATURE in FEATURES
+
+
+def test_shutdown_waits_for_pauses_for_less_time_than_systemd_waits_for_the_agent():
+    import re
+    from pathlib import Path
+
+    install = (Path(__file__).resolve().parents[1] / "api" / "scripts" / "install.sh").read_text()
+    stop_timeouts = [int(s) for s in re.findall(r"^TimeoutStopSec=(\d+)$", install, re.M)]
+    assert stop_timeouts, "the agent unit sets TimeoutStopSec"
+    # The budget plus the rest of shutdown must fit inside what systemd allows.
+    assert worker._RESUME_PAUSE_BUDGET_SEC + 30 <= min(stop_timeouts)

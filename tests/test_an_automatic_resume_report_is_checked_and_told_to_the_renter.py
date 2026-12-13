@@ -243,6 +243,30 @@ def test_the_live_estimate_leaves_out_paused_time():
     assert j["elapsed_sec"] == 3600.0, "elapsed time is still wall-clock time"
 
 
+def test_an_attempt_lookup_that_fails_keeps_the_stored_report_and_its_pauses(monkeypatch):
+    import routes.instances as instances
+
+    class Unreachable:
+        def connection(self):
+            raise OSError("database unreachable")
+
+    monkeypatch.setattr("db._get_pg_pool", lambda: Unreachable())
+    assert instances._latest_attempts(["j1"]) == {"j1": instances._ATTEMPT_UNKNOWN}
+    started = 1_000_000.0
+    report = _report(ATTEMPT, state="resumed", pause_windows=[[started + 600, started + 1200]])
+    j = {
+        "job_id": "j1",
+        "status": "running",
+        "started_at": started,
+        "elapsed_sec": 3600.0,
+        "rate_per_hour_cad": 3.6,
+        "automatic_resume": report,
+    }
+    _enrich_instance(j, {}, billed={}, attempts=instances._latest_attempts(["j1"]))
+    assert j["resume_protection"]["protected"] is True
+    assert j["cost_cad"] == 3.0
+
+
 def test_every_reason_has_one_renter_message_and_every_event_is_registered():
     from analytics.contracts import CONTRACTS
 

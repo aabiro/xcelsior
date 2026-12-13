@@ -1260,10 +1260,13 @@ def cold_restart(
                 rc, _, err = run(["docker", "start", holder_name(container_name)], timeout=60.0)
                 if rc != 0:
                     raise ResumeRefused("no_holder", f"holder start: {err[:200]}")
-            run(
-                ["docker", "update", "--restart", _restart_flag(manifest), container_name],
-                timeout=30.0,
-            )
+            # A pause that never wrote its manifest has no record of the policy:
+            # the container keeps whatever it has rather than being set to "no".
+            if isinstance(manifest.get("restart_policy"), dict):
+                run(
+                    ["docker", "update", "--restart", _restart_flag(manifest), container_name],
+                    timeout=30.0,
+                )
             rc, _, err = run(["docker", "start", container_name], timeout=120.0)
             if rc != 0:
                 raise ResumeRefused("restore_failed", f"docker start: {err[:200]}")

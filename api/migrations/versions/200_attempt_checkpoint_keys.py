@@ -6,7 +6,9 @@ saved image holds the job's whole memory, so it is encrypted with a key the
 control plane issues for that one attempt and releases only to the host that
 runs it. The key is stored encrypted with ``security.encrypt_secret``
 (``XCELSIOR_SECRETS_KEY``). Erasing it (``key_ciphertext`` NULL) makes every
-copy of the image unreadable; the row stays as the record of when and why.
+sealed copy of the image unreadable; the row stays as the record of when and
+why. Docker writes the dump unencrypted before the agent seals it, and deleting
+that file does not overwrite the disk blocks it used.
 
 ``tenant_id`` is the job's tenant, as every governed table carries one
 (companion §4.4.10).

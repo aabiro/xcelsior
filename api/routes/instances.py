@@ -1224,8 +1224,17 @@ def _billed_compute(job_ids: list[str]) -> dict[str, dict]:
         return {}
 
 
+#: :func:`_latest_attempts`'s answer for a job it could not look up.
+_ATTEMPT_UNKNOWN = "<unknown>"
+
+
 def _latest_attempts(job_ids: list[str]) -> dict[str, str]:
-    """Each job's newest attempt id (its active one while it runs); empty when unreachable."""
+    """Each job's newest attempt id (its active one while it runs).
+
+    When the lookup fails, every job maps to ``_ATTEMPT_UNKNOWN``, and the
+    instance response trusts the stored report's own attempt rather than
+    calling the job unprotected and counting its pauses in the estimate.
+    """
     wanted = sorted({job_id for job_id in job_ids if job_id})
     if not wanted:
         return {}
@@ -1243,7 +1252,7 @@ def _latest_attempts(job_ids: list[str]) -> dict[str, str]:
         return {str(job_id): str(attempt_id) for job_id, attempt_id in rows}
     except Exception as exc:
         log.warning("latest attempt lookup failed (%s)", type(exc).__name__)
-        return {}
+        return dict.fromkeys(wanted, _ATTEMPT_UNKNOWN)
 
 
 def _billable_elapsed(elapsed: float, started: float, resume_report: dict | None) -> float:
@@ -1351,6 +1360,9 @@ def _enrich_instance(
     resume_report = None
     if j.get("automatic_resume") is not None:
         latest = (attempts if attempts is not None else _latest_attempts([job_key])).get(job_key)
+        if latest == _ATTEMPT_UNKNOWN:
+            stored = j.get("automatic_resume")
+            latest = stored.get("attempt_id") if isinstance(stored, dict) else None
         resume_report = report_for_attempt(j.get("automatic_resume"), latest)
     j["resume_protection"] = resume_protection(resume_report)
 

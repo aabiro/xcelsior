@@ -529,6 +529,28 @@ def test_a_cold_restart_starts_only_this_attempts_stopped_container(tmp_path, do
     assert not refused["ok"] and other.calls == []
 
 
+def test_a_cold_restart_with_no_saved_manifest_keeps_the_containers_restart_policy(
+    tmp_path, docker
+):
+    docker.add(HOLDER, running=True, attempt=ATT)
+    docker.add(NAME, running=False, attempt=ATT)
+    docker.containers[NAME]["HostConfig"]["RestartPolicy"] = {
+        "Name": "unless-stopped",
+        "MaximumRetryCount": 0,
+    }
+    cold = ch.cold_restart(
+        job_id=JOB,
+        attempt_id=ATT,
+        container_name=NAME,
+        run=docker.run,
+        api=docker.api,
+        root=tmp_path,
+    )
+    assert cold["ok"], cold
+    assert "update" not in docker.verbs()
+    assert docker.containers[NAME]["HostConfig"]["RestartPolicy"]["Name"] == "unless-stopped"
+
+
 def test_discarding_a_paused_attempt_deletes_its_image_and_snapshot(tmp_path, docker):
     key = secrets.token_bytes(32)
     helper = FakeHelper()
