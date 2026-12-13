@@ -27,6 +27,20 @@ from privacy import redact_pii
 
 _GROUNDING_MARKER = "RETRIEVED DOCUMENTATION (most relevant"
 
+
+@pytest.fixture(scope="module")
+def support_corpus():
+    """The support corpus, ingested as the API ingests it when it starts.
+
+    Retrieval reads the ai_docs table, which the API fills at boot. Without
+    this, the tests that need passages passed only when another test had
+    started the app on the same database earlier in the run.
+    """
+    from ai_assistant import ingest_docs
+
+    assert ingest_docs() > 0
+
+
 # ── System Prompt ─────────────────────────────────────────────────────
 
 
@@ -53,12 +67,14 @@ class TestSystemPrompt:
         for question in ("", "   ", "!@#$%^&*"):
             assert _GROUNDING_MARKER not in build_system_prompt(question)
 
+    @pytest.mark.usefixtures("support_corpus")
     def test_question_pulls_relevant_corpus_passages(self):
         """The support bot must reach the whole corpus, not just llms.txt."""
         prompt = build_system_prompt("why does my terminal keep disconnecting")
         assert _GROUNDING_MARKER in prompt
         assert "support_docs/" in prompt
 
+    @pytest.mark.usefixtures("support_corpus")
     def test_grounding_never_cites_internal_documentation(self):
         prompt = build_system_prompt("business strategy revenue projections roadmap")
         assert "[docs/" not in prompt
