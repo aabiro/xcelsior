@@ -70,7 +70,9 @@ def test_resume_scp_lands_in_the_parent_and_restarts_the_source(monkeypatch, tmp
     pull = calls["scp"][0]
     assert pull[-1] == str(tmp_path) + "/"
     assert pull[-1] != str(tmp_path / "ckpt-job-1")
-    source_starts = [cmd for ip, cmd in calls["ssh"] if ip == "10.0.0.1" and cmd.startswith("docker start")]
+    source_starts = [
+        cmd for ip, cmd in calls["ssh"] if ip == "10.0.0.1" and cmd.startswith("docker start")
+    ]
     assert len(source_starts) == 1
     assert "--checkpoint=ckpt-job-1" in source_starts[0]
 

@@ -61,12 +61,16 @@ def test_job_resumable_requires_success_meta():
     assert not job_is_resumable({"resume_from": {"checkpoint_name": "ckpt-j1"}})
     # Success with no image name cannot be restored.
     assert not job_is_resumable(
-        {"resume_from": {"success": True, "checkpoint_name": "", "created_at": __import__("time").time()}}
+        {
+            "resume_from": {
+                "success": True,
+                "checkpoint_name": "",
+                "created_at": __import__("time").time(),
+            }
+        }
     )
     # Missing, zero, or non-numeric clocks used to skip the TTL forever.
-    assert not job_is_resumable(
-        {"resume_from": {"success": True, "checkpoint_name": "ckpt-j1"}}
-    )
+    assert not job_is_resumable({"resume_from": {"success": True, "checkpoint_name": "ckpt-j1"}})
     assert not job_is_resumable(
         {"resume_from": {"success": True, "checkpoint_name": "ckpt-j1", "created_at": 0}}
     )

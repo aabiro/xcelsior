@@ -3700,7 +3700,9 @@ def resume_from_checkpoint(job_id: str, target_host_id: str, checkpoint_meta: di
             elif os.path.lexists(local_staging):
                 os.remove(local_staging)
 
-            pull_dest = CHECKPOINT_DIR if CHECKPOINT_DIR.endswith(os.sep) else CHECKPOINT_DIR + os.sep
+            pull_dest = (
+                CHECKPOINT_DIR if CHECKPOINT_DIR.endswith(os.sep) else CHECKPOINT_DIR + os.sep
+            )
             # Pull from source host to scheduler
             pull_cmd = [
                 "scp",
@@ -3839,9 +3841,7 @@ def remediate_unhealthy_host(host_id: str) -> list[dict]:
             requeued.append(result)
 
     # Step 3: Record remediation
-    with_checkpoint = sum(
-        1 for row in requeued if isinstance(row, dict) and row.get("resume_from")
-    )
+    with_checkpoint = sum(1 for row in requeued if isinstance(row, dict) and row.get("resume_from"))
     log.warning(
         "REMEDIATE COMPLETE host=%s: %d jobs requeued, %d with a checkpoint",
         host_id,

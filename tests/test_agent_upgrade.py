@@ -200,7 +200,7 @@ SIBLINGS_RELEASED_UNDER = {
         "worker_nvme_cache.py": "4f0bc295ce693b6a0b625e454c87bb2c2a0e4937880ba72c23e21e5288b2c19c",
         "worker_luks_volumes.py": "d717cf4a0386415bcde62ffbb55bacc6be96755ebc7b2da671ac8ad8b766d06b",
         "env_config.py": "98666f091fe24d0f8a87ff6e1a330887abf44bae626de0d15cb377aa02dcdff6",
-        "criu_hosts.py": "ad94446bcdcafc431b1da6f00573faa4500fd39e53378ff023269fc63428aaf8",
+        "criu_hosts.py": "a0a62faaf8a1137c03391e7416ee05488c667af85ee088f1004dd17b9f2101ee",
         "egress_isolation.py": "38d7c5a02c3c3e8da4f53aa5306c6691c276a1410c00ce0bddd34a340e431542",
         "worker_privileged.py": "15755cc9c4437e9944cfa0cf99f74aefe1a025e906f134d7be13c465cb59a4b1",
         "hardware_isolation.py": "f6e4b207f4d7b642296c338fc5989d399ebfea22e20756995b0a8269aee5d85d",

@@ -182,11 +182,14 @@ def job_is_resumable(job: dict[str, Any] | None) -> bool:
     check skipped the TTL in those cases, so an undated name stayed resumable
     forever.
     """
-    if not job_has_checkpoint(job):
+    if job is None or not job_has_checkpoint(job):
         return False
     meta = job.get("resume_from") or {}
+    raw_created = meta.get("created_at")
+    if raw_created is None:
+        return False
     try:
-        created = float(meta.get("created_at"))
+        created = float(raw_created)
     except (TypeError, ValueError):
         return False
     # NaN compares false against every bound, which would skip the TTL.
