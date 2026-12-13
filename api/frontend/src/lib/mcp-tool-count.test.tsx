@@ -38,7 +38,7 @@ describe("MCP tool count", () => {
     expect(createTranslator("fr")("home.cmp_agents_x")).toMatch(new RegExp(`^${n} outils`));
     const post = getPostBySlug("mcp-server-release");
     expect(post?.title).toContain(`${n} Scoped Tools`);
-    expect(post?.content).toContain(`${n} scoped customer tools`);
+    expect(post?.content).toContain(`${n} scoped tools`);
     expect(post?.content).not.toContain("{mcpToolCount}");
     expect(getAllPosts().find((entry) => entry.slug === post?.slug)?.title).toBe(post?.title);
   });
