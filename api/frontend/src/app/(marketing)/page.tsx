@@ -28,12 +28,14 @@ const features = [
   ["sparkle", "home.feat_ai_title", "home.feat_ai_desc"],
 ] as const;
 
-const comparisonRows = [
-  ["home.cmp_agents", "home.cmp_agents_x", "home.cmp_agents_aws", "home.cmp_agents_vast", "home.cmp_agents_rp"],
-  ["home.cmp_quote", "home.cmp_quote_x", "home.cmp_quote_aws", "home.cmp_quote_vast", "home.cmp_quote_rp"],
-  ["home.cmp_spot", "home.cmp_spot_x", "home.cmp_spot_aws", "home.cmp_spot_vast", "home.cmp_spot_rp"],
-  ["home.cmp_verification", "home.cmp_verification_x", "home.cmp_verification_aws", "home.cmp_verification_vast", "home.cmp_verification_rp"],
-  ["home.cmp_ai", "home.cmp_ai_x", "home.cmp_ai_aws", "home.cmp_ai_vast", "home.cmp_ai_rp"],
+// What Xcelsior offers, stated on its own. No competitor is named or priced
+// here: a public comparison is a claim that has to hold for every rival at
+// every moment (billing rules, "Legal limits on price claims").
+const glanceRows = [
+  ["home.cmp_agents", "home.cmp_agents_x"],
+  ["home.cmp_spot", "home.cmp_spot_x"],
+  ["home.cmp_verification", "home.cmp_verification_x"],
+  ["home.cmp_ai", "home.cmp_ai_x"],
 ] as const;
 
 function ThemeIcon({ name }: { name: string }) {
@@ -219,19 +221,13 @@ export default function HomePage() {
                 <tr>
                   <th>{t("home.compare_feature")}</th>
                   <th className="site-table-head-x">{t("home.compare_xcelsior")}</th>
-                  <th>{t("home.compare_aws")}</th>
-                  <th>{t("home.compare_vast")}</th>
-                  <th>{t("home.compare_runpod")}</th>
                 </tr>
               </thead>
               <tbody>
-                {comparisonRows.map(([feature, xcelsior, aws, vast, runpod]) => (
+                {glanceRows.map(([feature, xcelsior]) => (
                   <tr key={feature}>
                     <td className="site-table-feature">{t(feature)}</td>
                     <td className="site-table-x">{t(xcelsior)}</td>
-                    <td>{t(aws)}</td>
-                    <td>{t(vast)}</td>
-                    <td>{t(runpod)}</td>
                   </tr>
                 ))}
               </tbody>

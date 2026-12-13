@@ -94,8 +94,8 @@ export default function SpotPricingPage() {
             </div>
             <h1 className="text-2xl font-bold tracking-tight">Spot Pricing</h1>
             <p className="text-sm text-text-secondary mt-1 max-w-xl">
-              Published interruptible GPU rates, no bidding. Save up to 60% vs on-demand with
-              automatic requeue when capacity returns.
+              Published interruptible GPU rates, no bidding. A spot rate is never above the
+              on-demand rate, and a preempted job requeues automatically when capacity returns.
             </p>
           </div>
         <div className="flex gap-2">
@@ -161,7 +161,7 @@ export default function SpotPricingPage() {
               On-demand fallback
             </div>
             <p className="text-xs text-text-secondary leading-relaxed">
-              Need guaranteed uptime?{" "}
+              Need a run that cannot be preempted?{" "}
               <button
                 type="button"
                 onClick={() => openLaunchModal({ mode: "on_demand" })}

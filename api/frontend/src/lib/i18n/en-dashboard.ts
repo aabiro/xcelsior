@@ -563,7 +563,7 @@ const en_dashboard: Record<string, string> = {
   "dash.instances.preempted_desc": "Capacity was needed for higher-priority workloads. Your instance is automatically requeued with the same configuration.",
   "dash.instances.preempted_requeue": "Waiting in queue for available spot capacity…",
   "dash.instances.preempted_toast": "Spot instance reclaimed, requeued automatically",
-  "dash.spot.hero_savings": "Save up to 60% with interruptible spot GPUs",
+  "dash.spot.hero_savings": "Interruptible spot GPUs at a published rate, never above on-demand",
   "dash.spot.no_bidding": "Published rates, no bidding required",
   "dash.newinstance.title": "Launch Instance",
   "dash.newinstance.subtitle": "Configure and launch a GPU compute instance",

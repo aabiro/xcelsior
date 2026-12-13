@@ -563,7 +563,7 @@ const fr_dashboard: Record<string, string> = {
   "dash.instances.preempted_desc": "La capacité était requise pour des charges à plus haute priorité. Votre instance est automatiquement remise en file d'attente avec la même configuration.",
   "dash.instances.preempted_requeue": "En attente de capacité spot disponible…",
   "dash.instances.preempted_toast": "Instance spot récupérée, remise en file automatiquement",
-  "dash.spot.hero_savings": "Économisez jusqu'à 60 % avec des GPU spot interruptibles",
+  "dash.spot.hero_savings": "GPU spot interruptibles à un tarif affiché, jamais supérieur au tarif à la demande",
   "dash.spot.no_bidding": "Tarifs publiés, pas d'enchères",
   "dash.newinstance.title": "Lancer une instance",
   "dash.newinstance.subtitle": "Configurez et lancez une instance de calcul GPU",

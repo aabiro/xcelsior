@@ -80,6 +80,20 @@ const nextConfig: NextConfig = {
         destination: "/blog/mcp-server-release/image",
         permanent: true,
       },
+      // Two posts compared Xcelsior's prices with named competitors' and called
+      // it cheaper. A public price ranking is a claim that must hold for every
+      // GPU at every moment (billing rules, "Legal limits on price claims"), so
+      // the posts are gone and their links land on the published rates.
+      {
+        source: "/blog/aws-comparison",
+        destination: "/pricing",
+        permanent: true,
+      },
+      {
+        source: "/blog/cheap-h100-rental-guide",
+        destination: "/pricing",
+        permanent: true,
+      },
       {
         // An endpoint's page is /dashboard/inference?endpoint=<id>; Quick Deploy
         // and the endpoint sidebar used to link to this path, a 404 (prod,

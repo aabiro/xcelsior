@@ -61,7 +61,7 @@ describe("Slurm and MCP blog release", () => {
   });
 
   it("posts without authored artwork advertise the stable generated-image URL", async () => {
-    const slug = "aws-comparison";
+    const slug = "hpc-slurm-launch";
     const metadata = await generateMetadata({ params: Promise.resolve({ slug }) });
     expect(metadata.twitter).toMatchObject({ images: [`/blog/${slug}/image`] });
   });
