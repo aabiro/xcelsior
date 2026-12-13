@@ -249,6 +249,49 @@ CONTRACTS: tuple[EventContract, ...] = (
     EventContract("host.v1.status_changed", 1, "internal", {"host_id": "internal"}),
     EventContract("host.v1.removed", 1, "internal", {"host_id": "internal"}),
     EventContract("pricing.v1.spot_prices_updated", 1, "public", {"gpu_model": "public"}),
+    # Emitted without a contract until 2026-12-13, so the audit sink
+    # dead-lettered every one ("no active contract"). Registered under the names
+    # the code emits; tests/test_every_outbox_event_has_an_audit_contract.py
+    # keeps the next one from going the same way.
+    _job("job.v1.terminated", status="internal", created_by="pii"),
+    _job("job.v1.instance_reset"),
+    _job(
+        "job.v1.attempt_stop_proven",
+        attempt_id="internal",
+        evidence="internal",
+        allocations_released="internal",
+        requeued="internal",
+    ),
+    _job("job.v1.http_ports_ready", ports="internal"),
+    _job("job.v1.auto_launch_ports_ready", ports="internal", token_sha="internal"),
+    EventContract(
+        "host.v1.location_changed",
+        1,
+        "internal",
+        {
+            "host_id": "internal",
+            "country": "internal",
+            "region": "internal",
+            "province": "internal",
+        },
+    ),
+    EventContract(
+        "host.eviction_requested",
+        1,
+        "internal",
+        {
+            "host_id": "internal",
+            "plan_id": "internal",
+            "command_ids": "internal",
+            "created_by": "pii",
+        },
+    ),
+    EventContract(
+        "host.workloads_evicted",
+        1,
+        "internal",
+        {"host_id": "internal", "plan_id": "internal", "victims": "internal"},
+    ),
 )
 
 
