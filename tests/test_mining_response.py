@@ -531,3 +531,32 @@ def test_one_reading_proves_the_counter_works():
         (t(m), quiet) for m in range(0, 16)
     ]
     assert mr.gpu_profile_signal(series, t(15)) is not None
+
+
+def test_a_job_on_an_automatic_resume_holder_is_watched_at_the_holders_address(tmp_path):
+    """An Automatic Resume job joins its holder's network (criu_hosts.py), so its
+    traffic leaves from the holder's address: the network rungs act on that one."""
+    calls = []
+
+    def docker(args, timeout):
+        calls.append(args)
+        if args[-1] == "xcl-1":
+            return 0, "cid|8000000000|false||container:holder-id"
+        if args[-1] == "holder-id":
+            return 0, "xcelsior-funded=172.30.243.9 "
+        return 1, ""
+
+    r = mr.Responder(
+        docker=docker,
+        privd=lambda op, **kw: {"ok": True},
+        report=lambda ep, ev: {},
+        notify=lambda job_id, text: None,
+        terminate=lambda job_id, cname: None,
+        pool_ports=POOL_PORTS,
+        state_path=str(tmp_path / "state.json"),
+        signatures={"names": [], "arg_patterns": list(mr.DEFAULT_ARG_PATTERNS)},
+        clock=lambda: t(0),
+    )
+    facts = r.container_facts("xcl-1")
+    assert facts["egress"] == "funded" and facts["ip"] == "172.30.243.9"
+    assert calls[-1][-1] == "holder-id"

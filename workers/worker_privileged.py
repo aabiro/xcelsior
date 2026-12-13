@@ -3,8 +3,11 @@
 The worker runs as the unprivileged ``xcelsior`` user. Everything that needs root
 is a named operation here: mounting volumes, the LUKS lifecycle, attaching a
 volume inside a running job's mount namespace, pausing other users' GPU
-processes for an exclusive-GPU job, and the resource-abuse response (a GPU
-power cap, a per-container upload limit, a read-only connection snapshot).
+processes for an exclusive-GPU job, the resource-abuse response (a GPU
+power cap, a per-container upload limit, a read-only connection snapshot), and
+Automatic Resume (NVIDIA's cuda-checkpoint on a job's one CUDA process, and
+moving a paused job's saved image between Docker, which writes it as root, and
+the worker).
 
 ``xcelsior-privd.socket`` (root; ``/run/xcelsior-privd.sock``, group ``xcelsior``)
 starts one instance of this file per connection. The instance reads one JSON
@@ -26,12 +29,15 @@ Issue #65 maps every operation to the syscall and capability it needs.
 from __future__ import annotations
 
 import ctypes
+import errno
 import ipaddress
 import json
 import os
 import pwd
 import re
+import shutil
 import socket
+import stat
 import struct
 import subprocess
 import sys
@@ -83,6 +89,10 @@ def load_config(path: str = CONFIG_PATH) -> dict[str, str]:
         "NFS_MOUNT_OPTS": DEFAULT_NFS_OPTS,
         "VOLUME_DIR": "/mnt/xcelsior/volumes",
         "VOLUME_KEY_DIR": "/etc/xcelsior/volume-keys",
+        # Automatic Resume (criu_hosts.py): where paused jobs wait, and NVIDIA's
+        # cuda-checkpoint, which must be root-owned and writable only by root.
+        "RESUME_DIR": "/var/lib/xcelsior/resume",
+        "CUDA_CHECKPOINT": "/usr/local/libexec/xcelsior/cuda-checkpoint",
     }
     with suppress(FileNotFoundError):
         with open(path) as fh:
@@ -708,6 +718,222 @@ def op_tenant_net_snapshot(args: dict, conf: dict[str, str]) -> dict:
     return {"connections": connections[:500], "dropped": dropped}
 
 
+# ── Automatic Resume (criu_hosts.py) ───────────────────────────────────
+# The worker saves a job with `docker checkpoint` and restores it into a fresh
+# container. Three steps of that need root: cuda-checkpoint on the job's CUDA
+# process, handing Docker's root-owned dump to the worker so it can encrypt it,
+# and putting the decrypted image where `docker start --checkpoint` reads it.
+# The worker names a container and an attempt; the helper finds every pid and
+# path itself.
+
+_CUDA_ACTIONS = ("state", "lock", "checkpoint", "restore", "unlock")
+_CUDA_STATES = ("running", "locked", "checkpointed")
+_RESUME_CHECKPOINT = re.compile(r"[a-z][a-z0-9_-]{0,31}")
+
+
+def _cuda_checkpoint_binary(conf: dict[str, str]) -> str:
+    path = conf["CUDA_CHECKPOINT"]
+    try:
+        st = os.stat(path)
+    except FileNotFoundError:
+        raise Refused(f"cuda-checkpoint is not installed at {path}") from None
+    if not stat.S_ISREG(st.st_mode) or st.st_uid != 0 or st.st_mode & 0o022:
+        raise Refused(f"{path} must be a root-owned file that only root can write")
+    return path
+
+
+def _container_pids(name: object) -> list[int]:
+    """Host pids of every process in a running job container."""
+    _managed_container_pid(name)
+    out = subprocess.run(
+        ["docker", "top", str(name), "-eo", "pid"], capture_output=True, text=True, timeout=10
+    )
+    if out.returncode != 0:
+        raise RuntimeError(f"docker top {name} failed: {(out.stderr or '').strip()[:200]}")
+    return [int(tok) for tok in (out.stdout or "").split()[1:] if tok.isdigit()]
+
+
+def _cuda_processes(binary: str, pids: list[int]) -> list[dict]:
+    found = []
+    for pid in pids:
+        r = subprocess.run(
+            [binary, "--get-state", "--pid", str(pid)], capture_output=True, text=True, timeout=30
+        )
+        state = (r.stdout or "").strip()
+        if r.returncode == 0 and state in _CUDA_STATES:
+            found.append({"pid": pid, "state": state})
+    return found
+
+
+def op_cuda_checkpoint(args: dict, conf: dict[str, str]) -> dict:
+    """State of, or one cuda-checkpoint action on, a job container's CUDA process."""
+    action = args.get("action")
+    if action not in _CUDA_ACTIONS:
+        raise Refused(f"invalid cuda action: {action!r}")
+    binary = _cuda_checkpoint_binary(conf)
+    cuda = _cuda_processes(binary, _container_pids(args.get("container")))
+    if action == "state":
+        return {"pids": cuda}
+    if len(cuda) != 1:
+        raise Refused(f"{len(cuda)} CUDA processes in the container; exactly one is supported")
+    pid = cuda[0]["pid"]
+    r = subprocess.run(
+        [binary, "--action", action, "--pid", str(pid)], capture_output=True, text=True, timeout=600
+    )
+    if r.returncode != 0:
+        text = ((r.stderr or "") + (r.stdout or "")).strip()
+        raise RuntimeError(f"cuda-checkpoint {action} failed: {text[:300]}")
+    return {"pid": pid, "action": action}
+
+
+def _resume_parts(args: dict, conf: dict[str, str]) -> list[str]:
+    job = _id(args.get("job_id"), "job_id")
+    attempt = _id(args.get("attempt_id"), "attempt_id")
+    root = conf["RESUME_DIR"]
+    if not root.startswith("/") or ".." in root.split("/"):
+        raise Refused("RESUME_DIR must be an absolute path")
+    return [p for p in root.split("/") if p] + [job, attempt]
+
+
+def _open_dir_nofollow(parts: list[str]) -> int:
+    """A directory fd for /parts..., refusing a link at every component.
+
+    The worker owns the folders below its state directory, so a check on a path
+    followed by an act on the same path could be raced with a symlink. Every
+    step here is relative to the fd of the one before.
+    """
+    fd = os.open("/", os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        for part in parts:
+            try:
+                nxt = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+            except OSError as exc:
+                if exc.errno in (errno.ELOOP, errno.ENOTDIR):
+                    raise Refused(f"{part} is not a plain directory") from None
+                raise
+            os.close(fd)
+            fd = nxt
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+def op_resume_own(args: dict, conf: dict[str, str]) -> dict:
+    """Give the worker what Docker wrote, as root, under one paused attempt's folder.
+
+    Bottom-up, so a folder becomes the worker's only after everything in it is
+    done, and each entry is checked and changed through its own descriptor:
+    only plain files with one link and folders, and only ones root owns, so a
+    link the worker made to something else is never handed over.
+    """
+    try:
+        user = pwd.getpwnam(SERVICE_USER)
+    except KeyError:
+        return {"owned": 0}  # a worker still running as root reads it already
+    try:
+        top = _open_dir_nofollow(_resume_parts(args, conf))
+    except FileNotFoundError:
+        return {"owned": 0}
+    owned = 0
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_NOCTTY
+    try:
+        for _path, dirnames, filenames, dirfd in os.fwalk(
+            ".", topdown=False, dir_fd=top, follow_symlinks=False
+        ):
+            for name in filenames + dirnames:
+                try:
+                    fd = os.open(name, flags, dir_fd=dirfd)
+                except OSError:
+                    continue  # a link, or gone
+                try:
+                    st = os.fstat(fd)
+                    plain = stat.S_ISDIR(st.st_mode) or (
+                        stat.S_ISREG(st.st_mode) and st.st_nlink == 1
+                    )
+                    if st.st_uid == 0 and plain:
+                        os.fchown(fd, user.pw_uid, user.pw_gid)
+                        owned += 1
+                finally:
+                    os.close(fd)
+    finally:
+        os.close(top)
+    return {"owned": owned}
+
+
+def op_resume_install(args: dict, conf: dict[str, str]) -> dict:
+    """Copy an unpacked image into a fresh, not yet started job container's checkpoints."""
+    name = args.get("container")
+    if not isinstance(name, str) or not _CONTAINER.fullmatch(name):
+        raise Refused(f"invalid container: {name!r}")
+    checkpoint = args.get("name")
+    if not isinstance(checkpoint, str) or not _RESUME_CHECKPOINT.fullmatch(checkpoint):
+        raise Refused(f"invalid checkpoint name: {checkpoint!r}")
+    out = subprocess.run(
+        [
+            "docker",
+            "inspect",
+            "-f",
+            '{{.Id}} {{.State.Status}} {{index .Config.Labels "ai.xcelsior.managed"}} '
+            '{{index .Config.Labels "ai.xcelsior.attempt_id"}}',
+            name,
+        ],
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    fields = (out.stdout or "").split()
+    if (
+        out.returncode != 0
+        or len(fields) != 4
+        or fields[1] != "created"
+        or fields[2] != "true"
+        or fields[3] != args.get("attempt_id")
+        or not re.fullmatch(r"[0-9a-f]{64}", fields[0])
+    ):
+        raise Refused(f"{name} is not a created container of this xcelsior attempt")
+    root = subprocess.run(
+        ["docker", "info", "-f", "{{.DockerRootDir}}"], capture_output=True, text=True, timeout=10
+    )
+    docker_root = (root.stdout or "").strip()
+    if root.returncode != 0 or not docker_root.startswith("/"):
+        raise RuntimeError("docker root directory unknown")
+    try:
+        src = _open_dir_nofollow(_resume_parts(args, conf) + ["staging", "image"])
+    except FileNotFoundError:
+        raise Refused("no unpacked image for this attempt") from None
+    try:
+        parent = os.path.join(docker_root, "containers", fields[0], "checkpoints")
+        dst = os.path.join(parent, checkpoint)
+        os.makedirs(parent, mode=0o700, exist_ok=True)
+        if os.path.lexists(dst):
+            shutil.rmtree(dst)
+        os.mkdir(dst, 0o700)
+        copied = 0
+        for entry in sorted(os.listdir(src)):
+            try:
+                fd_in = os.open(entry, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=src)
+            except OSError as exc:
+                if exc.errno == errno.ELOOP:
+                    raise Refused(f"unexpected entry in the image: {entry!r}") from None
+                raise
+            with os.fdopen(fd_in, "rb") as reader:
+                if not stat.S_ISREG(os.fstat(reader.fileno()).st_mode):
+                    raise Refused(f"unexpected entry in the image: {entry!r}")
+                fd_out = os.open(
+                    os.path.join(dst, entry),
+                    os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                    0o600,
+                )
+                with os.fdopen(fd_out, "wb") as writer:
+                    shutil.copyfileobj(reader, writer, 1 << 20)
+                    os.fchown(writer.fileno(), 0, 0)
+            copied += 1
+    finally:
+        os.close(src)
+    return {"installed": copied}
+
+
 OPS = {
     "nfs_mount": op_nfs_mount,
     "umount": op_umount,
@@ -722,6 +948,9 @@ OPS = {
     "gpu_power_limit": op_gpu_power_limit,
     "tenant_rate_limit": op_tenant_rate_limit,
     "tenant_net_snapshot": op_tenant_net_snapshot,
+    "cuda_checkpoint": op_cuda_checkpoint,
+    "resume_own": op_resume_own,
+    "resume_install": op_resume_install,
 }
 
 

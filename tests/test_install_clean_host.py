@@ -419,6 +419,8 @@ def test_systemd_unit_uses_state_directory(tmp_path):
         "RuntimeDirectory=xcelsior",
         "ExecStart=/opt/xcelsior/venv/bin/python3 /opt/xcelsior/worker_agent.py",
         "Wants=network-online.target xcelsior-privd.socket xcelsior-svid.timer",
+        # Automatic Resume saves jobs during shutdown, within this.
+        "TimeoutStopSec=300",
     ):
         assert line + "\n" in text, line
 
@@ -462,6 +464,11 @@ exit 0
         assert line in socket_unit
     service = (out / "xcelsior-privd@.service").read_text()
     assert "ExecStart=/usr/bin/python3 /usr/local/libexec/xcelsior/worker_privileged.py" in service
+    # Both serve during shutdown, when Automatic Resume needs the helper. With
+    # default dependencies systemd refused every connection then (shown with
+    # stand-in units on systemd 259, 2026-12-13).
+    assert "DefaultDependencies=no\n" in socket_unit
+    assert "DefaultDependencies=no\n" in service
     assert "StandardInput=socket" in service and "ProtectSystem" not in service
     assert (out / "worker_privileged.py").read_bytes() == helper.read_bytes()
     conf = (out / "privileged.conf").read_text()

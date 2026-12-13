@@ -475,3 +475,213 @@ def test_the_installer_provides_conntrack():
 
     text = (Path(__file__).parent.parent / "api/scripts/install.sh").read_text()
     assert "apt-get install -y -qq conntrack" in text
+
+
+# ── Automatic Resume ───────────────────────────────────────────────────
+# Run for real as root on 2026-12-13 (helper in-process): cuda-checkpoint on a
+# job's CUDA process, the dump handed to the worker, the image installed into a
+# fresh container that `docker start --checkpoint` then restored.
+
+RESUME_ATTEMPT = "6f1c2a3b-0000-4000-8000-000000000001"
+
+
+@pytest.fixture
+def resume_conf(conf, tmp_path):
+    binary = tmp_path / "cuda-checkpoint"
+    binary.write_text("#!/bin/sh\n")
+    binary.chmod(0o755)
+    return {**conf, "RESUME_DIR": str(tmp_path / "resume"), "CUDA_CHECKPOINT": str(binary)}
+
+
+def _as_root_owned(monkeypatch):
+    """Files the test made look root's, as Docker's dump is; record fchown."""
+    real_stat, real_fstat = wp.os.stat, wp.os.fstat
+    changed = []
+
+    def rooted(st):
+        values = list(st)
+        values[stat.ST_UID] = 0
+        return os.stat_result(values)
+
+    monkeypatch.setattr(wp.os, "stat", lambda *a, **k: rooted(real_stat(*a, **k)))
+    monkeypatch.setattr(wp.os, "fstat", lambda fd: rooted(real_fstat(fd)))
+    monkeypatch.setattr(wp.os, "fchown", lambda fd, uid, gid: changed.append((fd, uid, gid)))
+    # The worker's service account, as the user database would return it.
+    account = SimpleNamespace(pw_uid=1001, pw_gid=1001)
+    monkeypatch.setattr(wp, "pwd", SimpleNamespace(getpwnam=lambda name: account))
+    return changed
+
+
+def _docker(
+    monkeypatch, *, inspect="", top="PID\n4242\n4343\n", states=None, info="/var/lib/docker"
+):
+    calls = []
+    states = states or {}
+
+    def run(cmd, **kwargs):
+        calls.append(cmd)
+        if cmd[:2] == ["docker", "inspect"]:
+            return SimpleNamespace(returncode=0, stdout=inspect, stderr="")
+        if cmd[:2] == ["docker", "top"]:
+            return SimpleNamespace(returncode=0, stdout=top, stderr="")
+        if cmd[:2] == ["docker", "info"]:
+            return SimpleNamespace(returncode=0, stdout=info, stderr="")
+        if "--get-state" in cmd:
+            pid = int(cmd[-1])
+            state = states.get(pid)
+            return SimpleNamespace(returncode=0 if state else 1, stdout=state or "", stderr="")
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(wp.subprocess, "run", run)
+    return calls
+
+
+def test_cuda_checkpoint_runs_only_a_root_owned_binary(resume_conf, monkeypatch):
+    _docker(monkeypatch, inspect="true 4242 true")
+    reply = wp.handle(_req("cuda_checkpoint", container="xcl-a", action="state"), resume_conf)
+    assert not reply["ok"] and "root-owned" in reply["error"]  # the test's file is not root's
+
+
+def test_cuda_checkpoint_acts_on_the_one_cuda_process_it_finds_itself(resume_conf, monkeypatch):
+    _as_root_owned(monkeypatch)
+    calls = _docker(monkeypatch, inspect="true 4242 true", states={4343: "running"})
+    reply = wp.handle(_req("cuda_checkpoint", container="xcl-a", action="state"), resume_conf)
+    assert reply["ok"] and reply["pids"] == [{"pid": 4343, "state": "running"}]
+    reply = wp.handle(_req("cuda_checkpoint", container="xcl-a", action="lock"), resume_conf)
+    assert reply["ok"] and calls[-1][1:] == ["--action", "lock", "--pid", "4343"]
+
+
+@pytest.mark.parametrize(
+    "args,why",
+    [
+        ({"container": "xcl-a", "action": "kill"}, "invalid cuda action"),
+        ({"container": "xcl-a; rm -rf /", "action": "state"}, "invalid container"),
+    ],
+)
+def test_cuda_checkpoint_requests_are_validated(resume_conf, monkeypatch, args, why):
+    _as_root_owned(monkeypatch)
+    _docker(monkeypatch, inspect="true 4242 true")
+    reply = wp.handle(_req("cuda_checkpoint", **args), resume_conf)
+    assert reply["refused"] and why in reply["error"]
+
+
+def test_cuda_checkpoint_refuses_unmanaged_containers_and_many_cuda_processes(
+    resume_conf, monkeypatch
+):
+    _as_root_owned(monkeypatch)
+    _docker(monkeypatch, inspect="true 4242 false")
+    reply = wp.handle(_req("cuda_checkpoint", container="xcl-a", action="state"), resume_conf)
+    assert reply["refused"] and "not a running xcelsior job container" in reply["error"]
+    _docker(monkeypatch, inspect="true 4242 true", states={4242: "running", 4343: "running"})
+    reply = wp.handle(_req("cuda_checkpoint", container="xcl-a", action="checkpoint"), resume_conf)
+    assert reply["refused"] and "exactly one" in reply["error"]
+
+
+def test_resume_own_hands_over_only_root_files_with_one_link(resume_conf, monkeypatch, tmp_path):
+    changed = _as_root_owned(monkeypatch)
+    attempt = tmp_path / "resume" / "job1" / RESUME_ATTEMPT
+    (attempt / "dump" / "resume").mkdir(parents=True)
+    (attempt / "dump" / "resume" / "pages-1.img").write_bytes(b"x")
+    outside = tmp_path / "outside"
+    outside.write_text("someone else's")
+    os.link(outside, attempt / "dump" / "linked")  # a hard link the worker made
+    os.symlink(outside, attempt / "dump" / "symlinked")
+    reply = wp.handle(_req("resume_own", job_id="job1", attempt_id=RESUME_ATTEMPT), resume_conf)
+    assert reply["ok"] and reply["owned"] == 3  # pages-1.img, resume/, dump/
+    assert {(uid, gid) for _fd, uid, gid in changed} == {(1001, 1001)}
+
+
+def test_resume_own_refuses_a_link_anywhere_in_the_path(resume_conf, tmp_path):
+    (tmp_path / "elsewhere" / RESUME_ATTEMPT).mkdir(parents=True)
+    (tmp_path / "resume").mkdir()
+    os.symlink(tmp_path / "elsewhere", tmp_path / "resume" / "job1")
+    reply = wp.handle(_req("resume_own", job_id="job1", attempt_id=RESUME_ATTEMPT), resume_conf)
+    assert reply["refused"] and "not a plain directory" in reply["error"]
+    reply = wp.handle(_req("resume_own", job_id="../x", attempt_id=RESUME_ATTEMPT), resume_conf)
+    assert reply["refused"]
+
+
+def _staged(tmp_path):
+    image = tmp_path / "resume" / "job1" / RESUME_ATTEMPT / "staging" / "image"
+    image.mkdir(parents=True)
+    (image / "pages-1.img").write_bytes(b"pages")
+    (image / "inventory.img").write_bytes(b"inv")
+    return image
+
+
+def test_resume_install_copies_the_image_into_the_fresh_containers_checkpoints(
+    resume_conf, monkeypatch, tmp_path
+):
+    _staged(tmp_path)
+    cid = "a" * 64
+    owners = []
+    monkeypatch.setattr(wp.os, "fchown", lambda fd, uid, gid: owners.append((uid, gid)))
+    _docker(
+        monkeypatch,
+        inspect=f"{cid} created true {RESUME_ATTEMPT}",
+        info=str(tmp_path / "docker"),
+    )
+    reply = wp.handle(
+        _req(
+            "resume_install",
+            container="xcl-a",
+            job_id="job1",
+            attempt_id=RESUME_ATTEMPT,
+            name="resume",
+        ),
+        resume_conf,
+    )
+    assert reply["ok"] and reply["installed"] == 2
+    dst = tmp_path / "docker" / "containers" / cid / "checkpoints" / "resume"
+    assert (dst / "pages-1.img").read_bytes() == b"pages"
+    assert stat.S_IMODE((dst / "pages-1.img").stat().st_mode) == 0o600
+    assert owners == [(0, 0), (0, 0)]
+
+
+@pytest.mark.parametrize(
+    "inspect",
+    [
+        f"{'a' * 64} running true {RESUME_ATTEMPT}",  # already started
+        f"{'a' * 64} created false {RESUME_ATTEMPT}",  # not ours
+        f"{'a' * 64} created true another-attempt",  # another attempt's
+        f"../../etc created true {RESUME_ATTEMPT}",  # not a container id
+    ],
+)
+def test_resume_install_only_fills_a_created_container_of_that_attempt(
+    resume_conf, monkeypatch, tmp_path, inspect
+):
+    _staged(tmp_path)
+    _docker(monkeypatch, inspect=inspect, info=str(tmp_path / "docker"))
+    reply = wp.handle(
+        _req(
+            "resume_install",
+            container="xcl-a",
+            job_id="job1",
+            attempt_id=RESUME_ATTEMPT,
+            name="resume",
+        ),
+        resume_conf,
+    )
+    assert reply["refused"] and not (tmp_path / "docker").exists()
+
+
+def test_resume_install_refuses_a_link_in_the_image(resume_conf, monkeypatch, tmp_path):
+    image = _staged(tmp_path)
+    os.symlink("/etc/shadow", image / "core-1.img")
+    monkeypatch.setattr(wp.os, "fchown", lambda fd, uid, gid: None)
+    _docker(
+        monkeypatch,
+        inspect=f"{'a' * 64} created true {RESUME_ATTEMPT}",
+        info=str(tmp_path / "docker"),
+    )
+    reply = wp.handle(
+        _req(
+            "resume_install",
+            container="xcl-a",
+            job_id="job1",
+            attempt_id=RESUME_ATTEMPT,
+            name="resume",
+        ),
+        resume_conf,
+    )
+    assert reply["refused"] and "unexpected entry" in reply["error"]

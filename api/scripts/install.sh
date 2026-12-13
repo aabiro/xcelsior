@@ -606,6 +606,12 @@ EOF
     cat > "$unit_tmp" <<EOF
 [Unit]
 Description=Xcelsior worker privileged helper socket
+# Serves the worker while the host shuts down too: with default dependencies a
+# stop job is queued for this socket at shutdown and systemd closes every new
+# connection, so Automatic Resume could not save a job on the way down.
+DefaultDependencies=no
+After=sysinit.target
+Before=sockets.target
 
 [Socket]
 ListenStream=/run/xcelsior-privd.sock
@@ -622,6 +628,10 @@ EOF
     cat > "$unit_tmp" <<EOF
 [Unit]
 Description=Xcelsior worker privileged helper (one request)
+# Startable during shutdown (see xcelsior-privd.socket): a default-dependency
+# instance conflicts with shutdown.target and its start is refused.
+DefaultDependencies=no
+After=sysinit.target
 
 [Service]
 Type=simple
@@ -1197,6 +1207,9 @@ WorkingDirectory=$INSTALL_DIR
 ExecStart=$VENV_PYTHON $AGENT_PATH
 Restart=always
 RestartSec=10
+# Automatic Resume saves protected jobs when the host shuts down; the agent
+# gives that 240 s (XCELSIOR_RESUME_PAUSE_BUDGET_SEC), inside this.
+TimeoutStopSec=300
 StandardOutput=journal
 StandardError=journal
 NoNewPrivileges=true

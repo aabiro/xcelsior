@@ -251,7 +251,12 @@ PREFER_GVISOR = os.environ.get("XCELSIOR_PREFER_GVISOR", "true").lower() in ("1"
 #: 2.5.6: a checkpoint record counts only when it succeeded, names one safe
 #: path segment, and has a creation time. A name alone, a slash, or ".." is
 #: not a checkpoint (criu_hosts.py).
-VERSION = "2.5.6"
+#: 2.5.7: Automatic Resume, Phase 1, off unless the host owner sets
+#: XCELSIOR_AUTOMATIC_RESUME=1 and the control plane issues checkpoint keys. A
+#: protected job is saved to local disk when the host reboots or powers off and
+#: continues in a fresh container on the same GPU when the agent starts again
+#: (criu_hosts.py, worker_privileged.py, mining_response.py).
+VERSION = "2.5.7"
 _HOST_SSH_USER_RE = re.compile(r"\A[A-Za-z0-9_.-]{1,64}\Z")
 
 
@@ -2803,6 +2808,10 @@ def report_job_status(
         runtime_metadata["error_message"] = error_message[:500]
     if resume_from:
         runtime_metadata.update(resume_from=resume_from, resumable=bool(resume_from.get("success")))
+    if status == "running":
+        automatic_resume = _resume_metadata(v2_auth)
+        if automatic_resume:
+            runtime_metadata["automatic_resume"] = automatic_resume
 
     try:
         outcome = _v2_on_job_status(
@@ -2861,6 +2870,9 @@ WORKER_SESSION_ID = uuid.uuid4().hex
 
 _v2_enabled = False
 _protocol_negotiated = False
+#: Every feature the control plane offered at the last negotiation; optional
+#: ones (Automatic Resume's checkpoint keys) are used only when listed.
+_v2_features: frozenset[str] = frozenset()
 # job_id -> v2 authority dict while an attempt runs on this host:
 # {lease_id, job_id, attempt_id, host_id, fencing_token,
 #  worker_session_id, renewal_ttl_sec, stop: threading.Event}
@@ -2871,9 +2883,10 @@ _v2_delivery_context = threading.local()
 
 def negotiate_protocol_v2() -> bool:
     """Require the complete native execution contract; never downgrade."""
-    global _v2_enabled, _protocol_negotiated
+    global _v2_enabled, _protocol_negotiated, _v2_features
     _v2_enabled = False
     _protocol_negotiated = False
+    _v2_features = frozenset()
     try:
         resp = _api_request(
             "get",
@@ -2900,6 +2913,7 @@ def negotiate_protocol_v2() -> bool:
         ):
             _v2_enabled = True
             _protocol_negotiated = True
+            _v2_features = frozenset(body["features"])
             log.info("Native execution protocol confirmed")
         else:
             log.warning(
@@ -3596,6 +3610,11 @@ def _v2_journal_save() -> bool:
                     else {}
                 ),
                 "pending_runtime_reports": dict(a.get("pending_runtime_reports") or {}),
+                **(
+                    {"automatic_resume": _resume_record(a["automatic_resume"])}
+                    if _resume_record(a.get("automatic_resume"))
+                    else {}
+                ),
                 # The shared-GPU lease it holds, so a restart adopts it as it was.
                 **(
                     {"gpu_share": dict(a["gpu_share"])}
@@ -3768,6 +3787,9 @@ def _v2_auth_from_record(rec: dict, journal_mtime: float) -> dict:
         auth["pending_start_failure"] = rec["pending_start_failure"]
     if type(rec.get("container_started")) is bool:
         auth["container_started"] = rec["container_started"]
+    resume = _resume_record(rec.get("automatic_resume"))
+    if resume:
+        auth["automatic_resume"] = resume
     metadata = rec.get("running_report_metadata")
     if isinstance(metadata, dict):
         auth["running_report_metadata"] = {
@@ -4170,159 +4192,168 @@ def v2_adopt_attempts() -> int:
                     continue
                 auth = current
             _v2_attempts[job_id] = auth
-        if auth.get("pending_start_failure"):
-            # No container was launched. Retry the journaled failure directly;
-            # neither Docker discovery nor a renewed execution grant is needed.
-            _v2_abort_claimed_start(auth, auth["pending_start_failure"])
-            continue
-        state, exit_code, label = _v2_container_state(job_id, auth["container_name"])
-        if (
-            auth.get("container_started") is False
-            and state in ("missing", "unknown")
-            and not auth.get("pending_terminal_report")
-            and not isinstance(auth.get("pending_command"), dict)
-        ):
-            # The previous process died during setup (typically an image
-            # pull): the journal proves `docker run` was never reached, so the
-            # name cannot exist. A terminal report would fail the user's
-            # launch for an agent restart. Instead stop renewing and release
-            # local resources; the server expires the lease (ttl + 30 s after
-            # the last renewal) and requeues the job with a new attempt.
-            log.warning(
-                "adoption: attempt %s for job %s never started a container; "
-                "leaving its lease to expire so the job is requeued",
+        if _resume_take_over(job_id, auth):
+            continue  # a paused job: restored (or started cold), then adopted
+        if _v2_adopt_one(job_id, auth):
+            adopted += 1
+    _v2_retry_resource_cleanup()
+    _v2_retry_fence_kills()
+    _v2_journal_save()
+    return adopted
+
+
+def _v2_adopt_one(job_id: str, auth: dict) -> bool:
+    """Settle one journaled attempt at restart. True when its running container
+    was adopted (renewal loop and exit monitor started)."""
+    adopted = False
+    if auth.get("pending_start_failure"):
+        # No container was launched. Retry the journaled failure directly;
+        # neither Docker discovery nor a renewed execution grant is needed.
+        _v2_abort_claimed_start(auth, auth["pending_start_failure"])
+        return False
+    state, exit_code, label = _v2_container_state(job_id, auth["container_name"])
+    if (
+        auth.get("container_started") is False
+        and state in ("missing", "unknown")
+        and not auth.get("pending_terminal_report")
+        and not isinstance(auth.get("pending_command"), dict)
+    ):
+        # The previous process died during setup (typically an image
+        # pull): the journal proves `docker run` was never reached, so the
+        # name cannot exist. A terminal report would fail the user's
+        # launch for an agent restart. Instead stop renewing and release
+        # local resources; the server expires the lease (ttl + 30 s after
+        # the last renewal) and requeues the job with a new attempt.
+        log.warning(
+            "adoption: attempt %s for job %s never started a container; "
+            "leaving its lease to expire so the job is requeued",
+            auth["attempt_id"][:8],
+            job_id,
+        )
+        _v2_forget_attempt(job_id, auth)
+        return False
+    if state == "unknown":
+        # A Docker timeout/daemon error is not evidence of workload loss.
+        # Seek exact lease authority within the existing bounded grace;
+        # the exit monitor will retry inspection after renewal succeeds.
+        with _v2_attempts_lock:
+            _v2_attempts[job_id] = auth
+        threading.Thread(
+            target=_v2_pending_adoption_loop,
+            args=(auth,),
+            name=f"v2-adopt-{job_id[:8]}",
+            daemon=True,
+        ).start()
+        return False
+    if state != "missing" and label != auth["attempt_id"]:
+        log.warning(
+            "adoption: container for job %s belongs to attempt %s "
+            "(journal has %s) — dropping record",
+            job_id,
+            label[:8],
+            auth["attempt_id"][:8],
+        )
+        _v2_forget_attempt(job_id, auth)
+        return False
+    if state == "running":
+        code, _body = _v2_renew(auth)
+        if code == 409:
+            _v2_forget_attempt(job_id, auth)
+            _v2_stop_container(
+                job_id,
+                "adoption renewal rejected",
+                auth["container_name"],
+                auth["attempt_id"],
+            )
+            return False
+        with _v2_attempts_lock:
+            _v2_attempts[job_id] = auth
+        ready = code == 200 and _v2_restore_resource_lock(auth)
+        _v2_track_adopted(auth, confirmed=ready)
+        if ready:
+            threading.Thread(
+                target=_v2_renewal_loop,
+                args=(auth,),
+                name=f"v2-renew-{job_id[:8]}",
+                daemon=True,
+            ).start()
+            _v2_start_exit_monitor(auth)
+            adopted = True
+            log.info(
+                "adopted running attempt %s for job %s (fence=%s)",
                 auth["attempt_id"][:8],
                 job_id,
+                auth["fencing_token"],
             )
-            _v2_forget_attempt(job_id, auth)
-            continue
-        if state == "unknown":
-            # A Docker timeout/daemon error is not evidence of workload loss.
-            # Seek exact lease authority within the existing bounded grace;
-            # the exit monitor will retry inspection after renewal succeeds.
-            with _v2_attempts_lock:
-                _v2_attempts[job_id] = auth
+        else:
+            # Transport/server uncertainty is not confirmation. Keep the
+            # labeled container only for one bounded lease window while a
+            # dedicated retry loop seeks exact authority.
             threading.Thread(
                 target=_v2_pending_adoption_loop,
                 args=(auth,),
                 name=f"v2-adopt-{job_id[:8]}",
                 daemon=True,
             ).start()
-            continue
-        if state != "missing" and label != auth["attempt_id"]:
-            log.warning(
-                "adoption: container for job %s belongs to attempt %s "
-                "(journal has %s) — dropping record",
-                job_id,
-                label[:8],
-                auth["attempt_id"][:8],
-            )
-            _v2_forget_attempt(job_id, auth)
-            continue
-        if state == "running":
-            code, _body = _v2_renew(auth)
-            if code == 409:
-                _v2_forget_attempt(job_id, auth)
-                _v2_stop_container(
-                    job_id,
-                    "adoption renewal rejected",
-                    auth["container_name"],
-                    auth["attempt_id"],
-                )
-                continue
+    elif state == "exited":
+        with _v2_attempts_lock:
+            _v2_attempts[job_id] = auth
+        pending = auth.get("pending_command")
+        terminal = auth.get("pending_terminal_report") or {}
+        outcome = (
+            str(pending.get("terminal_status"))
+            if isinstance(pending, dict) and pending.get("terminal_status")
+            else terminal.get("status") or _V2_STATUS_MAP[_v2_exit_status(auth, exit_code)]
+        )
+        report_outcome = v2_report_attempt_status(
+            auth,
+            outcome,
+            terminal.get("failure_code") or (None if outcome != "failed" else "container_exited"),
+            {"exit_code": exit_code} if exit_code >= 0 else None,
+        )
+        if report_outcome == "ok" and isinstance(pending, dict):
+            command_id = str(pending.get("command_id") or "")
+            result = pending.get("result")
+            if command_id and isinstance(result, dict):
+                _v2_record_and_ack(command_id, result)
+        if report_outcome == "error":
+            # Retain the terminal intent so the next redelivery/restart
+            # retries the fenced report instead of misclassifying a
+            # deliberately stopped container as a successful workload.
             with _v2_attempts_lock:
                 _v2_attempts[job_id] = auth
-            ready = code == 200 and _v2_restore_resource_lock(auth)
-            _v2_track_adopted(auth, confirmed=ready)
-            if ready:
-                threading.Thread(
-                    target=_v2_renewal_loop,
-                    args=(auth,),
-                    name=f"v2-renew-{job_id[:8]}",
-                    daemon=True,
-                ).start()
-                _v2_start_exit_monitor(auth)
-                adopted += 1
-                log.info(
-                    "adopted running attempt %s for job %s (fence=%s)",
-                    auth["attempt_id"][:8],
-                    job_id,
-                    auth["fencing_token"],
-                )
-            else:
-                # Transport/server uncertainty is not confirmation. Keep the
-                # labeled container only for one bounded lease window while a
-                # dedicated retry loop seeks exact authority.
-                threading.Thread(
-                    target=_v2_pending_adoption_loop,
-                    args=(auth,),
-                    name=f"v2-adopt-{job_id[:8]}",
-                    daemon=True,
-                ).start()
-        elif state == "exited":
-            with _v2_attempts_lock:
-                _v2_attempts[job_id] = auth
-            pending = auth.get("pending_command")
-            terminal = auth.get("pending_terminal_report") or {}
-            outcome = (
-                str(pending.get("terminal_status"))
-                if isinstance(pending, dict) and pending.get("terminal_status")
-                else terminal.get("status") or _V2_STATUS_MAP[_v2_exit_status(auth, exit_code)]
-            )
-            report_outcome = v2_report_attempt_status(
-                auth,
-                outcome,
-                terminal.get("failure_code")
-                or (None if outcome != "failed" else "container_exited"),
-                {"exit_code": exit_code} if exit_code >= 0 else None,
-            )
-            if report_outcome == "ok" and isinstance(pending, dict):
-                command_id = str(pending.get("command_id") or "")
-                result = pending.get("result")
-                if command_id and isinstance(result, dict):
-                    _v2_record_and_ack(command_id, result)
-            if report_outcome == "error":
-                # Retain the terminal intent so the next redelivery/restart
-                # retries the fenced report instead of misclassifying a
-                # deliberately stopped container as a successful workload.
-                with _v2_attempts_lock:
-                    _v2_attempts[job_id] = auth
-                _v2_start_exit_monitor(auth)
-            else:
-                _v2_forget_attempt(job_id, auth)
-                _v2_cleanup_exited(auth)
-            log.info(
-                "adoption: job %s container exited (%d) — reported %s",
-                job_id,
-                exit_code,
-                outcome,
-            )
+            _v2_start_exit_monitor(auth)
         else:
-            terminal = auth.get("pending_terminal_report") or {}
-            report_outcome = v2_report_attempt_status(
-                auth,
-                terminal.get("status") or "failed",
-                terminal.get("failure_code") if terminal else "container_missing",
-                {
-                    "note": "agent restarted; container not found",
-                    **(
-                        {"exit_code": terminal["exit_code"]}
-                        if type(terminal.get("exit_code")) is int
-                        and 0 <= terminal["exit_code"] < 2**31
-                        else {}
-                    ),
-                },
-            )
-            if report_outcome == "error":
-                with _v2_attempts_lock:
-                    _v2_attempts[job_id] = auth
-                if terminal:
-                    _v2_start_exit_monitor(auth)
-            else:
-                _v2_forget_attempt(job_id, auth)
-    _v2_retry_resource_cleanup()
-    _v2_retry_fence_kills()
-    _v2_journal_save()
+            _v2_forget_attempt(job_id, auth)
+            _v2_cleanup_exited(auth)
+        log.info(
+            "adoption: job %s container exited (%d) — reported %s",
+            job_id,
+            exit_code,
+            outcome,
+        )
+    else:
+        terminal = auth.get("pending_terminal_report") or {}
+        report_outcome = v2_report_attempt_status(
+            auth,
+            terminal.get("status") or "failed",
+            terminal.get("failure_code") if terminal else "container_missing",
+            {
+                "note": "agent restarted; container not found",
+                **(
+                    {"exit_code": terminal["exit_code"]}
+                    if type(terminal.get("exit_code")) is int and 0 <= terminal["exit_code"] < 2**31
+                    else {}
+                ),
+            },
+        )
+        if report_outcome == "error":
+            with _v2_attempts_lock:
+                _v2_attempts[job_id] = auth
+            if terminal:
+                _v2_start_exit_monitor(auth)
+        else:
+            _v2_forget_attempt(job_id, auth)
     return adopted
 
 
@@ -6499,6 +6530,9 @@ def _v2_report_running(auth: dict, **metadata) -> bool:
             if _v2_attempts.get(job_id) is auth:
                 auth["running_report_pending"] = False
                 auth.pop("running_report_metadata", None)
+                if isinstance(auth.get("automatic_resume"), dict):
+                    # Only a job the renter sees running is ever paused.
+                    auth["automatic_resume"]["live"] = True
                 _v2_journal_save()
     return confirmed
 
@@ -7244,6 +7278,26 @@ def run_job(job):
             model_cache_volume=model_cache_volume,
         )
         docker_args = _gpu_request_via_cdi(docker_args, authority.get("gpu_device_uuids"))
+        # Automatic Resume: a protected job's network lives in a holder container
+        # (criu_hosts.split_launch_for_holder), so the job can be restored later.
+        resume_holder_args = None
+        unprotected_args = docker_args
+        if _resume_offered():
+            resume_reason, docker_args, resume_holder_args = _resume_launch_plan(
+                docker_args,
+                image=image,
+                command=effective_command,
+                container_name=container_name,
+                interactive=bool(is_interactive),
+                num_gpus=int(num_gpus or 0),
+            )
+            with _v2_attempts_lock:
+                authority["automatic_resume"] = {
+                    "protected": resume_reason == "protected",
+                    "reason": resume_reason,
+                    "state": "running",
+                    "pause_windows": [],
+                }
 
         # 4. Start container — remove stale container with same name (e.g. requeue)
         current_stage = "starting container"
@@ -7288,6 +7342,26 @@ def run_job(job):
             )
             return
         _remove_container(container_name)
+        if resume_holder_args:
+            try:
+                holder = subprocess.run(
+                    resume_holder_args,
+                    capture_output=True,
+                    text=True,
+                    timeout=CONTAINER_START_TIMEOUT,
+                )
+                holder_error = "" if holder.returncode == 0 else (holder.stderr or "").strip()
+            except (OSError, subprocess.SubprocessError) as exc:
+                holder_error = str(exc)
+            if holder_error:
+                # The job starts exactly as it would without Automatic Resume.
+                log.warning(
+                    "automatic resume: holder for %s failed: %s", container_name, holder_error[:300]
+                )
+                _remove_resume_companions(container_name)
+                docker_args = unprotected_args
+                with _v2_attempts_lock:
+                    authority["automatic_resume"].update(protected=False, reason="no_holder")
         log.info("Starting container %s", container_name)
         _push_log_lines(
             job_id,
@@ -7315,6 +7389,8 @@ def run_job(job):
         if start.returncode != 0:
             err = f"Container start failed: {start.stderr.strip()}"
             log.error("%s", err)
+            if resume_holder_args:
+                _remove_resume_companions(container_name)
             _push_log_lines(
                 job_id,
                 [
@@ -7912,6 +7988,537 @@ def _v2_exit_status(auth: dict, exit_code: int) -> str:
     return "completed" if exit_code == 0 else "failed"
 
 
+# ── Automatic Resume, Phase 1 (criu_hosts.py has the engine) ──────────
+# When this host reboots or powers off, a protected job is saved to local disk
+# and its container stopped; when the agent starts again the job continues in
+# a fresh container on the same GPU. The attempt stays `running` throughout,
+# and its pause windows are reported so they are not billed. Off unless the
+# host owner sets XCELSIOR_AUTOMATIC_RESUME=1 and the control plane issues
+# checkpoint keys. A restore that fails starts the job again from the
+# beginning, as Docker's restart policy would have on boot.
+
+_RESUME_FEATURE = "attempts.checkpoint_key"
+_RESUME_STATES = ("running", "paused", "resumed", "restore_failed")
+_RESUME_MAX_WINDOWS = 50
+#: How long shutdown waits for pauses. Inside the unit's TimeoutStopSec, so
+#: systemd never kills the agent while Docker is still writing an image.
+_RESUME_PAUSE_BUDGET_SEC = int(os.environ.get("XCELSIOR_RESUME_PAUSE_BUDGET_SEC", "240"))
+_RESUME_SWEEP_INTERVAL_SEC = 600
+
+
+def _resume_offered() -> bool:
+    """The host owner turned it on and the control plane issues checkpoint keys."""
+    import criu_hosts
+
+    return criu_hosts.automatic_resume_enabled() and _RESUME_FEATURE in _v2_features
+
+
+def _resume_record(raw) -> dict | None:
+    """A journaled ``automatic_resume`` record, or None when it is not one."""
+    if not isinstance(raw, dict) or raw.get("state") not in _RESUME_STATES:
+        return None
+    windows = []
+    for window in raw.get("pause_windows") or []:
+        if (
+            isinstance(window, (list, tuple))
+            and len(window) == 2
+            and type(window[0]) in (int, float)
+            and (window[1] is None or type(window[1]) in (int, float))
+        ):
+            windows.append([float(window[0]), None if window[1] is None else float(window[1])])
+    return {
+        "protected": raw.get("protected") is True,
+        "reason": str(raw.get("reason") or "off"),
+        "state": str(raw["state"]),
+        "pause_windows": windows[-_RESUME_MAX_WINDOWS:],
+        **({"live": True} if raw.get("live") is True else {}),
+        **({"cold_start": True} if raw.get("cold_start") is True else {}),
+    }
+
+
+def _resume_metadata(auth: dict) -> dict | None:
+    """The renter-visible ``automatic_resume`` runtime metadata for this attempt."""
+    record = auth.get("automatic_resume")
+    # Not gated on the host flag: a job paused before the flag went off still
+    # reports its pause windows, which billing subtracts.
+    if not isinstance(record, dict) or _RESUME_FEATURE not in _v2_features:
+        return None
+    return {
+        "attempt_id": auth["attempt_id"],
+        "protected": bool(record.get("protected")),
+        "reason": str(record.get("reason") or "off"),
+        "state": str(record.get("state") or "running"),
+        "pause_windows": [list(w) for w in record.get("pause_windows") or []][
+            -_RESUME_MAX_WINDOWS:
+        ],
+    }
+
+
+def _resume_update(auth: dict, **changes) -> None:
+    """Change this attempt's record and journal it."""
+    with _v2_attempts_lock:
+        record = auth.setdefault(
+            "automatic_resume",
+            {"protected": False, "reason": "off", "state": "running", "pause_windows": []},
+        )
+        record.update(changes)
+        record["pause_windows"] = list(record.get("pause_windows") or [])[-_RESUME_MAX_WINDOWS:]
+        if _v2_attempts.get(auth["job_id"]) is auth:
+            _v2_journal_save()
+
+
+def _resume_failure_reason(auth: dict, default: str) -> str:
+    """The reason already recorded for a failure, else ``default``."""
+    reason = str((auth.get("automatic_resume") or {}).get("reason") or "")
+    return reason if reason and reason != "protected" else default
+
+
+def _resume_report(auth: dict) -> bool:
+    """Send the record now (a running-to-running report only merges metadata)."""
+    return report_job_status(auth["job_id"], "running", expected_v2_auth=auth)
+
+
+def _resume_ids(auth: dict) -> dict:
+    return {
+        "host_id": HOST_ID,
+        "job_id": auth["job_id"],
+        "attempt_id": auth["attempt_id"],
+        "fencing_token": auth["fencing_token"],
+    }
+
+
+def _resume_key(auth: dict) -> bytes | None:
+    """This attempt's checkpoint key from the control plane. Never logged or stored."""
+    import base64
+    import binascii
+
+    code, body = _v2_post("/agent/v2/attempts/checkpoint-key", _resume_ids(auth))
+    if code != 200 or not isinstance(body, dict):
+        log.warning(
+            "automatic resume: no checkpoint key for job %s (HTTP %s)", auth["job_id"], code
+        )
+        return None
+    try:
+        key = base64.b64decode(str(body.get("key") or ""), validate=True)
+    except (binascii.Error, ValueError):
+        return None
+    return key if len(key) == 32 else None
+
+
+def _resume_erase_key(ids: dict, reason: str, blob_sha256: str | None = None) -> None:
+    """Tell the control plane the saved image is gone, so it deletes the key too."""
+    code, _ = _v2_post(
+        "/agent/v2/attempts/checkpoint-key/erase",
+        {**ids, "reason": reason, **({"blob_sha256": blob_sha256} if blob_sha256 else {})},
+    )
+    if code != 200:
+        log.warning(
+            "automatic resume: key erase for job %s not confirmed (HTTP %s)", ids["job_id"], code
+        )
+
+
+def _resume_privd(op: str, **args) -> dict:
+    try:
+        return worker_privileged.call(op, **args) or {"ok": False}
+    except (OSError, ValueError) as exc:
+        return {"ok": False, "error": f"helper unavailable: {exc}"}
+
+
+def _resume_launch_plan(
+    docker_args: list[str],
+    *,
+    image: str,
+    command,
+    container_name: str,
+    interactive: bool,
+    num_gpus: int,
+) -> tuple[str, list[str], list[str] | None]:
+    """Why this launch is or is not protected, its job argv, and the holder's argv."""
+    import criu_hosts
+
+    try:
+        probe = criu_hosts.probe_checkpoint_stack()
+    except Exception as exc:  # a probe that breaks must never block a launch
+        log.warning("automatic resume: checkpoint probe failed: %s", exc)
+        probe = {}
+    reason = criu_hosts.resume_launch_reason(
+        enabled=True,
+        probe=probe,
+        interactive=interactive,
+        num_gpus=num_gpus,
+        docker_args=docker_args,
+    )
+    if reason != "protected":
+        return reason, docker_args, None
+    split = criu_hosts.split_launch_for_holder(
+        docker_args, image=image, command=command, container_name=container_name
+    )
+    if split is None:
+        return "launch_shape", docker_args, None
+    return "protected", split[0], split[1]
+
+
+def _remove_resume_companions(container_name: str) -> None:
+    """The holder, a parked source and the snapshot image that go with a job container."""
+    import criu_hosts
+
+    if not str(container_name).startswith("xcl-"):
+        return
+    with suppress(Exception):
+        subprocess.run(
+            [
+                "docker",
+                "rm",
+                "-f",
+                criu_hosts.holder_name(container_name),
+                criu_hosts.parked_name(container_name),
+            ],
+            capture_output=True,
+            timeout=30,
+        )
+    for argv in (
+        ["docker", "rmi", criu_hosts.snapshot_image(container_name)],
+        criu_hosts.prune_snapshots_command(container_name),
+    ):
+        with suppress(Exception):
+            subprocess.run(argv, capture_output=True, timeout=120)
+
+
+def _host_going_down() -> bool:
+    """True when this stop is part of a reboot or power-off, or Docker is stopping.
+
+    An ordinary agent restart (an upgrade) keeps its containers running and
+    adopts them, so nothing is paused then.
+    """
+    try:
+        state = subprocess.run(
+            ["systemctl", "is-system-running"], capture_output=True, text=True, timeout=5
+        ).stdout.strip()
+        if state == "stopping":
+            return True
+        jobs = subprocess.run(
+            ["systemctl", "list-jobs", "--no-legend", "--plain", "docker.service"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return any(
+        len(parts) >= 3 and parts[1] == "docker.service" and parts[2] == "stop"
+        for parts in (line.split() for line in jobs.splitlines())
+    )
+
+
+def _resume_may_pause(auth: dict) -> bool:
+    record = auth.get("automatic_resume") or {}
+    return bool(
+        record.get("protected")
+        and record.get("live")
+        and record.get("state") in ("running", "resumed")
+        and not auth["stop"].is_set()
+        and not auth.get("_awaiting_adoption")
+        and not auth.get("pending_terminal_report")
+        and not isinstance(auth.get("pending_command"), dict)
+        and _v2_attempts.get(auth["job_id"]) is auth
+    )
+
+
+def _resume_pause_one(auth: dict) -> None:
+    """Save one protected job on the way down. Any refusal leaves it as it was.
+
+    The pause window is opened, journaled and reported before anything is
+    frozen. Billing charges a running attempt in slices and never gives money
+    back within one, so a pause it learned of only afterwards would leave the
+    charges above the meter, and provider settlement refuses that job. Reported
+    first, the paused total only ever grows. No report, no pause.
+    """
+    import criu_hosts
+
+    job_id = auth["job_id"]
+    auth["_resume_pausing"] = True
+    try:
+        # A fresh renewal first: the reboot has a whole lease window from here.
+        code, _ = _v2_renew(auth)
+        if code != 200:
+            log.warning("automatic resume: job %s not paused, lease renewal HTTP %s", job_id, code)
+            return
+        before = list((auth.get("automatic_resume") or {}).get("pause_windows") or [])
+        opened = time.time()
+        windows = [*before, [opened, None]]
+        _resume_update(auth, pause_windows=windows)
+        if not _resume_report(auth):
+            _resume_update(auth, pause_windows=before)
+            log.warning(
+                "automatic resume: job %s not paused, the pause could not be reported", job_id
+            )
+            return
+        key = _resume_key(auth)
+        result = criu_hosts.pause_job(
+            job_id=job_id,
+            attempt_id=auth["attempt_id"],
+            fencing_token=int(auth["fencing_token"]),
+            container_name=auth["container_name"],
+            key=key or b"",
+            privd=_resume_privd,
+        )
+        key = None
+        if result.get("ok"):
+            _resume_update(auth, state="paused", pause_windows=windows)
+            _v2_renew(auth)  # the lease now counts from the end of the pause
+            _resume_report(auth)
+            log.info(
+                "automatic resume: job %s saved (%d bytes, %.1f s)",
+                job_id,
+                int(result.get("image_bytes") or 0),
+                float(result.get("seconds") or 0.0),
+            )
+            return
+        # Not saved. Protection is off for this attempt from here on, and the
+        # renter is told why. A job the dump already stopped starts again cold,
+        # and stays paused until then; one still running is paused no longer.
+        if not result.get("stopped"):
+            windows[-1] = [opened, max(opened, time.time())]
+        _resume_update(
+            auth,
+            protected=False,
+            reason=str(result.get("reason") or "checkpoint_failed"),
+            pause_windows=windows,
+            **({"cold_start": True} if result.get("stopped") else {}),
+        )
+        _resume_report(auth)
+    except Exception:  # never let a pause crash shutdown
+        log.exception("automatic resume: pause of job %s failed", job_id)
+    finally:
+        if (auth.get("automatic_resume") or {}).get("state") != "paused":
+            auth.pop("_resume_pausing", None)
+
+
+def _resume_pause_on_shutdown() -> int:
+    """Pause every protected job when the host itself is going down. Returns how many."""
+    if not _v2_enabled or not _resume_offered():
+        return 0
+    with _v2_attempts_lock:
+        candidates = [a for a in _v2_attempts.values() if _resume_may_pause(a)]
+    if not candidates:
+        return 0
+    if not _host_going_down():
+        log.info(
+            "automatic resume: agent stopping but the host is not; %d protected jobs keep running",
+            len(candidates),
+        )
+        return 0
+    log.info("automatic resume: host going down, saving %d jobs", len(candidates))
+    threads = [
+        threading.Thread(
+            target=_resume_pause_one, args=(a,), name=f"resume-pause-{a['job_id'][:8]}", daemon=True
+        )
+        for a in candidates
+    ]
+    deadline = time.monotonic() + _RESUME_PAUSE_BUDGET_SEC
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(max(0.0, deadline - time.monotonic()))
+    return sum(1 for a in candidates if (a.get("automatic_resume") or {}).get("state") == "paused")
+
+
+def _resume_take_over(job_id: str, auth: dict) -> bool:
+    """At adoption: True when this attempt was paused here and a thread now owns it."""
+    import criu_hosts
+
+    record = auth.get("automatic_resume") or {}
+    windows = list(record.get("pause_windows") or [])
+    still_open = bool(windows) and windows[-1][1] is None
+    pending = criu_hosts.pending_resume(job_id, auth["attempt_id"])
+    if pending is None and not record.get("cold_start") and not still_open:
+        return False
+    state, _exit_code, label = _v2_container_state(job_id, auth["container_name"])
+    if state == "unknown" or (state != "missing" and label != auth["attempt_id"]):
+        return False
+    if state == "running":
+        if still_open:
+            # A pause that never finished (the agent was stopped during it):
+            # the job is running, so it is paused no longer, and CUDA must not
+            # stay locked. Today's adoption takes it from here.
+            criu_hosts.release_cuda(_resume_privd, auth["container_name"])
+            windows[-1] = [windows[-1][0], max(windows[-1][0], time.time())]
+            _resume_update(auth, pause_windows=windows, cold_start=False)
+            _resume_report(auth)
+        return False
+    if pending is None and state != "exited":
+        return False
+    _v2_track_adopted(auth, confirmed=False)
+    threading.Thread(
+        target=_resume_restore_attempt,
+        args=(auth, pending is not None),
+        name=f"resume-restore-{job_id[:8]}",
+        daemon=True,
+    ).start()
+    return True
+
+
+def _resume_restore_attempt(auth: dict, saved: bool) -> None:
+    """Bring one paused job back, or start it cold, then adopt it as usual."""
+    import criu_hosts
+
+    job_id = auth["job_id"]
+    name = auth["container_name"]
+    ids = _resume_ids(auth)
+    stop: threading.Event = auth["stop"]
+    while True:
+        if stop.is_set() or _shutdown.is_set():
+            return  # the next start finds the saved image where it is
+        code, _ = _v2_renew(auth)
+        if code == 200:
+            break
+        if code == 409 or time.time() >= _v2_local_deadline(auth):
+            # The attempt is over; its job may be running elsewhere now. Never
+            # start it here. Delete what was saved, then settle as usual.
+            log.warning("automatic resume: job %s lost its lease while paused", job_id)
+            gone = criu_hosts.discard_resume(
+                job_id, auth["attempt_id"], privd=_resume_privd, container_name=name
+            )
+            _resume_erase_key(ids, "attempt_lost", gone.get("blob_sha256"))
+            _v2_forget_attempt(job_id, auth)
+            _v2_stop_container(job_id, "lease lost while paused", name, auth["attempt_id"])
+            return
+        stop.wait(5)
+    now = time.time()
+    windows = list((auth.get("automatic_resume") or {}).get("pause_windows") or [])
+    if windows and windows[-1][1] is None:
+        windows[-1] = [windows[-1][0], now]
+    result: dict = {"ok": False, "reason": "restore_failed"}
+    if saved:
+        key = _resume_key(auth)
+        if key is None:
+            result = {"ok": False, "reason": "no_key", "error": "no checkpoint key"}
+        else:
+            result = criu_hosts.restore_job(
+                job_id=job_id,
+                attempt_id=auth["attempt_id"],
+                fencing_token=int(auth["fencing_token"]),
+                container_name=name,
+                key=key,
+                privd=_resume_privd,
+            )
+        key = None
+    if result.get("ok"):
+        if windows:
+            windows[-1] = [windows[-1][0], float(result.get("resumed_at") or now)]
+        _resume_update(auth, state="resumed", pause_windows=windows)
+        _resume_erase_key(ids, "restored")
+        log.info(
+            "automatic resume: job %s continued in a fresh container (%.1f s)",
+            job_id,
+            float(result.get("seconds") or 0.0),
+        )
+    else:
+        cold = criu_hosts.cold_restart(
+            job_id=job_id, attempt_id=auth["attempt_id"], container_name=name
+        )
+        gone = criu_hosts.discard_resume(
+            job_id, auth["attempt_id"], privd=_resume_privd, container_name=name
+        )
+        _resume_erase_key(ids, "restore_failed", gone.get("blob_sha256"))
+        reason = "no_key" if result.get("reason") == "no_key" else "restore_failed"
+        _resume_update(
+            auth,
+            protected=False,
+            # A pause that failed already reported why; keep that reason.
+            reason=reason if saved else _resume_failure_reason(auth, "checkpoint_failed"),
+            state="restore_failed",
+            pause_windows=windows,
+            cold_start=False,
+        )
+        log.warning(
+            "automatic resume: job %s could not continue (%s); %s",
+            job_id,
+            result.get("error") or result.get("reason"),
+            "started again from the beginning" if cold.get("ok") else "it could not start again",
+        )
+    auth.pop("_resume_pausing", None)
+    with _v2_attempts_lock:
+        still_ours = _v2_attempts.get(job_id) is auth and not stop.is_set()
+    if not still_ours:
+        # Stopped or superseded while it was coming back: it must not run on.
+        _v2_stop_container(job_id, "attempt ended during restore", name, auth["attempt_id"])
+        return
+    _resume_report(auth)
+    # Whatever the container is now, today's adoption settles it: a running
+    # container is renewed and watched, an exited one is reported.
+    _v2_adopt_one(job_id, auth)
+
+
+def _resume_sweep() -> None:
+    """Delete saved images, holders and snapshots no attempt on this host owns."""
+    import criu_hosts
+
+    with _v2_attempts_lock:
+        if not _v2_journal_loaded:
+            return
+        held = {(a["job_id"], a["attempt_id"]) for a in _v2_attempts.values()}
+        names = {str(a.get("container_name") or "") for a in _v2_attempts.values()}
+    root = criu_hosts.resume_root()
+    with suppress(OSError):
+        for job_dir in sorted(p for p in root.iterdir() if p.is_dir() and not p.is_symlink()):
+            for attempt_dir in sorted(
+                p for p in job_dir.iterdir() if p.is_dir() and not p.is_symlink()
+            ):
+                job_id, attempt_id = job_dir.name, attempt_dir.name
+                if (job_id, attempt_id) in held:
+                    continue
+                manifest = criu_hosts.pending_resume(job_id, attempt_id) or {}
+                gone = criu_hosts.discard_resume(job_id, attempt_id, privd=_resume_privd)
+                log.info("automatic resume: deleted the saved image of a finished attempt")
+                if type(manifest.get("fencing_token")) is int:
+                    _resume_erase_key(
+                        {
+                            "host_id": HOST_ID,
+                            "job_id": job_id,
+                            "attempt_id": attempt_id,
+                            "fencing_token": manifest["fencing_token"],
+                        },
+                        "attempt_ended",
+                        gone.get("blob_sha256"),
+                    )
+            with suppress(OSError):
+                job_dir.rmdir()
+    try:
+        listed = subprocess.run(
+            [
+                "docker",
+                "ps",
+                "-a",
+                "--filter",
+                f"label={criu_hosts.HOLDER_LABEL}",
+                "--format",
+                '{{.Names}}\t{{.Label "' + criu_hosts.HOLDER_LABEL + '"}}',
+            ],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return
+    for line in (listed.stdout or "").splitlines():
+        holder, _, job_container = line.partition("\t")
+        if not holder.startswith(criu_hosts.HOLDER_PREFIX) or job_container in names:
+            continue
+        if _v2_container_state("", job_container)[0] == "running":
+            continue
+        _remove_resume_companions(job_container)
+        log.info("automatic resume: removed the network holder of a finished job")
+
+
+def _resume_sweep_loop() -> None:
+    while not _shutdown.wait(_RESUME_SWEEP_INTERVAL_SEC):
+        try:
+            _resume_sweep()
+        except Exception as exc:
+            log.warning("automatic resume sweep failed: %s", exc)
+
+
 def _v2_drain_logs(auth: dict) -> None:
     """A terminal status reads as "the output is in", so deliver it first.
 
@@ -7939,6 +8546,12 @@ def _v2_monitor_container(auth: dict) -> None:
         with _v2_attempts_lock:
             if _v2_attempts.get(job_id) is not auth:
                 return
+        if auth.get("_resume_pausing"):
+            # Automatic Resume is stopping this container on purpose; its exit
+            # is not the job's.
+            if _shutdown.wait(1):
+                return
+            continue
         state, exit_code, label = _v2_container_state(job_id, auth["container_name"])
         health = auth.get("serverless_health")
         if (
@@ -7998,6 +8611,8 @@ def _v2_monitor_container(auth: dict) -> None:
                 with _v2_attempts_lock:
                     auth["running_report_pending"] = False
                     auth.pop("running_report_metadata", None)
+                    if isinstance(auth.get("automatic_resume"), dict):
+                        auth["automatic_resume"]["live"] = True
                     _v2_journal_save()
         elif state == "exited" and label == auth["attempt_id"] and not terminal:
             # Do not let a renewal's post-completion 409 erase the journal
@@ -9267,6 +9882,8 @@ def _remove_container(container_name):
                     log.info("Removed container %s by ID %s", container_name, cid)
     except Exception as e:
         log.warning("_remove_container(%s) error: %s", container_name, e)
+    # After the container, so its snapshot image is no longer in use.
+    _remove_resume_companions(container_name)
 
 
 # ── Telemetry Push Thread ─────────────────────────────────────────────
@@ -10132,8 +10749,17 @@ def heartbeat_loop(host_ip, compute_score=None):
 
 
 def graceful_shutdown():
-    """Checkpoint fenced workloads for restart without stopping their containers."""
+    """Checkpoint fenced workloads for restart without stopping their containers.
+
+    The one exception is Automatic Resume: when the host itself is going down,
+    a protected job is saved to disk and its container stopped, to continue
+    when this agent starts again.
+    """
     _shutdown.set()
+    try:
+        _resume_pause_on_shutdown()
+    except Exception:
+        log.exception("automatic resume: shutdown pause failed")
     with _v2_attempts_lock:
         # Saving first installs a journal this process has not read yet, so
         # the count below includes work it would otherwise not know about.
@@ -10659,6 +11285,14 @@ def main():
     )
     vol_cleanup_thread.start()
     threads.append(vol_cleanup_thread)
+
+    # Automatic Resume leftovers: saved images, holders and snapshots of
+    # attempts that ended. Idle (one docker ps) on a host that never used it.
+    resume_sweep_thread = threading.Thread(
+        target=_resume_sweep_loop, name="resume-sweep", daemon=True
+    )
+    resume_sweep_thread.start()
+    threads.append(resume_sweep_thread)
 
     # ── Step 8: Main polling loop ──
     log.info("Entering main polling loop...")

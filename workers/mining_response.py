@@ -568,7 +568,8 @@ class Responder:
                 "inspect",
                 "-f",
                 "{{.Id}}|{{.HostConfig.NanoCpus}}|{{.State.Paused}}|"
-                "{{range $k, $v := .NetworkSettings.Networks}}{{$k}}={{$v.IPAddress}} {{end}}",
+                "{{range $k, $v := .NetworkSettings.Networks}}{{$k}}={{$v.IPAddress}} {{end}}|"
+                "{{.HostConfig.NetworkMode}}",
                 cname,
             ],
             10,
@@ -578,6 +579,19 @@ class Responder:
         parts = (out or "").strip().split("|")
         if len(parts) < 4:
             return None
+        if len(parts) > 4 and parts[4].startswith("container:"):
+            # An Automatic Resume job uses its holder's network: the address,
+            # and so the network rungs, are the holder's (criu_hosts.py).
+            rc, out = self.docker(
+                [
+                    "inspect",
+                    "-f",
+                    "{{range $k, $v := .NetworkSettings.Networks}}{{$k}}={{$v.IPAddress}} {{end}}",
+                    parts[4].removeprefix("container:"),
+                ],
+                10,
+            )
+            parts[3] = (out or "").strip() if rc == 0 else ""
         nets = {}
         for item in parts[3].split():
             if "=" in item:
