@@ -95,6 +95,9 @@ EXCLUDED_FILES = (
     "billing/stripe_embed.md",
     # Submitted as written; JSON carries no comment syntax for the marker.
     "api/docs/compliance/scip_partner_loi.json",
+    # Generated: every test file's name and its seconds (tests/_shards.py),
+    # this guard's own file among them. JSON again, so no marker.
+    "tests/file_durations.json",
 )
 
 # Binary and lockfile extensions: scanning them yields noise, not signal.
