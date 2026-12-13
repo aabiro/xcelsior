@@ -42,11 +42,12 @@ const DESCRIPTIONS: Record<ToolName, string> = {
     "free. Counts use the placement snapshot and fresh worker observations; inventory changes continuously.",
 
   get_spot_prices:
-    "Get live interruptible (spot) hourly rates in CAD for each GPU model. Use when the workload " +
-    "can checkpoint and resume, which is most training and batch work — spot is materially " +
-    "cheaper than on-demand and is the right default there. Do not use for a workload that " +
-    "cannot tolerate preemption. Read-only and free; spot rates start from Xcelsior's published " +
-    "rate card and move with live supply and demand throughout the day.",
+    "Get live interruptible (spot) hourly rates in CAD for each GPU model, with the on-demand " +
+    "rate and the saving. Use when the workload can checkpoint and resume, which is most " +
+    "training and batch work — a spot rate is never above on-demand, so spot is worth offering " +
+    "there. Do not use for a workload that cannot tolerate preemption. Read-only and free; spot " +
+    "rates start from Xcelsior's published rate card and move with live supply and demand " +
+    "throughout the day.",
 
   get_pricing_reference:
     "Get Xcelsior's on-demand hourly rate table in CAD, by GPU model. Use when quoting a price " +
@@ -453,12 +454,13 @@ const DESCRIPTIONS: Record<ToolName, string> = {
   evaluate_placement_preference:
     "Check what a placement preference would actually get you, before committing to anything. " +
     "Takes a spec plus constraints — minimum uptime, minimum reputation tier, verified hosts " +
-    "only — and an optional cap on how much more you will pay to satisfy them. Returns the host " +
-    "it would pick and the premium over the cheapest eligible host, or a clear refusal naming " +
-    "the constraint that failed and the best value actually available, so the user can decide " +
-    "whether to relax it. Use whenever a user says they want reliable, verified, or high-uptime " +
-    "capacity: this answers whether that is possible right now and what it costs, rather than " +
-    "quietly placing on something that does not meet it. Differs from " +
+    "only — and an optional cap on the premium over the cheapest eligible host. Returns the host " +
+    "it would pick and that premium, or a clear refusal naming the constraint that failed and " +
+    "the best value actually available, so the user can decide whether to relax it. The premium " +
+    "is measured on hosts' asking prices; a launch is billed the published rate for the GPU " +
+    "model whichever host it lands on, so it is not an extra charge. Use whenever a user says " +
+    "they want reliable, verified, or high-uptime capacity: this answers whether that is " +
+    "possible right now, rather than quietly placing on something that does not meet it. Differs from " +
     "simulate_instance_placement, which only answers whether any host is available at all. " +
     "Read-only and free: nothing is reserved and nothing is billed.",
 

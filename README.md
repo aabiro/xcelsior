@@ -61,7 +61,7 @@ graph TB
 
 | | |
 |---|---|
-| **Global supply** | Capacity from independent hosts worldwide, ranked on price, availability, hardware, and host reputation. |
+| **Global supply** | Capacity from independent hosts worldwide. Each GPU model is billed one published rate on any host; placement weighs availability, measured performance, and host reputation. |
 | **4-Layer Security** | Version gating → least-privilege Docker → egress firewall → gVisor / Kata sandbox. |
 | **Agent-Native Surface** | MCP tools with per-tool scopes — launch, connect, spend, snapshot, terminate. No dashboard step in any of it. |
 | **Metered Billing** | Per-second metering against wallet holds that expire; Stripe, PayPal, and Wise payout rails; spending widened only through an approvable plan. |
@@ -74,7 +74,7 @@ graph TB
 
 ## Spot Instances
 
-Spot workloads use **`pricing_mode: "spot"`** — not an auction. Customers accept the **published spot rate** at launch; the rate is **locked for billing** when the job is assigned. Preemption is **capacity-driven** (on-demand contention or host drain), not bid-based.
+Spot workloads use **`pricing_mode: "spot"`** — not an auction. Customers accept the **published spot rate** at launch; the rate is **locked for billing** when the job is submitted. Preemption is **capacity-driven** (on-demand contention or host drain), not bid-based.
 
 ```bash
 # Launch an interruptible spot instance
@@ -86,10 +86,10 @@ curl -X POST https://xcelsior.ca/instance \
 
 | | On-Demand | Spot |
 |---|-----------|------|
-| Availability | Guaranteed while funded | Best-effort; may queue |
-| Price | Fixed catalog rate | Published spot rate (typically 40–60% below on-demand) |
-| Preemption | Never | Yes — when higher-priority work needs GPUs |
-| Billing | Metered at on-demand rate | Metered at `spot_rate_cad` locked at allocation |
+| Availability | Starts when a matching GPU is free | Best-effort; may queue |
+| Price | Published catalog rate | Published spot rate, moves with supply and demand, never above on-demand |
+| Preemption | No | Yes — when higher-priority work needs GPUs |
+| Billing | Per second at the on-demand rate | Per second at `spot_rate_cad`, locked at submission |
 
 **Provider controls:** `spot_enabled`, `spot_gpu_slots`, `spot_min_cents` per host. **Kill switch:** `XCELSIOR_SPOT_ENABLED=false` disables new spot launches (503). The on-call runbook and the staging/production rollout plan are internal and not in this repository.
 

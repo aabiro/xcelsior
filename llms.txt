@@ -6,7 +6,7 @@
 > Xcelsior is a GPU compute marketplace with transparent pricing and infrastructure
 > for teams worldwide. Every GPU model has one published on-demand rate, the same on
 > any host. Rent GPUs on-demand or spot, billed by the second, or run serverless
-> inference billed per token. Every capability is reachable
+> inference endpoints. Every capability is reachable
 > three ways: the REST API, a hosted MCP server, and an in-app AI assistant.
 
 ## Overview
@@ -19,14 +19,22 @@ artifact storage, and trust/reputation scoring.
 **Stack**: Python 3.12, FastAPI, PostgreSQL 16 (primary), SQLite (auxiliary),
 Headscale (mesh networking), Docker + gVisor (container isolation).
 
-**Pricing**: Spot capacity is materially cheaper than on-demand for
-checkpointable workloads. Serverless inference is billed per
-million tokens with no idle cost.
+**Pricing**: Each GPU model has one published hourly rate, the same on any
+host, and instances are billed by the second. Spot rates start from the same
+rate card, move with supply and demand, and are never above the on-demand
+rate; a spot instance can be preempted, so use spot for work that checkpoints.
+Serverless endpoints bill their running workers' GPU time by the second;
+preset chat, embedding and rerank endpoints bill the higher of that GPU time
+and their per-million-token price. An endpoint with `min_workers: 0` scales
+to zero and bills no GPU time while no worker runs; a model-cache volume, when
+an endpoint has one, is billed as storage until it is deleted. Live rates:
+`GET /api/pricing/reference`.
 
 **Regions**: Xcelsior is a global marketplace. Capacity comes from independent
-hosts worldwide and is selected on price, availability, GPU model, and host
-reputation. Filter by region when a workload needs low latency to a specific
-place; otherwise the whole marketplace is available.
+hosts worldwide. A GPU model is billed the same published rate on any host;
+the scheduler chooses among eligible hosts by availability, measured
+performance and host reputation. Filter by region when a workload needs low
+latency to a specific place; otherwise the whole marketplace is available.
 
 ## Three ways to drive the platform
 
@@ -154,20 +162,29 @@ Public endpoints (no auth): `/`, `/docs`, `/openapi.json`, `/dashboard`,
 - `POST /queue/process` — Trigger scheduler allocation
 
 ### Spot Pricing
-- `GET /spot-prices` — Current spot pricing per GPU model
-- `POST /instance` with `pricing_mode: "spot"` — Submit interruptible spot instance
-- `POST /spot/preemption-cycle` — Run preemption on underbid jobs
+- `GET /api/v2/marketplace/spot-prices` — Current spot rate per GPU model, with the on-demand rate and the saving
+- `GET /api/v2/marketplace/spot-prices/{gpu_model}/history` — Spot rate history
+- `POST /instance` with `pricing_mode: "spot"` — Submit an interruptible spot instance. The spot rate locks when you submit. There is no bidding: when on-demand work needs the GPU, a spot instance is preempted.
 
 ### Marketplace
 - `POST /marketplace/list` — List a rig for rent
 - `GET /marketplace` — Browse available rigs
 - `DELETE /marketplace/{host_id}` — Unlist a rig
 
-### Billing (v2.1)
+### Billing
+Usage draws from a prepaid wallet. Add credit by card or PayPal (below), or
+with Bitcoin or Lightning from the dashboard; direct wallet deposits are
+disabled.
 - `GET /api/billing/wallet/{customer_id}` — Wallet balance
-- `POST /api/billing/wallet/{customer_id}/deposit` — Add credits (CAD)
-- `GET /api/billing/invoice/{customer_id}` — Generate invoice with tax
-- `POST /api/billing/refund` — Process refund (host-side failures = full refund)
+- `GET /api/billing/wallet/{customer_id}/history` — Wallet movements
+- `GET /api/billing/wallet/{customer_id}/depletion` — When the balance runs out at the current spend
+- `POST /api/billing/payment-intent` — Top up by card; sales tax is calculated at checkout
+- `POST /api/billing/paypal/create-order` · `POST /api/billing/paypal/capture-order` — Top up with PayPal
+- `GET /api/v2/billing/auto-topup` · `POST /api/v2/billing/auto-topup` — Automatic top-up from a saved card
+- `GET /api/billing/usage/{customer_id}` — Usage summary
+- `GET /api/billing/invoices/{customer_id}` · `GET /api/billing/invoice/{customer_id}/download` — Invoices, with tax
+- `POST /api/pricing/estimate` — Estimate a job's cost before launching
+- `GET /api/pricing/reference` — Live rate table
 
 ### Artifacts
 - `POST /api/artifacts/upload` — Get presigned upload URL (B2/R2/local)
@@ -267,6 +284,9 @@ TypeScript SDK: `client.serverless.createEndpoint()`, `.runJob()`, `.chatComplet
 }
 ```
 
+`cost_per_hour` is the host's ask. Renters are not billed it: a launch is
+billed the published rate for the GPU model.
+
 ### JobIn (POST /job)
 ```json
 {
@@ -305,7 +325,7 @@ TypeScript SDK: `client.serverless.createEndpoint()`, `.runJob()`, `.chatComplet
 | Bronze | 0-299 | Baseline access |
 | Silver | 300-599 | Priority payouts, 1.1x visibility |
 | Gold | 600-899 | Verified badge, 1.25x visibility |
-| Platinum | 900+ | Reduced platform fee, 1.5x visibility |
+| Platinum | 900+ | 1.5x visibility |
 
 ## Sales Tax (applies to Canadian customers)
 

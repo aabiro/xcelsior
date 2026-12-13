@@ -293,8 +293,8 @@ export function registerBillingTools(
           .boolean()
           .default(false)
           .describe(
-            "Price as interruptible spot capacity instead of on-demand. Materially cheaper, but the " +
-              "instance can be reclaimed — only use for workloads that checkpoint.",
+            "Price as interruptible spot capacity instead of on-demand. Never above the on-demand " +
+              "rate, but the instance can be reclaimed — only use for workloads that checkpoint.",
           ),
       }),
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },

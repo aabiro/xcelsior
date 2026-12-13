@@ -71,7 +71,7 @@ export function registerPlaybooks(server: McpServer): void {
               text: [
                 `Launch a fine-tuning instance on ${gpu_model}.${repo}`,
                 "1. Call should_i_run_this to confirm the job is affordable. Consider spot:true if the training script checkpoints.",
-                "2. Compare live rates with get_spot_prices before committing to a host.",
+                "2. Compare live spot and on-demand rates with get_spot_prices before choosing one.",
                 "3. Use run_training_job with confirm:false for preview, then confirm:true to launch.",
                 "4. Use watch_instance to monitor GPU utilization.",
               ].join("\n"),
