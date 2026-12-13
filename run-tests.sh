@@ -232,9 +232,10 @@ esac
 # ── Workers ──────────────────────────────────────────────────────────────
 #
 # Half the CPUs, at most 8, and no more than the available memory carries at
-# about 1.5 GB a worker (a worker imports the whole suite to collect it). Each
-# worker also holds its own Postgres connections, which is the other reason
-# for the cap.
+# 1.5 GB a worker. A worker imports the whole suite to collect it and peaked
+# near 0.6 GB in an 8-worker run, before its Postgres connections; the rest is
+# room for whatever else the machine runs. Each worker also holds its own
+# connections, which is the other reason for the cap.
 if [[ -z "$WORKERS" ]]; then
     cpus="$(nproc 2>/dev/null || echo 2)"
     mem_kb="$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo 2>/dev/null || echo 0)"
