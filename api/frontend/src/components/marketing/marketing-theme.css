@@ -3264,6 +3264,36 @@ html:has(.site-nav) {
   line-height: 1.4;
 }
 
+.site-prose-pre {
+  margin: 0 0 20px;
+  padding: 16px 18px;
+  overflow-x: auto;
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+  background: var(--surface-1);
+  color: var(--text-2);
+  font-family: var(--font-geist-mono), "Geist Mono", ui-monospace, monospace;
+  font-size: 13px;
+  line-height: 1.55;
+  white-space: pre;
+}
+
+.site-prose-blockquote {
+  margin: 0 0 20px;
+  padding: 12px 18px;
+  border-left: 3px solid var(--cyan);
+  border-radius: 0 10px 10px 0;
+  background: var(--surface-1);
+}
+
+.site-prose-blockquote .site-prose-p {
+  margin: 0;
+}
+
+.site-article-related {
+  margin-top: 52px;
+}
+
 .site-legal-shell {
   border-radius: 22px;
   background: linear-gradient(180deg, var(--surface-2), var(--surface-1));

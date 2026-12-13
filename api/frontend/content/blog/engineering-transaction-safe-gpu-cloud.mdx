@@ -4,6 +4,8 @@ description: "A deep dive into the architecture of Xcelsior's GPU cloud, coverin
 date: "2026-07-19"
 author: "Xcelsior Engineering"
 tags: ["Engineering", "Architecture", "Distributed Systems", "Security", "Privacy", "Performance"]
+seoTitle: "Engineering a Transaction-Safe GPU Cloud"
+seoDescription: "Inside Xcelsior's GPU cloud: deterministic scheduling, local retrieval and strict transaction decoupling for AI agent workloads."
 ---
 
 At Xcelsior, our mission has always been clear: to provide high-performance, ultra-low-latency GPU compute and serverless inference for mission-critical enterprise workloads.
@@ -32,7 +34,7 @@ Result: Exploding workloads and corrupted state.
 
 To eliminate this entirely, Xcelsior utilizes a strict **"One Authority Per Fact" relational data model** backed by PostgreSQL. Placement is handled through an atomic, transaction-isolated pipeline:
 
-*Claim Queue* $\longrightarrow$ *Filter Constraints* $\longrightarrow$ *Score Candidates* $\longrightarrow$ *Lock Rows Concurrently* $\longrightarrow$ *Bind Command*
+*Claim Queue* → *Filter Constraints* → *Score Candidates* → *Lock Rows Concurrently* → *Bind Command*
 
 By leveraging advanced row-level locking primitives like `FOR UPDATE SKIP LOCKED`, multiple active-active scheduler replicas can safely steal work from the queue without ever stepping on each other's toes or double-allocating a single fractional slot of VRAM.
 

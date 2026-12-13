@@ -2,7 +2,7 @@ import { notFound } from "next/navigation";
 import Link from "next/link";
 import { ArrowLeft, Calendar, Tag } from "lucide-react";
 import type { Metadata } from "next";
-import { getAllPosts, getPostBySlug } from "@/lib/blog";
+import { getAllPosts, getPostBySlug, getRelatedPosts, metaDescription } from "@/lib/blog";
 import { formatBlogDate } from "@/lib/format-date";
 
 interface Props {
@@ -17,26 +17,31 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { slug } = await params;
   const post = getPostBySlug(slug);
   if (!post) return { title: "Post Not Found" };
-  const description =
-    post.description.length > 160 ? `${post.description.slice(0, 157)}...` : post.description;
+  const description = metaDescription(post);
+  const title = post.seoTitle || post.title;
   const image = post.image ?? `/blog/${slug}/image`;
   return {
-    title: post.title,
+    title,
     description,
+    keywords: post.tags,
+    authors: [{ name: post.author }],
     alternates: { canonical: `https://xcelsior.ca/blog/${slug}` },
     openGraph: {
-      title: post.title,
-      description: post.description,
+      title,
+      description,
       type: "article",
       url: `https://xcelsior.ca/blog/${slug}`,
+      siteName: "Xcelsior",
       publishedTime: post.date,
+      modifiedTime: post.updated || post.date,
       authors: [post.author],
+      tags: post.tags,
       images: [{ url: image, width: 1200, height: 630, alt: post.title }],
     },
     twitter: {
       card: "summary_large_image",
-      title: post.title,
-      description: post.description,
+      title,
+      description,
       images: [image],
     },
   };
@@ -47,17 +52,32 @@ export default async function BlogPostPage({ params }: Props) {
   const post = getPostBySlug(slug);
   if (!post) notFound();
 
+  const related = getRelatedPosts(post);
+  const url = `https://xcelsior.ca/blog/${slug}`;
   const jsonLd = {
     "@context": "https://schema.org",
     "@type": "BlogPosting",
-    headline: post.title,
+    headline: post.seoTitle || post.title,
     description: post.description,
     datePublished: post.date,
-    author: { "@type": "Organization", name: post.author },
+    dateModified: post.updated || post.date,
+    inLanguage: "en",
+    url,
+    author: { "@type": "Organization", name: post.author, url: "https://xcelsior.ca" },
     publisher: { "@id": "https://xcelsior.ca/#organization" },
-    mainEntityOfPage: `https://xcelsior.ca/blog/${slug}`,
+    mainEntityOfPage: { "@type": "WebPage", "@id": url },
     keywords: post.tags.join(", "),
     image: post.image ? `https://xcelsior.ca${post.image}` : `https://xcelsior.ca/blog/${slug}/image`,
+  };
+
+  const breadcrumbLd = {
+    "@context": "https://schema.org",
+    "@type": "BreadcrumbList",
+    itemListElement: [
+      { "@type": "ListItem", position: 1, name: "Home", item: "https://xcelsior.ca" },
+      { "@type": "ListItem", position: 2, name: "Blog", item: "https://xcelsior.ca/blog" },
+      { "@type": "ListItem", position: 3, name: post.title, item: url },
+    ],
   };
 
   return (
@@ -65,6 +85,10 @@ export default async function BlogPostPage({ params }: Props) {
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
+      />
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbLd) }}
       />
       <section className="site-rails site-section site-article-shell">
         <Link href="/blog" className="site-article-back">
@@ -80,6 +104,14 @@ export default async function BlogPostPage({ params }: Props) {
               </span>
               <span>&middot;</span>
               <span>{post.author}</span>
+              {post.updated && post.updated !== post.date ? (
+                <>
+                  <span>&middot;</span>
+                  <span>
+                    Updated <time dateTime={post.updated}>{formatBlogDate(post.updated, "en")}</time>
+                  </span>
+                </>
+              ) : null}
             </div>
             <h1 className="site-article-title">{post.title}</h1>
             <p className="site-article-description">{post.description}</p>
@@ -94,9 +126,24 @@ export default async function BlogPostPage({ params }: Props) {
           </header>
 
           <div className="site-prose">
-            {post.content.split("\n").map((line, i) => {
+            {groupFences(post.content.split("\n")).map((line, i) => {
+              if (typeof line !== "string") {
+                return (
+                  <pre key={i} className="site-prose-pre">
+                    <code className={line.lang ? `language-${line.lang}` : undefined}>{line.code}</code>
+                  </pre>
+                );
+              }
               const trimmed = line.trim();
               if (!trimmed) return null;
+
+              if (trimmed.startsWith("> ")) {
+                return (
+                  <blockquote key={i} className="site-prose-blockquote">
+                    <p className="site-prose-p">{renderInline(trimmed.slice(2))}</p>
+                  </blockquote>
+                );
+              }
 
               if (trimmed.startsWith("## ")) {
                 return (
@@ -157,6 +204,21 @@ export default async function BlogPostPage({ params }: Props) {
           </div>
         </article>
 
+        {related.length > 0 ? (
+          <nav className="site-article-related" aria-label="Related posts">
+            <h2 className="site-prose-h2">Related posts</h2>
+            <ul>
+              {related.map((other) => (
+                <li key={other.slug} className="site-prose-li site-prose-li-disc">
+                  <Link href={`/blog/${other.slug}`} className="site-inline-link">
+                    {other.title}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </nav>
+        ) : null}
+
         <div className="site-article-footer">
           <Link href="/blog" className="site-article-back site-article-back-accent">
             <ArrowLeft className="site-meta-icon" /> All posts
@@ -165,6 +227,31 @@ export default async function BlogPostPage({ params }: Props) {
       </section>
     </div>
   );
+}
+
+type CodeBlock = { lang: string; code: string };
+
+/** Keep fenced code blocks whole, so diagrams keep their line breaks. */
+function groupFences(lines: string[]): (string | CodeBlock)[] {
+  const out: (string | CodeBlock)[] = [];
+  let block: { lang: string; lines: string[] } | null = null;
+  for (const line of lines) {
+    const fence = /^\s*```(\S*)\s*$/.exec(line);
+    if (block) {
+      if (fence) {
+        out.push({ lang: block.lang, code: block.lines.join("\n") });
+        block = null;
+      } else {
+        block.lines.push(line);
+      }
+    } else if (fence) {
+      block = { lang: fence[1], lines: [] };
+    } else {
+      out.push(line);
+    }
+  }
+  if (block) out.push({ lang: block.lang, code: block.lines.join("\n") });
+  return out;
 }
 
 function renderInline(text: string): React.ReactNode {
