@@ -202,7 +202,7 @@ left out of both, and out of this list.
 - `GET /marketplace` · `GET /marketplace/search` · `POST /api/v2/marketplace/search` — Browse and filter listings; each carries the price a launch is billed (`price_per_hour_cad`) and its host's evidence
 - `GET /api/v2/hosts/{host_id}/evidence` — One host's verification, benchmark, reputation and job success rate
 - `GET /marketplace/stats` · `GET /api/v2/marketplace/stats` — Marketplace totals
-- `POST /api/v2/marketplace/reservations` · `DELETE /api/v2/marketplace/reservations/{reservation_id}` — Reserved commitments (1, 3, 6 or 12 months)
+- `POST /api/v2/marketplace/reservations` · `DELETE /api/v2/marketplace/reservations/{reservation_id}` — Record or cancel a capacity reservation (1, 3, 6 or 12 months). No bill applies a reserved rate: every run bills at its on-demand or spot rate
 - `POST /marketplace/list` · `DELETE /marketplace/{host_id}` — A provider lists or unlists their own rig (scope `marketplace:write`)
 
 ### Billing
