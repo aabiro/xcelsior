@@ -1,6 +1,6 @@
 ---
 title: Quick Start
-subtitle: Get Xcelsior running in 5 minutes.
+subtitle: Run the Xcelsior platform from source, and submit your first instance.
 slug: quickstart
 ---
 
@@ -8,18 +8,18 @@ slug: quickstart
 
 | Component | Version |
 |-----------|---------|
-| Python | 3.12+ |
-| PostgreSQL | 16+ (production) |
+| Python | 3.12+, through [uv](https://docs.astral.sh/uv/) |
+| PostgreSQL | 16+ |
 | Docker | 24.0+ (for GPU workers) |
-| NVIDIA Driver | 535.0+ (GPU workers) |
+| NVIDIA Driver | 550.0+ (GPU workers) |
 
 ## Installation
 
 ```bash
 git clone https://github.com/aabiro/xcelsior.git
 cd xcelsior
-python3.12 -m venv venv && source venv/bin/activate
-pip install -r requirements.txt
+uv sync
+source .venv/bin/activate
 cp .env.example .env
 ```
 
@@ -28,55 +28,42 @@ Edit `.env` with your configuration. For local API setup, the minimum auth setti
 ## Start the API Server
 
 ```bash
-uvicorn api:app --host 0.0.0.0 --port 8000 --reload
+./run-dev.sh            # API on port 9500 and the web app on port 3000
+./run-dev.sh backend    # the API alone
 ```
 
-The API server starts with:
-- Swagger UI at `http://localhost:8000/docs`
-- ReDoc at `http://localhost:8000/redoc`
-- Dashboard at `http://localhost:8000/dashboard`
+`run-dev.sh` sets the module search path the API needs and starts it with reload. It serves:
+- Swagger UI at `http://localhost:9500/docs`
+- ReDoc at `http://localhost:9500/redoc`
+- Dashboard at `http://localhost:3000/dashboard`
 
 ## Register a GPU Host
 
-In another terminal, start the worker agent:
+On the GPU machine, register the host in the dashboard, then run the installer. It installs the [worker agent](/worker-agent) as a background service and connects the machine:
 
 ```bash
-export XCELSIOR_HOST_ID=my-gpu-01
-export XCELSIOR_SCHEDULER_URL=http://localhost:8000
-# Option A: local API token
-export XCELSIOR_API_TOKEN=your-local-api-token
-
-# Option B: OAuth machine client
-export XCELSIOR_OAUTH_CLIENT_ID=your-client-id
-export XCELSIOR_OAUTH_CLIENT_SECRET=your-client-secret
-python worker_agent.py
+curl -fsSL https://xcelsior.ca/install.sh | bash
 ```
 
-If both are set, the worker uses OAuth client credentials.
+The installer connects to `https://xcelsior.ca`. To connect the machine to an API you run yourself, set `XCELSIOR_API_URL` to that API's address before you run it.
 
 The worker agent will:
 1. Gather local GPU info (CUDA driver, Docker version, runtimes)
 2. Register with the scheduler via `PUT /host`
 3. Submit version info via `POST /agent/versions`
-4. Start telemetry reporting every 5 seconds
+4. Start telemetry reporting every 10 seconds
 
-## Submit a Job
+## Launch an Instance
 
 For the API examples below, set `XCELSIOR_BEARER_TOKEN` to an API key or OAuth access token.
 
-Using the CLI:
-
-```bash
-python cli.py run my-model 8.0
-```
-
-Or via the API:
+Launch one through the API:
 
 ```bash
 curl -X POST https://xcelsior.ca/instance \
   -H "Authorization: Bearer $XCELSIOR_BEARER_TOKEN" \
   -H "Content-Type: application/json" \
-  -d '{"name": "llama-inference", "vram_needed_gb": 8.0, "priority": 5}'
+  -d '{"name": "llama-inference", "gpu_model": "RTX 4090", "vram_needed_gb": 8.0, "priority": 5}'
 ```
 
 The scheduler allocates a queued instance to an admitted host with enough free VRAM. Nothing in this flow asks you to call the scheduler yourself.

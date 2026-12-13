@@ -494,8 +494,10 @@ app = FastAPI(
     version=api_version(),
     description=(
         "Distributed GPU marketplace for AI/ML workloads. Rent capacity from independent "
-        "hosts worldwide, or supply your own. Spot and on-demand pricing, automated trust "
-        "scoring, Stripe Connect marketplace billing, and real-time GPU telemetry.\n\n"
+        "hosts worldwide, or supply your own. Per-second GPU instances (on-demand or spot) "
+        "and serverless inference endpoints, paid from a prepaid wallet; automated host "
+        "trust scoring; provider payouts to Stripe Connect or Wise; and live GPU "
+        "telemetry.\n\n"
         "**Authentication**: Bearer token via `Authorization: Bearer <token>` header.\n\n"
         "**Regions**: global. Capacity is selected on price, availability, GPU model, and "
         "host reputation — not on geography. Filter by region when your workload needs low "

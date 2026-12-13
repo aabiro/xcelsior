@@ -40,22 +40,30 @@ Account settings, worker registration, admin, maintenance, callback, and other i
 
 ## Response Format
 
-All API responses use JSON:
+All API responses are JSON objects. A successful response names what it returns, usually with `"ok": true`:
 
 ```json
 {
-  "status": "ok",
-  "data": { ... }
+  "ok": true,
+  "instances": [ ... ]
 }
 ```
 
 ### Error Responses
 
+Errors share one envelope:
+
 ```json
 {
-  "detail": "Error description"
+  "ok": false,
+  "error": {
+    "code": "http_error",
+    "message": "Error description"
+  }
 }
 ```
+
+Common codes: `unauthorized` (401), `forbidden` (403), `validation_error` (422), `rate_limited` (429), and `http_error` for other 4xx and 5xx answers.
 
 Standard HTTP status codes:
 - `200`, Success
@@ -69,24 +77,24 @@ Standard HTTP status codes:
 
 ## Rate Limiting
 
-- **30 requests/second** per IP
-- **20 concurrent connections** per IP
+- **30 requests/second** per IP on the API routes
+- **128 concurrent requests** per IP
 - **Burst**: 50 requests
 - Health endpoints exempt (`/healthz`, `/readyz`)
 
-Rate-limited responses return `429` with a `Retry-After` header.
+Rate-limited responses return `429`. Back off and retry; the response carries no `Retry-After` header.
 
-## Pagination
+## Filtering
 
-List endpoints support pagination:
+List endpoints return the whole list for your account. Some take filters, for example:
 
 ```bash
-GET /instances?offset=0&limit=50
+GET /instances?status=running
 ```
 
 ## SSE Streaming
 
-Real-time events via Server-Sent Events:
+Real-time events via Server-Sent Events (authenticated):
 
 ```bash
 GET /api/stream

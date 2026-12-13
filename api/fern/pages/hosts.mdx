@@ -30,7 +30,8 @@ curl -X PUT https://xcelsior.ca/host \
     "host_id": "my-gpu-01",
     "ip": "192.0.2.5",
     "gpu_model": "RTX 4090",
-    "vram_gb": 24
+    "total_vram_gb": 24,
+    "free_vram_gb": 24
   }'
 ```
 
@@ -46,9 +47,9 @@ Before a host can receive jobs, it must pass automated security checks:
 
 | Component | Minimum Version |
 |-----------|----------------|
-| NVIDIA Driver | 535.0+ |
+| NVIDIA Driver | 550.0+ |
 | Docker | 24.0+ |
-| runc | 1.1.14+ |
+| runc | 1.1.12+ |
 | nvidia-ctk | 1.17.8+ |
 
 ### Admission Flow
@@ -57,15 +58,20 @@ Before a host can receive jobs, it must pass automated security checks:
 2. Submits via `POST /agent/versions`
 3. Server runs `admit_node()` from `security.py`
 4. Checks all version minimums
-5. Recommends runtime (gVisor preferred, runc fallback)
+5. Records the recommended runtime: gVisor (`runsc`) when the host has it, hardened `runc` otherwise
 6. If all pass: `admitted = true`, `status = "active"`
 
 ### Runtime Selection
 
-| GPU | Recommended Runtime |
-|-----|-------------------|
-| gVisor-supported GPUs | `runsc` (gVisor) |
-| Other GPUs | `runc` (standard) |
+The worker picks a runtime for each job:
+
+| Job | Runtime |
+|-----|---------|
+| Interactive instance (SSH, terminal) | hardened `runc` (gVisor's GPU support cannot run it) |
+| Job with a managed volume or model cache | hardened `runc` |
+| Batch job, gVisor installed on the host | `runsc` (gVisor) |
+| Batch job, no gVisor | hardened `runc` |
+| Job that requires gVisor | `runsc`, or the job fails rather than run without it |
 
 ## Host Management
 
@@ -92,7 +98,7 @@ DELETE /host/{host_id}
 
 ## Telemetry
 
-Active hosts report telemetry every 5 seconds:
+Active hosts report telemetry every 10 seconds:
 
 - GPU utilization (%)
 - Temperature (°C)

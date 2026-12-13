@@ -3,6 +3,12 @@ instances:
 
 title: Xcelsior Docs
 
+metadata:
+  og:site_name: Xcelsior Docs
+  og:title: Xcelsior Docs
+  og:description: Rent GPUs billed by the second, run serverless inference, or earn from your own GPUs. Guides and the API, MCP and SDK reference for Xcelsior.
+  twitter:card: summary
+
 logo:
   dark: ./assets/docs-lockup-icon-light.svg
   href: https://docs.xcelsior.ca
@@ -78,8 +84,9 @@ navigation:
             path: ./pages/hosts.mdx
           - page: Earn as a Provider
             path: ./pages/earn.mdx
-          - page: Jobs & Scheduling
+          - page: Instances & Scheduling
             path: ./pages/jobs.mdx
+            slug: jobs
           - page: Serverless Inference
             path: ./pages/serverless-inference.mdx
           - page: Marketplace

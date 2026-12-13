@@ -14,20 +14,20 @@ Before a host can receive any work, its software versions are validated:
 
 | Component | Minimum | Why |
 |-----------|---------|-----|
-| NVIDIA Driver | 535.0 | CVE patches, CUDA 12 support |
-| Docker | 24.0 | BuildKit, rootless support |
-| runc | 1.1.14 | Container escape fixes |
-| nvidia-ctk | 1.17.8 | GPU isolation improvements |
+| NVIDIA Driver | 550.0 | CUDA 12.4 support, needed by the benchmark |
+| Docker | 24.0 | Modern security defaults |
+| runc | 1.1.12 | Fix for CVE-2024-21626 (container escape) |
+| nvidia-ctk | 1.17.8 | Fix for CVE-2025-23266 |
 
 Hosts failing any check stay in `pending` state indefinitely.
 
 ## Layer 2: Least-Privilege Docker
 
 Job containers run with minimal privileges:
-- No root access
-- Read-only root filesystem (where possible)
-- Dropped capabilities (no `SYS_ADMIN`, `NET_RAW`, etc.)
-- Memory and CPU limits enforced
+- Every capability dropped; interactive instances get back only a short list they need for setup (no `SYS_ADMIN`, no `NET_RAW`)
+- `no-new-privileges` set on every container
+- Batch jobs run as a non-root user on a read-only root filesystem; interactive instances keep root inside the container for CUDA and package installs
+- Memory and process-count limits enforced
 - PID namespace isolation
 
 ## Layer 3: Network Protection
@@ -40,36 +40,21 @@ Everything else is blocked, including the provider's own network and other rente
 
 ## Layer 4: Runtime Sandboxing
 
-### gVisor (Preferred)
+### gVisor (`runsc`)
 
-For `secure` and `dedicated` tier jobs:
+Used for batch jobs on hosts that have it installed, and always for a job that requires it:
 - Kernel syscall interception via Sentry
 - Separate kernel implementation
 - No direct host kernel access from containers
-- ~10% performance overhead, massive security gain
 
-### Kata Containers (Alternative)
+### Hardened runc
 
-For hardware-enforced isolation:
-- Lightweight VM per container
-- Hardware-level separation
-- Higher overhead but stronger guarantees
-
-### runc (Community Tier)
-
-For `community` tier jobs:
-- Standard OCI container runtime
+Used for interactive instances (gVisor's GPU support cannot run them), for jobs with a managed volume or model cache, and on hosts without gVisor:
+- Standard OCI container runtime with the Layer 2 restrictions above
 - Namespace + cgroup isolation
-- Acceptable for non-sensitive workloads
+- The Layer 3 network protection applies the same way
 
-## Trust-Based Isolation
-
-| Job Tier | Runtime | Network | Audit |
-|----------|---------|---------|-------|
-| `community` | runc | Standard egress rules | Basic logging |
-| `secure` | gVisor preferred | Strict egress | Enhanced logging |
-| `regulated` | gVisor required | Strict egress | Full audit trail |
-| `dedicated` | gVisor required | Dedicated hardware | Tamper-evident logs |
+A job that requires gVisor never falls back: on a host without it, the job fails instead of running under runc.
 
 ## Incident Response
 

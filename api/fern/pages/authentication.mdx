@@ -73,17 +73,20 @@ These endpoints do **not** require authentication:
 | `GET /openapi.json` | OpenAPI specification |
 | `GET /healthz` | Health check |
 | `GET /readyz` | Readiness probe |
-| `GET /metrics` | Prometheus metrics |
-| `GET /api/stream` | SSE event stream |
+| `GET /api/status` | Service status (a summary without detail when signed out) |
+| `GET /api/pricing/reference` | Reference rate table by GPU model |
+| `GET /spot-prices` | Current spot rates |
 | `GET /api/transparency/report` | Transparency report |
 | `GET /llms.txt` | LLM-optimized documentation |
+
+The event stream (`GET /api/stream`) needs a bearer token or a session. Metrics are not served on the public address.
 
 ## Dashboard Authentication
 
 The web dashboard at `https://xcelsior.ca/dashboard` uses HTTP-only session cookies:
 
 1. Navigate to `https://xcelsior.ca/login`
-2. Sign in with email/password or OAuth (GitHub, Google, Hugging Face)
+2. Sign in with email/password or OAuth (GitHub, Google, Hugging Face, Facebook)
 3. A secure `xcelsior_session` cookie is set automatically
 4. All subsequent dashboard API calls include the cookie
 
@@ -93,7 +96,8 @@ The web dashboard at `https://xcelsior.ca/dashboard` uses HTTP-only session cook
 |----------|--------|
 | GitHub | `read:user`, `user:email` |
 | Google | `openid`, `email`, `profile` |
-| Hugging Face | `openid`, `profile` |
+| Hugging Face | `openid`, `profile`, `email` |
+| Facebook | `public_profile`, `email` |
 
 ## SDK Authentication
 

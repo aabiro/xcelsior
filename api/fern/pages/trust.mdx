@@ -31,9 +31,9 @@ score = ( verification + activity + penalties ) × reliability
 
 | Component | Range | How it's earned |
 |-----------|-------|-----------------|
-| **Verification** | 0 to +250 | One-time points for verifying email, phone, government ID, hardware, and incorporation. |
+| **Verification** | 0 to +250 | One-time points for verifying email, phone, government ID, hardware, incorporation, and a data-center location. |
 | **Activity** | 0 to +500 | +10 per completed job (halved after your first 50) and +2 per day hosted. |
-| **Penalties** | negative | SLA breach −75, host-side job failure −50, chargeback −100, security incident −200, fraud −250. |
+| **Penalties** | negative | SLA breach −75, host-side job failure −50, chargeback −100, terms violation −100, hardware damage −150, security incident −200, fraud −250. |
 | **Reliability** | ×0.0 to ×1.0 | A multiplier applied to everything else (see below). |
 
 ### Reliability multiplier
@@ -76,6 +76,7 @@ Verification points are one-time and capped at **+250 total** — the fastest wa
 | `gov_id` | +75 | Government-issued ID scan |
 | `hardware_audit` | +75 | Automated host hardware attestation |
 | `incorporation` | +100 | Certificate of incorporation |
+| `data_center` | +100 | The host runs in a verified data center |
 
 ## Leaderboard
 

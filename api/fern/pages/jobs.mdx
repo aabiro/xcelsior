@@ -18,9 +18,11 @@ curl -X POST https://xcelsior.ca/instance \
   -H "Content-Type: application/json" \
   -d '{
     "name": "llama-70b-inference",
+    "gpu_model": "A100",
     "vram_needed_gb": 48,
     "priority": 8,
-    "tier": "dedicated"
+    "tier": "dedicated",
+    "max_runtime_minutes": 120
   }'
 ```
 
@@ -29,9 +31,12 @@ curl -X POST https://xcelsior.ca/instance \
 | Field | Type | Description |
 |-------|------|-------------|
 | `name` | string | Instance identifier |
+| `gpu_model` | string | GPU model to run on. Needed to price the launch unless you name a `host_id` |
 | `vram_needed_gb` | float | Required GPU VRAM in GB |
-| `priority` | int | 1-10 (higher = more urgent) |
+| `priority` | int | 0-10 (higher = more urgent) |
 | `tier` | string | Service tier: `standard` (the default), `premium` or `dedicated` |
+| `pricing_mode` | string | `on_demand` (the default) or `spot` |
+| `max_runtime_minutes` / `max_spend_micros` | int | Optional spending limit, as time or money (give one); the instance stops before it is reached |
 
 ## Instance Lifecycle
 
@@ -49,6 +54,9 @@ queued → assigned → running → completed
 | `completed` | Finished successfully |
 | `failed` | Execution error |
 | `cancelled` | Cancelled by submitter |
+| `preempted` | A spot instance whose GPU was reclaimed; it goes back in the queue |
+| `stopped` | Stopped by its owner: GPU billing has ended, storage is still billed |
+| `terminated` | Removed by its owner |
 
 ## Scheduling Algorithm
 
@@ -69,6 +77,7 @@ curl -X POST https://xcelsior.ca/instance \
   -H "Authorization: Bearer $XCELSIOR_BEARER_TOKEN" \
   -d '{
     "name": "batch-embeddings",
+    "gpu_model": "RTX 4090",
     "vram_needed_gb": 8,
     "pricing_mode": "spot"
   }'

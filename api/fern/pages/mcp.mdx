@@ -4,7 +4,7 @@ subtitle: Connect AI assistants and agentic tools to your Xcelsior account over 
 slug: mcp
 ---
 
-Connect supported AI assistants and agentic tools to your Xcelsior account with our [Model Context Protocol](https://modelcontextprotocol.io/) server. The Xcelsior MCP lets an assistant securely inspect fleet availability, launch and manage GPU instances, attach storage volumes, run serverless inference, check wallet balances, and settle provider payouts on your behalf, using your existing Xcelsior login and scoped permissions.
+Connect supported AI assistants and agentic tools to your Xcelsior account with our [Model Context Protocol](https://modelcontextprotocol.io/) server. The Xcelsior MCP lets an assistant securely inspect fleet availability, launch and manage GPU instances, attach storage volumes, run serverless inference, check wallet balances, and check provider earnings and payout status on your behalf, using your existing Xcelsior login and scoped permissions.
 
 This guide covers connecting your AI client to your Xcelsior account (`https://mcp.xcelsior.ca/mcp`) as well as connecting AI assistants to Xcelsior documentation (`llms.txt`, OpenAPI, and built-in documentation search). For in-app natural-language orchestration without configuring an external MCP client, see [LLM Integration](/llm-integration#xcel-ai-the-in-app-assistant).
 
@@ -12,21 +12,21 @@ This guide covers connecting your AI client to your Xcelsior account (`https://m
 
 You can use Xcelsior MCP to help an AI assistant:
 
-- Browse live GPU availability, spot prices, reference rates, and marketplace listings.
-- Quote, launch, monitor, and terminate interactive GPU instances, training jobs, pipelines, and image sweeps.
+- Browse live GPU availability, spot prices, reference rates, marketplace listings, and the evidence behind a host (verification, benchmarks, job success).
+- Preview, launch, monitor, stop, and terminate interactive GPU instances, training jobs, pipelines, and image sweeps, and read or raise an instance's spending limit.
 - Manage SSH public keys and open authenticated terminal access to running instances.
 - Create, attach, detach, snapshot, and restore persistent storage volumes and promote job artifacts.
 - Deploy and invoke serverless inference endpoints and inspect endpoint health.
-- Check wallet balances, spend runway, invoices, payment methods, and funding options (Card, Bitcoin, Lightning, PayPal).
-- Track provider reputation, claim earned milestones, inspect earnings across Stripe Connect, PayPal, and Wise, and queue completed jobs for payout.
+- Check wallet balances, spend runway, invoices, run receipts, payment methods, and funding options (Card, Bitcoin, Lightning, PayPal), and top up from a saved card.
+- Start a provider sign-up, check provider accounts, earnings and payout status across Stripe Connect, PayPal, and Wise, and track reputation.
 
 ### Built-in spend and safety boundaries
 
 Unlike read-only MCP servers, Xcelsior MCP can operate infrastructure — but **every action that spends money or destroys state is gated**:
 
-- **Binding quotes before spend**: Tools that launch compute (`create_instance`, `create_serverless_endpoint`, `run_pipeline`, `create_image_sweep`, `widening auto-top-up`) default to quoting a plan (`dry_run: true`) or returning an `approval_required` launch plan (`plan_id`) that a human approves before money is committed.
+- **Binding quotes before spend**: Tools that launch compute or widen spending (`create_instance`, `create_serverless_endpoint`, `run_pipeline`, `create_image_sweep`, `extend_instance_budget`, widening `configure_auto_topup`) first return a preview and an `approval_required` plan (`plan_id`) that a human approves before money is committed. A launch preview needs a spending limit (`max_minutes` or `max_spend_cad`), and the instance stops itself at that limit.
 - **Explicit confirmation for destructive actions**: Tools that terminate instances, delete volumes, overwrite a volume from a snapshot, or cancel inference jobs require `confirm: true` and carry `destructiveHint: true`.
-- **Human-only payout destination and approval controls**: An MCP client can check provider payout status (`get_provider_account`, `get_paypal_status`, `get_wise_status`) and preview a withdrawal of a provider's balance (`request_provider_payout`), but **cannot** withdraw it (the withdrawal needs the provider signed in to the dashboard), change where payouts are sent (`POST /api/providers/{id}/wise/recipient`, Stripe/PayPal onboarding links) or approve Wise payout batches (`POST /api/admin/wise/payouts/{id}/approve`). Those actions require an interactive browser session.
+- **Human-only payout destination and approval controls**: An MCP client can check provider payout status (`get_provider_account`, `get_paypal_status`, `get_wise_status`) and earnings (`get_provider_earnings`), but **cannot** withdraw a balance (the withdrawal needs the provider signed in to the dashboard), change where payouts are sent (`POST /api/providers/{id}/wise/recipient`, Stripe/PayPal onboarding links) or approve Wise payout batches (`POST /api/admin/wise/payouts/{id}/approve`). Those actions require an interactive browser session.
 
 ## Supported AI agents
 
@@ -138,18 +138,20 @@ The consent screen groups permissions by domain. Xcelsior checks the token's gra
 
 | Permission group | What the client can access | Scopes | Representative tools |
 | --- | --- | --- | --- |
-| **GPU & Marketplace Discovery** | Browse available GPUs, spot prices, reference rates, and service tiers. | `gpu:read`, `marketplace:read` | `list_available_gpus`, `get_spot_prices`, `get_pricing_reference`, `search_marketplace`, `list_tiers` |
-| **Instances & Placement (Read)** | View instances, logs, placement explanations, timelines, active leases, and user snapshots. | `instances:read` | `list_instances`, `get_instance`, `get_instance_logs`, `explain_instance_placement`, `get_instance_timeline`, `list_user_images` |
-| **Instances & Pipelines (Write / Operate)** | Quote, launch, cancel, terminate, retry, or reconcile instances, pipelines, and sweeps. | `instances:write`, `instances:operate` | `create_instance`, `run_training_job`, `schedule_under_budget`, `cancel_instance`, `terminate_instance`, `run_pipeline`, `revoke_launch_plan` |
+| **GPU & Marketplace Discovery** | Browse available GPUs, spot prices, reference rates, service tiers, and host evidence. | `gpu:read`, `marketplace:read` | `list_available_gpus`, `get_spot_prices`, `get_pricing_reference`, `search_marketplace`, `get_host_evidence`, `list_tiers` |
+| **Instances & Placement (Read)** | View instances, logs, spending limits, placement explanations, timelines, active leases, and user snapshots. | `instances:read` | `list_instances`, `get_instance`, `get_instance_logs`, `get_instance_budget`, `explain_instance_placement`, `get_instance_timeline`, `list_user_images` |
+| **Instances & Pipelines (Write / Operate)** | Preview, launch, stop, cancel, terminate, retry, or reconcile instances, pipelines, and sweeps, and raise a spending limit. | `instances:write`, `instances:operate` | `create_instance`, `run_training_job`, `schedule_under_budget`, `stop_instance`, `extend_instance_budget`, `cancel_instance`, `terminate_instance`, `run_pipeline`, `revoke_launch_plan` |
 | **Instance Terminal & SSH** | Register/list/delete SSH public keys and open terminal access to running instances. | `instances:connect`, `ssh:write`, `ssh:read` | `open_instance_access`, `register_ssh_key`, `list_ssh_keys`, `delete_ssh_key` |
 | **Volumes & Artifacts** | List, create, attach, detach, delete, snapshot, and restore volumes; check artifact retention and promote artifacts. | `volumes:read`, `volumes:write`, `artifacts:read` | `list_volumes`, `create_volume`, `attach_volume`, `snapshot_volume`, `restore_volume_snapshot`, `promote_artifact_to_volume`, `get_artifact_expiry` |
 | **Serverless Inference** | List, create, inspect, and delete serverless endpoints; run and cancel inference jobs. | `inference:read`, `inference:write` | `list_serverless_endpoints`, `create_serverless_endpoint`, `run_serverless_job`, `get_serverless_job_status`, `cancel_serverless_job` |
-| **Billing & Wallet** | Read wallet balance, history, spend runway, invoices, and funding rails; top up or create crypto/Lightning deposits. | `billing:read`, `billing:topup` | `get_wallet_balance`, `get_wallet_history`, `get_spend_envelope`, `list_funding_options`, `top_up_wallet`, `create_crypto_deposit`, `create_lightning_deposit` |
-| **Providers & Payouts** | View provider accounts, earnings, and Stripe/PayPal/Wise status; register a provider or preview a balance withdrawal. | `providers:read`, `providers:write` | `list_providers`, `get_provider_account`, `get_provider_earnings`, `get_paypal_status`, `get_wise_status`, `register_provider`, `request_provider_payout` |
-| **Reputation & Trust Tiers** | Inspect reputation scores, trust tiers, leaderboards, and claim earned milestones. | `reputation:read`, `reputation:write` | `get_my_reputation`, `get_reputation_journey`, `get_trust_tiers`, `get_reputation_breakdown`, `claim_reputation_milestones` |
+| **Billing & Wallet** | Read wallet balance, history, spend runway, invoices, run receipts, and funding rails; top up from a saved card. | `billing:read`, `billing:topup` | `get_wallet_balance`, `get_wallet_history`, `get_spend_envelope`, `get_instance_receipt`, `list_funding_options`, `top_up_wallet` |
+| **Providers & Payouts** | View provider accounts, earnings, and Stripe/PayPal/Wise status; start a provider sign-up. | `providers:read`, `providers:onboard` | `list_providers`, `get_provider_account`, `get_provider_earnings`, `get_paypal_status`, `get_wise_status`, `register_provider` |
+| **Reputation & Trust Tiers** | Inspect reputation scores, trust tiers, milestone progress, and leaderboards. | `reputation:read` | `get_my_reputation`, `get_reputation_journey`, `get_trust_tiers`, `get_reputation_breakdown`, `get_reputation_leaderboard` |
 | **Events** | View per-entity state-change history for instances and hosts. | `events:read` | `get_event_history` |
 
-> **Note on Quick Connect tokens:** The one-click Quick Connect credential intentionally withholds `billing:topup`, `billing:write`, `ssh:read`, `reputation:write`, and `providers:write` so a pasted connector token can inspect billing and provider status without charging a card, enumerating existing SSH keys, or moving a payout. Grant those scopes explicitly via OAuth consent or a dedicated client credential when needed. An agent on a Quick Connect key can also ask for one with `request_permission`: it returns an approval link that only you can approve, signed in, on a page that names what the permission allows. Top-up (`billing:topup`) is available to a Quick Connect key only that way.
+> **Note on Quick Connect tokens:** The one-click Quick Connect credential intentionally withholds `billing:topup`, `ssh:read`, and `providers:onboard` so a pasted connector token can inspect billing and provider status without charging a card, enumerating existing SSH keys, or starting a provider sign-up. An OAuth connection can be granted those three on its consent screen. An agent on a Quick Connect key can ask for top-up with `request_permission`: it returns an approval link that only you can approve, signed in, on a page that names what the permission allows. Top-up (`billing:topup`) is available to a Quick Connect key only that way.
+>
+> OAuth connectors and Quick Connect keys are never granted `billing:write`, `providers:write`, or `reputation:write`, and the hosted connector does not list the tools that need them. Adding or removing cards, withdrawing a provider balance, changing where payouts go, and claiming reputation milestones are done signed in to the dashboard.
 
 ## Managing access
 
@@ -200,7 +202,7 @@ Always run `logout` first, as removing the server entry alone can leave stored t
 - **Xcelsior-hosted authentication**: You sign in and grant access on an Xcelsior-controlled page, never inside the AI client.
 - **OAuth 2.1 with PKCE & RFC 9728**: Public clients authenticate with Proof Key for Code Exchange and resource-bound audience tokens (`https://mcp.xcelsior.ca/mcp`).
 - **Per-tool scope enforcement**: Every tool declares its exact `allOf` / `anyOf` scope requirement. There is no blanket wildcard scope.
-- **Idempotency & replay protection**: Spending and settlement tools (`request_provider_payout`, `top_up_wallet`, `claim_reputation_milestones`) are keyed in PostgreSQL so a network retry never double-pays or double-charges.
+- **Idempotency & replay protection**: Launches and other state-changing tools are keyed, so a network retry with the same key never runs them twice. `top_up_wallet` is safe to retry only with the same `idempotency_key`; without one, a repeat can charge the card again.
 - **Secret redaction at the boundary**: Provider and billing tools strip processor identifiers (`stripe_account_id`, `onboarding_url`, PayPal `merchant_id`/`payer_id`, Wise `wise_recipient_id`/`fingerprint`, and Stripe `client_secret`) before responses enter model context.
 
 ## Available customer tools
@@ -222,6 +224,7 @@ The customer profile at `https://mcp.xcelsior.ca/mcp` exposes the tools grouped 
 | `get_spot_prices` | Get live spot prices across GPU models. | `marketplace:read` |
 | `get_pricing_reference` | Get reference on-demand and spot pricing by GPU model. | `gpu:read` |
 | `search_marketplace` | Search marketplace GPU listings with hardware and price filters. | `marketplace:read` |
+| `get_host_evidence` | Get one host's evidence: verification state, benchmark runs, reputation tier, and 30-day job success. | `marketplace:read` |
 | `list_tiers` | List the Standard, Premium and Dedicated service tiers and their queue and isolation policies. | `gpu:read` |
 
 ### Instances, placement, and sweeps
@@ -238,19 +241,22 @@ The customer profile at `https://mcp.xcelsior.ca/mcp` exposes the tools grouped 
 | `evaluate_placement_preference` | Evaluate how placement constraints affect candidate hosts. | `instances:read`, `gpu:read` |
 | `get_instance_timeline` | Retrieve the placement and attempt timeline for an instance. | `instances:read` |
 | `should_i_run_this` | Check estimated job cost against current wallet balance and active burn. | `billing:read`, `instances:read` |
-| `create_instance` | Quote (`dry_run: true`) or launch an interactive GPU instance. | `instances:write` |
-| `run_training_job` | Quote or launch a batch training job with wallet pre-check. | `instances:write`, `billing:read` |
+| `create_instance` | Preview (`confirm: false`) or launch an interactive GPU instance; the preview needs `max_minutes` or `max_spend_cad`. | `instances:write` |
+| `run_training_job` | Preview or launch a batch training job with wallet pre-check. | `instances:write`, `billing:read` |
 | `schedule_under_budget` | Schedule a job when spot/marketplace pricing meets your budget. | `instances:write`, `gpu:read`, `marketplace:read` |
+| `stop_instance` | Stop a running instance and end its compute billing, keeping the container and volumes (`confirm: true`). | `instances:write` |
+| `get_instance_budget` | Read an instance's spending limit, what it has spent, and about how long it can still run. | `instances:read` |
+| `extend_instance_budget` | Prepare a plan to raise an instance's spending limit; applies once a human approves it. | `instances:write` |
 | `cancel_instance` | Cancel a queued or running instance (`confirm: true`). | `instances:write` |
 | `terminate_instance` | Permanently terminate an instance (`confirm: true`). | `instances:write` |
 | `retry_instance` | Retry a failed instance placement. | `instances:operate` |
 | `reconcile_instance` | Trigger state reconciliation for an instance. | `instances:operate` |
-| `run_pipeline` | Quote or launch a multi-stage compute pipeline. | `instances:write` |
+| `run_pipeline` | Preview or launch a multi-stage compute pipeline. | `instances:write` |
 | `get_pipeline_status` | Get status of a multi-stage pipeline. | `instances:read` |
 | `create_instance_snapshot` | Snapshot a running instance into a reusable user image. | `instances:write` |
 | `list_user_images` | List saved user container images. | `instances:read` |
 | `delete_user_image` | Delete a saved user image (`confirm: true`). | `instances:write` |
-| `create_image_sweep` | Quote or launch a parameter sweep from a saved `image_id`. | `instances:write` |
+| `create_image_sweep` | Preview or launch a parameter sweep from a saved `image_id`. | `instances:write` |
 | `get_image_sweep` | Get status and child jobs of an image sweep. | `instances:read` |
 | `revoke_launch_plan` | Withdraw a pending launch plan so it can no longer be approved. | `instances:write` or `inference:write` |
 | `get_mcp_action_status` | Check approval and execution status of an action plan (`plan_id`). | `instances:read`, `inference:read`, or `hosts:read` |
@@ -289,7 +295,7 @@ The customer profile at `https://mcp.xcelsior.ca/mcp` exposes the tools grouped 
 | `get_serverless_endpoint` | Retrieve configuration and scaling state for one endpoint. | `inference:read` |
 | `get_serverless_endpoint_health` | Check worker readiness and queue health for an endpoint. | `inference:read` |
 | `list_serverless_endpoint_jobs` | List recent inference jobs on an endpoint. | `inference:read` |
-| `create_serverless_endpoint` | Quote or deploy a serverless inference endpoint. | `inference:write` |
+| `create_serverless_endpoint` | Preview or deploy a serverless inference endpoint. | `inference:write` |
 | `delete_serverless_endpoint` | Delete a serverless endpoint (`confirm: true`). | `inference:write` |
 | `should_i_run_pel_job` | Estimate cost and wallet readiness for a serverless job. | `billing:read`, `inference:read` |
 | `run_serverless_job` | Submit an inference job to a serverless endpoint. | `inference:write` |
@@ -305,16 +311,15 @@ The customer profile at `https://mcp.xcelsior.ca/mcp` exposes the tools grouped 
 | `get_spend_envelope` | Calculate remaining runway and per-instance burn rate. | `billing:read`, `instances:read` |
 | `estimate_job_cost` | Estimate cost for a GPU model and duration. | `billing:read` |
 | `list_invoices` | List billing invoices for your account. | `billing:read` |
+| `get_instance_receipt` | Get the receipt for an instance's finished runs: billed seconds, the locked rate, and the wallet debits they reconcile to. | `billing:read` |
 | `list_payment_methods` | List saved card payment methods (brand and last4 only). | `billing:read` |
 | `list_pending_verifications` | List charges awaiting a 3DS bank challenge. | `billing:read` |
 | `list_funding_options` | Check available non-card funding rails (Bitcoin, Lightning, PayPal) and rates. | `billing:read` |
 | `get_auto_topup` | Read current auto-top-up threshold and amount. | `billing:read` |
 | `configure_auto_topup` | Configure or disable wallet auto-top-up (widening offers an approvable plan). | `billing:topup` |
-| `top_up_wallet` | Charge the default saved payment method to top up your wallet. | `billing:topup` |
-| `create_crypto_deposit` | Create a rate-locked Bitcoin deposit address. | `billing:topup` |
-| `get_crypto_deposit` | Check confirmation status of a Bitcoin deposit. | `billing:read` |
-| `create_lightning_deposit` | Create a Lightning Network BOLT11 deposit invoice. | `billing:topup` |
-| `get_lightning_deposit` | Check settlement status of a Lightning deposit. | `billing:read` |
+| `top_up_wallet` | Charge a saved card to top up your wallet (`confirm: true`). | `billing:topup` |
+
+Bitcoin and Lightning deposits are made in the dashboard: the hosted connector does not offer the deposit tools.
 
 ### Providers, payouts, and reputation
 
@@ -325,15 +330,13 @@ The customer profile at `https://mcp.xcelsior.ca/mcp` exposes the tools grouped 
 | `get_provider_earnings` | Get aggregate provider earnings, payout history, and intro-fee status. | `providers:read` |
 | `get_paypal_status` | Get PayPal payout onboarding status (merchant/payer IDs redacted). | `providers:read` |
 | `get_wise_status` | Get Wise payout status: masked destination hint, cool-off state, queued earnings, minimum threshold, and latest batch payout. | `providers:read` |
-| `register_provider` | Register a provider account (onboarding completed in browser). | `providers:write` |
-| `request_provider_payout` | Preview, then ask for, a withdrawal of the provider's whole balance to `stripe` or `wise`. | `providers:write` |
+| `register_provider` | Register a provider account (onboarding completed in browser). | `providers:onboard` |
 | `get_my_reputation` | Get the caller's current reputation score and tier. | `reputation:read` |
 | `get_reputation_journey` | Get milestone progress and claimable reputation points. | `reputation:read` |
-| `get_trust_tiers` | List the six reputation tiers, commission rates, and search boosts. | `reputation:read` |
+| `get_trust_tiers` | List the six reputation tiers, their score thresholds, and search boosts. | `reputation:read` |
 | `get_reputation_breakdown` | Get the four-part score breakdown (`verification`, `activity`, `penalties`, `reliability`). | `reputation:read` |
 | `get_reputation_leaderboard` | View the top-ranked hosts or users on the network. | `reputation:read` |
 | `get_reputation_history` | List itemised reputation score events for your provider or host. | `reputation:read` |
-| `claim_reputation_milestones` | Claim earned reputation milestones and verification badges. | `reputation:write` |
 
 ### Events
 
@@ -348,9 +351,9 @@ The customer profile at `https://mcp.xcelsior.ca/mcp` exposes the tools grouped 
 | Problem | Cause & solution |
 | --- | --- |
 | **The client asks to authenticate again.** | Your access token expired, the session was revoked, or scopes changed. Re-run your client's authentication flow (`/mcp` in Claude Code or `codex mcp login xcelsior`). |
-| **A tool is listed but returns `insufficient_scope`.** | Your connection does not carry the scope required for that tool (for example, Quick Connect tokens omit `billing:topup`, `ssh:read`, `reputation:write`, and `providers:write`). Reconnect via OAuth and approve the required permission group, or let the agent call `request_permission` and approve the link it gives you. |
+| **A tool is listed but returns `insufficient_scope`.** | Your connection does not carry the scope required for that tool (for example, Quick Connect tokens omit `billing:topup`, `ssh:read`, and `providers:onboard`). Reconnect via OAuth and approve the required permission group, or let the agent call `request_permission` and approve the link it gives you. |
 | **A launch tool returns `approval_required` with a `plan_id`.** | Spending actions create a bounded launch plan first. Approve the plan in the Xcelsior dashboard (or check its status with `get_mcp_action_status`), then re-run with the approved `plan_id`. |
-| **A Wise payout is `queued` instead of paid immediately.** | Unlike Stripe and PayPal (which settle job-by-job), Wise payouts are batched once per provider and require platform admin approval after any 72-hour recipient cool-off expires. Use `get_wise_status` to check `queued_cad`, `minimum_payout_cad`, and `recipient.payable`. |
+| **A Wise payout is `queued` instead of paid immediately.** | Earnings collect in the provider balance and leave it by withdrawal. A Wise payout is one transfer that a platform admin approves, and a Wise recipient that was just set or changed waits out a 72-hour cool-off first. Use `get_wise_status` to check `queued_cad`, `minimum_payout_cad`, and `recipient.payable`. |
 | **The MCP server does not connect.** | Check that the URL is exactly `https://mcp.xcelsior.ca/mcp`, your client supports Streamable HTTP (`2025-03-26`) and OAuth 2.1, and your firewall/network allows outbound HTTPS to `mcp.xcelsior.ca` and `xcelsior.ca`. |
 
 ---
