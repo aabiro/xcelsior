@@ -6,7 +6,7 @@ slug: marketplace
 
 ## Overview
 
-The Xcelsior Marketplace lets GPU providers list their rigs for rent and submitters browse available compute. Pricing is in CAD with configurable platform fees.
+The Xcelsior Marketplace lets GPU providers list their rigs for rent and submitters browse available compute. Every GPU model has one published rate, the same on any host, and that is what a launch is billed. The host keeps a share of it set by the host ladder (see Platform Fees below).
 
 Examples below use `XCELSIOR_BEARER_TOKEN`, which can be an API key or an OAuth access token.
 
@@ -31,7 +31,7 @@ curl -X POST https://xcelsior.ca/marketplace/list \
 | `host_id` | string | Registered host identifier |
 | `gpu_model` | string | GPU model name |
 | `vram_gb` | int | Available VRAM |
-| `price_per_hour` | float | Hourly rate in CAD |
+| `price_per_hour` | float | Your asking rate per hour. It is stored with the listing but not billed: renters pay the published rate for the GPU model. |
 | `description` | string | Optional listing description |
 
 ## Browsing the Marketplace
@@ -40,24 +40,28 @@ curl -X POST https://xcelsior.ca/marketplace/list \
 GET /marketplace
 ```
 
-Returns all active listings with provider info, GPU specs, pricing, and uptime stats.
+Returns the active listings of live, admitted hosts with GPU specs and each host's evidence. `price_per_hour_cad` is the rate a launch on that GPU is billed; `price_per_hour` is the host's own ask, which is not billed.
 
 ### Response Example
 
 ```json
-[
-  {
-    "host_id": "m1",
-    "gpu_model": "RTX 4090",
-    "vram_gb": 24,
-    "price_per_hour": 1.00,
-    "owner": "alice",
-    "platform_cut": 0.15,
-    "active": true,
-    "total_jobs": 42,
-    "total_earned": 156.80
-  }
-]
+{
+  "listings": [
+    {
+      "host_id": "m1",
+      "gpu_model": "RTX 4090",
+      "vram_gb": 24,
+      "price_per_hour": 1.00,
+      "price_per_hour_cad": 1.20,
+      "price_source": "standard_tier",
+      "owner": "alice",
+      "platform_cut": 0.15,
+      "active": true,
+      "total_jobs": 42,
+      "total_earned": 156.80
+    }
+  ]
+}
 ```
 
 ## Platform Fees

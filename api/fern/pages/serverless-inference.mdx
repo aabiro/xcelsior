@@ -6,7 +6,7 @@ slug: serverless-inference
 
 ## Overview
 
-Serverless inference deploys **managed vLLM presets** or **custom Docker handlers** behind autoscaling GPU workers. You get RunPod-style `/run` + `/status` job APIs, Novita-style deploy settings, and OpenAI SDK compatibility, billed in **GPU-seconds** from your wallet.
+Serverless inference deploys **managed vLLM presets** or **custom Docker handlers** behind autoscaling GPU workers. You get an asynchronous `/run` + `/status` job API, per-endpoint settings for workers, scaling and idle time, and OpenAI SDK compatibility, billed in **GPU-seconds** from your wallet.
 
 Feature access is gated by `XCELSIOR_SERVERLESS_ENABLED` and an optional owner allowlist. Probe availability:
 
@@ -117,7 +117,7 @@ Workers scale between `min_workers` and `max_workers` from queue depth or queue-
 
 ## Billing
 
-Charges accrue as **GPU-seconds** while workers are allocated. Cold-start boot time is included. Check spend:
+Charges accrue as **GPU-seconds** while workers are allocated. Cold-start boot time is included. Preset chat, embedding and rerank endpoints are also metered by token, and each worker's billing slice is charged whichever is higher, its GPU-seconds or its tokens. An endpoint that needs a shared model-cache volume is also billed for that storage while the volume exists; a managed vLLM preset keeps its cache on the host at no charge. Check spend:
 
 ```bash
 GET /api/v2/serverless/endpoints/{endpoint_id}/usage

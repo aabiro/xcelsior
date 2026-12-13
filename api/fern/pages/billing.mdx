@@ -6,7 +6,7 @@ slug: billing
 
 ## Overview
 
-Xcelsior handles all billing in **Canadian dollars (CAD)** with full 13-province GST/HST/QST support, wallet-based credits, and Stripe Connect payouts to providers.
+Xcelsior bills in **Canadian dollars (CAD)**. Usage is charged by the second from a prepaid wallet, Canadian sales tax (GST/HST, QST, PST) is worked out for all 13 provinces and territories, and each provider's share collects in a balance they withdraw to Stripe Connect or Wise.
 
 ## Wallet Management
 
@@ -16,17 +16,18 @@ Xcelsior handles all billing in **Canadian dollars (CAD)** with full 13-province
 GET /api/billing/wallet/{customer_id}
 ```
 
-### Deposit Credits
+### Add Credits
 
-```bash
-POST /api/billing/wallet/{customer_id}/deposit
-Content-Type: application/json
+Credits are bought, not deposited directly: the direct deposit route (`POST /api/billing/wallet/{customer_id}/deposit`) credits a wallet only in test and development environments, or for a platform admin. Pay by one of these rails, and the wallet is credited when the payment settles:
 
-{
-  "amount": 100.00,
-  "currency": "CAD"
-}
-```
+| Rail | Start the payment |
+|------|-------------------|
+| Card (Stripe) | `POST /api/billing/payment-intent` with `customer_id` and `amount_cad` |
+| PayPal | `POST /api/billing/paypal/create-order`, then `POST /api/billing/paypal/capture-order` |
+| Bitcoin | `POST /api/billing/crypto/deposit` |
+| Lightning | `POST /api/billing/lightning/deposit` |
+
+`amount_cad` is the credit you receive, before tax. A card payment adds the sales tax for the address saved on your account.
 
 ## Invoicing
 
@@ -38,19 +39,20 @@ GET /api/billing/invoice/{customer_id}
 
 ### Tax Rates by Province
 
-| Province | Tax Type | Rate |
+| Province or territory | Tax Type | Rate |
 |----------|----------|------|
 | ON | HST | 13% |
 | QC | GST + QST | 5% + 9.975% |
 | BC | GST + PST | 5% + 7% |
-| AB | GST | 5% |
-| NS, NB, NL, PE | HST | 15% |
+| MB | GST + RST | 5% + 7% |
 | SK | GST + PST | 5% + 6% |
-| MB | GST + PST | 5% + 7% |
+| NB, NL, PE | HST | 15% |
+| NS | HST | 14% |
+| AB, NT, NU, YT | GST | 5% |
 
 ## Refunds
 
-Process refunds for failed jobs or disputes:
+Billing never runs past a run's last heartbeat lease, so if a host drops out you are not charged for time that did not run. A refund of time that did run is decided by Xcelsior staff, not made automatically: `POST /api/billing/refund` is for platform admins only, and it refunds a job at most once.
 
 ```bash
 POST /api/billing/refund
@@ -58,12 +60,12 @@ Content-Type: application/json
 
 {
   "job_id": "job-123",
-  "reason": "host_failure",
-  "amount": 5.00
+  "exit_code": 255,
+  "failure_reason": "hardware"
 }
 ```
 
-Host-side failures result in **full automatic refunds**. Submitter-initiated cancellations may receive partial refunds based on compute consumed.
+The failure decides the refund: a hardware or GPU fault is refunded in full, a network or timeout fault by half, and an out-of-memory exit or a crash in your own code not at all. If your job failed on the host's side, contact support.
 
 ## Spot Instance Metering
 

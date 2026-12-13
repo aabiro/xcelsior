@@ -165,7 +165,7 @@ response = client.chat.completions.create(
 )
 ```
 
-Async job flow (RunPod-style): `POST /v1/serverless/{id}/run` → poll `GET /v1/serverless/{id}/status/{job_id}` → optional `GET .../stream/{job_id}` for SSE tokens.
+Async job flow: `POST /v1/serverless/{id}/run` → poll `GET /v1/serverless/{id}/status/{job_id}` → optional `GET .../stream/{job_id}` for SSE tokens.
 
 Management (create endpoints, keys, usage): `client.serverless.*` in the TypeScript SDK or `/api/v2/serverless/endpoints`.
 

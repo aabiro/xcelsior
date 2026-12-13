@@ -30,12 +30,13 @@ curl -X PUT https://xcelsior.ca/host \
     "host_id": "my-gpu-01",
     "ip": "192.0.2.5",
     "gpu_model": "RTX 4090",
-    "vram_gb": 24,
-    "cost_per_hour": 1.20
+    "vram_gb": 24
   }'
 ```
 
 New hosts start with `status: "pending"` and `admitted: false`.
+
+An optional `cost_per_hour` records your own asking rate. It is not what renters pay: a launch is billed the published rate for the GPU model, the same on any host.
 
 ## Admission Gating
 

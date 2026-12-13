@@ -14,7 +14,7 @@ Every capability is reachable three ways: the REST API, a hosted MCP server, and
 
 <Cards>
   <Card title="GPU Marketplace" icon="gpu">
-    Browse and rent GPUs from independent providers. RTX 4090s, A100s, H100s, billed per hour in CAD.
+    Browse and rent consumer and data-center GPUs from independent providers, billed by the second.
   </Card>
   <Card title="Agent-Native Control" icon="robot">
     Drive the platform from any MCP client, or from Xcel AI in the dashboard. Same surface as the REST API, no setup.
@@ -64,7 +64,7 @@ npx @xcelsior-gpu/wizard@latest
 1. **Providers** register GPU hosts via the worker agent. Hosts undergo automated admission gating (driver versions, security checks).
 2. **Submitters** submit AI/ML jobs specifying VRAM requirements, priority, and isolation tier.
 3. **The scheduler** matches jobs to admitted hosts on capacity, price, and host reputation.
-4. **Billing** handles CAD-native pricing with 13-province GST/HST, wallet credits, and Stripe Connect payouts.
+4. **Billing** charges each run by the second from a prepaid wallet, adds Canadian sales tax where it applies, and credits each provider's share to a balance they withdraw to Stripe or Wise.
 
 ## Stack
 
@@ -94,7 +94,7 @@ npx @xcelsior-gpu/wizard@latest
 
 ## Resources
 
-- [Pricing](https://xcelsior.ca/pricing), live GPU rates in CAD, on-demand and spot
+- [Pricing](https://xcelsior.ca/pricing), live GPU rates, on-demand and spot
 - [MCP Setup](https://xcelsior.ca/mcp), connect Claude, Cursor, or any MCP client in a couple of minutes
 - [Blog](https://xcelsior.ca/blog), guides on cost optimization, spot strategy, and agent workflows
 - [Trust & Controls](/compliance), scoped access, human-approved action plans, the audit trail, and privacy APIs
