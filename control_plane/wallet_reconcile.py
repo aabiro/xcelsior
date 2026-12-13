@@ -39,8 +39,8 @@ FINDING_KINDS_NOT_POSTINGS = "wallet_kinds_not_ledger_postings"
 
 #: The most disagreeing wallets one sweep records. A bound keeps one sweep's
 #: transaction short if something went badly wrong across many wallets; the
-#: next sweep records the rest.
-DEFAULT_REPORT_LIMIT = int(os.environ.get("XCELSIOR_WALLET_RECONCILE_LIMIT", "500"))
+#: next sweep records the rest. An empty setting takes the default.
+DEFAULT_REPORT_LIMIT = int(os.environ.get("XCELSIOR_WALLET_RECONCILE_LIMIT", "").strip() or 500)
 
 #: The wallet's kind columns, in a fixed order, each with its ledger account.
 #: The statement below spells them out; this fails at import if they drift.
