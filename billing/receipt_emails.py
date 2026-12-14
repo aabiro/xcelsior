@@ -17,8 +17,9 @@ stops it for the whole service):
   amount included, rather than never sending.
 * ``receipt_emails.job_id`` is the key: a sweep claims the row before it sends,
   so two sweeps cannot both email one run. A failed send is retried up to
-  :data:`MAX_ATTEMPTS` times; opted-out accounts, serverless workers and Slurm
-  runs are recorded as ``skipped`` so they are not looked at again.
+  :data:`MAX_ATTEMPTS` times; opted-out accounts, the synthetic monitor's
+  accounts, serverless workers and Slurm runs are recorded as ``skipped`` so
+  they are not looked at again.
 
 Every number in the email comes from ``run_receipts.build_receipt``, the one
 receipt builder the page, the API and MCP read.
@@ -237,6 +238,7 @@ def send_pending_receipt_emails(
     from db import _get_pg_pool
     from run_receipts import build_receipt
     from scheduler import get_job
+    from synthetic_accounts import is_monitor_account
 
     if send is None:
         from scheduler import ALERT_CONFIG, send_email
@@ -288,6 +290,13 @@ def send_pending_receipt_emails(
             account = _account_for_wallet(cur, owner)
             if account is None or not account.get("email"):
                 _record(cur, job_id, owner, "skipped", "no account for this wallet")
+                counts["skipped"] += 1
+                conn.commit()
+                continue
+            if is_monitor_account(account):
+                # The synthetic monitor's launch canary: its receipt is checked
+                # through the API, and its address has no mailbox.
+                _record(cur, job_id, owner, "skipped", "synthetic monitor's account")
                 counts["skipped"] += 1
                 conn.commit()
                 continue

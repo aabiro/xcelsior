@@ -33,6 +33,21 @@ def test_on_by_default_and_off_when_either_setting_is_off():
     assert not receipts_wanted({"notifications_enabled": 0, "preferences": {}})
 
 
+def test_the_monitors_accounts_get_no_receipt(monkeypatch):
+    from synthetic_accounts import MONITOR_EMAILS_ENV, is_monitor_account
+
+    monkeypatch.delenv(MONITOR_EMAILS_ENV, raising=False)
+    assert is_monitor_account({"email": "site-audit@xcelsior.ca"})
+    assert is_monitor_account({"email": " Site-Audit-B@xcelsior.ca "})
+    assert is_monitor_account({"email": "synthetic-canary+abc123@example.com"})
+    assert not is_monitor_account({"email": "renter@example.org"})
+    assert not is_monitor_account({"email": ""})
+    assert not is_monitor_account(None)
+    monkeypatch.setenv(MONITOR_EMAILS_ENV, "probe@xcelsior.ca")
+    assert is_monitor_account({"email": "probe@xcelsior.ca"})
+    assert not is_monitor_account({"email": "site-audit@xcelsior.ca"})
+
+
 def test_the_email_says_what_the_receipt_says():
     receipt = {
         "job_id": "job-1",
