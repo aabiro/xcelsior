@@ -656,7 +656,11 @@
   left: 0;
   top: 0;
   z-index: 1000;
-  margin: -64px 0 0 -70px;
+  visibility: hidden;
+  width: min(205px, 74vw);
+  box-sizing: border-box;
+  text-align: center;
+  overflow-wrap: anywhere;
   padding: 12px 16px;
   border-radius: 12px;
   pointer-events: none;
@@ -667,6 +671,12 @@
   background: var(--pf-hw-card, linear-gradient(180deg, #1a2640, #0c1424));
   border: 1px solid var(--pf-hw-accent, #7ff0ff);
   box-shadow: var(--pf-hw-ghost-shadow, 0 0 26px rgba(56, 219, 255, 0.45), 0 18px 40px rgba(0, 0, 0, 0.5));
+}
+
+.pf-drag-ghost .pf-mini { margin-block: 10px 16px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .pf-drag-ghost .pf-mini { --pf-rx: -16deg; --pf-ry: -15deg; }
 }
 
 /* ── the panel beside it ──────────────────────────────────────────────── */

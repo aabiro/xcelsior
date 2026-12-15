@@ -11,6 +11,7 @@ import { useEffect, useRef, type KeyboardEvent, type RefObject } from "react";
 import { ArrowRight, Plus, TriangleAlert } from "lucide-react";
 import type { Pod, PodGpu } from "@/lib/profile-api";
 import { agoText, tf, type Translate } from "../text";
+import { GpuMini } from "../gpus/GpuMini";
 import { stateDetail, stateLabel } from "./copy";
 import type { DragFrom, DropTarget } from "./drag";
 import { BAYS_MAX, POD_LEVELS, fanPath, launchable } from "./rack";
@@ -178,7 +179,7 @@ export default function Rack(props: RackProps) {
                 >
                   <span className={`pf-led${gpu.state === "verify" ? " pf-blink2" : gpu.state === "busy" ? " pf-pulse" : ""}`} aria-hidden="true" />
                   <span className="pf-gc__slot pf-mono">{tf(t, "profile.pod.bay", { n: i + 1 })}</span>
-                  <GpuFans state={gpu.state} uid={uid} />
+                  <GpuMini gpu={gpu} />
                   <span className="pf-gc__main">
                     <span className="pf-gc__model">{gpu.model}</span>
                     <span className="pf-gc__sub pf-mono">{tf(t, "profile.pod.gpu_sub", { vram: gpu.vram_gb, host: gpu.host_name })}</span>

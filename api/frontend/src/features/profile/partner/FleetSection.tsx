@@ -52,6 +52,7 @@ export function FleetSection({
   const router = useRouter();
   const uid = useId().replace(/[^a-zA-Z0-9_-]/g, "");
   const [sel, setSel] = useState<string | null>(null);
+  const [picked, setPicked] = useState<string | null>(null);
   const [acting, setActing] = useState(false);
   const isOwner = profile.is_owner;
   const n = fmtNumber;
@@ -134,6 +135,11 @@ export function FleetSection({
   const panel = (() => {
     if (!node || !fleet) return null;
     const s = stateOf(node);
+    const canPick = !isOwner && !s.mine && s.free > 0;
+    // A refresh may remove the selected GPU. Never silently substitute another.
+    const choice = canPick
+      ? node.gpus.find((g) => (!picked || g.gpu_device_id === picked) && toneOf(g, s.draining) === "free")
+      : undefined;
     const host = hosts?.find((h) => h.host_id === node.hostId) ?? null;
     const kicker = t("profile.partner.node_kicker", {
       rack: rackName(node.rack),
@@ -180,14 +186,13 @@ export function FleetSection({
         </Link>
       );
     } else if (s.free > 0) {
-      const gpu = node.gpus.find((g) => toneOf(g, s.draining) === "free")!;
       title = t("profile.partner.free_title", { free: s.free, n: node.gpus.length });
-      note = t("profile.partner.free_note");
-      actions = (
-        <button type="button" className="pgx-btn pgx-btn-pri" onClick={() => launch(gpu)}>
-          {t("profile.partner.launch_on", { model: shortModel(gpu.model) })}
+      note = t(choice ? "profile.partner.free_note" : "profile.partner.pick_again");
+      actions = choice ? (
+        <button type="button" className="pgx-btn pgx-btn-pri" onClick={() => launch(choice)}>
+          {t("profile.partner.launch_on", { model: shortModel(choice.model) })}
         </button>
-      );
+      ) : null;
     } else if (s.busy === node.gpus.length) {
       const asked = node.gpus.every((g) => g.notify_requested);
       title = t("profile.partner.full_title", { n: node.gpus.length });
@@ -218,16 +223,39 @@ export function FleetSection({
           <span className="pgx-pt-node-t">{title}</span>
           <span className="pgx-mono pgx-pt-node-n">{note}</span>
         </div>
-        <div className="pgx-pt-node-cells" aria-hidden="true">
-          {node.gpus.map((g) => (
-            <span key={g.gpu_device_id} className={`pgx-pt-sw is-${toneOf(g, s.draining)}`} />
-          ))}
-        </div>
         <div className="pgx-pt-node-act">
           {actions}
           <button type="button" className="pgx-btn pgx-btn-sec" onClick={() => setSel(null)} aria-label={t("profile.partner.close")} style={{ padding: "0 12px" }}>
             <X size={14} strokeWidth={2.2} aria-hidden="true" />
           </button>
+        </div>
+        <div className="pgx-pt-node-cells">
+          {node.gpus.map((g, index) => {
+            const tone = toneOf(g, s.draining);
+            const model = shortModel(g.model);
+            const status = t(`profile.partner.legend_${tone}`);
+            const content = (
+              <>
+                <span className="pgx-pt-chip" aria-hidden="true" />
+                <strong>{index + 1} · {model}</strong>
+                <span>{status}</span>
+              </>
+            );
+            return canPick && tone === "free" ? (
+              <button
+                key={g.gpu_device_id}
+                type="button"
+                className="pgx-pt-module is-free"
+                aria-pressed={g === choice}
+                aria-label={t("profile.partner.choose_gpu", { n: index + 1, model })}
+                onClick={() => setPicked(g.gpu_device_id)}
+              >
+                {content}
+              </button>
+            ) : (
+              <div key={g.gpu_device_id} className={`pgx-pt-module is-${tone}`}>{content}</div>
+            );
+          })}
         </div>
       </div>
     );
@@ -287,6 +315,7 @@ export function FleetSection({
           <svg
             viewBox={`0 0 ${geo.width} ${geo.height}`}
             width="100%"
+            style={{ minWidth: geo.width }}
             role="group"
             aria-label={t("profile.partner.fleet_aria", {
               racks: fleet.racks.length,
@@ -299,6 +328,15 @@ export function FleetSection({
             data-testid="fleet-racks"
           >
             <defs>
+              <pattern id={`vent-${uid}`} width="5" height="4" patternUnits="userSpaceOnUse">
+                <rect width="3.4" height="2.4" rx="1" fill="currentColor" opacity=".55" />
+              </pattern>
+              <linearGradient id={`bevel-${uid}`} x2="0" y2="1">
+                <stop stopColor="#d5e6ff" stopOpacity=".24" />
+                <stop offset=".3" stopColor="#7387ad" stopOpacity=".06" />
+                <stop offset=".92" stopColor="#040817" stopOpacity=".16" />
+                <stop offset="1" stopColor="#9bb5d6" stopOpacity=".28" />
+              </linearGradient>
               <linearGradient id={`rkEdge-${uid}`} x1="0" y1="0" x2="1" y2="1">
                 <stop offset="0" stopColor="#7ff0ff" />
                 <stop offset="0.5" stopColor="#9b6dff" />
@@ -343,7 +381,10 @@ export function FleetSection({
                     const s = stateOf(nd);
                     const on = sel === nd.key;
                     const tip = tipOf(nd);
-                    const pick = () => setSel(on ? null : nd.key);
+                    const pick = () => {
+                      setPicked(null);
+                      setSel(on ? null : nd.key);
+                    };
                     return (
                       <g
                         key={nd.key}
@@ -363,6 +404,8 @@ export function FleetSection({
                       >
                         <title>{tip}</title>
                         <rect className="nf" x={x0 + 20} y={y} width="226" height="48" rx="7" />
+                        <rect x={x0 + 21} y={y + 1} width="224" height="46" rx="6" fill={`url(#bevel-${uid})`} />
+                        <path d={`M${x0 + 27} ${y + 6}h33v8h-33z m0 28h33v8h-33z`} fill={`url(#vent-${uid})`} />
                         <circle
                           className="led"
                           cx={x0 + 31}
@@ -375,16 +418,11 @@ export function FleetSection({
                           {nodeLabel(nd.slot)}
                         </text>
                         {nd.gpus.map((g, j) => (
-                          <rect
-                            key={g.gpu_device_id}
-                            className={`gc gc-${toneOf(g, s.draining)}`}
-                            x={x0 + 66 + j * 22}
-                            y={y + 9}
-                            width="18"
-                            height="30"
-                            rx="3"
-                            data-state={g.state}
-                          />
+                          <g key={g.gpu_device_id} transform={`translate(${x0 + 66 + j * 22} ${y + 9})`}>
+                            <rect className={`gc gc-${toneOf(g, s.draining)}`} width="18" height="30" rx="3" data-state={g.state} />
+                            <rect x="3" y="4" width="12" height="17" rx="1" fill={`url(#vent-${uid})`} opacity=".64" />
+                            <rect x="3" y="24" width="12" height="2.5" rx="1" fill="#07101c" opacity=".55" />
+                          </g>
                         ))}
                       </g>
                     );

@@ -249,6 +249,28 @@ describe("a pod's levels", () => {
 describe("the owner arranges their own rack", () => {
   const owner = () => profile({ is_owner: true });
 
+  it("previews a finish on one GPU across the rack and inspector without changing its model", async () => {
+    api.pod.mockResolvedValue(makePod(["a", "b", null, null], [gpu("a"), gpu("b")]));
+    render(<PodSection profile={owner()} />);
+    const bay = await screen.findByTestId("bay-0");
+    fireEvent.click(bay);
+    const card = screen.getByTestId("selected-gpu");
+    const picker = within(card).getByRole("combobox");
+    expect(within(picker).getAllByRole("option")).toHaveLength(16);
+    fireEvent.change(picker, { target: { value: "Prism" } });
+    expect(card.querySelector("[data-finish]")).toHaveAttribute("data-finish", "Prism");
+    expect(bay.querySelector("[data-finish]")).toHaveAttribute("data-finish", "Prism");
+    expect(screen.getByTestId("bay-1").querySelector("[data-finish]")).not.toHaveAttribute("data-finish", "Prism");
+    const stage = within(card).getByRole("group", { name: /Drag to rotate/ });
+    const original = stage.style.getPropertyValue("--pf-rx");
+    fireEvent.keyDown(stage, { key: "ArrowUp" });
+    expect(stage.style.getPropertyValue("--pf-rx")).not.toBe(original);
+    fireEvent.keyDown(stage, { key: "Home" });
+    expect(stage.style.getPropertyValue("--pf-rx")).toBe(original);
+    expect(bay).toHaveTextContent(gpu("a").model);
+    localStorage.removeItem("xcelsior.gpu-illustration.a");
+  });
+
   it("shows the owner their tray and their card's actions, and never a launch", async () => {
     api.pod.mockResolvedValue(makePod(["a", "b", null, null], [gpu("a"), gpu("b"), gpu("t")], ["t"]));
     render(<PodSection profile={owner()} />);

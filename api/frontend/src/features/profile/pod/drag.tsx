@@ -6,6 +6,8 @@
  * the card follows the finger, the bay under it lights, and letting go drops
  * it. Moving the finger before the hold ends scrolls the page as usual.
  */
+import { createPortal } from "react-dom";
+import { GpuMini } from "../gpus/GpuMini";
 import { useCallback, useEffect, useRef, useState, type DragEvent, type MouseEvent, type PointerEvent as ReactPointerEvent } from "react";
 
 export type DropTarget = number | "tray";
@@ -41,7 +43,27 @@ export function useRackDrag({
   const dropRef = useRef(onDrop);
   const [over, setOver] = useState<DropTarget | null>(null);
   const [dragId, setDragId] = useState<string | null>(null);
-  const [ghost, setGhost] = useState<string | null>(null);
+  const [ghost, setGhost] = useState<{ gpu_device_id: string; model: string } | null>(null);
+
+  // Keep the preview out of the hit-test path. Its tilt follows the pointer,
+  // while native drag/drop still owns the mouse and the existing long press owns touch.
+  const moveGhost = useCallback((x: number, y: number) => {
+    const g = ghostRef.current;
+    if (!g) return;
+    const left = Math.max(8, Math.min(window.innerWidth - g.offsetWidth - 8, x - g.offsetWidth / 2));
+    const top = y > g.offsetHeight + 22 ? y - g.offsetHeight - 16 : y + 16;
+    g.style.transform = `translate(${Math.round(left)}px, ${Math.round(top)}px)`;
+    g.style.setProperty("--pf-rx", `${Math.round(125 * (y / window.innerHeight - 0.5))}deg`);
+    g.style.setProperty("--pf-ry", `${Math.round(155 * (x / window.innerWidth - 0.5))}deg`);
+    g.style.visibility = "visible";
+  }, []);
+
+  useEffect(() => {
+    if (!ghost || touching.current) return;
+    const move = (e: globalThis.DragEvent) => moveGhost(e.clientX, e.clientY);
+    document.addEventListener("dragover", move);
+    return () => document.removeEventListener("dragover", move);
+  }, [ghost, moveGhost]);
 
   useEffect(() => {
     dropRef.current = onDrop;
@@ -66,6 +88,7 @@ export function useRackDrag({
     drag.current = null;
     setOver(null);
     setDragId(null);
+    setGhost(null);
     if (d && to !== null) dropRef.current(d.id, d.from, to);
   }, []);
 
@@ -78,10 +101,6 @@ export function useRackDrag({
       const y0 = ev.clientY;
       let active = false;
 
-      const moveGhost = (x: number, y: number) => {
-        const g = ghostRef.current;
-        if (g) g.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
-      };
       const move = (e: PointerEvent) => {
         if (e.pointerId !== pid) return;
         if (!active) {
@@ -109,7 +128,7 @@ export function useRackDrag({
         touching.current = true;
         drag.current = { id, from };
         setDragId(id);
-        setGhost(label);
+        setGhost({ gpu_device_id: id, model: label });
         requestAnimationFrame(() => moveGhost(x0, y0));
       }, HOLD_MS);
       function cleanup() {
@@ -126,7 +145,7 @@ export function useRackDrag({
       window.addEventListener("pointerup", up);
       window.addEventListener("pointercancel", cancel);
     },
-    [finish],
+    [finish, moveGhost],
   );
 
   /** Props for a card that can be picked up. */
@@ -145,6 +164,14 @@ export function useRackDrag({
           try {
             e.dataTransfer.setData("text/plain", id);
             e.dataTransfer.effectAllowed = "move";
+            if (e.dataTransfer.setDragImage) {
+              const pixel = document.createElement("canvas");
+              pixel.width = pixel.height = 1;
+              e.dataTransfer.setDragImage(pixel, 0, 0);
+              setGhost({ gpu_device_id: id, model: label });
+              const { clientX, clientY } = e;
+              requestAnimationFrame(() => moveGhost(clientX, clientY));
+            }
           } catch {
             // Some browsers refuse data on synthetic drags; the ref carries it.
           }
@@ -152,6 +179,7 @@ export function useRackDrag({
         onDragEnd: () => {
           drag.current = null;
           setDragId(null);
+          setGhost(null);
           setOver(null);
         },
         onPointerDown: (e: ReactPointerEvent<HTMLElement>) => startTouch(e, id, from, label),
@@ -163,7 +191,7 @@ export function useRackDrag({
         },
       };
     },
-    [enabled, startTouch],
+    [enabled, startTouch, moveGhost],
   );
 
   /** Props for a bay or the tray that takes a dropped card. */
@@ -191,10 +219,12 @@ export function useRackDrag({
     [enabled, finish],
   );
 
-  const ghostEl = ghost ? (
+  const ghostEl = ghost ? createPortal(
     <div ref={ghostRef} className="pf-drag-ghost pf-mono" aria-hidden="true">
-      {ghost}
-    </div>
+      <GpuMini gpu={ghost} solid />
+      <span>{ghost.model}</span>
+    </div>,
+    document.body,
   ) : null;
 
   return { source, target, over, dragId, ghost: ghostEl };

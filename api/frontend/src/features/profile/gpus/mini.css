@@ -1,0 +1,88 @@
+/* Cards are 416 × 132 × 44. Each sheet stacks the two broad faces,
+   the two edges, then both ends on a single 416 × 484 canvas. */
+.pf-mini {
+  container-type: inline-size;
+  display: block;
+  width: 100%;
+  aspect-ratio: 416 / 132;
+  perspective: 1000px;
+  pointer-events: none;
+  flex: none;
+}
+.pf-mini__body {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  transform-style: preserve-3d;
+  transform: rotateX(var(--pf-rx, 0deg)) rotateY(var(--pf-ry, 0deg));
+}
+.pf-mini__body > span {
+  display: block;
+  position: absolute;
+  inset: 0;
+  background: var(--pf-skin) no-repeat 0 0 / 100% 366.6667%;
+  backface-visibility: hidden;
+}
+.pf-mini__body > .pf-mini__front:not(:only-child) { transform: translateZ(5.28846cqw); }
+.pf-mini__body > .pf-mini__back { background-position: 0 37.5%; transform: rotateX(180deg) translateZ(5.28846cqw); }
+.pf-mini__body > :is(.pf-mini__top, .pf-mini__bottom) {
+  top: 50%;
+  height: 33.33333%;
+  background-size: 100% 1100%;
+}
+.pf-mini__body > .pf-mini__top { background-position: 0 60%; transform: translateY(-50%) rotateX(90deg) translateZ(15.86538cqw); }
+.pf-mini__body > .pf-mini__bottom { background-position: 0 70%; transform: translateY(-50%) rotateX(-90deg) translateZ(15.86538cqw); }
+.pf-mini__body > :is(.pf-mini__left, .pf-mini__right) {
+  left: 50%;
+  width: 10.57692%;
+  background-size: 945.45455% 366.6667%;
+}
+.pf-mini__body > .pf-mini__left { background-position: 0 100%; transform: translateX(-50%) rotateY(-90deg) translateZ(50cqw); }
+.pf-mini__body > .pf-mini__right { background-position: 100% 100%; transform: translateX(-50%) rotateY(90deg) translateZ(50cqw); }
+.pf-gc .pf-mini { width: clamp(66px, 7.5vw, 98px); }
+.pf-tchip .pf-mini { width: 62px; }
+.pf-inspector {
+  margin-top: 14px;
+  border-radius: 12px;
+  border: 1px solid var(--pf-hw-card-line, #364157);
+  background: radial-gradient(ellipse at 50% 60%, #7c8bf727, transparent 72%), var(--pf-pod-bg);
+  container-type: inline-size;
+}
+.pf-inspector__stage {
+  display: grid;
+  place-items: center;
+  height: clamp(104px, 42cqw, 176px);
+  border-radius: inherit;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  overflow: hidden;
+}
+.pf-inspector__stage:active { cursor: grabbing; }
+.pf-inspector__stage .pf-mini { width: min(72%, 280px); }
+.pf-inspector__tools,
+.pf-inspector__tools label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--pf-hw-text-2, #afbed2);
+}
+.pf-inspector__tools { padding: 0 10px 8px; }
+.pf-inspector__tools button, .pf-inspector__tools select {
+  border: 1px solid var(--pf-hw-card-line, #354264);
+  background: var(--pf-pod-bg);
+  border-radius: 7px;
+  color: var(--pf-hw-text, #f0f4fa);
+  height: 32px;
+  padding: 0 8px;
+  cursor: pointer;
+}
+.pf-inspector__tools label { flex: 1; min-width: 110px; }
+.pf-inspector :focus-visible { outline: 2px solid var(--pf-stt-verify); outline-offset: 2px; }
+@media (max-width: 580px) {
+  .pf-gc .pf-mini, .pf-tchip .pf-mini { width: 49px; }
+}

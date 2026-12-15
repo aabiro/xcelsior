@@ -120,6 +120,30 @@ describe("the fleet", () => {
     window.removeEventListener(PROFILE_LAUNCH_EVENT, take);
   });
 
+  it("targets the selected free GPU and requires a new choice if that card becomes busy", async () => {
+    const user = userEvent.setup();
+    const view = (busy: boolean) => (
+      <FleetSection
+        profile={profile()}
+        fleet={buildFleet([gpu("a", "node-a"), gpu("b", "node-a", busy ? "busy" : "idle"), gpu("c", "node-a", "off")])}
+        failed={false} drainingHosts={new Set()} hosts={null} onChanged={() => {}}
+      />
+    );
+    const { rerender } = render(view(false));
+    await user.click(screen.getByRole("button", { name: /node-a/ }));
+    const panel = within(screen.getByTestId("fleet-node"));
+    expect(panel.getAllByRole("button", { name: /Select GPU/ })).toHaveLength(2);
+    await user.click(panel.getByRole("button", { name: /Select GPU 2/ }));
+    const capture = vi.fn((event: Event) => event.preventDefault());
+    window.addEventListener(PROFILE_LAUNCH_EVENT, capture, { once: true });
+    await user.click(panel.getByRole("button", { name: "Launch RTX 4090" }));
+    expect((capture.mock.calls[0][0] as CustomEvent).detail.gpu_device_id).toBe("b");
+    rerender(view(true));
+    expect(panel.queryByRole("button", { name: /Launch/ })).toBeNull();
+    await user.click(panel.getByRole("button", { name: /Select GPU 1/ }));
+    expect(panel.getByRole("button", { name: /Launch/ })).toBeEnabled();
+  });
+
   it("offers to tell a renter when a full machine frees up", async () => {
     api.notifyWhenFree.mockResolvedValue({ notify_requested: true });
     const onChanged = vi.fn();

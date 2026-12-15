@@ -11,6 +11,8 @@ import { Bell, BellRing, X } from "lucide-react";
 import type { Pod, PodGpu } from "@/lib/profile-api";
 import { formatDay, numberLocale } from "../format";
 import { tf, type Translate } from "../text";
+import { GpuInspector } from "../gpus/GpuMini";
+import { HostHardware, hostParts } from "../gpus/HostHardware";
 import { useBench } from "../gpus/useBench";
 import { rateText, runningFor, stateLabel } from "./copy";
 import { ownerActions, visitorActions, type Layout, type OwnerAction } from "./rack";
@@ -55,7 +57,7 @@ export default function SelectedCard(props: SelectedCardProps) {
   const { pod, gpu, handle, t, locale, now, isOwner, signedIn, pending } = props;
   const layout: Layout = { bays: pod.bays, tray: pod.tray };
   const bay = pod.bays.indexOf(gpu.gpu_device_id);
-  const { bench } = useBench(handle, gpu.gpu_device_id, gpu.benched_at);
+  const { bench } = useBench(handle, gpu.state === "verify" ? null : gpu.gpu_device_id, gpu.benched_at);
   const fp16 = gpu.state !== "verify" ? (bench?.perf.fp16_tflops.value ?? null) : null;
   const rate = rateText(t, gpu.rate_micros_per_hour.on_demand, locale);
   const time = gpu.state === "busy" ? runningFor(gpu, now) : "";
@@ -86,6 +88,8 @@ export default function SelectedCard(props: SelectedCardProps) {
           <X size={14} strokeWidth={2.4} aria-hidden="true" />
         </button>
       </div>
+      <GpuInspector key={`art-${gpu.gpu_device_id}`} gpu={gpu} t={t} owner={isOwner} />
+      <HostHardware key={gpu.gpu_device_id} parts={hostParts(bench?.system, t, locale)} t={t} />
       <dl className="pf-sel__facts">
         <div>
           <dd>{tf(t, "profile.pod.gb", { n: gpu.vram_gb })}</dd>
