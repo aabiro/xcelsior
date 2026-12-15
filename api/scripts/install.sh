@@ -492,12 +492,46 @@ verify_agent_signature() {
 # one of them — not just worker_agent.py itself — must be signature-checked.
 SIGNABLE_FILES="worker_agent.py security.py nvml_telemetry.py worker_image_cache.py worker_nfs.py worker_nvme_cache.py worker_luks_volumes.py env_config.py criu_hosts.py egress_isolation.py worker_privileged.py hardware_isolation.py mining_response.py xcelsior_bench.py gpu_broker.py gpu_lease_client.py worker-requirements.txt"
 
+# The signed release manifest: the agent version and the sha256 of every file
+# above, signed as one document. A running agent upgrades only from it.
+RELEASE_MANIFEST="agent-release.json"
+
 _is_signable() {
     local name="$1" f
+    [ "$name" = "$RELEASE_MANIFEST" ] && return 0
     for f in $SIGNABLE_FILES; do
         [ "$f" = "$name" ] && return 0
     done
     return 1
+}
+
+# Every downloaded file must be the one the signed manifest names, so the
+# files installed are one release and not a mix of separately signed ones.
+verify_release_files() {
+    local stage="$1" version
+    version="$(python3 - "$stage" "$RELEASE_MANIFEST" <<'PY'
+import hashlib, json, os, sys
+
+stage, manifest = sys.argv[1], sys.argv[2]
+with open(os.path.join(stage, manifest), encoding="utf-8") as fh:
+    release = json.load(fh)
+for name, sha in release["files"].items():
+    if os.path.basename(name) != name:
+        sys.exit(f"{name}: not a file name")
+    path = os.path.join(stage, name)
+    if not os.path.isfile(path):
+        path = os.path.join(stage, "lib", name)
+    try:
+        with open(path, "rb") as fh:
+            actual = hashlib.sha256(fh.read()).hexdigest()
+    except OSError:
+        sys.exit(f"{name}: in the release, not downloaded")
+    if actual != sha:
+        sys.exit(f"{name}: not the released file")
+print(release["version"])
+PY
+)" || fail "The worker files downloaded are not one signed release — refusing install (supply-chain protection)"
+    ok "Release $version: every file is the one its signed manifest names"
 }
 
 download_static_file() {
@@ -915,6 +949,8 @@ download_worker_files() {
     download_static_file "gpu_broker.py" "$stage/lib/gpu_broker.py"
     download_static_file "gpu_lease_client.py" "$stage/lib/gpu_lease_client.py"
     download_static_file "worker-requirements.txt" "$stage/worker-requirements.txt"
+    download_static_file "agent-release.json" "$stage/agent-release.json"
+    verify_release_files "$stage"
 }
 
 # A first install asks for this host's ID and key, and which GPUs to rent out.
@@ -976,6 +1012,10 @@ install_agent() {
         # shellcheck disable=SC1090
         source "$ENV_FILE"
     fi
+
+    # Where the agent fetches a release when it upgrades itself: this origin.
+    # A host enrolled on the private gateway has no other record of it.
+    [ -n "$(_env_value XCELSIOR_RELEASE_URL)" ] || _set_env XCELSIOR_RELEASE_URL "$XCELSIOR_API"
 
     step "Downloading the worker"
     ensure_service_user

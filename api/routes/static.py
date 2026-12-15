@@ -7,6 +7,9 @@ can be served — directory traversal / arbitrary file download is not possible.
 Each response includes integrity headers:
 - ``X-Xcelsior-Agent-SHA256`` — sha256 of body
 - ``X-Xcelsior-Agent-Signature`` — base64 ed25519 detached signature (B6)
+
+``agent-release.json`` is the signed release manifest: the agent version and
+the sha256 of every signed file. A running agent upgrades only from it.
 """
 
 from __future__ import annotations
@@ -62,6 +65,10 @@ _ALLOWED: dict[str, Path] = {
     "worker-requirements.txt": _SCRIPTS / "worker-requirements.txt",
 }
 
+#: The signed release manifest (api/scripts/sign-static-agent.py writes it).
+RELEASE_MANIFEST = "agent-release.json"
+_ALLOWED[RELEASE_MANIFEST] = _SCRIPTS / RELEASE_MANIFEST
+
 _SIGNABLE = frozenset(
     {
         "worker_agent.py",
@@ -92,8 +99,12 @@ def _read_and_hash(path: Path) -> tuple[bytes, str]:
     return data, sha
 
 
+#: Everything that is never served without its signature.
+_SIGNED = _SIGNABLE | {RELEASE_MANIFEST}
+
+
 def _signature_b64(filename: str, data: bytes) -> str | None:
-    if filename not in _SIGNABLE:
+    if filename not in _SIGNED:
         return None
     sig_path = _SCRIPTS / f"{filename}.sig"
     if not sig_path.is_file():
@@ -105,6 +116,42 @@ def _signature_b64(filename: str, data: bytes) -> str | None:
     if not sig_path.is_file():
         return None
     return base64.b64encode(sig_path.read_bytes()).decode("ascii")
+
+
+def served_release() -> dict:
+    """The release this deployment serves: ``{"version": str, "files": {name: sha256}}``.
+
+    Read from the signed manifest, and only when its signature verifies against
+    the published key and every file served is the one it names. A rollout is
+    asked for by version; what that version contains comes from here, never
+    from the request.
+    """
+    import json
+
+    from cryptography.exceptions import InvalidSignature
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
+    try:
+        manifest = (_SCRIPTS / RELEASE_MANIFEST).read_bytes()
+        signature = (_SCRIPTS / f"{RELEASE_MANIFEST}.sig").read_bytes()
+        public = serialization.load_pem_public_key((_SCRIPTS / "agent-signing.pub").read_bytes())
+    except OSError as exc:
+        raise HTTPException(503, "this deployment has no signed agent release") from exc
+    if not isinstance(public, Ed25519PublicKey):
+        raise HTTPException(503, "the agent release key is not Ed25519")
+    try:
+        public.verify(signature, manifest)
+    except InvalidSignature as exc:
+        raise HTTPException(503, "the agent release manifest is not signed") from exc
+    release = json.loads(manifest)
+    files = release.get("files") or {}
+    if set(files) != set(_SIGNABLE):
+        raise HTTPException(503, "the agent release manifest does not list the signed files")
+    for name, sha in files.items():
+        if _read_and_hash(_ALLOWED[name])[1] != sha:
+            raise HTTPException(503, f"{name} served here is not the one in the signed release")
+    return {"version": str(release.get("version") or ""), "files": dict(files)}
 
 
 @router.api_route("/install.sh", methods=["GET", "HEAD"])
@@ -141,11 +188,13 @@ def get_static_file(filename: str) -> Response:
     sig = _signature_b64(filename, data)
     if sig:
         headers["X-Xcelsior-Agent-Signature"] = sig
-    elif filename in _SIGNABLE:
+    elif filename in _SIGNED:
         raise HTTPException(status_code=503, detail="agent signature unavailable")
 
     media = "text/plain; charset=utf-8"
     if filename.endswith(".py"):
         media = "text/x-python; charset=utf-8"
+    elif filename.endswith(".json"):
+        media = "application/json"
 
     return Response(content=data, media_type=media, headers=headers)

@@ -1374,52 +1374,66 @@ def api_admin_agent_rollout(request: Request, body: dict):
     """Enqueue an ``upgrade_agent`` directive across fleet (rolling batch).
 
     Body:
-      version: str            — target version (stored in command args)
-      sha256:  str            — expected sha256 (64 hex chars)
-      url:     str | null     — defaults to https://xcelsior.ca/static/worker_agent.py
+      version: str            — the release to roll out; it must be the one this
+                                deployment serves, signed
       host_ids: list[str] | null — restrict to specific hosts (default: all admitted)
       batch_pct: int           — 1–100; percentage of fleet to target this call (default 5)
-      min_version: str | null  — agents at/above this are no-ops
-      modules: dict | null     — optional {"worker_image_cache.py": "<sha256>", ...}
-                                  sibling modules worker_agent.py imports at load
-                                  time; include whenever any of them changed so
-                                  upgraded hosts fetch+verify them too.
+      sha256:  str | null     — optional check: the caller's sha256 of worker_agent.py
+      modules: dict | null    — optional check: {"worker_image_cache.py": "<sha256>", ...}
+
+    What a release contains is read from the signed manifest this deployment
+    serves (routes.static.served_release). ``sha256`` and ``modules`` do not
+    choose anything: when given, they must equal the release, so an operator
+    who believes they are rolling out other bytes is refused. ``url`` is not
+    accepted: an agent from 2.6.0 fetches a release from its own configured
+    source and verifies the signature itself.
 
     Returns the list of host_ids we enqueued, plus the generated command ids.
     This is deliberately stateless: call it repeatedly to roll waves (the
     dashboard drives pacing + health-checks between waves).
     """
     from routes.agent import enqueue_agent_command  # local import avoids cycle
+    from routes.static import served_release
 
     user = _require_admin(request)
 
-    version = (body or {}).get("version", "").strip()
-    sha256 = (body or {}).get("sha256", "").strip().lower()
-    url = (body or {}).get("url") or "https://xcelsior.ca/static/worker_agent.py"
+    version = str((body or {}).get("version") or "").strip()
     host_ids = (body or {}).get("host_ids") or []
     batch_pct = int((body or {}).get("batch_pct") or 5)
-    min_version = (body or {}).get("min_version") or version
-    # Optional {"worker_image_cache.py": "<sha256>", ...} — sibling modules
-    # worker_agent.py imports at load time (split out of the monolith).
-    # Required whenever the rollout targets a version that changed any of
-    # these files, so upgraded hosts don't crash importing a stale/missing
-    # sibling. See worker_agent.py::_fetch_sibling_modules.
-    modules = (body or {}).get("modules") or {}
+    asserted_sha = str((body or {}).get("sha256") or "").strip().lower()
+    asserted_modules = (body or {}).get("modules") or {}
 
-    if not version or not sha256:
-        raise HTTPException(400, "version and sha256 are required")
-    if len(sha256) != 64 or any(c not in "0123456789abcdef" for c in sha256):
-        raise HTTPException(400, "sha256 must be 64 lowercase hex chars")
-    if not url.startswith("https://"):
-        raise HTTPException(400, "url must be https://")
+    if not version:
+        raise HTTPException(400, "version is required")
+    if (body or {}).get("url"):
+        raise HTTPException(
+            400, "url is not accepted: hosts fetch a release from their own configured source"
+        )
     if batch_pct < 1 or batch_pct > 100:
         raise HTTPException(400, "batch_pct must be 1..100")
-    if not isinstance(modules, dict):
+    if not isinstance(asserted_modules, dict):
         raise HTTPException(400, "modules must be an object of {filename: sha256}")
-    for _name, _msha in modules.items():
-        _msha = (_msha or "").strip().lower()
-        if len(_msha) != 64 or any(c not in "0123456789abcdef" for c in _msha):
-            raise HTTPException(400, f"modules[{_name!r}] sha256 must be 64 lowercase hex chars")
+
+    release = served_release()
+    if version != release["version"]:
+        raise HTTPException(
+            409, f"this deployment serves agent release {release['version']}, not {version}"
+        )
+    sha256 = release["files"]["worker_agent.py"]
+    modules = {name: sha for name, sha in release["files"].items() if name != "worker_agent.py"}
+    if asserted_sha and asserted_sha != sha256:
+        raise HTTPException(
+            409, f"worker_agent.py in release {version} is {sha256}, not {asserted_sha}"
+        )
+    for _name, _msha in asserted_modules.items():
+        if str(_msha or "").strip().lower() != modules.get(_name):
+            raise HTTPException(
+                409, f"{_name} in release {version} is {modules.get(_name)}, not {_msha}"
+            )
+    # Agents older than 2.6.0 install what the command names, so until none is
+    # left the command still carries the release's own url and hashes for them.
+    base = os.environ.get("XCELSIOR_BASE_URL", "https://xcelsior.ca").rstrip("/")
+    url = f"{base}/static/worker_agent.py"
 
     # Target set: explicit host_ids or all currently-admitted hosts
     all_hosts = list_hosts()
@@ -1436,7 +1450,13 @@ def api_admin_agent_rollout(request: Request, body: dict):
     batch = targets[:batch_n]
 
     enqueued = []
-    args = {"url": url, "sha256": sha256, "min_version": min_version, "modules": modules}
+    args = {
+        "version": version,
+        "url": url,
+        "sha256": sha256,
+        "min_version": version,
+        "modules": modules,
+    }
     for h in batch:
         hid = h.get("host_id")
         if not hid:

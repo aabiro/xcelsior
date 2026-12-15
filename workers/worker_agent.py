@@ -256,7 +256,12 @@ PREFER_GVISOR = os.environ.get("XCELSIOR_PREFER_GVISOR", "true").lower() in ("1"
 #: protected job is saved to local disk when the host reboots or powers off and
 #: continues in a fresh container on the same GPU when the agent starts again
 #: (criu_hosts.py, worker_privileged.py, mining_response.py).
-VERSION = "2.5.7"
+#: 2.6.0: an upgrade installs only what a signed release manifest names. The
+#: agent carries the release key, fetches the manifest from its own configured
+#: source, and refuses an unsigned manifest, a release older than itself, and
+#: any file that is not the released one. Before it, the agent installed
+#: whatever URL and sha256 an upgrade command carried.
+VERSION = "2.6.0"
 _HOST_SSH_USER_RE = re.compile(r"\A[A-Za-z0-9_.-]{1,64}\Z")
 
 
@@ -2021,12 +2026,11 @@ def _report_agent_degraded(reason: str, *, context: str = "", level: str = "warn
         pass  # best-effort — heartbeat will also reflect degraded state
 
 
-#: Sibling modules that were split out of worker_agent.py (image cache, NFS,
-#: NVMe cache, LUKS volumes). worker_agent.py imports these at load time, so
-#: any host still running a pre-split agent needs them fetched + verified
-#: alongside the main file during self-update, or the restarted process will
-#: crash on ``import``. Must stay in sync with
-#: scripts/sign-static-agent.py::SIGNABLE / routes/static.py::_SIGNABLE.
+#: The signed files a host runs besides worker_agent.py. An upgrade installs
+#: every file the signed release manifest names; this list says which package
+#: each lives in on a host and is what an agent older than 2.6.0 would fetch.
+#: Must stay in sync with scripts/sign-static-agent.py::SIGNABLE and
+#: routes/static.py::_SIGNABLE.
 _SIBLING_MODULES = (
     # Same names as sign-static-agent.py SIGNABLE, except worker_agent.py,
     # which is the upgrade itself. A test fails when the lists diverge.
@@ -2111,214 +2115,295 @@ def _download_and_verify(
     return data
 
 
-def _fetch_sibling_modules(base_url: str, modules: dict) -> dict[Path, bytes] | None:
-    """Fetch + verify every entry in ``modules`` ({filename: sha256}).
+# ── Signed releases ───────────────────────────────────────────────────
+#
+# A host replaces its own code only from a release it can verify itself. The
+# control plane can say "upgrade"; it cannot say what to install. The release
+# manifest (``agent-release.json``: the version and the sha256 of every signed
+# file) is signed with the release key, whose private half never leaves the
+# signing machine, and this agent carries the public half. So someone who can
+# enqueue a command, or who controls the server the files come from, still
+# cannot make a host run code that was not released.
 
-    ``base_url`` is the primary ``worker_agent.py`` download URL — sibling
-    URLs are derived by swapping the filename component so callers only need
-    to pass a sha256 map, matching how ``/static/{filename}`` is served.
+#: The release key: base64 of the raw Ed25519 public key. The installer embeds
+#: the same key, and api/scripts/agent-signing.pub is its PEM form;
+#: tests/test_agent_upgrade.py keeps the three equal.
+RELEASE_PUBLIC_KEY_B64 = "a8ybnMNSvU/2/QRbDJ5Y1F6LzusKKu1ACYMeMhyyRXs="
+RELEASE_MANIFEST = "agent-release.json"
+_RELEASE_SCHEMA = 1
+_RELEASE_VERSION = re.compile(r"^\d+(\.\d+){1,3}$")
+_RELEASE_FILE_NAME = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_-]{0,63}\.(py|txt)$")
+_RELEASE_SHA256 = re.compile(r"^[0-9a-f]{64}$")
+_RELEASE_MAX_MANIFEST_BYTES = 64 * 1024
+_RELEASE_MAX_FILE_BYTES = 10 * 1024 * 1024
+_RELEASE_MAX_FILES = 128
 
-    Returns a dict of {destination_path: verified_bytes} on full success, or
-    None if any single module fails to download/verify (all-or-nothing — we
-    never want to restart with a mix of old/new sibling modules).
+
+def _version_tuple(value) -> tuple[int, ...] | None:
+    """``"2.6.0"`` as ``(2, 6, 0, 0)``; None for anything that is not a version."""
+    text = str(value or "").strip()
+    if not _RELEASE_VERSION.match(text):
+        return None
+    parts = [int(part) for part in text.split(".")]
+    return tuple(parts + [0] * (4 - len(parts)))
+
+
+def _release_bases() -> list[str]:
+    """Where this host fetches a release from: its own configuration only.
+
+    ``XCELSIOR_RELEASE_URL`` when the installer recorded one; otherwise the
+    scheduler URL, then ``XCELSIOR_API_URL`` (the private agent gateway serves
+    the worker protocol and nothing else). A command never names the place.
     """
-    if not modules:
-        return {}
-    staged: dict[Path, bytes] = {}
-    base = base_url.rsplit("/", 1)[0]
-    for name, expected_sha in modules.items():
-        if name not in _SIBLING_MODULES:
-            log.warning("upgrade_agent ignoring unknown sibling module %s", name)
+    explicit = (os.environ.get("XCELSIOR_RELEASE_URL") or "").strip().rstrip("/")
+    if explicit:
+        return [explicit]
+    bases: list[str] = []
+    for value in (SCHEDULER_URL, os.environ.get("XCELSIOR_API_URL")):
+        base = (value or "").strip().rstrip("/")
+        if base and base not in bases:
+            bases.append(base)
+    return bases
+
+
+def _release_get(url: str, max_bytes: int) -> tuple[bytes, dict] | None:
+    """One bounded GET that follows no redirect. ``(body, headers)`` or None."""
+    try:
+        resp = requests.get(url, timeout=30, stream=True, allow_redirects=False)
+    except requests.RequestException as e:
+        log.warning("release download error for %s: %s", url, e)
+        return None
+    if resp.status_code != 200:
+        log.warning("release download failed for %s: status=%s", url, resp.status_code)
+        return None
+    buf = bytearray()
+    for chunk in resp.iter_content(chunk_size=64 * 1024):
+        if not chunk:
             continue
-        expected_sha = (expected_sha or "").lower().strip()
-        if len(expected_sha) != 64 or any(c not in "0123456789abcdef" for c in expected_sha):
-            log.warning("upgrade_agent bad sha256 for sibling module %s", name)
+        buf.extend(chunk)
+        if len(buf) > max_bytes:
+            log.error("release download refused for %s: larger than %d bytes", url, max_bytes)
             return None
-        data = _download_and_verify(f"{base}/{name}", expected_sha)
-        if data is None:
+    return bytes(buf), dict(getattr(resp, "headers", None) or {})
+
+
+def _verify_release_signature(data: bytes, signature_b64: str) -> bool:
+    """True only when ``signature_b64`` is the release key's signature of ``data``."""
+    try:
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+    except ImportError as e:
+        log.error("release signature cannot be checked (cryptography is missing): %s", e)
+        return False
+    try:
+        key = Ed25519PublicKey.from_public_bytes(base64.b64decode(RELEASE_PUBLIC_KEY_B64))
+        signature = base64.b64decode("".join(str(signature_b64 or "").split()), validate=True)
+        key.verify(signature, data)
+    except Exception:
+        return False
+    return True
+
+
+def _parse_release_manifest(data: bytes) -> dict | None:
+    """The manifest as ``{"version": str, "files": {name: sha256}}``, or None."""
+    try:
+        document = json.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        return None
+    if not isinstance(document, dict) or document.get("schema") != _RELEASE_SCHEMA:
+        return None
+    version = document.get("version")
+    files = document.get("files")
+    if _version_tuple(version) is None or not isinstance(files, dict):
+        return None
+    if not files or len(files) > _RELEASE_MAX_FILES or "worker_agent.py" not in files:
+        return None
+    for name, sha in files.items():
+        if not isinstance(name, str) or not _RELEASE_FILE_NAME.match(name):
             return None
-        staged[_sibling_module_dir(name) / name] = data
-    return staged
+        if not isinstance(sha, str) or not _RELEASE_SHA256.match(sha):
+            return None
+    return {"version": str(version), "files": dict(files)}
+
+
+def _signature_header(headers: dict) -> str:
+    for key, value in headers.items():
+        if str(key).lower() == "x-xcelsior-agent-signature":
+            return str(value)
+    return ""
+
+
+def _fetch_release_manifest() -> tuple[dict, str] | None:
+    """The signed manifest and the base URL it came from, or None.
+
+    The first configured place that serves a manifest carrying a valid
+    signature wins. A manifest that does not verify is never parsed.
+    """
+    insecure_ok = os.environ.get("XCELSIOR_ALLOW_INSECURE_UPGRADE") == "1"
+    for base in _release_bases():
+        if not base.startswith("https://") and not insecure_ok:
+            log.error("release: refusing non-https source %s", base)
+            continue
+        got = _release_get(f"{base}/static/{RELEASE_MANIFEST}", _RELEASE_MAX_MANIFEST_BYTES)
+        if got is None:
+            continue
+        body, headers = got
+        if not _verify_release_signature(body, _signature_header(headers)):
+            log.error("release: the manifest from %s is not signed by the release key", base)
+            continue
+        manifest = _parse_release_manifest(body)
+        if manifest is None:
+            log.error("release: the signed manifest from %s is not one this agent reads", base)
+            continue
+        return manifest, base
+    return None
+
+
+def _release_destination(name: str) -> Path:
+    if name == "worker_agent.py":
+        return Path(__file__).resolve()
+    return _sibling_module_dir(name) / name
+
+
+def _file_sha256(path: Path) -> str | None:
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return None
 
 
 def _handle_upgrade_agent(args: dict, cmd_id: str = "", by: str = "?", before_restart=None) -> bool:
-    """Handle an ``upgrade_agent`` directive from the control plane (P1.2).
+    """Handle an ``upgrade_agent`` directive from the control plane.
 
-    args: {
-        "url": "https://xcelsior.ca/static/worker_agent.py",
-        "sha256": "<hex>",          # required — we refuse to install unverified bytes
-        "min_version": "2.2.0",      # optional — skip if our VERSION >= this
-        "modules": {                 # optional — sibling modules worker_agent.py
-            "worker_image_cache.py": "<sha256>",  # imports (split out of the
-            "worker_nfs.py": "<sha256>",           # monolith); fetched from
-            "worker_nvme_cache.py": "<sha256>",    # the same base URL dir as
-            "worker_luks_volumes.py": "<sha256>",  # `url` above.
-        },
-    }
+    args: ``{"version": "2.6.0"}``. That is all this agent reads. Commands also
+    carry ``url``, ``sha256``, ``modules`` and ``min_version`` for agents older
+    than 2.6.0, which installed whatever those named; this one ignores them.
 
     Flow:
-      1. If ``min_version`` <= VERSION, log + skip (we're already at/above target).
-      2. Download ``url`` to ``~/.xcelsior/worker_agent.py.new``.
-      3. Verify sha256 matches ``args["sha256"]``. Abort on mismatch.
-      4. If ``modules`` given, download + verify each one too — all-or-nothing;
-         abort the whole upgrade (leaving everything untouched) if any fails.
-      5. Copy current file(s) to ``.bak`` next to each.
-      6. ``os.replace`` new → current path for the main file and every
-         sibling module (atomic per-file on the same filesystem).
-      7. Log + ``sys.exit(0)`` — systemd ``Restart=always`` respawns with the
-         new bytes. If the new bytes fail to start, the old VERSION heartbeat
-         will cease and the control plane will see the upgrade stalled (the
-         rolling-upgrade driver can then roll back from .bak).
+      1. Fetch ``agent-release.json`` from this host's own configured source
+         and verify its signature with the release key this agent carries.
+      2. Refuse when the command asked for a different version than the one
+         released, and refuse a release older than the running agent: a signed
+         old release replayed is still a downgrade.
+      3. Download every file whose bytes differ from the manifest and check
+         each against the manifest's sha256. Any failure leaves the host as it
+         was; nothing is replaced until all of them are in hand.
+      4. Back up, replace, and exit so systemd starts the new bytes.
 
-    Returns True on successful install (won't return if process exits).
+    Returns True when the host is already at the release or the install
+    succeeded (in which case the process exits and does not return).
     """
-    import hashlib
-
-    url = (args or {}).get("url") or ""
-    expected_sha = ((args or {}).get("sha256") or "").lower().strip()
-    min_version = (args or {}).get("min_version") or ""
-
-    if not url or not expected_sha or len(expected_sha) != 64:
-        log.warning("upgrade_agent cmd=%s bad args: %r", cmd_id, args)
+    wanted = str((args or {}).get("version") or "").strip()
+    if wanted and _version_tuple(wanted) is None:
+        log.warning("upgrade_agent cmd=%s refused: %r is not a version", cmd_id, wanted)
         return False
 
-    # Refuse plaintext URLs — integrity is enforced by sha256 but we also want
-    # transport confidentiality + to avoid DNS/HTTP MITM feeding us a valid
-    # (attacker-signed) blob alongside a poisoned sha. If your API_URL is
-    # http://localhost for local dev, set XCELSIOR_ALLOW_INSECURE_UPGRADE=1.
-    if not url.startswith("https://") and os.environ.get("XCELSIOR_ALLOW_INSECURE_UPGRADE") != "1":
-        log.error("upgrade_agent refusing non-https url: %s", url)
-        return False
-
-    # Sanity check hex before we do any I/O.
-    if any(c not in "0123456789abcdef" for c in expected_sha):
-        log.warning("upgrade_agent cmd=%s non-hex sha256", cmd_id)
-        return False
-
-    # Version gating — compare as tuples of ints where possible.
-    def _vtuple(v: str) -> tuple:
-        try:
-            return tuple(int(p) for p in v.split(".") if p.isdigit())
-        except Exception:
-            return ()
-
-    if min_version and _vtuple(VERSION) >= _vtuple(min_version) and _vtuple(min_version):
-        # Already at or beyond target and args also asked for the same sha as us: skip.
-        if expected_sha == _self_sha256():
-            log.info("upgrade_agent cmd=%s already at %s (sha matches) — skipped", cmd_id, VERSION)
-            return True
-
-    self_path = Path(__file__).resolve()
-    new_path = self_path.with_suffix(".py.new")
-    bak_path = self_path.with_suffix(".py.bak")
-    modules = (args or {}).get("modules") or {}
-
-    try:
-        log.info(
-            "upgrade_agent cmd=%s by=%s downloading %s (expect sha=%s)",
+    fetched = _fetch_release_manifest()
+    if fetched is None:
+        log.error(
+            "upgrade_agent cmd=%s refused: no signed release manifest from %s",
             cmd_id,
-            by,
-            url,
-            expected_sha[:12],
+            ", ".join(_release_bases()) or "any configured source",
         )
-        resp = requests.get(url, timeout=30, stream=True)
-        if resp.status_code != 200:
-            log.warning("upgrade_agent download failed: status=%s", resp.status_code)
+        return False
+    manifest, base = fetched
+    released = manifest["version"]
+    released_t = _version_tuple(released)
+    running_t = _version_tuple(VERSION)
+
+    if wanted and _version_tuple(wanted) != released_t:
+        log.error(
+            "upgrade_agent cmd=%s refused: asked for %s, the signed release is %s",
+            cmd_id,
+            wanted,
+            released,
+        )
+        return False
+    if released_t is None or running_t is None or released_t < running_t:
+        log.error(
+            "upgrade_agent cmd=%s refused: release %s is older than this agent (%s)",
+            cmd_id,
+            released,
+            VERSION,
+        )
+        return False
+
+    changed = {
+        name: sha
+        for name, sha in manifest["files"].items()
+        if _file_sha256(_release_destination(name)) != sha
+    }
+    if not changed:
+        log.info("upgrade_agent cmd=%s already at release %s — skipped", cmd_id, released)
+        return True
+
+    log.info(
+        "upgrade_agent cmd=%s by=%s installing release %s from %s (%d file(s))",
+        cmd_id,
+        by,
+        released,
+        base,
+        len(changed),
+    )
+    staged: dict[Path, bytes] = {}
+    for name, expected_sha in sorted(changed.items()):
+        got = _release_get(f"{base}/static/{name}", _RELEASE_MAX_FILE_BYTES)
+        if got is None:
+            log.error("upgrade_agent cmd=%s aborting: %s could not be downloaded", cmd_id, name)
             return False
-        # Cap download at 10 MB — worker_agent.py is ~160 KB today; anything
-        # an order of magnitude larger is a misconfiguration or attack.
-        MAX_BYTES = 10 * 1024 * 1024
-        hasher = hashlib.sha256()
-        buf = bytearray()
-        for chunk in resp.iter_content(chunk_size=64 * 1024):
-            if not chunk:
-                continue
-            buf.extend(chunk)
-            hasher.update(chunk)
-            if len(buf) > MAX_BYTES:
-                log.error("upgrade_agent refusing oversized body (> %d bytes)", MAX_BYTES)
-                return False
-        data = bytes(buf)
-        actual_sha = hasher.hexdigest()
+        actual_sha = hashlib.sha256(got[0]).hexdigest()
         if actual_sha != expected_sha:
             log.error(
-                "upgrade_agent sha mismatch: expected=%s got=%s — aborting",
-                expected_sha,
-                actual_sha,
+                "upgrade_agent cmd=%s aborting: %s is not the released file (sha %s, release %s)",
+                cmd_id,
+                name,
+                actual_sha[:12],
+                expected_sha[:12],
             )
             return False
+        staged[_release_destination(name)] = got[0]
 
-        # Fetch + verify sibling modules (worker_image_cache.py etc.) *before*
-        # touching anything on disk — all-or-nothing so we never restart with
-        # a stale sibling that the new worker_agent.py can't import.
-        sibling_staged = _fetch_sibling_modules(url, modules)
-        if sibling_staged is None:
-            log.error("upgrade_agent cmd=%s aborting: sibling module fetch/verify failed", cmd_id)
-            return False
-
-        new_path.write_bytes(data)
-        try:
-            os.chmod(new_path, 0o755)
-        except OSError:
-            pass
-
-        # Backup current before replacing. Best effort — if the copy fails we
-        # still proceed (the old bytes exist in the systemd journal + git).
-        try:
-            bak_path.write_bytes(self_path.read_bytes())
-        except OSError as e:
-            log.warning("upgrade_agent backup failed (continuing): %s", e)
-
-        os.replace(new_path, self_path)
-
-        # Swap in verified sibling modules the same way (backup + atomic replace).
-        for dest_path, sib_data in sibling_staged.items():
-            sib_new = dest_path.with_suffix(".py.new")
-            sib_bak = dest_path.with_suffix(".py.bak")
-            try:
-                sib_new.write_bytes(sib_data)
-                if dest_path.exists():
-                    try:
-                        sib_bak.write_bytes(dest_path.read_bytes())
-                    except OSError as e:
-                        log.warning(
-                            "upgrade_agent sibling backup failed for %s (continuing): %s",
-                            dest_path,
-                            e,
-                        )
-                os.replace(sib_new, dest_path)
-                log.info("upgrade_agent cmd=%s updated sibling module %s", cmd_id, dest_path)
-            except OSError as e:
-                # Sibling swap failures are logged but not fatal to the main
-                # upgrade — the new worker_agent.py may still import fine if
-                # this particular sibling module's contents are unchanged.
-                log.error(
-                    "upgrade_agent cmd=%s failed to install sibling %s: %s", cmd_id, dest_path, e
-                )
-
-        # B12 — mark post-upgrade boot so heartbeat_loop can auto-rollback on failure.
-        try:
-            (self_path.parent / ".upgrade_boot").write_text(actual_sha[:12], encoding="utf-8")
-        except OSError:
-            pass
-        log.warning(
-            "upgrade_agent cmd=%s installed new agent sha=%s — exiting for systemd restart",
-            cmd_id,
-            actual_sha[:12],
-        )
-        if before_restart:
-            before_restart()
-        logging.shutdown()
-        os._exit(0)
-    except Exception as e:
-        log.exception("upgrade_agent cmd=%s failed: %s", cmd_id, e)
-        # Clean up partial file
-        try:
-            if new_path.exists():
+    self_path = Path(__file__).resolve()
+    written: list[Path] = []
+    replaced: list[Path] = []
+    try:
+        # Everything is on disk beside its destination before anything moves.
+        for dest, data in staged.items():
+            new_path = dest.with_name(dest.name + ".new")
+            new_path.write_bytes(data)
+            written.append(new_path)
+            if dest == self_path:
+                with suppress(OSError):
+                    os.chmod(new_path, 0o755)
+        for dest in staged:
+            if dest.exists():
+                dest.with_name(dest.name + ".bak").write_bytes(dest.read_bytes())
+        # The agent itself goes last: until then a restart runs the old agent.
+        for dest in sorted(staged, key=lambda path: path == self_path):
+            os.replace(dest.with_name(dest.name + ".new"), dest)
+            replaced.append(dest)
+    except OSError as e:
+        log.error("upgrade_agent cmd=%s failed while installing: %s", cmd_id, e)
+        for dest in replaced:
+            with suppress(OSError):
+                os.replace(dest.with_name(dest.name + ".bak"), dest)
+        for new_path in written:
+            with suppress(OSError):
                 new_path.unlink()
-        except OSError:
-            pass
         return False
+
+    # B12 — mark post-upgrade boot so heartbeat_loop can auto-rollback on failure.
+    with suppress(OSError):
+        (self_path.parent / ".upgrade_boot").write_text(released, encoding="utf-8")
+    log.warning(
+        "upgrade_agent cmd=%s installed release %s — exiting for systemd restart",
+        cmd_id,
+        released,
+    )
+    if before_restart:
+        before_restart()
+    logging.shutdown()
+    os._exit(0)
+    return True
 
 
 #: P3/C7 — drain-side allowlist. Defence-in-depth against an API-side

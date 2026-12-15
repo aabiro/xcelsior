@@ -67,8 +67,13 @@ bash scripts/deploy.sh --quick   # VPS only (api/frontend/nginx)
 # Per-step timings: XCELSIOR_DEPLOY_TIMING=1 bash scripts/deploy.sh
 ```
 
-Worker agents on GPU hosts update themselves via the admin rollout endpoint
-(`POST /api/admin/agent/rollout`) — no manual scp needed.
+Worker agents on GPU hosts update themselves when the admin rollout endpoint
+(`POST /api/admin/agent/rollout`, by version) asks them to — no manual scp
+needed. The endpoint names a release and nothing else. A host installs only
+what the signed release manifest names (`api/scripts/agent-release.json`,
+written by `sign-static-agent.py`), fetched from its own configured source and
+verified against the release key the agent carries, and it refuses a release
+older than the agent it is running.
 
 ## Releasing
 

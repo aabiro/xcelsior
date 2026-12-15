@@ -1,10 +1,20 @@
 #!/usr/bin/env python3
-"""Sign worker distribution files, or verify using only the public key."""
+"""Sign worker distribution files, or verify using only the public key.
+
+Besides one signature per file, this writes ``agent-release.json``: the agent
+version and the sha256 of every signed file, signed as one document. A running
+agent replaces its own code only from a manifest that verifies against the
+public key it carries, and only for a version that is not below its own, so a
+command from the control plane can ask for a release but cannot name one.
+"""
 
 from __future__ import annotations
 
 from pathlib import Path
 import argparse
+import hashlib
+import json
+import re
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
@@ -65,6 +75,35 @@ def source(name: str) -> Path:
     return ROOT / name
 
 
+#: The signed release manifest, served as /static/agent-release.json.
+MANIFEST = "agent-release.json"
+MANIFEST_SCHEMA = 1
+
+
+def agent_version() -> str:
+    """VERSION as written in worker_agent.py, read without importing it."""
+    match = re.search(
+        r'^VERSION = "(\d+(?:\.\d+){1,3})"$', source("worker_agent.py").read_text(), re.M
+    )
+    if match is None:
+        raise SystemExit("worker_agent.py has no VERSION of the form 1.2.3")
+    return match.group(1)
+
+
+def release_manifest() -> bytes:
+    """The manifest for the files as they are now: the exact bytes that are signed.
+
+    Nothing in it depends on when it is built, so signing twice gives the same
+    file and the same signature.
+    """
+    document = {
+        "schema": MANIFEST_SCHEMA,
+        "version": agent_version(),
+        "files": {name: hashlib.sha256(source(name).read_bytes()).hexdigest() for name in SIGNABLE},
+    }
+    return (json.dumps(document, sort_keys=True, indent=2) + "\n").encode()
+
+
 def verify() -> None:
     scripts = _scripts_dir()
     public = serialization.load_pem_public_key((scripts / "agent-signing.pub").read_bytes())
@@ -72,7 +111,14 @@ def verify() -> None:
         raise SystemExit("agent-signing.pub is not Ed25519")
     for name in SIGNABLE:
         public.verify((scripts / f"{name}.sig").read_bytes(), source(name).read_bytes())
-    print(f"Verified {len(SIGNABLE)} worker distribution signatures")
+    manifest = (scripts / MANIFEST).read_bytes()
+    public.verify((scripts / f"{MANIFEST}.sig").read_bytes(), manifest)
+    if manifest != release_manifest():
+        raise SystemExit(
+            f"{MANIFEST} does not describe the files as they are now: "
+            "run api/scripts/sign-static-agent.py"
+        )
+    print(f"Verified {len(SIGNABLE)} worker distribution signatures and the release manifest")
 
 
 def main() -> None:
@@ -96,6 +142,10 @@ def main() -> None:
         data = src.read_bytes()
         sig.write_bytes(key.sign(data))
         print(f"Signed {src} -> {sig}")
+    manifest = release_manifest()
+    (scripts / MANIFEST).write_bytes(manifest)
+    (scripts / f"{MANIFEST}.sig").write_bytes(key.sign(manifest))
+    print(f"Signed release {agent_version()} -> {scripts / MANIFEST}")
 
 
 if __name__ == "__main__":

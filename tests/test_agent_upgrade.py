@@ -1,18 +1,20 @@
-"""Tests for worker self-update flow (P1.2).
+"""The worker's self-update installs only a signed release.
 
-Covers:
-- ``_handle_upgrade_agent`` downloads, verifies sha256, swaps file, exits.
-- sha256 mismatch aborts without touching the installed file.
-- ``min_version`` gating skips when we're already at/above target.
-- Bad args (missing url/sha256, wrong sha256 length) are rejected.
+An ``upgrade_agent`` command says "upgrade". What gets installed is whatever
+the signed release manifest names, fetched from the host's own configured
+source and verified against the release key the agent carries. These tests run
+the agent against this checkout's real manifest, signature and files, served
+by the real ``/static`` route.
 """
 
 from __future__ import annotations
 
+import base64
 import hashlib
+import importlib.util
 import sys
 from pathlib import Path
-from unittest.mock import patch
+from types import SimpleNamespace
 
 import pytest
 
@@ -21,92 +23,304 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import worker_agent  # noqa: E402
 
+ROOT = Path(__file__).resolve().parent.parent
+SCRIPTS = ROOT / "api" / "scripts"
+MANIFEST = worker_agent.RELEASE_MANIFEST
+#: The host's configured release source. Requests to it are answered by this
+#: checkout's own /static route; nothing leaves the test process.
+SOURCE = "https://xcelsior.ca"
+
+
+def _signer():
+    spec = importlib.util.spec_from_file_location(
+        "sign_static_agent", SCRIPTS / "sign-static-agent.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class _Served:
+    """A response with the three things the agent reads from one."""
+
+    def __init__(self, status_code: int, body: bytes, headers: dict):
+        self.status_code = status_code
+        self.headers = headers
+        self._body = body
+
+    def iter_content(self, chunk_size=64 * 1024):
+        for i in range(0, len(self._body), chunk_size):
+            yield self._body[i : i + chunk_size]
+
 
 @pytest.fixture
-def fake_agent_file(tmp_path, monkeypatch):
-    """Point worker_agent.__file__ at a throwaway copy so the real file is never touched."""
-    fake = tmp_path / "worker_agent.py"
-    fake.write_bytes(b"# pretend this is the running agent\nVERSION = '2.0.0'\n")
-    monkeypatch.setattr(worker_agent, "__file__", str(fake))
-    return fake
+def host(tmp_path, monkeypatch):
+    """A host one release behind: every file it runs differs from the release.
+
+    The agent and its files live in ``tmp_path``, so the checkout is never
+    written. ``host.tamper[name]`` changes what the source serves for one file
+    (a callable taking and returning ``(status, body, headers)``).
+    """
+    from fastapi.testclient import TestClient
+
+    from api import app
+
+    static = TestClient(app)
+    release = _signer().SIGNABLE
+    agent = tmp_path / "worker_agent.py"
+    agent.write_bytes(b"# the agent this host runs now\n")
+    for name in release:
+        if name != "worker_agent.py":
+            (tmp_path / name).write_bytes(b"# previous\n")
+    monkeypatch.setattr(worker_agent, "__file__", str(agent))
+    monkeypatch.setattr(worker_agent, "_sibling_module_dir", lambda _name: tmp_path)
+    monkeypatch.setenv("XCELSIOR_RELEASE_URL", SOURCE)
+    monkeypatch.delenv("XCELSIOR_ALLOW_INSECURE_UPGRADE", raising=False)
+
+    state = SimpleNamespace(
+        dir=tmp_path, agent=agent, files=release, fetched=[], exits=[], tamper={}
+    )
+    monkeypatch.setattr(worker_agent.os, "_exit", lambda code: state.exits.append(code))
+
+    def _get(url, timeout=None, stream=None, allow_redirects=True):
+        assert allow_redirects is False, "a release download must not follow redirects"
+        state.fetched.append(url)
+        name = url.rsplit("/", 1)[-1]
+        resp = static.get("/static/" + name)
+        answer = (resp.status_code, resp.content, dict(resp.headers))
+        if name in state.tamper:
+            answer = state.tamper[name](*answer)
+        return _Served(*answer)
+
+    monkeypatch.setattr(worker_agent.requests, "get", _get)
+    return state
 
 
-def _fake_response(status_code: int, body: bytes, chunk_size: int = 64 * 1024):
-    class R:
-        def __init__(self):
-            self.status_code = status_code
-            self.content = body
-            self._body = body
-            self._chunk_size = chunk_size
-
-        def iter_content(self, chunk_size=None):
-            step = chunk_size or self._chunk_size
-            for i in range(0, len(self._body), step):
-                yield self._body[i : i + step]
-
-    return R()
+def _released(name: str) -> bytes:
+    return _signer().source(name).read_bytes()
 
 
-def test_upgrade_agent_bad_args_rejected(fake_agent_file):
-    assert worker_agent._handle_upgrade_agent({}) is False
-    assert worker_agent._handle_upgrade_agent({"url": "https://x/"}) is False
-    # Wrong sha length
-    assert worker_agent._handle_upgrade_agent({"url": "https://x/", "sha256": "abc"}) is False
+def _untouched(host) -> bool:
+    return host.agent.read_bytes() == b"# the agent this host runs now\n" and all(
+        (host.dir / name).read_bytes() == b"# previous\n"
+        for name in host.files
+        if name != "worker_agent.py"
+    )
 
 
-def test_upgrade_agent_sha_mismatch_does_not_replace(fake_agent_file):
-    original = fake_agent_file.read_bytes()
-    new_bytes = b"# new agent bytes\nVERSION = '99.0.0'\n"
-    wrong_sha = "0" * 64
+def test_an_upgrade_installs_the_signed_release_and_restarts(host):
+    worker_agent._handle_upgrade_agent({"version": worker_agent.VERSION})
 
-    with patch.object(worker_agent.requests, "get", return_value=_fake_response(200, new_bytes)):
-        ok = worker_agent._handle_upgrade_agent({"url": "https://x/", "sha256": wrong_sha})
-
-    assert ok is False
-    # File must be untouched
-    assert fake_agent_file.read_bytes() == original
-    # No leftover .new
-    assert not fake_agent_file.with_suffix(".py.new").exists()
+    assert host.exits == [0], "the agent exits so systemd starts the new bytes"
+    for name in host.files:
+        assert (host.dir / name).read_bytes() == _released(name), name
+    assert (host.dir / "worker_agent.py.bak").read_bytes() == b"# the agent this host runs now\n"
+    assert (host.dir / "security.py.bak").read_bytes() == b"# previous\n"
+    assert (host.dir / ".upgrade_boot").is_file()
+    assert not list(host.dir.glob("*.new"))
 
 
-def test_upgrade_agent_success_replaces_file_and_exits(fake_agent_file, monkeypatch):
-    new_bytes = b"# new agent bytes\nVERSION = '99.0.0'\n"
-    correct_sha = hashlib.sha256(new_bytes).hexdigest()
-
-    # Intercept os._exit so the test doesn't die
-    exits: list[int] = []
-    monkeypatch.setattr(worker_agent.os, "_exit", lambda code: exits.append(code))
-
-    with patch.object(worker_agent.requests, "get", return_value=_fake_response(200, new_bytes)):
-        worker_agent._handle_upgrade_agent(
-            {"url": "https://x/worker_agent.py", "sha256": correct_sha}
-        )
-
-    # New bytes in place
-    assert fake_agent_file.read_bytes() == new_bytes
-    # Backup contains old bytes
-    bak = fake_agent_file.with_suffix(".py.bak")
-    assert bak.exists()
-    # Process tried to exit 0 so systemd can respawn
-    assert exits == [0]
-
-
-def test_upgrade_agent_skip_when_already_at_target(fake_agent_file, monkeypatch):
-    # Make _self_sha256 return exactly what the directive advertises,
-    # so the "already at target" short-circuit fires.
-    target_sha = "a" * 64
-    monkeypatch.setattr(worker_agent, "_self_sha256", lambda: target_sha)
-    # And min_version <= our VERSION
-    assert worker_agent.VERSION == "2.5.7"
-    ok = worker_agent._handle_upgrade_agent(
+def test_a_command_cannot_name_what_is_installed_or_where_it_comes_from(host):
+    """The fields an agent before 2.6.0 obeyed are ignored by this one."""
+    planted = b"# not a release\n"
+    worker_agent._handle_upgrade_agent(
         {
-            "url": "https://x/",
-            "sha256": target_sha,
-            "min_version": "2.0.0",  # we're at 2.5.7
+            "url": "https://elsewhere.example/static/worker_agent.py",
+            "sha256": hashlib.sha256(planted).hexdigest(),
+            "modules": {"security.py": hashlib.sha256(planted).hexdigest()},
+            "min_version": "0.0.1",
         }
     )
-    # Returned True (skipped cleanly) and didn't download anything.
-    assert ok is True
+
+    assert host.exits == [0]
+    assert host.fetched and all(url.startswith(SOURCE + "/static/") for url in host.fetched)
+    assert host.agent.read_bytes() == _released("worker_agent.py")
+    assert (host.dir / "security.py").read_bytes() == _released("security.py")
+
+
+def test_a_manifest_without_a_signature_is_refused(host):
+    def _strip(status, body, headers):
+        return status, body, {k: v for k, v in headers.items() if "signature" not in k.lower()}
+
+    host.tamper[MANIFEST] = _strip
+    assert worker_agent._handle_upgrade_agent({"version": worker_agent.VERSION}) is False
+    assert host.exits == [] and _untouched(host)
+    assert host.fetched == [f"{SOURCE}/static/{MANIFEST}"], "nothing is fetched on its word"
+
+
+def test_a_manifest_changed_after_it_was_signed_is_refused(host):
+    def _edit(status, body, headers):
+        return status, body.replace(worker_agent.VERSION.encode(), b"9.9.9"), headers
+
+    host.tamper[MANIFEST] = _edit
+    assert worker_agent._handle_upgrade_agent({}) is False
+    assert host.exits == [] and _untouched(host)
+
+
+def test_a_manifest_signed_with_another_key_is_refused(host):
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    other = Ed25519PrivateKey.generate()
+
+    def _resign(status, body, headers):
+        # A well-formed manifest for a newer version, validly signed, by a key
+        # that is not the release key.
+        forged = body.replace(worker_agent.VERSION.encode(), b"99.0.0")
+        headers = dict(headers)
+        for key in list(headers):
+            if "signature" in key.lower():
+                headers[key] = base64.b64encode(other.sign(forged)).decode()
+        return status, forged, headers
+
+    host.tamper[MANIFEST] = _resign
+    assert worker_agent._handle_upgrade_agent({}) is False
+    assert host.exits == [] and _untouched(host)
+
+
+def test_a_signed_release_older_than_the_agent_is_refused(host, monkeypatch):
+    """A release that was signed once stays signed. Replaying it is a downgrade."""
+    monkeypatch.setattr(worker_agent, "VERSION", "99.0.0")
+    assert worker_agent._handle_upgrade_agent({}) is False
+    assert host.exits == [] and _untouched(host)
+
+
+def test_a_command_for_a_version_that_is_not_the_one_released_is_refused(host):
+    assert worker_agent._handle_upgrade_agent({"version": "99.0.0"}) is False
+    assert worker_agent._handle_upgrade_agent({"version": "latest"}) is False
+    assert host.exits == [] and _untouched(host)
+
+
+def test_a_file_that_is_not_the_released_one_stops_the_whole_upgrade(host):
+    def _swap(status, body, headers):
+        return status, body + b"\n# added after release\n", headers
+
+    host.tamper["egress_isolation.py"] = _swap
+    assert worker_agent._handle_upgrade_agent({"version": worker_agent.VERSION}) is False
+    assert host.exits == [] and _untouched(host)
+    assert not list(host.dir.glob("*.new")) and not list(host.dir.glob("*.bak"))
+
+
+def test_a_file_the_source_does_not_serve_stops_the_whole_upgrade(host):
+    host.tamper["gpu_broker.py"] = lambda status, body, headers: (404, b"", {})
+    assert worker_agent._handle_upgrade_agent({}) is False
+    assert host.exits == [] and _untouched(host)
+
+
+def test_a_redirect_from_the_source_is_not_a_release(host):
+    host.tamper[MANIFEST] = lambda status, body, headers: (
+        302,
+        b"",
+        {"Location": "https://elsewhere.example/agent-release.json"},
+    )
+    assert worker_agent._handle_upgrade_agent({}) is False
+    assert host.fetched == [f"{SOURCE}/static/{MANIFEST}"]
+    assert host.exits == [] and _untouched(host)
+
+
+def test_an_oversized_manifest_is_refused(host):
+    host.tamper[MANIFEST] = lambda status, body, headers: (
+        status,
+        body + b" " * worker_agent._RELEASE_MAX_MANIFEST_BYTES,
+        headers,
+    )
+    assert worker_agent._handle_upgrade_agent({}) is False
+    assert host.exits == [] and _untouched(host)
+
+
+def test_a_host_already_at_the_release_fetches_only_the_manifest(host):
+    for name in host.files:
+        (host.dir / name).write_bytes(_released(name))
+    assert worker_agent._handle_upgrade_agent({"version": worker_agent.VERSION}) is True
+    assert host.exits == []
+    assert host.fetched == [f"{SOURCE}/static/{MANIFEST}"]
+    assert not list(host.dir.glob("*.bak"))
+
+
+def test_only_the_files_that_differ_are_downloaded(host):
+    (host.dir / "security.py").write_bytes(_released("security.py"))
+    worker_agent._handle_upgrade_agent({})
+    assert host.exits == [0]
+    assert f"{SOURCE}/static/security.py" not in host.fetched
+    assert not (host.dir / "security.py.bak").exists()
+
+
+def test_a_release_source_that_is_not_https_is_refused(host, monkeypatch):
+    monkeypatch.setenv("XCELSIOR_RELEASE_URL", "http://xcelsior.ca")
+    assert worker_agent._handle_upgrade_agent({}) is False
+    assert host.fetched == [] and _untouched(host)
+
+    monkeypatch.setenv("XCELSIOR_ALLOW_INSECURE_UPGRADE", "1")
+    worker_agent._handle_upgrade_agent({})
+    assert host.exits == [0]
+
+
+def test_an_install_that_fails_part_way_puts_the_host_back(host, monkeypatch):
+    real_replace = worker_agent.os.replace
+
+    def _replace(src, dst):
+        if str(src).endswith("worker_agent.py.new"):
+            raise OSError("disk full")
+        return real_replace(src, dst)
+
+    monkeypatch.setattr(worker_agent.os, "replace", _replace)
+    assert worker_agent._handle_upgrade_agent({}) is False
+    assert host.exits == [] and _untouched(host)
+    assert not list(host.dir.glob("*.new"))
+
+
+def test_the_release_source_is_the_hosts_own_setting(monkeypatch):
+    monkeypatch.setattr(worker_agent, "SCHEDULER_URL", "https://agent.xcelsior.ca/")
+    monkeypatch.delenv("XCELSIOR_RELEASE_URL", raising=False)
+    monkeypatch.delenv("XCELSIOR_API_URL", raising=False)
+    assert worker_agent._release_bases() == ["https://agent.xcelsior.ca"]
+    monkeypatch.setenv("XCELSIOR_API_URL", "https://xcelsior.ca")
+    assert worker_agent._release_bases() == ["https://agent.xcelsior.ca", "https://xcelsior.ca"]
+    monkeypatch.setenv("XCELSIOR_RELEASE_URL", "https://xcelsior.ca/")
+    assert worker_agent._release_bases() == ["https://xcelsior.ca"]
+
+
+def test_the_agent_the_installer_and_the_published_key_are_one_release_key():
+    from cryptography.hazmat.primitives import serialization
+
+    pem = (SCRIPTS / "agent-signing.pub").read_bytes()
+    raw = serialization.load_pem_public_key(pem).public_bytes_raw()
+    assert base64.b64decode(worker_agent.RELEASE_PUBLIC_KEY_B64) == raw
+    assert (SCRIPTS / "agent-signing.pub.b64").read_text().strip() == (
+        worker_agent.RELEASE_PUBLIC_KEY_B64
+    )
+    assert pem.decode().strip() in (SCRIPTS / "install.sh").read_text()
+
+
+def test_the_release_manifest_describes_the_files_as_they_are_and_is_signed():
+    """Fails when a signed file or VERSION changed without re-signing."""
+    signer = _signer()
+    signer.verify()
+    manifest = worker_agent._parse_release_manifest((SCRIPTS / MANIFEST).read_bytes())
+    assert manifest is not None
+    assert manifest["version"] == worker_agent.VERSION
+    assert set(manifest["files"]) == set(signer.SIGNABLE)
+    signature = base64.b64encode((SCRIPTS / f"{MANIFEST}.sig").read_bytes()).decode()
+    assert worker_agent._verify_release_signature((SCRIPTS / MANIFEST).read_bytes(), signature)
+
+
+@pytest.mark.parametrize(
+    "document",
+    [
+        b"not json",
+        b"[]",
+        b'{"schema": 2, "version": "2.6.0", "files": {"worker_agent.py": "' + b"a" * 64 + b'"}}',
+        b'{"schema": 1, "version": "2.6.0", "files": {}}',
+        b'{"schema": 1, "version": "2.6.0", "files": {"security.py": "' + b"a" * 64 + b'"}}',
+        b'{"schema": 1, "version": "newest", "files": {"worker_agent.py": "' + b"a" * 64 + b'"}}',
+        b'{"schema": 1, "version": "2.6.0", "files": {"worker_agent.py": "' + b"a" * 64 + b'",'
+        b' "../etc/cron.d/x.py": "' + b"a" * 64 + b'"}}',
+        b'{"schema": 1, "version": "2.6.0", "files": {"worker_agent.py": "' + b"a" * 64 + b'",'
+        b' "run.sh": "' + b"a" * 64 + b'"}}',
+        b'{"schema": 1, "version": "2.6.0", "files": {"worker_agent.py": "abc"}}',
+    ],
+)
+def test_a_manifest_the_agent_cannot_read_safely_is_not_a_release(document):
+    assert worker_agent._parse_release_manifest(document) is None
 
 
 def test_self_sha256_matches_disk():
@@ -116,8 +330,8 @@ def test_self_sha256_matches_disk():
     assert worker_agent._self_sha256() == expected
 
 
-def test_version_bumped_to_2_5_7():
-    """Lock: the agent with Automatic Resume, Phase 1, ships as v2.5.7.
+def test_version_bumped_to_2_6_0():
+    """Lock: the agent that upgrades only from a signed release ships as v2.6.0.
 
     2.3.0 sent GPU identity and allocatable VRAM (Phase 0, 2026-11-22). 2.4.0
     added each GPU's outside use to the observation (2026-11-25). 2.4.1 writes a
@@ -188,8 +402,13 @@ def test_version_bumped_to_2_5_7():
     container on the same GPU when the agent starts again; a restore that fails
     starts the job again from the beginning. criu_hosts.py, worker_privileged.py
     and mining_response.py change with it (2026-12-13).
+    2.6.0 installs only what a signed release manifest names: it carries the
+    release key, fetches the manifest from its own configured source, and
+    refuses an unsigned manifest, a release older than itself and any file that
+    is not the released one. An older agent installed whatever URL and sha256
+    its upgrade command carried (2026-12-15).
     """
-    assert worker_agent.VERSION == "2.5.7"
+    assert worker_agent.VERSION == "2.6.0"
 
 
 #: The sibling modules as released under this agent version. An upgrade at the
@@ -197,7 +416,7 @@ def test_version_bumped_to_2_5_7():
 #: already at that sha), so a sibling changed under an old version never reaches
 #: a host: 77870bf9 changed worker_image_cache.py alone under 2.4.7.
 SIBLINGS_RELEASED_UNDER = {
-    "version": "2.5.7",
+    "version": "2.6.0",
     "sha256": {
         "security.py": "3697cbfa6308cd6b1d1ad7536313ca4441fe569654d6db0a750254d2638e655a",
         "nvml_telemetry.py": "7eaf9302f75bbd9235c3d78bc5d6c885bdc65907f9ee749d711030f91d75cc16",
@@ -253,146 +472,6 @@ def test_the_reconciler_keeps_containers_only_on_agents_that_can():
     assert _PRESERVING_STOP_AGENT_VERSION == (2, 4, 2)
 
 
-def test_upgrade_agent_refuses_http_url(fake_agent_file):
-    # Plaintext URLs must be rejected unless the escape hatch env is set.
-    sha = "b" * 64
-    assert worker_agent._handle_upgrade_agent({"url": "http://x/", "sha256": sha}) is False
-
-
-def test_upgrade_agent_http_url_allowed_with_escape_hatch(fake_agent_file, monkeypatch):
-    new_bytes = b"# dev-mode agent\n"
-    correct_sha = hashlib.sha256(new_bytes).hexdigest()
-    exits: list[int] = []
-    monkeypatch.setattr(worker_agent.os, "_exit", lambda code: exits.append(code))
-    monkeypatch.setenv("XCELSIOR_ALLOW_INSECURE_UPGRADE", "1")
-
-    with patch.object(worker_agent.requests, "get", return_value=_fake_response(200, new_bytes)):
-        worker_agent._handle_upgrade_agent(
-            {"url": "http://localhost:9500/static/worker_agent.py", "sha256": correct_sha}
-        )
-    assert fake_agent_file.read_bytes() == new_bytes
-
-
-def test_upgrade_agent_rejects_non_hex_sha(fake_agent_file):
-    bad = "z" * 64  # correct length, not hex
-    assert worker_agent._handle_upgrade_agent({"url": "https://x/", "sha256": bad}) is False
-
-
-def test_upgrade_agent_rejects_oversized_body(fake_agent_file):
-    # Build an 11 MB body with a valid sha (not that we'll get that far).
-    huge = b"A" * (11 * 1024 * 1024)
-    sha = hashlib.sha256(huge).hexdigest()
-    with patch.object(worker_agent.requests, "get", return_value=_fake_response(200, huge)):
-        ok = worker_agent._handle_upgrade_agent({"url": "https://x/", "sha256": sha})
-    assert ok is False
-    # File untouched
-    assert b"pretend this is the running agent" in fake_agent_file.read_bytes()
-
-
-# ── Sibling module upgrade (worker_image_cache.py etc.) ────────────────
-
-
-def _url_dispatch_response(responses: dict[str, bytes]):
-    """requests.get side_effect that returns per-URL canned bodies."""
-
-    def _get(url, timeout=None, stream=None):
-        name = url.rsplit("/", 1)[-1]
-        return _fake_response(200, responses[name])
-
-    return _get
-
-
-def test_upgrade_agent_updates_sibling_modules_on_success(fake_agent_file, tmp_path, monkeypatch):
-    import worker_image_cache
-
-    new_bytes = b"# new agent\nVERSION = '99.0.0'\n"
-    correct_sha = hashlib.sha256(new_bytes).hexdigest()
-
-    sibling_dest = tmp_path / "worker_image_cache.py"
-    sibling_dest.write_text("# old sibling contents\n")
-    monkeypatch.setattr(worker_image_cache, "__file__", str(sibling_dest))
-
-    sibling_new_bytes = b"# updated sibling contents\n"
-    sibling_sha = hashlib.sha256(sibling_new_bytes).hexdigest()
-
-    exits: list[int] = []
-    monkeypatch.setattr(worker_agent.os, "_exit", lambda code: exits.append(code))
-
-    responses = {
-        "worker_agent.py": new_bytes,
-        "worker_image_cache.py": sibling_new_bytes,
-    }
-    with patch.object(worker_agent.requests, "get", side_effect=_url_dispatch_response(responses)):
-        worker_agent._handle_upgrade_agent(
-            {
-                "url": "https://x/static/worker_agent.py",
-                "sha256": correct_sha,
-                "modules": {"worker_image_cache.py": sibling_sha},
-            }
-        )
-
-    assert exits == [0]
-    assert fake_agent_file.read_bytes() == new_bytes
-    assert sibling_dest.read_bytes() == sibling_new_bytes
-    assert sibling_dest.with_suffix(".py.bak").read_bytes() == b"# old sibling contents\n"
-
-
-def test_upgrade_agent_aborts_everything_on_sibling_sha_mismatch(
-    fake_agent_file, tmp_path, monkeypatch
-):
-    import worker_image_cache
-
-    original = fake_agent_file.read_bytes()
-    new_bytes = b"# new agent\nVERSION = '99.0.0'\n"
-    correct_sha = hashlib.sha256(new_bytes).hexdigest()
-
-    sibling_dest = tmp_path / "worker_image_cache.py"
-    sibling_dest.write_text("# old sibling contents\n")
-    monkeypatch.setattr(worker_image_cache, "__file__", str(sibling_dest))
-
-    sibling_bytes = b"# updated sibling contents\n"
-    wrong_sha = "0" * 64  # doesn't match sibling_bytes
-
-    responses = {
-        "worker_agent.py": new_bytes,
-        "worker_image_cache.py": sibling_bytes,
-    }
-    with patch.object(worker_agent.requests, "get", side_effect=_url_dispatch_response(responses)):
-        ok = worker_agent._handle_upgrade_agent(
-            {
-                "url": "https://x/static/worker_agent.py",
-                "sha256": correct_sha,
-                "modules": {"worker_image_cache.py": wrong_sha},
-            }
-        )
-
-    # All-or-nothing: main agent file must be untouched too.
-    assert ok is False
-    assert fake_agent_file.read_bytes() == original
-    assert sibling_dest.read_text() == "# old sibling contents\n"
-    assert not fake_agent_file.with_suffix(".py.new").exists()
-
-
-def test_upgrade_agent_ignores_unknown_module_names(fake_agent_file, monkeypatch):
-    new_bytes = b"# new agent\nVERSION = '99.0.0'\n"
-    correct_sha = hashlib.sha256(new_bytes).hexdigest()
-    exits: list[int] = []
-    monkeypatch.setattr(worker_agent.os, "_exit", lambda code: exits.append(code))
-
-    with patch.object(worker_agent.requests, "get", return_value=_fake_response(200, new_bytes)):
-        worker_agent._handle_upgrade_agent(
-            {
-                "url": "https://x/static/worker_agent.py",
-                "sha256": correct_sha,
-                "modules": {"not_a_real_module.py": "a" * 64},
-            }
-        )
-
-    # Unknown module name is skipped (not fatal); main upgrade still proceeds.
-    assert exits == [0]
-    assert fake_agent_file.read_bytes() == new_bytes
-
-
 def test_a_gpu_model_override_without_vram_does_not_guess_from_the_catalog(monkeypatch):
     """The catalog lives with the API, not on the worker install.
 
@@ -432,62 +511,3 @@ def test_self_update_ships_every_signed_file_the_host_runs():
     signed = set(signer.SIGNABLE)
     assert static_names == signed
     assert set(worker_agent._SIBLING_MODULES) == signed - {"worker_agent.py"}
-
-
-def test_self_update_fetches_every_sibling_and_a_bad_signature_stops_it(
-    fake_agent_file, tmp_path, monkeypatch
-):
-    new_bytes = b"# new agent\nVERSION = '99.0.0'\n"
-    agent_sha = hashlib.sha256(new_bytes).hexdigest()
-    bodies = {name: f"# {name}\n".encode() for name in worker_agent._SIBLING_MODULES}
-    shas = {name: hashlib.sha256(body).hexdigest() for name, body in bodies.items()}
-    for name in bodies:
-        (tmp_path / name).write_bytes(b"# previous\n")
-
-    def _dir(_name: str) -> Path:
-        return tmp_path
-
-    monkeypatch.setattr(worker_agent, "_sibling_module_dir", _dir)
-    exits: list[int] = []
-    monkeypatch.setattr(worker_agent.os, "_exit", lambda code: exits.append(code))
-
-    fetched: list[str] = []
-
-    def _get(url, timeout=None, stream=None):
-        name = url.rsplit("/", 1)[-1]
-        fetched.append(name)
-        payload = new_bytes if name == "worker_agent.py" else bodies[name]
-        return _fake_response(200, payload)
-
-    with patch.object(worker_agent.requests, "get", side_effect=_get):
-        worker_agent._handle_upgrade_agent(
-            {
-                "url": "https://x/static/worker_agent.py",
-                "sha256": agent_sha,
-                "modules": shas,
-            }
-        )
-    assert exits == [0]
-    assert set(fetched) >= set(bodies) | {"worker_agent.py"}
-    for name, body in bodies.items():
-        assert (tmp_path / name).read_bytes() == body
-
-    original = fake_agent_file.read_bytes()
-    for name in bodies:
-        (tmp_path / name).write_bytes(b"# previous\n")
-    exits.clear()
-    bad = dict(shas)
-    victim = "egress_isolation.py"
-    bad[victim] = "0" * 64
-    with patch.object(worker_agent.requests, "get", side_effect=_get):
-        ok = worker_agent._handle_upgrade_agent(
-            {
-                "url": "https://x/static/worker_agent.py",
-                "sha256": agent_sha,
-                "modules": bad,
-            }
-        )
-    assert ok is False
-    assert exits == []
-    assert fake_agent_file.read_bytes() == original
-    assert (tmp_path / victim).read_bytes() == b"# previous\n"

@@ -178,7 +178,46 @@ def test_signable_lists_agree():
         ).group(1)
     )
     assert _installer_signable() == set(static_routes._SIGNABLE) == set(signer)
-    assert _installer_downloads() == _installer_signable()
+    # The installer also fetches the signed release manifest that names them.
+    assert _installer_downloads() == _installer_signable() | {static_routes.RELEASE_MANIFEST}
+
+
+def test_the_release_manifest_is_served_with_its_signature_and_names_the_served_files():
+    import base64
+    import json
+
+    from cryptography.hazmat.primitives import serialization
+
+    resp = client.get(f"/static/{static_routes.RELEASE_MANIFEST}")
+    assert resp.status_code == 200, resp.text
+    assert resp.headers["content-type"].startswith("application/json")
+    public = serialization.load_pem_public_key((SCRIPTS_DIR / "agent-signing.pub").read_bytes())
+    public.verify(base64.b64decode(resp.headers["X-Xcelsior-Agent-Signature"]), resp.content)
+    release = json.loads(resp.content)
+    assert set(release["files"]) == set(static_routes._SIGNABLE)
+    for name, sha in release["files"].items():
+        served = client.get(f"/static/{name}")
+        assert hashlib.sha256(served.content).hexdigest() == sha, name
+    assert static_routes.served_release() == {
+        "version": release["version"],
+        "files": release["files"],
+    }
+
+
+def test_a_release_manifest_without_its_signature_is_not_served(monkeypatch, tmp_path):
+    for path in SCRIPTS_DIR.iterdir():
+        if path.is_file() and path.name != f"{static_routes.RELEASE_MANIFEST}.sig":
+            (tmp_path / path.name).write_bytes(path.read_bytes())
+    monkeypatch.setattr(static_routes, "_SCRIPTS", tmp_path)
+    monkeypatch.setitem(
+        static_routes._ALLOWED,
+        static_routes.RELEASE_MANIFEST,
+        tmp_path / static_routes.RELEASE_MANIFEST,
+    )
+    assert client.get(f"/static/{static_routes.RELEASE_MANIFEST}").status_code == 503
+    with pytest.raises(static_routes.HTTPException) as refused:
+        static_routes.served_release()
+    assert refused.value.status_code == 503
 
 
 def test_nginx_forwards_exactly_the_installer_files():
@@ -303,7 +342,16 @@ def test_public_key_verifier_detects_tampered_dependency_file(monkeypatch, tmp_p
     (tmp_path / "scripts/worker-requirements.txt.sig").write_bytes(key.sign(data))
     monkeypatch.setattr(signer, "ROOT", tmp_path)
     monkeypatch.setattr(signer, "SIGNABLE", ("worker-requirements.txt",))
+    # The release manifest names the version the agent file states.
+    (tmp_path / "worker_agent.py").write_text('VERSION = "1.2.3"\n')
+    manifest = signer.release_manifest()
+    (tmp_path / "scripts" / signer.MANIFEST).write_bytes(manifest)
+    (tmp_path / "scripts" / f"{signer.MANIFEST}.sig").write_bytes(key.sign(manifest))
     signer.verify()  # no private key file exists in this fixture
     path.write_bytes(data + b"malicious-package==1\n")
     with pytest.raises(InvalidSignature):
+        signer.verify()
+    # A file re-signed without the manifest: each signature holds, the release does not.
+    (tmp_path / "scripts/worker-requirements.txt.sig").write_bytes(key.sign(path.read_bytes()))
+    with pytest.raises(SystemExit, match="does not describe the files as they are now"):
         signer.verify()

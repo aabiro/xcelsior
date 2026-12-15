@@ -141,35 +141,72 @@ def test_admin_agent_rollout_validation():
     assert r.status_code == 400
 
 
-def test_admin_agent_rollout_rejects_bad_module_sha():
+def _served_release() -> dict:
+    from routes.static import served_release
+
+    return served_release()
+
+
+def test_admin_agent_rollout_refuses_a_version_this_deployment_does_not_serve():
+    r = client.post(
+        "/api/admin/agent/rollout",
+        headers=_admin_headers(),
+        json={"version": "0.0.1", "host_ids": ["no-such-host"]},
+    )
+    assert r.status_code == 409, r.text
+
+
+def test_admin_agent_rollout_does_not_take_a_url():
     r = client.post(
         "/api/admin/agent/rollout",
         headers=_admin_headers(),
         json={
-            "version": "2.2.0",
-            "sha256": "a" * 64,
-            "modules": {"worker_image_cache.py": "not-hex"},
+            "version": _served_release()["version"],
+            "url": "https://elsewhere.example/static/worker_agent.py",
+            "host_ids": ["no-such-host"],
         },
     )
-    assert r.status_code == 400
+    assert r.status_code == 400, r.text
 
 
-def test_admin_agent_rollout_accepts_valid_modules():
+def test_admin_agent_rollout_refuses_hashes_that_are_not_the_release():
+    release = _served_release()
+    wrong_agent = client.post(
+        "/api/admin/agent/rollout",
+        headers=_admin_headers(),
+        json={"version": release["version"], "sha256": "a" * 64, "host_ids": ["no-such-host"]},
+    )
+    assert wrong_agent.status_code == 409, wrong_agent.text
+    wrong_module = client.post(
+        "/api/admin/agent/rollout",
+        headers=_admin_headers(),
+        json={
+            "version": release["version"],
+            "modules": {"worker_image_cache.py": "b" * 64},
+            "host_ids": ["no-such-host"],
+        },
+    )
+    assert wrong_module.status_code == 409, wrong_module.text
+
+
+def test_admin_agent_rollout_accepts_the_release_and_its_own_hashes():
+    release = _served_release()
+    files = release["files"]
     r = client.post(
         "/api/admin/agent/rollout",
         headers=_admin_headers(),
         json={
-            "version": "2.2.0",
-            "sha256": "a" * 64,
+            "version": release["version"],
+            "sha256": files["worker_agent.py"],
             "host_ids": ["no-such-host"],
-            "modules": {"worker_image_cache.py": "b" * 64},
+            "modules": {"worker_image_cache.py": files["worker_image_cache.py"]},
         },
     )
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["ok"] is True
-    # No matching host_ids, so nothing enqueued, but the request itself
-    # must be accepted (modules validated, not rejected).
+    assert body["sha256"] == files["worker_agent.py"]
+    # No matching host_ids, so nothing enqueued, but the request itself is accepted.
     assert body["enqueued"] == []
 
 

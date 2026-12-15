@@ -91,6 +91,70 @@ def test_installer_verifies_ed25519_bytes(tmp_path, tamper):
     assert (result.returncode == 0) is not tamper, result.stdout + result.stderr
 
 
+def _release_stage(tmp_path: Path) -> Path:
+    """The files a host downloads, laid out as download_worker_files stages them."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "sign_static_agent_stage", ROOT / "api" / "scripts" / "sign-static-agent.py"
+    )
+    signer = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(signer)
+    stage = tmp_path / "stage"
+    (stage / "lib").mkdir(parents=True)
+    for name in signer.SIGNABLE:
+        top_level = name in ("worker_agent.py", "worker-requirements.txt")
+        (stage / name if top_level else stage / "lib" / name).write_bytes(
+            signer.source(name).read_bytes()
+        )
+    (stage / signer.MANIFEST).write_bytes((ROOT / "api" / "scripts" / signer.MANIFEST).read_bytes())
+    return stage
+
+
+def _verify_release_files(stage: Path) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        [
+            "bash",
+            "-c",
+            'source "$1"; verify_release_files "$2"',
+            "verify",
+            str(INSTALL_SH),
+            str(stage),
+        ],
+        text=True,
+        capture_output=True,
+    )
+
+
+def test_installer_accepts_files_that_are_the_signed_release(tmp_path):
+    result = _verify_release_files(_release_stage(tmp_path))
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "every file is the one its signed manifest names" in result.stdout
+
+
+@pytest.mark.parametrize("victim", ["worker_agent.py", "lib/egress_isolation.py"])
+def test_installer_refuses_a_file_that_is_not_in_the_signed_release(tmp_path, victim):
+    """Each file can carry a valid signature of its own and still be from another release."""
+    stage = _release_stage(tmp_path)
+    (stage / victim).write_bytes((stage / victim).read_bytes() + b"\n# another release\n")
+    result = _verify_release_files(stage)
+    assert result.returncode != 0
+    assert "not one signed release" in result.stdout + result.stderr
+
+
+def test_installer_refuses_a_release_with_a_file_it_did_not_download(tmp_path):
+    stage = _release_stage(tmp_path)
+    (stage / "lib" / "security.py").unlink()
+    assert _verify_release_files(stage).returncode != 0
+
+
+def test_installer_records_where_the_agent_fetches_a_release():
+    text = INSTALL_SH.read_text()
+    assert '_set_env XCELSIOR_RELEASE_URL "$XCELSIOR_API"' in text
+    assert 'download_static_file "agent-release.json"' in text
+    assert 'verify_release_files "$stage"' in text
+
+
 def _run_installer_function(
     function: str,
     fake_commands: dict[str, str],
