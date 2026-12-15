@@ -43,6 +43,43 @@ def register_task(task_name, func, default_interval_sec, enabled=True):
     return _register_task(task_name, func, default_interval_sec, enabled, service=service)
 
 
+#: How long a host has to report the release it was sent before the watchdog rules.
+ROLLOUT_GRACE_SEC = 300
+#: A host that reports the release is left this long before the row is closed.
+ROLLOUT_SETTLE_SEC = 45
+
+
+def rollout_verdict(
+    *, target_sha, current_sha, age_sec: float, enqueued_at: float, last_heartbeat
+) -> str:
+    """What the watchdog does with one pending rollout row.
+
+    - ``completed``: the host reports the release.
+    - ``wait``: still inside the grace period.
+    - ``not_applied``: the host has reported since the command and is on another
+      release. It refused the upgrade or never took it; there is nothing to
+      undo, so no rollback is sent.
+    - ``rollback_requested``: the host has been silent since the command. If it
+      installed the release and the new agent cannot report, the rollback puts
+      the previous one back; the agent applies it only while it is running the
+      release named, so a host that was simply offline ignores it.
+
+    The row never says "rolled back": the watchdog asks, and only the host's
+    next report shows what it runs.
+    """
+    if current_sha and current_sha == target_sha:
+        return "completed" if age_sec >= ROLLOUT_SETTLE_SEC else "wait"
+    if age_sec < ROLLOUT_GRACE_SEC:
+        return "wait"
+    try:
+        reported_at = float(last_heartbeat)
+    except (TypeError, ValueError):
+        reported_at = 0.0
+    if reported_at > enqueued_at:
+        return "not_applied"
+    return "rollback_requested"
+
+
 def main():
     log.info("bg-worker starting — loading tasks…")
     if roles_required() and os.environ.get("XCELSIOR_EXTERNAL_PARTITION_MAINTENANCE") != "1":
@@ -751,17 +788,15 @@ def main():
         from db import _get_pg_pool
         from routes.agent import enqueue_agent_command
 
-        ROLLBACK_GRACE_SEC = 300
-        MARK_COMPLETE_MIN_AGE_SEC = 45
-
         pool = _get_pg_pool()
-        completed = rolled_back = 0
+        counts: dict[str, int] = {}
         with pool.connection() as conn:
             rows = conn.execute(
                 """
                 SELECT r.id, r.host_id, r.target_sha, r.enqueued_at,
                        EXTRACT(EPOCH FROM NOW()) - r.enqueued_at AS age_sec,
-                       h.payload->>'agent_sha256' AS current_sha
+                       h.payload->>'agent_sha256' AS current_sha,
+                       h.payload->>'last_agent_heartbeat' AS last_heartbeat
                   FROM agent_rollouts r
              LEFT JOIN hosts h ON h.host_id = r.host_id
                  WHERE r.status = 'pending'
@@ -770,18 +805,24 @@ def main():
                 """,
             ).fetchall()
 
-        for rid, host_id, target_sha, enqueued_at, age_sec, current_sha in rows:
-            age = float(age_sec or 0)
-            if current_sha == target_sha and age >= MARK_COMPLETE_MIN_AGE_SEC:
+        for rid, host_id, target_sha, enqueued_at, age_sec, current_sha, last_heartbeat in rows:
+            verdict = rollout_verdict(
+                target_sha=target_sha,
+                current_sha=current_sha,
+                age_sec=float(age_sec or 0),
+                enqueued_at=float(enqueued_at or 0),
+                last_heartbeat=last_heartbeat,
+            )
+            if verdict == "wait":
                 with pool.connection() as conn:
                     conn.execute(
-                        "UPDATE agent_rollouts SET status='completed', completed_at=EXTRACT(EPOCH FROM NOW()), last_check_at=EXTRACT(EPOCH FROM NOW()) WHERE id=%s AND status='pending'",
+                        "UPDATE agent_rollouts SET last_check_at=EXTRACT(EPOCH FROM NOW()) WHERE id=%s",
                         (rid,),
                     )
                     conn.commit()
-                completed += 1
                 continue
-            if age >= ROLLBACK_GRACE_SEC:
+            error = None
+            if verdict == "rollback_requested":
                 try:
                     enqueue_agent_command(
                         host_id,
@@ -789,24 +830,23 @@ def main():
                         {"reason": "upgrade_timeout", "target_sha": target_sha},
                         created_by="bg_rollout_watchdog",
                     )
-                    with pool.connection() as conn:
-                        conn.execute(
-                            "UPDATE agent_rollouts SET status='rolled_back', completed_at=EXTRACT(EPOCH FROM NOW()), last_check_at=EXTRACT(EPOCH FROM NOW()), error='heartbeat_stale_or_old_sha' WHERE id=%s AND status='pending'",
-                            (rid,),
-                        )
-                        conn.commit()
-                    rolled_back += 1
                 except Exception as e:
                     log.warning("rollout watchdog: enqueue rollback failed host=%s: %s", host_id, e)
-                continue
+                    continue
+                error = "silent_since_the_upgrade_command"
+            elif verdict == "not_applied":
+                error = "host_reports_another_release"
             with pool.connection() as conn:
                 conn.execute(
-                    "UPDATE agent_rollouts SET last_check_at=EXTRACT(EPOCH FROM NOW()) WHERE id=%s",
-                    (rid,),
+                    "UPDATE agent_rollouts SET status=%s, completed_at=EXTRACT(EPOCH FROM NOW()), "
+                    "last_check_at=EXTRACT(EPOCH FROM NOW()), error=%s "
+                    "WHERE id=%s AND status='pending'",
+                    (verdict, error, rid),
                 )
                 conn.commit()
-        if completed or rolled_back:
-            log.info("rollout watchdog: completed=%d rolled_back=%d", completed, rolled_back)
+            counts[verdict] = counts.get(verdict, 0) + 1
+        if counts:
+            log.info("rollout watchdog: %s", counts)
 
     register_task("agent_rollout_watchdog", _agent_rollout_watchdog, 30)
 

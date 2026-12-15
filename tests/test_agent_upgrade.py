@@ -268,6 +268,156 @@ def test_an_install_that_fails_part_way_puts_the_host_back(host, monkeypatch):
     assert not list(host.dir.glob("*.new"))
 
 
+def test_a_release_whose_agent_cannot_be_imported_is_refused_before_install(tmp_path):
+    """systemd would restart such an agent for ever; nothing running could undo it."""
+    agent = tmp_path / "worker_agent.py"
+    assert worker_agent._staged_release_starts({agent: b"import a_module_no_host_has\n"}) is False
+    assert worker_agent._staged_release_starts({agent: b"def broken(:\n"}) is False
+    assert worker_agent._staged_release_starts({agent: b'VERSION = "9.9.9"\n'}) is True
+
+
+def test_the_release_in_this_checkout_starts(host):
+    staged = {host.dir / name: _released(name) for name in host.files}
+    assert worker_agent._staged_release_starts(staged) is True
+
+
+def test_a_release_that_does_not_start_here_replaces_nothing(host, monkeypatch):
+    monkeypatch.setattr(worker_agent, "_staged_release_starts", lambda staged: False)
+    assert worker_agent._handle_upgrade_agent({"version": worker_agent.VERSION}) is False
+    assert host.exits == [] and _untouched(host)
+    assert not list(host.dir.glob("*.new")) and not list(host.dir.glob("*.bak"))
+
+
+# ── Rollback ───────────────────────────────────────────────────────────
+
+
+def _upgraded(host) -> str:
+    """Upgrade the host; return the sha256 of the agent it now runs."""
+    worker_agent._handle_upgrade_agent({"version": worker_agent.VERSION})
+    assert host.exits == [0]
+    host.exits.clear()
+    return hashlib.sha256(host.agent.read_bytes()).hexdigest()
+
+
+def test_an_upgrade_records_every_file_it_replaced(host):
+    import json
+
+    running = _upgraded(host)
+    record = json.loads((host.dir / worker_agent._UPGRADE_RECORD).read_text())
+    assert record["to_version"] == worker_agent.VERSION
+    assert record["agent_sha256"] == running
+    assert sorted(record["files"]) == sorted(str(host.dir / name) for name in host.files)
+
+
+def test_a_rollback_puts_back_every_file_the_upgrade_replaced(host):
+    running = _upgraded(host)
+    worker_agent._handle_rollback_agent({"reason": "upgrade_timeout", "target_sha": running})
+
+    assert host.exits == [0]
+    assert _untouched(host), "the agent and every file that changed with it are restored"
+    assert not (host.dir / worker_agent._UPGRADE_RECORD).exists()
+    assert not (host.dir / ".upgrade_boot").exists()
+
+
+def test_a_rollback_for_a_release_this_host_never_installed_is_refused(host):
+    """A host that was offline for the rollout has a backup from an earlier upgrade.
+
+    Restoring it would not undo the release the watchdog is asking about. It
+    would move the host back past the one it runs now.
+    """
+    (host.dir / "worker_agent.py.bak").write_bytes(b"# two releases ago\n")
+    not_installed = hashlib.sha256(_released("worker_agent.py")).hexdigest()
+
+    assert worker_agent._handle_rollback_agent({"target_sha": not_installed}) is False
+    assert host.exits == [] and _untouched(host)
+    assert (host.dir / "worker_agent.py.bak").read_bytes() == b"# two releases ago\n"
+
+
+def test_a_rollback_that_names_no_release_is_refused(host):
+    _upgraded(host)
+    assert worker_agent._handle_rollback_agent({}) is False
+    assert worker_agent._handle_rollback_agent({"reason": "upgrade_timeout"}) is False
+    assert worker_agent._handle_rollback_agent({"target_sha": "the latest"}) is False
+    assert host.exits == []
+    assert host.agent.read_bytes() == _released("worker_agent.py")
+
+
+def test_a_rollback_can_be_applied_once(host):
+    running = _upgraded(host)
+    worker_agent._handle_rollback_agent({"target_sha": running})
+    host.exits.clear()
+    previous = hashlib.sha256(host.agent.read_bytes()).hexdigest()
+    assert worker_agent._handle_rollback_agent({"target_sha": previous}) is False
+    assert worker_agent._handle_rollback_agent({"target_sha": running}) is False
+    assert host.exits == [] and _untouched(host)
+
+
+def test_an_api_that_refuses_the_new_agent_three_times_gets_the_previous_release_back(
+    host, monkeypatch
+):
+    _upgraded(host)
+    monkeypatch.setattr(worker_agent, "_last_heartbeat_failure", "refused")
+    assert worker_agent._maybe_rollback_after_upgrade(2) is False
+    assert host.exits == []
+    worker_agent._maybe_rollback_after_upgrade(3)
+    assert host.exits == [1]
+    assert _untouched(host)
+
+
+def test_an_api_that_does_not_answer_never_takes_a_host_off_a_release(host, monkeypatch):
+    """An outage or a deploy says nothing about the agent that was just installed."""
+    _upgraded(host)
+    monkeypatch.setattr(worker_agent, "_last_heartbeat_failure", "unanswered")
+    assert worker_agent._maybe_rollback_after_upgrade(30) is False
+    assert host.exits == []
+    assert host.agent.read_bytes() == _released("worker_agent.py")
+
+
+def test_a_host_that_was_not_just_upgraded_never_rolls_itself_back(host, monkeypatch):
+    _upgraded(host)
+    (host.dir / ".upgrade_boot").unlink()  # the first successful heartbeat removes it
+    monkeypatch.setattr(worker_agent, "_last_heartbeat_failure", "refused")
+    assert worker_agent._maybe_rollback_after_upgrade(30) is False
+    assert host.exits == []
+
+
+@pytest.mark.parametrize(
+    ("status", "expected"),
+    [(401, "refused"), (422, "refused"), (500, "unanswered"), (503, "unanswered")],
+)
+def test_a_heartbeat_the_api_answered_with_a_4xx_is_a_refusal(monkeypatch, status, expected):
+    import requests
+
+    monkeypatch.setattr(worker_agent, "HOST_ID", "rig-01")
+    monkeypatch.setattr(worker_agent, "SCHEDULER_URL", "http://localhost:8000")
+
+    def _put(url, json=None, headers=None, timeout=None):
+        response = requests.Response()
+        response.status_code = status
+        response.url = url
+        return response
+
+    monkeypatch.setattr(worker_agent.requests, "put", _put)
+    gpu = {"gpu_model": "RTX 2060", "total_vram_gb": 6.0, "free_vram_gb": 4.5}
+    assert worker_agent.heartbeat(gpu, "127.0.0.1") is False
+    assert worker_agent._last_heartbeat_failure == expected
+
+
+def test_a_heartbeat_that_gets_no_answer_is_not_a_refusal(monkeypatch):
+    import requests
+
+    monkeypatch.setattr(worker_agent, "HOST_ID", "rig-01")
+    monkeypatch.setattr(worker_agent, "SCHEDULER_URL", "http://localhost:8000")
+
+    def _put(url, json=None, headers=None, timeout=None):
+        raise requests.ConnectionError("connection refused")
+
+    monkeypatch.setattr(worker_agent.requests, "put", _put)
+    gpu = {"gpu_model": "RTX 2060", "total_vram_gb": 6.0, "free_vram_gb": 4.5}
+    assert worker_agent.heartbeat(gpu, "127.0.0.1") is False
+    assert worker_agent._last_heartbeat_failure == "unanswered"
+
+
 def test_the_release_source_is_the_hosts_own_setting(monkeypatch):
     monkeypatch.setattr(worker_agent, "SCHEDULER_URL", "https://agent.xcelsior.ca/")
     monkeypatch.delenv("XCELSIOR_RELEASE_URL", raising=False)

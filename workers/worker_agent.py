@@ -1921,12 +1921,19 @@ def _api_url(path):
     return f"{SCHEDULER_URL.rstrip('/')}{path}"
 
 
+#: Why the last heartbeat failed: "refused" when the API answered with a 4xx,
+#: "unanswered" for no answer or a 5xx, "" after a success. The post-upgrade
+#: watchdog rolls back only on "refused" (see _maybe_rollback_after_upgrade).
+_last_heartbeat_failure = ""
+
+
 def heartbeat(gpu_info, host_ip, compute_score=None):
     """Send heartbeat / register with scheduler.
 
     PUT /host — same as v1 but with optional compute_score.
     Returns True on success.
     """
+    global _last_heartbeat_failure
     cpu_count = os.cpu_count() or 0
     data = {
         "host_id": HOST_ID,
@@ -1976,8 +1983,12 @@ def heartbeat(gpu_info, host_ip, compute_score=None):
             timeout=10,
         )
         resp.raise_for_status()
+        _last_heartbeat_failure = ""
         return True
     except requests.RequestException as e:
+        status = getattr(getattr(e, "response", None), "status_code", None)
+        refused = isinstance(status, int) and 400 <= status < 500
+        _last_heartbeat_failure = "refused" if refused else "unanswered"
         log.error("Heartbeat failed: %s", e)
         return False
 
@@ -2271,6 +2282,141 @@ def _file_sha256(path: Path) -> str | None:
         return None
 
 
+#: What the last upgrade replaced, so a rollback restores that release as one
+#: set (the agent and every file that changed with it) and nothing older.
+_UPGRADE_RECORD = ".upgrade_previous.json"
+
+
+def _write_upgrade_record(
+    agent_dir: Path, *, from_version: str, to_version: str, agent_sha256: str, files: list[str]
+) -> None:
+    record = {
+        "from_version": from_version,
+        "to_version": to_version,
+        "agent_sha256": agent_sha256,
+        "files": files,
+    }
+    (agent_dir / _UPGRADE_RECORD).write_text(json.dumps(record, indent=2), encoding="utf-8")
+
+
+def _read_upgrade_record(agent_dir: Path) -> dict | None:
+    try:
+        record = json.loads((agent_dir / _UPGRADE_RECORD).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(record, dict) or not isinstance(record.get("files"), list):
+        return None
+    return record
+
+
+def _restore_previous_release() -> bool:
+    """Put back every file the last upgrade replaced. True when the agent was restored.
+
+    The record names the files; each has a ``.bak`` beside it written by that
+    upgrade. A host upgraded by an agent older than 2.6.0 has no record, only
+    the agent's own ``.bak``, so that alone is restored. The agent goes last.
+    """
+    self_path = Path(__file__).resolve()
+    record = _read_upgrade_record(self_path.parent)
+    files = [Path(name) for name in record["files"]] if record else [self_path]
+    if self_path not in files or not self_path.with_name(self_path.name + ".bak").is_file():
+        return False
+    # Kept one level deeper so the release being undone can still be examined.
+    with suppress(OSError):
+        self_path.with_name(self_path.name + ".bak.old").write_bytes(self_path.read_bytes())
+    for dest in sorted(files, key=lambda path: path == self_path):
+        backup = dest.with_name(dest.name + ".bak")
+        if backup.is_file():
+            os.replace(backup, dest)
+    with suppress(OSError):
+        (self_path.parent / _UPGRADE_RECORD).unlink()
+    with suppress(OSError):
+        (self_path.parent / ".upgrade_boot").unlink()
+    return True
+
+
+def _staged_release_starts(staged: dict[Path, bytes]) -> bool:
+    """Whether the release imports cleanly, checked before anything is replaced.
+
+    The new files are written to a scratch directory and ``import worker_agent``
+    runs there in a fresh interpreter, with the files that did not change found
+    where they are installed. An agent that cannot be imported (a syntax error,
+    a missing module, a dependency this host's venv lacks) would be restarted
+    by systemd for ever, and nothing running could undo it. Here the agent that
+    still works is the one that refuses it.
+    """
+    self_path = Path(__file__).resolve()
+    with tempfile.TemporaryDirectory(prefix="xcelsior-release-") as scratch:
+        for dest, data in staged.items():
+            Path(scratch, dest.name).write_bytes(data)
+        if not Path(scratch, self_path.name).exists():
+            shutil.copyfile(self_path, Path(scratch, self_path.name))
+        search = [scratch, *sorted({str(dest.parent) for dest in staged}), str(self_path.parent)]
+        if os.environ.get("PYTHONPATH"):
+            search.append(os.environ["PYTHONPATH"])
+        env = {
+            **os.environ,
+            "PYTHONPATH": os.pathsep.join(search),
+            "XCELSIOR_AGENT_IMPORT_CHECK": "1",
+        }
+        try:
+            result = subprocess.run(
+                [sys.executable, "-c", "import worker_agent"],
+                cwd=scratch,
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=120,
+            )
+        except (OSError, subprocess.TimeoutExpired) as e:
+            log.error("release: could not check that the new agent starts: %s", e)
+            return False
+    if result.returncode != 0:
+        log.error(
+            "release: the new agent does not start on this host: %s",
+            (result.stderr or "").strip().splitlines()[-1:] or "no error output",
+        )
+        return False
+    return True
+
+
+def _handle_rollback_agent(args: dict, cmd_id: str = "", before_restart=None) -> bool:
+    """Undo the last upgrade, when this host is running the release named.
+
+    args: ``{"target_sha": "<sha256 of the worker_agent.py to undo>"}``. The
+    control plane sends this when a host did not report a release in time. A
+    host that never installed that release (it was offline, the command
+    expired) has nothing to undo: its ``.bak`` is from some earlier upgrade,
+    and restoring it would move the host back past the release before. So the
+    rollback applies only while the agent on disk is the one named.
+    """
+    target_sha = str((args or {}).get("target_sha") or "").strip().lower()
+    if not _RELEASE_SHA256.match(target_sha):
+        log.warning("rollback_agent cmd=%s refused: it names no release to undo", cmd_id)
+        return False
+    if _self_sha256() != target_sha:
+        log.warning(
+            "rollback_agent cmd=%s refused: this host is not running %s, nothing to undo",
+            cmd_id,
+            target_sha[:12],
+        )
+        return False
+    try:
+        restored = _restore_previous_release()
+    except OSError as e:
+        log.error("rollback_agent cmd=%s failed: %s", cmd_id, e)
+        return False
+    if not restored:
+        log.warning("rollback_agent cmd=%s refused: no previous release is kept here", cmd_id)
+        return False
+    log.warning("rollback_agent cmd=%s restored the previous release — exiting for restart", cmd_id)
+    if before_restart:
+        before_restart()
+    logging.shutdown()
+    os._exit(0)
+    return True
+
+
 def _handle_upgrade_agent(args: dict, cmd_id: str = "", by: str = "?", before_restart=None) -> bool:
     """Handle an ``upgrade_agent`` directive from the control plane.
 
@@ -2287,7 +2433,10 @@ def _handle_upgrade_agent(args: dict, cmd_id: str = "", by: str = "?", before_re
       3. Download every file whose bytes differ from the manifest and check
          each against the manifest's sha256. Any failure leaves the host as it
          was; nothing is replaced until all of them are in hand.
-      4. Back up, replace, and exit so systemd starts the new bytes.
+      4. Import the new agent in a scratch directory. A release that cannot
+         start on this host is refused while the old agent is still running.
+      5. Back up, record what was replaced, replace, and exit so systemd
+         starts the new bytes.
 
     Returns True when the host is already at the release or the install
     succeeded (in which case the process exits and does not return).
@@ -2362,6 +2511,10 @@ def _handle_upgrade_agent(args: dict, cmd_id: str = "", by: str = "?", before_re
             return False
         staged[_release_destination(name)] = got[0]
 
+    if not _staged_release_starts(staged):
+        log.error("upgrade_agent cmd=%s refused: release %s does not start here", cmd_id, released)
+        return False
+
     self_path = Path(__file__).resolve()
     written: list[Path] = []
     replaced: list[Path] = []
@@ -2374,9 +2527,18 @@ def _handle_upgrade_agent(args: dict, cmd_id: str = "", by: str = "?", before_re
             if dest == self_path:
                 with suppress(OSError):
                     os.chmod(new_path, 0o755)
+        replaced_files: list[str] = []
         for dest in staged:
             if dest.exists():
                 dest.with_name(dest.name + ".bak").write_bytes(dest.read_bytes())
+                replaced_files.append(str(dest))
+        _write_upgrade_record(
+            self_path.parent,
+            from_version=VERSION,
+            to_version=released,
+            agent_sha256=manifest["files"]["worker_agent.py"],
+            files=replaced_files,
+        )
         # The agent itself goes last: until then a restart runs the old agent.
         for dest in sorted(staged, key=lambda path: path == self_path):
             os.replace(dest.with_name(dest.name + ".new"), dest)
@@ -2389,6 +2551,8 @@ def _handle_upgrade_agent(args: dict, cmd_id: str = "", by: str = "?", before_re
         for new_path in written:
             with suppress(OSError):
                 new_path.unlink()
+        with suppress(OSError):
+            (self_path.parent / _UPGRADE_RECORD).unlink()
         return False
 
     # B12 — mark post-upgrade boot so heartbeat_loop can auto-rollback on failure.
@@ -2498,40 +2662,14 @@ def _dispatch_agent_commands(commands: list) -> int:
                 ):
                     dispatched += 1
             elif name == "rollback_agent":
-                # P1.2 — auto-rollback driver: swap the previously-written
-                # ``.bak`` back into place and exit so systemd respawns the
-                # old bytes. No network I/O, no sha verification (we trust
-                # our own backup). Idempotent: if .bak is absent (e.g. first
-                # upgrade never happened or file has been GC'd) we log and
-                # skip so the drain loop doesn't keep retrying.
-                try:
-                    from pathlib import Path as _P
-
-                    _self = _P(__file__).resolve()
-                    _bak = _self.with_suffix(".py.bak")
-                    if not _bak.exists():
-                        log.warning(
-                            "rollback_agent cmd=%s no .bak file at %s — skipping", cmd_id, _bak
-                        )
-                        continue
-                    # Keep the current bytes around one level deeper so a
-                    # subsequent re-upgrade has a recovery path (rotates
-                    # .bak → .bak.old → dropped).
-                    _old = _self.with_suffix(".py.bak.old")
-                    try:
-                        _old.write_bytes(_self.read_bytes())
-                    except OSError:
-                        pass
-                    import os as _os
-
-                    _os.replace(_bak, _self)
-                    log.warning("rollback_agent cmd=%s restored .bak — exiting for restart", cmd_id)
-                    if cmd.get("_durable"):
-                        _complete_host_restart_command(str(cmd_id), name)
-                    logging.shutdown()
-                    _os._exit(0)
-                except Exception as e:
-                    log.exception("rollback_agent cmd=%s failed: %s", cmd_id, e)
+                # The control plane's rollout watchdog: undo the last upgrade.
+                before_restart = None
+                if cmd.get("_durable"):
+                    before_restart = lambda: _complete_host_restart_command(str(cmd_id), name)
+                if _handle_rollback_agent(
+                    args, cmd_id=str(cmd_id or ""), before_restart=before_restart
+                ):
+                    dispatched += 1
             elif name == "stop_container":
                 # P3.2 — billing/admin initiated graceful stop + remove.
                 # Replaces the legacy VPS→host `ssh_exec docker kill` path;
@@ -10774,18 +10912,23 @@ def disk_guard_loop():
 
 
 def _maybe_rollback_after_upgrade(consecutive_failures: int) -> bool:
-    """Revert to .bak if post-upgrade heartbeats fail (B12 local watchdog)."""
-    if consecutive_failures < 3:
+    """Undo an upgrade whose agent the API refuses (B12 local watchdog).
+
+    Three heartbeats in a row that the API answered and refused (a 4xx), on the
+    first boot after an upgrade, mean the new agent cannot speak to this
+    control plane. Heartbeats that got no answer, or a 5xx, are an outage or a
+    deploy: they say nothing about the agent, and rolling back on them would
+    take a host off a release because the API blinked.
+    """
+    if consecutive_failures < 3 or _last_heartbeat_failure != "refused":
         return False
     self_path = Path(__file__).resolve()
-    boot_marker = self_path.parent / ".upgrade_boot"
-    bak_path = self_path.with_suffix(".py.bak")
-    if not boot_marker.is_file() or not bak_path.is_file():
+    if not (self_path.parent / ".upgrade_boot").is_file():
         return False
     try:
-        os.replace(bak_path, self_path)
-        boot_marker.unlink(missing_ok=True)
-        log.error("Post-upgrade heartbeat failures — rolled back to previous agent")
+        if not _restore_previous_release():
+            return False
+        log.error("The API refuses this agent since the upgrade — restored the previous release")
         logging.shutdown()
         os._exit(1)
     except OSError as e:
