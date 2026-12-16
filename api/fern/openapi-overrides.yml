@@ -293,11 +293,6 @@ paths:
     get:
       x-fern-sdk-group-name: marketplace
       x-fern-sdk-method-name: getStats
-  /marketplace/bill/{job_id}:
-    post:
-      x-fern-ignore: true
-      x-fern-sdk-group-name: marketplace
-      x-fern-sdk-method-name: billJob
   /marketplace/{host_id}:
     delete:
       x-fern-sdk-group-name: marketplace

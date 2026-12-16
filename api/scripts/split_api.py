@@ -254,7 +254,7 @@ from db import UserStore
     "marketplace": """\
 from pydantic import BaseModel, Field
 from scheduler import (
-    list_rig, unlist_rig, get_marketplace, marketplace_bill,
+    list_rig, unlist_rig, get_marketplace,
     marketplace_stats, list_hosts, get_current_spot_prices,
 )
 from routes._deps import _require_provider_or_admin, _get_current_user

@@ -1346,7 +1346,7 @@ class TestMarketplaceEndpoints:
     def test_marketplace_stats(self):
         r = client.get("/marketplace/stats")
         assert r.status_code == 200
-        assert "platform_revenue" in r.json()["stats"]
+        assert "platform_cut_pct" in r.json()["stats"]
 
     def test_unlist_rig(self):
         """DELETE /marketplace/{host_id} removes listing."""

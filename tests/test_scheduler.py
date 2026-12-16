@@ -528,46 +528,9 @@ class TestMarketplace:
         assert listing["host_id"] == "h1"
         assert listing["active"]
 
-    def test_every_listing_pays_the_take_rate_from_the_first_one(self):
-        make_host("h1", "10.0.0.1", "RTX 4090", 24, 24)
-        make_host("h2", "10.0.0.2", "RTX 4090", 24, 24)
-        first = scheduler.list_rig("h1", "RTX 4090", 24, 0.30, owner="alice")
-        second = scheduler.list_rig("h2", "RTX 4090", 24, 0.30, owner="alice")
-        assert first["platform_cut"] == second["platform_cut"] == scheduler.base_platform_cut()
-
-    def test_marketplace_preserves_manual_platform_cut(self, monkeypatch):
-        class _FakeScore:
-            final_score = 900
-            raw_score = 900
-
-        class _FakeReputationEngine:
-            def compute_score(self, entity_id):
-                return _FakeScore()
-
-        monkeypatch.setattr(scheduler, "get_reputation_engine", lambda: _FakeReputationEngine())
-
-        scheduler.save_marketplace(
-            [
-                {
-                    "host_id": "h1",
-                    "gpu_model": "RTX 4090",
-                    "vram_gb": 24,
-                    "price_per_hour": 0.30,
-                    "description": "",
-                    "owner": "alice",
-                    "platform_cut": 0.30,
-                    "listed_at": time.time(),
-                    "updated_at": time.time(),
-                    "active": True,
-                    "total_jobs": 0,
-                    "total_earned": 0.0,
-                }
-            ]
-        )
-
-        listing = scheduler.get_marketplace(active_only=False)[0]
-        assert listing["platform_cut"] == 0.30
-        assert listing["platform_cut_source"] == "manual"
+    def test_a_listing_carries_no_platform_cut_of_its_own(self):
+        listing = scheduler.list_rig("h1", "RTX 4090", 24, 0.30, owner="alice")
+        assert not {"platform_cut", "platform_cut_source"} & set(listing)
 
     def test_unlist_rig(self):
         scheduler.list_rig("h1", "RTX 4090", 24, 0.30)
@@ -575,55 +538,16 @@ class TestMarketplace:
         listings = scheduler.get_marketplace(active_only=True)
         assert len(listings) == 0
 
-    def test_marketplace_stats_includes_platform_revenue(self):
+    def test_marketplace_stats_count_listings_and_name_the_one_platform_cut(self):
         scheduler.list_rig("h1", "RTX 4090", 24, 0.30, owner="alice")
+        scheduler.list_rig("h2", "RTX 4090", 24, 0.30, owner="bob")
+        scheduler.unlist_rig("h2")
         stats = scheduler.marketplace_stats()
-        assert "platform_revenue" in stats
-        assert stats["default_platform_cut_pct"] == scheduler.base_platform_cut()
-
-    def test_marketplace_bill_uses_flat_platform_cut(self, monkeypatch):
-        # Phase 1: flat platform fee — a Platinum (700) host no longer gets the
-        # old 10% discount; the bill and listing both use the base cut.
-        class _FakeScore:
-            final_score = 700
-            raw_score = 700
-
-        class _FakeReputationEngine:
-            def compute_score(self, entity_id):
-                return _FakeScore()
-
-        monkeypatch.setattr(scheduler, "get_reputation_engine", lambda: _FakeReputationEngine())
-
-        scheduler.save_marketplace(
-            [
-                {
-                    "host_id": "h1",
-                    "gpu_model": "RTX 4090",
-                    "vram_gb": 24,
-                    "price_per_hour": 1.0,
-                    "description": "",
-                    "owner": "alice",
-                    "platform_cut": scheduler.base_platform_cut(),
-                    "listed_at": time.time() - 5 * 86400,
-                    "updated_at": time.time(),
-                    "active": True,
-                    "total_jobs": 0,
-                    "total_earned": 0.0,
-                }
-            ]
-        )
-
-        job = scheduler.submit_job("mk-job", 8)
-        scheduler.update_job_status(job["job_id"], "running", host_id="h1")
-        time.sleep(1.1)
-        scheduler.update_job_status(job["job_id"], "completed")
-
-        bill = scheduler.marketplace_bill(job["job_id"])
-        assert bill["platform_cut_pct"] == scheduler.base_platform_cut()
-
-        listing = scheduler.load_marketplace()[0]
-        assert listing["platform_cut"] == scheduler.base_platform_cut()
-        assert listing["total_platform_fees"] == bill["platform_fee"]
+        assert stats == {
+            "total_listings": 2,
+            "active_listings": 1,
+            "platform_cut_pct": scheduler.base_platform_cut(),
+        }
 
 
 class TestAutoscale:
@@ -753,52 +677,6 @@ class TestDatabaseStateWithoutFiles:
                 )
             assert loader() == []
             assert path.read_text() == original
-
-
-class TestMarketplaceStatsPerListingCut:
-    def test_per_listing_platform_revenue(self):
-        """marketplace_stats should use each listing's own platform_cut."""
-        # Create two listings with different platform_cut values
-        listings = scheduler.load_marketplace()
-        listings.append(
-            {
-                "host_id": "h-low",
-                "gpu_model": "RTX 3060",
-                "vram_gb": 12,
-                "price_per_hour": 0.10,
-                "description": "",
-                "owner": "alice",
-                "platform_cut": 0.10,  # 10%
-                "listed_at": time.time(),
-                "updated_at": time.time(),
-                "active": True,
-                "total_jobs": 1,
-                "total_earned": 9.0,  # host payout
-            }
-        )
-        listings.append(
-            {
-                "host_id": "h-high",
-                "gpu_model": "A100",
-                "vram_gb": 80,
-                "price_per_hour": 1.00,
-                "description": "",
-                "owner": "bob",
-                "platform_cut": 0.30,  # 30%
-                "listed_at": time.time(),
-                "updated_at": time.time(),
-                "active": True,
-                "total_jobs": 2,
-                "total_earned": 7.0,  # host payout
-            }
-        )
-        scheduler.save_marketplace(listings)
-
-        stats = scheduler.marketplace_stats()
-        # h-low: 9.0 * 0.10 / 0.90 = 1.0
-        # h-high: 7.0 * 0.30 / 0.70 = 3.0
-        assert stats["platform_revenue"] == 4.0
-        assert stats["total_host_payouts"] == 16.0
 
 
 # ── Compute Scores (XCU) ─────────────────────────────────────────────

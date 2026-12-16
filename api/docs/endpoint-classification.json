@@ -2547,10 +2547,6 @@
     "class": "gap",
     "notes": "The release half of the lock above."
   },
-  "POST /marketplace/bill/{job_id}": {
-    "class": "internal",
-    "notes": "billing sweep over a completed job; the scheduler calls it"
-  },
   "POST /marketplace/list": {
     "class": "gap",
     "notes": "Provider axis. Listing an admitted rig for sale is the provider's core write and is unreachable."

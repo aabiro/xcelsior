@@ -463,7 +463,6 @@ Workflow per item: write a `TestClient` (or CLI) test → if it works, tick the 
 - [x] `GET /api/v2/marketplace/spot-prices/{gpu_model}/history` — `api_marketplace_spot_history`  ✓ test_marketplace_endpoints_coverage.py
 - [x] `GET /api/v2/marketplace/stats` — `api_marketplace_stats_v2`  ✓ test_marketplace_endpoints_coverage.py
 - [x] `GET /marketplace` — `api_get_marketplace`  ✓ test_marketplace_endpoints_coverage.py
-- [x] `POST /marketplace/bill/{job_id}` — `api_marketplace_bill`  ✓ test_marketplace_endpoints_coverage.py
 - [x] `POST /marketplace/list` — `api_list_rig`
 - [x] `GET /marketplace/search` — `api_marketplace_search`  ✓ test_marketplace_endpoints_coverage.py
 - [x] `GET /marketplace/stats` — `api_marketplace_stats`  ✓ test_marketplace_endpoints_coverage.py

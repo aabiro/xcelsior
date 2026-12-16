@@ -9,7 +9,6 @@ from routes._deps import (
     _get_current_user,
     _require_admin,
     _require_auth,
-    _require_platform_worker,
     _require_scope,
 )
 from host_evidence import attach_evidence, reputation_score
@@ -18,7 +17,6 @@ from scheduler import (
     get_marketplace,
     list_hosts,
     list_rig,
-    marketplace_bill,
     marketplace_stats,
     unlist_rig,
 )
@@ -220,18 +218,6 @@ def _live_priced_listings(listings: list[dict]) -> list[dict]:
 def _listing_price(listing: dict) -> float:
     price = listing.get("price_per_hour_cad")
     return float(price) if price is not None else 999.0
-
-
-@router.post("/marketplace/bill/{job_id}", tags=["Marketplace"])
-def api_marketplace_bill(job_id: str, request: Request):
-    """Bill a marketplace job — split between host and platform."""
-    user = _require_auth(request)
-    _require_scope(user, "marketplace:write")
-    _require_platform_worker(user)
-    result = marketplace_bill(job_id)
-    if not result:
-        raise HTTPException(status_code=400, detail=f"Could not bill marketplace job {job_id}")
-    return {"ok": True, "bill": result}
 
 
 @router.get("/marketplace/stats", tags=["Marketplace"])

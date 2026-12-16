@@ -39,7 +39,6 @@ from scheduler import (
     list_rig,
     unlist_rig,
     get_marketplace,
-    marketplace_bill,
     marketplace_stats,
     register_host_located,
     list_hosts_filtered,
@@ -394,10 +393,7 @@ def cmd_market_stats(args):
     stats = marketplace_stats()
     print(f"  Active listings:   {stats['active_listings']}")
     print(f"  Total listings:    {stats['total_listings']}")
-    print(f"  Jobs completed:    {stats['total_jobs_completed']}")
-    print(f"  Host payouts:      ${stats['total_host_payouts']}")
-    print(f"  Platform revenue:  ${stats.get('platform_revenue', 0)}")
-    print(f"  Platform cut:      {stats['default_platform_cut_pct'] * 100:.0f}%")
+    print(f"  Platform cut:      {stats['platform_cut_pct'] * 100:.0f}%")
 
 
 def cmd_build(args):

@@ -15,11 +15,6 @@ from api import app
 client = TestClient(app)
 
 
-def _admin_headers() -> dict:
-    token = os.environ.get("XCELSIOR_API_TOKEN") or "test-token-not-for-production"
-    return {"Authorization": f"Bearer {token}"}
-
-
 @pytest.fixture(scope="module")
 def user_headers():
     email = f"mkcov-{uuid.uuid4().hex[:10]}@xcelsior.ca"
@@ -68,12 +63,3 @@ def test_marketplace_release_refuses_an_allocation_that_is_not_there(user_header
         "that reports success for work it did not do is worse than one that "
         "refuses, because the caller believes the GPU was freed"
     )
-
-
-def test_marketplace_bill_missing_job():
-    r = client.post(
-        "/marketplace/bill/nonexistent-job-id",
-        headers=_admin_headers(),
-    )
-    assert r.status_code == 400
-    assert r.status_code != 500

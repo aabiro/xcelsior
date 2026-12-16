@@ -109,35 +109,6 @@ def test_job_lifecycle_and_billing_via_api():
     report_native_status(client, job_id, "completed", headers=headers, host_id="h-int-1")
 
 
-def test_marketplace_stats_with_mixed_platform_cuts():
-    _reset_state()
-    scheduler.list_rig("m1", "RTX 4090", 24, 1.0, owner="alice")
-    scheduler.list_rig("m2", "RTX 3090", 24, 1.0, owner="bob")
-
-    listings = scheduler.load_marketplace()
-    for listing in listings:
-        listing["platform_cut"] = 0.1 if listing["host_id"] == "m1" else 0.35
-    scheduler.save_marketplace(listings)
-
-    j1 = scheduler.submit_job("mk-a", 4)
-    scheduler.update_job_status(j1["job_id"], "running", host_id="m1")
-    time.sleep(1.1)
-    scheduler.update_job_status(j1["job_id"], "completed")
-    scheduler.marketplace_bill(j1["job_id"])
-
-    j2 = scheduler.submit_job("mk-b", 4)
-    scheduler.update_job_status(j2["job_id"], "running", host_id="m2")
-    time.sleep(1.1)
-    scheduler.update_job_status(j2["job_id"], "completed")
-    scheduler.marketplace_bill(j2["job_id"])
-
-    stats_resp = client.get("/marketplace/stats")
-    assert stats_resp.status_code == 200
-    stats = stats_resp.json()["stats"]
-    assert stats["total_jobs_completed"] == 2
-    assert stats["platform_revenue"] > 0
-
-
 # ── 7.3.1 — Full Job Lifecycle ───────────────────────────────────────
 
 

@@ -13,7 +13,6 @@
 ## Billing reconciliation
 1. Bill all completed jobs with `POST /billing/bill-all`.
 2. Compare `GET /billing` totals with `/metrics` -> `billing_totals.total_revenue`.
-3. For marketplace hosts, verify `GET /marketplace/stats` against recent completed jobs.
 
 ## Recovery steps
 1. Stop API + worker.

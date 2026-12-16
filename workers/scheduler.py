@@ -4,7 +4,6 @@
 
 import json
 import logging
-import math
 import os
 import re
 import shlex
@@ -3436,89 +3435,6 @@ def base_platform_cut() -> float:
     return platform_cut_bps() / 10_000
 
 
-def _infer_platform_fees_from_payout(payout: float, cut: float) -> float:
-    """Infer platform revenue from accumulated provider payout and fee cut."""
-    if payout <= 0 or not (0 < cut < 1):
-        return 0.0
-    return round(payout * cut / (1 - cut), 6)
-
-
-def _listed_platform_cut(value, base: float) -> float:
-    """A stored cut of 0% is a real cut. Only a missing cut falls back to the base."""
-    if value is None:
-        return base
-    return float(value)
-
-
-def _fee_split_micros(total_cost_cad: float, cut: float) -> tuple[int, int]:
-    """Platform fee and host payout in micro-CAD. A 0% cut leaves the whole charge."""
-    from decimal import Decimal, ROUND_HALF_UP
-
-    from money import cad_to_micros
-
-    total = cad_to_micros(total_cost_cad)
-    fee = int((Decimal(total) * Decimal(str(cut))).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
-    if fee < 0:
-        fee = 0
-    if fee > total:
-        fee = total
-    return fee, total - fee
-
-
-def _sync_marketplace_listing(listing: dict) -> bool:
-    """Upgrade legacy listing fee metadata and keep a listing's cut at the take rate."""
-    if not isinstance(listing, dict):
-        return False
-
-    changed = False
-    base_cut = base_platform_cut()
-    current_cut = _listed_platform_cut(listing.get("platform_cut"), base_cut)
-
-    if "total_platform_fees" not in listing:
-        listing["total_platform_fees"] = _infer_platform_fees_from_payout(
-            float(listing.get("total_earned", 0.0) or 0.0),
-            current_cut,
-        )
-        changed = True
-
-    source = listing.get("platform_cut_source")
-    if source == "manual":
-        return changed
-
-    if (
-        source is None
-        and "platform_cut" in listing
-        and not math.isclose(current_cut, base_cut, rel_tol=0, abs_tol=1e-9)
-    ):
-        listing["platform_cut_source"] = "manual"
-        return True
-
-    if (
-        source == "reputation"
-        or "platform_cut" not in listing
-        or math.isclose(current_cut, base_cut, rel_tol=0, abs_tol=1e-9)
-    ):
-        if not math.isclose(current_cut, base_cut, rel_tol=0, abs_tol=1e-9):
-            listing["platform_cut"] = base_cut
-            changed = True
-        if listing.get("platform_cut_source") != "reputation":
-            listing["platform_cut_source"] = "reputation"
-            changed = True
-
-    return changed
-
-
-def _sync_marketplace_listings(listings: list[dict], persist: bool = False) -> list[dict]:
-    """Apply marketplace listing fee upgrades in-memory and optionally persist."""
-    changed = False
-    for listing in listings:
-        if _sync_marketplace_listing(listing):
-            changed = True
-    if changed and persist:
-        save_marketplace(listings)
-    return listings
-
-
 def list_rig(
     host_id,
     gpu_model,
@@ -3555,7 +3471,6 @@ def list_rig(
                     "active": True,
                 }
             )
-            _sync_marketplace_listing(listings[i])
             save_marketplace(listings)
             log.info(
                 "MARKETPLACE UPDATED listing=%s | %s | $%s/hr", host_id, gpu_model, price_per_hour
@@ -3563,7 +3478,6 @@ def list_rig(
             return listings[i]
 
     now = time.time()
-    platform_cut = base_platform_cut()
     listing = {
         "host_id": host_id,
         "gpu_model": gpu_model,
@@ -3573,14 +3487,9 @@ def list_rig(
         "owner": owner,
         "region": normalized_region,
         "province": province.upper() if province else "",
-        "platform_cut": platform_cut,
-        "platform_cut_source": "reputation",
         "listed_at": now,
         "updated_at": now,
         "active": True,
-        "total_jobs": 0,
-        "total_earned": 0.0,
-        "total_platform_fees": 0.0,
     }
 
     listings.append(listing)
@@ -3610,7 +3519,7 @@ def unlist_rig(host_id):
 
 def get_marketplace(active_only=True):
     """Get all marketplace listings."""
-    listings = _sync_marketplace_listings(load_marketplace(), persist=True)
+    listings = load_marketplace()
     changed = False
     try:
         from host_metadata import normalize_region
@@ -3639,124 +3548,17 @@ def get_marketplace(active_only=True):
     return listings
 
 
-def marketplace_bill(job_id):
-    """
-    Bill a marketplace job. Host gets paid, Xcelsior takes its cut.
-    Returns (host_payout, platform_fee, total_cost) or None.
-    """
-    jobs = load_jobs()
-    job = None
-    for j in jobs:
-        if j["job_id"] == job_id:
-            job = j
-            break
-
-    if not job or not job.get("host_id"):
-        return None
-
-    if not job.get("started_at") or not job.get("completed_at"):
-        return None
-
-    # Find marketplace listing for this host
-    listings = _sync_marketplace_listings(load_marketplace(), persist=True)
-    listing = None
-    for l in listings:
-        if l["host_id"] == job["host_id"]:
-            listing = l
-            break
-
-    if not listing:
-        return None
-
-    duration_sec = job["completed_at"] - job["started_at"]
-    duration_hr = duration_sec / 3600
-
-    rate_per_hour = None
-    allocation_type = "on_demand"
-    try:
-        from marketplace import get_marketplace_engine
-
-        me = get_marketplace_engine()
-        with me._conn() as conn:
-            alloc = conn.execute(
-                """SELECT price_cents_per_hour, allocation_type
-                   FROM gpu_allocations WHERE job_id = %s
-                   ORDER BY created_at DESC LIMIT 1""",
-                (job_id,),
-            ).fetchone()
-        if alloc:
-            rate_per_hour = float(alloc["price_cents_per_hour"]) / 100.0
-            allocation_type = alloc.get("allocation_type") or "on_demand"
-    except Exception:
-        pass
-
-    if rate_per_hour is None:
-        from billing import resolve_compute_rate_cad
-
-        hosts = load_hosts(active_only=False)
-        host_data = next((h for h in hosts if h["host_id"] == job["host_id"]), {})
-        rate_per_hour, allocation_type = resolve_compute_rate_cad(job, host_data)
-        rate_per_hour = listing["price_per_hour"]
-
-    total_cost = round(duration_hr * rate_per_hour, 6)
-
-    base_cut = base_platform_cut()
-    platform_cut = _listed_platform_cut(listing.get("platform_cut"), base_cut)
-    from money import micros_to_cad
-
-    fee_micros, host_micros = _fee_split_micros(total_cost, platform_cut)
-    platform_fee = micros_to_cad(fee_micros)
-    host_payout = micros_to_cad(host_micros)
-
-    # Update listing stats
-    listing["total_jobs"] = listing.get("total_jobs", 0) + 1
-    listing["total_earned"] = round(listing.get("total_earned", 0) + host_payout, 6)
-    listing["total_platform_fees"] = round(listing.get("total_platform_fees", 0) + platform_fee, 6)
-    save_marketplace(listings)
-
-    log.info(
-        "MARKETPLACE BILLED job=%s | total=$%s | host_payout=$%s | platform_fee=$%s",
-        job_id,
-        total_cost,
-        host_payout,
-        platform_fee,
-    )
-
-    return {
-        "job_id": job_id,
-        "host_id": job["host_id"],
-        "total_cost": total_cost,
-        "platform_fee": platform_fee,
-        "host_payout": host_payout,
-        "platform_cut_pct": platform_cut,
-        "duration_sec": round(duration_sec, 2),
-    }
-
-
 def marketplace_stats():
-    """Aggregate marketplace stats."""
-    listings = _sync_marketplace_listings(load_marketplace(), persist=True)
-    active = [l for l in listings if l.get("active", True)]
-    total_earned = sum(l.get("total_earned", 0) for l in listings)
-    total_jobs = sum(l.get("total_jobs", 0) for l in listings)
-    base_cut = base_platform_cut()
-    platform_revenue = 0.0
-    for l in listings:
-        if "total_platform_fees" in l:
-            platform_revenue += float(l.get("total_platform_fees", 0) or 0)
-            continue
-        payout = float(l.get("total_earned", 0) or 0)
-        cut = _listed_platform_cut(l.get("platform_cut"), base_cut)
-        platform_revenue += _infer_platform_fees_from_payout(payout, cut)
-    platform_revenue = round(platform_revenue, 6)
+    """How many rigs are listed, and the one platform cut every host pays.
 
+    Earnings and platform revenue are read from the billing ledger, not from
+    the listings.
+    """
+    listings = load_marketplace()
     return {
         "total_listings": len(listings),
-        "active_listings": len(active),
-        "total_jobs_completed": total_jobs,
-        "total_host_payouts": round(total_earned, 6),
-        "platform_revenue": platform_revenue,
-        "default_platform_cut_pct": base_cut,
+        "active_listings": sum(1 for l in listings if l.get("active", True)),
+        "platform_cut_pct": base_platform_cut(),
     }
 
 

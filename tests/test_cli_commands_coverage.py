@@ -167,10 +167,7 @@ def test_cmd_market_stats(capsys):
     stats = {
         "active_listings": 2,
         "total_listings": 5,
-        "total_jobs_completed": 10,
-        "total_host_payouts": 100.0,
-        "platform_revenue": 20.0,
-        "default_platform_cut_pct": 0.15,
+        "platform_cut_pct": 0.2,
     }
     with patch("cli.marketplace_stats", return_value=stats):
         cli.cmd_market_stats(SimpleNamespace())
