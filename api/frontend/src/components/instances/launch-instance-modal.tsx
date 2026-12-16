@@ -207,7 +207,7 @@ export function LaunchInstanceModal({
   const resolvedVramGb = vramGb || (vramOptionsForGpu.length === 1 ? vramOptionsForGpu[0] : undefined);
 
   // Fleet rates are estimates until placement selects a host.
-  const listingRate = listing ? (listing.price_per_hour_cad || listing.price_per_hour || 0) : 0;
+  const listingRate = listing ? (listing.price_per_hour_cad || 0) : 0;
   const estimatedGpu = resolvedGpu || gpuModelOptions
     .filter((entry) => entry.minPricePerHourCad != null)
     .sort((a, b) => a.minPricePerHourCad! - b.minPricePerHourCad!)[0]?.gpu_model;

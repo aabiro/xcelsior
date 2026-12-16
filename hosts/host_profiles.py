@@ -154,7 +154,10 @@ def build_market_list_command(
     owner: str = "internal",
     description: str | None = None,
 ) -> str:
-    """Build the CLI command that lists a profiled host in the legacy marketplace."""
+    """Build the CLI command that lists a profiled host on the marketplace.
+
+    A listing names the machine; it is offered at its GPU model's published rate.
+    """
     profile = get_host_profile(profile_id)
     desc = description or profile["description"]
     return _quote_cmd(
@@ -166,8 +169,6 @@ def build_market_list_command(
             profile["gpu_model"],
             "--vram",
             profile["total_vram_gb"],
-            "--price",
-            profile["default_rate_cad_per_hour"],
             "--owner",
             owner,
             "--desc",

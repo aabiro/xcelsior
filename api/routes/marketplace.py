@@ -78,7 +78,6 @@ class RigListing(WholeGPURequest):
     host_id: str
     gpu_model: str
     vram_gb: float
-    price_per_hour: float
     description: str = ""
     owner: str = "anonymous"
     region: str = ""
@@ -142,7 +141,6 @@ def api_list_rig(rig: RigListing, request: Request):
         rig.host_id,
         rig.gpu_model,
         rig.vram_gb,
-        rig.price_per_hour,
         rig.description,
         _caller_account(user),
         rig.region,
@@ -183,10 +181,9 @@ def _live_priced_listings(listings: list[dict]) -> list[dict]:
 
     A listing shows only while its host is live (status ``active``) and
     admitted, checked when it is read, so a listing left behind by a host that
-    died or was never admitted cannot surface. ``price_per_hour`` is the host's
-    own ask; a launch is billed the GPU's published rate, which is what
-    ``price_per_hour_cad`` carries (the same source as marketplace search and
-    available GPUs). Each listing carries its host's ``evidence`` badge, and
+    died or was never admitted cannot surface. Xcelsior publishes one rate per
+    GPU model: ``price_per_hour_cad`` is that rate, the one a launch is billed
+    (the same source as marketplace search and available GPUs). Each listing carries its host's ``evidence`` badge, and
     while verified-only placement is on a host that is not currently verified
     is not listed (``only_placeable``).
     """

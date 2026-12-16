@@ -3607,8 +3607,6 @@ export interface components {
             gpu_model: string;
             /** Vram Gb */
             vram_gb: number;
-            /** Price Per Hour */
-            price_per_hour: number;
             /**
              * Description
              * @default

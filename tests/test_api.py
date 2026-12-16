@@ -1227,7 +1227,7 @@ class TestMarketplaceEndpoints:
         _assign_host_owner("h1", user_id)
         r = client.post(
             "/marketplace/list",
-            json={"host_id": "h1", "gpu_model": "RTX 4090", "vram_gb": 24, "price_per_hour": 0.30},
+            json={"host_id": "h1", "gpu_model": "RTX 4090", "vram_gb": 24},
             headers={"Authorization": f"Bearer {token}"},
         )
         assert r.status_code == 200
@@ -1253,7 +1253,6 @@ class TestMarketplaceEndpoints:
                 "host_id": "pending-h1",
                 "gpu_model": "RTX 4090",
                 "vram_gb": 24,
-                "price_per_hour": 0.30,
             },
             headers={"Authorization": f"Bearer {token}"},
         )
@@ -1337,7 +1336,7 @@ class TestMarketplaceEndpoints:
         _assign_host_owner("h1", user_id)
         client.post(
             "/marketplace/list",
-            json={"host_id": "h1", "gpu_model": "RTX 4090", "vram_gb": 24, "price_per_hour": 0.30},
+            json={"host_id": "h1", "gpu_model": "RTX 4090", "vram_gb": 24},
             headers={"Authorization": f"Bearer {token}"},
         )
         r = client.get("/marketplace")
@@ -1367,7 +1366,6 @@ class TestMarketplaceEndpoints:
                 "host_id": "to-remove",
                 "gpu_model": "RTX 4090",
                 "vram_gb": 24,
-                "price_per_hour": 0.30,
             },
             headers={"Authorization": f"Bearer {token}"},
         )
@@ -2927,7 +2925,6 @@ class TestGpuAvailability:
                 "host_id": "shared-3060",
                 "gpu_model": "RTX 3060",
                 "vram_gb": 12,
-                "price_per_hour": 0.12,
             },
             headers={"Authorization": f"Bearer {token}"},
         )

@@ -271,7 +271,6 @@ class TestMarketplaceSearch:
                     "host_id": h["host_id"],
                     "gpu_model": h["gpu_model"],
                     "vram_gb": h["total_vram_gb"],
-                    "price_per_hour": h["cost_per_hour"],
                 },
             )
 
@@ -309,7 +308,7 @@ class TestMarketplaceSearch:
         assert r.status_code == 200
         d = r.json()
         for listing in d["listings"]:
-            price = listing.get("cost_per_hour", listing.get("price_per_hour", 0))
+            price = listing.get("price_per_hour_cad") or 0
             assert price <= 1.0
 
     def test_marketplace_search_by_reputation(self):
@@ -325,8 +324,9 @@ class TestMarketplaceSearch:
         r = client.get("/marketplace/search?sort_by=price")
         assert r.status_code == 200
         d = r.json()
-        prices = [l.get("cost_per_hour", l.get("price_per_hour", 0)) for l in d["listings"]]
-        assert prices == sorted(prices)
+        prices = [l.get("price_per_hour_cad") for l in d["listings"]]
+        # An unpriced listing (no published rate) sorts last.
+        assert prices == sorted(prices, key=lambda p: (p is None, p or 0))
 
     def test_marketplace_search_filters_applied(self):
         """GET /marketplace/search includes filters_applied in response."""

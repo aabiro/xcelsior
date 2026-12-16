@@ -85,8 +85,8 @@ export default function MarketplacePage() {
         return true;
       })
       .sort((a, b) => {
-        const priceA = a.price_per_hour_cad || a.price_per_hour || 0;
-        const priceB = b.price_per_hour_cad || b.price_per_hour || 0;
+        const priceA = a.price_per_hour_cad || 0;
+        const priceB = b.price_per_hour_cad || 0;
         if (sortBy === "price_asc") return priceA - priceB;
         if (sortBy === "price_desc") return priceB - priceA;
         if (sortBy === "vram") return (b.vram_gb || 0) - (a.vram_gb || 0);
@@ -97,7 +97,7 @@ export default function MarketplacePage() {
   // Stats, derived from full listings, not filtered
   const stats = useMemo(() => {
     const prices = listings
-      .map((l) => l.price_per_hour_cad ?? l.price_per_hour ?? 0)
+      .map((l) => l.price_per_hour_cad ?? 0)
       .filter((p) => p > 0);
     return {
       lowestPrice: prices.length ? Math.min(...prices) : 0,

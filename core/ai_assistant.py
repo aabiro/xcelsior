@@ -1104,11 +1104,21 @@ def _tool_get_job_details(args: dict, user: dict) -> dict:
     }
 
 
-def _tool_search_marketplace(args: dict, _user: dict) -> dict:
+def _priced_marketplace() -> list[dict]:
+    """The listings a renter can launch on, each at its GPU model's published rate.
+
+    The marketplace's own read (``price_per_hour_cad``), so the assistant quotes
+    the rate a launch is billed.
+    """
+    from routes.marketplace import _live_priced_listings
     from scheduler import get_marketplace
 
+    return _live_priced_listings(get_marketplace(active_only=True))
+
+
+def _tool_search_marketplace(args: dict, _user: dict) -> dict:
     try:
-        listings = get_marketplace(active_only=True)
+        listings = _priced_marketplace()
     except Exception:
         return {
             "error": "Marketplace unavailable. Please try again later.",
@@ -1125,9 +1135,9 @@ def _tool_search_marketplace(args: dict, _user: dict) -> dict:
     if min_vram_gb is not None:
         listings = [l for l in listings if (l.get("vram_gb") or 0) >= float(min_vram_gb)]
     if max_price is not None:
-        listings = [l for l in listings if (l.get("price_per_hour") or 999) <= float(max_price)]
+        listings = [l for l in listings if (l.get("price_per_hour_cad") or 999) <= float(max_price)]
 
-    listings.sort(key=lambda l: l.get("price_per_hour") or 999)
+    listings.sort(key=lambda l: l.get("price_per_hour_cad") or 999)
 
     return {
         "offers": [
@@ -1135,7 +1145,7 @@ def _tool_search_marketplace(args: dict, _user: dict) -> dict:
                 "host_id": o.get("host_id", ""),
                 "gpu_model": o.get("gpu_model", ""),
                 "vram_gb": o.get("vram_gb", 0),
-                "price_cad_per_hour": o.get("price_per_hour", 0),
+                "price_cad_per_hour": o.get("price_per_hour_cad") or 0,
                 "description": o.get("description", ""),
                 "owner": o.get("owner", ""),
                 "total_jobs": o.get("total_jobs", 0),
@@ -1276,19 +1286,19 @@ def _classify_workload(workload: str) -> dict:
 
 
 def _aggregate_offers(live_offers: list) -> dict:
-    """Aggregate marketplace listings by GPU model. Accepts marketplace.json listing dicts."""
+    """Aggregate marketplace listings by GPU model. Accepts priced listings (``_priced_marketplace``)."""
     agg: dict = {}
     for o in live_offers:
         model = o.get("gpu_model", "Unknown")
         if model not in agg:
             agg[model] = {
-                "min_price": o.get("price_per_hour", 0),
+                "min_price": o.get("price_per_hour_cad") or 0,
                 "max_vram": o.get("vram_gb", 0),
                 "count": 0,
                 "regions": set(),
             }
         agg[model]["count"] += 1
-        agg[model]["min_price"] = min(agg[model]["min_price"], o.get("price_per_hour", 0))
+        agg[model]["min_price"] = min(agg[model]["min_price"], o.get("price_per_hour_cad") or 0)
         agg[model]["max_vram"] = max(agg[model]["max_vram"], o.get("vram_gb", 0))
         reg = o.get("region") or o.get("country") or ""
         if reg:
@@ -1342,8 +1352,6 @@ def _build_gpu_recommendations(
 
 def _tool_recommend_gpu(args: dict, _user: dict) -> dict:  # noqa: C901
     """GPU recommendation based on workload description, real pricing, and live marketplace availability."""
-    from scheduler import get_marketplace
-
     workload = args.get("workload", "").lower()
     budget = args.get("budget_per_hour_cad")
     if budget is not None:
@@ -1351,11 +1359,7 @@ def _tool_recommend_gpu(args: dict, _user: dict) -> dict:  # noqa: C901
             return {"error": "Budget per hour must be a positive number."}
 
     profile = _classify_workload(workload)
-    _mkt = [
-        l
-        for l in get_marketplace(active_only=True)
-        if (l.get("vram_gb") or 0) >= profile["min_vram"]
-    ]
+    _mkt = [l for l in _priced_marketplace() if (l.get("vram_gb") or 0) >= profile["min_vram"]]
     available = _aggregate_offers(_mkt)
     return {
         "workload": args.get("workload", ""),
@@ -1571,10 +1575,8 @@ def _tool_create_api_key(args: dict, user: dict) -> dict:
 
 def _tool_get_gpu_availability(args: dict, _user: dict) -> dict:
     """Real-time GPU availability across all regions."""
-    from scheduler import get_marketplace
-
     try:
-        listings = get_marketplace(active_only=True)
+        listings = _priced_marketplace()
     except Exception:
         return {"error": "Marketplace unavailable. Please try again later."}
 
@@ -1605,7 +1607,7 @@ def _tool_get_gpu_availability(args: dict, _user: dict) -> dict:
             }
         s = summary[model]
         s["total_available"] += 1
-        price = o.get("price_per_hour", 0)
+        price = o.get("price_per_hour_cad") or 0
         s["min_price_cad_per_hour"] = min(s["min_price_cad_per_hour"], price)
         s["max_price_cad_per_hour"] = max(s["max_price_cad_per_hour"], price)
         vram = o.get("vram_gb", 0)

@@ -70,7 +70,6 @@ def hosts():
         "host_id": host_id,
         "gpu_model": "RTX 4090",
         "vram_gb": 24,
-        "price_per_hour": 0.4,
         "owner": other["user_id"],
     }
     offer = {

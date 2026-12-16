@@ -8038,10 +8038,6 @@
             "type": "number",
             "title": "Vram Gb"
           },
-          "price_per_hour": {
-            "type": "number",
-            "title": "Price Per Hour"
-          },
           "description": {
             "type": "string",
             "title": "Description",
@@ -8067,8 +8063,7 @@
         "required": [
           "host_id",
           "gpu_model",
-          "vram_gb",
-          "price_per_hour"
+          "vram_gb"
         ],
         "title": "RigListing"
       },

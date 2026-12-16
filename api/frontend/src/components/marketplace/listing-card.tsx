@@ -14,7 +14,7 @@ interface ListingCardProps {
 export function ListingCard({ listing, onClick }: ListingCardProps) {
   const { t, locale } = useLocale();
   const regionNames = useSubdivisionNames(listing.region ? [listing.region] : []);
-  const price = listing.price_per_hour_cad ?? listing.price_per_hour ?? 0;
+  const price = listing.price_per_hour_cad ?? 0;
   // A region is a code ("ca-on"); renters read it by name, country first ("Canada, Ontario").
   const region = listing.region ? regionLabel(listing.region, locale, regionNames) : "Global";
   const model = listing.gpu_model || "GPU";

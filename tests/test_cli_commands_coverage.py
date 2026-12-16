@@ -458,36 +458,43 @@ def test_cmd_autoscale(capsys):
     assert "Provisioned" in out
 
 
-def test_cmd_market(capsys):
+def test_cmd_market_shows_each_listing_at_its_gpus_published_rate(capsys):
     listings = [
         {
             "host_id": "rig1",
             "gpu_model": "RTX 4090",
             "vram_gb": 24,
-            "price_per_hour": 2.0,
             "owner": "alice",
             "total_jobs": 3,
             "total_earned": 10.0,
         }
     ]
-    with patch("cli.get_marketplace", return_value=listings):
+    with (
+        patch("cli.get_marketplace", return_value=listings),
+        patch("rate_quote.listed_rate_micros", return_value=1_250_000),
+    ):
         cli.cmd_market(SimpleNamespace(all=False))
-    assert "rig1" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "rig1" in out
+    assert "$1.25/hr" in out
 
 
-def test_cmd_market_list(capsys):
+def test_cmd_market_list_takes_no_price_and_prints_the_published_rate(capsys):
     listing = {
         "host_id": "rig1",
         "gpu_model": "RTX 4090",
-        "price_per_hour": 2.0,
+        "vram_gb": 24,
         "owner": "alice",
     }
-    args = SimpleNamespace(
-        host_id="rig1", gpu="RTX 4090", vram=24, price=2.0, desc="", owner="alice"
-    )
-    with patch("cli.list_rig", return_value=listing):
+    args = SimpleNamespace(host_id="rig1", gpu="RTX 4090", vram=24, desc="", owner="alice")
+    with (
+        patch("cli.list_rig", return_value=listing) as list_rig,
+        patch("rate_quote.listed_rate_micros", return_value=1_250_000),
+    ):
         cli.cmd_market_list(args)
-    assert "rig1" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "rig1" in out and "$1.25/hr" in out
+    assert list_rig.call_args.args == ("rig1", "RTX 4090", 24)
 
 
 def test_cmd_build_dockerfile_only(capsys):

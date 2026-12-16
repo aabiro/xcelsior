@@ -737,36 +737,36 @@ class TestGetPricing:
 
 
 class TestSearchMarketplace:
-    """Tests for _tool_search_marketplace — mocked scheduler.get_marketplace."""
+    """Tests for _tool_search_marketplace — mocked ai_assistant._priced_marketplace."""
 
-    # Convert FAKE_OFFERS to the new marketplace listing format used by scheduler.get_marketplace
+    # Priced listings, as the marketplace route serves them.
     FAKE_LISTINGS = [
         {
             "host_id": "h-1",
             "gpu_model": "RTX 4090",
             "vram_gb": 24,
-            "price_per_hour": 0.45,
+            "price_per_hour_cad": 0.45,
             "region": "us-east",
         },
         {
             "host_id": "h-2",
             "gpu_model": "A100",
             "vram_gb": 80,
-            "price_per_hour": 2.00,
+            "price_per_hour_cad": 2.00,
             "region": "us-west",
         },
         {
             "host_id": "h-3",
             "gpu_model": "RTX 4090",
             "vram_gb": 24,
-            "price_per_hour": 0.50,
+            "price_per_hour_cad": 0.45,
             "region": "eu-west",
         },
     ]
 
     @pytest.fixture(autouse=True)
     def _mock_deps(self):
-        with patch("scheduler.get_marketplace", return_value=self.FAKE_LISTINGS):
+        with patch("ai_assistant._priced_marketplace", return_value=self.FAKE_LISTINGS):
             yield
 
     def test_no_filters(self):
@@ -799,13 +799,15 @@ class TestSearchMarketplace:
 
     def test_max_10_offers(self):
         many_listings = [self.FAKE_LISTINGS[0].copy() for _ in range(20)]
-        with patch("scheduler.get_marketplace", return_value=many_listings):
+        with patch("ai_assistant._priced_marketplace", return_value=many_listings):
             result = _TOOL_HANDLERS["search_marketplace"]({}, _user())
             assert len(result["offers"]) <= 10
             assert result["total"] == 20
 
     def test_marketplace_engine_none(self):
-        with patch("scheduler.get_marketplace", side_effect=Exception("Marketplace unavailable")):
+        with patch(
+            "ai_assistant._priced_marketplace", side_effect=Exception("Marketplace unavailable")
+        ):
             result = _TOOL_HANDLERS["search_marketplace"]({}, _user())
             assert "error" in result
 
@@ -1237,36 +1239,36 @@ class TestCreateApiKey:
 
 
 class TestGetGpuAvailability:
-    """Tests for _tool_get_gpu_availability — mocked scheduler.get_marketplace."""
+    """Tests for _tool_get_gpu_availability — mocked ai_assistant._priced_marketplace."""
 
-    # New-format listings used by scheduler.get_marketplace
+    # Priced listings, as the marketplace route serves them.
     FAKE_LISTINGS = [
         {
             "host_id": "h-1",
             "gpu_model": "RTX 4090",
             "vram_gb": 24,
-            "price_per_hour": 0.45,
+            "price_per_hour_cad": 0.45,
             "region": "us-east",
         },
         {
             "host_id": "h-2",
             "gpu_model": "A100",
             "vram_gb": 80,
-            "price_per_hour": 2.00,
+            "price_per_hour_cad": 2.00,
             "region": "us-west",
         },
         {
             "host_id": "h-3",
             "gpu_model": "RTX 4090",
             "vram_gb": 24,
-            "price_per_hour": 0.50,
+            "price_per_hour_cad": 0.45,
             "region": "eu-west",
         },
     ]
 
     @pytest.fixture(autouse=True)
     def _mock_deps(self):
-        with patch("scheduler.get_marketplace", return_value=self.FAKE_LISTINGS):
+        with patch("ai_assistant._priced_marketplace", return_value=self.FAKE_LISTINGS):
             yield
 
     def test_basic(self):
@@ -1310,13 +1312,15 @@ class TestGetGpuAvailability:
         assert avail["A100"]["total_available"] == 1
 
     def test_empty_marketplace(self):
-        with patch("scheduler.get_marketplace", return_value=[]):
+        with patch("ai_assistant._priced_marketplace", return_value=[]):
             result = _TOOL_HANDLERS["get_gpu_availability"]({}, _user())
             assert result["total_gpus_available"] == 0
             assert result["gpu_availability"] == {}
 
     def test_marketplace_engine_none(self):
-        with patch("scheduler.get_marketplace", side_effect=Exception("Marketplace unavailable")):
+        with patch(
+            "ai_assistant._priced_marketplace", side_effect=Exception("Marketplace unavailable")
+        ):
             result = _TOOL_HANDLERS["get_gpu_availability"]({}, _user())
             assert "error" in result
 
@@ -2771,9 +2775,9 @@ class TestAggregateOffers:
         from ai_assistant import _aggregate_offers
 
         offers = [
-            {"gpu_model": "A100", "price_per_hour": 1.00, "vram_gb": 80, "region": "us-east"},
-            {"gpu_model": "A100", "price_per_hour": 0.90, "vram_gb": 80, "region": "eu-west"},
-            {"gpu_model": "H100", "price_per_hour": 2.00, "vram_gb": 80, "region": "us-east"},
+            {"gpu_model": "A100", "price_per_hour_cad": 0.90, "vram_gb": 80, "region": "us-east"},
+            {"gpu_model": "A100", "price_per_hour_cad": 0.90, "vram_gb": 80, "region": "eu-west"},
+            {"gpu_model": "H100", "price_per_hour_cad": 2.00, "vram_gb": 80, "region": "us-east"},
         ]
         result = _aggregate_offers(offers)
         assert result["A100"]["count"] == 2

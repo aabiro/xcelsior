@@ -524,23 +524,28 @@ class TestFailover:
 
 class TestMarketplace:
     def test_list_rig(self):
-        listing = scheduler.list_rig("h1", "RTX 4090", 24, 0.30, owner="alice")
+        listing = scheduler.list_rig("h1", "RTX 4090", 24, owner="alice")
         assert listing["host_id"] == "h1"
         assert listing["active"]
 
+    def test_a_listing_carries_no_price_of_its_own(self):
+        """Xcelsior sets the rate per GPU model; a host lists the machine, not a price."""
+        listing = scheduler.list_rig("h1", "RTX 4090", 24, owner="alice")
+        assert not [key for key in listing if "price" in key or "rate" in key]
+
     def test_a_listing_carries_no_platform_cut_of_its_own(self):
-        listing = scheduler.list_rig("h1", "RTX 4090", 24, 0.30, owner="alice")
+        listing = scheduler.list_rig("h1", "RTX 4090", 24, owner="alice")
         assert not [key for key in listing if key.startswith("platform_cut")]
 
     def test_unlist_rig(self):
-        scheduler.list_rig("h1", "RTX 4090", 24, 0.30)
+        scheduler.list_rig("h1", "RTX 4090", 24)
         assert scheduler.unlist_rig("h1")
         listings = scheduler.get_marketplace(active_only=True)
         assert len(listings) == 0
 
     def test_marketplace_stats_count_listings_and_name_the_one_platform_cut(self):
-        scheduler.list_rig("h1", "RTX 4090", 24, 0.30, owner="alice")
-        scheduler.list_rig("h2", "RTX 4090", 24, 0.30, owner="bob")
+        scheduler.list_rig("h1", "RTX 4090", 24, owner="alice")
+        scheduler.list_rig("h2", "RTX 4090", 24, owner="bob")
         scheduler.unlist_rig("h2")
         stats = scheduler.marketplace_stats()
         assert stats == {

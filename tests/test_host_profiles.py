@@ -38,12 +38,12 @@ def test_host_add_command_uses_profile_defaults():
     assert "--province ON" in cmd
 
 
-def test_market_command_uses_profile_rate():
+def test_the_market_command_lists_the_machine_and_names_no_price():
     cmd = build_market_list_command("3060", "tower-server", owner="internal")
 
     assert "market-list tower-server" in cmd
     assert "--gpu 'RTX 3060'" in cmd
-    assert "--price 0.16" in cmd
+    assert "--price" not in cmd
     assert "--owner internal" in cmd
 
 

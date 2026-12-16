@@ -1862,7 +1862,7 @@ async function fetchMarketplace() {
   const d = await r.json();
   document.getElementById('stat-market').textContent = d.listings.length;
   document.getElementById('market-table').innerHTML = d.listings.map(l =>
-    `<tr><td>${l.host_id}</td><td>${l.gpu_model}</td><td>${l.vram_gb}GB</td><td>$${l.price_per_hour}</td><td>${l.owner}</td><td>${l.total_jobs || 0}</td><td>$${l.total_earned || 0}</td></tr>`
+    `<tr><td>${l.host_id}</td><td>${l.gpu_model}</td><td>${l.vram_gb}GB</td><td>${l.price_per_hour_cad != null ? '$' + l.price_per_hour_cad.toFixed(2) + '/hr' : '—'}</td><td>${l.owner}</td><td>${l.total_jobs || 0}</td><td>$${l.total_earned || 0}</td></tr>`
   ).join('');
 }
 
@@ -3547,7 +3547,7 @@ async function searchMarketplace() {
       const listings = d.listings || [];
       document.getElementById('stat-market').textContent = listings.length;
       document.getElementById('market-table').innerHTML = listings.length ? listings.map(l =>
-        `<tr><td style="cursor:pointer;color:#90caf9" onclick="showHostDetail('${l.host_id}')">${l.host_id}</td><td>${l.gpu_model}</td><td>${l.vram_gb || l.free_vram_gb || '—'}GB</td><td>$${l.cost_per_hour || l.price_per_hour || '—'}</td><td>${l.owner || l.provider_id || '—'}</td><td>${l.total_jobs || 0}</td><td>$${l.total_earned || 0}</td></tr>`
+        `<tr><td style="cursor:pointer;color:#90caf9" onclick="showHostDetail('${l.host_id}')">${l.host_id}</td><td>${l.gpu_model}</td><td>${l.vram_gb || l.free_vram_gb || '—'}GB</td><td>${l.price_per_hour_cad != null ? '$' + l.price_per_hour_cad.toFixed(2) + '/hr' : '—'}</td><td>${l.owner || l.provider_id || '—'}</td><td>${l.total_jobs || 0}</td><td>$${l.total_earned || 0}</td></tr>`
       ).join('') : '<tr><td colspan="7" style="text-align:center;color:#555">No matching listings</td></tr>';
       showToast(`Found ${listings.length} listings`, 'success');
     } else { showToast('Search failed', 'error'); }

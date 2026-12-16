@@ -3439,7 +3439,6 @@ def list_rig(
     host_id,
     gpu_model,
     vram_gb,
-    price_per_hour,
     description="",
     owner="anonymous",
     region="",
@@ -3447,8 +3446,9 @@ def list_rig(
 ):
     """
     List a rig on the marketplace.
-    ``price_per_hour`` is stored as the host's ask, which nothing bills: a launch
-    is billed the published rate for its GPU model. Xcelsior takes its cut on every job.
+    The host chooses the machine, its description and where it is. Xcelsior
+    sets the price: a launch is billed the published rate for its GPU model,
+    and the host keeps its share of every job.
     """
     from host_metadata import normalize_region
 
@@ -3462,7 +3462,6 @@ def list_rig(
                 {
                     "gpu_model": gpu_model,
                     "vram_gb": vram_gb,
-                    "price_per_hour": price_per_hour,
                     "description": description,
                     "owner": owner,
                     "region": normalized_region,
@@ -3472,9 +3471,7 @@ def list_rig(
                 }
             )
             save_marketplace(listings)
-            log.info(
-                "MARKETPLACE UPDATED listing=%s | %s | $%s/hr", host_id, gpu_model, price_per_hour
-            )
+            log.info("MARKETPLACE UPDATED listing=%s | %s", host_id, gpu_model)
             return listings[i]
 
     now = time.time()
@@ -3482,7 +3479,6 @@ def list_rig(
         "host_id": host_id,
         "gpu_model": gpu_model,
         "vram_gb": vram_gb,
-        "price_per_hour": price_per_hour,
         "description": description,
         "owner": owner,
         "region": normalized_region,
@@ -3495,11 +3491,10 @@ def list_rig(
     listings.append(listing)
     save_marketplace(listings)
     log.info(
-        "MARKETPLACE LISTED %s | %s | %sGB | $%s/hr | owner=%s",
+        "MARKETPLACE LISTED %s | %s | %sGB | owner=%s",
         host_id,
         gpu_model,
         vram_gb,
-        price_per_hour,
         owner,
     )
     return listing

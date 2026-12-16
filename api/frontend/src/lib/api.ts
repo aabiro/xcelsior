@@ -4429,8 +4429,8 @@ export interface MarketplaceListing {
   vram_gb: number;
   /** The most VRAM one job can be granted: less than vram_gb when the host shares the card with its own work. */
   placeable_vram_gb?: number;
+  /** The GPU model's published rate: what a launch on this listing is billed. */
   price_per_hour_cad: number;
-  price_per_hour?: number;
   status: string;
   country?: string;
   province?: string;

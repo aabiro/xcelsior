@@ -57,7 +57,7 @@ def test_dashboard_listings_show_live_hosts_at_the_billed_price(billed_at_8_cent
         ],
     )
     listings = [
-        {"host_id": h, "gpu_model": "RTX 2060", "vram_gb": 6, "price_per_hour": 0.5}
+        {"host_id": h, "gpu_model": "RTX 2060", "vram_gb": 6}
         for h in ("live", "pending", "dead", "gone")
     ]
     shown = route._live_priced_listings(listings)

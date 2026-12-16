@@ -329,8 +329,20 @@ def cmd_autoscale(args):
             print(f"  {hid}")
 
 
+def _published_rate(listing: dict) -> str:
+    """The rate a launch on ``listing`` is billed: its GPU model's published rate."""
+    from money import micros_to_cad
+    from rate_quote import listed_rate_micros
+
+    try:
+        micros = listed_rate_micros(str(listing.get("gpu_model") or ""), listing.get("vram_gb"))
+    except Exception:
+        micros = None
+    return "unpriced" if micros is None else f"${micros_to_cad(micros):.2f}/hr"
+
+
 def cmd_market(args):
-    """Browse the marketplace."""
+    """Browse the marketplace, each listing at its GPU model's published rate."""
     listings = get_marketplace(active_only=not args.all)
     if not listings:
         print("No listings.")
@@ -340,7 +352,7 @@ def cmd_market(args):
         table.add_column("Host ID")
         table.add_column("GPU")
         table.add_column("VRAM", justify="right")
-        table.add_column("Price", justify="right")
+        table.add_column("Rate", justify="right")
         table.add_column("Owner")
         table.add_column("Jobs", justify="right")
         table.add_column("Earned", justify="right")
@@ -349,7 +361,7 @@ def cmd_market(args):
                 l["host_id"],
                 l["gpu_model"],
                 f"{l['vram_gb']}GB",
-                f"${l['price_per_hour']}/hr",
+                _published_rate(l),
                 l["owner"],
                 str(l.get("total_jobs", 0)),
                 f"${l.get('total_earned', 0)}",
@@ -358,7 +370,7 @@ def cmd_market(args):
     else:
         for l in listings:
             print(
-                f"  {l['host_id']} | {l['gpu_model']} | {l['vram_gb']}GB | ${l['price_per_hour']}/hr | {l['owner']} | jobs: {l.get('total_jobs', 0)} | earned: ${l.get('total_earned', 0)}"
+                f"  {l['host_id']} | {l['gpu_model']} | {l['vram_gb']}GB | {_published_rate(l)} | {l['owner']} | jobs: {l.get('total_jobs', 0)} | earned: ${l.get('total_earned', 0)}"
             )
 
 
@@ -368,14 +380,13 @@ def cmd_market_list(args):
         args.host_id,
         args.gpu,
         args.vram,
-        args.price,
         description=args.desc,
         owner=args.owner,
         region=getattr(args, "region", ""),
         province=getattr(args, "province", ""),
     )
     print(
-        f"Listed: {listing['host_id']} | {listing['gpu_model']} | ${listing['price_per_hour']}/hr | owner={listing['owner']}"
+        f"Listed: {listing['host_id']} | {listing['gpu_model']} | {_published_rate(listing)} | owner={listing['owner']}"
     )
 
 
@@ -1297,11 +1308,13 @@ def main():
     p_market.set_defaults(func=cmd_market)
 
     # xcelsior market-list
-    p_mlist = sub.add_parser("market-list", help="List a rig on the marketplace")
+    p_mlist = sub.add_parser(
+        "market-list",
+        help="List a rig on the marketplace at its GPU model's published rate",
+    )
     p_mlist.add_argument("host_id", help="Host ID")
     p_mlist.add_argument("--gpu", required=True, help="GPU model")
     p_mlist.add_argument("--vram", type=float, required=True, help="VRAM (GB)")
-    p_mlist.add_argument("--price", type=float, required=True, help="Price per hour")
     p_mlist.add_argument("--region", default="", help="Region (e.g. ca-on, us-east)")
     p_mlist.add_argument(
         "--province", default="", choices=[""] + CA_PROVINCES, help="Province/territory code"
