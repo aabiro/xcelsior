@@ -10,7 +10,6 @@ import { Input, Select } from "@/components/ui/input";
 import { Dialog } from "@/components/ui/dialog";
 import { Pagination, usePagination } from "@/components/ui/pagination";
 import { LaunchInstanceModal } from "@/components/instances/launch-instance-modal";
-import { InstancePricingModeBadge } from "@/components/instances/pricing-mode-badge";
 import {
   Briefcase, Plus, Search, RefreshCw, XCircle, ArrowUpDown, ArrowUp, ArrowDown,
   Square, Play, RotateCcw, Zap, Camera, Lock, Unlock, Pencil, RotateCw,
@@ -171,7 +170,7 @@ function RowActions({
   const isRunning = status === "running";
   const isStopped = status === "stopped";
   const isQueued = ["queued", "assigned", "leased"].includes(status);
-  const canRequeue = ["failed", "cancelled", "terminated", "preempted"].includes(status);
+  const canRequeue = ["failed", "cancelled", "terminated"].includes(status);
 
   // Locked: only Unlock works. Everything else is visibly disabled so the
   // user understands *why* actions are ghosted rather than silently failing.
@@ -349,13 +348,8 @@ export default function InstancesPage() {
   }, [load]);
 
   useEventStream({
-    eventTypes: ["job_status", "job_submitted", "job_error", "job_preempted"],
-    onEvent: (type, data) => {
-      if (type === "job_preempted") {
-        toast.warning("Spot instance reclaimed, requeued for available capacity");
-        load();
-        return;
-      }
+    eventTypes: ["job_status", "job_submitted", "job_error"],
+    onEvent: (_type, data) => {
       if (data.error) toast.warning(String(data.message || "Your instance is waiting for a GPU"));
       else load();
     },
@@ -575,7 +569,6 @@ export default function InstancesPage() {
                       >
                         {inst.name || inst.job_id}
                       </Link>
-                      <InstancePricingModeBadge instance={inst} compact />
                     </div>
                   </td>
                   <td className="py-3 px-4 text-text-secondary">{inst.gpu_type || inst.host_gpu || inst.gpu_model || (inst.host_id ? "Auto" : "Pending")}</td>

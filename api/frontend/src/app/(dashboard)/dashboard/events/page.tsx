@@ -33,7 +33,7 @@ const SEVERITY_COLORS: Record<string, { dot: string; badge: "info" | "warning" |
 };
 
 /** Event types that are verbose logs, not meaningful lifecycle events. */
-const VERBOSE_EVENT_TYPES = new Set(["job_log", "spot_prices", "host_update", "job.lease.renewed", "host.updated", "security.version_check"]);
+const VERBOSE_EVENT_TYPES = new Set(["job_log", "host_update", "job.lease.renewed", "host.updated", "security.version_check"]);
 
 function relatedUrl(event: Event): string | null {
   if (!event.entity_id) return null;
@@ -141,7 +141,7 @@ export default function EventsPage() {
         };
         es.onmessage = receive;
         // The API emits named SSE events; onmessage receives only unnamed ones.
-        for (const type of new Set([...allTypes, "job_status", "job_submitted", "job_cancelled", "host_update", "host_removed", "queue_processed", "billing_update", "user_registered", "team_created", "team_member_added", "team_deleted", "spot_prices"])) {
+        for (const type of new Set([...allTypes, "job_status", "job_submitted", "job_cancelled", "host_update", "host_removed", "queue_processed", "billing_update", "user_registered", "team_created", "team_member_added", "team_deleted"])) {
           es.addEventListener(type, receive as EventListener);
         }
         es.onerror = () => {

@@ -265,7 +265,7 @@ export interface PodGpu {
   verified_at: string | null;
   benched_at: string | null;
   /** From the published rate card; null when the card has no rate for the model. */
-  rate_micros_per_hour: { on_demand: number | null; spot: number | null };
+  rate_micros_per_hour: { on_demand: number | null };
   /** The viewer asked to hear when it is free. */
   notify_requested: boolean;
 }

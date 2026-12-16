@@ -141,11 +141,14 @@ def test_renter_telemetry_copy_has_the_real_route_behind_it():
     )
 
 
-def test_the_pricing_copy_says_one_locked_rate_and_no_spot():
+def test_the_pricing_copy_says_one_locked_rate_and_no_host_or_customer_takes_a_running_gpu():
     values = dict(_i18n_pairs(I18N / "en.ts"))
     assert "locks when you launch" in values["home.hero_desc"]
-    assert "no spot market" in values["home.val_pricing_desc"]
+    assert "one rate per GPU model" in values["home.val_pricing_desc"]
     assert "billed by the second" in values["home.feat_marketplace_desc"]
+    taken = "Once a run starts, no host and no other customer can take its GPU away."
+    assert taken in values["home.feat_kept_desc"]
+    assert taken in values["features.kept_desc"]
 
 
 def test_the_wizard_thresholds_are_the_servers():

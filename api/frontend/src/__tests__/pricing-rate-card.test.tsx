@@ -2,12 +2,10 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { loadPricing } from "@/app/(marketing)/pricing/rates";
 
-// The pricing page read a hard-coded six-GPU list when the rate card was slow,
-// and derived spot/reserved rates by fixed ratios. Its share image showed
-// three invented prices. Everything now reads the published rate card
-// (owner, 2026-11-23): one on-demand rate per GPU model. The card's spot and
-// reserved columns are not shown: spot is retired, and no checkout sells a
-// reserved plan.
+// The pricing page reads the published rate card (owner, 2026-11-23): one
+// on-demand rate per GPU model, the same on every host, and only the GPUs the
+// live fleet lists. It never falls back to a typed-in list or derives a rate.
+// The card's reserved columns are not shown: no checkout sells a reserved plan.
 
 vi.mock("@/lib/locale", () => ({ useLocale: () => ({ t: (key: string) => key }) }));
 const mocks = vi.hoisted(() => ({ apiFetch: vi.fn() }));
@@ -15,10 +13,10 @@ vi.mock("@/lib/api", () => mocks);
 
 const card = {
   pricing: {
-    "RTX 2060": { vram_gb: 6, base_rate_cad: 0.08, spot_cad: 0.032, reserved_1mo_cad: 0.064, reserved_1yr_cad: 0.044 },
+    "RTX 2060": { vram_gb: 6, base_rate_cad: 0.08, reserved_1mo_cad: 0.064, reserved_1yr_cad: 0.044 },
     "RTX 3060": { vram_gb: 12, base_rate_cad: 0.12 },
-    B200: { vram_gb: 192, base_rate_cad: 9.5, spot_cad: 3.8, reserved_1mo_cad: 7.6, reserved_1yr_cad: 5.225 },
-    H100: { vram_gb: 80, base_rate_cad: 2.6, spot_cad: 1.04, reserved_1mo_cad: 2.08, reserved_1yr_cad: 1.43 },
+    B200: { vram_gb: 192, base_rate_cad: 9.5, reserved_1mo_cad: 7.6, reserved_1yr_cad: 5.225 },
+    H100: { vram_gb: 80, base_rate_cad: 2.6, reserved_1mo_cad: 2.08, reserved_1yr_cad: 1.43 },
     Mystery: { base_rate_cad: 1 },
   },
 };
@@ -36,7 +34,6 @@ function backend({ cardOk = true, fleet = inventory as unknown[] } = {}) {
       if (!cardOk) throw new Error("offline");
       return { ok: true, json: async () => card };
     }
-    if (url.includes("/spot-prices")) return { ok: true, json: async () => ({ prices: { H100: 1.56 } }) };
     return { ok: true, json: async () => ({ inventory: fleet, gpus: [] }) };
   });
   vi.stubGlobal("fetch", fetchMock);
@@ -46,7 +43,7 @@ function backend({ cardOk = true, fleet = inventory as unknown[] } = {}) {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("pricing rates", () => {
-  it("uses the rate card's on-demand rate as published, with no spot rate and no reserved rate", async () => {
+  it("uses the rate card's on-demand rate as published, with no reserved rate", async () => {
     backend();
     const { rows } = await loadPricing();
     const r3060 = rows.find((row) => row.model === "RTX 3060");
@@ -55,13 +52,6 @@ describe("pricing rates", () => {
     expect(rows.find((row) => row.model === "H100")).not.toHaveProperty("reserved1y");
     // A row without its memory on the card is left out, not guessed at 24 GB.
     expect(rows.some((row) => row.model === "Mystery")).toBe(false);
-  });
-
-  it("never reads the spot market: every GPU model has one published rate", async () => {
-    const fetchMock = backend();
-    const result = await loadPricing();
-    expect(fetchMock.mock.calls.some(([url]) => String(url).includes("spot"))).toBe(false);
-    expect(result).not.toHaveProperty("maxSpotSaving");
   });
 
   it("always lists the GPUs in the live fleet", async () => {

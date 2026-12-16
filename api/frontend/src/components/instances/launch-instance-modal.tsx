@@ -53,7 +53,7 @@ import { useStaticBackdrop } from "@/components/ui/use-static-backdrop";
 /* ───────────────────────── Constants ───────────────────────── */
 
 // Every launch is on-demand: one published rate per GPU model, locked for the
-// run, and nothing can take the GPU away once it starts.
+// run. Once a run starts, no host and no other customer can take its GPU away.
 const PRICING_MODE = "on_demand" as const;
 
 // Same conversion used by persistent-volume metering in billing/billing.py.

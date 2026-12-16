@@ -20,7 +20,6 @@ const PUBLIC_DATA_PATHS = new Set([
   "/compute-scores",
   "/healthz",
   "/marketplace",
-  "/spot-prices",
 ]);
 
 const PUBLIC_DATA_PREFIXES = [

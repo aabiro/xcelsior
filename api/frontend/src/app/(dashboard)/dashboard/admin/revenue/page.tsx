@@ -24,7 +24,6 @@ const RANGE_PRESETS = [
 
 const PRODUCT_LABELS: Record<string, string> = {
   on_demand: "On-demand",
-  spot: "Spot",
   reserved: "Reserved",
   serverless: "Serverless",
   storage: "Storage",
@@ -190,17 +189,8 @@ export default function AdminRevenuePage() {
                   </table>
                 )}
                 <p className="mt-2 text-xs text-text-muted">
-                  {data.product_mix?.definition || "On-demand, spot, reserved, serverless, and storage. These lines are the charged-usage total, not a margin."}
+                  {data.product_mix?.definition || "On-demand, reserved, serverless, and storage. These lines are the charged-usage total, not a margin."}
                 </p>
-                {data.spot_share ? (
-                  <p className="mt-1 text-xs text-text-muted" data-series="spot-share" data-status={data.spot_share.status}>
-                    Spot share: {data.spot_share.status === "unavailable"
-                      ? "Unavailable"
-                      : data.spot_share.pct == null
-                        ? (data.spot_share.note || "—")
-                        : `${data.spot_share.pct}%`}. {data.spot_share.definition || ""}
-                  </p>
-                ) : null}
               </CardContent>
             </Card>
 

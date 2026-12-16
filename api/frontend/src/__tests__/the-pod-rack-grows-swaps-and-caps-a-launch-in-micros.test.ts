@@ -37,7 +37,7 @@ function gpu(id: string, state: PodGpu["state"] = "idle", over: Partial<PodGpu> 
     checks_total: 7,
     verified_at: null,
     benched_at: null,
-    rate_micros_per_hour: { on_demand: 490_000, spot: null },
+    rate_micros_per_hour: { on_demand: 490_000 },
     notify_requested: false,
     ...over,
   };
@@ -135,9 +135,7 @@ describe("the owner and a visitor are offered different things", () => {
 
   it("lets a visitor launch a free card with a rate, open their own, and ask about a busy one", () => {
     expect(visitorActions(gpu("a"), { signedIn: true })).toEqual(["launch"]);
-    expect(visitorActions(gpu("a", "idle", { rate_micros_per_hour: { on_demand: null, spot: null } }), { signedIn: true })).toEqual([]);
-    // Spot is retired: a card with only a spot rate has no rate a launch can use.
-    expect(visitorActions(gpu("a", "idle", { rate_micros_per_hour: { on_demand: null, spot: 200_000 } }), { signedIn: true })).toEqual([]);
+    expect(visitorActions(gpu("a", "idle", { rate_micros_per_hour: { on_demand: null } }), { signedIn: true })).toEqual([]);
     expect(visitorActions(gpu("a", "busy", { mine: true }), { signedIn: true })).toEqual(["open_terminal"]);
     expect(visitorActions(gpu("a", "busy"), { signedIn: true })).toEqual(["notify"]);
     expect(visitorActions(gpu("a", "busy"), { signedIn: false })).toEqual(["sign_in_to_notify"]);

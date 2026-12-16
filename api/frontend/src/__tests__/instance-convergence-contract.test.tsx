@@ -38,7 +38,7 @@ describe("state synchronization uses current observations", () => {
     expect(computeConvergence({ jobStatus: "stopped" })).toBe("stopped");
   });
 
-  it.each(["stopping", "restarting", "preempted"])("recognizes %s as an in-progress transition", (jobStatus) => {
+  it.each(["stopping", "restarting"])("recognizes %s as an in-progress transition", (jobStatus) => {
     expect(computeConvergence({ jobStatus })).toBe("pending");
   });
 

@@ -8,6 +8,7 @@ import { appendTranscript, flushTranscript, readTranscript, stripAnsi } from "@/
 import { stopReasonKey } from "@/lib/instance-stop-reason";
 import { InstanceLogsDialog } from "@/components/instances/instance-logs-dialog";
 import { LocaleProvider } from "@/lib/locale";
+import en from "@/lib/i18n/en";
 
 vi.mock("@/components/ui/log-viewer", () => ({ LogViewer: () => <div>instance log</div> }));
 vi.mock("next/navigation", () => ({
@@ -42,8 +43,19 @@ describe("stopReasonKey", () => {
     // An instance that never started said "ended without a recorded reason".
     [{ status: "failed" }, "dash.instances.stopped_because.failed", ""],
     [{ status: "stopped" }, "dash.instances.stopped_because.unknown", ""],
+    [{ status: "stopped", stop_reason: "billing_suspended" }, "dash.instances.stopped_because.billing_suspended", ""],
+    [{ status: "stopped", stop_reason: "host_lost" }, "dash.instances.stopped_because.host_lost", ""],
   ])("%o", (instance, key, time) => {
     expect(stopReasonKey(instance)).toMatchObject({ key, time });
+  });
+
+  it("names what ended the run, and never says a host or another customer took its GPU back", () => {
+    const reasons = Object.entries(en as Record<string, string>).filter(([key]) => key.startsWith("dash.instances.stopped_because."));
+    expect(reasons.map(([key]) => key)).toContain("dash.instances.stopped_because.host_lost");
+    expect((en as Record<string, string>)["dash.instances.stopped_because.host_lost"]).toMatch(/host machine failed or went offline/);
+    for (const [, text] of reasons) {
+      expect(text).not.toMatch(/took it back|taken back|reclaimed|preempt|interruptible|spot/i);
+    }
   });
 
   it("says nothing while it runs", () => {

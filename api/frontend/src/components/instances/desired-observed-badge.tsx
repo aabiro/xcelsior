@@ -46,7 +46,7 @@ export function computeConvergence(props: DesiredObservedBadgeProps, now = Date.
 
   // Retrying a finished attempt can legitimately leave the old attempt in the
   // timeline while the next one is being scheduled.
-  if (["queued", "restarting", "preempted", "stopping"].includes(jobStatus)) return "pending";
+  if (["queued", "restarting", "stopping"].includes(jobStatus)) return "pending";
   if (["starting", "assigned", "leased"].includes(jobStatus)) return endedAttempt ? "diverged" : "pending";
   if (jobStatus !== "running") return "unknown";
   if (leaseStatus !== "active") return "diverged";

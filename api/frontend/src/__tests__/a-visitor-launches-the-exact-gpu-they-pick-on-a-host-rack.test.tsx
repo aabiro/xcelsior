@@ -48,7 +48,7 @@ function gpu(id: string, state: PodGpu["state"] = "idle", over: Partial<PodGpu> 
     checks_total: 7,
     verified_at: null,
     benched_at: null,
-    rate_micros_per_hour: { on_demand: 490_000, spot: null },
+    rate_micros_per_hour: { on_demand: 490_000 },
     notify_requested: false,
     ...over,
   };

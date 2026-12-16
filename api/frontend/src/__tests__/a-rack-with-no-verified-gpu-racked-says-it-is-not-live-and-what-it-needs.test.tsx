@@ -28,7 +28,7 @@ function gpu(id: string): PodGpu {
     checks_total: 7,
     verified_at: null,
     benched_at: null,
-    rate_micros_per_hour: { on_demand: 120_000, spot: null },
+    rate_micros_per_hour: { on_demand: 120_000 },
     notify_requested: false,
   };
 }

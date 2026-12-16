@@ -5,7 +5,6 @@ describe("desktop PWA cache policy", () => {
   it("allows short-lived caching only for explicit public read models", () => {
     expect(isPublicDataPath("/marketplace")).toBe(true);
     expect(isPublicDataPath("/marketplace/search")).toBe(true);
-    expect(isPublicDataPath("/spot-prices")).toBe(true);
     expect(isPublicDataPath("/compute-score/host-1")).toBe(true);
     expect(isPublicDataPath("/api/pricing/reference")).toBe(true);
     expect(isPublicDataPath("/api/images/templates")).toBe(true);

@@ -27,7 +27,7 @@ const fixtures = vi.hoisted(() => ({
         checks_total: 6,
         verified_at: "2026-12-01T00:00:00Z",
         benched_at: null,
-        rate_micros_per_hour: { on_demand: null, spot: null },
+        rate_micros_per_hour: { on_demand: null },
         notify_requested: false,
       },
     },

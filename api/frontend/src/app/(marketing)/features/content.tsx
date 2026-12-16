@@ -20,7 +20,7 @@ const foundations = [
   { icon: "bot", title: "features.mcp_connect_title", desc: "features.mcp_connect_desc", cat: "features.cat_agents" },
   { icon: "terminal", title: "features.agent_skill_title", desc: "features.agent_skill_desc", cat: "features.cat_agents" },
   { icon: "gpu", title: "features.marketplace_title", desc: "features.marketplace_desc", cat: "features.cat_compute" },
-  { icon: "bolt", title: "features.spot_title", desc: "features.spot_desc", cat: "features.cat_compute" },
+  { icon: "bolt", title: "features.kept_title", desc: "features.kept_desc", cat: "features.cat_compute" },
   { icon: "activity", title: "features.telemetry_title", desc: "features.telemetry_desc", cat: "features.cat_compute" },
   { icon: "badge", title: "features.trust_title", desc: "features.trust_desc", cat: "features.cat_trust" },
   { icon: "shield-check", title: "features.sla_title", desc: "features.sla_desc", cat: "features.cat_trust" },

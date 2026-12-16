@@ -18,7 +18,7 @@ vi.stubGlobal(
 import { PlatformPulseOverview } from "@/app/(dashboard)/dashboard/analytics/analytics-empty-states";
 
 describe("the platform pulse", () => {
-  it("shows the marketplace without a spot rate: every GPU has one published on-demand rate", () => {
+  it("shows how many GPUs and offers the marketplace lists", () => {
     render(
       <PlatformPulseOverview
         marketplaceStats={{ total_offers: 3, total_gpus: 5, avg_price: 0.4 }}
@@ -29,6 +29,6 @@ describe("the platform pulse", () => {
     );
     expect(screen.getByText("Platform pulse")).toBeInTheDocument();
     expect(screen.getByText("5")).toBeInTheDocument();
-    expect(document.body.textContent).not.toMatch(/spot/i);
+    expect(screen.getByText("3")).toBeInTheDocument();
   });
 });

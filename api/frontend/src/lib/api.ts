@@ -787,27 +787,6 @@ export interface RegisterHostWebPayload {
   province?: string;
   region?: string;
   notes?: string;
-  spot_enabled?: boolean;
-  spot_gpu_slots?: number;
-  spot_min_cents?: number;
-}
-
-export interface SpotRatePreview {
-  gpu_model: string;
-  suggested_min_cents: number;
-  spot_min_cents: number;
-  live_spot_cad: number;
-  on_demand_cad: number;
-  effective_spot_cad: number;
-  savings_pct: number;
-  /** The host's floor makes its spot price the full on-demand price. */
-  floor_at_or_above_on_demand?: boolean;
-}
-
-export interface HostSpotSettingsPayload {
-  spot_enabled?: boolean;
-  spot_gpu_slots?: number;
-  spot_min_cents?: number;
 }
 
 export async function registerHostWeb(data: RegisterHostWebPayload) {
@@ -819,24 +798,12 @@ export async function registerHostWeb(data: RegisterHostWebPayload) {
 
 // ── Instances ─────────────────────────────────────────────────────────
 
-/** Normalize backend instance → frontend Instance (image→docker_image, spot fields, etc.) */
+/** Normalize backend instance → frontend Instance (image→docker_image, pricing mode from the payload). */
 function normalizeInstance(inst: Instance): Instance {
   if (!inst.docker_image && inst.image) inst.docker_image = inst.image;
   const payload = inst.payload;
   if (!inst.pricing_mode && typeof payload?.pricing_mode === "string") {
     inst.pricing_mode = payload.pricing_mode as Instance["pricing_mode"];
-  }
-  if (inst.preemptible == null && payload?.preemptible != null) {
-    inst.preemptible = Boolean(payload.preemptible);
-  }
-  if (inst.spot_rate_cad == null && typeof payload?.spot_rate_cad === "number") {
-    inst.spot_rate_cad = payload.spot_rate_cad;
-  }
-  if (inst.preemption_count == null && typeof payload?.preemption_count === "number") {
-    inst.preemption_count = payload.preemption_count;
-  }
-  if (inst.preempted_at == null && typeof payload?.preempted_at === "number") {
-    inst.preempted_at = payload.preempted_at;
   }
   return inst;
 }
@@ -872,7 +839,7 @@ export interface LaunchInstanceParams {
   exclusive_gpu?: boolean;
   host_id?: string;
   gpu_model?: string;
-  pricing_mode?: "on_demand" | "spot";
+  pricing_mode?: "on_demand";
   nfs_path?: string;
   nfs_server?: string;
   nfs_mount_point?: string;
@@ -886,7 +853,7 @@ export interface LaunchInstanceParams {
   launch_template_id?: string;
 }
 
-/** Single entry-point for launching instances, marketplace, new-instance page, spot, on-demand.
+/** Single entry-point for launching instances: the launch modal, the marketplace and a host's pod rack.
  *  All go through POST /instance. No drift. */
 export async function launchInstance(params: LaunchInstanceParams) {
   // Strip undefined values so Pydantic doesn't choke on explicit nulls
@@ -1339,13 +1306,12 @@ export async function downloadInvoice(
 }
 
 export async function estimatePrice(data: {
-  gpu_model: string; duration_hours: number; spot?: boolean;
+  gpu_model: string; duration_hours: number;
 }) {
   // Mirrors reputation.estimate_job_cost().
   return apiFetch<{
     ok: boolean; gpu_model: string; duration_hours: number;
     rate_cad_per_hour: number; gross_cost_cad: number; currency: string;
-    spot: boolean;
     host_tier: string;
     effective_cost_cad: number; savings_pct: number;
   }>("/api/pricing/estimate", { method: "POST", body: JSON.stringify(data) });
@@ -1387,7 +1353,6 @@ export async function fetchProviderEarnings(providerId: string) {
       total_earned_cad: number;
       total_platform_cad: number;
       total_tax_cad: number;
-      spot_earned_cad?: number;
       on_demand_earned_cad?: number;
     };
     recent_payouts: Payout[];
@@ -1886,9 +1851,6 @@ export async function fetchPricingReference() {
     pricing?: Record<string, {
       base_rate_cad?: number;
       cad_per_hour?: number;
-      spot_cad?: number;
-      spot_rate_cad?: number;
-      spot_price_cad?: number;
       reserved_1mo_cad?: number;
       reserved_3mo_cad?: number;
       reserved_1yr_cad?: number;
@@ -1905,14 +1867,6 @@ export async function fetchPricingReference() {
       typeof pricing?.base_rate_cad === "number"
         ? pricing.base_rate_cad
         : Number(pricing?.cad_per_hour ?? 0),
-    spot_cad:
-      typeof pricing?.spot_cad === "number"
-        ? pricing.spot_cad
-        : typeof pricing?.spot_rate_cad === "number"
-          ? pricing.spot_rate_cad
-          : typeof pricing?.spot_price_cad === "number"
-            ? pricing.spot_price_cad
-            : undefined,
     reserved_1mo_cad: pricing?.reserved_1mo_cad,
     reserved_3mo_cad: pricing?.reserved_3mo_cad,
     reserved_1yr_cad: pricing?.reserved_1yr_cad,
@@ -1944,41 +1898,6 @@ export interface ReservedTier {
 export async function fetchReservedPlans() {
   return apiFetch<{ ok: boolean; currency: string; reserved_tiers: Record<string, ReservedTier> }>(
     "/api/pricing/reserved-plans",
-  );
-}
-
-// ── Spot ──────────────────────────────────────────────────────────────
-
-/** One row of `/spot-prices`'s `spot_prices` list. */
-export interface SpotPriceRow {
-  gpu_model: string;
-  rate_cad: number;
-  spot_cents: number;
-  on_demand_cad: number;
-  savings_pct: number;
-  supply: number;
-  demand: number;
-  provider_floor_cents: number;
-  recorded_at: number;
-}
-
-/**
- * `/spot-prices` sends **both** shapes, and they are not interchangeable.
- *
- * `prices` is the lookup — `{"A10": 0.42}`. `spot_prices` is a **list** of rows
- * carrying supply, demand and the on-demand comparison.
- *
- * This was typed as `spot_prices: Record<string, number>` with `prices` as an
- * optional fallback, which inverted both. Callers wrote
- * `res.spot_prices || res.prices` — and a non-empty array is truthy, so the
- * correctly-shaped fallback could never be reached, and indexing the array by
- * GPU model returned `undefined` every time.
- *
- * Pinned by `tests/test_spot_prices_shape_is_not_two_shapes.py`.
- */
-export async function fetchSpotPrices() {
-  return apiFetch<{ ok: boolean; prices: Record<string, number>; spot_prices: SpotPriceRow[] }>(
-    "/spot-prices",
   );
 }
 
@@ -2186,37 +2105,6 @@ export async function deleteHost(hostId: string) {
   return apiFetch<{ ok: boolean; removed: string }>(`/api/hosts/${encodeURIComponent(hostId)}`, {
     method: "DELETE",
   });
-}
-
-export async function updateHostSpotSettings(hostId: string, settings: HostSpotSettingsPayload) {
-  return apiFetch<{ ok: boolean; host: Host; spot_preview: SpotRatePreview }>(
-    `/api/hosts/${encodeURIComponent(hostId)}/spot-settings`,
-    { method: "PATCH", body: JSON.stringify(settings) },
-  );
-}
-
-export async function fetchHostSpotPreview(hostId: string, spotMinCents?: number) {
-  const qs = spotMinCents != null ? `?spot_min_cents=${spotMinCents}` : "";
-  return apiFetch<{ ok: boolean; host_id: string; spot_preview: SpotRatePreview }>(
-    `/api/hosts/${encodeURIComponent(hostId)}/spot-preview${qs}`,
-  );
-}
-
-export async function fetchSpotFeatureStatus() {
-  return apiFetch<{
-    ok: boolean;
-    enabled: boolean;
-    global_enabled: boolean;
-    message?: string | null;
-  }>("/api/pricing/spot-enabled");
-}
-
-export async function fetchSpotFloorSuggestion(gpuModel: string, spotMinCents?: number) {
-  const params = new URLSearchParams({ gpu_model: gpuModel });
-  if (spotMinCents != null) params.set("spot_min_cents", String(spotMinCents));
-  return apiFetch<SpotRatePreview & { ok: boolean }>(
-    `/api/pricing/spot-floor-suggestion?${params.toString()}`,
-  );
 }
 
 export async function fetchComputeScore(hostId: string) {
@@ -3663,7 +3551,6 @@ export async function fetchAdminRevenue(days = 90) {
         country?: string; region?: string; label?: string;
       }[];
     };
-    spot_share: { status: string; pct?: number; definition?: string; note?: string };
     top_providers: {
       status: string;
       definition?: string;
@@ -4428,9 +4315,6 @@ export interface Host {
   admitted?: boolean;
   admission_details?: { rejection_reasons?: string[]; recommended_runtime?: string };
   gpu_count?: number;
-  spot_enabled?: boolean;
-  spot_gpu_slots?: number;
-  spot_min_cents?: number;
 }
 
 export interface Instance {
@@ -4454,11 +4338,7 @@ export interface Instance {
   rate_is_estimate?: boolean;
   gpu_display?: string;
   tier?: string;
-  pricing_mode?: "on_demand" | "spot" | "reserved";
-  spot_rate_cad?: number;
-  preemptible?: boolean;
-  preempted_at?: number;
-  preemption_count?: number;
+  pricing_mode?: "on_demand" | "reserved";
   num_gpus?: number;
   submitted_at: number;
   created_at?: number;
@@ -4671,7 +4551,6 @@ export interface TelemetryData {
 export interface PricingReference {
   gpu_model: string;
   on_demand_cad: number;
-  spot_cad?: number;
   reserved_1mo_cad?: number;
   reserved_3mo_cad?: number;
   reserved_1yr_cad?: number;
@@ -4868,8 +4747,6 @@ export interface GPUOffer {
   price_per_hour_cad: number | null;
   price_source: "standard_tier";
   region: string;
-  spot_enabled: boolean;
-  spot_min_cents: number;
   available: boolean;
   evidence: HostEvidenceBadge;
 }
@@ -5099,18 +4976,6 @@ export interface Volume {
   attached_to?: string | null;
 }
 
-export interface SpotPricePoint {
-  gpu_model: string;
-  spot_cents: number;
-  recorded_at: number;
-  rate_cad?: number;
-  on_demand_cad?: number;
-  savings_pct?: number;
-  supply?: number;
-  demand?: number;
-  provider_floor_cents?: number;
-}
-
 // ── v2 Marketplace API ────────────────────────────────────────────────
 
 export async function searchMarketplaceV2(params: {
@@ -5126,18 +4991,6 @@ export async function searchMarketplaceV2(params: {
   return apiFetch<{ ok: boolean; offers: GPUOffer[]; count: number }>(
     "/api/v2/marketplace/search",
     { method: "POST", body: JSON.stringify(params) },
-  );
-}
-
-export async function fetchSpotPricesV2() {
-  return apiFetch<{ ok: boolean; spot_prices: SpotPricePoint[] }>(
-    "/api/v2/marketplace/spot-prices",
-  );
-}
-
-export async function fetchSpotHistory(gpuModel: string, hours = 24) {
-  return apiFetch<{ ok: boolean; gpu_model: string; history: SpotPricePoint[] }>(
-    `/api/v2/marketplace/spot-prices/${encodeURIComponent(gpuModel)}/history?hours=${hours}`,
   );
 }
 

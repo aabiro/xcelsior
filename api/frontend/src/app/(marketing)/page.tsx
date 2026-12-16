@@ -24,7 +24,7 @@ const features = [
   ["shield-check", "home.feat_trust_title", "home.feat_trust_desc"],
   ["activity", "home.feat_telemetry_title", "home.feat_telemetry_desc"],
   ["bolt", "home.feat_serverless_title", "home.feat_serverless_desc"],
-  ["dollar", "home.feat_spot_title", "home.feat_spot_desc"],
+  ["dollar", "home.feat_kept_title", "home.feat_kept_desc"],
   ["sparkle", "home.feat_ai_title", "home.feat_ai_desc"],
 ] as const;
 
@@ -33,7 +33,7 @@ const features = [
 // every moment (billing rules, "Legal limits on price claims").
 const glanceRows = [
   ["home.cmp_agents", "home.cmp_agents_x"],
-  ["home.cmp_spot", "home.cmp_spot_x"],
+  ["home.cmp_kept", "home.cmp_kept_x"],
   ["home.cmp_verification", "home.cmp_verification_x"],
   ["home.cmp_ai", "home.cmp_ai_x"],
 ] as const;

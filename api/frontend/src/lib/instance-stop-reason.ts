@@ -2,8 +2,8 @@
  * Why an instance stopped, as an i18n key with its values, or null while it
  * runs. Mirrors the MCP's `state` sentence, so the page and the agent agree.
  */
-const KNOWN = new Set(["spend_cap", "low_balance", "user", "preempted", "refusal", "idle", "host_lost"]);
-const ENDED = new Set(["stopped", "completed", "failed", "cancelled", "terminated", "preempted"]);
+const KNOWN = new Set(["spend_cap", "low_balance", "billing_suspended", "user", "refusal", "idle", "host_lost"]);
+const ENDED = new Set(["stopped", "completed", "failed", "cancelled", "terminated"]);
 
 export function stopReasonKey(instance: {
   status?: string;

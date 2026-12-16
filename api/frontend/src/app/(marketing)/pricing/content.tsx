@@ -26,8 +26,9 @@ const plans = [
     featured: true,
   },
   // One plan. Reserved plans are not sold (RESERVED_PLANS_ENABLED is off and no
-  // rate path applies a commitment's discount), and spot is retired: every GPU
-  // model has one published on-demand rate, and nothing running is preempted.
+  // rate path applies a commitment's discount): every GPU model has one
+  // published on-demand rate, and once a run starts no host and no other
+  // customer can take its GPU away.
 ] as const;
 
 function ThemeIcon({ name }: { name: string }) {

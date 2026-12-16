@@ -28,7 +28,7 @@ type InstanceView = {
 };
 
 const POLL_MS = 3_000;
-const ENDED = new Set(["stopped", "completed", "failed", "cancelled", "terminated", "preempted"]);
+const ENDED = new Set(["stopped", "completed", "failed", "cancelled", "terminated"]);
 
 export function InstanceStartupSteps({ jobId }: { jobId: string }) {
   const { t } = useLocale();
