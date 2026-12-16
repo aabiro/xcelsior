@@ -74,6 +74,23 @@ def wait_for(predicate, seconds: float, description: str):
     raise RuntimeError(f"timed out: {description}")
 
 
+def placement_rejections(pool, job_id: str) -> dict:
+    """Why each host was filtered out for ``job_id``, for a failed placement."""
+    from control_plane.db import run_transaction
+    from control_plane.scheduler.filters import FilterContext, filter_hosts
+    from control_plane.scheduler.snapshot import take_snapshot
+
+    snapshot = run_transaction(
+        lambda c: take_snapshot(c, host_freshness_timeout_sec=300), what="acceptance_explain"
+    )
+    with pool.connection() as conn:
+        job = conn.execute("SELECT payload FROM jobs WHERE job_id=%s", (job_id,)).fetchone()[0]
+    _, rejected = filter_hosts(
+        job, list(snapshot.hosts), FilterContext(stale_host_ids=snapshot.stale_host_ids)
+    )
+    return {host: [reason.code for reason in reasons] for host, reasons in rejected.items()}
+
+
 def run(args, evidence: dict) -> None:
     state = validate_isolation()
     # Worker helpers invoke the Docker CLI themselves. An empty CLI config plus
@@ -88,15 +105,25 @@ def run(args, evidence: dict) -> None:
         command(
             "nvidia-smi",
             f"--id={args.gpu_device}",
-            "--query-gpu=uuid,name,memory.free",
+            "--query-gpu=uuid,name,memory.free,memory.total",
             "--format=csv,noheader,nounits",
         )
         .stdout.strip()
         .split(",")
     )
-    require(len(gpu) == 3 and float(gpu[2]) >= 1024, "one GPU with at least 1 GiB free is required")
-    gpu_uuid, gpu_model = gpu[0].strip(), gpu[1].strip()
-    evidence.update(image_id=image_id, gpu_uuid=gpu_uuid, gpu_model=gpu_model, journeys=[])
+    require(len(gpu) == 4 and float(gpu[2]) >= 1024, "one GPU with at least 1 GiB free is required")
+    from host_metadata import normalize_gpu_model
+
+    gpu_uuid, gpu_name = gpu[0].strip(), gpu[1].strip()
+    # The catalog, the quote, the host and the job all name the model normalised.
+    gpu_model = normalize_gpu_model(gpu_name)
+    # The priced variant is this GPU's size: a paid quote binds a device whose
+    # total VRAM is within 5% of the variant (reservation._device_matches_quote).
+    free_mib, total_mib = int(float(gpu[2])), int(float(gpu[3]))
+    vram_gib = max(1, round(total_mib / 1024))
+    evidence.update(
+        image_id=image_id, gpu_uuid=gpu_uuid, gpu_name=gpu_name, gpu_model=gpu_model, journeys=[]
+    )
     marker = uuid.uuid4().hex[:12]
     host_id, owner = f"acceptance-host-{marker}", f"acceptance-owner-{marker}"
     listener = socket.socket()
@@ -179,8 +206,8 @@ def run(args, evidence: dict) -> None:
         )
         conn.execute(
             "INSERT INTO hosts (host_id,status,registered_at,payload,admission_state,"
-            "administrative_state,availability_state,owner_user_id) "
-            "VALUES (%s,'active',%s,%s,'admitted','admitted','ready',%s)",
+            "administrative_state,availability_state,owner_user_id,capabilities) "
+            "VALUES (%s,'active',%s,%s,'admitted','admitted','ready',%s,%s)",
             (
                 host_id,
                 time.time(),
@@ -189,28 +216,46 @@ def run(args, evidence: dict) -> None:
                         "host_id": host_id,
                         "gpu_model": gpu_model,
                         "gpu_count": 1,
-                        "free_vram_gb": float(gpu[2]) / 1024,
-                        "total_vram_gb": float(gpu[2]) / 1024,
-                        "cost_per_hour": 1,
+                        "free_vram_gb": free_mib / 1024,
+                        "total_vram_gb": total_mib / 1024,
                         "admitted": True,
                         "last_seen": time.time(),
-                        "capabilities": {"egress_isolation": True},
+                        "capabilities": {"egress_isolation": True, "gpu_uuid_binding": True},
                     }
                 ),
                 f"{owner}-host",
+                # Every acceptance container runs with --network=none and is
+                # bound to this GPU's UUID, which is what both capabilities state.
+                Jsonb({"egress_isolation": True, "gpu_uuid_binding": True}),
             ),
         )
         conn.execute(
             """INSERT INTO host_gpu_devices(host_id,gpu_uuid,device_index,model,
                       total_vram_mb,allocatable_vram_mb,health)
                VALUES(%s,%s,0,%s,%s,%s,'healthy')""",
-            (host_id, gpu_uuid, gpu_model, int(float(gpu[2])), int(float(gpu[2]))),
+            (host_id, gpu_uuid, gpu_model, total_mib, free_mib),
         )
         token = issue_token(conn, host_id, issued_by="isolated-acceptance")
+    # A billable job is billed only from its own frozen quote. The disposable
+    # database has no catalog, so this GPU model gets a published rate through
+    # the deploy importer, and each job is quoted and funded the way a launch is.
+    from rate_quote import quote_rate
+    from tests._db_helpers import hold_test_launch, price_test_gpu
+
+    price_test_gpu(gpu_model, vram_gb=vram_gib, rate_cad=0.49)
+    quote = quote_rate(gpu_model, "on_demand", num_gpus=1)
     token_file = state / "agent-token.json"
     token_file.write_text(json.dumps({"token": token.secret, "host_id": host_id}))
     token_file.chmod(0o600)
     import worker_agent as worker
+    import egress_isolation
+
+    # Every acceptance container runs with --network=none, so tenant egress is
+    # isolated by construction; the host's egress network is not provisioned in
+    # this harness. Everything else the worker reports about itself is real.
+    egress_isolation.isolation_ready = lambda: True
+    # The worker's main() starts NVML before it reports anything; so does this.
+    require(worker.nvml_init(), "NVML did not start on this GPU host")
 
     server = uvicorn.Server(uvicorn.Config(app, log_level="warning", access_log=False))
     server_thread = threading.Thread(target=server.run, kwargs={"sockets": [listener]}, daemon=True)
@@ -219,6 +264,9 @@ def run(args, evidence: dict) -> None:
     try:
         wait_for(lambda: server.started, 30, "loopback API startup")
         require(worker.negotiate_protocol_v2(), "worker did not negotiate v2 over HTTP")
+        # Placement reads the host's current observation: the real worker
+        # reports its GPU inventory and capabilities before anything is placed.
+        require(worker.report_observations_v2(force=True), "first worker observation rejected")
         for exit_code, fault_mode in (
             (0, "none"),
             (7, "none"),
@@ -261,10 +309,11 @@ def run(args, evidence: dict) -> None:
 
                 DatabaseOps.upsert_job(
                     conn,
-                    {**spec, "submitted_at": time.time()},
+                    {**spec, "submitted_at": time.time(), "service_tier_quote": quote},
                     backend="postgres",
                     admission_spec=canonicalize(spec),
                 )
+            hold_test_launch(owner, job_id, quote)
             report = SchedulerService(
                 SchedulerConfig(
                     mode=SchedulerMode.CANARY,
@@ -274,12 +323,22 @@ def run(args, evidence: dict) -> None:
                     lease_renewal_ttl_sec=300,
                 )
             ).tick()
-            require(len(report.placements) == 1, "scheduler did not place exactly one job")
+            if len(report.placements) != 1:
+                raise RuntimeError(
+                    f"scheduler did not place exactly one job: {report.released}; "
+                    f"{placement_rejections(pool, job_id)}"
+                )
             claims = worker.v2_claim_commands(limit=1)
             require(
                 len(claims) == 1 and claims[0]["job_id"] == job_id, "wrong/missing worker command"
             )
             claim = claims[0]
+            # The worker answers a command as the delivery it claimed, the way
+            # its command loop does (_v2_run_claimed_command).
+            worker._v2_delivery_context.claim = (
+                str(claim["command_id"]),
+                int(claim.get("attempt_count") or 1),
+            )
             journey.update(
                 command_id=claim["command_id"],
                 spec_hash=claim["spec_hash"],
@@ -381,7 +440,14 @@ def run(args, evidence: dict) -> None:
             os.environ["XCELSIOR_RECONCILE_ACTION_BILLING_ACTIVE_METER_MISSING"] = "enforce"
             with pool.connection() as conn:
                 result = reconcile_billing_meters(conn)
-                require(len(result.meters_created) == 1, "active meter repair did not execute")
+                if len(result.meters_created) != 1:
+                    refusal = conn.execute(
+                        "SELECT action_result FROM reconciliation_findings WHERE resource_id=%s"
+                        " AND finding_type='billing_active_meter_missing'"
+                        " ORDER BY created_at DESC LIMIT 1",
+                        (auth["attempt_id"],),
+                    ).fetchone()
+                    raise RuntimeError(f"active meter repair did not execute: {refusal}")
                 journey["meter_id"] = result.meters_created[0]
                 action = conn.execute(
                     "SELECT action_result FROM reconciliation_findings WHERE resource_id=%s "
@@ -436,6 +502,7 @@ for package in ("archive", "billing", "workers", "auth", "hosts", "privacy", "ap
     sys.path.insert(0, str(root / package))
 import worker_agent as worker
 signal.signal(signal.SIGTERM, lambda *_: worker._shutdown.set())
+worker.nvml_init()
 worker._v2_enabled = True
 if sys.argv[2] == "monitor":
     records = worker._v2_journal_load()
