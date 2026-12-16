@@ -14,11 +14,12 @@ os.environ.setdefault("XCELSIOR_ENV", "test")
 
 from billing import get_billing_engine
 from serverless.billing_context import endpoint_from_worker_row
+from money import micros_to_cad
 from serverless.metering import (
     bill_active_serverless_workers,
     blended_billing_for_endpoint,
     estimate_cost_cad,
-    get_gpu_rate_per_hour,
+    gpu_rate_micros,
 )
 from serverless.repo import EndpointCreate, ServerlessRepo
 
@@ -106,7 +107,7 @@ class TestBillingTickIntegration:
         ctx = endpoint_from_worker_row({**joined, **worker})
         assert blended_billing_for_endpoint(ctx) is True
 
-        rate = get_gpu_rate_per_hour("RTX 4090", "ca-east")
+        rate = micros_to_cad(gpu_rate_micros("RTX 4090"))
         gpu_amount = estimate_cost_cad(130, rate, 1)
         expected = max(gpu_amount, token_cost)
 
@@ -161,7 +162,7 @@ class TestBillingTickIntegration:
         ctx = endpoint_from_worker_row({**joined, **worker})
         assert blended_billing_for_endpoint(ctx) is False
 
-        rate = get_gpu_rate_per_hour("RTX 4090", "ca-east")
+        rate = micros_to_cad(gpu_rate_micros("RTX 4090"))
         gpu_amount = estimate_cost_cad(130, rate, 1)
 
         wallet_before = float(billing.get_wallet(owner_id)["balance_cad"])

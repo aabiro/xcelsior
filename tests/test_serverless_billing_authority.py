@@ -246,7 +246,7 @@ def test_serverless_price_and_gpu_count_are_frozen_at_admission(native, monkeypa
     allocated = time.time() - 180
     allocated = backdate_execution(native, allocated)
     monkeypatch.setattr(
-        "serverless.metering.get_gpu_rate_per_hour",
+        "serverless.metering.gpu_rate_micros",
         mock.Mock(side_effect=AssertionError("billing reconstructed a live price")),
     )
     with native.pool.connection() as conn:

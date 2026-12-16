@@ -227,6 +227,27 @@ def bound_billing_inputs(spec, spec_hash, attempt_hash, quote, host_id):
     }, dict(host)
 
 
+def _snapshot_rate(payload: dict, host: dict):
+    """The per-GPU hourly rate (CAD) an attempt is billed, from the job's own quote.
+
+    A launch's rate quote is its GPU's published rate; a serverless worker's is
+    the rate its endpoint admitted. Neither reads the host: every host of a GPU
+    model has the same published rate, and nothing a host sends changes it. A
+    job with neither quote takes the ``cost_per_hour`` on ``host``, which no
+    host registration stores, so a billable placement without a quote is
+    refused.
+    """
+    from money import micros_to_cad
+
+    rate_quote = payload.get("service_tier_quote")
+    if isinstance(rate_quote, dict) and type(rate_quote.get("unit_amount_micros")) is int:
+        return micros_to_cad(rate_quote["unit_amount_micros"])
+    serverless = payload.get("serverless_billing_quote")
+    if isinstance(serverless, dict) and type(serverless.get("rate_per_gpu_micros")) is int:
+        return micros_to_cad(serverless["rate_per_gpu_micros"])
+    return host.get("cost_per_hour")
+
+
 def capture_billing_snapshot(payload: dict, owner_id: str | None, host: dict) -> dict | None:
     """Freeze the server-selected owner and explicit rate under reservation locks."""
     from billing import resolve_job_pricing_mode
@@ -239,7 +260,7 @@ def capture_billing_snapshot(payload: dict, owner_id: str | None, host: dict) ->
     if owner_id and payload.get("owner") and payload["owner"] != owner_id:
         raise ValueError("job owner does not match its authoritative owner")
     mode = resolve_job_pricing_mode(payload)
-    raw_rate = host.get("cost_per_hour")
+    raw_rate = _snapshot_rate(payload, host)
     if raw_rate is None or isinstance(raw_rate, bool):
         raise ValueError("billable placement requires an explicit rate")
     rate = float(raw_rate)
@@ -271,25 +292,18 @@ def capture_billing_snapshot(payload: dict, owner_id: str | None, host: dict) ->
     # GPU count afterwards.
     if ceiling is not None and float(ceiling) > 0 and effective > float(ceiling):
         raise ValueError("captured rate exceeds the approved ceiling")
+    frozen = {
+        key: value
+        for key, value in host.items()
+        if value is not None
+        and key in ("host_id", "gpu_model", "compute_score", "country", "province")
+    }
     return {
         "owner": str(owner),
         "pricing_mode": mode,
         "num_gpus": count,
         "service_tier_quote": dict(rate_quote) if rate_quote else None,
-        "host": {
-            key: value
-            for key, value in host.items()
-            if value is not None
-            and key
-            in (
-                "host_id",
-                "gpu_model",
-                "cost_per_hour",
-                "compute_score",
-                "country",
-                "province",
-            )
-        },
+        "host": {**frozen, "cost_per_hour": rate},
     }
 
 

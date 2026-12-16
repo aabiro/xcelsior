@@ -178,7 +178,7 @@ def prepare(
         if spec.mode == "preset":
             managed_request(endpoint, payload)
         try:
-            quote = capture_quote(endpoint, conn=conn)
+            quote = capture_quote(endpoint)
         except ValueError as exc:
             raise LaunchPlanError("price_unavailable", str(exc), status=503) from exc
         rate = quote["rate_per_gpu_micros"] * quote["gpu_count"]
@@ -270,7 +270,7 @@ def execute(principal: Principal, plan_id: str, repo: ServerlessRepo) -> dict:
                 "endpoint_changed", "the source endpoint changed. Create a fresh preview"
             )
         try:
-            quote = capture_quote(endpoint, conn=conn)
+            quote = capture_quote(endpoint)
         except ValueError as exc:
             raise LaunchPlanError("price_unavailable", str(exc), status=503) from exc
         if quote["rate_per_gpu_micros"] > canonical["rate_per_gpu_micros"]:

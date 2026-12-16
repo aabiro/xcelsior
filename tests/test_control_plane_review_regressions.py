@@ -190,7 +190,7 @@ def test_wallet_notices_rollback_with_cycle_then_commit_once_and_push_after_comm
 
     backdate_execution(native, 1000)
     worker = native.repo.get_worker(native.wid)
-    monkeypatch.setattr("serverless.metering.get_gpu_rate_per_hour", lambda *a: 3.6)
+    monkeypatch.setattr("serverless.metering.gpu_rate_micros", lambda *a: 3_600_000)
     original = native.repo.increment_endpoint_totals
     monkeypatch.setattr(
         native.repo,
@@ -316,7 +316,7 @@ def test_insufficient_wallet_suspends_without_debiting_serverless_whatever_the_b
 
     backdate_execution(native, 1000)
     worker = native.repo.get_worker(native.wid)
-    monkeypatch.setattr("serverless.metering.get_gpu_rate_per_hour", lambda *a: 3.6)
+    monkeypatch.setattr("serverless.metering.gpu_rate_micros", lambda *a: 3_600_000)
     monkeypatch.setattr("db.NotificationStore.deliver", mock.Mock())
     for _ in range(2):
         result = charge_serverless_execution(

@@ -176,8 +176,7 @@ class InferenceEngine:
                 owner_id=owner_id,
             )
 
-        # Look up cost_per_hour for the GPU type
-        cost_per_hour = self._get_gpu_cost_per_hour(gpu_type, region)
+        cost_per_hour = self._gpu_rate_cad(gpu_type)
 
         return {
             "endpoint_id": endpoint_id,
@@ -351,38 +350,13 @@ class InferenceEngine:
             ).fetchone()
             return bool(row and row["cnt"] > 0)
 
-    def _get_gpu_cost_per_hour(self, gpu_type: str, region: str) -> float:
-        """Get the cost per hour for a GPU type in a region."""
-        if not gpu_type:
-            return 0.0
-        from host_metadata import normalize_region
+    @staticmethod
+    def _gpu_rate_cad(gpu_type: str) -> float:
+        """The published rate of one ``gpu_type`` GPU per hour, the same on any host."""
+        from money import micros_to_cad
+        from serverless.metering import gpu_rate_micros
 
-        region = normalize_region(region)
-        with self._conn() as conn:
-            from marketplace import LIVE_OFFER_HOST_SQL
-
-            row = conn.execute(
-                cast(
-                    Any,
-                    f"""SELECT MIN(ask_cents_per_hour) as price FROM gpu_offers
-                   WHERE gpu_model = %s AND (%s = '' OR region = %s) AND available = true
-                     AND {LIVE_OFFER_HOST_SQL}""",
-                ),
-                (gpu_type, region, region),
-            ).fetchone()
-            if row and row.get("price"):
-                return round(float(row["price"]) / 100.0, 2)
-            # Fall back to hosts table
-            row = conn.execute(
-                """SELECT MIN((payload->>'cost_per_hour')::float) as price FROM hosts
-                   WHERE payload->>'gpu_model' = %s AND status = 'active'""",
-                (gpu_type,),
-            ).fetchone()
-            if row and row.get("price"):
-                return round(float(row["price"]), 2)
-        # No pricing data in DB for this GPU type
-        log.warning("No pricing data found for GPU %s in region %s", gpu_type, region)
-        return 0.0
+        return micros_to_cad(gpu_rate_micros(gpu_type))
 
     def get_endpoint(self, endpoint_id: str) -> Optional[dict]:
         with self._conn() as conn:
@@ -504,9 +478,7 @@ class InferenceEngine:
                 (ep["model_id"], time.time() - 86400),  # Last 24h
             ).fetchone()
 
-            cost_per_hour = self._get_gpu_cost_per_hour(
-                ep.get("gpu_type", ""), ep.get("region", "")
-            )
+            cost_per_hour = self._gpu_rate_cad(ep.get("gpu_type", ""))
 
             return {
                 "endpoint_id": endpoint_id,

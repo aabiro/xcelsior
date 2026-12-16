@@ -17,10 +17,11 @@ os.environ.setdefault("XCELSIOR_SERVERLESS_MIN_BILLING_INTERVAL_SEC", "1")
 from api import app
 from billing import get_billing_engine
 from serverless.billing_context import endpoint_billing_context
+from money import micros_to_cad
 from serverless.metering import (
     blended_billing_for_endpoint,
     estimate_cost_cad,
-    get_gpu_rate_per_hour,
+    gpu_rate_micros,
 )
 from serverless.repo import EndpointCreate, ServerlessRepo
 
@@ -116,7 +117,7 @@ class TestBillingPeriodicHarness:
 
         ctx = endpoint_billing_context(repo, worker)
         assert blended_billing_for_endpoint(ctx) is True
-        rate = get_gpu_rate_per_hour("RTX 4090", "ca-east")
+        rate = micros_to_cad(gpu_rate_micros("RTX 4090"))
         gpu_amount = estimate_cost_cad(130, rate, 1)
         expected = max(gpu_amount, token_cost)
         assert gpu_amount > token_cost, "fixture must exercise max(gpu, token) with gpu winning"
@@ -171,7 +172,7 @@ class TestBillingPeriodicHarness:
         token_cost = 2.50
         repo.accrue_endpoint_token_cost(ep_id, token_cost)
 
-        rate = get_gpu_rate_per_hour("RTX 4090", "ca-east")
+        rate = micros_to_cad(gpu_rate_micros("RTX 4090"))
         gpu_amount = estimate_cost_cad(130, rate, 1)
         expected = max(gpu_amount, token_cost)
 

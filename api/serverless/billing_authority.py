@@ -1,7 +1,5 @@
 """Immutable serverless customer prices and exact native execution evidence."""
 
-import math
-
 from control_plane.job_specs import validate_execution_spec
 
 QUOTE_VERSION = "serverless-billing/v1"
@@ -57,20 +55,19 @@ def final_billing_recorded_sql(w: str = "w", e: str = "e", a: str = "a") -> str:
                     AND b.period_end>=LEAST({w}.released_at,{billable_end_sql(a)}))))"""
 
 
-def capture_quote(endpoint: dict, *, conn=None) -> dict:
-    from serverless.metering import get_gpu_rate_per_hour
+def capture_quote(endpoint: dict) -> dict:
+    """The price a serverless worker is admitted and billed at, frozen into its job.
+
+    A reusable endpoint bills its GPU model's published rate per GPU-hour
+    (``gpu_rate_micros``); a single run bills the rate its owner approved.
+    """
+    from serverless.metering import gpu_rate_micros
 
     count = endpoint.get("gpu_count", 1)
     if endpoint.get("single_run"):
         micros = endpoint.get("single_run_rate_micros")
     else:
-        args = (endpoint.get("gpu_tier", ""), endpoint.get("region", ""))
-        rate = get_gpu_rate_per_hour(*args, conn=conn) if conn else get_gpu_rate_per_hour(*args)
-        micros = (
-            round(float(rate) * 1_000_000)
-            if not isinstance(rate, bool) and math.isfinite(float(rate))
-            else 0
-        )
+        micros = gpu_rate_micros(str(endpoint.get("gpu_tier") or ""))
     if (
         type(count) is not int
         or not 1 <= count <= 1024

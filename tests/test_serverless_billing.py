@@ -67,7 +67,7 @@ class TestIncrementalBilling:
         }
 
         with (
-            patch("serverless.metering.get_gpu_rate_per_hour", return_value=3.60),
+            patch("serverless.metering.gpu_rate_micros", return_value=3_600_000),
             patch.dict(os.environ, {"XCELSIOR_SERVERLESS_MIN_BILLING_INTERVAL_SEC": "60"}),
         ):
             result = charge_priced_fixture_slice(
@@ -93,7 +93,7 @@ class TestIncrementalBilling:
         endpoint = {"endpoint_id": "e1", "owner_id": "c1", "gpu_tier": "x", "region": "ca-east"}
 
         with (
-            patch("serverless.metering.get_gpu_rate_per_hour", return_value=1.0),
+            patch("serverless.metering.gpu_rate_micros", return_value=1_000_000),
             patch("serverless.metering.last_billed_period_end", return_value=None),
             patch.dict(os.environ, {"XCELSIOR_SERVERLESS_MIN_BILLING_INTERVAL_SEC": "60"}),
         ):
@@ -174,7 +174,7 @@ class TestBlendedMeter:
             "name": "t",
         }
         with (
-            patch("serverless.metering.get_gpu_rate_per_hour", return_value=3.60),
+            patch("serverless.metering.gpu_rate_micros", return_value=3_600_000),
             patch("serverless.metering.last_billed_period_end", return_value=None),
         ):
             # 120s @ 3.60/hr = 0.12 CAD GPU; token cost 5.00 → blended bills 5.00
@@ -212,7 +212,7 @@ class TestBlendedMeter:
             "model_ref": "Qwen/Qwen3-8B",
         }
         with (
-            patch("serverless.metering.get_gpu_rate_per_hour", return_value=3.60),
+            patch("serverless.metering.gpu_rate_micros", return_value=3_600_000),
             patch("serverless.metering.last_billed_period_end", return_value=None),
         ):
             result = charge_priced_fixture_slice(
@@ -244,7 +244,7 @@ class TestBlendedMeter:
             "model_ref": "Qwen/Qwen3-8B",
         }
         with (
-            patch("serverless.metering.get_gpu_rate_per_hour", return_value=3.60),
+            patch("serverless.metering.gpu_rate_micros", return_value=3_600_000),
             patch("serverless.metering.last_billed_period_end", return_value=None),
         ):
             result = charge_priced_fixture_slice(
@@ -277,7 +277,7 @@ class TestBlendedMeter:
             "image_ref": "xcelsior/serverless-base:cuda12.4",
         }
         with (
-            patch("serverless.metering.get_gpu_rate_per_hour", return_value=3.60),
+            patch("serverless.metering.gpu_rate_micros", return_value=3_600_000),
             patch("serverless.metering.last_billed_period_end", return_value=None),
         ):
             result = charge_priced_fixture_slice(
@@ -310,7 +310,7 @@ class TestBlendedMeter:
             "image_ref": "xcelsior/serverless-base",
         }
         with (
-            patch("serverless.metering.get_gpu_rate_per_hour", return_value=3.60),
+            patch("serverless.metering.gpu_rate_micros", return_value=3_600_000),
             patch("serverless.metering.last_billed_period_end", return_value=None),
         ):
             charge_priced_fixture_slice(
@@ -342,7 +342,7 @@ class TestBlendedMeter:
             "model_ref": "Qwen/Qwen3-8B",
         }
         with (
-            patch("serverless.metering.get_gpu_rate_per_hour", return_value=3.60),
+            patch("serverless.metering.gpu_rate_micros", return_value=3_600_000),
             patch("serverless.metering.last_billed_period_end", return_value=None),
         ):
             result = charge_priced_fixture_slice(

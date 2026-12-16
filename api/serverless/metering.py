@@ -149,10 +149,7 @@ def worker_rate_cad_per_second(rate_per_hour_cad: float, gpu_count: int = 1) -> 
 
 def pricing_for_endpoint(ep: dict) -> dict[str, Any]:
     """Quote for UI/API — Novita-aligned ¢/s/worker plus per-million token rates."""
-    rate_hr = get_gpu_rate_per_hour(
-        str(ep.get("gpu_tier") or ""),
-        str(ep.get("region") or ""),
-    )
+    rate_hr = micros_to_cad(gpu_rate_micros(str(ep.get("gpu_tier") or "")))
     gpu_count = int(ep.get("gpu_count") or 1)
     rate_sec = worker_rate_cad_per_second(rate_hr, gpu_count)
     quote: dict[str, Any] = {
@@ -260,54 +257,24 @@ def token_pricing_quote(model_ref: str | None) -> dict[str, float]:
     }
 
 
-def get_gpu_rate_per_hour(gpu_tier: str, region: str, *, conn=None) -> float:
-    """Lookup host/GPU offer rate — mirrors inference engine pricing."""
+def gpu_rate_micros(gpu_tier: str) -> int:
+    """What one ``gpu_tier`` GPU bills per hour, in micros: its published rate, or 0.
+
+    Xcelsior publishes one rate per GPU model, the same on any host, and a
+    serverless worker's GPU time is billed at it: the catalog row an instance
+    launch of the same GPU is quoted (``rate_quote.listed_rate_micros``).
+    Nothing a host enters changes it. 0 means the model has no published rate,
+    and no worker can be admitted to bill it.
+    """
     if not gpu_tier:
-        return 0.0
-    from host_metadata import normalize_gpu_model, normalize_region
+        return 0
+    from rate_quote import listed_rate_micros
 
-    region = normalize_region(region)
-    gpu_tier = normalize_gpu_model(gpu_tier)
-    from db import _get_pg_pool
-    from psycopg.rows import dict_row
-
-    with nullcontext(conn) if conn is not None else _get_pg_pool().connection() as connection:
-        with connection.cursor(row_factory=dict_row) as cursor:
-            return _gpu_rate(cursor, gpu_tier, region)
-
-
-def _gpu_rate(cursor, gpu_tier: str, region: str) -> float:
-    row = cursor.execute(
-        """
-            SELECT MIN(ask_cents_per_hour) AS price FROM gpu_offers
-            WHERE gpu_model = %s AND (%s = '' OR region = %s) AND available = true
-            """,
-        (gpu_tier, region, region),
-    ).fetchone()
-    if row and row.get("price"):
-        return round_to_micro(float(row["price"]) / 100.0)
-    row = cursor.execute(
-        """
-            SELECT MIN((payload->>'cost_per_hour')::float) AS price FROM hosts
-            WHERE payload->>'gpu_model' = %s AND status = 'active'
-            """,
-        (gpu_tier,),
-    ).fetchone()
-    if row and row.get("price"):
-        return round_to_micro(float(row["price"]))
-    # Fall back to the active on-demand price catalog before a host is online.
-    row = cursor.execute(
-        """
-            SELECT MIN(base_rate_micros)::double precision / 1000000.0 AS price FROM gpu_pricing
-            WHERE gpu_model = %s AND tier = 'standard'
-              AND pricing_mode = 'on_demand' AND active = true
-            """,
-        (gpu_tier,),
-    ).fetchone()
-    if row and row.get("price"):
-        return round_to_micro(float(row["price"]))
-    log.warning("No pricing data for GPU %s in %s", gpu_tier, region)
-    return 0.0
+    micros = listed_rate_micros(gpu_tier)
+    if micros is None:
+        log.warning("GPU %s has no published rate", gpu_tier)
+        return 0
+    return micros
 
 
 def _billing_job_id(worker: dict) -> str:
@@ -751,10 +718,7 @@ def record_cold_start_line_item(
         return {"recorded": False, "reason": "zero_cold_start"}
     job_id = _billing_job_id(worker)
     alloc = float(worker.get("allocated_at") or ready_at)
-    rate = get_gpu_rate_per_hour(
-        str(endpoint.get("gpu_tier") or ""),
-        str(endpoint.get("region") or ""),
-    )
+    rate = micros_to_cad(gpu_rate_micros(str(endpoint.get("gpu_tier") or "")))
     gpu_count = int(endpoint.get("gpu_count") or 1)
     amount_cad = estimate_cost_cad(cold_start_seconds, rate, gpu_count)
     owner_id = str(endpoint.get("owner_id") or "")

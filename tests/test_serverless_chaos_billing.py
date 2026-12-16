@@ -120,7 +120,7 @@ class TestWorkerDeathMidInference:
         billing = MagicMock()
         billing.charge.return_value = {"charged": True, "balance_cad": 50.0}
 
-        with (patch("serverless.metering.get_gpu_rate_per_hour", return_value=3.60),):
+        with (patch("serverless.metering.gpu_rate_micros", return_value=3_600_000),):
             period_end = allocated + 60.0
             result1 = charge_serverless_execution(
                 billing,
@@ -200,7 +200,7 @@ class TestWorkerDeathMidInference:
         billing.charge.return_value = {"charged": True, "balance_cad": 100.0}
         allocated = time.time() - 120.0
         allocated = backdate_execution(native, allocated)
-        with (patch("serverless.metering.get_gpu_rate_per_hour", return_value=3.60),):
+        with (patch("serverless.metering.gpu_rate_micros", return_value=3_600_000),):
             bill = charge_serverless_execution(
                 billing,
                 repo,

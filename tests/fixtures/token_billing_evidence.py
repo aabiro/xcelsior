@@ -92,7 +92,7 @@ def write_metering_matrix() -> Path:
         "model_ref": "Qwen/Qwen3-8B",
     }
     with (
-        patch("serverless.metering.get_gpu_rate_per_hour", return_value=3.60),
+        patch("serverless.metering.gpu_rate_micros", return_value=3_600_000),
         patch("serverless.metering.last_billed_period_end", return_value=None),
     ):
         r = charge_priced_fixture_slice(

@@ -26,10 +26,11 @@ from serverless.anchor_workloads import (
     pixelenhance_chat_payload,
     pixelenhance_embed_payload,
 )
+from money import micros_to_cad
 from serverless.metering import (
     bill_active_serverless_workers,
     estimate_cost_cad,
-    get_gpu_rate_per_hour,
+    gpu_rate_micros,
     token_cost_metadata,
 )
 from serverless.repo import EndpointCreate, ServerlessRepo
@@ -239,7 +240,7 @@ class TestTokenBillingClosure:
         assert int(u["total_gpu_seconds"]) > 0
 
         billing = get_billing_engine()
-        rate = get_gpu_rate_per_hour("RTX 4090", "ca-east")
+        rate = micros_to_cad(gpu_rate_micros("RTX 4090"))
         gpu_slice = estimate_cost_cad(130, rate, 1)
         token_win_cost = max(gpu_slice * 10, 2.50)
         priced_worker(repo, ep_id)  # A second independently claimed, priced worker.

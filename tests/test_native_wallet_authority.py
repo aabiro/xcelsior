@@ -16,11 +16,6 @@ from tests.test_serverless_native_lifecycle import native, start  # noqa: F401
 def running(native):
     engine = get_billing_engine()
     engine.deposit(native.owner, 50, description="native authority proof")
-    with native.pool.connection() as conn:
-        conn.execute(
-            "UPDATE hosts SET payload=payload||%s WHERE host_id=%s",
-            (Jsonb({"cost_per_hour": 1.8}), native.hid),
-        )
     start(native)
     return native, engine
 
@@ -39,7 +34,8 @@ def test_depletion_uses_captured_rate_and_admitted_owner_after_drift(running):
         )
     result = engine.time_to_zero(x.owner)
     assert result["estimate_complete"] and result["unpriced_running_instances"] == 0
-    assert result["running_instances"] == 1 and result["burn_rate_per_hour"] == 1.8
+    # The rate the worker's quote captured at admission (3.60/hr), not the host's 999.
+    assert result["running_instances"] == 1 and result["burn_rate_per_hour"] == 3.6
     assert result["instance_burns"][0]["gpu_model"] == x.jid
     assert engine.time_to_zero("forged-owner")["running_instances"] == 0
 
