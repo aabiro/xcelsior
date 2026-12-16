@@ -1011,6 +1011,10 @@ def api_admin_verification_queue(request: Request):
 
     ve = get_verification_engine()
     store = ve.store
+    from host_metadata import host_price_fields
+    from rate_quote import listed_rate_lookup
+
+    rate_lookup = listed_rate_lookup()
     hosts_map = {h["host_id"]: h for h in list_hosts(active_only=False)}
     try:
         with store._conn() as conn:
@@ -1035,7 +1039,8 @@ def api_admin_verification_queue(request: Request):
                     ),
                     "gpu_model": h.get("gpu_model") or "Unknown",
                     "province": h.get("province") or "Unknown",
-                    "cost_per_hour": float(h.get("cost_per_hour", 0)),
+                    # The published rate of the host's GPU model.
+                    "cost_per_hour": host_price_fields(h, rate_lookup).get("cost_per_hour"),
                 }
             )
     except Exception as e:

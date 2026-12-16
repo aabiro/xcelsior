@@ -4804,13 +4804,6 @@
             "title": "Vram Gb",
             "default": 0
           },
-          "ask_cents_per_hour": {
-            "type": "integer",
-            "maximum": 1000000.0,
-            "minimum": 1.0,
-            "title": "Ask Cents Per Hour",
-            "default": 20
-          },
           "region": {
             "type": "string",
             "maxLength": 32,
@@ -4906,13 +4899,6 @@
             "maximum": 1024.0,
             "minimum": 0.0,
             "title": "Free Vram Gb"
-          },
-          "cost_per_hour": {
-            "type": "number",
-            "maximum": 1000.0,
-            "minimum": 0.0,
-            "title": "Cost Per Hour",
-            "default": 0.0
           },
           "country": {
             "type": "string",
@@ -7085,11 +7071,6 @@
             "type": "number",
             "title": "Vram Gb"
           },
-          "cost_per_hour": {
-            "type": "number",
-            "title": "Cost Per Hour",
-            "default": 0.2
-          },
           "country": {
             "type": "string",
             "title": "Country",
@@ -7783,19 +7764,6 @@
             "maximum": 192.0,
             "exclusiveMinimum": 0.0,
             "title": "Vram Gb"
-          },
-          "cost_per_hour": {
-            "anyOf": [
-              {
-                "type": "number",
-                "maximum": 100.0,
-                "minimum": 0.01
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Cost Per Hour"
           },
           "country": {
             "type": "string",

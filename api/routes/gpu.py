@@ -13,8 +13,8 @@ router = APIRouter()
 def api_gpu_available(request: Request, region: str | None = None):
     """Free GPUs plus admitted inventory and online/allocated capacity counts.
 
-    Use the same device/allocation snapshot as placement. Provider offers are
-    pricing metadata; they never create devices or override host geography.
+    Use the same device/allocation snapshot as placement. Each row's price is
+    its GPU model's published rate, the same on any host.
     """
     from routes._deps import _require_scope, _get_current_user
 
@@ -41,21 +41,7 @@ def api_gpu_available(request: Request, region: str | None = None):
                 conn,
                 host_freshness_timeout_sec=SchedulerConfig.from_env().host_freshness_timeout_sec,
             )
-            with conn.cursor(row_factory=dict_row) as cur:
-                offers = cur.execute(
-                    """SELECT host_id, gpu_model, MIN(ask_cents_per_hour) AS price_cents
-                         FROM gpu_offers
-                        WHERE available = true AND gpu_count_available > 0
-                        GROUP BY host_id, gpu_model"""
-                ).fetchall()
 
-        prices = {
-            (str(offer["host_id"]), normalize_gpu_model(offer["gpu_model"])): float(
-                offer["price_cents"] or 0
-            )
-            / 100
-            for offer in offers
-        }
         ctx = FilterContext(stale_host_ids=fleet.stale_host_ids)
         requested_region = normalize_region(region, default="") if region else None
         gpu_map = {}
@@ -130,9 +116,6 @@ def api_gpu_available(request: Request, region: str | None = None):
                 capacity[f"gpus_{state}"] += 1
                 if state != "available":
                     continue
-                observed_price = prices.get(
-                    (str(host["host_id"]), model), float(host.get("cost_per_hour") or 0)
-                )
                 gpu = gpu_map.setdefault(
                     key,
                     {
@@ -148,20 +131,13 @@ def api_gpu_available(request: Request, region: str | None = None):
                 gpu["count_available"] += 1
                 gpu["placeable_vram_gb"] = max(gpu["placeable_vram_gb"], placeable)
                 gpu_hosts.setdefault(key, set()).add(str(host["host_id"]))
-                current_price = gpu["price_per_hour_cad"]
-                if observed_price > 0:
-                    gpu["price_per_hour_cad"] = round(
-                        min(current_price, observed_price) if current_price > 0 else observed_price,
-                        2,
-                    )
         gpus = sorted(
             gpu_map.values(),
             key=lambda g: (g["gpu_model"], g["region"], g["vram_gb"], g["province"]),
         )
-        # A launch charges the imported Stripe Price, so show that price where
-        # the variant has one: the same listed rate marketplace search shows.
-        # Inventory without a sellable SKU stays listed with its observed rate
-        # and cannot be launched.
+        # A launch is billed its GPU variant's published rate, so that is the
+        # price shown: the same one marketplace search shows. A variant with no
+        # published rate stays listed (``priced`` false) and cannot be launched.
         from rate_quote import listed_rate_lookup
         from money import micros_to_cad
 

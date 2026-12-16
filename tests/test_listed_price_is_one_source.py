@@ -34,14 +34,13 @@ def billed_at_8_cents(monkeypatch):
     return calls
 
 
-def test_marketplace_search_shows_the_billed_price_not_the_ask(billed_at_8_cents):
+def test_marketplace_search_shows_the_published_rate_a_launch_is_billed(billed_at_8_cents):
     from routes.marketplace import _with_listed_price
 
-    offers = [{"gpu_model": "RTX 2060", "vram_gb": 6, "ask_cents_per_hour": 50}]
+    offers = [{"gpu_model": "RTX 2060", "vram_gb": 6}]
     _with_listed_price(offers)
     assert offers[0]["price_per_hour_cad"] == 0.08
     assert offers[0]["rate_micros_per_hour"] == 80_000
-    assert offers[0]["ask_cents_per_hour"] == 50  # the host's ask, kept and labelled
 
 
 def test_dashboard_listings_show_live_hosts_at_the_billed_price(billed_at_8_cents, monkeypatch):
@@ -70,7 +69,7 @@ def test_dashboard_listings_show_live_hosts_at_the_billed_price(billed_at_8_cent
 def test_an_unpriced_model_reads_as_unpriced(billed_at_8_cents):
     from routes.marketplace import _with_listed_price
 
-    offers = [{"gpu_model": "H100", "vram_gb": 80, "ask_cents_per_hour": 20}]
+    offers = [{"gpu_model": "H100", "vram_gb": 80}]
     _with_listed_price(offers)
     assert offers[0]["price_per_hour_cad"] is None
 

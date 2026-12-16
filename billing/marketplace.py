@@ -1,8 +1,8 @@
 # Xcelsior GPU Marketplace Engine
-# Proper GPU offer/allocation system replacing JSON-file marketplace.
+# GPU offers and allocations.
 #
-# Per REPORT_FEATURE_FINAL.md + REPORT_XCELSIOR_TECHNICAL_FINAL.md:
-# - Provider-set ask prices with platform floor pricing
+# - An offer says which GPUs a host has. Its price is its GPU model's published
+#   rate (rate_quote.listed_rate_micros), the same on any host; hosts set none.
 # - Anti-double-sell via gpu_allocations table
 
 import logging
@@ -56,7 +56,6 @@ class MarketplaceEngine:
         host_id: str,
         gpu_model: str,
         vram_gb: float,
-        ask_cents_per_hour: int,
         gpu_count_total: int = 1,
         region: str = "",
         province: str = "",
@@ -78,13 +77,12 @@ class MarketplaceEngine:
                 offer_id = existing["offer_id"]
                 conn.execute(
                     """UPDATE gpu_offers SET
-                        ask_cents_per_hour = %s, gpu_count_total = %s,
+                        gpu_count_total = %s,
                         gpu_count_available = %s, vram_gb = %s,
                         region = %s, province = %s,
                         available = true, updated_at = %s
                        WHERE offer_id = %s""",
                     (
-                        ask_cents_per_hour,
                         gpu_count_total,
                         gpu_count_total,
                         vram_gb,
@@ -99,9 +97,9 @@ class MarketplaceEngine:
                 conn.execute(
                     """INSERT INTO gpu_offers
                        (offer_id, provider_id, host_id, gpu_model, gpu_count_total,
-                        gpu_count_available, vram_gb, ask_cents_per_hour,
+                        gpu_count_available, vram_gb,
                         currency, region, province, available, created_at, updated_at)
-                       VALUES (%s, %s, %s, %s, %s, %s, %s, %s,
+                       VALUES (%s, %s, %s, %s, %s, %s, %s,
                                %s, %s, %s, true, %s, %s)""",
                     (
                         offer_id,
@@ -111,7 +109,6 @@ class MarketplaceEngine:
                         gpu_count_total,
                         gpu_count_total,
                         vram_gb,
-                        ask_cents_per_hour,
                         CURRENCY,
                         region,
                         province,
@@ -120,30 +117,22 @@ class MarketplaceEngine:
                     ),
                 )
 
-        log.info(
-            "GPU offer %s: %s x%d @ %d¢/hr from %s",
-            offer_id,
-            gpu_model,
-            gpu_count_total,
-            ask_cents_per_hour,
-            provider_id,
-        )
-        return {
-            "offer_id": offer_id,
-            "gpu_model": gpu_model,
-            "ask_cents_per_hour": ask_cents_per_hour,
-        }
+        log.info("GPU offer %s: %s x%d from %s", offer_id, gpu_model, gpu_count_total, provider_id)
+        return {"offer_id": offer_id, "gpu_model": gpu_model}
 
     def search_offers(
         self,
         gpu_model: str = "",
         min_vram_gb: float = 0,
-        max_price_cents: int = 0,
         region: str = "",
-        sort_by: str = "price",  # price, vram
+        sort_by: str = "gpu",  # gpu, vram
         limit: int = 50,
     ) -> list[dict]:
-        """Search available GPU offers with filters."""
+        """Search available GPU offers with filters.
+
+        Offers carry no price: a caller that shows or sorts by one reads the
+        GPU model's published rate (``rate_quote.listed_rate_lookup``).
+        """
         conditions = ["available = true", LIVE_OFFER_HOST_SQL]
         params = []
 
@@ -153,9 +142,6 @@ class MarketplaceEngine:
         if min_vram_gb > 0:
             conditions.append("vram_gb >= %s")
             params.append(min_vram_gb)
-        if max_price_cents > 0:
-            conditions.append("ask_cents_per_hour <= %s")
-            params.append(max_price_cents)
         if region:
             conditions.append("region = %s")
             params.append(region)
@@ -165,10 +151,10 @@ class MarketplaceEngine:
         # reliability_score is a deprecated column nothing maintains; host
         # evidence (host_evidence) is what a renter sorts by reputation on.
         order_map = {
-            "price": "ask_cents_per_hour ASC",
-            "vram": "vram_gb DESC",
+            "gpu": "gpu_model, vram_gb, offer_id",
+            "vram": "vram_gb DESC, offer_id",
         }
-        order = order_map.get(sort_by, "ask_cents_per_hour ASC")
+        order = order_map.get(sort_by, order_map["gpu"])
 
         params.append(limit)
 
@@ -255,7 +241,6 @@ class MarketplaceEngine:
                 return {"allocation_id": existing["allocation_id"], "already_allocated": True}
 
             allocation_id = f"alloc-{uuid.uuid4().hex[:12]}"
-            price_cents = offer["ask_cents_per_hour"]
 
             # `owner_id` comes from the job, in the same statement that writes
             # the row. Two reasons it is a subquery rather than a prior SELECT:
@@ -270,15 +255,14 @@ class MarketplaceEngine:
             conn.execute(
                 """INSERT INTO gpu_allocations
                    (allocation_id, offer_id, job_id, gpu_count,
-                    price_cents_per_hour, allocation_type, created_at, owner_id)
-                   VALUES (%s, %s, %s, %s, %s, %s, %s,
+                    allocation_type, created_at, owner_id)
+                   VALUES (%s, %s, %s, %s, %s, %s,
                            (SELECT owner_id FROM jobs WHERE job_id = %s))""",
                 (
                     allocation_id,
                     offer_id,
                     job_id,
                     gpu_count,
-                    price_cents,
                     allocation_type,
                     now,
                     job_id,
@@ -294,12 +278,11 @@ class MarketplaceEngine:
             )
 
         log.info(
-            "GPU allocated: %s job=%s offer=%s %dx @ %d¢/hr (%s)",
+            "GPU allocated: %s job=%s offer=%s %dx (%s)",
             allocation_id,
             job_id,
             offer_id,
             gpu_count,
-            price_cents,
             allocation_type,
         )
         return {
@@ -307,7 +290,6 @@ class MarketplaceEngine:
             "offer_id": offer_id,
             "job_id": job_id,
             "gpu_count": gpu_count,
-            "price_cents_per_hour": price_cents,
             "allocation_type": allocation_type,
         }
 
@@ -379,30 +361,12 @@ class MarketplaceEngine:
             (alloc["gpu_count"], now, alloc["offer_id"]),
         )
 
-    def get_effective_rate(self, customer_id: str, gpu_model: str) -> tuple[int, str]:
-        """Get the best rate for a customer.
-
-        Returns (price_cents_per_hour, pricing_type).
-        """
-        # Get base price
-        with self._conn() as conn:
-            offer = conn.execute(
-                cast(
-                    Any,
-                    f"""SELECT MIN(ask_cents_per_hour) as min_price
-                   FROM gpu_offers
-                   WHERE gpu_model ILIKE %s AND available = true AND {LIVE_OFFER_HOST_SQL}""",
-                ),
-                (f"%{gpu_model}%",),
-            ).fetchone()
-
-        base_cents = int(offer["min_price"]) if offer and offer["min_price"] else 20
-
-        return (base_cents, "on_demand")
-
     # ── Marketplace Stats ─────────────────────────────────────────────
 
     def get_marketplace_stats(self) -> dict:
+        """Live offer counts, and the cheapest and mean published rate across them."""
+        from rate_quote import listed_rate_lookup
+
         with self._conn() as conn:
             offers = conn.execute(
                 cast(
@@ -413,12 +377,17 @@ class MarketplaceEngine:
                     SUM(gpu_count_total) as total_gpus,
                     SUM(gpu_count_available) as available_gpus,
                     COUNT(DISTINCT gpu_model) as gpu_models,
-                    COUNT(DISTINCT provider_id) as providers,
-                    MIN(ask_cents_per_hour) as cheapest_cents,
-                    AVG(ask_cents_per_hour) as avg_cents
+                    COUNT(DISTINCT provider_id) as providers
                    FROM gpu_offers WHERE {LIVE_OFFER_HOST_SQL}""",
                 ),
             ).fetchone()
+            listed = conn.execute(
+                cast(
+                    Any,
+                    f"""SELECT gpu_model, vram_gb FROM gpu_offers
+                         WHERE available = true AND {LIVE_OFFER_HOST_SQL}""",
+                ),
+            ).fetchall()
 
             active_allocs = conn.execute(
                 """SELECT COUNT(*) as active,
@@ -426,6 +395,12 @@ class MarketplaceEngine:
                    FROM gpu_allocations WHERE released_at = 0""",
             ).fetchone()
 
+        rate = listed_rate_lookup()
+        rates = [
+            micros
+            for row in listed
+            if (micros := rate(str(row["gpu_model"] or ""), row["vram_gb"])) is not None
+        ]
         return {
             "total_offers": offers["total_offers"] or 0,
             "available_offers": offers["available_offers"] or 0,
@@ -433,8 +408,8 @@ class MarketplaceEngine:
             "available_gpus": int(offers["available_gpus"] or 0),
             "gpu_models": offers["gpu_models"] or 0,
             "providers": offers["providers"] or 0,
-            "cheapest_cad_per_hour": round((offers["cheapest_cents"] or 0) / 100, 2),
-            "avg_cad_per_hour": round((offers["avg_cents"] or 0) / 100, 2),
+            "cheapest_cad_per_hour": micros_to_cad(min(rates)) if rates else 0.0,
+            "avg_cad_per_hour": micros_to_cad(sum(rates) // len(rates)) if rates else 0.0,
             "active_allocations": active_allocs["active"] or 0,
             "gpus_in_use": int(active_allocs["gpus_allocated"] or 0),
             "currency": CURRENCY,

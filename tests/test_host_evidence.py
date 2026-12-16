@@ -252,9 +252,9 @@ def offers(fleet):
         for name in ("good", "weak"):
             conn.execute(
                 """INSERT INTO gpu_offers (offer_id, provider_id, host_id, gpu_model, vram_gb,
-                       gpu_count_total, gpu_count_available, ask_cents_per_hour, available,
+                       gpu_count_total, gpu_count_available, available,
                        verified_level, reliability_score, dlperf_score, created_at, updated_at)
-                   VALUES (%s, 'prov', %s, %s, 12, 1, 1, 35, TRUE, 'unverified', 0, 0, %s, %s)""",
+                   VALUES (%s, 'prov', %s, %s, 12, 1, 1, TRUE, 'unverified', 0, 0, %s, %s)""",
                 (f"off-{fleet[name]}", fleet[name], f"RTX 3060 {fleet['good']}", now, now),
             )
         conn.commit()

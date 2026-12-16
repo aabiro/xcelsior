@@ -1550,7 +1550,7 @@
           "GPU"
         ],
         "summary": "GPU Available",
-        "description": "Free GPUs plus admitted inventory and online/allocated capacity counts.\n\nUse the same device/allocation snapshot as placement. Provider offers are\npricing metadata; they never create devices or override host geography.",
+        "description": "Free GPUs plus admitted inventory and online/allocated capacity counts.\n\nUse the same device/allocation snapshot as placement. Each row's price is\nits GPU model's published rate, the same on any host.",
         "operationId": "api_gpu_available_api_v2_gpu_available_get",
         "parameters": [
           {

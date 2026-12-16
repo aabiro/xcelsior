@@ -952,10 +952,6 @@ def _sync_marketplace(
             )
         ),
     )
-    ask_cents = max(
-        1,
-        int(round(_safe_number(payload.get("cost_per_hour"), maximum=1000) * 100)),
-    )
     gpu_count = max(1, min(int(payload.get("gpu_count") or 1), 64))
     if not gpu_model or vram_gb <= 0:
         raise AdmissionPreconditionFailed(
@@ -985,7 +981,6 @@ def _sync_marketplace(
                    gpu_count_total = %s,
                    gpu_count_available = %s,
                    vram_gb = %s,
-                   ask_cents_per_hour = %s,
                    region = %s,
                    province = %s,
                    available = TRUE,
@@ -997,7 +992,6 @@ def _sync_marketplace(
                 gpu_count,
                 gpu_count,
                 vram_gb,
-                ask_cents,
                 region,
                 province,
                 now_epoch,
@@ -1011,11 +1005,11 @@ def _sync_marketplace(
             INSERT INTO gpu_offers (
                 offer_id, provider_id, host_id, gpu_model,
                 gpu_count_total, gpu_count_available, vram_gb,
-                ask_cents_per_hour, currency, region, province, available,
+                currency, region, province, available,
                 created_at, updated_at
             )
             VALUES (
-                %s, %s, %s, %s, %s, %s, %s, %s,
+                %s, %s, %s, %s, %s, %s, %s,
                 %s, %s, %s, TRUE, %s, %s
             )
             """,
@@ -1027,7 +1021,6 @@ def _sync_marketplace(
                 gpu_count,
                 gpu_count,
                 vram_gb,
-                ask_cents,
                 CURRENCY,
                 region,
                 province,

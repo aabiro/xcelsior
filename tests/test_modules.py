@@ -41,11 +41,11 @@ class TestMarketplaceUpsert:
             host_id="host-1",
             gpu_model="RTX 4090",
             vram_gb=24,
-            ask_cents_per_hour=100,
         )
         assert result["gpu_model"] == "RTX 4090"
-        assert result["ask_cents_per_hour"] == 100
         assert "offer_id" in result
+        # An offer names no price: a launch on it bills the published rate.
+        assert set(result) == {"offer_id", "gpu_model"}
 
 
 class TestMarketplaceSearch:
@@ -61,7 +61,7 @@ class TestMarketplaceSearch:
         mock_cursor = MagicMock()
         mock_cursor.execute.return_value = mock_cursor
         mock_cursor.fetchall.return_value = [
-            {"offer_id": "o1", "gpu_model": "A100", "ask_cents_per_hour": 200},
+            {"offer_id": "o1", "gpu_model": "A100"},
         ]
         mock_cm = MagicMock()
         mock_cm.__enter__ = MagicMock(return_value=mock_cursor)

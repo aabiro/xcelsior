@@ -54,18 +54,10 @@ def fleet():
             offer_id = f"offer-{name}-{tag}"
             conn.execute(
                 """INSERT INTO gpu_offers (offer_id, provider_id, host_id, gpu_model, vram_gb,
-                       gpu_count_total, gpu_count_available, ask_cents_per_hour, available,
+                       gpu_count_total, gpu_count_available, available,
                        created_at, updated_at)
-                   VALUES (%s, %s, %s, %s, 12, 1, 1, %s, TRUE, %s, %s)""",
-                (
-                    offer_id,
-                    f"prov-{tag}",
-                    host_id,
-                    model,
-                    35 if name == "live" else 20,
-                    now,
-                    now,
-                ),
+                   VALUES (%s, %s, %s, %s, 12, 1, 1, TRUE, %s, %s)""",
+                (offer_id, f"prov-{tag}", host_id, model, now, now),
             )
             offers[name] = offer_id
         conn.commit()
@@ -89,15 +81,8 @@ def test_a_stale_offer_cannot_be_fetched_or_allocated(fleet):
     assert me.get_offer(fleet["offers"]["live"])["offer_id"] == fleet["offers"]["live"]
 
 
-def test_stale_offers_set_no_price(fleet):
-    """The stale offers ask 20 cents against the live host's 35: they must not be the price."""
-    me = MarketplaceEngine()
-    cents, _ = me.get_effective_rate(f"cust-{uuid.uuid4().hex[:6]}", fleet["model"])
-    assert cents == 35
-
-
 def test_the_predicate_is_one_constant_every_reader_uses():
-    """Search, fetch, allocation, prices, stats and serverless all read it."""
+    """Search, fetch, allocation, stats and inference capacity all read it."""
     from pathlib import Path
 
     root = Path(__file__).resolve().parents[1]

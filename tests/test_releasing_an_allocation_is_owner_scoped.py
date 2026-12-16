@@ -69,15 +69,15 @@ def allocation():
         insert_host_row(conn, f"host-{tag}", status="active", registered_at=now, payload="{}")
         conn.execute(
             "INSERT INTO gpu_offers (offer_id, provider_id, host_id, gpu_model, vram_gb, "
-            "gpu_count_total, gpu_count_available, ask_cents_per_hour, available, "
+            "gpu_count_total, gpu_count_available, available, "
             "created_at, updated_at) "
-            "VALUES (%s, %s, %s, 'RTX 4090', 24, 4, 2, 100, false, %s, %s)",
+            "VALUES (%s, %s, %s, 'RTX 4090', 24, 4, 2, false, %s, %s)",
             (offer_id, f"prov-{tag}", f"host-{tag}", now, now),
         )
         conn.execute(
             "INSERT INTO gpu_allocations (allocation_id, offer_id, job_id, gpu_count, "
-            "price_cents_per_hour, allocation_type, created_at, released_at, owner_id) "
-            "VALUES (%s, %s, %s, 2, 100, 'on_demand', %s, 0, %s)",
+            "allocation_type, created_at, released_at, owner_id) "
+            "VALUES (%s, %s, %s, 2, 'on_demand', %s, 0, %s)",
             (allocation_id, offer_id, f"job-{tag}", now, owner),
         )
         conn.commit()

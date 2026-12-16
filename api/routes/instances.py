@@ -608,9 +608,8 @@ def _wallet_preflight(
 
     hold_amount = be.estimate_launch_hold_cad(
         pricing_mode=pricing_mode,
-        gpu_model=gpu_model,
+        gpu_model=gpu_model or (host or {}).get("gpu_model") or None,
         num_gpus=num_gpus,
-        host=host,
         price_id=price_id,
     )
     hold_expires_in = 3600
@@ -685,7 +684,6 @@ def _direct_launch_spend_cap(j: "JobIn", *, host: dict | None, quote: dict) -> i
             pricing_mode=j.pricing_mode,
             gpu_model=j.gpu_model or (host.get("gpu_model") if host else None),
             num_gpus=j.num_gpus,
-            host=host,
             price_id=quote["stripe_price_id"],
         )
     )
@@ -1341,9 +1339,10 @@ def _enrich_instance(
     j.setdefault("pricing_mode", j.get("pricing_mode") or "on_demand")
 
     # Estimated hourly rate (for pricing card even before billing starts). Only
-    # from a real source: the tier quote or the host's own rate. With neither,
-    # the billing resolver would fall back to a fixed $0.20/hr that nobody
-    # quoted, so the rate is left unknown instead.
+    # from a real source: the launch's rate quote, or the published rate of its
+    # host's GPU model (``describe_host``). With neither, the billing resolver
+    # would fall back to a fixed $0.20/hr that nobody quoted, so the rate is
+    # left unknown instead.
     try:
         from billing import resolve_compute_rate_cad
 

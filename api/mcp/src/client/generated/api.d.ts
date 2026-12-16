@@ -2233,11 +2233,6 @@ export interface components {
              */
             vram_gb: number;
             /**
-             * Ask Cents Per Hour
-             * @default 20
-             */
-            ask_cents_per_hour: number;
-            /**
              * Region
              * @default
              */
@@ -2277,11 +2272,6 @@ export interface components {
             total_vram_gb: number;
             /** Free Vram Gb */
             free_vram_gb: number;
-            /**
-             * Cost Per Hour
-             * @default 0
-             */
-            cost_per_hour: number;
             /**
              * Country
              * @default
@@ -3178,11 +3168,6 @@ export interface components {
             /** Vram Gb */
             vram_gb: number;
             /**
-             * Cost Per Hour
-             * @default 0.2
-             */
-            cost_per_hour: number;
-            /**
              * Country
              * @default CA
              */
@@ -3489,8 +3474,6 @@ export interface components {
             gpu_model: string;
             /** Vram Gb */
             vram_gb: number;
-            /** Cost Per Hour */
-            cost_per_hour?: number | null;
             /** Country */
             country: string;
             /**

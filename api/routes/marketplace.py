@@ -203,7 +203,6 @@ def _live_priced_listings(listings: list[dict]) -> list[dict]:
                 **listing,
                 "rate_micros_per_hour": micros,
                 "price_per_hour_cad": micros_to_cad(micros) if micros is not None else None,
-                "price_source": "standard_tier",
             }
         )
     from control_plane.physical_inventory import attach_placeable_vram
@@ -232,13 +231,16 @@ class GPUOfferCreate(WholeGPURequest):
     gpu_model: str = Field(min_length=1, max_length=64)
     gpu_count_total: int = Field(default=1, ge=1, le=64)
     vram_gb: float = Field(default=0, ge=0, le=1024)
-    ask_cents_per_hour: int = Field(default=20, ge=1, le=1_000_000)
     region: str = Field(default="", max_length=32)
 
 
 @router.post("/api/v2/marketplace/offers", tags=["Marketplace v2"])
 def api_marketplace_create_offer(body: GPUOfferCreate, request: Request):
-    """Create or update a GPU offer on the marketplace."""
+    """Offer a host's GPUs on the marketplace.
+
+    An offer names no price: a launch on it is billed its GPU model's
+    published rate, the same on any host, and the host keeps 80% of it.
+    """
     user = _get_current_user(request)
     if not user:
         raise HTTPException(401, "Not authenticated")
@@ -253,7 +255,6 @@ def api_marketplace_create_offer(body: GPUOfferCreate, request: Request):
         gpu_model=body.gpu_model,
         gpu_count_total=body.gpu_count_total,
         vram_gb=body.vram_gb,
-        ask_cents_per_hour=body.ask_cents_per_hour,
         region=body.region,
     )
     return {"ok": True, "offer": offer}
@@ -311,7 +312,6 @@ def api_marketplace_search_v2(body: MarketplaceSearchParams):
     if body.min_vram_gb > 0:
         offers = [o for o in offers if (o.get("placeable_vram_gb") or 0) >= body.min_vram_gb]
     if body.max_price_cents > 0:
-        # Against the price a renter pays, not the host's ask.
         ceiling = body.max_price_cents * 10_000
         offers = [
             o
@@ -359,11 +359,11 @@ def api_host_evidence(host_id: str, request: Request):
 
 
 def _with_listed_price(offers: list[dict]) -> None:
-    """Every offer carries the price a renter pays, from the one catalog source.
+    """Every offer carries the price a launch on it is billed: its GPU's published rate.
 
-    ``ask_cents_per_hour`` is the host's own ask. It is not what a launch is
-    billed: that comes from the GPU's published rate (``listed_rate_micros``),
-    so it is the number shown as ``price_per_hour_cad``.
+    ``rate_micros_per_hour`` is that rate in micros and ``price_per_hour_cad``
+    the same rate in dollars, from the one catalog source
+    (``listed_rate_micros``).
     """
     from money import micros_to_cad
     from rate_quote import listed_rate_lookup
@@ -373,7 +373,6 @@ def _with_listed_price(offers: list[dict]) -> None:
         micros = rate(str(offer.get("gpu_model") or ""), offer.get("vram_gb"))
         offer["rate_micros_per_hour"] = micros
         offer["price_per_hour_cad"] = micros_to_cad(micros) if micros is not None else None
-        offer["price_source"] = "standard_tier"
 
 
 @router.get("/api/v2/marketplace/stats", tags=["Marketplace v2"])

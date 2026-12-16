@@ -4210,7 +4210,7 @@ export interface Host {
   gpu_model: string;
   vram_gb: number;
   status: string;
-  /** The renter rate (same as renter_rate_per_hour when the GPU is priced). */
+  /** The published rate of this host's GPU model, the same on any host (renter_rate_per_hour). Absent when the model is unpriced. */
   cost_per_hour: number;
   price_per_hour?: number;
   /** What a renter is billed per GPU-hour on this host; null when the model is unpriced. */
@@ -4636,12 +4636,9 @@ export interface GPUOffer {
   vram_gb: number;
   /** The most VRAM one job can be granted: less than vram_gb when the host shares the card with its own work. */
   placeable_vram_gb?: number;
-  /** The host's own ask. Not what a launch is billed: see price_per_hour_cad. */
-  ask_cents_per_hour: number;
-  /** The Standard tier price a launch is billed; null when the model is unpriced. */
+  /** What a launch on this offer is billed: its GPU model's published rate, the same on any host. Null when the model is unpriced. */
   rate_micros_per_hour: number | null;
   price_per_hour_cad: number | null;
-  price_source: "standard_tier";
   region: string;
   available: boolean;
   evidence: HostEvidenceBadge;

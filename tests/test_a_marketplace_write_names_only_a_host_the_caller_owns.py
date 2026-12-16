@@ -77,7 +77,6 @@ def hosts():
         "gpu_model": "RTX 4090",
         "gpu_count_total": 1,
         "vram_gb": 24,
-        "ask_cents_per_hour": 40,
     }
     yield {
         "owner": owner,

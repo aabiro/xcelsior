@@ -60,9 +60,8 @@ def _hourly_burn_cad(spec: dict[str, Any], host: dict[str, Any] | None) -> float
 
     return get_billing_engine().estimate_launch_hold_cad(
         pricing_mode=str(spec.get("pricing_mode") or "on_demand"),
-        gpu_model=str(spec.get("gpu_model") or "") or None,
+        gpu_model=str(spec.get("gpu_model") or (host or {}).get("gpu_model") or "") or None,
         num_gpus=int(spec.get("num_gpus") or 1),
-        host=host,
         price_id=spec.get("price_id") or None,
     )
 

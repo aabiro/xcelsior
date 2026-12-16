@@ -1267,7 +1267,6 @@ class TestMarketplaceEndpoints:
                 "gpu_model": "RTX 4090",
                 "gpu_count_total": 1,
                 "vram_gb": 24,
-                "ask_cents_per_hour": 30,
             },
             headers={"Authorization": f"Bearer {token}"},
         )
@@ -1297,7 +1296,6 @@ class TestMarketplaceEndpoints:
                 "gpu_model": "RTX 4090",
                 "gpu_count_total": 1,
                 "vram_gb": 24,
-                "ask_cents_per_hour": 30,
             },
             headers={"Authorization": f"Bearer {token}"},
         )
@@ -2768,7 +2766,6 @@ class TestGpuAvailability:
             host_id="gate-unverified",
             gpu_model="RTX 3060",
             vram_gb=12,
-            ask_cents_per_hour=12,
             gpu_count_total=1,
             region="ca-on",
         )
@@ -2822,7 +2819,6 @@ class TestGpuAvailability:
             host_id="region-drift",
             gpu_model="RTX 3060",
             vram_gb=12,
-            ask_cents_per_hour=12,
             gpu_count_total=9,
             region="ca-east",
         )
@@ -2887,7 +2883,6 @@ class TestGpuAvailability:
                 host_id=host_id,
                 gpu_model=model,
                 vram_gb=vram,
-                ask_cents_per_hour=12,
                 gpu_count_total=1,
                 region="ca-on",
             )

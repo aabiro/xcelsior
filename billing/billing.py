@@ -135,8 +135,8 @@ def resolve_job_pricing_mode(job: dict) -> str:
 def resolve_compute_rate_cad(job: dict, host: dict | None = None) -> tuple[float, str]:
     """Effective CAD/hr for billing and the pricing_mode label.
 
-    A priced service tier bills at its Stripe snapshot; otherwise the host's
-    ``cost_per_hour``.
+    A launch bills its rate quote (its GPU's published rate times its GPU
+    count). Without one, the rate frozen into the attempt's billing snapshot.
     """
     pricing_mode = resolve_job_pricing_mode(job)
     if job.get("service_tier_quote"):
@@ -1496,10 +1496,9 @@ class BillingEngine:
         pricing_mode: str = "on_demand",
         gpu_model: str | None = None,
         num_gpus: int = 1,
-        host: dict | None = None,
         price_id: str | None = None,
     ) -> float:
-        """CAD amount to reserve for one launch (≈ one hour of compute)."""
+        """CAD amount to reserve for one launch: one hour at its GPU's published rate."""
         n = max(1, int(num_gpus or 1))
         mode = (pricing_mode or "on_demand").strip().lower()
         if gpu_model:
@@ -1508,9 +1507,7 @@ class BillingEngine:
             return quote_rate(gpu_model, mode, num_gpus=n, price_id=price_id)["total_per_hour_cad"]
         if price_id:
             raise ValueError("A quoted rate requires a GPU model")
-        # On-demand: prefer host rate, else a conservative default per GPU.
-        if host and host.get("cost_per_hour") is not None:
-            return round_to_micro(max(0.01, float(host["cost_per_hour"]) * n))
+        # No GPU model to price: a conservative default per GPU.
         return round_to_micro(max(0.01, 0.20 * n))
 
     def create_wallet_hold(

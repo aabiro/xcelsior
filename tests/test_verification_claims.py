@@ -324,8 +324,8 @@ def test_the_listing_is_read_from_the_hosts_row_and_available_offers():
         for offer_id, available in ((f"offer-{host_id}-a", True), (f"offer-{host_id}-b", False)):
             conn.execute(
                 """INSERT INTO gpu_offers (offer_id, provider_id, host_id, gpu_model, vram_gb,
-                       ask_cents_per_hour, available, created_at, updated_at)
-                   VALUES (%s, 'p', %s, 'RTX 3060', 12, 35, %s, %s, %s)""",
+                       available, created_at, updated_at)
+                   VALUES (%s, 'p', %s, 'RTX 3060', 12, %s, %s, %s)""",
                 (offer_id, host_id, available, now, now),
             )
     try:

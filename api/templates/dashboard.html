@@ -539,7 +539,6 @@
     <div id="mkt-stats-summary" style="display:none;font-size:11px;color:#888;padding:4px 8px;margin-bottom:4px;background:#111;border-radius:3px">
       <span>Listings: <strong id="mkt-s-total">0</strong></span> ·
       <span>Active: <strong id="mkt-s-active">0</strong></span> ·
-      <span>Avg $/hr: <strong id="mkt-s-avgprice">-</strong></span> ·
       <span>Total VRAM: <strong id="mkt-s-vram">-</strong> GB</span>
     </div>
     <div class="filter-bar" style="margin-bottom:6px;padding:0 8px">
@@ -562,7 +561,7 @@
   <div class="card">
     <h2>Autoscale Pool</h2>
     <table>
-      <thead><tr><th>Host</th><th>GPU</th><th>VRAM</th><th>$/hr</th><th>Country</th><th>Status</th></tr></thead>
+      <thead><tr><th>Host</th><th>GPU</th><th>VRAM</th><th>Country</th><th>Status</th></tr></thead>
       <tbody id="pool-table"></tbody>
     </table>
   </div>
@@ -1536,7 +1535,6 @@
         </div>
         <div class="form-group"><label class="required">Total VRAM (GB)</label><input id="ah-vram" type="number" value="24" min="1"><div class="hint">Auto-filled from GPU selection</div></div>
       </div>
-      <div class="form-group"><label class="required">Cost per Hour (CAD $)</label><input id="ah-cost" type="number" value="0.45" step="0.01" min="0" style="max-width:160px"><div class="hint">Market rate shown after registration</div></div>
     </div>
 
     <div class="form-section">
@@ -1871,7 +1869,7 @@ async function fetchPool() {
   const d = await r.json();
   document.getElementById('stat-pool').textContent = d.pool.length;
   document.getElementById('pool-table').innerHTML = d.pool.map(p =>
-    `<tr><td>${p.host_id}</td><td>${p.gpu_model}</td><td>${p.vram_gb}GB</td><td>$${p.cost_per_hour}</td><td>${p.country || '—'}</td><td>${p.provisioned ? s('active') : s('queued')}</td></tr>`
+    `<tr><td>${p.host_id}</td><td>${p.gpu_model}</td><td>${p.vram_gb}GB</td><td>${p.country || '—'}</td><td>${p.provisioned ? s('active') : s('queued')}</td></tr>`
   ).join('');
 }
 
@@ -2263,7 +2261,6 @@ async function submitHost() {
     gpu_model: document.getElementById('ah-gpu').value,
     total_vram_gb: parseInt(document.getElementById('ah-vram').value) || 24,
     free_vram_gb: parseInt(document.getElementById('ah-vram').value) || 24,
-    cost_per_hour: parseFloat(document.getElementById('ah-cost').value) || 0.45,
     country: document.getElementById('ah-country').value || 'CA',
     province: document.getElementById('ah-province').value || '',
   };
@@ -3892,7 +3889,6 @@ async function fetchMarketplaceStats() {
       el.style.display = '';
       document.getElementById('mkt-s-total').textContent = stats.total_listings || 0;
       document.getElementById('mkt-s-active').textContent = stats.active_listings || 0;
-      document.getElementById('mkt-s-avgprice').textContent = stats.avg_price_per_hour ? '$' + stats.avg_price_per_hour.toFixed(2) : '—';
       document.getElementById('mkt-s-vram').textContent = stats.total_vram_gb ? stats.total_vram_gb.toFixed(0) : '—';
     }
     const badge = document.getElementById('mkt-stats-badge');
