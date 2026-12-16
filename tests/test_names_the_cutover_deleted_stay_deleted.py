@@ -151,6 +151,18 @@ DELETED: dict[str, tuple[str, ...]] = {
         "op_gpu_tenants",
         "gpu_tenants",
     ),
+    "host ask and reserved pricing mode": (
+        "JOB_PRICING_MODES",
+        "allowed=LAUNCH_PRICING_MODES",
+        "rig.price_per_hour",
+        '"price_per_hour": price_per_hour',
+        "listing['price_per_hour']",
+        "l['price_per_hour']",
+        'l.get("price_per_hour")',
+        'o.get("price_per_hour", 0)',
+        "listing.price_per_hour ??",
+        '"--price",',
+    ),
 }
 
 
