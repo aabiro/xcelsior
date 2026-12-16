@@ -4,12 +4,8 @@ Stripe's "xcelsior-connect-thin" event destination posts V2 account events
 (requirements and capability changes on connected accounts) to
 `/api/connect/webhooks`. This module verifies and records them in the log.
 
-It used to be a "Sample Integration": a storefront of platform products, a
-destination-charge checkout, account create/list/onboarding routes and three
-HTML pages. Nothing called any of it (not the dashboard, the MCP server, the
-SDK or the public docs); provider payouts onboard through
-`billing/stripe_connect.py`. The sample was deleted; the webhook stays because
-the live Stripe destination points at it.
+Provider payouts onboard through `billing/stripe_connect.py`; this module
+only receives the live destination's events.
 """
 
 import logging
