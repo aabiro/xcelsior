@@ -96,6 +96,14 @@ def test_a_launch_is_priced_on_demand_and_nothing_else():
         require_job_pricing_mode("reserved", allowed=LAUNCH_PRICING_MODES)
 
 
+def test_the_modes_the_price_list_and_the_assistant_quote_are_the_modes_a_launch_may_name():
+    import ai_assistant
+    import pricing_reference
+
+    assert pricing_reference.PRICING_MODES is LAUNCH_PRICING_MODES
+    assert ai_assistant.LAUNCH_PRICING_MODES is LAUNCH_PRICING_MODES
+
+
 @pytest.mark.parametrize("mode", ["spot", "preemptible", "interruptible"])
 def test_a_launch_naming_any_other_pricing_mode_is_refused_with_what_xcelsior_offers(mode):
     with pytest.raises(ValueError) as refused:

@@ -69,6 +69,7 @@ from ai_assistant_config import (
     sign_confirmation_id,
     verify_confirmation_token,
 )
+from control_plane.contracts import LAUNCH_PRICING_MODES
 from money import CURRENCY, round_to_micro
 from release_facts import host_keep_pct, take_rate_pct
 
@@ -1145,9 +1146,7 @@ def _tool_search_marketplace(args: dict, _user: dict) -> dict:
     }
 
 
-# What a customer can buy today: on-demand at the published rate. Xcelsior sets
-# one rate per GPU model; there is no spot, and the assistant quotes nothing else.
-_SOLD_PRICING_MODES = ("on_demand",)
+# The fields of a published rate the assistant shows: the GPU variant and its rate.
 _SOLD_RATE_FIELDS = ("vram_gb", "form_factor", "high_frequency", "base_rate_cad")
 
 
@@ -1388,7 +1387,7 @@ def _tool_estimate_cost(args: dict, _user: dict) -> dict:
     gpu_count = int(gpu_count)
 
     estimates = {}
-    for mode in _SOLD_PRICING_MODES:
+    for mode in LAUNCH_PRICING_MODES:
         try:
             estimates[mode] = estimate_job_cost(
                 gpu_model, hours, pricing_mode=mode, num_gpus=gpu_count

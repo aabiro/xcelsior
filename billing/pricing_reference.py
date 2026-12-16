@@ -19,11 +19,13 @@ import logging
 import re
 from typing import Any
 
+from control_plane.contracts import LAUNCH_PRICING_MODES
 from money import CURRENCY, micros_to_cad
 
 log = logging.getLogger("xcelsior.pricing_reference")
 
-PRICING_MODES = ("on_demand",)
+#: The modes the reference prices are the modes a launch may name.
+PRICING_MODES = LAUNCH_PRICING_MODES
 
 _VRAM_RE = re.compile(r"\b(\d{1,3})\s*GB\b", re.IGNORECASE)
 _FORM_FACTOR_RE = re.compile(r"\b(SXM\d?|PCIe|OAM)\b", re.IGNORECASE)
