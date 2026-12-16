@@ -96,12 +96,6 @@
   .chart-col .chart-label { position: absolute; bottom: -18px; left: 50%; transform: translateX(-50%); font-size: 8px; color: #555; white-space: nowrap; }
   .chart-col .chart-val { position: absolute; top: -16px; left: 50%; transform: translateX(-50%); font-size: 9px; color: #aaa; white-space: nowrap; }
   /* Pricing cards */
-  .pricing-card { background: #111; border: 1px solid #333; border-radius: 8px; padding: 16px; text-align: center; transition: border-color 0.2s; }
-  .pricing-card:hover { border-color: #ff3333; }
-  .pricing-card h3 { color: #ff3333; margin: 0 0 4px; font-size: 15px; }
-  .pricing-card .discount { font-size: 28px; font-weight: bold; color: #4caf50; margin: 8px 0; }
-  .pricing-card .period { font-size: 12px; color: #888; margin-bottom: 8px; }
-  .pricing-card .detail { font-size: 11px; color: #666; }
   /* Admin panel */
   .admin-toggle { display: flex; align-items: center; gap: 10px; padding: 8px; border-bottom: 1px solid #1a1a1a; }
   .admin-toggle label { font-size: 12px; color: #aaa; flex: 1; }
@@ -324,16 +318,11 @@
     .btn-row { flex-direction: column; }
     .btn { width: 100%; text-align: center; }
     .tab-btn { font-size: 10px; padding: 5px 8px; }
-    #cost-comparison-chart { min-height: 120px !important; }
-    #cost-comparison-chart > div { font-size: 9px; }
   }
   /* Viewport-aware charts */
   @media (max-width: 768px) {
     .chart-bar { height: 80px; }
     .spot-chart { height: 40px; }
-    #cost-comparison-chart { min-height: 120px; }
-    #reserved-plans { grid-template-columns: 1fr !important; }
-    #active-commitments { grid-template-columns: 1fr !important; }
   }
   @media (min-width: 1400px) {
     .chart-bar { height: 160px; }
@@ -416,10 +405,6 @@
   .rank-guide { font-size: 12px; color: #aaa; line-height: 1.6; }
   .rank-guide .step { display: flex; gap: 8px; padding: 4px 0; }
   .rank-guide .step-icon { font-size: 16px; width: 22px; text-align: center; flex-shrink: 0; }
-  /* Active commitments */
-  .commitment-card { background: #0a1a0a; border: 1px solid #1a3a1a; border-radius: 6px; padding: 10px; font-size: 12px; text-align: center; }
-  .commitment-card .plan-name { color: #4caf50; font-weight: bold; font-size: 14px; }
-  .commitment-card .plan-detail { color: #888; margin-top: 4px; }
 </style>
 </head>
 <body>
@@ -762,7 +747,7 @@
   <div class="card full">
     <h2>GPU Reference Pricing (CAD)</h2>
     <table>
-      <thead><tr><th>GPU</th><th>Base $/hr</th><th>Subsidized</th><th>Premium</th><th>Min</th><th>Max</th></tr></thead>
+      <thead><tr><th>GPU</th><th>Base $/hr</th><th>Subsidized</th><th>Min</th><th>Max</th></tr></thead>
       <tbody id="pricing-table"></tbody>
     </table>
   </div>
@@ -776,51 +761,6 @@
       <label style="font-size:12px"><input type="checkbox" id="est-spot"> Spot</label>
       <button class="btn" onclick="estimateCost()" style="margin-left:8px">Estimate</button>
       <div id="est-result" style="margin-top:8px;font-size:13px;color:#aaa;"></div>
-    </div>
-  </div>
-  <div class="card">
-    <h2>Cost Comparison: On-Demand vs Reserved</h2>
-    <div style="padding:8px">
-      <div id="cost-comparison-chart" style="display:flex;gap:12px;align-items:flex-end;min-height:180px;padding:12px 0">
-      </div>
-      <div style="display:flex;gap:16px;margin-top:8px;font-size:11px">
-        <span><span style="display:inline-block;width:10px;height:10px;background:#ff3333;border-radius:2px;margin-right:4px"></span>On-Demand</span>
-        <span><span style="display:inline-block;width:10px;height:10px;background:#4caf50;border-radius:2px;margin-right:4px"></span>Spot</span>
-        <span><span style="display:inline-block;width:10px;height:10px;background:#2196f3;border-radius:2px;margin-right:4px"></span>1-Month Reserved</span>
-        <span><span style="display:inline-block;width:10px;height:10px;background:#9c27b0;border-radius:2px;margin-right:4px"></span>Annual Reserved</span>
-      </div>
-    </div>
-  </div>
-  <div class="card">
-    <h2>Reserved Pricing Plans</h2>
-    <div id="reserved-plans" style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;padding:8px">
-      <div class="pricing-card">
-        <h3>1 Month</h3>
-        <div class="discount">20% off</div>
-        <div class="period">Monthly commitment</div>
-        <div class="detail">Min 4 hrs/day usage</div>
-        <button class="btn" onclick="reservePlan('1_month')" style="margin-top:8px;width:100%">Subscribe</button>
-      </div>
-      <div class="pricing-card" style="border-color:#ff3333">
-        <h3>3 Months</h3>
-        <div class="discount">30% off</div>
-        <div class="period">Quarterly commitment</div>
-        <div class="detail">Min 4 hrs/day usage</div>
-        <button class="btn" onclick="reservePlan('3_month')" style="margin-top:8px;width:100%">Subscribe</button>
-      </div>
-      <div class="pricing-card">
-        <h3>1 Year</h3>
-        <div class="discount">45% off</div>
-        <div class="period">Annual commitment</div>
-        <div class="detail">No minimum usage</div>
-        <button class="btn" onclick="reservePlan('1_year')" style="margin-top:8px;width:100%">Subscribe</button>
-      </div>
-    </div>
-    <div style="margin-top:12px;padding-top:12px;border-top:1px solid #222">
-      <h3 style="font-size:12px;color:#888;margin-bottom:8px">Active Commitments</h3>
-      <div id="active-commitments" style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px">
-        <div style="color:#555;font-size:12px;grid-column:1/-1;text-align:center" id="no-commitments">No active reserved commitments</div>
-      </div>
     </div>
   </div>
   <div class="card full">
@@ -1757,23 +1697,15 @@
 
     <div class="form-section-title">Job Details</div>
     <div class="form-row">
-      <div class="form-group"><label class="required">Job Name</label><input id="sj-name" placeholder="my-training-run" oninput="updateCostEstimate()"><div class="hint">Descriptive name for tracking</div></div>
-      <div class="form-group"><label class="required">VRAM Needed (GB)</label><input id="sj-vram" type="number" value="8" min="1" oninput="updateCostEstimate()"><div class="hint">Minimum GPU memory required</div></div>
+      <div class="form-group"><label class="required">Job Name</label><input id="sj-name" placeholder="my-training-run"><div class="hint">Descriptive name for tracking</div></div>
+      <div class="form-group"><label class="required">VRAM Needed (GB)</label><input id="sj-vram" type="number" value="8" min="1"><div class="hint">Minimum GPU memory required</div></div>
     </div>
 
     <div class="form-section">
-      <div class="form-section-title">Tier Selection</div>
+      <div class="form-section-title">Hardware</div>
       <div class="form-row">
-        <div class="form-group"><label>Priority Tier</label>
-          <select id="sj-tier" onchange="updateCostEstimate()">
-            <option value="free">Free — Best-effort, no SLA</option>
-            <option value="standard" selected>Standard — $0.10/hr base</option>
-            <option value="premium">Premium — Priority queue, 99.5% SLA</option>
-            <option value="urgent">Urgent — Immediate dispatch, 99.9% SLA</option>
-          </select>
-        </div>
         <div class="form-group"><label>Trust Tier</label>
-          <select id="sj-trust" onchange="updateCostEstimate()">
+          <select id="sj-trust">
             <option value="community" selected>Community — Any host</option>
                                     <option value="regulated">Regulated — Compliance-verified</option>
           </select>
@@ -1790,7 +1722,7 @@
       <div class="form-section-title">GPU & Pricing</div>
       <div class="form-row">
         <div class="form-group"><label>GPU Count</label>
-          <select id="sj-gpu-count" onchange="updateCostEstimate()">
+          <select id="sj-gpu-count">
             <option value="1" selected>1 GPU</option>
             <option value="2">2 GPUs</option>
             <option value="4">4 GPUs</option>
@@ -1799,7 +1731,7 @@
           <div class="hint">Multi-GPU for distributed training</div>
         </div>
         <div class="form-group"><label>Pricing Mode</label>
-          <select id="sj-pricing-mode" onchange="updateCostEstimate()">
+          <select id="sj-pricing-mode">
             <option value="on-demand" selected>💰 On-Demand — Fixed rate</option>
             <option value="spot">⚡ Spot — Up to 70% cheaper, may be preempted</option>
           </select>
@@ -1823,10 +1755,10 @@
     </div>
 
     <div class="estimate-box" id="sj-estimate">
-      <div class="est-label">Estimated Cost</div>
-      <div class="est-value" id="sj-est-value">~$0.10/hr</div>
+      <div class="est-label">Cost</div>
+      <div class="est-value">The GPU's published rate</div>
       <div id="sj-est-comparison" style="display:none;font-size:10px;color:#ff9800;margin-top:4px"></div>
-      <div style="font-size:10px;color:#555">Based on tier + current market rates. Actual cost may vary.</div>
+      <div style="font-size:10px;color:#555">You pay the published rate of the GPU the job runs on, by the second, for each GPU.</div>
     </div>
 
     <div style="text-align:center;margin-top:18px">
@@ -2112,10 +2044,10 @@ async function fetchPricing() {
     const d = await r.json();
     const rates = d.rates || d;
     document.getElementById('pricing-table').innerHTML = Object.entries(rates).map(([gpu, p]) =>
-      `<tr><td>${gpu}</td><td>$${p.base_cad_per_hour?.toFixed(2) || '—'}</td><td>$${p.subsidized?.toFixed(2) || '—'}</td><td>$${p.premium?.toFixed(2) || '—'}</td><td>$${p.min?.toFixed(2) || '—'}</td><td>$${p.max?.toFixed(2) || '—'}</td></tr>`
-    ).join('') || '<tr><td colspan="6" style="color:#555">No pricing data</td></tr>';
+      `<tr><td>${gpu}</td><td>$${p.base_cad_per_hour?.toFixed(2) || '—'}</td><td>$${p.subsidized?.toFixed(2) || '—'}</td><td>$${p.min?.toFixed(2) || '—'}</td><td>$${p.max?.toFixed(2) || '—'}</td></tr>`
+    ).join('') || '<tr><td colspan="5" style="color:#555">No pricing data</td></tr>';
   } catch(e) {
-    document.getElementById('pricing-table').innerHTML = '<tr><td colspan="6" style="color:#555">Pricing unavailable</td></tr>';
+    document.getElementById('pricing-table').innerHTML = '<tr><td colspan="5" style="color:#555">Pricing unavailable</td></tr>';
   }
 }
 
@@ -2140,31 +2072,6 @@ async function estimateCost() {
   } catch(e) {
     resultEl.innerHTML = '<span style="color:#f44">Estimate failed</span>';
   }
-}
-
-function renderCostComparison() {
-  const gpus = [
-    {name: 'RTX 3090', base: 0.80},
-    {name: 'RTX 4090', base: 1.20},
-    {name: 'A100', base: 2.50},
-    {name: 'H100', base: 4.00},
-  ];
-  const chart = document.getElementById('cost-comparison-chart');
-  if (!chart) return;
-  const maxPrice = 4.0;
-  chart.innerHTML = gpus.map(g => {
-    const spot = g.base * 0.6;
-    const monthly = g.base * 0.8;
-    const annual = g.base * 0.55;
-    const bar = (val, color) => `<div style="width:18px;background:${color};height:${Math.round(val/maxPrice*140)}px;border-radius:2px 2px 0 0" title="$${val.toFixed(2)}/hr"></div>`;
-    return `<div style="display:flex;flex-direction:column;align-items:center;flex:1">
-      <div style="display:flex;gap:2px;align-items:flex-end;height:140px">
-        ${bar(g.base, '#ff3333')}${bar(spot, '#4caf50')}${bar(monthly, '#2196f3')}${bar(annual, '#9c27b0')}
-      </div>
-      <div style="font-size:10px;margin-top:4px;color:#aaa;text-align:center">${g.name}</div>
-      <div style="font-size:9px;color:#666;margin-top:2px">Save ${Math.round((1 - annual/g.base)*100)}%</div>
-    </div>`;
-  }).join('');
 }
 
 // ── GPU Telemetry ────────────────────────────────────────────────────
@@ -2320,7 +2227,6 @@ function showAddHostForm() {
 }
 function showSubmitJobForm() {
   document.getElementById('submit-job-modal').classList.add('active');
-  updateCostEstimate();
 }
 function showProviderRegForm() {
   document.getElementById('provider-reg-modal').classList.add('active');
@@ -2347,25 +2253,6 @@ function toggleProvinceField() {
 function toggleCorpFields() {
   const t = document.getElementById('pr-type').value;
   document.getElementById('pr-corp-fields').style.display = t === 'company' ? '' : 'none';
-}
-
-// ── Form UX: cost estimate for Submit Job ────────────────────────────
-function updateCostEstimate() {
-  const tier = document.getElementById('sj-tier').value;
-  const trust = document.getElementById('sj-trust').value;
-  const rates = { free: 0, standard: 0.10, premium: 0.45, urgent: 1.20 };
-  const trustMultiplier = { community: 1.0, secure: 1.0, dedicated: 1.0 };
-  const base = rates[tier] || 0.10;
-  const mult = trustMultiplier[trust] || 1.0;
-  const est = base * mult;
-  const el = document.getElementById('sj-est-value');
-  if (tier === 'free') {
-    el.textContent = 'Free (best-effort)';
-    el.style.color = '#4caf50';
-  } else {
-    el.textContent = `~$${est.toFixed(2)}/hr CAD`;
-    el.style.color = '#4caf50';
-  }
 }
 
 // ── Onboarding ───────────────────────────────────────────────────────
@@ -2473,7 +2360,6 @@ async function submitJob() {
   const data = {
     name: document.getElementById('sj-name').value.trim(),
     vram_needed_gb: parseInt(document.getElementById('sj-vram').value) || 8,
-    tier: document.getElementById('sj-tier').value,
     trust_tier: document.getElementById('sj-trust').value,
     docker_image: document.getElementById('sj-image').value.trim() || undefined,
   };
@@ -2512,10 +2398,9 @@ async function refresh() {
     fetchVerification(), fetchReputation(), fetchTrustTiers(), fetchTransparency(),
     fetchPricing(), fetchEventLog(), fetchEarnings(),
     fetchTransactionHistoryFiltered(), fetchAnalytics(), fetchMarketplaceStats(), fetchInvoices(),
-    fetchSlurmProfiles(), fetchSpotPriceHistory(), fetchActiveCommitments(),
+    fetchSlurmProfiles(), fetchSpotPriceHistory(),
     fetchApiKeys()
   ]);
-  renderCostComparison();
 }
 
 async function processQueue() {
@@ -3368,21 +3253,6 @@ function exportTransactions() {
   a.click();
 }
 
-// ── Reserved Pricing ─────────────────────────────────────────────────
-async function reservePlan(type) {
-  const custId = localStorage.getItem('xcelsior_customer_id') || 'default';
-  if (!confirm(`Subscribe to ${type.replace('_', ' ')} reserved plan?`)) return;
-  try {
-    const r = await fetch(`${API}/api/pricing/reserve`, {
-      method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({ customer_id: custId, gpu_model: 'RTX 4090', commitment_type: type, province: 'ON' })
-    });
-    const d = await r.json();
-    if (d.ok) showToast(`Reserved plan created! Save ${d.discount_pct}% — $${d.monthly_estimate_cad}/mo`, 'success');
-    else showToast(d.detail || 'Failed to create plan', 'error');
-  } catch(e) { showToast('Network error', 'error'); }
-}
-
 // ── Artifacts ────────────────────────────────────────────────────────
 async function fetchArtifacts() {
   const jobId = document.getElementById('art-job-id').value.trim();
@@ -3897,25 +3767,6 @@ async function fetchSpotPriceHistory() {
       const pct = maxVal > 0 ? (v / maxVal * 100) : 0;
       return `<div class="spot-bar" style="height:${Math.max(pct, 5)}%" title="$${v.toFixed(3)}/hr"></div>`;
     }).join('');
-  } catch(e) {}
-}
-
-// ── Active Reserved Commitments ──────────────────────────────────────
-async function fetchActiveCommitments() {
-  try {
-    const custId = localStorage.getItem('xcelsior_customer_id') || 'default';
-    const r = await fetch(`${API}/api/pricing/reserved-plans`);
-    const d = await r.json();
-    const plans = d.active_commitments || d.commitments || [];
-    const el = document.getElementById('active-commitments');
-    if (plans.length > 0) {
-      el.innerHTML = plans.map(p => {
-        const name = p.plan || p.name || 'Reserved';
-        const expires = p.expires_at ? new Date(p.expires_at * 1000).toLocaleDateString() : '—';
-        const savings = p.savings ? `$${p.savings.toFixed(2)} saved` : '';
-        return `<div class="commitment-card"><div class="plan-name">${name}</div><div class="plan-detail">Expires: ${expires}</div>${savings ? `<div class="plan-detail" style="color:#4caf50">${savings}</div>` : ''}</div>`;
-      }).join('');
-    }
   } catch(e) {}
 }
 
