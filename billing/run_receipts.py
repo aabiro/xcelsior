@@ -26,12 +26,12 @@ The whole-hours figure answers "what would this run cost if billed by the hour
 at the same rate". Each attempt is rounded up on its own, because each attempt
 is a separate run. It is labelled as a comparison; nothing is billed that way.
 
-Runs without a service-tier quote are billed by the legacy formula, which rounds
-the amount to four decimal places of a dollar before converting to micros. The
+An instance is billed exactly from its launch quote. A meter without one (closed
+before every launch carried a quote) was billed by a formula that rounds the
+amount to four decimal places of a dollar before converting to micros; the
 receipt reports what that formula billed and marks those attempts
-``"rounding": "legacy_4dp"``. Changing the formula would change amounts already
-billed and break the meter-equals-charges check provider settlement relies on,
-so it stays; every new customer instance carries a quote and bills exactly.
+``"rounding": "legacy_4dp"``, because restating them would break the
+meter-equals-charges check provider settlement relies on.
 """
 
 from __future__ import annotations

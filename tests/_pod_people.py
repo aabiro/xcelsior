@@ -19,6 +19,7 @@ os.environ.setdefault("XCELSIOR_RATE_LIMIT_REQUESTS", "5000")
 os.environ.setdefault("XCELSIOR_AUTH_RATE_LIMIT_REQUESTS", "5000")
 
 from db import UserStore, _get_pg_pool  # noqa: E402
+from tests._db_helpers import quote_test_launch  # noqa: E402
 from tests.native_jobs import admit_fixture_job, insert_schedulable_host  # noqa: E402
 
 CHECKS = (
@@ -157,17 +158,19 @@ class World:
         from control_plane.scheduler.service import SchedulerService
 
         with pool().connection() as conn:
-            host_id = str(
-                conn.execute(
-                    "SELECT host_id FROM host_gpu_devices WHERE gpu_device_id=%s::uuid", (gpu,)
-                ).fetchone()[0]
-            )
+            host_id, device_model = conn.execute(
+                "SELECT host_id, model FROM host_gpu_devices WHERE gpu_device_id=%s::uuid", (gpu,)
+            ).fetchone()
+            host_id = str(host_id)
         job_id = f"j-pod-{uuid.uuid4().hex[:10]}"
         payload = {
             "name": job_id,
+            "owner": renter,
             "gpu_model": model_tag.lower(),
             "preferred_host_id": host_id,
             "pinned_gpu_device_id": gpu,
+            # A rental is billed from its own quote, for the card it rents, and funded.
+            "service_tier_quote": quote_test_launch(device_model, owner=renter, job_id=job_id),
         }
         with pool().connection() as conn:
             conn.execute(
@@ -201,6 +204,7 @@ class World:
             for job_id in self.jobs:
                 conn.execute("DELETE FROM outbox_events WHERE aggregate_id=%s", (job_id,))
                 conn.execute("DELETE FROM agent_commands WHERE job_id=%s", (job_id,))
+                conn.execute("DELETE FROM wallet_holds WHERE job_id=%s", (job_id,))
                 conn.execute("DELETE FROM jobs WHERE job_id=%s", (job_id,))
             for table in (
                 "host_verifications",

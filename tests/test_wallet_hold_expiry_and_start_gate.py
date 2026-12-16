@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 from tests.native_jobs import admit_fixture_job
-from tests._db_helpers import insert_host_row
+from tests._db_helpers import insert_host_row, shared_test_quote
 
 try:
     from db import _get_pg_pool
@@ -71,6 +71,7 @@ def _mk_stopped_job(cleanup, *, owner: str, host_id: str) -> str:
         "container_name": f"xcl-{job_id}",
         "started_at": now - 1000,
         "stopped_at": now - 100,
+        "service_tier_quote": shared_test_quote(),
     }
     with _pool.connection() as conn:
         insert_host_row(

@@ -29,7 +29,7 @@ def compute():
     owner = f"data-audit-{uuid.uuid4().hex}"
     billing = get_billing_engine()
     billing.deposit(owner, 100)
-    with running_instance(owner=owner, cost_per_hour=3.6, age_sec=120) as instance:
+    with running_instance(owner=owner, rate_cad=3.6, age_sec=120) as instance:
         yield instance, owner, billing
 
 

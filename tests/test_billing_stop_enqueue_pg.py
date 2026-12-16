@@ -18,7 +18,7 @@ import time
 import uuid
 
 import pytest
-from tests._db_helpers import insert_host_row
+from tests._db_helpers import insert_host_row, shared_test_quote
 from tests._ledger import fund
 
 try:
@@ -94,6 +94,7 @@ def _mkjob(
         "owner": owner,
         "name": job_id,
         "container_name": container_name,
+        "service_tier_quote": shared_test_quote(),
     }
     if extra_payload:
         payload.update(extra_payload)

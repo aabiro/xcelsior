@@ -198,20 +198,27 @@ def fund_test_owner(owner: str, amount_cad: float = 50.0) -> str:
 
 
 def price_test_gpu(
-    gpu_model: str, *, vram_gb: int = 24, modes: tuple[str, ...] = ("on_demand",)
+    gpu_model: str,
+    *,
+    vram_gb: int = 24,
+    modes: tuple[str, ...] = ("on_demand",),
+    rate_cad: float = 0.49,
 ) -> str:
     """Import Standard Stripe Prices for a test-only GPU model; returns the model.
 
     Tests that isolate their claims behind a unique model name still need a
     priced variant, because every customer submission quotes one. Imported
     through the deploy importer, exactly as ``paid_fleet`` does, never derived.
+    ``rate_cad`` is the published rate per GPU-hour.
     """
     import importlib.util
     import uuid
+    from decimal import Decimal
     from pathlib import Path
 
     from db import _get_pg_pool
 
+    cents = format((Decimal(str(rate_cad)) * 100).normalize(), "f")
     marker = uuid.uuid4().hex[:12]
     prices = [
         {
@@ -228,7 +235,7 @@ def price_test_gpu(
                 "product": f"prod_test_{marker}",
                 "currency": "cad",
                 "billing_scheme": "per_unit",
-                "unit_amount_decimal": "49",
+                "unit_amount_decimal": cents,
                 "livemode": False,
                 "lookup_key": f"test:{marker}:standard:{mode}",
             },
@@ -242,6 +249,88 @@ def price_test_gpu(
     with _get_pg_pool().connection() as conn:
         module.import_catalog(conn, {"catalog_version": f"test:{marker}", "prices": prices})
     return gpu_model
+
+
+def quote_test_launch(
+    gpu_model: str,
+    *,
+    rate_cad: float = 0.49,
+    num_gpus: int = 1,
+    vram_gb: int = 24,
+    owner: str | None = None,
+    job_id: str | None = None,
+) -> dict:
+    """A real launch quote for a test-only GPU model, at the published rate ``rate_cad``.
+
+    A billable job is billed only from its own frozen quote, so a test job that
+    is placed and billed carries one, made the way a launch makes it: the
+    model's Standard Price imported through the deploy importer
+    (:func:`price_test_gpu`), then quoted by ``rate_quote.quote_rate``. With
+    ``owner`` and ``job_id`` the launch also gets the one-hour funding hold
+    placement requires (:func:`hold_test_launch`).
+    """
+    from host_metadata import normalize_gpu_model
+    from rate_quote import quote_rate
+
+    # The catalog names a model as every reader normalises it.
+    gpu_model = normalize_gpu_model(gpu_model)
+    price_test_gpu(gpu_model, vram_gb=vram_gb, rate_cad=rate_cad)
+    quote = quote_rate(gpu_model, "on_demand", num_gpus=num_gpus)
+    if owner and job_id:
+        hold_test_launch(owner, job_id, quote)
+    return quote
+
+
+def hold_test_launch(owner: str, job_id: str, quote: dict) -> None:
+    """The one-hour funding hold placement requires for a quoted test launch.
+
+    Written directly, as the fixture's approval of its funding
+    (``admit_fixture_job`` approves a spec the same way): no deposit is made,
+    so the owner's balance and ledger stay exactly what the test made them.
+    """
+    import time
+    import uuid
+
+    from billing import get_billing_engine
+    from db import _get_pg_pool
+
+    get_billing_engine().get_wallet(owner)
+    now = time.time()
+    with _get_pg_pool().connection() as conn:
+        conn.execute(
+            """INSERT INTO wallet_holds (hold_id, customer_id, amount_micros, status, job_id,
+                   idempotency_key, created_at, expires_at, updated_at)
+               VALUES (%s, %s, %s, 'held', %s, %s, %s, %s, %s)""",
+            (
+                str(uuid.uuid4()),
+                owner,
+                quote["total_rate_micros"],
+                job_id,
+                f"launch-funding:{job_id}",
+                now,
+                now + 3600,
+                now,
+            ),
+        )
+
+
+_SHARED_QUOTES: dict[float, dict] = {}
+
+
+def shared_test_quote(rate_cad: float = 0.20) -> dict:
+    """One launch quote at ``rate_cad`` that a test module's jobs can share.
+
+    For tests that start, restart or bill a job they never place, where the
+    job only needs a frozen quote to be billed from: the model is quoted once
+    per rate in each test process (:func:`quote_test_launch`).
+    """
+    if rate_cad not in _SHARED_QUOTES:
+        import uuid
+
+        _SHARED_QUOTES[rate_cad] = quote_test_launch(
+            f"Shared GPU {uuid.uuid4().hex[:10]}", rate_cad=rate_cad
+        )
+    return _SHARED_QUOTES[rate_cad]
 
 
 def admit_test_host(

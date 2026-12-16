@@ -263,7 +263,7 @@ def test_the_loop_stops_an_instance_once_less_than_the_margin_is_left(scratch, m
     stopped = _recording_stops(engine, monkeypatch)
     # 3.6/h is 1,000 micros a second: ten minutes in, 600,000 is spent.
     with running_instance(
-        owner=owner, cost_per_hour=3.6, age_sec=600, max_spend_micros=650_000
+        owner=owner, rate_cad=3.6, age_sec=600, max_spend_micros=650_000
     ) as native:
         engine.stop_jobs_over_spend_cap()
         assert (
@@ -280,7 +280,7 @@ def test_the_loop_leaves_an_instance_with_budget_left_running(scratch, monkeypat
     owner = _funded(scratch, "cap-room").tenant_id
     stopped = _recording_stops(engine, monkeypatch)
     with running_instance(
-        owner=owner, cost_per_hour=3.6, age_sec=600, max_spend_micros=2_000_000
+        owner=owner, rate_cad=3.6, age_sec=600, max_spend_micros=2_000_000
     ) as native:
         engine.stop_jobs_over_spend_cap()
         assert native["job_id"] not in [job for job, _ in stopped]
@@ -305,7 +305,7 @@ def test_an_uncapped_instance_is_never_stopped_by_the_loop(scratch, monkeypatch)
     engine = get_billing_engine()
     owner = _funded(scratch, "cap-none").tenant_id
     stopped = _recording_stops(engine, monkeypatch)
-    with running_instance(owner=owner, cost_per_hour=3.6, age_sec=7200) as native:
+    with running_instance(owner=owner, rate_cad=3.6, age_sec=7200) as native:
         engine.stop_jobs_over_spend_cap()
         assert native["job_id"] not in [job for job, _ in stopped]
 
@@ -322,7 +322,7 @@ def test_a_top_up_does_not_raise_the_limit_and_an_approved_extension_does(scratc
     person = _funded(scratch, "cap-extend")
     stopped = _recording_stops(engine, monkeypatch)
     with running_instance(
-        owner=person.tenant_id, cost_per_hour=3.6, age_sec=600, max_spend_micros=650_000
+        owner=person.tenant_id, rate_cad=3.6, age_sec=600, max_spend_micros=650_000
     ) as native:
         job_id = native["job_id"]
         engine.deposit(person.tenant_id, 500, description="a top-up")
@@ -355,7 +355,7 @@ def test_an_agent_asking_for_more_gets_a_plan_a_person_must_approve(scratch):
 
     agent = _funded(scratch, "cap-agent")
     with running_instance(
-        owner=agent.tenant_id, cost_per_hour=3.6, age_sec=60, max_spend_micros=650_000
+        owner=agent.tenant_id, rate_cad=3.6, age_sec=60, max_spend_micros=650_000
     ) as native:
         job_id = native["job_id"]
         plan = preview_extension(job_id, principal=agent, add_micros=300_000)
@@ -380,7 +380,7 @@ def test_an_instance_without_a_limit_has_nothing_to_extend(scratch):
     from control_plane.launch.spend_cap_plans import instance_status, preview_extension
 
     person = _funded(scratch, "cap-uncapped")
-    with running_instance(owner=person.tenant_id, cost_per_hour=3.6, age_sec=60) as native:
+    with running_instance(owner=person.tenant_id, rate_cad=3.6, age_sec=60) as native:
         assert instance_status(native["job_id"])["capped"] is False
         with pytest.raises(PlanConflict) as refused:
             preview_extension(native["job_id"], principal=person, add_micros=1_000)
@@ -395,7 +395,7 @@ def test_someone_elses_instance_is_not_found(scratch):
     owner = _funded(scratch, "cap-owner")
     stranger = _funded(scratch, "cap-stranger")
     with running_instance(
-        owner=owner.tenant_id, cost_per_hour=3.6, age_sec=60, max_spend_micros=650_000
+        owner=owner.tenant_id, rate_cad=3.6, age_sec=60, max_spend_micros=650_000
     ) as native:
         with pytest.raises(PlanNotFound):
             preview_extension(native["job_id"], principal=stranger, add_micros=1_000)
@@ -440,7 +440,7 @@ def test_a_retried_add_budget_click_adds_the_amount_once(scratch):
     person = _funded(scratch, "cap-retry")
     key = f"click-{uuid.uuid4().hex}"
     with running_instance(
-        owner=person.tenant_id, cost_per_hour=3.6, age_sec=60, max_spend_micros=650_000
+        owner=person.tenant_id, rate_cad=3.6, age_sec=60, max_spend_micros=650_000
     ) as native:
         first = extend_now(
             native["job_id"], principal=person, add_micros=100_000, idempotency_key=key
@@ -550,7 +550,7 @@ def test_the_loop_keeps_a_running_instances_hold_equal_to_what_is_left(scratch, 
     _recording_stops(engine, monkeypatch)
     # 3.6/h for ten minutes: about 600,000 of a 2,000,000 limit is spent.
     with running_instance(
-        owner=owner, cost_per_hour=3.6, age_sec=600, max_spend_micros=2_000_000
+        owner=owner, rate_cad=3.6, age_sec=600, max_spend_micros=2_000_000
     ) as native:
         job_id = native["job_id"]
         with _pool.connection() as conn:
@@ -635,7 +635,7 @@ def test_a_charge_past_the_limit_is_given_back_once(scratch):
     engine = get_billing_engine()
     owner = _funded(scratch, "cap-over").tenant_id
     with running_instance(
-        owner=owner, cost_per_hour=3.6, age_sec=60, max_spend_micros=650_000
+        owner=owner, rate_cad=3.6, age_sec=60, max_spend_micros=650_000
     ) as native:
         job_id = native["job_id"]
         with _pool.connection() as conn:
@@ -658,7 +658,7 @@ def test_an_uncapped_job_gets_no_credit(scratch):
 
     engine = get_billing_engine()
     owner = _funded(scratch, "cap-nocredit").tenant_id
-    with running_instance(owner=owner, cost_per_hour=3.6, age_sec=60) as native:
+    with running_instance(owner=owner, rate_cad=3.6, age_sec=60) as native:
         with _pool.connection() as conn:
             _charged_cycle(conn, owner, native["job_id"], 5_000_000)
             conn.commit()

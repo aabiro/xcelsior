@@ -32,6 +32,49 @@ class SchedulingUnavailable(ValueError):
     pass
 
 
+#: What a launch that names no GPU model is refused with: there is no rate to quote.
+GPU_MODEL_REQUIRED = "Select a GPU model so the launch can be priced"
+
+
+class GpuModelRequired(ValueError):
+    """A launch names no GPU model, so no published rate can price it."""
+
+    def __init__(self, message: str = GPU_MODEL_REQUIRED) -> None:
+        super().__init__(message)
+
+
+class UnquotedJob(ValueError):
+    """A billable job carries no frozen quote, so nothing may bill or place it.
+
+    Every launch is quoted its GPU's published rate when it is submitted, and a
+    serverless worker the rate its endpoint admitted. A job with neither is
+    refused where it would be billed or placed, never billed at a guess.
+    """
+
+
+def frozen_rate_micros(job: dict[str, Any]) -> tuple[int, int]:
+    """The hourly rate a job is billed, from its own frozen quote: (per GPU, whole job).
+
+    The launch quote (``service_tier_quote``) is its GPU's published rate times
+    its GPU count; the serverless quote (``serverless_billing_quote``) is the
+    rate its endpoint admitted per GPU, times the worker's GPU count. Nothing
+    on the host plays a part. Raises :class:`UnquotedJob` for a job with
+    neither, and ``ValueError`` for a malformed quote.
+    """
+    quote = job.get("service_tier_quote")
+    if quote:
+        total = validate_quote(quote)
+        return int(quote["unit_amount_micros"]), total
+    serverless = job.get("serverless_billing_quote")
+    if serverless:
+        rate = serverless.get("rate_per_gpu_micros") if isinstance(serverless, dict) else None
+        count = serverless.get("gpu_count") if isinstance(serverless, dict) else None
+        if type(rate) is not int or rate <= 0 or type(count) is not int or count < 1:
+            raise ValueError("A serverless quote needs a positive integer rate and GPU count")
+        return rate, rate * count
+    raise UnquotedJob(f"Job {job.get('job_id') or '(unnamed)'} carries no frozen quote")
+
+
 def stripe_amount_micros(price: dict[str, Any]) -> int:
     """Stripe decimal cents -> exact ledger micro-CAD; refuse unsupported prices."""
     if price.get("currency") != CURRENCY_LOWER or price.get("billing_scheme") != "per_unit":

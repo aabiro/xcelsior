@@ -54,7 +54,6 @@ def place(job_id: str, gpu_model: str) -> None:
         "gpu_count": 2,
         "free_vram_gb": 48.0,
         "total_vram_gb": 48.0,
-        "cost_per_hour": 1.0,
         "last_seen": time.time(),
     }
     pool = _get_pg_pool()

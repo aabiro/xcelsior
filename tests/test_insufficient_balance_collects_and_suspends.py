@@ -31,7 +31,7 @@ from db import _get_pg_pool
 from tests.fixtures.native_runtime import running_instance
 from tests.native_jobs import admit_fixture_job
 from tests.test_data_layer_readiness import finish_compute
-from tests._db_helpers import insert_host_row
+from tests._db_helpers import insert_host_row, quote_test_launch
 
 
 def _ledger(owner: str) -> tuple[int, int, str]:
@@ -60,7 +60,7 @@ def test_partial_balance_is_collected_the_wallet_suspended_and_the_job_stopped()
     engine = get_billing_engine()
     engine.deposit(owner, 0.25)
     # 3.6/h for 600 s owes 0.60 against a 0.25 balance.
-    with running_instance(owner=owner, cost_per_hour=3.6, age_sec=600) as native:
+    with running_instance(owner=owner, rate_cad=3.6, age_sec=600) as native:
         job_id = native["job_id"]
         _exact_meter_start(job_id)
         result = engine.auto_billing_cycle()
@@ -158,11 +158,14 @@ def test_volume_charge_the_balance_cannot_cover_suspends_without_a_partial_debit
 def stopped_job():
     made: dict[str, list[str]] = {"jobs": [], "hosts": []}
 
-    def make(owner: str) -> str:
+    def make(owner: str, *, quoted: bool = True) -> str:
         job_id = f"j-slice-{uuid.uuid4().hex[:8]}"
         host_id = f"h-slice-{uuid.uuid4().hex[:8]}"
         now = time.time()
         payload = {"owner": owner, "status": "stopped", "container_name": f"xcl-{job_id}"}
+        if quoted:
+            # Launched at its GPU's published rate, 0.20/h, as every launch is quoted.
+            payload["service_tier_quote"] = quote_test_launch(f"Slice GPU {job_id}", rate_cad=0.20)
         with _get_pg_pool().connection() as conn:
             insert_host_row(
                 conn,
@@ -205,7 +208,7 @@ def test_start_and_restart_require_one_billing_slice(stopped_job, monkeypatch):
     monkeypatch.setattr("routes.agent.enqueue_agent_command", lambda *a, **k: 1)
     engine = get_billing_engine()
     owner = f"slice-gate-{uuid.uuid4().hex[:10]}"
-    # A workload that never ran is priced at the launch estimate (0.20/h).
+    # A slice is priced at the workload's own quote (0.20/h).
     engine.deposit(owner, 0.01)
     job_id = stopped_job(owner)
     slice_cad = 0.20 * billing_module.PERIODIC_BILLING_INTERVAL_SEC / 3600
@@ -221,10 +224,22 @@ def test_start_and_restart_require_one_billing_slice(stopped_job, monkeypatch):
     assert started["started"] is True, started
 
 
-def test_the_start_gate_prices_a_slice_at_the_rate_the_workload_last_ran_at():
+def test_a_workload_without_a_quote_is_never_started_at_a_guessed_rate(stopped_job, monkeypatch):
+    monkeypatch.setattr("routes.agent.enqueue_agent_command", lambda *a, **k: 1)
+    engine = get_billing_engine()
+    owner = f"slice-unquoted-{uuid.uuid4().hex[:10]}"
+    engine.deposit(owner, 50)
+    job_id = stopped_job(owner, quoted=False)
+    refused = engine.start_instance(job_id)
+    assert refused == {"started": False, "reason": "no_quote_to_bill", "job_id": job_id}
+    restarted = engine.restart_instance(job_id)
+    assert restarted["restarted"] is False and restarted["reason"] == "no_quote_to_bill"
+
+
+def test_the_start_gate_prices_a_slice_at_the_workloads_own_quote():
     owner = f"slice-rate-{uuid.uuid4().hex[:10]}"
     get_billing_engine().deposit(owner, 10)
-    with running_instance(owner=owner, cost_per_hour=3.6) as native:
+    with running_instance(owner=owner, rate_cad=3.6) as native:
         from psycopg.rows import dict_row
 
         with _get_pg_pool().connection() as conn:
@@ -232,6 +247,6 @@ def test_the_start_gate_prices_a_slice_at_the_rate_the_workload_last_ran_at():
             job = conn.execute(
                 "SELECT job_id,spec,spec_hash FROM jobs WHERE job_id=%s", (native["job_id"],)
             ).fetchone()
-            assert get_billing_engine().resume_slice_cad(conn, job) == pytest.approx(
+            assert get_billing_engine().resume_slice_cad(job) == pytest.approx(
                 3.6 * billing_module.PERIODIC_BILLING_INTERVAL_SEC / 3600
             )

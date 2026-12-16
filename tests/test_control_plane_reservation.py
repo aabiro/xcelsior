@@ -39,7 +39,7 @@ from control_plane.scheduler.reservation import (
     JobNotSchedulable,
     reserve_and_bind,
 )
-from tests._db_helpers import db_now, insert_host_row
+from tests._db_helpers import db_now, hold_test_launch, insert_host_row, price_test_gpu
 
 
 @pytest.fixture
@@ -53,13 +53,44 @@ def fleet():
         for jid in ids["jobs"]:
             conn.execute("DELETE FROM outbox_events WHERE aggregate_id=%s", (jid,))
             conn.execute("DELETE FROM agent_commands WHERE job_id=%s", (jid,))
+            conn.execute("DELETE FROM wallet_holds WHERE job_id=%s", (jid,))
             conn.execute("DELETE FROM jobs WHERE job_id=%s", (jid,))
         for hid in ids["hosts"]:
             conn.execute("DELETE FROM hosts WHERE host_id=%s", (hid,))
         conn.commit()
 
 
-def _mkjob(fleet, *, num_gpus=1, preferred_host_id=None, owner=None, admission_fields=None):
+def _fleet_model(fleet) -> str:
+    """The priced GPU a fleet's billed jobs launch on, unique to the fleet."""
+    if "model" not in fleet:
+        fleet["model"] = price_test_gpu(f"Fleet GPU {uuid.uuid4().hex[:10]}")
+    return fleet["model"]
+
+
+def _serve(conn, fleet) -> None:
+    """Name the fleet's GPUs for the jobs it runs.
+
+    Unbilled jobs request their own id as a model, a claim scope unique to the
+    job. A billed job binds only the GPU its quote priced, so a fleet that runs
+    billed jobs is a fleet of that one model.
+    """
+    if "model" not in fleet:
+        fixture_devices_serve(conn, fleet["jobs"], fleet["hosts"])
+        return
+    conn.execute(
+        "UPDATE host_gpu_devices SET model=%s WHERE host_id=ANY(%s)",
+        (fleet["model"], fleet["hosts"]),
+    )
+    conn.execute(
+        "UPDATE hosts SET payload=payload||jsonb_build_object('gpu_model',%s::text) "
+        "WHERE host_id=ANY(%s)",
+        (fleet["model"], fleet["hosts"]),
+    )
+
+
+def _mkjob(
+    fleet, *, num_gpus=1, preferred_host_id=None, owner=None, admission_fields=None, model=None
+):
     job_id = f"job-resv-{uuid.uuid4().hex[:10]}"
     # gpu_model doubles as a unique claim scope so these tests never
     # claim residue jobs left behind by other suites (and vice versa).
@@ -74,7 +105,17 @@ def _mkjob(fleet, *, num_gpus=1, preferred_host_id=None, owner=None, admission_f
     if preferred_host_id:
         payload["preferred_host_id"] = preferred_host_id
     if owner:
+        # An owned job is billed, so it launches as every billed job does: on
+        # a priced GPU (the fleet's, unless the test names another), quoted at
+        # its published rate and funded.
+        from rate_quote import quote_rate
+
         payload["owner"] = owner
+        payload["gpu_model"] = model or _fleet_model(fleet)
+        payload["service_tier_quote"] = quote_rate(
+            payload["gpu_model"], "on_demand", num_gpus=num_gpus
+        )
+        hold_test_launch(owner, job_id, payload["service_tier_quote"])
     with _pool.connection() as conn:
         conn.execute(
             """INSERT INTO jobs (job_id, status, priority, submitted_at, payload,
@@ -84,7 +125,7 @@ def _mkjob(fleet, *, num_gpus=1, preferred_host_id=None, owner=None, admission_f
         )
         admit_fixture_job(conn, job_id)
         fleet["jobs"].append(job_id)
-        fixture_devices_serve(conn, fleet["jobs"], fleet["hosts"])
+        _serve(conn, fleet)
         conn.commit()
     return job_id
 
@@ -97,12 +138,12 @@ def _mkhost(fleet, *, gpus=2, inventory_generation=1):
             host_id,
             status="active",
             registered_at=time.time(),
-            payload=json.dumps({"admitted": True, "cost_per_hour": 0}),
+            payload=json.dumps({"admitted": True}),
             administrative_state="admitted",
             availability_state="ready",
             inventory_generation=inventory_generation,
             admission_state="admitted",
-            capabilities='{"egress_isolation":true}',
+            capabilities='{"egress_isolation":true,"gpu_uuid_binding":true}',
             last_observed_at=db_now(),
         )
         for i in range(gpus):
@@ -114,7 +155,7 @@ def _mkhost(fleet, *, gpus=2, inventory_generation=1):
                 (host_id, f"GPU-{host_id}-{i}", i),
             )
         fleet["hosts"].append(host_id)
-        fixture_devices_serve(conn, fleet["jobs"], fleet["hosts"])
+        _serve(conn, fleet)
         conn.commit()
     return host_id
 

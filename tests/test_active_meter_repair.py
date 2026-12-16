@@ -11,6 +11,7 @@ from control_plane.billing_controller import reconcile_billing_meters
 from tests.test_db_service_roles import provisioned_roles  # noqa: F401
 from tests.test_job_reconcile_observations import placed, _observe  # noqa: F401
 from tests._parallel_db import POSTGRES_ROLES_GROUP
+from tests._db_helpers import quote_test_launch
 
 pytestmark = [pytest.mark.needs_db, pytest.mark.xdist_group(POSTGRES_ROLES_GROUP)]
 FLAG = "XCELSIOR_RECONCILE_ACTION_BILLING_ACTIVE_METER_MISSING"
@@ -20,16 +21,6 @@ FLAG = "XCELSIOR_RECONCILE_ACTION_BILLING_ACTIVE_METER_MISSING"
 def native_admission_fields(request):
     """Customer identity/resources/price are approved before placement."""
     return {"billable": True, **getattr(request, "param", {})}
-
-
-@pytest.fixture
-def published_rate(monkeypatch):
-    """The fixture's GPU model publishes 1/hr: a cap of 1/hr admits it, and placement checks that."""
-    import rate_quote
-
-    monkeypatch.setattr(
-        rate_quote, "listed_rate_lookup", lambda: lambda model, vram=None: 1_000_000
-    )
 
 
 @pytest.fixture
@@ -44,6 +35,13 @@ def running(placed):
         )
     _observe(placed)
     return placed
+
+
+def _another_quote(rate_cad=100.0):
+    """A real quote for some other GPU at another rate: what a caller may hand the biller."""
+    import uuid
+
+    return quote_test_launch(f"Other GPU {uuid.uuid4().hex[:10]}", rate_cad=rate_cad)
 
 
 def _run(p):
@@ -129,22 +127,23 @@ def test_active_meter_enforce_is_atomic_idempotent_and_not_invoiced(running, mon
 
 
 @pytest.mark.parametrize(
-    "native_admission_fields", [{"cost_per_hour": 0}, {"cost_per_hour": 1.25}], indirect=True
+    "native_admission_fields", [{"rate_cad": 0.5}, {"rate_cad": 1.25}], indirect=True
 )
 def test_completion_settles_same_meter_at_captured_rate_once(
     running, monkeypatch, native_admission_fields
 ):
-    rate = native_admission_fields["cost_per_hour"]
+    rate = native_admission_fields["rate_cad"]
     monkeypatch.setenv(FLAG, "enforce")
     mid = _run(running).meters_created[0]
     _finish(running)
-    # Completion caller and current host data cannot reprice captured usage.
+    # Neither the completion caller's quote nor current host data reprices captured usage.
     job = {
         "job_id": running["job_id"],
         "attempt_id": running["attempt_id"],
         "owner": running["job_id"],
         "started_at": 1,
         "completed_at": time.time() + 86400,
+        "service_tier_quote": _another_quote(),
     }
     host = {"host_id": running["host_id"], "cost_per_hour": 100}
     engine = BillingEngine()
@@ -186,9 +185,8 @@ def test_orphaned_settlement_uses_same_authority_and_is_transactional(running, m
         "stopped",
         "missing_owner",
         "owner_mismatch",
-        "missing_rate",
-        "negative_rate",
-        "nan_rate",
+        "quote_removed",
+        "quote_repriced",
         "mismatched_mode",
         "future_start",
         "missing_start",
@@ -246,11 +244,15 @@ def test_repair_refuses_incomplete_or_conflicting_authority(running, monkeypatch
             conn.execute(
                 "UPDATE jobs SET owner_id='different-owner' WHERE job_id=%s", (p["job_id"],)
             )
-        elif defect in {"missing_rate", "negative_rate", "nan_rate"}:
-            value = {"missing_rate": None, "negative_rate": -1, "nan_rate": "NaN"}[defect]
+        elif defect == "quote_removed":
             conn.execute(
-                "UPDATE job_attempts SET placement_explanation=jsonb_set(placement_explanation, '{billing_snapshot,host,cost_per_hour}',%s::jsonb) WHERE attempt_id=%s",
-                (Jsonb(value), p["attempt_id"]),
+                "UPDATE job_attempts SET placement_explanation=jsonb_set(placement_explanation, '{billing_snapshot,service_tier_quote}','null') WHERE attempt_id=%s",
+                (p["attempt_id"],),
+            )
+        elif defect == "quote_repriced":
+            conn.execute(
+                "UPDATE job_attempts SET placement_explanation=jsonb_set(placement_explanation, '{billing_snapshot,service_tier_quote}',%s) WHERE attempt_id=%s",
+                (Jsonb(_another_quote(0.01)), p["attempt_id"]),
             )
         elif defect == "mismatched_mode":
             conn.execute(
@@ -313,6 +315,8 @@ def test_concurrent_repairs_and_completion_deliveries_create_one_settled_meter(
     mid = _meters(running)[0][0]
     _finish(running)
 
+    other = _another_quote()
+
     def complete(_):
         return BillingEngine().meter_job(
             {
@@ -320,6 +324,7 @@ def test_concurrent_repairs_and_completion_deliveries_create_one_settled_meter(
                 "attempt_id": running["attempt_id"],
                 "owner": running["job_id"],
                 "completed_at": time.time(),
+                "service_tier_quote": other,
             },
             {"host_id": running["host_id"], "cost_per_hour": 99},
         )
@@ -367,6 +372,7 @@ def test_settlement_requires_terminal_binding_and_time_evidence(running, monkeyp
                 "job_id": running["job_id"],
                 "attempt_id": running["attempt_id"],
                 "completed_at": time.time(),
+                "service_tier_quote": _another_quote(),
             },
             {"host_id": running["host_id"]},
         )
@@ -454,10 +460,10 @@ def test_observation_metadata_and_current_host_price_cannot_rewrite_repaired_usa
 
 @pytest.mark.parametrize("native_admission_fields", [{"max_price_per_hour": 1}], indirect=True)
 @pytest.mark.parametrize(
-    "defect", ["missing_spec", "unadmitted_spec", "wrong_hash", "missing_quote", "above_ceiling"]
+    "defect", ["missing_spec", "unadmitted_spec", "wrong_hash", "missing_quote"]
 )
 def test_active_repair_refuses_missing_native_admission_or_captured_quote(
-    published_rate, running, monkeypatch, defect
+    running, monkeypatch, defect
 ):
     monkeypatch.setenv(FLAG, "enforce")
     with running["pool"].connection() as conn:
@@ -469,11 +475,6 @@ def test_active_repair_refuses_missing_native_admission_or_captured_quote(
             conn.execute(
                 "UPDATE jobs SET spec=spec-'execution_spec_version' WHERE job_id=%s",
                 (running["job_id"],),
-            )
-        elif defect == "above_ceiling":
-            conn.execute(
-                "UPDATE job_attempts SET placement_explanation=jsonb_set(placement_explanation,'{billing_snapshot,host,cost_per_hour}','2') WHERE attempt_id=%s",
-                (running["attempt_id"],),
             )
         else:
             conn.execute(

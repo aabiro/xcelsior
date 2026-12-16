@@ -211,7 +211,7 @@ def _price_request(
             "plan_id": None,
         }
 
-    from rate_quote import quote_rate, RateUnavailable
+    from rate_quote import GPU_MODEL_REQUIRED, quote_rate, RateUnavailable
 
     if not spec.get("gpu_model"):
         return None, {
@@ -220,7 +220,7 @@ def _price_request(
                 {
                     "code": "gpu_model_required_for_pricing",
                     "field": "gpu_model",
-                    "detail": "Select a GPU model so the launch can be priced",
+                    "detail": GPU_MODEL_REQUIRED,
                 }
             ],
             "plan_id": None,

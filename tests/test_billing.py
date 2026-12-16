@@ -21,6 +21,8 @@ from billing import (
     UsageMeter,
     get_tax_rate_for_province,
 )
+from rate_quote import UnquotedJob
+from tests._db_helpers import quote_test_launch
 from tests._ledger import charge, fund, unique_customer
 
 
@@ -193,18 +195,47 @@ class TestWallets:
 # ── Metering ─────────────────────────────────────────────────────────
 
 
+def _quote(rate_cad: float = 0.5) -> dict:
+    """A real launch quote for a GPU of the test's own, at ``rate_cad`` per GPU-hour."""
+    return quote_test_launch(f"Meter GPU {uuid.uuid4().hex[:10]}", rate_cad=rate_cad)
+
+
 class TestMetering:
     """Per-job usage metering."""
 
-    def test_meter_job_returns_usage(self):
+    def test_meter_job_bills_the_jobs_own_quote(self):
         eng = _engine()
         now = time.time()
-        job = {"job_id": "j-meter-1", "started_at": now - 3600, "completed_at": now, "owner": "u1"}
-        host = {"host_id": "h1", "gpu_model": "RTX 4090", "cost_per_hour": 0.50, "country": "CA"}
+        job_id = f"j-meter-{uuid.uuid4().hex[:8]}"
+        job = {
+            "job_id": job_id,
+            "started_at": now - 3600,
+            "completed_at": now,
+            "owner": "u1",
+            "service_tier_quote": _quote(0.5),
+        }
+        host = {"host_id": "h1", "gpu_model": "RTX 4090", "cost_per_hour": 9.0, "country": "CA"}
         meter = eng.meter_job(job, host)
         assert isinstance(meter, UsageMeter)
-        assert meter.job_id == "j-meter-1"
-        assert meter.total_cost_cad > 0
+        assert meter.job_id == job_id
+        assert meter.base_rate_per_hour == 0.5
+        assert meter.total_cost_cad == pytest.approx(0.5, abs=0.001)
+
+    def test_a_job_without_a_quote_is_refused_and_never_billed_at_a_guess(self):
+        eng = _engine()
+        now = time.time()
+        job_id = f"j-unquoted-{uuid.uuid4().hex[:8]}"
+        job = {"job_id": job_id, "started_at": now - 3600, "completed_at": now, "owner": "u1"}
+        for host in ({"host_id": "h1", "cost_per_hour": 0.5}, {"host_id": "h1"}):
+            with pytest.raises(UnquotedJob):
+                eng.meter_job(job, host)
+        with eng._conn() as conn:
+            assert (
+                conn.execute(
+                    "SELECT count(*) AS n FROM usage_meters WHERE job_id=%s", (job_id,)
+                ).fetchone()["n"]
+                == 0
+            )
 
     def test_meters_do_not_classify_compute_by_country(self):
         """A meter records what ran and what it cost — not which country it was in.
@@ -216,8 +247,14 @@ class TestMetering:
         """
         eng = _engine()
         now = time.time()
-        job = {"job_id": "j-ca", "started_at": now - 60, "completed_at": now, "owner": "u1"}
-        host = {"host_id": "h-ca", "gpu_model": "A100", "cost_per_hour": 1.0, "country": "CA"}
+        job = {
+            "job_id": f"j-ca-{uuid.uuid4().hex[:8]}",
+            "started_at": now - 60,
+            "completed_at": now,
+            "owner": "u1",
+            "service_tier_quote": _quote(),
+        }
+        host = {"host_id": "h-ca", "gpu_model": "A100", "country": "CA"}
         meter = eng.meter_job(job, host)
         assert not hasattr(meter, "is_canadian_compute")  # noqa: E501 - name under test
 
@@ -277,8 +314,14 @@ class TestRefunds:
         # outlives the test process.
         job_id = f"j-ref-hw-{uuid.uuid4().hex[:8]}"
         owner = unique_customer("u-ref-hw")
-        job = {"job_id": job_id, "started_at": now - 60, "completed_at": now, "owner": owner}
-        host = {"host_id": "h1", "gpu_model": "A100", "cost_per_hour": 1.0}
+        job = {
+            "job_id": job_id,
+            "started_at": now - 60,
+            "completed_at": now,
+            "owner": owner,
+            "service_tier_quote": _quote(1.0),
+        }
+        host = {"host_id": "h1", "gpu_model": "A100"}
         eng.meter_job(job, host)
         # A refund returns what the job was charged, so charge it first.
         with eng._conn() as conn:
@@ -299,10 +342,17 @@ class TestRefunds:
     def test_user_oom_no_refund(self):
         eng = _engine()
         now = time.time()
-        job = {"job_id": "j-ref-oom", "started_at": now - 60, "completed_at": now, "owner": "u1"}
-        host = {"host_id": "h1", "gpu_model": "A100", "cost_per_hour": 1.0}
+        job_id = f"j-ref-oom-{uuid.uuid4().hex[:8]}"
+        job = {
+            "job_id": job_id,
+            "started_at": now - 60,
+            "completed_at": now,
+            "owner": "u1",
+            "service_tier_quote": _quote(1.0),
+        }
+        host = {"host_id": "h1", "gpu_model": "A100"}
         eng.meter_job(job, host)
-        result = eng.process_refund("j-ref-oom", exit_code=137)
+        result = eng.process_refund(job_id, exit_code=137)
         assert result["refund"] is False
         assert result["classification"] == "user_oom"
 

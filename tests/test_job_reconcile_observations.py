@@ -17,7 +17,7 @@ from control_plane.state import job_phase
 from control_plane.scheduler.config import SchedulerConfig, SchedulerMode
 from control_plane.scheduler.service import SchedulerService
 from db import _get_pg_pool
-from tests._db_helpers import db_now, insert_host_row
+from tests._db_helpers import db_now, insert_host_row, quote_test_launch
 
 pytestmark = pytest.mark.needs_db
 
@@ -29,8 +29,18 @@ def placed(request):
     if "native_admission_fields" in request.fixturenames:
         inputs.update(request.getfixturevalue("native_admission_fields"))
     billable = inputs.pop("billable", False)
+    rate_cad = inputs.pop("rate_cad", 1.0)
     marker = uuid.uuid4().hex
     host_id, job_id, model = f"h-job-rec-{marker}", f"j-job-rec-{marker}", f"GPU-{marker}"
+    if billable:
+        # A billed job carries its own launch quote, at its GPU's published rate.
+        inputs["service_tier_quote"] = quote_test_launch(
+            model,
+            rate_cad=rate_cad,
+            num_gpus=inputs.get("num_gpus", 1),
+            owner=job_id,
+            job_id=job_id,
+        )
     with pool.connection() as conn:
         insert_host_row(
             conn,
@@ -44,7 +54,6 @@ def placed(request):
                     "gpu_count": inputs.get("num_gpus", 1),
                     "free_vram_gb": 24,
                     "total_vram_gb": 24,
-                    "cost_per_hour": inputs.get("cost_per_hour", 1),
                     "admitted": True,
                     "last_seen": time.time(),
                     "capabilities": {"egress_isolation": True},
@@ -53,7 +62,7 @@ def placed(request):
             admission_state="admitted",
             administrative_state="admitted",
             availability_state="ready",
-            capabilities='{"egress_isolation":true}',
+            capabilities='{"egress_isolation":true,"gpu_uuid_binding":true}',
             last_observed_at=db_now(),
         )
         fixture_submitted_at = time.time()
@@ -72,11 +81,7 @@ def placed(request):
                         "gpu_model": model,
                         "num_gpus": 1,
                         "vram_needed_gb": 8,
-                        **{
-                            k: v
-                            for k, v in inputs.items()
-                            if k not in ("cost_per_hour", "pricing_mode")
-                        },
+                        **{k: v for k, v in inputs.items() if k != "pricing_mode"},
                     }
                 ),
                 fixture_submitted_at,
@@ -152,6 +157,7 @@ def placed(request):
                 "DELETE FROM reconciliation_queue WHERE resource_id = ANY(%s)", ([job_id, host_id],)
             )
             conn.execute("DELETE FROM usage_meters WHERE job_id = %s", (job_id,))
+            conn.execute("DELETE FROM wallet_holds WHERE job_id = %s", (job_id,))
             conn.execute("DELETE FROM outbox_events WHERE aggregate_id = %s", (job_id,))
             conn.execute("DELETE FROM agent_commands WHERE job_id = %s", (job_id,))
             conn.execute("DELETE FROM jobs WHERE job_id = %s", (job_id,))

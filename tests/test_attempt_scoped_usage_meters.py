@@ -11,13 +11,21 @@ against real Postgres:
 
 from __future__ import annotations
 
+import functools
 import json
 import time
 import uuid
 from pathlib import Path
 
 import pytest
-from tests._db_helpers import insert_host_row
+from tests._db_helpers import insert_host_row, quote_test_launch
+
+
+@functools.cache
+def _quote() -> dict:
+    """The launch quote these jobs are billed from; a billed job carries its own."""
+    return quote_test_launch(f"Meter GPU {uuid.uuid4().hex[:10]}", rate_cad=0.5)
+
 
 try:
     from db import _get_pg_pool
@@ -179,11 +187,11 @@ def test_legacy_meter_job_inserts_without_attempt(cleanup):
         "started_at": now - 3600,
         "completed_at": now,
         "vram_needed_gb": 8,
+        "service_tier_quote": _quote(),
     }
     host = {
         "host_id": host_id,
         "gpu_model": "RTX 4090",
-        "cost_per_hour": 0.5,
         "country": "CA",
     }
 
@@ -212,11 +220,11 @@ def test_attempt_owned_meter_stamps_attempt_id(cleanup):
         "started_at": now - 1800,
         "completed_at": now,
         "vram_needed_gb": 16,
+        "service_tier_quote": _quote(),
     }
     host = {
         "host_id": host_id,
         "gpu_model": "A100",
-        "cost_per_hour": 1.0,
         "country": "CA",
     }
 
@@ -246,11 +254,11 @@ def test_attempt_owned_meter_close_is_idempotent(cleanup):
         "completed_at": now,
         "vram_needed_gb": 8,
         "attempt_id": attempt_id,  # explicit authority
+        "service_tier_quote": _quote(),
     }
     host = {
         "host_id": host_id,
         "gpu_model": "A100",
-        "cost_per_hour": 2.0,
         "country": "CA",
     }
 
@@ -315,8 +323,9 @@ def test_active_attempt_on_job_row_preferred(cleanup):
             "owner": owner,
             "started_at": now - 100,
             "completed_at": now,
+            "service_tier_quote": _quote(),
         },
-        {"host_id": host_id, "gpu_model": "A100", "cost_per_hour": 1.0},
+        {"host_id": host_id, "gpu_model": "A100"},
     )
     cleanup["meters"].append(meter.meter_id)
     assert meter.attempt_id == attempt_id
@@ -333,9 +342,13 @@ def test_production_meter_insert_inventory():
     # Single production INSERT site in billing.py
     assert billing.count("INSERT INTO usage_meters") == 1
 
-    # Callers go through meter_job, not raw SQL
+    # A run is metered by its attempt, through meter_job, never by raw SQL; the
+    # scheduler's status writer meters nothing.
+    for caller in ("attempt_billing.py", "active_meter.py"):
+        source = (root / "control_plane" / caller).read_text()
+        assert "meter_job(" in source and "INSERT INTO usage_meters" not in source
     sched = (root / "workers" / "scheduler.py").read_text()
-    assert "meter_job" in sched
+    assert "meter_job" not in sched
     assert "INSERT INTO usage_meters" not in sched
 
     mig = (root / "api" / "migrations" / "versions" / "062_usage_meters_attempt_id.py").read_text()

@@ -40,7 +40,7 @@ from control_plane.db import run_transaction
 from control_plane.scheduler.claim import claim_next_job
 from control_plane.scheduler.reservation import reserve_and_bind
 from serverless.repo import EndpointCreate, ServerlessRepo
-from tests._db_helpers import db_now, insert_host_row
+from tests._db_helpers import db_now, insert_host_row, price_test_gpu
 
 
 @pytest.fixture
@@ -112,7 +112,12 @@ def _mk_serverless_job(scratch, worker_id: str, *, num_gpus=1, serverless=True, 
     worker = ServerlessRepo().get_worker(worker_id)
     payload["serverless_endpoint_id"] = worker["endpoint_id"]
     if billable:
-        payload["owner"] = ServerlessRepo().get_endpoint(worker["endpoint_id"])["owner_id"]
+        from serverless.billing_authority import capture_quote
+
+        endpoint = ServerlessRepo().get_endpoint(worker["endpoint_id"])
+        payload["owner"] = endpoint["owner_id"]
+        # A billed worker carries the quote its endpoint admitted, as provisioning freezes it.
+        payload["serverless_billing_quote"] = capture_quote({**endpoint, "gpu_count": num_gpus})
     if not serverless:
         for key in ("job_type", "serverless_worker_id", "serverless_endpoint_id"):
             payload.pop(key, None)
@@ -257,6 +262,7 @@ def test_serverless_worker_metered_once_on_fenced_stop(scratch, monkeypatch):
             mode="preset",
             model_ref="m",
             min_workers=0,
+            gpu_tier=price_test_gpu(f"Serverless GPU {uuid.uuid4().hex[:10]}"),
         )
     )
     scratch["endpoints"].append(ep["endpoint_id"])
@@ -264,11 +270,6 @@ def test_serverless_worker_metered_once_on_fenced_stop(scratch, monkeypatch):
     scratch["workers"].append(worker["worker_id"])
     job_id = _mk_serverless_job(scratch, worker["worker_id"], num_gpus=1, billable=True)
     host_id = _mkhost(scratch, gpus=1)
-    with _pool.connection() as conn:
-        conn.execute(
-            "UPDATE hosts SET payload=payload||%s WHERE host_id=%s",
-            (json.dumps({"cost_per_hour": 0}), host_id),
-        )
 
     with _pool.connection() as conn:
         claimed = claim_next_job(conn, replica_id="b31m", scope_gpu_models=[job_id])

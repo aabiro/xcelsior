@@ -12,6 +12,7 @@ Real PostgreSQL; owns only its own rows.
 
 from __future__ import annotations
 
+import functools
 import time
 import uuid
 
@@ -35,7 +36,16 @@ from control_plane.billing_controller import (
     FINDING_ORPHANED_METER,
     reconcile_billing_meters,
 )
-from tests._db_helpers import insert_host_row
+from tests._db_helpers import insert_host_row, quote_test_launch
+
+#: The GPU this file's jobs run on, published at a rate of its own.
+MODEL = f"Controller GPU {uuid.uuid4().hex[:10]}"
+
+
+@functools.cache
+def _quote() -> dict:
+    """The launch quote every job here carries: a billed job carries its own."""
+    return quote_test_launch(MODEL)
 
 
 @pytest.fixture
@@ -83,10 +93,9 @@ def _mk_host(scratch) -> str:
             registered_at=time.time(),
             payload=json.dumps(
                 {
-                    "gpu_model": "RTX 4090",
+                    "gpu_model": MODEL,
                     "country": "CA",
                     "compute_score": 8.0,
-                    "cost_per_hour": 0.2,
                 }
             ),
             admission_state="admitted",
@@ -113,8 +122,9 @@ def _mk_job(scratch, owner: str = "cust-bc") -> str:
                     {
                         "owner": owner,
                         "vram_needed_gb": 8,
-                        "gpu_model": "RTX 4090",
+                        "gpu_model": MODEL,
                         "pricing_mode": "on_demand",
+                        "service_tier_quote": _quote(),
                     }
                 ),
             ),
@@ -334,9 +344,10 @@ def test_duplicate_delivery_creates_no_second_charge(scratch):
         "completed_at": time.time(),
         "vram_needed_gb": 8,
         "pricing_mode": "on_demand",
-        "gpu_model": "RTX 4090",
+        "gpu_model": MODEL,
+        "service_tier_quote": _quote(),
     }
-    host_dict = {"host_id": host, "gpu_model": "RTX 4090", "country": "CA", "compute_score": 8.0}
+    host_dict = {"host_id": host, "gpu_model": MODEL, "country": "CA", "compute_score": 8.0}
     eng = get_billing_engine()
     eng.meter_job(job_dict, host_dict)
     eng.meter_job(job_dict, host_dict)  # duplicate delivery

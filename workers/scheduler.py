@@ -1655,7 +1655,7 @@ def submit_job(
 
     pricing_mode = require_job_pricing_mode(pricing_mode)
 
-    from rate_quote import quote_rate
+    from rate_quote import GpuModelRequired, quote_rate
 
     whole_machine = bool(whole_machine)
     service_tier_quote = None
@@ -1671,7 +1671,7 @@ def submit_job(
         and (owner or price_id or whole_machine)
     ):
         if not gpu_model:
-            raise ValueError("Select a GPU model so the launch can be priced")
+            raise GpuModelRequired()
         service_tier_quote = quote_rate(
             gpu_model,
             pricing_mode,
@@ -2306,30 +2306,21 @@ def update_job_status(job_id, status, host_id=None, **kwargs):
     except Exception as exc:
         log.debug("Event record skip: %s", exc)
 
-    if status == "completed" and j.get("started_at") and j.get("completed_at"):
+    # A completed run is metered by its attempt (attempt_billing.sync_attempt_billing),
+    # at its frozen quote, in the status transaction. Here the host is rewarded.
+    if status == "completed" and j.get("started_at") and j.get("completed_at") and j.get("host_id"):
         try:
-            be = get_billing_engine()
-            host_data = {}
-            if j.get("host_id"):
-                hosts_list = load_hosts(active_only=False)
-                for h in hosts_list:
-                    if h["host_id"] == j["host_id"]:
-                        host_data = h
-                        break
-            be.meter_job(j, host_data)
-            # Reputation: reward host
-            if j.get("host_id"):
-                re_engine = get_reputation_engine()
-                updated = re_engine.record_job_completed(j["host_id"])
-                total = updated.jobs_completed + updated.jobs_failed_host
-                job_sr = updated.jobs_completed / total if total > 0 else 1.0
-                re_engine.update_reliability(
-                    j["host_id"],
-                    uptime_pct=max(updated.uptime_pct, 0.5),
-                    job_success_rate=job_sr,
-                )
+            re_engine = get_reputation_engine()
+            updated = re_engine.record_job_completed(j["host_id"])
+            total = updated.jobs_completed + updated.jobs_failed_host
+            job_sr = updated.jobs_completed / total if total > 0 else 1.0
+            re_engine.update_reliability(
+                j["host_id"],
+                uptime_pct=max(updated.uptime_pct, 0.5),
+                job_success_rate=job_sr,
+            )
         except Exception as exc:
-            log.debug("Billing/reputation skip: %s", exc)
+            log.debug("Reputation skip: %s", exc)
 
     host_fault_code = None
     if status == "failed" and j.get("host_id"):

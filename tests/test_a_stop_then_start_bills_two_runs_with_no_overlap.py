@@ -24,6 +24,7 @@ from control_plane.leases import claim_lease
 from control_plane.scheduler.claim import claim_next_job
 from control_plane.scheduler.reservation import reserve_and_bind
 from db import _get_pg_pool
+from rate_quote import refresh_pending_funding
 from tests.fixtures.native_runtime import running_instance
 
 
@@ -62,8 +63,12 @@ def _charged_between(job_id: str, start: float, end: float) -> int:
 def _place_again(job_id: str, host_id: str) -> dict:
     """Run the requeued job's next attempt on the same host, as the scheduler would."""
 
+    model = f"Rate GPU {job_id}"
+    # The requeued run is funded again before it can be claimed, as each billing cycle funds it.
+    refresh_pending_funding(scope_gpu_models=[model])
+
     def reserve(conn):
-        claim = claim_next_job(conn, replica_id=job_id, scope_gpu_models=[job_id])
+        claim = claim_next_job(conn, replica_id=job_id, scope_gpu_models=[model])
         assert claim and claim.job_id == job_id
         return reserve_and_bind(
             conn, job_id=job_id, claim_token=claim.claim_token, replica_id=job_id, host_id=host_id
@@ -87,7 +92,7 @@ def test_a_stop_then_start_bills_two_attempts_whose_charges_do_not_overlap():
     engine = get_billing_engine()
     engine.deposit(owner, 100)
     before = engine.get_wallet(owner)["balance_micros"]
-    with running_instance(owner=owner, cost_per_hour=3.6, age_sec=1800) as native:
+    with running_instance(owner=owner, rate_cad=3.6, age_sec=1800) as native:
         job_id, host_id = native["job_id"], native["host_id"]
         first = {"job_id": job_id, "host_id": host_id, **native["authority"]}
         with _get_pg_pool().connection() as conn:

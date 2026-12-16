@@ -54,7 +54,7 @@ def test_jittered_periodic_slices_and_the_final_slice_equal_the_meter():
     engine.deposit(owner, 100)
     # 3.6/h is 0.001 CAD a second, so each 300.04 s slice is 0.30004 CAD:
     # rounded alone it loses 40 micros, ten times over.
-    with running_instance(owner=owner, cost_per_hour=3.6, age_sec=3600) as native:
+    with running_instance(owner=owner, rate_cad=3.6, age_sec=3600) as native:
         job_id = native["job_id"]
         started = _exact_meter_start(job_id)
         for k in range(1, 11):
@@ -84,7 +84,7 @@ def test_a_slice_after_an_overpaid_one_is_refused_not_clamped():
     owner = f"slice-clamp-{uuid.uuid4().hex[:10]}"
     engine = get_billing_engine()
     engine.deposit(owner, 100)
-    with running_instance(owner=owner, cost_per_hour=3.6, age_sec=600) as native:
+    with running_instance(owner=owner, rate_cad=3.6, age_sec=600) as native:
         job_id = native["job_id"]
         started = _exact_meter_start(job_id)
         assert engine.bill_running_period(job_id, period_end=started + 300)["billed"]

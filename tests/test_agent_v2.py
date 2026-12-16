@@ -43,7 +43,7 @@ from control_plane.commands import enqueue_current_attempt_command
 from control_plane.db import run_transaction
 from control_plane.scheduler.config import SchedulerConfig, SchedulerMode
 from control_plane.scheduler.service import SchedulerService
-from tests._db_helpers import db_now, insert_host_row
+from tests._db_helpers import db_now, insert_host_row, quote_test_launch
 
 client = TestClient(app)
 
@@ -65,6 +65,7 @@ def fleet():
         for jid in ids["jobs"]:
             conn.execute("DELETE FROM outbox_events WHERE aggregate_id=%s", (jid,))
             conn.execute("DELETE FROM agent_commands WHERE job_id=%s", (jid,))
+            conn.execute("DELETE FROM wallet_holds WHERE job_id=%s", (jid,))
             conn.execute("DELETE FROM jobs WHERE job_id=%s", (jid,))
         for hid in ids["hosts"]:
             conn.execute("DELETE FROM hosts WHERE host_id=%s", (hid,))
@@ -86,7 +87,6 @@ def _place_one(fleet, marker, *, owner=None):
         "gpu_count": 2,
         "free_vram_gb": 48.0,
         "total_vram_gb": 48.0,
-        "cost_per_hour": 1.0,
         "admitted": True,
         "capabilities": {"egress_isolation": True},
         "last_seen": time.time(),
@@ -101,6 +101,10 @@ def _place_one(fleet, marker, *, owner=None):
     }
     if owner is not None:
         job_payload["owner"] = owner
+        # A billed launch carries its own quote: this GPU's published rate, 1/hr.
+        job_payload["service_tier_quote"] = quote_test_launch(
+            model, rate_cad=1.0, vram_gb=48, owner=owner, job_id=job_id
+        )
     with _pool.connection() as conn:
         insert_host_row(
             conn,
@@ -111,7 +115,7 @@ def _place_one(fleet, marker, *, owner=None):
             admission_state="admitted",
             administrative_state="admitted",
             availability_state="ready",
-            capabilities='{"egress_isolation":true}',
+            capabilities='{"egress_isolation":true,"gpu_uuid_binding":true}',
             last_observed_at=db_now(),
         )
         from control_plane.physical_inventory import sync_physical_inventory

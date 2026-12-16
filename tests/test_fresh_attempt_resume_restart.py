@@ -15,7 +15,7 @@ import time
 import uuid
 
 import pytest
-from tests._db_helpers import insert_host_row
+from tests._db_helpers import insert_host_row, shared_test_quote
 from tests._ledger import fund
 
 try:
@@ -111,7 +111,14 @@ def _mkjob(cleanup, *, owner, host_id, status, container_name=None):
                 status,
                 fixture_submitted_at,
                 host_id,
-                json.dumps({"owner": owner, "name": job_id, "container_name": cname}),
+                json.dumps(
+                    {
+                        "owner": owner,
+                        "name": job_id,
+                        "container_name": cname,
+                        "service_tier_quote": shared_test_quote(),
+                    }
+                ),
                 job_phase(status),
                 initial_desired_state(status),
                 status,

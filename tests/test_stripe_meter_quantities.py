@@ -46,7 +46,7 @@ def test_a_five_minute_gpu_slice_reports_a_twelfth_of_a_gpu_hour(captured):
     owner = f"meter-gpu-{uuid.uuid4().hex[:10]}"
     engine = get_billing_engine()
     engine.deposit(owner, 100)
-    with running_instance(owner=owner, cost_per_hour=3.6, age_sec=600) as native:
+    with running_instance(owner=owner, rate_cad=3.6, age_sec=600) as native:
         with _get_pg_pool().connection() as conn:
             started = conn.execute(
                 "SELECT EXTRACT(EPOCH FROM started_at)::float8 FROM job_attempts WHERE job_id=%s",
@@ -67,7 +67,7 @@ def test_a_debit_survives_postcommit_interruption_with_exactly_one_meter_event(m
     owner = f"meter-replay-{uuid.uuid4().hex}"
     engine = get_billing_engine()
     engine.deposit(owner, 100)
-    with running_instance(owner=owner, cost_per_hour=3.6, age_sec=600) as native:
+    with running_instance(owner=owner, rate_cad=3.6, age_sec=600) as native:
         job_id = native["job_id"]
         with _get_pg_pool().connection() as conn:
             end = conn.execute(

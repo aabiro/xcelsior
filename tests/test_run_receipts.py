@@ -102,7 +102,7 @@ def billed_run():
     engine = get_billing_engine()
     _card_deposit(customer_id)
     try:
-        with running_instance(owner=customer_id, cost_per_hour=3.6, age_sec=90) as native:
+        with running_instance(owner=customer_id, rate_cad=3.6, age_sec=90) as native:
             finish_compute(native)
             engine.auto_billing_cycle()
             yield client, owner_headers, customer_id, native
@@ -135,7 +135,8 @@ def test_a_finished_run_reconciles_to_the_micro(billed_run):
     assert receipt["rate_micros_per_hour"] == 3_600_000
     assert receipt["hourly_rounded_micros"] == 3_600_000
     assert receipt["hourly_rounded_label"] == HOURLY_ROUNDED_LABEL
-    assert receipt["rounding"] == "legacy_4dp"
+    # Billed from its launch quote, so to the micro.
+    assert receipt["rounding"] == "exact"
     assert receipt["final"] is True and receipt["currency"] == "CAD"
     assert receipt["host_verification_at_start"]["source"] == "placement"
     assert receipt["host_verification_at_start"]["state"] == "unverified"
@@ -186,7 +187,7 @@ def test_a_run_in_progress_has_no_receipt_yet():
     client = _client()
     headers, customer_id = _register(client, "receipt-running")
     _card_deposit(customer_id)
-    with running_instance(owner=customer_id, cost_per_hour=3.6, age_sec=60) as native:
+    with running_instance(owner=customer_id, rate_cad=3.6, age_sec=60) as native:
         r = client.get(f"/api/instances/{native['job_id']}/receipt", headers=headers)
         assert r.status_code == 409, r.text
         v1 = client.get(f"/api/v1/instances/{native['job_id']}/receipt", headers=headers)

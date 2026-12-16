@@ -11,15 +11,14 @@ from __future__ import annotations
 import uuid
 
 import pytest
-from psycopg.types.json import Jsonb
 
 from control_plane.contracts import (
     LAUNCH_PRICING_MODES,
     PRICING_MODE_REFUSED,
     require_job_pricing_mode,
 )
-from tests._running_attempt import running
-from tests.test_control_plane_reservation import fleet, _claim, _mkhost, _mkjob, _pool  # noqa: F401
+from tests.fixtures.native_runtime import running_instance
+from tests.test_control_plane_reservation import fleet, _mkjob, _pool  # noqa: F401
 
 pytestmark = pytest.mark.needs_db
 
@@ -38,52 +37,44 @@ def _tick(models: list[str], host_id: str):
 
 
 def test_another_customers_launch_waits_and_the_running_job_keeps_its_gpu(fleet):
-    host = _mkhost(fleet, gpus=1)
-    holder = _mkjob(fleet, owner="renter-holding-" + host)
-    newcomer = _mkjob(fleet, owner="renter-arriving-" + host)
-    with _pool.connection() as conn:
-        conn.execute(
-            "UPDATE hosts SET last_observed_at=statement_timestamp(), payload=payload||%s "
-            "WHERE host_id=%s",
-            (
-                Jsonb(
-                    dict(
-                        gpu_model=" ".join([holder, newcomer]),
-                        gpu_count=1,
-                        capabilities=dict(egress_isolation=True),
-                    )
-                ),
-                host,
-            ),
-        )
-        # The newcomer outranks the running job in every way the queue knows.
-        conn.execute(
-            "UPDATE jobs SET priority=100, effective_priority=100 WHERE job_id=%s", (newcomer,)
-        )
-        conn.commit()
-    active = running(_claim(holder), host)
+    # A customer's run, quoted and funded, holds the one GPU on its host.
+    with running_instance(owner="renter-holding-" + uuid.uuid4().hex[:8]) as holder:
+        host = holder["host_id"]
+        attempt_id = holder["authority"]["attempt_id"]
+        with _pool.connection() as conn:
+            model = conn.execute(
+                "SELECT spec->>'gpu_model' FROM jobs WHERE job_id=%s", (holder["job_id"],)
+            ).fetchone()[0]
+        newcomer = _mkjob(fleet, owner="renter-arriving-" + host, model=model)
+        with _pool.connection() as conn:
+            # The newcomer outranks the running job in every way the queue knows.
+            conn.execute(
+                "UPDATE jobs SET priority=100, effective_priority=100 WHERE job_id=%s",
+                (newcomer,),
+            )
+            conn.commit()
 
-    report = _tick([newcomer], host)
+        report = _tick([model.lower()], host)
 
-    # The scheduler looked at the newcomer, found no free GPU, and queued it.
-    assert newcomer not in {p.job_id for p in report.placements}
-    assert [job for job, _ in report.released] == [newcomer], report
-    with _pool.connection() as conn:
-        assert conn.execute(
-            "SELECT status FROM job_attempts WHERE attempt_id=%s", (active.attempt_id,)
-        ).fetchone() == ("running",)
-        assert conn.execute(
-            "SELECT count(*) FROM agent_commands WHERE attempt_id=%s AND command='stop_attempt'",
-            (active.attempt_id,),
-        ).fetchone() == (0,)
-        assert conn.execute(
-            "SELECT count(*) FROM gpu_device_allocations "
-            "WHERE attempt_id=%s AND released_at IS NULL",
-            (active.attempt_id,),
-        ).fetchone() == (1,)
-        assert conn.execute(
-            "SELECT status, active_attempt_id FROM jobs WHERE job_id=%s", (newcomer,)
-        ).fetchone() == ("queued", None)
+        # The scheduler looked at the newcomer, found no free GPU, and queued it.
+        assert newcomer not in {p.job_id for p in report.placements}
+        assert [job for job, _ in report.released] == [newcomer], report
+        with _pool.connection() as conn:
+            assert conn.execute(
+                "SELECT status FROM job_attempts WHERE attempt_id=%s", (attempt_id,)
+            ).fetchone() == ("running",)
+            assert conn.execute(
+                "SELECT count(*) FROM agent_commands WHERE attempt_id=%s AND command='stop_attempt'",
+                (attempt_id,),
+            ).fetchone() == (0,)
+            assert conn.execute(
+                "SELECT count(*) FROM gpu_device_allocations "
+                "WHERE attempt_id=%s AND released_at IS NULL",
+                (attempt_id,),
+            ).fetchone() == (1,)
+            assert conn.execute(
+                "SELECT status, active_attempt_id FROM jobs WHERE job_id=%s", (newcomer,)
+            ).fetchone() == ("queued", None)
 
 
 def test_a_launch_is_priced_on_demand_and_nothing_else():

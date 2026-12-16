@@ -173,7 +173,7 @@ def test_an_agent_asking_for_more_budget_notifies_and_a_person_adding_it_does_no
 
     get_billing_engine().deposit(owner["tenant"], 100, description="plan notice test seed")
     with running_instance(
-        owner=owner["tenant"], cost_per_hour=3.6, age_sec=60, max_spend_micros=650_000
+        owner=owner["tenant"], rate_cad=3.6, age_sec=60, max_spend_micros=650_000
     ) as native:
         job_id = native["job_id"]
         asked = preview_extension(job_id, principal=owner["principal"], add_micros=300_000)

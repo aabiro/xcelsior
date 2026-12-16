@@ -44,7 +44,7 @@ def test_billing_login_runs_native_periodic_and_terminal_settlement(restricted_l
     _wallet_account(owner)
     billing = get_billing_engine()
     billing.deposit(owner, 4)
-    with running_instance(owner=owner, cost_per_hour=3.6, age_sec=120) as native:
+    with running_instance(owner=owner, rate_cad=3.6, age_sec=120) as native:
         before = billing.get_wallet(owner)["balance_micros"]
         with service_scope("billing"):
             result = billing.auto_billing_cycle()
@@ -92,7 +92,7 @@ def test_notice_outbox_failure_rolls_back_wallet_watermark_and_cycle(
     owner = "billing-rollback-" + uuid.uuid4().hex
     billing = get_billing_engine()
     billing.deposit(owner, 4)
-    with running_instance(owner=owner, cost_per_hour=3.6, age_sec=120) as native:
+    with running_instance(owner=owner, rate_cad=3.6, age_sec=120) as native:
         before = billing.get_wallet(owner)["balance_micros"]
         monkeypatch.setattr(
             effects,
@@ -119,7 +119,7 @@ def test_committed_notice_is_recovered_by_the_real_api_dispatcher(restricted_log
     _wallet_account(owner)
     billing = get_billing_engine()
     billing.deposit(owner, 4)
-    with running_instance(owner=owner, cost_per_hour=3.6, age_sec=120):
+    with running_instance(owner=owner, rate_cad=3.6, age_sec=120):
         with service_scope("billing"):
             assert billing.auto_billing_cycle()["errors"] == 0
         dispatcher = OutboxDispatcher("billing-recovery-" + uuid.uuid4().hex, default_handlers())
@@ -160,9 +160,7 @@ def test_uncommitted_terminal_time_cannot_race_financial_settlement(restricted_l
             native = stack.enter_context(running_serverless(repo, endpoint["endpoint_id"]))
             job_id = native["scheduler_job_id"]
         else:
-            native = stack.enter_context(
-                running_instance(owner=owner, cost_per_hour=3.6, age_sec=120)
-            )
+            native = stack.enter_context(running_instance(owner=owner, rate_cad=3.6, age_sec=120))
             job_id = native["job_id"]
         with _get_pg_pool().connection() as conn:
             conn.row_factory = dict_row
@@ -257,7 +255,7 @@ def test_billing_failure_stop_is_durable_and_rechecks_funding(restricted_logins)
     owner = "billing-stop-" + uuid.uuid4().hex
     billing = get_billing_engine()
     billing.deposit(owner, 0.0001)
-    with running_instance(owner=owner, cost_per_hour=3.6, age_sec=120) as native:
+    with running_instance(owner=owner, rate_cad=3.6, age_sec=120) as native:
         with service_scope("billing"):
             result = billing.auto_billing_cycle()
             assert result["errors"] == 0 and result["suspended"] >= 1
@@ -286,7 +284,7 @@ def test_billing_failure_api_delivery_enqueues_one_preserving_stop(restricted_lo
     owner = "billing-stop-active-" + uuid.uuid4().hex
     billing = get_billing_engine()
     billing.deposit(owner, 0.0001)
-    with running_instance(owner=owner, cost_per_hour=3.6, age_sec=120) as native:
+    with running_instance(owner=owner, rate_cad=3.6, age_sec=120) as native:
         with service_scope("billing"):
             result = billing.auto_billing_cycle()
             assert result["errors"] == 0
@@ -311,7 +309,7 @@ def test_exhausted_topup_does_not_stop_a_funded_native_job(restricted_logins):
     owner = "billing-funded-" + uuid.uuid4().hex
     billing = get_billing_engine()
     billing.deposit(owner, 100)
-    with running_instance(owner=owner, cost_per_hour=3.6, age_sec=120) as native:
+    with running_instance(owner=owner, rate_cad=3.6, age_sec=120) as native:
         with _get_pg_pool().connection() as conn:
             conn.execute(
                 "UPDATE wallets SET auto_topup_failures=3,auto_topup_enabled=false WHERE customer_id=%s",
@@ -328,7 +326,7 @@ def test_suspension_sweep_rechecks_funding_after_its_snapshot(restricted_logins,
     owner = "billing-refunded-race-" + uuid.uuid4().hex
     billing = get_billing_engine()
     billing.deposit(owner, 100)
-    with running_instance(owner=owner, cost_per_hour=3.6, age_sec=120) as native:
+    with running_instance(owner=owner, rate_cad=3.6, age_sec=120) as native:
         with _get_pg_pool().connection() as conn:
             conn.execute(
                 "UPDATE wallets SET status='suspended', suspension_reason='low_balance' "

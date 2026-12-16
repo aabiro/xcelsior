@@ -19,12 +19,20 @@ from control_plane.scheduler.reservation import (
     QueuePolicyChanged,
     reserve_and_bind,
 )
+from tests._db_helpers import price_test_gpu
 from tests.test_control_plane_reservation import fleet, _mkjob, _mkhost, _pool  # noqa: F401
 
 
 def claim(ids):
+    """Claim from the queue partitions (GPU models) these jobs request."""
     with _pool.connection() as conn:
-        return claim_next_job(conn, replica_id="fairness-test", scope_gpu_models=ids)
+        models = [
+            row[0]
+            for row in conn.execute(
+                "SELECT spec->>'gpu_model' FROM jobs WHERE job_id=ANY(%s)", (list(ids),)
+            ).fetchall()
+        ]
+        return claim_next_job(conn, replica_id="fairness-test", scope_gpu_models=models)
 
 
 def reserve(claimed, host):
@@ -176,6 +184,8 @@ def test_policy_revision_and_immutable_owner_override_observation(fleet, policie
             "UPDATE jobs SET owner_id='different',payload=payload||'{\"owner\":\"different\"}' WHERE job_id=%s",
             (jid,),
         )
+        # The job stays funded by whoever its row now names as owner.
+        conn.execute("UPDATE wallet_holds SET customer_id='different' WHERE job_id=%s", (jid,))
     assert claim([jid]).job_id == jid
     with _pool.connection() as conn:
         components = conn.execute(
@@ -291,7 +301,8 @@ def _terminal_mapping(name):
 def test_an_open_slurm_submission_refuses_the_next_host_reservation(fleet, policies, limit):
     owner = "slurm-hold-" + uuid.uuid4().hex
     policy(policies, owner, **limit)
-    holder = _mkjob(fleet, owner=owner)
+    # The holder is never claimed, so it requests a GPU of its own.
+    holder = _mkjob(fleet, owner=owner, model=price_test_gpu(f"Holder GPU {uuid.uuid4().hex[:10]}"))
     nxt = _mkjob(fleet, owner=owner)
     host = _mkhost(fleet, gpus=1)
     cluster = _open_cluster()
@@ -315,7 +326,8 @@ def test_an_open_slurm_submission_refuses_the_next_host_reservation(fleet, polic
 def test_an_open_slurm_mapping_refuses_a_host_reservation_until_terminal(fleet, policies, limit):
     owner = "slurm-map-" + uuid.uuid4().hex
     policy(policies, owner, **limit)
-    holder = _mkjob(fleet, owner=owner)
+    # The holder is never claimed, so it requests a GPU of its own.
+    holder = _mkjob(fleet, owner=owner, model=price_test_gpu(f"Holder GPU {uuid.uuid4().hex[:10]}"))
     nxt = _mkjob(fleet, owner=owner)
     host = _mkhost(fleet, gpus=1)
     cluster = _open_cluster()

@@ -105,7 +105,7 @@ def running_job():
     from tests.fixtures.native_runtime import running_instance
 
     owner = _funded_owner()
-    with running_instance(owner=owner, cost_per_hour=0.2, age_sec=7200) as instance:
+    with running_instance(owner=owner, rate_cad=0.2, age_sec=7200) as instance:
         yield instance["job_id"], owner, instance["started_at"]
 
 

@@ -60,7 +60,7 @@ def test_any_split_of_billing_passes_charges_the_run_once(seed):
     before = engine.get_wallet(owner)["balance_micros"]
     # 3.6/h is 1000 micros a second; odd fractional boundaries make any
     # per-pass rounding show up as drift.
-    with running_instance(owner=owner, cost_per_hour=3.6, age_sec=3600) as native:
+    with running_instance(owner=owner, rate_cad=3.6, age_sec=3600) as native:
         job_id = native["job_id"]
         started = _exact_meter_start(job_id)
         boundaries = sorted(started + rng.uniform(60.0, 3500.0) for _ in range(rng.randint(1, 12)))

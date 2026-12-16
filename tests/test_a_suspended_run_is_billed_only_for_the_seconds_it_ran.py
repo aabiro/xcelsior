@@ -92,7 +92,7 @@ def test_a_run_suspended_for_1200_seconds_is_billed_2400_of_its_3600_seconds(mon
     engine.deposit(owner, 100)
     monkeypatch.setattr(mining_review, "_emit", lambda *_args: None)
     # 3.6/h is 1,000 micros a second, so the billed seconds read off the total.
-    with running_instance(owner=owner, cost_per_hour=3.6, age_sec=3700) as native:
+    with running_instance(owner=owner, rate_cad=3.6, age_sec=3700) as native:
         job_id = native["job_id"]
         attempt_id = native["authority"]["attempt_id"]
         started = _exact_meter_start(job_id)
@@ -147,7 +147,7 @@ def test_an_attempt_that_owes_less_than_it_paid_is_refused_not_clamped():
     owner = f"suspend-refuse-{uuid.uuid4().hex[:10]}"
     engine = get_billing_engine()
     engine.deposit(owner, 100)
-    with running_instance(owner=owner, cost_per_hour=3.6, age_sec=3700) as native:
+    with running_instance(owner=owner, rate_cad=3.6, age_sec=3700) as native:
         job_id = native["job_id"]
         started = _exact_meter_start(job_id)
         assert engine.bill_running_period(job_id, period_end=started + 1800.0)["billed"]

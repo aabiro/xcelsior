@@ -132,18 +132,21 @@ def resolve_job_pricing_mode(job: dict) -> str:
     return mode if mode in LAUNCH_PRICING_MODES else "on_demand"
 
 
-def resolve_compute_rate_cad(job: dict, host: dict | None = None) -> tuple[float, str]:
-    """Effective CAD/hr for billing and the pricing_mode label.
+def resolve_compute_rate_cad(job: dict) -> tuple[float, str]:
+    """The job's hourly rate and its pricing mode, from the job's own frozen quote.
 
-    A launch bills its rate quote (its GPU's published rate times its GPU
-    count). Without one, the rate frozen into the attempt's billing snapshot.
+    A launch bills its launch quote (its GPU's published rate times its GPU
+    count); a serverless worker the rate its endpoint admitted. A job with
+    neither is refused (``rate_quote.UnquotedJob``), never billed at a guess.
     """
-    pricing_mode = resolve_job_pricing_mode(job)
-    if job.get("service_tier_quote"):
-        from rate_quote import validate_quote
+    from rate_quote import UnquotedJob, frozen_rate_micros
 
-        return micros_to_cad(validate_quote(job["service_tier_quote"])), pricing_mode
-    return round(float((host or {}).get("cost_per_hour", 0.20)), 6), "on_demand"
+    try:
+        _, total = frozen_rate_micros(job)
+    except UnquotedJob as exc:
+        log.error("Billing refused: %s", exc)
+        raise
+    return micros_to_cad(total), resolve_job_pricing_mode(job)
 
 
 # ── Metering ─────────────────────────────────────────────────────────
@@ -536,21 +539,16 @@ class BillingEngine:
         Attempt-owned work stamps ``attempt_id`` and is idempotent under
         re-call for the same attempt (partial unique on attempt_id).
         Pure-legacy jobs meter by job/meter_id as before. Active repair callers
-        must supply their authority-checked transaction, explicit attempt/start,
-        owner and rate. Open meters have NULL completion and zero cost; closing
-        them uses terminal database evidence and the captured rate. A supplied
-        connection is never committed or rolled back here.
+        must supply their authority-checked transaction, explicit attempt/start
+        and owner. Open meters have NULL completion and zero cost; closing them
+        uses terminal database evidence. The rate is always the job's own frozen
+        quote; a job without one is refused (``rate_quote.UnquotedJob``). A
+        supplied connection is never committed or rolled back here.
         """
         if active:
             if conn is None or not job.get("attempt_id") or not str(job.get("owner") or "").strip():
                 raise ValueError("active metering requires transaction, attempt and owner")
-            rate_source = host.get("cost_per_hour")
-            if (
-                rate_source is None
-                or not math.isfinite(float(rate_source))
-                or float(rate_source) < 0
-            ):
-                raise ValueError("active metering requires an explicit finite nonnegative rate")
+        base_rate, pricing_mode = resolve_compute_rate_cad(job)
         started = float(job.get("started_at", 0))
         if active and (not math.isfinite(started) or started <= 0):
             raise ValueError("active metering requires an authoritative start")
@@ -566,19 +564,10 @@ class BillingEngine:
         else:
             country = host.get("country", "")
 
-        pricing_mode = resolve_job_pricing_mode(job)
-        base_rate, _ = resolve_compute_rate_cad(job, host)
-        # Paid attempts use their Stripe snapshot; historical rows keep their
-        # captured rate. Host location never changes the compute amount.
+        # Host location never changes the compute amount.
+        from rate_quote import usage_charge_micros
 
-        from rate_quote import validate_quote, usage_charge_micros
-
-        hourly_micros = (
-            validate_quote(job["service_tier_quote"])
-            if job.get("service_tier_quote")
-            else cad_to_micros(base_rate)
-        )
-        cost = micros_to_cad(usage_charge_micros(hourly_micros, duration))
+        cost = micros_to_cad(usage_charge_micros(cad_to_micros(base_rate), duration))
 
         attempt_id = resolve_meter_attempt_id(job)
 
@@ -1442,52 +1431,16 @@ class BillingEngine:
             ).fetchone()
         return int((row["held"] if isinstance(row, dict) else row[0]) or 0) if row else 0
 
-    def resume_slice_cad(self, conn: Any, job: dict) -> float:
+    def resume_slice_cad(self, job: dict) -> float:
         """One periodic billing slice of an admitted workload, for the start gate.
 
-        Priced at the rate its latest attempt was captured at. A workload that
-        never ran uses its approved ceiling, else the launch estimate.
+        Priced at the rate of the workload's own frozen quote, the rate every
+        attempt of it is billed. A workload without one cannot be billed, so it
+        cannot be started either: ``rate_quote.UnquotedJob``.
         """
-        from control_plane.attempt_billing import bound_billing_inputs
-
         raw_spec = job.get("spec")
         spec: dict = raw_spec if isinstance(raw_spec, dict) else {}
-        rate: float | None = None
-        latest = conn.execute(
-            """SELECT a.host_id,a.spec_hash AS attempt_hash,
-                      a.placement_explanation->'billing_snapshot' AS quote
-                 FROM job_attempts a
-                WHERE a.job_id=%s AND a.placement_explanation->'billing_snapshot' IS NOT NULL
-                ORDER BY a.attempt_number DESC LIMIT 1""",
-            (job["job_id"],),
-        ).fetchone()
-        if latest is not None:
-            try:
-                inputs, host = bound_billing_inputs(
-                    spec,
-                    job.get("spec_hash"),
-                    latest["attempt_hash"],
-                    latest["quote"],
-                    latest["host_id"],
-                )
-                rate = resolve_compute_rate_cad(inputs, host)[0]
-            except (TypeError, ValueError, KeyError, OverflowError):
-                rate = None
-        if rate is None:
-            ceiling = spec.get("max_price_per_hour")
-            if (
-                isinstance(ceiling, (int, float))
-                and not isinstance(ceiling, bool)
-                and math.isfinite(float(ceiling))
-                and float(ceiling) > 0
-            ):
-                rate = float(ceiling)
-            else:
-                rate = self.estimate_launch_hold_cad(
-                    pricing_mode=resolve_job_pricing_mode(spec),
-                    gpu_model=spec.get("gpu_model") or None,
-                    num_gpus=int(spec.get("num_gpus") or 1),
-                )
+        rate, _ = resolve_compute_rate_cad({**spec, "job_id": job.get("job_id")})
         return round(max(0.0, rate) * PERIODIC_BILLING_INTERVAL_SEC / 3600, 6)
 
     def estimate_launch_hold_cad(
@@ -1498,17 +1451,18 @@ class BillingEngine:
         num_gpus: int = 1,
         price_id: str | None = None,
     ) -> float:
-        """CAD amount to reserve for one launch: one hour at its GPU's published rate."""
+        """CAD amount to reserve for one launch: one hour at its GPU's published rate.
+
+        A launch that names no GPU model has no rate, so it is refused
+        (``rate_quote.GpuModelRequired``), as the launch path refuses it.
+        """
+        from rate_quote import GpuModelRequired, quote_rate
+
+        if not gpu_model:
+            raise GpuModelRequired()
         n = max(1, int(num_gpus or 1))
         mode = (pricing_mode or "on_demand").strip().lower()
-        if gpu_model:
-            from rate_quote import quote_rate
-
-            return quote_rate(gpu_model, mode, num_gpus=n, price_id=price_id)["total_per_hour_cad"]
-        if price_id:
-            raise ValueError("A quoted rate requires a GPU model")
-        # No GPU model to price: a conservative default per GPU.
-        return round_to_micro(max(0.01, 0.20 * n))
+        return quote_rate(gpu_model, mode, num_gpus=n, price_id=price_id)["total_per_hour_cad"]
 
     def create_wallet_hold(
         self,
@@ -2645,10 +2599,16 @@ class BillingEngine:
             if at_cap:
                 return {"started": False, "reason": "spend_cap_reached", "job_id": job_id, **at_cap}
 
+            from rate_quote import UnquotedJob
+
+            try:
+                required_cad = self.resume_slice_cad(job)
+            except UnquotedJob:
+                return {"started": False, "reason": "no_quote_to_bill", "job_id": job_id}
             owner = job.get("owner") or ""
             fund = self.wallet_has_available_funds(
                 owner,
-                required_cad=self.resume_slice_cad(conn, job),
+                required_cad=required_cad,
                 own_job_id=str(job["job_id"]),
             )
             if not fund.get("ok"):
@@ -2733,10 +2693,16 @@ class BillingEngine:
                     **at_cap,
                 }
 
+            from rate_quote import UnquotedJob
+
+            try:
+                required_cad = self.resume_slice_cad(job)
+            except UnquotedJob:
+                return {"restarted": False, "reason": "no_quote_to_bill", "job_id": job_id}
             owner = job.get("owner") or ""
             fund = self.wallet_has_available_funds(
                 owner,
-                required_cad=self.resume_slice_cad(conn, job),
+                required_cad=required_cad,
                 own_job_id=str(job["job_id"]),
             )
             if not fund.get("ok"):
@@ -4977,14 +4943,14 @@ class BillingEngine:
         unpriced = 0
         for job in running:
             try:
-                admitted, host = bound_billing_inputs(
+                admitted, _ = bound_billing_inputs(
                     job["spec"],
                     job["spec_hash"],
                     job["attempt_hash"],
                     job["quote"],
                     job["host_id"],
                 )
-                rate, _ = resolve_compute_rate_cad(admitted, host)
+                rate, _ = resolve_compute_rate_cad(admitted)
             except (TypeError, ValueError, KeyError):
                 unpriced += 1
                 continue

@@ -76,7 +76,7 @@ def test_the_sweep_is_one_query_however_many_wallets_are_empty(monkeypatch):
     queries: list[str] = []
     real_pool = _get_pg_pool()
     try:
-        with running_instance(owner=owner, cost_per_hour=1.0) as native:
+        with running_instance(owner=owner, rate_cad=1.0) as native:
             monkeypatch.setattr(db, "_get_pg_pool", lambda: _CountingPool(real_pool, queries))
             assert engine.stop_jobs_for_suspended_wallets() >= 1
             monkeypatch.setattr(db, "_get_pg_pool", lambda: real_pool)
@@ -111,7 +111,7 @@ def test_a_funded_active_wallet_is_not_swept(monkeypatch):
         lambda job_id, *, reason, expected_authority: (stopped.append(job_id) or {"stopped": True}),
     )
     # The wallet keeps its deposit's ledger rows, so it stays; its id is this run's own.
-    with running_instance(owner=owner, cost_per_hour=1.0) as native:
+    with running_instance(owner=owner, rate_cad=1.0) as native:
         engine.stop_jobs_for_suspended_wallets()
         assert native["job_id"] not in stopped
         with _get_pg_pool().connection() as conn:

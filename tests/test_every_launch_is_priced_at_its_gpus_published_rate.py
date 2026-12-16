@@ -266,7 +266,7 @@ def test_snapshot_and_wallet_cycle_keep_exact_price_after_catalog_retirement(pai
             "UPDATE hosts SET payload=jsonb_set(payload,'{cost_per_hour}','999') WHERE host_id=%s",
             (paid_fleet["host"],),
         )
-    assert resolve_compute_rate_cad(snapshot, {"cost_per_hour": 999})[0] == 0.49
+    assert resolve_compute_rate_cad(snapshot)[0] == 0.49
     engine = get_billing_engine()
     before = engine.get_wallet(paid_fleet["owner"])["balance_cad"]
     result = engine.bill_running_period(job["job_id"], period_end=started + 61)

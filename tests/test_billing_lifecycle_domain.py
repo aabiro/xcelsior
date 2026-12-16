@@ -11,7 +11,7 @@ import time
 import uuid
 
 import pytest
-from tests._db_helpers import insert_host_row
+from tests._db_helpers import insert_host_row, shared_test_quote
 from tests._ledger import fund
 
 try:
@@ -75,6 +75,7 @@ def _mk_job(cleanup, *, owner, host_id, status="running"):
         "name": job_id,
         "container_name": f"xcl-{job_id}",
         "status": status,
+        "service_tier_quote": shared_test_quote(),
     }
     with _pool.connection() as conn:
         fixture_submitted_at = time.time()

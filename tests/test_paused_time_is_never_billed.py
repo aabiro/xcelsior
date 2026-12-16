@@ -156,7 +156,7 @@ def test_the_wallet_charges_exactly_what_the_meter_says_for_a_paused_attempt(sti
     engine = get_billing_engine()
     engine.deposit(owner, 100)
     # 3.6/h is 0.001 CAD a second, so the paused seconds are easy to see.
-    with running_instance(owner=owner, cost_per_hour=3.6, age_sec=3600) as native:
+    with running_instance(owner=owner, rate_cad=3.6, age_sec=3600) as native:
         job_id = native["job_id"]
         started = _exact_meter_start(job_id)
         windows: list = [[started + 600.0, started + 1200.0]]

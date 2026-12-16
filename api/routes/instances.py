@@ -90,7 +90,7 @@ _ACTIVE_STATUSES = {"queued", "assigned", "starting", "running"}
 # deployment ever shards across multiple API replicas, move to Redis.
 # ---------------------------------------------------------------------------
 from collections import deque as _deque  # noqa: E402
-from money import CURRENCY, micros_to_cad, round_to_micro  # noqa: E402
+from money import CURRENCY, micros_to_cad  # noqa: E402
 
 _SNAPSHOT_RATE_LIMIT = int(os.environ.get("XCELSIOR_SNAPSHOT_RATE_LIMIT", "5"))
 _SNAPSHOT_RATE_WINDOW_SEC = int(os.environ.get("XCELSIOR_SNAPSHOT_RATE_WINDOW_SEC", "3600"))
@@ -943,12 +943,12 @@ def api_submit_instance(j: JobIn, request: Request):
                         "Choose another machine, or launch without one and we'll pick."
                     ),
                 )
-        from rate_quote import quote_rate, RateUnavailable
+        from rate_quote import GpuModelRequired, quote_rate, RateUnavailable
 
         try:
             selected_model = j.gpu_model or (target_host.get("gpu_model") if target_host else None)
             if not selected_model:
-                raise ValueError("Select a GPU model so the launch can be priced")
+                raise GpuModelRequired()
             rate_quote = quote_rate(
                 selected_model,
                 j.pricing_mode,
@@ -1338,19 +1338,14 @@ def _enrich_instance(
 
     j.setdefault("pricing_mode", j.get("pricing_mode") or "on_demand")
 
-    # Estimated hourly rate (for pricing card even before billing starts). Only
-    # from a real source: the launch's rate quote, or the published rate of its
-    # host's GPU model (``describe_host``). With neither, the billing resolver
-    # would fall back to a fixed $0.20/hr that nobody quoted, so the rate is
-    # left unknown instead.
+    # The hourly rate, shown before billing starts: the job's own frozen quote,
+    # the rate it is billed. A job without one is never billed, so its rate is
+    # only the estimate below.
     try:
-        from billing import resolve_compute_rate_cad
+        from rate_quote import frozen_rate_micros
 
-        if j.get("service_tier_quote") or (host or {}).get("cost_per_hour") is not None:
-            rate_hr, _ = resolve_compute_rate_cad(j, host)
-            if rate_hr > 0:
-                j["rate_per_hour_cad"] = round_to_micro(rate_hr)
-    except Exception:
+        j["rate_per_hour_cad"] = micros_to_cad(frozen_rate_micros(j)[1])
+    except ValueError:
         pass
     if not j.get("rate_per_hour_cad"):
         try:
@@ -2141,6 +2136,7 @@ def api_start_instance(job_id: str, request: Request):
                     "still_attempt_owned",
                     "no_active_fenced_authority",
                     "spend_cap_reached",
+                    "no_quote_to_bill",
                 )
                 else 400 if detail in ("not_stopped", "not_fenced_history") else 500
             )
@@ -2208,6 +2204,7 @@ def api_restart_instance(job_id: str, request: Request):
                     "no_active_fenced_authority",
                     "still_attempt_owned",
                     "spend_cap_reached",
+                    "no_quote_to_bill",
                 )
                 else 400 if detail in ("not_restartable", "not_stopped") else 500
             )
@@ -4491,12 +4488,18 @@ def api_create_image_sweep(body: _SweepIn, request: Request):
     # or without one the one-hour hold the fund gate takes. Times the members.
     # A plan that under-quotes a bulk spend is an approval for a number nobody
     # agreed to.
-    per_member_cad = float(
-        get_billing_engine().estimate_launch_hold_cad(
-            gpu_model=body.gpu_model, num_gpus=body.num_gpus
+    from rate_quote import RateUnavailable
+
+    try:
+        per_member_cad = float(
+            get_billing_engine().estimate_launch_hold_cad(
+                gpu_model=body.gpu_model, num_gpus=body.num_gpus
+            )
         )
-        or 0.0
-    )
+    except RateUnavailable as exc:
+        raise HTTPException(409, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, detail=str(exc)) from exc
     hourly_micros = cad_to_micros(per_member_cad)
     member_cap = _sweep_member_cap(body, hourly_micros)
     per_member_micros = member_cap if member_cap else hourly_micros

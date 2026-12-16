@@ -99,12 +99,15 @@ def test_a_running_worker_is_charged_the_published_rate_whatever_its_host_names(
                 "UPDATE hosts SET payload = payload || %s WHERE host_id=%s",
                 (Jsonb({"cost_per_hour": 999}), worker["host_id"]),
             )
-            snapshot = conn.execute(
-                "SELECT placement_explanation->'billing_snapshot' FROM job_attempts "
-                "WHERE job_id=%s",
+            snapshot, quote = conn.execute(
+                "SELECT a.placement_explanation->'billing_snapshot', "
+                "j.spec->'serverless_billing_quote' FROM job_attempts a "
+                "JOIN jobs j ON j.job_id=a.job_id WHERE a.job_id=%s",
                 (worker["scheduler_job_id"],),
-            ).fetchone()[0]
-        assert snapshot["host"]["cost_per_hour"] == 0.49
+            ).fetchone()
+        # The placement copies no price: the worker is billed its admitted quote.
+        assert "cost_per_hour" not in snapshot["host"]
+        assert quote["rate_per_gpu_micros"] == 490_000
 
         before = billing.get_wallet(paid_fleet["owner"])["balance_micros"]
         result = charge_serverless_execution(billing, repo, worker, ep, final=True)

@@ -32,7 +32,7 @@ def test_the_status_route_reports_a_capped_running_instance():
     owner = f"cap-http-{uuid.uuid4().hex[:10]}"
     get_billing_engine().deposit(owner, 10)
     with running_instance(
-        owner=owner, cost_per_hour=3.6, age_sec=120, max_spend_micros=650_000
+        owner=owner, rate_cad=3.6, age_sec=120, max_spend_micros=650_000
     ) as native:
         resp = client.get(
             f"/api/v1/instances/{native['job_id']}/spend-cap", headers=_admin_headers()

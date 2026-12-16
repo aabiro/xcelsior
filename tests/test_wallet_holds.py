@@ -252,20 +252,36 @@ def test_same_idempotency_key_dual_preflight_does_not_double_hold(cleanup):
     shared_key = f"shared-launch-{cid}"
 
     h1 = inst._wallet_preflight(
-        cid, pricing_mode="on_demand", num_gpus=1, idempotency_key=shared_key
+        cid, pricing_mode="on_demand", gpu_model="RTX 4090", num_gpus=1, idempotency_key=shared_key
     )
     h2 = inst._wallet_preflight(
-        cid, pricing_mode="on_demand", num_gpus=1, idempotency_key=shared_key
+        cid, pricing_mode="on_demand", gpu_model="RTX 4090", num_gpus=1, idempotency_key=shared_key
     )
     assert h1 and h2
     assert h1 == h2
     cleanup["holds"].append(h1)
 
     w = eng.get_wallet(cid)
-    # One hold amount only (~1h default), not 2×.
+    # One hold amount only (one hour at the published rate), not 2×.
     assert float(w["held_cad"]) == pytest.approx(
-        eng.estimate_launch_hold_cad(pricing_mode="on_demand", num_gpus=1)
+        eng.estimate_launch_hold_cad(pricing_mode="on_demand", gpu_model="RTX 4090", num_gpus=1)
     )
+
+
+def test_a_launch_that_names_no_gpu_model_holds_nothing_and_is_refused(cleanup):
+    """No GPU model, no published rate: the hold is never a guess."""
+    from billing import BillingEngine
+    from rate_quote import GpuModelRequired
+    from routes import instances as inst
+
+    eng = BillingEngine()
+    cid = _customer(cleanup)
+    eng.deposit(cid, 10.0, description="seed")
+    with pytest.raises(GpuModelRequired):
+        inst._wallet_preflight(
+            cid, pricing_mode="on_demand", num_gpus=1, idempotency_key=f"nomodel-{cid}"
+        )
+    assert float(eng.get_wallet(cid)["held_cad"]) == pytest.approx(0.0)
 
 
 def test_create_after_release_same_key_succeeds(cleanup):
@@ -310,6 +326,7 @@ def test_preflight_fail_closed_no_soft_pass_on_hold_error(cleanup, monkeypatch):
         inst._wallet_preflight(
             cid,
             pricing_mode="on_demand",
+            gpu_model="RTX 4090",
             num_gpus=1,
             idempotency_key=f"boom-{cid}",
         )

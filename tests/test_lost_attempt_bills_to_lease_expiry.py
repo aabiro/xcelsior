@@ -46,7 +46,7 @@ def test_a_lost_gpu_attempt_meter_and_final_slice_stop_at_lease_expiry():
     owner = f"lost-gpu-{uuid.uuid4().hex[:10]}"
     engine = get_billing_engine()
     engine.deposit(owner, 100)
-    with running_instance(owner=owner, cost_per_hour=3.6, age_sec=3600) as native:
+    with running_instance(owner=owner, rate_cad=3.6, age_sec=3600) as native:
         job_id = native["job_id"]
         with _get_pg_pool().connection() as conn:
             started = conn.execute(

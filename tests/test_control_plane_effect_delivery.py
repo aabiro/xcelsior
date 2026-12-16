@@ -77,7 +77,7 @@ def test_scheduler_lease_expiry_survives_its_role_and_the_api_settles(
 ):
     owner = "lease-role-" + uuid.uuid4().hex
     get_billing_engine().deposit(owner, 20)
-    with running_instance(owner=owner, cost_per_hour=3.6, age_sec=120) as native:
+    with running_instance(owner=owner, rate_cad=3.6, age_sec=120) as native:
         job_id = native["job_id"]
         with _get_pg_pool().connection() as conn:
             conn.execute(

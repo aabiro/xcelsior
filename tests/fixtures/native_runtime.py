@@ -3,7 +3,7 @@
 from contextlib import contextmanager
 import time
 import uuid
-from tests._db_helpers import db_now, insert_host_row
+from tests._db_helpers import db_now, insert_host_row, quote_test_launch
 
 
 @contextmanager
@@ -12,10 +12,15 @@ def running_instance(
     exposed_ports=(8888, 8443),
     auto_launch=("jupyter", "vscode"),
     owner="alice",
-    cost_per_hour=0,
+    rate_cad=0.49,
     age_sec=0,
     max_spend_micros=None,
 ):
+    """A running instance of ``owner``'s, quoted and billed at the published rate ``rate_cad``.
+
+    The instance's GPU model is unique to it, priced at ``rate_cad`` per
+    GPU-hour, and the launch is funded, as every billable launch is.
+    """
     from psycopg.types.json import Jsonb
     from db import _get_pg_pool
     from control_plane.attempts import report_attempt_status
@@ -28,6 +33,8 @@ def running_instance(
     pool = _get_pg_pool()
     job_id = f"abcd{uuid.uuid4().hex[:20]}"
     host_id = f"host-al-{uuid.uuid4().hex[:8]}"
+    model = f"Rate GPU {job_id}"
+    quote = quote_test_launch(model, rate_cad=rate_cad, owner=owner, job_id=job_id)
     now = time.time()
     host_payload = {
         "host_id": host_id,
@@ -35,7 +42,7 @@ def running_instance(
         "owner": owner,
         "registered_at": now,
         "ip": "100.127.1.42",
-        "cost_per_hour": cost_per_hour,
+        "gpu_model": model,
     }
     job_payload = {
         "job_id": job_id,
@@ -45,8 +52,9 @@ def running_instance(
         "name": "al-test",
         "submitted_at": now,
         "interactive": True,
-        "gpu_model": job_id,
+        "gpu_model": model,
         "num_gpus": 1,
+        "service_tier_quote": quote,
         "auto_launch": list(auto_launch),
         "exposed_ports": list(exposed_ports),
     }
@@ -63,13 +71,13 @@ def running_instance(
             admission_state="admitted",
             administrative_state="admitted",
             availability_state="ready",
-            capabilities='{"egress_isolation":true}',
+            capabilities='{"egress_isolation":true,"gpu_uuid_binding":true}',
             last_observed_at=db_now(),
         )
         conn.execute(
             """INSERT INTO host_gpu_devices(host_id,gpu_uuid,model,total_vram_mb,
             allocatable_vram_mb,health) VALUES(%s,%s,%s,24576,24576,'healthy')""",
-            (host_id, f"GPU-{host_id}", f"RTX 4090 {job_id}"),
+            (host_id, f"GPU-{host_id}", model),
         )
         conn.execute(
             """INSERT INTO jobs(job_id,status,priority,submitted_at,payload,phase,
@@ -82,7 +90,7 @@ def running_instance(
     try:
 
         def reserve(conn):
-            claim = claim_next_job(conn, replica_id=job_id, scope_gpu_models=[job_id])
+            claim = claim_next_job(conn, replica_id=job_id, scope_gpu_models=[model])
             assert claim and claim.job_id == job_id
             return reserve_and_bind(
                 conn,
@@ -129,5 +137,7 @@ def running_instance(
             conn.execute("DELETE FROM outbox_events WHERE aggregate_id=%s", (job_id,))
             conn.execute("DELETE FROM agent_commands WHERE job_id=%s", (job_id,))
             conn.execute("DELETE FROM usage_meters WHERE job_id=%s", (job_id,))
+            conn.execute("DELETE FROM billing_cycles WHERE job_id=%s", (job_id,))
+            conn.execute("DELETE FROM wallet_holds WHERE job_id=%s", (job_id,))
             conn.execute("DELETE FROM jobs WHERE job_id=%s", (job_id,))
             conn.execute("DELETE FROM hosts WHERE host_id=%s", (host_id,))

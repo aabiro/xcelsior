@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import logging
 import math
 from typing import Any
 
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
+
+log = logging.getLogger("xcelsior")
 
 
 def billable_end_sql(attempt: str = "a") -> str:
@@ -207,18 +210,9 @@ def bound_billing_inputs(spec, spec_hash, attempt_hash, quote, host_id):
         raise ValueError("billing quote does not match the attempt host")
     if spec.get("service_tier_quote") != quote.get("service_tier_quote"):
         raise ValueError("attempt pricing differs from its immutable admission")
-    if spec.get("service_tier_quote"):
-        from rate_quote import validate_quote
-
-        if spec["service_tier_quote"].get("num_gpus") != count:
-            raise ValueError("paid quote differs from admitted GPU count")
-        validate_quote(spec["service_tier_quote"])
-    rate = host.get("cost_per_hour")
-    if rate is None or isinstance(rate, bool) or not math.isfinite(float(rate)) or float(rate) < 0:
-        raise ValueError("billing quote has no explicit valid price")
-    ceiling = spec.get("max_price_per_hour")
-    if ceiling is not None and float(ceiling) > 0 and float(rate) > float(ceiling):
-        raise ValueError("billing quote exceeds admitted price ceiling")
+    if spec.get("service_tier_quote") and spec["service_tier_quote"].get("num_gpus") != count:
+        raise ValueError("paid quote differs from admitted GPU count")
+    _require_within_ceiling(spec, _frozen_rate(spec))
     return {
         **spec,
         "owner": owner,
@@ -227,29 +221,42 @@ def bound_billing_inputs(spec, spec_hash, attempt_hash, quote, host_id):
     }, dict(host)
 
 
-def _snapshot_rate(payload: dict, host: dict):
-    """The per-GPU hourly rate (CAD) an attempt is billed, from the job's own quote.
+def _frozen_rate(job: dict) -> int:
+    """The per-GPU hourly rate (micros) the job is billed, from its own frozen quote.
 
-    A launch's rate quote is its GPU's published rate; a serverless worker's is
-    the rate its endpoint admitted. Neither reads the host: every host of a GPU
+    A launch's quote is its GPU's published rate; a serverless worker's is the
+    rate its endpoint admitted. Neither reads the host: every host of a GPU
     model has the same published rate, and nothing a host sends changes it. A
-    job with neither quote takes the ``cost_per_hour`` on ``host``, which no
-    host registration stores, so a billable placement without a quote is
-    refused.
+    job with neither is refused, and the refusal is logged.
     """
-    from money import micros_to_cad
+    from rate_quote import UnquotedJob, frozen_rate_micros
 
-    rate_quote = payload.get("service_tier_quote")
-    if isinstance(rate_quote, dict) and type(rate_quote.get("unit_amount_micros")) is int:
-        return micros_to_cad(rate_quote["unit_amount_micros"])
-    serverless = payload.get("serverless_billing_quote")
-    if isinstance(serverless, dict) and type(serverless.get("rate_per_gpu_micros")) is int:
-        return micros_to_cad(serverless["rate_per_gpu_micros"])
-    return host.get("cost_per_hour")
+    try:
+        return frozen_rate_micros(job)[0]
+    except UnquotedJob as exc:
+        log.error("Billing refused: %s", exc)
+        raise
+
+
+def _require_within_ceiling(job: dict, per_gpu_micros: int) -> None:
+    """The ceiling is the per-GPU rate the customer approved.
+
+    Placement compares one GPU's price to it, and the charge multiplies by the
+    GPU count afterwards.
+    """
+    from money import cad_to_micros
+
+    ceiling = job.get("max_price_per_hour")
+    if ceiling is not None and float(ceiling) > 0 and per_gpu_micros > cad_to_micros(ceiling):
+        raise ValueError("the frozen quote exceeds the approved price ceiling")
 
 
 def capture_billing_snapshot(payload: dict, owner_id: str | None, host: dict) -> dict | None:
-    """Freeze the server-selected owner and explicit rate under reservation locks."""
+    """Freeze the server-selected owner and the host under reservation locks.
+
+    The rate is not copied: every reader takes it from the job's own frozen
+    quote, which the admitted spec holds and the spec hash binds.
+    """
     from billing import resolve_job_pricing_mode
 
     owner = owner_id or payload.get("owner")
@@ -260,22 +267,12 @@ def capture_billing_snapshot(payload: dict, owner_id: str | None, host: dict) ->
     if owner_id and payload.get("owner") and payload["owner"] != owner_id:
         raise ValueError("job owner does not match its authoritative owner")
     mode = resolve_job_pricing_mode(payload)
-    raw_rate = _snapshot_rate(payload, host)
-    if raw_rate is None or isinstance(raw_rate, bool):
-        raise ValueError("billable placement requires an explicit rate")
-    rate = float(raw_rate)
-    if not math.isfinite(rate) or rate < 0:
-        raise ValueError("billable placement requires a finite nonnegative rate")
+    per_gpu = _frozen_rate(payload)
     count = payload.get("num_gpus", 1)
     if type(count) is not int or count < 1:
         raise ValueError("billable placement requires a positive GPU count")
-    ceiling = payload.get("max_price_per_hour")
     rate_quote = payload.get("service_tier_quote")
     if rate_quote:
-        from rate_quote import validate_quote
-        from money import micros_to_cad
-
-        effective = micros_to_cad(validate_quote(rate_quote))
         if rate_quote["num_gpus"] != count:
             raise ValueError("GPU count differs from the funded rate quote")
         if rate_quote.get("gpu_model") != host.get("gpu_model"):
@@ -285,13 +282,7 @@ def capture_billing_snapshot(payload: dict, owner_id: str | None, host: dict) ->
                 host.get("gpu_model", "")
             ):
                 raise ValueError("Host GPU differs from the approved Stripe Price")
-    else:
-        effective = rate
-    # The ceiling is the per-GPU rate the customer approved. Placement
-    # compares one GPU's price to it, and the charge multiplies by the
-    # GPU count afterwards.
-    if ceiling is not None and float(ceiling) > 0 and effective > float(ceiling):
-        raise ValueError("captured rate exceeds the approved ceiling")
+    _require_within_ceiling(payload, per_gpu)
     frozen = {
         key: value
         for key, value in host.items()
@@ -303,7 +294,7 @@ def capture_billing_snapshot(payload: dict, owner_id: str | None, host: dict) ->
         "pricing_mode": mode,
         "num_gpus": count,
         "service_tier_quote": dict(rate_quote) if rate_quote else None,
-        "host": {**frozen, "cost_per_hour": rate},
+        "host": frozen,
     }
 
 
@@ -446,7 +437,7 @@ def pinned_period_rate(
     if row is None:
         raise ValueError("wallet billing requires its exact native attempt")
     quote = (row["placement_explanation"] or {}).get("billing_snapshot")
-    inputs, host = bound_billing_inputs(
+    inputs, _ = bound_billing_inputs(
         row["spec"], row["spec_hash"], row["attempt_hash"], quote, row["host_id"]
     )
     if (
@@ -477,5 +468,5 @@ def pinned_period_rate(
         ):
             raise ValueError("periodic billing requires its current claimed native lease")
         end_cap = min(row["checked_at"], row["lease_end"])
-    rate, mode = resolve_compute_rate_cad(inputs, host)
+    rate, mode = resolve_compute_rate_cad(inputs)
     return rate, mode, float(started), float(end_cap)

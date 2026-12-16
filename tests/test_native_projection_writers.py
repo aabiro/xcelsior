@@ -24,7 +24,7 @@ from control_plane.serverless_workers import cancel_unstarted_worker
 from tests.test_serverless_native_lifecycle import native as native_base  # noqa: F401
 from tests.test_privacy_sinks import subject as privacy_subject_base  # noqa: F401
 from tests.native_jobs import admit_fixture_job
-from tests._db_helpers import db_now, insert_host_row, upsert_host_row
+from tests._db_helpers import db_now, insert_host_row, quote_test_launch, upsert_host_row
 
 
 @pytest.fixture
@@ -334,6 +334,11 @@ def test_observation_cannot_turn_serverless_into_generic_wallet_billing(native):
 def test_wallet_billing_uses_admitted_identity_and_gpu_constraints(native, periodic):
     from billing import get_billing_engine
 
+    # Two GPUs of a model published at 0.10/hr each: the launch is quoted 0.20/hr.
+    model = f"RTX 4090 {native.jid}"
+    quote = quote_test_launch(
+        model, rate_cad=0.10, num_gpus=2, owner=native.owner, job_id=native.jid
+    )
     with native.pool.connection() as conn:
         conn.execute("DELETE FROM jobs WHERE job_id=%s", (native.jid,))
         DatabaseOps.upsert_job(
@@ -346,13 +351,14 @@ def test_wallet_billing_uses_admitted_identity_and_gpu_constraints(native, perio
                 num_gpus=2,
                 pricing_mode="on_demand",
                 image="test/image:1",
+                service_tier_quote=quote,
             ),
             backend="postgres",
         )
         admit_fixture_job(conn, native.jid)
         conn.execute(
-            "UPDATE hosts SET payload=payload||%s WHERE host_id=%s",
-            (Jsonb({"cost_per_hour": 0.20}), native.hid),
+            "UPDATE hosts SET payload=payload||%s, capabilities=capabilities||%s WHERE host_id=%s",
+            (Jsonb({"gpu_model": model}), Jsonb({"gpu_uuid_binding": True}), native.hid),
         )
         conn.execute(
             """INSERT INTO host_gpu_devices(host_id,gpu_uuid,model,total_vram_mb,

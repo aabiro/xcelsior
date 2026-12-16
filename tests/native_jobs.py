@@ -59,7 +59,7 @@ def insert_schedulable_host(
         conn,
         host_id,
         registered_at=_time.time(),
-        payload={"admitted": True, "cost_per_hour": 0, "gpu_model": model, **(payload or {})},
+        payload={"admitted": True, "gpu_model": model, **(payload or {})},
         administrative_state="admitted",
         availability_state="ready",
         admission_state="admitted",

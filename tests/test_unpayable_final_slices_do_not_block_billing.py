@@ -104,7 +104,7 @@ def test_more_than_a_batch_of_stuck_final_slices_cannot_starve_a_payable_one():
     owner = f"payable-{uuid.uuid4().hex[:8]}"
     engine.deposit(owner, 100)
     try:
-        with running_instance(owner=owner, cost_per_hour=3.6, age_sec=600) as native:
+        with running_instance(owner=owner, rate_cad=3.6, age_sec=600) as native:
             finish_compute(native)
             engine.auto_billing_cycle()
             with _get_pg_pool().connection() as conn:
@@ -124,7 +124,7 @@ def test_a_failed_final_slice_is_retried_only_once_the_wallet_can_pay_it():
     engine = get_billing_engine()
     owner = f"retry-{uuid.uuid4().hex[:8]}"
     engine.deposit(owner, 100)
-    with running_instance(owner=owner, cost_per_hour=3.6, age_sec=600) as native:
+    with running_instance(owner=owner, rate_cad=3.6, age_sec=600) as native:
         job_id = native["job_id"]
         finish_compute(native)
         with _get_pg_pool().connection() as conn:

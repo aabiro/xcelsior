@@ -157,8 +157,11 @@ def _sweep(world, owner: str) -> str:
 
 def _queue(world, job_id: str, model: str, renter: str, *, member_of: str | None = None) -> None:
     from control_plane.image_sweeps import member_job_id
+    from tests._db_helpers import quote_test_launch
     from tests.native_jobs import admit_fixture_job
 
+    # A renter's launch is quoted its GPU's published rate and funded.
+    quote = quote_test_launch(model, owner=renter, job_id=job_id)
     with _pool().connection() as conn:
         if member_of:
             index = int(job_id.rsplit("-m", 1)[1])
@@ -172,7 +175,14 @@ def _queue(world, job_id: str, model: str, renter: str, *, member_of: str | None
             """INSERT INTO jobs (job_id, status, priority, submitted_at, payload, owner_id,
                                  phase, desired_state, queued_at, effective_priority)
                VALUES (%s, 'queued', 0, %s, %s, %s, 'pending', 'running', now(), 0)""",
-            (job_id, time.time(), json.dumps({"name": job_id, "gpu_model": model.lower()}), renter),
+            (
+                job_id,
+                time.time(),
+                json.dumps(
+                    {"name": job_id, "gpu_model": model.lower(), "service_tier_quote": quote}
+                ),
+                renter,
+            ),
         )
         admit_fixture_job(conn, job_id)
         conn.commit()
