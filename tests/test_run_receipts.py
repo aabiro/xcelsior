@@ -206,7 +206,7 @@ def test_no_rate_is_invented_for_a_cost():
 
 @pytest.mark.needs_db
 def test_a_quoted_run_is_billed_and_reported_exactly(paid_fleet):
-    """Every new customer instance carries a service-tier quote: no 4-place rounding."""
+    """Every new customer instance carries its rate quote, so the receipt is exact, not rounded."""
     from psycopg.rows import dict_row
 
     from billing import get_billing_engine
@@ -214,9 +214,9 @@ def test_a_quoted_run_is_billed_and_reported_exactly(paid_fleet):
     from control_plane.db import run_transaction
     from db import _get_pg_pool
     from scheduler import get_job
-    from tests.test_paid_service_tiers import claim, reserve, start, submit
+    from tests._paid_fleet import claim, reserve, start, submit
 
-    job = submit(paid_fleet, "premium")
+    job = submit(paid_fleet)
     reservation = reserve(paid_fleet, claim(paid_fleet))
     _, args = start(paid_fleet, reservation)
     with _get_pg_pool().connection() as conn:
@@ -240,12 +240,12 @@ def test_a_quoted_run_is_billed_and_reported_exactly(paid_fleet):
             (str(reservation.attempt_id),),
         ).fetchone()
     assert receipt["rounding"] == "exact"
-    assert receipt["rate_micros_per_hour"] == 784_000
+    assert receipt["rate_micros_per_hour"] == 490_000
     assert receipt["total_micros"] == meter["total_cost_micros"] > 0
     assert receipt["reconciled"] is True, receipt
     assert receipt["wallet_debit_micros"] == receipt["total_micros"]
-    assert receipt["hourly_rounded_micros"] == 784_000
+    assert receipt["hourly_rounded_micros"] == 490_000
     assert 61 <= receipt["billed_seconds"] <= 70
 
 
-from tests.test_paid_service_tiers import paid_fleet  # noqa: E402,F401  (fixture)
+from tests._paid_fleet import paid_fleet  # noqa: E402,F401  (fixture)
