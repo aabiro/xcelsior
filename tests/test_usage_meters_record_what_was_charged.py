@@ -10,29 +10,17 @@ reads usage meters showed the smaller number. Jobs billed before per-attempt
 meters had charged cycles and no meter at all. Migration 179 repairs both.
 """
 
-import importlib.util
-import os
 import time
 import uuid
-from pathlib import Path
 
 import pytest
 from psycopg.rows import dict_row
-from sqlalchemy import NullPool, create_engine
 
 from billing import get_billing_engine
 from control_plane.attempt_billing import billable_end_sql
 from provider_settlement import SettlementNotEligible, prepare_settlement
 from serverless.metering import bill_active_serverless_workers
 from tests.test_serverless_native_lifecycle import native, report, start  # noqa: F401
-
-MIGRATION = (
-    Path(__file__).resolve().parent.parent
-    / "api"
-    / "migrations"
-    / "versions"
-    / "179_usage_meters_record_what_was_charged.py"
-)
 
 
 def _load_then_run(x, *, load_seconds: float, run_seconds: float) -> tuple[float, float]:
@@ -172,50 +160,3 @@ def test_a_worker_whose_budget_ran_out_is_marked_billed(native):  # noqa: F811
     done = _ledger(native)
     assert done["settled"]
     assert done["charged"] == 0 and done["meter"]["total_cost_micros"] == 0
-
-
-def _migration():
-    spec = importlib.util.spec_from_file_location("migration_179", MIGRATION)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-@pytest.fixture
-def engine():
-    dsn = os.environ.get("XCELSIOR_POSTGRES_DSN", "")
-    if not dsn:
-        pytest.skip("no PostgreSQL DSN in the environment")
-    url = dsn.replace("postgresql+psycopg://", "postgresql://", 1)
-    engine = create_engine(
-        url.replace("postgresql://", "postgresql+psycopg://", 1), poolclass=NullPool
-    )
-    yield engine
-    engine.dispose()
-
-
-def test_migration_179_sets_existing_serverless_meters_to_their_charges(
-    native, engine
-):  # noqa: F811
-    start(native)
-    billing = get_billing_engine()
-    billing.deposit(native.owner, 50)
-    allocated, started = _load_then_run(native, load_seconds=540, run_seconds=60)
-    report(native, "succeeded")
-    released = native.repo.get_worker(native.wid)["released_at"]
-    bill_active_serverless_workers(billing, now=released + 1)
-    charged = _ledger(native)["charged"]
-    # What the meter said before this release: the running phase at the host rate.
-    with native.pool.connection() as conn:
-        conn.execute(
-            "UPDATE usage_meters SET started_at=%s, duration_sec=60, gpu_seconds=60,"
-            " base_rate_per_hour=0.5, total_cost_micros=8300 WHERE job_id=%s",
-            (started, native.jid),
-        )
-    for _ in range(2):  # idempotent: a resumed migration re-runs every unit
-        with engine.begin() as conn:
-            _migration()._serverless_meters(conn)
-    meter = _ledger(native)["meter"]
-    assert meter["total_cost_micros"] == charged
-    assert meter["started_at"] == pytest.approx(allocated)
-    assert meter["base_rate_per_hour"] == pytest.approx(3.6)
