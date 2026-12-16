@@ -87,6 +87,7 @@ class TestRow10H100Partner:
     def test_h100_partner_pipeline(self):
         pipe = h100_partner_pipeline()
         assert pipe["target_gpu"] == "H100"
-        assert pipe["premium_rate_multiplier"] >= 2.0
+        # An attested host bills its GPU model's published rate, like any host.
+        assert not [key for key in pipe if "premium" in key]
         resp = client.get("/api/v2/platform/h100-partner")
         assert resp.status_code == 200

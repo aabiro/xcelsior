@@ -18,7 +18,6 @@ _COMPLIANCE_DIR = (
 )
 
 ATTESTATION_SCHEMA_VERSION = "1.0"
-ATTESTED_PREMIUM_MULTIPLIER = 2.5  # commodity ×2–3 for attested H100-class hosts
 
 
 def attestation_schema() -> dict[str, Any]:
@@ -49,7 +48,6 @@ def attestation_schema() -> dict[str, Any]:
             },
             "attested_at": {"type": "number", "description": "Unix timestamp when verified"},
         },
-        "premium_rate_multiplier": ATTESTED_PREMIUM_MULTIPLIER,
     }
 
 
@@ -154,7 +152,6 @@ def h100_partner_pipeline() -> dict[str, Any]:
         "recruitment_status": "loi_submitted" if scip_loi_submitted() else "seeking",
         "target_gpu": "H100",
         "attestation_tier": "attested",
-        "premium_rate_multiplier": ATTESTED_PREMIUM_MULTIPLIER,
         "partner": partner,
         "admission_schema": attestation_schema(),
     }
@@ -178,7 +175,7 @@ def platform_ops_plan() -> dict[str, Any]:
         "milestones": [
             {"month": 1, "goal": "Token SKU GA with published SLOs and cached-token pricing"},
             {"month": 3, "goal": "Multi-host LMCache mesh; KV hit-rate monitoring"},
-            {"month": 6, "goal": "Attested H100 partner hosts on premium tier"},
+            {"month": 6, "goal": "Attested H100 partner hosts admitted"},
             {"month": 12, "goal": "Batch API + semantic cache savings in product UI"},
             {"month": 18, "goal": "Capacity planner auto-scale from 14-day demand forecast"},
         ],

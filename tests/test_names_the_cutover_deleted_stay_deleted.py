@@ -216,6 +216,10 @@ DELETED: dict[str, tuple[str, ...]] = {
         "baseline_price:",
         "baseline_price_micros,",
     ),
+    "attested host premium": (
+        "ATTESTED_PREMIUM_MULTIPLIER",
+        "premium_rate_multiplier",
+    ),
 }
 
 
