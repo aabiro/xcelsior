@@ -33,28 +33,22 @@ from control_plane.scheduler.host_projection import normalise_price_cents
 
 log = logging.getLogger(__name__)
 
-#: Stand-in when a host publishes no usable price, in cents per hour.
-#:
-#: Preserves `allocate_best_host`'s existing `h.get("cost_per_hour", 0.20)`
-#: fallback exactly — $0.20/hour — so unconstrained placement ranks identically
-#: to how it does today. It is a fail-open default and it is kept only for that
-#: parity: the preference path never reaches it, because `usable_price` has
-#: already made an unpriced host ineligible.
-DEFAULT_PRICE_CENTS = 20.0
-
 
 def host_efficiency_score(host: dict) -> float:
     """Compute per unit price, weighted by reputation. Higher is better.
 
-    A faithful move of `allocate_best_host`'s inner `score_host`, including the
-    reputation lookup and its `except: boost = 1.0`. Unconstrained placement
-    must land on the same host it lands on today, so the behaviour is preserved
-    rather than improved in passing.
+    The price is the published rate of the host's GPU model, the same on every
+    host of that model: among hosts of one model it is a constant and only
+    compute and reputation decide, and across models it is what a renter pays.
+    A host whose model has no published rate cannot be billed, so it ranks
+    below every priced host; no price is made up for it.
     """
     from scheduler import estimate_compute_score
 
+    price = normalise_price_cents(host)
+    if not price or price <= 0:
+        return 0.0
     compute = host.get("compute_score") or estimate_compute_score(host.get("gpu_model", ""))
-    price = normalise_price_cents(host) or DEFAULT_PRICE_CENTS
     efficiency = compute / price
 
     boost = 1.0

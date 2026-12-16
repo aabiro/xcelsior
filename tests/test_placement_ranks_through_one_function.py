@@ -103,10 +103,34 @@ def test_dollars_and_cents_do_not_change_the_order():
     )
 
 
+@pytest.mark.needs_db
 def test_allocate_best_host_places_the_efficient_host_not_the_cheapest():
-    """The behaviour the oracle above is protecting."""
-    chosen = allocate_best_host({"vram_needed_gb": 24}, list(FLEET))
+    """The behaviour the oracle above is protecting, at each model's published rate.
+
+    ``allocate_best_host`` ranks on the published rate of each host's GPU
+    model, never on a price the host row names, so each model here is
+    published at the rate the fleet above names.
+    """
+    import uuid
+
+    from tests._db_helpers import price_test_gpu
+
+    marker = uuid.uuid4().hex[:8]
+    fleet = []
+    for host in FLEET:
+        model = price_test_gpu(
+            f"{host['gpu_model']} {marker}", vram_gb=48, rate_cad=host["cost_per_hour"]
+        )
+        fleet.append({**host, "gpu_model": model, "cost_per_hour": 99})
+    chosen = allocate_best_host({"vram_needed_gb": 24}, fleet)
     assert chosen["host_id"] == "fast-dearer"
+
+
+def test_a_host_whose_model_has_no_published_rate_ranks_below_every_priced_host():
+    unpriced = {"host_id": "unpriced", "gpu_model": "RTX 4090", "compute_score": 99.0}
+    priced = {**unpriced, "host_id": "priced", "compute_score": 1.0, "cost_per_hour": 2.0}
+    assert host_efficiency_score(unpriced) == 0
+    assert max([unpriced, priced], key=host_efficiency_score)["host_id"] == "priced"
 
 
 # ── 2. A constrained request ranks the same way ───────────────────────
