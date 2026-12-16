@@ -13,8 +13,8 @@ excludes graphics clients and compute processes it recognizes as its own.
 Placement and the reservation transaction skip a device with a positive
 outside process count. VRAM telemetry on its own leaves it eligible. A
 compute process may start during the interval between observations, so the
-worker checks the leased devices again on start. The exclusive GPU and
-Dedicated tiers also acquire hardware scope locks and check occupancy.
+worker checks the leased devices again on start. An exclusive GPU and a
+whole-machine rental also acquire hardware scope locks and check occupancy.
 
 If NVIDIA's process listing is unavailable, the updated fenced worker refuses
 the start. Operators can list trusted internal hosts in
