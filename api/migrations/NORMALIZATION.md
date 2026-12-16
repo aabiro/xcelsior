@@ -119,7 +119,7 @@ ledger, audit and legal retention forbid both (data-architecture companion
 `billing_cycles`, `payout_ledger`, `payout_splits`, `usage_meters`,
 `serverless_token_ledger`, `slurm_billing_segments`, `payment_intents`,
 `crypto_deposits`, `ln_deposits`, `fintrac_reports`, `wise_payouts`,
-`marketplace_sales`, `stripe_meter_event_outbox`, `queue_bid_events`), audit
+`marketplace_sales`, `stripe_meter_event_outbox`), audit
 and events (`audit_events_v2`, `events`, `event_snapshots`, `outbox_events`,
 `projection_deliveries`, `mcp_tool_audit`, `placement_decisions`,
 `placement_decision_observations`, `scheduler_shadow_decisions`,

@@ -98,7 +98,24 @@ since spent on other content. The companion anticipated this and instructs
 the implementer to inspect the real head and renumber (§14, §22.10). This
 table is that renumbering, recorded once so no future work guesses.
 
-**Repository head: `205_every_host_pays_the_one_take_rate.py`.**
+**Repository head: `206_one_rate_per_gpu_and_no_reserved_terms.py`.**
+
+206 removes what only the service tiers and the old Reserved terms used. Every
+rental is priced at its GPU's one published rate, and no Reserved term is on
+sale. It drops `queue_bid_events`, `jobs.queue_entered_at` and the
+`queue_bid_track_entry` trigger that timed a paid bid, and the `reservations`
+and `reserved_commitments` tables, which recorded Reserved terms that never
+charged money or held a machine, and the price-premium column of
+`reputation_scores`: a reputation tier changes a host's visibility, never the
+rate. It deletes the `gpu_pricing` rows of the deleted tiers and Reserved terms
+and marks their `stripe_compute_prices` rows inactive, keeping the Price
+identities. Idempotent units through `lock_safe`; downgrade re-creates the
+tables, columns and trigger empty, and the deleted `gpu_pricing` rows come back
+only by re-importing the catalog. The release before 206 writes
+`queue_bid_events` on every priced launch and the premium column on every
+reputation save, so run it in the cutover deploy with no launches in flight. It
+follows 205. The runtime floor stays 205: this code reads none of what 206
+drops.
 
 205 drops the new-provider 0% window table 188 added and
 `provider_tier_history.cut_bps`, the cut 184 recorded for each tier: every
