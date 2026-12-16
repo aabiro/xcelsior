@@ -27,7 +27,30 @@ EXEMPT = (
 )
 
 #: One list per deletion. Each holds identifiers that cannot appear innocently.
-DELETED: dict[str, tuple[str, ...]] = {}
+DELETED: dict[str, tuple[str, ...]] = {
+    "spot in the apps (Phase 8)": (
+        "fetchSpotPricesV2",
+        "fetchSpotFloorSuggestion",
+        "fetchSpotFeatureStatus",
+        "fetchHostSpotPreview",
+        "updateHostSpotSettings",
+        "SpotRatePreview",
+        "SpotPriceRow",
+        "SpotPricePoint",
+        "HostSpotSettingsPayload",
+        "InstancePricingModeBadge",
+        "resolveInstancePricingMode",
+        "components/instances/pricing-mode-badge",
+        "onPreempted",
+        "dash.instances.preempted_",
+        "dash.instances.spot_rate_locked",
+        "dash.instances.stopped_because.preempted",
+        "home.feat_spot_",
+        "home.cmp_spot",
+        "features.spot_",
+        "Spot Reclaimed",
+    ),
+}
 
 
 def _tracked_lines_naming(name: str) -> list[str]:
