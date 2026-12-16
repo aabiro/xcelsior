@@ -1872,8 +1872,6 @@ class StripeConnectManager:
             self._handle_payout_paid(data)
         elif event_type == "payout.failed":
             self._handle_payout_failed(data)
-        elif event_type == "checkout.session.completed":
-            self._handle_checkout_completed(data, event_id)
         elif event_type in (
             "charge.dispute.created",
             "charge.dispute.closed",
@@ -2145,60 +2143,6 @@ class StripeConnectManager:
                 (si_id,),
             )
         log.warning("Payment failed: %s reason=%s", si_id, failure_code)
-
-    def _handle_checkout_completed(self, data: dict, event_id: str):
-        """Record a completed marketplace Checkout (destination charge).
-
-        Fired when a customer finishes paying on a Connect Checkout Session
-        created by the marketplace storefront. The session is a *destination
-        charge*: the platform kept an application fee and the remainder is
-        transferred to the connected account named in
-        ``payment_intent_data.transfer_data.destination``. We persist the sale
-        idempotently (``session_id`` is the primary key) so the storefront can
-        show fulfilment and we have a provider-level ledger of marketplace
-        revenue. The inbox already dedupes on ``event_id``; the ON CONFLICT is a
-        second guard against Stripe's at-least-once retries.
-        """
-        session_id = data.get("id", "")
-        payment_status = data.get("payment_status")
-        if payment_status not in ("paid", "no_payment_required"):
-            log.info(
-                "checkout.session.completed %s payment_status=%s — not recording",
-                session_id,
-                payment_status,
-            )
-            return
-        meta = data.get("metadata") or {}
-        amount_total = data.get("amount_total", 0) or 0
-        currency = (data.get("currency") or "").lower()
-
-        with self._conn() as conn:
-            conn.execute(
-                """INSERT INTO marketplace_sales
-                     (session_id, payment_intent_id, destination_account, product_id,
-                      amount_total_cents, currency, customer_email, event_id, created_at)
-                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
-                   ON CONFLICT (session_id) DO NOTHING""",
-                (
-                    session_id,
-                    data.get("payment_intent", "") or "",
-                    meta.get("destination_account", ""),
-                    meta.get("product_id", ""),
-                    amount_total,
-                    currency,
-                    (data.get("customer_details") or {}).get("email", ""),
-                    event_id,
-                    time.time(),
-                ),
-            )
-        log.info(
-            "Marketplace sale recorded: session=%s intent=%s dest=%s amount=%d %s",
-            session_id,
-            data.get("payment_intent", ""),
-            meta.get("destination_account", ""),
-            amount_total,
-            currency.upper(),
-        )
 
     def _handle_transfer_created(self, data: dict):
         transfer_id = data["id"]
