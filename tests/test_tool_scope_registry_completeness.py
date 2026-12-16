@@ -311,7 +311,11 @@ def _registered_tool_names() -> set[str]:
 #: model has one published on-demand rate, locked for the run, and nothing
 #: running is preempted, so there is no spot price to read. The customer
 #: profile publishes 87.
-EXPECTED_TOOL_TOTAL = 108
+#: **107** without `list_tiers` (2026-12-16). A launch is priced from the GPU
+#: model's one published rate; there are no service tiers to choose between,
+#: and renting a whole machine is a launch argument, not a tier. The customer
+#: profile publishes 86.
+EXPECTED_TOOL_TOTAL = 107
 
 #: The customer profile is what `mcp.xcelsior.ca/mcp` serves and what a
 #: directory lists. It is the total minus two exclusions, and the decomposition
