@@ -1,8 +1,8 @@
 """The trust-tier ladder the browser renders is not the one the API sends.
 
 `GET /api/trust-tiers` returns `tiers` as a **list** of objects keyed
-`tier / threshold / search_boost / pricing_premium_pct / platform_commission /
-description / unlock_requirements`.
+`tier / threshold / search_boost / platform_commission / description /
+unlock_requirements`.
 
 `frontend/src/lib/api.ts` declares it as a **dict keyed by tier name**, whose
 values carry `min_score` and `requirements` — two fields the API has never sent.
@@ -23,7 +23,7 @@ The defensive defaults are what hide it. Nothing throws, nothing logs, and the
 section looks plausible while being entirely wrong.
 
 `get_trust_tiers` is a published MCP tool over the same route, so an agent reads
-the real ladder — thresholds, commission, premium — while the person looking at
+the real ladder — thresholds, commission, search boost — while the person looking at
 the dashboard sees six cards numbered 0 to 5. That is the third instance this
 week of a field reaching the API and the tool and not the browser, and the first
 where the *shape* disagreed rather than a field being dropped.
@@ -61,7 +61,6 @@ EXPECTED_ENTRY_KEYS = {
     "tier",
     "threshold",
     "search_boost",
-    "pricing_premium_pct",
     "platform_commission",
     "description",
     "unlock_requirements",
@@ -86,10 +85,14 @@ def test_tiers_is_a_list_and_the_browser_must_treat_it_as_one():
     assert len(tiers) >= 4, f"only {len(tiers)} tiers; the ladder is incomplete"
 
 
-def test_every_entry_carries_the_keys_both_surfaces_read():
+def test_every_entry_carries_exactly_the_keys_both_surfaces_read():
+    # Exactly: a field the browser does not type is one the dashboard drops,
+    # and no tier carries a price of its own for one to be.
     for entry in _tiers():
         missing = EXPECTED_ENTRY_KEYS - set(entry)
+        extra = set(entry) - EXPECTED_ENTRY_KEYS
         assert not missing, f"tier {entry.get('tier')!r} is missing {sorted(missing)}"
+        assert not extra, f"tier {entry.get('tier')!r} also sends {sorted(extra)}"
 
 
 def test_the_fields_the_dashboard_reads_are_not_invented():
@@ -189,7 +192,6 @@ def test_the_hardcoded_reputation_ladder_still_matches_the_server():
         assert int(local["threshold"]) == int(
             remote["threshold"]
         ), f"{tier}: page says {local['threshold']} points, server says {remote['threshold']}"
-        assert float(remote["pricing_premium_pct"]) == 0, f"{tier}: the server applies a premium"
         assert float(local["search_boost"].rstrip("\u00d7x")) == float(remote["search_boost"]), (
             f"{tier}: page says {local['search_boost']} search boost, server "
             f"applies {remote['search_boost']}"
@@ -237,7 +239,6 @@ def test_the_economics_a_provider_decides_on_are_present():
     """
     for entry in _tiers():
         assert isinstance(entry["platform_commission"], (int, float))
-        assert isinstance(entry["pricing_premium_pct"], (int, float))
         # A **string**, not a list. Worth pinning: the dashboard's dead
         # `requirements` field was typed `string[]` and mapped over, so simply
         # renaming it to `unlock_requirements` would have replaced a silently

@@ -17,7 +17,6 @@ import provider_expectations as pe
 from reputation import (
     PENALTY_POINTS,
     RELIABILITY_WEIGHTS,
-    TIER_PRICING_PREMIUM,
     TIER_SEARCH_BOOST,
     TIER_THRESHOLDS,
     PenaltyType,
@@ -32,8 +31,9 @@ def test_tier_table_matches_engine_exactly():
     assert set(rows) == {t.value for t in ReputationTier}
     for tier in ReputationTier:
         row = rows[tier.value]
+        # A tier changes visibility only: no cut and no price of its own.
+        assert set(row) == {"tier", "label", "min_score", "search_boost"}
         assert row["min_score"] == TIER_THRESHOLDS[tier]
-        assert row["pricing_premium_pct"] == round(TIER_PRICING_PREMIUM[tier] * 100, 1)
         assert row["search_boost"] == TIER_SEARCH_BOOST[tier]
 
 

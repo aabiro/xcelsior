@@ -38,7 +38,6 @@ from reputation import (
     POINTS_PER_COMPLETED_JOB,
     POINTS_PER_HOSTING_DAY,
     RELIABILITY_WEIGHTS,
-    TIER_PRICING_PREMIUM,
     TIER_SEARCH_BOOST,
     TIER_THRESHOLDS,
     PenaltyType,
@@ -143,7 +142,6 @@ def tier_reward_table() -> list[dict]:
                 "tier": tier.value,
                 "label": _TIER_LABELS[tier],
                 "min_score": TIER_THRESHOLDS[tier],
-                "pricing_premium_pct": round(TIER_PRICING_PREMIUM[tier] * 100, 1),
                 "search_boost": TIER_SEARCH_BOOST[tier],
             }
         )

@@ -17,7 +17,6 @@ from reputation import (
     get_reputation_engine,
     TIER_THRESHOLDS,
     TIER_SEARCH_BOOST,
-    TIER_PRICING_PREMIUM,
     ReputationTier,
 )
 
@@ -80,7 +79,6 @@ def api_trust_tiers(request: Request):
                 "tier": tier.value,
                 "threshold": TIER_THRESHOLDS[tier],
                 "search_boost": TIER_SEARCH_BOOST[tier],
-                "pricing_premium_pct": TIER_PRICING_PREMIUM[tier],
                 "platform_commission": commission,
                 "description": _TIER_DESCRIPTIONS[tier],
                 "unlock_requirements": _TIER_UNLOCK_REQUIREMENTS[tier],

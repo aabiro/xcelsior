@@ -174,15 +174,14 @@ class ReputationScore:
 
     # Marketplace impact
     search_boost: float = 1.0  # Higher tier = more visibility
-    pricing_premium_pct: float = 0.0  # always 0: prices are platform-set
 
     def to_dict(self) -> dict:
         return asdict(self)
 
 
 # ── Marketplace Visibility Boosts ─────────────────────────────────────
-# From REPORT_FEATURE_1.md: reputation influences marketplace visibility
-# and pricing. Gold hosts can charge premium rates.
+# Reputation changes how visible a host is in the marketplace, never its
+# price: Xcelsior publishes one rate per GPU model, the same on every host.
 
 TIER_SEARCH_BOOST = {
     ReputationTier.NEW_USER: 0.8,  # Lower visibility until established
@@ -192,11 +191,6 @@ TIER_SEARCH_BOOST = {
     ReputationTier.PLATINUM: 1.5,
     ReputationTier.DIAMOND: 2.0,  # Maximum marketplace visibility
 }
-
-# Pricing is platform-set: Xcelsior publishes one rate per GPU model, and no
-# host charges more for a reputation tier. The field stays in the score and
-# the /api/reputation tiers shape for its readers, at zero for every tier.
-TIER_PRICING_PREMIUM = {tier: 0.0 for tier in ReputationTier}
 
 # A reputation tier changes no platform cut either: every host pays the one
 # take rate (``hosts/ladder.py``, ``billing/provider_settlement.py``).
@@ -242,8 +236,8 @@ class ReputationStore:
                     penalty_points, reliability_score, raw_score, final_score,
                     tier, jobs_completed, jobs_failed_host, jobs_failed_user,
                     days_active, last_activity_at, verifications,
-                    search_boost, pricing_premium_pct, uptime_pct, updated_at)
-                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    search_boost, uptime_pct, updated_at)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                    ON CONFLICT (entity_id) DO UPDATE SET
                      entity_type = EXCLUDED.entity_type, verification_points = EXCLUDED.verification_points,
                      activity_points = EXCLUDED.activity_points, penalty_points = EXCLUDED.penalty_points,
@@ -252,7 +246,7 @@ class ReputationStore:
                      jobs_completed = EXCLUDED.jobs_completed, jobs_failed_host = EXCLUDED.jobs_failed_host,
                      jobs_failed_user = EXCLUDED.jobs_failed_user, days_active = EXCLUDED.days_active,
                      last_activity_at = EXCLUDED.last_activity_at, verifications = EXCLUDED.verifications,
-                     search_boost = EXCLUDED.search_boost, pricing_premium_pct = EXCLUDED.pricing_premium_pct,
+                     search_boost = EXCLUDED.search_boost,
                      uptime_pct = EXCLUDED.uptime_pct, updated_at = EXCLUDED.updated_at""",
                 (
                     score.entity_id,
@@ -275,7 +269,6 @@ class ReputationStore:
                         else json.dumps(score.verifications)
                     ),
                     score.search_boost,
-                    score.pricing_premium_pct,
                     score.uptime_pct,
                     time.time(),
                 ),
@@ -381,7 +374,6 @@ class ReputationEngine:
                 else json.dumps(existing["verifications"])
             ),
             search_boost=TIER_SEARCH_BOOST.get(tier, 1.0),
-            pricing_premium_pct=TIER_PRICING_PREMIUM.get(tier, 0.0),
             uptime_pct=float(existing.get("uptime_pct", 0.0)),
         )
 
@@ -628,7 +620,7 @@ class ReputationEngine:
         if entity_type == "user":
             query = """SELECT r.entity_id, r.final_score AS score, r.tier,
                           r.jobs_completed, r.reliability_score,
-                          r.search_boost, r.pricing_premium_pct,
+                          r.search_boost,
                           NULL AS gpu_model
                    FROM reputation_scores r
                    WHERE EXISTS (SELECT 1 FROM users u
@@ -640,7 +632,7 @@ class ReputationEngine:
         else:
             query = """SELECT r.entity_id, r.final_score AS score, r.tier,
                           r.jobs_completed, r.reliability_score,
-                          r.search_boost, r.pricing_premium_pct,
+                          r.search_boost,
                           h.payload->>'gpu_model' AS gpu_model
                    FROM reputation_scores r
                    JOIN hosts h ON h.host_id = r.entity_id

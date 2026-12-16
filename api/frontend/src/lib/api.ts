@@ -1956,8 +1956,6 @@ export interface TrustTier {
   tier: string;
   threshold: number;
   search_boost: number;
-  /** Always 0: Xcelsior sets one rate per GPU model and no tier raises it. */
-  pricing_premium_pct: number;
   /** Fraction, not percent: 0.20 is a 20% commission, the same at every tier. */
   platform_commission: number;
   description: string;

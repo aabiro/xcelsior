@@ -22,7 +22,6 @@ from reputation import (
     ReputationScore,
     ReputationStore,
     ReputationTier,
-    TIER_PRICING_PREMIUM,
     TIER_SEARCH_BOOST,
     TIER_THRESHOLDS,
     VERIFICATION_POINTS,
@@ -213,10 +212,9 @@ class TestMarketplaceBoost:
     def test_platinum_boost_highest(self):
         assert TIER_SEARCH_BOOST[ReputationTier.PLATINUM] > TIER_SEARCH_BOOST[ReputationTier.GOLD]
 
-    def test_no_tier_charges_a_pricing_premium(self):
+    def test_a_score_carries_no_price_of_its_own(self):
         # Xcelsior sets one rate per GPU model; a reputation tier never raises it.
-        assert set(TIER_PRICING_PREMIUM.values()) == {0.0}
-        assert set(TIER_PRICING_PREMIUM) == set(ReputationTier)
+        assert not [k for k in ReputationScore(entity_id="h").to_dict() if "pric" in k]
 
 
 # ── Event History ─────────────────────────────────────────────────────

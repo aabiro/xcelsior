@@ -522,7 +522,7 @@ const DESCRIPTIONS: Record<ToolName, string> = {
   get_trust_tiers:
     "List every trust tier with its score threshold, its search boost (how placement weights " +
     "the host) and what it takes to reach it. Every tier pays the same platform commission — " +
-    "only the host ladder lowers it — and pricing_premium_pct changes no price a renter pays, " +
+    "only the host ladder lowers it — and no tier changes the price a renter pays, " +
     "so never tell a provider a tier earns them more per hour. Use when a provider asks what a higher tier is worth or " +
     "what it takes to reach one, and pair it with get_my_reputation to say how far away they " +
     "are. The numbers come from the live scoring engine rather than documentation, so quote " +
