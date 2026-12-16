@@ -49,7 +49,7 @@ failing journey.
 | Registered MCP tools | **37** |
 | Billing endpoints | **49** (`routes/billing.py`) |
 | Billing tools | **3** — `get_wallet_balance`, `estimate_job_cost`, `list_invoices` |
-| Stripe Connect endpoints | **11** (`routes/stripe_connect_v2.py`) |
+| Stripe Connect endpoints | **1** (`routes/stripe_connect_v2.py`, the thin-event webhook) |
 | Stripe Connect tools | **0** |
 | Declared scopes | 17 (`mcp/src/auth/scopes.ts`) |
 | **Scopes defined but wired to zero tools** | **`billing:write`, `events:read`, `mcp_actions:approve`** |
@@ -158,7 +158,7 @@ so the sensitive leg happens out-of-band.
 | `add_payment_method` | `POST /api/billing/setup-intent` |
 | `open_billing_portal` | `POST /api/billing/portal-session` |
 | `create_wallet_deposit` | `POST /api/billing/payment-intent` · PayPal · crypto · Lightning (one `method` enum) |
-| `start_payout_onboarding` | `GET /api/connect/accounts/{id}/onboarding-link` |
+| `start_payout_onboarding` | `POST /api/providers/{provider_id}/resume-onboarding` |
 
 Every one of those endpoints already returns a URL. The work is the elicitation wrapper, the
 webhook-confirmation wait, and the fallback below — not new payment plumbing.
@@ -346,7 +346,7 @@ Recorded so the exclusion is a decision, not an oversight. Reviewed at each gate
 | `POST /api/billing/paypal/webhook`, `POST /api/connect/webhooks` | machine-to-machine receivers; not agent surface |
 | `GET /api/billing/export/caf/{id}` | Canadian AI Compute Access Fund export; the program has ended (§4.6) |
 | all of `routes/admin.py` (26) | cross-tenant privilege; outside the MCP trust boundary |
-| `routes/static.py`, `GET /connect/dashboard|storefront|success` | HTML page renderers |
+| `routes/static.py` | HTML page renderers |
 | raw `routes/terminal.py` shell exec | arbitrary code execution as the agent's caller; the sandboxed instance path is the supported route |
 
 ---

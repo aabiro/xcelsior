@@ -1984,19 +1984,6 @@ export interface components {
             /** Conversation Id */
             conversation_id?: string | null;
         };
-        /**
-         * CheckoutRequest
-         * @description Body for POST /api/connect/checkout.
-         */
-        CheckoutRequest: {
-            /** Product Id */
-            product_id: string;
-            /**
-             * Quantity
-             * @default 1
-             */
-            quantity: number;
-        };
         /** CheckpointKeyEraseRequest */
         CheckpointKeyEraseRequest: {
             /** Host Id */
@@ -2072,40 +2059,6 @@ export interface components {
              * @default true
              */
             retryable: boolean;
-        };
-        /**
-         * CreateAccountRequest
-         * @description Body for POST /api/connect/accounts.
-         */
-        CreateAccountRequest: {
-            /** Display Name */
-            display_name: string;
-            /** Contact Email */
-            contact_email: string;
-            /** Country */
-            country?: string | null;
-        };
-        /**
-         * CreateProductRequest
-         * @description Body for POST /api/connect/products.
-         */
-        CreateProductRequest: {
-            /** Name */
-            name: string;
-            /**
-             * Description
-             * @default
-             */
-            description: string;
-            /** Price Cents */
-            price_cents: number;
-            /**
-             * Currency
-             * @default usd
-             */
-            currency: string;
-            /** Account Id */
-            account_id: string;
         };
         /** CreateSessionRequest */
         CreateSessionRequest: {

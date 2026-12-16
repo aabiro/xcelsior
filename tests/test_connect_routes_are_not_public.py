@@ -1,22 +1,18 @@
-"""The Stripe Connect routes had no authentication at all.
+"""The Stripe Connect sample is gone, and its webhook is the one route left.
 
-`routes/stripe_connect_v2.py` is headed "Sample Integration", but it is mounted
-in the live app and every call it makes uses the platform's real Stripe key.
-Seven API routes carried no guard.
+`routes/stripe_connect_v2.py` was headed "Sample Integration" but was mounted in
+the live app with the platform's real Stripe key. Its account routes were
+admin-gated after `GET /api/connect/accounts` was found listing every connected
+account's contact email to anyone, but two stayed open to any signed-in
+caller: `GET /api/connect/products` returned every row of `connect_products`,
+and `POST /api/connect/checkout` opened a Checkout Session on the platform's
+Stripe for a destination charge. Nothing called any of it: not the dashboard,
+the MCP server, the SDK or the docs. Provider payouts onboard through
+`billing/stripe_connect.py`.
 
-The clearest harm needed no Stripe key to exploit: `GET /api/connect/accounts`
-reads `display_name, contact_email, stripe_account_id` for *every* connected
-account out of Postgres and returns it, so it disclosed the whole list to any
-anonymous caller whether or not Stripe was configured. Alongside it, anyone
-could create connected accounts and platform products on our Stripe, read an
-account's KYC requirements, and mint an onboarding link that completes
-onboarding for an account they merely name.
-
-Account and product *management* is a platform-operator action and is now
-admin-gated. Two routes stay public deliberately — a storefront has to list
-products and start a checkout for a buyer who is not signed in — and the
-webhook stays open because a signature is the only thing Stripe can present.
-That split is asserted here so it stays a decision rather than an accident.
+The sample was deleted. The thin-event webhook stays, open, because the live
+Stripe destination points at it and a signature is the only thing Stripe can
+present. Both halves are asserted here.
 """
 
 from __future__ import annotations
@@ -33,7 +29,8 @@ from api import app
 
 client = TestClient(app)
 
-ADMIN_ONLY = [
+#: Every route the sample served, each of which must now be gone.
+DELETED = [
     ("GET", "/api/connect/accounts", None),
     (
         "POST",
@@ -47,11 +44,11 @@ ADMIN_ONLY = [
         "/api/connect/products",
         {"name": "Probe", "price_cents": 100, "currency": "cad", "account_id": "acct_probe"},
     ),
-]
-
-PUBLIC_BY_DESIGN = [
     ("GET", "/api/connect/products", None),
-    ("POST", "/api/connect/webhooks", {}),
+    ("POST", "/api/connect/checkout", {"product_id": "prod_probe", "quantity": 1}),
+    ("GET", "/connect/dashboard", None),
+    ("GET", "/connect/storefront", None),
+    ("GET", "/connect/success", None),
 ]
 
 
@@ -67,43 +64,41 @@ def signed_in_non_admin():
     return {"Authorization": f"Bearer {token}"}
 
 
-@pytest.mark.parametrize(
-    "method, path, body", ADMIN_ONLY, ids=[f"{m} {p}" for m, p, _ in ADMIN_ONLY]
-)
-def test_a_non_admin_cannot_manage_connect(signed_in_non_admin, method, path, body) -> None:
+@pytest.mark.parametrize("method, path, body", DELETED, ids=[f"{m} {p}" for m, p, _ in DELETED])
+def test_the_connect_sample_routes_are_gone(signed_in_non_admin, method, path, body) -> None:
     kw = {"headers": signed_in_non_admin}
     if body is not None:
         kw["json"] = body
     r = client.request(method, path, **kw)
-    assert r.status_code in (401, 403), (
-        f"{method} {path} answered {r.status_code} to a signed-in non-admin; these "
-        "create accounts and products on the platform's own Stripe"
+    assert r.status_code in (404, 405), (
+        f"{method} {path} answered {r.status_code}; the Stripe Connect sample it "
+        "belonged to was deleted"
     )
 
 
-def test_the_account_listing_does_not_leak_without_a_stripe_key(signed_in_non_admin) -> None:
-    """This one reads Postgres directly, so a missing Stripe key is no defence."""
-    r = client.get("/api/connect/accounts", headers=signed_in_non_admin)
-    assert r.status_code in (401, 403), r.text[:200]
-    assert "contact_email" not in r.text, f"the listing leaked anyway: {r.text[:300]}"
-    assert "stripe_account_id" not in r.text
+def test_the_webhook_is_the_only_connect_route_left() -> None:
+    from routes.stripe_connect_v2 import router
+
+    served = sorted((sorted(r.methods)[0], r.path) for r in router.routes)
+    assert served == [("POST", "/api/connect/webhooks")]
 
 
 @pytest.mark.parametrize(
-    "method, path, body", PUBLIC_BY_DESIGN, ids=[f"{m} {p}" for m, p, _ in PUBLIC_BY_DESIGN]
+    "method, path, body",
+    [("POST", "/api/connect/webhooks", {})],
+    ids=["POST /api/connect/webhooks"],
 )
-def test_the_storefront_and_webhook_stay_reachable(method, path, body) -> None:
-    """Gating these would break a buyer who is not signed in, and break Stripe.
+def test_the_webhook_stays_reachable(method, path, body) -> None:
+    """Gating it would break Stripe, which arrives with a signature and no session.
 
-    Asserted so the split above reads as a decision. `< 500` rather than a
-    specific code: without a configured Stripe key these answer 503, and an
-    unsigned webhook is refused — both are the handler deciding, not a gate.
+    Not a specific code: without a configured Stripe key it answers 503, and an
+    unsigned event is refused with 400. Both are the handler deciding, not a gate.
     """
     kw = {}
     if body is not None:
         kw["json"] = body
     r = client.request(method, path, **kw)
     assert r.status_code not in (401, 403), (
-        f"{method} {path} now requires authentication; a storefront buyer and "
-        "Stripe's own webhook both arrive without a session"
+        f"{method} {path} now requires authentication; Stripe's webhook arrives "
+        "without a session"
     )

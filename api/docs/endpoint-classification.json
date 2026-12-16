@@ -543,22 +543,6 @@
     "class": "internal",
     "notes": "Canadian tax and GST compliance surface — thresholds, rates and filing status. No phase of the plan touches it"
   },
-  "GET /api/connect/accounts": {
-    "class": "gap",
-    "notes": "P6's provider surface — register, onboard, earnings, payout, Connect accounts; no tool reaches any of it"
-  },
-  "GET /api/connect/accounts/{account_id}/onboarding-link": {
-    "class": "gap",
-    "notes": "P6's provider surface — register, onboard, earnings, payout, Connect accounts; no tool reaches any of it"
-  },
-  "GET /api/connect/accounts/{account_id}/status": {
-    "class": "gap",
-    "notes": "P6's provider surface — register, onboard, earnings, payout, Connect accounts; no tool reaches any of it"
-  },
-  "GET /api/connect/products": {
-    "class": "gap",
-    "notes": "P6's provider surface — register, onboard, earnings, payout, Connect accounts; no tool reaches any of it"
-  },
   "GET /api/diagnostics/network-download": {
     "class": "internal",
     "notes": "fixed 8 MiB payload the provider onboarding wizard downloads to measure throughput to the scheduler; a measurement fixture, not a capability"
@@ -1206,18 +1190,6 @@
   "GET /compute-scores": {
     "class": "internal",
     "notes": "platform scoring input for placement, not a surface a tenant or provider drives"
-  },
-  "GET /connect/dashboard": {
-    "class": "internal",
-    "notes": "server-rendered browser page, not an API surface; the provider reads it during onboarding"
-  },
-  "GET /connect/storefront": {
-    "class": "internal",
-    "notes": "server-rendered browser page, not an API surface; the provider reads it during onboarding"
-  },
-  "GET /connect/success": {
-    "class": "internal",
-    "notes": "server-rendered browser page, not an API surface; the provider reads it during onboarding"
   },
   "GET /dashboard": {
     "class": "internal",
@@ -1910,18 +1882,6 @@
   "POST /api/chat/feedback": {
     "class": "internal",
     "notes": "the platform's own assistant and support chat; exposing it as a tool would nest one agent inside another rather than add a capability"
-  },
-  "POST /api/connect/accounts": {
-    "class": "gap",
-    "notes": "P6's provider surface — register, onboard, earnings, payout, Connect accounts; no tool reaches any of it"
-  },
-  "POST /api/connect/checkout": {
-    "class": "gap",
-    "notes": "P6's provider surface — register, onboard, earnings, payout, Connect accounts; no tool reaches any of it"
-  },
-  "POST /api/connect/products": {
-    "class": "gap",
-    "notes": "P6's provider surface — register, onboard, earnings, payout, Connect accounts; no tool reaches any of it"
   },
   "POST /api/connect/webhooks": {
     "class": "internal",

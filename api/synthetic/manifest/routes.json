@@ -569,30 +569,6 @@
    "params": false
   },
   {
-   "path": "/api/connect/accounts",
-   "kind": "admin",
-   "module": "stripe_connect_v2",
-   "params": false
-  },
-  {
-   "path": "/api/connect/accounts/{account_id}/onboarding-link",
-   "kind": "admin",
-   "module": "stripe_connect_v2",
-   "params": true
-  },
-  {
-   "path": "/api/connect/accounts/{account_id}/status",
-   "kind": "admin",
-   "module": "stripe_connect_v2",
-   "params": true
-  },
-  {
-   "path": "/api/connect/products",
-   "kind": "public",
-   "module": "stripe_connect_v2",
-   "params": false
-  },
-  {
    "path": "/api/diagnostics/network-download",
    "kind": "user",
    "module": "health",
@@ -1571,24 +1547,6 @@
    "path": "/compute-scores",
    "kind": "public",
    "module": "hosts",
-   "params": false
-  },
-  {
-   "path": "/connect/dashboard",
-   "kind": "public",
-   "module": "stripe_connect_v2",
-   "params": false
-  },
-  {
-   "path": "/connect/storefront",
-   "kind": "public",
-   "module": "stripe_connect_v2",
-   "params": false
-  },
-  {
-   "path": "/connect/success",
-   "kind": "public",
-   "module": "stripe_connect_v2",
    "params": false
   },
   {

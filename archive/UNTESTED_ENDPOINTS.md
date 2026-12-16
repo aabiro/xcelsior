@@ -2,7 +2,7 @@
 
 _Regenerated 2026-12-16 by `scripts/regenerate_untested_endpoints.py`: a route/CLI command counts as covered when **either** its path (prefix before `{…}`) **or** its handler function name appears anywhere under `tests/`._ CLI commands require a `test_cmd_*` smoke test in `tests/test_cli*.py`._
 
-**8 of 647 routes (1%)** and **0 of 45 CLI commands** (0%) have no test signal.
+**8 of 637 routes (1%)** and **0 of 45 CLI commands** (0%) have no test signal.
 
 Workflow per item: write a `TestClient` (or CLI) test → if it works, tick the box; if it 500s/throws, fix-or-delete then tick. Caveat: a few may be exercised transitively; confirm with the test.
 
@@ -667,17 +667,7 @@ Workflow per item: write a `TestClient` (or CLI) test → if it works, tick the 
 - [x] `DELETE /api/ssh/keys/{key_id}` — `api_delete_ssh_key`
 
 ### `routes/stripe_connect_v2.py` (0 untested)
-- [x] `POST /api/connect/accounts` — `create_connected_account`  ✓ test_stripe_connect_v2_endpoints_coverage.py
-- [x] `GET /api/connect/accounts` — `list_connected_accounts`  ✓ test_stripe_connect_v2_endpoints_coverage.py
-- [x] `GET /api/connect/accounts/{account_id}/onboarding-link` — `create_onboarding_link`  ✓ test_stripe_connect_v2_endpoints_coverage.py
-- [x] `GET /api/connect/accounts/{account_id}/status` — `get_account_status`  ✓ test_stripe_connect_v2_endpoints_coverage.py
-- [x] `POST /api/connect/checkout` — `create_checkout_session`  ✓ test_stripe_connect_v2_endpoints_coverage.py
-- [x] `POST /api/connect/products` — `create_product`  ✓ test_stripe_connect_v2_endpoints_coverage.py
-- [x] `GET /api/connect/products` — `list_products`  ✓ test_stripe_connect_v2_endpoints_coverage.py
 - [x] `POST /api/connect/webhooks` — `handle_thin_webhook`  ✓ test_stripe_connect_v2_endpoints_coverage.py
-- [x] `GET /connect/dashboard` — `connect_dashboard_page`  ✓ test_stripe_connect_v2_endpoints_coverage.py
-- [x] `GET /connect/storefront` — `storefront_page`  ✓ test_stripe_connect_v2_endpoints_coverage.py
-- [x] `GET /connect/success` — `success_page`  ✓ test_stripe_connect_v2_endpoints_coverage.py
 
 ### `routes/teams.py` (0 untested)
 - [x] `POST /api/teams` — `api_create_team`  ✓ test_teams_endpoints_coverage.py

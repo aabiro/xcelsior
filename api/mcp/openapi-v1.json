@@ -4207,25 +4207,6 @@
         ],
         "title": "ChatRequest"
       },
-      "CheckoutRequest": {
-        "properties": {
-          "product_id": {
-            "type": "string",
-            "title": "Product Id"
-          },
-          "quantity": {
-            "type": "integer",
-            "title": "Quantity",
-            "default": 1
-          }
-        },
-        "type": "object",
-        "required": [
-          "product_id"
-        ],
-        "title": "CheckoutRequest",
-        "description": "Body for POST /api/connect/checkout."
-      },
       "CheckpointKeyEraseRequest": {
         "properties": {
           "host_id": {
@@ -4440,70 +4421,6 @@
           "error_code"
         ],
         "title": "CommandNackRequest"
-      },
-      "CreateAccountRequest": {
-        "properties": {
-          "display_name": {
-            "type": "string",
-            "title": "Display Name"
-          },
-          "contact_email": {
-            "type": "string",
-            "title": "Contact Email"
-          },
-          "country": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Country"
-          }
-        },
-        "type": "object",
-        "required": [
-          "display_name",
-          "contact_email"
-        ],
-        "title": "CreateAccountRequest",
-        "description": "Body for POST /api/connect/accounts."
-      },
-      "CreateProductRequest": {
-        "properties": {
-          "name": {
-            "type": "string",
-            "title": "Name"
-          },
-          "description": {
-            "type": "string",
-            "title": "Description",
-            "default": ""
-          },
-          "price_cents": {
-            "type": "integer",
-            "title": "Price Cents"
-          },
-          "currency": {
-            "type": "string",
-            "title": "Currency",
-            "default": "usd"
-          },
-          "account_id": {
-            "type": "string",
-            "title": "Account Id"
-          }
-        },
-        "type": "object",
-        "required": [
-          "name",
-          "price_cents",
-          "account_id"
-        ],
-        "title": "CreateProductRequest",
-        "description": "Body for POST /api/connect/products."
       },
       "CreateSessionRequest": {
         "properties": {

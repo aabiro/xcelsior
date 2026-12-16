@@ -59,7 +59,7 @@ Counts vs original budget (customer-facing + meta only; provider is separate):
 
 | tool_name | endpoints | notes |
 |---|---|---|
-| `start_payout_onboarding` | `GET /api/connect/accounts/{id}/onboarding-link`, provider register/resume | **URL** elicitation |
+| `start_payout_onboarding` | provider register/resume | **URL** elicitation |
 | `get_provider_status` / `get_earnings` | status + earnings | read |
 | `initiate_payout` | payout endpoint | write + plan |
 | `list_connected_accounts` | Connect accounts | read |
@@ -106,7 +106,7 @@ I would ship this version. The original budget is defensible but optimizes for c
 |---|---|
 | All of `routes/admin.py` (26) | Cross-tenant; outside MCP trust boundary |
 | Webhooks (`paypal/webhook`, `connect/webhooks`, provider webhook) | Machine-to-machine |
-| HTML renderers (`/connect/dashboard`, storefront, success, static) | Not agent surface |
+| HTML renderers (static) | Not agent surface |
 | `free-credits`, `bill-all` | Test or unbounded privilege |
 | `GET /api/billing/export/caf/...` | Dead program (CAF ended) |
 | Raw `routes/terminal.py` shell | Arbitrary code execution |
