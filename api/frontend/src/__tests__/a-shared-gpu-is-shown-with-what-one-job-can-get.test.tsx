@@ -62,7 +62,6 @@ describe("a shared GPU", () => {
           count_total: 1,
           count_available: 1,
           count_allocated: 0,
-          count_held: 0,
           count_unavailable: 0,
         },
       ],

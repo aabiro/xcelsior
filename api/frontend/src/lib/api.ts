@@ -4846,7 +4846,6 @@ export interface GpuInventoryRow {
   count_total: number;
   count_available: number;
   count_allocated: number;
-  count_held: number;
   count_unavailable: number;
 }
 

@@ -21,7 +21,7 @@ transaction (migrations/lock_safe.py). The release before this one reads the
 window on every split and writes ``cut_bps`` on every tier change, so it is not
 served once this has run: run it in a deploy with the payout and track-record
 cycles stopped. The runtime floor moves to 205: a tier change writes no cut,
-which a database at 203 refuses (the column is ``NOT NULL``).
+which a database at 204 refuses (the column is ``NOT NULL``).
 
 Downgrade puts the empty table back and the column back with the take rate
 the code ships with (20%, 2000 bps) for every row, which is the cut every tier

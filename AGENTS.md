@@ -9,7 +9,7 @@ points here, so every agent reads the same file. The frontend has its own
 
 Xcelsior is a global GPU compute marketplace. Independent hosts run a worker
 agent on their own machines; customers rent per-second GPU instances
-(on-demand or spot), call per-token serverless inference endpoints, attach
+(on-demand), call per-token serverless inference endpoints, attach
 volumes, and pay from a prepaid wallet. AI agents can drive all of it through
 the MCP server.
 

@@ -54,8 +54,8 @@ const LIVE = {
     { gpu_model: "RTX 3060", vram_gb: 12, region: "ca-on", province: "ON", count_available: 1, price_per_hour_cad: 0.12 },
   ],
   inventory: [
-    { gpu_model: "RTX 2060", vram_gb: 6, region: "ca-on", province: "ON", count_total: 1, count_available: 0, count_allocated: 1, count_held: 0, count_unavailable: 0 },
-    { gpu_model: "RTX 3060", vram_gb: 12, region: "ca-on", province: "ON", count_total: 1, count_available: 1, count_allocated: 0, count_held: 0, count_unavailable: 0 },
+    { gpu_model: "RTX 2060", vram_gb: 6, region: "ca-on", province: "ON", count_total: 1, count_available: 0, count_allocated: 1, count_unavailable: 0 },
+    { gpu_model: "RTX 3060", vram_gb: 12, region: "ca-on", province: "ON", count_total: 1, count_available: 1, count_allocated: 0, count_unavailable: 0 },
   ],
 };
 
