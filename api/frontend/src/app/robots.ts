@@ -6,9 +6,8 @@ export default function robots(): MetadataRoute.Robots {
       {
         userAgent: "*",
         allow: "/",
-        // /site-assets/reference/ holds unlinked design-system dumps that are served
-        // but are not product pages — keep them out of the index.
-        disallow: ["/dashboard/", "/api/", "/site-assets/reference/", "/brand-system/"],
+        // /brand-system/ holds print and logo sheets, not product pages.
+        disallow: ["/dashboard/", "/api/", "/brand-system/"],
       },
     ],
     sitemap: "https://xcelsior.ca/sitemap.xml",

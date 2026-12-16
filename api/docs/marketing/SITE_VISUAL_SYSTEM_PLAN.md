@@ -1,6 +1,6 @@
 # Xcelsior Site Visual System Plan
 
-Source bundle: `/Users/aaryn/xcelsior-site-redesign` on `aaryn@<mesh-ip>`.
+Source bundle: the site redesign bundle kept on the maintainer's machine, outside this repository.
 
 The source bundle is the visual and interaction contract for the marketing surface. The Next.js app should match its spacing, color tokens, light/dark behavior, animations, transitions, and asset usage while preserving the current production page content, links, SEO intent, live data, and product claims.
 
@@ -9,20 +9,17 @@ The source bundle is the visual and interaction contract for the marketing surfa
 Runtime assets live under functional public paths:
 
 - `frontend/public/site-assets/assets/**` for the marketing site logo, wordmark, icons, and PNG distribution assets.
-- `frontend/public/site-assets/reference/site-system.dc.html` and `site-system.html` for local visual comparison only.
-- `frontend/public/site-assets/reference/logo-system.dc.html` and `logo-system.html` for logo-system comparison only.
-- `frontend/public/site-assets/reference/support.js` for those reference files.
 - `frontend/public/brand-system/**` for specialty brand artifacts that are not part of the primary site asset bundle.
 
 Mirror updates from the Mac source into a temporary directory first, then copy only the functional runtime assets into the repo:
 
 ```bash
 rsync -az --delete \
-  aaryn@<mesh-ip>:/Users/aaryn/xcelsior-site-redesign/ \
+  <maintainer-machine>:<site-redesign-bundle>/ \
   /tmp/xcelsior-site-source/
 ```
 
-Do not expose duplicate process HTML files in `public`. Keep production asset URLs neutral and stable.
+Do not copy the bundle's design-system HTML pages into `public`; compare against them from the bundle itself. Keep production asset URLs neutral and stable.
 
 ## Asset Contract
 
@@ -203,7 +200,7 @@ npm run build
 
 Required visual captures:
 
-- Reference source dark: `frontend/public/site-assets/reference/site-system.dc.html`
+- Reference source dark: the bundle's `site-system.dc.html`, opened from the bundle
 - Next `/` dark and light
 - Next `/features` dark and light
 - Next `/pricing` dark and light

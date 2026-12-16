@@ -7,7 +7,6 @@ export default serwist({
   globIgnores: [
     "**/api/**",
     "**/*.dc.html",
-    "**/site-assets/reference/**",
     "**/brand-system/**",
   ],
 });

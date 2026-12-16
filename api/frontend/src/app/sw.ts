@@ -41,13 +41,9 @@ const EXCLUDED_PRECACHE_PATHS = new Set([
 
 function shouldExcludePrecachePath(pathname: string): boolean {
   if (EXCLUDED_PRECACHE_PATHS.has(pathname)) return true;
-  if (pathname.includes("/site-assets/reference/")) return true;
-  if (pathname.includes("/public/site-assets/reference/")) return true;
   if (pathname.includes("/brand-system/")) return true;
   if (pathname.includes("/public/brand-system/")) return true;
   if (/\.dc(\.html)?$/i.test(pathname)) return true;
-  if (/\/site-system(\.dc)?$/i.test(pathname)) return true;
-  if (/\/logo-system(\.dc)?$/i.test(pathname)) return true;
   return false;
 }
 

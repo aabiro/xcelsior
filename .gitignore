@@ -390,4 +390,3 @@ polish_stripe_dashboard.py
 # The host-profile design export is private: it lives in
 # ~/xcelsior-internal-docs/design/host-profile-capacity-journey/. A copy dropped
 # under public/ would be served to the internet by the next deploy.
-/api/frontend/public/site-assets/reference/host-profile-capacity-journey/
