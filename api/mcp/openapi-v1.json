@@ -1016,7 +1016,7 @@
           "Control plane v1"
         ],
         "summary": "Api V1 Drain Host",
-        "description": "\u00a73.3 drain \u2014 stop **new** placements only. Running workloads keep running.\n\nEviction requires a separate scope and the durable preemption controller.",
+        "description": "\u00a73.3 drain \u2014 stop **new** placements only. Running workloads keep running.\n\nEvicting running workloads is a separate, human-approved eviction plan.",
         "operationId": "api_v1_drain_host_api_v1_hosts__host_id__drain_post",
         "parameters": [
           {
@@ -3477,11 +3477,6 @@
             "type": "integer",
             "title": "Gpu Count",
             "default": 1
-          },
-          "spot": {
-            "type": "boolean",
-            "title": "Spot",
-            "default": false
           }
         },
         "type": "object",
@@ -4824,11 +4819,6 @@
             "minimum": 0.0,
             "title": "Duration Hours",
             "default": 1.0
-          },
-          "spot": {
-            "type": "boolean",
-            "title": "Spot",
-            "default": false
           }
         },
         "type": "object",
@@ -4909,18 +4899,6 @@
             "maxLength": 32,
             "title": "Region",
             "default": ""
-          },
-          "spot_enabled": {
-            "type": "boolean",
-            "title": "Spot Enabled",
-            "default": true
-          },
-          "spot_min_cents": {
-            "type": "integer",
-            "maximum": 1000000.0,
-            "minimum": 0.0,
-            "title": "Spot Min Cents",
-            "default": 10
           }
         },
         "type": "object",
@@ -5123,43 +5101,6 @@
             ],
             "title": "Ssh User"
           },
-          "spot_enabled": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Spot Enabled"
-          },
-          "spot_gpu_slots": {
-            "anyOf": [
-              {
-                "type": "integer",
-                "maximum": 64.0,
-                "minimum": 0.0
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Spot Gpu Slots"
-          },
-          "spot_min_cents": {
-            "anyOf": [
-              {
-                "type": "integer",
-                "maximum": 1000000.0,
-                "minimum": 0.0
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Spot Min Cents"
-          },
           "checkpoint_class": {
             "anyOf": [
               {
@@ -5245,49 +5186,6 @@
           "expected_version"
         ],
         "title": "HostLocationUpdate"
-      },
-      "HostSpotSettingsUpdate": {
-        "properties": {
-          "spot_enabled": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Spot Enabled"
-          },
-          "spot_gpu_slots": {
-            "anyOf": [
-              {
-                "type": "integer",
-                "maximum": 64.0,
-                "minimum": 0.0
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Spot Gpu Slots"
-          },
-          "spot_min_cents": {
-            "anyOf": [
-              {
-                "type": "integer",
-                "maximum": 1000000.0,
-                "minimum": 0.0
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Spot Min Cents"
-          }
-        },
-        "type": "object",
-        "title": "HostSpotSettingsUpdate"
       },
       "IncorporationUploadRequest": {
         "properties": {
@@ -5608,10 +5506,7 @@
           },
           "pricing_mode": {
             "type": "string",
-            "enum": [
-              "on_demand",
-              "spot"
-            ],
+            "const": "on_demand",
             "title": "Pricing Mode",
             "default": "on_demand"
           },
@@ -6166,11 +6061,6 @@
             "maxLength": 32,
             "title": "Region",
             "default": ""
-          },
-          "spot_available": {
-            "type": "boolean",
-            "title": "Spot Available",
-            "default": false
           },
           "min_reputation": {
             "anyOf": [
@@ -8013,37 +7903,6 @@
             "maxLength": 1000,
             "title": "Notes",
             "default": ""
-          },
-          "spot_enabled": {
-            "type": "boolean",
-            "title": "Spot Enabled",
-            "default": true
-          },
-          "spot_gpu_slots": {
-            "anyOf": [
-              {
-                "type": "integer",
-                "maximum": 64.0,
-                "minimum": 0.0
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Spot Gpu Slots"
-          },
-          "spot_min_cents": {
-            "anyOf": [
-              {
-                "type": "integer",
-                "maximum": 1000000.0,
-                "minimum": 0.0
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Spot Min Cents"
           }
         },
         "type": "object",

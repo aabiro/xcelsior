@@ -140,7 +140,6 @@ paths:
         - request:
             gpu_model: NVIDIA RTX 4090
             duration_hours: 5.5
-            spot: true
           response:
             body:
               estimated_cost_cad: 42.75
@@ -149,7 +148,6 @@ paths:
               currency: CAD
               duration_hours: 5.5
               gpu_model: NVIDIA RTX 4090
-              spot: true
               rebate_applied: true
               timestamp: '2024-06-15T12:00:00Z'
   /api/v2/serverless/endpoints/endpoint_id:

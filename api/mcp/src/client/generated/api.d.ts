@@ -555,7 +555,7 @@ export interface paths {
          * Api V1 Drain Host
          * @description §3.3 drain — stop **new** placements only. Running workloads keep running.
          *
-         *     Eviction requires a separate scope and the durable preemption controller.
+         *     Evicting running workloads is a separate, human-approved eviction plan.
          */
         post: operations["api_v1_drain_host_api_v1_hosts__host_id__drain_post"];
         delete?: never;
@@ -1718,11 +1718,6 @@ export interface components {
              * @default 1
              */
             gpu_count: number;
-            /**
-             * Spot
-             * @default false
-             */
-            spot: boolean;
         };
         /** AnalyticsAiRequest */
         AnalyticsAiRequest: {
@@ -2252,11 +2247,6 @@ export interface components {
              * @default 1
              */
             duration_hours: number;
-            /**
-             * Spot
-             * @default false
-             */
-            spot: boolean;
         };
         /** FinalizeRequest */
         FinalizeRequest: {
@@ -2299,16 +2289,6 @@ export interface components {
              * @default
              */
             region: string;
-            /**
-             * Spot Enabled
-             * @default true
-             */
-            spot_enabled: boolean;
-            /**
-             * Spot Min Cents
-             * @default 10
-             */
-            spot_min_cents: number;
         };
         /** GitHubResolveRequest */
         GitHubResolveRequest: {
@@ -2396,12 +2376,6 @@ export interface components {
             cpu_count?: number | null;
             /** Ssh User */
             ssh_user?: string | null;
-            /** Spot Enabled */
-            spot_enabled?: boolean | null;
-            /** Spot Gpu Slots */
-            spot_gpu_slots?: number | null;
-            /** Spot Min Cents */
-            spot_min_cents?: number | null;
             /** Checkpoint Class */
             checkpoint_class?: string | null;
             /** Capabilities */
@@ -2426,15 +2400,6 @@ export interface components {
             province: string;
             /** Expected Version */
             expected_version: number;
-        };
-        /** HostSpotSettingsUpdate */
-        HostSpotSettingsUpdate: {
-            /** Spot Enabled */
-            spot_enabled?: boolean | null;
-            /** Spot Gpu Slots */
-            spot_gpu_slots?: number | null;
-            /** Spot Min Cents */
-            spot_min_cents?: number | null;
         };
         /** IncorporationUploadRequest */
         IncorporationUploadRequest: {
@@ -2591,9 +2556,9 @@ export interface components {
             /**
              * Pricing Mode
              * @default on_demand
-             * @enum {string}
+             * @constant
              */
-            pricing_mode: "on_demand" | "spot";
+            pricing_mode: "on_demand";
             placement_preference?: components["schemas"]["PlacementPreferenceBody"] | null;
             /** Volume Ids */
             volume_ids?: string[] | null;
@@ -2846,11 +2811,6 @@ export interface components {
              * @default
              */
             region: string;
-            /**
-             * Spot Available
-             * @default false
-             */
-            spot_available: boolean;
             /** Min Reputation */
             min_reputation?: number | null;
             /**
@@ -3595,15 +3555,6 @@ export interface components {
              * @default
              */
             notes: string;
-            /**
-             * Spot Enabled
-             * @default true
-             */
-            spot_enabled: boolean;
-            /** Spot Gpu Slots */
-            spot_gpu_slots?: number | null;
-            /** Spot Min Cents */
-            spot_min_cents?: number | null;
         };
         /** RegisterRequest */
         RegisterRequest: {

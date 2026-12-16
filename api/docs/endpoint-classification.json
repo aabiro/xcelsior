@@ -195,10 +195,6 @@
     "class": "internal",
     "notes": "worker-agent callbacks, authenticated by the fleet secret"
   },
-  "GET /agent/preempt/{host_id}": {
-    "class": "internal",
-    "notes": "Authenticated permanent HTTP 410 tombstone; the process-memory preemption queue and its worker poll were removed. Use durable fenced commands."
-  },
   "GET /agent/ssh-keys/{job_id}": {
     "class": "internal",
     "notes": "worker-agent callbacks, authenticated by the fleet secret"
@@ -210,10 +206,6 @@
   "GET /agent/v2/negotiate/{host_id}": {
     "class": "internal",
     "notes": "worker-agent v2 callbacks; not a user surface"
-  },
-  "GET /agent/v2/preempt/{host_id}": {
-    "class": "redundant",
-    "notes": "Alias of the permanent authenticated GET /agent/preempt/{host_id} HTTP 410 tombstone; no preemption capability is available through this alias."
   },
   "GET /agent/v2/promotions/{promotion_id}/manifest": {
     "class": "redundant",
@@ -595,10 +587,6 @@
     "class": "redundant",
     "notes": "Alias of GET /host/{host_id}/maintenance, mounted under /api/hosts for the console. Counted once, on the GET /host/{host_id}/maintenance row: inheriting its label here would double-count the capability."
   },
-  "GET /api/hosts/{host_id}/spot-preview": {
-    "class": "gap",
-    "notes": "the preview a provider reads before setting a spot floor; P6, no tool"
-  },
   "GET /api/images/templates": {
     "class": "gap",
     "notes": "P7's image library with provenance — commit an instance to a reusable image and manage the result; no tool reaches it"
@@ -698,18 +686,6 @@
   "GET /api/pricing/reserved-plans": {
     "class": "redundant",
     "notes": "Reserved rentals are not on sale: the route says so and lists no terms, so a tool would have nothing to show."
-  },
-  "GET /api/pricing/spot-enabled": {
-    "class": "gap",
-    "notes": "P5 placement and migration need spot data as tools"
-  },
-  "GET /api/pricing/spot-floor-suggestion": {
-    "class": "gap",
-    "notes": "P5 placement and migration need spot data as tools"
-  },
-  "GET /api/pricing/spot-quote": {
-    "class": "gap",
-    "notes": "A live spot quote with tax, for a launch decision. get_spot_prices returns pre-tax market rates, so the number an agent quotes is not the number charged."
   },
   "GET /api/privacy/config/{org_id}": {
     "class": "internal",
@@ -1083,14 +1059,6 @@
     "class": "redundant",
     "notes": "a compatibility shim: the handler is `api_inference_compat_*`, tagged 'Serverless (compat)', and its whole body delegates to the corresponding api_serverless_* function. Folded into the serverless surface the MCP already calls, and the code declares it rather than leaving it to be inferred"
   },
-  "GET /api/v2/marketplace/spot-prices": {
-    "class": "internal",
-    "notes": "spot is retired and no agent tool offers it; the route stays until the spot code is deleted"
-  },
-  "GET /api/v2/marketplace/spot-prices/{gpu_model}/history": {
-    "class": "internal",
-    "notes": "spot is retired and no agent tool offers it; the route stays until the spot code is deleted"
-  },
   "GET /api/v2/marketplace/stats": {
     "class": "gap",
     "notes": "Aggregate supply and demand. Nothing on the surface answers 'is the market tight right now', which is the context for a price."
@@ -1351,10 +1319,6 @@
     "class": "internal",
     "notes": "Readiness probe."
   },
-  "GET /spot-prices": {
-    "class": "gap",
-    "notes": "P5 placement and migration need spot data as tools"
-  },
   "GET /ssh/pubkey": {
     "class": "internal",
     "notes": "the platform's own host keypair. The public half is deliberately open because its purpose is to be pasted into authorized_keys; generating it is admin-only (see ae292c6). Never a tenant capability"
@@ -1414,10 +1378,6 @@
   "PATCH /api/hosts/{host_id}/location": {
     "class": "internal",
     "notes": "First-party host location editing; explicit owner action with validation and version fencing. Worker observations cannot overwrite a confirmed location."
-  },
-  "PATCH /api/hosts/{host_id}/spot-settings": {
-    "class": "gap",
-    "notes": "P6 names setting a spot floor as a provider journey; no tool reaches it"
   },
   "PATCH /api/oauth/clients/{client_id}": {
     "class": "internal",
@@ -1502,10 +1462,6 @@
   "POST /agent/mining-alert": {
     "class": "internal",
     "notes": "worker-agent callbacks, authenticated by the fleet secret"
-  },
-  "POST /agent/preempt/{host_id}/{job_id}": {
-    "class": "internal",
-    "notes": "Authenticated permanent HTTP 410 tombstone; the process-memory preemption queue and its worker poll were removed. Use durable fenced commands."
   },
   "POST /agent/ssh-status/{job_id}": {
     "class": "internal",
@@ -2622,10 +2578,6 @@
   "POST /queue/process": {
     "class": "internal",
     "notes": "operator action on the scheduler or a stuck instance; admin-guarded and outside every tenant journey"
-  },
-  "POST /spot-prices/update": {
-    "class": "gap",
-    "notes": "P5 placement and migration need spot data as tools"
   },
   "POST /ssh/keygen": {
     "class": "internal",

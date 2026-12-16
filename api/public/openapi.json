@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Xcelsior",
-    "description": "Distributed GPU marketplace for AI/ML workloads. Rent capacity from independent hosts worldwide, or supply your own. Per-second GPU instances (on-demand or spot) and serverless inference endpoints, paid from a prepaid wallet; automated host trust scoring; provider payouts to Stripe Connect or Wise; and live GPU telemetry.\n\n**Authentication**: Bearer token via `Authorization: Bearer <token>` header.\n\n**Regions**: global. Every GPU model has one published on-demand rate, the same on any host, and capacity is matched on availability, GPU model, and host reputation — not on geography. Filter by region when your workload needs low latency to a specific place; otherwise the whole marketplace is available to you.\n\n**SDK**: Generate idiomatic Python/TypeScript SDKs with [Fern](https://buildwithfern.com).\n\n**LLM Integration**: See `/llms.txt` for AI agent–optimized documentation.\n\nThis published OpenAPI document contains the public developer surface only. Account settings, internal worker, admin, maintenance, and callback endpoints are intentionally omitted.",
+    "description": "Distributed GPU marketplace for AI/ML workloads. Rent capacity from independent hosts worldwide, or supply your own. Per-second on-demand GPU instances and serverless inference endpoints, paid from a prepaid wallet; automated host trust scoring; provider payouts to Stripe Connect or Wise; and live GPU telemetry.\n\n**Authentication**: Bearer token via `Authorization: Bearer <token>` header.\n\n**Regions**: global. Every GPU model has one published on-demand rate, the same on any host, and capacity is matched on availability, GPU model, and host reputation — not on geography. Filter by region when your workload needs low latency to a specific place; otherwise the whole marketplace is available to you.\n\n**SDK**: Generate idiomatic Python/TypeScript SDKs with [Fern](https://buildwithfern.com).\n\n**LLM Integration**: See `/llms.txt` for AI agent–optimized documentation.\n\nThis published OpenAPI document contains the public developer surface only. Account settings, internal worker, admin, maintenance, and callback endpoints are intentionally omitted.",
     "contact": {
       "name": "Xcelsior",
       "url": "https://xcelsior.ca/",
@@ -3584,77 +3584,6 @@
         }
       }
     },
-    "/api/v2/marketplace/spot-prices": {
-      "get": {
-        "tags": [
-          "Marketplace v2"
-        ],
-        "summary": "Spot Prices",
-        "description": "Get current spot prices for all GPU models.",
-        "operationId": "api_marketplace_spot_prices_api_v2_marketplace_spot_prices_get",
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v2/marketplace/spot-prices/{gpu_model}/history": {
-      "get": {
-        "tags": [
-          "Marketplace v2"
-        ],
-        "summary": "Spot History",
-        "description": "Get spot price history for a GPU model.",
-        "operationId": "api_marketplace_spot_history_api_v2_marketplace_spot_prices__gpu_model__history_get",
-        "parameters": [
-          {
-            "name": "gpu_model",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Gpu Model"
-            }
-          },
-          {
-            "name": "hours",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "default": 24,
-              "title": "Hours"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/v2/marketplace/stats": {
       "get": {
         "tags": [
@@ -4437,11 +4366,6 @@
             "minimum": 0.0,
             "title": "Duration Hours",
             "default": 1.0
-          },
-          "spot": {
-            "type": "boolean",
-            "title": "Spot",
-            "default": false
           }
         },
         "type": "object",
@@ -4665,10 +4589,7 @@
           },
           "pricing_mode": {
             "type": "string",
-            "enum": [
-              "on_demand",
-              "spot"
-            ],
+            "const": "on_demand",
             "title": "Pricing Mode",
             "default": "on_demand"
           },
@@ -4929,11 +4850,6 @@
             "maxLength": 32,
             "title": "Region",
             "default": ""
-          },
-          "spot_available": {
-            "type": "boolean",
-            "title": "Spot Available",
-            "default": false
           },
           "min_reputation": {
             "anyOf": [

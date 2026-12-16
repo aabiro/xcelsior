@@ -326,14 +326,6 @@ paths:
       x-fern-sdk-group-name: marketplaceV2
       x-fern-sdk-method-name: release
       x-fern-ignore: true
-  /api/v2/marketplace/spot-prices:
-    get:
-      x-fern-sdk-group-name: marketplaceV2
-      x-fern-sdk-method-name: getSpotPrices
-  /api/v2/marketplace/spot-prices/{gpu_model}/history:
-    get:
-      x-fern-sdk-group-name: marketplaceV2
-      x-fern-sdk-method-name: getSpotHistory
   /api/v2/marketplace/stats:
     get:
       x-fern-sdk-group-name: marketplaceV2
@@ -927,16 +919,6 @@ paths:
       x-fern-ignore: true
       x-fern-sdk-group-name: agent
       x-fern-sdk-method-name: getPopularImages
-  /agent/preempt/{host_id}:
-    get:
-      x-fern-ignore: true
-      x-fern-sdk-group-name: agent
-      x-fern-sdk-method-name: checkPreemption
-  /agent/preempt/{host_id}/{job_id}:
-    post:
-      x-fern-ignore: true
-      x-fern-sdk-group-name: agent
-      x-fern-sdk-method-name: schedulePreemption
   /agent/lease/claim:
     post:
       x-fern-ignore: true
@@ -952,16 +934,6 @@ paths:
       x-fern-ignore: true
       x-fern-sdk-group-name: agent
       x-fern-sdk-method-name: releaseLease
-  /spot-prices:
-    get:
-      x-fern-sdk-group-name: spotPricing
-      x-fern-sdk-method-name: get
-      x-fern-ignore: true
-  /spot-prices/update:
-    post:
-      x-fern-ignore: true
-      x-fern-sdk-group-name: spotPricing
-      x-fern-sdk-method-name: update
   /api/events:
     get:
       x-fern-sdk-group-name: events

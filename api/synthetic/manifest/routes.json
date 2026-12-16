@@ -44,12 +44,6 @@
    "params": false
   },
   {
-   "path": "/agent/preempt/{host_id}",
-   "kind": "machine",
-   "module": "agent",
-   "params": true
-  },
-  {
    "path": "/agent/ssh-keys/{job_id}",
    "kind": "machine",
    "module": "agent",
@@ -65,12 +59,6 @@
    "path": "/agent/v2/negotiate/{host_id}",
    "kind": "machine",
    "module": "agent_v2",
-   "params": true
-  },
-  {
-   "path": "/agent/v2/preempt/{host_id}",
-   "kind": "machine",
-   "module": "agent",
    "params": true
   },
   {
@@ -648,12 +636,6 @@
    "params": true
   },
   {
-   "path": "/api/hosts/{host_id}/spot-preview",
-   "kind": "user",
-   "module": "hosts",
-   "params": true
-  },
-  {
    "path": "/api/images/templates",
    "kind": "public",
    "module": "instances",
@@ -805,24 +787,6 @@
   },
   {
    "path": "/api/pricing/reserved-plans",
-   "kind": "public",
-   "module": "billing",
-   "params": false
-  },
-  {
-   "path": "/api/pricing/spot-enabled",
-   "kind": "public",
-   "module": "spot",
-   "params": false
-  },
-  {
-   "path": "/api/pricing/spot-floor-suggestion",
-   "kind": "public",
-   "module": "spot",
-   "params": false
-  },
-  {
-   "path": "/api/pricing/spot-quote",
    "kind": "public",
    "module": "billing",
    "params": false
@@ -1388,18 +1352,6 @@
    "params": true
   },
   {
-   "path": "/api/v2/marketplace/spot-prices",
-   "kind": "public",
-   "module": "marketplace",
-   "params": false
-  },
-  {
-   "path": "/api/v2/marketplace/spot-prices/{gpu_model}/history",
-   "kind": "public",
-   "module": "marketplace",
-   "params": true
-  },
-  {
    "path": "/api/v2/marketplace/stats",
    "kind": "public",
    "module": "marketplace",
@@ -1787,12 +1739,6 @@
    "path": "/readyz",
    "kind": "public",
    "module": "health",
-   "params": false
-  },
-  {
-   "path": "/spot-prices",
-   "kind": "public",
-   "module": "spot",
    "params": false
   },
   {
