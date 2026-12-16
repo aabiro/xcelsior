@@ -22,6 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 #: Not searched: history that has to keep the old names.
 EXEMPT = (
     ":!api/migrations/versions/**",
+    ":!CHANGELOG.md",
     ":!**/CHANGELOG.md",
     ":!tests/test_names_the_cutover_deleted_stay_deleted.py",
 )
@@ -98,6 +99,34 @@ DELETED: dict[str, tuple[str, ...]] = {
         "early_termination_fee",
         "TIER_PRICING_PREMIUM",
         "pricing_premium_pct",
+    ),
+    "spot (Phase 8)": (
+        "PreemptionWaiting",
+        "SCHEDULER_PREEMPTION",
+        "SPOT_PRICES_FILE",
+        "SPOT_PRIORITY",
+        "SPOT_SENSITIVITY",
+        "SPOT_THRESHOLD",
+        "SpotAdmissionRejected",
+        "XCELSIOR_SPOT_ENABLED",
+        "_v2_preemption_signal",
+        "compute_live_spot_quote",
+        "compute_spot_price",
+        "host_accepts_spot_job",
+        "identify_preemptible_jobs",
+        "migrate_job",
+        "migrate_to_cheapest",
+        "migration_executor",
+        "preemption_cycle",
+        "remediate_unhealthy_host",
+        "spot_admission",
+        "spot_feature_status",
+        "spot_global_enabled",
+        "spot_interrupted",
+        "spot_metrics",
+        "spot_multiplier",
+        "spot_preemption_live",
+        "spot_spend_cad",
     ),
 }
 
