@@ -839,6 +839,22 @@ def _hash_agent_key(secret: str) -> str:
     return hashlib.sha256(secret.encode("utf-8")).hexdigest()
 
 
+def _refuse_demo_outside_whitelist(user: dict, request, *, detail: str) -> None:
+    """The demo account gets no token from an address off its whitelist.
+
+    ``detail`` is the refusal the caller gives for a bad credential, so the
+    answer does not say the account exists.
+    """
+    from demo_account import is_demo_account
+
+    if not is_demo_account(user):
+        return
+    from routes._deps import _demo_refused_here
+
+    if _demo_refused_here(user, request):
+        raise OAuthGrantError("invalid_grant", detail, status_code=401)
+
+
 def _require_unsuspended(principal: dict) -> None:
     from abuse_policy import account_suspended
 
@@ -2434,6 +2450,7 @@ def issue_user_tokens(
     audience: str = OAUTH_AUDIENCE,
 ) -> dict[str, Any]:
     _require_unsuspended(user)
+    _refuse_demo_outside_whitelist(user, request, detail="Invalid credentials")
     client = get_client(client_id)
     if not client:
         raise OAuthGrantError("invalid_client", "Unknown OAuth client", status_code=401)
@@ -2845,6 +2862,7 @@ def rotate_refresh_token(refresh_token: str, request) -> dict[str, Any]:
             "name": "",
             "is_admin": False,
         }
+        _refuse_demo_outside_whitelist(user, request, detail="Refresh token is invalid or expired")
         scopes = list(current.get("scopes") or [])
         audience = str(current.get("audience") or OAUTH_AUDIENCE)
         family_id = str(current["family_id"])

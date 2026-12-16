@@ -216,6 +216,13 @@ def _create_session(email: str, user: dict, request: Request | None = None) -> d
     return _deps_create_session(email, user, request)
 
 
+def _demo_account_refused(user, request: Request) -> bool:
+    """True when ``user`` is the demo account and this caller's address may not use it."""
+    from routes._deps import _demo_refused_here
+
+    return _demo_refused_here(dict(user), request)
+
+
 # ── Helper: _get_current_user ──
 
 
@@ -3040,6 +3047,12 @@ def api_auth_login(body: LoginRequest, request: Request):
         raise HTTPException(401, _LOGIN_REFUSED)
 
     user_id = str(user.get("user_id") or "")
+    if _demo_account_refused(user, request):
+        # Off its whitelist the demo account answers exactly like a wrong
+        # password: the same attempt counted, the same hash work, the same 401.
+        _take_login_attempt(user_id or email)
+        _hash_password(body.password, user["salt"])
+        raise HTTPException(401, _LOGIN_REFUSED)
     trusted_id = trusted_browsers.recognise(_presented_trusted_browser(request), user_id)
     attempt_key = f"browser:{trusted_id}" if trusted_id else user_id
     if not _take_login_attempt(attempt_key):
@@ -4551,6 +4564,8 @@ def api_auth_password_reset(req: PasswordResetRequest, request: Request):
     _check_auth_rate_limit(request)
     reset_token = None
     user = _account_for_identifier(req.account) if req.account else None
+    if user and _demo_account_refused(user, request):
+        user = None  # off its whitelist the demo account is no account
     recipient = _reset_recipient(user, req.account) if user else None
     if user and recipient:
         reset_token = secrets.token_urlsafe(32)
@@ -4607,7 +4622,7 @@ def api_auth_password_reset_confirm(req: PasswordResetConfirm, request: Request)
             "SELECT email, user_id, reset_token_expires FROM users WHERE reset_token = %s",
             (req.token,),
         ).fetchone()
-        if not row:
+        if not row or _demo_account_refused(row, request):
             raise HTTPException(400, "Invalid or expired reset token")
         if time.time() > (row["reset_token_expires"] or 0):
             raise HTTPException(400, "Reset token has expired")
@@ -4879,6 +4894,11 @@ def api_auth_email_change(body: EmailChangeRequest, request: Request):
     address. The account keeps its current email until the link is confirmed."""
     _check_auth_rate_limit(request)
     user = _require_person_present(request)
+    from demo_account import is_demo_account
+
+    if is_demo_account(user):
+        # The whitelist that guards the demo account is keyed on its address.
+        raise HTTPException(403, "The demo account's email address cannot be changed")
     current_email = user.get("email") or ""
     new_email = body.new_email.strip().lower()
     if not _EMAIL_RE.match(new_email):

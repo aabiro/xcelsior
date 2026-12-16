@@ -4,7 +4,7 @@
 # --------------
 # Playwright / E2E automation kept dying at the auth gate. This gives a single,
 # standing demo admin account whose credentials are revealed only to the owner's
-# own IPs (home public IP, both Tailscale nodes, the home LAN, and localhost).
+# own addresses (the whitelist below), and which works only from them.
 # On the login page, a "Demo account" button appears for those IPs and one click
 # fills the email + password so a human — or a browser-automation script — is one
 # click from an authenticated session.
@@ -18,10 +18,20 @@
 #
 # SECURITY POSTURE — read this before widening the whitelist
 # ----------------------------------------------------------
-# * This is a REAL admin account with a FIXED, known password. The IP whitelist
-#   only decides whether the password is *handed out* by the endpoint and whether
-#   the button renders — the account itself is reachable by anyone who knows the
-#   password. Treat the password as public-ish; its protection is the whitelist.
+# * This is a REAL admin account with a FIXED password, and the default is in
+#   public history. The whitelist is what protects it: the account can be used
+#   only from a whitelisted address while the kill switch is on (`demo_refused`).
+#   - Signing in (password login, social sign-in, MFA completion, email
+#     verification, OAuth code and device grants, refresh) from any other
+#     address is refused exactly like a wrong password, so the answer does not
+#     say the account exists.
+#   - A password reset asked for from another address sends nothing and answers
+#     like an unknown account; a reset link opened from one reads as invalid.
+#   - Every request is checked too: a session, OAuth token or agent key the
+#     account already holds stops working from a non-whitelisted address
+#     (`_resolve_current_user` in routes/_deps.py), including WebSockets.
+#   The account is recognised by its address, so that address cannot be changed.
+#   Production must set XCELSIOR_DEMO_PASSWORD; never rely on the default.
 # * Client IP comes from the ASGI server's trusted-proxy processing, never
 #   directly from caller-supplied headers. Restrict FORWARDED_ALLOW_IPS to
 #   actual ingress peers (the default loopback matches our nginx deployment).
@@ -32,6 +42,8 @@ from __future__ import annotations
 
 import ipaddress
 import os
+from collections.abc import Mapping
+from typing import Any
 
 # ── Credentials (overridable by env, but these are the standing defaults) ──────
 DEMO_EMAIL = os.environ.get("XCELSIOR_DEMO_EMAIL", "demo@xcelsior.ca").strip().lower()
@@ -96,6 +108,22 @@ def is_ip_whitelisted(ip: str | None) -> bool:
     if mapped is not None:
         addr = mapped
     return any(addr in net for net in whitelist_networks())
+
+
+def is_demo_account(principal: Mapping[str, Any] | None) -> bool:
+    """True when ``principal`` (a user row, session or token principal) is the demo account."""
+    email = str((principal or {}).get("email") or "").strip().lower()
+    return bool(email) and email == DEMO_EMAIL
+
+
+def demo_refused(principal: Mapping[str, Any] | None, client_ip: str | None) -> bool:
+    """True when ``principal`` is the demo account and may not be used from ``client_ip``.
+
+    The account works only while the kill switch is on and only from a
+    whitelisted address. ``client_ip`` must come from the ASGI server's
+    trusted-proxy processing (``routes._deps._get_real_client_ip``), never a header.
+    """
+    return is_demo_account(principal) and not (demo_enabled() and is_ip_whitelisted(client_ip))
 
 
 def demo_enabled() -> bool:

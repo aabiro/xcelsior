@@ -1738,6 +1738,15 @@ def _resolve_current_user(request: Request) -> dict | None:
     return None
 
 
+def _demo_refused_here(principal: dict, request: HTTPConnection) -> bool:
+    from demo_account import demo_refused, is_demo_account
+
+    if not is_demo_account(principal):
+        return False
+    has_peer = getattr(request, "client", None) is not None
+    return demo_refused(principal, _get_real_client_ip(request) if has_peer else None)
+
+
 def _presented_token_is_refresh_credential(token: str) -> bool:
     """True when *token* is an OAuth refresh credential, not a legacy session.
 
@@ -1759,6 +1768,10 @@ def _presented_token_is_refresh_credential(token: str) -> bool:
 
 def _get_current_user(request: Request) -> dict | None:
     user = _resolve_current_user(request)
+    if user and _demo_refused_here(user, request):
+        # The demo account works only from its whitelist: a session, token or
+        # agent key it holds is no credential anywhere else.
+        return None
     if user:
         from control_plane.request_context import bind_authenticated_principal
 
@@ -2364,7 +2377,13 @@ def _ws_session_user_id(websocket: WebSocket) -> str:
     from typing import cast
 
     request = cast(
-        Request, SimpleNamespace(headers={"authorization": "Bearer " + token}, cookies={})
+        Request,
+        SimpleNamespace(
+            headers={"authorization": "Bearer " + token},
+            cookies={},
+            # The peer's address, for the checks keyed on it (the demo account).
+            client=getattr(websocket, "client", None),
+        ),
     )
     try:
         user = _get_current_user(request)
@@ -2549,7 +2568,13 @@ def _validate_ws_auth(
     from typing import cast
 
     request = cast(
-        Request, SimpleNamespace(headers={"authorization": "Bearer " + token}, cookies={})
+        Request,
+        SimpleNamespace(
+            headers={"authorization": "Bearer " + token},
+            cookies={},
+            # The peer's address, for the checks keyed on it (the demo account).
+            client=getattr(websocket, "client", None),
+        ),
     )
     try:
         user = _get_current_user(request)
