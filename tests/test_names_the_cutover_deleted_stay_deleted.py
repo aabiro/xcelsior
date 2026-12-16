@@ -180,6 +180,22 @@ DELETED: dict[str, tuple[str, ...]] = {
         "api_reserved_plans",
         "RESERVED_NOT_ON_SALE",
     ),
+    "host cost and offer ask": (
+        "get_gpu_rate_per_hour",
+        "_get_gpu_cost_per_hour",
+        "get_effective_rate",
+        "XCELSIOR_COST_PER_HOUR",
+        "default_rate_cad_per_hour",
+        "min_rate_cad_per_hour",
+        "max_rate_cad_per_hour",
+        "standard_tier",
+        "avg_price_per_hour",
+        '"ask_cents_per_hour"',
+        "ask_cents_per_hour=",
+        "ask_cents_per_hour:",
+        "MIN(ask_cents_per_hour)",
+        "--rate 0.16",
+    ),
 }
 
 
