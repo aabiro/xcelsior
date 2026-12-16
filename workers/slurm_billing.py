@@ -301,7 +301,7 @@ _ATTEMPT_STATUS = {
     "completed": "succeeded",
     "failed": "failed",
     "cancelled": "cancelled",
-    "preempted": "preempted",
+    "preempted": "failed",
 }
 
 

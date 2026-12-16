@@ -51,7 +51,7 @@ The 2026-11-07 run proved the adapter, but jobs ran as your own account and the 
 
 - **A service account, `xclslurm` (uid 972).** Jobs submitted through the gate run as it on both nodes, never as you. Its shell is `/bin/sh`, which reads no startup files when sshd runs the gate, and its home is root-owned. The adapter's key sits in a root-owned file outside any home, with an `expiry-time`, and an sshd Match block forces the gate for that account whatever the client asks. Before, one job could append to `~/.ssh/authorized_keys` or `~/.bashrc` and turn the restricted key into a login, as an account with sudo.
 - **The gate checks exact command shapes and reads batch scripts.** It refuses `squeue -a`, `-i`, `scontrol` beyond `ping`, any `#SBATCH` directive outside the adapter's set (so `--output` can't target `~/.ssh`), and reads output files with `O_NOFOLLOW`. It logs every admitted script's sha256, and slurmdbd now keeps the scripts (`AccountingStoreFlags=job_script`).
-- **Config fixes:** `innodb_snapshot_isolation=OFF` (SchedMD requires it; MariaDB 11.8's default would let slurmdbd stop), a health check, `SrunPortRange` with the asus firewall rule for it, retention limits in slurmdbd, `job_comment` so sacct can find the adapter's tags, and a `spot` QoS that normal jobs preempt (`PreemptMode=REQUEUE`), so the requeue paths can be tested.
+- **Config fixes:** `innodb_snapshot_isolation=OFF` (SchedMD requires it; MariaDB 11.8's default would let slurmdbd stop), a health check, `SrunPortRange` with the asus firewall rule for it, retention limits in slurmdbd, and `job_comment` so sacct can find the adapter's tags. The cluster runs no preemption (`PreemptType=preempt/none`).
 - **Site values moved out of the repository** into `site.env` (git-ignored): the repository is public.
 - **Two new suite cases**, SEC-1 and SEC-2, prove the service account and the script check on the real cluster.
 
@@ -83,7 +83,6 @@ Every item below is written to `/var/lib/xcl-slurm-test/manifest` as it happens.
 - Files: `/etc/slurm/{slurm,gres,cgroup,slurmdbd}.conf`, `/etc/munge/munge.key`, `/etc/mysql/mariadb.conf.d/90-xcl-slurm.cnf`, `/usr/local/libexec/xcl-slurm-gate`, `/usr/local/libexec/xcl-node-health` and `/etc/ssh/sshd_config.d/50-xcl-slurm-test.conf` (sshd is reloaded after `sshd -t` accepts it; the Match block ends with that file, so no other account is affected).
 - Directories: `/var/spool/slurmctld`, `/var/spool/slurmd`, `/var/log/slurm`, `/var/lib/xcl-slurm-test/jobs` (job output: `xclslurm`, your group, mode 2750), `/var/lib/xcl-slurm-test/svc-home` (root-owned) and MariaDB's `/var/lib/mariadb`.
 - `/etc/ssh/xcl-slurm-test/authorized_keys`, root-owned, holding the adapter's key for `xclslurm`. That key can only run the gate, only from the asus, and expires after 90 days.
-- In the accounting DB: QoS `spot`, which `normal` may preempt.
 - A copy of this kit at `~/xcl-slurm-kit`, because the tower has no repo checkout. It is not in the manifest; delete it after rollback.
 - Services: munge, mariadb, slurmdbd, slurmctld and slurmd. They are **disabled at boot** by default, so a reboot returns the tower to its pre-cluster state. `40-start.sh tower` brings them back.
 - Not changed: Docker and its containers, the GitHub Actions runners, the NVIDIA driver and ufw. MariaDB opens no TCP port; `skip-networking` is set because mempool-db already uses 3306 inside Docker. Preflight snapshots every container's ID, state, restart count and start time, plus the runner units. V-12 proves they are unchanged.
@@ -232,7 +231,7 @@ It takes about 5 minutes. Results go to `hpc/slurm-local/results/<run-id>/`:
 
 After a kit change that only adds a gate shape, install just the gate on the tower: rsync the kit, then `sudo ./10-install-tower.sh gate`.
 
-Add `--scenarios` (with `--with-db`) for SCEN-1 to SCEN-6: requeue, spot preemption, out-of-memory, a SPECIAL_EXIT hold, suspend/resume, and a node failure. The node failure kills slurmd on this machine and starts it again. They drive Slurm events with `sudo -n scontrol` on the tower over your own login (`--admin-ssh`, default `OPERATOR_USER@TOWER_ADDR` from site.env) and take about 20 minutes.
+Add `--scenarios` (with `--with-db`) for SCEN-1 and SCEN-3 to SCEN-6: requeue, out-of-memory, a SPECIAL_EXIT hold, suspend/resume, and a node failure. The node failure kills slurmd on this machine and starts it again. They drive Slurm events with `sudo -n scontrol` on the tower over your own login (`--admin-ssh`, default `OPERATOR_USER@TOWER_ADDR` from site.env) and take about 20 minutes.
 
 The exit status is 0 only if every executed case passed. SYNC-1 and SYNC-2 refuse to run unless `.env` loading is off and the database name contains `test` or `dev`. SYNC-1 waits out MinJobAge, because a finished job settles only once it has left the controller; SYNC-2 checks that a reconcile pass over five jobs sends one squeue and one sacct.
 

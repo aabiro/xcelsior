@@ -548,9 +548,9 @@ def test_sync_records_a_pending_job_without_check_violation(own_cluster):
     assert (other, "running") in seen
 
 
-def test_preempted_job_settles_as_preempted(own_cluster):
-    """Decision D2: preemption is its own observation, not a cancellation,
-    and it settles once the job has left the controller unrequeued."""
+def test_a_job_the_cluster_preempted_settles_as_slurm_observed_it(own_cluster):
+    """Slurm's PREEMPTED is recorded as the cluster reported it, not as a
+    cancellation, and settles once the job has left the controller unrequeued."""
     _cid, register, data = own_cluster
     job_id = register("9960")
     data["sacct"] = {"9960": ["PREEMPTED"]}

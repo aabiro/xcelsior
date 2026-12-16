@@ -39,7 +39,6 @@ tower)
     /usr/sbin/slurmdbd
     wait_port 127.0.0.1 6819
     sacctmgr -n show cluster format=cluster | grep -qw xcl-local || sacctmgr -i add cluster xcl-local
-    /kit/scripts/10-install-tower.sh qos
     /usr/sbin/slurmctld
     wait_port 127.0.0.1 6817
     install -d /run/slurm

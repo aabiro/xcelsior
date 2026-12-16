@@ -180,7 +180,6 @@ class TestSlurmStateMap:
         "completed",
         "failed",
         "cancelled",
-        "preempted",
     }
 
     def test_all_states_mapped(self):
@@ -211,7 +210,8 @@ class TestSlurmStateMap:
         assert SLURM_STATE_MAP["RUNNING"] == "running"
         assert SLURM_STATE_MAP["COMPLETED"] == "completed"
         assert SLURM_STATE_MAP["FAILED"] == "failed"
-        assert SLURM_STATE_MAP["PREEMPTED"] == "preempted"
+        # A cluster that preempts a job for its own work ended it unfinished.
+        assert SLURM_STATE_MAP["PREEMPTED"] == "failed"
         assert SLURM_STATE_MAP["TIMEOUT"] == "failed"
         assert SLURM_STATE_MAP["OUT_OF_MEMORY"] == "failed"
 

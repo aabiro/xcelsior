@@ -2,8 +2,8 @@
 # Install the controller + GPU node of the xcl-local test cluster on the tower.
 #
 #   sudo ./10-install-tower.sh all            preflight users packages configure db services
-#   sudo ./10-install-tower.sh <step>...      run named steps only (qos: the spot QoS;
-#                                             gate: just the forced-command gate)
+#   sudo ./10-install-tower.sh <step>...      run named steps only
+#                                             (gate: just the forced-command gate)
 #   sudo ./10-install-tower.sh authorize-adapter-key /path/to/key.pub [FROM]
 #
 # Test/research only. Every change is recorded in /var/lib/xcl-slurm-test/
@@ -167,14 +167,6 @@ register_cluster() {
     sacctmgr -n show cluster format=cluster | grep -w xcl-local >/dev/null || sacctmgr -i add cluster xcl-local
 }
 
-# The spot QoS slurm.conf's preempt/qos acts on: normal jobs requeue spot
-# ones. Lives in the accounting DB, which rollback removes with MariaDB.
-step_qos() {
-    sacctmgr -n -P show qos format=name | grep -qx spot || sacctmgr -i add qos spot
-    sacctmgr -i modify qos normal set preempt=spot >/dev/null
-    xcl_log "QoS spot ready (preempted by normal, requeued)"
-}
-
 step_services() {
     xcl_have_systemd || { xcl_log "no systemd: daemons are started by the caller"; return 0; }
     xcl_service_start munge
@@ -182,7 +174,6 @@ step_services() {
     xcl_service_start slurmdbd
     xcl_wait_tcp 127.0.0.1 6819 30 || xcl_die "slurmdbd not listening on 6819 (journalctl -u slurmdbd)"
     register_cluster
-    step_qos
     xcl_service_start slurmctld
     xcl_wait_tcp 127.0.0.1 6817 30 || xcl_die "slurmctld not listening on 6817 (see /var/log/slurm/slurmctld.log)"
     xcl_service_start slurmd
@@ -219,7 +210,7 @@ main() {
     while [[ $# -gt 0 ]]; do
         case "$1" in
             all) step_preflight; step_users; step_packages; step_configure; step_db; step_services ;;
-            preflight | users | packages | configure | db | services | qos | gate) "step_$1" ;;
+            preflight | users | packages | configure | db | services | gate) "step_$1" ;;
             authorize-adapter-key) shift; step_authorize_adapter_key "$@"; return ;;
             *) xcl_die "unknown step: $1" ;;
         esac

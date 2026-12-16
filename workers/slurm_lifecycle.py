@@ -10,9 +10,10 @@ every 30 s):
    assigned/scheduled to running. Before this the job read ``assigned`` for
    as long as Slurm ran it.
 2. **Finished.** An attempt whose mapping has settled is closed:
-   completed → succeeded, failed → failed, cancelled → cancelled, preempted →
-   preempted, and a mapping closed ``unknown`` (its id reused by Slurm,
-   migration 153) → lost.
+   completed → succeeded, failed → failed, cancelled → cancelled, and a
+   mapping closed ``unknown`` (its id reused by Slurm, migration 153) → lost.
+   A cluster that preempted the job for its own work ended it without
+   finishing, so ``preempted`` → failed; Xcelsior never asks Slurm to preempt.
 3. **Charged,** only when the placement was made in a charging mode
    (``slurm_submissions.charge``, migration 163) and charging is on now.
    ``slurm_billing.settle_finished_attempt`` closes the attempt, debits the
@@ -50,7 +51,7 @@ _CLOSE = {
     "completed": ("succeeded", "completed"),
     "failed": ("failed", "failed"),
     "cancelled": ("cancelled", "cancelled"),
-    "preempted": ("preempted", "preempted"),
+    "preempted": ("failed", "failed"),
     "unknown": ("lost", "failed"),
 }
 

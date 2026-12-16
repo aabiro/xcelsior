@@ -1184,7 +1184,7 @@ SLURM_STATE_MAP = {
     "TIMEOUT": "failed",
     "CANCELLED": "cancelled",
     "REVOKED": "cancelled",
-    "PREEMPTED": "preempted",
+    "PREEMPTED": "failed",
 }
 
 # Xcelsior job state → slurm_job_mappings.observed_state. Writing "queued"
@@ -1196,7 +1196,6 @@ OBSERVED_STATE_MAP = {
     "completed": "completed",
     "failed": "failed",
     "cancelled": "cancelled",
-    "preempted": "preempted",
     "unknown": "unknown",
 }
 

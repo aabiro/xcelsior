@@ -35,7 +35,7 @@ Cases (see CHECKLIST.md for the acceptance criteria of each):
   PROG-1     (optional, --with-db) a job's own progress file, fetched once
   VERDICT-1  (optional, --with-db) success needs DerivedExitCode 0:0
   SIZE-1     (optional, --with-db) with a size check, an unchanged file isn't read
-  SCEN-1..6  (optional, --scenarios) requeue, spot preemption, OOM, hold,
+  SCEN-1, SCEN-3..6  (optional, --scenarios) requeue, OOM, hold,
           suspend/resume and node failure against the reconciler
 """
 
@@ -1549,41 +1549,6 @@ def scen_1(ctx: Ctx):
         return good, f"accounting runs: {runs}"
 
     return _scenario(ctx, "scen1", body)
-
-
-@case(
-    "SCEN-2",
-    "Spot preemption requeues, never settles early",
-    "a spot (QoS) GPU job preempted by a normal one goes back to pending, not settled; it reruns and settles with a PREEMPTED run before the final one",
-)
-def scen_2(ctx: Ctx):
-    def body(sc):
-        hog, _ = sc.submit("hog", num_gpus=1, command="sleep 600")
-        sc.wait_state(hog, {"RUNNING"}, 90)
-        spot, _ = sc.submit("spot", num_gpus=1, command="sleep 30")
-        sc.wait_state(spot, {"PENDING"}, 30)
-        sc.admin("update", f"jobid={spot}", "qos=spot")
-        sa.cancel_slurm_job(hog, profile_name=ctx.profile, runner=ctx.runner)
-        sc.wait_state(spot, {"RUNNING"}, 120)
-        before = sc.reconcile("spot running")["spot"]
-        normal, _ = sc.submit("normal", num_gpus=1, command="sleep 5")
-        sc.wait_state(spot, {"PENDING", "REQUEUED", "PREEMPTED"}, 180)
-        preempted = sc.reconcile("spot preempted")["spot"]
-        sc.wait_state(spot, {"COMPLETED"}, 400)
-        settled = sc.settle(spot)["spot"]
-        runs = sc.runs(spot)
-        sc.trace.append(("accounting runs", runs))
-        good = (
-            before[0] == "running"
-            and preempted[0] in ("pending", "preempted")
-            and not preempted[2]
-            and settled == ("completed", "COMPLETED", True)
-            and "PREEMPTED" in runs[:-1]
-            and runs[-1] == "COMPLETED"
-        )
-        return good, f"accounting runs: {runs}"
-
-    return _scenario(ctx, "scen2", body)
 
 
 @case(
