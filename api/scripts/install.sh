@@ -1261,7 +1261,7 @@ PrivateTmp=true
 # the first start fail with 226/NAMESPACE on a fresh host.
 StateDirectory=xcelsior
 StateDirectoryMode=0750
-# /run/xcelsior/gpu.lock serialises exclusive-GPU jobs across restarts.
+# /run/xcelsior holds the GPU broker socket and the whole-machine GPU locks, kept across restarts.
 RuntimeDirectory=xcelsior
 RuntimeDirectoryPreserve=yes
 # Self-update replaces the agent in place.

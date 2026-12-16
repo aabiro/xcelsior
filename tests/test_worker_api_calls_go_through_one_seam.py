@@ -52,8 +52,6 @@ WORKER = ROOT / "workers" / "worker_agent.py"
 #: hand-typed doubles never match and every entry reads as stale.
 ALLOWED_DIRECT = {
     "url",  # agent upgrade download + serverless health probe: arbitrary URLs
-    "f'{TOWER_SERVERLESS_URL}/admin/drain'",
-    "f'{TOWER_SERVERLESS_URL}/admin/resume'",
     "str(item.get('url') or '')",  # artifact fetch
 }
 

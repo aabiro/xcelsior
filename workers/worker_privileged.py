@@ -2,8 +2,7 @@
 
 The worker runs as the unprivileged ``xcelsior`` user. Everything that needs root
 is a named operation here: mounting volumes, the LUKS lifecycle, attaching a
-volume inside a running job's mount namespace, pausing other users' GPU
-processes for an exclusive-GPU job, the resource-abuse response (a GPU
+volume inside a running job's mount namespace, the resource-abuse response (a GPU
 power cap, a per-container upload limit, a read-only connection snapshot), and
 Automatic Resume (NVIDIA's cuda-checkpoint on a job's one CUDA process, and
 moving a paused job's saved image between Docker, which writes it as root, and
@@ -452,60 +451,6 @@ def op_container_detach(args: dict, conf: dict[str, str]) -> dict:
     return {}
 
 
-# ── exclusive GPU: pause other users' GPU processes ────────────────────
-
-
-def _pids(match) -> list[int]:
-    pids = []
-    for entry in os.listdir("/proc"):
-        if entry.isdigit():
-            with suppress(OSError):
-                if match(int(entry)):
-                    pids.append(int(entry))
-    return pids
-
-
-def _is_ollama(pid: int) -> bool:
-    return os.path.basename(os.readlink(f"/proc/{pid}/exe")) == "ollama"
-
-
-def _is_tier3(pid: int) -> bool:
-    with open(f"/proc/{pid}/cmdline", "rb") as fh:
-        cmdline = fh.read()
-    return b"tier3-" in cmdline and os.stat(f"/proc/{pid}").st_uid != 0
-
-
-def op_gpu_tenants(args: dict, conf: dict[str, str]) -> dict:
-    """``pause``: SIGSTOP ollama, SIGTERM tier3 jobs (they checkpoint). ``resume``: SIGCONT."""
-    action = args.get("action")
-    if action == "inspect":
-        return {"stopped": _pids(_is_ollama)}
-    if action == "pause":
-        planned = args.get("pids")
-        if planned is not None and (
-            not isinstance(planned, list) or not all(type(p) is int and p > 0 for p in planned)
-        ):
-            raise Refused("pids must be a list of positive integers")
-        stopped = _pids(_is_ollama) if planned is None else [p for p in planned if _is_ollama(p)]
-        for pid in stopped:
-            with suppress(ProcessLookupError):
-                os.kill(pid, 19)  # SIGSTOP
-        for pid in _pids(_is_tier3):
-            with suppress(ProcessLookupError):
-                os.kill(pid, 15)  # SIGTERM
-        return {"stopped": stopped}
-    if action == "resume":
-        pids = args.get("pids") or []
-        if not isinstance(pids, list) or not all(isinstance(p, int) for p in pids):
-            raise Refused("pids must be a list of integers")
-        for pid in pids:
-            with suppress(OSError):
-                if _is_ollama(pid):  # only ever resume what pause stopped
-                    os.kill(pid, 18)  # SIGCONT
-        return {}
-    raise Refused(f"invalid action: {action!r}")
-
-
 # ── resource-abuse response: GPU power cap, per-container upload limit, ──
 # ── and a read-only view of one container's connections (CVP-01 §3) ────
 #
@@ -944,7 +889,6 @@ OPS = {
     "luks_cleanup": op_luks_cleanup,
     "container_attach": op_container_attach,
     "container_detach": op_container_detach,
-    "gpu_tenants": op_gpu_tenants,
     "gpu_power_limit": op_gpu_power_limit,
     "tenant_rate_limit": op_tenant_rate_limit,
     "tenant_net_snapshot": op_tenant_net_snapshot,

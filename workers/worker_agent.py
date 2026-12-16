@@ -264,7 +264,10 @@ PREFER_GVISOR = os.environ.get("XCELSIOR_PREFER_GVISOR", "true").lower() in ("1"
 #: 2.6.1: a job is stopped early only by an operator's host eviction, which the
 #: stop command names as an eviction. The GPU broker has no spot class: a rental
 #: is committed, and the host's own work never takes the card from it
-#: (gpu_broker.py, criu_hosts.py).
+#: (gpu_broker.py, criu_hosts.py). A whole-machine rental holds every GPU on the
+#: host through hardware_isolation; nothing else asks the agent for an
+#: exclusive GPU, so the root helper no longer pauses other users' GPU
+#: processes (worker_privileged.py).
 VERSION = "2.6.1"
 _HOST_SSH_USER_RE = re.compile(r"\A[A-Za-z0-9_.-]{1,64}\Z")
 
@@ -551,8 +554,8 @@ def _canonicalize_gpu_model(raw_name: str) -> str:
     Returns the canonical short title (e.g. ``RTX 4090``) if known, or
     the raw name as a last-resort fallback so the scheduler can still
     see the host. Unknown names should be added to
-    ``_NVIDIA_SMI_NAME_MAP`` and the GPU given Stripe Prices in the compute
-    catalog (``api/scripts/sync_stripe_service_tiers.py``).
+    ``_NVIDIA_SMI_NAME_MAP`` and the GPU given its published rate in the compute
+    catalog (``api/scripts/import_compute_catalog.py``).
     """
     name = (raw_name or "").strip()
     if not name:
@@ -3652,43 +3655,23 @@ def _v2_resource_intent(auth: dict, kind: str, value) -> None:
 
 
 def _v2_restore_resource_lock(auth: dict) -> bool:
-    """Reacquire the process-local flock before adopting an exclusive survivor."""
-    import fcntl
-
+    """Reacquire a whole-machine rental's GPU hold before adopting its survivor."""
     resources = auth.get("resources") or {}
     if resources and resources.get("host_id") != HOST_ID:
         log.error("Resource adoption refused a journal from another host")
         return False
     exclusive = resources.get("exclusive")
-    if exclusive and exclusive.get("kind") == "paid_hardware":
-        if auth.get("_exclusive_state", {}).get("hardware_scope") is not None:
-            return True
-        try:
-            from hardware_isolation import restore_scope
-
-            auth["_exclusive_state"] = {
-                "ok": True,
-                "hardware_scope": restore_scope(exclusive["gpu_uuids"]),
-            }
-            return True
-        except (OSError, ValueError):
-            return False
-    if not exclusive or auth.get("_exclusive_state", {}).get("lock_fd") is not None:
+    if not exclusive or auth.get("_exclusive_state", {}).get("hardware_scope") is not None:
         return True
-    fd = None
     try:
-        fd = os.open(GPU_LOCK_PATH, os.O_WRONLY | os.O_CREAT, 0o664)
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        from hardware_isolation import restore_scope
+
         auth["_exclusive_state"] = {
             "ok": True,
-            "lock_fd": fd,
-            "ollama_pids": list(exclusive.get("ollama_pids") or []),
-            "drain_requested": bool(exclusive.get("drain_requested", True)),
+            "hardware_scope": restore_scope(exclusive["gpu_uuids"]),
         }
         return True
-    except OSError:
-        if fd is not None:
-            os.close(fd)
+    except (KeyError, OSError, ValueError):
         return False
 
 
@@ -3738,20 +3721,11 @@ def _v2_cleanup_resources(auth: dict) -> bool:
             if any(resources.get(k) for k in ["nfs_mounts", "encrypted_volumes", "workspaces"]):
                 return False
             if resources.get("exclusive"):
-                exclusive = resources["exclusive"]
-                if exclusive.get("kind") != "paid_hardware" and any(
-                    other.get("exclusive") for other in others
-                ):
-                    return False
-                state = auth.get("_exclusive_state") or resources["exclusive"]
-                if _release_exclusive_gpu(auth["job_id"], state) is False:
-                    with _v2_attempts_lock:
-                        resources["exclusive"].update(
-                            ollama_pids=list(state.get("ollama_pids") or []),
-                            drain_requested=bool(state.get("drain_requested", True)),
-                        )
-                        _v2_journal_save()
-                    return False
+                scope = (auth.get("_exclusive_state") or {}).get("hardware_scope")
+                if scope is not None:
+                    from hardware_isolation import release_scope
+
+                    release_scope(scope)
                 with _v2_attempts_lock:
                     resources.pop("exclusive", None)
             with _v2_attempts_lock:
@@ -6407,179 +6381,6 @@ from worker_luks_volumes import (  # noqa: E402
     provision_encrypted_volume,
 )
 
-# ── Phase 7 / §3: exclusive_gpu lifecycle ────────────────────────────
-#
-# A tier-1 (exclusive_gpu=true) tenant gets the entire 3060 to itself.
-# Acquire flow:
-#   1) flock /run/xcelsior/gpu.lock              (mutex against other tenants)
-#   2) POST /admin/drain  → tower-serverless     (rejects new inference)
-#   3) `ollama stop`                             (graceful unload)
-#   4) SIGSTOP ollama runner pids                (free VRAM driver state)
-#   5) SIGTERM tier3- background jobs            (they checkpoint)
-# Steps 4-5 signal other users' processes, so the root helper does them
-# (worker_privileged "gpu_tenants"); it matches ollama by executable, not by
-# command-line text. Release reverses it (SIGCONT, /admin/resume, flock release).
-#
-# All steps are best-effort: a missing ollama binary or a non-running
-# tower-serverless does not abort the job.
-GPU_LOCK_PATH = "/run/xcelsior/gpu.lock"
-TOWER_SERVERLESS_URL = os.environ.get("TOWER_SERVERLESS_URL", "http://127.0.0.1:8001")
-EXCLUSIVE_GPU_LOCK_TIMEOUT_S = 60
-
-
-def _connection_refused_before_request(exc: BaseException) -> bool:
-    """Recognize a kernel refusal, never infer non-delivery from error text.
-
-    requests/urllib3 wrap the original socket exception in cause/reason/args.
-    A read timeout or generic connection error remains an uncertain mutation.
-    """
-    pending, seen = [exc], set()
-    while pending:
-        current = pending.pop()
-        if id(current) in seen:
-            continue
-        seen.add(id(current))
-        if isinstance(current, ConnectionRefusedError):
-            return True
-        pending.extend(
-            value
-            for value in (
-                current.__cause__,
-                current.__context__,
-                getattr(current, "reason", None),
-                *current.args,
-            )
-            if isinstance(value, BaseException)
-        )
-    return False
-
-
-def _acquire_exclusive_gpu(job_id: str, *, checkpoint=None) -> dict:
-    """Record drain and planned process ownership before their side effects."""
-    import fcntl
-
-    state: dict = {"ok": False, "lock_fd": None, "ollama_pids": [], "drain_requested": False}
-    try:
-        fd = os.open(GPU_LOCK_PATH, os.O_WRONLY | os.O_CREAT, 0o664)
-    except OSError as exc:
-        state["error"] = f"open(gpu.lock): {exc}"
-        return state
-    deadline = time.time() + EXCLUSIVE_GPU_LOCK_TIMEOUT_S
-    while True:
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            break
-        except BlockingIOError:
-            if time.time() >= deadline:
-                os.close(fd)
-                state["error"] = f"flock timeout ({EXCLUSIVE_GPU_LOCK_TIMEOUT_S}s)"
-                return state
-            time.sleep(0.5)
-    state["lock_fd"] = fd
-    if checkpoint:
-        checkpoint(state)
-
-    state["drain_requested"] = True
-    if checkpoint:
-        checkpoint(state)
-    try:
-        reply = requests.post(f"{TOWER_SERVERLESS_URL}/admin/drain", timeout=5)
-        if reply.status_code == 404:
-            state["drain_requested"] = False
-        elif not 200 <= reply.status_code < 300:
-            raise RuntimeError(f"exclusive GPU drain failed (HTTP {reply.status_code})")
-        log.info("exclusive_gpu[%s]: drain rc=%s", job_id, reply.status_code)
-    except requests.exceptions.ConnectionError as exc:
-        if not _connection_refused_before_request(exc):
-            raise RuntimeError("exclusive GPU drain outcome is unknown") from exc
-        # The optional local service received no request. There is no drain
-        # to compensate, so cleanup must not wait forever for its resume API.
-        state["drain_requested"] = False
-        log.info("exclusive_gpu[%s]: optional local coordinator is absent", job_id)
-    except requests.exceptions.RequestException as exc:
-        raise RuntimeError("exclusive GPU drain outcome is unknown") from exc
-    if checkpoint:
-        checkpoint(state)
-    try:
-        subprocess.run(["ollama", "stop"], timeout=10, capture_output=True)
-    except Exception as exc:
-        log.debug("exclusive_gpu[%s]: graceful unload unavailable (%s)", job_id, exc)
-
-    plan = worker_privileged.call("gpu_tenants", action="inspect")
-    pids = plan.get("stopped")
-    if (
-        not plan.get("ok")
-        or not isinstance(pids, list)
-        or not all(type(p) is int and p > 0 for p in pids)
-    ):
-        raise RuntimeError("GPU tenant helper cannot prepare a durable pause")
-    state["ollama_pids"] = list(pids)
-    if checkpoint:
-        checkpoint(state)
-    reply = worker_privileged.call("gpu_tenants", action="pause", pids=pids)
-    if not reply.get("ok"):
-        raise RuntimeError("GPU tenant pause was not confirmed")
-    state["ok"] = True
-    if checkpoint:
-        checkpoint(state)
-    return state
-
-
-def _release_exclusive_gpu(job_id: str, state: dict) -> bool:
-    """Reverse of _acquire_exclusive_gpu. Idempotent and best-effort."""
-    import fcntl
-
-    if not state:
-        return True
-    if state.get("hardware_scope") is not None:
-        from hardware_isolation import release_scope
-
-        release_scope(state["hardware_scope"])
-        return True
-    released = True
-
-    # 1. SIGCONT ollama runners
-    if state.get("ollama_pids"):
-        try:
-            reply = worker_privileged.call(
-                "gpu_tenants", action="resume", pids=state["ollama_pids"]
-            )
-            if reply.get("ok"):
-                state["ollama_pids"] = []
-            else:
-                released = False
-        except Exception as e:
-            log.warning("exclusive_gpu[%s]: resuming ollama failed (%s)", job_id, e)
-            released = False
-
-    # 2. resume only a requested drain, including uncertain prior responses.
-    if state.get("drain_requested", True):
-        try:
-            response = requests.post(f"{TOWER_SERVERLESS_URL}/admin/resume", timeout=5)
-            if 200 <= response.status_code < 300:
-                state["drain_requested"] = False
-            else:
-                released = False
-        except Exception as e:
-            log.warning("exclusive_gpu[%s]: resume failed (%s)", job_id, e)
-            released = False
-
-    if not released:
-        return False
-
-    # 3. release flock
-    fd = state.get("lock_fd")
-    if fd is not None:
-        with suppress(Exception):
-            fcntl.flock(fd, fcntl.LOCK_UN)
-        with suppress(Exception):
-            os.close(fd)
-        state["lock_fd"] = None
-
-    log.info("exclusive_gpu[%s]: released", job_id)
-    return True
-
-
 # ── Serverless worker helpers ────────────────────────────────────────
 
 
@@ -6887,61 +6688,29 @@ def run_job(job):
     encrypted_ws_vid = None
     current_stage = "preparing instance"
 
-    # ── Phase 7 / §3: acquire exclusive GPU before any container/IO setup ──
-    exclusive_gpu = bool(job.get("exclusive_gpu") or job.get("host_exclusive"))
-    _excl_state: dict = {}
+    # A whole-machine rental holds every GPU on the host before any container/IO setup.
+    whole_machine = bool(job.get("host_exclusive"))
     try:
-        if exclusive_gpu:
-            log.info(
-                "Job %s requested exclusive_gpu — acquiring tier-1 GPU lock",
-                job_id,
-            )
-            if job.get("service_tier_quote"):
-                from hardware_isolation import acquire_scope
+        if whole_machine:
+            log.info("Job %s rents the whole machine — holding every GPU on it", job_id)
+            from hardware_isolation import acquire_scope
 
-                intent = {"kind": "paid_hardware", "gpu_uuids": list(authority["gpu_device_uuids"])}
-                _v2_resource_intent(authority, "exclusive", intent)
-                try:
-                    _excl_state = {
-                        "ok": True,
-                        "hardware_scope": acquire_scope(
-                            intent["gpu_uuids"], physical_host=bool(job.get("host_exclusive"))
-                        ),
-                    }
-                except (OSError, ValueError, subprocess.SubprocessError) as exc:
-                    _excl_state = {"ok": False, "error": str(exc)}
-                authority["_exclusive_state"] = _excl_state
-            else:
-                _v2_resource_intent(
-                    authority, "exclusive", {"ollama_pids": [], "drain_requested": False}
-                )
-
-                def checkpoint_exclusive(state):
-                    authority["_exclusive_state"] = state
-                    _v2_resource_intent(
-                        authority,
-                        "exclusive",
-                        {
-                            "ollama_pids": list(state.get("ollama_pids") or []),
-                            "drain_requested": bool(state.get("drain_requested", False)),
-                        },
-                    )
-
-                _excl_state = _acquire_exclusive_gpu(job_id, checkpoint=checkpoint_exclusive)
-                authority["_exclusive_state"] = _excl_state
-                _v2_resource_intent(
-                    authority,
-                    "exclusive",
-                    {
-                        "ollama_pids": list(_excl_state.get("ollama_pids") or []),
-                        "drain_requested": bool(_excl_state.get("drain_requested", False)),
-                    },
-                )
-            if not _excl_state.get("ok"):
+            intent = {"kind": "paid_hardware", "gpu_uuids": list(authority["gpu_device_uuids"])}
+            _v2_resource_intent(authority, "exclusive", intent)
+            try:
+                hold = {
+                    "ok": True,
+                    "hardware_scope": acquire_scope(intent["gpu_uuids"], physical_host=True),
+                }
+            except (OSError, ValueError, subprocess.SubprocessError) as exc:
+                hold = {"ok": False, "error": str(exc)}
+            authority["_exclusive_state"] = hold
+            if not hold.get("ok"):
                 authority["resources"].pop("exclusive", None)
                 _v2_journal_save()
-                err = _excl_state.get("error", "unknown")
-                log.error("Job %s: exclusive_gpu acquire failed: %s", job_id, err)
+                err = hold.get("error", "unknown")
+                log.error("Job %s: whole-machine GPU hold failed: %s", job_id, err)
+                # hosts/ladder.py classifies this text as a host hardware fault.
                 report_status(
                     job_id,
                     "failed",

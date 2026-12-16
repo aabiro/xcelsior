@@ -291,6 +291,7 @@ def test_runner_finally_preserves_mounts_and_workspace_only_for_shutdown_handoff
         "lease_id": r.lease_id,
         "fencing_token": r.fencing_token,
         "container_name": cname,
+        "gpu_device_uuids": ["GPU-one"],
         "stop": threading.Event(),
     }
     worker._v2_attempts[x.jid] = auth
@@ -301,9 +302,9 @@ def test_runner_finally_preserves_mounts_and_workspace_only_for_shutdown_handoff
         monkeypatch.setattr(worker, name, mock.Mock())
     monkeypatch.setattr(worker.time, "sleep", mock.Mock())
     monkeypatch.setattr(worker, "report_job_status", mock.Mock(return_value=True))
-    monkeypatch.setattr(
-        worker, "_acquire_exclusive_gpu", mock.Mock(return_value={"ok": True, "lock_fd": 99999})
-    )
+    import hardware_isolation
+
+    monkeypatch.setattr(hardware_isolation, "acquire_scope", mock.Mock(return_value={"fds": []}))
     monkeypatch.setattr(worker, "_v2_container_state", mock.Mock(return_value=("missing", -1, "")))
     monkeypatch.setattr(worker, "_mount_nfs", mock.Mock(return_value=True))
     monkeypatch.setattr(
@@ -321,10 +322,11 @@ def test_runner_finally_preserves_mounts_and_workspace_only_for_shutdown_handoff
         "_unmount_nfs",
         "detach_encrypted_volume",
         "destroy_encrypted_volume",
-        "_release_exclusive_gpu",
     ]:
         cleanup[name] = mock.Mock()
         monkeypatch.setattr(worker, name, cleanup[name])
+    cleanup["release_scope"] = mock.Mock()
+    monkeypatch.setattr(hardware_isolation, "release_scope", cleanup["release_scope"])
 
     def exit_worker(**kwargs):
         if handoff:
@@ -342,7 +344,7 @@ def test_runner_finally_preserves_mounts_and_workspace_only_for_shutdown_handoff
         "nfs_path": "/exports/data",
         "encrypted_volumes": [{"volume_id": "source"}],
         "encrypted_workspace": True,
-        "exclusive_gpu": True,
+        "host_exclusive": True,
     }
     if managed:
         job["volume_ids"] = ["managed-source"]

@@ -139,17 +139,22 @@ def test_network_measurement_requires_real_payload_and_ping_evidence(monkeypatch
         assert call.kwargs["headers"]["Authorization"] == "Bearer xat_test"
 
 
-def test_exclusive_gpu_refusal_clears_worker_bookkeeping(monkeypatch):
+def test_a_whole_machine_rental_that_cannot_hold_its_gpus_clears_worker_bookkeeping(
+    monkeypatch,
+):
+    import hardware_isolation
+
     for name in ("get_gpu_info", "build_platform_env"):
         monkeypatch.setattr(worker, name, Mock(return_value={}))
     for name in ("_kill_container", "_remove_container"):
         monkeypatch.setattr(worker, name, Mock())
     monkeypatch.setattr(worker.time, "sleep", Mock())
     monkeypatch.setattr(worker, "report_job_status", Mock(return_value=True))
-    monkeypatch.setattr(
-        worker, "_acquire_exclusive_gpu", Mock(return_value={"ok": False, "error": "busy"})
-    )
-    worker.run_job(_fenced_job("gpu-busy-regression", image="test/image:1", exclusive_gpu=True))
+    monkeypatch.setattr(hardware_isolation, "acquire_scope", Mock(side_effect=ValueError("busy")))
+    job = _fenced_job("gpu-busy-regression", image="test/image:1", host_exclusive=True)
+    worker._v2_attempts["gpu-busy-regression"]["gpu_device_uuids"] = ["GPU-one"]
+    worker.run_job(job)
+    hardware_isolation.acquire_scope.assert_called_once_with(["GPU-one"], physical_host=True)
     assert "gpu-busy-regression" not in worker._active_containers
     worker.report_job_status.assert_any_call(
         "gpu-busy-regression",

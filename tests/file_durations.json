@@ -947,7 +947,6 @@
 "tests/test_worker_image_cache_identity.py": 0.13,
 "tests/test_worker_image_prepull_room.py": 0.16,
 "tests/test_worker_log_recovery.py": 0.25,
-"tests/test_worker_optional_coordination.py": 0.11,
 "tests/test_worker_privileged.py": 1.48,
 "tests/test_worker_registry_credentials.py": 0.29,
 "tests/test_worker_resource_recovery.py": 0.23,

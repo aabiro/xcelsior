@@ -559,8 +559,10 @@ def test_version_bumped_to_2_6_1():
     its upgrade command carried (2026-12-15).
     2.6.1 stops a job early only for an operator's host eviction, which the
     command names as an eviction, and the GPU broker has no spot class: a rental
-    is committed, and the host's own work never takes the card from it.
-    gpu_broker.py and criu_hosts.py change with it (2026-12-16).
+    is committed, and the host's own work never takes the card from it. A
+    whole-machine rental holds every GPU on the host, and the root helper no
+    longer pauses other users' GPU processes. gpu_broker.py, criu_hosts.py and
+    worker_privileged.py change with it (2026-12-16).
     """
     assert worker_agent.VERSION == "2.6.1"
 
@@ -581,7 +583,7 @@ SIBLINGS_RELEASED_UNDER = {
         "env_config.py": "98666f091fe24d0f8a87ff6e1a330887abf44bae626de0d15cb377aa02dcdff6",
         "criu_hosts.py": "7375d8b04101c5de55a63a96ba5bdbf3d50e294d05588aaee3113d10b0e82763",
         "egress_isolation.py": "38d7c5a02c3c3e8da4f53aa5306c6691c276a1410c00ce0bddd34a340e431542",
-        "worker_privileged.py": "7ae21c1aa0a02da03120f624b436a792af2bb7ed4e25d36d94154b05bc06687f",
+        "worker_privileged.py": "30dacb61ab5cd755a0ba241ce923377aae1b51d3f69049e2042a9b07740762d1",
         "hardware_isolation.py": "f6e4b207f4d7b642296c338fc5989d399ebfea22e20756995b0a8269aee5d85d",
         "mining_response.py": "4d4e123e73920fa345f500f17c66597e78def68e6a014db63748f284314e6da7",
         "xcelsior_bench.py": "3638d4f524b9425f8e983f7c6494d3d57c07b6f45b44c9475be7f9c7179ffb92",

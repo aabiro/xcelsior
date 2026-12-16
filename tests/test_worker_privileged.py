@@ -316,28 +316,6 @@ def test_attach_mode_is_rw_or_ro(conf, monkeypatch):
     assert reply["refused"]
 
 
-# ── exclusive GPU ──────────────────────────────────────────────────────
-
-
-def test_pause_stops_ollama_and_terms_tier3(conf, monkeypatch):
-    sent = []
-    monkeypatch.setattr(wp, "_pids", lambda match: [11, 12] if match is wp._is_ollama else [21])
-    monkeypatch.setattr(wp.os, "kill", lambda pid, sig: sent.append((pid, sig)))
-    reply = wp.handle(_req("gpu_tenants", action="pause"), conf)
-    assert reply == {"ok": True, "stopped": [11, 12]}
-    assert sent == [(11, 19), (12, 19), (21, 15)]
-
-
-def test_resume_only_continues_ollama_pids(conf, monkeypatch):
-    sent = []
-    monkeypatch.setattr(wp, "_is_ollama", lambda pid: pid == 11)
-    monkeypatch.setattr(wp.os, "kill", lambda pid, sig: sent.append((pid, sig)))
-    assert wp.handle(_req("gpu_tenants", action="resume", pids=[11, 1]), conf)["ok"]
-    assert sent == [(11, 18)]
-    assert wp.handle(_req("gpu_tenants", action="resume", pids=["1"]), conf)["refused"]
-    assert wp.handle(_req("gpu_tenants", action="kill"), conf)["refused"]
-
-
 # ── resource-abuse response ops (CVP-01 §3) ──────────────────────────
 
 
