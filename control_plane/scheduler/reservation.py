@@ -321,6 +321,11 @@ def reserve_and_bind(
         province=_one(host, "province", 7),
         capabilities=_one(host, "capabilities", 8),
     )
+    # The price a cap is checked against is the GPU model's published rate,
+    # as in the snapshot that scored the host; never a figure the row names.
+    from rate_quote import price_hosts_at_listed_rate
+
+    [locked_host] = price_hosts_at_listed_rate([locked_host])
     for check in (host_ready, region, egress_isolation, price):
         reason = check(spec, locked_host, FilterContext())
         if reason is not None:

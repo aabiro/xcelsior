@@ -18,6 +18,22 @@ from tests.test_control_plane_reservation import (  # noqa: F401
     fleet,
 )
 
+#: The published rate the scored host's GPU model has, in micros per GPU-hour.
+#: The job's approved maximum is 1/hr, so this rate is under it.
+RATES = {"published": 500_000}
+
+
+@pytest.fixture(autouse=True)
+def published_rate(monkeypatch):
+    """Every GPU model in these tests has the published rate ``RATES`` names."""
+    import rate_quote
+
+    RATES["published"] = 500_000
+    monkeypatch.setattr(
+        rate_quote, "listed_rate_lookup", lambda: lambda model, vram=None: RATES["published"]
+    )
+    yield RATES
+
 
 def scored_pair(fleet):
     job = _mkjob(fleet, admission_fields={"region": "ca-on", "max_price_per_hour": 1})
@@ -31,7 +47,6 @@ def scored_pair(fleet):
                         "gpu_model": job,
                         "gpu_count": 2,
                         "region": "ca-on",
-                        "cost_per_hour": 0.5,
                         "capabilities": {"egress_isolation": True},
                         "last_seen": time.time(),
                     }
@@ -54,9 +69,6 @@ def scored_pair(fleet):
         ("region='ca-qc'", "region_mismatch"),
         ("region=NULL", "region_mismatch"),
         ("status='inactive'", "host_not_ready"),
-        ("payload=payload||'{\"cost_per_hour\":2}'::jsonb", "price_exceeds_approved"),
-        ("payload=payload-'cost_per_hour'", "host_price_unqualified"),
-        ('payload=payload||\'{"cost_per_hour":"NaN"}\'::jsonb', "host_price_unqualified"),
     ],
 )
 def test_changed_constraint_refuses_reservation_without_partial_authority(fleet, mutation, reason):
@@ -74,12 +86,35 @@ def test_changed_constraint_refuses_reservation_without_partial_authority(fleet,
     assert not any(_counts(job).values())
 
 
+@pytest.mark.parametrize(
+    "rate,reason",
+    [(2_000_000, "price_exceeds_approved"), (None, "host_price_unqualified")],
+)
+def test_a_published_rate_moved_since_scoring_refuses_the_reservation(
+    fleet, published_rate, rate, reason
+):
+    """The cap is checked again under the lock, against the GPU model's published rate."""
+    job, host, claimed = scored_pair(fleet)
+    published_rate["published"] = rate
+    with pytest.raises(HostNotEligible) as rejected:
+        _reserve(claimed, host, expected_inventory_generation=1)
+    assert rejected.value.details["filter_reason"] == reason
+    assert not any(_counts(job).values())
+
+
 def test_payload_cannot_revoke_or_override_canonical_constraint_evidence(fleet):
     job, host, claimed = scored_pair(fleet)
     with _pool.connection() as conn:
+        # Nor can a price the row names: 2/hr is over the approved 1/hr, but
+        # the reservation checks the published rate (0.50/hr).
         conn.execute(
             "UPDATE hosts SET payload=payload||%s WHERE host_id=%s",
-            (Jsonb({"region": "ca-qc", "capabilities": {}, "status": "dead"}), host),
+            (
+                Jsonb(
+                    {"region": "ca-qc", "capabilities": {}, "status": "dead", "cost_per_hour": 2}
+                ),
+                host,
+            ),
         )
     reservation = _reserve(claimed, host, expected_inventory_generation=1)
     assert reservation.host_id == host

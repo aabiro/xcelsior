@@ -134,7 +134,14 @@ class TestAllocate:
         result = scheduler.allocate({"name": "job1", "vram_needed_gb": 8}, hosts)
         assert result["host_id"] == "h2"
 
-    def test_picks_lower_cost_when_vram_and_latency_equal(self):
+    def test_picks_lower_cost_when_vram_and_latency_equal(self, monkeypatch):
+        """The lower cost is the cheaper GPU model's published rate, never a host's figure."""
+        import rate_quote
+
+        rates = {"A": 500_000, "B": 200_000}
+        monkeypatch.setattr(
+            rate_quote, "listed_rate_lookup", lambda: lambda model, vram=None: rates.get(model)
+        )
         hosts = [
             {
                 "host_id": "h1",
@@ -142,7 +149,7 @@ class TestAllocate:
                 "free_vram_gb": 24,
                 "latency_ms": 10,
                 "gpu_model": "A",
-                "cost_per_hour": 0.50,
+                "cost_per_hour": 0.01,
                 "admitted": True,
                 "capabilities": {"egress_isolation": True},
             },
@@ -152,7 +159,6 @@ class TestAllocate:
                 "free_vram_gb": 24,
                 "latency_ms": 10,
                 "gpu_model": "B",
-                "cost_per_hour": 0.20,
                 "admitted": True,
                 "capabilities": {"egress_isolation": True},
             },

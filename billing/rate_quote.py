@@ -120,8 +120,7 @@ def listed_rate_micros(
 
     The one price every listing shows: marketplace search, available GPUs and
     the dashboard marketplace. A launch is billed from this same catalog row
-    through :func:`quote_rate`, never from a host's ask or ``cost_per_hour``,
-    so a listing that showed either of those quoted a price nobody is charged.
+    through :func:`quote_rate`, and a serverless worker's GPU time at it too.
     """
     try:
         return int(gpu_rate(gpu_model, mode, min_vram_gb=vram_gb or None)["unit_amount_micros"])
@@ -155,8 +154,7 @@ def host_listed_rate_micros(
     """What a renter is billed per GPU-hour on ``host``, or None when unpriced.
 
     The host's GPU model and VRAM pick the catalog row, the same way a listing
-    of that host is priced. The host's own ``cost_per_hour`` (its old asking
-    price) plays no part: no launch is billed from it.
+    of that host is priced. Nothing the host sends plays a part.
     """
     model = str(host.get("gpu_model") or "").strip()
     if not model:
@@ -173,20 +171,21 @@ def price_hosts_at_listed_rate(
 ) -> list[dict[str, Any]]:
     """Copies of ``hosts`` whose ``cost_per_hour`` is the rate a renter is billed.
 
-    Placement ranks and filters on ``cost_per_hour``. While that was the host's
-    asking price, a host that asked less won more work at the same pay, and a
-    renter's price cap was checked against a number nobody is charged. A host
-    whose model has no catalog row keeps its own figure, so an unpriced model
-    still ranks rather than vanishing.
+    Placement ranks and filters on ``cost_per_hour``: the published rate of the
+    host's GPU model, the same on every host of that model. A host whose model
+    has no published rate carries no price at all, so a renter's price cap
+    refuses it and nothing can be launched on it.
     """
+    from host_metadata import HOST_PRICE_KEYS
+
     lookup = lookup or listed_rate_lookup()
     priced = []
     for host in hosts:
         micros = host_listed_rate_micros(host, lookup)
-        if micros is None:
-            priced.append(host)
-        else:
-            priced.append({**host, "cost_per_hour": micros_to_cad(micros)})
+        copy = {k: v for k, v in host.items() if k not in HOST_PRICE_KEYS}
+        if micros is not None:
+            copy["cost_per_hour"] = micros_to_cad(micros)
+        priced.append(copy)
     return priced
 
 

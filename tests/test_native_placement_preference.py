@@ -12,6 +12,19 @@ from control_plane.scheduler.service import SchedulerService
 from control_plane.scheduler.native_preference import choose_preferred
 from tests.test_control_plane_reservation import fleet, _mkjob, _mkhost, _claim, _pool  # noqa: F401
 
+#: The published rate of every GPU model in these tests, in micros per GPU-hour.
+PUBLISHED = 1_000_000
+
+
+@pytest.fixture(autouse=True)
+def published_rate(monkeypatch):
+    """Each test's GPU model has one published rate, the same on both hosts."""
+    import rate_quote
+
+    monkeypatch.setattr(
+        rate_quote, "listed_rate_lookup", lambda: lambda model, vram=None: PUBLISHED
+    )
+
 
 def setup(fleet, preference):
     jid = _mkjob(fleet, admission_fields=dict(placement_preference=preference))
@@ -25,7 +38,6 @@ def setup(fleet, preference):
                         dict(
                             gpu_model=jid,
                             gpu_count=1,
-                            cost_per_hour=1 + i,
                             last_seen=time.time(),
                             free_vram_gb=24,
                             capabilities=dict(egress_isolation=True),
@@ -99,18 +111,12 @@ def test_unsatisfiable_constraint_never_places_and_payload_cannot_remove_it(flee
         ).fetchone() == (0,)
 
 
-def test_premium_is_relative_to_cheapest_hard_eligible_host(fleet):
-    jid, hosts = setup(fleet, dict(require_verified=True, max_premium_pct=50))
+def test_a_constraint_that_keeps_the_gpu_model_costs_no_premium(fleet):
+    """Both hosts bill the model's published rate, so a zero premium bound is met."""
+    jid, hosts = setup(fleet, dict(require_verified=True, max_premium_pct=0))
     verify(hosts[1])
     report = tick(jid, hosts)
-    assert report.placements == [] and report.released == [
-        (jid, "placement_preference_premium_exceeded")
-    ]
-    with _pool.connection() as conn:
-        detail = conn.execute("SELECT reason_details FROM jobs WHERE job_id=%s", (jid,)).fetchone()[
-            0
-        ]
-    assert detail["asked"] == 50 and detail["best_available"] == 100
+    assert len(report.placements) == 1 and report.placements[0].host_id == hosts[1]
 
 
 def test_missing_reliability_history_refuses_clearly(fleet):
@@ -134,17 +140,18 @@ def test_revocation_after_claim_is_revalidated_before_binding(fleet):
         ).fetchone() == (0,)
 
 
-def test_price_change_after_claim_revalidates_the_premium_baseline(fleet):
-    jid, hosts = setup(fleet, dict(require_verified=True, max_premium_pct=100))
+def test_a_price_a_host_names_after_the_claim_moves_no_premium_baseline(fleet):
+    """The other host naming a far lower price cannot make the chosen one a premium."""
+    jid, hosts = setup(fleet, dict(require_verified=True, max_premium_pct=0))
     verify(hosts[1])
     selected = _claim(jid)
     with _pool.connection() as conn:
         conn.execute(
             "UPDATE hosts SET payload=payload||%s WHERE host_id=%s",
-            (Jsonb(dict(cost_per_hour=0.5)), hosts[0]),
+            (Jsonb(dict(cost_per_hour=0.01)), hosts[0]),
         )
-    with pytest.raises(HostNotEligible, match="preference refused"):
-        reserve(selected, hosts[1])
+    reservation = reserve(selected, hosts[1])
+    assert reservation.host_id == hosts[1]
 
 
 def test_raw_reservation_cannot_bypass_the_transactional_preference_gate(fleet):

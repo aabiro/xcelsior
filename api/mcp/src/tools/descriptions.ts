@@ -54,8 +54,8 @@ const DESCRIPTIONS: Record<ToolName, string> = {
     "with the last and next check, the latest xcelsior-bench run (date, version, verdict, fp16 " +
     "TFLOPS, memory bandwidth, allocatable VRAM, peak temperature and thermal-throttle share under " +
     "sustained load), reputation tier and score, and the 30-day job success rate (runs not ended " +
-    "by a host fault). price_per_hour_cad is the price a launch is billed, from the published " +
-    "rate card; ask_cents_per_hour is not billed. Use when the user has a constraint to satisfy — a region, a VRAM floor, " +
+    "by a host fault). price_per_hour_cad is the price a launch is billed: the GPU model's " +
+    "published rate, the same on any host. Use when the user has a constraint to satisfy — a region, a VRAM floor, " +
     "a trusted host — or wants to compare hosts. Read-only and free. Listings belong to " +
     "independent hosts and change without notice.",
 
@@ -444,8 +444,8 @@ const DESCRIPTIONS: Record<ToolName, string> = {
     "only — and an optional cap on the premium over the cheapest eligible host. Returns the host " +
     "it would pick and that premium, or a clear refusal naming the constraint that failed and " +
     "the best value actually available, so the user can decide whether to relax it. The premium " +
-    "is measured on hosts' asking prices; a launch is billed the published rate for the GPU " +
-    "model whichever host it lands on, so it is not an extra charge. Use whenever a user says " +
+    "compares published rates: every host of one GPU model has the same rate, so it is zero " +
+    "unless the constraints move the job to a dearer GPU model. Use whenever a user says " +
     "they want reliable, verified, or high-uptime capacity: this answers whether that is " +
     "possible right now, rather than quietly placing on something that does not meet it. Differs from " +
     "simulate_instance_placement, which only answers whether any host is available at all. " +

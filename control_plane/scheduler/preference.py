@@ -111,6 +111,8 @@ class PlacementPreference:
     require_verified: bool = False
     #: How much more than the cheapest *eligible* host they will pay to satisfy
     #: the constraints. `None` means no bound — they will pay what it costs.
+    #: Every host of one GPU model has the same published rate, so this only
+    #: bounds a move to a dearer GPU model.
     max_premium_pct: float | None = None
 
     def is_empty(self) -> bool:
@@ -221,21 +223,19 @@ def usable_price(host: dict) -> float | None:
     correctly refuse at 200% over a 15% cap would place on the dearest one and
     report that the cap held.
 
-    The input is **provider-controlled**. An ask of `0` from one provider
-    silently changed what every other tenant's premium bound meant, which makes
-    this a cross-tenant defect rather than a display bug.
+    The price is the published rate of the host's GPU model
+    (`host_projection.normalise_price_cents`), the same on every host of that
+    model, so a premium only arises when the constraints move a job to a
+    dearer GPU model.
     """
-    for key in ("price_cents_per_hour", "ask_cents_per_hour"):
-        raw = host.get(key)
-        if raw is None:
-            continue
-        try:
-            value = float(raw)
-        except (TypeError, ValueError):
-            continue
-        if value > 0:
-            return value
-    return None
+    raw = host.get("price_cents_per_hour")
+    if raw is None:
+        return None
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return None
+    return value if value > 0 else None
 
 
 def host_tier(host: dict) -> str | None:

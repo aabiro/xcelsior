@@ -58,7 +58,7 @@ def test_hosts_are_priced_at_the_listed_rate(set_rates):
     unpriced = _host("b", gpu_model="Mystery GPU", cost_per_hour=0.33)
     priced = price_hosts_at_listed_rate([asks_little, unpriced])
     assert priced[0]["cost_per_hour"] == 0.12
-    assert priced[1]["cost_per_hour"] == 0.33  # no catalog row: keeps its own figure
+    assert "cost_per_hour" not in priced[1]  # no published rate: no price, not its own figure
     assert asks_little["cost_per_hour"] == 0.01  # copies, not mutated in place
 
 
@@ -100,6 +100,7 @@ def test_the_host_page_shows_what_renters_pay_and_what_the_host_keeps(set_rates,
     unpriced = enrich_host_for_api(_host("u", gpu_model="Mystery GPU", cost_per_hour=0.5))
     assert unpriced["renter_rate_per_hour"] is None
     assert unpriced["host_earns_per_hour"] is None
+    assert unpriced.get("cost_per_hour") is None  # never the 0.5 it named
 
 
 def test_every_placement_path_prices_at_the_listed_rate():

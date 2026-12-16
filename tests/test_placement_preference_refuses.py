@@ -339,7 +339,7 @@ def test_a_negative_or_unparsable_price_is_not_usable():
 
     assert usable_price({"price_cents_per_hour": -5}) is None
     assert usable_price({"price_cents_per_hour": "free"}) is None
-    assert usable_price({"price_cents_per_hour": None, "ask_cents_per_hour": 42}) == 42.0
+    assert usable_price({"price_cents_per_hour": None}) is None
 
 
 def test_the_tier_vocabulary_is_the_one_production_actually_uses():

@@ -335,12 +335,11 @@ def test_an_unreadable_sla_store_raises(hosts):
 def test_dollars_per_hour_becomes_cents_per_hour():
     """The alias gap that would have refused every real candidate.
 
-    `usable_price` reads `price_cents_per_hour` and `ask_cents_per_hour`; the
-    host dicts `scheduler.allocate_best_host` ranks carry `cost_per_hour` in
-    dollars, which it reads as neither.
+    `usable_price` reads `price_cents_per_hour`; the host dicts
+    `scheduler.allocate_best_host` ranks carry `cost_per_hour` in dollars (the
+    published rate a launch is billed), which it does not read.
     """
     assert normalise_price_cents({"cost_per_hour": 0.20}) == pytest.approx(20.0)
-    assert normalise_price_cents({"ask_cents_per_hour": 20}) == pytest.approx(20.0)
     assert normalise_price_cents({PRICE_FIELD: 20.0}) == pytest.approx(20.0)
     assert normalise_price_cents({}) is None
     assert normalise_price_cents({"cost_per_hour": "not a number"}) is None
@@ -350,7 +349,7 @@ def test_mixed_units_would_have_made_the_premium_wrong_by_100x():
     """Both shapes in one list, normalised to one unit before ranking."""
     candidates = [
         {"host_id": "cheap", "cost_per_hour": 0.20},  # 20 cents
-        {"host_id": "dear", "ask_cents_per_hour": 25},  # 25 cents
+        {"host_id": "dear", PRICE_FIELD: 25.0},  # 25 cents
     ]
     prices = [normalise_price_cents(c) for c in candidates]
     assert prices == [pytest.approx(20.0), pytest.approx(25.0)]

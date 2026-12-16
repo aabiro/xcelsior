@@ -46,6 +46,14 @@ DAY = 86400.0
 YEAR = 365 * DAY
 
 
+@pytest.fixture(autouse=True)
+def published_rate(monkeypatch):
+    """The fixture's GPU model has one published rate, the same on both hosts."""
+    import rate_quote
+
+    monkeypatch.setattr(rate_quote, "listed_rate_lookup", lambda: lambda model, vram=None: 200_000)
+
+
 def _past_month(now: float, offset: int) -> tuple[str, float]:
     """(`YYYY-MM`, seconds in it) for the month `offset` months before `now`.
 
@@ -67,8 +75,9 @@ def _past_month(now: float, offset: int) -> tuple[str, float]:
 def fleet():
     """Two placeable hosts, and the evidence that separates them.
 
-    `cheap` is unverified at 97%; `good` is verified at 99.95% and costs 10%
-    more. Both carry three full past months of SLA rows — comfortably over the
+    `cheap` is unverified at 97%; `good` is verified at 99.95%. Both bill the
+    GPU model's published rate, so a constraint between them costs no premium.
+    Both carry three full past months of SLA rows — comfortably over the
     30-day observation floor, so `min_uptime_pct` exercises the constraint and
     not the floor. Every assertion below turns on that difference being real in
     the database rather than in a dict.
@@ -86,7 +95,7 @@ def fleet():
     model = f"TESTGPU-{tag}"
 
     with pg_transaction() as conn:
-        for host_id, cost, gpu in ((cheap, 0.20, model), (good, 0.22, model)):
+        for host_id in (cheap, good):
             # The trusted fixture writes admission and capability facts into
             # native columns; payload observations grant no placement authority.
             insert_host_row(
@@ -100,12 +109,11 @@ def fleet():
                         "status": "active",
                         "admitted": True,
                         "capabilities": {"egress_isolation": True},
-                        "gpu_model": gpu,
+                        "gpu_model": model,
                         "gpu_count": 1,
                         "compute_score": 8.3,
                         "total_vram_gb": 24.0,
                         "free_vram_gb": 24.0,
-                        "cost_per_hour": cost,
                         "last_seen": now,
                     }
                 ),
@@ -260,17 +268,16 @@ def test_a_satisfiable_constraint_gets_the_host_that_meets_it(client, fleet):
     assert pref["refused"] is False, pref
     assert pref["host_id"] == fleet["good"]
     assert pref["premium_pct"] == pytest.approx(
-        10.0
-    ), "the premium is not measured against the cheapest eligible host"
+        0.0
+    ), "every host of one GPU model bills its published rate, so there is no premium"
 
 
-def test_a_premium_bound_below_the_cost_of_the_constraint_refuses(client, fleet):
-    """ "Even at 15% more" is a bound. A bound not enforced is a hint."""
-    body, _ = _evaluate(client, fleet, {"require_verified": True, "max_premium_pct": 5})
+def test_a_zero_premium_bound_is_met_by_a_constraint_that_keeps_the_gpu_model(client, fleet):
+    """A premium arises only from a dearer GPU model, never from the host chosen."""
+    body, _ = _evaluate(client, fleet, {"require_verified": True, "max_premium_pct": 0})
     pref = body["preference"]
-    assert pref["refused"] is True
-    assert pref["code"] == "premium_exceeded"
-    assert pref["best_available"] == pytest.approx(10.0)
+    assert pref["refused"] is False, pref
+    assert pref["host_id"] == fleet["good"]
 
 
 def test_the_verified_constraint_does_not_fall_back_to_unverified(client, fleet):

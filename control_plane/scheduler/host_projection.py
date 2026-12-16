@@ -12,7 +12,7 @@ derivations rather than columns:
 | `reputation_score` | `reputation_scores.`**`final_score`** |
 | `sla_total_seconds` | `sla_monthly.total_seconds`, summed and clamped |
 | `sla_downtime_seconds` | `sla_monthly.downtime_seconds`, summed |
-| `price_cents_per_hour` | `gpu_offers.ask_cents_per_hour`, or `cost_per_hour` × 100 |
+| `price_cents_per_hour` | the candidate's `cost_per_hour` × 100: its GPU model's published rate |
 
 The other six — `host_id`, `verified_at`, `deverified_at`, `last_check_at`,
 `next_check_at`, `verification_unavailable` — match their columns, or are set
@@ -266,27 +266,20 @@ def project_placement_evidence(
 
 
 def normalise_price_cents(candidate: dict) -> float | None:
-    """Cents per hour, from whichever key the candidate carries.
+    """The candidate's published rate in cents per hour, or None when it has none.
 
-    Three names are live for one number, and **one of them is in a different
-    unit**: `gpu_offers.ask_cents_per_hour` is cents, while the host dicts
-    `scheduler.allocate_best_host` ranks carry `cost_per_hour` in dollars. A
-    premium computed across a mixed list would be wrong by 100×, and
-    `usable_price` reads neither of the dollar names — so on real candidate rows
-    every request would have refused with `no_priced_hosts`.
-
-    Normalising here means `usable_price` sees one key in one unit, and the
-    conversion is written down once instead of being implied by whichever list a
-    caller happened to build.
+    Candidates are copies priced by `rate_quote.price_hosts_at_listed_rate`:
+    `cost_per_hour` is the published rate of the host's GPU model in dollars,
+    the same on every host of that model, and nothing a host sends. A row that
+    already carries `price_cents_per_hour` (this module's output) keeps it.
+    Converting here means `usable_price` sees one key in one unit.
     """
-    for key in (PRICE_FIELD, "ask_cents_per_hour"):
-        raw = candidate.get(key)
-        if raw is None:
-            continue
+    raw = candidate.get(PRICE_FIELD)
+    if raw is not None:
         try:
             return float(raw)
         except (TypeError, ValueError):
-            continue
+            pass
     raw = candidate.get("cost_per_hour")
     if raw is not None:
         try:

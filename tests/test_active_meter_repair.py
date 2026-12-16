@@ -23,6 +23,16 @@ def native_admission_fields(request):
 
 
 @pytest.fixture
+def published_rate(monkeypatch):
+    """The fixture's GPU model publishes 1/hr: a cap of 1/hr admits it, and placement checks that."""
+    import rate_quote
+
+    monkeypatch.setattr(
+        rate_quote, "listed_rate_lookup", lambda: lambda model, vram=None: 1_000_000
+    )
+
+
+@pytest.fixture
 def running(placed):
     with placed["pool"].connection() as conn:
         # Reproduce a missing-meter incident without changing admission/quote.
@@ -447,7 +457,7 @@ def test_observation_metadata_and_current_host_price_cannot_rewrite_repaired_usa
     "defect", ["missing_spec", "unadmitted_spec", "wrong_hash", "missing_quote", "above_ceiling"]
 )
 def test_active_repair_refuses_missing_native_admission_or_captured_quote(
-    running, monkeypatch, defect
+    published_rate, running, monkeypatch, defect
 ):
     monkeypatch.setenv(FLAG, "enforce")
     with running["pool"].connection() as conn:
