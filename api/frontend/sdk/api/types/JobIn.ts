@@ -6,11 +6,8 @@ export interface JobIn {
     name: string;
     vram_needed_gb?: number | undefined;
     priority?: number | undefined;
-    tier?: (string | null) | undefined;
-    service_tier_price_id?: (string | null) | undefined;
-    gpu_exclusive_price_id?: (string | null) | undefined;
-    queue_bid_units?: number | undefined;
-    queue_bid_price_id?: (string | null) | undefined;
+    price_id?: (string | null) | undefined;
+    whole_machine?: boolean | undefined;
     num_gpus?: number | undefined;
     host_id?: (string | null) | undefined;
     gpu_device_id?: (string | null) | undefined;
@@ -26,7 +23,6 @@ export interface JobIn {
     placement_preference?: (XcelsiorApi.PlacementPreferenceBody | null) | undefined;
     volume_ids?: (string[] | null) | undefined;
     encrypted_workspace?: boolean | undefined;
-    exclusive_gpu?: boolean | undefined;
     init_script?: (string | null) | undefined;
     git_repo?: (string | null) | undefined;
     auto_launch?: (string[] | null) | undefined;
@@ -40,7 +36,6 @@ export interface JobIn {
 export namespace JobIn {
     export const PricingMode = {
         OnDemand: "on_demand",
-        Spot: "spot",
     } as const;
     export type PricingMode = (typeof PricingMode)[keyof typeof PricingMode];
 }
