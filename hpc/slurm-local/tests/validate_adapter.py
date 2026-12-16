@@ -731,9 +731,11 @@ def sec_2(ctx: Ctx):
     variants = {
         "chdir": f"{head}\n#SBATCH --chdir=/tmp\n{body}",
         "output_to_ssh": "\n".join(
-            "#SBATCH --output=/var/lib/xcl-slurm-test/svc-home/.ssh/authorized_keys"
-            if line.startswith("#SBATCH --output=")
-            else line
+            (
+                "#SBATCH --output=/var/lib/xcl-slurm-test/svc-home/.ssh/authorized_keys"
+                if line.startswith("#SBATCH --output=")
+                else line
+            )
             for line in script.splitlines()
         ),
     }
@@ -1025,9 +1027,11 @@ def sync_1(ctx: Ctx):
             "third_pass": third,
             "after_third": obs3,
         },
-        ""
-        if obs2.get(xids[1], ("", True))[1] is False
-        else "B had already left the controller at the second pass",
+        (
+            ""
+            if obs2.get(xids[1], ("", True))[1] is False
+            else "B had already left the controller at the second pass"
+        ),
     )
 
 
@@ -1164,7 +1168,10 @@ def reg_1(ctx: Ctx):
     if not ssh.get("IdentityFile") or not pin:
         return FAIL, {"adapter_ssh": sorted(ssh)}, "no adapter ssh config or no known_hosts entry"
     cid, bad = f"{ctx.run_id}-reg", f"{ctx.run_id}-badpin"
-    wrong = "h ssh-ed25519 " + base64.b64encode(b"\x00\x00\x00\x0bssh-ed25519" + os.urandom(32)).decode()
+    wrong = (
+        "h ssh-ed25519 "
+        + base64.b64encode(b"\x00\x00\x00\x0bssh-ed25519" + os.urandom(32)).decode()
+    )
     common = {"ssh_host": ssh["HostName"], "remote_user": ssh.get("User")}
     ev: dict = {}
     job = ctx.submit("reg-a", num_gpus=0, command="sleep 20")
@@ -1172,8 +1179,11 @@ def reg_1(ctx: Ctx):
         return FAIL, {"submit": job}, "submit failed"
     try:
         rc.register_cluster(
-            ctx.profile, cluster_id=cid, known_hosts_line=pin,
-            credential_ref=f"file:{ssh['IdentityFile']}", **common,
+            ctx.profile,
+            cluster_id=cid,
+            known_hosts_line=pin,
+            credential_ref=f"file:{ssh['IdentityFile']}",
+            **common,
         )
         ev["check"] = rc.check_cluster_connection(cid)
         sa.register_slurm_job(job["xcelsior_job_id"], job["slurm_job_id"], cluster_id=cid)
@@ -1192,8 +1202,11 @@ def reg_1(ctx: Ctx):
         ev["passes"] = [first.as_dict(), second.as_dict()]
         ev["commands_first_pass"] = counting.sent
         rc.register_cluster(
-            ctx.profile, cluster_id=bad, known_hosts_line=wrong,
-            credential_ref=f"file:{ssh['IdentityFile']}", **common,
+            ctx.profile,
+            cluster_id=bad,
+            known_hosts_line=wrong,
+            credential_ref=f"file:{ssh['IdentityFile']}",
+            **common,
         )
         ev["wrong_pin"] = rc.check_cluster_connection(bad)
         with st.cluster_runner(row) as runner:
@@ -1212,7 +1225,8 @@ def reg_1(ctx: Ctx):
         and check.get("missing") == []
         and ev["master_after_first_pass"]
         and ev["master_before_second_pass"]
-        and first.ok and second.ok
+        and first.ok
+        and second.ok
         and ev["passes"][0]["in_controller"] == 1
         and ev["wrong_pin"].get("error_code") == "host_key_mismatch",
         ev,
@@ -1253,7 +1267,12 @@ def prog_1(ctx: Ctx):
         sa.cancel_slurm_job(job["slurm_job_id"], profile_name=ctx.profile, runner=ctx.runner)
         with pg_transaction() as conn:
             conn.execute("DELETE FROM slurm_job_mappings WHERE cluster_id = %s", (cid,))
-    ev = {"before": before, "fetched": result.outputs_fetched, "errors": result.output_errors, "after": after}
+    ev = {
+        "before": before,
+        "fetched": result.outputs_fetched,
+        "errors": result.output_errors,
+        "after": after,
+    }
     return ok(
         before is None
         and (xid, "progress") in [tuple(f) for f in result.outputs_fetched]

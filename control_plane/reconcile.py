@@ -50,7 +50,11 @@ _OBSERVED_LIVE_STATES = ("preparing", "running", "paused")
 # An attempt in any of these is done; its device allocations should have
 # been released at settlement. A still-active allocation here is a leak.
 _TERMINAL_ATTEMPT_STATUSES = (
-    "succeeded", "failed", "cancelled", "lost", "fenced",
+    "succeeded",
+    "failed",
+    "cancelled",
+    "lost",
+    "fenced",
 )
 
 # Stale-fence stop command lives long enough to survive a worker restart
@@ -136,9 +140,7 @@ def action_policy_for(finding_type: str) -> ActionPolicy:
     """
     if finding_type not in _ENFORCEABLE:
         return ActionPolicy.REPORT_ONLY
-    raw = os.environ.get(
-        f"XCELSIOR_RECONCILE_ACTION_{finding_type.upper()}", ""
-    ).strip().lower()
+    raw = os.environ.get(f"XCELSIOR_RECONCILE_ACTION_{finding_type.upper()}", "").strip().lower()
     return ActionPolicy.ENFORCE if raw == "enforce" else ActionPolicy.REPORT_ONLY
 
 
@@ -196,13 +198,17 @@ def _open_finding(
         RETURNING finding_id
         """,
         (
-            resource_type, resource_id, tenant_id, finding_type, severity, summary,
+            resource_type,
+            resource_id,
+            tenant_id,
+            finding_type,
+            severity,
+            summary,
             Jsonb(desired) if desired else None,
             Jsonb(observed) if observed else None,
         ),
     ).fetchone()
-    log.warning("reconcile finding [%s] %s %s: %s",
-                severity, finding_type, resource_id, summary)
+    log.warning("reconcile finding [%s] %s %s: %s", severity, finding_type, resource_id, summary)
     return str(_get(row, "finding_id", 0)) if row is not None else None
 
 
@@ -461,9 +467,7 @@ def _expedite_lease_expiry(conn: Connection, *, attempt_id: str) -> dict[str, An
     }
 
 
-def _find_orphaned_allocations(
-    conn: Connection, host_id: str
-) -> list[dict[str, Any]]:
+def _find_orphaned_allocations(conn: Connection, host_id: str) -> list[dict[str, Any]]:
     """Active device allocations on this host whose attempt is terminal."""
     rows = conn.execute(
         """
@@ -493,9 +497,7 @@ def _find_orphaned_allocations(
     ]
 
 
-def _release_orphaned_allocations(
-    conn: Connection, allocation_ids: list[str]
-) -> dict[str, Any]:
+def _release_orphaned_allocations(conn: Connection, allocation_ids: list[str]) -> dict[str, Any]:
     """Release leaked allocations so their devices become schedulable.
 
     Idempotent: the attempts are already terminal, so nothing is using the
@@ -594,9 +596,7 @@ def reconcile_host(
     if observation is None:
         return ReconcileReport(host_id=host_id)
     observed = observation["workloads"]
-    observed_by_attempt = {
-        str(w["attempt_id"]): w for w in observed if w.get("attempt_id")
-    }
+    observed_by_attempt = {str(w["attempt_id"]): w for w in observed if w.get("attempt_id")}
 
     # Desired: this host's runtime-active attempts (with their job's
     # current-authority view for fence comparison).
@@ -638,33 +638,30 @@ def reconcile_host(
             still_open.add(key)
             finding_id = _open_finding(
                 conn,
-                resource_type="attempt", resource_id=attempt_id,
-                finding_type="attempt_container_missing", severity="warning",
+                resource_type="attempt",
+                resource_id=attempt_id,
+                finding_type="attempt_container_missing",
+                severity="warning",
                 summary=(
                     f"attempt {attempt_id[:8]} for job {job_id} is {status} "
                     f"but the latest observation from {host_id} has no live "
                     f"container for it"
                 ),
                 desired={"job_id": job_id, "status": status, "fence": fence},
-                observed={"observation_id": observation["observation_id"],
-                          "workload": seen},
+                observed={"observation_id": observation["observation_id"], "workload": seen},
             )
             if finding_id is not None:
                 opened.append("attempt_container_missing")
                 # Enforced remediation: hand the zombie attempt to the
                 # lease controller by expediting its lease expiry.
-                if (
-                    action_policy_for("attempt_container_missing")
-                    is ActionPolicy.ENFORCE
-                ):
+                if action_policy_for("attempt_container_missing") is ActionPolicy.ENFORCE:
                     result = _expedite_lease_expiry(conn, attempt_id=attempt_id)
                     _record_action(conn, finding_id, "expire_lease", result)
                     actions.append("attempt_container_missing")
 
     # Observed → desired: stale fences and unknown workloads.
     current_fence_by_job = {
-        str(_get(r, "job_id", 1)): int(_get(r, "fencing_token", 3))
-        for r in desired_rows
+        str(_get(r, "job_id", 1)): int(_get(r, "fencing_token", 3)) for r in desired_rows
     }
     for w in observed:
         if w.get("state") not in _OBSERVED_LIVE_STATES:
@@ -689,8 +686,10 @@ def reconcile_host(
                 still_open.add(key)
                 finding_id = _open_finding(
                     conn,
-                    resource_type="host", resource_id=host_id,
-                    finding_type="stale_fence_container", severity="error",
+                    resource_type="host",
+                    resource_id=host_id,
+                    finding_type="stale_fence_container",
+                    severity="error",
                     summary=(
                         f"container {w.get('container_name')} runs job {job_id} "
                         f"under fence {fence}, but the current authority is "
@@ -706,8 +705,7 @@ def reconcile_host(
                     container_name = w.get("container_name")
                     if (
                         container_name
-                        and action_policy_for("stale_fence_container")
-                        is ActionPolicy.ENFORCE
+                        and action_policy_for("stale_fence_container") is ActionPolicy.ENFORCE
                     ):
                         result = _enqueue_stop_container(
                             conn,
@@ -718,28 +716,27 @@ def reconcile_host(
                                 f"{current}) for job {job_id}"
                             ),
                         )
-                        _record_action(
-                            conn, finding_id, "stop_container", result
-                        )
+                        _record_action(conn, finding_id, "stop_container", result)
                         actions.append("stale_fence_container")
             continue
         if job_id is None:
             continue  # not attributable at all; ingest normalized elsewhere
-        exists = conn.execute(
-            "SELECT 1 FROM jobs WHERE job_id = %s", (str(job_id),)
-        ).fetchone()
+        exists = conn.execute("SELECT 1 FROM jobs WHERE job_id = %s", (str(job_id),)).fetchone()
         if exists is None:
             key = ("host", host_id, "unmanaged_workload")
             still_open.add(key)
             finding_id = _open_finding(
                 conn,
-                resource_type="host", resource_id=host_id,
-                finding_type="unmanaged_workload", severity="info",
+                resource_type="host",
+                resource_id=host_id,
+                finding_type="unmanaged_workload",
+                severity="info",
                 summary=(
                     f"container {w.get('container_name')} claims job {job_id}, "
                     f"which the control plane does not know"
                 ),
-                desired=None, observed=w,
+                desired=None,
+                observed=w,
             )
             if finding_id is not None:
                 opened.append("unmanaged_workload")
@@ -753,8 +750,10 @@ def reconcile_host(
         still_open.add(key)
         finding_id = _open_finding(
             conn,
-            resource_type="host", resource_id=host_id,
-            finding_type="orphaned_allocation", severity="warning",
+            resource_type="host",
+            resource_id=host_id,
+            finding_type="orphaned_allocation",
+            severity="warning",
             summary=(
                 f"{len(orphans)} device allocation(s) on {host_id} are still "
                 f"active but their attempt is terminal — capacity leak"
@@ -765,9 +764,7 @@ def reconcile_host(
         if finding_id is not None:
             opened.append("orphaned_allocation")
             if action_policy_for("orphaned_allocation") is ActionPolicy.ENFORCE:
-                result = _release_orphaned_allocations(
-                    conn, [o["allocation_id"] for o in orphans]
-                )
+                result = _release_orphaned_allocations(conn, [o["allocation_id"] for o in orphans])
                 _record_action(conn, finding_id, "release_allocation", result)
                 actions.append("orphaned_allocation")
 
@@ -830,8 +827,14 @@ def process_due(
         {"limit": limit, "owner": worker_id, "ttl": _QUEUE_CLAIM_TTL_SEC},
     ).fetchall()
 
-    stats = {"claimed": len(rows), "reconciled": 0, "failed": 0,
-             "findings_opened": 0, "findings_resolved": 0, "actions_taken": 0}
+    stats = {
+        "claimed": len(rows),
+        "reconciled": 0,
+        "failed": 0,
+        "findings_opened": 0,
+        "findings_resolved": 0,
+        "actions_taken": 0,
+    }
     for row in rows:
         rtype = str(_get(row, "resource_type", 0))
         rid = str(_get(row, "resource_id", 1))
