@@ -19,7 +19,7 @@ from control_plane.db import run_transaction
 from control_plane.launch import action_plans
 from control_plane.launch.service import PlanConflict
 from tests.test_control_plane_reservation import fleet, _mkhost, _mkjob, _claim, _pool  # noqa: F401
-from tests.test_durable_preemption import running
+from tests._running_attempt import running
 from tests.test_control_plane_v1_drain_evict import (
     _auth_env,
     _admin_headers,
@@ -132,7 +132,7 @@ def test_exact_native_targets_pending_until_terminal_release_and_restart_sweep(f
         rows = commands(attempt)
         assert len(rows) == 1
         assert rows[0][1]["force"] is False and rows[0][1]["allow_force"] is False
-        assert rows[0][1]["preemption"] is True
+        assert rows[0][1]["eviction"] is True
     with _pool.connection() as conn:
         # ACK, elapsed grace and a scheduler restart are not release evidence.
         conn.execute(

@@ -1,13 +1,13 @@
 """GPU/Docker checkpoint capability probing and resumable-job helpers.
 
-Competitors (Modal GPU Memory Snapshots, RunPod, cedana) expose checkpoint/restore
-for spot preemption and faster cold starts. xcelsior uses:
+Xcelsior checkpoints a running job so it can continue where it stopped on the
+same host. Two classes of host can:
 
 - ``docker-criu``: Docker ``checkpoint create`` (CPU + process state; GPU via driver ≥570)
 - ``gpu-criu``: same stack + NVIDIA driver gate for CUDA context restore (CRIUgpu path)
 
-Hosts report ``checkpoint_class`` on heartbeat; preempted jobs carry ``resume_from``
-metadata so the scheduler can resume instead of cold-restart.
+Hosts report ``checkpoint_class`` on heartbeat. A job's ``resume_from`` record
+says whether it holds a checkpoint that succeeded, is named, and is fresh.
 
 The second half of this file is Automatic Resume, Phase 1: a running GPU job is
 saved to this host's disk when the host shuts down, and restored into a fresh

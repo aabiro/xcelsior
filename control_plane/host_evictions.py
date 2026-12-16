@@ -204,8 +204,7 @@ def progress(conn, plan):
             ).fetchone()
             closed = bool(
                 proof
-                and proof["status"]
-                in ("succeeded", "failed", "cancelled", "lost", "fenced", "preempted")
+                and proof["status"] in ("succeeded", "failed", "cancelled", "lost", "fenced")
                 and proof["lease_status"] not in ("active", "offered")
                 and proof["released"]
             )
@@ -287,8 +286,8 @@ def execute(conn, plan, *, host_id, created_by):
                 created_by=created_by,
                 idempotency_key=f'evict:{plan["plan_id"]}:{victim["attempt_id"]}',
                 args=dict(
-                    preemption=True,
-                    preemption_plan_id=str(plan["plan_id"]),
+                    eviction=True,
+                    eviction_plan_id=str(plan["plan_id"]),
                     grace_deadline=deadline.isoformat(),
                     checkpoint_policy="none",
                     preserve=False,

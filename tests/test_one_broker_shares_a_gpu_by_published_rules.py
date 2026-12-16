@@ -105,7 +105,7 @@ def test_draining_stops_new_instances_and_lets_provider_work_in(broker):
     assert broker.host_workloads()["draining"] is True
 
 
-def test_serverless_preempts_batch_newest_first_and_only_as_much_as_it_needs(broker):
+def test_serverless_makes_batch_yield_newest_first_and_only_as_much_as_it_needs(broker):
     old = broker.request("render-old", "batch", 5000)
     broker.tick()
     new = broker.request("render-new", "batch", 5000)
@@ -133,20 +133,15 @@ def test_waiting_batch_work_ages_past_an_idle_serverless_hold(broker, clock):
     assert ("starving", "render") in kinds(actions)
     clock.advance(600)
     actions = broker.tick()
-    # Aging stops at interactive: a batch job never preempts serverless by waiting.
+    # Aging stops at interactive: waiting never makes serverless yield to a batch job.
     assert ("yield", "vllm") not in kinds(actions)
     assert broker.effective_rank(render) == 2
 
 
-def test_waiting_spot_ages_into_a_batch_preemption(broker, clock):
-    render = broker.request("render", "batch", 9000)
-    broker.tick()
-    spot = broker.request("spot-job", "spot", 9000, side=XCELSIOR)
-    broker.tick()
-    clock.advance(1200)
-    actions = broker.tick()
-    assert broker.effective_rank(spot) == 2
-    assert ("yield", "render") in kinds(actions)
+def test_a_lease_class_is_batch_interactive_or_committed_and_nothing_else(broker):
+    for cls in ("spot", "preemptible"):
+        with pytest.raises(BrokerError, match="unknown class"):
+            broker.request("job", cls, 4000, side=XCELSIOR)
 
 
 def test_past_its_hold_a_batch_lease_keeps_an_idle_card_and_yields_to_the_next_render(
@@ -191,7 +186,7 @@ def test_a_waiting_render_and_a_serverless_worker_that_never_scales_down_take_tu
     assert again.state == WAITING and broker.effective_rank(again) == 2
 
 
-def test_serverless_preempts_a_fresh_render_at_once(broker):
+def test_serverless_makes_a_fresh_render_yield_at_once(broker):
     render = broker.request("render", "batch", 9000)
     broker.tick()
     broker.request("vllm", "interactive", 6000, side=XCELSIOR)
@@ -222,15 +217,15 @@ def test_provider_work_that_ignores_a_yield_is_marked_and_never_killed(broker, c
 
 
 def test_xcelsior_work_that_ignores_a_yield_is_stopped(broker, clock):
-    spot = broker.request("spot-job", "spot", 9000, side=XCELSIOR)
+    vllm = broker.request("vllm", "interactive", 9000, side=XCELSIOR)
     broker.tick()
     broker.request("render", "batch", 6000)
-    clock.advance(1200)  # the waiting render has aged to rank 2, above spot
-    broker.tick()
+    clock.advance(1800)  # the serverless worker has held the card past its turn
+    assert ("yield", "vllm") in kinds(broker.tick())
     clock.advance(31)
     actions = broker.tick()
-    assert ("stop", "spot-job") in kinds(actions)
-    assert spot.state == OVERDUE
+    assert ("stop", "vllm") in kinds(actions)
+    assert vllm.state == OVERDUE
     assert not broker.owner_busy()
 
 
@@ -245,12 +240,12 @@ def test_a_lease_that_cannot_yield_must_declare_how_long_it_holds(broker):
     assert vtt.state == GRANTED
 
 
-def test_nothing_backfills_the_capacity_a_preempting_request_is_waiting_for(broker):
+def test_nothing_backfills_the_capacity_a_request_is_waiting_to_have_yielded(broker):
     broker.request("render", "batch", 10000)
     broker.tick()
     vllm = broker.request("vllm", "interactive", 6000, side=XCELSIOR)
     broker.tick()
-    small = broker.request("spot-job", "spot", 1500, side=XCELSIOR)
+    small = broker.request("render-small", "batch", 1500)
     broker.tick()
     assert vllm.state == WAITING and small.state == WAITING
 

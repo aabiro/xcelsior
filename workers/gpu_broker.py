@@ -31,17 +31,16 @@ log = logging.getLogger("xcelsior.gpu_broker")
 
 SOCKET_PATH = os.environ.get("XCELSIOR_GPU_BROKER_SOCKET", "/run/xcelsior/gpu-broker.sock")
 
-CLASS_RANK = {"spot": 0, "batch": 1, "interactive": 2, "committed": 3}
+CLASS_RANK = {"batch": 1, "interactive": 2, "committed": 3}
 # Seconds a lease has to give the GPU back once asked. Committed leases are
 # never asked.
-YIELD_GRACE_S = {"spot": 30.0, "batch": 120.0, "interactive": 30.0, "committed": 0.0}
+YIELD_GRACE_S = {"batch": 120.0, "interactive": 30.0, "committed": 0.0}
 # Aging lifts a waiting request at most to this rank: provider work that has
 # waited long enough outranks serverless, never a renter's paid instance.
 AGING_RANK_CAP = CLASS_RANK["interactive"]
 # How long a granted lease keeps the rank it was granted at, by class, unless
 # the request names its own ``max_hold_s``. Batch: the render chunk bound.
 # Interactive: a serverless worker that never scales to zero still rotates.
-# Spot: aging got it the card; it keeps it this long, then it is spot again.
 DEFAULT_HOLD_S = {"batch": 5400.0, "interactive": 1800.0}
 
 PROVIDER = "provider"
@@ -216,7 +215,6 @@ class GpuBroker:
             max_hold_s = {
                 "batch": self.batch_max_hold_s,
                 "interactive": self.interactive_max_hold_s,
-                "spot": self.aging_s,
             }.get(cls)
         if not yieldable and max_hold_s is None:
             raise BrokerError("a lease that cannot yield must declare max_hold_s")
@@ -249,7 +247,7 @@ class GpuBroker:
         """Declared provider workloads seen running now, by holder, with the VRAM they hold.
 
         A declared workload does not lease for itself: the broker cannot ask it
-        to yield, so it is work that is never preempted, counted at what it
+        to yield, so it is work that never yields, counted at what it
         holds, for as long as it is seen. Work that leases does better.
         """
         now = self.clock()
@@ -347,7 +345,7 @@ class GpuBroker:
     # ── The scheduling step ───────────────────────────────────────────
 
     def tick(self) -> list[Action]:
-        """Apply the rules once: expire holds, mark overdue yields, grant or preempt."""
+        """Apply the rules once: expire holds, mark overdue yields, grant or ask to yield."""
         now = self.clock()
         actions: list[Action] = []
         actions += self._expire_holds(now)
@@ -361,7 +359,7 @@ class GpuBroker:
 
         A yieldable lease past its hold is not asked to stop: it loses the rank
         it was granted at, and yields to the next request that needs the card
-        (`_preemptible`).
+        (`_must_yield`).
         """
         out = []
         for lease in self._held():
@@ -388,7 +386,7 @@ class GpuBroker:
                 continue
             lease.state = OVERDUE
             if lease.side == XCELSIOR:
-                # Xcelsior's own container: the agent stops it, as for spot.
+                # Xcelsior's own container (a serverless worker): the agent stops it.
                 out.append(Action("stop", lease.lease_id, lease.holder, lease.side))
             else:
                 # Provider work is never killed; the device reads owner_busy.
@@ -428,7 +426,7 @@ class GpuBroker:
             return True
         return now - lease.granted_at < lease.max_hold_s
 
-    def _preemptible(self, victim: Lease, requester: Lease, rank: int, now: float) -> bool:
+    def _must_yield(self, victim: Lease, requester: Lease, rank: int, now: float) -> bool:
         """Rule 3 with rules 4 and 5: who may ask whom to yield.
 
         Within its hold a lease yields only to a request that outranks the rank
@@ -452,7 +450,7 @@ class GpuBroker:
     def _victims(self, lease: Lease, rank: int) -> list[Lease] | None:
         """The fewest yieldable leases, lowest rank first, whose departure lets `lease` fit."""
         now = self.clock()
-        candidates = [h for h in self._held() if self._preemptible(h, lease, rank, now)]
+        candidates = [h for h in self._held() if self._must_yield(h, lease, rank, now)]
         # Lowest rank first, then the newest grant (ties: the later request).
         candidates.sort(key=lambda h: (h.rank, -(h.granted_at or 0.0), -int(h.lease_id[3:])))
         chosen: set[str] = set()
@@ -472,7 +470,7 @@ class GpuBroker:
             if not self._admissible(lease):
                 continue
             if head_rank is not None and lease.rank >= head_rank:
-                # No backfill that the blocked head could not later preempt.
+                # No backfill that the blocked head could not later ask to yield.
                 continue
             if self._fits(lease):
                 lease.state = GRANTED
@@ -753,7 +751,7 @@ class Declared:
 
     ``reservation``: a resident service, counted at ``vram_mb`` always. ``work``:
     a provider job that does not lease for itself, counted at what it holds
-    while it runs and never preempted (the broker has no way to ask it).
+    while it runs and never asked to yield (the broker has no way to ask it).
     """
 
     holder: str

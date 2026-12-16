@@ -9,7 +9,7 @@
 #   - Container lifecycle management with defense-in-depth security
 #   - Mining detection heuristics
 #   - Compute score benchmarking (XCU)
-#   - Graceful preemption handling
+#   - Graceful stop for an operator's host eviction
 
 import os
 
@@ -261,7 +261,11 @@ PREFER_GVISOR = os.environ.get("XCELSIOR_PREFER_GVISOR", "true").lower() in ("1"
 #: source, and refuses an unsigned manifest, a release older than itself, and
 #: any file that is not the released one. Before it, the agent installed
 #: whatever URL and sha256 an upgrade command carried.
-VERSION = "2.6.0"
+#: 2.6.1: a job is stopped early only by an operator's host eviction, which the
+#: stop command names as an eviction. The GPU broker has no spot class: a rental
+#: is committed, and the host's own work never takes the card from it
+#: (gpu_broker.py, criu_hosts.py).
+VERSION = "2.6.1"
 _HOST_SSH_USER_RE = re.compile(r"\A[A-Za-z0-9_.-]{1,64}\Z")
 
 
@@ -1845,7 +1849,6 @@ _AGENT_V2_PATH_MAP: dict[str, str] = {
     "/host": "/agent/v2/hosts/heartbeat",
     "/agent/work/": "/agent/v2/work/",
     "/agent/telemetry": "/agent/v2/telemetry",
-    "/agent/preempt/": "/agent/v2/preempt/",
     "/agent/logs/": "/agent/v2/logs/",
     "/agent/benchmark": "/agent/v2/benchmark",
     "/agent/degraded": "/agent/v2/degraded",
@@ -4947,10 +4950,11 @@ def _handle_start_attempt(cmd: dict) -> None:
         )
 
 
-def _v2_preemption_signal(
-    cmd: dict, container_name: str, state: str, *, validate_only=False
-) -> bool:
-    """A grace request never has Docker's implicit stop-timeout KILL."""
+def _v2_eviction_signal(cmd: dict, container_name: str, state: str, *, validate_only=False) -> bool:
+    """An operator's host eviction: TERM, then KILL only once its grace has passed.
+
+    A grace request never has Docker's implicit stop-timeout KILL.
+    """
     args = cmd.get("args") or {}
     command_id = str(cmd.get("command_id") or "")
     force = args.get("force") is True
@@ -4960,15 +4964,15 @@ def _v2_preemption_signal(
             raise ValueError("deadline needs timezone")
         elapsed = deadline.timestamp() <= time.time()
     except (KeyError, ValueError, TypeError, OverflowError):
-        v2_nack_command(command_id, "preemption_policy_invalid", retryable=False)
+        v2_nack_command(command_id, "eviction_policy_invalid", retryable=False)
         return False
     if (
-        not args.get("preemption_plan_id")
+        not args.get("eviction_plan_id")
         or args.get("checkpoint_policy") != "none"
         or args.get("preserve") is not False
         or (force and (args.get("allow_force") is not True or not elapsed))
     ):
-        v2_nack_command(command_id, "preemption_policy_invalid", retryable=False)
+        v2_nack_command(command_id, "eviction_policy_invalid", retryable=False)
         return False
     if validate_only:
         return True
@@ -4982,10 +4986,10 @@ def _v2_preemption_signal(
             timeout=15,
         )
     except subprocess.TimeoutExpired:
-        v2_nack_command(command_id, "preemption_signal_timeout", retryable=True)
+        v2_nack_command(command_id, "eviction_signal_timeout", retryable=True)
         return False
     if result.returncode != 0:
-        v2_nack_command(command_id, "preemption_signal_failed", retryable=True)
+        v2_nack_command(command_id, "eviction_signal_failed", retryable=True)
         return False
     return True
 
@@ -5060,7 +5064,7 @@ def handle_stop_attempt(cmd: dict) -> None:
         )
         return
 
-    if args.get("preemption") is True and not _v2_preemption_signal(
+    if args.get("eviction") is True and not _v2_eviction_signal(
         cmd, container_name, state, validate_only=True
     ):
         return
@@ -5091,12 +5095,12 @@ def handle_stop_attempt(cmd: dict) -> None:
                     auth["pending_command"] = previous_pending
         v2_nack_command(command_id, "stop_journal_unavailable", retryable=True)
         return
-    if args.get("preemption") is True:
-        if not _v2_preemption_signal(cmd, container_name, state):
+    if args.get("eviction") is True:
+        if not _v2_eviction_signal(cmd, container_name, state):
             return
         state, _exit_code, label = _v2_container_state(job_id, container_name)
         if state != "missing" and (state != "exited" or label != attempt_id):
-            v2_nack_command(command_id, "preemption_grace_pending", retryable=True)
+            v2_nack_command(command_id, "eviction_grace_pending", retryable=True)
             return
     if state == "running":
         try:
@@ -5279,8 +5283,8 @@ def _gpu_share_for(spec: dict) -> dict:
     A managed vLLM serverless worker shares the card within the VRAM budget the
     server set (``gpu_share``), and the agent tells the engine that budget. Any
     other workload runs code the host does not control and takes the card
-    exclusive of the host's work. Paid on-demand work is ``committed``: never
-    preempted by the host's work.
+    exclusive of the host's work. A rental is ``committed``: the host's work never
+    takes the card from it.
     """
     raw = spec.get("gpu_share")
     share: dict = raw if isinstance(raw, dict) else {}
@@ -5289,8 +5293,6 @@ def _gpu_share_for(spec: dict) -> dict:
         if share.get("engine") == "vllm" and type(vram_mb) is int and vram_mb > 0:
             return {"class": "interactive", "exclusive": False, "vram_mb": vram_mb}
         return {"class": "interactive", "exclusive": True}
-    if spec.get("spot") is True or spec.get("pricing_mode") == "spot":
-        return {"class": "spot", "exclusive": True}
     return {"class": "committed", "exclusive": True}
 
 
@@ -5369,7 +5371,7 @@ def _gpu_share_stop(job_id: str, kind: str, detail: str) -> None:
     """Stop a job's container because the shared GPU's rules asked for the card back.
 
     A yield gets the class's grace to stop; a lease that let the grace pass is
-    killed, as spot preemption is. The exit monitor reports the outcome.
+    killed. The exit monitor reports the outcome.
     """
     from gpu_broker import YIELD_GRACE_S
 
@@ -5379,7 +5381,7 @@ def _gpu_share_stop(job_id: str, kind: str, detail: str) -> None:
         share = dict(auth.get("gpu_share") or {})
     if not name:
         return
-    grace = int(YIELD_GRACE_S.get(str(share.get("class") or "spot"), 30.0))
+    grace = int(YIELD_GRACE_S.get(str(share.get("class") or "interactive"), 30.0))
     log.warning(
         "gpu share: %s job %s (%s): %s",
         "stopping" if kind == "yield" else "killing",
@@ -6170,7 +6172,7 @@ def _reverification_worker():
     try:
         if broker is not None:
             # On a shared GPU the benchmark holds the card like a renter would:
-            # exclusive of the host's work, never preempted, reservations kept.
+            # exclusive of the host's work, never asked to yield, reservations kept.
             from gpu_broker import BrokerError
 
             try:
@@ -6199,7 +6201,7 @@ def _start_reverification() -> bool:
 
     **Off the command loop.** Host directive delivery also owns maintenance checks
     and job polling, and the benchmark takes about a minute — running it inline
-    would stall this host's ability to notice it had been preempted.
+    would stall this host's ability to notice an operator's stop or eviction.
 
     **Declined while a job is running.** The benchmark saturates the GPU, so
     running one under a customer's workload would corrupt their timings to

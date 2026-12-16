@@ -480,8 +480,8 @@ def test_self_sha256_matches_disk():
     assert worker_agent._self_sha256() == expected
 
 
-def test_version_bumped_to_2_6_0():
-    """Lock: the agent that upgrades only from a signed release ships as v2.6.0.
+def test_version_bumped_to_2_6_1():
+    """Lock: the agent that stops a job early only for a host eviction ships as v2.6.1.
 
     2.3.0 sent GPU identity and allocatable VRAM (Phase 0, 2026-11-22). 2.4.0
     added each GPU's outside use to the observation (2026-11-25). 2.4.1 writes a
@@ -557,8 +557,12 @@ def test_version_bumped_to_2_6_0():
     refuses an unsigned manifest, a release older than itself and any file that
     is not the released one. An older agent installed whatever URL and sha256
     its upgrade command carried (2026-12-15).
+    2.6.1 stops a job early only for an operator's host eviction, which the
+    command names as an eviction, and the GPU broker has no spot class: a rental
+    is committed, and the host's own work never takes the card from it.
+    gpu_broker.py and criu_hosts.py change with it (2026-12-16).
     """
-    assert worker_agent.VERSION == "2.6.0"
+    assert worker_agent.VERSION == "2.6.1"
 
 
 #: The sibling modules as released under this agent version. An upgrade at the
@@ -566,7 +570,7 @@ def test_version_bumped_to_2_6_0():
 #: already at that sha), so a sibling changed under an old version never reaches
 #: a host: 77870bf9 changed worker_image_cache.py alone under 2.4.7.
 SIBLINGS_RELEASED_UNDER = {
-    "version": "2.6.0",
+    "version": "2.6.1",
     "sha256": {
         "security.py": "3697cbfa6308cd6b1d1ad7536313ca4441fe569654d6db0a750254d2638e655a",
         "nvml_telemetry.py": "7eaf9302f75bbd9235c3d78bc5d6c885bdc65907f9ee749d711030f91d75cc16",
@@ -575,13 +579,13 @@ SIBLINGS_RELEASED_UNDER = {
         "worker_nvme_cache.py": "4f0bc295ce693b6a0b625e454c87bb2c2a0e4937880ba72c23e21e5288b2c19c",
         "worker_luks_volumes.py": "d717cf4a0386415bcde62ffbb55bacc6be96755ebc7b2da671ac8ad8b766d06b",
         "env_config.py": "98666f091fe24d0f8a87ff6e1a330887abf44bae626de0d15cb377aa02dcdff6",
-        "criu_hosts.py": "6272ec38fc0e82ae2847c1af014bd5c6e293d7f69332119bc1286c80148fcb92",
+        "criu_hosts.py": "7375d8b04101c5de55a63a96ba5bdbf3d50e294d05588aaee3113d10b0e82763",
         "egress_isolation.py": "38d7c5a02c3c3e8da4f53aa5306c6691c276a1410c00ce0bddd34a340e431542",
         "worker_privileged.py": "7ae21c1aa0a02da03120f624b436a792af2bb7ed4e25d36d94154b05bc06687f",
         "hardware_isolation.py": "f6e4b207f4d7b642296c338fc5989d399ebfea22e20756995b0a8269aee5d85d",
         "mining_response.py": "4d4e123e73920fa345f500f17c66597e78def68e6a014db63748f284314e6da7",
         "xcelsior_bench.py": "3638d4f524b9425f8e983f7c6494d3d57c07b6f45b44c9475be7f9c7179ffb92",
-        "gpu_broker.py": "c2b33684f994ad9c0d07a2af972bf65418d9e5d9842826a9a0a49b29ab079475",
+        "gpu_broker.py": "e761e9087999f31fd74831382bbd94d3c06f2bc97629feaaa29bd3c6826b281f",
         "gpu_lease_client.py": "bbe4554b32c13502c10050b5e931ca08a8e6c57745c47c902093e05022536e20",
         "worker-requirements.txt": "f18d48ccac360a3ce396515937ebae4887c1dc6b0f98c5cf808f3a9b8ca62d84",
     },
