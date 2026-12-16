@@ -46,7 +46,6 @@ ACKNOWLEDGED_UNMAPPED = {
     # Loopback: the same address inside every container, in every environment.
     "XCELSIOR_MCP_HEALTH_URL": "loopback readyz probe, identical everywhere",
     "XCELSIOR_LIVE_VLLM_URL": "operator script, never runs in a container",
-    "XCELSIOR_TEST_BASE": "test script, never runs in a container",
     "XCELSIOR_DEMO_EMAIL": "seed script, never runs in a container",
     "XCELSIOR_REVIEWER_EMAIL": "seed script, never runs in a container",
     # The phone bridge is a client: it runs in the connecting agent's sandbox,
