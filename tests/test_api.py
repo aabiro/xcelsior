@@ -1056,22 +1056,6 @@ class TestPricing:
         assert data["currency"] == "CAD"
         assert data["gross_cost_cad"] > 0
 
-    def test_reserved_plans_offer_nothing_to_buy(self):
-        """GET /api/pricing/reserved-plans says Reserved is not on sale."""
-        r = client.get("/api/pricing/reserved-plans")
-        assert r.status_code == 200
-        assert r.json()["on_sale"] is False
-        assert r.json()["terms"] == []
-
-    def test_reserving_a_term_is_refused(self):
-        """POST /api/pricing/reserve refuses with a plain sentence."""
-        r = client.post(
-            "/api/pricing/reserve",
-            json={"gpu_model": "RTX 4090", "commitment_type": "1_month", "quantity": 1},
-        )
-        assert r.status_code == 409
-        assert "not on sale" in r.text
-
 
 class TestBillingEndpoints:
 

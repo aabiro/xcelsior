@@ -207,8 +207,8 @@ Setting or raising the envelope is itself a Tier C action: it goes through the e
 `billing:write`, and requires a payment method already on file — if there isn't one,
 `configure_auto_topup` first returns a Tier B elicitation to `setup-intent`, then resumes.
 
-Additional Tier C tools: `reserve_capacity` (`POST /api/pricing/reserve`), `request_refund`
-(`POST /api/billing/refund`), `initiate_payout` (host-side, Connect).
+Additional Tier C tools: `request_refund` (`POST /api/billing/refund`) and `initiate_payout`
+(host-side, Connect).
 
 **Non-negotiables for Tier C:**
 - Required `idempotency_key` on every tool. The `_meta["xcelsior/idempotency"]` contract field

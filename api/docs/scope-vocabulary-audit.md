@@ -68,7 +68,7 @@ The second is cheap — the predicate already exists and is already tested.
 
 The known one. It guards both customer reservations and internal
 allocate/release. The owner's ruling stands: reservations move to
-`billing:write`, matching `/api/pricing/reserve` which is the canonical handler;
+`billing:write`, the scope every other billing write takes;
 allocate/release move behind an internal guard rather than a user scope, since no
 user should hold them at all.
 

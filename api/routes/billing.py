@@ -53,13 +53,6 @@ _FREE_CREDIT_AMOUNT = 5.0  # CAD
 # $5 minimum contradicted that (owner, 2026-12-09).
 _MIN_TOPUP_CAD = 0.5
 _MAX_TOPUP_CAD = 10000.0
-#: What a customer reads when they ask to buy a Reserved term. Reserved is not
-#: sold until a term can hold its machine and be paid upfront, as the billing
-#: rules set it out.
-RESERVED_NOT_ON_SALE = (
-    "Reserved rentals are not on sale yet. "
-    "Rent on demand instead: you pay the GPU's published rate, by the second."
-)
 try:
     import bitcoin as _btc_mod
 except ImportError:
@@ -1794,18 +1787,6 @@ def api_pricing_models():
 
     models = [{"gpu_model": r[0], "vram_gb": r[1], "base_rate_cad": r[2]} for r in rows]
     return {"ok": True, "models": models}
-
-
-@router.get("/api/pricing/reserved-plans", tags=["Billing"])
-def api_reserved_plans():
-    """Reserved terms on sale: none yet. Every rental is on demand, billed by the second."""
-    return {"ok": True, "on_sale": False, "terms": [], "message": RESERVED_NOT_ON_SALE}
-
-
-@router.post("/api/pricing/reserve", tags=["Billing"])
-def api_reserve_commitment():
-    """Reserved terms are not on sale; this refuses with a plain message and records nothing."""
-    raise HTTPException(409, detail=RESERVED_NOT_ON_SALE)
 
 
 @router.get("/api/analytics/usage", tags=["Billing"])

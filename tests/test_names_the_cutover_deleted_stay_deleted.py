@@ -175,6 +175,11 @@ DELETED: dict[str, tuple[str, ...]] = {
         "XCELSIOR_CHECKPOINT_DIR",
         "cold_restart",
     ),
+    "reserved stubs": (
+        "api_reserve_commitment",
+        "api_reserved_plans",
+        "RESERVED_NOT_ON_SALE",
+    ),
 }
 
 

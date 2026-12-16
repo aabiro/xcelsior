@@ -683,10 +683,6 @@
     "class": "covered",
     "notes": "MCP server calls this path"
   },
-  "GET /api/pricing/reserved-plans": {
-    "class": "redundant",
-    "notes": "Reserved rentals are not on sale: the route says so and lists no terms, so a tool would have nothing to show."
-  },
   "GET /api/privacy/config/{org_id}": {
     "class": "internal",
     "notes": "retention configuration and reporting — the policy, its current state, and the expiry sweep. Operator and compliance surface"
@@ -2034,10 +2030,6 @@
   "POST /api/pricing/estimate": {
     "class": "covered",
     "notes": "MCP server calls this path"
-  },
-  "POST /api/pricing/reserve": {
-    "class": "redundant",
-    "notes": "Refuses with 409: Reserved rentals are not on sale. A tool would have nothing to buy."
   },
   "POST /api/privacy/config": {
     "class": "internal",

@@ -2,7 +2,7 @@
 
 _Regenerated 2026-12-16 by `scripts/regenerate_untested_endpoints.py`: a route/CLI command counts as covered when **either** its path (prefix before `{…}`) **or** its handler function name appears anywhere under `tests/`._ CLI commands require a `test_cmd_*` smoke test in `tests/test_cli*.py`._
 
-**8 of 649 routes (1%)** and **0 of 45 CLI commands** (0%) have no test signal.
+**8 of 647 routes (1%)** and **0 of 45 CLI commands** (0%) have no test signal.
 
 Workflow per item: write a `TestClient` (or CLI) test → if it works, tick the box; if it 500s/throws, fix-or-delete then tick. Caveat: a few may be exercised transitively; confirm with the test.
 
@@ -238,8 +238,6 @@ Workflow per item: write a `TestClient` (or CLI) test → if it works, tick the 
 - [x] `GET /api/pricing/models` — `api_pricing_models`  ✓ test_billing_endpoints_coverage.py
 - [x] `GET /api/pricing/rates` — `api_pricing_rates`  ✓ test_billing_endpoints_coverage.py
 - [x] `GET /api/pricing/reference` — `api_reference_pricing`
-- [x] `POST /api/pricing/reserve` — `api_reserve_commitment`
-- [x] `GET /api/pricing/reserved-plans` — `api_reserved_plans`
 - [x] `GET /api/receipt-pages` — `api_receipt_pages`
 - [x] `GET /api/receipt-pages/{slug}` — `api_receipt_page`
 - [x] `POST /api/v2/billing/auto-topup` — `api_billing_configure_topup`  ✓ test_billing_endpoints_coverage.py

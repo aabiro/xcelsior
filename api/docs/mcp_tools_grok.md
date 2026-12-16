@@ -45,7 +45,6 @@ Counts vs original budget (customer-facing + meta only; provider is separate):
 | `open_billing_portal` | customer | portal-session | manage cards | write | `billing:read` | no | **URL** | |
 | `configure_auto_topup` | customer | `POST/GET /api/v2/billing/auto-topup` | pre-authorize envelope | write | `billing:write` | **yes** (raise only) | none (or URL if no PM) | Tier C core |
 | `request_refund` | customer | refund endpoint | post-job | write | `billing:write` | yes | none | |
-| `reserve_capacity` | customer | `POST /api/pricing/reserve` | long-run | write | `billing:write` + instances | yes | none | |
 
 **Storage & volumes (zero → closed)**
 

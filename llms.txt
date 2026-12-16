@@ -216,7 +216,6 @@ disabled.
 - `POST /api/pricing/estimate` — Estimate a job's cost before launching
 - `GET /api/pricing/reference` — Live rate table
 - `GET /api/pricing/launch-rate?gpu_model=` — The one published rate for a GPU model, its Stripe Price (`stripe_price_id`), and the machines that can be rented whole (`whole_machines`)
-- Reserved rentals are not on sale yet: `POST /api/pricing/reserve` answers `409`.
 
 ### Artifacts
 - `POST /api/artifacts/upload` — Get presigned upload URL (B2/R2/local)

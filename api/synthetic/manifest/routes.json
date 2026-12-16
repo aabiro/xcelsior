@@ -786,12 +786,6 @@
    "params": false
   },
   {
-   "path": "/api/pricing/reserved-plans",
-   "kind": "public",
-   "module": "billing",
-   "params": false
-  },
-  {
    "path": "/api/privacy/config/{org_id}",
    "kind": "user",
    "module": "privacy",

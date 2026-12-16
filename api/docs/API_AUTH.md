@@ -24,16 +24,22 @@ Some marketplace/SLA/compute-score routes are intentionally unauthenticated read
 
 - `GET /v1/inference/{job_id}` — requires auth + inference job ownership (was open poll).
 
-## Billing + host inventory guards
+## Routes that act on a named account
 
-| Route | Guard |
-|-------|-------|
-| `GET /hosts/ca` | `_require_auth` + `hosts:read` |
+A route that takes a `customer_id`, `provider_id` or `host_id` from the request
+acts on that account, so it must check the caller may: `_require_customer_access`
+for a customer's wallet, usage and invoices, `_require_provider_access` for a
+provider's balance, payouts and payout accounts, and host ownership (or the
+worker key) for host records and host writes.
 
-CI tracks these in `GUARDED_ROUTE_HANDLERS` (`python scripts/audit_route_auth.py --guarded --strict`).
+`GUARDED_ROUTE_HANDLERS` in `scripts/audit_route_auth.py` lists these handlers.
+CI runs `python scripts/audit_route_auth.py --guarded --strict`, which fails
+when a listed handler stops calling a guard, when an entry names a handler that
+no longer exists, or when the list is empty. Add a handler to the list when it
+takes an account id from the request.
 
 ### Intentional public reads (no session)
 
-- `GET /api/v2/gpu/available`, `GET /api/pricing/reserved-plans`, `GET /api/pricing/estimate`
+- `GET /api/v2/gpu/available`, `GET /api/pricing/reference`, `POST /api/pricing/estimate`
 - `GET /api/sla/targets` (tier definitions only)
 - OAuth/login/register under `/api/auth/`
