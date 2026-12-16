@@ -121,6 +121,164 @@ class Principal:
     scopes: tuple[str, ...] = ()
 
 
+LAUNCH_ACTIONS = frozenset({"create_instance", "create_image_sweep", "run_pipeline"})
+MIN_LAUNCH_PASSPHRASE = 8
+MAX_LAUNCH_PASSPHRASE = 128
+
+
+def _lock_launch_setting(conn, tenant_id: str) -> None:
+    # Absence of a verifier is meaningful too. Serialize enrollment with a
+    # concurrent approval or wallet hold even when there is no row to lock.
+    from control_plane.db import stable_advisory_key
+
+    conn.execute(
+        "SELECT pg_advisory_xact_lock(%s)",
+        (stable_advisory_key("launch-passphrase", tenant_id),),
+    )
+
+
+def launch_generation(conn, tenant_id: str, *, lock: bool = False) -> str | None:
+    if lock:
+        _lock_launch_setting(conn, tenant_id)
+    row = conn.execute(
+        "SELECT generation FROM launch_passphrases WHERE tenant_id = %s", (tenant_id,)
+    ).fetchone()
+    return str(row[0]) if row else None
+
+
+def _locked_launch_setting(conn, tenant_id: str):
+    if not tenant_id:
+        raise LaunchPlanError("workspace_required", "Choose a billing workspace.", status=403)
+    _lock_launch_setting(conn, tenant_id)
+    return conn.execute(
+        """SELECT verifier, generation, attempts,
+                  window_start <= clock_timestamp() - interval '15 minutes'
+           FROM launch_passphrases WHERE tenant_id = %s FOR UPDATE""",
+        (tenant_id,),
+    ).fetchone()
+
+
+def _matches_launch_passphrase(conn, tenant_id: str, row, current: str) -> bool:
+    """Commit the failure counter even when the caller will refuse the request."""
+    from cryptography.exceptions import InvalidKey
+    from cryptography.hazmat.primitives.kdf.argon2 import Argon2id
+
+    verifier, _, attempts, expired = row
+    if attempts >= 5 and not expired:
+        raise LaunchPlanError("launch_passphrase_limited", "Try again in 15 minutes.", status=429)
+    try:
+        Argon2id.verify_phc_encoded(current.encode(), verifier)
+    except InvalidKey:
+        restart = expired or not attempts
+        conn.execute(
+            """UPDATE launch_passphrases
+               SET attempts = CASE WHEN %s THEN 1 ELSE attempts + 1 END,
+                   window_start = CASE WHEN %s THEN clock_timestamp() ELSE window_start END
+               WHERE tenant_id = %s""",
+            (restart, restart, tenant_id),
+        )
+        return False
+    if attempts:
+        conn.execute(
+            "UPDATE launch_passphrases SET attempts = 0 WHERE tenant_id = %s", (tenant_id,)
+        )
+    return True
+
+
+def _incorrect_launch_passphrase() -> LaunchPlanError:
+    return LaunchPlanError(
+        "launch_passphrase_invalid", "Check the launch passphrase and try again.", status=403
+    )
+
+
+def verify_launch_passphrase(tenant_id: str, plan_id: str, current: str) -> str:
+    """Check the existing credential for this plan. Only retry counters may change."""
+    with control_plane_transaction() as conn:
+        row = _locked_launch_setting(conn, tenant_id)
+        if row is None:
+            raise PlanConflict("launch_setting_changed", "Refresh the launch protection setting.")
+        plan = plans_repo.get_plan(conn, plan_id)
+        if plan is None or str(plan["tenant_id"]) != tenant_id:
+            raise PlanNotFound()
+        if _matches_launch_passphrase(conn, tenant_id, row, current):
+            return _launch_proof(plan, str(row[1]))
+    raise _incorrect_launch_passphrase()
+
+
+def update_launch_passphrase(tenant_id: str, current: str, *, replacement: str | None) -> bool:
+    """Dashboard settings only. Set, rotate or explicitly disable protection."""
+    import uuid
+
+    from cryptography.hazmat.primitives.kdf.argon2 import Argon2id
+
+    if replacement is not None and not (
+        MIN_LAUNCH_PASSPHRASE <= len(replacement) <= MAX_LAUNCH_PASSPHRASE and replacement.strip()
+    ):
+        raise LaunchPlanError(
+            "invalid_launch_passphrase",
+            f"Use {MIN_LAUNCH_PASSPHRASE} to {MAX_LAUNCH_PASSPHRASE} characters.",
+            status=422,
+        )
+    with control_plane_transaction() as conn:
+        row = _locked_launch_setting(conn, tenant_id)
+        if row is None and (replacement is None or current):
+            raise PlanConflict("launch_setting_changed", "Refresh the launch protection setting.")
+        if row is None or _matches_launch_passphrase(conn, tenant_id, row, current):
+            if replacement is None:
+                conn.execute("DELETE FROM launch_passphrases WHERE tenant_id = %s", (tenant_id,))
+                return False
+            verifier = Argon2id(
+                salt=os.urandom(16), length=32, iterations=3, lanes=1, memory_cost=19456
+            ).derive_phc_encoded(replacement.encode())
+            conn.execute(
+                """INSERT INTO launch_passphrases (tenant_id, verifier, generation)
+                   VALUES (%s, %s, %s)
+                   ON CONFLICT (tenant_id) DO UPDATE SET verifier = EXCLUDED.verifier,
+                       generation = EXCLUDED.generation, attempts = 0, window_start = clock_timestamp()""",
+                (tenant_id, verifier, str(uuid.uuid4())),
+            )
+            return True
+    raise _incorrect_launch_passphrase()
+
+
+def _launch_proof(plan: dict[str, Any], generation: str) -> str:
+    # Bound to the approved quote, workspace, settings generation and plan.
+    binding = (
+        str(plan["tenant_id"]),
+        str(plan["plan_id"]),
+        str(plan["canonical_args_hash"]),
+        str(plan["quote_id"]),
+        str(plan["estimate_micros"]),
+        generation,
+    )
+    return "launch-passphrase:" + hashlib.sha256("\0".join(binding).encode()).hexdigest()
+
+
+def require_launch_proof(conn, plan: dict[str, Any]) -> None:
+    """Run before the wallet hold or a batch claim, never on a completed replay."""
+    generation = launch_generation(conn, str(plan["tenant_id"]), lock=True)
+    if generation and (
+        plan.get("approval_method") != "human"
+        or plan.get("approval_session_id") != _launch_proof(plan, generation)
+    ):
+        raise PlanConflict(
+            "launch_protection_changed",
+            "Prepare a new launch plan and unlock it with the current passphrase.",
+        )
+
+
+def protected_decision(
+    decision: spend_policy.PolicyDecision, protected: bool
+) -> spend_policy.PolicyDecision:
+    if not protected:
+        return decision
+    return spend_policy.PolicyDecision(
+        allowed=decision.allowed,
+        approval_mode="human",
+        reasons=[*decision.reasons, "the workspace requires a launch passphrase"],
+    )
+
+
 def simulate_placement(spec: dict[str, Any]) -> dict[str, Any]:
     """Feasibility of placing this spec *right now* — read-only (§14.1 step 6).
 
@@ -321,6 +479,9 @@ def quote(
         policy = plans_repo.load_client_policy(
             conn, client_id=principal.client_id, tenant_id=principal.tenant_id
         )
+        protected = action_type in LAUNCH_ACTIONS and bool(
+            launch_generation(conn, principal.tenant_id)
+        )
     decision = decide_approval(
         policy,
         priced.spec,
@@ -328,8 +489,10 @@ def quote(
         client_id=principal.client_id,
         tenant_id=principal.tenant_id,
     )
+    decision = protected_decision(decision, protected)
     return {
         "ok": True,
+        "passphrase_required": protected,
         "plan_id": None,
         "persisted": False,
         "action_type": action_type,
@@ -388,6 +551,10 @@ def preview(
             client_id=principal.client_id,
             tenant_id=principal.tenant_id,
         )
+        protected = action_type in LAUNCH_ACTIONS and bool(
+            launch_generation(conn, principal.tenant_id, lock=True)
+        )
+        decision = protected_decision(decision, protected)
         plan = plans_repo.create_quoted_plan(
             conn,
             action_type=action_type,
@@ -409,11 +576,12 @@ def preview(
             trace_id=trace_id,
         )
 
-    approval_notice.ask_owner(plan)
+    approval_notice.ask_owner({**plan, "passphrase_required": protected})
     plan_id = str(plan["plan_id"])
     return {
         "ok": True,
         "plan_id": plan_id,
+        "passphrase_required": protected,
         "status": plan["status"],
         "action_type": action_type,
         "approval_mode": decision.approval_mode,
@@ -470,6 +638,8 @@ def get_owned_plan(
         if plan is None or str(plan["tenant_id"]) != principal.tenant_id:
             raise PlanNotFound()
         view = _plan_view(plan)
+        if plan["action_type"] in LAUNCH_ACTIONS:
+            view["passphrase_required"] = bool(launch_generation(conn, principal.tenant_id))
         view.update(
             {
                 "action_type": plan.get("action_type"),
@@ -534,6 +704,7 @@ def approve(
     principal: Principal,
     is_human: bool = False,
     expected_version: int | None = None,
+    verified_launch: str | None = None,
 ) -> dict[str, Any]:
     """§14.2 approval. Server-bound; ``confirm:true`` never reaches here.
 
@@ -563,7 +734,9 @@ def approve(
             plans_repo.mark_expired(conn, plan_id)
             deferred_expired = True
         else:
-            updated = _approve_locked(conn, plan, principal, is_human=is_human)
+            updated = _approve_locked(
+                conn, plan, principal, is_human=is_human, verified_launch=verified_launch
+            )
 
     if deferred_expired:
         raise PlanConflict("plan_expired", "the quote has expired; re-preview")
@@ -572,7 +745,12 @@ def approve(
 
 
 def _approve_locked(
-    conn, plan: dict[str, Any], principal: Principal, *, is_human: bool
+    conn,
+    plan: dict[str, Any],
+    principal: Principal,
+    *,
+    is_human: bool,
+    verified_launch: str | None = None,
 ) -> dict[str, Any]:
     """Apply the approval transition on an already-locked, non-expired plan.
 
@@ -582,6 +760,22 @@ def _approve_locked(
     the raise triggers is correct.
     """
     approval_mode = str(plan["approval_mode"])
+    if plan["action_type"] in LAUNCH_ACTIONS:
+        generation = launch_generation(conn, principal.tenant_id, lock=True)
+        if generation or verified_launch:
+            if not is_human or not generation or _launch_proof(plan, generation) != verified_launch:
+                raise LaunchPlanError(
+                    "launch_passphrase_required",
+                    "Enter the launch passphrase on the Xcelsior approval page.",
+                    status=403,
+                )
+            return plans_repo.mark_approved(
+                conn,
+                str(plan["plan_id"]),
+                approved_by=principal.principal_id,
+                approval_method="human",
+                approval_session_id=verified_launch,
+            )
     plan_id = str(plan["plan_id"])
     if approval_mode == "standing_policy":
         policy = plans_repo.load_client_policy(
@@ -793,6 +987,7 @@ def execute(plan_id: str, *, principal: Principal) -> dict[str, Any]:
             plans_repo.mark_expired(conn, plan_id)
             deferred_expired = True
         else:
+            require_launch_proof(conn, plan)
             spec = dict(plan["canonical_args"])
             # Integrity: the spec must still hash to what was quoted (§14.3).
             if _spec_hash(spec) != str(plan["canonical_args_hash"]):

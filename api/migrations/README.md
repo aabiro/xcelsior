@@ -98,7 +98,13 @@ since spent on other content. The companion anticipated this and instructs
 the implementer to inspect the real head and renumber (§14, §22.10). This
 table is that renumbering, recorded once so no future work guesses.
 
-**Repository head: `208_a_host_sets_no_price.py`.**
+**Repository head: `209_launch_passphrases.py`.**
+
+209 adds the optional launch passphrase verifier and an attempt counter per
+billing workspace. No existing account is enrolled. Apply before serving the
+new launch paths, then drain older approval and execution processes before
+enabling the setting. Rollback to code without enforcement would remove the
+protection. The downgrade refuses to drop enrolled workspaces.
 
 208 removes the last numbers a host could set as a price. Xcelsior publishes one
 rate per GPU model, the same on any host, and serverless GPU time now bills it

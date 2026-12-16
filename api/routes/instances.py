@@ -4431,7 +4431,12 @@ def api_create_image_sweep(body: _SweepIn, request: Request):
 
     from control_plane.image_sweeps import SweepRefused, assert_sweepable
     from control_plane.launch import action_plans as plans_repo, spend_policy
-    from control_plane.launch.service import DEFAULT_TOLERANCE_BPS, plan_ttl_sec
+    from control_plane.launch.service import (
+        DEFAULT_TOLERANCE_BPS,
+        launch_generation,
+        plan_ttl_sec,
+        protected_decision,
+    )
 
     user = _require_auth(request)
     _require_scope(user, "instances:write")
@@ -4523,6 +4528,8 @@ def api_create_image_sweep(body: _SweepIn, request: Request):
             conn, client_id=principal.client_id, tenant_id=principal.tenant_id
         )
         decision = spend_policy.evaluate(canonical, estimate_micros=estimate_micros, policy=policy)
+        protected = bool(launch_generation(conn, principal.tenant_id, lock=True))
+        decision = protected_decision(decision, protected)
         plan = plans_repo.create_quoted_plan(
             conn,
             action_type="create_image_sweep",
@@ -4551,13 +4558,14 @@ def api_create_image_sweep(body: _SweepIn, request: Request):
     from control_plane.launch.approval_notice import ask_owner
     from control_plane.launch.plan_summary import plan_spend_cap
 
-    ask_owner(plan)
+    ask_owner({**plan, "passphrase_required": protected})
     plan_id = str(plan["plan_id"])
     return {
         "ok": True,
         "preview": True,
         "plan_id": plan_id,
         "members": body.count,
+        "passphrase_required": protected,
         "estimate_cad": round(estimate_micros / 1_000_000, 2),
         "estimate_micros": estimate_micros,
         # Each member's limit, its rate and runway, and the most all of them can
@@ -4606,7 +4614,7 @@ def api_execute_image_sweep_plan(plan_id: str, request: Request):
         open_sweep,
     )
     from control_plane.launch import action_plans as plans_repo
-    from control_plane.launch.service import PlanConflict, PlanNotFound
+    from control_plane.launch.service import PlanConflict, PlanNotFound, require_launch_proof
 
     user = _require_auth(request)
     _require_scope(user, "instances:write")
@@ -4636,6 +4644,7 @@ def api_execute_image_sweep_plan(plan_id: str, request: Request):
             raise PlanConflict("already_executing", "this sweep plan is already running")
         if plan["status"] != "approved":
             raise PlanConflict("approval_required", "approve the sweep plan before execution")
+        require_launch_proof(conn, plan)
         canonical = dict(plan["canonical_args"])
         digest = hashlib.sha256(
             json.dumps(canonical, sort_keys=True, separators=(",", ":"), default=str).encode()

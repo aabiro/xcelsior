@@ -129,6 +129,8 @@ _AUTH_CALLS = (
     # Account deletion, export, password and MFA changes: a person at a
     # first-party session. No credential is 401; a machine credential is 403.
     "_require_person_present",
+    "_protection_owner",
+    "_verify_plan_secret",
     # Worker routes: a customer credential cannot act as a host, and a host
     # credential can write only a job it is running.
     "_reject_unbound_customer",

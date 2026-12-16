@@ -160,6 +160,7 @@ function clock(iso) {
 }
 
 const STATES = {
+  paused: ["off", "Paused", "Nothing started. Resume this plan on Xcelsior when you are ready."],
   waiting: ["wait", "Waiting for you", "Approve or decline on the page. This card tells your assistant the moment you do."],
   approved: ["ok", "Approved", "Approved. Your assistant is starting it now."],
   executing: ["ok", "Starting", "Your assistant is starting it."],
@@ -176,7 +177,10 @@ function setState(name, detail) {
   const [tone, pill, line] = STATES[name] || STATES.waiting;
   $("pill").className = "pill " + tone;
   $("pill").textContent = pill;
-  $("status").textContent = detail || line;
+  const resume = plan && plan.locked && ["unreachable", "stale", "told_failed"].includes(name)
+    ? "Check this plan in Xcelsior. Your assistant can read its status when you resume."
+    : line;
+  $("status").textContent = detail || resume;
   $("open").hidden = name !== "waiting";
   resize();
 }
@@ -195,12 +199,21 @@ function showPlan(data) {
   // The host can hand over the same result twice; the watch already running
   // keeps going rather than restarting.
   if (plan && plan.id === String(data.plan_id)) return;
-  plan = { id: String(data.plan_id), url: String(data.approval_url), expiresAt: Date.parse(data.expires_at) || null };
-  if (data.approval_required === false) { setState("approved", "No approval needed: your assistant is starting it."); return; }
+  const locked = data.passphrase_required === true;
+  plan = { id: String(data.plan_id), url: String(data.approval_url), expiresAt: Date.parse(data.expires_at) || null, locked };
+  if (data.launch_paused === true) { setState("paused"); return; }
+  if (data.approval_required === false) {
+    setState("approved", locked ? "Launch unlocked." : "No approval needed: your assistant is starting it.");
+    return;
+  }
   // ChatGPT asks in its own sign-in window and carries on from there, so the
   // card neither offers the page nor tells the chat (approval-step-up.ts).
-  if (data.approval_in_sign_in === true) { setState("signin"); return; }
-  setState("waiting");
+  if (data.approval_in_sign_in === true) {
+    setState("signin", locked ? "Enter your saved launch passphrase in the Xcelsior window." : undefined);
+    return;
+  }
+  $("open").textContent = locked ? "Unlock on Xcelsior" : "Open the approval page";
+  setState("waiting", locked ? "Use your saved launch passphrase only on Xcelsior. Your assistant will see the result." : undefined);
   watch();
 }
 

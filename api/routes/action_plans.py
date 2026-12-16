@@ -17,7 +17,8 @@ from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, SecretStr
+from pydantic.json_schema import SkipJsonSchema
 
 from control_plane.launch.plan_summary import (
     DEFAULT_LIST_LIMIT,
@@ -26,13 +27,19 @@ from control_plane.launch.plan_summary import (
     list_owned_plans,
 )
 from control_plane.launch.service import (
+    MAX_LAUNCH_PASSPHRASE,
+    MIN_LAUNCH_PASSPHRASE,
     LaunchPlanError,
     Principal,
     approve,
     execute,
     get_owned_plan,
+    launch_generation,
     preview,
+    require_launch_proof,
     revoke,
+    update_launch_passphrase,
+    verify_launch_passphrase,
 )
 from routes._deps import (
     _canonical_owner_id,
@@ -391,7 +398,76 @@ def api_get_launch_plan(
     return result
 
 
+def _protection_owner(request: Request) -> str:
+    from routes._deps import _require_person_present, _require_team_billing_write
+
+    user = _require_person_present(request)
+    tenant_id = _effective_billing_customer_id(user)
+    _require_team_billing_write(user, tenant_id)
+    if not tenant_id:
+        raise HTTPException(403, "Choose a billing workspace.")
+    return tenant_id
+
+
+def _protection_view(enabled: bool) -> dict:
+    return {
+        "enabled": enabled,
+        "min_length": MIN_LAUNCH_PASSPHRASE,
+        "max_length": MAX_LAUNCH_PASSPHRASE,
+    }
+
+
+@router.get("/api/v1/launch-protection", include_in_schema=False)
+def api_launch_protection(request: Request, response: Response):
+    """Account settings are visible only in a first-party billing session."""
+    from control_plane.db import control_plane_transaction
+
+    tenant_id = _protection_owner(request)
+    response.headers["Cache-Control"] = "private, no-store"
+    with control_plane_transaction() as conn:
+        return _protection_view(bool(launch_generation(conn, tenant_id)))
+
+
+class LaunchProtectionIn(BaseModel):
+    enabled: bool
+    current_passphrase: SecretStr | None = Field(default=None, repr=False, exclude=True)
+    new_passphrase: SecretStr | None = Field(default=None, repr=False, exclude=True)
+
+
+@router.put("/api/v1/launch-protection", include_in_schema=False)
+def api_update_launch_protection(request: Request, body: LaunchProtectionIn, response: Response):
+    """The old passphrase is required to rotate or switch protection off."""
+    from routes._deps import _check_auth_rate_limit
+
+    tenant_id = _protection_owner(request)
+    _check_auth_rate_limit(request)
+    current = body.current_passphrase.get_secret_value() if body.current_passphrase else ""
+    replacement = body.new_passphrase.get_secret_value() if body.new_passphrase else None
+    if (body.enabled != (replacement is not None)) or len(current) > MAX_LAUNCH_PASSPHRASE:
+        raise HTTPException(422, "Check the passphrase fields.")
+    enabled = update_launch_passphrase(tenant_id, current, replacement=replacement)
+    response.headers["Cache-Control"] = "private, no-store"
+    return _protection_view(enabled)
+
+
+def _verify_plan_secret(user: dict, principal: Principal, plan: dict, secret: str) -> str | None:
+    from routes._deps import _person_is_present
+
+    if not plan.get("passphrase_required") or plan["status"] not in _WAITING:
+        return None
+    if not _person_is_present(user):
+        raise HTTPException(403, "Open this plan in a signed-in Xcelsior session.")
+    _require_team_instance_write(user)
+    if not secret or len(secret) > MAX_LAUNCH_PASSPHRASE:
+        raise HTTPException(403, "Enter the launch passphrase on Xcelsior.")
+    return verify_launch_passphrase(principal.tenant_id, str(plan["plan_id"]), secret)
+
+
 class LaunchPlanApproveIn(BaseModel):
+    # Browser only. Keep it out of generated SDKs, tool inputs and serialization.
+    launch_passphrase: SkipJsonSchema[SecretStr | None] = Field(
+        default=None, repr=False, exclude=True
+    )
     # `confirm` is intent only and never constitutes approval (§14.2); it is
     # accepted for client symmetry and deliberately ignored here.
     confirm: bool = False
@@ -403,7 +479,7 @@ class LaunchPlanApproveIn(BaseModel):
 def api_approve_launch_plan(
     plan_id: str, request: Request, body: LaunchPlanApproveIn | None = None
 ):
-    """§14.2 approval. Standing policy self-approves inside limits; else a human."""
+    """§14.2 approval. A protected launch requires the saved passphrase even within a standing limit."""
     user, principal = _resolve_principal(request)
     plan_view = get_owned_plan(plan_id, principal=principal)["plan"]
     required_scopes = list(plan_view.get("required_scopes") or ["instances:write"])
@@ -416,6 +492,12 @@ def api_approve_launch_plan(
         principal=principal,
         is_human=_is_human(user),
         expected_version=body.expected_version if body else None,
+        verified_launch=_verify_plan_secret(
+            user,
+            principal,
+            plan_view,
+            body.launch_passphrase.get_secret_value() if body and body.launch_passphrase else "",
+        ),
     )
     # Same plan shape as the GET. The approval screen renders this response,
     # and the short shape had no canonical_spec, so approval ended on the
@@ -552,7 +634,7 @@ def launch_plan_awaiting_person(request: Request, client_id: str) -> dict | None
 
 
 def decide_launch_plan_in_person(
-    request: Request, plan_id: str, client_id: str, *, approved: bool
+    request: Request, plan_id: str, client_id: str, *, approved: bool, launch_passphrase: str = ""
 ) -> dict:
     """Approve or decline a plan for the person at this request. Never raises.
 
@@ -567,7 +649,12 @@ def decide_launch_plan_in_person(
         plan = get_owned_plan(plan_id, principal=principal)["plan"]
         _require_scope(user, *list(plan.get("required_scopes") or ["instances:write"]))
         if approved:
-            result = approve(plan_id, principal=principal, is_human=_is_human(user))
+            result = approve(
+                plan_id,
+                principal=principal,
+                is_human=_is_human(user),
+                verified_launch=_verify_plan_secret(user, principal, plan, launch_passphrase),
+            )
         else:
             result = revoke(
                 plan_id, principal=principal, reason="declined in the chat app's sign-in window"
@@ -701,6 +788,7 @@ def api_create_pipeline(body: PipelineIn, request: Request):
     canonical_hash = hashlib.sha256(canonical_json.encode()).hexdigest()
 
     with control_plane_transaction() as conn:
+        protected = bool(launch_generation(conn, principal.tenant_id, lock=True))
         plan = plans_repo.create_quoted_plan(
             conn,
             action_type="run_pipeline",
@@ -723,13 +811,14 @@ def api_create_pipeline(body: PipelineIn, request: Request):
 
     from control_plane.launch.approval_notice import ask_owner
 
-    ask_owner(plan)
+    ask_owner({**plan, "passphrase_required": protected})
     plan_id = str(plan["plan_id"])
     return {
         "ok": True,
         "preview": True,
         "plan_id": plan_id,
         "approval_state": plan["status"],
+        "passphrase_required": protected,
         "stages": [
             {
                 "index": i,
@@ -874,6 +963,7 @@ def api_execute_pipeline(plan_id: str, request: Request):
                 f"the pipeline is {plan['status']}; approve it before running",
             )
         else:
+            require_launch_proof(conn, plan)
             canonical = dict(plan["canonical_args"])
             digest = hashlib.sha256(
                 _json.dumps(canonical, sort_keys=True, separators=(",", ":"), default=str).encode()

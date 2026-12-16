@@ -134,6 +134,29 @@ export interface LaunchPlanSpendCap {
   total_max_spend_micros?: number;
 }
 
+export interface LaunchProtection {
+  enabled: boolean;
+  min_length: number;
+  max_length: number;
+}
+
+export function fetchLaunchProtection(): Promise<LaunchProtection> {
+  return apiFetch("/api/v1/launch-protection", { cache: "no-store" });
+}
+
+export function saveLaunchProtection(
+  enabled: boolean, current: string, replacement: string,
+): Promise<LaunchProtection> {
+  return apiFetch("/api/v1/launch-protection", {
+    method: "PUT",
+    body: JSON.stringify({
+      enabled,
+      ...(current ? { current_passphrase: current } : {}),
+      ...(enabled ? { new_passphrase: replacement } : {}),
+    }),
+  });
+}
+
 export interface LaunchPlanApprovalView {
   ok: boolean;
   plan: {
@@ -142,6 +165,7 @@ export interface LaunchPlanApprovalView {
     action_type: string;
     approval_mode: string;
     approval_method?: string | null;
+    passphrase_required?: boolean;
     estimate_micros: number;
     expires_at: string;
     version: number;
@@ -256,6 +280,7 @@ export function fetchPipeline(planId: string): Promise<PipelineView> {
 export function approveLaunchPlan(
   planId: string,
   expectedVersion: number,
+  passphrase?: string,
 ): Promise<LaunchPlanApprovalView> {
   return apiFetch(`/api/v1/launch-plans/${encodeURIComponent(planId)}/approve`, {
     method: "POST",
@@ -263,6 +288,7 @@ export function approveLaunchPlan(
     body: JSON.stringify({
       expected_version: expectedVersion,
       confirmation: "approve",
+      ...(passphrase ? { launch_passphrase: passphrase } : {}),
     }),
   });
 }

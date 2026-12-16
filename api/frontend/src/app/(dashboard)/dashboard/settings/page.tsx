@@ -842,6 +842,9 @@ export default function SettingsPage() {
           )}
           {activeTab === "mcp" && (
             <>
+              <div className="mb-6">
+                <LaunchProtectionCard />
+              </div>
               <McpAgentSetup
                 oauthClients={oauthClients}
                 onOAuthClientsChange={setOauthClients}
@@ -1160,9 +1163,114 @@ function ProfileTab({
 }
 
 // ═════════════════════���══════════════════════════════════════════════
-// ── Security Tab ────────────────────────────────────────────────────
+// ── AI agent launch protection ────────────────────────────────────
 // ════════════════════════════════════════════════════════��═══════════
 
+function LaunchProtectionCard() {
+  const { t } = useLocale();
+  const [policy, setPolicy] = useState<api.LaunchProtection | null>(null);
+  const [mode, setMode] = useState<"set" | "disable" | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [saved, setSaved] = useState(false);
+
+  useEffect(() => {
+    let current = true;
+    api.fetchLaunchProtection().then((value) => {
+      if (current) setPolicy(value);
+    }).catch(() => {
+      if (current) setError("dash.launch_protection.unavailable");
+    });
+    return () => { current = false; };
+  }, []);
+
+  function edit(next: typeof mode) {
+    setMode(next);
+    setSaved(false);
+    setError("");
+  }
+
+  async function submit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy || !mode || !policy) return;
+    const form = new FormData(event.currentTarget);
+    const replacement = String(form.get("replacement") || "");
+    if (mode === "set" && replacement !== form.get("repeat")) {
+      setError("dash.launch_protection.mismatch");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      const updated = await api.saveLaunchProtection(mode === "set", String(form.get("current") || ""), replacement);
+      setPolicy(updated);
+      setMode(null);
+      setSaved(true);
+    } catch (cause) {
+      setError(cause instanceof api.ApiError && cause.status === 429
+        ? "dash.launch_protection.limited" : "dash.launch_protection.failed");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <SettingsSection id="launch-protection" icon={ShieldCheck} accent="violet"
+      title={t("dash.launch_protection.title")} description={t("dash.launch_protection.summary")}
+      badge={policy && <span className={policy.enabled ? "text-emerald-400" : "text-text-muted"}>
+        {t(policy.enabled ? "dash.launch_protection.enabled" : "dash.launch_protection.off")}
+      </span>}>
+      {!policy && !error && <p role="status">{t("dash.launch_protection.loading")}</p>}
+      {policy && !mode && (
+        <div className="flex flex-wrap gap-3">
+          <Button type="button" onClick={() => edit("set")} variant={policy.enabled ? "outline" : "default"}>
+            {t(policy.enabled ? "dash.launch_protection.rotate" : "dash.launch_protection.enable")}
+          </Button>
+          {policy.enabled && <Button type="button" variant="outline" onClick={() => edit("disable")}>
+            {t("dash.launch_protection.disable")}
+          </Button>}
+        </div>
+      )}
+      {policy && mode && (
+        <form onSubmit={submit} className="ph-no-capture max-w-lg space-y-4" data-ph-no-capture>
+          {policy.enabled && <div className="space-y-2">
+            <Label htmlFor="launch-current">{t("dash.launch_protection.current")}</Label>
+            <Input id="launch-current" type="password" name="current" autoComplete="off"
+              required maxLength={policy.max_length} disabled={busy} />
+          </div>}
+          {mode === "set" ? <>
+            <p className="text-sm text-text-muted">{t("dash.launch_protection.rules", {
+              min: policy.min_length, max: policy.max_length,
+            })}</p>
+            {(["replacement", "repeat"] as const).map((field) => (
+              <div key={field} className="space-y-2">
+                <Label htmlFor={`launch-${field}`}>{t(field === "replacement"
+                  ? "dash.launch_protection.replacement" : "dash.launch_protection.repeat")}</Label>
+                <Input id={`launch-${field}`} name={field} type="password" autoComplete="new-password"
+                  required minLength={policy.min_length} maxLength={policy.max_length} disabled={busy} />
+              </div>
+            ))}
+          </> : <p className="text-sm text-amber-400">{t("dash.launch_protection.disabling")}</p>}
+          <div className="flex flex-wrap gap-3">
+            <Button type="submit" disabled={busy}>
+              {busy && <Loader2 className="h-4 w-4 animate-spin" />}
+              {t(mode === "disable" ? "dash.launch_protection.disable" : "dash.settings.save")}
+            </Button>
+            <Button type="button" variant="outline" disabled={busy} onClick={() => edit(null)}>
+              {t("dash.settings.cancel")}
+            </Button>
+          </div>
+        </form>
+      )}
+      {saved && policy && <p role="status" className="mt-3 text-sm">
+        {t(policy.enabled ? "dash.launch_protection.active" : "dash.launch_protection.inactive")}
+      </p>}
+      {error && <p role="alert" className="mt-3 text-sm text-red-300">{t(error)}</p>}
+    </SettingsSection>
+  );
+}
+
+// ── Security Tab ────────────────────────────────────────────────────
 function SecurityTab({
   t, currentPw, setCurrentPw, newPw, setNewPw, confirmPw, setConfirmPw,
   changingPw, onChangePassword, showPw, setShowPw, showNewPw, setShowNewPw,

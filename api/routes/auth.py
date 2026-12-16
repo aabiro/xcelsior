@@ -948,6 +948,13 @@ def _oauth_page(*, title: str, content: str, wide: bool = False, script: str = "
     font-size: 10px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
   .resource { font-size: 11px; margin: 13px 0 0; overflow-wrap: anywhere; }
   .resource code { color: var(--muted); font: inherit; }
+  .permission-details { margin-top: 14px; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+  .permission-details summary { cursor: pointer; }
+  label[for="launch-secret"] { display: block; margin: 22px 0 8px; font-size: 14px; font-weight: 600; }
+  #launch-secret { display: block; width: 100%; padding: 12px; border: 1px solid var(--edge);
+    border-radius: 10px; font: inherit; font-size: 16px; background: var(--surface); color: var(--text); }
+  #launch-secret-note { margin: 8px 0 0; font-size: 13px; overflow-wrap: anywhere; }
+  .intro[data-testid="launch-summary"], .foot code { overflow-wrap: anywhere; }
   .actions { display: flex; gap: 10px; margin-top: 25px; }
   button, .button { display: inline-flex; align-items: center; justify-content: center;
     min-height: 46px; padding: 11px 20px; border: 1px solid var(--edge);
@@ -1238,6 +1245,17 @@ def _launch_approval_page(
         if (launch_plan.get("spend_cap") or {}).get("max_spend_micros")
         else ""
     )
+    secret_field = ""
+    start_label = "Approve and start"
+    if launch_plan.get("passphrase_required"):
+        from control_plane.launch.service import MAX_LAUNCH_PASSPHRASE
+
+        start_label = "Unlock and start"
+        secret_field = f"""<label for="launch-secret">Launch passphrase</label>
+    <input id="launch-secret" type="password" name="launch_passphrase" autocomplete="off"
+           required maxlength="{MAX_LAUNCH_PASSPHRASE}" aria-describedby="launch-secret-note"
+           data-ph-no-capture>
+    <p id="launch-secret-note">Use the passphrase you set in Settings. It unlocks only this plan. Never send it in chat.</p>"""
     return _oauth_page(
         title="Approve a launch",
         wide=True,
@@ -1259,9 +1277,10 @@ def _launch_approval_page(
       <div class="permissions" role="region" aria-label="Permissions">{permission_html}</div>
       {resource_line}
     </details>
+    {secret_field}
     <div class="actions">
-      <button class="deny" type="submit" name="decision" value="decline_plan">Don't start</button>
-      <button class="approve" type="submit" name="decision" value="approve_plan">Approve and start</button>
+      <button class="approve" type="submit" name="decision" value="approve_plan">{start_label}</button>
+      <button class="deny" type="submit" name="decision" value="decline_plan" formnovalidate>Don't start</button>
     </div>
   </form>
   <p class="foot">Plan <code>{esc(launch_plan.get("plan_id"))}</code></p>""",
@@ -1283,6 +1302,10 @@ def _redirect_with(redirect_uri: str, state: str, **params: str):
 _LAUNCH_OUTCOMES = {
     "approved": ("Approved", "Returning you to {name}, which starts it now…"),
     "declined": ("Not started", "Nothing was started or charged. Returning you to {name}…"),
+    "locked": (
+        "Launch still locked",
+        "Nothing started. Open the original plan on Xcelsior to try again. Never send the passphrase to {name}.",
+    ),
     "failed": ("Couldn't record that", "Returning you to {name}, which will say what happened…"),
 }
 
@@ -1783,11 +1806,17 @@ async def oauth_authorize_decision(request: Request):
         from routes.action_plans import decide_launch_plan_in_person
 
         decided = decide_launch_plan_in_person(
-            request, launch_plan_id, str(client["client_id"]), approved=launch_approved
+            request,
+            launch_plan_id,
+            str(client["client_id"]),
+            approved=launch_approved,
+            launch_passphrase=str(body.pop("launch_passphrase", "")) if launch_approved else "",
         )
         launch_outcome = (
             ("approved" if launch_approved else "declined") if decided["ok"] else "failed"
         )
+        if str(decided.get("code") or "").startswith("launch_passphrase_"):
+            launch_outcome = "locked"
         append_user_audit_event(
             "user.launch_plan.decided_in_sign_in",
             "action_plan",

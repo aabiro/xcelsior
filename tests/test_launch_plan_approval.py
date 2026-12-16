@@ -151,6 +151,114 @@ def test_stale_expected_version_is_refused(scratch):
 # ── Standing policy ──────────────────────────────────────────────────
 
 
+def test_a_protected_workspace_needs_the_current_passphrase_even_inside_a_spending_limit(scratch):
+    """Exercise the real plan store and verifier without submitting a job."""
+    import secrets
+
+    from control_plane.db import control_plane_transaction
+    from control_plane.launch import action_plans, service
+    from control_plane.launch.canonicalize import canonicalize, spec_hash
+    from money import CURRENCY
+
+    secret = secrets.token_urlsafe(32)
+    rotated = secrets.token_urlsafe(32)
+    with control_plane_transaction() as conn:
+        owner, tenant = conn.execute("SELECT current_user, gen_random_uuid()::text").fetchone()
+        price = conn.execute(
+            "SELECT id, gpu_model, base_rate_micros FROM gpu_pricing "
+            "WHERE active AND base_rate_micros > 0 ORDER BY id LIMIT 1"
+        ).fetchone()
+        assert price
+        price_id, model, limit = price
+        principal = Principal(principal_id=owner, tenant_id=tenant)
+        spec = canonicalize({"name": tenant, "gpu_model": model, "max_spend_micros": limit})
+
+    def prepare():
+        with control_plane_transaction() as conn:
+            plan = action_plans.create_quoted_plan(
+                conn,
+                action_type="create_instance",
+                principal_id=owner,
+                client_id=None,
+                tenant_id=tenant,
+                team_id=None,
+                canonical_args=spec,
+                canonical_args_hash=spec_hash(spec),
+                spec_hash=spec_hash(spec),
+                quote_id=str(uuid.uuid4()),
+                pricing_version=f"{price_id}:{limit}",
+                estimate_micros=limit,
+                currency=CURRENCY,
+                price_tolerance_bps=service.DEFAULT_TOLERANCE_BPS,
+                required_scopes=service.ACTION_REQUIRED_SCOPES["create_instance"],
+                approval_mode="standing_policy",
+                ttl_sec=service.plan_ttl_sec(),
+            )
+        plan_id = str(plan["plan_id"])
+        scratch["plans"].append(plan_id)
+        return plan_id
+
+    def stored_credential():
+        with control_plane_transaction() as conn:
+            return conn.execute(
+                "SELECT verifier, generation FROM launch_passphrases WHERE tenant_id = %s",
+                (tenant,),
+            ).fetchone()
+
+    # Enrollment must also cover a plan prepared before the setting changed.
+    pid = prepare()
+    check = service.verify_launch_passphrase
+    change = service.update_launch_passphrase
+    assert change(tenant, "", replacement=secret)
+    active = secret
+    try:
+        initial = stored_credential()
+        assert initial and initial[0].startswith("$argon2id$")
+        view = service.get_owned_plan(pid, principal=principal)["plan"]
+        assert view["passphrase_required"]
+        assert secret not in str(view)
+        with pytest.raises(service.LaunchPlanError, match="Check the launch passphrase"):
+            check(tenant, pid, rotated)
+        with pytest.raises(service.LaunchPlanError, match="Check the launch passphrase"):
+            change(tenant, rotated, replacement=None)
+        for human in (False, True):
+            with pytest.raises(service.LaunchPlanError) as denied:
+                approve(pid, principal=principal, is_human=human)
+            assert denied.value.code == "launch_passphrase_required"
+        proof = check(tenant, pid, secret)
+        with pytest.raises(service.LaunchPlanError):
+            approve(pid, principal=principal, is_human=False, verified_launch=proof)
+        approved = approve(pid, principal=principal, is_human=True, verified_launch=proof)
+        assert approved["plan"]["status"] == "approved"
+        assert "approval_session_id" not in approved["plan"]
+        with control_plane_transaction() as conn:
+            stored = action_plans.get_plan_for_update(conn, pid)
+            assert stored and stored["job_id"] is None
+            service.require_launch_proof(conn, stored)
+        assert stored_credential() == initial
+
+        # Same passphrase, fresh verification. Proof from the first launch cannot unlock the next.
+        second = prepare()
+        with pytest.raises(service.LaunchPlanError) as reused:
+            approve(second, principal=principal, is_human=True, verified_launch=proof)
+        assert reused.value.code == "launch_passphrase_required"
+        second_proof = check(tenant, second, secret)
+        assert second_proof != proof
+        result = approve(second, principal=principal, is_human=True, verified_launch=second_proof)
+        assert result["plan"]["status"] == "approved"
+        assert stored_credential() == initial
+
+        assert change(tenant, secret, replacement=rotated)
+        active = rotated
+        assert stored_credential() != initial
+        with control_plane_transaction() as conn, pytest.raises(PlanConflict) as refused:
+            service.require_launch_proof(conn, stored)
+        assert refused.value.code == "launch_protection_changed"
+    finally:
+        change(tenant, active, replacement=None)
+    assert stored_credential() is None
+
+
 def test_within_policy_auto_approves(scratch):
     tenant = _tenant()
     client_id = f"c-{uuid.uuid4().hex[:8]}"

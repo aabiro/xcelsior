@@ -975,6 +975,10 @@
     "class": "covered",
     "notes": "MCP server calls this path"
   },
+  "GET /api/v1/launch-protection": {
+    "class": "internal",
+    "notes": "Only the signed-in billing administrator can view launch protection settings. Each plan tells its agent whether an unlock is required."
+  },
   "GET /api/v1/mcp/activation-funnel": {
     "class": "internal",
     "notes": "product analytics on connector activation; not a tenant surface"
@@ -2674,6 +2678,10 @@
   "PUT /api/users/me/preferences": {
     "class": "internal",
     "notes": "first-party account and session management — login, password, email, profile, sessions; no P0-P7 journey changes someone's credentials"
+  },
+  "PUT /api/v1/launch-protection": {
+    "class": "internal",
+    "notes": "Only the signed-in billing administrator can set, change or disable the launch passphrase. Agents cannot change the verification required for their own plans."
   },
   "PUT /api/v1/spend-envelopes/{client_id}": {
     "class": "internal",

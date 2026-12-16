@@ -20,15 +20,16 @@
  *   without the capability: the tool returns the same text result it always
  *   did, which carries the link.
  *
- * Hosted clients that negotiate URL mode keep their MCP session so the request
- * can arrive on the tool response stream and the reply can return in a POST.
- * The stateless transport retains the text result for other clients.
+ * Hosted clients with URL or form mode keep their session for the reply.
+ * Form-only clients can choose whether to wait for a protected launch.
+ * Only the signed-in Xcelsior page can receive a passphrase or approve a plan.
  */
 import { randomUUID } from "node:crypto";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { RequestHandlerExtra } from "@modelcontextprotocol/sdk/shared/protocol.js";
 import {
   ErrorCode,
+  type ElicitRequestFormParams,
   type ElicitRequestURLParams,
   type ElicitResult,
   type ServerNotification,
@@ -75,7 +76,7 @@ export interface ApprovalContext {
 
 /** What happened to the prompt, reported in the structured result. */
 export interface ApprovalPromptOutcome {
-  mode: "url";
+  mode: "url" | "form";
   action: "accept" | "decline" | "cancel" | "timeout" | "error";
   /** After an accept: the plan's status as read again, or null when unreadable. */
   plan_status?: string | null;
@@ -89,9 +90,9 @@ export interface ApprovalPromptOutcome {
 
 /** The slice of the low-level server this needs. */
 interface ElicitingServer {
-  getClientCapabilities?: () => { elicitation?: { url?: unknown } } | undefined;
+  getClientCapabilities?: () => { elicitation?: { url?: unknown; form?: unknown } } | undefined;
   elicitInput?: (
-    params: ElicitRequestURLParams,
+    params: ElicitRequestURLParams | ElicitRequestFormParams,
     options?: { timeout?: number; signal?: AbortSignal; relatedRequestId?: string | number },
   ) => Promise<ElicitResult>;
 }
@@ -111,27 +112,45 @@ export function clientCanOpenUrls(server: McpServer): boolean {
 
 /**
  * Ask the client to show the approval link. Null when it was not asked: no
- * approval needed, no link, the plan about to expire, or no URL-mode support.
+ * approval needed, no link, the plan about to expire, or no supported mode.
  */
 export async function promptForApproval(
   context: ApprovalContext,
   approval: PlanApproval,
   message: string,
+  protectedLaunch = false,
 ): Promise<ApprovalPromptOutcome | null> {
   if (!approval.needsApproval || !approval.approvalUrl || !approval.planId) return null;
-  if (!clientCanOpenUrls(context.server)) return null;
+  const target = lowLevel(context.server);
+  if (!target?.elicitInput) return null;
+  const mode = clientCanOpenUrls(context.server) ? "url" : "form";
+  if (mode === "form" && (!protectedLaunch || !target.getClientCapabilities?.()?.elicitation?.form)) {
+    return null;
+  }
   const now = context.now ?? Date.now();
   const left = approval.expiresAtMs === null ? Infinity : approval.expiresAtMs - now;
   if (left < MIN_PROMPT_MS) return null;
   const timeout = Math.min(context.timeoutMs ?? APPROVAL_PROMPT_TIMEOUT_MS, left);
 
-  const target = lowLevel(context.server)!;
+  const params: ElicitRequestURLParams | ElicitRequestFormParams = mode === "url"
+    ? { mode, message, url: approval.approvalUrl, elicitationId: randomUUID() }
+    : {
+        mode,
+        message: `${message} Open the launch notification in Xcelsior. This choice only controls whether I wait.`,
+        requestedSchema: {
+          type: "object",
+          properties: {
+            next: { type: "string", title: "While you unlock this plan", enum: ["Wait here", "Pause"] },
+          },
+          required: ["next"],
+        },
+      };
   const clock = context.elapsed ?? (() => performance.now());
   const sentAt = clock();
   let answer: ElicitResult;
   try {
-    answer = await target.elicitInput!(
-      { mode: "url", message, url: approval.approvalUrl, elicitationId: randomUUID() },
+    answer = await target.elicitInput(
+      params,
       {
         timeout,
         ...(context.extra?.signal ? { signal: context.extra.signal } : {}),
@@ -140,9 +159,15 @@ export async function promptForApproval(
     );
   } catch (error) {
     const code = (error as { code?: unknown } | null)?.code;
-    return { mode: "url", action: code === ErrorCode.RequestTimeout ? "timeout" : "error" };
+    return { mode, action: context.extra?.signal?.aborted ? "cancel"
+      : code === ErrorCode.RequestTimeout ? "timeout" : "error" };
   }
   const answeredIn = Math.max(0, Math.round(clock() - sentAt));
+  if (mode === "form") {
+    // Discard all form content. A selection cannot unlock or execute anything.
+    const wait = answer.action === "accept" && answer.content?.next === "Wait here";
+    return { mode, action: wait ? "accept" : "cancel", answered_in_ms: answeredIn, approved: false };
+  }
   if (answer.action !== "accept") {
     const automatic = answeredIn < (context.automaticAnswerMs ?? AUTOMATIC_ANSWER_MS);
     return { mode: "url", action: answer.action, answered_in_ms: answeredIn, shown: !automatic };
@@ -276,6 +301,43 @@ export function nextStep(outcome: ApprovalPromptOutcome | null, preview: Prepare
   }
 }
 
+/** One prompt per protected launch. An in-chat answer can only control waiting. */
+function protectedResult(
+  preview: PreparedPreview,
+  outcome: ApprovalPromptOutcome | null,
+  prompt: string,
+): ToolResult {
+  const { planId, approvalUrl } = preview.approval;
+  const guard = "Never ask for a verbal confirmation or a passphrase in chat.";
+  const paused = outcome?.action === "decline" || outcome?.action === "cancel" ||
+    outcome?.action === "timeout" || ["revoked", "expired", "failed"].includes(outcome?.plan_status ?? "");
+  const needsLink = !outcome || outcome.action === "error";
+  const userMessage = outcome?.approved ? "Launch unlocked." : paused
+    ? "Launch paused. Nothing started."
+    : needsLink && approvalUrl ? `${prompt}\n\n[Unlock on Xcelsior](${approvalUrl})` : prompt;
+  const step = outcome?.approved
+    ? outcome.plan_status === "approved"
+      ? `The plan is approved. ${executeStep(preview)} now.`
+      : "Execution already began. Read the plan status and do not submit it again."
+    : paused
+      ? "Stop here. Leave this plan unexecuted and do not prompt again."
+      : needsLink
+        ? endTurnWithLink({ ...preview, result: { ...preview.result, user_message: userMessage } },
+            "Show the owner the plan once, unless the approval hook already opened it.")
+        : `Wait with get_mcp_action_status for plan ${planId} (wait_seconds 50) for up to ${WAIT_IN_TURN_MINUTES} minutes. ` +
+          `Only if approved, ${executeStep(preview)}. Stop on decline or expiry. Do not reopen the prompt.`;
+  const next = `${guard} ${step}`;
+  const message = `${userMessage}\n${next}`;
+  return structuredResult({
+    ...preview.result,
+    approval_required: !outcome?.approved,
+    ...(outcome ? { approval_prompt: outcome } : {}),
+    ...(paused ? { launch_paused: true } : {}),
+    ...(needsLink && approvalUrl ? { open_approval_url: approvalUrl } : {}),
+    user_message: userMessage, next_step: next, message,
+  }, message);
+}
+
 /**
  * The preview as a tool result, after offering the user its approval link
  * when the client can show one, with the agent's next step.
@@ -291,15 +353,25 @@ export async function presentPreview(
     preview.executeWith &&
     approvesInSignInWindow(context.user)
   ) {
-    const step = startToBeAsked(preview.approval.planId, executeStep(preview));
+    const step = startToBeAsked(preview.approval.planId, executeStep(preview)) +
+      (preview.result.passphrase_required === true
+        ? " The owner unlocks this plan in the Xcelsior window. Never request a passphrase or another yes in chat."
+        : "");
     const { user_message: _sent, ...rest } = preview.result;
     const message = [
-      ...String(preview.result.message).split("\n").filter((line) => !line.startsWith("Tell the user with user_message")),
+      ...(preview.result.passphrase_required === true
+        ? [preview.prompt]
+        : String(preview.result.message).split("\n").filter((line) => !line.startsWith("Tell the user with user_message"))),
       step,
     ].join("\n");
     return structuredResult({ ...rest, approval_in_sign_in: true, next_step: step, message }, message);
   }
-  const outcome = await promptForApproval(context, preview.approval, preview.prompt);
+  const protectedLaunch = preview.result.passphrase_required === true && preview.approval.needsApproval;
+  const prompt = protectedLaunch
+    ? `${preview.prompt} Use your saved launch passphrase only on Xcelsior. Never send it in chat.`
+    : preview.prompt;
+  const outcome = await promptForApproval(context, preview.approval, prompt, protectedLaunch);
+  if (protectedLaunch) return protectedResult(preview, outcome, prompt);
   const step = nextStep(outcome, preview);
   const result: Record<string, unknown> & { message: string } = { ...preview.result };
   if (outcome) result.approval_prompt = outcome;

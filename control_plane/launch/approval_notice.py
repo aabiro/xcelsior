@@ -191,12 +191,18 @@ def notice_text(plan: Mapping[str, Any], *, now: _dt.datetime | None = None) -> 
     else:
         title = f"Approve plan: {name}, {_cad(amount)}"
 
-    body = "Your agent prepared this plan and cannot approve it. Open it to review and approve."
+    body = (
+        "Open this plan on Xcelsior and enter your launch passphrase to start it. Never send it in chat."
+        if plan.get("passphrase_required")
+        else "Your agent prepared this plan and cannot approve it. Open it to review and approve."
+    )
     expires_at = plan.get("expires_at")
     if isinstance(expires_at, _dt.datetime):
         now = now or _dt.datetime.now(_dt.timezone.utc)
         left = (expires_at - now).total_seconds() / 60
-        if left > 0:
+        if left > 0 and plan.get("passphrase_required"):
+            body += f" This plan expires in about {_about(left)}."
+        elif left > 0:
             body = (
                 "Your agent prepared this plan and cannot approve it. It expires in about "
                 f"{_about(left)}; open it to review and approve."

@@ -23,9 +23,10 @@ export function approvalSessionHeader(value: string | string[] | undefined): str
 
 export function wantsApprovalSession(body: unknown): boolean {
   const request = InitializeRequestSchema.safeParse(body);
-  // Codex advertises URL elicitation explicitly on its 2025-06-18 handshake.
-  // The advertised capability determines whether that client can open a URL.
-  return request.success && request.data.params.capabilities.elicitation?.url != null;
+  if (!request.success) return false;
+  // SDK normalizes the legacy empty declaration to form mode.
+  const modes = request.data.params.capabilities.elicitation;
+  return modes?.url != null || modes?.form != null;
 }
 
 /** The idle session used least recently, or none when all are mid-request. */
@@ -38,7 +39,7 @@ function oldestIdle(sessions: ApprovalSession[]): ApprovalSession | undefined {
   return oldest;
 }
 
-/** Retain sessions only for clients that negotiated URL-mode elicitation. */
+/** Retain sessions only for clients that negotiated form or URL elicitation. */
 export class ApprovalSessions {
   private readonly sessions = new Map<string, ApprovalSession>();
 

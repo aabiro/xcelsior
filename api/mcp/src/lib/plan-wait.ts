@@ -80,6 +80,14 @@ export function planStatusSentence(plan: Record<string, unknown>, waitedSeconds:
       );
     case "quoted":
     case "awaiting_approval":
+      if (plan.passphrase_required === true) {
+        return (
+          `Plan ${id} is still locked. Check get_mcp_action_status with plan_id ${id} and ` +
+          `wait_seconds ${MAX_WAIT_SECONDS} while waiting, for up to ${WAIT_IN_TURN_MINUTES} minutes in all. ` +
+          "Do not ask for a passphrase or verbal approval, open another prompt, or start it yet. " +
+          "If it stays locked, leave the plan pending in Xcelsior."
+        );
+      }
       // "Call it again with wait_seconds" named no number: an agent called it
       // with none, got this answer at once, and ended its turn; the owner
       // approved four minutes later and the chat stayed silent (2026-12-09).
@@ -107,6 +115,9 @@ export function planStatusSentence(plan: Record<string, unknown>, waitedSeconds:
         "won't run, and ask whether they want something different before preparing a new plan."
       );
     case "expired":
+      if (plan.passphrase_required === true) {
+        return `Plan ${id} expired. Nothing started. Stop here and leave it expired.`;
+      }
       return (
         `Plan ${id} expired before it was approved, so nothing will launch from it and nothing ` +
         "was charged. If the user still wants it, prepare a new plan and send them its link."

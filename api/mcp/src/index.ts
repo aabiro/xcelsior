@@ -215,7 +215,7 @@ async function handleMcp(
     }
     const session = established ?? (wantsApprovalSession(parsedBody)
       ? await approvalSessions.open(bearer, user, principalKey) : undefined);
-    // Clients without URL elicitation keep the per-request JSON transport and
+    // Clients without elicitation keep the per-request JSON transport and
     // the approval link in the tool result. A capable client uses the SDK's
     // stateful transport so its response can find the pending elicitation.
     const transport = session?.transport ?? new StreamableHTTPServerTransport({

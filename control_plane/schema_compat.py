@@ -156,8 +156,9 @@ from psycopg import Connection
 # raises UndefinedColumn on the first slice.
 # 205 drops the new-provider window table 188 added and the cut column of
 # `provider_tier_history`: every host pays the one take rate. A tier change writes no cut, so a database at 203 refuses it (the
-# column is NOT NULL). The floor is 205 because it is the newest of these.
-REQUIRED_MIN_REVISION = "205"
+# column is NOT NULL).
+# 209 protects launch approval and consumption, including previously approved plans.
+REQUIRED_MIN_REVISION = "209"
 REQUIRED_MAX_REVISION: str | None = None
 
 

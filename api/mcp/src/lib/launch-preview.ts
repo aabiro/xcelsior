@@ -111,7 +111,7 @@ function launchUserMessage(approval: PlanApproval, cap: SpendCapFacts, request: 
 }
 
 /** The prompt a client shows: the same question, short, with no ids. */
-function launchPrompt(approval: PlanApproval, cap: SpendCapFacts, request: LaunchRequest): string {
+function launchPrompt(approval: PlanApproval, cap: SpendCapFacts, request: LaunchRequest, protectedLaunch: boolean): string {
   const hardware = hardwarePhrase(request);
   const image = imagePhrase(request.image);
   const duration = cap.minutes === null ? null : formatDuration(cap.minutes);
@@ -120,6 +120,10 @@ function launchPrompt(approval: PlanApproval, cap: SpendCapFacts, request: Launc
     ? ""
     : `, at most ${formatCad(cap.limitMicros)}${rate}. It stops itself at that limit`;
   const until = untilPhrase(approval);
+  if (protectedLaunch) {
+    return `${hardware}${image ? ` (${image})` : ""}${duration ? ` for up to ${duration}` : ""}${limit}. ` +
+      (until ? `This plan is locked and valid ${until}.` : "This plan is locked.");
+  }
   return (
     `Approve on Xcelsior: ${hardware}${image ? ` (${image})` : ""}` +
     `${duration ? ` for up to ${duration}` : ""}${limit}. ` +
@@ -327,7 +331,7 @@ export function describeLaunchPreview(
       message,
     },
     approval,
-    prompt: launchPrompt(approval, cap, request),
+    prompt: launchPrompt(approval, cap, request, plan.passphrase_required === true),
     ...(userMessage ? { executeWith: tool } : {}),
   };
 }

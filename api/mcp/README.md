@@ -45,9 +45,22 @@ GPU, image, and runtime you need. Review the hardware and spending limit before
 approving. For an interactive instance, ask your agent to watch for readiness
 and return the SSH command.
 
-Clients that support MCP URL elicitation can open the Xcelsior approval page
-during the tool call. Other clients receive the approval link in the tool
-response.
+### Launch passphrase
+
+In **Settings → AI Agents → Launch passphrase**, a billing administrator can
+protect that workspace's agent launches. Choose a passphrase once and keep
+it safe. Changing it or turning protection off requires the current one.
+
+For each protected launch, including a sweep or pipeline, check the plan and
+its spending limit on Xcelsior. Enter the saved passphrase and select
+**Unlock and start**. This authorizes only that plan. A spending allowance
+cannot skip this step. No passphrase goes into a chat message or tool call.
+
+Clients with URL elicitation can open the plan during the call. ChatGPT can
+show it in the Xcelsior sign-in window. In a client with only form prompts,
+choose **Wait here** or **Pause** and open the notification on Xcelsior.
+Neither choice authorizes spending. Clients without prompts receive the plan
+link. Declining or closing a protected prompt leaves the plan unexecuted.
 
 [Xcelsior MCP overview](https://xcelsior.ca/mcp)
 

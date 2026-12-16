@@ -150,7 +150,9 @@ export default function LaunchPlanApprovalPage() {
     };
   }, [isPipeline, planId]);
 
-  const approve = async () => {
+  const approve = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const form = event.currentTarget;
     if (!data) return;
     setApproving(true);
     setError("");
@@ -158,11 +160,22 @@ export default function LaunchPlanApprovalPage() {
       // Re-read the plan instead of rendering the approve response. That
       // response used to be a short plan with no canonical_spec, and drawing
       // it crashed the dashboard after a successful approval.
-      await approveLaunchPlan(planId, data.plan.version);
+      if (data.plan.passphrase_required) {
+        const phrase = String(new FormData(form).get("passphrase") || "");
+        if (!phrase || data.plan.plan_id !== planId) return;
+        form.reset();
+        await approveLaunchPlan(planId, data.plan.version, phrase);
+      } else {
+        await approveLaunchPlan(planId, data.plan.version);
+      }
       await refresh();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Approval failed.");
       await refresh();
+      if (data.plan.passphrase_required && cause instanceof ApiError && [403, 429].includes(cause.status)) {
+        setError(t(cause.status === 429 ? "dash.launch_protection.limited" : "dash.launch_protection.invalid"));
+      } else {
+        setError(cause instanceof Error ? cause.message : "Approval failed.");
+      }
     } finally {
       setApproving(false);
     }
@@ -579,25 +592,41 @@ export default function LaunchPlanApprovalPage() {
         )}
 
         {approvable && (
-          <div className="mt-3 flex flex-col gap-3 sm:flex-row">
-            <Button
-              onClick={approve}
-              disabled={approving || declining}
-              className="h-12 flex-1 gap-2 text-base font-semibold"
-            >
-              {approving ? <Loader2 className="h-5 w-5 animate-spin" /> : <CheckCircle2 className="h-5 w-5" />}
-              {t("dash.launch_plan.approve")}
-            </Button>
-            <Button
-              variant="outline"
-              onClick={decline}
-              disabled={approving || declining}
-              className="h-12 gap-2 px-8 text-base"
-            >
-              {declining ? <Loader2 className="h-5 w-5 animate-spin" /> : <XCircle className="h-5 w-5" />}
-              {t("dash.launch_plan.decline")}
-            </Button>
-          </div>
+          <form key={plan.plan_id} onSubmit={approve} className="ph-no-capture mt-3 space-y-4" data-ph-no-capture>
+            {plan.passphrase_required && (
+              <div className="rounded-xl border border-white/10 bg-white/[0.03] p-4">
+                <label htmlFor="launch-passphrase" className="block text-sm font-semibold">
+                  {t("dash.launch_protection.title")}
+                </label>
+                <input type="password" name="passphrase" id="launch-passphrase" autoComplete="off"
+                  aria-describedby="launch-passphrase-hint" disabled={approving || declining} required
+                  className="mt-2 w-full rounded-lg border border-white/20 bg-black/20 px-3 py-2 focus:ring-2 focus:ring-cyan-400" />
+                <p className="mt-2 text-sm text-text-muted" id="launch-passphrase-hint">
+                  {t("dash.launch_protection.hint")}
+                </p>
+              </div>
+            )}
+            <div className="flex flex-col gap-3 sm:flex-row">
+              <Button
+                type="submit"
+                disabled={approving || declining}
+                className="h-12 flex-1 gap-2 text-base font-semibold"
+              >
+                {approving ? <Loader2 className="h-5 w-5 animate-spin" /> : <CheckCircle2 className="h-5 w-5" />}
+                {t(plan.passphrase_required ? "dash.launch_protection.unlock" : "dash.launch_plan.approve")}
+              </Button>
+              <Button
+                variant="outline"
+                type="button"
+                onClick={decline}
+                disabled={approving || declining}
+                className="h-12 gap-2 px-8 text-base"
+              >
+                {declining ? <Loader2 className="h-5 w-5 animate-spin" /> : <XCircle className="h-5 w-5" />}
+                {t("dash.launch_plan.decline")}
+              </Button>
+            </div>
+          </form>
         )}
 
         {approved && (
