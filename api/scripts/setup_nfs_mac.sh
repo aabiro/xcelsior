@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Verify / configure Mac InferenceData NFS for Xcelsior persistent volumes.
 #
-# Run ON THE MAC (as aaryn) after the external SSD is mounted at /Volumes/InferenceData:
+# Run ON THE MAC (as the NFS SSH user) after the external SSD is mounted at /Volumes/InferenceData:
 #   bash scripts/setup_nfs_mac.sh
 #
 # Prerequisites (manual — macOS GUI):
@@ -10,9 +10,9 @@
 #   3. /etc/exports must include InferenceData (this script checks it)
 #
 # Production .env (when VPS can SSH to Mac):
-#   XCELSIOR_NFS_SERVER=<mesh-ip>
-#   XCELSIOR_NFS_SSH_HOST=<mesh-ip>
-#   XCELSIOR_NFS_SSH_USER=aaryn
+#   XCELSIOR_NFS_SERVER=<mac-mesh-ip>
+#   XCELSIOR_NFS_SSH_HOST=<mac-mesh-ip>
+#   XCELSIOR_NFS_SSH_USER=<mac-user>
 #   XCELSIOR_NFS_EXPORT_BASE=/Volumes/InferenceData
 #   XCELSIOR_NFS_REQUIRED=true
 #
@@ -24,7 +24,7 @@ set -euo pipefail
 EXPORT_BASE="${XCELSIOR_NFS_EXPORT_BASE:-/Volumes/InferenceData}"
 MESH_NET="${XCELSIOR_NFS_CLIENT_SUBNET:-100.64.0.0}"
 MESH_MASK="${XCELSIOR_NFS_CLIENT_MASK:-255.192.0.0}"
-SSH_USER="${XCELSIOR_SSH_USER:-aaryn}"
+SSH_USER="${XCELSIOR_SSH_USER:-$(id -un)}"
 
 echo "▸ Checking InferenceData mount…"
 if [[ ! -d "${EXPORT_BASE}" ]]; then
@@ -71,7 +71,7 @@ if [[ -f "${PUBKEY}" ]]; then
     echo "✓ authorized_keys already has xcelsior pubkey"
   fi
 else
-  echo "  WARN: ${PUBKEY} missing — copy VPS/linuxuser xcelsior.pub here"
+  echo "  WARN: ${PUBKEY} missing — copy the production server's xcelsior.pub here"
 fi
 
 echo "▸ Encrypted volumes (LUKS)…"
@@ -87,5 +87,5 @@ fi
 
 echo ""
 echo "Done. Verify from VPS:"
-echo "  ssh ${SSH_USER}@<mesh-ip> hostname"
-echo "  showmount -e <mesh-ip>"
+echo "  ssh ${SSH_USER}@<mac-mesh-ip> hostname"
+echo "  showmount -e <mac-mesh-ip>"

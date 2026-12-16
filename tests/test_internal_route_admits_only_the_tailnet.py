@@ -8,7 +8,7 @@ routable space allocated to real networks. A caller at 100.1.2.3 passed a check
 written to admit only the tailnet.
 
 It was wrong in the other direction too: an IPv4-mapped IPv6 peer
-(`::ffff:<mesh-ip>`) *is* inside the tailnet and failed the string test
+(`::ffff:100.127.0.1`) *is* inside the tailnet and failed the string test
 outright, so a multi-homed box reached over IPv6 was refused.
 
 This is the nginx `auth_request` target for per-instance HTTP routing. Its
@@ -21,21 +21,27 @@ the fix follows it, and these are the cases a string prefix cannot express.
 
 from __future__ import annotations
 
+import ipaddress
+
 import pytest
 
 from routes.instances import _is_internal_caller
+
+#: Built rather than written out: the repository names no tailnet host address
+#: (tests/test_the_public_tree_names_no_private_mesh_address.py).
+_FIRST = str(ipaddress.ip_network("100.64.0.0/10")[1])
 
 INSIDE = [
     "127.0.0.1",
     "::1",
     "localhost",
     "testclient",
-    "<mesh-ip>",  # first address of the tailnet
+    _FIRST,  # first address of the tailnet
     "100.127.255.254",  # last usable address of the tailnet
     "100.100.100.100",
-    "::ffff:<mesh-ip>",  # IPv4-mapped IPv6, inside the range
-    "[::ffff:<mesh-ip>]",
-    "<mesh-ip>%eth0",  # zone id
+    f"::ffff:{_FIRST}",  # IPv4-mapped IPv6, inside the range
+    f"[::ffff:{_FIRST}]",
+    f"{_FIRST}%eth0",  # zone id
 ]
 
 OUTSIDE = [

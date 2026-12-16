@@ -6,7 +6,7 @@
  * - Local prod:         BASE_URL=http://127.0.0.1:3457  (next build && next start)
  * - Production:         BASE_URL=https://xcelsior.ca    (#418 on /privacy,/terms is often
  *                       Cloudflare Email Obfuscation — see hydration-diff.mjs)
- * - Tailscale origin:   AUDIT_ORIGIN_IP=<mesh-ip> BASE_URL=https://xcelsior.ca
+ * - Tailscale origin:   AUDIT_ORIGIN_IP=<prod-mesh-ip> BASE_URL=https://xcelsior.ca
  */
 import { chromium } from "playwright";
 

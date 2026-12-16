@@ -23,7 +23,8 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 SCRATCH = Path(os.environ.get("XCELSIOR_GOAL_SCRATCH", "/tmp/grok-goal-6f86c7cfe9c2/implementer"))
-MAC_HOST = os.environ.get("XCELSIOR_MAC_HOST", "aaryn@<mesh-ip>")
+# user@host of the Mac that runs the remote builders; unset, it reads as unreachable.
+MAC_HOST = os.environ.get("XCELSIOR_MAC_HOST", "")
 CLOSURE_POLICY = os.environ.get("XCELSIOR_CLOSURE_POLICY", "engineering_partial")
 ENGINEERING_PARTIAL_ROWS = (1, 2, 5, 30)
 ENGINEERING_TIER_NOTES: dict[int, str] = {

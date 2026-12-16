@@ -66,7 +66,7 @@ const RUNNING = {
   job_id: "job-1",
   status: "running",
   ssh_port: 30022,
-  host_ip: "<mesh-ip>", // tailnet — unreachable off the mesh, must not be returned
+  host_ip: "100.127.0.9", // tailnet — unreachable off the mesh, must not be returned
 };
 
 describe("open_instance_access", () => {
@@ -79,8 +79,8 @@ describe("open_instance_access", () => {
     const result = await call({ job_id: "job-1", method: "ssh", confirm: true });
     expect(result.ok).toBe(true);
     expect(result.port).toBe(30022);
-    expect(String(result.host)).not.toBe("<mesh-ip>");
-    expect(JSON.stringify(result)).not.toContain("<mesh-ip>");
+    expect(String(result.host)).not.toBe("100.127.0.9");
+    expect(JSON.stringify(result)).not.toContain("100.127.0.9");
     expect(String(result.command)).toMatch(/^ssh -o HostKeyAlias=xcelsior-\S+ root@\S+ -p 30022$/);
   });
 

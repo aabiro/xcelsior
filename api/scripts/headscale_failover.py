@@ -56,12 +56,12 @@ DEFAULT_SYSTEM_ENV_FILE = Path("/etc/default/headscale-failover")
 
 # Headscale runs on the API VPS, not on a front that merely proxies the name.
 # Until 2026-10-07 that was `pixelenhance-labs` (149.28.121.61) behind a proxy
-# on `aarynfans` (45.76.3.128); an old default aimed at the proxy made every
+# on a second Vultr box (45.76.3.128); an old default aimed at the proxy made every
 # replication attempt fail against a healthy fleet and page about it. Both Vultr
 # boxes were merged into one Hetzner host on 2026-10-07, which now runs
 # Headscale *and* answers for `hs.xcelsior.ca` itself — the primary and the A
-# record are the same address again. The tailnet kept its identities: .1 is
-# this host, .5 its second node (`aarynfans-prod`), .3 the Mac, .6 asus-pc.
+# record are the same address again. The tailnet kept its identities: every
+# node kept its mesh address.
 DEFAULT_PRIMARY_HOST = "46.225.20.97"
 DEFAULT_DNS_NAME = "hs.xcelsior.ca"
 DEFAULT_LOGIN_SERVER = "https://hs.xcelsior.ca"
@@ -497,15 +497,15 @@ def failback_ready(
     # replica — so "the replica is non-empty" says nothing about what is about
     # to overwrite the VPS.
     #
-    # Measured 2026-09-19: live held 2 nodes (asus-pc, the MacBook) while the
-    # replica held 6 — the same two plus vps-linuxuser .1, localhost .2,
-    # tower-server .4 and aarynfans-prod .5. Those are not a divergent rebuild:
+    # Measured 2026-09-19: live held 2 nodes (the laptop and the Mac) while the
+    # replica held 6 — the same two plus the VPS, a localhost node, the tower
+    # and the VPS's second node. Those are not a divergent rebuild:
     # the Noise keys are byte-identical and the two live nodes carry the same
     # machine keys and addresses as their replica records, so live is a strict
     # subset. Failing back would have pushed the subset over the VPS and, because
     # the replica is overwritten first, taken the only copy of the other four
-    # with it. `<mesh-ip>` alone has ~20 references in this repo, and Headscale
-    # reallocates addresses sequentially from whatever survives.
+    # with it. The VPS's mesh address alone had ~20 references in this repo, and
+    # Headscale reallocates addresses sequentially from whatever survives.
     #
     # A failback that loses registrations is not a recovery.
     if live_nodes is not None and not force:
@@ -1293,7 +1293,7 @@ class PrimarySummary:
     """What the VPS's own Headscale database holds, read in place.
 
     Identity is `machine_key`, not the row id: the standby re-registers nodes
-    under fresh ids (asus-pc is 10 on the VPS and 1 on the standby), so ids say
+    under fresh ids (the laptop is 10 on the VPS and 1 on the standby), so ids say
     nothing about whether two databases describe the same machines.
     """
 

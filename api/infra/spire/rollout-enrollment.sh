@@ -21,7 +21,9 @@ cd "$(dirname "$0")/../.."
 ETC=/etc/xcelsior/spire
 VAR=/var/lib/xcelsior-spire
 NGINX_BUNDLE=/etc/nginx/certs/agent-client-ca.pem
-MESH_ADDRESS=${SPIRE_BIND_ADDRESS:-<mesh-ip>}
+# This host's mesh address: SPIRE_BIND_ADDRESS, else the one a previous run wrote.
+MESH_ADDRESS=${SPIRE_BIND_ADDRESS:-$(sudo sed -n 's/^SPIRE_BIND_ADDRESS=//p' "$ETC/datastore.env" 2>/dev/null || true)}
+[ -n "$MESH_ADDRESS" ] || { echo "set SPIRE_BIND_ADDRESS to this host's mesh address (tailscale ip -4)" >&2; exit 1; }
 SPIRE_UID=10002
 API_GID=10001 # the API container runs as 10001:10001
 # The release install.sh gives every host agent, so server and agents match.

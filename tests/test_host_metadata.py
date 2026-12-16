@@ -90,7 +90,7 @@ def test_merge_host_update_preserves_dashboard_metadata():
     }
     incoming = {
         "host_id": "gpu-3060-aaryn",
-        "ip": "<mesh-ip>",
+        "ip": "100.127.0.6",
         "gpu_model": "",
         "total_vram_gb": 0,
         "free_vram_gb": 11.5,

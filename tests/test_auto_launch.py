@@ -413,7 +413,7 @@ def test_get_404_when_auto_launch_not_configured(api_client):
     host_payload = {
         "host_id": host_id,
         "owner": "alice",
-        "ip": "<mesh-ip>",
+        "ip": "100.127.1.42",
         "registered_at": now,
     }
     job_payload = {

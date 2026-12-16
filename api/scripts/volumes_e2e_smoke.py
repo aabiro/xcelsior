@@ -10,7 +10,7 @@ Usage:
   python scripts/volumes_e2e_smoke.py --hot-attach   # attach volume to running instance
   python scripts/volumes_e2e_smoke.py --worker-mount # NFS mount from VPS (simulates GPU worker)
   python scripts/volumes_e2e_smoke.py --snapshots    # create/list/delete snapshot on detached volume
-  python scripts/volumes_e2e_smoke.py --worker-mount --worker-host <mesh-ip>  # mount from GPU worker
+  python scripts/volumes_e2e_smoke.py --worker-mount --worker-host <worker-mesh-ip>  # mount from GPU worker
 
 Exits 0 on success, 1 on failure. Does not require a running GPU instance unless --persist.
 With --infra-only, launch is skipped (no wallet/GPU needed).
@@ -37,6 +37,16 @@ POLL_MAX_WAIT_SEC = 180
 PERSIST_MARKER = "xcelsior-persist-smoke"
 HOT_ATTACH_MARKER = "xcelsior-hot-attach-smoke"
 LAUNCH_IMAGE = "nvidia/cuda:12.0.0-base-ubuntu22.04"
+
+
+def _required_env(name: str, what: str, *, fallback: str = "") -> str:
+    """A setting this smoke needs; it names no host of its own, so an unset one stops the run."""
+    value = os.environ.get(name, "").strip() or (
+        os.environ.get(fallback, "").strip() if fallback else ""
+    )
+    if not value:
+        raise SystemExit(f"Set {name} to {what}.")
+    return value
 
 
 def _load_audit_cfg() -> dict[str, str]:
@@ -81,7 +91,7 @@ def _poll_instance(client: httpx.Client, hdrs: dict[str, str], job_id: str) -> d
 def _nfs_write_marker(volume_id: str, marker: str, filename: str) -> bool:
     """Write a marker file on NFS export (SSH to VPS host)."""
     ssh_key = os.environ.get("XCELSIOR_SSH_KEY", str(Path.home() / ".ssh" / "xcelsior"))
-    host = os.environ.get("NFS_SSH_HOST", "linuxuser@<mesh-ip>")
+    host = _required_env("NFS_SSH_HOST", "user@host of the NFS server")
     wrap = os.environ.get("XCELSIOR_NFS_SSH_CMD_WRAP", "").strip()
     path = f"/exports/volumes/{volume_id}/{filename}"
     remote = f"sh -c 'echo {marker} > {path}'"
@@ -108,7 +118,9 @@ def _nfs_write_marker(volume_id: str, marker: str, filename: str) -> bool:
 def _worker_docker_cat(host_ip: str, job_id: str, container_path: str) -> str | None:
     """Read a file inside a running instance via worker docker exec."""
     ssh_key = os.environ.get("XCELSIOR_SSH_KEY", str(Path.home() / ".ssh" / "xcelsior"))
-    ssh_user = os.environ.get("WORKER_SSH_USER", os.environ.get("XCELSIOR_SSH_USER", "aaryn"))
+    ssh_user = _required_env(
+        "WORKER_SSH_USER", "the SSH user on the worker", fallback="XCELSIOR_SSH_USER"
+    )
     container = f"xcl-{job_id}"
     remote = f"docker exec {container} cat {container_path}"
     cmd = [
@@ -134,7 +146,7 @@ def _worker_docker_cat(host_ip: str, job_id: str, container_path: str) -> str | 
 def _nfs_read_marker(volume_id: str) -> str | None:
     """Read persist marker from NFS export (SSH to VPS host)."""
     ssh_key = os.environ.get("XCELSIOR_SSH_KEY", str(Path.home() / ".ssh" / "xcelsior"))
-    host = os.environ.get("NFS_SSH_HOST", "linuxuser@<mesh-ip>")
+    host = _required_env("NFS_SSH_HOST", "user@host of the NFS server")
     wrap = os.environ.get("XCELSIOR_NFS_SSH_CMD_WRAP", "").strip()
     path = f"/exports/volumes/{volume_id}/{PERSIST_MARKER}.txt"
     remote = f"cat {path}"
@@ -161,7 +173,7 @@ def _nfs_read_marker(volume_id: str) -> str | None:
 
 
 def _nfs_mount_remote_cmd(mount_dir: str) -> str:
-    nfs_server = os.environ.get("XCELSIOR_NFS_SERVER", "<mesh-ip>")
+    nfs_server = _required_env("XCELSIOR_NFS_SERVER", "the NFS server's mesh address")
     export = os.environ.get("XCELSIOR_NFS_EXPORT_BASE", "/exports/volumes")
     mount_opts = os.environ.get(
         "XCELSIOR_NFS_MOUNT_OPTS",
@@ -179,14 +191,16 @@ def _worker_mount_smoke(worker_host: str | None = None) -> bool:
     """Mount VPS NFS from mesh host or GPU worker — same path workers use at job start."""
     ssh_key = os.environ.get("XCELSIOR_SSH_KEY", str(Path.home() / ".ssh" / "xcelsior"))
     if worker_host:
-        ssh_user = os.environ.get("WORKER_SSH_USER", os.environ.get("XCELSIOR_SSH_USER", "aaryn"))
+        ssh_user = _required_env(
+            "WORKER_SSH_USER", "the SSH user on the worker", fallback="XCELSIOR_SSH_USER"
+        )
         target = f"{ssh_user}@{worker_host}"
         label = f"worker-host {worker_host}"
     else:
         target = (
             os.environ.get("XCELSIOR_DEPLOY_USER", "root")
             + "@"
-            + os.environ.get("XCELSIOR_DEPLOY_HOST", "<mesh-ip>")
+            + _required_env("XCELSIOR_DEPLOY_HOST", "the production server's address")
         )
         label = "VPS"
     remote = _nfs_mount_remote_cmd("/tmp/nfs-worker-smoke")

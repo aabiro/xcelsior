@@ -21,7 +21,7 @@ SPEC.loader.exec_module(configuration)
 def test_scraping_both_replicas_preserves_other_jobs_and_is_idempotent():
     original = {
         "scrape_configs": [
-            {"job_name": "tower-host", "static_configs": [{"targets": ["<mesh-ip>:9100"]}]},
+            {"job_name": "tower-host", "static_configs": [{"targets": ["100.127.0.4:9100"]}]},
             {
                 "job_name": "xcelsior-api",
                 "metrics_path": "/metrics/prometheus",

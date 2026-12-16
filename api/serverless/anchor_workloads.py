@@ -57,7 +57,7 @@ def _configured_root_paths() -> list[str]:
 
 
 def _mac_projects_reachable() -> bool:
-    host = os.environ.get("XCELSIOR_MAC_HOST", "aaryn@<mesh-ip>").strip()
+    host = os.environ.get("XCELSIOR_MAC_HOST", "").strip()
     if not host:
         return False
     try:
@@ -141,7 +141,7 @@ def execute_anchor_on_mac(workload: str) -> dict[str, Any] | None:
     """Run anchor builder on Mac ~/Projects via SSH when local import unavailable."""
     if workload not in _MAC_BUILDER_SCRIPTS:
         return None
-    host = os.environ.get("XCELSIOR_MAC_HOST", "aaryn@<mesh-ip>").strip()
+    host = os.environ.get("XCELSIOR_MAC_HOST", "").strip()
     if not host or not _mac_projects_reachable():
         return None
     remote = f"""set -euo pipefail
@@ -183,7 +183,7 @@ def post_openai_from_mac(
     host: str | None = None,
 ) -> dict[str, Any]:
     """POST an OpenAI-compatible request from Mac via SSH (row 30 Mac-executed inference)."""
-    mac_host = (host or os.environ.get("XCELSIOR_MAC_HOST", "aaryn@<mesh-ip>")).strip()
+    mac_host = (host or os.environ.get("XCELSIOR_MAC_HOST", "")).strip()
     if not mac_host or not _mac_projects_reachable():
         return {"ok": False, "reason": "mac_unreachable", "workload": workload}
     merged_headers = {
@@ -279,7 +279,7 @@ def execute_anchor_builder(workload: str) -> dict[str, Any]:
 
 def _discover_mac_anchor_repos() -> list[dict[str, str]]:
     """SSH to Mac ~/Projects when reachable; returns metadata only (paths not mounted locally)."""
-    host = os.environ.get("XCELSIOR_MAC_HOST", "aaryn@<mesh-ip>").strip()
+    host = os.environ.get("XCELSIOR_MAC_HOST", "").strip()
     if not host:
         return []
     script = r"""

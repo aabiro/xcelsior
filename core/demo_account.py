@@ -38,22 +38,15 @@ DEMO_EMAIL = os.environ.get("XCELSIOR_DEMO_EMAIL", "demo@xcelsior.ca").strip().l
 DEMO_PASSWORD = os.environ.get("XCELSIOR_DEMO_PASSWORD", "<demo-password>")
 DEMO_NAME = os.environ.get("XCELSIOR_DEMO_NAME", "Demo Account")
 
-# ── Default whitelist — the owner's own networks ───────────────────────────────
-# Determined live on the ASUS host (aaryn-tuf-rtx2060), 2026-07-15:
-#   tailscale ASUS   <mesh-ip>           (+ IPv6 <mesh-ip>)
-#   tailscale Mac    <mesh-ip>           (per tailnet map; NFS volume server)
-#   home LAN         192.168.1.0/24       (covers both machines' LAN IPs)
-# The Tailscale ULA /48 covers every tailnet node over IPv6; the LAN /24 covers
-# both boxes' LAN addresses without pinning a single host.
-# The owner's public IP is deliberately NOT a default. It is dynamic, so it goes
-# stale; each change locks the owner out *and* leaves a reassigned address able
-# to fetch admin credentials for production. It also put a home address in a
-# public repository. Set it per deployment in XCELSIOR_DEMO_IP_WHITELIST_EXTRA
-# (no deploy needed to change it); the tailnet entries are the durable path.
+# ── Default whitelist — loopback and the tailnet over IPv6 ─────────────────────
+# The owner's own machines (their mesh addresses, their LAN) are not defaults:
+# the repository is public, so it names no private address. Set them per
+# deployment in XCELSIOR_DEMO_IP_WHITELIST_EXTRA, comma-separated (no deploy
+# needed to change it). The owner's public IP belongs there too, never here: it
+# is dynamic, so it goes stale, and each change locks the owner out *and* leaves
+# a reassigned address able to fetch admin credentials for production.
+# The Tailscale ULA /48 is the same prefix on every tailnet, so it names nothing.
 _DEFAULT_WHITELIST = [
-    "<mesh-ip>/32",  # tailscale — ASUS (aaryn-tuf-rtx2060)
-    "<mesh-ip>/32",  # tailscale — Mac (volume server)
-    "192.168.1.0/24",  # home LAN (both machines)
     "fd7a:115c:a1e0::/48",  # tailscale IPv6 (whole tailnet ULA)
     "127.0.0.1/32",  # localhost (local dev + smoke server)
     "::1/128",  # localhost IPv6
@@ -98,7 +91,7 @@ def is_ip_whitelisted(ip: str | None) -> bool:
         addr = ipaddress.ip_address(cleaned)
     except ValueError:
         return False
-    # Normalize IPv4-mapped IPv6 (::ffff:192.168.1.5) to plain IPv4.
+    # Normalize IPv4-mapped IPv6 (::ffff:192.0.2.5) to plain IPv4.
     mapped = getattr(addr, "ipv4_mapped", None)
     if mapped is not None:
         addr = mapped

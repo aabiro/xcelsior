@@ -11,9 +11,9 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
 APPLIANCE_DIR="${PROJECT_DIR}/infra/mac-nfs-appliance"
-MAC_HOST="${MAC_NFS_HOST:-aaryn@<mesh-ip>}"
+MAC_HOST="${MAC_NFS_HOST:?set MAC_NFS_HOST to user@host of the Mac}"
 SSH_KEY="${XCELSIOR_SSH_KEY:-$HOME/.ssh/xcelsior}"
-REMOTE_DIR="${MAC_NFS_REMOTE_DIR:-/Users/aaryn/xcelsior-mac-nfs}"
+REMOTE_DIR="${MAC_NFS_REMOTE_DIR:-xcelsior-mac-nfs}" # relative: under the SSH user's home
 
 log() { echo "[deploy-mac-nfs] $*"; }
 
@@ -54,6 +54,6 @@ log "Smoke test inside container…"
 ssh_mac "export PATH=\"/Applications/Docker.app/Contents/Resources/bin:/usr/local/bin:\$PATH\"
 docker exec xcelsior-mac-nfs sh -c 'mountpoint -q /exports && ls -la /exports/volumes && echo APPLIANCE_OK'"
 
-log "Done. NFS export: <mesh-ip>:/exports/volumes (port 12049, nfsvers=4.0)"
+log "Done. NFS export: ${MAC_HOST#*@}:/exports/volumes (port 12049, nfsvers=4.0)"
 log "Optional: disable macOS nfsd to free :2049 — System Settings → Sharing → File Sharing (NFS) off"
 log "Volume SSH wrap: xcelsior-nfs-exec 'mkdir -p /exports/volumes/vol-test'"

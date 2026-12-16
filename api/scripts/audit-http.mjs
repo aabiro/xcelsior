@@ -1,6 +1,6 @@
 /**
  * HTTP fetch for production audits.
- * When AUDIT_ORIGIN_IP is set (e.g. <mesh-ip> via Tailscale), connect to that IP
+ * When AUDIT_ORIGIN_IP is set (the production server's mesh address), connect to that IP
  * while preserving the public Host/SNI (xcelsior.ca) so origin nginx + TLS work.
  */
 import http from "node:http";

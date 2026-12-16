@@ -12,6 +12,10 @@ SSH_KEY="${XCELSIOR_SSH_KEY:-$HOME/.ssh/xcelsior}"
 REMOTE_ENV="/opt/xcelsior/.env"
 DRY_RUN=false
 [[ "${1:-}" == "--dry-run" ]] && DRY_RUN=true
+# The Mac appliance's mesh address, its SSH user and its exec wrapper.
+MAC_NFS_MESH_IP="${MAC_NFS_MESH_IP:?set MAC_NFS_MESH_IP to the Mac's mesh address}"
+MAC_NFS_USER="${MAC_NFS_USER:?set MAC_NFS_USER to the Mac's SSH user}"
+MAC_NFS_EXEC_WRAP="${MAC_NFS_EXEC_WRAP:-/Users/${MAC_NFS_USER}/.local/bin/xcelsior-nfs-exec}"
 
 ssh_vps() {
   ssh -i "$SSH_KEY" -o StrictHostKeyChecking=accept-new "${REMOTE_USER}@${REMOTE_HOST}" "$@"
@@ -22,17 +26,17 @@ BACKUP_SUFFIX="nfs-vps-$(date +%Y%m%d-%H%M%S)"
 apply_env() {
   local file="$1"
   grep -v '^XCELSIOR_NFS_' "$file" | grep -v '^#.*NFS' > "${file}.tmp" || true
-  cat >>"${file}.tmp" <<'EOF'
+  cat >>"${file}.tmp" <<EOF
 
 # ── NFS Volume Storage (Mac InferenceData appliance) ─────────────────
-XCELSIOR_NFS_SERVER=<mesh-ip>
-XCELSIOR_NFS_SSH_HOST=<mesh-ip>
-XCELSIOR_NFS_SSH_USER=aaryn
+XCELSIOR_NFS_SERVER=${MAC_NFS_MESH_IP}
+XCELSIOR_NFS_SSH_HOST=${MAC_NFS_MESH_IP}
+XCELSIOR_NFS_SSH_USER=${MAC_NFS_USER}
 XCELSIOR_NFS_EXPORT_BASE=/exports/volumes
 XCELSIOR_NFS_PATH=/exports/volumes
 XCELSIOR_NFS_MOUNT=/mnt/xcelsior-volumes
 XCELSIOR_NFS_REQUIRED=true
-XCELSIOR_NFS_SSH_CMD_WRAP=/Users/aaryn/.local/bin/xcelsior-nfs-exec
+XCELSIOR_NFS_SSH_CMD_WRAP=${MAC_NFS_EXEC_WRAP}
 XCELSIOR_NFS_MOUNT_OPTS=hard,timeo=600,retrans=3,rsize=1048576,wsize=1048576,noatime,nosuid,nodev,_netdev,tcp,nfsvers=4.0,port=12049
 EOF
   mv "${file}.tmp" "$file"

@@ -124,7 +124,7 @@ async def test_restricted_gateway_requires_native_route_authority(restricted_gat
             if invalid is None:
                 assert len(routes) == 1
                 assert routes[0].host_id == instance["host_id"]
-                assert routes[0].host_ip == "<mesh-ip>" and routes[0].ssh_port == 12000
+                assert routes[0].host_ip == "100.127.1.42" and routes[0].ssh_port == 12000
             else:
                 assert routes == []
         finally:

@@ -34,16 +34,16 @@ from worker_nfs import EXPORT_REFUSED, HOST_CLIENT, UNREACHABLE
 HELPER_ANSWERS = [
     (
         "RuntimeError: mount -t failed: mount.nfs: access denied by server while "
-        "mounting <mesh-ip>:/exports/volumes/vol-a",
+        "mounting 100.127.0.1:/exports/volumes/vol-a",
         EXPORT_REFUSED,
     ),
     (
-        "RuntimeError: mount -t failed: mount.nfs: mounting <mesh-ip>:/exports/volumes/vol-a "
+        "RuntimeError: mount -t failed: mount.nfs: mounting 100.127.0.1:/exports/volumes/vol-a "
         "failed, reason given by server: No such file or directory",
         EXPORT_REFUSED,
     ),
     (
-        "RuntimeError: mount -t failed: mount.nfs4: mounting <mesh-ip>:/exports/volumes/vol-a "
+        "RuntimeError: mount -t failed: mount.nfs4: mounting 100.127.0.1:/exports/volumes/vol-a "
         "failed, reason given by server: Permission denied",
         EXPORT_REFUSED,
     ),
@@ -53,7 +53,7 @@ HELPER_ANSWERS = [
     ("RuntimeError: mount -t failed: mount.nfs: No route to host", UNREACHABLE),
     (
         "TimeoutExpired: Command '['mount', '-t', 'nfs4', '-o', 'hard', "
-        "'<mesh-ip>:/exports/volumes/vol-a', '/mnt/xcelsior-volumes/vol-a']' "
+        "'100.127.0.1:/exports/volumes/vol-a', '/mnt/xcelsior-volumes/vol-a']' "
         "timed out after 30 seconds",
         UNREACHABLE,
     ),
@@ -95,9 +95,9 @@ def test_a_failed_mount_keeps_its_cause_until_the_next_attempt(monkeypatch):
     )
     monkeypatch.setattr(worker_nfs.worker_privileged, "call", lambda *a, **k: next(answers))
 
-    assert worker_nfs._mount_nfs("<mesh-ip>", "/exports/volumes/vol-a", mount_point) is False
+    assert worker_nfs._mount_nfs("100.127.0.1", "/exports/volumes/vol-a", mount_point) is False
     assert worker_nfs.mount_failure_code(mount_point) == EXPORT_REFUSED
-    assert worker_nfs._mount_nfs("<mesh-ip>", "/exports/volumes/vol-a", mount_point) is True
+    assert worker_nfs._mount_nfs("100.127.0.1", "/exports/volumes/vol-a", mount_point) is True
     assert worker_nfs.mount_failure_code(mount_point) == ""
 
 
@@ -108,7 +108,7 @@ def test_a_root_helper_that_cannot_be_reached_is_the_hosts(monkeypatch):
         raise ConnectionRefusedError(111, "Connection refused")
 
     monkeypatch.setattr(worker_nfs.worker_privileged, "call", unreachable_helper)
-    assert worker_nfs._mount_nfs("<mesh-ip>", "/exports/volumes/vol-b", mount_point) is False
+    assert worker_nfs._mount_nfs("100.127.0.1", "/exports/volumes/vol-b", mount_point) is False
     assert worker_nfs.mount_failure_code(mount_point) == HOST_CLIENT
 
 

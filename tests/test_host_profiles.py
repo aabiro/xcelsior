@@ -29,7 +29,7 @@ def test_unknown_profile_raises_clear_error():
 
 
 def test_host_add_command_uses_profile_defaults():
-    cmd = build_host_add_command("3060", "tower-server", "<mesh-ip>", province="ON")
+    cmd = build_host_add_command("3060", "tower-server", "100.127.0.4", province="ON")
 
     assert "--gpu 'RTX 3060'" in cmd
     assert "--vram 12.0" in cmd

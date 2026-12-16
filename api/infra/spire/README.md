@@ -111,15 +111,15 @@ every agent an unparseable trust bundle fails later and further away.
 anywhere else could attest — and the agents that need this server are on other
 machines by definition.
 
-It now binds `<mesh-ip>` (override with `SPIRE_BIND_ADDRESS`), and agents point
-at `SPIRE_SERVER_ADDRESS=<mesh-ip>` — a **bare address**, because `agent.conf`
-carries `server_port = "8095"` separately and a host:port value there produces
-`<mesh-ip>:8095:8095`.
+It now binds the host's mesh address (`SPIRE_BIND_ADDRESS`, required), and
+agents point at `SPIRE_SERVER_ADDRESS=<server-mesh-ip>` — a **bare address**,
+because `agent.conf` carries `server_port = "8095"` separately and a host:port
+value there produces `<server-mesh-ip>:8095:8095`.
 
 Publishing it with its own public TLS certificate was the alternative and it is
 the wrong shape: a second trust boundary wrapped around the service whose entire
 job is being the trust boundary. Xcelsior already runs the private network this
-needs — Headscale WireGuard, this host at <mesh-ip>, GPU workers already
+needs — Headscale WireGuard, this host on it, GPU workers already
 joined for other traffic. No new certificate, no new public surface, and it
 matches how every other host↔control-plane channel here already works.
 
@@ -207,7 +207,7 @@ so onboarding needs no Envoy cutover: add the upstream root to
 API settings (written by `rollout-enrollment.sh` to `/etc/xcelsior/spire/api-enrollment.env`):
 `XCELSIOR_SPIRE_SERVER_CMD=/usr/local/bin/spire-server`,
 `XCELSIOR_SPIRE_SERVER_SOCKET=/run/xcelsior-spire/api.sock`,
-`XCELSIOR_SPIRE_SERVER_ADDRESS=<mesh-ip>`, `XCELSIOR_SPIRE_SERVER_PORT=8095`,
+`XCELSIOR_SPIRE_SERVER_ADDRESS=<server-mesh-ip>`, `XCELSIOR_SPIRE_SERVER_PORT=8095`,
 `XCELSIOR_HEADSCALE_URL`, `XCELSIOR_HEADSCALE_API_KEY`, `XCELSIOR_HEADSCALE_USER_ID`.
 
 Verified on a rig running this compose file and server.conf: Postgres datastore

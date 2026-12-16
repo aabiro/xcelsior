@@ -6,7 +6,7 @@
 # agent gateway trusts the long-lived upstream root, so there is no Envoy or
 # local agent here. infra/spire/rollout-enrollment.sh prepares everything below.
 #
-# - host network: binds the mesh address only (SPIRE_BIND_ADDRESS, <mesh-ip>)
+# - host network: binds the mesh address only (SPIRE_BIND_ADDRESS, required)
 #   on 8095 (*:8081 and *:8091 are taken on prod), and reaches Postgres on
 #   127.0.0.1, which pg_hba already allows.
 # - uid 10002, gid 10001: its own user, in the API container's group, so the
@@ -22,7 +22,7 @@ services:
     user: "10002:10001"
     environment:
       SPIRE_DATASTORE_DSN: ${SPIRE_DATASTORE_DSN:?SPIRE_DATASTORE_DSN is required}
-      SPIRE_BIND_ADDRESS: ${SPIRE_BIND_ADDRESS:-<mesh-ip>}
+      SPIRE_BIND_ADDRESS: ${SPIRE_BIND_ADDRESS:?SPIRE_BIND_ADDRESS is required (this host's mesh address)}
     volumes:
       - ./server.conf:/opt/spire/conf/server/server.conf:ro
       - /etc/xcelsior/spire/upstream-root.crt:/opt/spire/conf/server/upstream-root.crt:ro

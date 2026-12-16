@@ -56,6 +56,8 @@ jobs:
         env:
           SPIRE_DATASTORE_DSN: postgresql://spire:spire@127.0.0.1:5432/spire
           XCELSIOR_AGENT_GATEWAY_SECRET: ci-placeholder
+          SPIRE_BIND_ADDRESS: 127.0.0.1
+          SPIRE_SERVER_ADDRESS: 127.0.0.1
         run: docker compose -f api/infra/spire/docker-compose.spire.yml config -q
       - name: Validate Envoy agent gateway config
         # Rendered the way docker-compose.spire.yml renders it, inside the

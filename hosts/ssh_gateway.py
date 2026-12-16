@@ -90,7 +90,7 @@ class InstanceRoute:
 
     job_id: str
     ssh_port: int  # Port on the VPS we listen on (same as host-side mapped port)
-    host_ip: str  # Headscale IP of the GPU host (e.g. <mesh-ip>)
+    host_ip: str  # Headscale IP of the GPU host (e.g. 100.127.0.2)
     host_id: str
     status: str
     instance_name: str = ""

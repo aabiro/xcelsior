@@ -4,7 +4,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SCRATCH="${XCELSIOR_GOAL_SCRATCH:-/tmp/grok-goal-6f86c7cfe9c2/implementer}"
-MAC_HOST="${XCELSIOR_MAC_HOST:-aaryn@<mesh-ip>}"
+MAC_HOST="${XCELSIOR_MAC_HOST:-}" # user@host of the Mac; unset, the Mac steps report it unreachable
 REGISTRY_MD="$ROOT/../pxl-registry/docs/AI_ML_MASTER_INDEX_BY_REPO.md"
 mkdir -p "$SCRATCH"
 cd "$ROOT"

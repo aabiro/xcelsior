@@ -17,7 +17,8 @@ SCRATCH = Path(
         "XCELSIOR_GOAL_SCRATCH", "/tmp/grok-goal-6f86c7cfe9c2/implementer"
     )
 )
-MAC_HOST = __import__("os").environ.get("XCELSIOR_MAC_HOST", "aaryn@<mesh-ip>")
+# user@host of the Mac that holds ~/Projects; unset, the Mac reads report it unreachable.
+MAC_HOST = __import__("os").environ.get("XCELSIOR_MAC_HOST", "")
 REGISTRY_MD = ROOT.parent / "pxl-registry" / "docs" / "AI_ML_MASTER_INDEX_BY_REPO.md"
 EVIDENCE_PATH = SCRATCH / "row-evidence.json"
 

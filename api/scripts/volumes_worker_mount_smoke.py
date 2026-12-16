@@ -3,8 +3,10 @@
 
 Usage:
   python scripts/volumes_worker_mount_smoke.py
-  python scripts/volumes_worker_mount_smoke.py --host <mesh-ip> --ssh-user aaryn
-  WORKER_MOUNT_HOST=100.64.x.x python scripts/volumes_worker_mount_smoke.py
+  python scripts/volumes_worker_mount_smoke.py --host <worker-mesh-ip> --ssh-user <user>
+  WORKER_MOUNT_HOST=<worker-mesh-ip> WORKER_SSH_USER=<user> python scripts/volumes_worker_mount_smoke.py
+
+XCELSIOR_NFS_SERVER names the NFS server's mesh address.
 
 Mounts VPS NFS export from the worker the same way worker_agent does at job start.
 Exits 0 on PASS or SKIP (unreachable optional host); 1 on mount failure.
@@ -20,7 +22,9 @@ from pathlib import Path
 
 
 def _mount_smoke(host: str, ssh_user: str, ssh_key: str) -> int:
-    nfs_server = os.environ.get("XCELSIOR_NFS_SERVER", "<mesh-ip>")
+    nfs_server = os.environ.get("XCELSIOR_NFS_SERVER", "").strip()
+    if not nfs_server:
+        raise SystemExit("Set XCELSIOR_NFS_SERVER to the NFS server's mesh address.")
     export = os.environ.get("XCELSIOR_NFS_EXPORT_BASE", "/exports/volumes")
     mount_opts = os.environ.get(
         "XCELSIOR_NFS_MOUNT_OPTS",
@@ -77,14 +81,14 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="GPU worker NFS mount smoke")
     parser.add_argument(
         "--host",
-        default=os.environ.get("WORKER_MOUNT_HOST")
-        or os.environ.get("AARYNFANS_PROD_HOST")
-        or "<mesh-ip>",
-        help="Worker mesh IP (default: WORKER_MOUNT_HOST or ASUS <mesh-ip>)",
+        default=os.environ.get("WORKER_MOUNT_HOST") or os.environ.get("AARYNFANS_PROD_HOST"),
+        required=not (os.environ.get("WORKER_MOUNT_HOST") or os.environ.get("AARYNFANS_PROD_HOST")),
+        help="Worker mesh IP (default: WORKER_MOUNT_HOST)",
     )
     parser.add_argument(
         "--ssh-user",
-        default=os.environ.get("WORKER_SSH_USER", os.environ.get("XCELSIOR_SSH_USER", "aaryn")),
+        default=os.environ.get("WORKER_SSH_USER") or os.environ.get("XCELSIOR_SSH_USER"),
+        required=not (os.environ.get("WORKER_SSH_USER") or os.environ.get("XCELSIOR_SSH_USER")),
     )
     parser.add_argument(
         "--ssh-key",

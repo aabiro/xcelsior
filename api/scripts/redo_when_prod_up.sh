@@ -19,7 +19,8 @@ QUICK=false
 log() { echo "[redo-prod] $*"; }
 fail() { echo "[redo-prod] FAIL: $*" >&2; exit 1; }
 
-TAILSCALE_ORIGIN_IP="${AUDIT_ORIGIN_IP:-<mesh-ip>}"
+# The production server's mesh address; unset, there is no fallback past the public site.
+TAILSCALE_ORIGIN_IP="${AUDIT_ORIGIN_IP:-}"
 USE_TAILSCALE_ORIGIN=false
 
 log "Checking public health ($BASE)..."
@@ -27,6 +28,7 @@ PUB_CODE="$(curl -sf -m 25 -o /dev/null -w '%{http_code}' "$BASE/healthz" 2>/dev
 if [[ "$PUB_CODE" == "200" ]]; then
   log "Public OK ($PUB_CODE)"
 else
+  [[ -n "$TAILSCALE_ORIGIN_IP" ]] || fail "Public healthz=$PUB_CODE, and AUDIT_ORIGIN_IP (the production server's mesh address) is not set to try the origin"
   log "Public healthz returned $PUB_CODE — trying Tailscale origin ($TAILSCALE_ORIGIN_IP)..."
   TS_CODE="$(curl -skf -m 15 --resolve "xcelsior.ca:443:${TAILSCALE_ORIGIN_IP}" \
     -o /dev/null -w '%{http_code}' "$BASE/healthz" 2>/dev/null || echo 000)"
@@ -44,7 +46,7 @@ if ssh -i "$SSH_KEY" -o ConnectTimeout=15 -o BatchMode=yes "$REMOTE_USER@$REMOTE
   ORIGIN_CODE="$(ssh -i "$SSH_KEY" "$REMOTE_USER@$REMOTE_HOST" \
     "curl -sf -m 10 -o /dev/null -w '%{http_code}' http://127.0.0.1:9501/healthz" 2>/dev/null || echo 000)"
   log "SSH OK — origin API healthz: $ORIGIN_CODE"
-elif ssh -i "$SSH_KEY" -o ConnectTimeout=15 -o BatchMode=yes "$REMOTE_USER@$TAILSCALE_ORIGIN_IP" "echo ok" &>/dev/null; then
+elif [[ -n "$TAILSCALE_ORIGIN_IP" ]] && ssh -i "$SSH_KEY" -o ConnectTimeout=15 -o BatchMode=yes "$REMOTE_USER@$TAILSCALE_ORIGIN_IP" "echo ok" &>/dev/null; then
   REMOTE_HOST="$TAILSCALE_ORIGIN_IP"
   ORIGIN_CODE="$(ssh -i "$SSH_KEY" "$REMOTE_USER@$REMOTE_HOST" \
     "curl -sf -m 10 -o /dev/null -w '%{http_code}' http://127.0.0.1:9501/healthz" 2>/dev/null || echo 000)"

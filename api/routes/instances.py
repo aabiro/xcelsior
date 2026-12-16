@@ -4230,7 +4230,7 @@ def _is_internal_caller(client_host: str) -> bool:
     check meant to admit only the tailnet.
 
     It was also wrong in the other direction: an IPv4-mapped IPv6 peer
-    (`::ffff:<mesh-ip>`) is inside the tailnet and failed the string test
+    (`::ffff:100.127.0.1`) is inside the tailnet and failed the string test
     outright. `demo_account.is_ip_whitelisted` already handles both properly;
     this follows it.
     """

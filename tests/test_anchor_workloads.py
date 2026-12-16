@@ -78,7 +78,7 @@ class TestAnchorWorkloadsHTTP:
         # its reverse proxy (45.76.3.128) went dark — Headscale itself, on
         # 149.28.121.61, was fine the whole time and its database survived. The
         # tailnet standing in for it is a freshly minted LAN one, so
-        # `aaryn@<mesh-ip>` may resolve to a different node than it used to.
+        # the Mac's mesh address may resolve to a different node than it used to.
         #
         # Skipped rather than deleted or softened: when the Mac is reachable the
         # assertion is exactly as strict as it was.
@@ -88,9 +88,9 @@ class TestAnchorWorkloadsHTTP:
                 "remote-builder execution cannot be measured. This is the "
                 "Headscale outage rather than a regression — check "
                 "`sudo headscale-failover status --json`, and see "
-                "runbooks/headscale-failover.md for restoring <mesh-ip>. To "
+                "runbooks/headscale-failover.md for restoring the Mac's address. To "
                 "run it now over the LAN instead: "
-                "XCELSIOR_MAC_HOST=aaryn@192.168.1.125 pytest "
+                "XCELSIOR_MAC_HOST=<user>@<mac-lan-ip> pytest "
                 "tests/test_anchor_workloads.py"
             )
         mac_ssh_builders: list[dict] = []

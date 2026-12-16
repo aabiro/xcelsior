@@ -368,7 +368,7 @@ describe("worker host SSH setup helpers", () => {
         const env = buildWorkerEnvContent({
             hostId: "host-1",
             apiUrl: "https://xcelsior.ca",
-            hostIp: "<mesh-ip>",
+            hostIp: "100.127.0.6",
             hostSshUser: "provider",
             apiToken: "token",
         });
@@ -379,7 +379,7 @@ describe("worker host SSH setup helpers", () => {
 
     it.each(["https://example.test?a=1&b=2", "$(touch /tmp/unwanted)", "~/.secret", "value\nCOMMAND=bad"])("rejects shell syntax in worker configuration: %s", (apiUrl) => {
         expect(() => buildWorkerEnvContent({
-            hostId: "host-1", apiUrl, hostIp: "<mesh-ip>", hostSshUser: "provider",
+            hostId: "host-1", apiUrl, hostIp: "100.127.0.6", hostSshUser: "provider",
         })).toThrow("Unsupported characters");
     });
 });

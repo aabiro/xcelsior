@@ -8,7 +8,7 @@ set -euo pipefail
 
 # Deprecated: Mac appliance retired. Prefer scripts/check_nfs_disk.sh (VPS).
 # NFS_SSH_HOST replaces legacy MAC_NFS_HOST.
-MAC_HOST="${NFS_SSH_HOST:-${MAC_NFS_HOST:-aaryn@<mesh-ip>}}"
+MAC_HOST="${NFS_SSH_HOST:-${MAC_NFS_HOST:?set NFS_SSH_HOST to user@host of the Mac NFS appliance}}"
 SSH_KEY="${XCELSIOR_SSH_KEY:-$HOME/.ssh/xcelsior}"
 WARN_PCT="${WARN_PCT:-80}"
 CRIT_PCT="${CRIT_PCT:-90}"

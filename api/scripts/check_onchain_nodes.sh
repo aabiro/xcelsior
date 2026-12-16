@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Probe Bitcoin RPC + CLN REST reachability (Tailscale host <mesh-ip> by default).
+# Probe Bitcoin RPC + CLN REST reachability (127.0.0.1 unless XCELSIOR_BTC_RPC_HOST / XCELSIOR_LN_CLNREST_URL say otherwise).
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

@@ -108,7 +108,7 @@ beforeEach(() => {
         { index: 0, uuid: gpu.uuid, name: "NVIDIA GeForce RTX 4090", total_vram_gb: 24 },
     ]);
     machine.checkVersions.mockReset().mockResolvedValue(versions);
-    machine.setupNetworking.mockReset().mockResolvedValue({ method: "headscale", ip: "<mesh-ip>", detail: "Mesh connected" });
+    machine.setupNetworking.mockReset().mockResolvedValue({ method: "headscale", ip: "100.127.0.9", detail: "Mesh connected" });
     machine.runComputeBenchmark.mockReset().mockResolvedValue(bench);
     machine.runNetworkBenchmark.mockReset().mockResolvedValue(network);
     machine.installWorkerAgent.mockReset().mockResolvedValue({
@@ -145,7 +145,7 @@ describe("provider journey through the flow controller", () => {
 
         expect(api.registerHost).toHaveBeenCalledTimes(1);
         const registered = api.registerHost.mock.calls[0][2];
-        expect(registered.ip).toBe("<mesh-ip>");
+        expect(registered.ip).toBe("100.127.0.9");
         expect(registered.cost_per_hour).toBe(0.49);
         expect(api.getPlatformRate.mock.calls[0].slice(1)).toEqual([gpu.gpu_model, gpu.total_vram_gb]);
         expect(machine.installWorkerAgent).toHaveBeenCalledTimes(1);

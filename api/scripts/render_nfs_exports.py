@@ -6,8 +6,8 @@ machine on the tailnet, admitted or not, could mount every tenant's volume.
 This prints one export per admitted host address instead. It changes nothing
 by itself: the output is reviewed and installed on the storage host by hand.
 
-    render_nfs_exports.py --format linux --base /exports/volumes <mesh-ip> <mesh-ip>
-    render_nfs_exports.py --format mac   --base /Volumes/InferenceData <mesh-ip> <mesh-ip>
+    render_nfs_exports.py --format linux --base /exports/volumes 100.127.0.6 100.127.0.4
+    render_nfs_exports.py --format mac   --base /Volumes/InferenceData 100.127.0.6 100.127.0.4
 
 Squash options are left exactly as each setup script has them; narrowing who
 may mount and changing whose files they become are separate changes.

@@ -26,7 +26,7 @@ def _migration():
 def test_only_running_instances_keep_their_password(monkeypatch):
     tag = uuid.uuid4().hex[:6]
     ssh = {
-        "host": "<mesh-ip>",
+        "host": "100.127.0.9",
         "port": 36249,
         "root_password": "Zr8q2mWv9cXk4TnLp7Ad",
         "sshd": True,

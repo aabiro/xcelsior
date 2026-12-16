@@ -30,11 +30,11 @@ fail() { echo "refusing: $*" >&2; exit 1; }
 [ -n "${SPIRE_DATASTORE_DSN:-}" ] || fail \
   "SPIRE_DATASTORE_DSN is empty. Run scripts/provision_spire_datastore.sh."
 
-BIND="${SPIRE_BIND_ADDRESS:-<mesh-ip>}"
+BIND="${SPIRE_BIND_ADDRESS:?set SPIRE_BIND_ADDRESS to the mesh address of this host (tailscale ip -4)}"
 if ! ip -4 addr show 2>/dev/null | grep -q "inet ${BIND}/"; then
   fail "${BIND} is not an address on this host. The server publishes there so
    remote GPU hosts can attest over the tailnet; if the interface is down, bring
-   Headscale/tailscale up first (or set SPIRE_BIND_ADDRESS deliberately)."
+   Headscale/tailscale up first, or correct SPIRE_BIND_ADDRESS."
 fi
 
 # ── 1. the server alone ───────────────────────────────────────────────────

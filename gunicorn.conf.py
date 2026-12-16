@@ -22,7 +22,7 @@ _port = os.getenv("XCELSIOR_API_PORT", "9500")
 # mean widening this to `0.0.0.0`, which is precisely the exposure above — the
 # choice was "loopback only" or "every interface", and wanting one peer meant
 # accepting all of them. A comma-separated allowlist removes that trade:
-# `XCELSIOR_API_BIND=127.0.0.1,<mesh-ip>` serves loopback (so the compose
+# `XCELSIOR_API_BIND=127.0.0.1,<this-host-mesh-ip>` serves loopback (so the compose
 # healthcheck's `curl localhost` still works) and the tailnet address (so a
 # named peer can reach it), while the LAN interface stays unbound.
 #

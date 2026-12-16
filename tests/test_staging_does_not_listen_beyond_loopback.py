@@ -47,7 +47,7 @@ def test_the_bind_is_an_allowlist_rather_than_a_wildcard_switch():
     Before this, the only way to serve another host was `0.0.0.0` — the exact
     exposure this file exists for — so "let the Mac reach staging" and "put the
     worker protocol on the LAN" were the same edit. Splitting on commas makes
-    the interfaces explicit: `127.0.0.1,<mesh-ip>` binds loopback and the
+    the interfaces explicit: `127.0.0.1,100.127.0.6` binds loopback and the
     tailnet address and leaves the LAN interface alone.
 
     Loopback stays in the list deliberately: the compose healthcheck curls
@@ -73,11 +73,11 @@ def test_the_bind_is_an_allowlist_rather_than_a_wildcard_switch():
         k: os.environ.get(k) for k in ("XCELSIOR_API_BIND", "XCELSIOR_API_PORT", "GUNICORN_WORKERS")
     }
     try:
-        os.environ["XCELSIOR_API_BIND"] = "127.0.0.1,<mesh-ip>"
+        os.environ["XCELSIOR_API_BIND"] = "127.0.0.1,100.127.0.6"
         os.environ["XCELSIOR_API_PORT"] = "9500"
         os.environ["GUNICORN_WORKERS"] = "1"
         exec(compile(conf, "gunicorn.conf.py", "exec"), namespace)
-        assert namespace["bind"] == ["127.0.0.1:9500", "<mesh-ip>:9500"], namespace["bind"]
+        assert namespace["bind"] == ["127.0.0.1:9500", "100.127.0.6:9500"], namespace["bind"]
         # The point of an allowlist: naming interfaces must not quietly include
         # the wildcard, or it is a wildcard with extra steps.
         assert not any(b.startswith("0.0.0.0") for b in namespace["bind"])
@@ -122,15 +122,15 @@ def test_staging_keeps_agent_ingress_denied():
 
     An allowlist bind and a denied ingress are not two independent settings —
     they are the two halves of one property. `XCELSIOR_API_BIND=127.0.0.1,
-    <mesh-ip>` puts the staging API on the tailnet so a peer can reach it, and
+    100.127.0.6` puts the staging API on the tailnet so a peer can reach it, and
     the only thing that then keeps `/agent/*` and `/host` from that peer is
     `deny`. Flipping this to `allow` while the bind is widened hands the worker
     protocol to every tailnet node, which is the exposure the whole file exists
     for — and it is the fix that looks obvious when an agent cannot register.
 
-    Verified live on 2026-08-25 from the Mac (`<mesh-ip>`), a genuine remote
+    Verified live on 2026-08-25 from the Mac, a genuine remote
     peer: `/healthz` answered 200, `/agent/register` and `/host` answered
-    **410**, and the LAN address `192.168.1.127:9502` refused the connection
+    **410**, and the machine's LAN address on :9502 refused the connection
     outright because that interface is not in the allowlist.
     """
     # Read from the committed overlay. This used to read `.env.staging`, which

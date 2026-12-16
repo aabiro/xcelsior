@@ -15,8 +15,8 @@
 # Required environment (compose reads .env in this directory or the shell):
 #   SPIRE_DATASTORE_DSN            postgres DSN for the SPIRE datastore
 #   SPIRE_SERVER_ADDRESS           tailnet address of spire-server, NO port
-#                                 (default <mesh-ip>; agent.conf holds the port)
-#   SPIRE_BIND_ADDRESS             address the server publishes on (default <mesh-ip>)
+#                                 (agent.conf holds the port)
+#   SPIRE_BIND_ADDRESS             mesh address the server publishes on
 #   XCELSIOR_AGENT_GATEWAY_SECRET  shared secret the API also holds
 #
 # Then, on the API:
@@ -51,14 +51,14 @@ services:
       # its own public TLS cert instead would build a second trust boundary
       # around the service whose whole job is being the trust boundary.
       # Xcelsior already runs the private network this needs: Headscale
-      # WireGuard, this host at <mesh-ip>, GPU workers already joined.
+      # WireGuard, this host on it, GPU workers already joined.
       #
       # Binding a specific address means Docker refuses to start this container
       # if the tailnet interface is down. That is the correct failure: a SPIRE
       # server reachable from nowhere serves no one, and failing loudly at start
       # beats agents timing out later.
       # 8095: *:8081 and *:8091 are taken on prod-hetzner (issue #67).
-      - "${SPIRE_BIND_ADDRESS:-<mesh-ip>}:8095:8095"
+      - "${SPIRE_BIND_ADDRESS:?SPIRE_BIND_ADDRESS is required (this host's mesh address)}:8095:8095"
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "/opt/spire/bin/spire-server", "healthcheck",
@@ -73,8 +73,8 @@ services:
     command: ["-config", "/opt/spire/conf/agent/agent.conf"]
     environment:
       # Bare address — agent.conf carries `server_port = "8095"` separately,
-      # so a host:port value here becomes <mesh-ip>:8095:8095 and fails.
-      SPIRE_SERVER_ADDRESS: ${SPIRE_SERVER_ADDRESS:-<mesh-ip>}
+      # so a host:port value here becomes <address>:8095:8095 and fails.
+      SPIRE_SERVER_ADDRESS: ${SPIRE_SERVER_ADDRESS:?SPIRE_SERVER_ADDRESS is required (the server's mesh address, no port)}
     depends_on:
       spire-server:
         condition: service_healthy

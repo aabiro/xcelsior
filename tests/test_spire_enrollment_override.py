@@ -247,7 +247,7 @@ services:
 def test_merge_env_adds_missing_keys_and_keeps_existing_values():
     enrollment = (
         "# generated\n"
-        "XCELSIOR_SPIRE_SERVER_ADDRESS=<mesh-ip>\n"
+        "XCELSIOR_SPIRE_SERVER_ADDRESS=100.127.0.1\n"
         "XCELSIOR_HEADSCALE_API_KEY=from-enrollment\n"
         "\n"
     )
@@ -256,7 +256,7 @@ def test_merge_env_adds_missing_keys_and_keeps_existing_values():
     assert added == ["XCELSIOR_SPIRE_SERVER_ADDRESS"]
     assert "XCELSIOR_HEADSCALE_API_KEY=already-set" in merged
     assert "from-enrollment" not in merged
-    assert "XCELSIOR_SPIRE_SERVER_ADDRESS=<mesh-ip>" in merged
+    assert "XCELSIOR_SPIRE_SERVER_ADDRESS=100.127.0.1" in merged
     second, second_added = mod.merge_env(enrollment, merged)
     assert second_added == []
     assert second == merged
@@ -276,7 +276,7 @@ def test_main_skips_a_host_that_has_not_enrolled(tmp_path: Path, capsys):
 def test_main_writes_the_live_slot_and_leaves_existing_env_values(tmp_path: Path, capsys):
     enrollment = tmp_path / "api-enrollment.env"
     enrollment.write_text(
-        "XCELSIOR_SPIRE_SERVER_ADDRESS=<mesh-ip>\n" "XCELSIOR_HEADSCALE_API_KEY=from-enrollment\n"
+        "XCELSIOR_SPIRE_SERVER_ADDRESS=100.127.0.1\n" "XCELSIOR_HEADSCALE_API_KEY=from-enrollment\n"
     )
     override = tmp_path / "docker-compose.override.yml"
     override.write_text(API_ONLY)

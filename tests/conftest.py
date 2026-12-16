@@ -587,7 +587,9 @@ def mac_reachable_api(fake_vllm_port):
     sock.bind(("0.0.0.0", 0))
     port = sock.getsockname()[1]
     sock.close()
-    api_host = os.environ.get("XCELSIOR_MAC_INFERENCE_API_HOST", "<mesh-ip>")
+    api_host = os.environ.get("XCELSIOR_MAC_INFERENCE_API_HOST", "").strip()
+    if not api_host:
+        pytest.skip("set XCELSIOR_MAC_INFERENCE_API_HOST to this machine's mesh address")
     os.environ["XCELSIOR_BG_TASKS"] = "false"
     config = uvicorn.Config(app, host="0.0.0.0", port=port, log_level="error")
     server = uvicorn.Server(config)

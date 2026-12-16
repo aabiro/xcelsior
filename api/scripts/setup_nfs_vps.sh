@@ -5,10 +5,10 @@
 #   sudo bash scripts/setup_nfs_vps.sh
 #
 # Or from workstation:
-#   ssh -i ~/.ssh/xcelsior linuxuser@46.225.20.97 'sudo bash -s' < scripts/setup_nfs_vps.sh
+#   ssh -i ~/.ssh/xcelsior <user>@<production-server> 'sudo bash -s' < scripts/setup_nfs_vps.sh
 #
 # After running, set in .env:
-#   XCELSIOR_NFS_SERVER=<mesh-ip>          # mesh IP workers mount
+#   XCELSIOR_NFS_SERVER=<prod-mesh-ip>      # mesh IP workers mount
 #   XCELSIOR_NFS_SSH_HOST=127.0.0.1         # API SSH for provision
 #   XCELSIOR_NFS_EXPORT_BASE=/exports/volumes
 #   XCELSIOR_NFS_PATH=/exports/volumes
@@ -18,8 +18,8 @@ set -euo pipefail
 
 EXPORT_BASE="${XCELSIOR_NFS_EXPORT_BASE:-/exports/volumes}"
 MESH_SUBNET="${XCELSIOR_NFS_CLIENT_SUBNET:-100.64.0.0/10}"
-SSH_USER="${XCELSIOR_SSH_USER:-aaryn}"
-SSH_PUBKEY_FILE="${XCELSIOR_SSH_PUBKEY_FILE:-/home/linuxuser/.ssh/xcelsior.pub}"
+SSH_USER="${XCELSIOR_SSH_USER:?set XCELSIOR_SSH_USER to the user the volume engine signs in as}"
+SSH_PUBKEY_FILE="${XCELSIOR_SSH_PUBKEY_FILE:?set XCELSIOR_SSH_PUBKEY_FILE to the xcelsior public key the volume engine uses}"
 
 if [[ "$(id -u)" -ne 0 ]]; then
   echo "Run as root (sudo)" >&2
@@ -79,7 +79,7 @@ systemctl is-active nfs-server && echo "✓ nfs-server active"
 
 echo ""
 echo "Done. Set on API host .env:"
-echo "  XCELSIOR_NFS_SERVER=<VPS mesh IP, e.g. <mesh-ip>>"
+echo "  XCELSIOR_NFS_SERVER=<the VPS mesh IP: tailscale ip -4>"
 echo "  XCELSIOR_NFS_SSH_HOST=127.0.0.1"
 echo "  XCELSIOR_NFS_EXPORT_BASE=${EXPORT_BASE}"
 echo "  XCELSIOR_NFS_REQUIRED=true"

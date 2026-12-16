@@ -11,7 +11,7 @@ import scheduler
 
 
 @pytest.mark.parametrize(
-    "ip", ["<mesh-ip>", "<mesh-ip>", "192.168.1.20", "10.0.0.5", "172.30.243.2"]
+    "ip", ["100.127.0.6", "100.127.0.4", "192.168.1.20", "10.0.0.5", "172.30.243.2"]
 )
 def test_mesh_and_private_addresses_are_the_machine(ip):
     assert scheduler.ping_is_evidence_of_a_host(ip)
@@ -29,7 +29,7 @@ def test_the_health_check_does_not_ping_a_public_address(monkeypatch):
     monkeypatch.setattr(scheduler, "ping_host", lambda ip: pinged.append(ip) or True)
     hosts = [
         {"host_id": "edge", "ip": "104.23.176.7", "status": "active", "last_seen": 0},
-        {"host_id": "mesh", "ip": "<mesh-ip>", "status": "active", "last_seen": 0},
+        {"host_id": "mesh", "ip": "100.127.0.6", "status": "active", "last_seen": 0},
     ]
     monkeypatch.setattr(scheduler, "load_hosts", lambda active_only=False: hosts)
 
@@ -42,4 +42,4 @@ def test_the_health_check_does_not_ping_a_public_address(monkeypatch):
     monkeypatch.setattr(scheduler, "_atomic_mutation", stop)
     with pytest.raises(_Stop):
         scheduler.check_hosts()
-    assert pinged == ["<mesh-ip>"]
+    assert pinged == ["100.127.0.6"]

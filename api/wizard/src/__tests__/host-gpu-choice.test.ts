@@ -100,7 +100,7 @@ describe("what the worker is told to rent out", () => {
     it("is nothing on a one-GPU machine, so the worker offers every GPU as before", () => {
         expect(offeredGpuUuids(answersWith(two.slice(0, 1)))).toEqual([]);
         const env = buildWorkerEnvContent({
-            hostId: "host-1", apiUrl: "https://xcelsior.ca", hostIp: "<mesh-ip>",
+            hostId: "host-1", apiUrl: "https://xcelsior.ca", hostIp: "100.127.0.6",
             hostSshUser: "provider", apiToken: "token", gpuUuids: [],
         });
         expect(env).not.toContain("XCELSIOR_GPU_UUIDS");
@@ -108,7 +108,7 @@ describe("what the worker is told to rent out", () => {
 
     it("is written to worker.env as one comma-separated setting", () => {
         const env = buildWorkerEnvContent({
-            hostId: "host-1", apiUrl: "https://xcelsior.ca", hostIp: "<mesh-ip>",
+            hostId: "host-1", apiUrl: "https://xcelsior.ca", hostIp: "100.127.0.6",
             hostSshUser: "provider", apiToken: "token", gpuUuids: [RTX_4090, RTX_3060],
         });
         expect(env).toContain(`XCELSIOR_GPU_UUIDS=${RTX_4090},${RTX_3060}\n`);
@@ -116,7 +116,7 @@ describe("what the worker is told to rent out", () => {
 
     it("refuses anything that is not a GPU UUID", () => {
         expect(() => buildWorkerEnvContent({
-            hostId: "host-1", apiUrl: "https://xcelsior.ca", hostIp: "<mesh-ip>",
+            hostId: "host-1", apiUrl: "https://xcelsior.ca", hostIp: "100.127.0.6",
             hostSshUser: "provider", gpuUuids: ["GPU-x\nXCELSIOR_API_TOKEN=stolen"],
         })).toThrow("Unsupported characters");
     });

@@ -31,7 +31,7 @@ class _Writer:
 
 
 def _route(port=12000):
-    return InstanceRoute("job-12345678", port, "<mesh-ip>", "host-1", "running", "box")
+    return InstanceRoute("job-12345678", port, "100.127.0.9", "host-1", "running", "box")
 
 
 @pytest.mark.asyncio
@@ -92,7 +92,7 @@ def test_route_query_excludes_suspended_accounts():
 # ── Port authority: the host reports a port, the job id decides it ─────────
 
 
-def _job_route(job_id, port=None, host="host-1", ip="<mesh-ip>"):
+def _job_route(job_id, port=None, host="host-1", ip="100.127.0.9"):
     if port is None:
         port = 10000 + int(job_id[:4], 16) % 55000  # the worker's mapping
     return InstanceRoute(job_id, port, ip, host, "running", "box")
@@ -128,22 +128,22 @@ def test_expected_port_mirrors_the_worker_mapping():
 
 @pytest.mark.asyncio
 async def test_a_host_cannot_claim_another_tenants_port(monkeypatch):
-    victim = _job_route("1111aaaa", host="victim-host", ip="<mesh-ip>")
+    victim = _job_route("1111aaaa", host="victim-host", ip="100.127.0.2")
     # The attacker's host reports the victim's port for its own job.
-    attacker = _job_route("2222bbbb", port=victim.ssh_port, host="evil-host", ip="<mesh-ip>")
+    attacker = _job_route("2222bbbb", port=victim.ssh_port, host="evil-host", ip="100.127.0.66")
     gateway = SSHGateway()
 
     opened = await _sync(monkeypatch, gateway, [victim, attacker])
 
     assert [r.job_id for r in opened] == ["1111aaaa"]
-    assert gateway.listeners[victim.ssh_port].route.host_ip == "<mesh-ip>"
+    assert gateway.listeners[victim.ssh_port].route.host_ip == "100.127.0.2"
 
 
 @pytest.mark.asyncio
 async def test_a_contested_port_is_routed_for_nobody(monkeypatch):
     # Two live jobs whose ids share a 4-hex prefix derive the same port.
-    first = _job_route("abcd0001", host="host-a", ip="<mesh-ip>")
-    second = _job_route("abcd0002", host="host-b", ip="<mesh-ip>")
+    first = _job_route("abcd0001", host="host-a", ip="100.127.0.2")
+    second = _job_route("abcd0002", host="host-b", ip="100.127.0.3")
     assert first.ssh_port == second.ssh_port
     gateway = SSHGateway()
     writer = _Writer()
@@ -161,8 +161,8 @@ async def test_a_contested_port_is_routed_for_nobody(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_a_port_handed_to_another_job_ends_the_old_relays(monkeypatch):
-    old = _job_route("abcd0001", host="host-a", ip="<mesh-ip>")
-    new = _job_route("abcd0002", host="host-b", ip="<mesh-ip>")
+    old = _job_route("abcd0001", host="host-a", ip="100.127.0.2")
+    new = _job_route("abcd0002", host="host-b", ip="100.127.0.3")
     gateway = SSHGateway()
     writer = _Writer()
     gateway.listeners[old.ssh_port] = ListenerState(
@@ -173,4 +173,4 @@ async def test_a_port_handed_to_another_job_ends_the_old_relays(monkeypatch):
 
     assert [r.job_id for r in opened] == ["abcd0002"]
     assert writer.aborted
-    assert gateway.listeners[new.ssh_port].route.host_ip == "<mesh-ip>"
+    assert gateway.listeners[new.ssh_port].route.host_ip == "100.127.0.3"

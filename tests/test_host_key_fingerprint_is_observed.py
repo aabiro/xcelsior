@@ -52,14 +52,14 @@ os.environ.setdefault("XCELSIOR_ENV", "test")
 REAL = "SHA256:hLtY9vQm2xKpR7wZ3nF8sJ4cB6dE0aG1iU5oT9yXvNw"
 
 #: Genuine `ssh-keygen -lf` output for a freshly generated Ed25519 key, pasted
-#: verbatim. The matcher was written from memory of the format, and a fixture
+#: verbatim but for the key's comment, which named the machine. The matcher was
+#: written from memory of the format, and a fixture
 #: invented from the same memory would agree with it for the same wrong reasons.
 #: Note the `+` — SHA256 fingerprints are unpadded base64, so the character class
 #: has to include `+` and `/`, which is exactly the kind of detail a
 #: hand-written fixture omits.
 REAL_SSH_KEYGEN_OUTPUT = (
-    "256 SHA256:cV3DxlKNScYYsCLm5gs+JeEpWL5AjD5b4zCQ7csKIMo "
-    "aaryn@aaryn-ASUS-TUF-Gaming-A15-FA506IV-TUF506IV (ED25519)\n"
+    "256 SHA256:cV3DxlKNScYYsCLm5gs+JeEpWL5AjD5b4zCQ7csKIMo someone@gpu-host (ED25519)\n"
 )
 REAL_FROM_OUTPUT = "SHA256:cV3DxlKNScYYsCLm5gs+JeEpWL5AjD5b4zCQ7csKIMo"
 

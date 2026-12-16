@@ -93,7 +93,7 @@ def receiver(monkeypatch, *, status=200, body=b"ok", slow=False, slow_body=False
         "172.16.0.1",
         "192.168.0.1",
         "169.254.169.254",
-        "<mesh-ip>",
+        "100.127.0.1",
         "0.0.0.0",
         "224.0.0.1",
         "::",

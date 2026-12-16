@@ -37,7 +37,7 @@ elif a[:2] == ["bundle", "show"]:
 """)
     script.chmod(0o755)
     monkeypatch.setenv("XCELSIOR_SPIRE_SERVER_CMD", str(script))
-    monkeypatch.setenv("XCELSIOR_SPIRE_SERVER_ADDRESS", "<mesh-ip>")
+    monkeypatch.setenv("XCELSIOR_SPIRE_SERVER_ADDRESS", "100.127.0.1")
     monkeypatch.delenv("XCELSIOR_SPIFFE_TRUST_DOMAIN", raising=False)
     return lambda: [json.loads(line) for line in log.read_text().splitlines()]
 
@@ -60,7 +60,7 @@ def test_spire_enrollment_matches_register_host_sh(fake_spire):
     sh = REGISTER_HOST_SH.read_text()
     assert _flag(create, "-x509SVIDTTL") in re.search(r"-x509SVIDTTL (\d+)", sh).group(1)
     assert f'selectors=("{_flag(create, "-selector")}")' in sh
-    assert got.join_token.startswith("4f2a9c1e") and got.server_address == "<mesh-ip>"
+    assert got.join_token.startswith("4f2a9c1e") and got.server_address == "100.127.0.1"
     assert "BEGIN CERTIFICATE" in got.trust_bundle_pem
     assert all("-socketPath" in c for c in calls)
 

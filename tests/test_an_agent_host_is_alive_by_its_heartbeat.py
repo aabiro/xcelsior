@@ -53,7 +53,7 @@ def _decision(monkeypatch, host, *, ping=True):
     return scheduler.check_hosts()[host["host_id"]], captured
 
 
-MESH = "<mesh-ip>"
+MESH = "100.127.0.4"
 
 
 def test_a_stale_agent_heartbeat_is_dead_even_though_the_machine_pings(monkeypatch):

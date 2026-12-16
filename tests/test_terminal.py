@@ -329,7 +329,7 @@ class TestHostIpRegex:
             "192.168.1.100",
             "my-host.local",
             "gpu-node-03",
-            "<mesh-ip>",
+            "100.127.0.12",
             "a.b.c.d",
         ],
     )

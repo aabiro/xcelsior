@@ -33,7 +33,7 @@ from control_plane.launch.validation import validate_canonical_spec  # noqa: E40
 import worker_privileged as wp  # noqa: E402
 
 NFS_FIELDS = {
-    "nfs_server": "<mesh-ip>",
+    "nfs_server": "100.127.0.4",
     "nfs_path": "/exports/volumes/vol-victim000001",
     "nfs_mount_point": "/mnt/xcelsior-volumes/vol-victim000001",
 }
@@ -175,7 +175,7 @@ def test_helper_refuses_a_volume_export_that_is_not_the_volume(
     helper_conf, helper_mount, export, monkeypatch
 ):
     monkeypatch.setattr(wp, "_is_mountpoint", lambda p: False)
-    reply = wp.handle(_req(server="<mesh-ip>", export=export, volume_id="v1"), helper_conf)
+    reply = wp.handle(_req(server="100.127.0.1", export=export, volume_id="v1"), helper_conf)
     assert reply["refused"], reply
     assert helper_mount == []
 
@@ -183,7 +183,7 @@ def test_helper_refuses_a_volume_export_that_is_not_the_volume(
 def test_helper_accepts_the_volume_own_directory(helper_conf, helper_mount, monkeypatch):
     monkeypatch.setattr(wp, "_is_mountpoint", lambda p: False)
     reply = wp.handle(
-        _req(server="<mesh-ip>", export="/exports/volumes/v1", volume_id="v1"), helper_conf
+        _req(server="100.127.0.1", export="/exports/volumes/v1", volume_id="v1"), helper_conf
     )
     assert reply["ok"] and reply["mount_point"] == "/mnt/xcelsior-volumes/v1"
 
@@ -192,9 +192,9 @@ def test_helper_refuses_to_reuse_a_mount_with_a_different_source(
     helper_conf, helper_mount, monkeypatch
 ):
     monkeypatch.setattr(wp, "_is_mountpoint", lambda p: True)
-    monkeypatch.setattr(wp, "_mount_source", lambda p: "<mesh-ip>:/exports/volumes/v1")
+    monkeypatch.setattr(wp, "_mount_source", lambda p: "100.127.0.1:/exports/volumes/v1")
     reply = wp.handle(
-        _req(server="<mesh-ip>", export="/exports/volumes/v1", volume_id="v1"), helper_conf
+        _req(server="100.127.0.9", export="/exports/volumes/v1", volume_id="v1"), helper_conf
     )
     assert reply["refused"] and "different source" in reply["error"]
     assert helper_mount == []  # no mount, and no success for someone else's data
@@ -202,9 +202,9 @@ def test_helper_refuses_to_reuse_a_mount_with_a_different_source(
 
 def test_helper_reuses_a_mount_with_the_same_source(helper_conf, helper_mount, monkeypatch):
     monkeypatch.setattr(wp, "_is_mountpoint", lambda p: True)
-    monkeypatch.setattr(wp, "_mount_source", lambda p: "<mesh-ip>:/exports/volumes/v1")
+    monkeypatch.setattr(wp, "_mount_source", lambda p: "100.127.0.1:/exports/volumes/v1")
     reply = wp.handle(
-        _req(server="<mesh-ip>", export="/exports/volumes/v1", volume_id="v1"), helper_conf
+        _req(server="100.127.0.1", export="/exports/volumes/v1", volume_id="v1"), helper_conf
     )
     assert reply["ok"] and reply["already"] is True
 
@@ -212,7 +212,7 @@ def test_helper_reuses_a_mount_with_the_same_source(helper_conf, helper_mount, m
 def test_helper_unreadable_source_is_not_a_match(helper_conf, helper_mount, monkeypatch):
     monkeypatch.setattr(wp, "_is_mountpoint", lambda p: True)
     monkeypatch.setattr(wp, "_mount_source", lambda p: "")
-    reply = wp.handle(_req(server="<mesh-ip>", export="/exports/models"), helper_conf)
+    reply = wp.handle(_req(server="100.127.0.1", export="/exports/models"), helper_conf)
     assert reply["refused"]
 
 
@@ -221,10 +221,10 @@ def test_mount_source_reads_findmnt(monkeypatch):
 
     def run(cmd, **k):
         seen.append(cmd)
-        return SimpleNamespace(returncode=0, stdout="<mesh-ip>:/exports/volumes/v1\n", stderr="")
+        return SimpleNamespace(returncode=0, stdout="100.127.0.4:/exports/volumes/v1\n", stderr="")
 
     monkeypatch.setattr(wp.subprocess, "run", run)
-    assert wp._mount_source("/mnt/xcelsior-volumes/v1") == "<mesh-ip>:/exports/volumes/v1"
+    assert wp._mount_source("/mnt/xcelsior-volumes/v1") == "100.127.0.4:/exports/volumes/v1"
     assert seen[0][:1] == ["findmnt"] and "/mnt/xcelsior-volumes/v1" in seen[0]
     monkeypatch.setattr(
         wp.subprocess, "run", lambda *a, **k: SimpleNamespace(returncode=1, stdout="x")

@@ -128,7 +128,7 @@ def test_a_host_that_dies_opens_downtime_from_its_first_missed_check(monkeypatch
     went_quiet = time.time() - scheduler.HOST_DEATH_GRACE_SEC - 60
     host = {
         "host_id": host_id,
-        "ip": "<mesh-ip>",
+        "ip": "100.127.0.9",
         "status": "active",
         "last_agent_heartbeat": went_quiet - 30,
     }

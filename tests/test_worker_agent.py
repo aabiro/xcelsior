@@ -256,11 +256,11 @@ class TestGetHostIp:
 
         def fake_run(cmd, **kw):
             if cmd == ["tailscale", "ip", "-4"]:
-                return subprocess.CompletedProcess(cmd, 0, stdout="<mesh-ip>\n")
+                return subprocess.CompletedProcess(cmd, 0, stdout="100.127.0.7\n")
             return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="")
 
         monkeypatch.setattr(subprocess, "run", fake_run)
-        assert worker_agent.get_host_ip() == "<mesh-ip>"
+        assert worker_agent.get_host_ip() == "100.127.0.7"
 
     def test_fallback_unknown(self, monkeypatch):
         monkeypatch.setattr(worker_agent, "TAILSCALE_ENABLED", False)
@@ -642,7 +642,7 @@ class TestSetupTailscale:
                     stdout=json.dumps(
                         {
                             "BackendState": "Running",
-                            "TailscaleIPs": ["<mesh-ip>"],
+                            "TailscaleIPs": ["100.127.0.10"],
                         }
                     ),
                 )
@@ -717,13 +717,15 @@ class TestMountNfs:
             lambda op, **kw: calls.append((op, kw)) or {"ok": True},
         )
         assert (
-            worker_agent._mount_nfs("<mesh-ip>", "/exports/volumes/v1", "/mnt/xcelsior-volumes/v1")
+            worker_agent._mount_nfs(
+                "100.127.0.1", "/exports/volumes/v1", "/mnt/xcelsior-volumes/v1"
+            )
             is True
         )
         assert calls == [
             (
                 "nfs_mount",
-                {"server": "<mesh-ip>", "export": "/exports/volumes/v1", "volume_id": "v1"},
+                {"server": "100.127.0.1", "export": "/exports/volumes/v1", "volume_id": "v1"},
             )
         ]
 
@@ -734,14 +736,16 @@ class TestMountNfs:
             "call",
             lambda op, **kw: calls.append((op, kw)) or {"ok": True},
         )
-        assert worker_agent._mount_nfs("<mesh-ip>", "/exports/models", "/mnt/xcelsior-nfs") is True
+        assert (
+            worker_agent._mount_nfs("100.127.0.1", "/exports/models", "/mnt/xcelsior-nfs") is True
+        )
         assert calls[0][1]["volume_id"] is None
 
     def test_other_mount_points_are_refused_locally(self, monkeypatch):
         monkeypatch.setattr(
             worker_agent.worker_privileged, "call", Mock(side_effect=AssertionError("called"))
         )
-        assert worker_agent._mount_nfs("<mesh-ip>", "/exports/x", "/tmp/elsewhere") is False
+        assert worker_agent._mount_nfs("100.127.0.1", "/exports/x", "/tmp/elsewhere") is False
 
     def test_helper_failure_returns_false(self, monkeypatch):
         monkeypatch.setattr(
@@ -750,7 +754,9 @@ class TestMountNfs:
             lambda op, **kw: {"ok": False, "error": "denied"},
         )
         assert (
-            worker_agent._mount_nfs("<mesh-ip>", "/exports/volumes/v1", "/mnt/xcelsior-volumes/v1")
+            worker_agent._mount_nfs(
+                "100.127.0.1", "/exports/volumes/v1", "/mnt/xcelsior-volumes/v1"
+            )
             is False
         )
 
@@ -759,7 +765,9 @@ class TestMountNfs:
             worker_agent.worker_privileged, "call", Mock(side_effect=OSError("socket gone"))
         )
         assert (
-            worker_agent._mount_nfs("<mesh-ip>", "/exports/volumes/v1", "/mnt/xcelsior-volumes/v1")
+            worker_agent._mount_nfs(
+                "100.127.0.1", "/exports/volumes/v1", "/mnt/xcelsior-volumes/v1"
+            )
             is False
         )
 

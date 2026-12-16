@@ -3,14 +3,14 @@
 #
 # Usage:
 #   bash scripts/check_nfs_disk.sh
-#   NFS_SSH_HOST=linuxuser@<mesh-ip> bash scripts/check_nfs_disk.sh
+#   NFS_SSH_HOST=<user>@<nfs-host-mesh-ip> bash scripts/check_nfs_disk.sh
 #   WARN_PCT=80 CRIT_PCT=90 bash scripts/check_nfs_disk.sh
 #
 # Exit: 0 OK, 1 warn (>=WARN_PCT), 2 crit (>=CRIT_PCT)
 
 set -euo pipefail
 
-NFS_HOST="${NFS_SSH_HOST:-linuxuser@<mesh-ip>}"
+NFS_HOST="${NFS_SSH_HOST:?set NFS_SSH_HOST to user@host of the NFS server}"
 EXPORT_PATH="${NFS_EXPORT_PATH:-/exports/volumes}"
 SSH_KEY="${XCELSIOR_SSH_KEY:-$HOME/.ssh/xcelsior}"
 WARN_PCT="${WARN_PCT:-80}"

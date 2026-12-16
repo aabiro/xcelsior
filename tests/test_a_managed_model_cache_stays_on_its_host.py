@@ -289,7 +289,7 @@ def cached_job(runnable, monkeypatch):
     monkeypatch.setattr(agent, "_v2_post", Api())
     monkeypatch.setattr(agent, "_wait_serverless_health", mock.Mock(return_value=True))
     monkeypatch.setattr(agent, "_docker_storage_info", lambda: {"root": "/d", "quota": False})
-    monkeypatch.setenv("XCELSIOR_NFS_SERVER", "<mesh-ip>")
+    monkeypatch.setenv("XCELSIOR_NFS_SERVER", "100.127.0.1")
     mounts = []
 
     def mount_nfs(server, export, host_path):

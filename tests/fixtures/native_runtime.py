@@ -34,7 +34,7 @@ def running_instance(
         "status": "active",
         "owner": owner,
         "registered_at": now,
-        "ip": "<mesh-ip>",
+        "ip": "100.127.1.42",
         "cost_per_hour": cost_per_hour,
     }
     job_payload = {

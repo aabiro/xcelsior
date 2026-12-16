@@ -153,7 +153,7 @@ def test_expose_happy_path(client, seeded_job):
     assert body["ok"] is True
     assert body["url"] == f"https://{seeded_job['slug']}-8888.xcelsior.test"
     assert body["host_port"] == 55123
-    assert body["host_ip"] == "<mesh-ip>"
+    assert body["host_ip"] == "100.127.1.42"
 
 
 def test_expose_400_when_port_not_declared(client, seeded_job):
@@ -227,9 +227,9 @@ def test_internal_route_returns_upstream_header(client, seeded_job):
     _set_http_ports(seeded_job["job_id"], {"8888": 55123})
     r = client.get(f"/internal/route/{seeded_job['slug']}/8888")
     assert r.status_code == 200, r.text
-    assert r.headers.get("X-Upstream") == "<mesh-ip>:55123"
+    assert r.headers.get("X-Upstream") == "100.127.1.42:55123"
     body = r.json()
-    assert body["upstream"] == "<mesh-ip>:55123"
+    assert body["upstream"] == "100.127.1.42:55123"
     assert body["job_id"] == seeded_job["job_id"]
 
 

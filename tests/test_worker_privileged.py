@@ -200,12 +200,12 @@ def no_mkdir(monkeypatch):
 
 def test_volume_mount_uses_fixed_mount_point_and_safe_options(conf, commands, no_mkdir):
     reply = wp.handle(
-        _req("nfs_mount", server="<mesh-ip>", export="/exports/volumes/v1", volume_id="v1"), conf
+        _req("nfs_mount", server="100.127.0.1", export="/exports/volumes/v1", volume_id="v1"), conf
     )
     assert reply["ok"] and reply["mount_point"] == "/mnt/xcelsior-volumes/v1"
     cmd = commands.calls[0]
     assert cmd[:3] == ["mount", "-t", "nfs"] and cmd[-2:] == [
-        "<mesh-ip>:/exports/volumes/v1",
+        "100.127.0.1:/exports/volumes/v1",
         "/mnt/xcelsior-volumes/v1",
     ]
     opts = cmd[4].split(",")
@@ -214,7 +214,7 @@ def test_volume_mount_uses_fixed_mount_point_and_safe_options(conf, commands, no
 
 def test_options_from_config_gain_nosuid_nodev_and_select_nfs4(conf, commands, no_mkdir):
     conf["NFS_MOUNT_OPTS"] = "tcp,nfsvers=4.0,port=12049"
-    wp.handle(_req("nfs_mount", server="<mesh-ip>", export="/exports/models"), conf)
+    wp.handle(_req("nfs_mount", server="100.127.0.1", export="/exports/models"), conf)
     cmd = commands.calls[0]
     assert cmd[2] == "nfs4" and cmd[-1] == "/mnt/xcelsior-nfs"
     assert cmd[4].split(",")[-2:] == ["nosuid", "nodev"]
@@ -225,9 +225,9 @@ def test_options_from_config_gain_nosuid_nodev_and_select_nfs4(conf, commands, n
     [
         ("8.8.8.8", "/exports/v1", "not on the mesh"),
         ("nfs.evil.example", "/exports/v1", "not listed"),
-        ("<mesh-ip>", "/etc", "outside export roots"),
-        ("<mesh-ip>", "relative/path", "not absolute"),
-        ("<mesh-ip>;id", "/exports/v1", "shell metacharacters"),
+        ("100.127.0.1", "/etc", "outside export roots"),
+        ("100.127.0.1", "relative/path", "not absolute"),
+        ("100.127.0.1;id", "/exports/v1", "shell metacharacters"),
     ],
 )
 def test_nfs_requests_are_validated(conf, commands, no_mkdir, server, export, why):
@@ -244,7 +244,7 @@ def test_listed_nfs_server_hostname_is_allowed(conf, commands, no_mkdir):
 
 def test_malformed_option_config_is_refused(conf, commands, no_mkdir):
     conf["NFS_MOUNT_OPTS"] = "hard,exec;id"
-    assert wp.handle(_req("nfs_mount", server="<mesh-ip>", export="/exports/m"), conf)["refused"]
+    assert wp.handle(_req("nfs_mount", server="100.127.0.1", export="/exports/m"), conf)["refused"]
 
 
 def test_umount_only_xcelsior_mounts(conf, commands, monkeypatch):
@@ -384,7 +384,7 @@ def test_upload_limit_is_one_rule_for_one_funded_address(conf, host_cmds):
     "args",
     [
         {"ip": "172.30.242.7", "mbps": 5, "action": "apply"},  # restricted bridge: no limit there
-        {"ip": "<mesh-ip>", "mbps": 5, "action": "apply"},
+        {"ip": "100.127.0.3", "mbps": 5, "action": "apply"},
         {"ip": "172.30.243.7", "mbps": 0, "action": "apply"},
         {"ip": "172.30.243.7", "mbps": "5", "action": "apply"},
         {"ip": "172.30.243.7", "action": "flush"},

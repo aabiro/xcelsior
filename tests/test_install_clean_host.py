@@ -493,7 +493,7 @@ def test_privileged_helper_units_and_root_config(tmp_path):
     home = tmp_path / "home"
     (home / ".xcelsior").mkdir(parents=True)
     (home / ".xcelsior" / "worker.env").write_text(
-        "XCELSIOR_NFS_SERVER=<mesh-ip>\nXCELSIOR_NFS_EXPORT_BASE=/srv/nfs/volumes\n"
+        "XCELSIOR_NFS_SERVER=100.127.0.1\nXCELSIOR_NFS_EXPORT_BASE=/srv/nfs/volumes\n"
     )
     out = tmp_path / "out"
     out.mkdir()
@@ -536,7 +536,7 @@ exit 0
     assert "StandardInput=socket" in service and "ProtectSystem" not in service
     assert (out / "worker_privileged.py").read_bytes() == helper.read_bytes()
     conf = (out / "privileged.conf").read_text()
-    assert "NFS_SERVERS=<mesh-ip>\n" in conf
+    assert "NFS_SERVERS=100.127.0.1\n" in conf
     assert "NFS_EXPORT_ROOTS=/exports,/srv/nfs/volumes\n" in conf
     assert "VOLUME_DIR=\n" not in conf  # empty values are dropped so the helper's defaults apply
 

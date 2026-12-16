@@ -929,7 +929,7 @@ class TestSudoPresence:
 
         monkeypatch.setattr(volumes_mod, "NFS_SSH_USER", "aaryn")
         engine = VolumeEngine()
-        cmd = engine._privileged("<mesh-ip>", "cryptsetup luksOpen /tmp/x.img mapper")
+        cmd = engine._privileged("100.127.0.3", "cryptsetup luksOpen /tmp/x.img mapper")
         assert cmd.startswith("sudo cryptsetup")
 
 

@@ -31,7 +31,12 @@ if try_public; then
   exit $?
 fi
 
-TAILSCALE_ORIGIN_IP="${AUDIT_ORIGIN_IP:-<mesh-ip>}"
+# The production server's mesh address; unset, there is no fallback past the public site.
+TAILSCALE_ORIGIN_IP="${AUDIT_ORIGIN_IP:-}"
+if [[ -z "$TAILSCALE_ORIGIN_IP" ]]; then
+  echo "[audit] Public site is down and AUDIT_ORIGIN_IP (the production server's mesh address) is not set" >&2
+  exit 1
+fi
 TS_API="$(curl -sf -m 10 -o /dev/null -w '%{http_code}' "http://${TAILSCALE_ORIGIN_IP}:9501/healthz" 2>/dev/null || echo 000)"
 if [[ "$TS_API" == "200" ]]; then
   echo "[audit] Public down — API probe via Tailscale origin :9501"
