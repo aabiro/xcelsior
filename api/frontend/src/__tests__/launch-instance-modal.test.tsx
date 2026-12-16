@@ -9,6 +9,7 @@ const apiMocks = vi.hoisted(() => ({
   listAvailableVolumes: vi.fn(),
   fetchLaunchRate: vi.fn(),
   classifyLaunchError: vi.fn(),
+  fetchTrustTiers: vi.fn(async () => ({ ok: true, tiers: [] })),
   apiFetch: vi.fn(async () => ({ subdivisions: [{ code: "ON", name: "Ontario", region: "ca-on" }] })),
 }));
 
