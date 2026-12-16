@@ -119,6 +119,11 @@ INVENTORY: dict[str, tuple[str, str]] = {
         "enforcing",
         "deterministic dev Fernet key must not be a fallback",
     ),
+    "billing/stripe_key_policy.py::live key in test": (
+        "enforcing",
+        "a live Stripe key is refused in the test environment (asked of env_config); "
+        "sandbox mode refuses one too, so a misspelt environment is still covered",
+    ),
 }
 
 VALID_BUCKETS = {"enforcing", "relaxing", "irrelevant"}
