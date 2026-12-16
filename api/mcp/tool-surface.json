@@ -296,24 +296,11 @@
             "on_demand"
           ]
         },
-        "tier": {
-          "type": "enum",
-          "optional": true,
-          "values": [
-            "dedicated",
-            "premium",
-            "standard"
-          ]
-        },
-        "service_tier_price_id": {
-          "type": "string",
-          "optional": true
-        },
-        "exclusive_gpu": {
+        "whole_machine": {
           "type": "boolean",
           "optional": true
         },
-        "gpu_exclusive_price_id": {
+        "price_id": {
           "type": "string",
           "optional": true
         },
@@ -1763,36 +1750,6 @@
         "openWorldHint": false
       },
       "input": {},
-      "hasOutputSchema": true
-    },
-    {
-      "name": "list_tiers",
-      "version": "2.0.0",
-      "tenantClass": "tenant",
-      "requiredScopes": [
-        "gpu:read"
-      ],
-      "idempotency": "read",
-      "retry": "safe",
-      "annotations": {
-        "readOnlyHint": true,
-        "destructiveHint": false,
-        "idempotentHint": true,
-        "openWorldHint": false
-      },
-      "input": {
-        "gpu_model": {
-          "type": "string",
-          "optional": true
-        },
-        "pricing_mode": {
-          "type": "enum",
-          "optional": true,
-          "values": [
-            "on_demand"
-          ]
-        }
-      },
       "hasOutputSchema": true
     },
     {

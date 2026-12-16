@@ -56,7 +56,6 @@ const TOOL_SCOPE_REGISTRY = {
   search_marketplace: { allOf: ["marketplace:read"] },
   // The evidence behind a listing: verification, benchmark history, reputation.
   get_host_evidence: { allOf: ["marketplace:read"] },
-  list_tiers: { allOf: ["gpu:read"] },
   // What this connection may do, and asking its owner for more. Open to any
   // credential that holds anything at all: a key narrowed to a single
   // permission most needs to say so, and to be able to ask. `anyOf` over every

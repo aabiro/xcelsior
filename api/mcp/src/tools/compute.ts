@@ -138,10 +138,14 @@ export function registerComputeTools(
         git_repo: z.string().max(512).optional(),
         init_script: z.string().max(4096).optional(),
         pricing_mode: z.enum(["on_demand"]).default("on_demand"),
-        tier: z.enum(["standard", "premium", "dedicated"]).optional().describe("Paid service tier. Dedicated reserves the entire physical host and requires its full GPU count."),
-        service_tier_price_id: z.string().max(128).optional(),
-        exclusive_gpu: z.boolean().optional().describe("Optional paid GPU-only exclusivity for Standard or Premium. Included in Dedicated."),
-        gpu_exclusive_price_id: z.string().max(128).optional(),
+        whole_machine: z.boolean().optional().describe(
+          "Rent every GPU on one machine. num_gpus must equal that machine's GPU count. " +
+            "Priced at the GPU's published rate times its GPU count.",
+        ),
+        price_id: z.string().max(128).optional().describe(
+          "The Stripe Price of the rate the user was shown. If that rate has changed, the launch " +
+            "is refused, so the user is never charged a rate they did not see.",
+        ),
         interactive: z.boolean().default(true),
         // Required on the preview, enforced in the handler rather than here:
         // the execute call carries only plan_id, and the limit is already

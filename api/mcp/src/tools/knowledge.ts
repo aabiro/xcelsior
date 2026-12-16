@@ -125,7 +125,7 @@ async function buildIndex(
     url: `${sources.siteUrl}/pricing`,
     summary:
       "The published on-demand hourly rate in CAD for every GPU model Xcelsior offers, " +
-      "with VRAM and tier.",
+      "with its VRAM.",
     load: async () => JSON.stringify(await client.get("/api/pricing/reference"), null, 2),
   });
 

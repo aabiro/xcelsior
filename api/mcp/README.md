@@ -172,7 +172,7 @@ those deletion credentials.
 
 ## Tools (v2)
 
-- **Discovery:** `list_available_gpus`, `get_pricing_reference`, `search_marketplace`, `get_host_evidence`, `list_tiers`
+- **Discovery:** `list_available_gpus`, `get_pricing_reference`, `search_marketplace`, `get_host_evidence`
 - **Compute:** `list_instances`, `get_instance`, `get_instance_logs`, `create_instance`, `open_instance_access`, `stop_instance`, `cancel_instance`, `terminate_instance`, `get_instance_budget`, `extend_instance_budget`, `get_instance_receipt`, `revoke_launch_plan`
 - **Images:** `create_instance_snapshot`, `list_user_images`, `delete_user_image`, `create_image_sweep`, `get_image_sweep`
 - **Storage:** `list_volumes`, `get_volume`, `create_volume`, `attach_volume`, `detach_volume`, `delete_volume`, `snapshot_volume`, `list_volume_snapshots`, `restore_volume_snapshot`, `promote_artifact_to_volume`, `get_promotion_status`, `get_artifact_expiry`

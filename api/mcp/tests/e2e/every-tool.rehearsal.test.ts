@@ -157,7 +157,6 @@ const REHEARSALS: Record<string, Rehearsal> = {
   list_available_gpus: { args: () => ({}) },
   get_pricing_reference: { args: () => ({}) },
   search_marketplace: { args: () => ({ gpu_model: GPU }) },
-  list_tiers: { args: () => ({}) },
   estimate_job_cost: { args: () => ({ gpu_model: GPU, duration_hours: 1 }) },
   should_i_run_this: { args: () => ({ gpu_model: GPU, duration_hours: 1 }) },
   get_trust_tiers: { args: () => ({}) },
@@ -760,11 +759,6 @@ const VARIANTS: Variant[] = [
     label: `entity_type=${entity_type}`,
     run: () => call("get_reputation_leaderboard", { entity_type }),
   })),
-  ...(["on_demand"] as const).map((pricing_mode) => ({
-    tool: "list_tiers",
-    label: `pricing_mode=${pricing_mode}`,
-    run: () => call("list_tiers", { pricing_mode }),
-  })),
   ...(["mine", "public"] as const).map((scope) => ({
     tool: "list_user_images",
     label: `scope=${scope}`,
@@ -781,26 +775,23 @@ const VARIANTS: Variant[] = [
     run: () => callConfirmed("open_instance_access", { job_id: ctx.jobId, method }),
   })),
   // Launch variants are priced, not launched: the preview is where the
-  // pricing mode and tier change the answer, and one launch per variant would
-  // only repeat the happy path's.
-  ...(["on_demand"] as const).flatMap((pricing_mode) =>
-    (["standard", "premium", "dedicated"] as const).map((tier) => ({
-      tool: "create_instance",
-      label: `preview pricing_mode=${pricing_mode} tier=${tier}`,
-      run: async () => {
-        const r = await call("create_instance", {
-          name: `${marker}-v-${pricing_mode}-${tier}`,
-          ...instanceSpec,
-          ...launchLimit,
-          pricing_mode,
-          tier,
-          idempotency_key: randomUUID(),
-          confirm: false,
-        });
-        need(pick(r, "plan_id", "plan.plan_id", "estimate_cad", "preview"), "a priced preview", r);
-      },
-    })),
-  ),
+  // pricing mode changes the answer, and one launch per variant would only
+  // repeat the happy path's.
+  ...(["on_demand"] as const).map((pricing_mode) => ({
+    tool: "create_instance",
+    label: `preview pricing_mode=${pricing_mode}`,
+    run: async () => {
+      const r = await call("create_instance", {
+        name: `${marker}-v-${pricing_mode}`,
+        ...instanceSpec,
+        ...launchLimit,
+        pricing_mode,
+        idempotency_key: randomUUID(),
+        confirm: false,
+      });
+      need(pick(r, "plan_id", "plan.plan_id", "estimate_cad", "preview"), "a priced preview", r);
+    },
+  })),
   ...(["on_demand"] as const).map((pricing_mode) => ({
     tool: "run_training_job",
     label: `preview pricing_mode=${pricing_mode}`,

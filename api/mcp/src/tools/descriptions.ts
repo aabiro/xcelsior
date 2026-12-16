@@ -68,11 +68,6 @@ const DESCRIPTIONS: Record<ToolName, string> = {
     "listings show. Use to compare two hosts or to check a host before launching on it. Returns " +
     "404 for an unknown host. Read-only and free.",
 
-  list_tiers:
-    "List Standard, Premium and Dedicated service tiers and their queue and isolation policies. " +
-    "Supply gpu_model to include exact Stripe Prices, the optional GPU-only exclusivity add-on " +
-    "and qualified whole-host GPU counts. Use before choosing a paid launch tier. Read-only and free.",
-
   // ── Compute ─────────────────────────────────────────────────────────────
   list_instances:
     "List the authenticated account's GPU instances, optionally filtered by status, with cursor " +

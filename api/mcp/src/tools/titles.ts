@@ -24,7 +24,6 @@ const TITLES: Record<ToolName, string> = {
   get_pricing_reference: "Get pricing reference",
   search_marketplace: "Search the GPU marketplace",
   get_host_evidence: "Get host evidence",
-  list_tiers: "List service tiers",
 
   // Permissions
   get_permissions: "Get connection permissions",

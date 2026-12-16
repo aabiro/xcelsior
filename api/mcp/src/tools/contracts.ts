@@ -146,7 +146,6 @@ const TOOL_POLICY: Record<ToolName, ToolPolicy> = {
   // Our own records about a host (verification, benchmarks, reputation, job
   // outcomes), not the host's live inventory: closed-world.
   get_host_evidence: { readOnly: true, destructive: false, audience: "customer" },
-  list_tiers: { readOnly: true, destructive: false, audience: "customer" },
   get_permissions: { readOnly: true, destructive: false, audience: "customer" },
   // The one customer write that is not flagged. It modifies no account data:
   // it returns an approval link, and only the user, in the dashboard, can
