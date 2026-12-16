@@ -196,6 +196,13 @@ DELETED: dict[str, tuple[str, ...]] = {
         "MIN(ask_cents_per_hour)",
         "--rate 0.16",
     ),
+    "invented rates": (
+        "DEFAULT_PRICE_CENTS",
+        "_snapshot_rate(",
+        "0.20 * n",
+        "rate_source = host.get",
+        "_handle_checkout_completed",
+    ),
 }
 
 
