@@ -907,6 +907,12 @@
    "params": true
   },
   {
+   "path": "/api/providers/{provider_id}/wise/bank-requirements",
+   "kind": "user",
+   "module": "wise",
+   "params": true
+  },
+  {
    "path": "/api/providers/{provider_id}/withdrawals/{withdrawal_id}/statement",
    "kind": "user",
    "module": "payouts",

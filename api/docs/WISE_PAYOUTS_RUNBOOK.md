@@ -59,16 +59,28 @@ Bank details are never stored. A destination is Wise's recipient id, a masked hi
    ```
 
    Wise sends a test delivery; it is recorded in `wise_webhook_inbox` with outcome `test`. The poller covers a missed delivery, so the webhook is an accelerator, not a dependency.
-6. Check `GET /api/admin/wise/status`: it shows the switches, the caps and the CAD balance.
+6. Check the Wise payouts card on the admin revenue page (or `GET /api/admin/wise/status`): it shows the switches, the caps, the balance and how much to add.
 7. Set `XCELSIOR_WISE_PAYOUTS_ENABLED=1` and restart the API and the background worker.
 
 If payment approvals are configured on the Wise account, transfers created by API are refused ("missing approval"). The payout stops at `needs_review` with that message.
 
 ## Adding a provider
 
+Providers enter their own bank details on the earnings page (`XCELSIOR_WISE_BANK_DETAILS`, on by default):
+
+1. The provider picks the currency they receive. The form's fields are Wise's account requirements for that currency (`GET /api/providers/{id}/wise/bank-requirements`, which asks Wise `GET /v1/account-requirements` for the largest payout). A field Wise marks as changing the form, such as person or business, or the country, asks Wise again (`POST` to the same route).
+2. On save (`POST /api/providers/{id}/wise/bank-recipient`), the details go to Wise as a new recipient on the business profile. Wise validates them; a refusal comes back to the field Wise names. Xcelsior stores only the recipient id Wise returns, read back with its hash, and Wise's masked summary ("EUR account ending in 3000"). The bank details are not stored or logged.
+3. The provider is emailed at their address on file, the change is in the audit log (`provider.wise.destination_set`, method `bank_details`), and the cool-off starts. A payout not yet approved is put back in the queue; once one is approved the destination cannot change until it is paid or released.
+
+Only a person at a dashboard session can do this: API keys, agent keys, client credentials and connector tokens are refused. Each provider has a rate limit on these routes.
+
+When support sets a provider up instead, on the admin revenue page (Wise payouts, "Link a recipient") or by API:
+
 1. In Wise, add the provider as a recipient (Wise collects and checks the bank details, or use their Wise email or Wisetag).
 2. Copy the recipient id and link it: `POST /api/admin/wise/providers/{provider_id}/recipient` with `{"recipient_id": …}`.
 3. The provider is emailed at their address on file. The cool-off starts.
+
+Set `XCELSIOR_WISE_BANK_DETAILS=0` to take the provider form away; destinations already set keep working.
 
 Provider self-service by Wise email (`POST /api/providers/{id}/wise/recipient`) is off unless `XCELSIOR_WISE_EMAIL_RECIPIENTS=1`. Wise asks to be contacted before email recipients are used, they are not available on every route, and they cannot be tested in sandbox.
 

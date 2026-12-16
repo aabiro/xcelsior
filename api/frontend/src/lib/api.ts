@@ -1501,6 +1501,8 @@ export interface ProviderWiseStatus {
   enabled: boolean;
   /** Providers may set a Wise email destination themselves; otherwise support links one. */
   self_service: boolean;
+  /** Providers may enter their bank details themselves, in a form Wise defines. */
+  bank_details?: boolean;
   recipient: ProviderWiseRecipient | null;
   queued_micros: number;
   queued_cad: number;
@@ -1719,6 +1721,164 @@ export async function disconnectWiseProvider(providerId: string) {
   return apiFetch<{ ok: boolean }>(
     `/api/providers/${encodeURIComponent(providerId)}/wise/disconnect`,
     { method: "POST" },
+  );
+}
+
+/** One input in Wise's account-requirements form (`wise_payouts._clean_requirements`). */
+export interface WiseRequirementField {
+  key: string;
+  name: string;
+  /** "text", "select", "radio", "date"; anything else is shown as text. */
+  type: string;
+  required: boolean;
+  /** Changing this field can change the form: ask Wise for the fields again. */
+  refreshRequirementsOnChange: boolean;
+  displayFormat: string | null;
+  example: string | null;
+  minLength: number | null;
+  maxLength: number | null;
+  validationRegexp: string | null;
+  valuesAllowed: { key: string; name: string }[] | null;
+}
+
+export interface WiseRequirementType {
+  /** How the account is identified at Wise, e.g. "iban", "sort_code", "aba". */
+  type: string;
+  title: string;
+  usageInfo: string | null;
+  fields: { name: string; group: WiseRequirementField[] }[];
+}
+
+export interface WiseBankRequirements {
+  currency: string;
+  types: WiseRequirementType[];
+}
+
+/** A field Wise refused, keyed by Wise's `path`. */
+export interface WiseFieldError {
+  path: string;
+  code: string;
+  message: string;
+}
+
+export async function fetchWiseBankRequirements(providerId: string, currency: string) {
+  return apiFetch<{ ok: boolean } & WiseBankRequirements>(
+    `/api/providers/${encodeURIComponent(providerId)}/wise/bank-requirements?currency=${encodeURIComponent(currency)}`,
+  );
+}
+
+export async function refreshWiseBankRequirements(
+  providerId: string,
+  body: { currency: string; type: string; account_holder_name?: string; details: Record<string, string> },
+) {
+  return apiFetch<{ ok: boolean } & WiseBankRequirements>(
+    `/api/providers/${encodeURIComponent(providerId)}/wise/bank-requirements`,
+    { method: "POST", body: JSON.stringify(body) },
+  );
+}
+
+export async function setWiseBankRecipient(
+  providerId: string,
+  body: { currency: string; type: string; account_holder_name: string; details: Record<string, string> },
+) {
+  return apiFetch<{ ok: boolean; recipient: ProviderWiseRecipient; changed: boolean }>(
+    `/api/providers/${encodeURIComponent(providerId)}/wise/bank-recipient`,
+    { method: "POST", body: JSON.stringify(body) },
+  );
+}
+
+// ── Wise payouts, platform admin (api/routes/wise.py) ──
+
+export interface WiseRailStatus {
+  configured: boolean;
+  enabled: boolean;
+  environment: string;
+  auto_fund: boolean;
+  min_payout_cad: number;
+  max_payout_cad: number;
+  daily_cap_cad: number;
+  cooloff_hours: number;
+  email_recipients: boolean;
+  bank_details?: boolean;
+  target_currencies: string[];
+  payouts: Record<string, { count: number; cad: number }>;
+  balance_cad?: number;
+  committed_cad?: number;
+  top_up_needed_cad?: number;
+  top_up_needed_if_all_approved_cad?: number;
+  balance_error?: string;
+}
+
+export interface WisePayout {
+  id: number;
+  provider_id: string;
+  source_currency: string;
+  amount_micros: number;
+  amount_cad: number;
+  split_count: number;
+  target_currency: string;
+  wise_transfer_id: number | null;
+  status: string;
+  wise_state: string | null;
+  fee_micros: number | null;
+  target_amount: string | null;
+  approved_by: string | null;
+  approved_at: string | null;
+  attempt_count: number;
+  error: string | null;
+  created_at: string;
+  updated_at: string;
+  sent_at: string | null;
+}
+
+export async function fetchAdminWiseStatus() {
+  return apiFetch<{ ok: boolean; wise: WiseRailStatus }>("/api/admin/wise/status");
+}
+
+export async function fetchAdminWisePayouts(status?: string) {
+  const query = status ? `?status=${encodeURIComponent(status)}` : "";
+  return apiFetch<{ ok: boolean; payouts: WisePayout[] }>(`/api/admin/wise/payouts${query}`);
+}
+
+export async function batchAdminWisePayouts() {
+  return apiFetch<{ ok: boolean; created: number[]; skipped?: Record<string, string> }>(
+    "/api/admin/wise/payouts/batch",
+    { method: "POST" },
+  );
+}
+
+export async function approveAdminWisePayout(payoutId: number) {
+  return apiFetch<{ ok: boolean; payout: WisePayout }>(
+    `/api/admin/wise/payouts/${payoutId}/approve`,
+    { method: "POST" },
+  );
+}
+
+export async function rejectAdminWisePayout(payoutId: number, reason: string) {
+  return apiFetch<{ ok: boolean; payout: WisePayout }>(
+    `/api/admin/wise/payouts/${payoutId}/reject`,
+    { method: "POST", body: JSON.stringify({ reason }) },
+  );
+}
+
+export async function releaseAdminWisePayout(payoutId: number, confirmNoTransfer = false) {
+  return apiFetch<{ ok: boolean; payout: WisePayout }>(
+    `/api/admin/wise/payouts/${payoutId}/release`,
+    { method: "POST", body: JSON.stringify({ confirm_no_transfer: confirmNoTransfer }) },
+  );
+}
+
+export async function syncAdminWisePayout(payoutId: number) {
+  return apiFetch<{ ok: boolean; payout: WisePayout }>(
+    `/api/admin/wise/payouts/${payoutId}/sync`,
+    { method: "POST" },
+  );
+}
+
+export async function linkAdminWiseRecipient(providerId: string, recipientId: number) {
+  return apiFetch<{ ok: boolean; recipient: ProviderWiseRecipient; changed: boolean }>(
+    `/api/admin/wise/providers/${encodeURIComponent(providerId)}/recipient`,
+    { method: "POST", body: JSON.stringify({ recipient_id: recipientId }) },
   );
 }
 

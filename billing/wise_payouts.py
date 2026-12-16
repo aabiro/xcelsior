@@ -122,17 +122,27 @@ _WISE_RETURNED_STATES = frozenset(
 class WiseError(RuntimeError):
     """A refusal with a stable, API-safe reason."""
 
-    def __init__(self, reason: str, message: str, *, status_code: int = 409):
+    def __init__(
+        self,
+        reason: str,
+        message: str,
+        *,
+        status_code: int = 409,
+        field_errors: list[dict] | None = None,
+    ):
         super().__init__(message)
         self.reason = reason
         self.status_code = status_code
+        #: Wise's per-field validation errors ({path, code, message}), bounded.
+        #: Never the submitted values.
+        self.field_errors = field_errors or []
 
 
 class WiseAPIError(WiseError):
     """Wise answered and said no. The request did not take effect."""
 
-    def __init__(self, http_status: int, message: str):
-        super().__init__("wise_api_error", message, status_code=502)
+    def __init__(self, http_status: int, message: str, *, field_errors: list[dict] | None = None):
+        super().__init__("wise_api_error", message, status_code=502, field_errors=field_errors)
         self.http_status = http_status
 
 
@@ -368,10 +378,11 @@ class WiseClient:
         *,
         json_body: dict | None = None,
         params: dict | None = None,
+        headers: dict | None = None,
         uncertain_on_failure: bool = False,
     ) -> Any:
         try:
-            resp = self._http.request(method, path, json=json_body, params=params)
+            resp = self._http.request(method, path, json=json_body, params=params, headers=headers)
         except httpx.HTTPError as exc:
             # The exception text can carry the URL but never the headers.
             message = f"Wise {method} {path} did not answer ({type(exc).__name__})"
@@ -384,6 +395,7 @@ class WiseClient:
             raise WiseAPIError(
                 resp.status_code,
                 f"Wise {method} {path} answered {resp.status_code}: {_safe_error(resp)}",
+                field_errors=_field_errors(resp),
             )
         if not resp.content:
             return {}
@@ -418,6 +430,42 @@ class WiseClient:
 
     def get_recipient(self, recipient_id: int) -> dict:
         return self._call("GET", f"/v2/accounts/{int(recipient_id)}")
+
+    def account_requirements(
+        self, *, target_currency: str, source_amount: str, recipient: dict | None = None
+    ) -> Any:
+        """The fields Wise needs for a bank recipient on this route.
+
+        Quote-less, because the provider has no transfer yet. Without a body
+        this is the first field set; with the partial recipient it is the
+        refreshed set after a field marked ``refreshRequirementsOnChange``.
+        ``Accept-Minor-Version: 1`` is Wise's current field set.
+        """
+
+        params = {"source": CURRENCY, "target": target_currency, "sourceAmount": source_amount}
+        headers = {"Accept-Minor-Version": "1"}
+        if recipient is None:
+            return self._call("GET", "/v1/account-requirements", params=params, headers=headers)
+        return self._call(
+            "POST", "/v1/account-requirements", params=params, headers=headers, json_body=recipient
+        )
+
+    def create_bank_recipient(
+        self, *, currency: str, recipient_type: str, holder_name: str, details: dict
+    ) -> dict:
+        return self._call(
+            "POST",
+            "/v1/accounts",
+            json_body={
+                "profile": self._profile,
+                "currency": currency,
+                "type": recipient_type,
+                "accountHolderName": holder_name,
+                # The provider is a payout beneficiary, not this account's owner.
+                "ownedByCustomer": False,
+                "details": details,
+            },
+        )
 
     def deactivate_recipient(self, recipient_id: int) -> None:
         self._call("DELETE", f"/v1/accounts/{int(recipient_id)}")
@@ -484,6 +532,33 @@ class WiseClient:
             if str(amount.get("currency") or balance.get("currency") or "").upper() == currency:
                 return amount_to_micros(amount.get("value") or 0)
         return 0
+
+
+def _field_errors(resp: httpx.Response) -> list[dict]:
+    """Wise's per-field errors: which field, and Wise's message for it.
+
+    Wise's messages name the field ("Please specify an IBAN."), not the value.
+    Bounded so a strange answer cannot grow a response or a log line.
+    """
+
+    try:
+        body = resp.json()
+    except ValueError:
+        return []
+    out: list[dict] = []
+    for item in (body.get("errors") if isinstance(body, dict) else None) or []:
+        if not isinstance(item, dict):
+            continue
+        out.append(
+            {
+                "path": str(item.get("path") or "")[:80],
+                "code": str(item.get("code") or "")[:40],
+                "message": str(item.get("message") or "")[:200],
+            }
+        )
+        if len(out) >= 20:
+            break
+    return out
 
 
 def _safe_error(resp: httpx.Response) -> str:
@@ -838,6 +913,297 @@ def disable_recipient(*, provider_id: str, actor: str) -> dict:
             (actor[:200], provider_id),
         ).fetchone()
     return {"status": "disabled" if row else "not_found"}
+
+
+# ── Bank details, collected with Wise's own requirements ─────────────
+#
+# The durable way for a provider to be paid: they enter their bank details in
+# a form built from Wise's account requirements, Wise validates and keeps
+# them, and this server stores only the recipient id Wise returns, a masked
+# hint and a fingerprint. Wise decides which fields a route needs, so a new
+# currency or a changed requirement needs no code here.
+
+#: Field properties a form needs. ``validationAsync`` is left out: Wise has
+#: deprecated it, it points at an outside URL, and Wise validates on create.
+_FIELD_PROPS = (
+    "key",
+    "name",
+    "type",
+    "required",
+    "refreshRequirementsOnChange",
+    "displayFormat",
+    "example",
+    "minLength",
+    "maxLength",
+    "validationRegexp",
+)
+_RECIPIENT_TYPE_RE = re.compile(r"^[a-z][a-z0-9_]{1,39}$")
+_DETAIL_KEY_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,39}(?:\.[A-Za-z][A-Za-z0-9_]{0,39}){0,2}$")
+_MAX_DETAIL_FIELDS = 40
+_MAX_DETAIL_VALUE = 200
+
+
+def bank_details_enabled() -> bool:
+    """Provider self-service by bank details. On unless switched off.
+
+    The protections are the ones every destination change has: a person at a
+    dashboard session, the cool-off, the email to the address on file, and a
+    human approving each payout.
+    """
+
+    return _env_flag("XCELSIOR_WISE_BANK_DETAILS", default=True)
+
+
+def _str_or_none(value: Any, limit: int) -> str | None:
+    return None if value is None else str(value)[:limit]
+
+
+def _int_or_none(value: Any) -> int | None:
+    try:
+        return None if value is None else int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _clean_requirements(raw: Any) -> list[dict]:
+    """Only what a form renders, typed and bounded, from Wise's answer."""
+
+    types: list[dict] = []
+    for item in raw if isinstance(raw, list) else []:
+        if not isinstance(item, dict):
+            continue
+        rtype = str(item.get("type") or "")
+        if not _RECIPIENT_TYPE_RE.fullmatch(rtype):
+            continue
+        if rtype == "email" and not email_recipients_enabled():
+            continue  # Wise asks to be contacted before email recipients are used.
+        fields = []
+        for field in item.get("fields") or []:
+            if not isinstance(field, dict):
+                continue
+            group = []
+            for entry in field.get("group") or []:
+                if not isinstance(entry, dict) or not _DETAIL_KEY_RE.fullmatch(
+                    str(entry.get("key") or "")
+                ):
+                    continue
+                clean = {
+                    "key": str(entry["key"]),
+                    "name": str(entry.get("name") or entry["key"])[:120],
+                    "type": str(entry.get("type") or "text")[:20],
+                    "required": bool(entry.get("required")),
+                    "refreshRequirementsOnChange": bool(entry.get("refreshRequirementsOnChange")),
+                    "displayFormat": _str_or_none(entry.get("displayFormat"), 80),
+                    "example": _str_or_none(entry.get("example"), 120),
+                    "minLength": _int_or_none(entry.get("minLength")),
+                    "maxLength": _int_or_none(entry.get("maxLength")),
+                    "validationRegexp": _str_or_none(entry.get("validationRegexp"), 500),
+                    "valuesAllowed": None,
+                }
+                allowed = entry.get("valuesAllowed")
+                if isinstance(allowed, list):
+                    clean["valuesAllowed"] = [
+                        {
+                            "key": str(v.get("key"))[:80],
+                            "name": str(v.get("name") or v.get("key"))[:120],
+                        }
+                        for v in allowed[:400]
+                        # Wise lists a placeholder ("Choose recipient bank") with an empty key.
+                        if isinstance(v, dict) and v.get("key") not in (None, "")
+                    ]
+                group.append(clean)
+            if group:
+                fields.append({"name": str(field.get("name") or "")[:120], "group": group})
+        if fields:
+            types.append(
+                {
+                    "type": rtype,
+                    "title": str(item.get("title") or rtype)[:120],
+                    "usageInfo": _str_or_none(item.get("usageInfo"), 400),
+                    "fields": fields,
+                }
+            )
+    return types
+
+
+def _nest_details(flat: dict) -> dict:
+    """``{"address.country": "US"}`` becomes ``{"address": {"country": "US"}}``.
+
+    Bounded and typed: at most 40 fields, string values, no control
+    characters. Wise is the validator of what the values mean.
+    """
+
+    if not isinstance(flat, dict) or len(flat) > _MAX_DETAIL_FIELDS:
+        raise WiseError("bad_details", "Too many bank detail fields", status_code=400)
+    nested: dict = {}
+    for key, value in flat.items():
+        key = str(key)
+        if key == "accountHolderName":
+            # Wise lists the name among the form's fields, but a recipient
+            # carries it beside ``details``; it is sent as the holder name.
+            continue
+        if not _DETAIL_KEY_RE.fullmatch(key):
+            raise WiseError(
+                "bad_details", f"Unknown bank detail field {key[:40]!r}", status_code=400
+            )
+        if value is None:
+            continue
+        if not isinstance(value, str):
+            raise WiseError("bad_details", f"{key} must be text", status_code=400)
+        value = value.strip()
+        if len(value) > _MAX_DETAIL_VALUE or re.search(r"[\x00-\x1f\x7f]", value):
+            raise WiseError("bad_details", f"{key} is not a valid value", status_code=400)
+        if not value:
+            continue
+        node = nested
+        parts = key.split(".")
+        for part in parts[:-1]:
+            child = node.setdefault(part, {})
+            if not isinstance(child, dict):
+                raise WiseError(
+                    "bad_details", f"{key} conflicts with another field", status_code=400
+                )
+            node = child
+        if isinstance(node.get(parts[-1]), dict):
+            raise WiseError("bad_details", f"{key} conflicts with another field", status_code=400)
+        node[parts[-1]] = value
+    return nested
+
+
+def _check_currency(currency: str) -> str:
+    currency = str(currency or "").strip().upper()
+    if currency not in allowed_target_currencies():
+        raise WiseError(
+            "unsupported_currency",
+            "Wise payouts are available in: " + ", ".join(sorted(allowed_target_currencies())),
+            status_code=400,
+        )
+    return currency
+
+
+def _check_bank_self_service() -> None:
+    if not wise_configured():
+        raise WiseError("not_configured", "Wise payouts are not available", status_code=503)
+    if not bank_details_enabled():
+        raise WiseError(
+            "bank_details_disabled",
+            "Wise destinations are set up by Xcelsior support for now.",
+            status_code=403,
+        )
+
+
+def _invalid_details(exc: WiseAPIError) -> WiseError:
+    """Wise refused the details: say which fields, in Wise's words."""
+
+    return WiseError(
+        "invalid_bank_details",
+        "Wise could not accept these bank details. Check the highlighted fields.",
+        status_code=422,
+        field_errors=exc.field_errors,
+    )
+
+
+def bank_requirements(
+    *,
+    currency: str,
+    recipient_type: str | None = None,
+    holder_name: str | None = None,
+    details: dict | None = None,
+    client: WiseClient | None = None,
+) -> dict:
+    """The bank-detail form for one payout currency, as Wise defines it today.
+
+    With no ``details`` this is the first field set. With the values entered
+    so far, it is the refreshed set (a country's states, a business's fields).
+    The amount is the largest payout, because some routes ask for more above
+    a threshold.
+    """
+
+    _check_bank_self_service()
+    currency = _check_currency(currency)
+    body = None
+    if details is not None or recipient_type:
+        nested = _nest_details(details or {})
+        body = {"currency": currency, "details": nested}
+        if recipient_type:
+            if not _RECIPIENT_TYPE_RE.fullmatch(recipient_type):
+                raise WiseError("bad_type", "Unknown account type", status_code=400)
+            body["type"] = recipient_type
+        if holder_name and _NAME_RE.fullmatch(" ".join(holder_name.split())):
+            body["accountHolderName"] = " ".join(holder_name.split())
+    owns_client = client is None
+    wise = client or WiseClient()
+    try:
+        raw = wise.account_requirements(
+            target_currency=currency,
+            source_amount=micros_to_amount(max_payout_micros()),
+            recipient=body,
+        )
+    except WiseAPIError as exc:
+        if 400 <= exc.http_status < 500 and exc.field_errors:
+            raise _invalid_details(exc) from None
+        raise
+    finally:
+        if owns_client:
+            wise.close()
+    return {"currency": currency, "types": _clean_requirements(raw)}
+
+
+def set_bank_recipient(
+    *,
+    provider_id: str,
+    currency: str,
+    recipient_type: str,
+    holder_name: str,
+    details: dict,
+    actor: str,
+    client: WiseClient | None = None,
+) -> dict:
+    """Provider path: create a bank recipient at Wise and make it the destination.
+
+    The bank details go to Wise in this request and are not stored or logged
+    here. What is kept is Wise's recipient id, read back from Wise with its
+    hash, as for every other destination.
+    """
+
+    _check_bank_self_service()
+    currency = _check_currency(currency)
+    recipient_type = str(recipient_type or "").strip()
+    holder_name = " ".join(str(holder_name or "").split())
+    if not _RECIPIENT_TYPE_RE.fullmatch(recipient_type) or (
+        recipient_type == "email" and not email_recipients_enabled()
+    ):
+        raise WiseError("bad_type", "Choose how the bank account is identified", status_code=400)
+    if not _NAME_RE.fullmatch(holder_name):
+        raise WiseError("bad_name", "Enter the account holder's full name", status_code=400)
+    nested = _nest_details(details)
+    if str(nested.get("legalType") or "") not in {"PRIVATE", "BUSINESS"}:
+        raise WiseError(
+            "bad_legal_type",
+            "Say whether the account is a person's or a business's",
+            status_code=400,
+        )
+    _refuse_if_payout_in_progress(provider_id)
+
+    owns_client = client is None
+    wise = client or WiseClient()
+    try:
+        try:
+            created = wise.create_bank_recipient(
+                currency=currency,
+                recipient_type=recipient_type,
+                holder_name=holder_name,
+                details=nested,
+            )
+        except WiseAPIError as exc:
+            if 400 <= exc.http_status < 500:
+                raise _invalid_details(exc) from None
+            raise
+        recipient = wise.get_recipient(int(created.get("id") or 0))
+        return _bind_recipient(provider_id=provider_id, recipient=recipient, actor=actor, wise=wise)
+    finally:
+        if owns_client:
+            wise.close()
 
 
 def _dissolve_pending(conn, provider_id: str, *, reason: str) -> None:
@@ -1850,6 +2216,7 @@ def rail_status(*, client: WiseClient | None = None) -> dict:
         "daily_cap_cad": daily_cap_micros() / MICROS_PER_CAD,
         "cooloff_hours": cooloff_hours(),
         "email_recipients": email_recipients_enabled(),
+        "bank_details": bank_details_enabled(),
         "target_currencies": sorted(allowed_target_currencies()),
     }
     with _conn() as conn:

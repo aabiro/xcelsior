@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { CheckCircle, Clock, Loader2, Unlink } from "lucide-react";
+import { CheckCircle, Clock, Landmark, Loader2, Unlink } from "lucide-react";
 import { toast } from "sonner";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -9,6 +9,7 @@ import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { WiseLogo } from "@/components/ui/payment-logos";
+import { WiseBankDetailsForm } from "@/components/providers/wise-bank-details-form";
 import * as api from "@/lib/api";
 import { errorMessage } from "@/lib/api-errors";
 import { CURRENCY } from "@/lib/currency";
@@ -19,9 +20,10 @@ import { CURRENCY } from "@/lib/currency";
  * Wise is paid in batches: a settled job is queued, and once the queue reaches
  * the minimum an admin approves one transfer. So this card shows where the
  * money goes, how much is waiting, and the last payout, not a per-job button.
- * A destination is set by support (an admin links a recipient from the Wise
- * account) unless email destinations are switched on, in which case the
- * provider enters the email of their own Wise account here.
+ * The provider enters their bank details in a form Wise defines
+ * (`WiseBankDetailsForm`); Wise keeps the details. Where that is switched off,
+ * support links a recipient from the Wise account, or, if email destinations
+ * are switched on, the provider enters the email of their own Wise account.
  */
 
 const SUPPORT_EMAIL = "support@xcelsior.ca";
@@ -47,6 +49,7 @@ export function WisePayoutCard({ providerId }: { providerId: string }) {
   const [formError, setFormError] = useState<string | null>(null);
   const [confirmDisconnect, setConfirmDisconnect] = useState(false);
   const [disconnecting, setDisconnecting] = useState(false);
+  const [changing, setChanging] = useState(false);
 
   const load = useCallback(async () => {
     if (!providerId) return;
@@ -102,6 +105,19 @@ export function WisePayoutCard({ providerId }: { providerId: string }) {
   };
 
   const recipient = status?.recipient ?? null;
+  const currencies = status?.currencies.length ? status.currencies : [CURRENCY];
+  const bankForm = status ? (
+    <WiseBankDetailsForm
+      providerId={providerId}
+      currencies={currencies}
+      initialCurrency={currencies.includes(CURRENCY) ? CURRENCY : currencies[0]}
+      onSaved={async () => {
+        setChanging(false);
+        await load();
+      }}
+      onCancel={changing ? () => setChanging(false) : undefined}
+    />
+  ) : null;
 
   return (
     <Card
@@ -134,7 +150,15 @@ export function WisePayoutCard({ providerId }: { providerId: string }) {
               </p>
             )}
 
-            {recipient ? (
+            {recipient && changing && status.bank_details ? (
+              <div className="space-y-2">
+                <p className="text-xs text-text-secondary">
+                  A new bank account replaces {recipient.display_hint}. It waits a few days before its
+                  first payout, and a payout not yet approved is put back in the queue.
+                </p>
+                {bankForm}
+              </div>
+            ) : recipient ? (
               <div className="rounded-lg border border-[#163300]/20 bg-[#9FE870]/10 px-3 py-3">
                 <div className="flex items-start gap-3">
                   <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#9FE870]/25">
@@ -158,19 +182,32 @@ export function WisePayoutCard({ providerId }: { providerId: string }) {
                         ? "Ready: Wise payouts go to this destination."
                         : `New destination: payouts to it start after ${when(recipient.payouts_enabled_after)}.`}
                     </p>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="mt-2 h-7 px-2 text-xs text-text-muted hover:text-accent-red hover:bg-accent-red/10"
-                      onClick={() => setConfirmDisconnect(true)}
-                      disabled={disconnecting}
-                    >
-                      {disconnecting ? (
-                        <><Loader2 className="h-3 w-3 animate-spin" /> Stopping…</>
-                      ) : (
-                        <><Unlink className="h-3 w-3" /> Stop Wise payouts</>
+                    <div className="mt-2 flex flex-wrap gap-1">
+                      {status.bank_details && (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="h-7 px-2 text-xs text-text-muted"
+                          onClick={() => setChanging(true)}
+                          disabled={disconnecting}
+                        >
+                          <Landmark className="h-3 w-3" /> Change bank account
+                        </Button>
                       )}
-                    </Button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="h-7 px-2 text-xs text-text-muted hover:text-accent-red hover:bg-accent-red/10"
+                        onClick={() => setConfirmDisconnect(true)}
+                        disabled={disconnecting}
+                      >
+                        {disconnecting ? (
+                          <><Loader2 className="h-3 w-3 animate-spin" /> Stopping…</>
+                        ) : (
+                          <><Unlink className="h-3 w-3" /> Stop Wise payouts</>
+                        )}
+                      </Button>
+                    </div>
                   </div>
                 </div>
                 <ConfirmDialog
@@ -183,6 +220,8 @@ export function WisePayoutCard({ providerId }: { providerId: string }) {
                   onCancel={() => setConfirmDisconnect(false)}
                 />
               </div>
+            ) : status.bank_details ? (
+              bankForm
             ) : status.self_service ? (
               <form className="space-y-2" onSubmit={handleSave} data-testid="wise-email-form">
                 <p className="text-xs text-text-secondary">

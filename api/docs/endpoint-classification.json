@@ -2686,5 +2686,17 @@
   "GET /api/pricing/launch-rate": {
     "class": "gap",
     "notes": "The launch form reads the GPU's published rate and its Stripe Price here, with the machines it can be rented as a whole, and pins the launch to that Price. No tool reads it, so create_instance's price_id has no source an agent can call and an agent's launch is quoted at the current rate."
+  },
+  "GET /api/providers/{provider_id}/wise/bank-requirements": {
+    "class": "internal",
+    "notes": "Deliberately not a tool. The form for the provider's own bank details; same human-only gate as the bank-recipient route it feeds (_person_present)."
+  },
+  "POST /api/providers/{provider_id}/wise/bank-requirements": {
+    "class": "internal",
+    "notes": "Deliberately not a tool. Refreshes the provider's bank-details form from Wise's account requirements; human-only (_person_present)."
+  },
+  "POST /api/providers/{provider_id}/wise/bank-recipient": {
+    "class": "internal",
+    "notes": "Deliberately not a tool. Entering bank details sets where a provider is paid: a human at a first-party session only (_require_destination_editor uses _person_present), and the details go to Wise, never through an agent."
   }
 }

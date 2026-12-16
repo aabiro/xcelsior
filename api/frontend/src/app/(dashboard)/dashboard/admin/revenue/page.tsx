@@ -9,6 +9,7 @@ import * as api from "@/lib/api";
 import { useEventStream } from "@/hooks/useEventStream";
 import { toast } from "sonner";
 import { ProviderPayoutsAdminCard } from "@/components/admin/provider-payouts-admin-card";
+import { WisePayoutsAdminCard } from "@/components/admin/wise-payouts-admin-card";
 import {
   AreaChart, Area, BarChart, Bar, Legend,
   XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid,
@@ -352,6 +353,7 @@ export default function AdminRevenuePage() {
       )}
 
       <ProviderPayoutsAdminCard />
+      <WisePayoutsAdminCard />
       <p className="text-xs text-text-muted">Provider payouts are operator controls. They are not part of customer revenue.</p>
     </div>
   );

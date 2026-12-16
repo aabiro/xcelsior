@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field
 
 import wise_payouts as wise
 from routes._deps import (
+    _check_billing_payment_rate_limit,
     _is_interactive_human,
     _is_platform_admin,
     _require_auth,
@@ -33,7 +34,10 @@ log = logging.getLogger("xcelsior.wise")
 
 
 def _raise(exc: wise.WiseError):
-    raise HTTPException(exc.status_code, {"code": exc.reason, "message": str(exc)}) from exc
+    detail: dict[str, object] = {"code": exc.reason, "message": str(exc)}
+    if exc.field_errors:
+        detail["field_errors"] = exc.field_errors
+    raise HTTPException(exc.status_code, detail) from exc
 
 
 #: Credentials that are a secret in a file or an environment, not a person at
@@ -108,6 +112,7 @@ def api_provider_wise_status(provider_id: str, request: Request):
     _require_scope(user, "providers:read")
     status = wise.get_recipient_status(provider_id)
     status["self_service"] = wise.email_recipients_enabled()
+    status["bank_details"] = wise.wise_configured() and wise.bank_details_enabled()
     return {"ok": True, "wise": status}
 
 
@@ -139,6 +144,106 @@ def api_provider_wise_set_recipient(
             provider_id,
             user,
             data={
+                "hint": recipient["display_hint"],
+                "currency": recipient["target_currency"],
+                "first": result["first"],
+                "payouts_enabled_after": str(recipient["payouts_enabled_after"]),
+            },
+        )
+        _notify_destination_change(
+            provider_id, recipient["display_hint"], recipient["payouts_enabled_after"]
+        )
+    return {"ok": True, "recipient": recipient, "changed": result["changed"]}
+
+
+class WiseBankRequirementsRequest(BaseModel):
+    currency: str = Field(min_length=3, max_length=3)
+    type: str | None = Field(default=None, max_length=40)
+    account_holder_name: str | None = Field(default=None, max_length=140)
+    details: dict[str, str] = Field(default_factory=dict)
+
+
+class WiseBankRecipientRequest(BaseModel):
+    currency: str = Field(min_length=3, max_length=3)
+    type: str = Field(min_length=2, max_length=40)
+    account_holder_name: str = Field(min_length=2, max_length=140)
+    details: dict[str, str]
+
+
+def _require_destination_editor(request: Request, provider_id: str) -> dict:
+    """The provider themself, signed in to the dashboard. Bank details are
+    never accepted from an API key, an agent or a connector token."""
+
+    user = _require_provider_access(request, provider_id)
+    _require_scope(user, "providers:write")
+    if not _person_present(user):
+        raise HTTPException(403, "Sign in to the dashboard to change where payouts are sent")
+    return user
+
+
+@router.get("/api/providers/{provider_id}/wise/bank-requirements", tags=["Providers"])
+def api_provider_wise_bank_requirements(
+    provider_id: str,
+    request: Request,
+    currency: str = Query(min_length=3, max_length=3),
+):
+    """The bank-detail fields Wise needs for this payout currency."""
+    _require_destination_editor(request, provider_id)
+    _check_billing_payment_rate_limit(provider_id, "wise-bank-requirements")
+    try:
+        return {"ok": True, **wise.bank_requirements(currency=currency)}
+    except wise.WiseError as exc:
+        _raise(exc)
+
+
+@router.post("/api/providers/{provider_id}/wise/bank-requirements", tags=["Providers"])
+def api_provider_wise_bank_requirements_refresh(
+    provider_id: str, body: WiseBankRequirementsRequest, request: Request
+):
+    """The fields again, after a field Wise marks as changing the form."""
+    _require_destination_editor(request, provider_id)
+    _check_billing_payment_rate_limit(provider_id, "wise-bank-requirements")
+    try:
+        return {
+            "ok": True,
+            **wise.bank_requirements(
+                currency=body.currency,
+                recipient_type=body.type,
+                holder_name=body.account_holder_name,
+                details=body.details,
+            ),
+        }
+    except wise.WiseError as exc:
+        _raise(exc)
+
+
+@router.post("/api/providers/{provider_id}/wise/bank-recipient", tags=["Providers"])
+def api_provider_wise_set_bank_recipient(
+    provider_id: str, body: WiseBankRecipientRequest, request: Request
+):
+    """Be paid to a bank account. Wise keeps the details; a cool-off starts."""
+    user = _require_destination_editor(request, provider_id)
+    _check_billing_payment_rate_limit(provider_id, "wise-bank-recipient")
+    try:
+        result = wise.set_bank_recipient(
+            provider_id=provider_id,
+            currency=body.currency,
+            recipient_type=body.type,
+            holder_name=body.account_holder_name,
+            details=body.details,
+            actor=f"user:{_actor(user)}",
+        )
+    except wise.WiseError as exc:
+        _raise(exc)
+    recipient = result["recipient"]
+    if result["changed"]:
+        append_user_audit_event(
+            "provider.wise.destination_set",
+            "provider",
+            provider_id,
+            user,
+            data={
+                "method": "bank_details",
                 "hint": recipient["display_hint"],
                 "currency": recipient["target_currency"],
                 "first": result["first"],

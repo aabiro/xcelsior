@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import type { ProviderWiseStatus } from "@/lib/api";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import type { ProviderWiseStatus, WiseRequirementField, WiseRequirementType } from "@/lib/api";
 
 const apiMocks = vi.hoisted(() => {
   class ApiError extends Error {
@@ -13,6 +13,9 @@ const apiMocks = vi.hoisted(() => {
     fetchWiseProvider: vi.fn(),
     setWiseEmailRecipient: vi.fn(),
     disconnectWiseProvider: vi.fn(),
+    fetchWiseBankRequirements: vi.fn(),
+    refreshWiseBankRequirements: vi.fn(),
+    setWiseBankRecipient: vi.fn(),
   };
 });
 
@@ -37,6 +40,76 @@ function status(overrides: Partial<ProviderWiseStatus> = {}): { ok: true; wise: 
       ...overrides,
     },
   };
+}
+
+function field(overrides: Partial<WiseRequirementField> & { key: string; name: string }): WiseRequirementField {
+  return {
+    type: "text",
+    required: true,
+    refreshRequirementsOnChange: false,
+    displayFormat: null,
+    example: null,
+    minLength: null,
+    maxLength: null,
+    validationRegexp: null,
+    valuesAllowed: null,
+    ...overrides,
+  };
+}
+
+/** Wise's account requirements for EUR, cleaned as the server returns them. */
+function eurTypes(withState = false): WiseRequirementType[] {
+  const address = [
+    field({
+      key: "address.country",
+      name: "Country",
+      type: "select",
+      refreshRequirementsOnChange: true,
+      valuesAllowed: [
+        { key: "DE", name: "Germany" },
+        { key: "US", name: "United States" },
+      ],
+    }),
+  ];
+  if (withState) {
+    address.push(field({ key: "address.state", name: "State", type: "select", valuesAllowed: [{ key: "NY", name: "New York" }] }));
+  }
+  return [
+    {
+      type: "iban",
+      title: "IBAN",
+      usageInfo: null,
+      fields: [
+        {
+          name: "Recipient type",
+          group: [
+            field({
+              key: "legalType",
+              name: "Recipient type",
+              type: "select",
+              refreshRequirementsOnChange: true,
+              valuesAllowed: [
+                { key: "PRIVATE", name: "Person" },
+                { key: "BUSINESS", name: "Business" },
+              ],
+            }),
+          ],
+        },
+        {
+          name: "IBAN",
+          group: [
+            field({
+              key: "IBAN",
+              name: "IBAN",
+              example: "DE89370400440532013000",
+              validationRegexp: "^[a-zA-Z]{2}[a-zA-Z0-9 ]{12,40}$",
+            }),
+          ],
+        },
+        { name: "Address", group: address },
+      ],
+    },
+  ];
 }
 
 describe("WisePayoutCard", () => {
@@ -106,5 +179,172 @@ describe("WisePayoutCard", () => {
     apiMocks.fetchWiseProvider.mockRejectedValue(new Error("Network down"));
     render(<WisePayoutCard providerId="prov-1" />);
     expect(await screen.findByText("Network down")).toBeInTheDocument();
+  });
+
+  it("builds the bank form from Wise's fields and asks again when an answer changes it", async () => {
+    apiMocks.fetchWiseProvider.mockResolvedValue(status({ bank_details: true, currencies: ["CAD", "EUR"] }));
+    apiMocks.fetchWiseBankRequirements.mockResolvedValue({ ok: true, currency: "EUR", types: eurTypes() });
+    apiMocks.refreshWiseBankRequirements.mockResolvedValue({ ok: true, currency: "EUR", types: eurTypes(true) });
+    render(<WisePayoutCard providerId="prov-1" />);
+
+    await screen.findByTestId("wise-bank-form");
+    fireEvent.change(screen.getByLabelText("Currency you receive"), { target: { value: "EUR" } });
+    await screen.findByLabelText("IBAN");
+    expect(apiMocks.fetchWiseBankRequirements).toHaveBeenLastCalledWith("prov-1", "EUR");
+    expect(screen.queryByLabelText("State")).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Account holder's full name"), { target: { value: "Pat Provider" } });
+    fireEvent.change(screen.getByLabelText("Recipient type"), { target: { value: "PRIVATE" } });
+    fireEvent.change(screen.getByLabelText("Country"), { target: { value: "US" } });
+
+    // Country is marked as changing the form: Wise is asked again with the answers so far.
+    await waitFor(() =>
+      expect(apiMocks.refreshWiseBankRequirements).toHaveBeenLastCalledWith("prov-1", {
+        currency: "EUR",
+        type: "iban",
+        account_holder_name: "Pat Provider",
+        details: { legalType: "PRIVATE", "address.country": "US" },
+      }),
+    );
+    expect(await screen.findByLabelText("State")).toBeInTheDocument();
+  });
+
+  it("checks Wise's rules before sending and shows Wise's refusal on the field it names", async () => {
+    apiMocks.fetchWiseProvider.mockResolvedValue(status({ bank_details: true, currencies: ["EUR"] }));
+    apiMocks.fetchWiseBankRequirements.mockResolvedValue({ ok: true, currency: "EUR", types: eurTypes() });
+    apiMocks.refreshWiseBankRequirements.mockResolvedValue({ ok: true, currency: "EUR", types: eurTypes() });
+    apiMocks.setWiseBankRecipient.mockRejectedValue(
+      new apiMocks.ApiError(422, "[object Object]", {
+        detail: {
+          code: "invalid_bank_details",
+          message: "Wise could not accept these bank details. Check the highlighted fields.",
+          field_errors: [{ path: "IBAN", code: "NOT_VALID", message: "Please specify a valid IBAN." }],
+        },
+      }),
+    );
+    render(<WisePayoutCard providerId="prov-1" />);
+
+    await screen.findByLabelText("IBAN");
+    fireEvent.change(screen.getByLabelText("Account holder's full name"), { target: { value: "Pat Provider" } });
+    fireEvent.change(screen.getByLabelText("IBAN"), { target: { value: "not an iban!" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save bank account" }));
+
+    // The format and the unanswered required fields are caught here, before Wise is called.
+    expect(await screen.findByText("IBAN is not in the expected format")).toBeInTheDocument();
+    expect(screen.getByText("Enter recipient type")).toBeInTheDocument();
+    expect(apiMocks.setWiseBankRecipient).not.toHaveBeenCalled();
+
+    fireEvent.change(screen.getByLabelText("IBAN"), { target: { value: "DE89370400440532013000" } });
+    fireEvent.change(screen.getByLabelText("Recipient type"), { target: { value: "PRIVATE" } });
+    fireEvent.change(screen.getByLabelText("Country"), { target: { value: "DE" } });
+    // Saving waits while Wise is asked for the fields these answers lead to.
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save bank account" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Save bank account" }));
+
+    await waitFor(() =>
+      expect(apiMocks.setWiseBankRecipient).toHaveBeenCalledWith("prov-1", {
+        currency: "EUR",
+        type: "iban",
+        account_holder_name: "Pat Provider",
+        details: { legalType: "PRIVATE", IBAN: "DE89370400440532013000", "address.country": "DE" },
+      }),
+    );
+    expect(await screen.findByText("Please specify a valid IBAN.")).toBeInTheDocument();
+    expect(screen.getByTestId("wise-bank-error")).toHaveTextContent("Check the highlighted fields");
+  });
+
+  it("offers to change a bank account and can be cancelled", async () => {
+    apiMocks.fetchWiseProvider.mockResolvedValue(
+      status({
+        bank_details: true,
+        recipient: {
+          target_currency: "EUR",
+          recipient_type: "iban",
+          display_hint: "EUR account ending in 3000",
+          status: "active",
+          payouts_enabled_after: "2026-12-11T09:00:00Z",
+          updated_at: "2026-12-08T09:00:00Z",
+          payable: true,
+        },
+      }),
+    );
+    apiMocks.fetchWiseBankRequirements.mockResolvedValue({ ok: true, currency: "CAD", types: eurTypes() });
+    render(<WisePayoutCard providerId="prov-1" />);
+
+    fireEvent.click(await screen.findByRole("button", { name: /Change bank account/ }));
+    expect(await screen.findByText(/A new bank account replaces EUR account ending in 3000/)).toBeInTheDocument();
+    await screen.findByTestId("wise-bank-form");
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(await screen.findByTestId("wise-destination")).toHaveTextContent("EUR account ending in 3000");
+  });
+
+  it("uses Wise's own name field when Wise lists one, and asks person or business when Wise does not", async () => {
+    const gbp: WiseRequirementType[] = [
+      {
+        type: "sort_code",
+        title: "Local bank account",
+        usageInfo: null,
+        fields: [
+          {
+            name: "Full Name",
+            group: [field({ key: "accountHolderName", name: "Full Name", minLength: 2, maxLength: 140 })],
+          },
+          {
+            name: "UK sort code",
+            group: [
+              field({
+                key: "sortCode",
+                name: "UK sort code",
+                example: "40-30-20",
+                minLength: 6,
+                maxLength: 8,
+                validationRegexp: "^\\d{2}-?\\d{2}-?\\d{2}$",
+              }),
+            ],
+          },
+          {
+            name: "Bank",
+            group: [
+              field({
+                key: "bankCode",
+                name: "Bank",
+                type: "select",
+                required: false,
+                valuesAllowed: [
+                  { key: "", name: "Choose recipient bank" },
+                  { key: "BARC", name: "Barclays" },
+                ],
+              }),
+            ],
+          },
+        ],
+      },
+    ];
+    apiMocks.fetchWiseProvider.mockResolvedValue(status({ bank_details: true, currencies: ["GBP"] }));
+    apiMocks.fetchWiseBankRequirements.mockResolvedValue({ ok: true, currency: "GBP", types: gbp });
+    apiMocks.setWiseBankRecipient.mockResolvedValue({ ok: true, changed: true, recipient: {} });
+    render(<WisePayoutCard providerId="prov-1" />);
+
+    await screen.findByLabelText("Full Name");
+    // One name box, Wise's, not a second one of our own.
+    expect(screen.queryByLabelText("Account holder's full name")).not.toBeInTheDocument();
+    // Wise's empty placeholder is not offered as a bank.
+    expect(within(screen.getByLabelText("Bank")).getAllByRole("option").map((o) => o.textContent)).toEqual([
+      "Choose…",
+      "Barclays",
+    ]);
+    fireEvent.change(screen.getByLabelText("Full Name"), { target: { value: "Pat Provider" } });
+    fireEvent.change(screen.getByLabelText("UK sort code"), { target: { value: "40-30-20" } });
+    fireEvent.change(screen.getByLabelText("Recipient type"), { target: { value: "BUSINESS" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save bank account" }));
+
+    await waitFor(() =>
+      expect(apiMocks.setWiseBankRecipient).toHaveBeenCalledWith("prov-1", {
+        currency: "GBP",
+        type: "sort_code",
+        account_holder_name: "Pat Provider",
+        details: { legalType: "BUSINESS", sortCode: "40-30-20" },
+      }),
+    );
   });
 });

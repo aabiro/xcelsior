@@ -4328,6 +4328,32 @@ export interface components {
             expirationTime?: number | null;
             keys: components["schemas"]["WebPushKeys"];
         };
+        /** WiseBankRecipientRequest */
+        WiseBankRecipientRequest: {
+            /** Currency */
+            currency: string;
+            /** Type */
+            type: string;
+            /** Account Holder Name */
+            account_holder_name: string;
+            /** Details */
+            details: {
+                [key: string]: string;
+            };
+        };
+        /** WiseBankRequirementsRequest */
+        WiseBankRequirementsRequest: {
+            /** Currency */
+            currency: string;
+            /** Type */
+            type?: string | null;
+            /** Account Holder Name */
+            account_holder_name?: string | null;
+            /** Details */
+            details?: {
+                [key: string]: string;
+            };
+        };
         /** WiseEmailRecipientRequest */
         WiseEmailRecipientRequest: {
             /** Email */

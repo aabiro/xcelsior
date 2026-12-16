@@ -9690,6 +9690,89 @@
         ],
         "title": "WebPushSubscriptionPayload"
       },
+      "WiseBankRecipientRequest": {
+        "properties": {
+          "currency": {
+            "type": "string",
+            "maxLength": 3,
+            "minLength": 3,
+            "title": "Currency"
+          },
+          "type": {
+            "type": "string",
+            "maxLength": 40,
+            "minLength": 2,
+            "title": "Type"
+          },
+          "account_holder_name": {
+            "type": "string",
+            "maxLength": 140,
+            "minLength": 2,
+            "title": "Account Holder Name"
+          },
+          "details": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Details"
+          }
+        },
+        "type": "object",
+        "required": [
+          "currency",
+          "type",
+          "account_holder_name",
+          "details"
+        ],
+        "title": "WiseBankRecipientRequest"
+      },
+      "WiseBankRequirementsRequest": {
+        "properties": {
+          "currency": {
+            "type": "string",
+            "maxLength": 3,
+            "minLength": 3,
+            "title": "Currency"
+          },
+          "type": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 40
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Type"
+          },
+          "account_holder_name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 140
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Holder Name"
+          },
+          "details": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Details"
+          }
+        },
+        "type": "object",
+        "required": [
+          "currency"
+        ],
+        "title": "WiseBankRequirementsRequest"
+      },
       "WiseEmailRecipientRequest": {
         "properties": {
           "email": {

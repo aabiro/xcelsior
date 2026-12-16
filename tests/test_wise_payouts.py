@@ -51,6 +51,114 @@ def _require_159() -> None:
         pytest.skip("migration 159 is not installed on the test database")
 
 
+def _eur_requirements(*, with_state: bool) -> list:
+    """Wise's account-requirements shape (docs.wise.com, read 2026-12-16)."""
+
+    address = [
+        {
+            "key": "address.country",
+            "name": "Country",
+            "type": "select",
+            "refreshRequirementsOnChange": True,
+            "required": True,
+            "valuesAllowed": [
+                {"key": "DE", "name": "Germany"},
+                {"key": "US", "name": "United States"},
+            ],
+        }
+    ]
+    if with_state:
+        address.append(
+            {
+                "key": "address.state",
+                "name": "State",
+                "type": "select",
+                "required": True,
+                "valuesAllowed": [{"key": "NY", "name": "New York"}],
+            }
+        )
+    return [
+        {
+            "type": "iban",
+            "title": "IBAN",
+            "usageInfo": None,
+            "fields": [
+                {
+                    "name": "Recipient type",
+                    "group": [
+                        {
+                            "key": "legalType",
+                            "name": "Recipient type",
+                            "type": "select",
+                            "refreshRequirementsOnChange": True,
+                            "required": True,
+                            "valuesAllowed": [
+                                {"key": "PRIVATE", "name": "Person"},
+                                {"key": "BUSINESS", "name": "Business"},
+                            ],
+                        }
+                    ],
+                },
+                {
+                    "name": "IBAN",
+                    "group": [
+                        {
+                            "key": "IBAN",
+                            "name": "IBAN",
+                            "type": "text",
+                            "required": True,
+                            "example": "DE89370400440532013000",
+                            "minLength": 14,
+                            "maxLength": 42,
+                            "validationRegexp": "^[a-zA-Z]{2}[a-zA-Z0-9 ]{12,40}$",
+                            "validationAsync": {
+                                "url": "https://elsewhere.example/validate",
+                                "params": [],
+                            },
+                        }
+                    ],
+                },
+                {"name": "Address", "group": address},
+                {
+                    "name": "Full Name",
+                    "group": [
+                        {
+                            "key": "accountHolderName",
+                            "name": "Full Name",
+                            "type": "text",
+                            "required": True,
+                            "minLength": 2,
+                            "maxLength": 140,
+                        }
+                    ],
+                },
+                {
+                    "name": "Recipient Bank Name",
+                    "group": [
+                        {
+                            "key": "bankCode",
+                            "name": "Recipient Bank Name",
+                            "type": "select",
+                            "required": False,
+                            "valuesAllowed": [
+                                {"key": "", "name": "Choose recipient bank"},
+                                {"key": "DEUTDEFF", "name": "Deutsche Bank"},
+                            ],
+                        }
+                    ],
+                },
+            ],
+        },
+        {
+            "type": "email",
+            "title": "Email",
+            "fields": [
+                {"name": "Email", "group": [{"key": "email", "name": "Email", "type": "text"}]}
+            ],
+        },
+    ]
+
+
 # ── A fake Wise ──────────────────────────────────────────────────────
 
 
@@ -65,6 +173,8 @@ class FakeWise:
         self.fail_next_transfer: str | None = None  # "timeout" | "422" | "500"
         self.skew_amount = False
         self.balance = "10000.00"
+        self.requirement_requests: list[dict] = []
+        self.created_bodies: list[dict] = []
         self._next = 50000000
 
     def add_recipient(self, *, currency="CAD", profile=PROFILE, wise_hash=None, active=True):
@@ -155,6 +265,37 @@ class FakeWise:
             tid = int(path.split("/")[5])
             self.transfers[tid]["status"] = "processing"
             return httpx.Response(201, json={"status": "COMPLETED", "type": "BALANCE"})
+        if path == "/v1/account-requirements":
+            self.requirement_requests.append(
+                {
+                    "method": method,
+                    "params": dict(request.url.params),
+                    "minor": request.headers.get("accept-minor-version"),
+                    "body": body,
+                }
+            )
+            country = ((body.get("details") or {}).get("address") or {}).get("country")
+            return httpx.Response(200, json=_eur_requirements(with_state=country == "US"))
+        if method == "POST" and path == "/v1/accounts" and body.get("type") != "email":
+            self.created_bodies.append(body)
+            if not (body.get("details") or {}).get("IBAN"):
+                return httpx.Response(
+                    422,
+                    json={
+                        "errors": [
+                            {
+                                "code": "NOT_VALID",
+                                "message": "Please specify an IBAN.",
+                                "path": "IBAN",
+                                "arguments": ["IBAN"],
+                            }
+                        ]
+                    },
+                )
+            rid = self.add_recipient(currency=body["currency"])
+            self.recipients[rid]["type"] = body["type"]
+            self.recipients[rid]["longAccountSummary"] = "EUR account ending in 3000"
+            return httpx.Response(200, json={"id": rid, "profile": PROFILE})
         return httpx.Response(404, json={})
 
     _quoted = 0.0
@@ -1112,3 +1253,255 @@ def test_manual_funding_never_pays_from_the_balance_by_itself(wise_env, provider
         _one("SELECT status FROM wise_payouts WHERE id = %s", (payout["id"],))["status"]
         == "awaiting_funding"
     )
+
+
+# ── Bank details through Wise's account requirements ─────────────────
+
+
+def test_the_bank_form_is_wises_current_field_set_for_the_largest_payout(wise_env):
+    fake, client = wise_env
+    form = wise.bank_requirements(currency="eur", client=client)
+
+    sent = fake.requirement_requests[-1]
+    assert sent["method"] == "GET" and sent["minor"] == "1"
+    assert sent["params"] == {"source": "CAD", "target": "EUR", "sourceAmount": "2000.00"}
+    assert form["currency"] == "EUR"
+    # Email recipients need Wise's agreement first, so the form never offers them.
+    assert [t["type"] for t in form["types"]] == ["iban"]
+    iban = form["types"][0]["fields"][1]["group"][0]
+    assert iban["key"] == "IBAN" and iban["maxLength"] == 42 and iban["required"] is True
+    # Deprecated by Wise, and it points somewhere else: never passed to the browser.
+    assert "validationAsync" not in iban
+    # Wise's placeholder option has no key and is not a choice.
+    bank = form["types"][0]["fields"][4]["group"][0]
+    assert bank["valuesAllowed"] == [{"key": "DEUTDEFF", "name": "Deutsche Bank"}]
+
+
+def test_a_field_that_changes_the_form_is_sent_back_nested(wise_env):
+    fake, client = wise_env
+    form = wise.bank_requirements(
+        currency="EUR",
+        recipient_type="iban",
+        holder_name="Pat  Provider",
+        details={"legalType": "PRIVATE", "address.country": "US"},
+        client=client,
+    )
+    sent = fake.requirement_requests[-1]
+    assert sent["method"] == "POST"
+    assert sent["body"] == {
+        "currency": "EUR",
+        "type": "iban",
+        "accountHolderName": "Pat Provider",
+        "details": {"legalType": "PRIVATE", "address": {"country": "US"}},
+    }
+    keys = [g["key"] for f in form["types"][0]["fields"] for g in f["group"]]
+    assert "address.state" in keys
+
+
+def test_bank_details_go_to_wise_and_only_the_recipient_is_kept(wise_env, provider):
+    fake, client = wise_env
+    iban = "DE89370400440532013000"
+    result = wise.set_bank_recipient(
+        provider_id=provider["provider_id"],
+        currency="EUR",
+        recipient_type="iban",
+        holder_name="Pat Provider",
+        details={
+            "legalType": "PRIVATE",
+            "IBAN": iban,
+            "address.country": "DE",
+            "accountHolderName": "Someone Else",
+        },
+        actor="user:p",
+        client=client,
+    )
+    body = fake.created_bodies[-1]
+    assert body["profile"] == PROFILE and body["ownedByCustomer"] is False
+    # The name Wise lists among the fields travels beside the details, once.
+    assert body["accountHolderName"] == "Pat Provider"
+    assert body["details"] == {"legalType": "PRIVATE", "IBAN": iban, "address": {"country": "DE"}}
+    assert result["changed"] and result["first"]
+    assert result["recipient"]["display_hint"] == "EUR account ending in 3000"
+    row = _one(
+        "SELECT row_to_json(r)::text AS j, payouts_enabled_after > clock_timestamp() AS cooling "
+        "FROM provider_wise_recipients r WHERE provider_id = %s",
+        (provider["provider_id"],),
+    )
+    assert row["cooling"] is True
+    # The full number is Wise's; only Wise's masked summary is kept.
+    assert iban not in row["j"] and iban[4:-4] not in row["j"]
+
+
+def test_details_wise_refuses_come_back_by_field_and_bind_nothing(wise_env, provider):
+    _fake, client = wise_env
+    with pytest.raises(wise.WiseError) as exc:
+        wise.set_bank_recipient(
+            provider_id=provider["provider_id"],
+            currency="EUR",
+            recipient_type="iban",
+            holder_name="Pat Provider",
+            details={"legalType": "PRIVATE"},
+            actor="user:p",
+            client=client,
+        )
+    assert exc.value.status_code == 422 and exc.value.reason == "invalid_bank_details"
+    assert exc.value.field_errors == [
+        {"path": "IBAN", "code": "NOT_VALID", "message": "Please specify an IBAN."}
+    ]
+    assert wise.get_recipient_status(provider["provider_id"])["recipient"] is None
+
+
+@pytest.mark.parametrize(
+    "change, reason",
+    [
+        ({"details": {"legalType": "PRIVATE", "IBAN": "DE89", "bad key": "x"}}, "bad_details"),
+        ({"details": {"legalType": "PRIVATE", "IBAN": "DE89\n37"}}, "bad_details"),
+        ({"details": {"legalType": "PRIVATE", "IBAN": 7}}, "bad_details"),
+        ({"details": {f"f{i}": "x" for i in range(41)}}, "bad_details"),
+        ({"details": {"legalType": "PRIVATE", "address": "x", "address.city": "y"}}, "bad_details"),
+        ({"details": {"IBAN": "DE89370400440532013000"}}, "bad_legal_type"),
+        ({"currency": "JPY"}, "unsupported_currency"),
+        ({"recipient_type": "email"}, "bad_type"),
+        ({"recipient_type": "../accounts"}, "bad_type"),
+        ({"holder_name": "x"}, "bad_name"),
+    ],
+)
+def test_bank_details_are_bounded_before_anything_reaches_wise(wise_env, provider, change, reason):
+    fake, client = wise_env
+    args = {
+        "provider_id": provider["provider_id"],
+        "currency": "EUR",
+        "recipient_type": "iban",
+        "holder_name": "Pat Provider",
+        "details": {"legalType": "PRIVATE", "IBAN": "DE89370400440532013000"},
+        "actor": "user:p",
+        "client": client,
+        **change,
+    }
+    with pytest.raises(wise.WiseError) as exc:
+        wise.set_bank_recipient(**args)
+    assert exc.value.reason == reason
+    assert fake.created_bodies == []
+
+
+def test_bank_self_service_can_be_switched_off(wise_env, provider, monkeypatch):
+    _fake, client = wise_env
+    monkeypatch.setenv("XCELSIOR_WISE_BANK_DETAILS", "0")
+    for call in (
+        lambda: wise.bank_requirements(currency="EUR", client=client),
+        lambda: wise.set_bank_recipient(
+            provider_id=provider["provider_id"],
+            currency="EUR",
+            recipient_type="iban",
+            holder_name="Pat Provider",
+            details={"legalType": "PRIVATE", "IBAN": "DE89370400440532013000"},
+            actor="user:p",
+            client=client,
+        ),
+    ):
+        with pytest.raises(wise.WiseError) as exc:
+            call()
+        assert exc.value.reason == "bank_details_disabled" and exc.value.status_code == 403
+
+
+def test_bank_details_cannot_redirect_a_payout_already_approved(wise_env, provider):
+    fake, client = wise_env
+    _approved_payout(provider, fake, client)
+    with pytest.raises(wise.WiseError) as exc:
+        wise.set_bank_recipient(
+            provider_id=provider["provider_id"],
+            currency="EUR",
+            recipient_type="iban",
+            holder_name="Pat Provider",
+            details={"legalType": "PRIVATE", "IBAN": "DE89370400440532013000"},
+            actor="user:p",
+            client=client,
+        )
+    assert exc.value.reason == "payout_in_progress"
+    assert fake.created_bodies == []
+
+
+@pytest.mark.parametrize(
+    "user, allowed",
+    [
+        ({"auth_type": "session", "session_type": "browser", "scopes": None}, True),
+        ({"auth_type": "api_key"}, False),
+        ({"auth_type": "master_token"}, False),
+        ({"auth_type": "agent_api_key"}, False),
+        ({"grant_type": "client_credentials"}, False),
+        ({"auth_type": "oauth_access_token", "client_id": "some-connector"}, False),
+    ],
+)
+def test_only_the_provider_at_a_dashboard_session_may_enter_bank_details(
+    monkeypatch, user, allowed
+):
+    from fastapi import HTTPException
+
+    import routes.wise as routes_wise
+
+    monkeypatch.setattr(routes_wise, "_require_provider_access", lambda _r, _p: user)
+    monkeypatch.setattr(routes_wise, "_require_scope", lambda _u, _s: None)
+    if allowed:
+        assert routes_wise._require_destination_editor(object(), "p") is user
+    else:
+        with pytest.raises(HTTPException) as exc:
+            routes_wise._require_destination_editor(object(), "p")
+        assert exc.value.status_code == 403
+
+
+def test_the_bank_routes_return_wises_field_errors_and_audit_only_the_masked_hint(
+    wise_env, provider, monkeypatch
+):
+    """Through the route handlers, with Wise faked at the HTTP layer."""
+    from fastapi import HTTPException
+
+    import routes.wise as routes_wise
+
+    fake, _client = wise_env
+    person = {"auth_type": "session", "session_type": "browser", "user_id": "u-1"}
+    audits: list[tuple] = []
+    notices: list[tuple] = []
+    real_client = wise.WiseClient
+    # Each handler opens and closes its own client, as in production.
+    monkeypatch.setattr(wise, "WiseClient", lambda: real_client(transport=fake.transport()))
+    monkeypatch.setattr(routes_wise, "_require_provider_access", lambda _r, _p: person)
+    monkeypatch.setattr(routes_wise, "_require_scope", lambda _u, _s: None)
+    monkeypatch.setattr(routes_wise, "_check_billing_payment_rate_limit", lambda *_a: None)
+    monkeypatch.setattr(
+        routes_wise, "append_user_audit_event", lambda *a, **k: audits.append((a, k))
+    )
+    monkeypatch.setattr(routes_wise, "_notify_destination_change", lambda *a: notices.append(a))
+    pid = provider["provider_id"]
+
+    form = routes_wise.api_provider_wise_bank_requirements(pid, object(), currency="EUR")
+    assert form["ok"] and [t["type"] for t in form["types"]] == ["iban"]
+
+    body = routes_wise.WiseBankRecipientRequest(
+        currency="EUR",
+        type="iban",
+        account_holder_name="Pat Provider",
+        details={"legalType": "PRIVATE"},
+    )
+    with pytest.raises(HTTPException) as refused:
+        routes_wise.api_provider_wise_set_bank_recipient(pid, body, object())
+    assert refused.value.status_code == 422
+    assert refused.value.detail["field_errors"][0]["path"] == "IBAN"
+    assert audits == [] and notices == []
+
+    iban = "DE89370400440532013000"
+    body.details = {"legalType": "PRIVATE", "IBAN": iban}
+    result = routes_wise.api_provider_wise_set_bank_recipient(pid, body, object())
+    assert result["ok"] and result["changed"]
+    ((args, kwargs),) = audits
+    assert args[0] == "provider.wise.destination_set"
+    assert kwargs["data"]["method"] == "bank_details"
+    assert iban not in repr(audits) and iban not in repr(notices)
+    assert notices[0][1] == "EUR account ending in 3000"
+
+    monkeypatch.setattr(
+        routes_wise, "_require_provider_access", lambda _r, _p: {"auth_type": "api_key"}
+    )
+    calls_before = len(fake.calls)
+    with pytest.raises(HTTPException) as machine:
+        routes_wise.api_provider_wise_set_bank_recipient(pid, body, object())
+    assert machine.value.status_code == 403 and len(fake.calls) == calls_before
