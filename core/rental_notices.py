@@ -14,7 +14,7 @@ adds the terminal line and desktop pop-up.
 **The renter.** The dashboard's job notices looked the renter up by the job's
 ``owner_email``, a key no job has carried since accounts were keyed by user id,
 so no renter got one. They are read from the job's owner now, only for the
-changes a renter acts on (running, completed, failed, preempted), and once per
+changes a renter acts on (running, completed, failed), and once per
 event however many API workers hear it.
 
 Nothing here ever fails the report or event that triggered it.
@@ -41,7 +41,7 @@ ENDED = "rental_ended"
 _ENDED_STATUSES = frozenset({"succeeded", "failed", "stopped"})
 
 #: Job events a renter hears about, and for ``job_status`` the statuses.
-RENTER_EVENTS = frozenset({"job_status", "job_completed", "job_failed", "preemption_scheduled"})
+RENTER_EVENTS = frozenset({"job_status", "job_completed", "job_failed"})
 RENTER_STATUSES = frozenset({"running", "completed", "failed"})
 
 

@@ -107,12 +107,12 @@ def test_get_rate_resolves_names_to_catalog_variants():
     assert get_rate("NVIDIA L40S") == expect("L40S")
     assert get_rate("L40") == expect("L40")
     assert get_rate("L40") != get_rate("L40S")
-    assert get_rate("RTX 4090", "spot") == expect("RTX 4090", mode="spot")
     assert get_rate("RTX 4090", "reserved_1mo") == 0.0  # no Reserved term is sold
     # Orderings the old static table asserted, now held by the Stripe Prices.
     assert get_rate("A100 80GB") > get_rate("A100 40GB")
     assert get_rate("H200") > get_rate("H100")
-    assert get_rate("RTX 4090", "spot") < get_rate("RTX 4090")
+    # Xcelsior sells no spot rate, so none is published.
+    assert get_rate("RTX 4090", "spot") == 0.0
 
 
 def test_unpriced_gpu_has_no_rate():
@@ -130,12 +130,10 @@ def test_estimate_job_cost_is_the_launch_quote():
     assert estimate["rate_cad_per_hour"] == pytest.approx(rate * 2)
     assert estimate["gross_cost_cad"] == pytest.approx(rate * 2 * 2.5)
     assert estimate["currency"] == "CAD"
-    assert estimate["spot"] is False
+    assert "spot" not in estimate
 
-    spot_rate, spot_id = _catalog_price("RTX 4090", mode="spot")
-    spot = estimate_job_cost("RTX 4090", 1, pricing_mode="spot")
-    assert (spot["stripe_price_id"], spot["spot"]) == (spot_id, True)
-    assert spot["gross_cost_cad"] == pytest.approx(spot_rate)
+    with pytest.raises(RateUnavailable):
+        estimate_job_cost("RTX 4090", 1, pricing_mode="spot")
 
     sxm_rate, sxm_id = _catalog_price("H100", form_factor="SXM")
     sxm = estimate_job_cost("H100 SXM", 1)

@@ -144,7 +144,7 @@ def _request_fenced_stop_attempt(
               FROM jobs
              WHERE job_id = %s
                AND status NOT IN (
-                   'terminated', 'completed', 'failed', 'preempted', 'cancelled'
+                   'terminated', 'completed', 'failed', 'cancelled'
                )
              FOR UPDATE
             """,

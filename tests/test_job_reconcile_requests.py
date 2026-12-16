@@ -21,7 +21,7 @@ def _insert(conn, resources, status="queued"):
     resources[1].append(jid)
     fixture_submitted_at = time.time()
     conn.execute(
-        """INSERT INTO jobs (job_id, status, priority, submitted_at, payload, phase, desired_state, effective_priority, queued_at) VALUES (%s, %s, 0, %s, %s, %s, %s, 0, CASE WHEN %s IN ('queued','preempted') THEN to_timestamp(%s) ELSE NULL END)""",
+        """INSERT INTO jobs (job_id, status, priority, submitted_at, payload, phase, desired_state, effective_priority, queued_at) VALUES (%s, %s, 0, %s, %s, %s, %s, 0, CASE WHEN %s = 'queued' THEN to_timestamp(%s) ELSE NULL END)""",
         (
             jid,
             status,

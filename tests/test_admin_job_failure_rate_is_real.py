@@ -66,7 +66,7 @@ def jobs_with_known_outcomes():
             job_id = f"j-fr-{uuid.uuid4().hex[:8]}"
             conn.execute(
                 """INSERT INTO jobs (job_id, status, priority, submitted_at, payload, phase, desired_state, effective_priority, queued_at)
-                   VALUES (%s, %s, 0, %s, %s, %s, %s, 0, CASE WHEN %s IN ('queued','preempted') THEN to_timestamp(%s) ELSE NULL END)""",
+                   VALUES (%s, %s, 0, %s, %s, %s, %s, 0, CASE WHEN %s = 'queued' THEN to_timestamp(%s) ELSE NULL END)""",
                 (
                     job_id,
                     status,

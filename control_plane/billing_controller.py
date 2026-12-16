@@ -44,7 +44,7 @@ FINDING_ORPHANED_METER = "billing_orphaned_meter"
 # Terminal attempt states that *ran* and therefore must carry a meter. An
 # attempt that never started (reserved/lease_offered) or never consumed GPU
 # (cancelled/lost/fenced before start) is deliberately excluded.
-_BILLABLE_TERMINAL = ("succeeded", "failed", "preempted")
+_BILLABLE_TERMINAL = ("succeeded", "failed")
 #: A missing meter someone decided never to bill (an internal proof run, say).
 #: Its finding is resolved with this action and the sweep leaves the attempt
 #: alone: without it, a resolved missing-meter finding reopened on the next
@@ -57,7 +57,7 @@ NOT_WRITTEN_OFF: Final = (
     " WHERE w.resource_type = 'attempt' AND w.resource_id = a.attempt_id::text"
     " AND w.finding_type = 'billing_missing_meter' AND w.action_taken = 'written_off')"
 )
-_TERMINAL = ("succeeded", "failed", "cancelled", "preempted", "lost", "fenced")
+_TERMINAL = ("succeeded", "failed", "cancelled", "lost", "fenced")
 
 
 @dataclass

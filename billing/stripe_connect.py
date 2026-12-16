@@ -1531,9 +1531,7 @@ class StripeConnectManager:
                     COALESCE(SUM(ps.provider_share_micros) / 1000000.0, 0) as total_earned_cad,
                     COALESCE(SUM(ps.platform_share_micros) / 1000000.0, 0) as total_platform_cad,
                     COALESCE(SUM(ps.gst_hst_micros) / 1000000.0, 0) as total_tax_cad,
-                    COALESCE(SUM(CASE WHEN COALESCE(j.pricing_mode, 'on_demand') = 'spot'
-                        THEN ps.provider_share_micros / 1000000.0 ELSE 0 END), 0) as spot_earned_cad,
-                    COALESCE(SUM(CASE WHEN COALESCE(j.pricing_mode, 'on_demand') != 'spot'
+                    COALESCE(SUM(CASE WHEN COALESCE(j.pricing_mode, 'on_demand') = 'on_demand'
                         THEN ps.provider_share_micros / 1000000.0 ELSE 0 END), 0) as on_demand_earned_cad
                    FROM payout_splits ps
                    LEFT JOIN jobs j ON j.job_id = ps.job_id
@@ -1548,7 +1546,6 @@ class StripeConnectManager:
                     "total_earned_cad": 0,
                     "total_platform_cad": 0,
                     "total_tax_cad": 0,
-                    "spot_earned_cad": 0,
                     "on_demand_earned_cad": 0,
                 }
             )

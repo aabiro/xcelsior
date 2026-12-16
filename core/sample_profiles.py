@@ -174,7 +174,6 @@ def _rate(model: str, vram_gb: int) -> dict:
 
     return {
         "on_demand": listed_rate(model, vram_gb, "on_demand"),
-        "spot": listed_rate(model, vram_gb, "spot"),
     }
 
 

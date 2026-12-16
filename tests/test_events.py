@@ -159,11 +159,11 @@ class TestStateMachine:
         evt = sm.transition("j1", "failed", "queued")
         assert evt.event_type == EventType.JOB_REQUEUED
 
-    def test_preempted_can_requeue(self):
+    def test_preempted_is_not_a_job_state(self):
         es = _store()
         sm = JobStateMachine(es)
-        evt = sm.transition("j1", "preempted", "queued")
-        assert evt.data["new_state"] == "queued"
+        with pytest.raises(ValueError, match="Unknown state"):
+            sm.transition("j1", "running", "preempted")
 
     def test_unknown_state_raises(self):
         es = _store()

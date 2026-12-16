@@ -976,8 +976,6 @@ def _sync_marketplace(
     now_epoch = datetime.now(UTC).timestamp()
     region = normalize_host_region(dict(payload))
     province = str(payload.get("province") or "").upper()
-    spot_enabled = bool(payload.get("spot_enabled", True))
-    spot_min_cents = max(0, int(payload.get("spot_min_cents") or 0))
     if existing:
         offer_id = str(_row_value(existing, "offer_id", 0))
         conn.execute(
@@ -988,8 +986,6 @@ def _sync_marketplace(
                    gpu_count_available = %s,
                    vram_gb = %s,
                    ask_cents_per_hour = %s,
-                   spot_enabled = %s,
-                   spot_min_cents = %s,
                    region = %s,
                    province = %s,
                    available = TRUE,
@@ -1002,8 +998,6 @@ def _sync_marketplace(
                 gpu_count,
                 vram_gb,
                 ask_cents,
-                spot_enabled,
-                spot_min_cents,
                 region,
                 province,
                 now_epoch,
@@ -1017,12 +1011,11 @@ def _sync_marketplace(
             INSERT INTO gpu_offers (
                 offer_id, provider_id, host_id, gpu_model,
                 gpu_count_total, gpu_count_available, vram_gb,
-                ask_cents_per_hour, spot_multiplier, spot_enabled,
-                spot_min_cents, currency, region, province, available,
+                ask_cents_per_hour, currency, region, province, available,
                 created_at, updated_at
             )
             VALUES (
-                %s, %s, %s, %s, %s, %s, %s, %s, 0.6, %s, %s,
+                %s, %s, %s, %s, %s, %s, %s, %s,
                 %s, %s, %s, TRUE, %s, %s
             )
             """,
@@ -1035,8 +1028,6 @@ def _sync_marketplace(
                 gpu_count,
                 vram_gb,
                 ask_cents,
-                spot_enabled,
-                spot_min_cents,
                 CURRENCY,
                 region,
                 province,

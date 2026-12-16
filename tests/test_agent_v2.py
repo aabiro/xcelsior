@@ -976,7 +976,6 @@ class TestCompleteWorkerCutover:
         [
             ("GET", "/agent/work/cutover-host", None),
             ("GET", "/agent/commands/cutover-host", None),
-            ("GET", "/agent/preempt/cutover-host", None),
             ("POST", "/agent/lease/claim", {"host_id": "cutover-host", "job_id": "cutover-job"}),
             ("POST", "/agent/lease/renew", {"host_id": "cutover-host", "job_id": "cutover-job"}),
             ("POST", "/agent/lease/release", {"job_id": "cutover-job"}),
@@ -992,20 +991,6 @@ class TestCompleteWorkerCutover:
             headers=_worker_headers(),
         )
         assert response.status_code == 410, response.text
-
-    @pytest.mark.parametrize("mode", ["active", "canary", "paused"])
-    def test_retired_admin_preemption_has_no_notification_effect(self, monkeypatch, mode):
-        import routes.agent as agent_routes
-        from unittest.mock import Mock
-
-        monkeypatch.setenv("XCELSIOR_SCHEDULER_MODE", mode)
-        monkeypatch.setattr(agent_routes, "_require_user_grant", lambda *a, **k: {"is_admin": True})
-        notify = Mock(side_effect=AssertionError("preemption announced without delivery"))
-        monkeypatch.setattr(agent_routes, "broadcast_sse", notify)
-        response = client.post("/agent/preempt/cutover-host/cutover-job")
-        assert response.status_code == 410, response.text
-        assert response.json()["error"]["code"] == "v2_protocol_required"
-        notify.assert_not_called()
 
     def test_new_operational_metrics_read_durable_command_states(self, fleet):
         from control_plane.operational_metrics import collect_operational_snapshot

@@ -19,57 +19,6 @@ import pytest
 # ═══════════════════════════════════════════════════════════════════════
 
 
-class TestComputeSpotPrice:
-    """Test MarketplaceEngine.compute_spot_price — pure function, no DB."""
-
-    def setup_method(self):
-        from marketplace import MarketplaceEngine
-
-        self.engine = MarketplaceEngine.__new__(MarketplaceEngine)
-
-    def test_zero_supply_caps_at_150pct(self):
-        assert self.engine.compute_spot_price(1000, 10, 0) == 1500
-
-    def test_no_demand_returns_base(self):
-        assert self.engine.compute_spot_price(1000, 0, 10) == 1000
-
-    def test_moderate_demand_increases_price(self):
-        # demand=5, supply=10 → factor = min(0.5, 5/20) = 0.25 → 1250
-        assert self.engine.compute_spot_price(1000, 5, 10) == 1250
-
-    def test_high_demand_caps_at_50pct_surge(self):
-        # demand=100, supply=10 → factor = min(0.5, 100/20) = 0.5 → 1500
-        assert self.engine.compute_spot_price(1000, 100, 10) == 1500
-
-    def test_equal_demand_supply(self):
-        # demand=10, supply=10 → factor = min(0.5, 10/20) = 0.5 → 1500
-        assert self.engine.compute_spot_price(1000, 10, 10) == 1500
-
-    def test_low_demand_supply(self):
-        # demand=1, supply=10 → factor = min(0.5, 1/20) = 0.05 → 1050
-        assert self.engine.compute_spot_price(1000, 1, 10) == 1050
-
-    def test_minimum_price_is_1_cent(self):
-        assert self.engine.compute_spot_price(0, 0, 10) >= 0
-
-    def test_negative_supply_treated_as_zero(self):
-        assert self.engine.compute_spot_price(1000, 5, -1) == 1500
-
-
-class TestMarketplaceConfig:
-    """Test marketplace module-level configuration."""
-
-    def test_spot_sensitivity_is_positive(self):
-        from marketplace import SPOT_SENSITIVITY
-
-        assert SPOT_SENSITIVITY > 0
-
-    def test_spot_threshold_is_fraction(self):
-        from marketplace import SPOT_THRESHOLD
-
-        assert 0 < SPOT_THRESHOLD <= 1.0
-
-
 class TestMarketplaceUpsert:
     """Test upsert_offer with mocked DB."""
 

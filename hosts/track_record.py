@@ -238,7 +238,7 @@ class Job:
     run_seconds: float
     #: ``completed`` (ended without a fault of the host's), ``drop`` (a
     #: host-fault failure), ``hardware`` (a hardware failure on the host), or
-    #: ``other`` (lost, preempted, or a failure nobody can place yet).
+    #: ``other`` (lost, or a failure nobody can place yet).
     outcome: str
 
 

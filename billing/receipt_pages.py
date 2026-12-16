@@ -7,8 +7,8 @@ RTX 3060 — from runs that actually happened and were billed:
   the real fleet shared the same way. Nothing is estimated or made up.
 * Only finished, reconciled runs that started from a quick-start template
   (``launch_template_id``), on a known GPU model, that ran at least a minute
-  and ended normally (completed, cancelled or terminated; a failed or
-  preempted run is not what the workload costs).
+  and ended normally (completed, cancelled or terminated; a failed run is not
+  what the workload costs).
 * A page appears once :data:`MIN_RUNS` such runs exist for one template and
   GPU model, and only while that GPU model has live, admitted supply a launch
   can get — a page never advertises a GPU nobody can rent.

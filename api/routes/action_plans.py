@@ -461,8 +461,6 @@ def launch_plan_summary(plan: dict) -> str:
     """One line a person approves: what starts, at most how much, about how long."""
     spec = plan.get("canonical_spec") or {}
     what = display_name(str(plan.get("action_type") or ""), spec)
-    if spec.get("spot") or spec.get("pricing_mode") == "spot":
-        what += " (spot)"
     cap = plan.get("spend_cap") or {}
     parts = [what]
     if cap.get("max_spend_micros"):

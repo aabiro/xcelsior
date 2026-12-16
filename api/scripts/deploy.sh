@@ -1591,7 +1591,7 @@ DEPLOY_RUNTIME_CHANGED=true
 
 api_build_hash() {
     hash_repo_subset .dockerignore Dockerfile requirements.txt alembic.ini pyproject.toml uv.lock \
-        "*.py" analytics control_plane routes serverless spot templates migrations \
+        "*.py" analytics control_plane routes serverless templates migrations \
         "scripts/*.py" "scripts/*.sh" "scripts/*.pub" "scripts/*.sig" \
         api auth billing core hosts privacy workers \
         hpc/slurm-local/conf/xcelsior-profiles.json
@@ -2299,17 +2299,9 @@ deploy_test_local() {
         || error "Test stack catalog import failed — launches would be refused."
     success "Test stack Price snapshot imported"
 
-    log "Spot test smoke (infra)..."
-    if python3 "$SCRIPT_DIR/spot_staging_smoke.py" --base-url "http://localhost:$api_port"; then
-        success "Spot infra smoke passed"
-    else
-        warn "Spot infra smoke failed — check test API logs"
-    fi
-
     switch_local_worker test
 
     success "Test environment running (worker -> test)"
-    log "Run: python3 scripts/spot_preemption_live.py"
     log "Restore prod: ./scripts/deploy.sh --test-stop"
 }
 

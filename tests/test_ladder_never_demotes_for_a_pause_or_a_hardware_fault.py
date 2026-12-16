@@ -27,7 +27,6 @@ def test_only_a_dropped_job_is_a_demoting_fault_class():
     assert set(ladder.FAULT_CLASSES) == {
         "customer",
         "renter_cancelled",
-        "spot_interrupted",
         "host_dropped",
         "host_hardware",
         "host_environment",

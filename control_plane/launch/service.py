@@ -678,13 +678,12 @@ def _submit_refusal(exc: Exception) -> LaunchPlanError | None:
     same way. Anything else is a real fault and stays a 500.
     """
     from rate_quote import FundingRequired, RateUnavailable, SchedulingUnavailable
-    from control_plane.spot_admission import SpotAdmissionRejected
 
     if isinstance(exc, FundingRequired):
         return LaunchPlanError("funding_required", str(exc), status=402)
     if isinstance(exc, SchedulingUnavailable):
         return LaunchPlanError("scheduling_unavailable", str(exc), status=503, retryable=True)
-    if isinstance(exc, (RateUnavailable, SpotAdmissionRejected)):
+    if isinstance(exc, RateUnavailable):
         return LaunchPlanError("launch_refused", str(exc), status=409)
     return None
 

@@ -1,7 +1,7 @@
-"""Scheduler residual SSE: queue-block job_error + spot_prices via outbox.
+"""Scheduler residual SSE: queue-block job_error via outbox.
 
 Drives shipped ``_persist_queue_reason`` / native queue release
-path and ``update_spot_prices`` against real Postgres. Asserts durable
+path against real Postgres. Asserts durable
 outbox rows, projection shapes, no dual process-local emit when outbox
 wins, and LISTEN delivery for at least one type.
 """
@@ -52,11 +52,6 @@ def cleanup():
         for hid in ids["hosts"]:
             conn.execute("DELETE FROM outbox_events WHERE aggregate_id=%s", (hid,))
             conn.execute("DELETE FROM hosts WHERE host_id=%s", (hid,))
-        # Spot pricing aggregate is fixed id "spot"
-        conn.execute(
-            "DELETE FROM outbox_events WHERE aggregate_id='spot' "
-            "AND event_type='pricing.v1.spot_prices_updated'"
-        )
         conn.commit()
 
 
@@ -127,7 +122,7 @@ class _Listener:
 # ── Projections ────────────────────────────────────────────────────────
 
 
-def test_sse_payload_for_queue_blocked_and_spot_prices():
+def test_sse_payload_for_queue_blocked():
     q = OutboxEvent(
         event_id="e-q",
         aggregate_type="job",
@@ -145,23 +140,6 @@ def test_sse_payload_for_queue_blocked_and_spot_prices():
     assert msg["data"]["job_id"] == "j-block"
     assert msg["data"]["error"] == "insufficient_vram"
     assert msg["data"]["message"] == "need more VRAM"
-
-    s = OutboxEvent(
-        event_id="e-s",
-        aggregate_type="pricing",
-        aggregate_id="spot",
-        event_type="pricing.v1.spot_prices_updated",
-        payload={"prices": {"RTX 4090": 0.42, "A100": 1.1}},
-        headers={},
-        destination_class="default",
-        idempotency_key="k2",
-        attempt_count=1,
-    )
-    msg_s = sse_payload_for(s)
-    assert msg_s is not None
-    assert msg_s["type"] == "spot_prices"
-    assert msg_s["data"]["RTX 4090"] == 0.42
-    assert msg_s["data"]["A100"] == 1.1
 
 
 # ── Queue-block producer ───────────────────────────────────────────────
@@ -257,71 +235,6 @@ def test_queue_blocked_outbox_dispatches_to_notify(cleanup):
     assert rows and rows[-1]["published_at"] is not None
 
 
-# ── Spot prices producer ───────────────────────────────────────────────
-
-
-def test_update_spot_prices_appends_outbox(cleanup, monkeypatch):
-    import scheduler as sched
-
-    emit_calls: list = []
-    monkeypatch.setattr(sched, "emit_event", lambda et, data: emit_calls.append((et, data)))
-
-    # Force a non-empty price map without depending on live catalog state.
-    fake_prices = {"RTX 4090": 0.55, "A100 40GB": 1.25}
-
-    def _fake_update():
-        return dict(fake_prices)
-
-    monkeypatch.setattr("spot_pricing.update_all_spot_prices", _fake_update)
-    # Also patch import path used inside update_spot_prices.
-    import spot_pricing as sp
-
-    monkeypatch.setattr(sp, "update_all_spot_prices", _fake_update)
-
-    result = sched.update_spot_prices()
-    assert result == fake_prices
-
-    rows = [r for r in _outbox_for("spot") if r["event_type"] == "pricing.v1.spot_prices_updated"]
-    assert len(rows) >= 1, f"no spot outbox: {_outbox_for('spot')}"
-    payload = _payload(rows[-1])
-    prices = payload.get("prices") or {}
-    assert prices.get("RTX 4090") == 0.55
-    assert [c for c in emit_calls if c[0] == "spot_prices"] == []
-
-
-def test_spot_prices_outbox_dispatches_to_notify(cleanup, monkeypatch):
-    import scheduler as sched
-    import spot_pricing as sp
-
-    unique_key = f"TESTX-TEST-{uuid.uuid4().hex[:6]}"
-    fake_prices = {unique_key: 0.77}
-
-    monkeypatch.setattr(sp, "update_all_spot_prices", lambda: dict(fake_prices))
-
-    sched.update_spot_prices()
-
-    def _has_mine(msgs):
-        return any(
-            m.get("type") == "spot_prices"
-            and isinstance(m.get("data"), dict)
-            and unique_key in m.get("data", {})
-            for m in msgs
-        )
-
-    with _Listener() as listener:
-        messages = listener.drain_until(_has_mine, dispatcher_id=f"sp-{uuid.uuid4().hex[:6]}")
-
-    mine = [
-        m
-        for m in messages
-        if m.get("type") == "spot_prices"
-        and isinstance(m.get("data"), dict)
-        and unique_key in m.get("data", {})
-    ]
-    assert mine, "no NOTIFY spot_prices for unique model"
-    assert mine[0]["data"][unique_key] == 0.77
-
-
 def test_inventory_residual_emit_sites_classified():
     from pathlib import Path
 
@@ -330,10 +243,8 @@ def test_inventory_residual_emit_sites_classified():
     runtime = (root / "control_plane" / "outbox_runtime.py").read_text()
 
     assert "job.v1.queue_blocked" in runtime
-    assert "pricing.v1.spot_prices_updated" in runtime
     assert 'event_type="job.v1.queue_blocked"' in sched
-    assert 'event_type="pricing.v1.spot_prices_updated"' in sched
-    # Dual-fan-out avoidance present for both residual paths.
+    # Dual-fan-out avoidance on the residual path.
     assert "if not outbox_enqueued" in sched
     # Persist-before-notify ordering for queue block (durable write first).
     persist_idx = sched.find("def _persist_queue_reason")

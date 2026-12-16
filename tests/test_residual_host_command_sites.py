@@ -190,7 +190,7 @@ def _mk_fenced_history_no_active(
             """INSERT INTO jobs
                    (job_id, status, priority, submitted_at, host_id, payload,
                     active_attempt_id, phase, desired_state, effective_priority, queued_at)
-               VALUES (%s, %s, 0, %s, %s, %s, NULL, %s, %s, 0, CASE WHEN %s IN ('queued','preempted') THEN to_timestamp(%s) ELSE NULL END)""",
+               VALUES (%s, %s, 0, %s, %s, %s, NULL, %s, %s, 0, CASE WHEN %s = 'queued' THEN to_timestamp(%s) ELSE NULL END)""",
             (
                 job_id,
                 status,

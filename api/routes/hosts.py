@@ -29,7 +29,6 @@ from scheduler import (
     register_host,
     remove_host,
     set_host_draining,
-    update_host_spot_settings,
 )
 from db import UserStore
 from ownership import HostOwnerRequired, owner_ids_of
@@ -817,9 +816,8 @@ def _require_host_visible(user: dict, host: dict) -> None:
     404 rather than 403: a 403 confirms the host exists, which is most of what
     fleet enumeration wanted in the first place.
 
-    Filtering only the list endpoint leaves this open — `GET /host/{id}` and the
-    spot preview each return a single row by id, and the spot preview discloses
-    a provider's pricing floor, which is commercially sensitive on its own.
+    Filtering only the list endpoint leaves this open — `GET /host/{id}` returns
+    a single row by id.
     """
     if not visible_hosts(user, [host]):
         raise HTTPException(status_code=404, detail="Host not found")
@@ -948,9 +946,6 @@ class HostIn(WholeGPURequest):
     agent_sha256: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$|^$")
     cpu_count: int | None = Field(default=None, ge=1, le=512)
     ssh_user: str | None = Field(default=None, max_length=64, pattern=r"^[A-Za-z0-9_.-]{1,64}$|^$")
-    spot_enabled: bool | None = None
-    spot_gpu_slots: int | None = Field(default=None, ge=0, le=64)
-    spot_min_cents: int | None = Field(default=None, ge=0, le=1_000_000)
     # CRIU checkpoint capability (S6 F4.2): docker-criu | gpu-criu | empty
     checkpoint_class: str | None = Field(default=None, max_length=32)
     capabilities: dict | None = None
@@ -1019,9 +1014,6 @@ def api_register_host(h: HostIn, request: Request):
             total_vram,
             h.free_vram_gb,
             cost_per_hour,
-            spot_enabled=h.spot_enabled,
-            spot_gpu_slots=h.spot_gpu_slots,
-            spot_min_cents=h.spot_min_cents,
             region=h.region,
             pending_until_admitted=True,
             owner_user_id=_registering_account(user),
@@ -1471,9 +1463,6 @@ class RegisterHostRequest(WholeGPURequest):
     province: str = Field(default="", max_length=4)
     region: str = Field(default="", max_length=32)
     notes: str = Field(default="", max_length=1000)
-    spot_enabled: bool = True
-    spot_gpu_slots: int | None = Field(default=None, ge=0, le=64)
-    spot_min_cents: int | None = Field(default=None, ge=0, le=1_000_000)
 
     @field_validator("hostname")
     @classmethod
@@ -1561,10 +1550,6 @@ def api_register_host_web(h: RegisterHostRequest, request: Request):
     client_ip = request.client.host if request.client else "0.0.0.0"
 
     # Register using the existing scheduler function
-    # No floor unless one is asked for: hosts are paid Xcelsior's catalog
-    # rates (owner, 2026-12-08), and a floor set here was invisible in the
-    # dashboard, which no longer offers one.
-    spot_min = h.spot_min_cents if h.spot_min_cents is not None else 0
     # No asked rate means the GPU's Standard Stripe rate; there is no stand-in.
     cost_per_hour = h.cost_per_hour or platform_rate_cad(h.gpu_model)
     if cost_per_hour <= 0:
@@ -1581,9 +1566,6 @@ def api_register_host_web(h: RegisterHostRequest, request: Request):
             country=h.country,
             province=h.province,
             region=h.region,
-            spot_enabled=h.spot_enabled,
-            spot_gpu_slots=h.spot_gpu_slots,
-            spot_min_cents=spot_min,
             pending_until_admitted=True,
             owner_user_id=_registering_account(user),
         )
@@ -1616,16 +1598,6 @@ def api_register_host_web(h: RegisterHostRequest, request: Request):
     score = estimate_compute_score(h.gpu_model)
     register_compute_score(host_id, h.gpu_model, score)
     entry["compute_score"] = score
-
-    try:
-        update_host_spot_settings(
-            host_id,
-            spot_enabled=entry.get("spot_enabled", True),
-            spot_gpu_slots=entry.get("spot_gpu_slots"),
-            spot_min_cents=entry.get("spot_min_cents", spot_min),
-        )
-    except Exception as exc:
-        log.debug("Spot offer sync on web register skipped: %s", exc)
 
     # Auto-create verification + reputation records
     try:
@@ -1747,66 +1719,6 @@ def api_update_host_availability(host_id: str, body: HostAvailabilityUpdate, req
         raise HTTPException(404, "Host not found")
     broadcast_sse("host_update", {"host_id": resolved, "status": updated["status"]})
     return {"ok": True, "host": _with_rates([updated])[0]}
-
-
-class HostSpotSettingsUpdate(WholeGPURequest):
-    spot_enabled: bool | None = None
-    spot_gpu_slots: int | None = Field(default=None, ge=0, le=64)
-    spot_min_cents: int | None = Field(default=None, ge=0, le=1_000_000)
-
-
-@router.patch("/api/hosts/{host_id}/spot-settings", tags=["Hosts"])
-def api_update_host_spot_settings(host_id: str, body: HostSpotSettingsUpdate, request: Request):
-    """Update provider spot controls for a host (scheduler + marketplace offer)."""
-    user = _require_auth(request)
-    _require_scope(user, "hosts:write")
-    resolved, _hosts = _resolve_host_id(host_id)
-    if not resolved:
-        raise HTTPException(status_code=404, detail=f"Host {host_id} not found")
-    _require_host_operator(user, resolved)
-
-    updated = update_host_spot_settings(
-        resolved,
-        spot_enabled=body.spot_enabled,
-        spot_gpu_slots=body.spot_gpu_slots,
-        spot_min_cents=body.spot_min_cents,
-    )
-    if not updated:
-        raise HTTPException(status_code=404, detail=f"Host {host_id} not found")
-
-    from spot_pricing import effective_spot_rate_cad
-
-    preview = effective_spot_rate_cad(
-        str(updated.get("gpu_model") or ""),
-        int(updated.get("spot_min_cents", 0) or 0),
-    )
-    broadcast_sse("host_update", {"host_id": resolved, "spot_enabled": updated.get("spot_enabled")})
-    return {"ok": True, "host": updated, "spot_preview": preview}
-
-
-@router.get("/api/hosts/{host_id}/spot-preview", tags=["Hosts"])
-def api_host_spot_preview(host_id: str, request: Request, spot_min_cents: int | None = None):
-    """Live spot rate preview for a host GPU and optional provider floor."""
-    user = _require_auth(request)
-    _require_scope(user, "hosts:read")
-    resolved, hosts = _resolve_host_id(host_id)
-    if not resolved:
-        raise HTTPException(status_code=404, detail=f"Host {host_id} not found")
-    host = next(h for h in hosts if h["host_id"] == resolved)
-    # Discloses a provider's pricing floor — sensitive independently of the
-    # rest of the row.
-    _require_host_visible(user, host)
-    from spot_pricing import effective_spot_rate_cad, suggested_spot_min_cents
-
-    floor = (
-        spot_min_cents
-        if spot_min_cents is not None
-        else int(
-            host.get("spot_min_cents", suggested_spot_min_cents(host.get("gpu_model", ""))) or 0
-        )
-    )
-    preview = effective_spot_rate_cad(str(host.get("gpu_model") or ""), floor)
-    return {"ok": True, "host_id": resolved, "spot_preview": preview}
 
 
 # The five routes below are product API (console and administrators), but they
@@ -1971,7 +1883,6 @@ def api_drain_host(host_id: str, request: Request):
     return {
         "ok": True,
         "host": updated,
-        "preempted": [],
         "maintenance": api_host_maintenance(host_id, request),
     }
 

@@ -67,7 +67,6 @@ def api_gpu_available(request: Request, region: str | None = None):
             "gpus_total": 0,
             "gpus_available": 0,
             "gpus_allocated": 0,
-            "gpus_held": 0,
             "gpus_unavailable": 0,
         }
         for host in fleet.hosts:
@@ -110,7 +109,6 @@ def api_gpu_available(request: Request, region: str | None = None):
                         "count_total": 0,
                         "count_available": 0,
                         "count_allocated": 0,
-                        "count_held": 0,
                         "count_unavailable": 0,
                         "placeable_vram_gb": 0.0,
                     },
@@ -119,12 +117,9 @@ def api_gpu_available(request: Request, region: str | None = None):
                 # than the card when the host shares it with its own work.
                 placeable = placeable_vram_gb(device["allocatable_vram_mb"])
                 inventory["placeable_vram_gb"] = max(inventory["placeable_vram_gb"], placeable)
-                # These states partition physical devices. A preemption hold on
-                # an allocated GPU must not count that same GPU twice.
+                # These states partition physical devices: each GPU is counted once.
                 if device["allocated"]:
                     state = "allocated"
-                elif device["held_by_plan"]:
-                    state = "held"
                 elif ready and device["free"]:
                     state = "available"
                 else:

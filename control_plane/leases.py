@@ -608,7 +608,7 @@ def _expire_lease_row(conn: Connection, row: Any, *, lock_nowait: bool) -> dict[
                    ELSE failure_details END
          WHERE attempt_id = %(attempt)s
            AND status NOT IN ('succeeded', 'failed', 'cancelled',
-                              'preempted', 'lost', 'fenced')
+                              'lost', 'fenced')
         """,
         {
             "terminal": terminal,

@@ -179,7 +179,7 @@ def test_orphaned_settlement_uses_same_authority_and_is_transactional(running, m
         "missing_rate",
         "negative_rate",
         "nan_rate",
-        "unlocked_spot",
+        "mismatched_mode",
         "future_start",
         "missing_start",
         "completed_meter",
@@ -242,9 +242,9 @@ def test_repair_refuses_incomplete_or_conflicting_authority(running, monkeypatch
                 "UPDATE job_attempts SET placement_explanation=jsonb_set(placement_explanation, '{billing_snapshot,host,cost_per_hour}',%s::jsonb) WHERE attempt_id=%s",
                 (Jsonb(value), p["attempt_id"]),
             )
-        elif defect == "unlocked_spot":
+        elif defect == "mismatched_mode":
             conn.execute(
-                "UPDATE job_attempts SET placement_explanation=jsonb_set(placement_explanation,'{billing_snapshot,pricing_mode}','\"spot\"') WHERE attempt_id=%s",
+                "UPDATE job_attempts SET placement_explanation=jsonb_set(placement_explanation,'{billing_snapshot,pricing_mode}','\"reserved\"') WHERE attempt_id=%s",
                 (p["attempt_id"],),
             )
         elif defect in {"future_start", "missing_start"}:
@@ -322,30 +322,6 @@ def test_concurrent_repairs_and_completion_deliveries_create_one_settled_meter(
 
 
 @pytest.mark.parametrize(
-    "native_admission_fields",
-    [
-        {"pricing_mode": "spot", "spot_rate_cad": 0.25, "num_gpus": 2},
-        {"pricing_mode": "spot", "preemptible": True, "spot_rate_cad": 0.25, "num_gpus": 2},
-    ],
-    indirect=True,
-)
-def test_spot_snapshot_and_missing_terminal_repair_preserve_locked_multi_gpu_price(
-    running, monkeypatch, native_admission_fields
-):
-    _finish(running, simulate_missing=True)
-    monkeypatch.setenv("XCELSIOR_RECONCILE_ACTION_BILLING_MISSING_METER", "enforce")
-    with running["pool"].connection() as conn:
-        with pytest.raises(RuntimeError, match="abort"):
-            with conn.transaction():
-                assert reconcile_billing_meters(conn).meters_created
-                raise RuntimeError("abort")
-    assert _meters(running) == []
-    assert len(_run(running).meters_created) == 1
-    assert _meters(running)[0][2:] == (pytest.approx(500_000, abs=5_000), 0.5)
-    assert _run(running).meters_created == []
-
-
-@pytest.mark.parametrize(
     "defect", ["running", "missing_end", "reversed_end", "future_end", "wrong_host"]
 )
 def test_settlement_requires_terminal_binding_and_time_evidence(running, monkeypatch, defect):
@@ -385,24 +361,6 @@ def test_settlement_requires_terminal_binding_and_time_evidence(running, monkeyp
             {"host_id": running["host_id"]},
         )
     assert _meters(running) == before
-
-
-@pytest.mark.parametrize(
-    "native_admission_fields",
-    [{"pricing_mode": "spot", "spot_rate_cad": 0.25, "num_gpus": 2}],
-    indirect=True,
-)
-def test_active_spot_snapshot_and_job_finding_converge(
-    running, monkeypatch, native_admission_fields
-):
-    from control_plane.job_reconcile import reconcile_job
-
-    monkeypatch.setenv(FLAG, "enforce")
-    with running["pool"].connection() as conn:
-        assert "job_active_meter_missing" in reconcile_job(conn, running["job_id"]).findings_opened
-        assert len(reconcile_billing_meters(conn).meters_created) == 1
-        assert reconcile_job(conn, running["job_id"]).findings_resolved == 1
-    assert _meters(running)[0][1:] == (None, 0, 0.5)
 
 
 def test_report_only_active_finding_resolves_after_terminal_completion(running):
@@ -468,7 +426,7 @@ def test_observation_metadata_and_current_host_price_cannot_rewrite_repaired_usa
         conn.execute(
             "UPDATE jobs SET payload=payload||%s WHERE job_id=%s",
             (
-                Jsonb(dict(owner="intruder", num_gpus=99, pricing_mode="spot", spot_rate_cad=999)),
+                Jsonb(dict(owner="intruder", num_gpus=99, pricing_mode="reserved")),
                 running["job_id"],
             ),
         )

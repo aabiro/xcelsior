@@ -251,8 +251,6 @@ class GPUOfferCreate(WholeGPURequest):
     vram_gb: float = Field(default=0, ge=0, le=1024)
     ask_cents_per_hour: int = Field(default=20, ge=1, le=1_000_000)
     region: str = Field(default="", max_length=32)
-    spot_enabled: bool = True
-    spot_min_cents: int = Field(default=10, ge=0, le=1_000_000)
 
 
 @router.post("/api/v2/marketplace/offers", tags=["Marketplace v2"])
@@ -274,8 +272,6 @@ def api_marketplace_create_offer(body: GPUOfferCreate, request: Request):
         vram_gb=body.vram_gb,
         ask_cents_per_hour=body.ask_cents_per_hour,
         region=body.region,
-        spot_enabled=body.spot_enabled,
-        spot_min_cents=body.spot_min_cents,
     )
     return {"ok": True, "offer": offer}
 
@@ -288,7 +284,6 @@ class MarketplaceSearchParams(BaseModel):
     min_vram_gb: float = Field(default=0, ge=0, le=1024)
     max_price_cents: int = Field(default=0, ge=0)
     region: str = Field(default="", max_length=32)
-    spot_available: bool = False
     # The MCP tool sent this from the start; the model had no such field, so
     # pydantic dropped it and every host matched.
     min_reputation: float | None = Field(default=None, ge=0, le=10_000)
@@ -316,7 +311,6 @@ def api_marketplace_search_v2(body: MarketplaceSearchParams):
         gpu_model=body.gpu_model,
         min_vram_gb=body.min_vram_gb,
         region=body.region,
-        spot_available=body.spot_available,
         limit=500,
     )
     _with_listed_price(offers)
@@ -399,22 +393,6 @@ def _with_listed_price(offers: list[dict]) -> None:
         offer["price_source"] = "standard_tier"
 
 
-@router.get("/api/v2/marketplace/spot-prices", tags=["Marketplace v2"])
-def api_marketplace_spot_prices():
-    """Get current spot prices for all GPU models."""
-    me = get_marketplace_engine()
-    prices = me.get_current_spot_prices_list()
-    return {"ok": True, "spot_prices": prices}
-
-
-@router.get("/api/v2/marketplace/spot-prices/{gpu_model}/history", tags=["Marketplace v2"])
-def api_marketplace_spot_history(gpu_model: str, hours: int = 24):
-    """Get spot price history for a GPU model."""
-    me = get_marketplace_engine()
-    history = me.get_spot_price_history(gpu_model, hours=hours)
-    return {"ok": True, "gpu_model": gpu_model, "history": history}
-
-
 @router.get("/api/v2/marketplace/stats", tags=["Marketplace v2"])
 def api_marketplace_stats_v2():
     """Get marketplace aggregate statistics."""
@@ -430,7 +408,6 @@ class AllocateGPURequest(WholeGPURequest):
     offer_id: str
     job_id: str
     gpu_count: int = 1
-    spot: bool = False
 
 
 @router.post("/api/v2/marketplace/allocate", tags=["Marketplace v2"])
@@ -454,7 +431,6 @@ def api_marketplace_allocate(body: AllocateGPURequest, request: Request):
         body.offer_id,
         body.job_id,
         body.gpu_count,
-        allocation_type="spot" if body.spot else "on_demand",
     )
     if not alloc:
         raise HTTPException(409, "Offer not available or insufficient GPUs")

@@ -188,7 +188,7 @@ def _make_job(conn, job_id: str, host_id: str, fingerprint=None, status="running
     if fingerprint is not None:
         payload["host_key_fingerprint"] = fingerprint
     conn.execute(
-        """INSERT INTO jobs (job_id, status, priority, submitted_at, host_id,                   host_key_fingerprint, payload, phase, desired_state, effective_priority, queued_at) VALUES (%s, %s, 0, EXTRACT(EPOCH FROM NOW()), %s, %s, %s::jsonb, %s, %s, 0, CASE WHEN %s IN ('queued','preempted') THEN to_timestamp(EXTRACT(EPOCH FROM NOW())) ELSE NULL END)""",
+        """INSERT INTO jobs (job_id, status, priority, submitted_at, host_id,                   host_key_fingerprint, payload, phase, desired_state, effective_priority, queued_at) VALUES (%s, %s, 0, EXTRACT(EPOCH FROM NOW()), %s, %s, %s::jsonb, %s, %s, 0, CASE WHEN %s = 'queued' THEN to_timestamp(EXTRACT(EPOCH FROM NOW())) ELSE NULL END)""",
         (
             job_id,
             status,

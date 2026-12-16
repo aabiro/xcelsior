@@ -249,20 +249,6 @@ def listed_rate(model: str, vram_gb: int | None, mode: str) -> int | None:
     return micros
 
 
-def _spot_open(device: dict, rate_micros: int | None) -> bool:
-    """Whether a spot launch on this card could be placed: the scheduler's spot rule."""
-    from spot.feature import spot_global_enabled
-
-    if rate_micros is None or not spot_global_enabled():
-        return False
-    if device.get("spot_enabled") is not True:
-        return False
-    slots, floor = device.get("spot_gpu_slots"), device.get("spot_min_cents") or 0
-    if type(slots) is not int or slots <= 0 or type(floor) is not int or floor < 0:
-        return False
-    return floor * 10_000 <= rate_micros
-
-
 # ── Reading a person's GPUs ───────────────────────────────────────────
 
 _DEVICES = """
@@ -271,15 +257,10 @@ _DEVICES = """
            d.owner_busy, d.gpu_draining,
            h.status AS host_state, h.administrative_state,
            COALESCE(NULLIF(h.payload->>'hostname', ''), h.host_id) AS host_name,
-           h.payload->'spot_enabled' AS spot_enabled,
-           h.payload->'spot_gpu_slots' AS spot_gpu_slots,
-           h.payload->'spot_min_cents' AS spot_min_cents,
            (h.last_observed_at IS NULL
             OR h.last_observed_at < statement_timestamp()
                                    - make_interval(secs => %(fresh)s)) AS stale,
            p.paused_at IS NOT NULL AS paused,
-           EXISTS (SELECT 1 FROM preemption_plan_devices n
-                    WHERE n.gpu_device_id = d.gpu_device_id AND n.held) AS held_by_plan,
            a.allocated_at, a.started_at, a.job_owner,
            (SELECT max(b.run_at) FROM benchmarks b
              WHERE b.host_id = d.host_id AND b.gpu_uuid = d.gpu_uuid
@@ -384,7 +365,7 @@ def _gpu_view(
 
     freshness = verification["freshness"]
     allocated = device.get("allocated_at") is not None
-    busy = allocated or bool(device.get("held_by_plan"))
+    busy = allocated
     host_using = (
         device_outside_use(device.get("outside_processes"), device.get("outside_vram_mb"))
         is not None
@@ -407,7 +388,6 @@ def _gpu_view(
     model = str(device.get("model") or "")
     vram_gb = round(int(device.get("total_vram_mb") or 0) / 1024)
     on_demand = listed_rate(model, vram_gb or None, "on_demand")
-    spot = listed_rate(model, vram_gb or None, "spot")
     since = device.get("started_at") or device.get("allocated_at")
     return {
         "gpu_device_id": str(device["gpu_device_id"]),
@@ -423,10 +403,7 @@ def _gpu_view(
         "checks_total": verification_check_count(),
         "verified_at": iso(verification["verified_at"]) if verified else None,
         "benched_at": iso(device.get("benched_at")),
-        "rate_micros_per_hour": {
-            "on_demand": on_demand,
-            "spot": spot if _spot_open(device, spot) else None,
-        },
+        "rate_micros_per_hour": {"on_demand": on_demand},
         "notify_requested": str(device["gpu_device_id"]) in notify,
     }
 

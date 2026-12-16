@@ -201,7 +201,7 @@ def test_drain_leaves_running_workloads_running(prefix):
     resp = client.post(f"{prefix}/{host_id}/drain", headers=admin, json={})
     assert resp.status_code == 200, resp.text
     body = resp.json()
-    assert body.get("evicted", body.get("preempted")) == []
+    assert body.get("evicted", []) == []
     assert body["host"]["status"] == "draining"
 
     # The running workload is untouched.

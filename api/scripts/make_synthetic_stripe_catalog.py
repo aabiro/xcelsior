@@ -14,8 +14,7 @@ It never reads the live export and never contacts Stripe:
   public hardware list. ``EXTRA_VARIANTS`` adds the larger, SXM and
   high-frequency variants that variant choice is tested against.
 * On-demand amounts are a formula of VRAM (``standard_on_demand_cents``), not
-  Stripe's prices. The spot ratio is invented. There is one rate per GPU
-  variant and mode, as in the real catalog.
+  Stripe's prices. There is one rate per GPU variant, as in the real catalog.
 * The meters, wallet and platform Products are what ``seed_stripe_products.py``
   plans in a dry run; the per-variant entries are built by
   ``import_compute_catalog.publish_catalog``, as the real export's are.
@@ -82,8 +81,6 @@ EXTRA_VARIANTS = (
     ("V100", 32, "PCIe", False),
 )
 
-#: Invented: spot at 40% of on-demand.
-SPOT_FACTOR = Decimal("0.4")
 
 #: Every key the code reads from a Stripe catalog, as dotted paths; ``[]``
 #: steps into each element of a list. The synthetic catalog must carry each one
@@ -176,7 +173,7 @@ def standard_on_demand_cents(variant: dict[str, Any]) -> Decimal:
 def _mode_factors() -> dict[str, Decimal]:
     from pricing_reference import PRICING_MODES
 
-    factors = {"on_demand": Decimal(1), "spot": SPOT_FACTOR}
+    factors = {"on_demand": Decimal(1)}
     if set(factors) != set(PRICING_MODES):
         raise ValueError(f"no synthetic ratio for {set(PRICING_MODES) ^ set(factors)}")
     return {mode: factors[mode] for mode in PRICING_MODES}

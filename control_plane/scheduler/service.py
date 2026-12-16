@@ -46,7 +46,7 @@ from control_plane.scheduler.reservation import (
 )
 from control_plane.scheduler.scoring import rank_candidates
 from control_plane.scheduler.slurm_placement import SlurmPlacement, place_on_cluster
-from control_plane.scheduler.snapshot import take_snapshot, with_nominated_devices
+from control_plane.scheduler.snapshot import take_snapshot
 
 log = logging.getLogger("xcelsior.control_plane.scheduler.service")
 
@@ -102,9 +102,6 @@ class SchedulerService:
         leases = self._sweep("sched_lease_sweep", lambda c: expire_stale_leases(c), [])
         self._sweep("sched_stop_evidence_sweep", lambda c: release_stopped_attempts(c), [])
         commands = self._sweep("sched_command_sweep", lambda c: redeliver_expired_claims(c), 0)
-        from control_plane.scheduler.preemption import sweep_plans
-
-        self._sweep("sched_preemption_sweep", lambda c: sweep_plans(c), 0)
         from control_plane.host_evictions import sweep as sweep_host_evictions
 
         self._sweep("sched_host_eviction_sweep", lambda c: sweep_host_evictions(c), 0)
@@ -176,22 +173,6 @@ class SchedulerService:
             what="sched_fleet_snapshot",
         )
         hosts = [h for h in snapshot.hosts if cfg.host_in_scope(str(h.get("host_id") or ""))]
-        nomination_host = run_transaction(
-            lambda c: c.execute(
-                """SELECT host_id, plan_id FROM preemption_plans
-                WHERE nominated_job_id=%s AND state IN ('stopping','ready')""",
-                (claimed.job_id,),
-            ).fetchone(),
-            what="sched_nomination_host",
-        )
-        if nomination_host:
-            # The nominee may bind only the devices its plan holds; everyone
-            # else sees those devices as unavailable.
-            hosts = [
-                with_nominated_devices(h, str(nomination_host[1]))
-                for h in hosts
-                if h.get("host_id") == nomination_host[0]
-            ]
         ctx = FilterContext(stale_host_ids=snapshot.stale_host_ids)
         eligible, rejections = filter_hosts(job, hosts, ctx)
         if eligible:
@@ -223,9 +204,7 @@ class SchedulerService:
             )
 
         if not ranked:
-            if self._plan_preemption(claimed, hosts, rejections):
-                self._release(claimed, "preemption_waiting", _CONFLICT_BACKOFF_SEC)
-                return (claimed.job_id, "preemption_waiting")
+            # Nothing free: the job waits. A launch never stops a running job.
             reason = "no_hosts" if not hosts else "no_eligible_host"
             self._release(claimed, reason, _NO_CAPACITY_BACKOFF_SEC)
             return (claimed.job_id, reason)
@@ -276,11 +255,7 @@ class SchedulerService:
                 if exc.code == "execution_spec_unqualified":
                     self._release(claimed, exc.code, _NO_CAPACITY_BACKOFF_SEC)
                     return (claimed.job_id, exc.code)
-                if exc.code in (
-                    "team_quota_exceeded",
-                    "preemption_waiting",
-                    "queue_policy_changed",
-                ):
+                if exc.code in ("team_quota_exceeded", "queue_policy_changed"):
                     self._release(claimed, exc.code, _NO_CAPACITY_BACKOFF_SEC)
                     return (claimed.job_id, exc.code)
                 if exc.code in ("claim_lost", "job_not_schedulable"):
@@ -358,47 +333,6 @@ class SchedulerService:
             placed.submission_name,
         )
         return placed
-
-    def _plan_preemption(self, claimed, hosts, rejections) -> bool:
-        from psycopg.errors import LockNotAvailable
-        from control_plane.commands import CommandProtocolError
-        from control_plane.scheduler.preemption import create_plan
-
-        for host in sorted(hosts, key=lambda h: str(h.get("host_id"))):
-            host_id = str(host.get("host_id") or "")
-            reasons = rejections.get(host_id, [])
-            if not reasons or any(
-                r.code not in {"insufficient_gpus", "insufficient_vram"} for r in reasons
-            ):
-                continue
-            try:
-                plan = run_transaction(
-                    lambda c: create_plan(
-                        c,
-                        job_id=claimed.job_id,
-                        claim_token=claimed.claim_token,
-                        host_id=host_id,
-                        replica_id=self.config.replica_id,
-                        scope_host_ids=(
-                            None
-                            if self.config.mode is SchedulerMode.ACTIVE
-                            or not self.config.canary_host_ids
-                            else self.config.canary_host_ids
-                        ),
-                    ),
-                    what="sched_preemption_plan",
-                    isolation_level="SERIALIZABLE",
-                )
-            except (
-                LockNotAvailable,
-                RetryBudgetExceeded,
-                CommandProtocolError,
-                ReservationConflict,
-            ):
-                continue
-            if plan:
-                return True
-        return False
 
     def _release(
         self, claimed: ClaimedJob, reason: str, backoff_sec: float, *, details=None

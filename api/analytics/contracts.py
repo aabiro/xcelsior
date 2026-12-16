@@ -237,7 +237,7 @@ CONTRACTS: tuple[EventContract, ...] = (
     _job("job.v1.queue_blocked"),
     _job("job.v1.attempt_status_changed"),
     _job("job.v1.cancelled"),
-    _job("job.v1.preempted"),
+    _job("job.v1.evicted"),
     _job("job.v1.lease_expired"),
     _job("job.v1.instance_started"),
     _job("job.v1.instance_stopped"),
@@ -248,7 +248,6 @@ CONTRACTS: tuple[EventContract, ...] = (
     _job("job.v1.automatic_resume_failed", **_AUTOMATIC_RESUME_FIELDS),
     EventContract("host.v1.status_changed", 1, "internal", {"host_id": "internal"}),
     EventContract("host.v1.removed", 1, "internal", {"host_id": "internal"}),
-    EventContract("pricing.v1.spot_prices_updated", 1, "public", {"gpu_model": "public"}),
     # Emitted without a contract until 2026-12-13, so the audit sink
     # dead-lettered every one ("no active contract"). Registered under the names
     # the code emits; tests/test_every_outbox_event_has_an_audit_contract.py

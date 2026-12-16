@@ -38,7 +38,6 @@ TASK_SERVICES = {
     "stripe_deposit_reconcile": "reconciler",
     "host_agent_token_expiry": "reconciler",
     "webhook_processor": "api",  # payment handlers can update identity
-    "spot_updater": "api",
     "serverless_reconcile": "api",
     "serverless_webhook_retry": "api",
     "serverless_callback_credential_retention": "reconciler",

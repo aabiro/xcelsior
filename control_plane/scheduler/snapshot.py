@@ -95,7 +95,7 @@ def summarize_devices(host: dict[str, Any], devices: list[dict[str, Any]]) -> di
     """Derive the scheduling capacity view of a host from its device rows.
 
     ``devices`` are the host's schedulable physical GPUs, each with a ``free``
-    flag (no active allocation, no preemption hold). Count, model and VRAM come
+    flag (no active allocation and no use by the host). Count, model and VRAM come
     from these rows, never from the heartbeat payload, which describes GPU0
     and a ``gpu_count`` nothing in production writes.
     """
@@ -132,26 +132,12 @@ def read_fleet(
     if now is None:
         raise RuntimeError("database time unavailable")
     taken_at = _get(now, "now_ts", 0)
-    # ── Active device allocations, independent of compatibility status ──
-    usage_rows = conn.execute(
-        """SELECT a.host_id,
-        count(DISTINCT a.gpu_device_id) FILTER (WHERE j.spec->>'pricing_mode'='spot') AS spot_gpus
-        FROM gpu_device_allocations a JOIN job_attempts t ON t.attempt_id=a.attempt_id
-        JOIN jobs j ON j.job_id=t.job_id WHERE a.released_at IS NULL GROUP BY a.host_id"""
-    ).fetchall()
-    spot_gpus_used = {
-        str(_get(row, "host_id", 0)): int(_get(row, "spot_gpus", 1)) for row in usage_rows
-    }
-
     # ── Physical devices: the only capacity a reservation can bind ──
     device_rows = conn.execute(
         """SELECT d.host_id, d.gpu_device_id, d.model, d.allocatable_vram_mb,
                   EXISTS (SELECT 1 FROM gpu_device_allocations a
                            WHERE a.gpu_device_id=d.gpu_device_id
-                             AND a.released_at IS NULL) AS allocated,
-                  (SELECT n.plan_id FROM preemption_plan_devices n
-                    WHERE n.gpu_device_id=d.gpu_device_id AND n.held
-                    ORDER BY n.plan_id LIMIT 1) AS held_by_plan, d.total_vram_mb,
+                             AND a.released_at IS NULL) AS allocated, d.total_vram_mb,
                   d.outside_processes, d.outside_vram_mb, d.owner_busy, d.gpu_draining,
                   EXISTS (SELECT 1 FROM gpu_rent_pauses p
                            WHERE p.gpu_device_id=d.gpu_device_id) AS rent_paused
@@ -164,29 +150,26 @@ def read_fleet(
     ).fetchall()
     devices_by_host: dict[str, list[dict[str, Any]]] = {}
     for row in device_rows:
-        held_by = _get(row, "held_by_plan", 5)
         allocated = bool(_get(row, "allocated", 4))
         # A GPU the host is using for its own work is counted, never free.
         outside_use = device_outside_use(
-            _get(row, "outside_processes", 7), _get(row, "outside_vram_mb", 8)
+            _get(row, "outside_processes", 6), _get(row, "outside_vram_mb", 7)
         )
         # A GPU shared with the host's work is free unless that work holds it back.
-        host_busy = device_host_busy(_get(row, "owner_busy", 9), _get(row, "gpu_draining", 10))
+        host_busy = device_host_busy(_get(row, "owner_busy", 8), _get(row, "gpu_draining", 9))
         # A GPU its owner stopped renting finishes its work and takes no more.
-        rent_paused = device_rent_paused(_get(row, "rent_paused", 11))
+        rent_paused = device_rent_paused(_get(row, "rent_paused", 10))
         devices_by_host.setdefault(str(_get(row, "host_id", 0)), []).append(
             {
                 "gpu_device_id": str(_get(row, "gpu_device_id", 1)),
                 "model": str(_get(row, "model", 2) or ""),
                 "allocatable_vram_mb": int(_get(row, "allocatable_vram_mb", 3) or 0),
-                "total_vram_mb": int(_get(row, "total_vram_mb", 6) or 0),
+                "total_vram_mb": int(_get(row, "total_vram_mb", 5) or 0),
                 "allocated": allocated,
-                "held_by_plan": str(held_by) if held_by is not None else None,
                 "outside_use": outside_use,
                 "host_busy": host_busy,
                 "rent_paused": rent_paused,
                 "free": not allocated
-                and held_by is None
                 and outside_use is None
                 and host_busy is None
                 and rent_paused is None,
@@ -267,7 +250,6 @@ def read_fleet(
         host["verification_freshness"] = verification.get(host_id, "unverified")
 
         summarize_devices(host, devices_by_host.get(host_id, []))
-        host["active_spot_gpu_count"] = spot_gpus_used.get(host_id, 0)
 
         if bool(_get(row, "observation_stale", 10)):
             stale.add(host_id)
@@ -283,24 +265,3 @@ def read_fleet(
         hosts=hosts,
         stale_host_ids=frozenset(stale),
     )
-
-
-def with_nominated_devices(host: dict[str, Any], plan_id: str) -> dict[str, Any]:
-    """The nominee's view of its preemption host: only its held devices are free.
-
-    Reservation binds a nominee exclusively to the devices its plan holds;
-    every other device is either another job's or another plan's.
-    """
-    view = dict(host)
-    devices = [
-        {
-            **d,
-            "free": not d.get("allocated")
-            and d.get("held_by_plan") == str(plan_id)
-            and not d.get("outside_use")
-            and not d.get("host_busy")
-            and not d.get("rent_paused"),
-        }
-        for d in host.get("gpu_devices") or []
-    ]
-    return summarize_devices(view, devices)

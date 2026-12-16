@@ -1,8 +1,9 @@
 """A launch that does not start leaves no active wallet hold.
 
-The concurrency cap, a volume the caller cannot attach, and a host that
-rejects spot are all checked after the launch hold is placed. Each refusal
-must release that hold, so the customer's active holds are unchanged.
+The concurrency cap and a volume the caller cannot attach are checked after
+the launch hold is placed. Each refusal must release that hold, so the
+customer's active holds are unchanged. A spot launch is refused before any
+hold is placed.
 """
 
 from __future__ import annotations
@@ -110,25 +111,12 @@ def test_a_launch_refused_for_a_missing_volume_leaves_no_active_hold(cleanup, mo
     assert _held_cad(cid) == pytest.approx(before)
 
 
-def test_a_spot_launch_refused_because_spot_is_retired_leaves_no_active_hold(cleanup, monkeypatch):
-    monkeypatch.delenv("XCELSIOR_SPOT_ENABLED", raising=False)
+def test_a_spot_launch_is_refused_before_it_can_hold_anything(cleanup):
+    from pydantic import ValidationError
+    from routes.instances import JobIn
+
     cid = _customer(cleanup)
-    host_id = f"host-{uuid.uuid4().hex[:8]}"
-    host = {
-        "host_id": host_id,
-        "status": "active",
-        "gpu_model": "RTX 4090",
-        "spot_enabled": True,
-    }
-    monkeypatch.setattr("routes.instances.list_hosts", lambda active_only=False: [host])
-    monkeypatch.setattr("scheduler.host_can_run_egress", lambda _host, _job: True)
-    exc, before = _launch(
-        monkeypatch,
-        cid,
-        pricing_mode="spot",
-        host_id=host_id,
-        image="pytorch/pytorch:2.5.1-cuda12.4-cudnn9-runtime",
-    )
-    assert exc.status_code == 503
-    assert "retired" in str(exc.detail).lower()
+    before = _held_cad(cid)
+    with pytest.raises(ValidationError, match="no host and no other customer can take its GPU"):
+        JobIn(name="spot-launch", gpu_model="RTX 4090", pricing_mode="spot")
     assert _held_cad(cid) == pytest.approx(before)

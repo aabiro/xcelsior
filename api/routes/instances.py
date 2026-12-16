@@ -56,7 +56,6 @@ from scheduler import (
     failover_and_reassign,
     get_job,
     get_job,
-    host_accepts_spot_job,
     list_hosts,
     list_jobs,
     log,
@@ -403,7 +402,8 @@ class JobIn(WholeGPURequest):
     interactive: bool = True
     command: str | None = None
     ssh_port: int = Field(default=22, ge=1, le=65535)
-    pricing_mode: Literal["on_demand", "spot"] = "on_demand"
+    #: An instance is rented on demand. Any other mode is refused with a 422.
+    pricing_mode: Literal["on_demand"] = "on_demand"
     #: P5. Which host may run this, as distinct from what to run. Kept off the
     #: spec that feeds `spec_hash` — see PlacementPreferenceBody.
     placement_preference: PlacementPreferenceBody | None = None
@@ -439,6 +439,13 @@ class JobIn(WholeGPURequest):
         if self.max_spend_micros is not None and self.max_runtime_minutes is not None:
             raise ValueError("give max_spend_micros or max_runtime_minutes, not both")
         return self
+
+    @field_validator("pricing_mode", mode="before")
+    @classmethod
+    def only_on_demand(cls, v: object) -> str:
+        from control_plane.contracts import LAUNCH_PRICING_MODES, require_job_pricing_mode
+
+        return require_job_pricing_mode(v, allowed=LAUNCH_PRICING_MODES)
 
     @field_validator("image")
     @classmethod
@@ -601,15 +608,6 @@ def _wallet_preflight(
     in_grace = float(wallet.get("grace_until", 0) or 0) >= time.time()
     available = float(wallet.get("available_cad", wallet.get("balance_cad", 0)) or 0)
 
-    if pricing_mode == "spot":
-        from spot.feature import spot_global_enabled
-
-        if not spot_global_enabled():
-            raise HTTPException(
-                503,
-                detail="Spot is retired. Launch on-demand: once a run starts, no host and no other customer can take its GPU away.",
-            )
-
     hold_amount = be.estimate_launch_hold_cad(
         pricing_mode=pricing_mode,
         gpu_model=gpu_model,
@@ -624,9 +622,9 @@ def _wallet_preflight(
 
         hold_expires_in = spend_cap.hold_seconds(int(hold_micros), cad_to_micros(hold_amount))
         hold_amount = micros_to_cad(int(hold_micros))
-    # On-demand historically required only positive balance; still reserve
-    # a one-hour estimate so concurrent launches cannot oversubscribe funds.
-    if pricing_mode != "spot" and available <= 0 and not in_grace:
+    # A launch needs a positive balance, and holds a one-hour estimate so
+    # concurrent launches cannot oversubscribe funds.
+    if available <= 0 and not in_grace:
         raise HTTPException(402, detail="Insufficient wallet balance — please deposit credits")
 
     if available + 1e-9 < hold_amount and not in_grace:
@@ -1012,38 +1010,6 @@ def api_submit_instance(j: JobIn, request: Request):
                         )
                     validated_volume_ids.append(vid)
 
-            if j.pricing_mode == "spot":
-                from spot.feature import spot_global_enabled
-
-                if not spot_global_enabled():
-                    raise HTTPException(
-                        503,
-                        detail="Spot is retired. Launch on-demand: once a run starts, no host and no other customer can take its GPU away.",
-                    )
-
-            if j.pricing_mode == "spot" and j.whole_machine:
-                raise HTTPException(
-                    status_code=400,
-                    detail="A spot instance cannot rent the whole machine",
-                )
-
-            if j.pricing_mode == "spot" and target_host:
-                if not target_host.get("spot_enabled", True):
-                    raise HTTPException(
-                        status_code=409,
-                        detail=f"Host {target_host_id} does not accept spot instances",
-                    )
-                spot_probe = {
-                    "num_gpus": j.num_gpus,
-                    "pricing_mode": "spot",
-                    "preemptible": True,
-                }
-                if not host_accepts_spot_job(target_host, spot_probe, list_jobs()):
-                    raise HTTPException(
-                        status_code=409,
-                        detail=f"Host {target_host_id} has no free spot GPU capacity",
-                    )
-
             job = submit_job(
                 j.name,
                 vram_needed,
@@ -1088,13 +1054,12 @@ def api_submit_instance(j: JobIn, request: Request):
                 except Exception:
                     pass
             from rate_quote import FundingRequired, SchedulingUnavailable
-            from control_plane.spot_admission import SpotAdmissionRejected
 
             if isinstance(exc, FundingRequired):
                 raise HTTPException(402, detail=str(exc)) from exc
             if isinstance(exc, SchedulingUnavailable):
                 raise HTTPException(503, detail=str(exc)) from exc
-            if isinstance(exc, (RateUnavailable, SpotAdmissionRejected)):
+            if isinstance(exc, RateUnavailable):
                 raise HTTPException(409, detail=str(exc)) from exc
             raise
 
@@ -1110,7 +1075,7 @@ def api_submit_instance(j: JobIn, request: Request):
                     job.get("job_id"),
                     exc,
                 )
-        event_name = "spot_job_submitted" if j.pricing_mode == "spot" else "job_submitted"
+        event_name = "job_submitted"
 
         # Track job ownership (response-only, already persisted via owner param)
         job["submitted_by"] = user.get("email", "")
@@ -1385,34 +1350,22 @@ def _enrich_instance(
         else None
     )
 
-    pricing_mode = j.get("pricing_mode") or (
-        "spot" if j.get("preemptible") or j.get("spot") else "on_demand"
-    )
-    j.setdefault("pricing_mode", pricing_mode)
-    j.setdefault("preemptible", bool(j.get("preemptible") or pricing_mode == "spot"))
-    if j.get("spot_rate_cad") is not None:
-        j["spot_rate_cad"] = float(j["spot_rate_cad"])
-    j.setdefault("preempted_at", j.get("preempted_at"))
-    j.setdefault("preemption_count", int(j.get("preemption_count", 0) or 0))
+    j.setdefault("pricing_mode", j.get("pricing_mode") or "on_demand")
 
     # Estimated hourly rate (for pricing card even before billing starts). Only
-    # from a real source: the tier quote, the spot price, or the host's own
-    # rate. With none of those the billing resolver would fall back to a fixed
-    # $0.20/hr that nobody quoted, so the rate is left unknown instead.
+    # from a real source: the tier quote or the host's own rate. With neither,
+    # the billing resolver would fall back to a fixed $0.20/hr that nobody
+    # quoted, so the rate is left unknown instead.
     try:
-        from billing import resolve_compute_rate_cad, resolve_job_pricing_mode
+        from billing import resolve_compute_rate_cad
 
-        if (
-            j.get("service_tier_quote")
-            or resolve_job_pricing_mode(j) == "spot"
-            or (host or {}).get("cost_per_hour") is not None
-        ):
+        if j.get("service_tier_quote") or (host or {}).get("cost_per_hour") is not None:
             rate_hr, _ = resolve_compute_rate_cad(j, host)
             if rate_hr > 0:
                 j["rate_per_hour_cad"] = round_to_micro(rate_hr)
     except Exception:
         pass
-    if not j.get("rate_per_hour_cad") and pricing_mode != "spot":
+    if not j.get("rate_per_hour_cad"):
         try:
             from db import _get_pg_pool
             from rate_quote import RATE_TIER
@@ -1675,7 +1628,7 @@ def api_instance_receipt_share(job_id: str, request: Request):
     Owner only (404 otherwise); 409 before the instance has a finished run.
     ``eligible`` is false with a ``blocker`` for a run that cannot count: not
     finished or not yet reconciled (both clear on their own), ended by a
-    failure or preemption, not started from a quick-start template, shorter
+    failure, not started from a quick-start template, shorter
     than a minute, or with no known GPU model.
     """
     user = _require_auth(request)
@@ -2364,7 +2317,7 @@ def api_terminate_instance(job_id: str, request: Request):
     user, job = _authorize_instance_mutation(request, job_id, "terminate")
     _check_not_locked(job)
 
-    terminal_statuses = {"terminated", "completed", "failed", "preempted", "cancelled"}
+    terminal_statuses = {"terminated", "completed", "failed", "cancelled"}
     if job.get("status") in terminal_statuses:
         raise HTTPException(status_code=400, detail=f"Instance already {job.get('status')}")
 
@@ -2462,9 +2415,6 @@ def emit_lifecycle_log(
         msg = "Cancelled"
     elif new_status == "completed":
         msg = "Completed"
-    elif new_status == "preempted":
-        msg = "Preempted — requeued for available spot capacity"
-        level = "warning"
     elif new_status == "stopped":
         msg = "Stopped — storage billing continues"
     elif new_status == "stopping":
@@ -2480,7 +2430,6 @@ def emit_lifecycle_log(
         "leased",
         "starting",
         "running",
-        "preempted",
     ):
         relaunch = int(job.get("relaunch_count", 0) or 0)
         relaunch_note = f", relaunch #{relaunch}" if relaunch else ""
@@ -2666,7 +2615,7 @@ async def _job_log_generator(request: Request, job_id: str):
         # empty polls — terminal jobs won't produce new log rows, so keep the
         # connection alive with just keepalives. Prevents an idle tab from
         # hammering PG forever.
-        _TERMINAL_STATES = {"completed", "failed", "cancelled", "terminated", "preempted"}
+        _TERMINAL_STATES = {"completed", "failed", "cancelled", "terminated"}
         empty_polls_after_terminal = 0
         skip_pg_poll = False
 

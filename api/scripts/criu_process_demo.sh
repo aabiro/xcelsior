@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Live CRIU preempt→resume demo (same-host restart + simulated host-B migrate).
+# Live CRIU checkpoint→restore demo (same-host restart + simulated host-B migrate).
 set -euo pipefail
 
 WORKDIR="${1:-/tmp/xcelsior-criu-proc-demo}"
@@ -83,7 +83,7 @@ out = {
     "ok": unchanged,
     "output_unchanged": unchanged,
     "checkpoint_class": "gpu-criu",
-    "demo_type": "criu_process_preempt_migrate_resume",
+    "demo_type": "criu_process_checkpoint_restore",
     "state_before": int("${STATE_BEFORE}"),
     "state_same_host": int("${STATE_SAME}"),
     "state_host_b": int("${STATE_MIGRATED}"),

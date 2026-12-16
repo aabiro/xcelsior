@@ -125,46 +125,24 @@ GST_SMALL_SUPPLIER_THRESHOLD_CAD = 30_000.00
 
 
 def resolve_job_pricing_mode(job: dict) -> str:
-    """Normalized pricing mode for billing (on_demand | spot)."""
+    """The job's pricing mode for billing: one of ``JOB_PRICING_MODES``."""
+    from control_plane.contracts import JOB_PRICING_MODES
+
     mode = str(job.get("pricing_mode") or "").strip().lower()
-    if mode in ("on_demand", "spot"):
-        return mode
-    if job.get("preemptible") or job.get("spot") or job.get("tier") == "spot":
-        return "spot"
-    return "on_demand"
+    return mode if mode in JOB_PRICING_MODES else "on_demand"
 
 
 def resolve_compute_rate_cad(job: dict, host: dict | None = None) -> tuple[float, str]:
-    """Effective CAD/hr for billing and pricing_mode label.
+    """Effective CAD/hr for billing and the pricing_mode label.
 
-    Spot jobs bill at locked ``spot_rate_cad`` (per GPU) × ``num_gpus``.
-    On-demand keeps the host ``cost_per_hour`` path unchanged.
+    A priced service tier bills at its Stripe snapshot; otherwise the host's
+    ``cost_per_hour``.
     """
     pricing_mode = resolve_job_pricing_mode(job)
     if job.get("service_tier_quote"):
         from rate_quote import validate_quote
 
         return micros_to_cad(validate_quote(job["service_tier_quote"])), pricing_mode
-    num_gpus = max(1, int(job.get("num_gpus", 1) or 1))
-
-    if pricing_mode == "spot":
-        locked = job.get("spot_rate_cad")
-        if locked is not None:
-            return round(float(locked) * num_gpus, 6), "spot"
-        gpu_model = (
-            (job.get("gpu_model") or "")
-            or (job.get("host_gpu_model") or "")
-            or ((host or {}).get("gpu_model") or "")
-            or "RTX 4090"
-        )
-        try:
-            from spot_pricing import compute_live_spot_quote
-
-            return round(compute_live_spot_quote(gpu_model).rate_cad * num_gpus, 6), "spot"
-        except Exception:
-            base = float((host or {}).get("cost_per_hour", 0.20))
-            return round(base * 0.4 * num_gpus, 6), "spot"
-
     return round(float((host or {}).get("cost_per_hour", 0.20)), 6), "on_demand"
 
 
@@ -206,7 +184,6 @@ class UsageMeter:
 
     # Cost breakdown
     base_rate_per_hour: float = 0.0
-    spot_discount: float = 0.0
     pricing_mode: str = "on_demand"
     total_cost_cad: float = 0.0
     pricing_snapshot: dict = field(default_factory=dict)
@@ -290,7 +267,6 @@ def _usage_meter_from_row(row: Any) -> UsageMeter:
             "province",
             "trust_tier",
             "base_rate_per_hour",
-            "spot_discount",
             "total_cost_cad",
             "created_at",
             "pricing_mode",
@@ -319,7 +295,6 @@ def _usage_meter_from_row(row: Any) -> UsageMeter:
         province=str(row.get("province") or ""),
         trust_tier=str(row.get("trust_tier") or "community"),
         base_rate_per_hour=float(row.get("base_rate_per_hour") or 0),
-        spot_discount=float(row.get("spot_discount") or 0),
         pricing_mode=str(row.get("pricing_mode") or "on_demand"),
         pricing_snapshot=dict(row.get("pricing_snapshot") or {}),
         # Derived from the integer column; the float twin was dropped in 087.
@@ -361,7 +336,6 @@ def settle_attempt_meter(conn, attempt_id: str, meter_id: str) -> UsageMeter | N
             "succeeded",
             "failed",
             "cancelled",
-            "preempted",
             "lost",
             "fenced",
         ):
@@ -372,18 +346,12 @@ def settle_attempt_meter(conn, attempt_id: str, meter_id: str) -> UsageMeter | N
                 "started_at",
                 "attempt_ended",
                 "base_rate_per_hour",
-                "spot_discount",
             )
         ]
         if any(v is None or not math.isfinite(float(v)) for v in values):
             return None
-        started, ended, rate, discount = map(float, values)
-        if (
-            started <= 0
-            or not started <= ended <= row["checked_at"]
-            or rate < 0
-            or not 0 <= discount <= 1
-        ):
+        started, ended, rate = map(float, values)
+        if started <= 0 or not started <= ended <= row["checked_at"] or rate < 0:
             return None
         from control_plane.attempt_billing import sync_serverless_meter
 
@@ -409,7 +377,7 @@ def settle_attempt_meter(conn, attempt_id: str, meter_id: str) -> UsageMeter | N
         hourly_micros = (
             validate_quote(row["pricing_snapshot"])
             if row.get("pricing_snapshot")
-            else cad_to_micros(rate * (1 - discount))
+            else cad_to_micros(rate)
         )
         cost = micros_to_cad(usage_charge_micros(hourly_micros, duration))
         updated = cur.execute(
@@ -576,16 +544,13 @@ class BillingEngine:
         if active:
             if conn is None or not job.get("attempt_id") or not str(job.get("owner") or "").strip():
                 raise ValueError("active metering requires transaction, attempt and owner")
-            mode = resolve_job_pricing_mode(job)
-            rate_source = job.get("spot_rate_cad") if mode == "spot" else host.get("cost_per_hour")
+            rate_source = host.get("cost_per_hour")
             if (
                 rate_source is None
                 or not math.isfinite(float(rate_source))
                 or float(rate_source) < 0
             ):
                 raise ValueError("active metering requires an explicit finite nonnegative rate")
-            if mode == "spot" and (not isinstance(job.get("num_gpus"), int) or job["num_gpus"] < 1):
-                raise ValueError("active spot metering requires an explicit positive GPU count")
         started = float(job.get("started_at", 0))
         if active and (not math.isfinite(started) or started <= 0):
             raise ValueError("active metering requires an authoritative start")
@@ -605,7 +570,6 @@ class BillingEngine:
         base_rate, _ = resolve_compute_rate_cad(job, host)
         # Paid attempts use their Stripe snapshot; historical rows keep their
         # captured rate. Host location never changes the compute amount.
-        spot_discount = 0.0
 
         from rate_quote import validate_quote, usage_charge_micros
 
@@ -636,7 +600,6 @@ class BillingEngine:
             province=province,
             trust_tier=trust_tier,
             base_rate_per_hour=base_rate,
-            spot_discount=spot_discount,
             pricing_mode=pricing_mode,
             total_cost_cad=cost,
             pricing_snapshot=dict(job.get("service_tier_quote") or {}),
@@ -658,10 +621,10 @@ class BillingEngine:
                        (meter_id, job_id, host_id, owner, started_at, completed_at,
                         duration_sec, gpu_seconds, gpu_model, vram_gb,
                         gpu_utilization_pct, xcu_score, country, province,
-                        trust_tier, base_rate_per_hour, spot_discount, pricing_mode,
+                        trust_tier, base_rate_per_hour, pricing_mode,
                         total_cost_micros, created_at, attempt_id, pricing_snapshot)
                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                               %s, %s, %s, %s, %s, %s, %s, %s)
+                               %s, %s, %s, %s, %s, %s, %s)
                        ON CONFLICT {conflict} DO NOTHING RETURNING *""",
                     (
                         meter.meter_id,
@@ -680,7 +643,6 @@ class BillingEngine:
                         meter.province,
                         meter.trust_tier,
                         meter.base_rate_per_hour,
-                        meter.spot_discount,
                         meter.pricing_mode,
                         cad_to_micros(meter.total_cost_cad),
                         time.time(),
@@ -761,7 +723,6 @@ class BillingEngine:
         def _mode_label(mode: str) -> str:
             labels = {
                 "on_demand": "On-Demand",
-                "spot": "Spot",
             }
             return labels.get(mode, mode.replace("_", " ").title())
 
@@ -1048,9 +1009,7 @@ class BillingEngine:
                     SUM(duration_sec) as total_duration_sec,
                     SUM(gpu_seconds) as total_gpu_seconds,
                     SUM(total_cost_micros) / 1000000.0 AS total_cost_cad,
-                    SUM(CASE WHEN COALESCE(pricing_mode, 'on_demand') = 'spot'
-                        THEN total_cost_micros / 1000000.0 ELSE 0 END) as spot_cost,
-                    SUM(CASE WHEN COALESCE(pricing_mode, 'on_demand') != 'spot'
+                    SUM(CASE WHEN COALESCE(pricing_mode, 'on_demand') = 'on_demand'
                         THEN total_cost_micros / 1000000.0 ELSE 0 END) as on_demand_cost,
                     COUNT(DISTINCT host_id) as hosts_used,
                     COUNT(DISTINCT trust_tier) as tiers_used
@@ -1066,7 +1025,6 @@ class BillingEngine:
             "job_count": rows["job_count"] or 0,
             "total_gpu_hours": round((rows["total_gpu_seconds"] or 0) / 3600, 2),
             "total_cost_cad": round(rows["total_cost_cad"] or 0, 2),
-            "spot_spend_cad": round(rows["spot_cost"] or 0, 2),
             "on_demand_spend_cad": round(rows["on_demand_cost"] or 0, 2),
             "hosts_used": rows["hosts_used"] or 0,
             "tiers_used": rows["tiers_used"] or 0,
@@ -1339,7 +1297,6 @@ class BillingEngine:
         "failed",
         "cancelled",
         "canceled",
-        "preempted",
         "lost",
         "fenced",
         "completed",
@@ -1551,14 +1508,6 @@ class BillingEngine:
             return quote_rate(gpu_model, mode, num_gpus=n, price_id=price_id)["total_per_hour_cad"]
         if price_id:
             raise ValueError("A quoted rate requires a GPU model")
-        if mode == "spot":
-            model = (gpu_model or "").strip() or "RTX 4090"
-            try:
-                from spot_pricing import compute_live_spot_quote
-
-                return round_to_micro(max(0.01, compute_live_spot_quote(model).rate_cad * n))
-            except Exception:
-                return round_to_micro(max(0.01, 0.20 * n))
         # On-demand: prefer host rate, else a conservative default per GPU.
         if host and host.get("cost_per_hour") is not None:
             return round_to_micro(max(0.01, float(host["cost_per_hour"]) * n))
@@ -2884,7 +2833,7 @@ class BillingEngine:
                           payload->>'container_name' AS container_name
                    FROM jobs
                    WHERE job_id = %s
-                     AND status NOT IN ('terminated', 'completed', 'failed', 'preempted', 'cancelled')
+                     AND status NOT IN ('terminated', 'completed', 'failed', 'cancelled')
                    FOR UPDATE""",
                 (job_id,),
             ).fetchone()
@@ -3709,7 +3658,7 @@ class BillingEngine:
     ) -> dict:
         """Bill a running job from its last cycle (or started_at) through period_end.
 
-        Used on preemption to close compute billing pro-rata.
+        One job's billing pass, the same slice the scheduled pass writes.
         """
         from db import _get_pg_pool
         from psycopg.rows import dict_row
@@ -3728,10 +3677,7 @@ class BillingEngine:
                           j.spec->>'gpu_model' AS gpu_model,
                           j.spec->>'gpu_model' AS host_gpu_model,
                           COALESCE((j.spec->>'num_gpus')::int, 1) AS num_gpus,
-                          COALESCE(j.spec->>'pricing_mode', 'on_demand') AS pricing_mode,
-                          (j.spec->>'spot_rate_cad')::double precision AS spot_rate_cad,
-                          j.spec->>'preemptible' AS preemptible,
-                          j.spec->>'spot' AS spot
+                          COALESCE(j.spec->>'pricing_mode', 'on_demand') AS pricing_mode
                    FROM jobs j JOIN job_attempts a ON a.attempt_id=j.active_attempt_id
                    WHERE j.job_id=%s AND j.phase='running' AND a.status='running'
                      AND j.spec->>'execution_spec_version'='v1'
@@ -3757,7 +3703,7 @@ class BillingEngine:
                 period_start,
                 period_end,
                 min_seconds=min_seconds,
-                description_prefix="Preempt billing",
+                description_prefix="Auto-billing",
             )
             conn.commit()
             if not result:
@@ -3895,10 +3841,7 @@ class BillingEngine:
                           j.spec->>'gpu_model' AS gpu_model,
                           j.spec->>'gpu_model' AS host_gpu_model,
                           COALESCE((j.spec->>'num_gpus')::int, 1) AS num_gpus,
-                          COALESCE(j.spec->>'pricing_mode', 'on_demand') AS pricing_mode,
-                          (j.spec->>'spot_rate_cad')::double precision AS spot_rate_cad,
-                          j.spec->>'preemptible' AS preemptible,
-                          j.spec->>'spot' AS spot
+                          COALESCE(j.spec->>'pricing_mode', 'on_demand') AS pricing_mode
                    FROM jobs j JOIN job_attempts a ON a.attempt_id=j.active_attempt_id
                    WHERE j.phase='running' AND a.status='running'
                      AND j.spec->>'execution_spec_version'='v1'

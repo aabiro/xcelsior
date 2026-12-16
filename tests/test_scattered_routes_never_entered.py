@@ -2,9 +2,9 @@
 
 `scripts/measure_route_execution.py` reports handlers the suite never reaches.
 This file takes the ones that do not belong to a cluster big enough for a file
-of their own — marketplace reservations, provider disconnects, host spot
-controls, volume rename and promotion previews, compliance, notifications, team
-roles, and the email/device verification routes.
+of their own — marketplace reservations, provider disconnects, volume rename
+and promotion previews, compliance, notifications, team roles, and the
+email/device verification routes.
 
 Several of these can only be driven to their lookup and refusal paths here: a
 Stripe Connect account session needs a configured processor, and a reservation
@@ -111,36 +111,6 @@ def test_disconnecting_another_providers_payouts_is_refused(auth, path) -> None:
         403,
         404,
     ), f"a signed-in user got {r.status_code} unlinking another provider's payouts"
-
-
-# ── Host spot controls ────────────────────────────────────────────────────
-
-
-def test_spot_preview_for_an_unknown_host_is_404() -> None:
-    r = client.get(
-        f"/api/hosts/no-such-host-{uuid.uuid4().hex[:8]}/spot-preview",
-        headers=_admin_headers(),
-    )
-    assert r.status_code == 404, r.text[:200]
-
-
-def test_spot_settings_for_an_unknown_host_is_404() -> None:
-    r = client.patch(
-        f"/api/hosts/no-such-host-{uuid.uuid4().hex[:8]}/spot-settings",
-        json={"spot_enabled": True},
-        headers=_admin_headers(),
-    )
-    assert r.status_code == 404, r.text[:200]
-
-
-def test_spot_settings_bounds_are_enforced_by_the_model() -> None:
-    """`spot_gpu_slots` is `ge=0, le=64`; out of range never reaches the host."""
-    r = client.patch(
-        f"/api/hosts/some-host-{uuid.uuid4().hex[:8]}/spot-settings",
-        json={"spot_gpu_slots": 9999},
-        headers=_admin_headers(),
-    )
-    assert r.status_code == 422, r.text[:300]
 
 
 # ── Volumes ───────────────────────────────────────────────────────────────

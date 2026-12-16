@@ -3,7 +3,7 @@
 Phase 7.2 — Comprehensive API tests using FastAPI TestClient.
 Covers: Host Registration Flow, Core CRUD, Auth, v2.0 Endpoints,
         Telemetry, Reputation, Pricing, Billing, Transparency, SLA,
-        Privacy, Spot Pricing, Verification, Agent endpoints.
+        Privacy, Verification, Agent endpoints.
 """
 
 import logging
@@ -38,7 +38,6 @@ scheduler.BILLING_FILE = os.path.join(_tmpdir, "billing.json")
 scheduler.MARKETPLACE_FILE = os.path.join(_tmpdir, "marketplace.json")
 scheduler.AUTOSCALE_POOL_FILE = os.path.join(_tmpdir, "autoscale_pool.json")
 scheduler.LOG_FILE = os.path.join(_tmpdir, "xcelsior.log")
-scheduler.SPOT_PRICES_FILE = os.path.join(_tmpdir, "spot_prices.json")
 scheduler.COMPUTE_SCORES_FILE = os.path.join(_tmpdir, "compute_scores.json")
 
 # Reconfigure the logger so the FileHandler writes to the temp dir, not the repo
@@ -211,7 +210,6 @@ def clean_data(monkeypatch):
         scheduler.BILLING_FILE,
         scheduler.MARKETPLACE_FILE,
         scheduler.AUTOSCALE_POOL_FILE,
-        scheduler.SPOT_PRICES_FILE,
         scheduler.COMPUTE_SCORES_FILE,
         os.environ["XCELSIOR_DB_PATH"],
     ):
@@ -651,6 +649,22 @@ class TestJobEndpoints:
         )
         assert r.status_code == 422
 
+    def test_a_spot_launch_is_refused_with_what_xcelsior_offers(self):
+        """Xcelsior rents on demand; a launch naming spot is told so, not silently converted."""
+        from control_plane.contracts import PRICING_MODE_REFUSED
+
+        r = client.post(
+            "/instance",
+            json={
+                "name": "spot-launch",
+                "vram_needed_gb": 8,
+                "gpu_model": "RTX 4090",
+                "pricing_mode": "spot",
+            },
+        )
+        assert r.status_code == 422
+        assert PRICING_MODE_REFUSED in r.text
+
     def test_submit_job_validation_zero_vram(self):
         """Zero VRAM is accepted for interactive launches."""
         r = client.post(
@@ -1041,19 +1055,6 @@ class TestPricing:
         assert data["ok"]
         assert data["currency"] == "CAD"
         assert data["gross_cost_cad"] > 0
-
-    def test_pricing_estimate_spot(self):
-        """Spot pricing estimate."""
-        r = client.post(
-            "/api/pricing/estimate",
-            json={
-                "gpu_model": "RTX 4090",
-                "duration_hours": 2.0,
-                "spot": True,
-            },
-        )
-        assert r.status_code == 200
-        assert r.json()["ok"]
 
     def test_reserved_plans_offer_nothing_to_buy(self):
         """GET /api/pricing/reserved-plans says Reserved is not on sale."""
@@ -1472,59 +1473,10 @@ class TestAgentEndpoints:
         assert r.status_code == 200
         assert r.json()["xcu"] == 8.5
 
-    def test_agent_preemption_schedule(self):
-        """Retired preemption routes cannot enqueue or consume state."""
-        admin_token, _ = _register_user("preempt-admin@xcelsior.ca", is_admin=True)
-        r = client.post("/agent/preempt/h1/job-abc", headers=_bearer(admin_token))
-        assert r.status_code == 410
-        assert client.get("/agent/preempt/h1").status_code == 410
-
     def test_agent_popular_images(self):
         """GET /agent/popular-images returns image list."""
         r = client.get("/agent/popular-images")
         assert r.status_code == 200
-
-
-# ═══════════════════════════════════════════════════════════════════════
-# Spot Pricing Endpoints
-# ═══════════════════════════════════════════════════════════════════════
-
-
-class TestSpotPricingEndpoints:
-    def test_get_spot_prices(self):
-        """GET /spot-prices returns current prices."""
-        r = client.get("/spot-prices")
-        assert r.status_code == 200
-
-    def test_update_spot_prices(self):
-        """POST /spot-prices/update recalculates prices."""
-        r = client.post("/spot-prices/update")
-        assert r.status_code == 200
-
-    def test_submit_spot_instance(self, monkeypatch):
-        """POST /instance with pricing_mode=spot submits interruptible job.
-
-        Spot is retired for customers; the switch turns the remaining path on.
-        """
-        monkeypatch.setenv("XCELSIOR_SPOT_ENABLED", "true")
-        r = client.post(
-            "/instance",
-            json={
-                "name": "spot-test",
-                "vram_needed_gb": 8,
-                "pricing_mode": "spot",
-                "gpu_model": "RTX 4090",
-            },
-        )
-        assert r.status_code == 200
-        body = r.json()
-        inst = body.get("instance") or {}
-        assert inst.get("pricing_mode") == "spot" or inst.get("spot") is True
-
-    def test_preemption_cycle(self):
-        """The obsolete preemption controller has no callable route."""
-        assert client.post("/spot/preemption-cycle").status_code == 404
-        assert client.post("/spot/preemption-cycle?dry_run=true").status_code == 404
 
 
 # ═══════════════════════════════════════════════════════════════════════
@@ -2754,7 +2706,6 @@ class TestGpuAvailability:
             "gpus_total": 0,
             "gpus_available": 0,
             "gpus_allocated": 0,
-            "gpus_held": 0,
             "gpus_unavailable": 0,
         }
         assert data["inventory"] == []
@@ -2774,7 +2725,6 @@ class TestGpuAvailability:
             "gpus_total": 2,
             "gpus_available": 0,
             "gpus_allocated": 2,
-            "gpus_held": 0,
             "gpus_unavailable": 0,
         }
         assert sum(row["count_allocated"] for row in data["inventory"]) == 2

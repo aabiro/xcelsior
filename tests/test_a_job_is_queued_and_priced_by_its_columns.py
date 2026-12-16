@@ -28,7 +28,7 @@ pytestmark = pytest.mark.needs_db
 
 #: What a stale payload copy says, against what the columns hold.
 STALE = {"priority": 0, "submitted_at": 5.0, "pricing_mode": "on_demand"}
-COLUMNS = {"priority": 7, "submitted_at": 100.0, "pricing_mode": "spot"}
+COLUMNS = {"priority": 7, "submitted_at": 100.0, "pricing_mode": "reserved"}
 
 
 @pytest.fixture

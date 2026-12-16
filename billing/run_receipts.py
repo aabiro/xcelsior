@@ -17,7 +17,7 @@ Where each number comes from:
   only when owed, charged and debited agree to the micro.
 * **Locked rate** — the rate the attempt was billed at: the service-tier quote's
   ``total_rate_micros`` when the meter carries one, otherwise the meter's
-  captured rate less its spot discount.
+  captured rate.
 * **Host verification at start** — what the placement read under the host lock
   (``placement_explanation.host_verification``, recorded since 2026-11-22), or
   for older attempts the last verification-history row before the start.
@@ -47,7 +47,7 @@ from money import cad_to_micros, CURRENCY
 
 RECEIPT_VERSION = 1
 HOURLY_ROUNDED_LABEL = "if billed in whole hours at the same rate"
-TERMINAL_JOB_STATES = frozenset({"completed", "failed", "preempted", "cancelled", "terminated"})
+TERMINAL_JOB_STATES = frozenset({"completed", "failed", "cancelled", "terminated"})
 MAX_LIST_LIMIT = 50
 
 
@@ -77,10 +77,9 @@ def _rate_micros(meter: dict) -> tuple[int | None, str]:
     if type(total) is int and total >= 0:
         return total, "exact"
     rate = _num(meter.get("base_rate_per_hour"))
-    discount = _num(meter.get("spot_discount")) or 0.0
-    if rate is None or rate < 0 or not 0 <= discount <= 1:
+    if rate is None or rate < 0:
         return None, "legacy_4dp"
-    return cad_to_micros(rate * (1 - discount)), "legacy_4dp"
+    return cad_to_micros(rate), "legacy_4dp"
 
 
 def hourly_rounded_micros(rate_micros: int | None, billed_seconds: float) -> int | None:
@@ -146,7 +145,7 @@ def build_receipt(conn, job: dict) -> dict:
     ).fetchall()
     meters = conn.execute(
         """SELECT meter_id, attempt_id, started_at, completed_at, duration_sec,
-                  total_cost_micros, base_rate_per_hour, spot_discount, pricing_mode,
+                  total_cost_micros, base_rate_per_hour, pricing_mode,
                   pricing_snapshot, gpu_model, host_id
              FROM usage_meters WHERE job_id = %s ORDER BY started_at""",
         (job_id,),

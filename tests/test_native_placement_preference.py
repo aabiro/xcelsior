@@ -161,31 +161,3 @@ def test_raw_reservation_cannot_bypass_the_transactional_preference_gate(fleet):
                 replica_id="unqualified-transaction",
             )
         )
-
-
-def test_preemption_cannot_disrupt_for_an_unsatisfied_constraint(fleet, policies):
-    from tests.test_durable_preemption import setup as preemption_setup
-    from control_plane.scheduler.preemption import create_plan
-
-    host, active, nominee, _ = preemption_setup(
-        fleet, policies, nominee_fields=dict(placement_preference=dict(require_verified=True))
-    )
-    with pytest.raises(HostNotEligible):
-        run_transaction(
-            lambda c: create_plan(
-                c,
-                job_id=nominee.job_id,
-                claim_token=nominee.claim_token,
-                host_id=host,
-                replica_id="preference-preemption",
-            ),
-            isolation_level="SERIALIZABLE",
-        )
-    with _pool.connection() as conn:
-        assert conn.execute(
-            "SELECT count(*) FROM agent_commands WHERE attempt_id=%s AND command='stop_attempt'",
-            (active.attempt_id,),
-        ).fetchone() == (0,)
-
-
-from tests.test_durable_fairness import policies  # noqa: F401

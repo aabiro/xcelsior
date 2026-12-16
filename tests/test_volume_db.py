@@ -367,7 +367,7 @@ class TestOrphanReconciliationRealDB:
             fixture_submitted_at = time.time()
             conn.execute(
                 """INSERT INTO jobs (job_id, status, priority, submitted_at, payload, phase, desired_state, effective_priority, queued_at)
-                   VALUES (%s, %s, %s, %s, %s::jsonb, %s, %s, %s, CASE WHEN %s IN ('queued','preempted') THEN to_timestamp(%s) ELSE NULL END)
+                   VALUES (%s, %s, %s, %s, %s::jsonb, %s, %s, %s, CASE WHEN %s = 'queued' THEN to_timestamp(%s) ELSE NULL END)
                    ON CONFLICT (job_id) DO NOTHING""",
                 (
                     job_id,

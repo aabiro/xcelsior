@@ -190,26 +190,6 @@ def test_model_and_vram_come_from_devices_not_the_gpu0_heartbeat(fleet):
     assert _device_models(report.placements[0].attempt_id) == [big]
 
 
-def test_the_spot_pool_is_sized_by_physical_devices(fleet):
-    model = f"RTX 4090 spot-{_marker()}"
-    # No payload gpu_count at all: the old pool was "unqualified" (or 1 GPU).
-    host_id = _host(
-        fleet,
-        models=[model] * 2,
-        payload={
-            "gpu_model": model,
-            "spot_enabled": True,
-            "spot_gpu_slots": 2,
-            "spot_min_cents": 0,
-        },
-    )
-    spot = dict(pricing_mode="spot", spot=True, preemptible=True, spot_rate_cad=0.3)
-    jobs = {_job(fleet, model.lower(), **spot) for _ in range(2)}
-
-    report = _tick(model, [host_id])
-    assert {r.job_id for r in report.placements} == jobs
-
-
 def test_held_and_allocated_devices_are_not_free_in_the_snapshot(fleet):
     model = f"RTX 4090 held-{_marker()}"
     host_id = _host(fleet, models=[model] * 3, payload={"gpu_model": model})

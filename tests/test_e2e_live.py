@@ -481,16 +481,6 @@ def _e2e_ca_hosts():
 
 
 # ═══════════════════════════════════════════════════════════════════════
-# 15. SPOT PRICING
-# ═══════════════════════════════════════════════════════════════════════
-
-
-def _e2e_spot_prices():
-    r = api("get", "/spot-prices", headers=AUTH)
-    assert r.status_code == 200, f"Spot prices: {r.status_code} {r.text[:200]}"
-
-
-# ═══════════════════════════════════════════════════════════════════════
 # 16. REPUTATION
 # ═══════════════════════════════════════════════════════════════════════
 
@@ -679,10 +669,6 @@ def main():
     run_test("Canada routing config", _e2e_canada_routing)
 
     run_test("CA-only hosts", _e2e_ca_hosts)
-
-    print("\n═══ 15. SPOT PRICING ═══")
-
-    run_test("Spot prices", _e2e_spot_prices)
 
     print("\n═══ 16. REPUTATION ═══")
 

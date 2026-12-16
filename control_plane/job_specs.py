@@ -27,8 +27,8 @@ EXECUTION_FIELDS = frozenset("""name vram_needed_gb num_gpus gpu_model region im
     egress job_type serverless_worker_id serverless_endpoint_id
     environment volume_mounts http_port health_check_path volumes require_nfs
     encrypted_volumes require_image_signature image_signature_key required_runtime
-    preferred_host_id hpc_cluster_id placement_preference max_price_per_hour spot_rate_cad
-    spot preemptible scheduler serverless_billing_quote service_tier_quote
+    preferred_host_id hpc_cluster_id placement_preference max_price_per_hour
+    scheduler serverless_billing_quote service_tier_quote
     host_exclusive verification_gate_override launch_template_id gpu_share
     model_cache pinned_gpu_device_id""".split())
 

@@ -26,7 +26,6 @@ scheduler.BILLING_FILE = os.path.join(_tmpdir, "billing.json")
 scheduler.MARKETPLACE_FILE = os.path.join(_tmpdir, "marketplace.json")
 scheduler.AUTOSCALE_POOL_FILE = os.path.join(_tmpdir, "autoscale_pool.json")
 scheduler.LOG_FILE = os.path.join(_tmpdir, "xcelsior.log")
-scheduler.SPOT_PRICES_FILE = os.path.join(_tmpdir, "spot_prices.json")
 scheduler.COMPUTE_SCORES_FILE = os.path.join(_tmpdir, "compute_scores.json")
 
 # Reconfigure the logger so the FileHandler writes to the temp dir
@@ -94,7 +93,6 @@ def clean_data():
         scheduler.BILLING_FILE,
         scheduler.MARKETPLACE_FILE,
         scheduler.AUTOSCALE_POOL_FILE,
-        scheduler.SPOT_PRICES_FILE,
         scheduler.COMPUTE_SCORES_FILE,
         os.environ["XCELSIOR_DB_PATH"],
     ):

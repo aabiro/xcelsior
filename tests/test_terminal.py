@@ -44,7 +44,6 @@ scheduler.BILLING_FILE = os.path.join(_tmpdir, "billing.json")
 scheduler.MARKETPLACE_FILE = os.path.join(_tmpdir, "marketplace.json")
 scheduler.AUTOSCALE_POOL_FILE = os.path.join(_tmpdir, "autoscale_pool.json")
 scheduler.LOG_FILE = os.path.join(_tmpdir, "xcelsior.log")
-scheduler.SPOT_PRICES_FILE = os.path.join(_tmpdir, "spot_prices.json")
 scheduler.COMPUTE_SCORES_FILE = os.path.join(_tmpdir, "compute_scores.json")
 
 from fastapi.testclient import TestClient
@@ -226,7 +225,7 @@ def _inject_job(
     with scheduler._atomic_mutation() as conn:
         fixture_submitted_at = time.time()
         conn.execute(
-            """INSERT INTO jobs (job_id, status, priority, submitted_at, host_id, payload, phase, desired_state, effective_priority, queued_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, CASE WHEN %s IN ('queued','preempted') THEN to_timestamp(%s) ELSE NULL END)""",
+            """INSERT INTO jobs (job_id, status, priority, submitted_at, host_id, payload, phase, desired_state, effective_priority, queued_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, CASE WHEN %s = 'queued' THEN to_timestamp(%s) ELSE NULL END)""",
             (
                 job_id,
                 status,

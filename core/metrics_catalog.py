@@ -2,8 +2,8 @@
 
 Defines the platform's standard operational metrics catalog across:
 - Scheduler: queue depth/age, claim latency/expiry, rejections, placement duration,
-  conflict retries, allocation constraint violations (hard invariant = 0), preemption,
-  and replica heartbeats.
+  conflict retries, allocation constraint violations (hard invariant = 0) and replica
+  heartbeats.
 - Worker: command fetch/claim/ACK latency, lease renewals, container lifecycle stages,
   runtime/volume prep failures, observed vs desired mismatches, identity expiry.
 - Reconciler: queue age, convergence duration, findings by type/severity, actions/retries/dead letters.
@@ -77,18 +77,6 @@ SCHEDULER_ALLOCATION_CONSTRAINT_VIOLATIONS_TOTAL = Counter(
     "xcelsior_scheduler_allocation_constraint_violations_total",
     "Total allocation constraint violations (hard invariant: must remain zero)",
     ["violation_type"],
-)
-
-SCHEDULER_PREEMPTION_PLANS_TOTAL = Counter(
-    "xcelsior_scheduler_preemption_plans_total",
-    "Total preemption evaluations initiated",
-    ["priority_class"],
-)
-
-SCHEDULER_PREEMPTION_OUTCOMES_TOTAL = Counter(
-    "xcelsior_scheduler_preemption_outcomes_total",
-    "Total preemption execution outcomes",
-    ["outcome"],
 )
 
 SCHEDULER_REPLICA_HEARTBEAT_TIMESTAMP_SECONDS = Gauge(

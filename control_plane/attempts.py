@@ -293,7 +293,7 @@ def report_attempt_status(
         job["job_id"] = job_id
         record_mining_violation(conn, job)
         job_status = "terminated"
-    preemption_plan_id = None
+    eviction_plan_id = None
     if terminal and status in ("stopped", "failed"):
         intent_row = conn.execute(
             """
@@ -320,46 +320,31 @@ def report_attempt_status(
             and intent_row is not None
             and _get(intent_row, "desired_state", 1) == "running"
         ):
-            # A cancelled plan's victim counts only if its stop was delivered
-            # (claimed at least once): the worker may have acted on it before
-            # the cancel. An undelivered stop was cancelled with the plan.
+            # Only a human-approved host eviction stops a job the renter did not
+            # stop. Its executing canonical snapshot binds this exact authority;
+            # user stop/cancel/restart intent above always takes precedence.
             victim = conn.execute(
-                """SELECT v.plan_id FROM preemption_plan_victims v
-                JOIN preemption_plans p ON p.plan_id = v.plan_id
-                WHERE v.job_id=%s AND v.attempt_id=%s AND v.fencing_token=%s
-                  AND (p.state IN ('stopping','ready','placed')
-                       OR EXISTS (SELECT 1 FROM agent_commands c
-                                   WHERE c.command_id IN (v.stop_command_id, v.force_command_id)
-                                     AND c.attempt_count > 0))
-                ORDER BY (p.state IN ('stopping','ready','placed')) DESC LIMIT 1""",
-                (job_id, attempt_id, fencing_token),
-            ).fetchone()
-            if not victim:
-                # The human-approved host action has no nominee/device hold.
-                # Its executing canonical snapshot binds this exact authority;
-                # user stop/cancel/restart intent above always takes precedence.
-                victim = conn.execute(
-                    """SELECT plan_id FROM action_plans
+                """SELECT plan_id FROM action_plans
                     WHERE action_type='evict_host_workloads' AND status='executing'
                       AND canonical_args @> %s::jsonb LIMIT 1""",
-                    (
-                        Jsonb(
-                            {
-                                "host_id": host_id,
-                                "policy": "host-eviction/v1",
-                                "victims": [
-                                    {
-                                        "job_id": job_id,
-                                        "attempt_id": attempt_id,
-                                        "fencing_token": fencing_token,
-                                    }
-                                ],
-                            }
-                        ),
+                (
+                    Jsonb(
+                        {
+                            "host_id": host_id,
+                            "policy": "host-eviction/v1",
+                            "victims": [
+                                {
+                                    "job_id": job_id,
+                                    "attempt_id": attempt_id,
+                                    "fencing_token": fencing_token,
+                                }
+                            ],
+                        }
                     ),
-                ).fetchone()
+                ),
+            ).fetchone()
             if victim:
-                preemption_plan_id = str(_get(victim, "plan_id", 0))
+                eviction_plan_id = str(_get(victim, "plan_id", 0))
                 job_status = (
                     "terminated"
                     if _get(intent_row, "job_type", 2) == "serverless_worker"
@@ -529,10 +514,10 @@ def report_attempt_status(
             },
         )
 
-    if preemption_plan_id:
+    if eviction_plan_id:
         conn.execute(
-            "UPDATE jobs SET reason_code='preempted',reason_details=%s WHERE job_id=%s",
-            (Jsonb(dict(plan_id=preemption_plan_id, attempt_id=attempt_id)), job_id),
+            "UPDATE jobs SET reason_code='evicted',reason_details=%s WHERE job_id=%s",
+            (Jsonb(dict(plan_id=eviction_plan_id, attempt_id=attempt_id)), job_id),
         )
 
     sync_attempt_billing(conn, attempt_id)
@@ -540,14 +525,14 @@ def report_attempt_status(
 
     from control_plane.outbox import append_event
 
-    if preemption_plan_id:
+    if eviction_plan_id:
         append_event(
             conn,
             aggregate_type="job",
             aggregate_id=job_id,
-            event_type="job.v1.preempted",
-            payload=dict(plan_id=preemption_plan_id, attempt_id=attempt_id),
-            idempotency_key=f"preempted:{attempt_id}",
+            event_type="job.v1.evicted",
+            payload=dict(plan_id=eviction_plan_id, attempt_id=attempt_id),
+            idempotency_key=f"evicted:{attempt_id}",
         )
 
     append_event(

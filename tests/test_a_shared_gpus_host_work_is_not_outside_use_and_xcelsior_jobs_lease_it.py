@@ -140,8 +140,6 @@ def test_each_observation_carries_the_shared_gpus_host_workloads(broker, monkeyp
             {"job_type": "serverless_worker", "gpu_share": {"engine": "custom", "vram_mb": 8192}},
             {"class": "interactive", "exclusive": True},
         ),
-        ({"spot": True}, {"class": "spot", "exclusive": True}),
-        ({"pricing_mode": "spot"}, {"class": "spot", "exclusive": True}),
         ({"interactive": True}, {"class": "committed", "exclusive": True}),
         ({}, {"class": "committed", "exclusive": True}),
     ],

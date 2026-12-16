@@ -177,26 +177,17 @@ def test_a_running_job_reads_busy_with_its_start_and_is_mine_only_for_its_renter
     assert as_visitor[gpus[1]]["mine"] is False
 
 
-def test_rates_come_from_the_published_rate_card_and_no_gpu_offers_spot(world, client, monkeypatch):
-    # Spot is retired: even a host that once opted into a spot pool shows none.
-    monkeypatch.delenv("XCELSIOR_SPOT_ENABLED", raising=False)
+def test_rates_come_from_the_published_rate_card(world, client):
     from tests._db_helpers import price_test_gpu
 
     owner = world.person()
     model = price_test_gpu(f"RTX 4090 pod-rate-{uuid.uuid4().hex[:6]}")
     _, plain = world.host(owner, gpus=1, model=model)
-    _, spotty = world.host(
-        owner,
-        gpus=1,
-        model=model,
-        payload={"spot_enabled": True, "spot_gpu_slots": 1, "spot_min_cents": 0},
-    )
-    world.rack(owner, {0: plain[0], 1: spotty[0]})
+    world.rack(owner, {0: plain[0]})
 
     gpus = _pod(client, owner["handle"]).json()["gpus"]
-    # price_test_gpu imports a 0.49/hr Standard price for both modes.
-    assert gpus[plain[0]]["rate_micros_per_hour"] == {"on_demand": 490_000, "spot": None}
-    assert gpus[spotty[0]]["rate_micros_per_hour"] == {"on_demand": 490_000, "spot": None}
+    # price_test_gpu imports a 0.49/hr Standard on-demand price.
+    assert gpus[plain[0]]["rate_micros_per_hour"] == {"on_demand": 490_000}
 
 
 def test_an_unpriced_model_has_no_rate(world, client):
@@ -204,4 +195,4 @@ def test_an_unpriced_model_has_no_rate(world, client):
     _, gpus = world.host(owner, gpus=1, model=f"Unpriced GPU {uuid.uuid4().hex[:6]}")
     world.rack(owner, {0: gpus[0]})
     gpu = _pod(client, owner["handle"]).json()["gpus"][gpus[0]]
-    assert gpu["rate_micros_per_hour"] == {"on_demand": None, "spot": None}
+    assert gpu["rate_micros_per_hour"] == {"on_demand": None}

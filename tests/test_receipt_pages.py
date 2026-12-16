@@ -98,7 +98,7 @@ _RECEIPT = {
         ({}, None),
         ({"final": False}, "not_finished"),
         ({"status": "failed"}, "ended_abnormally"),
-        ({"status": "preempted"}, "ended_abnormally"),
+        ({"status": "lost"}, "ended_abnormally"),
         ({"launch_template_id": None}, "no_template"),
         ({"launch_template_id": "not-a-template"}, "no_template"),
         ({"gpu_model": ""}, "no_gpu"),

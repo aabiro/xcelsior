@@ -77,7 +77,7 @@ def _mkjob(
                                  fair_share_finish, next_schedule_at, phase, desired_state, effective_priority, queued_at)
                VALUES (%s, %s, %s, %s, %s, %s,
                        CASE WHEN %s::float8 IS NULL THEN NULL
-                            ELSE clock_timestamp() + make_interval(secs => %s) END, %s, %s, %s, CASE WHEN %s IN ('queued','preempted') THEN to_timestamp(%s) ELSE NULL END)
+                            ELSE clock_timestamp() + make_interval(secs => %s) END, %s, %s, %s, CASE WHEN %s = 'queued' THEN to_timestamp(%s) ELSE NULL END)
             """,
             (
                 job_id,

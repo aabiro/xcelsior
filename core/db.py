@@ -450,11 +450,9 @@ class DatabaseOps:
         priority = int(job.get("priority", 0) or 0)
         submitted_at = float(job.get("submitted_at", time.time()) or time.time())
         host_id = job.get("host_id")
-        pricing_mode = str(job.get("pricing_mode") or "on_demand")
-        if pricing_mode not in ("on_demand", "spot", "reserved"):
-            pricing_mode = "on_demand"
-        spot_rate = job.get("spot_rate_cad")
-        spot_rate_cad = float(spot_rate) if spot_rate is not None else None
+        from control_plane.contracts import require_job_pricing_mode
+
+        pricing_mode = require_job_pricing_mode(job.get("pricing_mode"))
         # Validated at the API boundary (`host_key_fingerprint.parse_...`); this
         # only carries it. A value that never passed that boundary cannot reach
         # here, because nothing else writes the key into the job dict.
@@ -483,8 +481,7 @@ class DatabaseOps:
             # **A key the dict does not carry leaves its column alone.** The
             # payload no longer holds a copy of these (174), so a dict built
             # without them is not a request to queue the job now at priority 0
-            # on demand: it would requeue it and bill a spot run at the
-            # on-demand rate. Defaults still apply to a new row.
+            # on demand. Defaults still apply to a new row.
             kept = {c for c in ("priority", "submitted_at", "pricing_mode") if job.get(c) is None}
 
             def incoming(column: str) -> str:
@@ -515,7 +512,6 @@ class DatabaseOps:
                     submitted_at = {incoming("submitted_at")},
                     host_id = EXCLUDED.host_id,
                     pricing_mode = {incoming("pricing_mode")},
-                    spot_rate_micros = EXCLUDED.spot_rate_micros,
                     -- Fingerprint and host assignment always move together.
                     host_key_fingerprint = EXCLUDED.host_key_fingerprint,
                     payload = EXCLUDED.payload,
@@ -529,11 +525,11 @@ class DatabaseOps:
                 f"""
                 INSERT INTO jobs(
                     job_id, status, priority, submitted_at, host_id,
-                    pricing_mode, spot_rate_micros, host_key_fingerprint, payload,
+                    pricing_mode, host_key_fingerprint, payload,
                     owner_id, tenant_id, team_id, updated_at, spec, spec_hash,
                     phase, desired_state, effective_priority, queued_at
                 )
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s,
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s,
                         %s, %s, %s, clock_timestamp(), %s, %s,
                         %s, %s, %s, CASE WHEN %s THEN to_timestamp(%s) ELSE NULL END)
                 ON CONFLICT(job_id) {conflict}
@@ -545,7 +541,6 @@ class DatabaseOps:
                     submitted_at,
                     host_id,
                     pricing_mode,
-                    None if spot_rate_cad is None else round(spot_rate_cad * 1_000_000),
                     host_key_fingerprint,
                     Jsonb({k: v for k, v in job.items() if k not in _JOB_COLUMN_ONLY}),
                     job.get("owner_id") or job.get("owner") or None,

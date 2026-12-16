@@ -2,7 +2,6 @@
 - CLI ~/.xcelsior/config.toml support
 - argcomplete shell completion registration
 - WebSocket terminal backend endpoint
-- Spot pricing Recharts chart data
 - Marketplace frontend enhancements validation
 """
 
@@ -343,65 +342,6 @@ class TestInstanceTerminalIntegration:
         assert "_TERMINAL" not in content or "send" in content  # Sends data
 
 
-# ── Spot Pricing Recharts Enhancement ────────────────────────────────
-
-
-class TestSpotPricingRecharts:
-    """Verify spot pricing page uses Recharts area chart."""
-
-    def test_spot_pricing_uses_recharts(self):
-        """Spot pricing page imports and uses Recharts components."""
-        page_path = os.path.join(
-            os.path.dirname(__file__),
-            "..",
-            "api",
-            "frontend",
-            "src",
-            "app",
-            "(dashboard)",
-            "dashboard",
-            "spot-pricing",
-            "page.tsx",
-        )
-        if not os.path.exists(page_path):
-            pytest.skip("Frontend source not available")
-
-        with open(page_path) as f:
-            content = f.read()
-
-        assert "recharts" in content
-        assert "AreaChart" in content
-        assert "Area" in content
-        assert "XAxis" in content
-        assert "YAxis" in content
-        assert "Tooltip" in content
-        assert "ResponsiveContainer" in content
-
-    def test_spot_pricing_no_div_bars(self):
-        """Spot pricing page no longer uses CSS div bar chart."""
-        page_path = os.path.join(
-            os.path.dirname(__file__),
-            "..",
-            "api",
-            "frontend",
-            "src",
-            "app",
-            "(dashboard)",
-            "dashboard",
-            "spot-pricing",
-            "page.tsx",
-        )
-        if not os.path.exists(page_path):
-            pytest.skip("Frontend source not available")
-
-        with open(page_path) as f:
-            content = f.read()
-
-        # Old CSS bar chart used flex items-end gap-px and maxHistoryPrice
-        assert "maxHistoryPrice" not in content
-        assert "items-end gap-px" not in content
-
-
 # ── Migration 005 Completeness ───────────────────────────────────────
 
 
@@ -472,7 +412,6 @@ class TestFrontendErrorFixes:
         "page",
         [
             "volumes/page.tsx",
-            "spot-pricing/page.tsx",
         ],
     )
     def test_statcard_uses_label_not_title(self, page):
@@ -531,7 +470,6 @@ class TestFrontendErrorFixes:
         [
             "inference/page.tsx",
             "volumes/page.tsx",
-            "spot-pricing/page.tsx",
         ],
     )
     def test_badge_uses_valid_variants(self, page):

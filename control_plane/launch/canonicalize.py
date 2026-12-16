@@ -62,8 +62,8 @@ def _normalize_region(raw: str) -> str:
 
 
 def _normalize_pricing_mode(raw: str) -> str:
-    mode = (raw or "on_demand").strip().lower()
-    return mode if mode in ("on_demand", "spot", "reserved") else "on_demand"
+    """Lower-cased as given, so validation refuses a mode Xcelsior does not sell."""
+    return (raw or "on_demand").strip().lower()
 
 
 def _sorted_unique_ports(value: Any) -> list[int]:

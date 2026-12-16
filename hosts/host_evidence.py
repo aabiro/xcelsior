@@ -35,7 +35,7 @@ DEPRECATED_OFFER_FIELDS = ("verified_level", "reliability_score", "dlperf_score"
 
 #: Attempt statuses that mean a run that started on the host has ended, whoever
 #: ended it (job_attempts_status_check). `fenced` is a superseded placement.
-_ENDED = ("succeeded", "failed", "lost", "preempted", "cancelled")
+_ENDED = ("succeeded", "failed", "lost", "cancelled")
 
 
 def _f(value: Any) -> float | None:

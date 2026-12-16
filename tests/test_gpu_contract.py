@@ -14,7 +14,6 @@ def test_hardware_capacity_and_minimum_vram_are_valid_with_whole_gpus():
             "gpu_contract": CONTRACT_WHOLE_GPU,
             "total_vram_gb": 11.5,
             "vram_needed_gb": 4,
-            "spot_gpu_slots": 0,
             "num_gpus": 2,
         }
     )

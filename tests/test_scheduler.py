@@ -24,7 +24,6 @@ scheduler.JOBS_FILE = os.path.join(_tmpdir, "jobs.json")
 scheduler.BILLING_FILE = os.path.join(_tmpdir, "billing.json")
 scheduler.MARKETPLACE_FILE = os.path.join(_tmpdir, "marketplace.json")
 scheduler.AUTOSCALE_POOL_FILE = os.path.join(_tmpdir, "autoscale_pool.json")
-scheduler.SPOT_PRICES_FILE = os.path.join(_tmpdir, "spot_prices.json")
 scheduler.COMPUTE_SCORES_FILE = os.path.join(_tmpdir, "compute_scores.json")
 scheduler.LOG_FILE = os.path.join(_tmpdir, "xcelsior.log")
 
@@ -64,7 +63,6 @@ def clean_data():
         scheduler.BILLING_FILE,
         scheduler.MARKETPLACE_FILE,
         scheduler.AUTOSCALE_POOL_FILE,
-        scheduler.SPOT_PRICES_FILE,
         scheduler.COMPUTE_SCORES_FILE,
         os.environ["XCELSIOR_DB_PATH"],
     ):
@@ -801,105 +799,6 @@ class TestMarketplaceStatsPerListingCut:
         # h-high: 7.0 * 0.30 / 0.70 = 3.0
         assert stats["platform_revenue"] == 4.0
         assert stats["total_host_payouts"] == 16.0
-
-
-# ── Spot Pricing ─────────────────────────────────────────────────────
-
-
-class TestSpotPricing:
-    """Verify supply/demand multiplier curve for spot pricing."""
-
-    def test_base_price_returned_when_low_utilization(self):
-        """When demand << supply, price should be near base."""
-        price = scheduler.compute_spot_price(
-            base_price=1.0,
-            demand=1,
-            supply=10,
-        )
-        # demand_factor = min(0.5, 1/(10*2)) = 0.05 → price ≈ 1.05
-        assert 1.0 <= price <= 1.1
-
-    def test_price_increases_with_demand(self):
-        """When demand increases, price should increase."""
-        price = scheduler.compute_spot_price(
-            base_price=1.0,
-            demand=10,
-            supply=10,
-        )
-        # demand_factor = min(0.5, 10/(10*2)) = 0.5 → price = 1.5
-        assert price == 1.5
-
-    def test_zero_supply_returns_max_surge(self):
-        price = scheduler.compute_spot_price(
-            base_price=1.0,
-            demand=5,
-            supply=0,
-        )
-        assert price == 1.5  # 50% max surge cap
-
-    def test_high_demand_high_price(self):
-        price_low = scheduler.compute_spot_price(1.0, 1, 10)
-        price_high = scheduler.compute_spot_price(1.0, 50, 10)
-        assert price_high > price_low
-
-    def test_demand_factor_capped_at_50_percent(self):
-        """Demand factor capped at 0.5 per Phase 2.2: max 50% surge."""
-        price = scheduler.compute_spot_price(1.0, 100, 10)
-        # Even extreme demand: min(0.5, 100/20) = 0.5 → price = 1.5
-        assert price == 1.5
-
-    def test_update_spot_prices_returns_dict(self):
-        make_host("h1", "127.0.0.1", "RTX 4090", 24, 24, cost_per_hour=0.30)
-        scheduler.submit_job("test-model", 8)
-        prices = scheduler.update_spot_prices()
-        assert isinstance(prices, dict)
-
-    def test_get_current_spot_prices_empty(self):
-        prices = scheduler.get_current_spot_prices()
-        assert isinstance(prices, dict)
-
-    def test_spot_price_history_persisted(self):
-        make_host("h1", "127.0.0.1", "RTX 4090", 24, 24)
-        scheduler.update_spot_prices()
-        history = scheduler.load_spot_prices()
-        assert len(history) > 0
-        assert "gpu_model" in history[0]
-        assert "price" in history[0]
-
-
-# ── Preemption ───────────────────────────────────────────────────────
-
-
-class TestPreemption:
-    """Preview never requeues victims or changes pricing history."""
-
-    def test_identify_preemptible_jobs_capacity_model(self):
-        make_host("h1", "127.0.0.1", "RTX 4090", 24, 24, cost_per_hour=0.30)
-        scheduler._set_host_fields("h1", admitted=True, gpu_count=1, spot_gpu_slots=1)
-        _admit_host("h1")
-        spot = scheduler.submit_job("spot-block", 8, pricing_mode="spot", gpu_model="RTX 4090")
-        scheduler.update_job_status(spot["job_id"], "running", host_id="h1")
-        scheduler.submit_job("od-wait", 8, pricing_mode="on_demand", gpu_model="RTX 4090")
-
-        preemptible = scheduler.identify_preemptible_jobs({"RTX 4090": 1.00})
-        assert len(preemptible) == 1
-        assert preemptible[0][0]["job_id"] == spot["job_id"]
-
-    def test_execution_is_unavailable_without_mutation(self):
-        job = scheduler.submit_job("unchanged", 8, pricing_mode="spot", gpu_model="RTX 4090")
-        scheduler.update_job_status(job["job_id"], "running", host_id="h1")
-        before = scheduler.get_job(job["job_id"])
-        assert not hasattr(scheduler, "preemption_cycle")
-        assert scheduler.get_job(job["job_id"]) == before
-
-    def test_preemption_preview_does_not_update_prices(self):
-        make_host("h1", "127.0.0.1", "RTX 4090", 24, 24)
-        before = scheduler.load_spot_prices()
-        prices = scheduler.get_current_spot_prices()
-        candidates = scheduler.identify_preemptible_jobs()
-        assert isinstance(prices, dict)
-        assert isinstance(candidates, list)
-        assert scheduler.load_spot_prices() == before
 
 
 # ── Compute Scores (XCU) ─────────────────────────────────────────────

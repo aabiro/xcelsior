@@ -97,7 +97,6 @@ def _duration(seconds: float) -> str:
 _OUTCOMES = {
     "completed": ("is complete", "Your run is complete. Here's your receipt."),
     "failed": ("ended with an error", "Your run ended with an error. Here's what was billed."),
-    "preempted": ("was interrupted", "Your run was interrupted. Here's what was billed."),
     "cancelled": ("was cancelled", "Your run was cancelled. Here's what was billed."),
     "terminated": ("was stopped", "Your run was stopped. Here's what was billed."),
 }

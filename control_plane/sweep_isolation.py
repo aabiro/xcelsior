@@ -1,6 +1,6 @@
 """Per-item isolation for the scheduler's maintenance sweeps.
 
-The scheduler tick runs its lease, preemption and host-eviction sweeps before
+The scheduler tick runs its lease and host-eviction sweeps before
 placement. Each sweep walks its rows in a deterministic order, so one row that
 fails deterministically (a held billing-period lock, a plan that no longer
 validates) used to fail first on every tick, roll back the whole sweep and,

@@ -3,8 +3,7 @@
 ``POST /instance`` takes ``gpu_device_id`` with the ``host_id`` it is on.
 Admission freezes it in the job's spec (``pinned_gpu_device_id``, hash
 protected like the host pin) and in ``jobs.pinned_gpu_device_id``; the
-filters, the reservation and preemption then place the job on that device or
-not at all.
+filters and the reservation then place the job on that device or not at all.
 """
 
 from __future__ import annotations

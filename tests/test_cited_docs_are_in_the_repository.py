@@ -2,8 +2,8 @@
 
 `scheduler.py` tells its reader that changing the verified-host fallback is "a
 P5 C2 decision — `docs/placement-preference-plan.md` §5.4 — not a drive-by
-edit". `control_plane/scheduler/preference.py`, `migration_gate.py` and
-**migration 105** cite the same document. It was not in the repository: `docs/*`
+edit". `control_plane/scheduler/preference.py` and **migration 105** cite the
+same document. It was not in the repository: `docs/*`
 is gitignored with an exemption list, and that file had never been added to it.
 
 So the pointer worked for whoever wrote it and for nobody who cloned the repo. A

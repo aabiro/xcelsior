@@ -356,14 +356,6 @@ def main():
 
     register_task("webhook_processor", _webhook_processor, 30)
 
-    # 3. Spot price updater (every 10 minutes)
-    def _spot_updater():
-        from spot_pricing import update_all_spot_prices
-
-        update_all_spot_prices()
-
-    register_task("spot_updater", _spot_updater, 600)
-
     # 4. Serverless reconcile (autoscaler + dispatch)
     def _serverless_reconcile():
         from serverless.service import get_serverless_service

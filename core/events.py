@@ -2,7 +2,7 @@
 # Implements REPORT_FEATURE_FINAL.md: "truth engine" — strict lifecycle,
 # idempotent transitions, auditable event history.
 #
-# Job lifecycle:     queued → assigned → leased → running → completed/failed/preempted
+# Job lifecycle:     queued → assigned → leased → running → completed/failed
 #                    running → stopping → stopped → restarting → running
 #                    running/stopped → terminated
 # Historical lease event types remain readable; fenced leases live in control_plane.leases.
@@ -36,7 +36,7 @@ EVENT_SEVERITY_SQL = """COALESCE(
       WHEN event_type IN ('job.failed', 'job_failed', 'billing.payment_failed',
                           'payment.failed', 'host.failed')
         OR (event_type = 'job_status' AND data->>'status' = 'failed') THEN 'error'
-      WHEN event_type IN ('job.lease.expired', 'job.preempted', 'job.requeued',
+      WHEN event_type IN ('job.lease.expired', 'job.requeued',
                           'host.rejected', 'host.deverified', 'host.removed',
                           'security.mining_detected', 'billing.suspended') THEN 'warning'
       ELSE 'info'
@@ -44,7 +44,6 @@ EVENT_SEVERITY_SQL = """COALESCE(
 
 VERBOSE_EVENT_TYPES = (
     "job_log",
-    "spot_prices",
     "host_update",
     "job.lease.renewed",
     "host.updated",
@@ -65,7 +64,6 @@ class JobState(str, Enum):
     RUNNING = "running"  # Container executing
     COMPLETED = "completed"  # Terminal: success
     FAILED = "failed"  # Terminal: error
-    PREEMPTED = "preempted"  # Terminal: evicted (spot pricing / priority)
     CANCELLED = "cancelled"  # Terminal: user cancelled
     # User-controlled lifecycle
     STOPPING = "stopping"  # Transitional: graceful stop in progress
@@ -78,7 +76,6 @@ TERMINAL_STATES = frozenset(
     {
         JobState.COMPLETED,
         JobState.FAILED,
-        JobState.PREEMPTED,
         JobState.CANCELLED,
         JobState.TERMINATED,
     }
@@ -116,7 +113,6 @@ VALID_TRANSITIONS = {
     JobState.RUNNING: {
         JobState.COMPLETED,
         JobState.FAILED,
-        JobState.PREEMPTED,
         JobState.CANCELLED,
         JobState.STOPPING,  # User-initiated graceful stop
         JobState.RESTARTING,  # User-initiated restart
@@ -138,7 +134,6 @@ VALID_TRANSITIONS = {
     },
     JobState.COMPLETED: set(),  # Terminal
     JobState.FAILED: {JobState.QUEUED},  # Retry
-    JobState.PREEMPTED: {JobState.QUEUED},  # Re-queue
     JobState.CANCELLED: set(),  # Terminal; explicit relaunch is a new attempt
     JobState.TERMINATED: set(),  # Terminal
 }
@@ -157,7 +152,6 @@ class EventType(str, Enum):
     JOB_RUNNING = "job.running"
     JOB_COMPLETED = "job.completed"
     JOB_FAILED = "job.failed"
-    JOB_PREEMPTED = "job.preempted"
     JOB_CANCELLED = "job.cancelled"
     JOB_REQUEUED = "job.requeued"
     # User-controlled lifecycle
@@ -712,7 +706,6 @@ class JobStateMachine:
             JobState.RUNNING: EventType.JOB_RUNNING,
             JobState.COMPLETED: EventType.JOB_COMPLETED,
             JobState.FAILED: EventType.JOB_FAILED,
-            JobState.PREEMPTED: EventType.JOB_PREEMPTED,
             JobState.CANCELLED: EventType.JOB_CANCELLED,
             JobState.QUEUED: EventType.JOB_REQUEUED,
         }

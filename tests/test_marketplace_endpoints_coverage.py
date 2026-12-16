@@ -31,20 +31,6 @@ def user_headers():
     return {"Authorization": f"Bearer {login.json()['access_token']}"}
 
 
-def test_marketplace_spot_prices():
-    r = client.get("/api/v2/marketplace/spot-prices")
-    assert r.status_code == 200
-    assert r.json().get("ok") is True
-    assert "spot_prices" in r.json()
-
-
-def test_marketplace_spot_history():
-    r = client.get("/api/v2/marketplace/spot-prices/RTX-4090/history")
-    assert r.status_code == 200
-    assert r.json().get("ok") is True
-    assert "history" in r.json()
-
-
 def test_marketplace_stats_v2():
     r = client.get("/api/v2/marketplace/stats")
     assert r.status_code == 200

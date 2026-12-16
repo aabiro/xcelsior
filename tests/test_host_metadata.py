@@ -62,9 +62,6 @@ def test_default_vram_is_the_smallest_catalog_variant():
 def test_platform_rate_is_the_standard_stripe_price():
     assert platform_rate_cad("RTX 3060") == pytest.approx(_standard_rate("RTX 3060"))
     assert platform_rate_cad("NVIDIA GeForce RTX 4090") == pytest.approx(_standard_rate("RTX 4090"))
-    assert platform_rate_cad("RTX 4090", pricing_mode="spot") == pytest.approx(
-        _standard_rate("RTX 4090", "spot")
-    )
     # No static fallback table: an unpriced GPU has no platform rate.
     assert platform_rate_cad("Tesla K80") == 0.0
     assert platform_rate_cad("") == 0.0

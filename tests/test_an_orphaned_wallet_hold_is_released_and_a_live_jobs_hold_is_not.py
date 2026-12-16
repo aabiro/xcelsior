@@ -34,7 +34,7 @@ def _job(job_id: str, status: str) -> None:
                  (job_id, status, priority, submitted_at, host_id, payload, phase,
                   desired_state, effective_priority, queued_at)
                VALUES (%s, %s, 0, %s, %s, %s, %s, %s, 0,
-                       CASE WHEN %s IN ('queued','preempted') THEN to_timestamp(%s) ELSE NULL END)""",
+                       CASE WHEN %s = 'queued' THEN to_timestamp(%s) ELSE NULL END)""",
             (
                 job_id,
                 status,

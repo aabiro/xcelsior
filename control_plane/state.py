@@ -6,7 +6,6 @@ report an observed phase; only controller intent changes desired state.
 
 _JOB_PHASES = {
     "queued": "pending",
-    "preempted": "pending",
     "assigned": "scheduled",
     "leased": "scheduled",
     "starting": "starting",

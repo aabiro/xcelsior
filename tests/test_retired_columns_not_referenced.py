@@ -178,8 +178,8 @@ _ALIAS = re.compile(r"\bAS\s+$", re.I)
 #: reference to a scan that only looks immediately leftward.
 _ALIAS_NAMES = re.compile(r"\bAS\s+([a-z_][a-z0-9_]*)", re.I)
 #: A name inside SQL quotes is a value or a JSON key, never a column reference:
-#: `payload->>'spot_rate_cad'` reads a key out of jsonb on a table whose
-#: `spot_rate_cad` column is long gone, and is correct.
+#: `payload->>'name'` reads a key out of jsonb even where a column of that
+#: name was retired, and is correct.
 _SQL_STRING = re.compile(r"'[^']*'")
 _SQL_VERB = re.compile(r"\b(SELECT|UPDATE|INSERT\s+INTO|DELETE\s+FROM|RETURNING)\b", re.I)
 # `-- total_cost_cad is derived by ...` is commentary, not a column reference.

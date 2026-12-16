@@ -207,10 +207,6 @@ PUBLIC_PATHS = {
     # nothing that identifies a person, job or host (billing/receipt_pages.py).
     "/api/receipt-pages",
     "/api/pricing/rates",
-    "/api/pricing/spot",
-    "/api/pricing/spot-enabled",
-    "/api/pricing/spot-floor-suggestion",
-    "/spot-prices",
     # Crypto / Lightning service-status checks (no sensitive data)
     "/api/billing/crypto/enabled",
     "/api/billing/crypto/rate",
@@ -297,8 +293,6 @@ def _sse_message_text(event_type: str, data: dict) -> str:
         "team_created": "Team {name} created",
         "team_member_added": "Member {email} added to team {team_id}",
         "team_deleted": "Team {team_id} deleted",
-        "preemption_scheduled": "Preemption scheduled on host {host_id} for instance {job_id}",
-        "spot_prices_updated": "Spot prices updated",
     }
     template = _templates.get(event_type)
     if template:
@@ -365,15 +359,6 @@ _NOTIF_EVENT_MAP = {
         "entity_id": "{job_id}",
         "priority": 1,
     },
-    "preemption_scheduled": {
-        "notif_type": "instance",
-        "title": "Preemption Scheduled",
-        "body": "Instance {job_id} is being preempted.",
-        "action_url": "/dashboard/instances/{job_id}",
-        "entity_type": "job",
-        "entity_id": "{job_id}",
-        "priority": 1,
-    },
 }
 
 
@@ -406,7 +391,6 @@ _JOB_EVENTS = (
     "job_status",
     "job_completed",
     "job_failed",
-    "preemption_scheduled",
 )
 
 

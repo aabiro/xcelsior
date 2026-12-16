@@ -18,7 +18,7 @@ from api import app
 
 client = TestClient(app)
 
-RATE_ENDPOINTS = ("/api/pricing/rates", "/api/pricing/spot-quote")
+RATE_ENDPOINTS = ("/api/pricing/rates",)
 
 
 @pytest.fixture

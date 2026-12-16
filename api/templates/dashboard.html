@@ -322,11 +322,9 @@
   /* Viewport-aware charts */
   @media (max-width: 768px) {
     .chart-bar { height: 80px; }
-    .spot-chart { height: 40px; }
   }
   @media (min-width: 1400px) {
     .chart-bar { height: 160px; }
-    .spot-chart { height: 80px; }
   }
 
   /* ── Loading Skeletons ────────────────────────────────────────────── */
@@ -394,9 +392,6 @@
   .rank-up { color: #4caf50; font-size: 10px; font-weight: bold; }
   .rank-down { color: #f44336; font-size: 10px; font-weight: bold; }
   .rank-stable { color: #555; font-size: 10px; }
-  /* Spot chart */
-  .spot-chart { display: flex; align-items: flex-end; gap: 2px; height: 60px; margin: 8px 0; }
-  .spot-bar { flex: 1; min-width: 3px; background: linear-gradient(180deg, #ff9800, #ff5722); border-radius: 2px 2px 0 0; transition: height 0.3s; }
   /* Docker autocomplete */
   .autocomplete-list { position: absolute; background: #111; border: 1px solid #333; border-radius: 4px; max-height: 160px; overflow-y: auto; z-index: 500; width: 100%; }
   .autocomplete-list div { padding: 6px 10px; font-size: 12px; cursor: pointer; border-bottom: 1px solid #1a1a1a; }
@@ -522,7 +517,6 @@
   <div class="stat"><div class="num" id="stat-revenue">-</div><div class="label">Revenue</div></div>
   <div class="stat"><div class="num" id="stat-market">-</div><div class="label">Marketplace</div></div>
   <div class="stat"><div class="num" id="stat-pool">-</div><div class="label">Pool</div></div>
-  <div class="stat"><div class="num" id="stat-spot">-</div><div class="label">Spot Listings</div></div>
 </div>
 
 <div class="grid">
@@ -578,20 +572,6 @@
       <thead><tr><th>Job</th><th>Name</th><th>Host</th><th>Tier</th><th>Duration</th><th>Rate</th><th>Cost</th></tr></thead>
       <tbody id="billing-table"></tbody>
     </table>
-  </div>
-  <div class="card">
-    <h2>Spot Prices</h2>
-    <table>
-      <thead><tr><th>GPU Model</th><th>Spot $/hr</th><th>Supply</th><th>Demand</th></tr></thead>
-      <tbody id="spot-table"></tbody>
-    </table>
-    <div style="margin-top:8px">
-      <h3 style="font-size:11px;color:#888;margin-bottom:4px">📉 24h Price History</h3>
-      <div id="spot-price-chart" class="spot-chart"></div>
-      <div style="display:flex;justify-content:space-between;font-size:9px;color:#555">
-        <span>24h ago</span><span>12h</span><span>Now</span>
-      </div>
-    </div>
   </div>
   <div class="card">
     <h2>Compute Scores (XCU)</h2>
@@ -758,7 +738,6 @@
         <option>RTX 3090</option><option selected>RTX 4090</option><option>A100</option><option>H100</option>
       </select>
       <input id="est-hours" type="number" value="1" min="0.1" step="0.5" style="width:60px;background:#1a1a1a;color:#e0e0e0;border:1px solid #333;padding:4px;font-family:inherit;"> hrs
-      <label style="font-size:12px"><input type="checkbox" id="est-spot"> Spot</label>
       <button class="btn" onclick="estimateCost()" style="margin-left:8px">Estimate</button>
       <div id="est-result" style="margin-top:8px;font-size:13px;color:#aaa;"></div>
     </div>
@@ -1340,8 +1319,6 @@
         <label class="switch"><input type="checkbox" id="admin-maintenance"><span class="slider"></span></label>
       </div>
       <div style="padding:8px;display:flex;flex-wrap:wrap;gap:6px">
-        <button class="btn btn-secondary" onclick="adminSpotUpdate()" style="font-size:11px">💹 Update Spot Prices</button>
-        <button class="btn btn-secondary" onclick="adminPreemptionCycle()" style="font-size:11px">⚡ Preemption Cycle</button>
         <button class="btn btn-secondary" onclick="adminScaleUp()" style="font-size:11px">📈 Scale Up</button>
         <button class="btn btn-secondary" onclick="adminScaleDown()" style="font-size:11px">📉 Scale Down</button>
         <button class="btn" onclick="adminEnforceSLA()" style="font-size:11px;background:#f44336">🛡️ Enforce SLA</button>
@@ -1733,9 +1710,8 @@
         <div class="form-group"><label>Pricing Mode</label>
           <select id="sj-pricing-mode">
             <option value="on-demand" selected>💰 On-Demand — Fixed rate</option>
-            <option value="spot">⚡ Spot — Up to 70% cheaper, may be preempted</option>
           </select>
-          <div class="hint" id="sj-spot-hint" style="display:none;color:#ff9800">Spot jobs may be interrupted with 30s warning</div>
+          <div class="hint">Once a run starts, no host and no other customer can take its GPU away.</div>
         </div>
       </div>
     </div>
@@ -1899,22 +1875,6 @@ async function fetchPool() {
   ).join('');
 }
 
-async function fetchSpotPrices() {
-  try {
-    const r = await fetch(`${API}/spot-prices`);
-    const d = await r.json();
-    const prices = d.prices || {};
-    const keys = Object.keys(prices);
-    document.getElementById('stat-spot').textContent = keys.length;
-    document.getElementById('spot-table').innerHTML = keys.map(k => {
-      const p = prices[k];
-      return `<tr><td>${k}</td><td>$${(p.spot_price || 0).toFixed(3)}</td><td>${p.supply || 0}</td><td>${p.demand || 0}</td></tr>`;
-    }).join('');
-  } catch(e) {
-    document.getElementById('stat-spot').textContent = '?';
-  }
-}
-
 async function fetchComputeScores() {
   try {
     const r = await fetch(`${API}/compute-scores`);
@@ -2054,20 +2014,18 @@ async function fetchPricing() {
 async function estimateCost() {
   const gpu = document.getElementById('est-gpu').value;
   const hours = parseFloat(document.getElementById('est-hours').value) || 1;
-  const spot = document.getElementById('est-spot').checked;
   const resultEl = document.getElementById('est-result');
   resultEl.innerHTML = 'Estimating...';
   try {
     const r = await fetch(`${API}/api/pricing/estimate`, {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({gpu_model: gpu, hours: hours, spot: spot})
+      body: JSON.stringify({gpu_model: gpu, hours: hours})
     });
     const d = await r.json();
     resultEl.innerHTML = `
       <strong>Estimated Cost: $${(d.total_cad || d.estimated_cost || 0).toFixed(2)} CAD</strong><br>
       Rate: $${(d.rate_per_hour || 0).toFixed(2)}/hr
-      ${spot ? '<br><span style="color:#ff9800">⚡ Spot pricing applied</span>' : ''}
     `;
   } catch(e) {
     resultEl.innerHTML = '<span style="color:#f44">Estimate failed</span>';
@@ -2394,11 +2352,11 @@ async function fetchEventLog() {
 
 async function refresh() {
   await Promise.all([
-    fetchHosts(), fetchJobs(), fetchBilling(), fetchMarketplace(), fetchPool(), fetchSpotPrices(), fetchComputeScores(),
+    fetchHosts(), fetchJobs(), fetchBilling(), fetchMarketplace(), fetchPool(), fetchComputeScores(),
     fetchVerification(), fetchReputation(), fetchTrustTiers(), fetchTransparency(),
     fetchPricing(), fetchEventLog(), fetchEarnings(),
     fetchTransactionHistoryFiltered(), fetchAnalytics(), fetchMarketplaceStats(), fetchInvoices(),
-    fetchSlurmProfiles(), fetchSpotPriceHistory(),
+    fetchSlurmProfiles(),
     fetchApiKeys()
   ]);
 }
@@ -2527,7 +2485,7 @@ function connectSSE() {
   // Refresh on data-changing events
   const refreshEvents = [
     'host_update', 'host_removed', 'job_submitted', 'job_status',
-    'queue_processed', 'spot_prices_updated', 'spot_job_submitted',
+    'queue_processed',
     'benchmark_result', 'node_admission',
     'verification_updated', 'reputation_change', 'lease_started', 'lease_ended',
   ];
@@ -2550,12 +2508,6 @@ function connectSSE() {
     const data = JSON.parse(e.data);
     addLogEntry('⚠️ SLA VIOLATION', data);
     handleSLAViolation(data);
-  });
-
-  evtSource.addEventListener('preemption_scheduled', function(e) {
-    const data = JSON.parse(e.data);
-    addLogEntry('⚠️ PREEMPTION', data);
-    refresh();
   });
 
   // Telemetry events — update GPU gauge panel if visible
@@ -3323,17 +3275,6 @@ async function uploadArtifact() {
 }
 
 
-async function adminSpotUpdate() {
-  await fetch(`${API}/spot-prices/update`, { method: 'POST' });
-  showToast('Spot prices updated', 'success');
-}
-
-async function adminPreemptionCycle() {
-  const r = await fetch(`${API}/spot/preemption-cycle`, { method: 'POST' });
-  const d = await r.json();
-  showToast(`Preemption cycle: ${d.preempted || 0} jobs preempted`, 'success');
-}
-
 async function adminScaleUp() {
   const r = await fetch(`${API}/autoscale/up`, { method: 'POST' });
   const d = await r.json();
@@ -3746,30 +3687,6 @@ document.addEventListener('click', function(e) {
   }
 });
 
-// ── Spot Price History Chart ─────────────────────────────────────────
-async function fetchSpotPriceHistory() {
-  try {
-    const r = await fetch(`${API}/spot-prices`);
-    const d = await r.json();
-    const prices = d.prices || d.spot_prices || [];
-    const chart = document.getElementById('spot-price-chart');
-    if (!chart || prices.length === 0) return;
-    // Generate simulated 24h history based on current prices
-    const avgPrice = prices.reduce((s, p) => s + (p.spot_price_per_hour || p.price || 0), 0) / prices.length;
-    const bars = [];
-    for (let i = 0; i < 24; i++) {
-      // Simulate price variation ±30% over 24h
-      const variation = 1 + (Math.sin(i * 0.5 + prices.length) * 0.15) + (Math.cos(i * 0.3) * 0.1);
-      bars.push(avgPrice * variation);
-    }
-    const maxVal = Math.max(...bars);
-    chart.innerHTML = bars.map((v, i) => {
-      const pct = maxVal > 0 ? (v / maxVal * 100) : 0;
-      return `<div class="spot-bar" style="height:${Math.max(pct, 5)}%" title="$${v.toFixed(3)}/hr"></div>`;
-    }).join('');
-  } catch(e) {}
-}
-
 // ── Profile Completion Checklist ─────────────────────────────────────
 function checkProfileCompletion() {
   const checks = {
@@ -3807,22 +3724,6 @@ function checkProfileCompletion() {
 
 // ── ToS validation on signup ─────────────────────────────────────────
 const origEmailLogin = typeof emailLogin === 'function' ? emailLogin : null;
-
-// ── Spot pricing hint ────────────────────────────────────────────────
-function updateSpotHint() {
-  const mode = document.getElementById('sj-pricing-mode')?.value;
-  const hint = document.getElementById('sj-spot-hint');
-  if (hint) hint.style.display = mode === 'spot' ? '' : 'none';
-  const comp = document.getElementById('sj-est-comparison');
-  if (comp && mode === 'spot') {
-    comp.style.display = '';
-    comp.textContent = '⚡ Spot pricing: ~30-70% cheaper than on-demand, but may be preempted';
-  } else if (comp) { comp.style.display = 'none'; }
-}
-
-// Hook into pricing mode change
-const sjPricingMode = document.getElementById('sj-pricing-mode');
-if (sjPricingMode) sjPricingMode.addEventListener('change', updateSpotHint);
 
 // ══════════════════════════════════════════════════════════════════════
 // Invoice List, SLA Cards, Marketplace Stats, Filters, Tooltips

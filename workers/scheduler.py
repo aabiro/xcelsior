@@ -321,7 +321,6 @@ _JOB_PATCH_FORBIDDEN = frozenset(
         "tenant_id",
         "team_id",
         "pricing_mode",
-        "spot_rate_cad",
         "host_key_fingerprint",
         "spec",
         "spec_hash",
@@ -453,16 +452,6 @@ _allocate_blocked_notified: dict[str, float] = {}
 _ACTIVE_GPU_STATUSES = ("running", "starting", "assigned", "leased")
 
 
-def _is_spot_job(job: dict) -> bool:
-    """True when job should use spot capacity pools and preemptible semantics."""
-    return bool(
-        job.get("pricing_mode") == "spot"
-        or job.get("preemptible")
-        or job.get("spot")
-        or job.get("tier") == "spot"
-    )
-
-
 def _host_gpu_count(host: dict) -> int:
     return max(1, int(host.get("gpu_count", 1) or 1))
 
@@ -488,41 +477,15 @@ def _host_physical_gpu_count(conn, host_id: str, existing: dict | None) -> int:
     return max(1, int((existing or {}).get("gpu_count", 1) or 1))
 
 
-def _host_spot_gpu_slots(host: dict) -> int:
-    """GPUs on this host reserved for interruptible spot workloads."""
-    total = _host_gpu_count(host)
-    slots = host.get("spot_gpu_slots")
-    if slots is None:
-        return total
-    return max(0, min(int(slots), total))
-
-
-def _gpus_active_on_host(jobs: list[dict], host_id: str, *, spot_only: bool = False) -> int:
+def _gpus_active_on_host(jobs: list[dict], host_id: str) -> int:
     used = 0
     for j in jobs:
         if j.get("host_id") != host_id:
             continue
         if j.get("status") not in _ACTIVE_GPU_STATUSES:
             continue
-        if spot_only and not _is_spot_job(j):
-            continue
         used += max(1, int(j.get("num_gpus", 1) or 1))
     return used
-
-
-def host_accepts_spot_job(host: dict, job: dict, jobs: list[dict] | None = None) -> bool:
-    """Spot jobs require spot_enabled and free capacity in the spot GPU pool."""
-    if not host.get("spot_enabled", True):
-        return False
-    if jobs is None:
-        jobs = list_jobs()
-    needed = max(1, int(job.get("num_gpus", 1) or 1))
-    host_id = host["host_id"]
-    total_gpus = _host_gpu_count(host)
-    total_used = _gpus_active_on_host(jobs, host_id, spot_only=False)
-    spot_used = _gpus_active_on_host(jobs, host_id, spot_only=True)
-    spot_slots = _host_spot_gpu_slots(host)
-    return total_used + needed <= total_gpus and spot_used + needed <= spot_slots
 
 
 def host_isolates_egress(host: dict | None) -> bool:
@@ -540,17 +503,9 @@ def host_can_run_egress(host: dict | None, job: dict) -> bool:
 
 
 def host_accepts_job(host: dict, job: dict, jobs: list[dict] | None = None) -> bool:
-    """Return True if host has capacity and checkpoint compatibility for the job."""
+    """Return True if the host is active, isolates egress and has free GPUs for the job."""
     if not host_can_run_egress(host, job):
         return False
-    try:
-        from criu_hosts import host_supports_checkpoint, job_is_resumable
-
-        if job_is_resumable(job):
-            if not host_supports_checkpoint(host):
-                return False
-    except Exception:
-        pass
     if host.get("status", "active") != "active":
         return False
     if jobs is None:
@@ -558,20 +513,12 @@ def host_accepts_job(host: dict, job: dict, jobs: list[dict] | None = None) -> b
     needed = max(1, int(job.get("num_gpus", 1) or 1))
     host_id = host["host_id"]
     total_gpus = _host_gpu_count(host)
-    total_used = _gpus_active_on_host(jobs, host_id, spot_only=False)
-    if total_used + needed > total_gpus:
-        return False
-    if _is_spot_job(job):
-        return host_accepts_spot_job(host, job, jobs)
-    return True
+    total_used = _gpus_active_on_host(jobs, host_id)
+    return total_used + needed <= total_gpus
 
 
 def _filter_host_capacity(job: dict, candidates: list[dict], jobs: list[dict]) -> list[dict]:
     return [h for h in candidates if host_accepts_job(h, job, jobs)]
-
-
-def _filter_spot_capacity(job: dict, candidates: list[dict], jobs: list[dict]) -> list[dict]:
-    return _filter_host_capacity(job, candidates, jobs)
 
 
 # GPU driver / CUDA context overhead — nvidia-smi always reports free_vram_gb
@@ -788,79 +735,6 @@ def allocate(job, hosts, jobs: list[dict] | None = None):
     return _as_given(best, hosts)
 
 
-def _job_may_trigger_preemption(job: dict) -> bool:
-    """Non-spot workloads may reclaim GPUs from preemptible spot jobs."""
-    return not _is_spot_job(job)
-
-
-def _running_jobs_on_host(jobs: list[dict], host_id: str) -> list[dict]:
-    return [
-        j for j in jobs if j.get("host_id") == host_id and j.get("status") in _ACTIVE_GPU_STATUSES
-    ]
-
-
-def identify_preemption_candidates(
-    host_id: str,
-    gpus_needed: int = 1,
-    jobs: list[dict] | None = None,
-) -> list[dict]:
-    """Select running preemptible jobs on a host to free ``gpus_needed`` GPUs."""
-    jobs = jobs or list_jobs()
-    hosts = {h["host_id"]: h for h in list_hosts(active_only=False)}
-    host = hosts.get(host_id)
-    if not host:
-        return []
-
-    needed = max(1, int(gpus_needed or 1))
-    total_gpus = _host_gpu_count(host)
-    total_used = _gpus_active_on_host(jobs, host_id, spot_only=False)
-    if total_used + needed <= total_gpus:
-        return []
-
-    shortfall = (total_used + needed) - total_gpus
-    preemptible = [j for j in _running_jobs_on_host(jobs, host_id) if j.get("preemptible")]
-    preemptible.sort(
-        key=lambda j: (
-            int(j.get("priority", 0) or 0),
-            float(j.get("started_at") or 0),
-            j.get("job_id", ""),
-        )
-    )
-
-    selected: list[dict] = []
-    freed = 0
-    for job in preemptible:
-        selected.append(job)
-        freed += max(1, int(job.get("num_gpus", 1) or 1))
-        if freed >= shortfall:
-            break
-    if freed < shortfall:
-        return []
-    return selected
-
-
-def identify_drain_preemption_candidates(
-    host_id: str, jobs: list[dict] | None = None
-) -> list[dict]:
-    """Jobs to evict when a host is draining: spot first, then on-demand."""
-    jobs = jobs or list_jobs()
-    hosts = {h["host_id"]: h for h in list_hosts(active_only=False)}
-    host = hosts.get(host_id)
-    if not host or host.get("status") != "draining":
-        return []
-
-    running = _running_jobs_on_host(jobs, host_id)
-    spot_jobs = sorted(
-        [j for j in running if _is_spot_job(j)],
-        key=lambda j: (int(j.get("priority", 0) or 0), float(j.get("started_at") or 0)),
-    )
-    other_jobs = sorted(
-        [j for j in running if not _is_spot_job(j)],
-        key=lambda j: (int(j.get("priority", 0) or 0), float(j.get("started_at") or 0)),
-    )
-    return spot_jobs + other_jobs
-
-
 # ── Best-Fit Bin-Packing Allocator ───────────────────────────────────
 # Processes queue in decreasing VRAM order (largest jobs first) to
 # minimize fragmentation. Scoring: waste ratio, locality, reputation.
@@ -913,7 +787,7 @@ def allocate_binpack(job, hosts, volume_host_ids=None):
             return None  # Gang scheduling: all GPUs must be on one host
 
     jobs = list_jobs()
-    candidates = _filter_spot_capacity(job, candidates, jobs)
+    candidates = _filter_host_capacity(job, candidates, jobs)
     if not candidates:
         return None
 
@@ -1037,21 +911,6 @@ def _diagnose_queue_block(job: dict | None, hosts: list[dict]) -> tuple[str, str
             "The provider has been notified. Your job will be assigned automatically once a host is cleared."
         )
 
-    if job and _is_spot_job(job):
-        jobs = list_jobs()
-        spot_ready = [h for h in admitted if host_accepts_spot_job(h, job, jobs)]
-        if not spot_ready:
-            disabled = [h for h in admitted if not h.get("spot_enabled", True)]
-            if disabled and len(disabled) == len(admitted):
-                return (
-                    "spot_disabled",
-                    "Matching hosts have spot instances disabled. Your job remains queued.",
-                )
-            return (
-                "no_spot_capacity",
-                "No hosts have free spot GPU capacity right now. Your job remains queued.",
-            )
-
     jobs = list_jobs()
     alloc_candidates = _allocate_candidates(job, active, jobs)
     if alloc_candidates:
@@ -1169,9 +1028,6 @@ def register_host(
     province="",
     region="",
     *,
-    spot_enabled: bool | None = None,
-    spot_gpu_slots: int | None = None,
-    spot_min_cents: int | None = None,
     pending_until_admitted: bool = False,
     owner_user_id: str | None = None,
 ):
@@ -1187,7 +1043,6 @@ def register_host(
     """
     from ownership import HostOwnerRequired
 
-    require_whole_gpu_count(spot_gpu_slots)
     owner_user_id = str(owner_user_id or "").strip() or None
     with _atomic_mutation() as conn:
         existing = _get_host_by_id_conn(conn, host_id)
@@ -1206,14 +1061,6 @@ def register_host(
             "free_vram_gb": free_vram_gb,
             "cost_per_hour": cost_per_hour,
             "gpu_count": gpu_count,
-            "spot_enabled": True if spot_enabled is None else bool(spot_enabled),
-            # Unspecified slots follow the host's physical GPU count on every
-            # heartbeat; a provider's explicit choice is kept (below) and the
-            # scheduler caps it by the physical device count at placement.
-            "spot_gpu_slots": (
-                gpu_count if spot_gpu_slots is None else max(0, min(int(spot_gpu_slots), gpu_count))
-            ),
-            "spot_min_cents": 0 if spot_min_cents is None else max(0, int(spot_min_cents)),
             "registered_at": time.time(),
             "last_seen": time.time(),
             "status": initial_status,
@@ -1246,22 +1093,12 @@ def register_host(
                 "cpu_count",
                 "admitted",
                 "gpu_count",
-                "spot_enabled",
-                "spot_gpu_slots",
-                "spot_min_cents",
                 "checkpoint_class",
                 "capabilities",
                 "cuda_driver_version",
             ):
                 if field in existing and field not in entry:
                     entry[field] = existing[field]
-            if "spot_gpu_slots" not in existing:
-                entry["spot_gpu_slots"] = _host_spot_gpu_slots(entry)
-            # The registration value is a heartbeat field; provider-set spot
-            # slots survive it.
-            if spot_gpu_slots is None and existing.get("spot_gpu_slots_set") is True:
-                entry["spot_gpu_slots"] = max(0, min(int(existing.get("spot_gpu_slots") or 0), 64))
-                entry["spot_gpu_slots_set"] = True
             entry["gpu_count"] = gpu_count
             if existing.get("status") == "draining":
                 entry["status"] = "draining"
@@ -1271,8 +1108,6 @@ def register_host(
             from host_metadata import describe_host
 
             entry = describe_host(entry)
-        if spot_gpu_slots is not None:
-            entry["spot_gpu_slots_set"] = True
         _upsert_host_row(conn, entry)
         outbox_enqueued = False
         if _active_backend() == "postgres":
@@ -1312,89 +1147,6 @@ def register_host(
         cost_per_hour,
     )
     return entry
-
-
-def update_host_spot_settings(
-    host_id: str,
-    *,
-    spot_enabled: bool | None = None,
-    spot_gpu_slots: int | None = None,
-    spot_min_cents: int | None = None,
-) -> dict | None:
-    """Update provider spot controls on a host and sync marketplace offer."""
-    require_whole_gpu_count(spot_gpu_slots)
-    with _atomic_mutation() as conn:
-        host = _get_host_by_id_conn(conn, host_id)
-        if not host:
-            return None
-
-        if spot_enabled is not None:
-            host["spot_enabled"] = bool(spot_enabled)
-        if spot_gpu_slots is not None:
-            gpu_count = _host_physical_gpu_count(conn, host_id, host)
-            host["gpu_count"] = gpu_count
-            host["spot_gpu_slots"] = max(0, min(int(spot_gpu_slots), gpu_count))
-            host["spot_gpu_slots_set"] = True
-        if spot_min_cents is not None:
-            host["spot_min_cents"] = max(0, int(spot_min_cents))
-
-        _upsert_host_row(conn, host)
-        outbox_enqueued = False
-        if _active_backend() == "postgres":
-            from control_plane.outbox_runtime import try_append_lifecycle_outbox
-
-            outbox_enqueued = try_append_lifecycle_outbox(
-                _pg_conn(conn),
-                aggregate_type="host",
-                aggregate_id=str(host_id),
-                event_type="host.v1.status_changed",
-                payload={
-                    "status": host.get("status"),
-                    "spot_enabled": host.get("spot_enabled"),
-                },
-                idempotency_key=(
-                    f"host_spot:{host_id}:{host.get('spot_enabled')}:"
-                    f"{host.get('spot_gpu_slots')}:{host.get('spot_min_cents')}:"
-                    f"{time.time()}"
-                ),
-            )
-
-    try:
-        from host_metadata import normalize_host_region
-        from marketplace import get_marketplace_engine
-
-        me = get_marketplace_engine()
-        marketplace_eligible = host.get("admitted") is True and host.get("status") == "active"
-        if marketplace_eligible:
-            ask_cents = max(
-                1,
-                int(round(float(host.get("cost_per_hour", 0.20) or 0.20) * 100)),
-            )
-            me.upsert_offer(
-                provider_id=str(host.get("owner_user_id") or host_id),
-                host_id=host_id,
-                gpu_model=str(host.get("gpu_model") or "unknown"),
-                gpu_count_total=max(1, int(host.get("gpu_count", 1) or 1)),
-                vram_gb=float(host.get("total_vram_gb") or host.get("vram_gb") or 0),
-                ask_cents_per_hour=ask_cents,
-                region=normalize_host_region(host),
-                province=str(host.get("province") or ""),
-                spot_enabled=bool(host.get("spot_enabled", True)),
-                spot_min_cents=int(host.get("spot_min_cents", 0) or 0),
-            )
-        else:
-            stale_offer = me.get_offer_for_host(host_id)
-            if stale_offer:
-                me.disable_offer(str(stale_offer["offer_id"]))
-    except Exception as exc:
-        log.debug("Spot settings marketplace sync skipped for %s: %s", host_id, exc)
-
-    if not outbox_enqueued:
-        emit_event(
-            "host_update",
-            {"host_id": host_id, "spot_enabled": host.get("spot_enabled")},
-        )
-    return host
 
 
 def remove_host(host_id):
@@ -1681,7 +1433,6 @@ VALID_STATUSES = (
     "running",
     "completed",
     "failed",
-    "preempted",
     "cancelled",
     # User-controlled lifecycle states — billing.py writes these via raw SQL
     # today, but the worker agent's `report_job_status` goes through
@@ -1908,11 +1659,11 @@ def submit_job(
                     _append_submission_outbox(replay_conn, str(job_id).strip())
                     return replay
 
-    pricing_mode = (pricing_mode or "on_demand").strip().lower()
-    if pricing_mode not in ("on_demand", "spot", "reserved"):
-        pricing_mode = "on_demand"
+    from control_plane.contracts import LAUNCH_PRICING_MODES, require_job_pricing_mode
 
-    from rate_quote import SPOT_PRIORITY, quote_rate
+    pricing_mode = require_job_pricing_mode(pricing_mode, allowed=LAUNCH_PRICING_MODES)
+
+    from rate_quote import quote_rate
 
     whole_machine = bool(whole_machine)
     service_tier_quote = None
@@ -1937,11 +1688,7 @@ def submit_job(
             min_vram_gb=vram_needed_gb or None,
             whole_machine=whole_machine,
         )
-    is_spot = pricing_mode == "spot"
-    if is_spot:
-        priority = SPOT_PRIORITY
-    else:
-        priority = 1
+    priority = 1
 
     normalized_region = ""
     if region:
@@ -2063,18 +1810,6 @@ def submit_job(
         ):
             raise ValueError("serverless execution requires a complete server-selected binding")
         job.update(serverless_config)
-
-    # Spot jobs are preemptible interruptible instances (no bidding).
-    if is_spot:
-        job["spot"] = True
-        job["preemptible"] = True
-        job["pricing_mode"] = "spot"
-        from control_plane.spot_admission import lock_admission_quote
-
-        if not service_tier_quote:
-            lock_admission_quote(job)
-        else:
-            job["spot_rate_cad"] = service_tier_quote["total_per_hour_cad"] / job["num_gpus"]
 
     if service_tier_quote:
         from rate_quote import fund_submission, SchedulingUnavailable
@@ -3468,377 +3203,6 @@ def failover_and_reassign():
     return [], []
 
 
-# ── Auto-Remediation: Checkpoint + Re-Queue ──────────────────────────
-# Docker CRIU Checkpoint support for transparent job migration.
-# On health check failure, checkpoint the container, snapshot its state,
-# then requeue with the checkpoint reference so the next host can resume.
-
-CHECKPOINT_DIR = os.path.join(os.path.dirname(__file__), "checkpoints")
-
-
-def checkpoint_container(host_id: str, job_id: str, container_name: str = "") -> dict | None:
-    """Create a Docker CRIU checkpoint for a running container on a remote host.
-
-    Uses `docker checkpoint create` via SSH to freeze the container state.
-    Returns checkpoint metadata or None on failure.
-    """
-    if not container_name:
-        # Match the worker container naming convention: xcl-{job_id}
-        container_name = f"xcl-{job_id}"
-
-    # Validate inputs to prevent path traversal / injection.
-    # _validate_name allows "/" and "..". Those are safe for the local realpath
-    # check below and unsafe in the remote directory, which is not resolved here.
-    _validate_name(job_id, "job_id")
-    _validate_name(container_name, "container name")
-    from criu_hosts import checkpoint_part_is_safe
-
-    if not checkpoint_part_is_safe(job_id) or not checkpoint_part_is_safe(container_name):
-        log.error("CHECKPOINT NAME REJECTED job=%s container=%s", job_id, container_name)
-        return None
-
-    checkpoint_name = f"ckpt-{job_id}-{int(time.time())}"
-    if not checkpoint_part_is_safe(checkpoint_name):
-        log.error("CHECKPOINT NAME REJECTED job=%s name=%s", job_id, checkpoint_name)
-        return None
-    checkpoint_path = os.path.join(CHECKPOINT_DIR, checkpoint_name)
-
-    # Ensure checkpoint_path stays under CHECKPOINT_DIR
-    resolved = os.path.realpath(checkpoint_path)
-    if not resolved.startswith(os.path.realpath(CHECKPOINT_DIR)):
-        log.error("CHECKPOINT PATH TRAVERSAL BLOCKED: %s", checkpoint_path)
-        return None
-
-    # Look up host IP for SSH
-    with _db_connection() as conn:
-        host = _get_host_by_id_conn(conn, host_id)
-    if not host or not host.get("ip"):
-        log.error("CHECKPOINT FAILED: host %s not found or missing IP", host_id)
-        return None
-    host_ip = host["ip"]
-
-    try:
-        os.makedirs(CHECKPOINT_DIR, exist_ok=True)
-
-        remote_ckpt_dir = f"/tmp/xcelsior-checkpoints/{checkpoint_name}"
-        quoted_remote = shlex.quote(remote_ckpt_dir)
-        docker_cmd = (
-            f"mkdir -p {quoted_remote} && "
-            f"docker checkpoint create "
-            f"--checkpoint-dir={quoted_remote} "
-            f"--leave-running=false "
-            f"{shlex.quote(container_name)} {shlex.quote(checkpoint_name)}"
-        )
-
-        log.info(
-            "CHECKPOINT job=%s host=%s container=%s checkpoint=%s",
-            job_id,
-            host_id,
-            container_name,
-            checkpoint_name,
-        )
-
-        # Execute checkpoint on remote host via SSH
-        rc, stdout, stderr = ssh_exec(host_ip, docker_cmd)
-
-        checkpoint_meta = {
-            "checkpoint_name": checkpoint_name,
-            "checkpoint_path": remote_ckpt_dir,
-            "local_path": checkpoint_path,
-            "job_id": job_id,
-            "host_id": host_id,
-            "host_ip": host_ip,
-            "container": container_name,
-            "created_at": time.time(),
-            "success": rc == 0,
-            "stderr": (stderr or "")[:500],
-        }
-
-        # Persist metadata locally
-        meta_file = os.path.join(checkpoint_path, "meta.json")
-        os.makedirs(checkpoint_path, exist_ok=True)
-        with open(meta_file, "w") as f:
-            json.dump(checkpoint_meta, f, indent=2)
-
-        if not checkpoint_meta["success"]:
-            log.error(
-                "CHECKPOINT DOCKER FAILED job=%s host=%s: %s",
-                job_id,
-                host_id,
-                checkpoint_meta["stderr"],
-            )
-            return None
-
-        return checkpoint_meta
-
-    except Exception as e:
-        log.error("CHECKPOINT FAILED job=%s host=%s: %s", job_id, host_id, e)
-
-    return None
-
-
-def resume_from_checkpoint(job_id: str, target_host_id: str, checkpoint_meta: dict) -> bool:
-    """Resume a checkpointed job on a new host via SSH.
-
-    Transfers the checkpoint via the scheduler (source→scheduler→target)
-    since hosts don't have cross-host SSH credentials.
-    Updates job status and reserves VRAM on success.
-    """
-    checkpoint_name = checkpoint_meta.get("checkpoint_name", "")
-    checkpoint_path = checkpoint_meta.get("checkpoint_path", "")
-    source_ip = checkpoint_meta.get("host_ip", "")
-    container = checkpoint_meta.get("container", f"xcl-{job_id}")
-
-    if not checkpoint_name:
-        log.error("RESUME FAILED: no checkpoint_name for job=%s", job_id)
-        return False
-
-    # Validate inputs
-    _validate_name(checkpoint_name, "checkpoint name")
-    _validate_name(container, "container name")
-
-    # Look up target host IP
-    target_ip = ""
-
-    def _restart_source_if_stopped(*, already_tried: bool = False) -> None:
-        """Put the source container back. Checkpoint already stopped it.
-
-        ``already_tried`` is for a same-host start that just failed: repeating
-        that command does not help. A cross-host failure, or a start we killed
-        ourselves, still needs one start on the source.
-        """
-        if "source_restarted" in checkpoint_meta:
-            return
-        if not source_ip or not checkpoint_name:
-            return
-        if already_tried and target_ip and source_ip == target_ip:
-            checkpoint_meta["source_restarted"] = False
-            return
-        remote = checkpoint_path or f"/tmp/xcelsior-checkpoints/{checkpoint_name}"
-        src_cmd = (
-            f"docker start "
-            f"--checkpoint-dir={shlex.quote(remote)} "
-            f"--checkpoint={shlex.quote(checkpoint_name)} "
-            f"{shlex.quote(container)}"
-        )
-        src_rc, _, src_err = ssh_exec(source_ip, src_cmd, timeout=120)
-        checkpoint_meta["source_restarted"] = src_rc == 0
-        if src_rc != 0:
-            log.error(
-                "RESUME SOURCE RESTART FAILED job=%s: %s",
-                job_id,
-                (src_err or "")[:300],
-            )
-
-    with _db_connection() as conn:
-        target_host = _get_host_by_id_conn(conn, target_host_id)
-    if not target_host or not target_host.get("ip"):
-        log.error("RESUME FAILED: target host %s not found or missing IP", target_host_id)
-        _restart_source_if_stopped()
-        return False
-    target_ip = target_host["ip"]
-
-    log.info(
-        "RESUME job=%s target_host=%s checkpoint=%s",
-        job_id,
-        target_host_id,
-        checkpoint_name,
-    )
-
-    try:
-        remote_ckpt_dir = checkpoint_path or f"/tmp/xcelsior-checkpoints/{checkpoint_name}"
-
-        # Step 1: Transfer checkpoint via scheduler if source != target.
-        # Hosts don't have SSH keys to each other, so we pull to the
-        # scheduler first, then push to the target.
-        if source_ip and source_ip != target_ip:
-            os.makedirs(CHECKPOINT_DIR, exist_ok=True)
-            local_staging = os.path.join(CHECKPOINT_DIR, checkpoint_name)
-            # scp -r host:/dir/name existing-name/ nests a second copy inside
-            # name/name, and docker start then looks in the empty parent.
-            # Copy into the parent so the image lands at parent/name.
-            if os.path.isdir(local_staging) and not os.path.islink(local_staging):
-                shutil.rmtree(local_staging)
-            elif os.path.lexists(local_staging):
-                os.remove(local_staging)
-
-            pull_dest = (
-                CHECKPOINT_DIR if CHECKPOINT_DIR.endswith(os.sep) else CHECKPOINT_DIR + os.sep
-            )
-            # Pull from source host to scheduler
-            pull_cmd = [
-                "scp",
-                "-r",
-                "-i",
-                SSH_KEY_PATH,
-                "-o",
-                "StrictHostKeyChecking=accept-new",
-                "-o",
-                "PasswordAuthentication=no",
-                f"{SSH_USER}@{source_ip}:{remote_ckpt_dir}",
-                pull_dest,
-            ]
-            pull_result = subprocess.run(pull_cmd, capture_output=True, text=True, timeout=300)
-            if pull_result.returncode != 0:
-                log.error(
-                    "RESUME TRANSFER PULL FAILED job=%s: %s",
-                    job_id,
-                    (pull_result.stderr or "")[:300],
-                )
-                _restart_source_if_stopped()
-                return False
-
-            # Push from scheduler to target host
-            push_cmd = [
-                "scp",
-                "-r",
-                "-i",
-                SSH_KEY_PATH,
-                "-o",
-                "StrictHostKeyChecking=accept-new",
-                "-o",
-                "PasswordAuthentication=no",
-                local_staging,
-                f"{SSH_USER}@{target_ip}:/tmp/xcelsior-checkpoints/",
-            ]
-            push_result = subprocess.run(push_cmd, capture_output=True, text=True, timeout=300)
-            if push_result.returncode != 0:
-                log.error(
-                    "RESUME TRANSFER PUSH FAILED job=%s: %s",
-                    job_id,
-                    (push_result.stderr or "")[:300],
-                )
-                _restart_source_if_stopped()
-                return False
-
-            log.info(
-                "RESUME CHECKPOINT TRANSFERRED job=%s via scheduler: %s -> %s",
-                job_id,
-                source_ip,
-                target_ip,
-            )
-
-        # Step 2: Start container from checkpoint on target host
-        docker_cmd = (
-            f"docker start "
-            f"--checkpoint-dir={shlex.quote(remote_ckpt_dir)} "
-            f"--checkpoint={shlex.quote(checkpoint_name)} "
-            f"{shlex.quote(container)}"
-        )
-        rc, stdout, stderr = ssh_exec(target_ip, docker_cmd)
-
-        if rc == 0:
-            # Step 3: Update job status and reserve VRAM
-            result = update_job_status(job_id, "running", target_host_id)
-            if not result:
-                # VRAM reservation failed — kill the orphaned container
-                log.error(
-                    "RESUME VRAM RESERVATION FAILED job=%s on host=%s — killing container",
-                    job_id,
-                    target_host_id,
-                )
-                ssh_exec(target_ip, f"docker kill {shlex.quote(container)}")
-                _restart_source_if_stopped()
-                return False
-            log.info("RESUME SUCCESS job=%s on host=%s", job_id, target_host_id)
-            return True
-
-        log.error(
-            "RESUME FAILED job=%s: %s",
-            job_id,
-            (stderr or "")[:300],
-        )
-        _restart_source_if_stopped(already_tried=True)
-    except subprocess.TimeoutExpired:
-        log.error("RESUME TRANSFER TIMEOUT job=%s", job_id)
-        _restart_source_if_stopped()
-    except Exception as e:
-        log.error("RESUME EXCEPTION job=%s: %s", job_id, e)
-        _restart_source_if_stopped()
-
-    return False
-
-
-# Health failure tracking: consecutive failures per host
-_health_failure_counts: dict[str, int] = {}
-HEALTH_FAILURE_THRESHOLD = 3  # Consecutive failures before remediation
-
-
-def remediate_unhealthy_host(host_id: str) -> list[dict]:
-    """Auto-remediate an unhealthy host: checkpoint running jobs and re-queue.
-
-    Called when a host has HEALTH_FAILURE_THRESHOLD consecutive health check
-    failures. Steps:
-    1. Checkpoint all running containers on the host (best-effort)
-    2. Re-queue jobs with checkpoint metadata for resume
-    3. Mark host as dead
-
-    Returns list of requeued job dicts with checkpoint info.
-    """
-    jobs = load_jobs()
-    running_on_host = [j for j in jobs if j["status"] == "running" and j.get("host_id") == host_id]
-
-    if not running_on_host:
-        log.info("REMEDIATE host=%s has no running jobs", host_id)
-        return []
-
-    requeued = []
-
-    for job in running_on_host:
-        job_id = job["job_id"]
-        log.warning("REMEDIATE CHECKPOINT job=%s on unhealthy host=%s", job_id, host_id)
-
-        # Step 1: Attempt checkpoint (best-effort)
-        ckpt = checkpoint_container(host_id, job_id)
-
-        # Step 2: Requeue with checkpoint reference
-        result = requeue_job(job_id)
-        if result:
-            if ckpt and ckpt.get("success"):
-                # Persist checkpoint metadata atomically via _set_job_fields
-                # (single read-modify-write transaction avoids TOCTOU race
-                # where process_queue could reassign the job between transactions)
-                _set_job_fields(result["job_id"], resume_from=ckpt)
-                result["resume_from"] = ckpt
-            requeued.append(result)
-
-    # Step 3: Record remediation
-    with_checkpoint = sum(1 for row in requeued if isinstance(row, dict) and row.get("resume_from"))
-    log.warning(
-        "REMEDIATE COMPLETE host=%s: %d jobs requeued, %d with a checkpoint",
-        host_id,
-        len(requeued),
-        with_checkpoint,
-    )
-
-    return requeued
-
-
-def record_health_check(host_id: str, healthy: bool) -> dict | None:
-    """Record a health check result and trigger remediation if needed.
-
-    Returns remediation result if threshold exceeded, else None.
-    """
-    if healthy:
-        _health_failure_counts.pop(host_id, None)
-        return None
-
-    count = _health_failure_counts.get(host_id, 0) + 1
-    _health_failure_counts[host_id] = count
-
-    if count >= HEALTH_FAILURE_THRESHOLD:
-        log.warning(
-            "HEALTH THRESHOLD EXCEEDED host=%s failures=%d — triggering remediation",
-            host_id,
-            count,
-        )
-        _health_failure_counts.pop(host_id, None)
-        requeued = remediate_unhealthy_host(host_id)
-        return {"host_id": host_id, "action": "remediated", "requeued": requeued}
-
-    return None
-
-
 def start_failover_monitor(interval=10, callback=None):
     """
     Run failover checks in a background thread.
@@ -4332,8 +3696,7 @@ def marketplace_bill(job_id):
         hosts = load_hosts(active_only=False)
         host_data = next((h for h in hosts if h["host_id"] == job["host_id"]), {})
         rate_per_hour, allocation_type = resolve_compute_rate_cad(job, host_data)
-        if allocation_type != "spot":
-            rate_per_hour = listing["price_per_hour"]
+        rate_per_hour = listing["price_per_hour"]
 
     total_cost = round(duration_hr * rate_per_hour, 6)
 
@@ -4784,149 +4147,7 @@ def get_metrics_snapshot():
     except Exception as exc:
         log.debug("Volume metrics unavailable: %s", exc)
 
-    try:
-        from spot_metrics import get_spot_metrics_snapshot
-
-        snapshot["spot"] = get_spot_metrics_snapshot(jobs)
-    except Exception as exc:
-        log.debug("Spot metrics unavailable: %s", exc)
-
     return snapshot
-
-
-# ── Spot Pricing & Preemption ─────────────────────────────────────────
-# Supply/demand multiplier curve per REPORT_EXCELSIOR_TECHNICAL_2.md §3.3
-# SpotPrice = BasePrice * e^(k * (D/S - threshold))
-
-SPOT_SENSITIVITY = float(os.environ.get("XCELSIOR_SPOT_SENSITIVITY", "0.5"))
-SPOT_THRESHOLD = float(os.environ.get("XCELSIOR_SPOT_THRESHOLD", "0.8"))
-SPOT_UPDATE_INTERVAL = int(os.environ.get("XCELSIOR_SPOT_UPDATE_INTERVAL", "600"))  # 10 min
-
-
-def load_spot_prices():
-    """Load recent spot price history (in-memory / DB-backed via spot_pricing)."""
-    from spot_pricing import get_in_memory_history
-
-    return get_in_memory_history()
-
-
-def save_spot_prices(_prices):
-    """No-op — spot history is persisted by spot_pricing.record_spot_history."""
-
-
-def compute_spot_price(base_price, demand, supply, k=None, threshold=None):
-    """Compute spot price using unified supply/demand surge curve (CAD/hr)."""
-    del k, threshold
-    from spot_pricing import apply_surge
-
-    return apply_surge(float(base_price), int(demand), int(supply))
-
-
-def update_spot_prices():
-    """Recalculate spot prices via unified spot_pricing service."""
-    from spot_pricing import update_all_spot_prices
-
-    spot_prices = update_all_spot_prices()
-    # Durable SSE after history persistence (update_all_spot_prices records
-    # spot_price_history). Process-local emit only when outbox is not durable.
-    outbox_enqueued = False
-    if _active_backend() == "postgres" and spot_prices:
-        try:
-            from control_plane.outbox_runtime import try_append_lifecycle_outbox
-
-            # Bounded price map for NOTIFY — same shape clients already consume.
-            # Cap to model→rate pairs (floats); drop oversized maps to summary.
-            prices_payload = dict(spot_prices)
-            raw = json.dumps(prices_payload)
-            if len(raw) > 7000:
-                prices_payload = {
-                    "_truncated": True,
-                    "models": sorted(spot_prices.keys())[:32],
-                    "count": len(spot_prices),
-                }
-            with _atomic_mutation() as conn:
-                outbox_enqueued = try_append_lifecycle_outbox(
-                    _pg_conn(conn),
-                    aggregate_type="pricing",
-                    aggregate_id="spot",
-                    event_type="pricing.v1.spot_prices_updated",
-                    payload={"prices": prices_payload},
-                    # One durable fan-out per minute epoch (refresh interval
-                    # is typically longer); within-minute repeats collapse.
-                    idempotency_key=f"spot_prices:{int(time.time() // 60)}",
-                )
-        except Exception as exc:
-            log.warning("spot_prices outbox append failed: %s", exc)
-            outbox_enqueued = False
-    if not outbox_enqueued:
-        emit_event("spot_prices", spot_prices)
-    log.info(
-        "spot.price_updated prices=%s models=%d",
-        json.dumps(spot_prices),
-        len(spot_prices),
-    )
-    try:
-        from spot_metrics import refresh_spot_gauges
-
-        refresh_spot_gauges()
-    except Exception as exc:
-        log.debug("Spot gauge refresh after price update skipped: %s", exc)
-    return spot_prices
-
-
-def get_current_spot_prices():
-    """Get the latest spot prices per GPU model (CAD/hr)."""
-    from spot_pricing import get_current_spot_prices as _current
-
-    return _current()
-
-
-def identify_preemptible_jobs(spot_prices=None):
-    """Return preemptible jobs that block queued on-demand workloads (capacity model)."""
-    del spot_prices
-    jobs = list_jobs()
-    hosts = list_hosts()
-    queued = [j for j in jobs if j.get("status") == "queued"]
-    queued.sort(key=lambda j: (-int(j.get("priority", 0) or 0), j.get("submitted_at", 0)))
-
-    victims: list[tuple[dict, str]] = []
-    seen: set[str] = set()
-    for job in queued:
-        if not _job_may_trigger_preemption(job):
-            continue
-        candidates = _allocate_candidates(job, hosts, jobs)
-        blocked = [h for h in candidates if not host_accepts_job(h, job, jobs)]
-        needed = max(1, int(job.get("num_gpus", 1) or 1))
-        for host in blocked:
-            found = identify_preemption_candidates(host["host_id"], needed, jobs)
-            if not found:
-                continue
-            for victim in found:
-                jid = victim["job_id"]
-                if jid not in seen:
-                    seen.add(jid)
-                    victims.append((victim, f"capacity for queued {job['job_id']}"))
-            break
-    return victims
-
-
-def start_spot_price_monitor(interval=None, callback=None):
-    """Refresh spot prices; workload eviction belongs to the durable controller."""
-    interval = interval or SPOT_UPDATE_INTERVAL
-
-    def loop():
-        while True:
-            try:
-                prices = update_spot_prices()
-                if callback and prices:
-                    callback(prices, [])
-            except Exception as e:
-                log.error("Spot price monitor error: %s", e)
-            time.sleep(interval)
-
-    t = threading.Thread(target=loop, daemon=True)
-    t.start()
-    return t
 
 
 # ── Compute Score (XCU) ──────────────────────────────────────────────

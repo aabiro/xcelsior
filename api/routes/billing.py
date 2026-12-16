@@ -1603,7 +1603,6 @@ def api_ln_rate():
 class EstimateRequest(BaseModel):
     gpu_model: str = Field(default="RTX 4090", max_length=64)
     duration_hours: float = Field(default=1.0, ge=0.0, le=8760)  # max 1 year
-    spot: bool = False
 
 
 @router.post("/api/pricing/estimate", tags=["Billing"])
@@ -1617,7 +1616,7 @@ def api_estimate_cost(req: EstimateRequest):
         estimate = estimate_job_cost(
             req.gpu_model,
             req.duration_hours,
-            pricing_mode="spot" if req.spot else "on_demand",
+            pricing_mode="on_demand",
         )
     except RateUnavailable as exc:
         raise HTTPException(400, detail=f"{exc}: {req.gpu_model}") from exc
@@ -1776,37 +1775,6 @@ def api_pricing_rates(
     }
 
 
-@router.get("/api/pricing/spot-quote", tags=["Billing"])
-def api_spot_quote(
-    request: Request,
-    gpu_model: str = "RTX 4090",
-    num_gpus: int = 1,
-    province: str = "",
-    priority: str = "normal",
-):
-    """The same Stripe-backed quote, projected for spot-specific consumers."""
-    result = api_pricing_rates(request, gpu_model, "spot", num_gpus, province)
-    from rate_quote import quote_rate
-
-    standard = quote_rate(gpu_model, "on_demand")
-    on_demand = standard["total_per_hour_cad"]
-    rate = result["effective_rate_per_gpu"]
-    from spot_pricing import get_supply_demand, _provider_floor_cents_by_gpu
-
-    supply, demand = get_supply_demand(gpu_model)
-    return {
-        **result,
-        "rate_cad": rate,
-        "on_demand_cad": on_demand,
-        "savings_pct": round(max(0, 1 - rate / on_demand) * 100, 1) if on_demand else 0,
-        "spot_cents": round(rate * 100),
-        "pricing_source": "stripe",
-        "supply": supply,
-        "demand": demand,
-        "provider_floor_cents": _provider_floor_cents_by_gpu().get(gpu_model, 0),
-    }
-
-
 @router.get("/api/pricing/models", tags=["Billing"])
 def api_pricing_models():
     """List every GPU model with its published on-demand rate."""
@@ -1940,9 +1908,7 @@ def api_usage_analytics(
                     "ROUND(COALESCE(SUM(total_cost_micros) / 1000000.0, 0)::numeric, 2) AS total_spend, "
                     "ROUND((COALESCE(SUM(gpu_seconds), 0) / 3600.0)::numeric, 2) AS total_gpu_hours, "
                     "ROUND(COALESCE(AVG(gpu_utilization_pct), 0)::numeric, 1) AS avg_util, "
-                    "ROUND(COALESCE(SUM(CASE WHEN COALESCE(pricing_mode, 'on_demand') = 'spot' "
-                    "THEN total_cost_micros / 1000000.0 ELSE 0 END), 0)::numeric, 2) AS spot_spend, "
-                    "ROUND(COALESCE(SUM(CASE WHEN COALESCE(pricing_mode, 'on_demand') != 'spot' "
+                    "ROUND(COALESCE(SUM(CASE WHEN COALESCE(pricing_mode, 'on_demand') = 'on_demand' "
                     "THEN total_cost_micros / 1000000.0 ELSE 0 END), 0)::numeric, 2) AS on_demand_spend "
                     f"FROM usage_meters WHERE {where_sql}",
                 ),
@@ -1973,7 +1939,6 @@ def api_usage_analytics(
             "total_spend_cad": float(summary_row["total_spend"] or 0) if summary_row else 0,
             "total_gpu_hours": float(summary_row["total_gpu_hours"] or 0) if summary_row else 0,
             "avg_gpu_utilization_pct": float(summary_row["avg_util"] or 0) if summary_row else 0,
-            "spot_spend_cad": float(summary_row["spot_spend"] or 0) if summary_row else 0,
             "on_demand_spend_cad": float(summary_row["on_demand_spend"] or 0) if summary_row else 0,
         },
     }

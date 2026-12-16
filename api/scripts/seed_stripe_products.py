@@ -51,6 +51,7 @@ from money import (
     MICROS_PER_CAD,
     micros_to_cad,
 )  # noqa: E402
+from pricing_reference import PRICING_MODES  # noqa: E402
 from rate_quote import RATE_TIER, stripe_amount_micros  # noqa: E402
 from stripe_catalog import variant_sku  # noqa: E402
 from stripe_meters import (  # noqa: E402
@@ -205,7 +206,7 @@ def _group_variants(catalog: dict) -> dict[str, dict]:
     """
     groups: dict[str, dict] = {}
     for row in catalog["service_tier_catalog"]["prices"]:
-        if row["tier"] != SEEDED_TIER or str(row["mode"]).startswith("reserved"):
+        if row["tier"] != SEEDED_TIER or row["mode"] not in PRICING_MODES:
             continue
         variant = row["variant"]
         price = row["price"]

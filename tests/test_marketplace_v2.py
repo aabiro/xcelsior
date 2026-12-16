@@ -1,4 +1,4 @@
-"""Tests for GPU marketplace: spot pricing, reservations, constants.
+"""Tests for the GPU marketplace engine.
 
 DB-dependent tests require PostgreSQL and are marked with @pytest.mark.pg.
 """
@@ -11,7 +11,7 @@ import pytest
 os.environ.setdefault("XCELSIOR_API_TOKEN", "")
 os.environ.setdefault("XCELSIOR_ENV", "test")
 
-from marketplace import MarketplaceEngine, SPOT_SENSITIVITY, SPOT_THRESHOLD
+from marketplace import MarketplaceEngine
 
 # Check if PostgreSQL is available with required schema
 try:
@@ -30,52 +30,6 @@ pg = pytest.mark.skipif(not _PG_AVAILABLE, reason="PostgreSQL not available")
 def _engine() -> MarketplaceEngine:
     """Create an engine instance (methods that don't use DB work without PG)."""
     return MarketplaceEngine()
-
-
-class TestSpotPricing:
-    """Verify spot price computation (pure math, no DB needed)."""
-
-    def test_spot_price_zero_demand(self):
-        """At zero demand, spot price equals base price."""
-        me = _engine()
-        price = me.compute_spot_price(base_price_cents=100, demand=0, supply=10)
-        assert price == 100
-
-    def test_spot_price_increases_with_demand(self):
-        """Higher demand/supply ratio → higher spot price."""
-        me = _engine()
-        low = me.compute_spot_price(base_price_cents=100, demand=5, supply=10)
-        high = me.compute_spot_price(base_price_cents=100, demand=15, supply=10)
-        assert high > low
-
-    def test_spot_price_exponential_at_high_demand(self):
-        """Extreme demand should produce higher price up to 50% surge cap."""
-        me = _engine()
-        normal = me.compute_spot_price(base_price_cents=100, demand=8, supply=10)
-        extreme = me.compute_spot_price(base_price_cents=100, demand=20, supply=10)
-        assert extreme > normal
-
-    def test_spot_price_zero_supply_caps(self):
-        """Zero supply should cap at 1.5x base price (50% surge)."""
-        me = _engine()
-        price = me.compute_spot_price(base_price_cents=100, demand=10, supply=0)
-        assert price == 150
-
-    def test_spot_price_always_positive(self):
-        """Spot price should always be at least 1 cent."""
-        me = _engine()
-        price = me.compute_spot_price(base_price_cents=1, demand=0, supply=100)
-        assert price >= 1
-
-
-class TestSpotPricingConstants:
-    """Verify spot pricing constants are sensible."""
-
-    def test_sensitivity_positive(self):
-        assert SPOT_SENSITIVITY > 0
-
-    def test_threshold_between_0_and_1(self):
-        assert 0 < SPOT_THRESHOLD < 1
 
 
 class TestMarketplaceStats:

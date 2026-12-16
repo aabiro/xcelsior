@@ -53,7 +53,6 @@ ALIASES: tuple[tuple[str, str, str], ...] = (
     # Work and control loop.
     ("/agent/work/{host_id}", "GET", "/agent/v2/work/{host_id}"),
     ("/agent/telemetry", "POST", "/agent/v2/telemetry"),
-    ("/agent/preempt/{host_id}", "GET", "/agent/v2/preempt/{host_id}"),
     # Reports the worker makes about itself and its jobs.
     ("/agent/logs/{job_id}", "POST", "/agent/v2/logs/{job_id}"),
     ("/agent/benchmark", "POST", "/agent/v2/benchmark"),

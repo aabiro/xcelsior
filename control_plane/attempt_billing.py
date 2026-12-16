@@ -167,7 +167,7 @@ def sync_serverless_meter(conn, meter_id: str, *, ended: float | None = None) ->
                   SET started_at = %s, completed_at = COALESCE(%s, completed_at),
                       duration_sec = COALESCE(%s, duration_sec),
                       gpu_seconds = COALESCE(%s, gpu_seconds),
-                      base_rate_per_hour = %s, spot_discount = 0, total_cost_micros = %s
+                      base_rate_per_hour = %s, total_cost_micros = %s
                 WHERE meter_id = %s RETURNING *""",
             (
                 started,
@@ -212,11 +212,9 @@ def bound_billing_inputs(spec, spec_hash, attempt_hash, quote, host_id):
         if spec["service_tier_quote"].get("num_gpus") != count:
             raise ValueError("paid quote differs from admitted GPU count")
         validate_quote(spec["service_tier_quote"])
-    rate = quote.get("spot_rate_cad") if mode == "spot" else host.get("cost_per_hour")
+    rate = host.get("cost_per_hour")
     if rate is None or isinstance(rate, bool) or not math.isfinite(float(rate)) or float(rate) < 0:
         raise ValueError("billing quote has no explicit valid price")
-    if mode == "spot" and quote.get("spot_rate_cad") != spec.get("spot_rate_cad"):
-        raise ValueError("spot quote differs from admitted locked price")
     ceiling = spec.get("max_price_per_hour")
     if ceiling is not None and float(ceiling) > 0 and float(rate) > float(ceiling):
         raise ValueError("billing quote exceeds admitted price ceiling")
@@ -225,7 +223,6 @@ def bound_billing_inputs(spec, spec_hash, attempt_hash, quote, host_id):
         "owner": owner,
         "pricing_mode": mode,
         "num_gpus": count,
-        "spot_rate_cad": quote.get("spot_rate_cad"),
     }, dict(host)
 
 
@@ -241,7 +238,7 @@ def capture_billing_snapshot(payload: dict, owner_id: str | None, host: dict) ->
     if owner_id and payload.get("owner") and payload["owner"] != owner_id:
         raise ValueError("job owner does not match its authoritative owner")
     mode = resolve_job_pricing_mode(payload)
-    raw_rate = payload.get("spot_rate_cad") if mode == "spot" else host.get("cost_per_hour")
+    raw_rate = host.get("cost_per_hour")
     if raw_rate is None or isinstance(raw_rate, bool):
         raise ValueError("billable placement requires an explicit rate")
     rate = float(raw_rate)
@@ -270,14 +267,13 @@ def capture_billing_snapshot(payload: dict, owner_id: str | None, host: dict) ->
         effective = rate
     # The ceiling is the per-GPU rate the customer approved. Placement
     # compares one GPU's price to it, and the charge multiplies by the
-    # GPU count afterwards. Spot used to compare the whole job.
+    # GPU count afterwards.
     if ceiling is not None and float(ceiling) > 0 and effective > float(ceiling):
         raise ValueError("captured rate exceeds the approved ceiling")
     return {
         "owner": str(owner),
         "pricing_mode": mode,
         "num_gpus": count,
-        "spot_rate_cad": rate if mode == "spot" else None,
         "service_tier_quote": dict(rate_quote) if rate_quote else None,
         "host": {
             key: value
@@ -400,7 +396,6 @@ def sync_attempt_billing(
                 "started_at": attempt["started"],
                 "pricing_mode": quote["pricing_mode"],
                 "num_gpus": quote["num_gpus"],
-                "spot_rate_cad": quote["spot_rate_cad"],
                 "service_tier_quote": quote.get("service_tier_quote"),
             }
             meter = get_billing_engine().meter_job(job, frozen_host, conn=conn, active=True)
@@ -451,8 +446,7 @@ def pinned_period_rate(
     if terminal_attempt_id is not None:
         if (
             row["ended_at"] is None
-            or row["status"]
-            not in ("succeeded", "failed", "cancelled", "lost", "fenced", "preempted")
+            or row["status"] not in ("succeeded", "failed", "cancelled", "lost", "fenced")
             or not started <= row["ended_at"] <= row["checked_at"]
         ):
             raise ValueError("final billing requires confirmed native terminal evidence")

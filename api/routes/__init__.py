@@ -32,7 +32,6 @@ from routes.pod import router as pod_router
 from routes.providers import router as providers_router
 from routes.reputation import router as reputation_router
 from routes.sla import router as sla_router
-from routes.spot import router as spot_router
 from routes.ssh import router as ssh_router
 from routes.wise import router as wise_router
 from routes.payouts import router as payouts_router
@@ -76,7 +75,6 @@ ALL_ROUTERS = [
     providers_router,
     reputation_router,
     sla_router,
-    spot_router,
     ssh_router,
     wise_router,
     payouts_router,

@@ -267,13 +267,11 @@ MULTILINE_SQL_NOT_YET_AUDITED = frozenset(
         "billing/receipt_emails.py",
         "billing/run_receipts.py",
         "billing/rate_quote.py",
-        "billing/spot_pricing.py",
         "control_plane/agent_tokens.py",
         "control_plane/attempt_billing.py",
         "control_plane/event_stream.py",
         "control_plane/ops_alerts.py",
         "control_plane/scheduler/fairness.py",
-        "control_plane/scheduler/preemption.py",
         "workers/inference.py",
     }
 )

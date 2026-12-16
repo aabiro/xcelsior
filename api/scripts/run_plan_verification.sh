@@ -27,7 +27,6 @@ python -m pytest tests/test_billing_tick_integration.py tests/test_billing_perio
 echo "=== step 0b: supplemental closure tests (artifacts) ===" | tee "$SCRATCH/pytest-supplemental.log"
 python -m pytest \
   tests/test_ops_rows_closure.py \
-  tests/test_criu_preempt_resume.py \
   tests/test_token_billing_closure.py \
   tests/test_speculative_gate.py \
   tests/test_anchor_workloads.py \
@@ -37,7 +36,6 @@ python -m pytest \
   tests/test_criu_hosts.py \
   tests/test_serverless_chaos_billing.py \
   tests/test_serverless_extended_features.py \
-  tests/test_criu_preempt_resume.py \
   tests/test_platform_rows_8_12.py \
   tests/test_mcp_assistant_safety_eval.py \
   -q 2>&1 | tee -a "$SCRATCH/pytest-supplemental.log"

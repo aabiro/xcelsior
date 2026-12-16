@@ -1969,7 +1969,7 @@ SCOPE_DESCRIPTIONS: dict[str, str] = {
     # the scope name, as what the user is agreeing to.
     "billing:topup": ("Charge your saved card to top up your wallet, and change auto top-up"),
     "gpu:read": "See available GPUs and pricing",
-    "marketplace:read": "Search the marketplace and read live spot prices",
+    "marketplace:read": "Search the marketplace and read live GPU prices",
     "inference:read": "See your serverless endpoints and job status",
     "inference:write": "Create serverless endpoints and run inference jobs",
     "events:read": "Read your account's activity events",

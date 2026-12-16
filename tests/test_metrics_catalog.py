@@ -41,8 +41,6 @@ REQUIRED_CATALOG_METRICS = [
     "xcelsior_scheduler_placement_duration_seconds",
     "xcelsior_scheduler_placement_conflict_retries_total",
     "xcelsior_scheduler_allocation_constraint_violations_total",
-    "xcelsior_scheduler_preemption_plans_total",
-    "xcelsior_scheduler_preemption_outcomes_total",
     "xcelsior_scheduler_replica_heartbeat_timestamp_seconds",
     # Worker (§25.3, DA§9.1)
     "xcelsior_worker_command_latency_seconds",

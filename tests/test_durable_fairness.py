@@ -13,7 +13,6 @@ from control_plane.db import run_transaction
 from control_plane.leases import claim_lease
 from control_plane.scheduler.claim import claim_next_job, release_claim
 from control_plane.scheduler.fairness import TeamPolicy, publish_policy
-from control_plane.scheduler.preemption import create_plan
 from control_plane.scheduler.reservation import (
     CapacityConflict,
     TeamQuotaConflict,
@@ -376,47 +375,3 @@ def _run_attempt(reservation, host):
         )
 
     run_transaction(start)
-
-
-def test_a_replaced_attempt_is_not_counted_when_it_also_holds_slurm(fleet, policies):
-    """Same-team preemption credits the victim once, device row and Slurm row."""
-    owner = "slurm-repl-" + uuid.uuid4().hex
-    host = _mkhost(fleet, gpus=1)
-    victim = _mkjob(fleet, owner=owner, admission_fields=dict(preemptible=True, spot_rate_cad=0))
-    nominee = _mkjob(fleet, owner=owner)
-    policy(policies, owner, preemption_enabled=True, max_concurrent_jobs=1, max_allocated_gpus=1)
-    with _pool.connection() as conn:
-        conn.execute(
-            "UPDATE hosts SET last_observed_at=statement_timestamp(), payload=payload||%s "
-            "WHERE host_id=%s",
-            (
-                Jsonb(
-                    dict(
-                        gpu_model=" ".join([victim, nominee]),
-                        gpu_count=1,
-                        capabilities=dict(egress_isolation=True),
-                    )
-                ),
-                host,
-            ),
-        )
-        conn.execute("UPDATE jobs SET priority=10 WHERE job_id=%s", (nominee,))
-        conn.commit()
-    cluster = _open_cluster()
-    try:
-        active = reserve(claim([victim]), host)
-        _run_attempt(active, host)
-        _submission(victim, cluster, attempt_id=active.attempt_id, state="pending")
-        selected = claim([nominee])
-        plan_id = run_transaction(
-            lambda conn: create_plan(
-                conn,
-                job_id=selected.job_id,
-                claim_token=selected.claim_token,
-                host_id=host,
-                replica_id="fairness-test",
-            )
-        )
-        assert plan_id
-    finally:
-        _close_cluster(cluster, [victim, nominee])

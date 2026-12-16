@@ -112,7 +112,6 @@ PERKS: dict[str, tuple[str, ...]] = {
 FAULT_CLASSES = (
     "customer",
     "renter_cancelled",
-    "spot_interrupted",
     "host_dropped",
     "host_hardware",
     "host_environment",

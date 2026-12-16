@@ -24,7 +24,25 @@ _BUDGET_FIELDS = frozenset(
         "fractional_gpu",
     }
 )
-_COUNT_FIELDS = ("spot_gpu_slots", "gpu_count", "gpu_count_total", "num_gpus")
+_COUNT_FIELDS = ("gpu_count", "gpu_count_total", "num_gpus")
+
+#: The pricing modes a stored job row may carry (the jobs table CHECK).
+JOB_PRICING_MODES = ("on_demand", "reserved")
+#: The one pricing mode a launch may name; anything else is refused.
+LAUNCH_PRICING_MODES = ("on_demand",)
+#: What a launch that names any other pricing mode is told.
+PRICING_MODE_REFUSED = (
+    "Xcelsior rents GPUs on demand, and once a run starts, no host and no other "
+    "customer can take its GPU away. Launch with pricing_mode on_demand."
+)
+
+
+def require_job_pricing_mode(value: object, allowed: tuple[str, ...] = JOB_PRICING_MODES) -> str:
+    """The pricing mode a launch named, or ``ValueError`` with the refusal."""
+    mode = str(value or "on_demand").strip().lower()
+    if mode not in allowed:
+        raise ValueError(PRICING_MODE_REFUSED)
+    return mode
 
 
 def require_whole_gpu_count(value: object) -> None:

@@ -67,26 +67,25 @@ def test_unknown_province_falls_back_to_gst(code):
     assert isinstance(desc, str) and desc
 
 
-# ── Cost formula (mirror of billing.py L298-L299) ────────────────────
+# ── Cost formula ─────────────────────────────────────────────────────
 #
 #   duration_hr = (completed - started) / 3600
-#   cost = round(duration_hr * base_rate * (1 - spot_discount), 4)
+#   cost = round(duration_hr * rate, 4)
 #
 # The formula is pure. We re-implement it in-test to lock the contract.
 
 
-def _cost(duration_hr: float, rate: float, spot: float) -> float:
-    return round(duration_hr * rate * (1 - spot), 4)
+def _cost(duration_hr: float, rate: float) -> float:
+    return round(duration_hr * rate, 4)
 
 
 @given(
     hours=st.floats(min_value=0.0, max_value=1000.0, allow_nan=False, allow_infinity=False),
     rate=st.floats(min_value=0.0, max_value=100.0, allow_nan=False, allow_infinity=False),
-    spot=st.floats(min_value=0.0, max_value=1.0, allow_nan=False, allow_infinity=False),
 )
 @settings(deadline=None, max_examples=100)
-def test_cost_is_non_negative(hours, rate, spot):
-    assert _cost(hours, rate, spot) >= 0
+def test_cost_is_non_negative(hours, rate):
+    assert _cost(hours, rate) >= 0
 
 
 @given(
@@ -95,41 +94,24 @@ def test_cost_is_non_negative(hours, rate, spot):
 )
 @settings(deadline=None, max_examples=100)
 def test_cost_zero_when_any_zero_factor(hours, rate):
-    """Zero duration OR zero rate OR 100% spot discount ⇒ zero cost."""
-    assert _cost(0.0, rate, 0.0) == 0.0
-    assert _cost(hours, 0.0, 0.0) == 0.0
-    assert _cost(hours, rate, 1.0) == 0.0
+    """Zero duration or zero rate ⇒ zero cost."""
+    assert _cost(0.0, rate) == 0.0
+    assert _cost(hours, 0.0) == 0.0
 
 
 @given(
     h1=st.floats(min_value=0.0, max_value=500.0, allow_nan=False, allow_infinity=False),
     h2=st.floats(min_value=0.0, max_value=500.0, allow_nan=False, allow_infinity=False),
     rate=st.floats(min_value=0.01, max_value=100.0, allow_nan=False, allow_infinity=False),
-    spot=st.floats(min_value=0.0, max_value=0.9, allow_nan=False, allow_infinity=False),
 )
 @settings(deadline=None, max_examples=100)
-def test_cost_monotonic_in_duration(h1, h2, rate, spot):
+def test_cost_monotonic_in_duration(h1, h2, rate):
     """Longer runs must cost at least as much as shorter ones."""
     lo, hi = sorted([h1, h2])
-    c_lo = _cost(lo, rate, spot)
-    c_hi = _cost(hi, rate, spot)
+    c_lo = _cost(lo, rate)
+    c_hi = _cost(hi, rate)
     # round() has a 1e-4 step — allow tolerance at that scale.
     assert c_hi >= c_lo - 1e-4
-
-
-@given(
-    hours=st.floats(min_value=0.0, max_value=1000.0, allow_nan=False, allow_infinity=False),
-    rate=st.floats(min_value=0.0, max_value=100.0, allow_nan=False, allow_infinity=False),
-    s1=st.floats(min_value=0.0, max_value=1.0, allow_nan=False, allow_infinity=False),
-    s2=st.floats(min_value=0.0, max_value=1.0, allow_nan=False, allow_infinity=False),
-)
-@settings(deadline=None, max_examples=100)
-def test_cost_antimonotonic_in_spot_discount(hours, rate, s1, s2):
-    """Larger spot discount must yield no more cost than smaller discount."""
-    lo, hi = sorted([s1, s2])  # lo < hi → hi has bigger discount → smaller cost
-    c_lo_discount = _cost(hours, rate, lo)
-    c_hi_discount = _cost(hours, rate, hi)
-    assert c_hi_discount <= c_lo_discount + 1e-4
 
 
 # ── Invoice total reconstruction ─────────────────────────────────────
@@ -179,35 +161,3 @@ def test_invoice_total_is_monotonic_in_tax_rate(subtotal, tax_rate):
 def test_gst_small_supplier_threshold_matches_cra_rule():
     """Excise Tax Act threshold is $30,000 CAD over 4 consecutive quarters."""
     assert billing.GST_SMALL_SUPPLIER_THRESHOLD_CAD == 30_000.00
-
-
-# ── Spot vs on-demand rate contract (Phase 4) ────────────────────────
-
-
-def test_spot_locked_rate_below_on_demand_for_same_host():
-    from billing import resolve_compute_rate_cad
-
-    host = {"cost_per_hour": 0.55, "gpu_model": "RTX 4090"}
-    spot_rate, spot_mode = resolve_compute_rate_cad(
-        {"pricing_mode": "spot", "spot_rate_cad": 0.22, "num_gpus": 1},
-        host,
-    )
-    od_rate, od_mode = resolve_compute_rate_cad({"pricing_mode": "on_demand"}, host)
-    assert spot_mode == "spot"
-    assert od_mode == "on_demand"
-    assert spot_rate < od_rate
-
-
-@given(
-    host_rate=st.floats(min_value=0.10, max_value=5.0, allow_nan=False, allow_infinity=False),
-    spot_rate=st.floats(min_value=0.01, max_value=2.0, allow_nan=False, allow_infinity=False),
-)
-@settings(deadline=None, max_examples=50)
-def test_spot_meter_cost_lte_on_demand_when_spot_rate_lower(host_rate, spot_rate):
-    """When locked spot < host on-demand, billed spot cost must be lower."""
-    if spot_rate >= host_rate:
-        return
-    hours = 0.5
-    spot_cost = round(hours * spot_rate, 4)
-    od_cost = round(hours * host_rate, 4)
-    assert spot_cost <= od_cost

@@ -50,7 +50,7 @@ _OBSERVED_LIVE_STATES = ("preparing", "running", "paused")
 # An attempt in any of these is done; its device allocations should have
 # been released at settlement. A still-active allocation here is a leak.
 _TERMINAL_ATTEMPT_STATUSES = (
-    "succeeded", "failed", "cancelled", "preempted", "lost", "fenced",
+    "succeeded", "failed", "cancelled", "lost", "fenced",
 )
 
 # Stale-fence stop command lives long enough to survive a worker restart

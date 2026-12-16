@@ -23,14 +23,13 @@ from money import CURRENCY, micros_to_cad
 
 log = logging.getLogger("xcelsior.pricing_reference")
 
-PRICING_MODES = ("on_demand", "spot")
+PRICING_MODES = ("on_demand",)
 
 _VRAM_RE = re.compile(r"\b(\d{1,3})\s*GB\b", re.IGNORECASE)
 _FORM_FACTOR_RE = re.compile(r"\b(SXM\d?|PCIe|OAM)\b", re.IGNORECASE)
 
 _MODE_FIELDS = {
     "on_demand": "base_rate_cad",
-    "spot": "spot_cad",
 }
 
 
@@ -153,7 +152,6 @@ def estimate_job_cost(
         "vram_gb": quote["vram_gb"],
         "form_factor": quote["form_factor"],
         "pricing_mode": pricing_mode,
-        "spot": pricing_mode == "spot",
         "num_gpus": num_gpus,
         "duration_hours": duration_hours,
         "stripe_price_id": quote["stripe_price_id"],
@@ -228,7 +226,6 @@ def build_reference_list(pricing: dict[str, dict[str, Any]] | None = None) -> li
                 "gpu_model": model,
                 "vram_gb": rates.get("vram_gb"),
                 "on_demand_cad": rates.get("base_rate_cad"),
-                "spot_cad": rates.get("spot_cad"),
             }
         )
     return out

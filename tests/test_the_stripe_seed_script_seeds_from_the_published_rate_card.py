@@ -85,7 +85,6 @@ def _row(variant: dict, tier: str, mode: str, price_id: str, product: str, cents
 # Amounts no multiplier would produce, so a pass proves they come from the card.
 STANDARD = {
     _key(FOUR_090, "standard", "on_demand"): "49.5",
-    _key(FOUR_090, "standard", "spot"): "19.8",
     _key(A100, "standard", "on_demand"): "185",
 }
 
@@ -115,7 +114,7 @@ def _catalog() -> dict:
             ),
             "product_id": product,
             **spec,
-            "prices": [entry(row) for row in mine if row["mode"] != "reserved_1mo"],
+            "prices": [entry(row) for row in mine if row["mode"] == "on_demand"],
         }
 
     return {
@@ -206,7 +205,7 @@ def test_a_dry_run_plans_the_published_standard_prices_without_stripe(
     monkeypatch.setitem(sys.modules, "stripe", _NoStripe("stripe"))
 
     assert seed.main(["--dry-run", "--catalog", str(catalog_path)]) == 0
-    assert "2 GPU variants, 3 published Prices" in capsys.readouterr().out
+    assert "2 GPU variants, 2 published Prices" in capsys.readouterr().out
     assert catalog_path.read_bytes() == published
     assert sorted(p.name for p in tmp_path.iterdir()) == ["stripe_catalog.json"]
 
@@ -225,7 +224,8 @@ def test_a_dry_run_plans_the_published_standard_prices_without_stripe(
     }
     assert standard == {key: float(cents) / 100 for key, cents in STANDARD.items()}
     four_090 = _variant(plan, FOUR_090)
-    assert not [e for e in four_090["prices"] if e["mode"] == "reserved_1mo"]
+    # Neither a spot nor a Reserved row in the card is seeded: Xcelsior sells neither.
+    assert [e["mode"] for e in four_090["prices"]] == ["on_demand"]
     assert plan["service_tier_catalog"] == _catalog()["service_tier_catalog"]
     meters = {plan[key]["event_name"] for key in ("gpu_meter", "meter_serverless")}
     meters.add(plan["meter_volume_storage"]["event_name"])
@@ -286,7 +286,7 @@ def test_an_apply_seeds_meters_and_published_prices_and_keeps_the_rate_snapshot(
         by_tier.setdefault(entry["tier"], set()).add(entry["price_id"])
     assert set(by_tier) == {"standard"}
     assert all(pid.startswith("price_fake_") for pid in by_tier["standard"])
-    assert len(by_tier["standard"]) == 2
+    assert len(by_tier["standard"]) == 1
 
     counts = (len(fake.products), len(fake.prices), len(fake.meters))
     assert seed.main([*base, "--manifest-out", str(out)]) == 0

@@ -243,7 +243,7 @@ class TestDeployMaintenance:
 
         drain = client.post(f"/host/{host_id}/drain")
         assert drain.status_code == 200
-        assert drain.json().get("preempted", []) == []
+        assert drain.json()["host"]["status"] == "draining"
 
         summary = client.get(f"/host/{host_id}/maintenance")
         data = summary.json()

@@ -98,7 +98,7 @@ def _hash(script: str) -> str:
 
 
 @pytest.mark.parametrize(
-    "relative", ["control_plane/scheduler/config.py", "uv.lock", "spot/pricing.py"]
+    "relative", ["control_plane/scheduler/config.py", "uv.lock", "serverless/pricing.py"]
 )
 def test_runtime_module_and_lock_changes_require_a_new_image(tmp_path, relative):
     target = tmp_path / relative

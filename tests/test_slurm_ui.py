@@ -2,9 +2,8 @@
 
 Covers:
 - Slurm API endpoints (submit, status, cancel, profiles)
-- Spot bid submission endpoint
 - SLA hosts-summary endpoint
-- Dashboard HTML structure (Slurm tab, responsive CSS, spot bid form, SLA display)
+- Dashboard HTML structure (Slurm tab, responsive CSS, SLA display)
 """
 
 import json
@@ -35,7 +34,6 @@ scheduler.BILLING_FILE = os.path.join(_tmpdir, "billing.json")
 scheduler.MARKETPLACE_FILE = os.path.join(_tmpdir, "marketplace.json")
 scheduler.AUTOSCALE_POOL_FILE = os.path.join(_tmpdir, "autoscale_pool.json")
 scheduler.LOG_FILE = os.path.join(_tmpdir, "xcelsior.log")
-scheduler.SPOT_PRICES_FILE = os.path.join(_tmpdir, "spot_prices.json")
 scheduler.COMPUTE_SCORES_FILE = os.path.join(_tmpdir, "compute_scores.json")
 
 # Reconfigure logger to temp dir
@@ -238,91 +236,6 @@ class TestSlurmCancel:
 
 
 # ══════════════════════════════════════════════════════════════════════
-# Spot Bid Tests
-# ══════════════════════════════════════════════════════════════════════
-
-
-class TestSpotInstance:
-    """Tests for spot instance launch via POST /instance.
-
-    Spot is retired for customers (``XCELSIOR_SPOT_ENABLED`` defaults off). The
-    spot path stays in the code until it is deleted, so these tests turn the
-    switch on to keep exercising it.
-    """
-
-    @pytest.fixture(autouse=True)
-    def _spot_switch_on(self, monkeypatch):
-        monkeypatch.setenv("XCELSIOR_SPOT_ENABLED", "true")
-
-    def setup_method(self):
-        _seed_wallet()
-
-    def test_submit_spot_instance(self):
-        """Submit a spot instance via unified launch API.
-
-        Spot admission locks a catalog price for one GPU model, so the model is
-        part of the request; without one there is no price to lock.
-        """
-        _register_host("spot-host-1", gpu_model="RTX 4090", vram_gb=24)
-        launch = {
-            "name": "spot-inference",
-            "vram_needed_gb": 16.0,
-            "pricing_mode": "spot",
-            "priority": 5,
-        }
-        r = client.post("/instance", json={**launch, "gpu_model": "RTX 4090"})
-        assert r.status_code == 200, r.text
-        d = r.json()
-        assert d.get("ok") is True
-        assert "instance" in d
-        assert d["instance"]["name"] == "spot-inference"
-
-        # Every launch quotes a Stripe-priced GPU, spot included.
-        unpriced = client.post("/instance", json=launch)
-        assert unpriced.status_code == 422
-        assert "Select a GPU model" in unpriced.text
-
-    def test_spot_instance_missing_name(self):
-        """Name is required."""
-        r = client.post(
-            "/instance",
-            json={
-                "name": "",
-                "vram_needed_gb": 8.0,
-                "pricing_mode": "spot",
-            },
-        )
-        assert r.status_code == 422
-
-    def test_a_spot_instance_cannot_rent_the_whole_machine(self):
-        r = client.post(
-            "/instance",
-            json={
-                "name": "spot-whole-machine",
-                "vram_needed_gb": 8.0,
-                "pricing_mode": "spot",
-                "whole_machine": True,
-                "gpu_model": "RTX 4090",
-            },
-        )
-        assert r.status_code == 400
-
-    def test_spot_prices_endpoint(self):
-        """GET /spot-prices should return prices dict."""
-        r = client.get("/spot-prices")
-        assert r.status_code == 200
-        d = r.json()
-        assert "prices" in d
-
-    def test_spot_price_update(self):
-        """POST /spot-prices/update should recalculate."""
-        r = client.post("/spot-prices/update")
-        assert r.status_code == 200
-        d = r.json()
-        assert d.get("ok") is True
-
-
-# ══════════════════════════════════════════════════════════════════════
 # SLA Hosts Summary Tests
 # ══════════════════════════════════════════════════════════════════════
 
@@ -422,9 +335,10 @@ class TestDashboardHTML:
     def test_slurm_tab_in_switcher(self):
         assert "'tab-slurm'" in self.html
 
-    def test_spot_bid_form_removed(self):
+    def test_the_dashboard_offers_no_spot(self):
         assert 'id="spot-bid-name"' not in self.html
         assert "submitSpotBid" not in self.html
+        assert "spot" not in self.html.lower()
 
     def test_sla_credit_calculator(self):
         assert "SLA Credit Calculator" in self.html

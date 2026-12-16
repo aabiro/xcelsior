@@ -148,7 +148,7 @@ def _mk_job(
         fixture_submitted_at = time.time()
         conn.execute(
             """INSERT INTO jobs (job_id, status, priority, submitted_at, payload, phase, desired_state, effective_priority, queued_at)
-               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, CASE WHEN %s IN ('queued','preempted') THEN to_timestamp(%s) ELSE NULL END)""",
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, CASE WHEN %s = 'queued' THEN to_timestamp(%s) ELSE NULL END)""",
             (
                 job_id,
                 status,

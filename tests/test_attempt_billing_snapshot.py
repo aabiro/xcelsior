@@ -11,17 +11,15 @@ def test_billable_reservation_refuses_invalid_or_missing_rates(rate):
         capture_billing_snapshot({"owner": "owner"}, "owner", {"cost_per_hour": rate})
 
 
-def test_zero_rate_and_locked_spot_gpu_count_remain_explicit():
+def test_zero_rate_and_locked_gpu_count_remain_explicit():
     zero = capture_billing_snapshot(
         {"owner": "owner"}, "owner", {"host_id": "host", "cost_per_hour": 0}
     )
     assert zero["host"]["cost_per_hour"] == 0
-    spot = capture_billing_snapshot(
-        {"owner": "owner", "pricing_mode": "spot", "spot_rate_cad": 0.25, "num_gpus": 2},
-        "owner",
-        {"cost_per_hour": 10},
+    multi = capture_billing_snapshot(
+        {"owner": "owner", "num_gpus": 2}, "owner", {"cost_per_hour": 10}
     )
-    assert spot["spot_rate_cad"] == 0.25 and spot["num_gpus"] == 2
+    assert multi["num_gpus"] == 2
 
 
 def test_snapshot_rejects_owner_mismatch_and_price_above_approval():

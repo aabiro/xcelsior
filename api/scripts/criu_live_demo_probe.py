@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run live CRIUgpu preempt→resume demo; write criu-live-demo.json."""
+"""Run live CRIUgpu checkpoint→restore demo; write criu-live-demo.json."""
 
 from __future__ import annotations
 
@@ -55,7 +55,7 @@ def main() -> int:
                 out["demo_stdout"] = (proc.stdout or "")[-2000:]
                 out["demo_stderr"] = (proc.stderr or "")[-2000:]
                 out["reason"] = (
-                    "live CRIU preempt→resume demonstrated (same-host + simulated migrate)"
+                    "live CRIU checkpoint→restore demonstrated (same-host + simulated migrate)"
                     if demo.get("ok") and demo.get("output_unchanged")
                     else "criu demo finished without output_unchanged"
                 )

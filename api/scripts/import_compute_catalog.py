@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Import the published GPU rates from a verified Stripe Price snapshot.
 
-Each GPU model has one published rate per pricing mode. This script installs
+Each GPU model has one published on-demand rate. This script installs
 those exact Stripe amounts into ``stripe_compute_prices`` and ``gpu_pricing``
 of a migrated database (``--import-dsn-env``), or publishes a verified
 snapshot into the versioned deployment manifest (``--update-manifest-from``).
@@ -20,17 +20,18 @@ from pathlib import Path
 _HERE = Path(__file__).resolve().parent
 ROOT = _HERE.parent.parent if _HERE.parent.name == "api" else _HERE.parent
 sys.path[:0] = [str(ROOT / "billing"), str(ROOT / "core"), str(ROOT)]
+from pricing_reference import PRICING_MODES  # noqa: E402
 from rate_quote import RATE_TIER, stripe_amount_micros  # noqa: E402
 
 _VARIANT_KEYS = ("gpu_model", "vram_gb", "form_factor", "high_frequency")
 
 
 def published_rows(catalog: dict) -> list[dict]:
-    """The snapshot rows that are a GPU's published rate: one tier, no reserved term."""
+    """The snapshot rows that are a GPU's published rate: one tier, a mode Xcelsior sells."""
     return [
         row
         for row in catalog["prices"]
-        if row["tier"] == RATE_TIER and not str(row["mode"]).startswith("reserved")
+        if row["tier"] == RATE_TIER and row["mode"] in PRICING_MODES
     ]
 
 

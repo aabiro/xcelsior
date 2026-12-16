@@ -151,7 +151,6 @@ def main() -> int:
         "BILLING",
         "MARKETPLACE",
         "AUTOSCALE",
-        "SPOT_PRICES",
         "COMPUTE_SCORES",
     ):
         env[f"XCELSIOR_{name}_FILE"] = str(state / f"{name.lower()}.json")

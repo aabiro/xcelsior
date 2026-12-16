@@ -18,9 +18,6 @@ from money import CURRENCY, CURRENCY_LOWER, micros_to_cad
 POLICY_VERSION = "rate-quote-v1"
 #: The one catalog row a launch is priced from, per GPU variant and mode.
 RATE_TIER = "standard"
-# Preemptible spot capacity queues and ranks below every purchased launch, so
-# an on-demand job can preempt it.
-SPOT_PRIORITY = 0
 
 
 class RateUnavailable(ValueError):

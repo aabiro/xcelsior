@@ -29,7 +29,7 @@ const EVERY_HOURS = Math.max(1, Number(process.env.SYNTHETIC_LAUNCH_EVERY_HOURS 
 const LIMIT_MINUTES = 10;
 const SSH_HOST = process.env.SYNTHETIC_SSH_HOST || "connect.xcelsior.ca";
 const TEMPLATE = (process.env.SYNTHETIC_LAUNCH_TEMPLATE || "ubuntu").trim();
-const ENDED = new Set(["terminated", "completed", "failed", "cancelled", "preempted"]);
+const ENDED = new Set(["terminated", "completed", "failed", "cancelled"]);
 
 type Instance = {
   job_id: string;

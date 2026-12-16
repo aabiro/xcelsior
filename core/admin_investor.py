@@ -64,7 +64,7 @@ ADOPTION_HISTORY_NOTE = (
     "those records existed are unknown, not zero."
 )
 
-_PRODUCTS = ("on_demand", "spot", "reserved", "serverless", "storage")
+_PRODUCTS = ("on_demand", "reserved", "serverless", "storage")
 
 
 def window_bounds(days: int, now: float | None = None) -> dict[str, float | int]:
@@ -289,7 +289,6 @@ def charged_usage(real_keys: list[str], since: float, until: float) -> dict[str,
                       CASE
                         WHEN j.spec->>'job_type' = 'serverless_worker' THEN 'serverless'
                         WHEN COALESCE(m.pricing_mode, 'on_demand') LIKE 'reserved%%' THEN 'reserved'
-                        WHEN COALESCE(m.pricing_mode, 'on_demand') = 'spot' THEN 'spot'
                         ELSE 'on_demand'
                       END AS product
                  FROM usage_meters m
@@ -323,7 +322,6 @@ def charged_usage(real_keys: list[str], since: float, until: float) -> dict[str,
                         WHEN b.resource_type LIKE 'serverless%%' THEN 'serverless'
                         WHEN b.resource_type IN ('volume', 'storage') THEN 'storage'
                         WHEN COALESCE(b.pricing_mode, 'on_demand') LIKE 'reserved%%' THEN 'reserved'
-                        WHEN COALESCE(b.pricing_mode, 'on_demand') = 'spot' THEN 'spot'
                         ELSE 'on_demand'
                       END AS product
                  FROM billing_cycles b
@@ -641,7 +639,6 @@ def segments(
                           CASE
                             WHEN j.spec->>'job_type' = 'serverless_worker' THEN 'serverless'
                             WHEN COALESCE(m.pricing_mode, 'on_demand') LIKE 'reserved%%' THEN 'reserved'
-                            WHEN COALESCE(m.pricing_mode, 'on_demand') = 'spot' THEN 'spot'
                             ELSE 'on_demand'
                           END AS product
                      FROM usage_meters m
@@ -655,7 +652,6 @@ def segments(
                             WHEN b.resource_type LIKE 'serverless%%' THEN 'serverless'
                             WHEN b.resource_type IN ('volume', 'storage') THEN 'storage'
                             WHEN COALESCE(b.pricing_mode, 'on_demand') LIKE 'reserved%%' THEN 'reserved'
-                            WHEN COALESCE(b.pricing_mode, 'on_demand') = 'spot' THEN 'spot'
                             ELSE 'on_demand'
                           END
                      FROM billing_cycles b
@@ -829,7 +825,7 @@ def marketplace_settlement(real_keys: list[str], since: float, until: float) -> 
         "definition": (
             "Platform fee on settled marketplace jobs for real customers, plus "
             "settlements whose job has no owner. Not charged usage, and not the "
-            "sum of on-demand, spot, reserved, serverless, and storage."
+            "sum of on-demand, reserved, serverless, and storage."
         ),
         "gross_cad": micros_to_cad(gross),
         "provider_payout_cad": micros_to_cad(payout),
@@ -1002,30 +998,6 @@ def weekly_from_daily(daily: list[dict[str, Any]]) -> list[dict[str, Any]]:
         }
         for week, slot in sorted(weeks.items())
     ]
-
-
-def spot_share(by_product: list[dict[str, Any]]) -> dict[str, Any]:
-    """Spot's share of charged usage. No usage is empty, not 0%."""
-    definition = "Spot charged usage divided by all charged usage in this window."
-    spot = 0
-    total = 0
-    for row in by_product:
-        micros = int(row.get("micros") or 0)
-        total += micros
-        if row.get("product") == "spot":
-            spot += micros
-    if total <= 0:
-        return {
-            "status": "empty",
-            "definition": definition,
-            "note": "No charged usage in this window.",
-        }
-    return {
-        "status": "ok",
-        "definition": definition,
-        "pct": round(spot / total * 100, 1),
-        "note": "",
-    }
 
 
 def wallet_balances() -> dict[str, float]:

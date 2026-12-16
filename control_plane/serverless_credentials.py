@@ -103,7 +103,7 @@ def prune_callback_credentials(conn, *, limit: int = 500) -> int:
             SELECT c.attempt_id FROM serverless_attempt_credentials c
             JOIN job_attempts a ON a.attempt_id=c.attempt_id
             WHERE c.expires_at<clock_timestamp()-interval '1 day'
-              AND a.status IN ('succeeded','failed','cancelled','lost','fenced','preempted')
+              AND a.status IN ('succeeded','failed','cancelled','lost','fenced')
             ORDER BY c.expires_at LIMIT %s FOR UPDATE OF c SKIP LOCKED
         )""",
         (limit,),

@@ -3,10 +3,7 @@
 #
 # Per REPORT_FEATURE_FINAL.md + REPORT_XCELSIOR_TECHNICAL_FINAL.md:
 # - Provider-set ask prices with platform floor pricing
-# - Spot pricing via supply/demand curve (e^(k * surge))
-# - Reserved instance commitments (1/3/6/12 month terms)
 # - Anti-double-sell via gpu_allocations table
-# - Spot price history recording for transparency
 
 import logging
 import math
@@ -19,10 +16,6 @@ from typing import Any, Optional, cast
 log = logging.getLogger("xcelsior.marketplace")
 
 # ── Configuration ─────────────────────────────────────────────────────
-
-SPOT_SENSITIVITY = float(os.environ.get("XCELSIOR_SPOT_K", "0.5"))
-SPOT_THRESHOLD = float(os.environ.get("XCELSIOR_SPOT_THRESHOLD", "0.8"))
-SPOT_UPDATE_INTERVAL = int(os.environ.get("XCELSIOR_SPOT_INTERVAL_SEC", "600"))  # 10 min
 
 #: An offer counts only while its host is live (status ``active``) and admitted.
 #: Applied whenever offers are read, so a stale row (a test host, a host that
@@ -38,7 +31,7 @@ from money import CURRENCY, micros_to_cad
 
 
 class MarketplaceEngine:
-    """GPU marketplace with offers, allocations and spot pricing."""
+    """GPU marketplace with offers and allocations."""
 
     @contextmanager
     def _conn(self):
@@ -67,9 +60,6 @@ class MarketplaceEngine:
         gpu_count_total: int = 1,
         region: str = "",
         province: str = "",
-        spot_multiplier: float = 0.6,
-        spot_enabled: bool = True,
-        spot_min_cents: int = 0,
     ) -> dict:
         """Create or update a GPU offer from a provider."""
         require_whole_gpu_count(gpu_count_total)
@@ -90,7 +80,6 @@ class MarketplaceEngine:
                     """UPDATE gpu_offers SET
                         ask_cents_per_hour = %s, gpu_count_total = %s,
                         gpu_count_available = %s, vram_gb = %s,
-                        spot_multiplier = %s, spot_enabled = %s, spot_min_cents = %s,
                         region = %s, province = %s,
                         available = true, updated_at = %s
                        WHERE offer_id = %s""",
@@ -99,9 +88,6 @@ class MarketplaceEngine:
                         gpu_count_total,
                         gpu_count_total,
                         vram_gb,
-                        spot_multiplier,
-                        spot_enabled,
-                        spot_min_cents,
                         region,
                         province,
                         now,
@@ -113,10 +99,9 @@ class MarketplaceEngine:
                 conn.execute(
                     """INSERT INTO gpu_offers
                        (offer_id, provider_id, host_id, gpu_model, gpu_count_total,
-                        gpu_count_available, vram_gb, ask_cents_per_hour, spot_multiplier,
-                        spot_enabled, spot_min_cents,
+                        gpu_count_available, vram_gb, ask_cents_per_hour,
                         currency, region, province, available, created_at, updated_at)
-                       VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                       VALUES (%s, %s, %s, %s, %s, %s, %s, %s,
                                %s, %s, %s, true, %s, %s)""",
                     (
                         offer_id,
@@ -127,9 +112,6 @@ class MarketplaceEngine:
                         gpu_count_total,
                         vram_gb,
                         ask_cents_per_hour,
-                        spot_multiplier,
-                        spot_enabled,
-                        spot_min_cents,
                         CURRENCY,
                         region,
                         province,
@@ -158,16 +140,12 @@ class MarketplaceEngine:
         min_vram_gb: float = 0,
         max_price_cents: int = 0,
         region: str = "",
-        spot_available: bool = False,
         sort_by: str = "price",  # price, vram
         limit: int = 50,
     ) -> list[dict]:
         """Search available GPU offers with filters."""
         conditions = ["available = true", LIVE_OFFER_HOST_SQL]
         params = []
-
-        if spot_available:
-            conditions.append("spot_enabled = true")
 
         if gpu_model:
             conditions.append("gpu_model ILIKE %s")
@@ -278,21 +256,6 @@ class MarketplaceEngine:
 
             allocation_id = f"alloc-{uuid.uuid4().hex[:12]}"
             price_cents = offer["ask_cents_per_hour"]
-
-            # Apply spot pricing: discount by spot_multiplier, floored at the
-            # provider's spot_min_cents. Reject spot if the offer disabled it.
-            if allocation_type == "spot":
-                if not offer.get("spot_enabled", True):
-                    return None
-                from spot_pricing import compute_live_spot_quote
-
-                quote = compute_live_spot_quote(offer["gpu_model"])
-                discounted = int(price_cents * offer.get("spot_multiplier", 0.6))
-                price_cents = max(
-                    int(offer.get("spot_min_cents", 0) or 0),
-                    discounted,
-                    quote.spot_cents,
-                )
 
             # `owner_id` comes from the job, in the same statement that writes
             # the row. Two reasons it is a subquery rather than a prior SELECT:
@@ -416,50 +379,6 @@ class MarketplaceEngine:
             (alloc["gpu_count"], now, alloc["offer_id"]),
         )
 
-    # ── Spot Pricing Engine ───────────────────────────────────────────
-
-    def compute_spot_price(
-        self,
-        base_price_cents: int,
-        demand: int,
-        supply: int,
-        k: float = SPOT_SENSITIVITY,
-        threshold: float = SPOT_THRESHOLD,
-    ) -> int:
-        """Compute spot price in cents — delegates to unified spot_pricing."""
-        del k, threshold
-        from spot_pricing import compute_spot_price_cents
-
-        return compute_spot_price_cents(base_price_cents, demand, supply)
-
-    def update_spot_prices(self) -> dict:
-        """Recalculate spot prices via unified service. Returns {gpu_model: cents}."""
-        from spot_pricing import update_all_spot_prices
-
-        rates = update_all_spot_prices()
-        return {gpu: max(1, int(round(rate * 100))) for gpu, rate in rates.items()}
-
-    def get_spot_price_history(
-        self,
-        gpu_model: str,
-        hours: int = 24,
-        limit: int = 200,
-    ) -> list[dict]:
-        from spot_pricing import get_spot_price_history
-
-        return get_spot_price_history(gpu_model, hours=hours, limit=limit)
-
-    def get_current_spot_prices(self) -> dict:
-        from spot_pricing import get_current_spot_prices
-
-        rates = get_current_spot_prices()
-        return {gpu: max(1, int(round(rate * 100))) for gpu, rate in rates.items()}
-
-    def get_current_spot_prices_list(self) -> list[dict]:
-        from spot_pricing import get_current_spot_prices_list
-
-        return get_current_spot_prices_list()
-
     def get_effective_rate(self, customer_id: str, gpu_model: str) -> tuple[int, str]:
         """Get the best rate for a customer.
 
@@ -478,12 +397,6 @@ class MarketplaceEngine:
             ).fetchone()
 
         base_cents = int(offer["min_price"]) if offer and offer["min_price"] else 20
-
-        # Check spot price
-        spot_prices = self.get_current_spot_prices()
-        spot = spot_prices.get(gpu_model)
-        if spot and spot < base_cents:
-            return (spot, "spot")
 
         return (base_cents, "on_demand")
 

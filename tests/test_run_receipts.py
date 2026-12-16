@@ -42,9 +42,10 @@ def test_a_quoted_run_is_rated_from_its_quote_and_a_legacy_run_from_its_meter():
         1_234_567,
         "exact",
     )
-    assert run_receipts._rate_micros(
-        {"pricing_snapshot": None, "base_rate_per_hour": 0.5, "spot_discount": 0.2}
-    ) == (400_000, "legacy_4dp")
+    assert run_receipts._rate_micros({"pricing_snapshot": None, "base_rate_per_hour": 0.5}) == (
+        500_000,
+        "legacy_4dp",
+    )
     assert run_receipts._rate_micros({"base_rate_per_hour": None}) == (None, "legacy_4dp")
 
 

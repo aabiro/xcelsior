@@ -79,7 +79,6 @@ def test_track_a_emitted_names_are_registered_not_renamed():
         "job.v1.legacy_status_changed",
         "job.v1.queue_blocked",
         "host.v1.status_changed",
-        "pricing.v1.spot_prices_updated",
         "job.v1.placement_reserved",
     ):
         assert emitted in registered, f"Track A emits {emitted} but it is not registered"

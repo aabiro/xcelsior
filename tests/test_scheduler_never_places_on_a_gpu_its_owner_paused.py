@@ -1,9 +1,9 @@
 """A GPU its owner paused from the pod rack takes no new work; its running job finishes.
 
 ``gpu_rent_pauses`` (migration 182) is written from the owner's rack
-(``PUT /api/profiles/me/gpus/{id}/pause``). The fleet snapshot, the
-reservation (re-read under the device lock) and preemption all honour it, the
-way they honour a GPU draining for its host's own work.
+(``PUT /api/profiles/me/gpus/{id}/pause``). The fleet snapshot and the
+reservation (re-read under the device lock) both honour it, the way they honour
+a GPU draining for its host's own work.
 """
 
 from __future__ import annotations

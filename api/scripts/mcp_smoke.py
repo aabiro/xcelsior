@@ -85,7 +85,7 @@ def main() -> int:
     estimate = requests.post(
         f"{BASE}/api/pricing/estimate",
         headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
-        json={"gpu_model": "RTX 4090", "duration_hours": 1, "spot": False},
+        json={"gpu_model": "RTX 4090", "duration_hours": 1},
         timeout=30,
     )
     results["estimate_cost"] = estimate.status_code

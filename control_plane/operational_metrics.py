@@ -106,7 +106,7 @@ billing_state AS (
             SELECT count(*)::bigint
             FROM job_attempts a
             LEFT JOIN usage_meters m ON m.attempt_id = a.attempt_id::text
-            WHERE a.status IN ('succeeded', 'failed', 'preempted')
+            WHERE a.status IN ('succeeded', 'failed')
               AND a.started_at IS NOT NULL
               AND a.ended_at IS NOT NULL
               AND m.meter_id IS NULL
@@ -126,7 +126,7 @@ billing_state AS (
             WHERE m.completed_at IS NULL
               AND a.status IN (
                   'succeeded', 'failed', 'cancelled',
-                  'preempted', 'lost', 'fenced'
+                  'lost', 'fenced'
               )
         ) AS billing_open_terminal_meters
 ),

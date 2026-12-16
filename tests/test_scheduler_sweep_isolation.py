@@ -1,6 +1,6 @@
 """One bad row in a maintenance sweep must not stop scheduling.
 
-The tick runs its lease/preemption/eviction sweeps before placement. Before
+The tick runs its lease and host-eviction sweeps before placement. Before
 the fix a sweep exception propagated out of ``tick()`` (no placement at all),
 and inside the lease sweep one failing row rolled back every other row in its
 batch — on every tick, because the batch order is deterministic.

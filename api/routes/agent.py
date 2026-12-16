@@ -537,38 +537,6 @@ def api_agent_work(host_id: str, request: Request):
         require_legacy_route_enabled()
 
 
-@router.get("/agent/preempt/{host_id}", tags=["Agent"])
-def api_agent_preempt(host_id: str, request: Request):
-    """Permanent tombstone for the removed process-memory preemption queue."""
-    _require_agent_auth(request, host_id=host_id)
-    raise HTTPException(
-        410,
-        {
-            "error": {
-                "code": "v2_protocol_required",
-                "message": "Use durable fenced worker commands",
-            }
-        },
-    )
-
-
-@router.post("/agent/preempt/{host_id}/{job_id}", tags=["Agent"])
-def api_schedule_preemption(host_id: str, job_id: str, request: Request):
-    """Permanent tombstone for the removed process-memory preemption queue."""
-    user = _require_user_grant(request, allow_api_key=True)
-    if not user.get("is_admin"):
-        raise HTTPException(403, "Admin role required")
-    raise HTTPException(
-        410,
-        {
-            "error": {
-                "code": "v2_protocol_required",
-                "message": "Use durable fenced worker commands",
-            }
-        },
-    )
-
-
 # ── Agent command queue (admin control plane → worker) ────────────────
 # Admins enqueue commands via /admin/* endpoints; worker agents drain
 # them via this endpoint in their poll loop. Rows are deleted on fetch —
@@ -1068,7 +1036,7 @@ class LeaseReleaseRequest(BaseModel):
 
     @classmethod
     def _valid_reasons(cls):
-        return {"completed", "failed", "preempted"}
+        return {"completed", "failed"}
 
 
 @router.post("/agent/lease/claim", tags=["Agent"])
@@ -1427,7 +1395,7 @@ async def api_agent_logs(job_id: str, request: Request):
         _require_caller_runs_job(caller, job)
         if not job:
             return {"ok": True, "accepted": 0, "dropped": "unknown_job"}
-        if job.get("status") in {"completed", "failed", "cancelled", "terminated", "preempted"}:
+        if job.get("status") in {"completed", "failed", "cancelled", "terminated"}:
             last_ts = job.get("completed_at") or job.get("updated_at") or 0
             try:
                 last_ts_f = float(last_ts) if last_ts else 0.0

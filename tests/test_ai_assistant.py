@@ -86,16 +86,6 @@ def _mock_reputation_score(**kwargs):
     return score
 
 
-@pytest.fixture(autouse=True)
-def _fast_spot_price_reads(monkeypatch):
-    """get_pricing reports the live spot market; keep that read off the pool."""
-    monkeypatch.setattr(
-        "scheduler.get_current_spot_prices",
-        lambda: {"RTX 4090": 0.45, "A100": 2.0, "H100": 4.0, "L40": 1.5, "RTX 3090": 0.3},
-    )
-    monkeypatch.setattr("scheduler.load_spot_prices", lambda: [])
-
-
 FAKE_OFFERS = [
     {
         "host_id": "h-1",
@@ -1534,7 +1524,6 @@ class TestToolCrossCutting:
             patch("billing.get_billing_engine", return_value=mock_billing),
             patch("ai_assistant._ai_db", fake_ai_db),
             patch("volumes.get_volume_engine", return_value=mock_vol),
-            patch("scheduler.get_current_spot_prices", return_value={}),
         ):
             mock_store.get_user.return_value = {}
             safe_calls = {

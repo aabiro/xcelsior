@@ -79,10 +79,6 @@ OPENAPI_TAGS = [
     },
     {"name": "Marketplace", "description": "Rig listings, browsing, and marketplace billing."},
     {
-        "name": "Spot Pricing",
-        "description": "Dynamic spot pricing, interruptible jobs, preemption cycles.",
-    },
-    {
         "name": "Reputation",
         "description": "Trust scoring, verification tiers (Bronze→Platinum), leaderboards.",
     },
@@ -192,18 +188,6 @@ def _start_background_tasks():
             log.error("Webhook processor error: %s", e)
 
     tasks.append(("webhook_processor", _webhook_processor, 30))
-
-    # 3. Spot price updater (every 10 minutes)
-    def _spot_updater():
-        try:
-            from marketplace import get_marketplace_engine
-
-            me = get_marketplace_engine()
-            me.update_spot_prices()
-        except Exception as e:
-            log.error("Spot updater error: %s", e)
-
-    tasks.append(("spot_updater", _spot_updater, 600))
 
     # 4. Serverless reconcile (autoscaler + dispatch, every 45s)
     def _serverless_reconcile():
@@ -493,7 +477,7 @@ app = FastAPI(
     version=api_version(),
     description=(
         "Distributed GPU marketplace for AI/ML workloads. Rent capacity from independent "
-        "hosts worldwide, or supply your own. Per-second GPU instances (on-demand or spot) "
+        "hosts worldwide, or supply your own. Per-second on-demand GPU instances "
         "and serverless inference endpoints, paid from a prepaid wallet; automated host "
         "trust scoring; provider payouts to Stripe Connect or Wise; and live GPU "
         "telemetry.\n\n"

@@ -179,16 +179,6 @@ def test_confirming_an_email_change_with_a_bogus_token(user_headers) -> None:
 # ── Pricing ───────────────────────────────────────────────────────────────
 
 
-def test_spot_quote() -> None:
-    r = client.get("/api/pricing/spot-quote", params={"gpu_model": "RTX4090"})
-    assert r.status_code == 200, r.text[:200]
-
-
-def test_spot_floor_suggestion() -> None:
-    r = client.get("/api/pricing/spot-floor-suggestion", params={"gpu_model": "RTX4090"})
-    assert r.status_code == 200, r.text[:200]
-
-
 def test_preset_token_pricing() -> None:
     r = client.get("/api/v2/serverless/preset-token-pricing")
     assert r.status_code == 200, r.text[:200]

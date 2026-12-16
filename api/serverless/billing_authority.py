@@ -119,7 +119,7 @@ def require_execution_quote(conn, worker: dict, endpoint: dict) -> dict | None:
                     AND j.host_id=a.host_id AND a.status IN ('starting','running')
                     AND l.status='active' AND l.expires_at>clock_timestamp())
                    OR (a.ended_at IS NOT NULL AND a.status IN
-                        ('succeeded','failed','cancelled','lost','fenced','preempted')
+                        ('succeeded','failed','cancelled','lost','fenced')
                        AND a.ended_at>=a.started_at AND a.ended_at<=clock_timestamp()
                        AND w.released_at=EXTRACT(EPOCH FROM a.ended_at)::float8))""",
         (worker["worker_id"], endpoint["endpoint_id"]),

@@ -65,7 +65,6 @@ ALLOWED_TOOLS: set[str] = {
     "get_serverless_endpoint_health",
     "get_serverless_job_status",
     "get_spend_envelope",
-    "get_spot_prices",
     "get_trust_tiers",
     "get_volume",
     "get_wallet_balance",

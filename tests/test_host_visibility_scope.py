@@ -25,10 +25,8 @@ the caller should see. That is why most assertions below are about the *absence*
 of another provider's host rather than about a status code.
 
 **Single-host reads are covered too.** Filtering only the list endpoint leaves
-`GET /host/{id}` and `GET /api/hosts/{id}/spot-preview` returning any row by id,
-and the spot preview discloses a provider's pricing floor, which is commercially
-sensitive on its own. Both now refuse with 404 rather than 403 — a 403 confirms
-the host exists, which is most of what enumeration wanted.
+`GET /host/{id}` returning any row by id. It refuses with 404 rather than 403 —
+a 403 confirms the host exists, which is most of what enumeration wanted.
 """
 
 from __future__ import annotations
@@ -196,7 +194,7 @@ def test_hosts_read_is_no_longer_annotated_as_operator():
 
 
 def test_the_single_host_routes_apply_the_same_filter():
-    """`GET /host/{id}` and the spot preview, not only the list.
+    """`GET /host/{id}`, not only the list.
 
     Asserted through `_require_host_visible` rather than over HTTP, because the
     route body resolves the row before the check and the interesting question is

@@ -133,11 +133,11 @@ def sse_payload_for(event: OutboxEvent) -> dict | None:
         data = dict(p)
         data["job_id"] = event.aggregate_id
         return {"type": "job_submitted", "data": data}
-    if event.event_type == "job.v1.preempted":
+    if event.event_type == "job.v1.evicted":
         data = dict(p)
         data["job_id"] = event.aggregate_id
-        return {"type": "job_preempted", "data": data}
-    # Queue-block diagnostics + spot price refresh residual producers.
+        return {"type": "job_evicted", "data": data}
+    # Queue-block diagnostics.
     if event.event_type == "job.v1.queue_blocked":
         return {
             "type": "job_error",
@@ -147,12 +147,6 @@ def sse_payload_for(event: OutboxEvent) -> dict | None:
                 "message": p.get("message"),
             },
         }
-    if event.event_type == "pricing.v1.spot_prices_updated":
-        # Match emit_event("spot_prices", prices): data *is* the price map.
-        prices = p.get("prices") if isinstance(p.get("prices"), dict) else p
-        if not isinstance(prices, dict):
-            return None
-        return {"type": "spot_prices", "data": prices}
     # Request-path instance lifecycle SSE (multi-replica durable fan-out).
     # Projections preserve the dashboard vocabulary historically spoken by
     # process-local ``broadcast_sse`` on stop/start/restart/terminate/cancel.

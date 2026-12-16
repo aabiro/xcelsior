@@ -11,7 +11,6 @@ from __future__ import annotations
 import pytest
 
 from control_plane.launch import service
-from control_plane.spot_admission import SpotAdmissionRejected
 from rate_quote import FundingRequired, RateUnavailable, SchedulingUnavailable
 
 
@@ -21,7 +20,6 @@ from rate_quote import FundingRequired, RateUnavailable, SchedulingUnavailable
         (FundingRequired("fund the launch"), 402, "funding_required"),
         (SchedulingUnavailable("scheduler paused"), 503, "scheduling_unavailable"),
         (RateUnavailable("no price"), 409, "launch_refused"),
-        (SpotAdmissionRejected("no spot capacity"), 409, "launch_refused"),
     ],
 )
 def test_each_refusal_keeps_the_status_instance_gives_it(exc, status, code):

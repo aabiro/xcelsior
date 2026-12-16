@@ -218,7 +218,6 @@ def sync_serverless_attempt(conn, *, job_id: str, attempt_id: str) -> None:
             "cancelled",
             "lost",
             "fenced",
-            "preempted",
         ):
             # No wall-clock fallback: only the native terminal transaction is
             # proof of release. Replays retain exactly the same billing bound.
@@ -233,16 +232,12 @@ def sync_serverless_attempt(conn, *, job_id: str, attempt_id: str) -> None:
                 """UPDATE serverless_workers
                       SET state=%s, released_at=COALESCE(released_at,%s),
                           current_concurrency=0,
-                          error_message=CASE WHEN %s IN ('failed','lost','fenced','preempted')
+                          error_message=CASE WHEN %s IN ('failed','lost','fenced')
                             THEN %s ELSE error_message END,
                           updated_at=EXTRACT(EPOCH FROM clock_timestamp())
                     WHERE worker_id=%s""",
                 (
-                    (
-                        "error"
-                        if worker["status"] in ("failed", "lost", "fenced", "preempted")
-                        else "terminated"
-                    ),
+                    ("error" if worker["status"] in ("failed", "lost", "fenced") else "terminated"),
                     worker["ended_at"],
                     worker["status"],
                     worker["failure_code"],

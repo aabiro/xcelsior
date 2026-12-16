@@ -30,7 +30,6 @@ x-api-environment: &api-env
   XCELSIOR_BILLING_FILE: /data/billing.json
   XCELSIOR_MARKETPLACE_FILE: /data/marketplace.json
   XCELSIOR_AUTOSCALE_FILE: /data/autoscale_pool.json
-  XCELSIOR_SPOT_PRICES_FILE: /data/spot_prices.json
   XCELSIOR_COMPUTE_SCORES_FILE: /data/compute_scores.json
   XCELSIOR_LOG_FILE: /data/xcelsior.log
   XCELSIOR_LOG_FORMAT: ${XCELSIOR_LOG_FORMAT:-json}
@@ -588,7 +587,6 @@ services:
       XCELSIOR_BILLING_FILE: /data/billing.json
       XCELSIOR_MARKETPLACE_FILE: /data/marketplace.json
       XCELSIOR_AUTOSCALE_FILE: /data/autoscale_pool.json
-      XCELSIOR_SPOT_PRICES_FILE: /data/spot_prices.json
       XCELSIOR_COMPUTE_SCORES_FILE: /data/compute_scores.json
       XCELSIOR_LOG_FILE: /data/xcelsior.log
       XCELSIOR_POSTGRES_DSN: postgresql://xcelsior:${XCELSIOR_POSTGRES_DSN_PASSWORD:-${XCELSIOR_POSTGRES_PASSWORD:-xcelsior}}@${XCELSIOR_POSTGRES_HOST:-127.0.0.1}:${XCELSIOR_POSTGRES_PORT:-5432}/${XCELSIOR_POSTGRES_DB:-xcelsior}
@@ -687,7 +685,7 @@ services:
       retries: 3
 
   # ── Background Task Worker ─────────────────────────────────────────
-  # Runs billing, webhooks, spot pricing, inference, cloudburst, SLA,
+  # Runs billing, webhooks, inference, cloudburst, SLA,
   # events, privacy, session cleanup, FINTRAC, log cleanup, notifications,
   # and Lightning deposit watcher — all outside the API server process.
   bg-worker:

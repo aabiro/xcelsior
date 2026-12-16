@@ -257,16 +257,6 @@ def reserve_and_bind(
     if preferred_host_id and str(preferred_host_id) != host_id:
         raise HostNotEligible("job is pinned to another host", host_id=host_id)
 
-    from control_plane.scheduler.preemption import nomination_for_reservation
-
-    nomination = nomination_for_reservation(
-        conn,
-        job_id=job_id,
-        host_id=host_id,
-        generation=_one(job, "generation", 3),
-        spec_hash=spec_hash,
-    )
-
     from control_plane.scheduler.fairness import lock_team_policy, QuotaExceeded
 
     try:
@@ -467,32 +457,6 @@ def reserve_and_bind(
         raise CapacityConflict(
             f"host {host_id} has no schedulable physical GPU devices", host_id=host_id
         )
-    # Spot capacity is revalidated while holding the host/device locks. Native
-    # allocations, including unclaimed reservations, consume the pool; a raw
-    # compatibility status cannot release that capacity.
-    if spec.get("pricing_mode") == "spot":
-        from control_plane.scheduler.filters import FilterContext, spot_capacity
-        import json
-
-        policy = _one(host, "payload", 3)
-        policy = policy if isinstance(policy, dict) else json.loads(policy or "{}")
-        (spot_used,) = (
-            conn.execute(
-                """SELECT count(DISTINCT a.gpu_device_id) FROM gpu_device_allocations a
-            JOIN job_attempts t ON t.attempt_id=a.attempt_id JOIN jobs j ON j.job_id=t.job_id
-            WHERE a.host_id=%s AND a.released_at IS NULL AND j.spec->>'pricing_mode'='spot'""",
-                (host_id,),
-            ).fetchone()
-            or (0,)
-        )
-        reason = spot_capacity(
-            spec,
-            {**policy, "gpu_count": len(physical), "active_spot_gpu_count": spot_used},
-            FilterContext(),
-        )
-        if reason is not None:
-            raise HostNotEligible(reason.message, spot_policy_reason=reason.code)
-
     if host_exclusive and num_gpus != len(physical):
         raise CapacityConflict(
             "A whole-machine rental must reserve every GPU on the machine",
@@ -512,26 +476,6 @@ def reserve_and_bind(
             (host_id,),
         ).fetchall()
     }
-    held = {
-        str(_one(r, "gpu_device_id", 0))
-        for r in conn.execute(
-            """SELECT n.gpu_device_id FROM preemption_plan_devices n
-            JOIN host_gpu_devices d USING(gpu_device_id)
-            WHERE d.host_id=%s AND n.held AND (%s::uuid IS NULL OR n.plan_id<>%s::uuid)""",
-            (host_id, nomination, nomination),
-        ).fetchall()
-    }
-    nominated = (
-        {
-            str(_one(r, "gpu_device_id", 0))
-            for r in conn.execute(
-                "SELECT gpu_device_id FROM preemption_plan_devices WHERE plan_id=%s AND held",
-                (nomination,),
-            ).fetchall()
-        }
-        if nomination
-        else set()
-    )
     free: list[tuple[str, str]] = []
     wanted_model = spec.get("gpu_model")
     for row in physical:
@@ -542,11 +486,7 @@ def reserve_and_bind(
         # else the host carries or whichever device sorts first.
         if not gpu_model_matches(wanted_model, _one(row, "model", 5)):
             continue
-        if (
-            device_id in allocated
-            or device_id in held
-            or (nomination and device_id not in nominated)
-        ):
+        if device_id in allocated:
             continue
         # Re-read under the device lock, so a GPU the host started using after
         # the snapshot is still refused. A whole machine needs every GPU free, so
@@ -585,15 +525,6 @@ def reserve_and_bind(
             requested=num_gpus,
         )
     selected = free[:num_gpus]
-    if nomination:
-        conn.execute(
-            "UPDATE preemption_plans SET state='placed',updated_at=statement_timestamp() WHERE plan_id=%s",
-            (nomination,),
-        )
-        conn.execute(
-            "UPDATE preemption_plan_devices SET held=FALSE WHERE plan_id=%s", (nomination,)
-        )
-
     from control_plane.scheduler.native_preference import require_preferred_host
 
     preference_evidence = require_preferred_host(

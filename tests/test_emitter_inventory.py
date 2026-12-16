@@ -47,7 +47,6 @@ _EMITTER_FILES: dict[str, str] = {
     "api/routes/inference.py": "process_local — inference UI SSE",
     "api/routes/serverless.py": "process_local — serverless UI SSE",
     "api/serverless/service.py": "process_local — serverless worker UI SSE",
-    "api/routes/spot.py": "process_local — spot pricing UI SSE",
 }
 
 

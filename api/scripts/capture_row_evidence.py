@@ -297,7 +297,7 @@ def _probe_row_2() -> dict[str, Any]:
 
 
 def _probe_row_5() -> dict[str, Any]:
-    """Row 5: preempt→migrate→resume with no output diff (§10 allows same-host restart)."""
+    """Row 5: checkpoint→restore with no output diff (§10 allows same-host restart)."""
     live_demo = _read_json("criu-live-demo.json")
     try:
         from criu_hosts import probe_checkpoint_stack
@@ -311,22 +311,22 @@ def _probe_row_5() -> dict[str, Any]:
     process_demo = bool(live_demo.get("ok") and live_demo.get("output_unchanged"))
     demo_type = str(live_demo.get("demo_type") or "")
     migrate_ok = bool(live_demo.get("migrate_ok"))
-    docker_job_demo = demo_type == "docker_serverless_preempt_migrate"
+    docker_job_demo = demo_type == "docker_serverless_checkpoint_restore"
 
     if docker_job_demo and process_demo:
         return _row(
             "verified",
-            "Docker serverless job preempt→migrate→resume demonstrated",
+            "Docker serverless job checkpoint→restore demonstrated",
             demo=live_demo,
             evidence_tier="docker_serverless_job",
             checkpoint_class=cls,
             probe=probe,
         )
 
-    if process_demo and demo_type == "criu_process_preempt_migrate_resume":
+    if process_demo and demo_type == "criu_process_checkpoint_restore":
         return _row(
             "blocked",
-            "process CRIU preempt→resume ok; docker serverless cross-host migrate pending",
+            "process CRIU checkpoint→restore ok; docker serverless restore pending",
             demo=live_demo,
             evidence_tier="live_criu_process_demo",
             checkpoint_class=cls,

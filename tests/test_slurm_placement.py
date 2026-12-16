@@ -117,7 +117,7 @@ def _job(fleet, job_id, *, gpu_model, cluster_id, preferred_host_id=None, owner=
                 effective_priority, queued_at
             )
             VALUES (%s, %s, %s, %s, %s, %s, %s, %s,
-                    CASE WHEN %s IN ('queued','preempted') THEN to_timestamp(%s) ELSE NULL END)
+                    CASE WHEN %s = 'queued' THEN to_timestamp(%s) ELSE NULL END)
             """,
             (
                 job_id,

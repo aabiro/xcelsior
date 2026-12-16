@@ -103,7 +103,6 @@ def test_admission_and_observations_write_every_native_field(without_projection_
     pool = without_projection_triggers
     expected = {
         "queued": ("pending", "running"),
-        "preempted": ("pending", "running"),
         "assigned": ("scheduled", "running"),
         "leased": ("scheduled", "running"),
         "starting": ("starting", "running"),
@@ -345,8 +344,7 @@ def test_wallet_billing_uses_admitted_identity_and_gpu_constraints(native, perio
                 status="queued",
                 gpu_model=native.jid,
                 num_gpus=2,
-                pricing_mode="spot",
-                spot_rate_cad=0.10,
+                pricing_mode="on_demand",
                 image="test/image:1",
             ),
             backend="postgres",
@@ -354,7 +352,7 @@ def test_wallet_billing_uses_admitted_identity_and_gpu_constraints(native, perio
         admit_fixture_job(conn, native.jid)
         conn.execute(
             "UPDATE hosts SET payload=payload||%s WHERE host_id=%s",
-            (Jsonb({"spot_enabled": True, "spot_gpu_slots": 2}), native.hid),
+            (Jsonb({"cost_per_hour": 0.20}), native.hid),
         )
         conn.execute(
             """INSERT INTO host_gpu_devices(host_id,gpu_uuid,model,total_vram_mb,

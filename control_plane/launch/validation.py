@@ -14,6 +14,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from control_plane.contracts import LAUNCH_PRICING_MODES, PRICING_MODE_REFUSED
+
 # SSH is reserved for the platform; users route extra services via
 # ``exposed_ports`` and reach them through the gateway.
 RESERVED_PORT = 22
@@ -55,14 +57,8 @@ def validate_canonical_spec(spec: dict[str, Any]) -> list[Problem]:
         problems.append(Problem("ssh_port_invalid", "ssh_port must be 1..65535", "ssh_port"))
 
     pricing_mode = str(spec.get("pricing_mode") or "")
-    if pricing_mode not in ("on_demand", "spot", "reserved"):
-        problems.append(
-            Problem(
-                "pricing_mode_invalid",
-                "pricing_mode must be on_demand, spot, or reserved",
-                "pricing_mode",
-            )
-        )
+    if pricing_mode not in LAUNCH_PRICING_MODES:
+        problems.append(Problem("pricing_mode_invalid", PRICING_MODE_REFUSED, "pricing_mode"))
 
     for port in spec.get("exposed_ports") or []:
         if int(port) == RESERVED_PORT:

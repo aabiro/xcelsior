@@ -82,7 +82,7 @@ def test_hosts_register_web_requires_auth():
 
 
 @pytest.mark.parametrize("gpu_model", ["RTX 2060", "RTX 3060", "NVIDIA GeForce RTX 5090"])
-@pytest.mark.parametrize("budget", [{"vram_budget_gb": 4}, {"spot_gpu_slots": 0.5}])
+@pytest.mark.parametrize("budget", [{"vram_budget_gb": 4}, {"gpu_count": 0.5}])
 def test_web_registration_rejects_vram_budgets_and_fractional_slots(
     user_headers, gpu_model, budget
 ):

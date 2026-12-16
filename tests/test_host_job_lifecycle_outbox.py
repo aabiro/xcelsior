@@ -1,8 +1,7 @@
 """Host/job lifecycle SSE via durable outbox (multi-replica).
 
 Drives shipped scheduler producers that previously only process-local
-``emit_event``'d: host register/drain/remove and job submit. The retired
-unfenced preemption writer must not emit or mutate anything.
+``emit_event``'d: host register/drain/remove and job submit.
 Asserts outbox rows + projection shape + real LISTEN delivery for at
 least one type. Process-local dual fan-out is not required when outbox
 succeeds.
@@ -195,8 +194,8 @@ def test_sse_payload_projections_for_host_and_job_lifecycle():
         event_id="e-p",
         aggregate_type="job",
         aggregate_id="j2",
-        event_type="job.v1.preempted",
-        payload={"name": "spotty", "preemption_count": 2},
+        event_type="job.v1.evicted",
+        payload={"plan_id": "plan-1", "attempt_id": "a-1"},
         headers={},
         destination_class="default",
         idempotency_key="k4",
@@ -204,9 +203,9 @@ def test_sse_payload_projections_for_host_and_job_lifecycle():
     )
     msg_p = sse_payload_for(pre)
     assert msg_p is not None
-    assert msg_p["type"] == "job_preempted"
+    assert msg_p["type"] == "job_evicted"
     assert msg_p["data"]["job_id"] == "j2"
-    assert msg_p["data"]["preemption_count"] == 2
+    assert msg_p["data"]["plan_id"] == "plan-1"
 
 
 def test_try_append_lifecycle_outbox_savepoint_isolates_failure(cleanup, monkeypatch):
@@ -331,54 +330,6 @@ def test_submit_job_appends_submitted_outbox(cleanup, monkeypatch):
     assert [c for c in emit_calls if c[0] == "job_submitted"] == []
 
 
-def test_unfenced_preemption_cannot_mutate_or_publish(cleanup, monkeypatch):
-    import scheduler as sched
-
-    host_id = f"h-pre-{uuid.uuid4().hex[:8]}"
-    cleanup["hosts"].append(host_id)
-    make_host(host_id, "10.0.0.12", "A100", 40.0, 40.0)
-
-    job = sched.submit_job(
-        "spot-preempt-outbox",
-        8.0,
-        pricing_mode="spot",
-        gpu_model="RTX 4090",
-        owner=fund_test_owner("spot-owner@test"),
-    )
-    job_id = job["job_id"]
-    cleanup["jobs"].append(job_id)
-
-    # Force running on host (spot preemption only acts on running jobs).
-    with _pool.connection() as conn:
-        conn.execute(
-            """UPDATE jobs SET status='running', phase='running', desired_state='running', host_id=%s WHERE job_id=%s""",
-            (host_id, job_id),
-        )
-        conn.execute(
-            """UPDATE jobs SET payload = payload
-                   || jsonb_build_object(
-                        'status', 'running',
-                        'host_id', %s::text,
-                        'spot', true,
-                        'pricing_mode', 'spot',
-                        'preemptible', true
-                   )
-               WHERE job_id=%s""",
-            (host_id, job_id),
-        )
-        conn.commit()
-
-    emit_calls: list = []
-    monkeypatch.setattr(sched, "emit_event", lambda et, data: emit_calls.append((et, data)))
-
-    before = _outbox_for(job_id)
-    assert not hasattr(sched, "preempt_job")
-    assert not hasattr(sched, "preemption_cycle")
-    assert _outbox_for(job_id) == before
-    assert sched.get_job(job_id)["status"] == "running"
-    assert emit_calls == []
-
-
 def test_submit_job_outbox_dispatches_to_notify(cleanup):
     """End-to-end: submit → outbox row → dispatcher → LISTEN."""
     import scheduler as sched
@@ -456,7 +407,7 @@ def test_inventory_process_local_emit_sites_classified():
     assert "host.v1.status_changed" in runtime_src
     assert "host.v1.removed" in runtime_src
     assert "job.v1.submitted" in runtime_src
-    assert "job.v1.preempted" in runtime_src
+    assert "job.v1.evicted" in runtime_src
 
     for marker in (
         'event_type="host.v1.status_changed"',
@@ -470,4 +421,4 @@ def test_inventory_process_local_emit_sites_classified():
     assert 'event_type="job.v1.queue_blocked"' in claim_src
     assert "native_queue_blocked:" in claim_src
     assert "process_queue_binpack" not in sched_src
-    assert "spot_prices" in sched_src
+    assert "spot_prices" not in sched_src

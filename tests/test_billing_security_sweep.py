@@ -89,17 +89,16 @@ _CUSTOMER_MUTATIONS = [
 ]
 
 
-def test_spot_instance_launch_requires_auth(monkeypatch):
-    """Spot launch must not bypass session/API auth when auth is enforced."""
+def test_an_instance_launch_requires_auth(monkeypatch):
+    """A launch must not bypass session/API auth when auth is enforced."""
     import routes._deps as _deps_mod
 
     monkeypatch.setattr(_deps_mod, "AUTH_REQUIRED", True)
     r = client.post(
         "/instance",
         json={
-            "name": "spot-unauth",
+            "name": "launch-unauth",
             "vram_needed_gb": 8,
-            "pricing_mode": "spot",
             "gpu_model": "RTX 4090",
         },
     )

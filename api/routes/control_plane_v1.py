@@ -725,7 +725,7 @@ def api_v1_read_eviction_plan(host_id: str, plan_id: UUID, request: Request):
 def api_v1_drain_host(host_id: str, request: Request, body: _OpIn | None = None):
     """§3.3 drain — stop **new** placements only. Running workloads keep running.
 
-    Eviction requires a separate scope and the durable preemption controller.
+    Evicting running workloads is a separate, human-approved eviction plan.
     """
     from scheduler import set_host_draining
 
@@ -1784,9 +1784,7 @@ def api_v1_hpc_jobs(
 
 
 #: Job statuses after which nothing is left to cancel.
-_HPC_FINISHED_JOB = frozenset(
-    {"completed", "failed", "cancelled", "terminated", "preempted", "stopped"}
-)
+_HPC_FINISHED_JOB = frozenset({"completed", "failed", "cancelled", "terminated", "stopped"})
 
 
 def _hpc_unsubmitted(conn, job_id: str, global_access: bool, owners: set[str]) -> dict | None:

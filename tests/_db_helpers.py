@@ -198,7 +198,7 @@ def fund_test_owner(owner: str, amount_cad: float = 50.0) -> str:
 
 
 def price_test_gpu(
-    gpu_model: str, *, vram_gb: int = 24, modes: tuple[str, ...] = ("on_demand", "spot")
+    gpu_model: str, *, vram_gb: int = 24, modes: tuple[str, ...] = ("on_demand",)
 ) -> str:
     """Import Standard Stripe Prices for a test-only GPU model; returns the model.
 

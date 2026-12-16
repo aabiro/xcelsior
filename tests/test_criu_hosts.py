@@ -21,7 +21,7 @@ from criu_hosts import (
     merge_checkpoint_capabilities,
     probe_checkpoint_stack,
 )
-from scheduler import host_accepts_job, register_host
+from scheduler import register_host
 from tests._db_helpers import make_host
 
 
@@ -117,34 +117,6 @@ def test_merge_checkpoint_capabilities():
     )
     assert host["checkpoint_class"] == CHECKPOINT_CLASS_GPU_CRIU
     assert host["capabilities"]["checkpoint"]["class"] == CHECKPOINT_CLASS_GPU_CRIU
-
-
-def test_host_accepts_resumable_job_only_on_criu_hosts():
-    job = {
-        "job_id": "j-resume",
-        "num_gpus": 1,
-        "resume_from": {
-            "success": True,
-            "checkpoint_name": "ckpt",
-            "created_at": __import__("time").time(),
-        },
-    }
-    criu_host = {
-        "host_id": "h-criu",
-        "status": "active",
-        "gpu_count": 1,
-        "checkpoint_class": "gpu-criu",
-        "capabilities": {"egress_isolation": True},
-    }
-    plain_host = {
-        "host_id": "h-plain",
-        "status": "active",
-        "gpu_count": 1,
-        "checkpoint_class": "",
-        "capabilities": {"egress_isolation": True},
-    }
-    assert host_accepts_job(criu_host, job, jobs=[]) is True
-    assert host_accepts_job(plain_host, job, jobs=[]) is False
 
 
 def test_register_host_preserves_checkpoint_class():

@@ -56,9 +56,6 @@ class TeamPolicy:
     weight: Decimal = Decimal(1)
     max_concurrent_jobs: int | None = None
     max_allocated_gpus: int | None = None
-    preemption_enabled: bool = False
-    grace_seconds: int = 30
-    force_after_deadline: bool = False
 
 
 class QuotaExceeded(Exception):
@@ -91,9 +88,8 @@ def publish_policy(conn, policy: TeamPolicy, *, created_by: str) -> int:
     conn.execute(
         """INSERT INTO scheduling_team_policies
         (team_key,version,administrative_class,reservation_entitlement,weight,
-         max_concurrent_jobs,max_allocated_gpus,preemption_enabled,grace_seconds,
-         force_after_deadline,created_by)
-        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+         max_concurrent_jobs,max_allocated_gpus,created_by)
+        VALUES (%s,%s,%s,%s,%s,%s,%s,%s)""",
         (
             policy.key,
             version,
@@ -102,9 +98,6 @@ def publish_policy(conn, policy: TeamPolicy, *, created_by: str) -> int:
             policy.weight,
             policy.max_concurrent_jobs,
             policy.max_allocated_gpus,
-            policy.preemption_enabled,
-            policy.grace_seconds,
-            policy.force_after_deadline,
             created_by,
         ),
     )
@@ -132,9 +125,7 @@ def claim_sql():
             CASE WHEN j.spec->>'num_gpus' ~ '^[1-9][0-9]{{0,3}}$'
                 THEN LEAST((j.spec->>'num_gpus')::int,1024) ELSE 1 END AS gpu_cost,
             GREATEST(COALESCE(s.virtual_finish,0),clock.virtual_time) AS virtual_start,
-            p.max_concurrent_jobs,p.max_allocated_gpus,
-            (j.spec->'preemptible'='true'::jsonb OR j.spec->'spot'='true'::jsonb
-                OR j.spec->>'pricing_mode'='spot') IS TRUE AS preemptible
+            p.max_concurrent_jobs,p.max_allocated_gpus
         FROM jobs j CROSS JOIN scheduling_virtual_clock clock
         LEFT JOIN scheduling_team_state s ON s.team_key={key}
         LEFT JOIN LATERAL (SELECT * FROM scheduling_team_policies p
@@ -170,7 +161,7 @@ def claim_sql():
             'base_priority',r.base_priority,'age_boost',r.age_boost,'age_boost_cap',{MAX_AGE_BOOST},
             'team',r.team_key,'weight',r.weight,'gpu_cost',r.gpu_cost,
             'virtual_start',r.virtual_start,'virtual_finish',r.virtual_start+r.gpu_cost/r.weight,
-            'preemptible',r.preemptible,'max_concurrent_jobs',r.max_concurrent_jobs,
+            'max_concurrent_jobs',r.max_concurrent_jobs,
             'max_allocated_gpus',r.max_allocated_gpus,'paid',r.paid)
     FROM candidate c JOIN ranks r USING(job_id) WHERE j.job_id=c.job_id
     RETURNING j.job_id,j.schedule_claim_token,j.schedule_claim_expires_at,
@@ -220,12 +211,11 @@ def lock_team_policy(
     return policy
 
 
-def require_team_quota(conn, policy, *, requested_gpus, replacing_attempts=()):
-    """Caller holds team policy/accounting locks and every replacement job.
+def require_team_quota(conn, policy, *, requested_gpus):
+    """Refuse a placement that would take the team past its job or GPU limit.
 
-    Planning can credit only the exact eligible victims it will durably stop.
-    Reservation calls this without credits and still waits for physical release.
-    Other teams' allocations never contribute replacement credit.
+    The caller holds the team policy and accounting locks. Every allocation the
+    team still holds counts until it is released.
 
     A Slurm attempt has no device row. It counts, with the GPU count on its
     spec, while the submission is still in flight or its mapping is still
@@ -244,7 +234,6 @@ def require_team_quota(conn, policy, *, requested_gpus, replacing_attempts=()):
                   JOIN jobs j ON j.job_id = a.job_id
                  WHERE a.released_at IS NULL
                    AND {key} = %s
-                   AND NOT (a.attempt_id = ANY(%s::uuid[]))
                  GROUP BY a.attempt_id
                 UNION ALL
                 SELECT s.attempt_id,
@@ -256,7 +245,6 @@ def require_team_quota(conn, policy, *, requested_gpus, replacing_attempts=()):
                   FROM slurm_submissions s
                   JOIN jobs j ON j.job_id = s.xcelsior_job_id
                  WHERE {key} = %s
-                   AND NOT (s.attempt_id = ANY(%s::uuid[]))
                    AND (
                         s.state IN ('pending', 'submitting', 'unknown')
                         OR EXISTS (
@@ -272,7 +260,7 @@ def require_team_quota(conn, policy, *, requested_gpus, replacing_attempts=()):
     with conn.cursor(row_factory=dict_row) as cur:
         usage = cur.execute(
             held,
-            (policy.key, list(replacing_attempts), policy.key, list(replacing_attempts)),
+            (policy.key, policy.key),
         ).fetchone()
         if usage is None:
             raise RuntimeError("team capacity query returned no row")

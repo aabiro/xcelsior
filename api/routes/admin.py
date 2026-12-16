@@ -703,7 +703,6 @@ def api_admin_revenue(request: Request, days: int = 90):
             by_gpu=missing,
             by_host_location=missing,
             top_customers=missing,
-            spot_share=missing,
             top_providers=missing,
         )
         return result
@@ -717,13 +716,12 @@ def api_admin_revenue(request: Request, days: int = 90):
         result["daily"] = None
         result["by_gpu"] = missed
         result["by_host_location"] = missed
-        result["spot_share"] = missed
     else:
         products = usage.get("by_product") or []
         result["product_mix"] = {
             "status": usage.get("status"),
             "definition": (
-                "Charged usage split into on-demand, spot, reserved, serverless, and storage."
+                "Charged usage split into on-demand, reserved, serverless, and storage."
             ),
             "products": products,
             "note": usage.get("note") or "",
@@ -742,7 +740,6 @@ def api_admin_revenue(request: Request, days: int = 90):
             "note": usage.get("host_location_note")
             or "Host location is where the machine ran, not where the customer is.",
         }
-        result["spot_share"] = admin_investor.spot_share(products)
 
     movements = _read_series(
         "Wallet movements",

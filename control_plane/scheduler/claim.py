@@ -124,8 +124,7 @@ def release_claim(
                next_schedule_at =
                    clock_timestamp() + make_interval(secs => %(delay)s),
                reason_code = %(reason)s,
-               reason_details = CASE WHEN %(details)s::jsonb IS NOT NULL THEN %(details)s::jsonb
-                   WHEN %(reason)s='preemption_waiting' THEN reason_details ELSE NULL END,
+               reason_details = %(details)s::jsonb,
                last_schedule_conflict_at = CASE
                    WHEN %(reason)s = 'placement_conflict' THEN clock_timestamp()
                    ELSE last_schedule_conflict_at

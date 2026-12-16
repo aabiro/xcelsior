@@ -28,7 +28,6 @@ scheduler.JOBS_FILE = os.path.join(_tmpdir, "jobs.json")
 scheduler.BILLING_FILE = os.path.join(_tmpdir, "billing.json")
 scheduler.MARKETPLACE_FILE = os.path.join(_tmpdir, "marketplace.json")
 scheduler.AUTOSCALE_POOL_FILE = os.path.join(_tmpdir, "autoscale_pool.json")
-scheduler.SPOT_PRICES_FILE = os.path.join(_tmpdir, "spot_prices.json")
 scheduler.COMPUTE_SCORES_FILE = os.path.join(_tmpdir, "compute_scores.json")
 scheduler.LOG_FILE = os.path.join(_tmpdir, "xcelsior.log")
 

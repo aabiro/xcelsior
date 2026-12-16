@@ -28,23 +28,22 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from billing import UsageMeter, get_tax_rate_for_province, PROVINCE_TAX_RATES
 
 
-def _compute_expected_cost(duration_sec, base_rate, multiplier, spot_discount):
+def _compute_expected_cost(duration_sec, base_rate, multiplier):
     """Replicate billing.py meter_job cost formula."""
-    return round((duration_sec / 3600) * base_rate * multiplier * (1 - spot_discount), 4)
+    return round((duration_sec / 3600) * base_rate * multiplier, 4)
 
 
 @given(
     duration_sec=st.floats(min_value=0.0, max_value=3600 * 8760),  # 0 to 1 year
     base_rate=st.floats(min_value=0.01, max_value=100.0),
     multiplier=st.floats(min_value=0.5, max_value=5.0),
-    spot_discount=st.floats(min_value=0.0, max_value=0.99),
 )
 @settings(max_examples=500, suppress_health_check=[HealthCheck.too_slow])
-def test_billing_cost_non_negative(duration_sec, base_rate, multiplier, spot_discount):
+def test_billing_cost_non_negative(duration_sec, base_rate, multiplier):
     """Cost is always >= 0."""
     assume(math.isfinite(duration_sec) and math.isfinite(base_rate))
-    assume(math.isfinite(multiplier) and math.isfinite(spot_discount))
-    cost = _compute_expected_cost(duration_sec, base_rate, multiplier, spot_discount)
+    assume(math.isfinite(multiplier))
+    cost = _compute_expected_cost(duration_sec, base_rate, multiplier)
     assert cost >= 0, f"Negative cost: {cost}"
 
 
@@ -52,35 +51,14 @@ def test_billing_cost_non_negative(duration_sec, base_rate, multiplier, spot_dis
     duration_sec=st.floats(min_value=1.0, max_value=3600 * 24 * 30),
     base_rate=st.floats(min_value=0.01, max_value=100.0),
     multiplier=st.floats(min_value=0.5, max_value=5.0),
-    spot_discount=st.floats(min_value=0.0, max_value=0.99),
 )
 @settings(max_examples=300, suppress_health_check=[HealthCheck.too_slow])
-def test_billing_cost_monotone_in_duration(duration_sec, base_rate, multiplier, spot_discount):
+def test_billing_cost_monotone_in_duration(duration_sec, base_rate, multiplier):
     """Longer job always costs at least as much as shorter job (same rate)."""
     assume(math.isfinite(duration_sec))
-    short = _compute_expected_cost(duration_sec * 0.5, base_rate, multiplier, spot_discount)
-    full = _compute_expected_cost(duration_sec, base_rate, multiplier, spot_discount)
+    short = _compute_expected_cost(duration_sec * 0.5, base_rate, multiplier)
+    full = _compute_expected_cost(duration_sec, base_rate, multiplier)
     assert full >= short - 1e-9, f"full={full} < short={short}"
-
-
-@given(
-    duration_sec=st.floats(min_value=1.0, max_value=3600 * 24),
-    base_rate=st.floats(min_value=0.01, max_value=10.0),
-    multiplier=st.floats(min_value=0.5, max_value=5.0),
-    discount_a=st.floats(min_value=0.0, max_value=0.90),
-    discount_b=st.floats(min_value=0.0, max_value=0.90),
-)
-@settings(max_examples=200, suppress_health_check=[HealthCheck.too_slow])
-def test_billing_higher_spot_discount_costs_less(
-    duration_sec, base_rate, multiplier, discount_a, discount_b
-):
-    """Higher spot discount means lower or equal cost."""
-    assume(math.isfinite(duration_sec) and math.isfinite(discount_a) and math.isfinite(discount_b))
-    assume(discount_a != discount_b)
-    lo_discount, hi_discount = sorted([discount_a, discount_b])
-    cost_lo = _compute_expected_cost(duration_sec, base_rate, multiplier, lo_discount)
-    cost_hi = _compute_expected_cost(duration_sec, base_rate, multiplier, hi_discount)
-    assert cost_hi <= cost_lo + 1e-9, f"higher discount gave higher cost: {cost_hi} > {cost_lo}"
 
 
 @given(duration_sec=st.floats(min_value=0.0, max_value=3600 * 24 * 365))
@@ -88,21 +66,14 @@ def test_billing_higher_spot_discount_costs_less(
 def test_billing_zero_duration_zero_cost(duration_sec):
     """Zero duration means zero cost regardless of rate."""
     assume(math.isfinite(duration_sec))
-    cost = _compute_expected_cost(0.0, 1.0, 1.0, 0.0)
+    cost = _compute_expected_cost(0.0, 1.0, 1.0)
     assert cost == 0.0
 
 
 def test_billing_one_hour_round_trip():
-    """1 hour at $0.20/hr with no multiplier or discount = exactly $0.20."""
-    cost = _compute_expected_cost(3600.0, 0.20, 1.0, 0.0)
+    """1 hour at $0.20/hr with no multiplier = exactly $0.20."""
+    cost = _compute_expected_cost(3600.0, 0.20, 1.0)
     assert abs(cost - 0.20) < 1e-9, cost
-
-
-def test_billing_spot_discount_half_price():
-    """50% spot discount halves the cost."""
-    full = _compute_expected_cost(3600.0, 1.0, 1.0, 0.0)
-    half = _compute_expected_cost(3600.0, 1.0, 1.0, 0.5)
-    assert abs(half - full / 2) < 1e-9
 
 
 # ── Province tax rate invariants ──────────────────────────────────────────────

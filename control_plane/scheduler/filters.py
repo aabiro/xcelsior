@@ -99,13 +99,12 @@ def placement_requires_verified() -> bool:
     """Whether verified-only placement is on (`XCELSIOR_PLACEMENT_REQUIRE_VERIFIED`).
 
     When on, a host whose verification is not current — unverified,
-    de-verified, or verified but overdue for its re-check — takes no new jobs,
-    for on-demand and spot alike. A platform admin can override it per job
+    de-verified, or verified but overdue for its re-check — takes no new jobs.
+    A platform admin can override it per job
     (`verification_gate_override`) for operator testing.
 
     Read when a FilterContext is built, so every caller that filters — the
-    scheduler, launch preview, capacity counts, migration and preemption
-    planning — applies the same gate without each passing it in.
+    scheduler, launch preview, capacity counts and migration — applies the same gate without each passing it in.
     """
     import os
 
@@ -384,32 +383,6 @@ def egress_isolation(job: dict, host: dict, ctx: FilterContext) -> FilterReason 
     )
 
 
-def spot_capacity(job: dict, host: dict, ctx: FilterContext) -> FilterReason | None:
-    if _norm(job.get("pricing_mode")) != "spot":
-        return None
-    if host.get("spot_enabled") is not True:
-        return FilterReason("spot_disabled", "host does not enable spot workloads")
-    slots, total = host.get("spot_gpu_slots"), host.get("gpu_count")
-    if type(slots) is not int or type(total) is not int or min(slots, total) < 0:
-        return FilterReason("spot_capacity_unqualified", "host has no qualified spot pool")
-    floor_cents = host.get("spot_min_cents", 0)
-    rate = job.get("spot_rate_cad")
-    if type(floor_cents) is not int or floor_cents < 0:
-        return FilterReason("spot_capacity_unqualified", "host spot floor is unqualified")
-    if rate is None or isinstance(rate, bool) or _f(rate, -1) < floor_cents / 100:
-        return FilterReason(
-            "spot_floor_exceeds_admitted", "host spot floor exceeds the admitted rate"
-        )
-    used, needed = int(host.get("active_spot_gpu_count") or 0), int(job.get("num_gpus") or 1)
-    if used + needed > min(slots, total):
-        return FilterReason(
-            "spot_capacity_exhausted",
-            "host spot pool has no free GPU slots",
-            {"slots": min(slots, total), "allocated": used, "requested": needed},
-        )
-    return None
-
-
 def price(job: dict, host: dict, ctx: FilterContext) -> FilterReason | None:
     raw_maximum = job.get("max_price_per_hour")
     max_price = 0.0 if raw_maximum is None else _f(raw_maximum, -1.0)
@@ -444,7 +417,6 @@ HARD_FILTERS: Sequence[Callable[[dict, dict, FilterContext], FilterReason | None
     vram,
     region,
     egress_isolation,
-    spot_capacity,
     price,
 )
 
