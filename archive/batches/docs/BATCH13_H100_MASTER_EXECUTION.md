@@ -28,16 +28,16 @@
    - **TensorRT `.engine` (`FP16`):** All 19 models compiled directly on the Cloud H100 via NVIDIA `tensorrt` (`BuilderFlag.FP16`, `Hopper_H100_sm90`, 2 GB workspace).
 4. **100% Rollback Safety Preserved:**
    - Every pre-Batch-13 checkpoint (`Batch 8–12`) is backed up and untouched on `Mac`, `asus`, and `tower`:
-     - `Mac`: `/Users/aaryn/Projects/xcelsior/backups/pre_batch13_20261030/`
+     - `Mac`: `~/Projects/xcelsior/backups/pre_batch13_20261030/`
      - `asus`: `/mnt/storage/backups/pre_batch13_20261030/`
-     - `tower`: `/home/aaryn/storage/backups/pre_batch13_20261030/`
+     - `tower`: `~/storage/backups/pre_batch13_20261030/`
 
 ---
 
 ## 2. Phase 2 Results — 6 Online Diffusion 30-Epoch LoRAs (`bf16` + GPO + `#29` Masking)
 
-Script: [`scripts/run_batch13_cloud_deep_max.py`](file:///Users/aaryn/Projects/xcelsior/scripts/run_batch13_cloud_deep_max.py)  
-Summary JSON: [`logs/batch13_h100/phase2_online_diffusion_lora_summary.json`](file:///Users/aaryn/Projects/xcelsior/logs/batch13_h100/phase2_online_diffusion_lora_summary.json)
+Script: [`scripts/run_batch13_cloud_deep_max.py`](file://~/Projects/xcelsior/scripts/run_batch13_cloud_deep_max.py)  
+Summary JSON: [`logs/batch13_h100/phase2_online_diffusion_lora_summary.json`](file://~/Projects/xcelsior/logs/batch13_h100/phase2_online_diffusion_lora_summary.json)
 
 | LoRA Artifact | Upstream Base Model (HuggingFace) | Rank | Epochs Trained | Promoted Epoch (GPO Sweet-Spot) | Masked Diffusion Loss (Ep 1 → Ep 19) | Best GPO Reward | Size (MB) | H100 Time |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
@@ -53,9 +53,9 @@ Summary JSON: [`logs/batch13_h100/phase2_online_diffusion_lora_summary.json`](fi
 ## 3. Phases 3–5 Results — 80–100 Epoch Clean-Start Models & All 6 Export Formats
 
 Scripts:
-- [`scripts/run_batch13_cloud_deep_max.py`](file:///Users/aaryn/Projects/xcelsior/scripts/run_batch13_cloud_deep_max.py) (Phases 3–4: 80–100 Epoch Training + `.pt` + `.onnx` + `.tflite` `fp16`)
-- [`scripts/run_batch13_cloud_pth_coreml_trt.py`](file:///Users/aaryn/Projects/xcelsior/scripts/run_batch13_cloud_pth_coreml_trt.py) (Phase 5: `.pth` + CoreML `.mlpackage` `FLOAT16` + TensorRT `.engine` `FP16`)
-- [`scripts/run_batch13_tflite_fp16_all_23.py`](file:///Users/aaryn/Projects/xcelsior/scripts/run_batch13_tflite_fp16_all_23.py) (All 23 `.tflite` `fp16` including 5 DAT/DAT2 SavedModels)
+- [`scripts/run_batch13_cloud_deep_max.py`](file://~/Projects/xcelsior/scripts/run_batch13_cloud_deep_max.py) (Phases 3–4: 80–100 Epoch Training + `.pt` + `.onnx` + `.tflite` `fp16`)
+- [`scripts/run_batch13_cloud_pth_coreml_trt.py`](file://~/Projects/xcelsior/scripts/run_batch13_cloud_pth_coreml_trt.py) (Phase 5: `.pth` + CoreML `.mlpackage` `FLOAT16` + TensorRT `.engine` `FP16`)
+- [`scripts/run_batch13_tflite_fp16_all_23.py`](file://~/Projects/xcelsior/scripts/run_batch13_tflite_fp16_all_23.py) (All 23 `.tflite` `fp16` including 5 DAT/DAT2 SavedModels)
 
 | Model Name | Repo | Clean-Start Epochs | Final Metric | `.pt` (MB) | `.pth` FP16+EMA (MB) | `.onnx` Opset 18 (MB) | `.tflite` FP16 (MB) | CoreML `.mlpackage` FP16 (MB) | TensorRT `.engine` FP16 (MB) |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
@@ -91,16 +91,16 @@ Scripts:
 ## 4. Persistent Logs & Multi-Host Sync Locations
 
 ### Persistent Logs (`Mac`, `asus`, `tower`)
-- [`logs/batch13_h100/batch13_deep_cloud_h100.log`](file:///Users/aaryn/Projects/xcelsior/logs/batch13_h100/batch13_deep_cloud_h100.log)
-- [`logs/batch13_h100/batch13_phase5_pth_coreml_trt.log`](file:///Users/aaryn/Projects/xcelsior/logs/batch13_h100/batch13_phase5_pth_coreml_trt.log)
-- [`logs/batch13_h100/batch13_tflite_fp16.log`](file:///Users/aaryn/Projects/xcelsior/logs/batch13_h100/batch13_tflite_fp16.log)
-- [`logs/batch13_h100/phase2_online_diffusion_lora_summary.json`](file:///Users/aaryn/Projects/xcelsior/logs/batch13_h100/phase2_online_diffusion_lora_summary.json)
-- [`logs/batch13_h100/phase3_high_epoch_models_summary.json`](file:///Users/aaryn/Projects/xcelsior/logs/batch13_h100/phase3_high_epoch_models_summary.json)
-- [`logs/batch13_h100/phase4_cloud_tflite_summary.json`](file:///Users/aaryn/Projects/xcelsior/logs/batch13_h100/phase4_cloud_tflite_summary.json)
-- [`logs/batch13_h100/phase5_pth_coreml_trt_summary.json`](file:///Users/aaryn/Projects/xcelsior/logs/batch13_h100/phase5_pth_coreml_trt_summary.json)
-- [`logs/batch13_h100/batch13_deep_cloud_master_summary.json`](file:///Users/aaryn/Projects/xcelsior/logs/batch13_h100/batch13_deep_cloud_master_summary.json)
+- [`logs/batch13_h100/batch13_deep_cloud_h100.log`](file://~/Projects/xcelsior/logs/batch13_h100/batch13_deep_cloud_h100.log)
+- [`logs/batch13_h100/batch13_phase5_pth_coreml_trt.log`](file://~/Projects/xcelsior/logs/batch13_h100/batch13_phase5_pth_coreml_trt.log)
+- [`logs/batch13_h100/batch13_tflite_fp16.log`](file://~/Projects/xcelsior/logs/batch13_h100/batch13_tflite_fp16.log)
+- [`logs/batch13_h100/phase2_online_diffusion_lora_summary.json`](file://~/Projects/xcelsior/logs/batch13_h100/phase2_online_diffusion_lora_summary.json)
+- [`logs/batch13_h100/phase3_high_epoch_models_summary.json`](file://~/Projects/xcelsior/logs/batch13_h100/phase3_high_epoch_models_summary.json)
+- [`logs/batch13_h100/phase4_cloud_tflite_summary.json`](file://~/Projects/xcelsior/logs/batch13_h100/phase4_cloud_tflite_summary.json)
+- [`logs/batch13_h100/phase5_pth_coreml_trt_summary.json`](file://~/Projects/xcelsior/logs/batch13_h100/phase5_pth_coreml_trt_summary.json)
+- [`logs/batch13_h100/batch13_deep_cloud_master_summary.json`](file://~/Projects/xcelsior/logs/batch13_h100/batch13_deep_cloud_master_summary.json)
 
 ### Unified Model Mirrors
-- **`Mac`:** `/Users/aaryn/Projects/xcelsior/models/batch13_deep/{lora,pt,pth,onnx,tflite_fp16,coreml,tensorrt_fp16}/` + deployed into `pixelspark`, `pixelenhance-labs`, `video-time-travel`, and `pixelspark-ios`
+- **`Mac`:** `~/Projects/xcelsior/models/batch13_deep/{lora,pt,pth,onnx,tflite_fp16,coreml,tensorrt_fp16}/` + deployed into `pixelspark`, `pixelenhance-labs`, `video-time-travel`, and `pixelspark-ios`
 - **`asus`:** `/mnt/storage/models/batch13_deep/outputs/` and `/mnt/storage/models/{lora,pth,onnx,coreml,tensorrt_fp16,tflite/batch13_fp16}/`
-- **`tower`:** `/home/aaryn/storage/models/batch13_deep/outputs/` and `/home/aaryn/storage/models/{lora,pth,onnx,coreml,tensorrt_fp16,tflite/batch13_fp16}/`
+- **`tower`:** `~/storage/models/batch13_deep/outputs/` and `~/storage/models/{lora,pth,onnx,coreml,tensorrt_fp16,tflite/batch13_fp16}/`

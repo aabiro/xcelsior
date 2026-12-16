@@ -18,7 +18,7 @@
 
 | Variable | Purpose |
 |----------|---------|
-| `XCELSIOR_NFS_SERVER` | Mesh IP workers mount (prod: `<mesh-ip>` VPS) |
+| `XCELSIOR_NFS_SERVER` | Mesh IP workers mount (prod: `<prod-mesh-ip>` VPS) |
 | `XCELSIOR_NFS_SSH_HOST` | SSH target for API provision/destroy (`127.0.0.1` when colocated on VPS) |
 | `XCELSIOR_NFS_SSH_USER` | SSH user for remote provision (`root` on colocated VPS) |
 | `XCELSIOR_NFS_SSH_CMD_WRAP` | Optional remote command wrapper (legacy Mac only) |
@@ -301,8 +301,8 @@ python3 scripts/volumes_e2e_smoke.py --infra-only --encrypted
 # VPS NFS mount smoke (simulates GPU worker mesh mount):
 python3 scripts/volumes_e2e_smoke.py --infra-only --worker-mount
 
-# Optional second GPU worker mount (SKIP if host not registered, e.g. aarynfans-prod):
-python3 scripts/volumes_e2e_smoke.py --infra-only --worker-mount --worker-host <mesh-ip>
+# Optional second GPU worker mount (SKIP if host not registered):
+python3 scripts/volumes_e2e_smoke.py --infra-only --worker-mount --worker-host <laptop-mesh-ip>
 python3 scripts/volumes_worker_mount_smoke.py --host $AARYNFANS_PROD_HOST
 
 # Volume snapshots on NFS _snapshots/ (detached volume):
@@ -320,8 +320,8 @@ docker compose exec -T api-blue python scripts/volumes_billing_audit.py
 # LUKS reopen after NFS host reboot:
 docker compose exec -T api-blue python scripts/volumes_reopen_luks.py --dry-run
 
-# Interim prod GPU worker (until tower-server returns): ASUS RTX 2060 at <mesh-ip>
-# Worker env: XCELSIOR_NFS_SERVER=<mesh-ip> — see ~/.xcelsior/worker.env on the host.
+# Interim prod GPU worker (until tower-server returns): ASUS RTX 2060 at <laptop-mesh-ip>
+# Worker env: XCELSIOR_NFS_SERVER=<prod-mesh-ip> — see ~/.xcelsior/worker.env on the host.
 
 # Full path including instance launch (requires funded wallet):
 python3 scripts/volumes_e2e_smoke.py --base-url https://xcelsior.ca

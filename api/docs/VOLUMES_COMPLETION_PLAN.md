@@ -29,7 +29,7 @@ cutover requirements. See the
 | Instance launch `volume_ids` team scope | ✅ `_user_can_access_volume` (2026-06-07) |
 | AI assistant `list_volumes` | ✅ team-aware owner ids (2026-06-07) |
 | NFS health in readiness | ✅ `nfs_storage_healthcheck` in `/readyz` (2026-06-07) |
-| Prod NFS configured | ✅ VPS colocated `<mesh-ip>`, mode `full` (2026-06-08; Mac retired) |
+| Prod NFS configured | ✅ VPS colocated `<prod-mesh-ip>`, mode `full` (2026-06-08; Mac retired) |
 | E2E create → launch → delete | ✅ `volumes_e2e_smoke.py` + `ops_infra_smoke.py` PASS (2026-06-08) |
 | E2E persist across instance restart | ✅ `--persist` PASS on ASUS `aaryn-tuf-rtx2060` (2026-06-07) |
 
@@ -86,7 +86,7 @@ cutover requirements. See the
 
 ### B.1 Storage server
 
-- [x] Choose NFS host — **VPS pixelenhance-labs** (`<mesh-ip>`) — moved from Mac 2026-06-08 (Docker Desktop mangled NFS RPC)
+- [x] Choose NFS host — **VPS pixelenhance-labs** (`<prod-mesh-ip>`) — moved from Mac 2026-06-08 (Docker Desktop mangled NFS RPC)
 - [x] NFS server — kernel `nfs-kernel-server` on VPS; export `/exports/volumes`
 - [x] Export directory `/exports/volumes` on VPS ext4
 - [x] Mesh-only access — Headscale mesh `100.64.0.0/10`; workers mount VPS export
@@ -104,14 +104,14 @@ cutover requirements. See the
 ### B.3 API host connectivity
 
 - [x] API container provision via SSH loopback to VPS host — verified `ops_infra_smoke.py` volume CRUD
-- [x] Prod env set — see [`VOLUMES_RUNBOOK.md`](./VOLUMES_RUNBOOK.md) VPS section (`<mesh-ip>`)
+- [x] Prod env set — see [`VOLUMES_RUNBOOK.md`](./VOLUMES_RUNBOOK.md) VPS section (`<prod-mesh-ip>`)
 
 ### B.4 GPU worker connectivity
 
-- [x] GPU worker NFS mount test to VPS — PASS (`<mesh-ip>:/exports/volumes`, ASUS 2026-06-08)
+- [x] GPU worker NFS mount test to VPS — PASS (`<prod-mesh-ip>:/exports/volumes`, ASUS 2026-06-08)
 - [x] VPS worker-mount smoke — `volumes_e2e_smoke.py --worker-mount` PASS (2026-06-07)
-- [x] Test from live GPU worker host — ASUS `<mesh-ip>` mount + persist PASS (2026-06-07)
-- [x] Test from `aarynfans-prod` (optional second worker) — `volumes_worker_mount_smoke.py` + `--worker-host`; SKIP if host not registered (2026-06-07)
+- [x] Test from live GPU worker host — ASUS `<laptop-mesh-ip>` mount + persist PASS (2026-06-07)
+- [x] Test from the production server's second node (optional second worker) — `volumes_worker_mount_smoke.py` + `--worker-host`; SKIP if host not registered (2026-06-07)
 - [x] `nfs-common` on workers — verified on ASUS (`mount.nfs4`, persist E2E PASS)
 
 **Phase B exit:** Manual `mkdir` on NFS via API SSH succeeds; worker test mount succeeds.
@@ -286,7 +286,7 @@ All must be true:
 | 2026-06-07 | Phase A complete: 18 team tenancy tests pass; smoke script; runbook; analytics team-changed |
 | 2026-06-07 | Phase E: volume error UX + i18n; launch modal team-changed + region warning |
 | 2026-06-08 | Mac NFS appliance prod cutover (later retired — Docker Desktop RPC issues) |
-| 2026-06-08 | NFS moved to VPS `<mesh-ip>`; worker env + mount smoke PASS on ASUS |
+| 2026-06-08 | NFS moved to VPS `<prod-mesh-ip>`; worker env + mount smoke PASS on ASUS |
 | 2026-06-07 | Encrypted + worker-mount E2E PASS; persist smoke + disk check script; nfs4 mount opts |
 | 2026-06-07 | ASUS 2060 interim GPU; persist+terminate E2E; viewer attach guard test; hot-attach runbook |
 | 2026-06-07 | Live hot-attach (`mount_volume`/`unmount_volume`); billing audit script; `--hot-attach` smoke |

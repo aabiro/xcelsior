@@ -53,7 +53,7 @@ Raw artifacts: `/tmp/xcelsior-audit/raw/` (perf, dashboard, desktop), `/tmp/post
 
 | Event | Action |
 |-------|--------|
-| Cloudflare **522** + SSH timeout | Origin audits via Tailscale (`AUDIT_ORIGIN_IP=<mesh-ip>`) |
+| Cloudflare **522** + SSH timeout | Origin audits via Tailscale (`AUDIT_ORIGIN_IP=<prod-mesh-ip>`) |
 | Vultr hard restart | Postgres/Docker volumes intact |
 | Headscale ACL fix | SSH for `linuxuser@tag:xcelsior` |
 | Redeploy F-003 | `dfeff69`, `5212499` on prod |

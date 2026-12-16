@@ -30,13 +30,13 @@ This document records the **six highest-priority initiatives** agreed for the ne
 
 ### 1.1 Infrastructure & configuration
 
-- [x] **NFS storage server provisioned** (prod — VPS pixelenhance-labs `<mesh-ip>`)
+- [x] **NFS storage server provisioned** (prod — VPS pixelenhance-labs `<prod-mesh-ip>`)
   - [x] Kernel NFS export `/exports/volumes` on VPS (Mac appliance retired 2026-06-08)
-  - [x] Mesh-only via Headscale; workers mount `<mesh-ip>:/exports/volumes`
+  - [x] Mesh-only via Headscale; workers mount `<prod-mesh-ip>:/exports/volumes`
   - [x] Disk capacity plan documented — runbook § Disk capacity (`MAX_VOLUME_GB`, `MAX_TOTAL_STORAGE_GB`, `MAX_VOLUMES_PER_OWNER`) (2026-06-07)
   - [x] LUKS tools in privileged appliance container (`cryptsetup`, `e2fsprogs`)
 - [x] **API / scheduler env wired**
-  - [x] `XCELSIOR_NFS_SERVER=<mesh-ip>` on `api-blue`, `scheduler-worker`, GPU workers
+  - [x] `XCELSIOR_NFS_SERVER=<prod-mesh-ip>` on `api-blue`, `scheduler-worker`, GPU workers
   - [x] `XCELSIOR_NFS_EXPORT_BASE=/exports/volumes` consistent across API, scheduler, volumes engine
   - [x] `XCELSIOR_NFS_SSH_HOST=127.0.0.1` for colocated VPS provision
   - [x] `.env.example` and `docker-compose.yml` updated (`NFS_SSH_CMD_WRAP`)
@@ -379,7 +379,7 @@ This document records the **six highest-priority initiatives** agreed for the ne
 
 ## Suggested execution order
 
-1. **Volumes** (#1) — done; VPS NFS `<mesh-ip>` — see [`VOLUMES_COMPLETION_PLAN.md`](./VOLUMES_COMPLETION_PLAN.md)
+1. **Volumes** (#1) — done; VPS NFS `<prod-mesh-ip>` — see [`VOLUMES_COMPLETION_PLAN.md`](./VOLUMES_COMPLETION_PLAN.md)
 2. **Team sweep** (#2) — finish artifacts/templates/analytics while team context is fresh
 3. **PayPal** — backlog (code ready; prod env/webhook verify when needed)
 4. **Mobile perf** (#5) — code complete; post-deploy Lighthouse to confirm TBT

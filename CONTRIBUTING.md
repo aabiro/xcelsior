@@ -63,7 +63,7 @@ rewritten to remove documents of exactly this kind.
 bash scripts/deploy.sh --quick   # VPS only (api/frontend/nginx)
 # Default sync uses rsync deltas + SSH mux (pixelspark-style). Legacy: XCELSIOR_DEPLOY_SYNC=tarball
 # Wire compression (default zstd; installs zstd/pigz): XCELSIOR_DEPLOY_COMPRESS=zstd
-# Parallel code mirrors: XCELSIOR_DEPLOY_SYNC_HOSTS=<mesh-ip>,<mesh-ip>
+# Parallel code mirrors: XCELSIOR_DEPLOY_SYNC_HOSTS=<mirror-mesh-ip>,<second-mirror-mesh-ip>
 # Per-step timings: XCELSIOR_DEPLOY_TIMING=1 bash scripts/deploy.sh
 ```
 

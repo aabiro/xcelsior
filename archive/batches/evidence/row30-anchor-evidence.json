@@ -4,7 +4,7 @@
     {
       "workload": "pt-signal",
       "executed_on": "mac_ssh",
-      "host": "aaryn@<mesh-ip>",
+      "host": "<mac-user>@<mac-mesh-ip>",
       "payload": {
         "model": "Qwen/Qwen3-8B",
         "messages": [
@@ -20,7 +20,7 @@
     {
       "workload": "ara-agent",
       "executed_on": "mac_ssh",
-      "host": "aaryn@<mesh-ip>",
+      "host": "<mac-user>@<mac-mesh-ip>",
       "payload": {
         "model": "Qwen/Qwen3-8B",
         "messages": [
@@ -41,7 +41,7 @@
     {
       "workload": "pel-chat",
       "executed_on": "mac_ssh",
-      "host": "aaryn@<mesh-ip>",
+      "host": "<mac-user>@<mac-mesh-ip>",
       "payload": {
         "model": "Qwen/Qwen3-8B",
         "messages": [
@@ -70,26 +70,26 @@
   "mac_ssh_inference": [
     {
       "workload": "pel-chat",
-      "host": "aaryn@<mesh-ip>",
+      "host": "<mac-user>@<mac-mesh-ip>",
       "ledger_cost_cad": 0.000172,
       "input_tokens": 842
     },
     {
       "workload": "pt-signal",
-      "host": "aaryn@<mesh-ip>",
+      "host": "<mac-user>@<mac-mesh-ip>",
       "ledger_cost_cad": 0.000172,
       "input_tokens": 842
     },
     {
       "workload": "ara-agent",
-      "host": "aaryn@<mesh-ip>",
+      "host": "<mac-user>@<mac-mesh-ip>",
       "ledger_cost_cad": 0.000172,
       "input_tokens": 842
     },
     {
       "workload": "pt-signal",
       "executed_on": "mac_ssh",
-      "host": "aaryn@<mesh-ip>",
+      "host": "<mac-user>@<mac-mesh-ip>",
       "usage": {
         "prompt_tokens": 842,
         "completion_tokens": 156,

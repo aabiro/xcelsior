@@ -7,13 +7,13 @@
       "repo_count": 27
     },
     {
-      "path": "/Users/aaryn/Projects",
+      "path": "~/Projects",
       "exists": true,
       "reachable": "ssh",
       "repo_count": 3
     },
     {
-      "path": "/home/aaryn/Projects",
+      "path": "~/Projects",
       "exists": true,
       "reachable": "local",
       "repo_count": 1
@@ -44,7 +44,7 @@
     {
       "repo": "pixelenhance-labs",
       "root": "mac",
-      "path": "/Users/aaryn/Projects/pixelenhance-labs",
+      "path": "~/Projects/pixelenhance-labs",
       "marker": "cli/llm_bridge.py",
       "dynamic": "false",
       "reachable": "ssh_only"
@@ -52,7 +52,7 @@
     {
       "repo": "phantom-trades-mvp",
       "root": "mac",
-      "path": "/Users/aaryn/Projects/phantom-trades-mvp",
+      "path": "~/Projects/phantom-trades-mvp",
       "marker": "financial_beast.py",
       "dynamic": "false",
       "reachable": "ssh_only"
@@ -60,7 +60,7 @@
     {
       "repo": "ara-code",
       "root": "mac",
-      "path": "/Users/aaryn/Projects/ara-code",
+      "path": "~/Projects/ara-code",
       "marker": "llm_client.py",
       "dynamic": "false",
       "reachable": "ssh_only"
@@ -70,7 +70,7 @@
     {
       "repo": "pixelenhance-labs",
       "root": "mac",
-      "path": "/Users/aaryn/Projects/pixelenhance-labs",
+      "path": "~/Projects/pixelenhance-labs",
       "marker": "cli/llm_bridge.py",
       "dynamic": "false",
       "reachable": "ssh_only"
@@ -78,7 +78,7 @@
     {
       "repo": "phantom-trades-mvp",
       "root": "mac",
-      "path": "/Users/aaryn/Projects/phantom-trades-mvp",
+      "path": "~/Projects/phantom-trades-mvp",
       "marker": "financial_beast.py",
       "dynamic": "false",
       "reachable": "ssh_only"
@@ -86,7 +86,7 @@
     {
       "repo": "ara-code",
       "root": "mac",
-      "path": "/Users/aaryn/Projects/ara-code",
+      "path": "~/Projects/ara-code",
       "marker": "llm_client.py",
       "dynamic": "false",
       "reachable": "ssh_only"
@@ -139,7 +139,7 @@
       "builder": {
         "builder": null,
         "module": null,
-        "host": "aaryn@<mesh-ip>"
+        "host": "<mac-user>@<mac-mesh-ip>"
       },
       "request": {
         "model": "Qwen/Qwen3-8B",
@@ -196,7 +196,7 @@
       "builder": {
         "builder": null,
         "module": null,
-        "host": "aaryn@<mesh-ip>"
+        "host": "<mac-user>@<mac-mesh-ip>"
       },
       "request": {
         "model": "Qwen/Qwen3-8B",
@@ -241,7 +241,7 @@
       "builder": {
         "builder": null,
         "module": null,
-        "host": "aaryn@<mesh-ip>"
+        "host": "<mac-user>@<mac-mesh-ip>"
       },
       "request": {
         "model": "Qwen/Qwen3-8B",
@@ -459,7 +459,7 @@
     {
       "workload": "pt-signal",
       "executed_on": "mac_ssh",
-      "host": "aaryn@<mesh-ip>",
+      "host": "<mac-user>@<mac-mesh-ip>",
       "payload": {
         "model": "Qwen/Qwen3-8B",
         "messages": [
@@ -475,7 +475,7 @@
     {
       "workload": "ara-agent",
       "executed_on": "mac_ssh",
-      "host": "aaryn@<mesh-ip>",
+      "host": "<mac-user>@<mac-mesh-ip>",
       "payload": {
         "model": "Qwen/Qwen3-8B",
         "messages": [
@@ -496,7 +496,7 @@
     {
       "workload": "pel-chat",
       "executed_on": "mac_ssh",
-      "host": "aaryn@<mesh-ip>",
+      "host": "<mac-user>@<mac-mesh-ip>",
       "payload": {
         "model": "Qwen/Qwen3-8B",
         "messages": [
@@ -538,33 +538,33 @@
     },
     "model": null,
     "executed_on": "mac_ssh",
-    "host": "aaryn@<mesh-ip>",
+    "host": "<mac-user>@<mac-mesh-ip>",
     "workload": "pt-signal",
-    "url": "http://<mesh-ip>:38097/v1/serverless/sep-49b88a15a695/openai/v1/chat/completions"
+    "url": "http://<laptop-mesh-ip>:38097/v1/serverless/sep-49b88a15a695/openai/v1/chat/completions"
   },
   "mac_ssh_inference": [
     {
       "workload": "pel-chat",
-      "host": "aaryn@<mesh-ip>",
+      "host": "<mac-user>@<mac-mesh-ip>",
       "ledger_cost_cad": 0.000172,
       "input_tokens": 842
     },
     {
       "workload": "pt-signal",
-      "host": "aaryn@<mesh-ip>",
+      "host": "<mac-user>@<mac-mesh-ip>",
       "ledger_cost_cad": 0.000172,
       "input_tokens": 842
     },
     {
       "workload": "ara-agent",
-      "host": "aaryn@<mesh-ip>",
+      "host": "<mac-user>@<mac-mesh-ip>",
       "ledger_cost_cad": 0.000172,
       "input_tokens": 842
     },
     {
       "workload": "pt-signal",
       "executed_on": "mac_ssh",
-      "host": "aaryn@<mesh-ip>",
+      "host": "<mac-user>@<mac-mesh-ip>",
       "usage": {
         "prompt_tokens": 842,
         "completion_tokens": 156,

@@ -8,10 +8,10 @@ I have what I need. Here's your comprehensive 3060 utilization plan.
 
 | Box | Tailnet | GPU | CPU | RAM | Disk | Role |
 |---|---|---|---|---|---|---|
-| **tower-server** | <mesh-ip> | **RTX 3060 12GB (sm86)** idle, 0% | Ryzen 5 5600X / 12T | 32 GB | 1.7 TB free | ← target |
-| asus-pc | <mesh-ip> | RTX 2060 6GB | TUF A15 | — | — | dev laptop |
-| aaryns-macbook-pro | <mesh-ip> | (Apple Silicon CoreML) | — | — | — | iOS / web dev |
-| vps-linuxuser | <mesh-ip> | none | — | — | — | xcelsior prod |
+| **tower-server** | `<tower-mesh-ip>` | **RTX 3060 12GB (sm86)** idle, 0% | Ryzen 5 5600X / 12T | 32 GB | 1.7 TB free | ← target |
+| asus-pc | `<laptop-mesh-ip>` | RTX 2060 6GB | TUF A15 | — | — | dev laptop |
+| the Mac | `<mac-mesh-ip>` | (Apple Silicon CoreML) | — | — | — | iOS / web dev |
+| the VPS | `<prod-mesh-ip>` | none | — | — | — | xcelsior prod |
 
 ---
 
@@ -22,7 +22,7 @@ These unblock everything else:
 1. **RAM upgrade on tower** to 32 GB (dual rank, A2/B2). Diffusion models, multi-model serving, and TRT engine builds OOM on 16 GB.
 2. **Containerize a "lab" service on tower** mirroring xcelsior worker pattern but with persistent named-volumes for model caches:
    - `/srv/models` → bind-mounted into every container
-   - `/srv/datasets` → rsync from `<mesh-ip>:/home/aaryn/storage/datasets/` (priority subset only, ~120 GB worth — full set is multi-TB)
+   - `/srv/datasets` → rsync from `<laptop-mesh-ip>:~/storage/datasets/` (priority subset only, ~120 GB worth — full set is multi-TB)
 3. **Tailscale serve / Funnel** the lab endpoints on tower so Mac + laptop hit them by hostname (`http://tower-server:8000/...`) without VPN config per app.
 4. **CI runner mode**: register tower as a self-hosted GitHub Actions runner with `gpu` label so any repo's CI matrix can opt into `runs-on: [self-hosted, gpu]` for benchmarks/conversions.
 
@@ -160,7 +160,7 @@ This is the project that benefits most from the 3060 day-to-day. Right now `ara`
 ### Push to next level
 
 - **Speculative decoding**: pair Qwen-Coder-1.5B as draft + 14B as target via llama.cpp `--draft-model`. Real 1.4–1.8× tokens/sec on 3060 for code (high acceptance rate on structured tokens).
-- **Repo-aware retrieval**: index every git repo under `/home/aaryn/storage/projects` into a local `chroma` or `lancedb` on tower. ara queries it before answering. Free private code search.
+- **Repo-aware retrieval**: index every git repo under `~/storage/projects` into a local `chroma` or `lancedb` on tower. ara queries it before answering. Free private code search.
 - **Replace DeepSeek calls entirely** for projects under NDA / billing-sensitive (`vaultwarden-secrets`, `btc-secrets-backup`, anything you wouldn't paste into a third-party API).
 - Use ara to **drive xcelsior's own internal tasks** (e.g., "audit routes/instances.py for missing auth") — the marketplace operating itself. Demoable.
 - When you eventually replace the 4090: re-host with **Qwen2.5-Coder-32B-Instruct Q4** at full speed. ara becomes a Sonnet-class assistant on a $0/month inference budget.
@@ -225,7 +225,7 @@ The 16 GB DIMM and the dead 4090 should be a **single physical maintenance windo
 - ☑ Second 16 GB DIMM is in: tower reports **31 Gi** RAM (2026-10-17). Pulling the dead 4090 was not re-checked this pass.
 - ☑ Memtest86 is done. Both sticks passed more than 6 passes, and SAM training already ran on this RAM. No further memtest is required before the next run.
 
-- ☑ `/srv/models`, `/srv/datasets` mounts + rsync priority subset — **6.8 GB on tower** (`megaage`, `COFW`, `cofw_aligned_intake_v1`, `domain_aligned_v5`, `sam_domain_male_aligned` done; `sam_balanced_100k` ~6/29 GB in flight from `<mesh-ip>`)
+- ☑ `/srv/models`, `/srv/datasets` mounts + rsync priority subset — **6.8 GB on tower** (`megaage`, `COFW`, `cofw_aligned_intake_v1`, `domain_aligned_v5`, `sam_domain_male_aligned` done; `sam_balanced_100k` ~6/29 GB in flight from `<laptop-mesh-ip>`)
 - ☑ Install Ollama + pull `qwen2.5-coder:14b-q4_K_M` and `deepseek-coder-v2:16b-lite-q4_K_M` — **both pulled**; `32b-instruct-q3_K_S` already present
 - ◐ Rebuild sm86 TRT engines — ORT cache build finished (`/srv/models/engines/sm86/ort_build_20261011.done`, 139 engine files present). `failed_models.txt` still lists 121 `trtexec` failures from the wrong generic `--minShapes` path. ORT remains the canonical runtime. The 2026-10-17 CUDA rerun proved inference, not a finished trtexec rebuild.
 - ☑ Stand up `tower-serverless` FastAPI shim on port 8001 — **active**; drain → 503 → resume verified 2026-06-16
@@ -245,12 +245,12 @@ The 16 GB DIMM and the dead 4090 should be a **single physical maintenance windo
 
 **Week 3**
 - ☐ Resume SAM training run on tower (3-day GPU lock). Do not start on `best_by_eval.pt`: the 2026-10-17 160-image eval shows the age channel is ignored (every target comes out ~30). Next run needs `l2_lambda_aging=0`, `lpips_lambda_aging=0`, and a higher `aging_lambda`.
-- ☑ video-time-travel runs on tower: `vtt-api` listens on `<mesh-ip>:8100`, and a job finished 2026-10-17 12:54. `pipeline.py` already aligns FFHQ faces, builds `create_face_mask`, uses FADING `use_joint_inversion=True`, and reverses backward-flow slices.
+- ☑ video-time-travel runs on tower: `vtt-api` listens on `<tower-mesh-ip>:8100`, and a job finished 2026-10-17 12:54. `pipeline.py` already aligns FFHQ faces, builds `create_face_mask`, uses FADING `use_joint_inversion=True`, and reverses backward-flow slices.
 - ☑ ai-data-factory nightly conversion — `adf-nightly-convert.timer` on tower at 05:30 America/Toronto. It converts only new `.onnx` files in the bundle `incoming/` folder, using the ORT builder and the real regression photos. It skips the night if the GPU lock is held, SAM is training, or under 8 GB is free. Empty incoming is a no-op.
 
 **Week 4**
 - ☑ `models.xcelsior.ca` — DNS already pointed at the VPS. HTTPS is live (certificate expires 2027-01-15). The page sends one photo the visitor supplies to tower `:8000` for `denoise` or `upscale_2x`, two requests a minute. It does not generate an image.
-- ☑ pixelspark dev backend pointed at tower — `ENHANCE_RUNTIME=auto` and `ENHANCE_REMOTE_URL=http://<mesh-ip>:8000` in `pixelspark/backend/.env`. Native image smoke through :8000 and :8001 passed 2026-10-17.
+- ☑ pixelspark dev backend pointed at tower — `ENHANCE_RUNTIME=auto` and `ENHANCE_REMOTE_URL=http://<tower-mesh-ip>:8000` in `pixelspark/backend/.env`. Native image smoke through :8000 and :8001 passed 2026-10-17.
 - ☑ Local 20-second VTT render (2026-10-17 19:02): Visage on the 3060, female, detected age 54.8 to target 70, 1280×720, 500 frames, 6.2 minutes. Source and aged file are under `video-time-travel/data/demo/`. The GPU was free again afterward.
 - ☐ Public post of that demo. The cut is a CelebV-HQ window already stored in the CDN bucket, so it stays off the marketing site.
 
@@ -259,7 +259,7 @@ The 16 GB DIMM and the dead 4090 should be a **single physical maintenance windo
 ## Concrete first command (when you're ready)
 
 ```bash
-ssh -i ~/.ssh/xcelsior aaryn@<mesh-ip> \
+ssh -i ~/.ssh/xcelsior <user>@<tower-mesh-ip> \
   "sudo mkdir -p /srv/models /srv/datasets && \
    sudo chown -R aaryn:aaryn /srv && \
    nvidia-smi --query-gpu=compute_cap --format=csv,noheader"
@@ -463,11 +463,11 @@ Headscale ACL stanza (commit to your tailnet config):
 }
 ```
 
-## 5. Observability — Prometheus + Grafana on VPS (<mesh-ip>) ✅ DEPLOYED 2026-04-25
+## 5. Observability — Prometheus + Grafana on VPS (`<prod-mesh-ip>`) ✅ DEPLOYED 2026-04-25
 
 > **Status:** Prometheus 2.45 on `127.0.0.1:9091` (`:9090` taken by headscale). Grafana 13.0.1 on `127.0.0.1:3001` (`:3000` taken by next-server). Both bound to localhost; public access via nginx reverse proxy on `https://grafana.xcelsior.ca` (Let's Encrypt). All 5 scrape targets (`prometheus`, `tower-host`, `tower-gpu`, `tower-storage`, `tower-serverless`) reporting `up`. Starter dashboard `Tower Overview` provisioned in folder `Tower`. Admin password reset to `xcelsior-admin-2026` — change on first login. Datasource provisioned read-only with uid `prometheus`.
 
-- Prometheus runs on **VPS** (<mesh-ip>) — always-on, independent failure domain
+- Prometheus runs on **VPS** (`<prod-mesh-ip>`) — always-on, independent failure domain
 - Grafana on VPS too, single dashboard with 4 rows: Host (CPU/RAM/disk), GPU (util/mem/temp/power), Storage (`xcm df`), Services (ollama latency, serverless RPS, ara tokens/sec)
 - Exporters: tower's 4 exporters (node, gpu, xcm, tower-serverless), laptop's node exporter, Mac's node exporter
 - Alert rules: disk > 85%, GPU temp > 85°C, MCE > 0, ollama down > 5min
@@ -475,7 +475,7 @@ Headscale ACL stanza (commit to your tailnet config):
 
 ## 6. Backup tier (single target, nightly)
 
-Laptop's `/home/aaryn/storage/backups/tower/` is the warm backup target.
+Laptop's `~/storage/backups/tower/` is the warm backup target.
 
 ```bash
 # /etc/systemd/system/xcm-backup.timer on tower (runs 03:00 nightly)
@@ -484,7 +484,7 @@ rsync -aR --delete \
   /srv/models/lib/ \
   /srv/models/_blobs/ \
   /srv/datasets/ \
-  aaryn@asus-pc:/home/aaryn/storage/backups/tower/
+  <user>@<laptop>:storage/backups/tower/
 ```
 
 Rationale: laptop has the disk space, `_blobs/` dedup means only new content transfers, and Tailscale + rsync + ssh keys is enough — no S3 yet.
@@ -530,7 +530,7 @@ export OLLAMA_MODELS=/srv/models/hub/ollama
 EOF
 
 # === Step 3: registry init ===
-sqlite3 /srv/models/_meta/registry.sqlite < /home/aaryn/xcm-schema.sql
+sqlite3 /srv/models/_meta/registry.sqlite < ~/xcm-schema.sql
 
 # === Step 4: ollama + first models ===
 curl -fsSL https://ollama.com/install.sh | sh
@@ -554,7 +554,7 @@ EOF
 sudo systemctl enable --now nvidia-mps
 
 # === Step 6: Tier 1 — tower-serverless FastAPI router ===
-sudo install -m 0755 /home/aaryn/storage/projects/xcelsior/scripts/tower-serverless/server.py /usr/local/bin/tower-serverless
+sudo install -m 0755 ~/storage/projects/xcelsior/scripts/tower-serverless/server.py /usr/local/bin/tower-serverless
 sudo tee /etc/systemd/system/tower-serverless.service <<'EOF'
 [Unit]
 Description=tower-serverless Tier 1 inference router
@@ -575,7 +575,7 @@ EOF
 sudo systemctl enable --now tower-serverless
 
 # === Step 7: Tier 3 — background watchdog (kills jobs on lock contention) ===
-sudo install -m 0755 /home/aaryn/storage/projects/xcelsior/scripts/tier3-watchdog.sh /usr/local/bin/tier3-watchdog
+sudo install -m 0755 ~/storage/projects/xcelsior/scripts/tier3-watchdog.sh /usr/local/bin/tier3-watchdog
 sudo tee /etc/systemd/system/tier3-watchdog.service <<'EOF'
 [Unit]
 Description=Tier 3 background pre-emption watchdog
@@ -599,7 +599,7 @@ sudo apt-get install -y prometheus-node-exporter
 # (drop xcm-backup.service + .timer in /etc/systemd/system/)
 
 # === Step 10: deploy xcm CLI ===
-sudo install -m 0755 /home/aaryn/storage/projects/xcelsior/scripts/xcm/xcm.py /usr/local/bin/xcm
+sudo install -m 0755 ~/storage/projects/xcelsior/scripts/xcm/xcm.py /usr/local/bin/xcm
 xcm df                    # smoke test
 
 # === Step 11: tailscale ACL update on admin console (manual) ===
@@ -621,14 +621,14 @@ You're done with bring-up when all of these are true:
 - [x] `flock /run/xcelsior/gpu.lock echo OK` → prints OK and releases (lock dir provisioned via /etc/tmpfiles.d/xcelsior.conf); concurrent `flock -n` correctly blocks (rc=1) and reacquires after release — *verified 2026-04-25*
 - [x] **Prometheus on VPS** shows tower's 4 exporters (node, gpu, xcm, tower-serverless) + laptop node exporter as UP — 7 targets total, all `up`. Alertmanager + 8 alert rules configured, real notifier (ntfy-relay → https://ntfy.sh/tower-b1gC0ck) live on VPS as dedicated `ntfy-relay` system user. Grafana provisioned at https://grafana.xcelsior.ca
 - [x] One xcelsior tenant launch with `exclusive_gpu=true` succeeds — **2026-10-17 job `21eb56eb` completed on `tower-rtx3060` under gVisor**, reporting `NVIDIA GeForce RTX 3060, 12288 MiB`. Verified API flag persistence, GPU lock held and router draining while running, then lock release/router resume. Fixed API omission, installed missing privileged helper, and explicitly selected compute capabilities for gVisor. This bounded launch does not certify that every host GPU consumer releases all VRAM.
-- [x] Nightly rsync backup ran once — manually fired 2026-04-25, laptop target populated (`/home/aaryn/storage/backups/tower/srv/{models,datasets}/`); SSH key from tower → laptop installed
+- [x] Nightly rsync backup ran once — manually fired 2026-04-25, laptop target populated (`~/storage/backups/tower/srv/{models,datasets}/`); SSH key from tower → laptop installed
 
 **2026-10-17 app-layer update:** the exclusive tenant launch gate passed. PixelSpark native images passed through :8000 and :8001, and PixelEnhance's JSON/base64 GPU stage contract passed through :8001. The Mac ara session remains unchecked above. A complete PixelEnhance queue/storage/billing journey and the broader phase plans are separate from these smoke checks. See PixelSpark `diagnostics/tower-20261017/README.md` for evidence and the SAM pilot schedule.
 
 ### Hardening done beyond the original §10 list
 - UFW enabled on tower; ports 8001/8002/9090/9100/9400/11434 restricted to `100.64.0.0/10` (tailnet only); SSH stays public
 - `/etc/letsencrypt/renewal/grafana.xcelsior.ca.conf` has `renew_hook = systemctl reload nginx` (verified via `--dry-run`)
-- Mac (<mesh-ip>) node_exporter — SKIPPED, manual `brew install node_exporter` step left for the user
+- Mac (`<mac-mesh-ip>`) node_exporter — SKIPPED, manual `brew install node_exporter` step left for the user
 - `xcm` CLI complete with 13 subcommands: `df, ls, find, card, verify, touch, pull, promote, register, prune, gc-checkpoints, convert, metrics-server`. `convert` requires TRT-LLM toolchain (NGC container `nvcr.io/nvidia/tritonserver:24.10-trtllm-python-py3` or `pip install tensorrt-llm`); when toolchain is absent it exits 0 with an install hint so opportunistic build pipelines don't break.
 - `xcm-prune.timer` (weekly Sun 04:00 EDT) wired to `xcm prune` for orphan/LRU GC
 - `xcm-mount-helper` + `/etc/sudoers.d/xcm` for unprivileged squashfs/dataset mounts (v2 helper; smoke-tested)

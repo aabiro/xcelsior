@@ -3,7 +3,7 @@
 
 Date: 2026-06-04
 Target: https://xcelsior.ca
-Method: Real Chrome via chrome-devtools-mcp, driven from /home/aaryn/storage/projects/xcelsior. No application code was changed.
+Method: Real Chrome via chrome-devtools-mcp, driven from ~/storage/projects/xcelsior. No application code was changed.
 
 Raw artifacts:
 

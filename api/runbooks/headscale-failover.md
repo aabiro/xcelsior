@@ -26,7 +26,7 @@ DNS is pointed at the VPS again.
 ## Topology
 
 > **Corrected 2026-08-28. This table used to name `45.76.3.128` as the Headscale
-> primary, and that was wrong.** That box is `aarynfans`; it has never had
+> primary, and that was wrong.** That box is a second Vultr server; it has never had
 > Headscale installed. It only *fronts* `hs.xcelsior.ca` and proxies to
 > `149.28.121.61`, which is where Headscale actually runs.
 >
@@ -49,7 +49,7 @@ DNS is pointed at the VPS again.
 
 | Role | Address | Notes |
 |---|---|---|
-| Headscale primary | `46.225.20.97` (Hetzner, `prod-hetzner`) | **Headscale runs here**, with the API. Tailnet `<mesh-ip>`; the box's second node `aarynfans-prod` is `<mesh-ip>`. |
+| Headscale primary | `46.225.20.97` (Hetzner, `prod-hetzner`) | **Headscale runs here**, with the API. Tailnet `<prod-mesh-ip>`; the box's second node is `<prod-second-node-mesh-ip>`. |
 | `hs.xcelsior.ca` | `46.225.20.97` (DNS-only, TTL 60–120) | Same host as the primary — no proxy in front any more. |
 | API VPS | `46.225.20.97` | Same box. Reach it directly, never through the tailnet. Use `ssh xcelsior-api` (see `infra/ssh/xcelsior-vps.conf`). |
 | Standby | the host running `headscale-failover` (this laptop unless moved) | Replica lives in `/var/backups/headscale` |
@@ -86,16 +86,16 @@ DNS is pointed at the VPS again.
 
 ## Rebuilding identity by hand (no replica was ever captured)
 
-> **Done on 2026-08-24.** `asus-pc` is back on `<mesh-ip>`,
-> `aaryns-macbook-pro` on `<mesh-ip>`, and `<mesh-ip>` is left free for the
+> **Done on 2026-08-24.** `asus-pc` is back on `<laptop-mesh-ip>`,
+> the Mac on `<mac-mesh-ip>`, and `<prod-mesh-ip>` is left free for the
 > VPS. Both peers hold a direct LAN session and
 > `tests/test_anchor_workloads.py` passes against the hardcoded
-> `aaryn@<mesh-ip>` with no override. The corrected database is copied to
+> `<mac-user>@<mac-mesh-ip>` with no override. The corrected database is copied to
 > `/var/lib/headscale/db.sqlite.restored-20260824-163220` — **that copy is the
 > only record of this addressing**, so keep it until a real replica exists.
 >
 > **Read this before the VPS comes back.** Both nodes are now pointed at
-> `--login-server=http://192.168.1.127:8080` — the LAN control plane, not
+> `--login-server=http://<laptop-lan-ip>:8080` — the LAN control plane, not
 > `hs.xcelsior.ca`. This is a *different tailnet* from the VPS's, sharing only
 > the addressing. The authoritative database is on **`149.28.121.61`** (not on
 > `45.76.3.128`, which only proxies the name), it survived the outage intact, and
@@ -131,9 +131,9 @@ the specification**, recovered from what the code already depends on:
 
 | Address | Node | Where it is written down |
 |---|---|---|
-| `<mesh-ip>` | **the VPS** | `XCELSIOR_NFS_SERVER`, worker `~/.xcelsior/worker.env` |
-| `<mesh-ip>` | the Mac | `XCELSIOR_MAC_HOST=aaryn@<mesh-ip>` |
-| `<mesh-ip>` | ASUS RTX 2060 (this box) | `XCELSIOR_MAC_INFERENCE_API_HOST`, `--worker-host` |
+| `<prod-mesh-ip>` | **the VPS** | `XCELSIOR_NFS_SERVER`, worker `~/.xcelsior/worker.env` |
+| `<mac-mesh-ip>` | the Mac | `XCELSIOR_MAC_HOST=<mac-user>@<mac-mesh-ip>` |
+| `<laptop-mesh-ip>` | ASUS RTX 2060 (this box) | `XCELSIOR_MAC_INFERENCE_API_HOST`, `--worker-host` |
 
 A freshly promoted Headscale allocates sequentially from `100.64.0.0/10`, so the
 first node to register takes **`.1` — the VPS's address**. That is what happened:
@@ -149,9 +149,9 @@ sudo cp -a /var/lib/headscale/db.sqlite \
            /var/lib/headscale/db.sqlite.bak-$(date +%Y%m%d-%H%M%S)
 sudo systemctl stop headscale
 
-# 2. Put this box back on .6 and leave .1 free for the VPS.
+# 2. Put this box back on its own mesh address and leave the VPS's free.
 sudo sqlite3 /var/lib/headscale/db.sqlite \
-  "UPDATE nodes SET ipv4='<mesh-ip>', ipv6='<mesh-ip>' WHERE hostname='asus-pc';"
+  "UPDATE nodes SET ipv4='<laptop-mesh-ip>', ipv6='<laptop-ipv6-mesh-ip>' WHERE hostname='<laptop-node-name>';"
 
 sudo systemctl start headscale
 sudo systemctl restart tailscaled-xcelsior   # or the unit running the custom socket
@@ -167,15 +167,15 @@ control key from the dead VPS.
 # On this box: mint a key.
 sudo headscale preauthkeys create --user 1 --expiration 1h
 
-# On the Mac (ssh aaryn@192.168.1.87):
+# On the Mac (ssh <mac-user>@<mac-lan-ip>):
 TS=/Applications/Tailscale.app/Contents/MacOS/Tailscale
 "$TS" logout
-"$TS" up --login-server=http://192.168.1.127:8080 --authkey=<key> --accept-routes
+"$TS" up --login-server=http://<laptop-lan-ip>:8080 --authkey=<key> --accept-routes
 
-# Back here: pin it to .3, the address the code expects.
+# Back here: pin it to the address the code expects.
 sudo systemctl stop headscale
 sudo sqlite3 /var/lib/headscale/db.sqlite \
-  "UPDATE nodes SET ipv4='<mesh-ip>', ipv6='<mesh-ip>' WHERE hostname LIKE '%acbook%';"
+  "UPDATE nodes SET ipv4='<mac-mesh-ip>', ipv6='<mac-ipv6-mesh-ip>' WHERE hostname LIKE '%acbook%';"
 sudo systemctl start headscale
 ```
 
@@ -187,12 +187,12 @@ Verify with the thing that actually depends on it:
 
 That test skips when the Mac is unreachable and runs when it is not, so a pass
 means the tailnet genuinely carries the address. It has been confirmed to pass
-over the LAN today with `XCELSIOR_MAC_HOST=aaryn@192.168.1.87` — the Mac, the
+over the LAN today with `XCELSIOR_MAC_HOST=<mac-user>@<mac-lan-ip>` — the Mac, the
 SSH path and the remote builders are all fine, and the address is the only thing
 missing.
 
 **`server_url` is the one thing to think about before doing this.** The live
-config uses `http://192.168.1.127:8080`, which works only while both boxes are
+config uses `http://<laptop-lan-ip>:8080`, which works only while both boxes are
 on the same LAN. `infra/headscale/config.yaml` in this repo uses
 `https://hs.xcelsior.ca` behind the standby nginx, which is what a real promotion
 should use — and needs the DNS move that `headscale-failover promote` performs.
@@ -252,7 +252,7 @@ sudo api/infra/headscale/standby-setup.sh   # requires the VPS to be up
 verified), installs the failover tool, refreshes the replica, issues
 `hs.xcelsior.ca` by DNS-01 through Cloudflare and installs
 `api/infra/headscale/standby-nginx.conf`. Then forward TCP 443 on the home
-router to the standby (wired address, `192.168.1.127` on the ASUS).
+router to the standby (the ASUS's wired LAN address).
 
 What a standby must hold, and why each one bit:
 

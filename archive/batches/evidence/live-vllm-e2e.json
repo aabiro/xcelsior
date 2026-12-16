@@ -2,7 +2,7 @@
   "base_url": "http://127.0.0.1:8199/v1",
   "model": "Qwen/Qwen3-8B",
   "model_launch": "Qwen/Qwen3-8B",
-  "draft_launch": "/home/aaryn/.cache/huggingface/hub/models--RedHatAI--Qwen3-8B-speculator.eagle3/snapshots/08610ffa01dd9f16731fe8f627b85905b6aa51c4",
+  "draft_launch": "~/.cache/huggingface/hub/models--RedHatAI--Qwen3-8B-speculator.eagle3/snapshots/08610ffa01dd9f16731fe8f627b85905b6aa51c4",
   "started_container": false,
   "container_id": "",
   "usage": {
