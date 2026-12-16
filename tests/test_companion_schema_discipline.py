@@ -64,6 +64,10 @@ _CREATE_TABLE = re.compile(
 _RENAME_TABLE = re.compile(
     r"ALTER\s+TABLE\s+([a-z_][a-z0-9_]*)\s+RENAME\s+TO\s+([a-z_][a-z0-9_]*)", re.I
 )
+#: A later migration that drops a table takes it out of the schema, so it
+#: leaves the governed set too. Retiring a feature drops its tables; a governed
+#: name with no table behind it would fail the existence check forever.
+_DROP_TABLE = re.compile(r"DROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?([a-z_][a-z0-9_]*)", re.I)
 
 
 def _tables_created_since(revision: str) -> frozenset[str]:
@@ -88,7 +92,20 @@ def _tables_created_since(revision: str) -> frozenset[str]:
                 for node in ast.parse(source).body
                 if isinstance(node, ast.FunctionDef) and node.name == "upgrade"
             )
-            tables |= set(_CREATE_TABLE.findall(text))
+            # Statements apply in the order the migration runs them, so a
+            # table dropped and then re-created in one upgrade stays governed.
+            events = sorted(
+                [(m.start(), "create", m.group(1)) for m in _CREATE_TABLE.finditer(text)]
+                + [(m.start(), "drop", m.group(1)) for m in _DROP_TABLE.finditer(text)]
+            )
+            for _, kind, name in events:
+                if kind == "create":
+                    tables.add(name)
+                else:
+                    tables.discard(name)
+                    for old_name, new_name in list(renames.items()):
+                        if new_name == name:
+                            tables.discard(old_name)
             renames.update(dict(_RENAME_TABLE.findall(text)))
 
     # Follow renames to the name the table actually ends up with, chasing
