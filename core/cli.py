@@ -142,14 +142,13 @@ def cmd_host_add(args):
         args.gpu,
         args.vram,
         args.free_vram,
-        args.rate,
         country=getattr(args, "country", "CA"),
         province=getattr(args, "province", ""),
         owner_user_id=args.owner,
     )
     prov = entry.get("province", "")
     print(
-        f"Host registered: {entry['host_id']} | {entry['ip']} | {entry['gpu_model']} | {entry.get('country', 'CA')}{(' ' + prov) if prov else ''} | {entry['total_vram_gb']}GB | ${entry['cost_per_hour']}/hr"
+        f"Host registered: {entry['host_id']} | {entry['ip']} | {entry['gpu_model']} | {entry.get('country', 'CA')}{(' ' + prov) if prov else ''} | {entry['total_vram_gb']}GB | {_published_rate(entry)}"
     )
 
 
@@ -181,13 +180,13 @@ def cmd_hosts(args):
                 h["ip"],
                 h["gpu_model"],
                 f"{h['free_vram_gb']}GB",
-                f"${h['cost_per_hour']}/hr",
+                _published_rate(h),
             )
         console.print(table)
     else:
         for h in hosts:
             print(
-                f"  [{h['status']:>6}] {h['host_id']} | {h['ip']} | {h['gpu_model']} | {h['free_vram_gb']}GB free | ${h['cost_per_hour']}/hr"
+                f"  [{h['status']:>6}] {h['host_id']} | {h['ip']} | {h['gpu_model']} | {h['free_vram_gb']}GB free | {_published_rate(h)}"
             )
 
 
@@ -263,7 +262,6 @@ def cmd_host_add_located(args):
         args.gpu,
         args.vram,
         args.free_vram,
-        args.rate,
         country=args.country,
         province=getattr(args, "region", ""),
         owner_user_id=args.owner,
@@ -271,7 +269,7 @@ def cmd_host_add_located(args):
     prov = entry.get("province", "")
     print(
         f"Host registered: {entry['host_id']} | {entry['ip']} | {entry['gpu_model']} | "
-        f"{entry.get('country') or '—'}{(' ' + prov) if prov else ''} | ${entry['cost_per_hour']}/hr"
+        f"{entry.get('country') or '—'}{(' ' + prov) if prov else ''} | {_published_rate(entry)}"
     )
 
 
@@ -284,7 +282,7 @@ def cmd_pool(args):
     for p in pool:
         status = "provisioned" if p.get("provisioned") else "available"
         print(
-            f"  [{status:>12}] {p['host_id']} | {p['ip']} | {p['gpu_model']} | {p['vram_gb']}GB | ${p['cost_per_hour']}/hr | {p.get('country', '?')}"
+            f"  [{status:>12}] {p['host_id']} | {p['ip']} | {p['gpu_model']} | {p['vram_gb']}GB | {_published_rate(p)} | {p.get('country', '?')}"
         )
 
 
@@ -295,7 +293,6 @@ def cmd_pool_add(args):
         args.ip,
         args.gpu,
         args.vram,
-        args.rate,
         args.country,
         owner_user_id=args.owner,
     )
@@ -330,12 +327,13 @@ def cmd_autoscale(args):
 
 
 def _published_rate(listing: dict) -> str:
-    """The rate a launch on ``listing`` is billed: its GPU model's published rate."""
+    """The rate a launch on a listing or host is billed: its GPU model's published rate."""
     from money import micros_to_cad
     from rate_quote import listed_rate_micros
 
+    vram = listing.get("vram_gb") or listing.get("total_vram_gb")
     try:
-        micros = listed_rate_micros(str(listing.get("gpu_model") or ""), listing.get("vram_gb"))
+        micros = listed_rate_micros(str(listing.get("gpu_model") or ""), vram)
     except Exception:
         micros = None
     return "unpriced" if micros is None else f"${micros_to_cad(micros):.2f}/hr"
@@ -651,7 +649,7 @@ def cmd_host_profile(args):
                     profile["profile_id"],
                     profile["gpu_model"],
                     f'{profile["total_vram_gb"]:g}GB',
-                    f'${profile["default_rate_cad_per_hour"]:.2f}/hr',
+                    _published_rate(profile),
                     profile["description"],
                 )
             console.print(table)
@@ -660,7 +658,7 @@ def cmd_host_profile(args):
                 print(
                     f'{profile["profile_id"]}: {profile["gpu_model"]} '
                     f'{profile["total_vram_gb"]:g}GB '
-                    f'${profile["default_rate_cad_per_hour"]:.2f}/hr'
+                    f"{_published_rate(profile)}"
                 )
         return
 
@@ -681,7 +679,7 @@ def cmd_host_profile(args):
         f"  VRAM:    {profile['total_vram_gb']:g}GB total, "
         f"{profile['usable_vram_gb']:g}GB usable"
     )
-    print(f"  Rate:    ${profile['default_rate_cad_per_hour']:.2f}/hr CAD")
+    print(f"  Rate:    {_published_rate(profile)}, the same on any host")
     print(f"  Runtime: {profile['recommended_runtime']}")
     print()
     print("Recommended workloads:")
@@ -1175,7 +1173,6 @@ def main():
     p_hadd.add_argument(
         "--free-vram", type=float, default=None, help="Free VRAM (GB), defaults to --vram"
     )
-    p_hadd.add_argument("--rate", type=float, default=0.20, help="Cost per hour (default $0.20)")
     p_hadd.add_argument("--country", default="CA", help="Country code (default CA)")
     p_hadd.add_argument(
         "--province",
@@ -1230,7 +1227,6 @@ def main():
     p_haddca.add_argument("--gpu", required=True, help="GPU model")
     p_haddca.add_argument("--vram", type=float, required=True, help="Total VRAM (GB)")
     p_haddca.add_argument("--free-vram", type=float, default=None, help="Free VRAM (GB)")
-    p_haddca.add_argument("--rate", type=float, default=0.20, help="Cost per hour")
     p_haddca.add_argument("--country", default="", help="ISO country code, e.g. CA, US, DE")
     p_haddca.add_argument(
         "--region", default="", help="Region or sub-national code, e.g. ON, CA-west"
@@ -1286,7 +1282,6 @@ def main():
     p_pooladd.add_argument("--ip", required=True, help="Host IP")
     p_pooladd.add_argument("--gpu", required=True, help="GPU model")
     p_pooladd.add_argument("--vram", type=float, required=True, help="VRAM (GB)")
-    p_pooladd.add_argument("--rate", type=float, default=0.20, help="Cost per hour")
     p_pooladd.add_argument("--country", default="CA", help="Country code")
     p_pooladd.add_argument(
         "--owner", required=True, help="The account that owns the host (its users.user_id)"

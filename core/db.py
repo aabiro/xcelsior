@@ -606,6 +606,12 @@ class DatabaseOps:
         status = str(host.get("status") or "active")
         registered_at = float(host.get("registered_at", time.time()) or time.time())
 
+        # A host's price is its GPU model's published rate, read when the host
+        # is shown; nothing a host or a caller sends is stored as one.
+        from host_metadata import HOST_PRICE_KEYS
+
+        host = {k: v for k, v in host.items() if k not in HOST_PRICE_KEYS}
+
         if backend == "postgres":
             from psycopg.types.json import Jsonb
             from control_plane.state import host_states

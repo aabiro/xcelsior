@@ -926,8 +926,6 @@ class HostIn(WholeGPURequest):
     gpu_model: str = Field(min_length=1, max_length=64)
     total_vram_gb: float = Field(ge=0, le=1024)
     free_vram_gb: float = Field(ge=0, le=1024)
-    # 0 / omitted: the GPU's Standard Stripe rate (platform_rate_cad).
-    cost_per_hour: float = Field(default=0.0, ge=0, le=1000)
     country: str = Field(default="", max_length=2)  # Unresolved enrollment stays empty.
     province: str = Field(default="", max_length=10)  # CA province code (ON, QC, BC, etc.)
     region: str = Field(default="", max_length=32)
@@ -1001,9 +999,6 @@ def api_register_host(h: HostIn, request: Request):
         from host_metadata import default_vram_gb
 
         total_vram = default_vram_gb(gpu_model)
-    cost_per_hour = float(h.cost_per_hour or 0)
-    if cost_per_hour <= 0 and gpu_model:
-        cost_per_hour = platform_rate_cad(gpu_model) or cost_per_hour
 
     # Register the host with country/province metadata
     try:
@@ -1013,7 +1008,6 @@ def api_register_host(h: HostIn, request: Request):
             gpu_model,
             total_vram,
             h.free_vram_gb,
-            cost_per_hour,
             region=h.region,
             pending_until_admitted=True,
             owner_user_id=_registering_account(user),
@@ -1458,8 +1452,6 @@ class RegisterHostRequest(WholeGPURequest):
     hostname: str = Field(min_length=1, max_length=128, pattern=r"^[\w .\-]+$")
     gpu_model: str = Field(min_length=1, max_length=64)
     vram_gb: float = Field(gt=0, le=192)
-    # Omitted: the GPU's Standard Stripe rate (platform_rate_cad).
-    cost_per_hour: float | None = Field(default=None, ge=0.01, le=100.0)
     country: str = Field(min_length=2, max_length=2)
     province: str = Field(default="", max_length=4)
     region: str = Field(default="", max_length=32)
@@ -1550,11 +1542,10 @@ def api_register_host_web(h: RegisterHostRequest, request: Request):
     host_id = str(uuid.uuid4())[:12]
     client_ip = request.client.host if request.client else "0.0.0.0"
 
-    # Register using the existing scheduler function
-    # No asked rate means the GPU's Standard Stripe rate; there is no stand-in.
-    cost_per_hour = h.cost_per_hour or platform_rate_cad(h.gpu_model)
-    if cost_per_hour <= 0:
-        raise HTTPException(503, detail=f"Stripe compute pricing is unavailable for {h.gpu_model}")
+    # Xcelsior publishes one rate per GPU model; a machine whose model has none
+    # could never be rented.
+    if platform_rate_cad(h.gpu_model) <= 0:
+        raise HTTPException(503, detail=f"Xcelsior has no published rate for {h.gpu_model} yet")
 
     try:
         entry = register_host(
@@ -1563,7 +1554,6 @@ def api_register_host_web(h: RegisterHostRequest, request: Request):
             h.gpu_model,
             h.vram_gb,
             h.vram_gb,  # free_vram_gb = total at registration
-            cost_per_hour,
             country=h.country,
             province=h.province,
             region=h.region,

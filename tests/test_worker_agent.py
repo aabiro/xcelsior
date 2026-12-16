@@ -25,7 +25,6 @@ def _patch_base(
     host_id="rig-01",
     url="http://localhost:8000",
     token=None,
-    cost=0.50,
     oauth_client_id="",
     oauth_client_secret="",
     oauth_scope="api",
@@ -42,7 +41,6 @@ def _patch_base(
     monkeypatch.setattr(worker_agent, "OAUTH_TOKEN_URL", oauth_token_url)
     monkeypatch.setattr(worker_agent, "OAUTH_TOKEN_TIMEOUT_SEC", 10)
     monkeypatch.setattr(worker_agent, "OAUTH_TOKEN_REFRESH_SKEW_SEC", 60)
-    monkeypatch.setattr(worker_agent, "COST_PER_HOUR", cost)
     monkeypatch.setattr(worker_agent, "HOST_SSH_USER", "")
     monkeypatch.setattr(worker_agent, "_oauth_access_token", "")
     monkeypatch.setattr(worker_agent, "_oauth_access_token_expires_at", 0.0)
@@ -277,7 +275,7 @@ class TestGetHostIp:
 
 class TestHeartbeat:
     def test_heartbeat_success_without_token(self, monkeypatch):
-        _patch_base(monkeypatch, token=None, cost=0.10)
+        _patch_base(monkeypatch, token=None)
         captured = {}
 
         def fake_put(url, json, headers, timeout):
@@ -294,7 +292,8 @@ class TestHeartbeat:
         assert captured["url"] == "http://localhost:8000/host"
         assert "Authorization" not in captured["headers"]
         assert captured["json"]["host_id"] == "rig-01"
-        assert captured["json"]["cost_per_hour"] == 0.10
+        # Xcelsior sets the price: a heartbeat reports the machine, never a rate.
+        assert not {"cost_per_hour", "price_per_hour"} & set(captured["json"])
 
     def test_heartbeat_includes_bearer_token(self, monkeypatch):
         _patch_base(monkeypatch, token="my-secret")

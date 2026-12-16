@@ -754,7 +754,6 @@ export interface HostRegistration {
     gpu_model: string;
     total_vram_gb: number;
     free_vram_gb: number;
-    cost_per_hour: number;
     region?: string;
     versions?: Record<string, string>;
 }

@@ -673,7 +673,6 @@ def _fennick(now: float) -> dict:
                     "gpu_model": model,
                     "vram_gb": vram,
                     "status": "draining" if host_id == draining else "active",
-                    "cost_per_hour": 0,
                     "gpu_count": per_node,
                     "admitted": True,
                     "verified": True,

@@ -16,9 +16,6 @@ class HostProfile:
     usable_vram_gb: float
     compute_capability: str
     architecture: str
-    default_rate_cad_per_hour: float
-    min_rate_cad_per_hour: float
-    max_rate_cad_per_hour: float
     recommended_runtime: str
     description: str
     recommended_workloads: tuple[str, ...]
@@ -40,9 +37,6 @@ HOST_PROFILES: dict[str, HostProfile] = {
         usable_vram_gb=11.0,
         compute_capability="8.6",
         architecture="Ampere sm86",
-        default_rate_cad_per_hour=0.16,
-        min_rate_cad_per_hour=0.08,
-        max_rate_cad_per_hour=0.35,
         recommended_runtime="runsc",
         description=(
             "Affordable consumer GPU profile for dev/staging inference, telemetry burn-in, "
@@ -136,8 +130,6 @@ def build_host_add_command(
             profile["total_vram_gb"],
             "--free-vram",
             free_vram,
-            "--rate",
-            profile["default_rate_cad_per_hour"],
             "--country",
             country,
             "--province",
@@ -197,5 +189,4 @@ def validate_job_for_profile(
         "fits": not reasons,
         "reasons": reasons,
         "usable_vram_gb": profile["usable_vram_gb"],
-        "default_rate_cad_per_hour": profile["default_rate_cad_per_hour"],
     }

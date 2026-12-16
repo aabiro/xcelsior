@@ -26,7 +26,6 @@ class PoolHost(BaseModel):
     ip: str
     gpu_model: str
     vram_gb: float
-    cost_per_hour: float = 0.20
     country: str = "CA"
     owner_user_id: str = Field(min_length=1, description="The account that owns the host")
 
@@ -42,7 +41,6 @@ def api_add_to_pool(h: PoolHost, request: Request):
         h.ip,
         h.gpu_model,
         h.vram_gb,
-        h.cost_per_hour,
         h.country,
         owner_user_id=h.owner_user_id,
     )

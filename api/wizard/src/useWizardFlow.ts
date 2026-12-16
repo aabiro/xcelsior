@@ -1393,11 +1393,10 @@ export function useWizardFlow(): UseWizardFlowReturn {
                         gpu_model: gpu.gpu_model,
                         total_vram_gb: gpu.total_vram_gb,
                         free_vram_gb: gpu.free_vram_gb,
-                        cost_per_hour: costPerHour,
                         versions,
                     }));
 
-                    // Store host ID and cost
+                    // Store the host ID and the published rate shown in the summary.
                     const updated = { ...answersRef.current, "_host_id": host.host_id || hostId, "_host_cost_per_hour": String(costPerHour) };
                     answersRef.current = updated;
                     setAnswers(updated);
@@ -1455,7 +1454,7 @@ export function useWizardFlow(): UseWizardFlowReturn {
                         verificationState: verState,
                         hostId,
                         pricing,
-                        costPerHour: parseFloat(currentAnswers["_host_cost_per_hour"] as string || "0.20"),
+                        costPerHour: parseFloat(currentAnswers["_host_cost_per_hour"] as string || "0"),
                         admitted,
                         runtimeRecommendation: runtime,
                         reputationPoints: (result.details as Record<string, number>)?.reputation_points ?? 0,

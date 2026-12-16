@@ -156,6 +156,20 @@ def _display_hostname(host: dict[str, Any]) -> str:
     return host_id.replace("_", " ").replace("-", " ").strip()
 
 
+#: A host's price, as every reader shows it: worked out from the published rate
+#: of its GPU model each time the host is read, never stored with the host. A
+#: host never sets one.
+HOST_PRICE_KEYS = frozenset(
+    {
+        "cost_per_hour",
+        "price_per_hour",
+        "renter_rate_per_hour",
+        "host_earns_per_hour",
+        "platform_cut_pct",
+    }
+)
+
+
 def _price_fields(micros: int | None) -> dict[str, Any]:
     from money import micros_to_cad
 
@@ -169,10 +183,10 @@ def _price_fields(micros: int | None) -> dict[str, Any]:
 def host_price_fields(host: dict[str, Any], rate_lookup=None) -> dict[str, Any]:
     """What a renter pays on ``host`` per GPU-hour.
 
-    Prices are set: a launch is billed the catalog rate for the GPU.
-    ``cost_per_hour`` and ``price_per_hour`` carry the renter rate so every
-    older reader shows the price a launch is actually billed, never the asking
-    price a worker registered with.
+    Xcelsior publishes one rate per GPU model, the same on any host, and a
+    launch is billed it. ``cost_per_hour``, ``price_per_hour`` and
+    ``renter_rate_per_hour`` all carry that rate; an unpriced model carries
+    none of them.
     """
     from rate_quote import host_listed_rate_micros
 
@@ -207,7 +221,7 @@ def describe_host(host: dict[str, Any], rate_lookup=None) -> dict[str, Any]:
     Everything :func:`enrich_host_for_api` shows except what the owner keeps:
     for storage and for readers that only need the GPU and its price.
     """
-    out = dict(host)
+    out = {k: v for k, v in host.items() if k not in HOST_PRICE_KEYS}
     gpu = normalize_gpu_model(str(out.get("gpu_model") or ""))
     if not gpu:
         gpu = infer_gpu_from_host_id(str(out.get("host_id") or ""))
@@ -334,16 +348,8 @@ def merge_host_update(existing: dict[str, Any], incoming: dict[str, Any]) -> dic
     elif ex.get("free_vram_gb"):
         merged["free_vram_gb"] = ex["free_vram_gb"]
 
-    incoming_cost = float(merged.get("cost_per_hour") or 0)
-    existing_cost = float(ex.get("cost_per_hour") or 0)
-    if incoming_cost > 0:
-        merged["cost_per_hour"] = incoming_cost
-    elif existing_cost > 0:
-        merged["cost_per_hour"] = existing_cost
-    else:
-        platform = platform_rate_cad(str(merged.get("gpu_model") or ""))
-        if platform > 0:
-            merged["cost_per_hour"] = platform
+    for field in HOST_PRICE_KEYS:
+        merged.pop(field, None)
 
     if not merged.get("hostname"):
         merged["hostname"] = _display_hostname(ex) or _display_hostname(merged)

@@ -146,7 +146,7 @@ describe("provider journey through the flow controller", () => {
         expect(api.registerHost).toHaveBeenCalledTimes(1);
         const registered = api.registerHost.mock.calls[0][2];
         expect(registered.ip).toBe("100.127.0.9");
-        expect(registered.cost_per_hour).toBe(0.49);
+        expect(registered).not.toHaveProperty("cost_per_hour");
         expect(api.getPlatformRate.mock.calls[0].slice(1)).toEqual([gpu.gpu_model, gpu.total_vram_gb]);
         expect(machine.installWorkerAgent).toHaveBeenCalledTimes(1);
         expect(machine.installWorkerAgent.mock.calls[0][2]).toBe(registered.host_id);
@@ -199,11 +199,12 @@ describe("provider journey through the flow controller", () => {
         },
     );
 
-    it("registers the set rate for the GPU: a host picks no price", async () => {
+    it("registers the machine and no price: Xcelsior publishes the rate for the GPU", async () => {
         render(<Probe />);
         await settle();
         await drive({ "want-launch": "no" }, "done");
-        expect(api.registerHost.mock.calls[0][2].cost_per_hour).toBe(0.49);
+        const registered = api.registerHost.mock.calls[0][2];
+        expect(Object.keys(registered).filter((key) => /cost|price|rate/.test(key))).toEqual([]);
     });
 
     it("registers nothing when the platform rate cannot be read", async () => {

@@ -88,15 +88,13 @@ ask_input() {
 write_worker_env_file() {
     local host_id="$1"
     local scheduler_url="$2"
-    local cost_per_hour="$3"
-    local api_token="${4:-}"
-    local oauth_client_id="${5:-}"
-    local oauth_client_secret="${6:-}"
-    local host_ssh_user="${7:-}"
+    local api_token="${3:-}"
+    local oauth_client_id="${4:-}"
+    local oauth_client_secret="${5:-}"
+    local host_ssh_user="${6:-}"
 
     echo "export XCELSIOR_HOST_ID=$host_id" > worker_env.sh
     echo "export XCELSIOR_SCHEDULER_URL=$scheduler_url" >> worker_env.sh
-    echo "export XCELSIOR_COST_PER_HOUR=$cost_per_hour" >> worker_env.sh
     echo "export XCELSIOR_REPORT_INTERVAL=5" >> worker_env.sh
     if [ -n "$api_token" ]; then
         echo "export XCELSIOR_API_TOKEN=$api_token" >> worker_env.sh
@@ -749,8 +747,8 @@ register_local_host() {
     DEFAULT_IP=$(hostname -I | awk '{print $1}')
     HOST_IP=$(ask_input "Host IP" "$DEFAULT_IP")
 
-    COST_PER_HOUR=$(ask_input "Cost per hour (USD)" "0.50")
-
+    # Xcelsior publishes one rate per GPU model, the same on any host; the
+    # host keeps 80% of it. There is no rate to enter.
     # Register via CLI
     source venv/bin/activate
     python cli.py host-add \
@@ -758,14 +756,13 @@ register_local_host() {
         --ip "$HOST_IP" \
         --gpu "$GPU_MODEL" \
         --vram "$GPU_VRAM" \
-        --free-vram "$GPU_VRAM" \
-        --rate "$COST_PER_HOUR"
+        --free-vram "$GPU_VRAM"
 
     print_success "Host registered: $HOST_ID"
 
     # Save worker config (detect SSH user for web terminal)
     detect_host_ssh_user
-    write_worker_env_file "$HOST_ID" "http://localhost:8000" "$COST_PER_HOUR" "$API_TOKEN" "" "" "$HOST_SSH_USER"
+    write_worker_env_file "$HOST_ID" "http://localhost:8000" "$API_TOKEN" "" "" "$HOST_SSH_USER"
     print_success "Worker configuration saved to worker_env.sh"
 }
 
@@ -800,14 +797,11 @@ configure_worker() {
             ;;
     esac
 
-    COST_PER_HOUR=$(ask_input "Cost per hour (USD)" "0.50")
-
     # Save worker config (detect SSH user for web terminal)
     detect_host_ssh_user
     write_worker_env_file \
         "$HOST_ID" \
         "$SCHEDULER_URL" \
-        "$COST_PER_HOUR" \
         "$WORKER_API_TOKEN" \
         "$WORKER_OAUTH_CLIENT_ID" \
         "$WORKER_OAUTH_CLIENT_SECRET" \
@@ -856,7 +850,6 @@ data = {
     'gpu_model': '$GPU_MODEL',
     'total_vram_gb': float('$GPU_VRAM'),
     'free_vram_gb': float('$GPU_VRAM'),
-    'cost_per_hour': float(os.environ['XCELSIOR_COST_PER_HOUR'])
 }
 
 try:

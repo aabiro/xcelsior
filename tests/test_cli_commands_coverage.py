@@ -96,7 +96,6 @@ def test_cmd_host_add(capsys):
         gpu="RTX 4090",
         vram=24,
         free_vram=24,
-        rate=1.5,
         country="CA",
         region="",
         owner="user-1",
@@ -129,7 +128,6 @@ def test_cmd_host_add_located(capsys):
         gpu="A100",
         vram=80,
         free_vram=80,
-        rate=3.0,
         country="CA",
         region="QC",
         owner="user-1",
@@ -147,7 +145,6 @@ def test_cmd_pool_add(capsys):
         ip="10.0.0.3",
         gpu="RTX 4090",
         vram=24,
-        rate=2.0,
         country="CA",
         owner="user-1",
     )
@@ -277,7 +274,6 @@ def test_cmd_host_profile_list(capsys):
             "profile_id": "rtx4090",
             "gpu_model": "RTX 4090",
             "total_vram_gb": 24,
-            "default_rate_cad_per_hour": 1.5,
             "description": "Consumer",
         }
     ]

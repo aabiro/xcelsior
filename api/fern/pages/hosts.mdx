@@ -37,7 +37,7 @@ curl -X PUT https://xcelsior.ca/host \
 
 New hosts start with `status: "pending"` and `admitted: false`.
 
-Hosts do not set prices. A launch is billed the published rate for the GPU model, the same on any host, and you keep 80% of every rental (Xcelsior keeps 20%). An optional `cost_per_hour` field is accepted but never billed.
+Xcelsior publishes one rate for each GPU model, the same on any host. A launch on your machine is billed that rate, and you keep 80% of every rental (Xcelsior keeps 20%). You register the machine, not a price: the request takes no rate.
 
 ## Admission Gating
 

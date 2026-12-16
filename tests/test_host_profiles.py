@@ -14,7 +14,8 @@ def test_rtx3060_profile_defaults():
     assert profile["gpu_model"] == "RTX 3060"
     assert profile["total_vram_gb"] == 12.0
     assert profile["usable_vram_gb"] == 11.0
-    assert profile["default_rate_cad_per_hour"] == 0.16
+    # A profile describes the machine; Xcelsior publishes the rate.
+    assert not [key for key in profile if "rate" in key]
     assert "worker telemetry" in " ".join(profile["recommended_workloads"])
 
 
@@ -34,7 +35,7 @@ def test_host_add_command_uses_profile_defaults():
     assert "--gpu 'RTX 3060'" in cmd
     assert "--vram 12.0" in cmd
     assert "--free-vram 11.0" in cmd
-    assert "--rate 0.16" in cmd
+    assert "--rate" not in cmd
     assert "--province ON" in cmd
 
 

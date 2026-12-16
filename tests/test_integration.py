@@ -383,10 +383,10 @@ class TestSecurityAdmission:
         isolation that must be an explicit requirement.
         """
         _reset_state()
-        make_host("runc-h", "10.0.0.70", "A100", 40, 40, 1.0)
+        make_host("runc-h", "10.0.0.70", "A100", 40, 40)
         scheduler._set_host_fields("runc-h", admitted=True, recommended_runtime="runc")
         _admit_host("runc-h")
-        make_host("gvisor-h", "10.0.0.71", "A100", 40, 40, 1.2)
+        make_host("gvisor-h", "10.0.0.71", "A100", 40, 40)
         scheduler._set_host_fields("gvisor-h", admitted=True, recommended_runtime="runsc")
         _admit_host("gvisor-h")
 
@@ -460,13 +460,13 @@ class TestMultiGPUAllocation:
     def test_multi_gpu_job_prefers_matching_host(self):
         _reset_state()
         # Single-GPU host
-        make_host("1gpu", "10.0.0.80", "RTX 4090", 24, 24, 0.50)
+        make_host("1gpu", "10.0.0.80", "RTX 4090", 24, 24)
         scheduler._set_host_fields("1gpu", admitted=True, gpu_count=1)
 
         # 082: the projection reads admission_state, not payload.admitted.
         _admit_host("1gpu")
         # Multi-GPU host
-        make_host("4gpu", "10.0.0.81", "A100", 40, 40, 2.0)
+        make_host("4gpu", "10.0.0.81", "A100", 40, 40)
         scheduler._set_host_fields("4gpu", admitted=True, gpu_count=4)
 
         # 082: the projection reads admission_state, not payload.admitted.
@@ -480,7 +480,7 @@ class TestMultiGPUAllocation:
 
     def test_single_gpu_job_works_on_any_host(self):
         _reset_state()
-        make_host("any-h", "10.0.0.82", "RTX 4090", 24, 24, 0.50)
+        make_host("any-h", "10.0.0.82", "RTX 4090", 24, 24)
         scheduler._set_host_fields("any-h", admitted=True)
 
         # 082: the projection reads admission_state, not payload.admitted.

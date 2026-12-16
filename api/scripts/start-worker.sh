@@ -30,7 +30,6 @@ echo "┌───────────────────────�
 echo "│  Xcelsior Worker Agent                       │"
 echo "│  Host ID:  ${XCELSIOR_HOST_ID}              "
 echo "│  Scheduler: ${XCELSIOR_SCHEDULER_URL}       "
-echo "│  Cost/hr:   \$${XCELSIOR_COST_PER_HOUR:-0.50} CAD"
 echo "└─────────────────────────────────────────────┘"
 
 # Check GPU

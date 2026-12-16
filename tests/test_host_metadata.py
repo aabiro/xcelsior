@@ -100,8 +100,26 @@ def test_merge_host_update_preserves_dashboard_metadata():
     assert merged["hostname"] == "Aaryn 3060 Box"
     assert merged["gpu_model"] == "RTX 3060"
     assert merged["total_vram_gb"] == 12
-    assert merged["cost_per_hour"] == 0.13
     assert merged["owner"] == "user-1"
+
+
+def test_a_merged_host_keeps_no_price_its_heartbeat_or_its_stored_row_named():
+    """A host's price is its GPU model's published rate; neither side's figure survives."""
+    existing = {"host_id": "h", "gpu_model": "RTX 3060", "cost_per_hour": 0.13}
+    incoming = {
+        "host_id": "h",
+        "gpu_model": "RTX 3060",
+        "cost_per_hour": 9.99,
+        "price_per_hour": 9.99,
+    }
+    merged = merge_host_update(existing, incoming)
+    assert not {"cost_per_hour", "price_per_hour"} & set(merged)
+
+
+def test_an_unpriced_host_is_shown_without_the_figure_it_sent():
+    out = describe_host({"host_id": "h", "gpu_model": "Tesla K80", "cost_per_hour": 0.01})
+    assert "cost_per_hour" not in out and "price_per_hour" not in out
+    assert out["renter_rate_per_hour"] is None
 
 
 def test_infer_gpu_from_host_id():

@@ -170,7 +170,6 @@ OAUTH_TOKEN_TIMEOUT_SEC = int(os.environ.get("XCELSIOR_OAUTH_TOKEN_TIMEOUT_SEC",
 OAUTH_TOKEN_REFRESH_SKEW_SEC = int(os.environ.get("XCELSIOR_OAUTH_TOKEN_REFRESH_SKEW_SEC", "60"))
 
 # Optional tuning
-COST_PER_HOUR = float(os.environ.get("XCELSIOR_COST_PER_HOUR", "0.50"))
 HOST_COUNTRY = os.environ.get("XCELSIOR_COUNTRY", "").strip().upper()
 HOST_REGION = os.environ.get("XCELSIOR_REGION", "").strip()
 HOST_SSH_USER = os.environ.get("XCELSIOR_HOST_SSH_USER", "").strip()
@@ -1953,7 +1952,6 @@ def heartbeat(gpu_info, host_ip, compute_score=None):
         "total_vram_gb": gpu_info["total_vram_gb"],
         "free_vram_gb": gpu_info["free_vram_gb"],
         "cpu_count": cpu_count,
-        "cost_per_hour": COST_PER_HOUR,
         # P1.2: report our own version + sha so the control plane knows
         # which bytes are running and can schedule rolling self-updates.
         "agent_version": VERSION,
@@ -10863,7 +10861,6 @@ def print_startup_banner(gpu_info, host_ip, admitted, runtime):
     log.info(
         "  GPU:            %s (%.1f GB VRAM)", gpu_info["gpu_model"], gpu_info["total_vram_gb"]
     )
-    log.info("  Cost/hour:      $%.2f", COST_PER_HOUR)
     if HOST_REGION or HOST_COUNTRY:
         log.info(
             "  Region:         %s%s",

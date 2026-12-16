@@ -12,7 +12,7 @@ The profile models the RTX 3060 as a local-dev tier:
 
 - GPU: RTX 3060
 - VRAM: 12 GB total, 11 GB usable for scheduling guidance
-- Reference rate: CAD $0.16/hr
+- Rate: the RTX 3060's published rate, which the profile prints (the same on any host)
 - Best use: dev/staging inference, CUDA smoke tests, telemetry burn-in, worker lifecycle testing
 - Avoid: 24 GB+ diffusion pipelines, 70B serving, multi-GPU/MIG work
 
@@ -53,12 +53,13 @@ python cli.py host-add \
   --gpu "RTX 3060" \
   --vram 12 \
   --free-vram 11 \
-  --rate 0.16 \
   --country CA \
   --province ON
 ```
 
 Adjust `--ip` and `--province` to the actual tailnet name/address and host province.
+The command names no rate: Xcelsior publishes one rate per GPU model, the same
+on any host, and the host keeps 80%.
 
 ## 4. Dogfood the scheduler
 

@@ -557,11 +557,10 @@ def _gpu_model_candidates(candidates: list[dict], requested_gpu_model: str) -> l
 
 
 def _priced_at_listed_rate(candidates: list[dict]) -> list[dict]:
-    """Candidates whose ``cost_per_hour`` is what a renter is billed on them.
+    """Candidates whose ``cost_per_hour`` is the rate a launch on them is billed.
 
-    Every ranker below reads ``cost_per_hour``. A launch is billed from the
-    catalog, never from a host's asking price, so ranking on the ask let a host
-    win work by asking less while earning the same.
+    Every ranker below reads ``cost_per_hour``. On these copies it is the
+    published rate of the host's GPU model, the same on any host of that model.
     """
     from rate_quote import price_hosts_at_listed_rate
 
@@ -1022,7 +1021,6 @@ def register_host(
     gpu_model,
     total_vram_gb,
     free_vram_gb,
-    cost_per_hour=0.20,
     country="",
     province="",
     region="",
@@ -1058,7 +1056,6 @@ def register_host(
             "gpu_model": gpu_model,
             "total_vram_gb": total_vram_gb,
             "free_vram_gb": free_vram_gb,
-            "cost_per_hour": cost_per_hour,
             "gpu_count": gpu_count,
             "registered_at": time.time(),
             "last_seen": time.time(),
@@ -1137,14 +1134,7 @@ def register_host(
         log.info("HOST UPDATED %s | %s | %s | %sGB", host_id, ip, gpu_model, total_vram_gb)
         return entry
 
-    log.info(
-        "HOST REGISTERED %s | %s | %s | %sGB | $%s/hr",
-        host_id,
-        ip,
-        gpu_model,
-        total_vram_gb,
-        cost_per_hour,
-    )
+    log.info("HOST REGISTERED %s | %s | %s | %sGB", host_id, ip, gpu_model, total_vram_gb)
     return entry
 
 
@@ -3565,7 +3555,6 @@ def register_host_located(
     gpu_model,
     total_vram_gb,
     free_vram_gb,
-    cost_per_hour=0.20,
     country="",
     province="",
     *,
@@ -3583,7 +3572,6 @@ def register_host_located(
         gpu_model,
         total_vram_gb,
         free_vram_gb,
-        cost_per_hour,
         country=country,
         province=province,
         owner_user_id=owner_user_id,
@@ -3631,9 +3619,7 @@ def save_autoscale_pool(pool):
     _save_state_list(AUTOSCALE_POOL_FILE, pool)
 
 
-def add_to_pool(
-    host_id, ip, gpu_model, vram_gb, cost_per_hour=0.20, country="CA", *, owner_user_id: str
-):
+def add_to_pool(host_id, ip, gpu_model, vram_gb, country="CA", *, owner_user_id: str):
     """Add a host to the autoscale pool (available but not yet active).
 
     ``owner_user_id`` is the account the host is registered for when it is
@@ -3648,7 +3634,6 @@ def add_to_pool(
                     "ip": ip,
                     "gpu_model": gpu_model,
                     "vram_gb": vram_gb,
-                    "cost_per_hour": cost_per_hour,
                     "country": country,
                     "owner_user_id": owner_user_id,
                 }
@@ -3661,7 +3646,6 @@ def add_to_pool(
         "ip": ip,
         "gpu_model": gpu_model,
         "vram_gb": vram_gb,
-        "cost_per_hour": cost_per_hour,
         "country": country,
         "owner_user_id": owner_user_id,
         "provisioned": False,
@@ -3691,7 +3675,6 @@ def provision_host(pool_entry):
         pool_entry["gpu_model"],
         pool_entry["vram_gb"],
         pool_entry["vram_gb"],  # starts fully free
-        pool_entry.get("cost_per_hour", 0.20),
         owner_user_id=pool_entry.get("owner_user_id"),
     )
 
@@ -3716,7 +3699,6 @@ def provision_host(pool_entry):
         base_url = os.environ.get("XCELSIOR_BASE_URL", "https://xcelsior.ca")
         registry = os.environ.get("XCELSIOR_REGISTRY", "")
         image = f"{registry}/xcelsior-worker:latest" if registry else "xcelsior-worker:latest"
-        cost = float(pool_entry.get("cost_per_hour", 0.20))
         docker_cmd = (
             f"docker pull {shlex.quote(image)} 2>/dev/null; "
             f"docker rm -f xcelsior-worker 2>/dev/null; "
@@ -3725,7 +3707,6 @@ def provision_host(pool_entry):
             f"-e XCELSIOR_HOST_ID={shlex.quote(host_id)} "
             f"-e XCELSIOR_SCHEDULER_URL={shlex.quote(base_url)} "
             f"-e XCELSIOR_API_TOKEN={shlex.quote(API_TOKEN)} "
-            f"-e XCELSIOR_COST_PER_HOUR={cost:.4f} "
             f"-v /var/run/docker.sock:/var/run/docker.sock "
             f"{shlex.quote(image)}"
         )
@@ -4191,13 +4172,11 @@ if __name__ == "__main__":
     # Phase 2: Register hosts
     register_host("rig-01", "127.0.0.1", "RTX 4090", 24, 24)
     register_host("rig-02", "192.0.2.1", "RTX 3090", 24, 16)
-    register_host("rig-03", "127.0.0.1", "A100", 80, 80, cost_per_hour=0.50)
+    register_host("rig-03", "127.0.0.1", "A100", 80, 80)
 
     print("=== REGISTERED HOSTS ===")
     for h in list_hosts(active_only=False):
-        print(
-            f"  {h['host_id']} | {h['ip']} | {h['gpu_model']} | {h['free_vram_gb']}GB free | ${h['cost_per_hour']}/hr"
-        )
+        print(f"  {h['host_id']} | {h['ip']} | {h['gpu_model']} | {h['free_vram_gb']}GB free")
 
     # Phase 4: Health check
     print("\n=== HEALTH CHECK ===")

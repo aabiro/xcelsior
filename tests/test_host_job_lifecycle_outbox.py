@@ -259,7 +259,7 @@ def test_register_host_appends_host_status_outbox(cleanup, monkeypatch):
     emit_calls: list = []
     monkeypatch.setattr(sched, "emit_event", lambda et, data: emit_calls.append((et, data)))
 
-    host = make_host(host_id, "10.0.0.9", "RTX 4090", 24.0, 24.0, cost_per_hour=0.5)
+    host = make_host(host_id, "10.0.0.9", "RTX 4090", 24.0, 24.0)
     assert host is not None
     assert host["host_id"] == host_id
 
