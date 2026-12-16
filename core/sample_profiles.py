@@ -1,9 +1,12 @@
 """The two sample profiles an admin opens at /sample-profile.
 
 Kestrel is one person's home pod and Fennick Compute is a partner's data
-centre, both from the profile design, at the top of everything: Zenith, every
-badge, a full rack, a partner on core. An admin sees the whole page as it
-looks when nothing is held back, as the owner or as a visitor.
+centre, both from the profile design, as far as a host can have come since
+Xcelsior opened (``FOUNDED``): Elite, every badge but the year, a full rack,
+a partner on core. Every date is on or after the founding and before ``now``,
+and the tiers, badges and records follow from the same dates, so Zenith (365
+days hosted) and the one-year badge show as the road ahead. An admin sees the
+whole page as it looks when nothing is held back, as the owner or as a visitor.
 
 Neither is an account and nothing here is stored. The page answers its own
 reads from what this returns and keeps the admin's clicks (a star, a rack
@@ -27,20 +30,27 @@ from urllib.parse import quote
 DAY = 86_400
 HOUR = 3_600
 
+#: Xcelsior opened on 2026-02-08 (UTC). No sample date falls before it.
+FOUNDED = 1_770_508_800.0
+
 #: The handles the samples answer to. ``core/usernames.py`` reserves both, so
 #: no account can hold one and a sample never stands in for a person.
 KESTREL = "kestrel"
 FENNICK = "fennick"
 HANDLES = (KESTREL, FENNICK)
 
-#: Kestrel's record against the ladder: past every Zenith target.
+#: Kestrel's record against the ladder: hosting since the first weeks, past
+#: every Elite target and every Zenith target but its 365 days hosted.
 _KESTREL_FACTS = {
-    "days_hosted": 412,
+    "days_hosted": 300,
     "counted_jobs": 3120,
     "success_pct": 99.6,
     "uptime_30d_pct": 99.93,
     "clean_days": 131,
 }
+
+#: Days since Fennick Compute listed its hall: Elite, on core since its 29th day.
+_FENNICK_DAYS = 98
 
 #: (gpu id, model, VRAM GB, machine, state, hours busy so far)
 _KESTREL_GPUS: tuple[tuple[str, str, int, str, str, float | None], ...] = (
@@ -84,36 +94,49 @@ def _day(at: float) -> str:
 
 
 def _ladder(facts: dict, since: dict[str, float]) -> dict:
-    """Every tier reached, Zenith the current one, against the ladder's own targets."""
+    """The ladder against its own targets: the tiers in ``since`` reached, the highest current."""
     from ladder import PERKS, TIER_KEYS, UNLOCKS, payout_weekdays, requirements
 
+    current = max((TIER_KEYS.index(key) for key in since), default=0)
     steps = []
-    for key in TIER_KEYS:
+    for n, key in enumerate(TIER_KEYS):
         backdrop, frame = UNLOCKS[key]
+        status = (
+            "earned"
+            if n < current
+            else "current" if n == current else "next" if n == current + 1 else "ahead"
+        )
         steps.append(
             {
                 "key": key,
-                "status": "current" if key == TIER_KEYS[-1] else "earned",
+                "status": status,
                 "payout_weekdays": list(payout_weekdays(key)),
-                "since": iso(since[key]),
+                "since": iso(since[key]) if key in since else None,
                 "requirements": requirements(key, facts),
                 "perks": list(PERKS[key]),
                 "unlocks": {"backdrop": backdrop, "frame": frame},
             }
         )
-    return {"current": TIER_KEYS[-1], "steps": steps}
+    return {"current": TIER_KEYS[current], "steps": steps}
 
 
-def _badges(earned_at: dict[str, float], held_by: dict[str, float]) -> list[dict]:
-    """Every badge in the catalog, earned, with the catalog's rarity and threshold."""
+def _badges(
+    earned_at: dict[str, float], held_by: dict[str, float], progress: dict[str, dict]
+) -> list[dict]:
+    """Every badge in the catalog, with the catalog's rarity and threshold.
+
+    A badge in ``earned_at`` is earned; any other stands where ``progress``
+    says, and the one furthest toward is ``next``, as ``badges.badges_view``
+    marks it.
+    """
     from badges import CATALOG
 
-    return [
+    out = [
         {
             "key": b.key,
-            "status": "earned",
-            "earned_at": iso(earned_at[b.key]),
-            "progress": None,
+            "status": "earned" if b.key in earned_at else "locked",
+            "earned_at": iso(earned_at[b.key]) if b.key in earned_at else None,
+            "progress": None if b.key in earned_at else progress.get(b.key),
             "rarity": b.rarity,
             "held_by_pct": held_by.get(b.key),
             "requirement": (
@@ -122,6 +145,14 @@ def _badges(earned_at: dict[str, float], held_by: dict[str, float]) -> list[dict
         }
         for b in CATALOG
     ]
+    candidates = [
+        (min(1.0, p["current"] / p["target"]), n)
+        for n, p in enumerate(b["progress"] for b in out)
+        if p is not None and p["target"]
+    ]
+    if candidates:
+        out[max(candidates)[1]]["status"] = "next"
+    return out
 
 
 def _options(tier: str, host: dict, badges: list[dict]) -> dict:
@@ -306,7 +337,6 @@ def _kestrel(now: float) -> dict:
         "operator": joined,
         "veteran": joined + 31 * DAY,
         "elite": joined + 95 * DAY,
-        "zenith": joined + 367 * DAY,
     }
     earned_at = {
         "founding": joined,
@@ -319,7 +349,9 @@ def _kestrel(now: float) -> dict:
         "clean_60": joined + 92 * DAY,
         "clean_90": joined + 122 * DAY,
         "hours_5k": joined + 241 * DAY,
-        "one_year": joined + 365 * DAY,
+    }
+    progress = {
+        "one_year": {"current": _KESTREL_FACTS["days_hosted"], "target": 365, "unit": "days"}
     }
     held_by = {
         "founding": 4.0,
@@ -332,7 +364,6 @@ def _kestrel(now: float) -> dict:
         "clean_90": 11.0,
         "always_on": 17.0,
         "marathon": 9.0,
-        "one_year": 6.0,
     }
     checks = _checks_total()
     gpus: dict[str, dict] = {}
@@ -396,7 +427,7 @@ def _kestrel(now: float) -> dict:
         "jobs_run": _KESTREL_FACTS["counted_jobs"],
         "jobs_7d": 61,
     }
-    badges = _badges(earned_at, held_by)
+    badges = _badges(earned_at, held_by, progress)
     profile = {
         "handle": KESTREL,
         "kind": "member",
@@ -410,13 +441,13 @@ def _kestrel(now: float) -> dict:
             "Four boxes in a home office on fibre and a UPS. I keep them cool, patched and "
             "online, and I watch every long run to the end."
         ),
-        "title": {"source": "tier", "key": "zenith"},
+        "title": {"source": "tier", "key": "elite"},
         "backdrop": "nebula",
-        "frame": "zenith",
+        "frame": "elite",
         "links": {"github": "", "huggingface": "", "website": "kestrel.example"},
         "presence": {"state": "online", "last_seen_at": None},
         "host": host,
-        "tier": "zenith",
+        "tier": "elite",
         "stats": stats,
         "show_earnings": True,
         "facts": {
@@ -431,7 +462,7 @@ def _kestrel(now: float) -> dict:
             "gpus_total": len(gpus),
         },
         "badges": badges,
-        "showcase": ["founding", "one_year", "hours_5k"],
+        "showcase": ["founding", "hours_5k", "clean_90"],
         "ladder": _ladder(_KESTREL_FACTS, since),
         "road_ahead": None,
         "protection": _protection(now, len(gpus)),
@@ -456,7 +487,7 @@ def _kestrel(now: float) -> dict:
     def hours(i: int, r: random.Random) -> float:
         return float(min(24 * 8, round(60 + r.random() * 90 + i * 0.12)))
 
-    record = _record(rng, now, 371, hours, joined)
+    record = _record(rng, now, _KESTREL_FACTS["days_hosted"] + 1, hours, joined)
     record["job_lengths"] = {"under_1h": 1210, "h1_to_8": 1302, "h8_to_24": 486, "multi_day": 122}
 
     items = [
@@ -563,7 +594,7 @@ def _kestrel(now: float) -> dict:
                 ("devon-labs", "Devon", 19, joined + 120 * DAY),
                 ("priya-n", "Priya", 12, joined + 200 * DAY),
                 ("jonas-v", "Jonas", 9, joined + 260 * DAY),
-                ("lea-p", "Lea", 7, joined + 300 * DAY),
+                ("lea-p", "Lea", 7, joined + 280 * DAY),
             )
         ],
         # Everyone who rented here without a public profile: counted, not named.
@@ -583,7 +614,7 @@ def _kestrel(now: float) -> dict:
     ]
     return {
         "profile": profile,
-        "options": _options("zenith", host, badges),
+        "options": _options("elite", host, badges),
         "pod": pod,
         "pod_perks": _pod_perks(),
         "record": record,
@@ -611,7 +642,7 @@ def _kestrel(now: float) -> dict:
 
 def _fennick(now: float) -> dict:
     rng = random.Random(11)
-    listed = now - 98 * DAY
+    listed = now - _FENNICK_DAYS * DAY
     checks = _checks_total()
     model, vram = "H100", 80
     rate = _rate(model, vram)
@@ -691,25 +722,23 @@ def _fennick(now: float) -> dict:
         "jobs_run": 48_230,
         "jobs_7d": 3_410,
     }
-    earned_at = {
-        b: listed + (i + 1) * DAY
-        for i, b in enumerate(
-            (
-                "founding",
-                "first_light",
-                "century",
-                "hours_1k",
-                "hours_5k",
-                "clean_30",
-                "always_on",
-                "marathon",
-                "clean_60",
-                "clean_90",
-                "one_year",
-            )
-        )
+    #: Days after listing each badge was reached: 256 GPUs serve 5,000 hours in
+    #: a day, and a clean streak or a month at 99.5% takes the days it names.
+    reached = {
+        "founding": 0,
+        "first_light": 1,
+        "century": 1,
+        "hours_1k": 1,
+        "hours_5k": 2,
+        "marathon": 3,
+        "clean_30": 31,
+        "always_on": 31,
+        "clean_60": 61,
+        "clean_90": 91,
     }
-    badges = _badges(earned_at, {})
+    earned_at = {key: listed + days * DAY for key, days in reached.items()}
+    progress = {"one_year": {"current": _FENNICK_DAYS, "target": 365, "unit": "days"}}
+    badges = _badges(earned_at, {}, progress)
     profile = {
         "handle": FENNICK,
         "kind": "partner",
@@ -723,13 +752,13 @@ def _fennick(now: float) -> dict:
             "A Tier III hall with four racks of H100 SXM nodes on an InfiniBand fabric. Three "
             "racks train under Slurm, one serves under Kubernetes."
         ),
-        "title": {"source": "tier", "key": "zenith"},
+        "title": {"source": "tier", "key": "elite"},
         "backdrop": "foil",
-        "frame": "zenith",
+        "frame": "elite",
         "links": {"github": "", "huggingface": "", "website": "fennick.example"},
         "presence": {"state": "online", "last_seen_at": None},
         "host": host,
-        "tier": "zenith",
+        "tier": "elite",
         "stats": stats,
         "show_earnings": False,
         "facts": {
@@ -797,7 +826,7 @@ def _fennick(now: float) -> dict:
     def hours(i: int, r: random.Random) -> float:
         return float(round(len(gpus) * 24 * (0.68 + r.random() * 0.18)))
 
-    record = _record(rng, now, 98, hours, listed)
+    record = _record(rng, now, _FENNICK_DAYS, hours, listed)
     record["job_lengths"] = {
         "under_1h": 21_400,
         "h1_to_8": 18_900,
@@ -845,7 +874,7 @@ def _fennick(now: float) -> dict:
     }
     return {
         "profile": profile,
-        "options": _options("zenith", host, badges),
+        "options": _options("elite", host, badges),
         "pod": pod,
         "pod_perks": _pod_perks(),
         "record": record,

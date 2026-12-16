@@ -87,8 +87,11 @@ export default function SampleProfiles() {
 
   const profile = ready ? sampleProfile(who, as) : null;
   const member = profile?.kind === "member";
-  const top = profile?.ladder?.steps.at(-1)?.key;
-  const below = profile?.ladder?.steps.at(-2)?.key;
+  // The moment the sample reached the tier it holds, from the one below it.
+  const steps = profile?.ladder?.steps ?? [];
+  const held = steps.findIndex((s) => s.status === "current");
+  const top = held > 0 ? steps[held].key : undefined;
+  const below = held > 0 ? steps[held - 1].key : undefined;
 
   const replay = () => {
     if (!profile || !top || !below) return;
