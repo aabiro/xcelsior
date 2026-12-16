@@ -51,7 +51,11 @@ export function registerSweepTools(
         name: z.string().min(1).max(96).default("sweep"),
         vram_needed_gb: z.number().min(0).default(0),
         num_gpus: z.number().int().min(1).max(8).default(1),
-        gpu_model: z.string().max(64).optional(),
+        gpu_model: z
+          .string()
+          .min(1)
+          .max(64)
+          .describe("The GPU model every instance runs on; each is billed its published rate"),
         command: z.string().max(4000).optional(),
         interactive: z.boolean().default(true),
         // Per member. Required on the preview, enforced in the handler: the

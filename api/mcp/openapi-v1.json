@@ -10367,14 +10367,9 @@
             "default": 1
           },
           "gpu_model": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
             "title": "Gpu Model"
           },
           "command": {
@@ -10423,7 +10418,8 @@
         "type": "object",
         "required": [
           "image_id",
-          "count"
+          "count",
+          "gpu_model"
         ],
         "title": "_SweepIn"
       },

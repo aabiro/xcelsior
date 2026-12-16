@@ -4567,7 +4567,7 @@ export interface components {
              */
             num_gpus: number;
             /** Gpu Model */
-            gpu_model?: string | null;
+            gpu_model: string;
             /** Command */
             command?: string | null;
             /**

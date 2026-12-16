@@ -133,7 +133,7 @@ def test_a_sweep_takes_money_or_minutes_not_both():
 def test_an_agents_sweep_without_a_limit_is_refused_before_anything_else(monkeypatch, tenant):
     c = _client(monkeypatch, tenant, AGENT)
     # No image exists: the limit is refused first, so the answer is not a 404.
-    r = c.post("/api/v1/image-sweeps", json={"image_id": "img-none", "count": 3})
+    r = c.post("/api/v1/image-sweeps", json={"image_id": "img-none", "count": 3, "gpu_model": GPU})
     assert r.status_code == 422, r.text
     assert r.json()["code"] == "spend_limit_required"
     with _get_pg_pool().connection() as conn:

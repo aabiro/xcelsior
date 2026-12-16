@@ -4325,7 +4325,8 @@ class _SweepIn(BaseModel):
     name: str = Field(default="sweep", min_length=1, max_length=96)
     vram_needed_gb: float = Field(default=0, ge=0)
     num_gpus: int = Field(default=1, ge=1, le=8)
-    gpu_model: str | None = None
+    #: Every member is priced at this GPU model's published rate.
+    gpu_model: str = Field(min_length=1, max_length=64)
     command: str | None = None
     interactive: bool = True
     #: Spending limit of *each* member, in integer micros: every instance the
