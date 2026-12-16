@@ -163,6 +163,17 @@ DELETED: dict[str, tuple[str, ...]] = {
         "listing.price_per_hour ??",
         '"--price",',
     ),
+    "automatic resume leftovers": (
+        "resume_from",
+        "job_is_resumable",
+        "job_has_checkpoint",
+        "enrich_job_resumable",
+        "docker_checkpoint_local",
+        "host_supports_checkpoint",
+        "host_checkpoint_class",
+        "XCELSIOR_CHECKPOINT_TTL_SEC",
+        "XCELSIOR_CHECKPOINT_DIR",
+    ),
 }
 
 

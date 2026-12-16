@@ -270,8 +270,7 @@ PREFER_GVISOR = os.environ.get("XCELSIOR_PREFER_GVISOR", "true").lower() in ("1"
 #: processes (worker_privileged.py).
 #: 2.6.2: a host advertises gpu-criu only after a GPU job was saved and restored
 #: on it under the driver it runs now, and XCELSIOR_CHECKPOINT_CLASS can lower
-#: the class but never claim more (criu_hosts.py). The legacy resume_from
-#: status field and the spot-era checkpoint helpers are gone.
+#: the class but never claim more (criu_hosts.py).
 VERSION = "2.6.2"
 _HOST_SSH_USER_RE = re.compile(r"\A[A-Za-z0-9_.-]{1,64}\Z")
 

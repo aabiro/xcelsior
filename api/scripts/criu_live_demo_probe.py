@@ -36,7 +36,7 @@ def main() -> int:
     if not probe.get("criu_available"):
         out["reason"] = "criu binary not available on PATH"
     elif not probe.get("checkpoint_class"):
-        out["reason"] = "checkpoint_class empty (need criu + docker experimental + driver ≥570)"
+        out["reason"] = "checkpoint_class empty (need criu + docker experimental)"
     else:
         workdir = SCRATCH / "criu-live-workdir"
         try:
