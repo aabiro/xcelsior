@@ -1,0 +1,58 @@
+"""A name the billing cutover deleted never comes back into the code.
+
+The pricing engine replaces the old billing model by clean cutover: each phase
+deletes what it replaces, and nothing old runs beside anything new. Each list
+below is the names one deletion removed. A tracked file that names one again
+fails the build, so a revert, a stale branch or a copied snippet cannot bring
+the old behaviour back quietly.
+
+Migrations keep their history (they created the old tables and dropped them),
+and changelogs record what shipped, so neither is searched.
+"""
+
+from __future__ import annotations
+
+import subprocess
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+
+#: Not searched: history that has to keep the old names.
+EXEMPT = (
+    ":!api/migrations/versions/**",
+    ":!**/CHANGELOG.md",
+    ":!tests/test_names_the_cutover_deleted_stay_deleted.py",
+)
+
+#: One list per deletion. Each holds identifiers that cannot appear innocently.
+DELETED: dict[str, tuple[str, ...]] = {}
+
+
+def _tracked_lines_naming(name: str) -> list[str]:
+    out = subprocess.run(
+        ["git", "grep", "-nIF", "-e", name, "--", ".", *EXEMPT],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return out.stdout.splitlines()
+
+
+@pytest.mark.parametrize(
+    "scope,name",
+    [(scope, name) for scope, names in DELETED.items() for name in names],
+)
+def test_a_deleted_name_is_named_nowhere(scope: str, name: str) -> None:
+    lines = _tracked_lines_naming(name)
+    assert not lines, f"{scope}: {name!r} was deleted by the cutover but is back:\n" + "\n".join(
+        lines[:20]
+    )
+
+
+def test_every_list_names_something() -> None:
+    for scope, names in DELETED.items():
+        assert names, f"{scope} lists no names"
+        assert len(set(names)) == len(names), f"{scope} lists a name twice"
