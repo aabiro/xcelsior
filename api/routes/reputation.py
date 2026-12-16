@@ -67,12 +67,12 @@ def _reputation_subject_id(user: dict) -> str:
 @router.get("/api/trust-tiers", tags=["Reputation"])
 def api_trust_tiers(request: Request):
     """Return all six trust tiers with thresholds, perks, and unlock requirements."""
-    from ladder import base_cut_bps
+    from provider_settlement import platform_cut_bps
 
     user = _require_auth(request)
     _require_scope(user, "reputation:read")
     # Every host pays the one take rate, whatever its reputation or ladder tier.
-    commission = base_cut_bps() / 10_000
+    commission = platform_cut_bps() / 10_000
     tiers = []
     for tier in ReputationTier:
         tiers.append(

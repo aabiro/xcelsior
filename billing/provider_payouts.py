@@ -77,7 +77,7 @@ from provider_settlement import (
     rail_idempotency_key,
     reconciled_charge,
     settlement_key,
-    split_charges,
+    split_source_micros,
     tax_rate_bps_for_province,
 )
 
@@ -197,27 +197,13 @@ def _failure_fault(conn, job: dict) -> str:
     return classify_failure(payload.get("failure_code"), {"error": str(error)})
 
 
-def _intro_window_end(conn, user_id: str | None) -> float | None:
-    """When the new-provider 0% fee window closes for ``user_id``; None when it has none.
-
-    The window is stored once per account at its first listing
-    (``intro_window``, migration 188). A charge made before this moment takes
-    no cut. A failed read raises: the split is retried, never charged a cut
-    the provider does not owe.
-    """
-
-    from intro_window import window_end
-
-    return window_end(conn.cursor(), user_id)
-
-
 def _owner_user_id(conn, provider_id: str) -> str | None:
     """The account on the ladder for a payout account: the owner of its hosts.
 
     A host is bound to the payout account by ``hosts.provider_id`` and to the
     account that owns it by ``hosts.owner_user_id``. None when no host bound to
     it has an owner, or when its hosts name more than one owner, which no
-    registration path produces; the charge then takes the base cut.
+    registration path produces; the provider is then paid on operator's days.
     """
 
     owners = conn.execute(
@@ -235,39 +221,6 @@ def _tier_at(conn, provider_id: str, at: float) -> str:
 
     user_id = _owner_user_id(conn, provider_id)
     return (tier_at(conn.cursor(), user_id, at) if user_id else None) or "operator"
-
-
-def cut_schedule(conn, provider_id: str) -> Callable[[float], int]:
-    """The platform cut on a charge on ``provider_id``'s hosts, as a function of when it was made.
-
-    None inside the new provider's 0% window, otherwise the cut of the ladder
-    tier the owner held at that moment (``ladder.cuts_at``). The owner and its
-    window are read once, so a job billed every few minutes for a week asks
-    only for the tier at each charge.
-    """
-
-    from ladder import base_cut_bps, cuts_at
-
-    user_id = _owner_user_id(conn, provider_id)
-    window_end = _intro_window_end(conn, user_id)
-
-    def cut(at: float) -> int:
-        if window_end is not None and at < window_end:
-            return 0
-        return cuts_at(conn.cursor(), [user_id], at)[user_id] if user_id else base_cut_bps()
-
-    return cut
-
-
-def settlement_cut_bps(conn, provider_id: str, at: float) -> int:
-    """The platform cut on a charge made at ``at`` on ``provider_id``'s hosts.
-
-    Every split takes its cuts from :func:`cut_schedule`, one per charge
-    (:func:`charge_cuts`): the balance accrual, and the internal per-job
-    settlement (``provider_settlement.prepare_settlement``).
-    """
-
-    return cut_schedule(conn, provider_id)(at)
 
 
 def _flag(value: Any) -> bool:
@@ -348,49 +301,6 @@ def _funding(conn, customer_id: str, job_id: str) -> str:
     if not unfunded:
         return "funded"
     return "unfunded" if unfunded == sum(spent.values()) else "partly_unfunded"
-
-
-def charge_cuts(
-    conn, job_id: str, provider_id: str, *, settled_micros: int = 0, expected_micros: int
-) -> list[tuple[int, int]]:
-    """The job's charges not yet split, each as ``(micros, the cut in force when it was made)``.
-
-    A job billed in several periods can cross the new provider's 0% window or
-    a change of tier, so each charge takes its own cut (:func:`cut_schedule`),
-    never one cut for the whole job. Charges are split oldest first: the
-    ``settled_micros`` already in splits are the earliest charges, and a job
-    that kept billing after its first split pays only the charges after them.
-    Raises ``SettlementNotEligible`` (``billing_not_reconciled``) unless what
-    is left is exactly ``expected_micros``, the reconciled charge not yet split.
-    """
-
-    rows = conn.execute(
-        """
-        SELECT -amount_micros::bigint AS micros, created_at
-          FROM ledger_transactions
-         WHERE job_id = %s AND tx_type = 'charge' AND amount_micros < 0
-         ORDER BY created_at, tx_id
-        """,
-        (job_id,),
-    ).fetchall()
-    cut = cut_schedule(conn, provider_id)
-    skip = int(settled_micros)
-    charges: list[tuple[int, int]] = []
-    for row in rows:
-        micros = int(row["micros"])
-        if skip >= micros:
-            skip -= micros
-            continue
-        at = row["created_at"]
-        moment = float(at.timestamp() if hasattr(at, "timestamp") else at or 0)
-        charges.append((micros - skip, cut(moment)))
-        skip = 0
-    if skip or sum(micros for micros, _ in charges) != int(expected_micros):
-        raise SettlementNotEligible(
-            "billing_not_reconciled",
-            "The job's charges do not add up to its reconciled charge",
-        )
-    return charges
 
 
 #: What a refused or held split says when the per-job settlement meets one.
@@ -507,14 +417,8 @@ def _accrue_job(conn, job_id: str) -> str:
         return "below_minimum_unit"
 
     provider_id = str(job["provider_id"])
-    try:
-        charges = charge_cuts(
-            conn, job_id, provider_id, settled_micros=settled, expected_micros=delta
-        )
-    except SettlementError as exc:
-        return exc.reason
     tax_bps, _ = tax_rate_bps_for_province(str(job.get("province") or ""))
-    values = split_charges(charges, tax_bps=tax_bps).to_dict()
+    values = split_source_micros(delta, tax_bps=tax_bps).to_dict()
     status, error, result = payout_decision(
         conn,
         customer_id=customer_id,

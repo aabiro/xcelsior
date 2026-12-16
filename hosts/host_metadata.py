@@ -179,16 +179,19 @@ def host_price_fields(host: dict[str, Any], rate_lookup=None) -> dict[str, Any]:
     return _price_fields(host_listed_rate_micros(host, rate_lookup))
 
 
-def host_rate_fields(host: dict[str, Any], cut_bps: int, rate_lookup=None) -> dict[str, Any]:
+def host_rate_fields(host: dict[str, Any], rate_lookup=None) -> dict[str, Any]:
     """What a renter pays on ``host`` and what its owner keeps, per GPU-hour.
 
-    The owner is paid the charge less ``cut_bps``: their ladder tier's cut
-    (``ladder.current_cuts``), the cut settlement takes from the same charge.
+    The owner is paid the charge less the take rate
+    (``provider_settlement.platform_cut_bps``), the cut settlement takes from
+    the same charge: one rate for every host at every ladder tier.
     """
+    from provider_settlement import platform_cut_bps
     from service_tier_pricing import host_listed_rate_micros
 
     from money import micros_to_cad
 
+    cut_bps = platform_cut_bps()
     micros = host_listed_rate_micros(host, rate_lookup)
     earns = None if micros is None else (micros * (10_000 - cut_bps) + 5_000) // 10_000
     return {
@@ -201,9 +204,8 @@ def host_rate_fields(host: dict[str, Any], cut_bps: int, rate_lookup=None) -> di
 def describe_host(host: dict[str, Any], rate_lookup=None) -> dict[str, Any]:
     """Dashboard-friendly aliases, missing catalogue fields and the renter's price.
 
-    Everything :func:`enrich_host_for_api` shows except what the owner keeps,
-    which depends on the owner's tier: for storage and for readers that only
-    need the GPU and its price.
+    Everything :func:`enrich_host_for_api` shows except what the owner keeps:
+    for storage and for readers that only need the GPU and its price.
     """
     out = dict(host)
     gpu = normalize_gpu_model(str(out.get("gpu_model") or ""))
@@ -250,13 +252,13 @@ def describe_host(host: dict[str, Any], rate_lookup=None) -> dict[str, Any]:
     return out
 
 
-def enrich_host_for_api(host: dict[str, Any], cut_bps: int, rate_lookup=None) -> dict[str, Any]:
-    """:func:`describe_host`, and what the host's owner keeps at ``cut_bps``."""
+def enrich_host_for_api(host: dict[str, Any], rate_lookup=None) -> dict[str, Any]:
+    """:func:`describe_host`, and what the host's owner keeps of the renter's rate."""
     from service_tier_pricing import listed_rate_lookup
 
     rate_lookup = rate_lookup or listed_rate_lookup()  # one catalog read for both
     out = describe_host(host, rate_lookup)
-    out.update(host_rate_fields(out, cut_bps, rate_lookup))
+    out.update(host_rate_fields(out, rate_lookup))
     return out
 
 

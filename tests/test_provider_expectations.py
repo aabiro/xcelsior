@@ -66,13 +66,13 @@ def test_weekly_goals_are_ordered_and_recommended_is_present():
 
 
 def test_ladder_table_is_the_ladder_s_own_numbers():
-    """What each tier keeps, how often it is paid, and what reaches it."""
+    """How often each tier is paid and what reaches it; no tier states a share."""
     import ladder
 
     rows = {r["tier"]: r for r in pe.ladder_table()}
     assert list(rows) == list(ladder.TIER_KEYS)
     for key, row in rows.items():
-        assert row["keep_pct"] == (10_000 - ladder.cut_bps_for(key)) / 100
+        assert "keep_pct" not in row and "commission_pct" not in row
         assert row["payout_days"] == list(ladder.PAYOUT_WEEKDAYS[key])
         criteria = ladder.CRITERIA.get(key)
         if criteria is None:
@@ -89,7 +89,8 @@ def test_email_states_the_one_share_and_every_tier_s_terms_from_the_ladder(monke
     monkeypatch.delenv("XCELSIOR_PLATFORM_CUT", raising=False)
     body = pe.provider_welcome_email_text("Dana")
     assert "Dana" in body
-    assert f"keep {pe.host_keep_pct()} of what renters pay, at every tier" in body
+    assert f"Every host keeps {pe.host_keep_pct()} of every rental, from the first one." in body
+    assert "Moving up the ladder gets you paid more often and raises your standing" in body
     for row in pe.ladder_table():
         assert f"{row['label']}" in body
         assert f"paid {row['payout_plain']}" in body
@@ -106,10 +107,10 @@ def test_email_states_the_one_share_and_every_tier_s_terms_from_the_ladder(monke
 def test_copy_follows_a_change_to_the_base_cut(monkeypatch):
     monkeypatch.setenv("XCELSIOR_PLATFORM_CUT", "0.12")
     body = pe.provider_welcome_email_text("Dana")
-    assert "keep 88% of what renters pay" in body
+    assert "Every host keeps 88% of every rental" in body
     assert "80%" not in body
+    assert pe.provider_expectations_summary()["host_keep_pct"] == 88
     rows = {row["tier"]: row for row in pe.ladder_table()}
-    assert {row["keep_pct"] for row in rows.values()} == {88}
     goals = {goal["key"]: goal["unlocks"] for goal in pe.weekly_uptime_goals()}
     assert f"paid {rows['veteran']['payout_plain']}" in goals["reliable"]
     assert f"paid {rows['elite']['payout_plain']}" in goals["pro"]
@@ -124,7 +125,17 @@ def test_no_copy_promises_what_the_code_does_not_do():
             *(g["unlocks"] for g in pe.weekly_uptime_goals()),
         ]
     ).lower()
-    for claim in ("gold host", "diamond", "platinum", "premium", "92%", "smaller cut"):
+    for claim in (
+        "gold host",
+        "diamond",
+        "platinum",
+        "premium",
+        "92%",
+        "smaller cut",
+        "keep more",
+        "fee-free",
+        "introductory",
+    ):
         assert claim not in text, claim
 
 
@@ -140,6 +151,7 @@ def test_summary_is_serializable_and_complete():
         "reliability_components",
         "key_penalties",
         "host_ladder",
+        "host_keep_pct",
     ):
         assert key in summary
 

@@ -63,7 +63,7 @@ def test_starring_needs_a_session(world):
 def test_my_stars_list_public_hosts_newest_first_with_what_a_renter_checks(world):
     first = world.person(public=True, name="First Host")
     world.host(first, gpu_model="RTX 3090")
-    world.fake.tiers[first["user_id"]] = ("veteran", 1800)
+    world.fake.tiers[first["user_id"]] = "veteran"
     second = world.person(public=True, name="Second Host")
     hidden = world.person(public=True)
     fan = world.person()

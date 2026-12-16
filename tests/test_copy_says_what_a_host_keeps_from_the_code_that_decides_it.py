@@ -39,14 +39,15 @@ PAGE_FIGURE = re.compile(
 )
 
 
-def test_the_keep_figures_are_read_from_the_code_that_decides_them() -> None:
-    import ladder
-    from provider_settlement import _DEFAULT_CUT
+def test_the_keep_figures_are_read_from_the_code_that_decides_them(monkeypatch) -> None:
+    from provider_settlement import _DEFAULT_CUT, host_share_bps, platform_cut_bps
 
+    monkeypatch.delenv("XCELSIOR_PLATFORM_CUT", raising=False)
     base_bps = int(Decimal(_DEFAULT_CUT) * 10_000)
     assert facts.take_rate_pct() == base_bps / 100
     assert facts.host_keep_pct() == (10_000 - base_bps) / 100
-    assert {ladder.cut_bps_for(tier) for tier in ladder.TIER_KEYS} == {base_bps}
+    assert platform_cut_bps() == base_bps
+    assert host_share_bps() == 10_000 - base_bps
     assert facts.render("{takeRatePct}/{hostKeepPct}") == (
         f"{facts.take_rate_pct():g}/{facts.host_keep_pct():g}"
     )
@@ -78,8 +79,6 @@ def test_the_keep_copy_uses_the_placeholders() -> None:
         ):
             assert "{hostKeepPct}" in entries[key], (source.name, key)
         assert "{takeRatePct}" in entries["terms.s6_p1"], source.name
-        for gone in ("{keepStartPct}", "{keepTopPct}", "{introFeeDays}"):
-            assert not any(gone in value for value in entries.values()), (source.name, gone)
 
 
 def test_pages_do_not_type_a_fee_or_a_share() -> None:

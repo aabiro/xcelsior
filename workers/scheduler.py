@@ -4091,11 +4091,6 @@ def list_builds():
 MARKETPLACE_FILE = os.environ.get(
     "XCELSIOR_MARKETPLACE_FILE", os.path.join(os.path.dirname(__file__), "marketplace.json")
 )
-# The new-provider fee window: off. The definitive billing rules charge a new
-# host the take rate from their first rental, because Xcelsior brings them the
-# renter. An account that lists while this is 0 gets a window with no length
-# (billing/intro_window.py), so nothing it earns is exempt.
-PROVIDER_INTRO_FEE_DAYS = int(os.environ.get("XCELSIOR_PROVIDER_INTRO_FEE_DAYS", "0"))
 
 
 def load_marketplace():
@@ -4109,10 +4104,10 @@ def save_marketplace(listings):
 
 
 def base_platform_cut() -> float:
-    """The platform's base cut as a fraction: the ladder's operator tier."""
-    from ladder import base_cut_bps
+    """The take rate as a fraction: the one cut every host pays at every ladder tier."""
+    from provider_settlement import platform_cut_bps
 
-    return base_cut_bps() / 10_000
+    return platform_cut_bps() / 10_000
 
 
 def _infer_platform_fees_from_payout(payout: float, cut: float) -> float:
@@ -4120,27 +4115,6 @@ def _infer_platform_fees_from_payout(payout: float, cut: float) -> float:
     if payout <= 0 or not (0 < cut < 1):
         return 0.0
     return round(payout * cut / (1 - cut), 6)
-
-
-def _host_owner(cur, host_id: str) -> str | None:
-    cur.execute("SELECT owner_user_id FROM hosts WHERE host_id = %s", (host_id,))
-    row = cur.fetchone()
-    return (row["owner_user_id"] if isinstance(row, dict) else row[0]) if row else None
-
-
-def _open_intro_window(host_id: str, listed_at: float) -> None:
-    """Open the host owner's new-provider window at this listing, if it has none yet.
-
-    The window is the account's, stored once (``intro_window``): the first
-    listing of any of its hosts opens it, and a later listing never moves it.
-    A host without an owner opens nothing.
-    """
-    from db import _get_pg_pool
-    from intro_window import open_window
-
-    with _get_pg_pool().connection() as conn:
-        cur = conn.cursor()
-        open_window(cur, _host_owner(cur, host_id), listed_at, PROVIDER_INTRO_FEE_DAYS)
 
 
 def _listed_platform_cut(value, base: float) -> float:
@@ -4165,27 +4139,8 @@ def _fee_split_micros(total_cost_cad: float, cut: float) -> tuple[int, int]:
     return fee, total - fee
 
 
-def _platform_cut_for_host(host_id: str) -> float:
-    """The platform cut a host's listing shows.
-
-    The base cut (:func:`base_platform_cut`), or 0% while the host owner's
-    new-provider window is open (``intro_window``). What a charge pays is
-    decided by the payout split (``provider_payouts.cut_schedule``), which
-    reads the same window and then the owner's ladder tier.
-    """
-    from db import _get_pg_pool
-    from intro_window import window_end
-
-    with _get_pg_pool().connection() as conn:
-        cur = conn.cursor()
-        end = window_end(cur, _host_owner(cur, host_id))
-    if end is not None and time.time() < end:
-        return 0.0
-    return base_platform_cut()
-
-
 def _sync_marketplace_listing(listing: dict) -> bool:
-    """Upgrade legacy listing fee metadata and apply reputation-managed cuts."""
+    """Upgrade legacy listing fee metadata and keep a listing's cut at the take rate."""
     if not isinstance(listing, dict):
         return False
 
@@ -4212,14 +4167,13 @@ def _sync_marketplace_listing(listing: dict) -> bool:
         listing["platform_cut_source"] = "manual"
         return True
 
-    desired_cut = _platform_cut_for_host(str(listing.get("host_id", "")).strip())
     if (
         source == "reputation"
         or "platform_cut" not in listing
         or math.isclose(current_cut, base_cut, rel_tol=0, abs_tol=1e-9)
     ):
-        if not math.isclose(current_cut, desired_cut, rel_tol=0, abs_tol=1e-9):
-            listing["platform_cut"] = desired_cut
+        if not math.isclose(current_cut, base_cut, rel_tol=0, abs_tol=1e-9):
+            listing["platform_cut"] = base_cut
             changed = True
         if listing.get("platform_cut_source") != "reputation":
             listing["platform_cut_source"] = "reputation"
@@ -4275,8 +4229,6 @@ def list_rig(
                     "active": True,
                 }
             )
-            # A listing from before the window was stored opens it from its own date.
-            _open_intro_window(host_id, float(listings[i].get("listed_at") or time.time()))
             _sync_marketplace_listing(listings[i])
             save_marketplace(listings)
             log.info(
@@ -4285,8 +4237,7 @@ def list_rig(
             return listings[i]
 
     now = time.time()
-    _open_intro_window(host_id, now)
-    platform_cut = _platform_cut_for_host(host_id)
+    platform_cut = base_platform_cut()
     listing = {
         "host_id": host_id,
         "gpu_model": gpu_model,

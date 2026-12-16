@@ -39,7 +39,7 @@ class FakeTrackRecord:
     """Stands in for ``hosts/track_record.py`` with facts set per account."""
 
     def __init__(self) -> None:
-        self.tiers: dict[str, tuple[str, int]] = {}
+        self.tiers: dict[str, str] = {}
         self.badges: dict[str, list[dict]] = {}
         self.hosts: dict[str, dict] = {}
         self.uptime: dict[str, float] = {}
@@ -79,7 +79,7 @@ class FakeTrackRecord:
 
     def ladder_of(self, cur, user):
         held = self.tiers.get(user["user_id"])
-        return {"current": held[0], "steps": []} if held else None
+        return {"current": held, "steps": []} if held else None
 
     def badges_of(self, cur, user):
         return list(self.badges.get(user["user_id"], []))

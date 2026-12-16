@@ -58,7 +58,6 @@ def clean_data():
         conn.execute("DELETE FROM hosts")
         conn.execute("DELETE FROM jobs")
         conn.execute("DELETE FROM state")
-        conn.execute("DELETE FROM provider_intro_windows WHERE user_id = %s", (HOST_OWNER,))
     for f in (
         scheduler.HOSTS_FILE,
         scheduler.JOBS_FILE,
@@ -549,29 +548,12 @@ class TestMarketplace:
         assert listing["host_id"] == "h1"
         assert listing["active"]
 
-    def test_a_new_provider_pays_the_take_rate_from_its_first_listing(self):
-        # No fee waiver: an account's first listing pays the same cut as every other.
-        assert scheduler.PROVIDER_INTRO_FEE_DAYS == 0
-        make_host("h1", "10.0.0.1", "RTX 4090", 24, 24)
-        listing = scheduler.list_rig("h1", "RTX 4090", 24, 0.30, owner="alice")
-        assert listing["platform_cut"] == scheduler.base_platform_cut()
-
-    def test_established_provider_pays_platform_cut(self):
-        # An account whose window closed pays the base cut, and listing another
-        # rig does not open the window again.
-        from intro_window import open_window
-
+    def test_every_listing_pays_the_take_rate_from_the_first_one(self):
         make_host("h1", "10.0.0.1", "RTX 4090", 24, 24)
         make_host("h2", "10.0.0.2", "RTX 4090", 24, 24)
-        old = time.time() - (scheduler.PROVIDER_INTRO_FEE_DAYS + 5) * 86400
-        with scheduler._atomic_mutation() as conn:
-            open_window(conn.cursor(), HOST_OWNER, old, scheduler.PROVIDER_INTRO_FEE_DAYS)
-        assert scheduler._platform_cut_for_host("h1") == scheduler.base_platform_cut()
-        listing = scheduler.list_rig("h2", "RTX 4090", 24, 0.30, owner="alice")
-        assert listing["platform_cut"] == scheduler.base_platform_cut()
-
-    def test_a_host_with_no_owner_gets_no_free_window(self):
-        assert scheduler._platform_cut_for_host("unregistered") == scheduler.base_platform_cut()
+        first = scheduler.list_rig("h1", "RTX 4090", 24, 0.30, owner="alice")
+        second = scheduler.list_rig("h2", "RTX 4090", 24, 0.30, owner="alice")
+        assert first["platform_cut"] == second["platform_cut"] == scheduler.base_platform_cut()
 
     def test_marketplace_preserves_manual_platform_cut(self, monkeypatch):
         class _FakeScore:
@@ -642,8 +624,7 @@ class TestMarketplace:
                     "description": "",
                     "owner": "alice",
                     "platform_cut": scheduler.base_platform_cut(),
-                    # Established listing (past the intro window) → pays the base cut.
-                    "listed_at": time.time() - (scheduler.PROVIDER_INTRO_FEE_DAYS + 5) * 86400,
+                    "listed_at": time.time() - 5 * 86400,
                     "updated_at": time.time(),
                     "active": True,
                     "total_jobs": 0,

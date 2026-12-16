@@ -1,9 +1,10 @@
 """The host ladder: operator, veteran, elite, zenith (plan Phase 6, R46).
 
 A host account climbs by what its machines did, read from the track record
-(``hosts/track_record.py``). Every tier pays the same take rate, the base cut
-``provider_settlement.platform_cut_bps()`` (20%, so a host keeps 80%); a
-higher tier is paid more often and shows its standing on the profile:
+(``hosts/track_record.py``). The ladder sets two things only: how often a host
+is paid, and the standing its profile shows. What a host keeps is not the
+ladder's: every host keeps the same share of every rental from the first one,
+the take rate ``provider_settlement.platform_cut_bps()`` decides.
 
 =========  ======================  ===================================================
 tier       paid                    reached with
@@ -31,9 +32,7 @@ records it yet, so it demotes nobody. A pause, downtime, a hardware fault and
 the platform's own storage failing never demote.
 
 Every change is a ``provider_tier_history`` row with the facts it was decided
-on. A payout splits each charge at the cut in force when the charge was made
-(``billing/provider_payouts.py``), so a change of take rate never rewrites an
-earlier split.
+on.
 """
 
 from __future__ import annotations
@@ -95,13 +94,15 @@ UNLOCKS: dict[str, tuple[str | None, str]] = {
     "zenith": (None, "zenith"),
 }
 
-#: Perks a tier really gives. "featured" and "priority_support" are in the
-#: design but nothing implements them, so no tier lists them.
+#: Perks a tier really gives: its payout days (``PAYOUT_WEEKDAYS``, which
+#: each step carries as ``payout_weekdays``) and the standing its profile shows.
+#: "featured" and "priority_support" are in the design but nothing implements
+#: them, so no tier lists them.
 PERKS: dict[str, tuple[str, ...]] = {
-    "operator": ("keep_share", "payout_weekly", "card_art", "frame"),
-    "veteran": ("keep_share", "payout_twice_weekly", "card_art", "frame"),
-    "elite": ("keep_share", "payout_daily", "card_art", "frame"),
-    "zenith": ("keep_share", "payout_daily", "frame"),
+    "operator": ("payout", "card_art", "frame"),
+    "veteran": ("payout", "card_art", "frame"),
+    "elite": ("payout", "card_art", "frame"),
+    "zenith": ("payout", "frame"),
 }
 
 # ── Fault classes (plan §5.2) ────────────────────────────────────────
@@ -175,24 +176,7 @@ def fault_class(reason: str) -> str:
     return "host_dropped"
 
 
-# ── Cuts and cadence ─────────────────────────────────────────────────
-
-
-def base_cut_bps() -> int:
-    from provider_settlement import platform_cut_bps
-
-    return platform_cut_bps()
-
-
-def cut_bps_for(tier: str | None) -> int:
-    """The platform cut at a tier: the one take rate, the same at every tier.
-
-    The definitive billing rules set one take rate for every host, so a tier
-    changes how often a host is paid, never what it keeps. The one reader
-    every caller uses: payouts, the profile's ladder, and the copy in
-    ``core/provider_expectations.py``.
-    """
-    return base_cut_bps()
+# ── Cadence ──────────────────────────────────────────────────────────
 
 
 def payout_weekdays(tier: str | None) -> tuple[int, ...]:
@@ -353,7 +337,7 @@ def decide(current: str, f: dict) -> tuple[str, str] | None:
 
 def _rows(cur: Any, user_id: str) -> list[dict]:
     cur.execute(
-        """SELECT tier, cut_bps, reason, EXTRACT(EPOCH FROM effective_at) AS at
+        """SELECT tier, reason, EXTRACT(EPOCH FROM effective_at) AS at
              FROM provider_tier_history WHERE user_id = %s ORDER BY effective_at, id""",
         (user_id,),
     )
@@ -383,23 +367,6 @@ def tier_at(cur: Any, user_id: str, at: float) -> str | None:
     return tiers_at(cur, [user_id], at).get(str(user_id)) if user_id else None
 
 
-def cuts_at(cur: Any, user_ids: Any, at: float) -> dict[str, int]:
-    """Each account's platform cut on a charge at ``at``, its tier's then, in one query.
-
-    The one reader of the cut an account pays: the split of a charge (as of
-    when it was made) and every figure that shows what a host keeps (now).
-    An account with no tier yet pays the base cut.
-    """
-    ids = {str(user_id) for user_id in user_ids if user_id}
-    tiers = tiers_at(cur, ids, at)
-    return {user_id: cut_bps_for(tiers.get(user_id)) for user_id in ids}
-
-
-def current_cuts(cur: Any, user_ids: Any, *, now: float | None = None) -> dict[str, int]:
-    """Each account's platform cut now (:func:`cuts_at`)."""
-    return cuts_at(cur, user_ids, time.time() if now is None else now)
-
-
 def _admitted_at(cur: Any, user: dict) -> float | None:
     from track_record import first_admissions_of
 
@@ -415,8 +382,8 @@ def _user(cur: Any, user_id: str) -> dict | None:
     return dict(row) if row else None
 
 
-def current(cur: Any, user_id: str, *, now: float | None = None) -> tuple[str, int] | None:
-    """(tier, cut in bps) in force now; None when the account was never admitted."""
+def current(cur: Any, user_id: str, *, now: float | None = None) -> str | None:
+    """The tier in force now; None when the account was never admitted."""
     at = now if now is not None else time.time()
     tier = tier_at(cur, user_id, at)
     if tier is None:
@@ -424,14 +391,14 @@ def current(cur: Any, user_id: str, *, now: float | None = None) -> tuple[str, i
         if user is None or _admitted_at(cur, user) is None:
             return None
         tier = "operator"
-    return tier, cut_bps_for(tier)
+    return tier
 
 
 def _write(cur: Any, user_id: str, tier: str, reason: str, at: float, snapshot: dict) -> None:
     cur.execute(
-        """INSERT INTO provider_tier_history (user_id, tier, cut_bps, reason, facts, effective_at)
-           VALUES (%s, %s, %s, %s, %s::jsonb, to_timestamp(%s))""",
-        (user_id, tier, cut_bps_for(tier), reason, json.dumps(snapshot), float(at)),
+        """INSERT INTO provider_tier_history (user_id, tier, reason, facts, effective_at)
+           VALUES (%s, %s, %s, %s::jsonb, to_timestamp(%s))""",
+        (user_id, tier, reason, json.dumps(snapshot), float(at)),
     )
 
 
@@ -485,8 +452,8 @@ _NOTHING_YET = {
 def road_ahead() -> dict:
     """The tiers an account with no admitted host would climb: ``{"steps": [TierStep]}``.
 
-    The same keep shares, requirements, perks and unlocks as :func:`ladder_view`,
-    with nothing reached: the first tier is next and the rest are ahead. The
+    The same requirements, perks and unlocks as :func:`ladder_view`, with
+    nothing reached: the first tier is next and the rest are ahead. The
     profile shows it to its owner, so a page with no machine on it still shows
     what hosting unlocks instead of nothing.
     """
@@ -497,7 +464,7 @@ def road_ahead() -> dict:
             {
                 "key": key,
                 "status": "next" if key == TIER_KEYS[0] else "ahead",
-                "keeps_bps": 10_000 - cut_bps_for(key),
+                "payout_weekdays": list(payout_weekdays(key)),
                 "since": None,
                 "requirements": requirements(key, _NOTHING_YET),
                 "perks": list(PERKS[key]),
@@ -514,7 +481,12 @@ def _iso(at: float | None) -> str | None:
 
 
 def ladder_view(cur: Any, user: dict, *, now: float | None = None) -> dict | None:
-    """``Ladder`` for the profile; None when the account has never had an admitted host."""
+    """``Ladder`` for the profile; None when the account has never had an admitted host.
+
+    A step says what the tier changes: the days it is paid
+    (``payout_weekdays``) and the standing its profile shows. What a host
+    keeps is the same at every step, so no step carries it.
+    """
     from track_record import history as load_history
 
     user_id = str(user.get("user_id") or "")
@@ -541,7 +513,7 @@ def ladder_view(cur: Any, user: dict, *, now: float | None = None) -> dict | Non
             {
                 "key": key,
                 "status": status,
-                "keeps_bps": 10_000 - cut_bps_for(key),
+                "payout_weekdays": list(payout_weekdays(key)),
                 "since": _iso(min(reached)) if reached else None,
                 "requirements": requirements(key, f),
                 "perks": list(PERKS[key]),

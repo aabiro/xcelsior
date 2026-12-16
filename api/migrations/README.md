@@ -98,7 +98,16 @@ since spent on other content. The companion anticipated this and instructs
 the implementer to inspect the real head and renumber (§14, §22.10). This
 table is that renumbering, recorded once so no future work guesses.
 
-**Repository head: `203_suspend_windows_and_billing_cycle_attempts.py`.**
+**Repository head: `205_every_host_pays_the_one_take_rate.py`.**
+
+205 drops the new-provider 0% window table 188 added and
+`provider_tier_history.cut_bps`, the cut 184 recorded for each tier: every
+host pays the one take rate at every ladder tier from the first rental, and a
+split stores the cut it used. The tier history's terms named the column, so
+they are written again without it (`NOT VALID`, then validated). The release
+before it reads the window on every split, so it runs with the payout and
+track-record cycles stopped. It follows 203. Runtime floor 205: a tier change
+writes no cut. Downgrade restores the empty table and the column at 2000 bps.
 
 203 adds `job_attempts.suspend_windows`, the seconds a resource-abuse suspend
 kept the attempt's container paused, timed by the control plane, which the
@@ -173,14 +182,11 @@ the account's browsers. One idempotent unit through `lock_safe`; downgrade
 drops the column. Runtime floor 189: every sign-in on an account with a
 second factor reads it.
 
-188 stores the new provider's 0% platform-fee window as a fact:
-`provider_intro_windows`, one row per account, written once at its first
-marketplace listing, with `ends_at` = `started_at` plus the
-`XCELSIOR_PROVIDER_INTRO_FEE_DAYS` in force then. Splits used to work it out
-from the current listings on every charge, and a failure to read them charged
-a new provider the full cut; relisting also restarted it. The backfill gives
-each account owning a listed host the window it has today (its hosts' earliest
-`listed_at`). Runtime floor 188: every payout split reads the table.
+188 stored the new provider's 0% platform-fee window as a fact, one row per
+account, written once at its first marketplace listing. The backfill gave each
+account owning a listed host the window it had then (its hosts' earliest
+`listed_at`). Runtime floor 188: every payout split read the table. 205 drops
+it.
 
 187 records the two decided steps of a partner's path (LISTED -> VERIFIED BY
 JOBS -> CORE) on `user_profiles`: `partner_since`, written once when an admin

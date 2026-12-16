@@ -27,6 +27,33 @@ export function bpsText(t: Translate, bps: number, locale: string): string {
   return tf(t, "profile.pct", { n: bpsToPct(bps, locale) });
 }
 
+/** The weekday names of `days` (Monday = 0, as hosts/ladder.py counts them). */
+function weekdayNames(days: number[], locale: string, width: "long" | "short"): string[] {
+  const format = new Intl.DateTimeFormat(numberLocale(locale), { weekday: width, timeZone: "UTC" });
+  // 2026-12-14 was a Monday.
+  return days.map((d) => format.format(new Date(Date.UTC(2026, 11, 14 + d))));
+}
+
+/** "Paid every Monday and Thursday", "Paid every day": a tier's payout days. */
+export function payoutText(t: Translate, days: number[], locale: string): string {
+  if (days.length >= 7) return t("profile.payout.every_day");
+  const list = new Intl.ListFormat(numberLocale(locale), { style: "long", type: "conjunction" });
+  return tf(t, "profile.payout.every", { days: list.format(weekdayNames(days, locale, "long")) });
+}
+
+/** "Mon, Thu", "Daily": a tier's payout days in a word or two. */
+export function payoutDays(t: Translate, days: number[], locale: string): string {
+  if (days.length >= 7) return t("profile.payout.daily");
+  const list = new Intl.ListFormat(numberLocale(locale), { style: "short", type: "unit" });
+  return list.format(weekdayNames(days, locale, "short"));
+}
+
+/** "Paid Mon, Thu", "Paid daily": a tier's payout days, short enough for the road. */
+export function payoutShort(t: Translate, days: number[], locale: string): string {
+  if (days.length >= 7) return t("profile.payout.daily_short");
+  return tf(t, "profile.payout.on_short", { days: payoutDays(t, days, locale) });
+}
+
 /** "30 days", "1 job", "99.5%". */
 export function unitText(t: Translate, unit: BadgeProgress["unit"], value: number, locale: string): string {
   if (unit === "percent") return tf(t, "profile.unit.percent", { n: formatPct(value, locale) });

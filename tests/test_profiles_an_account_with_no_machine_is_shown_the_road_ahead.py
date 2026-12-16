@@ -29,7 +29,7 @@ def test_the_road_ahead_is_the_ladder_with_nothing_reached():
     assert [s["key"] for s in road["steps"]] == list(ladder.TIER_KEYS)
     assert [s["status"] for s in road["steps"]] == ["next", "ahead", "ahead", "ahead"]
     for step in road["steps"]:
-        assert step["keeps_bps"] == 10_000 - ladder.cut_bps_for(step["key"])
+        assert step["payout_weekdays"] == list(ladder.PAYOUT_WEEKDAYS[step["key"]])
         assert step["perks"] == list(ladder.PERKS[step["key"]])
         assert step["since"] is None
         assert all(not r["met"] for r in step["requirements"])

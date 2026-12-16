@@ -102,7 +102,7 @@ def test_evaluation_writes_the_admission_then_the_promotion_with_its_facts(world
     h = history_of(me["user_id"], world.now, hosted_days=45, jobs=jobs_of(world.now, 4, 10))
     assert world.cursor_call(ladder.evaluate, me, now=world.now, history=h) == "veteran"
     rows = world.sql(
-        """SELECT tier, cut_bps, reason, facts, EXTRACT(EPOCH FROM effective_at) AS at
+        """SELECT tier, reason, facts, EXTRACT(EPOCH FROM effective_at) AS at
              FROM provider_tier_history WHERE user_id = %s ORDER BY effective_at""",
         (me["user_id"],),
     )
@@ -112,7 +112,6 @@ def test_evaluation_writes_the_admission_then_the_promotion_with_its_facts(world
     ]
     assert float(rows[0]["at"]) == pytest.approx(world.now - world.now % DAY - 45 * DAY, abs=1)
     assert float(rows[1]["at"]) == pytest.approx(world.now, abs=1)
-    assert rows[1]["cut_bps"] == 2000
     # 45 days hosted, today the 45th: 44 of them are over.
     assert rows[1]["facts"]["counted_jobs"] == 40 and rows[1]["facts"]["days_hosted"] == 44
 
@@ -140,11 +139,13 @@ def test_the_ladder_view_marks_earned_current_next_and_ahead(world):
     assert view["current"] == "veteran"
     steps = {s["key"]: s for s in view["steps"]}
     assert [s["status"] for s in view["steps"]] == ["earned", "current", "next", "ahead"]
-    assert [s["keeps_bps"] for s in view["steps"]] == [8000, 8000, 8000, 8000]
+    assert [s["payout_weekdays"] for s in view["steps"]] == [
+        list(ladder.PAYOUT_WEEKDAYS[key]) for key in ladder.TIER_KEYS
+    ]
     assert steps["operator"]["requirements"] == []
     assert steps["zenith"]["unlocks"] == {"backdrop": None, "frame": "zenith"}
     assert steps["elite"]["unlocks"] == {"backdrop": "foil", "frame": "elite"}
     assert steps["elite"]["since"] is None and steps["veteran"]["since"] is not None
     for step in view["steps"]:
         assert "priority_support" not in step["perks"] and "featured" not in step["perks"]
-    assert world.cursor_call(ladder.current, me["user_id"]) == ("veteran", 2000)
+    assert world.cursor_call(ladder.current, me["user_id"]) == "veteran"

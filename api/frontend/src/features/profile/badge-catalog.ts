@@ -234,10 +234,7 @@ export const FRAMES: Record<Frame, { bg: string; glow: string }> = {
 
 /** Each perk's medallion gradient. */
 export const PERK_COLOURS: Record<TierPerk, [string, string]> = {
-  keep_share: ["#34d399", "#0e9f96"],
-  payout_weekly: ["#38dbff", "#1e7bff"],
-  payout_twice_weekly: ["#38dbff", "#1e7bff"],
-  payout_daily: ["#38dbff", "#1e7bff"],
+  payout: ["#38dbff", "#1e7bff"],
   card_art: ["#ffbf5e", "#ff8f5e"],
   frame: ["#fde68a", "#d4952b"],
   featured: ["#fff1b8", "#ff9f43"],

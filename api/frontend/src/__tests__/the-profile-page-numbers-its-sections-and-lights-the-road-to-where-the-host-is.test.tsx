@@ -27,37 +27,37 @@ const LADDER: Ladder = {
     {
       key: "operator",
       status: "earned",
-      keeps_bps: 8500,
+      payout_weekdays: [0],
       since: "2026-04-14T00:00:00Z",
       requirements: [],
-      perks: ["keep_share", "payout_weekly"],
+      perks: ["payout"],
       unlocks: { backdrop: "grid", frame: "operator" },
     },
     {
       key: "veteran",
       status: "current",
-      keeps_bps: 8700,
+      payout_weekdays: [0, 3],
       since: "2026-07-02T00:00:00Z",
       requirements: [{ key: "days_hosted", target: 30, current: 200, met: true }],
-      perks: ["keep_share", "payout_twice_weekly", "card_art"],
+      perks: ["payout", "card_art"],
       unlocks: { backdrop: "aurora", frame: "veteran" },
     },
     {
       key: "elite",
       status: "next",
-      keeps_bps: 9000,
+      payout_weekdays: [0, 1, 2, 3, 4, 5, 6],
       since: null,
       requirements: [
         { key: "days_hosted", target: 90, current: 200, met: true },
         { key: "no_drops_days", target: 60, current: 47, met: false },
       ],
-      perks: ["keep_share", "payout_daily", "card_art"],
+      perks: ["payout", "card_art"],
       unlocks: { backdrop: "foil", frame: "elite" },
     },
     {
       key: "zenith",
       status: "ahead",
-      keeps_bps: 9000,
+      payout_weekdays: [0, 1, 2, 3, 4, 5, 6],
       since: null,
       requirements: [{ key: "days_hosted", target: 365, current: 200, met: false }],
       perks: ["featured", "priority_support"],
@@ -181,7 +181,7 @@ describe("each kind of profile gets its own page", () => {
 
 // The owner of an account with no machine saw a page that stopped after About
 // and read as broken (2026-12-09): the hero now shows where a host's figures go,
-// and the road below shows what each tier keeps, all locked.
+// and the road below shows when each tier is paid, all locked.
 describe("an owner with no machine sees what hosting unlocks", () => {
   const ROAD_AHEAD: NonNullable<PublicProfile["road_ahead"]> = {
     steps: LADDER.steps.map((step, i) => ({ ...step, status: i === 0 ? "next" : "ahead", since: null })),
@@ -200,7 +200,9 @@ describe("an owner with no machine sees what hosting unlocks", () => {
     expect(traces).toHaveTextContent("Add a GPU and these fill in from your first job.");
     expect(screen.getByRole("link", { name: "Start hosting" })).toHaveAttribute("href", "/dashboard/hosting");
     expect(screen.getByRole("heading", { name: /\[ 02 \]\s*Journey/ })).toBeInTheDocument();
-    expect(screen.getAllByText("Keeps 85%").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Paid Mon").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Paid daily").length).toBeGreaterThan(0);
+    expect(screen.queryByText(/Keeps? \d+%/)).toBeNull();
     expect(screen.queryByRole("heading", { name: /Record|Reviews|Protection/ })).toBeNull();
   });
 
@@ -242,7 +244,8 @@ describe("the road lights up to where the host is", () => {
     fireEvent.click(screen.getByRole("button", { name: "Veteran" }));
     expect(screen.getByRole("heading", { level: 3 })).toHaveTextContent("Veteran");
     expect(screen.getByText(/Tier 2 · Held since/)).toBeInTheDocument();
-    expect(screen.getByText("Keep 87%")).toBeInTheDocument();
+    expect(screen.getByText("Paid every Monday and Thursday")).toBeInTheDocument();
+    expect(screen.queryByText(/Keeps? \d+%/)).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "Elite" }));
     expect(screen.getByText("Tier 3 · 13 days away")).toBeInTheDocument();
@@ -273,7 +276,9 @@ describe("a new tier gets its moment once, for the owner", () => {
     unmount();
     render(<UnlockOverlay profile={host({ handle: "osprey" })} owner onShare={() => {}} />);
     expect(screen.getByRole("dialog", { name: "Veteran unlocked" })).toBeInTheDocument();
-    expect(screen.getByText("Up from 85% · from your next job")).toBeInTheDocument();
+    expect(screen.getByText("Mon, Thu")).toBeInTheDocument();
+    expect(screen.getByText("Before: Mon")).toBeInTheDocument();
+    expect(screen.queryByText(/You keep/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "See profile" }));
     expect(screen.queryByRole("dialog")).toBeNull();
   });

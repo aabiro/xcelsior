@@ -1458,8 +1458,8 @@ def badges_of(cur: Any, user: dict, *, now: float | None = None) -> list[dict]:
     return badges_view(cur, user, now=now)
 
 
-def current_tier(cur: Any, user_id: str) -> tuple[str, int] | None:
-    """(tier key, platform cut in bps) the account holds now; None if never admitted."""
+def current_tier(cur: Any, user_id: str) -> str | None:
+    """The tier key the account holds now; None if never admitted."""
     from ladder import current
 
     return current(cur, user_id)

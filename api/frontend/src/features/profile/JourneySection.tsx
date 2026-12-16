@@ -8,7 +8,7 @@
  * stands and what counts toward it.
  */
 import { useId, useMemo, useState, type CSSProperties, type ReactNode } from "react";
-import { Check, Crown, Percent, Sparkles, Star, Users, Zap } from "lucide-react";
+import { Check, Crown, Sparkles, Star, Users, Zap } from "lucide-react";
 import { useLocale } from "@/lib/locale";
 import type { Badge, PublicProfile, TierKey, TierPerk, TierStep } from "@/lib/profile-api";
 import SectionLabel from "@/features/profile/SectionLabel";
@@ -33,8 +33,9 @@ import {
   badgeDesc,
   badgeLeft,
   badgeName,
-  bpsText,
   pctText,
+  payoutShort,
+  payoutText,
   requirementHow,
   requirementIsCount,
   requirementLeft,
@@ -50,17 +51,12 @@ import {
 } from "@/features/profile/text";
 
 const PERK_ICON: Record<TierPerk, typeof Zap> = {
-  keep_share: Percent,
-  payout_weekly: Zap,
-  payout_twice_weekly: Zap,
-  payout_daily: Zap,
+  payout: Zap,
   card_art: Sparkles,
   frame: Crown,
   featured: Star,
   priority_support: Users,
 };
-
-const PAYOUT_PERKS = new Set<TierPerk>(["payout_weekly", "payout_twice_weekly", "payout_daily"]);
 
 type StopId = `gate:${TierKey}` | `badge:${string}`;
 
@@ -123,8 +119,8 @@ export function buildRoad(profile: Pick<PublicProfile, "ladder" | "badges">) {
 export function Perk({ perk, step, t, locale }: { perk: TierPerk; step: TierStep; t: Translate; locale: string }) {
   let text: string;
   switch (perk) {
-    case "keep_share":
-      text = tf(t, "profile.perk.keep_share", { pct: bpsText(t, step.keeps_bps, locale) });
+    case "payout":
+      text = payoutText(t, step.payout_weekdays, locale);
       break;
     case "card_art":
       text = step.unlocks.backdrop
@@ -141,7 +137,7 @@ export function Perk({ perk, step, t, locale }: { perk: TierPerk; step: TierStep
   const Icon = PERK_ICON[perk];
   const [c1, c2] = PERK_COLOURS[perk];
   const style = { "--pf-m1": c1, "--pf-m2": c2, "--pf-msh": rgba(c2, 0.4) } as CSSProperties;
-  const tip = PAYOUT_PERKS.has(perk) ? t("profile.perk.payout_tip") : null;
+  const tip = perk === "payout" ? t("profile.perk.payout_tip") : null;
   return (
     <div className={`pf-perk${tip ? " pf-tipw" : ""}`} tabIndex={tip ? 0 : undefined}>
       <span className="pf-medal" style={style} aria-hidden="true">
@@ -261,9 +257,9 @@ export default function JourneySection({ profile, code, owner, children }: {
     const step = s.gate;
     if (!s.tier) return "";
     if (s.tier === "zenith" && step?.status !== "earned" && step?.status !== "current") return t("profile.journey.the_top");
-    const keeps = step ? tf(t, "profile.journey.keeps", { pct: bpsText(t, step.keeps_bps, locale) }) : "";
-    if (step?.status === "next") return tierDistance(t, step.requirements, locale) ?? keeps;
-    return keeps;
+    const paid = step ? payoutShort(t, step.payout_weekdays, locale) : "";
+    if (step?.status === "next") return tierDistance(t, step.requirements, locale) ?? paid;
+    return paid;
   };
 
   const selected = stops.find((s) => s.id === selectedId) ?? null;

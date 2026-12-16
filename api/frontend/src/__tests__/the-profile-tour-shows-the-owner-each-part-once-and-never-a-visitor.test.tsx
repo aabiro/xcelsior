@@ -66,10 +66,10 @@ function step(key: TierStep["key"], status: TierStep["status"]): TierStep {
   return {
     key,
     status,
-    keeps_bps: 8500,
+    payout_weekdays: [0],
     since: null,
     requirements: [],
-    perks: ["keep_share"],
+    perks: ["payout"],
     unlocks: { backdrop: "grid", frame: key },
   };
 }

@@ -73,7 +73,7 @@ def test_an_unknown_field_is_refused(world):
 def test_card_art_and_frames_unlock_with_the_tier(world):
     me = world.person()
     world.host(me, pod_count=0)
-    world.fake.tiers[me["user_id"]] = ("operator", 2000)
+    world.fake.tiers[me["user_id"]] = "operator"
     options = client.get("/api/profiles/me", headers=me["headers"]).json()["options"]
     backdrops = {b["key"]: b["unlocked"] for b in options["backdrops"]}
     assert backdrops == {"grid": True, "aurora": False, "foil": False, "nebula": False}
@@ -86,7 +86,7 @@ def test_card_art_and_frames_unlock_with_the_tier(world):
     assert r.status_code == 422 and _code(r) == "frame_locked"
     assert _patch(me, {"backdrop": "grid", "frame": "operator"}).status_code == 200
 
-    world.fake.tiers[me["user_id"]] = ("veteran", 1800)
+    world.fake.tiers[me["user_id"]] = "veteran"
     r = _patch(me, {"backdrop": "aurora", "frame": "veteran"})
     assert r.status_code == 200, r.text
     profile = r.json()["profile"]
@@ -113,7 +113,7 @@ def test_the_title_is_the_held_tier_and_never_a_badge(world):
     # A badge is shown or hidden on the card, never worn as a title (owner, 2026-12-10).
     me = world.person()
     world.host(me)
-    world.fake.tiers[me["user_id"]] = ("veteran", 1800)
+    world.fake.tiers[me["user_id"]] = "veteran"
     world.earn(me, "night_owl")
     titles = client.get("/api/profiles/me", headers=me["headers"]).json()["options"]["titles"]
     assert titles == [{"source": "tier", "key": "veteran"}]
@@ -129,7 +129,7 @@ def test_the_title_is_the_held_tier_and_never_a_badge(world):
 def test_a_badge_title_saved_before_is_no_longer_shown(world):
     me = world.person()
     world.host(me)
-    world.fake.tiers[me["user_id"]] = ("veteran", 1800)
+    world.fake.tiers[me["user_id"]] = "veteran"
     world.earn(me, "night_owl")
     assert _patch(me, {"tagline": "Two cards"}).status_code == 200
     with _cur() as cur:

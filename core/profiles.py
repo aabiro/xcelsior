@@ -558,7 +558,7 @@ def _compose(cur: Any, user: dict, prof: dict | None) -> dict:
     host = tr.host_status(cur, user)
     ladder = tr.ladder_of(cur, user)
     held = tr.current_tier(cur, uid)
-    tier, keeps = (str(held[0]), 10000 - int(held[1])) if held else (None, None)
+    tier = str(held) if held else None
     badges = list(tr.badges_of(cur, user) or [])
     facts = tr.profile_facts(cur, user)
     protection = tr.protection_of(cur, user)
@@ -602,7 +602,6 @@ def _compose(cur: Any, user: dict, prof: dict | None) -> dict:
         "presence": {"state": "hidden", "last_seen_at": None},
         "host": host,
         "tier": tier,
-        "keeps_bps": keeps,
         "stats": stats,
         "show_earnings": bool(row.get("show_earnings")),
         "facts": facts,
@@ -997,7 +996,7 @@ def my_stars(cur: Any, me: dict) -> dict:
                 "handle": str(user["username"]),
                 "display_name": display_name(user),
                 "avatar_url": avatar_path(str(user["username"]), avatars.get(user["user_id"])),
-                "tier": str(held[0]) if held else None,
+                "tier": str(held) if held else None,
                 "online": bool(host.get("online")),
                 "free_gpus": int(host.get("free_gpus") or 0),
                 "gpu_models": _gpu_models(cur, host_ids_owned_by(cur, user)),

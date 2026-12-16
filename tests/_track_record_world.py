@@ -128,20 +128,11 @@ class World:
 
     def tier(self, person: dict, tier: str, at: float, reason: str = "promoted") -> None:
         """A ladder row, as ``ladder.evaluate`` writes one."""
-        from ladder import cut_bps_for
-
         self.sql(
-            """INSERT INTO provider_tier_history (user_id, tier, cut_bps, reason, facts,
-                   effective_at)
-               VALUES (%s, %s, %s, %s, '{}'::jsonb, to_timestamp(%s))""",
-            (person["user_id"], tier, cut_bps_for(tier), reason, at),
+            """INSERT INTO provider_tier_history (user_id, tier, reason, facts, effective_at)
+               VALUES (%s, %s, %s, '{}'::jsonb, to_timestamp(%s))""",
+            (person["user_id"], tier, reason, at),
         )
-
-    def intro_window(self, person: dict, started_at: float, days: int = 90) -> None:
-        """The account's new-provider 0% window, as its first listing stores it."""
-        from intro_window import open_window
-
-        self.cursor_call(open_window, person["user_id"], started_at, days)
 
     # ── Hosts ────────────────────────────────────────────────────────
 
@@ -375,7 +366,6 @@ class World:
             ("DELETE FROM hosts WHERE host_id = ANY(%s)", (hosts,)),
             ("DELETE FROM user_badges WHERE user_id = ANY(%s)", (users,)),
             ("DELETE FROM provider_tier_history WHERE user_id = ANY(%s)", (users,)),
-            ("DELETE FROM provider_intro_windows WHERE user_id = ANY(%s)", (users,)),
             ("DELETE FROM provider_withdrawals WHERE provider_id = ANY(%s)", (self.providers,)),
             ("DELETE FROM provider_accounts WHERE provider_id = ANY(%s)", (self.providers,)),
             ("DELETE FROM users WHERE user_id = ANY(%s)", (users,)),

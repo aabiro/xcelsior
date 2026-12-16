@@ -124,8 +124,7 @@ from psycopg import Connection
 # 187 records when a partner was listed and placed on core
 # (`user_profiles.partner_since`, `core_since`); a partner's card number is
 # ordered by the first. A database at 186 fails every partner profile read.
-# 188 stores each account's new-provider 0% window (`provider_intro_windows`),
-# which every payout split reads. A database at 187 fails every split.
+# 188 stored each account's new-provider window, which 205 drops.
 # 189 records when a trusted browser passed the second factor
 # (`trusted_browsers.second_factor_at`), which every sign-in on an account with
 # one reads and every "Trust this browser" sign-in writes. A database at 188
@@ -154,9 +153,11 @@ from psycopg import Connection
 # a database at 201 fails the first deposit or charge with UndefinedTable.
 # 203 adds `job_attempts.suspend_windows` and `billing_cycles.attempt_id`, which
 # every GPU slice and meter settlement reads and writes. A database at 202
-# raises UndefinedColumn on the first slice. The floor is 203 because it is the
-# newest of these.
-REQUIRED_MIN_REVISION = "203"
+# raises UndefinedColumn on the first slice.
+# 205 drops the new-provider window table 188 added and the cut column of
+# `provider_tier_history`: every host pays the one take rate. A tier change writes no cut, so a database at 203 refuses it (the
+# column is NOT NULL). The floor is 205 because it is the newest of these.
+REQUIRED_MIN_REVISION = "205"
 REQUIRED_MAX_REVISION: str | None = None
 
 

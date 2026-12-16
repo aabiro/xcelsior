@@ -65,9 +65,9 @@ def test_two_drops_write_a_demotion_from_veteran_with_its_facts(world):
     world.cursor_call(track_record.rollup, host_ids=[host], now=world.now)
     assert world.cursor_call(ladder.evaluate, me, now=world.now) == "operator"
     [row] = world.sql(
-        "SELECT tier, cut_bps, reason, facts FROM provider_tier_history "
+        "SELECT tier, reason, facts FROM provider_tier_history "
         "WHERE user_id = %s AND reason = 'demoted_for_cause'",
         (me["user_id"],),
     )
-    assert (row["tier"], row["cut_bps"]) == ("operator", 2000)
+    assert row["tier"] == "operator"
     assert row["facts"]["drops_30d"] == 2

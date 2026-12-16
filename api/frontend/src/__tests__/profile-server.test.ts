@@ -40,7 +40,6 @@ function profile(over: Partial<PublicProfile> = {}): PublicProfile {
     presence: { state: "online", last_seen_at: null },
     host: { online: true, last_report_at: null, hold: false, free_gpus: 1, pod_count: 2 },
     tier: "veteran",
-    keeps_bps: 8700,
     stats: {
       uptime_30d_pct: 99.7,
       sla_target_pct: 99.5,

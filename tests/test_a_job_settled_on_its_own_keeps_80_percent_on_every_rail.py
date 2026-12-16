@@ -1,11 +1,10 @@
-"""A job settled on its own takes the same cut its balance accrual would.
+"""A job settled on its own keeps 80% for its host on every rail, as its accrual would.
 
 ``provider_settlement.prepare_settlement`` settles one job, for the Stripe
-transfer, the PayPal order or the Wise queue. It once took the flat base cut
-whatever the charge's own cut was, so a provider inside a stored 0% window
-paid the full rate. It now takes each charge's cut from ``provider_payouts``,
-as the accrual does: the one take rate at every ladder tier. ``POST /api/providers/{id}/payout``
-that reached it is retired (410); provider money leaves through the balance.
+transfer, the PayPal order or the Wise queue. It splits the job at the take
+rate, the same one the balance accrual uses: 20% for every host at every
+ladder tier, so the host keeps 80%. ``POST /api/providers/{id}/payout`` that
+reached it is retired (410); provider money leaves through the balance.
 """
 
 from __future__ import annotations
@@ -58,29 +57,12 @@ def _settle(job_id: str, provider_id: str, rail: str) -> dict:
 
 @pytest.mark.needs_db
 @pytest.mark.parametrize("rail", RAILS)
-def test_a_veteran_settled_job_by_job_keeps_80_percent(world, rail):
-    me, _host, job = _job(world, "veteran")
+@pytest.mark.parametrize("tier", [None, "veteran", "zenith"])
+def test_a_job_settled_on_its_own_keeps_80_percent_at_every_tier(world, rail, tier):
+    me, _host, job = _job(world, tier)
     row = _settle(job, me["provider_id"], rail)
     assert row["platform_cut_bps"] == 2000
     assert row["total_micros"] == CHARGE_MICROS
-    assert row["provider_share_micros"] == CHARGE_MICROS * 80 // 100
-
-
-@pytest.mark.needs_db
-@pytest.mark.parametrize("rail", RAILS)
-def test_a_new_provider_settled_job_by_job_keeps_everything(world, monkeypatch, rail):
-    me, _host, job = _job(world, None)
-    world.intro_window(me, world.now - 10 * DAY)
-    row = _settle(job, me["provider_id"], rail)
-    assert row["platform_cut_bps"] == 0
-    assert row["provider_share_micros"] == CHARGE_MICROS
-
-
-@pytest.mark.needs_db
-def test_an_operator_settled_job_by_job_pays_the_base_cut(world):
-    me, _host, job = _job(world, None)
-    row = _settle(job, me["provider_id"], "wise")
-    assert row["platform_cut_bps"] == 2000
     assert row["provider_share_micros"] == CHARGE_MICROS * 80 // 100
 
 
@@ -99,8 +81,8 @@ def test_the_retired_payout_route_settles_nothing():
     assert _settlement_calls("api/routes/providers.py") == []
 
 
-def test_no_payout_path_passes_its_own_flat_cut():
-    """The rails that settle one job reach the default, so the tier cut is theirs too."""
+def test_no_payout_path_passes_a_cut_of_its_own():
+    """The rails that settle one job take the take rate, the one every host pays."""
     for rel in ("billing/stripe_connect.py", "billing/paypal_connect.py"):
         calls = _settlement_calls(rel)
         assert calls, rel

@@ -181,8 +181,6 @@ def provider(monkeypatch):
     monkeypatch.setenv("XCELSIOR_PAYOUT_FIRST_HOLD_DAYS", "7")
     monkeypatch.setenv("XCELSIOR_PAYOUT_REVIEW_FLOOR_CAD", "250")
     monkeypatch.setenv("XCELSIOR_PAYOUT_REVIEW_MULTIPLE", "3")
-    # No marketplace listing: the new-provider window never applies here.
-    monkeypatch.setattr(payouts, "_intro_window_end", lambda conn, user_id: None)
     tag = uuid.uuid4().hex[:10]
     provider_id = f"provider-pay-{tag}"
     seeder = Seeder(tag, provider_id)

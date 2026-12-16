@@ -17,7 +17,7 @@ Each value is read from the one file that decides it, so a copy cannot drift:
   badge from it;
 - the take rate and what a host keeps ("Xcelsior keeps 20%, hosts keep 80%"):
   the platform cut (``_DEFAULT_CUT`` in ``billing/provider_settlement.py``),
-  one rate for every host at every ladder tier (``ladder.cut_bps_for``). It is
+  one rate for every host at every ladder tier, from the first rental. It is
   the default the code ships with; a deployment that overrides it by its
   environment variable is out of step with the published rules;
 - the currency ("CAD"): ``CURRENCY`` in ``billing/money.py``, the one place
@@ -136,7 +136,7 @@ def take_rate_pct() -> int | float:
     """What Xcelsior keeps of every rental, in percent: 20.
 
     Read from the source: the generator runs with ``core`` alone on its path.
-    Every host pays it at every ladder tier (``ladder.cut_bps_for``).
+    Every host pays it at every ladder tier, from the first rental.
     """
     from decimal import Decimal
 

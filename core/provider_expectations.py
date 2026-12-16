@@ -3,16 +3,17 @@
 #
 # WHY THIS FILE EXISTS
 # --------------------
-# We say a lot of things to providers ("stay online X hours and you keep more of
-# every dollar", "dropping a job costs you a tier"). Those promises live in three
+# We say a lot of things to providers ("stay online X hours a week and you are
+# paid more often", "dropping a job costs you a tier"). Those promises live in three
 # places at once: the signup email, the public docs (fern/pages/earn.mdx +
 # trust.mdx), and the onboarding wizard. If any of them drifts from what
 # reputation.py *actually does*, we are lying to the people whose GPUs we depend
 # on — the fastest way to lose providers.
 #
 # So every human-facing number here is DERIVED from the code that decides it:
-# the reputation engine's constants (core/reputation.py) for scoring, and the
-# host ladder (hosts/ladder.py) for what a host keeps and how often it is paid.
+# the reputation engine's constants (core/reputation.py) for scoring, the take
+# rate (billing/provider_settlement.py) for what every host keeps, and the host
+# ladder (hosts/ladder.py) for how often a host is paid.
 # tests/test_provider_expectations.py fails if the code and the messaging
 # disagree. Change either and this file (and every surface that reads it)
 # updates with it.
@@ -20,10 +21,10 @@
 # DESIGN PRINCIPLE — the incentives cannot bankrupt the platform
 # --------------------------------------------------------------
 # Every reward a provider unlocks is self-funding:
-#   * Every host keeps the same share of every rental: one take rate, the
-#     platform cut, at every ladder tier. Neither a reputation tier (Bronze to
-#     Diamond) nor a ladder tier changes it, and neither changes a price.
-#   * The host ladder pays reliable hosting by paying it more often.
+#   * Every host keeps the same share of every rental from the first one: one
+#     take rate for every host. Reputation tiers (Bronze to Diamond) and ladder
+#     tiers rank and pay hosts; neither sets a share or a price.
+#   * The host ladder pays reliable hosting more often and raises its standing.
 #   * Higher search boost = more matched, billable hours — allocation, not cash.
 # There is no flat cash bonus to subsidize. "Earn more" always means "you became
 # more valuable to the network," never "we paid you to show up."
@@ -185,20 +186,18 @@ def payout_schedule() -> list[dict]:
 
 
 def ladder_table() -> list[dict]:
-    """The host ladder, read from ``hosts/ladder.py``: what each tier keeps
-    (the same share at every tier), how often it is paid, and what reaches it."""
-    from ladder import CRITERIA, PAYOUT_WEEKDAYS, TIER_KEYS, cut_bps_for
+    """The host ladder, read from ``hosts/ladder.py``: how often each tier is
+    paid and what reaches it. What a host keeps is not a tier's; it is
+    :func:`host_keep_pct`, the same for every host."""
+    from ladder import CRITERIA, PAYOUT_WEEKDAYS, TIER_KEYS
 
     rows = []
     for key in TIER_KEYS:
-        cut = cut_bps_for(key)
         c = CRITERIA.get(key)
         rows.append(
             {
                 "tier": key,
                 "label": _LADDER_LABELS[key],
-                "commission_pct": cut / 100,
-                "keep_pct": (10_000 - cut) / 100,
                 "payout_days": list(PAYOUT_WEEKDAYS[key]),
                 "payout_plain": _payout_plain(PAYOUT_WEEKDAYS[key]),
                 "days_hosted": c.days_hosted if c else 0,
@@ -240,9 +239,25 @@ def _ladder_sentence(row: dict) -> str:
     return f"{row['label']} ({ladder_terms(row)}) is paid {row['payout_plain']}."
 
 
+def host_share() -> float:
+    """What every host keeps of every rental, in percent: 80.0.
+
+    Read from the take rate (``provider_settlement.host_share_bps``): the same
+    for every host at every ladder tier, from the first rental.
+    """
+    from provider_settlement import host_share_bps
+
+    return host_share_bps() / 100
+
+
 def host_keep_pct() -> str:
     """What every host keeps of every rental, in words: '80%'."""
-    return _pct(ladder_table()[0]["keep_pct"])
+    return _pct(host_share())
+
+
+def host_keep_sentence() -> str:
+    """'Every host keeps 80% of every rental, from the first one.'"""
+    return f"Every host keeps {host_keep_pct()} of every rental, from the first one."
 
 
 def ladder_copy() -> str:
@@ -252,9 +267,9 @@ def ladder_copy() -> str:
     rows = ladder_table()
     first = rows[0]
     return (
-        f"You keep {host_keep_pct()} of what renters pay, at every tier. You start as "
-        f"an {first['label']}, paid {first['payout_plain']}, and climbing gets you paid "
-        "more often. "
+        f"{host_keep_sentence()} Moving up the ladder gets you paid more often and "
+        f"raises your standing on your profile. You start as an {first['label']}, paid "
+        f"{first['payout_plain']}. "
         + " ".join(_ladder_sentence(r) for r in rows[1:])
         + f" A counted job ran at least {COUNTED_JOB_MIN_SECONDS // 60} minutes, and no "
         f"single renter can be more than {RENTER_SHARE_CAP_PCT}% of them. Payouts are "
@@ -307,6 +322,7 @@ def provider_expectations_summary() -> dict:
         "minimum_weekly_hours": MINIMUM_WEEKLY_HOURS,
         "weekly_goals": weekly_uptime_goals(),
         "tier_rewards": tier_reward_table(),
+        "host_keep_pct": host_share(),
         "host_ladder": ladder_table(),
         "reliability_components": reliability_breakdown(),
         "key_penalties": key_penalties(),
@@ -330,8 +346,8 @@ def provider_welcome_paragraphs() -> tuple[str, ...]:
     sla = abs(PENALTY_POINTS[PenaltyType.SLA_BREACH])
     return (
         "Welcome, and thanks for putting your GPU on Xcelsior. Here's exactly "
-        "what we expect and exactly how you get paid more for it, straight out, "
-        "so there are no surprises.",
+        "what we expect and exactly how you get paid, straight out, so there are "
+        "no surprises.",
         f"The one goal: aim for {RECOMMENDED_WEEKLY_HOURS} online hours a week. "
         "That's the sweet spot. An evenings-and-weekends rig clears it easily, "
         f"and even {MINIMUM_WEEKLY_HOURS} hours a week keeps you listed and "
@@ -368,9 +384,9 @@ def provider_welcome_notification() -> tuple[str, str]:
     body = (
         f"Aim for {RECOMMENDED_WEEKLY_HOURS} online hours a week. You earn points "
         "for every job and every day you host, multiplied by how reliable you are "
-        "— so staying online when you said you would is what counts. You keep "
-        f"{host_keep_pct()} of every rental, and the host ladder pays you more often "
-        "as you climb. "
+        "— so staying online when you said you would is what counts. "
+        f"{host_keep_sentence()} Moving up the host ladder gets you paid more often "
+        "and raises your standing. "
         "The one rule that matters: don't vanish mid-job. If you need to "
         "go offline, stop accepting new jobs first — planned downtime is free, a "
         "dropped job is not. Open the Earn page for the full breakdown."

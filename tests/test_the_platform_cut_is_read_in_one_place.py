@@ -7,10 +7,10 @@ copy) and the scheduler. Each parsed it its own way, and only settlement's
 parse decided money, so a value settlement refused (``"15%"``) or rounded
 differently could still be shown to a host by the others.
 
-Now ``provider_settlement.platform_cut_bps()`` reads it, the ladder's operator
-tier is that cut (``ladder.cut_bps_for``), and everything else asks the ladder.
-This fails when a second module reads the variable or defines a platform-cut
-constant again.
+Now ``provider_settlement.platform_cut_bps()`` reads it and everything else
+asks it: every host pays that one cut at every ladder tier, so the ladder has
+no cut of its own. This fails when a second module reads the variable,
+defines a platform-cut constant again, or the ladder works out a cut.
 """
 
 from __future__ import annotations
@@ -60,7 +60,7 @@ def test_only_settlement_reads_the_platform_cut_variable():
     )
     assert not readers, (
         f"{readers} name {VARIABLE}. Read the cut through "
-        "ladder.cut_bps_for / ladder.base_cut_bps instead, so it is parsed once."
+        "provider_settlement.platform_cut_bps instead, so it is parsed once."
     )
 
 
@@ -80,20 +80,40 @@ def test_no_module_keeps_a_copy_of_the_cut_in_a_constant():
 
 
 @pytest.mark.parametrize("configured, bps", [("0.15", 1500), ("0.12", 1200), (".2", 2000)])
-def test_the_ladder_s_operator_tier_is_the_configured_cut(monkeypatch, configured, bps):
-    import ladder
+def test_every_reader_follows_the_configured_cut(monkeypatch, configured, bps):
+    import provider_expectations as pe
     import scheduler
-    from provider_settlement import platform_cut_bps
+    from provider_settlement import host_share_bps, platform_cut_bps
 
     monkeypatch.setenv(VARIABLE, configured)
     assert platform_cut_bps() == bps
-    assert ladder.base_cut_bps() == bps
-    assert ladder.cut_bps_for("operator") == bps
-    assert ladder.cut_bps_for(None) == bps
+    assert host_share_bps() == 10_000 - bps
     assert scheduler.base_platform_cut() == bps / 10_000
+    assert pe.host_share() == (10_000 - bps) / 100
 
 
-def test_the_trust_tiers_quote_the_ladder_s_base_cut(monkeypatch):
+def test_the_ladder_works_out_no_cut():
+    """A tier sets payout days and standing; nothing in the ladder names a cut."""
+    tree = ast.parse((ROOT / "hosts" / "ladder.py").read_text(encoding="utf-8"))
+    named = sorted(
+        {
+            node.name
+            for node in ast.walk(tree)
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and re.search(r"cut|keep", node.name)
+        }
+        | {
+            alias.name
+            for node in ast.walk(tree)
+            if isinstance(node, ast.ImportFrom)
+            for alias in node.names
+            if re.search(r"cut|keep", alias.name)
+        }
+    )
+    assert not named, f"hosts/ladder.py works out a cut: {named}"
+
+
+def test_the_trust_tiers_quote_the_take_rate(monkeypatch):
     from fastapi.testclient import TestClient
 
     from api import app

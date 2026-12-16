@@ -1,9 +1,9 @@
-"""The host listing shows what each host's owner keeps at their ladder tier.
+"""The host listing shows every host's owner keeping 80%, whatever their ladder tier.
 
-``host_earns_per_hour`` and ``platform_cut_pct`` come from the cut settlement
-pays: the ladder's, which is the one take rate at every tier, so a Veteran and
-an Operator are both listed keeping 80%. Every owner in the response is
-resolved in one query, joined through ``hosts.owner_user_id``.
+``host_earns_per_hour`` and ``platform_cut_pct`` come from the take rate
+settlement pays (``provider_settlement.platform_cut_bps``), the one rate for
+every host, so a Veteran and an Operator are both listed keeping 80%, and the
+listing reads no tier to work it out.
 """
 
 import os
@@ -38,12 +38,10 @@ def _account(tier: str | None) -> str:
             (user_id, f"{user_id}@tests.invalid", time.time()),
         )
         if tier:
-            from ladder import cut_bps_for
-
             conn.execute(
-                "INSERT INTO provider_tier_history (user_id, tier, cut_bps, reason, effective_at)"
-                " VALUES (%s, %s, %s, 'promoted', clock_timestamp() - interval '1 day')",
-                (user_id, tier, cut_bps_for(tier)),
+                "INSERT INTO provider_tier_history (user_id, tier, reason, effective_at)"
+                " VALUES (%s, %s, 'promoted', clock_timestamp() - interval '1 day')",
+                (user_id, tier),
             )
     return user_id
 
@@ -78,14 +76,14 @@ def test_a_veteran_host_and_an_operator_host_are_both_listed_keeping_80_percent(
     assert operator["host_earns_per_hour"] == pytest.approx(rate * 0.80, abs=1e-6)
 
 
-def test_one_host_read_shows_its_owners_cut_too(owners):
+def test_one_host_read_shows_the_take_rate_too(owners):
     one = client.get(f"/host/{owners['veteran']}", headers=_admin())
 
     assert one.status_code == 200, one.text
     assert one.json()["host"]["platform_cut_pct"] == 20.0
 
 
-def test_resolving_every_owners_cut_is_one_tier_query_not_one_per_host(owners, monkeypatch):
+def test_the_listing_reads_no_tier_to_say_what_an_owner_keeps(owners, monkeypatch):
     import ladder
 
     calls = []
@@ -99,4 +97,4 @@ def test_resolving_every_owners_cut_is_one_tier_query_not_one_per_host(owners, m
 
     _listed(owners.values())
 
-    assert len(calls) == 1, f"one tier query for the listing, not {len(calls)}"
+    assert calls == [], "what an owner keeps is the take rate, not a tier's"

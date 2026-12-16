@@ -1,8 +1,10 @@
-"""Automatic withdrawals run on the days the provider's tier is paid.
+"""The ladder sets only how often a host is paid.
 
-Operator on Mondays, veteran on Mondays and Thursdays, elite and zenith every
-day, at most once a day. Only the schedule changes: a withdrawal takes the
-settled balance, with the same first-withdrawal hold as one asked for by hand.
+Automatic withdrawals run on the days the provider's tier is paid: operator on
+Mondays, veteran on Mondays and Thursdays, elite and zenith every day, at most
+once a day. Only the schedule changes: what a host keeps is the same at every
+tier, and a withdrawal takes the settled balance, with the same
+first-withdrawal hold as one asked for by hand.
 """
 
 from __future__ import annotations
@@ -29,7 +31,6 @@ WEEK = [dt.datetime(2026, 12, 14 + n, 9, tzinfo=dt.timezone.utc) for n in range(
 @pytest.fixture
 def world(monkeypatch):
     monkeypatch.setenv("XCELSIOR_PLATFORM_CUT", "0.15")
-    monkeypatch.setattr(payouts, "_intro_window_end", lambda conn, user_id: None)
     w = World(time.time())
     yield w
     w.cleanup()
@@ -134,3 +135,13 @@ def test_the_payout_settings_route_reads_each_tier_s_days_from_the_ladder():
         assert f"{row['label']}: {row['payout_plain']}." in description
     source = (Path(__file__).resolve().parents[1] / "api/routes/payouts.py").read_text()
     assert not re.search(r"Monday|Thursday|weekly|every day", source, re.I)
+
+
+def test_each_step_of_the_road_says_its_payout_days_and_no_share():
+    """The profile's ladder names what a tier changes: its days, never a cut or a keep."""
+    import ladder
+
+    for step in ladder.road_ahead()["steps"]:
+        assert step["payout_weekdays"] == list(PAYOUT_WEEKDAYS[step["key"]])
+        assert not [k for k in step if "keep" in k or "cut" in k], step
+        assert not [p for p in step["perks"] if "keep" in p], step["perks"]

@@ -441,44 +441,7 @@ def api_provider_earnings(provider_id: str, request: Request):
         "ok": True,
         "earnings": earnings,
         "recent_payouts": payouts,
-        "intro_fee": _provider_intro_fee_status(provider_id, user),
     }
-
-
-def _provider_intro_fee_status(provider_id: str, user: dict) -> dict:
-    """The new-provider 0% platform-fee window, as the payout split applies it.
-
-    Read from the stored window (``intro_window``, migration 188) of the
-    account that owns the payout account's hosts, else the caller's own
-    account, so the banner and the split name the same window. The banner only
-    informs: a failed read is logged and shows no window, while the split
-    itself refuses to guess.
-    """
-    import logging
-    import time
-
-    from psycopg.rows import dict_row
-
-    from db import _get_pg_pool
-    from intro_window import status as window_status
-    from provider_payouts import _owner_user_id
-    from routes.hosts import account_user_id
-    from scheduler import PROVIDER_INTRO_FEE_DAYS
-
-    status = {"window_days": PROVIDER_INTRO_FEE_DAYS, "active": False, "days_remaining": 0}
-    try:
-        with _get_pg_pool().connection() as conn:
-            conn.row_factory = dict_row
-            owner = _owner_user_id(conn, provider_id) or account_user_id(user)
-            found = window_status(conn.cursor(), owner, time.time())
-    except Exception:
-        logging.getLogger("xcelsior").exception(
-            "could not read the new-provider window for provider=%s", provider_id
-        )
-        return status
-    status["active"] = bool(found["active"])
-    status["days_remaining"] = int(found["days_remaining"])
-    return status
 
 
 @router.post("/api/providers/{provider_id}/account-session", tags=["Providers"])

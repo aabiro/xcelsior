@@ -9,7 +9,7 @@ Neither is an account and nothing here is stored. The page answers its own
 reads from what this returns and keeps the admin's clicks (a star, a rack
 move, an edit) in the browser tab. The figures that belong to the platform
 are read from where every real profile reads them, so a sample never shows a
-stale copy: the ladder's targets, keep shares, perks and card art
+stale copy: the ladder's targets, payout days, perks and card art
 (``hosts/ladder.py``), the badges and their rarity (``core/badges.py``), the
 edit options (``core/profiles.py``), the pod's levels and perks and each
 card's rate (``hosts/pod.py``), the README badge, the bench and worker
@@ -83,15 +83,9 @@ def _day(at: float) -> str:
 # ── What the platform owns, read from where every profile reads it ───
 
 
-def _keeps(tier: str) -> int:
-    from ladder import cut_bps_for
-
-    return 10_000 - cut_bps_for(tier)
-
-
 def _ladder(facts: dict, since: dict[str, float]) -> dict:
     """Every tier reached, Zenith the current one, against the ladder's own targets."""
-    from ladder import PERKS, TIER_KEYS, UNLOCKS, requirements
+    from ladder import PERKS, TIER_KEYS, UNLOCKS, payout_weekdays, requirements
 
     steps = []
     for key in TIER_KEYS:
@@ -100,7 +94,7 @@ def _ladder(facts: dict, since: dict[str, float]) -> dict:
             {
                 "key": key,
                 "status": "current" if key == TIER_KEYS[-1] else "earned",
-                "keeps_bps": _keeps(key),
+                "payout_weekdays": list(payout_weekdays(key)),
                 "since": iso(since[key]),
                 "requirements": requirements(key, facts),
                 "perks": list(PERKS[key]),
@@ -423,7 +417,6 @@ def _kestrel(now: float) -> dict:
         "presence": {"state": "online", "last_seen_at": None},
         "host": host,
         "tier": "zenith",
-        "keeps_bps": _keeps("zenith"),
         "stats": stats,
         "show_earnings": True,
         "facts": {
@@ -737,7 +730,6 @@ def _fennick(now: float) -> dict:
         "presence": {"state": "online", "last_seen_at": None},
         "host": host,
         "tier": "zenith",
-        "keeps_bps": _keeps("zenith"),
         "stats": stats,
         "show_earnings": False,
         "facts": {

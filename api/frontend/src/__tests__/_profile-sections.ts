@@ -37,7 +37,6 @@ export function makeProfile(overrides: Partial<PublicProfile> = {}): PublicProfi
     presence: { state: "online", last_seen_at: null },
     host: { online: true, last_report_at: null, hold: false, free_gpus: 1, pod_count: 1 },
     tier: "operator",
-    keeps_bps: null,
     stats: null,
     show_earnings: false,
     facts: {

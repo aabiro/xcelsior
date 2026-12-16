@@ -855,26 +855,8 @@ def _require_host_operator(user: dict, host_id: str) -> None:
 
 
 def _with_rates(hosts: list[dict], rate_lookup=None) -> list[dict]:
-    """*hosts* for the API, each with what its owner keeps at their ladder tier.
-
-    One tier query for every owner in the response (``ladder.current_cuts``),
-    joined through ``owner_user_id``; a host with no owner shows the base cut.
-    """
-    from psycopg.rows import dict_row
-
-    from db import pg_connection
-    from ladder import base_cut_bps, current_cuts
-
-    owners = {str(h["owner_user_id"]) for h in hosts if h.get("owner_user_id")}
-    cuts: dict[str, int] = {}
-    if owners:
-        with pg_connection() as conn:
-            cuts = current_cuts(conn.cursor(row_factory=dict_row), owners)
-    base = base_cut_bps()
-    return [
-        enrich_host_for_api(h, cuts.get(str(h.get("owner_user_id") or ""), base), rate_lookup)
-        for h in hosts
-    ]
+    """*hosts* for the API, each with the renter's rate and what its owner keeps of it."""
+    return [enrich_host_for_api(h, rate_lookup) for h in hosts]
 
 
 def _resolve_host_id(host_id: str) -> tuple[str | None, list[dict]]:

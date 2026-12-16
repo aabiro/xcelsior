@@ -65,10 +65,7 @@ export interface TierRequirement {
 }
 
 export type TierPerk =
-  | "keep_share"
-  | "payout_weekly"
-  | "payout_twice_weekly"
-  | "payout_daily"
+  | "payout"
   | "card_art"
   | "frame"
   | "featured"
@@ -77,8 +74,12 @@ export type TierPerk =
 export interface TierStep {
   key: TierKey;
   status: "earned" | "current" | "next" | "ahead";
-  /** Share of each payout the host keeps at this tier, in basis points (8500 = 85%). */
-  keeps_bps: number;
+  /**
+   * The weekdays (Monday = 0) automatic withdrawals run at this tier, from
+   * `PAYOUT_WEEKDAYS` in hosts/ladder.py. What a tier changes is when a host is
+   * paid and its standing, never what it keeps.
+   */
+  payout_weekdays: number[];
   /** When the profile's owner reached it; null if never. */
   since: string | null;
   requirements: TierRequirement[];
@@ -218,7 +219,6 @@ export interface PublicProfile {
   /** Null for an account with no host. */
   host: HostStatus | null;
   tier: TierKey | null;
-  keeps_bps: number | null;
   stats: ProfileStats | null;
   show_earnings: boolean;
   facts: ProfileFacts;

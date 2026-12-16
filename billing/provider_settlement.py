@@ -116,6 +116,17 @@ def platform_cut_bps(raw: str | Decimal | None = None) -> int:
     return int((decimal * Decimal(10_000)).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
 
 
+def host_share_bps() -> int:
+    """What every host keeps of every rental, in basis points: all but the take rate.
+
+    The same for every host at every ladder tier, from the first rental. The
+    one reader of what a host keeps: the listing, the profile, the ladder's
+    steps and the copy in ``core/provider_expectations.py``.
+    """
+
+    return 10_000 - platform_cut_bps()
+
+
 def tax_rate_bps_for_province(province: str) -> tuple[int, str]:
     """Return tax basis points and description using the billing tax table.
 
@@ -144,10 +155,13 @@ def split_source_micros(
 ) -> ExactSettlementSplit:
     """Create a deterministic, zero-residual settlement split at one cut.
 
-    Stripe and PayPal settle CAD in cents.  The paid source stays preserved in
-    micro-CAD, while the rail total is rounded half-up once to a cent.  The
-    explicit adjustment makes that boundary auditable.  Platform commission is
-    rounded once to cents and the provider receives the exact residual, so:
+    The cut is the take rate (:func:`platform_cut_bps`) unless ``cut_bps`` names
+    one, and the split stores it, so a later change of the rate never rewrites
+    a split already written. Stripe and PayPal settle CAD in cents. The paid
+    source stays preserved in micro-CAD, while the rail total is rounded
+    half-up once to a cent. The explicit adjustment makes that boundary
+    auditable. Platform commission is rounded once to cents and the provider
+    receives the exact residual, so:
 
     ``provider_share_micros + platform_share_micros == total_micros``.
     """
@@ -156,43 +170,16 @@ def split_source_micros(
     if source <= 0:
         raise ValueError("source_total_micros must be positive")
     cut = platform_cut_bps() if cut_bps is None else int(cut_bps)
-    return split_charges([(source, cut)], tax_bps=tax_bps)
-
-
-def split_charges(
-    charges: Iterable[tuple[int, int]],
-    *,
-    tax_bps: int = 0,
-) -> ExactSettlementSplit:
-    """One rail split of several charges, each at its own cut: ``(micros, cut_bps)``.
-
-    A job billed in several periods may cross the new provider's 0% window or
-    a change of tier, and each charge pays the cut in force when it was made.
-    The total is rounded half-up once to a cent; the platform share is the
-    charges' micros-weighted cut of that total, rounded half-up once to a
-    cent, and the provider receives the residual. One charge, or several at
-    one cut, split exactly as a single charge at that cut. ``platform_cut_bps``
-    is the weighted cut to the nearest basis point: the row's effective cut.
-    """
-
-    pairs = [(int(micros), int(cut)) for micros, cut in charges]
-    if not pairs:
-        raise ValueError("there are no charges to split")
     tax = int(tax_bps)
+    if not 0 <= cut <= 10_000:
+        raise ValueError("cut_bps must be between 0 and 10000")
     if not 0 <= tax <= 10_000:
         raise ValueError("tax_bps must be between 0 and 10000")
-    for micros, cut in pairs:
-        if micros <= 0:
-            raise ValueError("every charge must be positive")
-        if not 0 <= cut <= 10_000:
-            raise ValueError("cut_bps must be between 0 and 10000")
-    source = sum(micros for micros, _ in pairs)
-    weighted = sum(micros * cut for micros, cut in pairs)
 
     total_cents = _half_up_div(source, MICROS_PER_CENT)
     if total_cents <= 0:
         raise ValueError("source amount is below the minimum payable rail unit")
-    platform_cents = _half_up_div(total_cents * weighted, 10_000 * source)
+    platform_cents = _half_up_div(total_cents * cut, 10_000)
     provider_cents = total_cents - platform_cents
     tax_cents = _half_up_div(total_cents * tax, 10_000)
 
@@ -204,7 +191,7 @@ def split_charges(
         platform_share_micros=platform_cents * MICROS_PER_CENT,
         gst_hst_micros=tax_cents * MICROS_PER_CENT,
         rounding_adjustment_micros=total - source,
-        platform_cut_bps=_half_up_div(weighted, source),
+        platform_cut_bps=cut,
         tax_rate_bps=tax,
     )
 
@@ -423,9 +410,9 @@ def prepare_settlement(
     work) raises ``SettlementNotEligible`` with the accrual's reason, through
     the same decision (``provider_payouts.payout_decision``).
 
-    Without ``cut_bps`` each charge takes the cut in force when it was made
-    (``provider_payouts.charge_cuts``), as the accrual does: none in the new
-    provider's 0% window, otherwise the owner's ladder tier then.
+    Without ``cut_bps`` the job is split at the take rate
+    (:func:`platform_cut_bps`), as the accrual splits it: the same for every
+    host at every ladder tier.
     """
 
     job_id = str(job_id or "").strip()
@@ -499,17 +486,11 @@ def prepare_settlement(
             "The job's charge is under one cent, which no payout rail can pay",
         )
     # Imported here: provider_payouts imports this module.
-    from provider_payouts import charge_cuts, refuse_unpayable
+    from provider_payouts import refuse_unpayable
 
     refuse_unpayable(conn, customer_id=customer_id, provider_id=provider_id, job_id=job_id)
     tax_bps, _description = tax_rate_bps_for_province(str(auth.get("province") or ""))
-    if cut_bps is None:
-        exact = split_charges(
-            charge_cuts(conn, job_id, provider_id, expected_micros=charged_micros),
-            tax_bps=tax_bps,
-        )
-    else:
-        exact = split_source_micros(charged_micros, cut_bps=cut_bps, tax_bps=tax_bps)
+    exact = split_source_micros(charged_micros, cut_bps=cut_bps, tax_bps=tax_bps)
     values = exact.to_dict()
     now = time.time()
     conn.execute(

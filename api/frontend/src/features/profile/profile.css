@@ -2561,7 +2561,7 @@ textarea.pf-input {
   color: #9aa7bd;
 }
 
-.pf-unlock__keep {
+.pf-unlock__pay {
   display: flex;
   align-items: center;
   gap: 40px;
@@ -2572,27 +2572,27 @@ textarea.pf-input {
   background: linear-gradient(120deg, var(--pf-u-panel, rgba(255, 191, 94, 0.08)), rgba(155, 109, 255, 0.06));
 }
 
-.pf-unlock__keep-l {
+.pf-unlock__pay-l {
   text-align: left;
 }
 
-.pf-unlock__keep-k {
+.pf-unlock__pay-k {
   font-size: 11px;
   letter-spacing: 0.16em;
   text-transform: uppercase;
   color: #9aa7bd;
 }
 
-.pf-unlock__keep-v {
+.pf-unlock__pay-v {
   margin-top: 6px;
-  font-size: 64px;
+  font-size: 48px;
   font-weight: 850;
-  letter-spacing: -0.05em;
+  letter-spacing: -0.04em;
   line-height: 1;
-  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
-.pf-unlock__keep-s {
+.pf-unlock__pay-s {
   margin-top: 8px;
   font-size: 10.5px;
   letter-spacing: 0.12em;
@@ -2935,7 +2935,7 @@ textarea.pf-input {
     padding: 30px 18px 22px;
   }
 
-  .pf-unlock__keep {
+  .pf-unlock__pay {
     flex-direction: column;
     gap: 22px;
     padding: 22px;

@@ -33,7 +33,7 @@ def _text(svg: str) -> list[str]:
 def test_a_public_hosts_badge_shows_tier_uptime_and_card(world):
     host = world.person(public=True)
     world.host(host, gpu_model="RTX 4090")
-    world.fake.tiers[host["user_id"]] = ("veteran", 1800)
+    world.fake.tiers[host["user_id"]] = "veteran"
     world.fake.uptime[host["user_id"]] = 99.4
     r = client.get(f"/api/profiles/{host['handle']}/badge.svg")
     assert r.status_code == 200, r.text

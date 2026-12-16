@@ -122,7 +122,7 @@ def test_an_elite_host_keeps_its_tier_through_hardware_failures_and_an_outage(wo
     world.outage(host, midnight(4, world.now), midnight(4, world.now) + 12 * 3600)
     world.cursor_call(track_record.rollup, host_ids=[host], now=world.now)
     assert world.cursor_call(ladder.evaluate, me, now=world.now) is None
-    assert world.cursor_call(ladder.current, me["user_id"]) == ("elite", 2000)
+    assert world.cursor_call(ladder.current, me["user_id"]) == "elite"
     rows = world.sql(
         "SELECT SUM(jobs_ended) AS ended, SUM(jobs_host_fault) AS drops FROM host_daily_facts "
         "WHERE host_id = %s",

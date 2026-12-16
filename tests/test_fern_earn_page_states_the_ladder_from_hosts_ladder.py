@@ -1,8 +1,8 @@
 """The public docs state the host ladder exactly as ``hosts/ladder.py`` runs it.
 
-What every tier keeps (one share, the same at every tier), how often each
-tier is paid, what reaches it and what costs it are read from the ladder's
-table here, so a change to the ladder fails this test until the Earn, Trust
+What every host keeps (one share, the take rate's, the same at every tier),
+how often each tier is paid, what reaches it and what costs it are read from
+the code here, so a change to the ladder fails this test until the Earn, Trust
 and Marketplace pages say the same.
 """
 
@@ -19,6 +19,7 @@ import pytest
 
 import ladder
 import provider_expectations as pe
+from provider_settlement import platform_cut_bps
 
 PAGES = Path(__file__).resolve().parents[1] / "api" / "fern" / "pages"
 
@@ -51,8 +52,6 @@ def test_the_earn_page_states_the_counting_and_demotion_rules():
 
 
 def test_every_page_states_the_one_share_every_host_keeps():
-    keeps = {r["keep_pct"] for r in pe.ladder_table()}
-    assert len(keeps) == 1, "every ladder tier keeps the same share"
     keep = pe.host_keep_pct()
     for name in ("earn", "trust", "marketplace"):
         text = _page(name)
@@ -64,7 +63,7 @@ def test_every_page_states_the_one_share_every_host_keeps():
 def test_the_marketplace_example_cut_is_the_take_rate():
     page = _page("marketplace")
     for example in re.findall(r'"platform_cut": ([0-9.]+)', page):
-        assert round(float(example) * 10_000) == ladder.cut_bps_for("operator")
+        assert round(float(example) * 10_000) == platform_cut_bps()
 
 
 def test_no_page_says_a_reputation_tier_changes_the_cut_or_the_price():

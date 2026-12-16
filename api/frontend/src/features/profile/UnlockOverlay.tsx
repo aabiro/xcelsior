@@ -15,7 +15,7 @@ import { Perk } from "@/features/profile/JourneySection";
 import { RANK_SHIELD, RANKS, ROAD, rgba } from "@/features/profile/badge-catalog";
 import { TIER_ORDER, formatCount, tierRank } from "@/features/profile/format";
 import { useReducedMotion } from "@/features/profile/motion";
-import { bpsText, pctText, tf, tierDistance, tierName, type Translate } from "@/features/profile/text";
+import { pctText, payoutDays, tf, tierDistance, tierName, type Translate } from "@/features/profile/text";
 
 export const TIER_SEEN_KEY = "xcelsior-profile-tier:";
 
@@ -52,29 +52,6 @@ function badgeBefore(tier: TierKey): string | null {
   return stop && "badge" in stop ? stop.badge : null;
 }
 
-function useCountUp(from: number, to: number, delayMs: number, durationMs: number, run: boolean): number {
-  const [value, setValue] = useState(run ? from : to);
-  useEffect(() => {
-    if (!run) return;
-    let raf = 0;
-    let t0 = 0;
-    const timer = setTimeout(() => {
-      const step = (now: number) => {
-        if (!t0) t0 = now;
-        const x = Math.min(1, (now - t0) / durationMs);
-        setValue(from + (to - from) * (1 - Math.pow(1 - x, 3)));
-        if (x < 1) raf = requestAnimationFrame(step);
-      };
-      raf = requestAnimationFrame(step);
-    }, delayMs);
-    return () => {
-      clearTimeout(timer);
-      cancelAnimationFrame(raf);
-    };
-  }, [from, to, delayMs, durationMs, run]);
-  return run ? value : to;
-}
-
 function UnlockStage({
   profile,
   from,
@@ -103,9 +80,10 @@ function UnlockStage({
   const r = RANKS[tier];
   const seat = badgeBefore(tier);
   const seatEarned = seat ? profile.badges.some((b) => b.key === seat && b.status === "earned") : false;
-  const keepsTo = step?.keeps_bps ?? null;
-  const keepsFrom = before?.keeps_bps ?? keepsTo;
-  const keeps = useCountUp(keepsFrom ?? 0, keepsTo ?? 0, 2400, 900, motion && keepsTo !== null);
+  // What a new tier changes: the days it is paid, and the standing below.
+  const paidOn = step ? payoutDays(t, step.payout_weekdays, locale) : null;
+  const paidBefore = before ? payoutDays(t, before.payout_weekdays, locale) : null;
+  const perks = step ? step.perks.filter((p) => p !== "payout") : [];
   const s = profile.stats;
   const facts = [
     s && s.jobs_run > 0 ? tf(t, "profile.unlock.jobs", { n: formatCount(s.jobs_run, locale) }) : "",
@@ -199,27 +177,23 @@ function UnlockStage({
         ) : null}
 
         {step ? (
-          <div className="pf-unlock__keep pf-u-rv" style={delay(2300)}>
-            {keepsTo !== null ? (
-              <div className="pf-unlock__keep-l">
-                <div className="pf-unlock__keep-k pf-mono">{t("profile.unlock.you_keep")}</div>
-                <div className={`pf-unlock__keep-v pf-clip pf-tier-text--${tier}`}>{bpsText(t, Math.abs(keeps - keepsTo) < 1 ? keepsTo : Math.round(keeps / 100) * 100, locale)}</div>
-                {keepsFrom !== null && keepsFrom !== keepsTo ? (
-                  <div className="pf-unlock__keep-s pf-mono">{tf(t, "profile.unlock.up_from", { pct: bpsText(t, keepsFrom, locale) })}</div>
-                ) : null}
-              </div>
-            ) : null}
-            {step.perks.some((p) => p !== "keep_share") ? (
+          <div className="pf-unlock__pay pf-u-rv" style={delay(2300)}>
+            <div className="pf-unlock__pay-l">
+              <div className="pf-unlock__pay-k pf-mono">{t("profile.unlock.paid")}</div>
+              <div className={`pf-unlock__pay-v pf-clip pf-tier-text--${tier}`}>{paidOn}</div>
+              {paidBefore !== null && paidBefore !== paidOn ? (
+                <div className="pf-unlock__pay-s pf-mono">{tf(t, "profile.unlock.paid_before", { days: paidBefore })}</div>
+              ) : null}
+            </div>
+            {perks.length ? (
               <>
                 <span className="pf-unlock__rule" aria-hidden="true" />
                 <div className="pf-unlock__perks">
-                  {step.perks
-                    .filter((p) => p !== "keep_share")
-                    .map((p, i) => (
-                      <div key={p} className="pf-u-rv" style={delay(2550 + i * 130)}>
-                        <Perk perk={p} step={step} t={t} locale={locale} />
-                      </div>
-                    ))}
+                  {perks.map((p, i) => (
+                    <div key={p} className="pf-u-rv" style={delay(2550 + i * 130)}>
+                      <Perk perk={p} step={step} t={t} locale={locale} />
+                    </div>
+                  ))}
                 </div>
               </>
             ) : null}

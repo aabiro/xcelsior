@@ -2,7 +2,7 @@
 
 Kestrel (a member's home pod) and Fennick Compute (a partner) show a profile
 with nothing held back. Their hours and reviews are the sample's own, but the
-ladder's targets and keep shares, the badge catalog, the edit options, the pod
+ladder's targets and payout days, the badge catalog, the edit options, the pod
 perks and the README badge come from where every real profile reads them, so
 a sample never shows a stale copy of a rule. Only an admin at a first-party
 session gets them, and no account can hold either handle.
@@ -25,8 +25,8 @@ def _samples() -> dict:
     return sample_profiles(NOW)
 
 
-def test_kestrel_holds_every_tier_with_the_ladders_own_targets_and_keep_shares():
-    from ladder import CRITERIA, PERKS, TIER_KEYS, UNLOCKS, cut_bps_for
+def test_kestrel_holds_every_tier_with_the_ladders_own_targets_and_payout_days():
+    from ladder import CRITERIA, PAYOUT_WEEKDAYS, PERKS, TIER_KEYS, UNLOCKS
 
     profile = _samples()["kestrel"]["profile"]
     steps = profile["ladder"]["steps"]
@@ -34,7 +34,7 @@ def test_kestrel_holds_every_tier_with_the_ladders_own_targets_and_keep_shares()
     assert [s["status"] for s in steps] == ["earned"] * (len(TIER_KEYS) - 1) + ["current"]
     for step in steps:
         key = step["key"]
-        assert step["keeps_bps"] == 10_000 - cut_bps_for(key)
+        assert step["payout_weekdays"] == list(PAYOUT_WEEKDAYS[key])
         assert step["perks"] == list(PERKS[key])
         assert step["unlocks"] == {"backdrop": UNLOCKS[key][0], "frame": UNLOCKS[key][1]}
         assert all(r["met"] for r in step["requirements"])
@@ -43,7 +43,7 @@ def test_kestrel_holds_every_tier_with_the_ladders_own_targets_and_keep_shares()
             assert targets["days_hosted"] == CRITERIA[key].days_hosted
             assert targets["counted_jobs"] == CRITERIA[key].counted_jobs
     assert profile["tier"] == TIER_KEYS[-1]
-    assert profile["keeps_bps"] == 10_000 - cut_bps_for(TIER_KEYS[-1])
+    assert not [k for k in profile if "keep" in k or "cut" in k]
 
 
 def test_both_hold_every_badge_in_the_catalog_with_its_own_rarity_and_threshold():
