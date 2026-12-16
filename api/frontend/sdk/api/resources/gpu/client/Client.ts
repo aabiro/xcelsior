@@ -25,8 +25,8 @@ export class GpuClient {
     /**
      * Free GPUs plus admitted inventory and online/allocated capacity counts.
      *
-     * Use the same device/allocation snapshot as placement. Provider offers are
-     * pricing metadata; they never create devices or override host geography.
+     * Use the same device/allocation snapshot as placement. Each row's price is
+     * its GPU model's published rate, the same on any host.
      *
      * @param {XcelsiorApi.ListAvailableGpuRequest} request
      * @param {GpuClient.RequestOptions} requestOptions - Request-specific configuration.
