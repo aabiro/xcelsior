@@ -1395,8 +1395,6 @@ export function useWizardFlow(): UseWizardFlowReturn {
                         free_vram_gb: gpu.free_vram_gb,
                         cost_per_hour: costPerHour,
                         versions,
-                        // No spot: a running job keeps its GPU until it ends.
-                        spot_enabled: false,
                     }));
 
                     // Store host ID and cost

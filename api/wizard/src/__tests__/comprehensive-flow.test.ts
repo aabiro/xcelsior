@@ -1059,7 +1059,7 @@ describe("step type distribution", () => {
         expect(counts["select"]).toBeGreaterThanOrEqual(4); // mode, workload, gpu-preference, gpu-pick, image-pick
         expect(counts["auto-check"]).toBeGreaterThanOrEqual(8); // docker, api, gpu-detect, versions, benchmark, network, verify, host-register, admission, wallet, launch
         expect(counts["confirm"]).toBeGreaterThanOrEqual(2); // pricing, provider-summary, confirm-launch, confirm-setup
-        expect(counts["text"] ?? 0).toBe(0); // no free-text step: a host sets no price and no spot floor
+        expect(counts["text"] ?? 0).toBe(0); // no free-text step: a host sets no price
         expect(counts["done"]).toBe(1);
         expect(counts["device-auth"]).toBe(1);
         expect(counts["auto-fetch"]).toBe(1); // browse-gpus

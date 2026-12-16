@@ -78,14 +78,16 @@ export const LEARN_SLIDES: LearnSlide[] = [
         lines: [
             "Each GPU model has one published rate,",
             "the same on any host. Once a run starts,",
-            "nobody can take the GPU away.",
+            "no host and no other customer can take",
+            "its GPU away.",
         ],
     },
     {
         mode: "learn",
-        heading: "Providers earn while idle",
+        heading: "How hosts earn",
         lines: [
-            `Share a GPU, keep ${HOST_KEEP_PCT}% of every rental.`,
+            "Xcelsior sets one rate per GPU model.",
+            `Every host keeps ${HOST_KEEP_PCT}% of every rental.`,
             "Reliability wins placement, and the",
             "ladder pays you more often over time.",
         ],

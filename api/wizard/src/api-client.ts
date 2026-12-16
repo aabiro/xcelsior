@@ -757,9 +757,6 @@ export interface HostRegistration {
     cost_per_hour: number;
     region?: string;
     versions?: Record<string, string>;
-    spot_enabled?: boolean;
-    spot_gpu_slots?: number;
-    spot_min_cents?: number;
 }
 
 export interface HostInfo {

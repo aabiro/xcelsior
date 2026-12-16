@@ -22,7 +22,7 @@ describe("slideDwellMs", () => {
     });
 
     it("gives a slide with a chart more time than the same text alone", () => {
-        const text = { mode: "learn" as const, heading: "Spot pricing explained", lines: ["Spot runs on idle capacity at a fraction of the price.", "Set a floor and the market clears the rest of it."] };
+        const text = { mode: "learn" as const, heading: "How hosts earn", lines: ["Xcelsior sets one rate per GPU model.", "Every host keeps the same share of every rental."] };
         expect(slideDwellMs({ ...text, chart: ["▁▂▃▄▅"] })).toBeGreaterThan(slideDwellMs(text));
     });
 });

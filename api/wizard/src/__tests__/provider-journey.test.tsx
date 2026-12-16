@@ -137,8 +137,6 @@ describe("provider journey through the flow controller", () => {
             "verification", "pricing", "host-register", "admission-gate",
             "provider-summary", "worker-install",
         ]));
-        // Hosts are never asked about spot: a running job keeps its GPU.
-        expect(visited.filter((id) => id.startsWith("spot"))).toEqual([]);
         // Local verification runs before registration, so it reports local
         // readiness only; it must not carry a server verdict that cannot exist yet.
         const verification = flow.checkResults["verification"];
@@ -150,7 +148,6 @@ describe("provider journey through the flow controller", () => {
         expect(registered.ip).toBe("<mesh-ip>");
         expect(registered.cost_per_hour).toBe(0.49);
         expect(api.getPlatformRate.mock.calls[0].slice(1)).toEqual([gpu.gpu_model, gpu.total_vram_gb]);
-        expect(registered.spot_enabled).toBe(false);
         expect(machine.installWorkerAgent).toHaveBeenCalledTimes(1);
         expect(machine.installWorkerAgent.mock.calls[0][2]).toBe(registered.host_id);
         expect(flow.isComplete).toBe(true);
