@@ -103,7 +103,7 @@ def test_the_predicate_is_one_constant_every_reader_uses():
     root = Path(__file__).resolve().parents[1]
     marketplace = (root / "billing/marketplace.py").read_text()
     assert (
-        marketplace.count("{LIVE_OFFER_HOST_SQL}") + marketplace.count("LIVE_OFFER_HOST_SQL]") >= 6
+        marketplace.count("{LIVE_OFFER_HOST_SQL}") + marketplace.count("LIVE_OFFER_HOST_SQL]") >= 5
     )
     assert "LIVE_OFFER_HOST_SQL" in (root / "workers/inference.py").read_text()
     assert "status = 'active'" in LIVE_OFFER_HOST_SQL

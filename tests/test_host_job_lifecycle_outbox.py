@@ -317,7 +317,7 @@ def test_submit_job_appends_submitted_outbox(cleanup, monkeypatch):
     emit_calls: list = []
     monkeypatch.setattr(sched, "emit_event", lambda et, data: emit_calls.append((et, data)))
 
-    job = sched.submit_job("lifecycle-outbox-job", 8.0, tier="standard")
+    job = sched.submit_job("lifecycle-outbox-job", 8.0)
     job_id = job["job_id"]
     cleanup["jobs"].append(job_id)
 
@@ -325,7 +325,6 @@ def test_submit_job_appends_submitted_outbox(cleanup, monkeypatch):
     assert len(rows) == 1
     payload = _payload(rows[0])
     assert payload.get("name") == "lifecycle-outbox-job"
-    assert payload.get("tier") == "standard"
     assert rows[0]["published_at"] is None
     assert [c for c in emit_calls if c[0] == "job_submitted"] == []
 
@@ -334,7 +333,7 @@ def test_submit_job_outbox_dispatches_to_notify(cleanup):
     """End-to-end: submit → outbox row → dispatcher → LISTEN."""
     import scheduler as sched
 
-    job = sched.submit_job("dispatch-listen-job", 4.0, tier="standard")
+    job = sched.submit_job("dispatch-listen-job", 4.0)
     job_id = job["job_id"]
     cleanup["jobs"].append(job_id)
 
