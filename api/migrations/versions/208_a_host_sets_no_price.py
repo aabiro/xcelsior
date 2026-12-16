@@ -46,7 +46,6 @@ _HOST_PRICE_KEYS = (
     "platform_cut_pct",
 )
 
-_KEYS = "ARRAY[" + ",".join(f"'{key}'" for key in _HOST_PRICE_KEYS) + "]::text[]"
 
 _POOL_WITH_A_RATE = """namespace LIKE '%autoscale_pool.json'
     AND jsonb_typeof(payload) = 'array'
@@ -72,6 +71,17 @@ def _run(*statements: str):
     return run
 
 
+def _strip_host_prices(conn) -> None:
+    keys = {"keys": list(_HOST_PRICE_KEYS)}
+    conn.execute(
+        text(
+            "UPDATE hosts SET payload = payload - CAST(:keys AS text[]) "
+            "WHERE payload ?| CAST(:keys AS text[])"
+        ),
+        keys,
+    )
+
+
 def upgrade() -> None:
     apply_in_own_transactions(
         [
@@ -88,7 +98,7 @@ def upgrade() -> None:
             ),
             (
                 "hosts price keys",
-                _run(f"UPDATE hosts SET payload = payload - {_KEYS} WHERE payload ?| {_KEYS}"),
+                _strip_host_prices,
             ),
             ("autoscale pool rates", _run(_STRIP_POOL_RATES)),
         ],

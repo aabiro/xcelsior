@@ -32,10 +32,10 @@ down_revision = "206"
 branch_labels = None
 depends_on = None
 
-_FINISHED = "('completed','failed','cancelled','terminated')"
-
-_LIVE_RESERVED = f"""SELECT job_id, status FROM jobs
-    WHERE pricing_mode = 'reserved' AND status NOT IN {_FINISHED}
+# The finished statuses appear in both statements below; keep them the same.
+_LIVE_RESERVED = """SELECT job_id, status FROM jobs
+    WHERE pricing_mode = 'reserved'
+      AND status NOT IN ('completed','failed','cancelled','terminated')
     ORDER BY job_id LIMIT 20"""
 
 _LISTINGS_WITH_A_PRICE = """namespace LIKE '%marketplace.json'
@@ -71,7 +71,8 @@ def _jobs(conn) -> None:
     conn.execute(
         text(
             "ALTER TABLE jobs ADD CONSTRAINT jobs_pricing_mode_check "
-            f"CHECK (pricing_mode = 'on_demand' OR status IN {_FINISHED}) NOT VALID"
+            "CHECK (pricing_mode = 'on_demand' "
+            "OR status IN ('completed','failed','cancelled','terminated')) NOT VALID"
         )
     )
     conn.execute(text("ALTER TABLE jobs VALIDATE CONSTRAINT jobs_pricing_mode_check"))
