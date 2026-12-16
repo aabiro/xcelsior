@@ -69,7 +69,7 @@ beforeEach(() => {
     api.getMe.mockReset().mockResolvedValue(profile);
     api.listAvailableGpus.mockReset().mockResolvedValue([{
         gpu_model: "RTX 4090", vram_gb: 24, region: "ca-on", province: "ON",
-        count_available: 1, price_per_hour_cad: 3, service_tiers_available: true,
+        count_available: 1, price_per_hour_cad: 3, priced: true,
     }]);
     api.getWallet.mockReset().mockResolvedValue({ balance_cad: 1 });
     api.claimFreeCredits.mockReset().mockResolvedValue({ already_claimed: true, amount: 0 });

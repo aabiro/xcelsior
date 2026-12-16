@@ -186,14 +186,14 @@ def _live_priced_listings(listings: list[dict]) -> list[dict]:
     A listing shows only while its host is live (status ``active``) and
     admitted, checked when it is read, so a listing left behind by a host that
     died or was never admitted cannot surface. ``price_per_hour`` is the host's
-    own ask; a launch is billed the Standard tier price, which is what
+    own ask; a launch is billed the GPU's published rate, which is what
     ``price_per_hour_cad`` carries (the same source as marketplace search and
     available GPUs). Each listing carries its host's ``evidence`` badge, and
     while verified-only placement is on a host that is not currently verified
     is not listed (``only_placeable``).
     """
     from money import micros_to_cad
-    from service_tier_pricing import listed_rate_lookup
+    from rate_quote import listed_rate_lookup
 
     hosts = {h.get("host_id"): h for h in list_hosts(active_only=False)}
     rate = listed_rate_lookup()
@@ -385,11 +385,11 @@ def _with_listed_price(offers: list[dict]) -> None:
     """Every offer carries the price a renter pays, from the one catalog source.
 
     ``ask_cents_per_hour`` is the host's own ask. It is not what a launch is
-    billed: that comes from the Standard tier price (``listed_rate_micros``),
+    billed: that comes from the GPU's published rate (``listed_rate_micros``),
     so it is the number shown as ``price_per_hour_cad``.
     """
     from money import micros_to_cad
-    from service_tier_pricing import listed_rate_lookup
+    from rate_quote import listed_rate_lookup
 
     rate = listed_rate_lookup()
     for offer in offers:
@@ -421,59 +421,6 @@ def api_marketplace_stats_v2():
     me = get_marketplace_engine()
     stats = me.get_marketplace_stats()
     return {"ok": True, **stats}
-
-
-# ── Model: ReservationCreate ──
-
-
-class ReservationCreate(WholeGPURequest):
-    gpu_model: str
-    gpu_count: int = 1
-    period_months: int = 1
-
-
-@router.post("/api/v2/marketplace/reservations", tags=["Marketplace v2"])
-def api_marketplace_create_reservation(body: ReservationCreate, request: Request):
-    """Create a reserved instance commitment."""
-    user = _get_current_user(request)
-    if not user:
-        raise HTTPException(401, "Not authenticated")
-    from routes._deps import _require_scope
-
-    _require_scope(user, "marketplace:write")
-    me = get_marketplace_engine()
-    try:
-        res = me.create_reservation(
-            customer_id=user.get("user_id", user.get("email", "")),
-            gpu_model=body.gpu_model,
-            gpu_count=body.gpu_count,
-            period_months=body.period_months,
-        )
-        return {"ok": True, "reservation": res}
-    except ValueError as e:
-        raise HTTPException(400, str(e))
-
-
-@router.delete("/api/v2/marketplace/reservations/{reservation_id}", tags=["Marketplace v2"])
-def api_marketplace_cancel_reservation(reservation_id: str, request: Request):
-    """Cancel a reserved instance commitment early.
-
-    Computes early termination fee: remaining_months * monthly_rate * 50%.
-    """
-    user = _get_current_user(request)
-    if not user:
-        raise HTTPException(401, "Not authenticated")
-    from routes._deps import _require_scope
-
-    _require_scope(user, "marketplace:write")
-    me = get_marketplace_engine()
-    result = me.cancel_reservation(
-        reservation_id=reservation_id,
-        customer_id=user.get("user_id", user.get("email", "")),
-    )
-    if "error" in result:
-        raise HTTPException(400, result["error"])
-    return {"ok": True, **result}
 
 
 # ── Model: AllocateGPURequest ──

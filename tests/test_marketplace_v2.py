@@ -11,7 +11,7 @@ import pytest
 os.environ.setdefault("XCELSIOR_API_TOKEN", "")
 os.environ.setdefault("XCELSIOR_ENV", "test")
 
-from marketplace import MarketplaceEngine, RESERVED_DISCOUNTS, SPOT_SENSITIVITY, SPOT_THRESHOLD
+from marketplace import MarketplaceEngine, SPOT_SENSITIVITY, SPOT_THRESHOLD
 
 # Check if PostgreSQL is available with required schema
 try:
@@ -76,42 +76,6 @@ class TestSpotPricingConstants:
 
     def test_threshold_between_0_and_1(self):
         assert 0 < SPOT_THRESHOLD < 1
-
-
-class TestReservedDiscounts:
-    """Verify reservation discount tiers."""
-
-    def test_one_month_discount(self):
-        assert RESERVED_DISCOUNTS[1] == pytest.approx(0.20, abs=0.01)
-
-    def test_three_month_discount(self):
-        assert RESERVED_DISCOUNTS[3] == pytest.approx(0.30, abs=0.01)
-
-    def test_six_month_discount(self):
-        assert RESERVED_DISCOUNTS[6] == pytest.approx(0.40, abs=0.01)
-
-    def test_discount_increases_with_term(self):
-        discounts = [RESERVED_DISCOUNTS[m] for m in sorted(RESERVED_DISCOUNTS.keys())]
-        for i in range(1, len(discounts)):
-            assert discounts[i] > discounts[i - 1]
-
-    def test_all_tiers_present(self):
-        """Every term the shared schedule defines, and no others.
-
-        This asserted `{1, 3, 6}` — a restatement of the dict as it stood when
-        `marketplace.py` owned its own discount table. That table disagreed with
-        `routes/billing.RESERVED_PRICING_TIERS`, which offered a year at 45%
-        where this one offered six months at 40%, so a customer's quote depended
-        on which endpoint they reached.
-
-        Both now derive from `reserved_pricing.RESERVED_TIERS`, and the 1-year
-        tier is reachable through this door too — which is why the literal
-        changed. Deriving rather than hardcoding `{1, 3, 6, 12}`: a second
-        literal is how the first divergence happened.
-        """
-        from reserved_pricing import RESERVED_TIERS
-
-        assert set(RESERVED_DISCOUNTS.keys()) == set(RESERVED_TIERS.keys())
 
 
 class TestMarketplaceStats:

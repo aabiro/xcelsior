@@ -1,9 +1,9 @@
 """Owning a wallet is not the same as being allowed to read it.
 
-`_require_customer_access` guards nineteen routes in `routes/billing.py`. It
-asked who is calling and whose records they are, and never asked whether the
-*credential* was allowed near billing at all. Eleven of the nineteen had no
-`_require_scope` anywhere in them:
+`_require_customer_access` guards the customer-billing routes in
+`routes/billing.py`. It asked who is calling and whose records they are, and
+never asked whether the *credential* was allowed near billing at all. Ten of
+them had no `_require_scope` anywhere in them:
 
     GET  /api/billing/wallet/{customer_id}              balance
     GET  /api/billing/wallet/{customer_id}/history      every transaction
@@ -15,16 +15,15 @@ asked who is calling and whose records they are, and never asked whether the
     GET  /api/billing/crypto/deposit/{deposit_id}       deposit status
     POST /api/billing/wallet/{customer_id}/deposit      direct credit
     POST /api/billing/crypto/refresh/{deposit_id}       re-rate a deposit
-    POST /api/pricing/reserve                           term commitment
 
 So an agent key narrowed to `instances:read` — one a user reduced *on purpose*,
 which is what Quick Connect ships — could still read the account's full
-financial history and commit it to a reserved pricing term. Scope reduction was
+financial history and credit its wallet. Scope reduction was
 real and had no effect, which is the same defect the `api` wildcard was and the
 same one `239643b` fixed on the six write levers. This is the read side of that
 surface.
 
-**Fixed in the helper, not in eleven handlers.** The routes that move or commit
+**Fixed in the helper, not in ten handlers.** The routes that move or commit
 money already pass `billing_write=True`, so the required scope follows that flag
 instead of a list of route names someone has to remember to extend — a list to
 keep in sync is precisely how the gap survived being fixed next door.
@@ -52,7 +51,7 @@ from fastapi import HTTPException  # noqa: E402
 
 from routes._deps import _require_customer_access  # noqa: E402
 
-#: The eleven that had no scope check, by handler name.
+#: The ten that had no scope check, by handler name.
 PREVIOUSLY_UNSCOPED = {
     "api_get_wallet",
     "api_deposit",
@@ -64,7 +63,6 @@ PREVIOUSLY_UNSCOPED = {
     "api_download_invoice",
     "api_crypto_deposit_status",
     "api_crypto_refresh",
-    "api_reserve_commitment",
 }
 
 
@@ -105,7 +103,7 @@ def _call(user, *, billing_write=False):
 
 
 def test_the_guard_asks_for_a_scope_at_all():
-    """The fix, asserted where it lives rather than in eleven handlers."""
+    """The fix, asserted where it lives rather than in ten handlers."""
     source = inspect.getsource(_require_customer_access)
     assert "_require_scope" in source, (
         "_require_customer_access no longer checks scope; every customer-billing "
@@ -137,9 +135,9 @@ def test_reading_does_not_require_the_write_scope():
 
 
 def test_a_read_credential_cannot_commit_money():
-    """`POST /api/pricing/reserve` commits the customer to a pricing term.
+    """A route that moves money, such as a direct deposit, passes `billing_write=True`.
 
-    It passes `billing_write=True`, so `billing:read` must not reach it.
+    So `billing:read` must not reach it.
     """
     with pytest.raises(HTTPException) as excinfo:
         _call(_machine(["billing:read"]), billing_write=True)

@@ -39,7 +39,7 @@ if [[ "${BOOTSTRAP_SKIP_CATALOG:-0}" != "1" ]]; then
   DSN_ENV=XCELSIOR_POSTGRES_DSN
   [[ -z "${XCELSIOR_POSTGRES_DSN:-}" && -n "${XCELSIOR_PG_DSN:-}" ]] && DSN_ENV=XCELSIOR_PG_DSN
   [[ -z "${XCELSIOR_POSTGRES_DSN:-}" && -z "${XCELSIOR_PG_DSN:-}" ]] && DSN_ENV=DATABASE_URL
-  CATALOG=(api/scripts/sync_stripe_service_tiers.py --output "$CATALOG_FILE" --import-dsn-env "$DSN_ENV")
+  CATALOG=(api/scripts/import_compute_catalog.py --catalog "$CATALOG_FILE" --import-dsn-env "$DSN_ENV")
   if command -v uv >/dev/null 2>&1 && [[ -f "$ROOT/uv.lock" ]]; then
     uv run python "${CATALOG[@]}"
   else

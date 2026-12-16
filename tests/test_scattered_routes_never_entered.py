@@ -53,21 +53,6 @@ def _h(auth: dict) -> dict:
 # ── Marketplace v2 ────────────────────────────────────────────────────────
 
 
-def test_creating_a_reservation(auth) -> None:
-    r = client.post(
-        "/api/v2/marketplace/reservations",
-        json={"gpu_model": "RTX4090", "gpu_count": 1, "period_months": 1},
-        headers=_h(auth),
-    )
-    assert r.status_code < 500, f"reservation faulted: {r.status_code} {r.text[:300]}"
-    assert r.status_code in (200, 400, 402, 404, 409), r.text[:200]
-
-
-def test_cancelling_an_unknown_reservation(auth) -> None:
-    r = client.delete(f"/api/v2/marketplace/reservations/{uuid.uuid4()}", headers=_h(auth))
-    assert r.status_code < 500, f"cancellation faulted: {r.status_code} {r.text[:300]}"
-
-
 def test_allocating_from_an_unknown_offer(auth) -> None:
     """Allocation is the double-sell guard; an unknown offer must not fault."""
     r = client.post(
@@ -84,8 +69,8 @@ def test_allocating_from_an_unknown_offer(auth) -> None:
 
 def test_marketplace_writes_require_authentication() -> None:
     r = client.post(
-        "/api/v2/marketplace/reservations",
-        json={"gpu_model": "RTX4090", "gpu_count": 1, "period_months": 1},
+        "/api/v2/marketplace/allocate",
+        json={"offer_id": "offer-probe", "job_id": "job-probe", "gpu_count": 1},
     )
     assert r.status_code in (401, 403), r.text[:200]
 

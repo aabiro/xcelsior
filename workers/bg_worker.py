@@ -358,12 +358,9 @@ def main():
 
     # 3. Spot price updater (every 10 minutes)
     def _spot_updater():
-        from marketplace import get_marketplace_engine
         from spot_pricing import update_all_spot_prices
 
         update_all_spot_prices()
-        me = get_marketplace_engine()
-        me.expire_reservations()
 
     register_task("spot_updater", _spot_updater, 600)
 

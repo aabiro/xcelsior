@@ -147,7 +147,7 @@ class _Connection:
 
 
 def _keys_the_readers_read(catalog: dict[str, Any]) -> set[str]:
-    sync = _load("sync_stripe_service_tiers")
+    sync = _load("import_compute_catalog")
     export = _load("export_gpu_hardware_catalog")
     seed = _load("seed_stripe_products")
     reads = _Reads()
@@ -272,7 +272,7 @@ def _ids(value: Any) -> set[str]:
 
 def test_every_synthetic_id_says_it_is_synthetic():
     ids = _ids(SYNTHETIC)
-    assert len(ids) > 1000
+    assert len(ids) > 100
     assert sorted(i for i in ids if not _SYNTHETIC_ID.match(i)) == []
 
 

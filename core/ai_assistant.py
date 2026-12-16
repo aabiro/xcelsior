@@ -690,7 +690,7 @@ def _build_tools() -> list[dict]:
                     "tier": {
                         "type": "string",
                         "description": "SLA tier",
-                        "enum": ["community", "secure", "dedicated"],
+                        "enum": ["community", "secure"],
                     },
                 },
                 "required": [],
@@ -707,11 +707,10 @@ def _build_tools() -> list[dict]:
                     "gpu_count": {"type": "integer", "description": "Number of GPUs", "default": 1},
                     "vram_needed_gb": {"type": "number", "description": "VRAM needed in GB"},
                     "docker_image": {"type": "string", "description": "Docker image to run"},
-                    "tier": {
-                        "type": "string",
-                        "description": "Service tier",
-                        "enum": ["standard", "premium", "dedicated"],
-                        "default": "standard",
+                    "whole_machine": {
+                        "type": "boolean",
+                        "description": "Rent every GPU on one machine; gpu_count must equal that machine's GPU count. Priced at the GPU's published rate times its GPU count.",
+                        "default": False,
                     },
                 },
                 "required": ["name", "gpu_model", "vram_needed_gb", "docker_image"],
@@ -956,7 +955,7 @@ def _build_tools() -> list[dict]:
         },
         {
             "name": "get_billing_cycles",
-            "description": "Get detailed per-job billing cycle records: duration, rate, service tier, and final charge.",
+            "description": "Get detailed per-job billing cycle records: duration, rate, GPU model, and final charge.",
             "input_schema": {
                 "type": "object",
                 "properties": {
@@ -1101,7 +1100,6 @@ def _tool_get_job_details(args: dict, user: dict) -> dict:
         "cost_cad": job.get("total_cost_cad", 0),
         "docker_image": job.get("docker_image", ""),
         "priority": job.get("priority", 0),
-        "tier": job.get("tier", "standard"),
     }
 
 
@@ -1154,22 +1152,20 @@ _SOLD_RATE_FIELDS = ("vram_gb", "form_factor", "high_frequency", "base_rate_cad"
 
 
 def _tool_get_pricing(_args: dict, _user: dict) -> dict:
-    """The published on-demand rate per GPU model and the service tiers."""
+    """The published on-demand rate per GPU model."""
     from pricing_reference import build_gpu_pricing_reference
-    from service_tier_pricing import SERVICE_TIERS
 
     pricing = build_gpu_pricing_reference()
     if not pricing:
         return {"error": "Stripe compute pricing is unavailable right now."}
     return {
         "currency": CURRENCY,
-        # Per model's default variant: the Standard on-demand Stripe Price per
+        # Per model's default variant: the published on-demand Stripe Price per
         # GPU-hour (base_rate_cad), the same on every host.
         "reference_pricing": {
             model: {k: entry[k] for k in _SOLD_RATE_FIELDS if k in entry}
             for model, entry in pricing.items()
         },
-        "service_tiers": {tier: dict(policy) for tier, policy in SERVICE_TIERS.items()},
     }
 
 
@@ -1371,11 +1367,11 @@ def _tool_recommend_gpu(args: dict, _user: dict) -> dict:  # noqa: C901
 def _tool_estimate_cost(args: dict, _user: dict) -> dict:
     """Cost of a GPU job at its published on-demand Stripe Price.
 
-    The quote is what a launch would be charged (Standard tier), so the
-    estimate and the eventual charge come from the same Stripe Price.
+    The quote is what a launch would be charged, so the estimate and the
+    eventual charge come from the same Stripe Price.
     """
     from pricing_reference import estimate_job_cost
-    from service_tier_pricing import TierPricingUnavailable
+    from rate_quote import RateUnavailable
 
     gpu_model = args.get("gpu_model", "RTX 4090")
     gpu_count = args.get("gpu_count", 1)
@@ -1397,7 +1393,7 @@ def _tool_estimate_cost(args: dict, _user: dict) -> dict:
             estimates[mode] = estimate_job_cost(
                 gpu_model, hours, pricing_mode=mode, num_gpus=gpu_count
             )
-        except TierPricingUnavailable:
+        except RateUnavailable:
             continue
     on_demand = estimates.get("on_demand")
     if on_demand is None:
@@ -1434,7 +1430,7 @@ def _tool_get_sla_terms(args: dict, _user: dict) -> dict:
     except ValueError:
         sla_tier = SLATier.COMMUNITY
     targets = SLA_TARGETS[sla_tier]
-    return {"tier": tier, "targets": targets}
+    return {"tier": sla_tier.value, "targets": targets}
 
 
 def _tool_launch_job(args: dict, user: dict) -> dict:
@@ -1490,7 +1486,7 @@ def _tool_launch_job(args: dict, user: dict) -> dict:
         "name": args.get("name") or "ai-assisted-job",
         "vram_needed_gb": args.get("vram_needed_gb", DEFAULT_GPU_VRAM_GB),
         "priority": 1,
-        "tier": args.get("tier") or "standard",
+        "whole_machine": args.get("whole_machine") is True,
         "gpu_model": args.get("gpu_model") or None,
         "num_gpus": int(args.get("gpu_count") or 1),
         "image": image,
@@ -2161,7 +2157,7 @@ def _tool_get_billing_cycles(args: dict, user: dict) -> dict:
             if job_id:
                 rows = conn.execute(
                     "SELECT cycle_id, job_id, period_start, period_end, duration_seconds, "
-                    "rate_per_hour, gpu_model, tier, "
+                    "rate_per_hour, gpu_model, "
                     "amount_micros / 1000000.0 AS amount_cad, status, created_at "
                     "FROM billing_cycles WHERE customer_id = %s AND job_id = %s "
                     "ORDER BY created_at DESC LIMIT %s",
@@ -2170,7 +2166,7 @@ def _tool_get_billing_cycles(args: dict, user: dict) -> dict:
             else:
                 rows = conn.execute(
                     "SELECT cycle_id, job_id, period_start, period_end, duration_seconds, "
-                    "rate_per_hour, gpu_model, tier, "
+                    "rate_per_hour, gpu_model, "
                     "amount_micros / 1000000.0 AS amount_cad, status, created_at "
                     "FROM billing_cycles WHERE customer_id = %s ORDER BY created_at DESC LIMIT %s",
                     (customer_id, limit),
@@ -2911,7 +2907,7 @@ You are Hexara. The wizard just evaluated this provider's security posture and h
 GPU: {gpu} / Assigned tier: {tier}
 {"Failed checks: " + failed if failed else "All checks passed."}
 
-THE THREE TIERS EXPLAINED:
+THE TWO TIERS EXPLAINED:
 
 **Community tier (baseline)**
 - Requirement: verified GPU, Docker working, network reachable
@@ -2922,14 +2918,9 @@ THE THREE TIERS EXPLAINED:
 **Secure tier**
 - Requirement: runc isolation passing (containers run in a hardened runc runtime, not just Docker's shim)
 - What runc provides: kernel namespace isolation, seccomp filtering, no privilege escalation
-- Renters see: "⛹ Secure" badge on listing — dedicated clients specifically filter for this
+- Renters see: a Secure badge on the listing; renters who need isolation filter for it
 - The rate and the host's share are the same as Community
-
-**Dedicated tier**
-- Requirement: air-gapped or dedicated-hardware setup, no shared infrastructure, physical access controls
-- Must be pre-approved by Xcelsior — contact support@xcelsior.ca
-- Renters see: "🛡 Dedicated" badge — used by government/healthcare/finance workloads
-- Cannot be self-assigned via wizard
+- Uptime target: 99.5% a month, against Community's 99.0%
 
 WHEN GATE PASSED:
 - Tell them their exact tier and what it means in practice.
@@ -3097,7 +3088,7 @@ HOW TO READ A GPU LISTING:
 - `vram_gb`: VRAM in GB — most important for model fit
 - `tflops`: FP16 TFLOPS = XCU score — higher = faster training/inference
 - `rate_cad`: $/hr on-demand price
-- `tier`: Community / Secure / Dedicated — security level
+- `tier`: Community / Secure — security level
 - `location`: datacenter or residential, region
 - `uptime_pct`: host's historical uptime — aim for >99% for reliable workloads
 
@@ -3759,7 +3750,7 @@ When a user wants to provide GPUs, guide them step-by-step:
    hardware detection, pending host registration, pricing, and worker service setup.
    The host remains unlisted until authoritative worker verification admits it.
 5. Recommend completing their profile and verification for better reputation.
-6. Mention SLA tiers (community → secure → dedicated) and how higher tiers earn more.
+6. Mention the two SLA tiers: Community (99.0% uptime target) and Secure (99.5%, runc isolation). The rate and the host's share are the same on both.
 
 WORKER INSTALLATION GUIDE (provide when users ask how to install the worker):
 
@@ -3778,7 +3769,7 @@ required before it can accept marketplace work.
 
 It will prompt for:
 - API key (from Dashboard → Settings → API & SSH)
-- SLA tier selection (community, secure, dedicated)
+- SLA tier selection (community or secure)
 - Systemd service auto-install (y/n)
 
 After setup, the dashboard Hosts page shows the host's status, the rate renters

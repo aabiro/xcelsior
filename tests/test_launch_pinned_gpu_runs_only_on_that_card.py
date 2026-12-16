@@ -295,8 +295,8 @@ def test_the_route_refuses_a_gpu_its_owner_paused(launch, fleet):
 
 @pytest.mark.parametrize(
     "extra",
-    [{"num_gpus": 2}, {"tier": "dedicated"}, {"gpu_model": "H100"}],
-    ids=["two-gpus", "dedicated", "other-model"],
+    [{"num_gpus": 2}, {"whole_machine": True}, {"gpu_model": "H100"}],
+    ids=["two-gpus", "whole-machine", "other-model"],
 )
 def test_the_route_refuses_a_pin_that_asks_for_more_or_other_than_the_card(launch, fleet, extra):
     model = f"RTX 4090 pin-shape-{uuid.uuid4().hex[:6]}"
@@ -312,7 +312,7 @@ def test_the_route_prices_and_places_a_pinned_launch_as_the_card_itself(launch, 
     with (
         mock.patch("security.probe_image_exists", return_value=None),
         mock.patch("scheduler.host_can_run_egress", return_value=True),
-        mock.patch("service_tier_pricing.quote_tier", side_effect=quoted) as quote,
+        mock.patch("rate_quote.quote_rate", side_effect=quoted) as quote,
     ):
         with pytest.raises(RuntimeError, match="quoted"):
             # The renter names the model as the page shows it.

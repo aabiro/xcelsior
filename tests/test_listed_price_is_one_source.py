@@ -1,9 +1,9 @@
 """Every listing shows the price a launch is billed (Phase 2.5, 2026-11-22).
 
-Prod showed the RTX 2060 at $0.08/hr in available GPUs (the Standard tier price
-a launch is billed) and at 50 cents in marketplace search (the host's own ask,
+Prod showed the RTX 2060 at $0.08/hr in available GPUs (the published rate a
+launch is billed) and at 50 cents in marketplace search (the host's own ask,
 which nothing bills). The dashboard marketplace showed the ask as well. All three
-now read ``service_tier_pricing.listed_rate_micros``.
+now read ``rate_quote.listed_rate_micros``.
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 @pytest.fixture
 def billed_at_8_cents(monkeypatch):
-    import service_tier_pricing
+    import rate_quote
 
     calls = []
 
@@ -30,7 +30,7 @@ def billed_at_8_cents(monkeypatch):
         calls.append((gpu_model, vram_gb, mode))
         return 80_000 if gpu_model == "RTX 2060" else None
 
-    monkeypatch.setattr(service_tier_pricing, "listed_rate_micros", listed)
+    monkeypatch.setattr(rate_quote, "listed_rate_micros", listed)
     return calls
 
 
@@ -79,16 +79,16 @@ def test_every_listing_route_reads_the_one_source():
     for relative in ("api/routes/marketplace.py", "api/routes/gpu.py"):
         text = (ROOT / relative).read_text()
         assert "listed_rate_lookup" in text, relative
-    # gpu.py used to call tier_catalog itself.
-    assert "tier_catalog(" not in (ROOT / "api/routes/gpu.py").read_text()
+    # gpu.py reads the one lookup, not the catalog rate directly.
+    assert "gpu_rate(" not in (ROOT / "api/routes/gpu.py").read_text()
 
 
 @pytest.mark.needs_db
 def test_the_listed_price_is_the_price_a_launch_is_quoted():
-    from service_tier_pricing import listed_rate_micros, quote_tier
+    from rate_quote import listed_rate_micros, quote_rate
     from tests._db_helpers import price_test_gpu
 
     model = price_test_gpu(f"RTX 2060 listed-{uuid.uuid4().hex[:6]}", vram_gb=6)
-    quote = quote_tier(model, "on_demand", tier="standard", vram_gb=6)
+    quote = quote_rate(model, "on_demand", vram_gb=6)
     assert listed_rate_micros(model, 6) == int(quote["unit_amount_micros"])
     assert listed_rate_micros(f"no-such-gpu-{uuid.uuid4().hex[:6]}") is None

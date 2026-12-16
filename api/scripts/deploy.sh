@@ -2294,8 +2294,8 @@ deploy_test_local() {
     # versioned snapshot after Alembic (run_db_migrations.py
     # --import-compute-catalog); without it every test-stack launch is refused.
     log "Importing the Stripe compute Price snapshot into ${stack_db}..."
-    docker compose -p xcelsior-test exec -T api python api/scripts/sync_stripe_service_tiers.py \
-        --output billing/stripe_catalog.json --import-dsn-env XCELSIOR_POSTGRES_DSN \
+    docker compose -p xcelsior-test exec -T api python api/scripts/import_compute_catalog.py \
+        --catalog billing/stripe_catalog.json --import-dsn-env XCELSIOR_POSTGRES_DSN \
         || error "Test stack catalog import failed — launches would be refused."
     success "Test stack Price snapshot imported"
 

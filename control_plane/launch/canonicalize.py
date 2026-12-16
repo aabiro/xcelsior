@@ -28,7 +28,7 @@ from control_plane.job_specs import canonical_spec_hash
 # Bump when the canonical field set or normalization changes in a way that
 # alters the hash. Stored on the action plan so a spec quoted under one
 # version is never executed as though it were another.
-CANON_SPEC_VERSION = "v1"
+CANON_SPEC_VERSION = "v2"
 
 # Auto-launch services and the container ports they require (mirrors the
 # JobIn model so /instance and /api/v1/launch-plans agree — B2.6).
@@ -138,15 +138,8 @@ def canonicalize(request: dict[str, Any]) -> dict[str, Any]:
         "command": _s(request.get("command")),
         "ssh_port": _int(request.get("ssh_port"), 22),
         "pricing_mode": pricing_mode,
-        "tier": _s(request.get("tier")),
-        "service_tier_price_id": _s(request.get("service_tier_price_id")),
-        "gpu_exclusive_price_id": _s(request.get("gpu_exclusive_price_id")),
-        "queue_bid_units": _int(request.get("queue_bid_units"), 0),
-        "queue_bid_price_id": _s(request.get("queue_bid_price_id")),
-        "exclusive_gpu": bool(
-            request.get("exclusive_gpu", False) or _s(request.get("tier")) == "dedicated"
-        ),
-        "host_exclusive": _s(request.get("tier")) == "dedicated",
+        "price_id": _s(request.get("price_id")),
+        "whole_machine": bool(request.get("whole_machine", False)),
         "nfs_server": _s(request.get("nfs_server")),
         "nfs_path": _s(request.get("nfs_path")),
         "nfs_mount_point": _s(request.get("nfs_mount_point")),

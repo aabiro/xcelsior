@@ -219,7 +219,7 @@ def _append_submission_outbox(conn, job_id):
         aggregate_type="job",
         aggregate_id=str(job_id),
         event_type="job.v1.submitted",
-        payload={"name": spec.get("name"), "tier": spec.get("tier")},
+        payload={"name": spec.get("name")},
         idempotency_key=f"job_submitted:{job_id}",
     )
 
@@ -617,7 +617,7 @@ def _priced_at_listed_rate(candidates: list[dict]) -> list[dict]:
     catalog, never from a host's asking price, so ranking on the ask let a host
     win work by asking less while earning the same.
     """
-    from service_tier_pricing import price_hosts_at_listed_rate
+    from rate_quote import price_hosts_at_listed_rate
 
     return price_hosts_at_listed_rate(candidates)
 
@@ -872,7 +872,7 @@ def allocate_binpack(job, hosts, volume_host_ids=None):
     Score = (1 - waste_ratio) * locality_bonus * reputation_bonus
 
     Args:
-        job: dict with vram_needed_gb, num_gpus, tier, etc.
+        job: dict with vram_needed_gb, num_gpus, etc.
         hosts: list of host dicts
         volume_host_ids: set of host_ids where user has attached volumes
 
@@ -1669,16 +1669,6 @@ def start_health_monitor(interval=5, callback=None):
     return t
 
 
-# ── Service tiers ────────────────────────────────────────────────────
-
-
-def list_tiers():
-    """Return all tiers with their details."""
-    from service_tier_pricing import SERVICE_TIERS
-
-    return {name: dict(info) for name, info in SERVICE_TIERS.items()}
-
-
 # ── Phase 3: Job Queue ────────────────────────────────────────────────
 
 # Extended status set — aligns with events.JobState
@@ -1715,7 +1705,6 @@ def submit_job(
     name,
     vram_needed_gb,
     priority=0,
-    tier=None,
     num_gpus=1,
     gpu_model=None,
     nfs_server=None,
@@ -1743,7 +1732,6 @@ def submit_job(
     placement_preference=None,
     job_id=None,
     trace_id=None,
-    exclusive_gpu=False,
     preferred_host_id=None,
     # The one GPU a renter launched from a host's pod rack (a
     # `host_gpu_devices.gpu_device_id` on `preferred_host_id`). Only set when
@@ -1756,10 +1744,10 @@ def submit_job(
     # No customer route passes it; the staging shadow week does. Only set when
     # given, so the spec and its hash are unchanged for every other job.
     hpc_cluster_id=None,
-    service_tier_price_id=None,
-    gpu_exclusive_price_id=None,
-    queue_bid_price_id=None,
-    queue_bid_units=0,
+    # The Stripe Price of the rate the customer was shown; a moved rate is refused.
+    price_id=None,
+    # Every GPU on one machine, at the GPU's rate times its GPU count.
+    whole_machine=False,
     wallet_hold_id=None,
     # Identities allowed to launch a private snapshot image besides `owner`
     # (which is the billing customer, and can be a team): the caller's own
@@ -1785,9 +1773,9 @@ def submit_job(
     # execute is exactly-once. Omitted: a fresh random id as before.
     """
     Submit a job to the queue.
-    Each job has: model name, VRAM needed, priority, tier.
-    Tier overrides priority. Pay more = jump the queue.
-    FIFO within the same priority. Higher priority goes first.
+    Each job has: model name, VRAM needed, priority.
+    A customer launch is priced at its GPU's one published rate and waits
+    first in, first out; paying never moves it ahead of anyone.
 
     Multi-GPU: num_gpus specifies how many GPUs are needed (default 1).
     NFS: Optionally specify NFS server/path for shared storage.
@@ -1834,12 +1822,8 @@ def submit_job(
         {
             "name": name,
             "vram_needed_gb": vram_needed_gb,
-            "tier": tier,
-            "service_tier_price_id": service_tier_price_id,
-            "exclusive_gpu": exclusive_gpu,
-            "gpu_exclusive_price_id": gpu_exclusive_price_id,
-            "queue_bid_price_id": queue_bid_price_id,
-            "queue_bid_units": queue_bid_units,
+            "price_id": price_id,
+            "whole_machine": whole_machine,
             "num_gpus": num_gpus,
             "gpu_model": gpu_model,
             "nfs_server": nfs_server,
@@ -1866,7 +1850,7 @@ def submit_job(
 
     # Request intent is separate from server-selected defaults. Retrying a
     # committed admission must not re-price or re-authorize its workload from
-    # a changed account balance, tier policy or configured NFS endpoint.
+    # a changed account balance, rate or configured NFS endpoint.
     admission_request = json.loads(
         json.dumps(
             {
@@ -1874,7 +1858,6 @@ def submit_job(
                 "launch_spec": launch_spec,
                 "owner": str(owner or ""),
                 "priority": None,
-                "exclusive_gpu": bool(exclusive_gpu),
                 "job_type": str(job_type or "").strip(),
                 "preferred_host_id": preferred_host_id or None,
                 "placement_preference": placement_preference or None,
@@ -1929,45 +1912,36 @@ def submit_job(
     if pricing_mode not in ("on_demand", "spot", "reserved"):
         pricing_mode = "on_demand"
 
-    from service_tier_pricing import SERVICE_TIERS, SPOT_PRIORITY, normalize_tier, quote_tier
+    from rate_quote import SPOT_PRIORITY, quote_rate
 
-    tier = normalize_tier(tier)
+    whole_machine = bool(whole_machine)
     service_tier_quote = None
-    if hpc_cluster_id and (
-        service_tier_price_id or tier != "standard" or exclusive_gpu or queue_bid_units
-    ):
-        raise ValueError("a Slurm job buys no instance service tier, exclusive GPU or queue bid")
-    # Serverless has its own admitted billing quote; its internal workers do
-    # not buy an instance queue class. Nor does a Slurm job: its cluster's
-    # rate card prices each run from accounting (workers/slurm_billing.py),
-    # so it takes no host quote and no wallet hold. New customer instances
+    if hpc_cluster_id and (price_id or whole_machine):
+        raise ValueError("a Slurm job buys no instance rate and cannot rent a whole machine")
+    # Serverless has its own admitted billing quote, and a Slurm job's cluster
+    # rate card prices each run from accounting (workers/slurm_billing.py), so
+    # neither takes an instance quote or a wallet hold. New customer instances
     # always do.
     if (
         serverless_config is None
         and hpc_cluster_id is None
-        and (
-            owner or service_tier_price_id or tier != "standard" or exclusive_gpu or queue_bid_units
-        )
+        and (owner or price_id or whole_machine)
     ):
         if not gpu_model:
-            raise ValueError("Select a GPU model before requesting a priced service tier")
-        service_tier_quote = quote_tier(
+            raise ValueError("Select a GPU model so the launch can be priced")
+        service_tier_quote = quote_rate(
             gpu_model,
             pricing_mode,
-            tier=tier,
             num_gpus=max(1, int(num_gpus or 1)),
-            price_id=service_tier_price_id,
-            gpu_exclusive=bool(exclusive_gpu),
-            gpu_exclusive_price_id=gpu_exclusive_price_id,
-            queue_bid_units=queue_bid_units,
-            queue_bid_price_id=queue_bid_price_id,
+            price_id=price_id,
             min_vram_gb=vram_needed_gb or None,
+            whole_machine=whole_machine,
         )
     is_spot = pricing_mode == "spot"
     if is_spot:
         priority = SPOT_PRIORITY
     else:
-        priority = SERVICE_TIERS[tier]["priority"] if service_tier_quote else 1
+        priority = 1
 
     normalized_region = ""
     if region:
@@ -1997,7 +1971,6 @@ def submit_job(
         "egress": egress_for_owner({"owner": owner}),
         "vram_needed_gb": vram_needed_gb,
         "priority": priority,
-        "tier": tier,
         "status": "queued",
         "host_id": None,
         "submitted_at": time.time(),
@@ -2016,18 +1989,11 @@ def submit_job(
         "ssh_port": int(ssh_port or 22),
         "volume_ids": volume_ids or [],
         "encrypted_workspace": bool(encrypted_workspace),
-        "exclusive_gpu": (
-            bool(service_tier_quote.get("gpu_exclusive"))
-            if service_tier_quote
-            else bool(exclusive_gpu)
-        ),
-        "host_exclusive": bool(service_tier_quote and service_tier_quote["host_exclusive"]),
+        # The worker agent and the scheduler call a whole-machine rental
+        # host-exclusive: every GPU on the machine, and no other job beside it.
+        "host_exclusive": bool(service_tier_quote and service_tier_quote["whole_machine"]),
+        # The rate quote, under the key the worker agent reads.
         "service_tier_quote": service_tier_quote,
-        "service_tier_price_id": (
-            service_tier_quote["stripe_price_id"] if service_tier_quote else None
-        ),
-        "queue_bid_price_id": queue_bid_price_id,
-        "queue_bid_units": queue_bid_units,
         # P2.1 — optional provisioning hooks (all bounded by the agent to 15 s).
         "init_script": init_script or "",
         "git_repo": git_repo or "",
@@ -2111,14 +2077,14 @@ def submit_job(
             job["spot_rate_cad"] = service_tier_quote["total_per_hour_cad"] / job["num_gpus"]
 
     if service_tier_quote:
-        from service_tier_pricing import fund_tier_submission, TierSchedulingUnavailable
+        from rate_quote import fund_submission, SchedulingUnavailable
         from control_plane.scheduler.config import SchedulerConfig
 
         if not owner or not SchedulerConfig.from_env().owns_job(job):
-            raise TierSchedulingUnavailable(
-                "Paid service tiers require a customer and native scheduler ownership"
+            raise SchedulingUnavailable(
+                "A priced launch needs a customer and native scheduler ownership"
             )
-        job["wallet_hold_id"] = fund_tier_submission(
+        job["wallet_hold_id"] = fund_submission(
             owner,
             job["job_id"],
             service_tier_quote,
@@ -2139,9 +2105,6 @@ def submit_job(
             if admitted is not None:
                 job = admitted
             if _active_backend() == "postgres":
-                from control_plane.queue_bids import record_submission
-
-                record_submission(write_conn, job)
                 if service_tier_quote:
                     write_conn.execute(
                         "UPDATE jobs SET wallet_hold_id=%s::uuid WHERE job_id=%s",
@@ -2174,15 +2137,14 @@ def submit_job(
     if not outbox_enqueued:
         emit_event(
             "job_submitted",
-            {"job_id": job["job_id"], "name": name, "tier": tier},
+            {"job_id": job["job_id"], "name": name},
         )
 
     log.info(
-        "JOB SUBMITTED %s | %s | %sGB VRAM | tier=%s (priority %s)",
+        "JOB SUBMITTED %s | %s | %sGB VRAM | priority %s",
         job["job_id"],
         name,
         vram_needed_gb,
-        tier,
         priority,
     )
     return job
@@ -4405,7 +4367,6 @@ def marketplace_bill(job_id):
         "host_payout": host_payout,
         "platform_cut_pct": platform_cut,
         "duration_sec": round(duration_sec, 2),
-        "tier": job.get("tier") or "standard",
     }
 
 

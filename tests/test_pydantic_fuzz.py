@@ -236,7 +236,7 @@ def test_profile_update_request_constraints(name, role, country, province):
 from routes.auth import OAuthClientCreateRequest, DeviceVerificationRequest
 from routes.hosts import HostIn, StatusUpdate
 from routes.agent import VersionReport, MiningAlert, BenchmarkReport
-from routes.billing import EstimateRequest, ReservedCommitmentRequest, RefundRequest
+from routes.billing import EstimateRequest, RefundRequest
 from routes.marketplace import GPUOfferCreate, MarketplaceSearchParams
 
 
@@ -348,18 +348,6 @@ def test_refund_exit_code_out_of_range_rejected():
 def test_estimate_duration_bounds_rejected(bad_hours):
     with pytest.raises((ValidationError, TypeError)):
         EstimateRequest(duration_hours=bad_hours)
-
-
-@pytest.mark.parametrize("bad_type", ["", "6_month", "2_year", "lifetime", "monthly"])
-def test_reserved_commitment_type_invalid_rejected(bad_type):
-    with pytest.raises((ValidationError, TypeError)):
-        ReservedCommitmentRequest(customer_id="c-1", commitment_type=bad_type)
-
-
-@pytest.mark.parametrize("bad_qty", [0, -1, 1001])
-def test_reserved_quantity_bounds_rejected(bad_qty):
-    with pytest.raises((ValidationError, TypeError)):
-        ReservedCommitmentRequest(customer_id="c-1", quantity=bad_qty)
 
 
 # ── Marketplace model constraints ────────────────────────────────────────────

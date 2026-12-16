@@ -63,8 +63,8 @@ describe("launch 402s", () => {
         expect(`${err.message} ${err.remediation}`).not.toMatch(/insufficient|top up/i);
     });
 
-    it("a hold that does not cover the tier quote is not a low balance either", async () => {
-        const err = await launchError(402, "Wallet hold does not cover this service-tier quote");
+    it("a hold that does not cover the quoted rate is not a low balance either", async () => {
+        const err = await launchError(402, "The wallet hold does not cover this launch's quoted rate");
         expect(err.code).toBe("payment_required");
     });
 

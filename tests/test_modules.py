@@ -59,15 +59,6 @@ class TestComputeSpotPrice:
 class TestMarketplaceConfig:
     """Test marketplace module-level configuration."""
 
-    def test_reserved_discounts_structure(self):
-        from marketplace import RESERVED_DISCOUNTS
-
-        assert 1 in RESERVED_DISCOUNTS
-        assert 3 in RESERVED_DISCOUNTS
-        assert 6 in RESERVED_DISCOUNTS
-        for months, discount in RESERVED_DISCOUNTS.items():
-            assert 0 < discount < 1, f"Discount for {months}mo must be 0-1"
-
     def test_spot_sensitivity_is_positive(self):
         from marketplace import SPOT_SENSITIVITY
 

@@ -144,7 +144,7 @@ def test_launch_plan_preview_stores_the_canonical_spec():
     from control_plane.launch.service import Principal, preview
     from routes.instances import JobIn
 
-    from service_tier_pricing import quote_tier
+    from rate_quote import quote_rate
 
     payload = {
         "name": "equiv",
@@ -154,15 +154,9 @@ def test_launch_plan_preview_stores_the_canonical_spec():
         "gpu_model": "RTX 4090",
     }
     jobin = JobIn(**payload)
-    # Preview binds the Standard tier's exact Stripe Price into the spec.
-    bound = quote_tier("RTX 4090", "on_demand", min_vram_gb=12)
-    expected = canonicalize(
-        {
-            **jobin.model_dump(),
-            "tier": "standard",
-            "service_tier_price_id": bound["stripe_price_id"],
-        }
-    )
+    # Preview binds the GPU's published Stripe Price into the spec.
+    bound = quote_rate("RTX 4090", "on_demand", min_vram_gb=12)
+    expected = canonicalize({**jobin.model_dump(), "price_id": bound["stripe_price_id"]})
 
     principal = Principal(principal_id="u-equiv", tenant_id="t-equiv")
     result = preview(jobin.model_dump(), principal=principal)

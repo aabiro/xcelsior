@@ -2,7 +2,7 @@
 # Automated SLA monitoring, credit calculation, and enforcement.
 #
 # Per REPORT_FEATURE_1.md (Report #1.B):
-# - Tiered uptime targets: Community 99.0%, Secure 99.5%, Dedicated 99.9%
+# - Tiered uptime targets: Community 99.0%, Secure 99.5%
 # - Automated credit calculation based on monthly uptime percentage
 # - Downtime tracking via missed heartbeats and telemetry gaps
 # - Host auto-demotion on persistent SLA breach
@@ -31,7 +31,6 @@ DB_PATH = os.environ.get("XCELSIOR_SLA_DB", "xcelsior_sla.db")
 class SLATier(str, Enum):
     COMMUNITY = "community"  # Consumer hardware, best-effort
     SECURE = "secure"  # Data-center grade, SOC 2 path
-    DEDICATED = "dedicated"  # Dedicated hardware, highest availability commitment
 
 
 @dataclass
@@ -39,7 +38,7 @@ class SLATarget:
     """Performance and availability targets for a tier."""
 
     tier: SLATier
-    availability_pct: float  # e.g. 99.0, 99.5, 99.9
+    availability_pct: float  # e.g. 99.0, 99.5
     latency_ttft_ms: int  # Time-to-first-token max
     throughput_floor_pct: float  # % of peak benchmark score
     response_time_hours: int  # Support response SLA
@@ -66,15 +65,6 @@ SLA_TARGETS: dict[SLATier, SLATarget] = {
         heartbeat_grace_sec=60,
         max_thermal_c=85,
     ),
-    SLATier.DEDICATED: SLATarget(
-        tier=SLATier.DEDICATED,
-        availability_pct=99.9,
-        latency_ttft_ms=50,
-        throughput_floor_pct=95.0,
-        response_time_hours=1,
-        heartbeat_grace_sec=45,
-        max_thermal_c=80,
-    ),
 }
 
 
@@ -93,9 +83,9 @@ def _sla_tier(tier: str | SLATier) -> SLATier:
 def credit_bands(tier: str | SLATier = SLATier.COMMUNITY) -> list[tuple[float, float, float]]:
     """``(min_uptime, max_uptime, credit_pct)`` bands for one tier.
 
-    The first band starts at **the tier's own target**. It used to start at
-    99.0% for every tier, so a Dedicated host sold at 99.9% that delivered
-    99.2% breached its target and owed nothing.
+    The first band starts at **the tier's own target**, so a Secure host held
+    to 99.5% that delivers 99.2% owes the first credit even though 99.2%
+    meets the Community target.
     """
     target = SLA_TARGETS[_sla_tier(tier)].availability_pct
     return [

@@ -51,11 +51,8 @@ def _customer(cleanup) -> str:
 def _quote(*_a, **_k):
     return {
         "stripe_price_id": "price_test",
-        "gpu_exclusive_price_id": None,
-        "queue_bid_units": 0,
-        "queue_bid_price_id": None,
         "total_per_hour_cad": 0.20,
-        "tier": "standard",
+        "whole_machine": False,
     }
 
 
@@ -68,7 +65,7 @@ def _held_cad(customer_id: str) -> float:
 def _launch(monkeypatch, customer_id: str, **job_fields):
     from routes.instances import JobIn, api_submit_instance
 
-    monkeypatch.setattr("service_tier_pricing.quote_tier", _quote)
+    monkeypatch.setattr("rate_quote.quote_rate", _quote)
     monkeypatch.setattr("security.probe_image_exists", lambda _image: None)
     monkeypatch.setattr(
         "routes.instances._require_auth",

@@ -91,10 +91,7 @@ def _downtime_rows(host_id: str) -> list[dict]:
 def test_a_breach_of_the_tiers_own_target_owes_a_credit():
     assert compute_credit_pct(99.2, "community") == 0.0
     assert compute_credit_pct(99.2, "secure") == 10.0
-    assert compute_credit_pct(99.2, "dedicated") == 10.0
     assert compute_credit_pct(99.6, "secure") == 0.0
-    assert compute_credit_pct(99.6, "dedicated") == 10.0
-    assert compute_credit_pct(99.95, "dedicated") == 0.0
 
 
 def test_an_unknown_tier_is_held_to_the_community_target():
@@ -193,16 +190,16 @@ def test_a_month_with_no_monitoring_measures_nothing():
     assert record.credit_pct == 0.0
 
 
-def test_a_dedicated_host_below_its_own_target_owes_a_credit():
+def test_a_secure_host_below_its_own_target_owes_a_credit():
     engine = SLAEngine()
     host_id, month = _host(), _closed_month()
     start, end = month_bounds(month)
     engine.sync_host_liveness(observed=[host_id], down={}, up=[host_id], now=start)
-    # 0.4% of the month down: 99.6% uptime, which meets Secure but breaches Dedicated.
-    _outage(engine, host_id, start + DAY, start + DAY + (end - start) * 0.004)
+    # 0.7% of the month down: 99.3% uptime, which meets Community but breaches Secure.
+    _outage(engine, host_id, start + DAY, start + DAY + (end - start) * 0.007)
 
-    assert engine.enforce_monthly(host_id, "secure", month).credit_pct == 0.0
-    assert engine.enforce_monthly(host_id, "dedicated", month).credit_pct == 10.0
+    assert engine.enforce_monthly(host_id, "community", month).credit_pct == 0.0
+    assert engine.enforce_monthly(host_id, "secure", month).credit_pct == 10.0
 
 
 # ── Settlement credits the affected customers, once ───────────────────

@@ -514,13 +514,6 @@ def test_cmd_builds(capsys):
     assert "llama" in capsys.readouterr().out
 
 
-def test_cmd_tiers(capsys):
-    tiers = {"free": {"priority": 0, "multiplier": 1.0, "label": "Free"}}
-    with patch("cli.list_tiers", return_value=tiers):
-        cli.cmd_tiers(SimpleNamespace())
-    assert "free" in capsys.readouterr().out
-
-
 def test_cmd_reputation(capsys):
     score = MagicMock()
     score.to_dict.return_value = {

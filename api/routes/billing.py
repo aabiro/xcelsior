@@ -42,12 +42,7 @@ from scheduler import log
 from db import UserStore
 from stripe_connect import get_stripe_manager
 from billing import get_billing_engine
-from pricing_reference import (
-    build_gpu_pricing_reference,
-    build_reference_list,
-    get_on_demand_rate,
-    get_reserved_rate,
-)
+from pricing_reference import build_gpu_pricing_reference, build_reference_list
 
 router = APIRouter()
 
@@ -58,25 +53,13 @@ _FREE_CREDIT_AMOUNT = 5.0  # CAD
 # $5 minimum contradicted that (owner, 2026-12-09).
 _MIN_TOPUP_CAD = 0.5
 _MAX_TOPUP_CAD = 10000.0
-from reserved_pricing import RESERVED_TIERS as _RESERVED_TIERS
-
-# Derived from the one schedule rather than restated. This module and
-# `marketplace.py` each carried their own table, agreeing at one and three
-# months and diverging after — so a customer could be quoted a different price
-# depending on which endpoint they reached. See `reserved_pricing.py`.
-RESERVED_PRICING_TIERS = {
-    tier["key"]: {
-        "commitment": tier["commitment"],
-        "discount_pct": tier["discount_pct"],
-        "description": (
-            f"{tier['discount_pct']}% off on-demand rates for " f"{tier['commitment']} commitment"
-        ),
-        "min_hours_per_day": tier["min_hours_per_day"],
-    }
-    for tier in _RESERVED_TIERS.values()
-}
-# Commitment term length in days, keyed by commitment_type.
-_RESERVED_TERM_DAYS = {tier["key"]: tier["term_days"] for tier in _RESERVED_TIERS.values()}
+#: What a customer reads when they ask to buy a Reserved term. Reserved is not
+#: sold until a term can hold its machine and be paid upfront, as the billing
+#: rules set it out.
+RESERVED_NOT_ON_SALE = (
+    "Reserved rentals are not on sale yet. "
+    "Rent on demand instead: you pay the GPU's published rate, by the second."
+)
 try:
     import bitcoin as _btc_mod
 except ImportError:
@@ -1628,7 +1611,7 @@ def api_estimate_cost(req: EstimateRequest):
     """Estimate what a job will cost, in CAD, before launching it."""
     # The Standard Stripe Price the launch would be quoted (pricing_reference).
     from pricing_reference import estimate_job_cost
-    from service_tier_pricing import TierPricingUnavailable
+    from rate_quote import RateUnavailable
 
     try:
         estimate = estimate_job_cost(
@@ -1636,7 +1619,7 @@ def api_estimate_cost(req: EstimateRequest):
             req.duration_hours,
             pricing_mode="spot" if req.spot else "on_demand",
         )
-    except TierPricingUnavailable as exc:
+    except RateUnavailable as exc:
         raise HTTPException(400, detail=f"{exc}: {req.gpu_model}") from exc
     return {"ok": True, **estimate}
 
@@ -1698,21 +1681,27 @@ def _usage_tax_context() -> dict:
     }
 
 
-@router.get("/api/pricing/service-tiers", tags=["Billing"])
-def api_service_tier_catalog(gpu_model: str, mode: str = "on_demand", vram_gb: int | None = None):
-    """Standard, Premium and Dedicated Prices for one GPU, with qualified whole hosts."""
-    from service_tier_pricing import tier_catalog, TierPricingUnavailable
+@router.get("/api/pricing/launch-rate", tags=["Billing"])
+def api_launch_rate(gpu_model: str, mode: str = "on_demand", vram_gb: int | None = None):
+    """The one published rate a launch of this GPU pays, and the machines that rent whole.
+
+    ``stripe_price_id`` is what a launch sends back as ``price_id``, so it is
+    refused rather than charged if the rate moves in between. Each entry in
+    ``whole_machines`` is a machine that can be rented whole: every one of its
+    GPUs, at this rate times its GPU count.
+    """
+    from rate_quote import gpu_rate, RateUnavailable
 
     try:
-        result = tier_catalog(gpu_model, mode, vram_gb=vram_gb)
-    except TierPricingUnavailable as exc:
+        result = gpu_rate(gpu_model, mode, vram_gb=vram_gb)
+    except RateUnavailable as exc:
         raise HTTPException(503, detail=str(exc)) from exc
     from db import pg_connection
     from control_plane.scheduler.snapshot import read_fleet
 
     with pg_connection() as conn:
         fleet = read_fleet(conn)
-    result["physical_hosts"] = [
+    result["whole_machines"] = [
         {
             "host_id": host["host_id"],
             "num_gpus": host["gpu_count"],
@@ -1720,7 +1709,7 @@ def api_service_tier_catalog(gpu_model: str, mode: str = "on_demand", vram_gb: i
             "available": host["free_gpu_count"] == host["gpu_count"] and host["gpu_count"] > 0,
         }
         for host in fleet.hosts
-        if host.get("gpu_model") == gpu_model
+        if host.get("gpu_model") == result["gpu_model"]
         and host.get("administrative_state") == "admitted"
         and host.get("availability_state") == "ready"
         and host["host_id"] not in fleet.stale_host_ids
@@ -1733,26 +1722,21 @@ def api_service_tier_catalog(gpu_model: str, mode: str = "on_demand", vram_gb: i
 def api_pricing_rates(
     request: Request,
     gpu_model: str = "RTX 4090",
-    tier: str = "standard",
     mode: str = "on_demand",
-    priority: str = "normal",
     num_gpus: int = 1,
     province: str = "",
-    service_tier_price_id: str | None = None,
-    gpu_exclusive_price_id: str | None = None,
-    queue_bid_units: int = 0,
-    queue_bid_price_id: str | None = None,
-    exclusive_gpu: bool = False,
+    price_id: str | None = None,
+    whole_machine: bool = False,
     vram_gb: int | None = None,
 ):
-    """Compute effective GPU rate with all pricing variables.
+    """The hourly rate of a launch: the GPU's published rate times its GPU count.
 
-    Returns the selected Stripe Price, additive service tier and exclusivity
-    amounts, and the per-hour cost in pretax wallet credits. Taxes are
-    calculated on credit deposits, not deducted again from metered usage.
-    Volume (storage) costs are calculated at runtime in billing — not here.
+    Returns the Stripe Price the rate comes from and the per-hour cost in
+    pretax wallet credits. Taxes are calculated on credit deposits, not
+    deducted again from metered usage. Volume (storage) costs are calculated
+    at runtime in billing, not here.
     """
-    from service_tier_pricing import quote_tier, TierPricingUnavailable
+    from rate_quote import quote_rate, RateUnavailable
     from money import micros_to_cad
 
     if province.strip():
@@ -1762,19 +1746,15 @@ def api_pricing_rates(
         )
 
     try:
-        quote = quote_tier(
+        quote = quote_rate(
             gpu_model,
             mode,
-            tier=tier,
             num_gpus=num_gpus,
-            price_id=service_tier_price_id,
-            gpu_exclusive=exclusive_gpu,
+            price_id=price_id,
             vram_gb=vram_gb,
-            gpu_exclusive_price_id=gpu_exclusive_price_id,
-            queue_bid_units=queue_bid_units,
-            queue_bid_price_id=queue_bid_price_id,
+            whole_machine=whole_machine,
         )
-    except TierPricingUnavailable as exc:
+    except RateUnavailable as exc:
         raise HTTPException(503, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(422, detail=str(exc)) from exc
@@ -1784,21 +1764,15 @@ def api_pricing_rates(
         "currency": CURRENCY,
         "gpu_model": gpu_model,
         "vram_gb": quote["vram_gb"],
-        "tier": quote["tier"],
         "pricing_mode": mode,
-        "priority": quote["priority"],
         "num_gpus": num_gpus,
-        "base_rate_cad": micros_to_cad(quote["base_rate_micros"]),
-        "priority_multiplier": 1,
-        "multi_gpu_discount": 0,
-        "tier_addition_per_gpu_cad": quote["tier_addition_per_gpu_cad"],
-        "queue_bid_addition_per_gpu_cad": micros_to_cad(quote["queue_bid_micros"]),
-        "gpu_exclusive_addition_per_gpu_cad": micros_to_cad(quote["gpu_exclusive_rate_micros"]),
+        "whole_machine": quote["whole_machine"],
+        "base_rate_cad": micros_to_cad(quote["unit_amount_micros"]),
         "effective_rate_per_gpu": total_per_hour / num_gpus,
         "total_per_hour": total_per_hour,
         **_usage_tax_context(),
-        "service_tier_price_id": quote["stripe_price_id"],
-        "service_tier_quote": quote,
+        "stripe_price_id": quote["stripe_price_id"],
+        "quote": quote,
     }
 
 
@@ -1806,16 +1780,15 @@ def api_pricing_rates(
 def api_spot_quote(
     request: Request,
     gpu_model: str = "RTX 4090",
-    tier: str = "standard",
     num_gpus: int = 1,
     province: str = "",
     priority: str = "normal",
 ):
     """The same Stripe-backed quote, projected for spot-specific consumers."""
-    result = api_pricing_rates(request, gpu_model, tier, "spot", "normal", num_gpus, province)
-    from service_tier_pricing import quote_tier
+    result = api_pricing_rates(request, gpu_model, "spot", num_gpus, province)
+    from rate_quote import quote_rate
 
-    standard = quote_tier(gpu_model, "on_demand", tier="standard")
+    standard = quote_rate(gpu_model, "on_demand")
     on_demand = standard["total_per_hour_cad"]
     rate = result["effective_rate_per_gpu"]
     from spot_pricing import get_supply_demand, _provider_floor_cents_by_gpu
@@ -1836,234 +1809,35 @@ def api_spot_quote(
 
 @router.get("/api/pricing/models", tags=["Billing"])
 def api_pricing_models():
-    """List all available GPU models with on-demand standard pricing."""
+    """List every GPU model with its published on-demand rate."""
     from db import pg_connection
+    from rate_quote import RATE_TIER
 
     with pg_connection() as conn:
-        cur = conn.execute("""SELECT DISTINCT gpu_model, vram_gb,
+        cur = conn.execute(
+            """SELECT DISTINCT gpu_model, vram_gb,
                                      base_rate_micros::double precision / 1000000.0 AS base_rate_cad
                FROM gpu_pricing
-               WHERE active = TRUE AND tier = 'standard' AND pricing_mode = 'on_demand'
-               ORDER BY base_rate_cad ASC""")
+               WHERE active = TRUE AND tier = %s AND pricing_mode = 'on_demand'
+               ORDER BY base_rate_cad ASC""",
+            (RATE_TIER,),
+        )
         rows = cur.fetchall()
 
     models = [{"gpu_model": r[0], "vram_gb": r[1], "base_rate_cad": r[2]} for r in rows]
     return {"ok": True, "models": models}
 
 
-# ── Model: ReservedCommitmentRequest ──
-
-
-class ReservedCommitmentRequest(BaseModel):
-    customer_id: str = Field(min_length=1, max_length=128)
-    gpu_model: str = Field(default="RTX 4090", max_length=64)
-    commitment_type: str = Field(default="1_month", pattern="^(1_month|3_month|1_year)$")
-    quantity: int = Field(default=1, ge=1, le=1000, strict=True)  # number of GPU slots reserved
-    province: str | None = Field(default=None, deprecated=True)
-
-    @field_validator("province")
-    @classmethod
-    def no_usage_tax_override(cls, value):
-        if value is not None:
-            raise ValueError(
-                "Tax uses your saved billing address when adding credit; omit province from pricing commitments."
-            )
-        return None
-
-
 @router.get("/api/pricing/reserved-plans", tags=["Billing"])
 def api_reserved_plans():
-    """List available reserved pricing tiers with discount percentages.
-
-    Three commitment levels:
-    - **1_month**: 20% discount, minimum 4 hrs/day usage
-    - **3_month**: 30% discount, minimum 4 hrs/day usage
-    - **1_year**: 45% discount, no minimum daily usage
-
-    Compare with on-demand (`POST /instance`) and spot (`POST /instance` with `pricing_mode=spot`).
-    """
-    from pricing_reference import commitment_pricing_mode
-
-    live = build_gpu_pricing_reference()
-    enriched = {}
-    for tier_key, tier in RESERVED_PRICING_TIERS.items():
-        # Sample rates are the imported Stripe reserved Prices; a term with no
-        # Price (6_month) lists none rather than a computed discount.
-        mode = commitment_pricing_mode(tier_key)
-        samples = {
-            gpu: rates[f"{mode}_cad"]
-            for gpu, rates in live.items()
-            if mode and rates.get(f"{mode}_cad")
-        }
-        enriched[tier_key] = {**tier, "sample_hourly_rates_cad": samples}
-    return {"ok": True, "currency": CURRENCY, "reserved_tiers": enriched}
+    """Reserved terms on sale: none yet. Every rental is on demand, billed by the second."""
+    return {"ok": True, "on_sale": False, "terms": [], "message": RESERVED_NOT_ON_SALE}
 
 
 @router.post("/api/pricing/reserve", tags=["Billing"])
-def api_reserve_commitment(req: ReservedCommitmentRequest, request: Request):
-    """Create a reserved pricing commitment for a customer.
-
-    Reserved instances are 20-45% cheaper than on-demand, depending on
-    commitment length. The customer pre-commits to a term and receives
-    a guaranteed discount on all GPU hours consumed during that period.
-    """
-    _require_customer_access(request, req.customer_id, billing_write=True)
-    tier = RESERVED_PRICING_TIERS.get(req.commitment_type)
-    if not tier:
-        raise HTTPException(
-            400,
-            f"Invalid commitment_type: {req.commitment_type}. "
-            f"Valid: {list(RESERVED_PRICING_TIERS.keys())}",
-        )
-
-    base_rate = get_on_demand_rate(req.gpu_model)
-    discounted_rate = get_reserved_rate(req.gpu_model, req.commitment_type)
-    if base_rate <= 0 or discounted_rate <= 0:
-        raise HTTPException(
-            400, f"No Stripe Price for {req.gpu_model} on a {req.commitment_type} commitment"
-        )
-
-    now = time.time()
-    term_days = _RESERVED_TERM_DAYS.get(req.commitment_type, 30)
-    start_at = now
-    end_at = now + term_days * 86400
-
-    commitment = {
-        "commitment_id": str(uuid.uuid4()),
-        "customer_id": req.customer_id,
-        "commitment_type": req.commitment_type,
-        "gpu_model": req.gpu_model,
-        "quantity": req.quantity,
-        "base_rate_cad": base_rate,
-        "discounted_rate_cad": discounted_rate,
-        "discount_pct": tier["discount_pct"],
-        **_usage_tax_context(),
-        "commitment_description": tier["description"],
-        "min_hours_per_day": tier["min_hours_per_day"],
-        "created_at": now,
-        "start_at": start_at,
-        "end_at": end_at,
-        "start_date": datetime.fromtimestamp(start_at, tz=timezone.utc).isoformat(),
-        "end_date": datetime.fromtimestamp(end_at, tz=timezone.utc).isoformat(),
-        "status": "active",
-    }
-
-    billing = get_billing_engine()
-    monthly_estimate = discounted_rate * req.quantity * 24 * 30
-    commitment["monthly_estimate_cad"] = round(monthly_estimate, 2)
-    commitment["monthly_estimate_with_tax_cad"] = None
-    # Total value of the commitment over its full term (at 24h/day utilization).
-    commitment["total_commitment_value_cad"] = round(
-        discounted_rate * req.quantity * 24 * term_days, 2
-    )
-
-    # A pricing commitment exists only after its durable write succeeds. This
-    # endpoint does not charge Stripe or reserve physical GPU capacity.
-    try:
-        billing.record_reservation(
-            {
-                "commitment_id": commitment["commitment_id"],
-                "customer_id": commitment["customer_id"],
-                "commitment_type": commitment["commitment_type"],
-                "gpu_model": commitment["gpu_model"],
-                "quantity": commitment["quantity"],
-                # Legacy nullable tax-location column is not applicable to a
-                # pretax pricing agreement. It cannot select deposit taxes.
-                "province": None,
-                "base_rate_cad": commitment["base_rate_cad"],
-                "discounted_rate_cad": commitment["discounted_rate_cad"],
-                "discount_pct": commitment["discount_pct"],
-                "min_hours_per_day": commitment["min_hours_per_day"],
-                "status": "active",
-                "created_at": now,
-                "start_at": start_at,
-                "end_at": end_at,
-            }
-        )
-    except Exception:
-        log.exception("Could not persist pricing commitment %s", commitment["commitment_id"])
-        raise HTTPException(
-            503, "The commitment could not be saved. Please try again shortly."
-        ) from None
-
-    broadcast_sse(
-        "reservation_created",
-        {
-            "commitment_id": commitment["commitment_id"],
-            "customer_id": req.customer_id,
-            "type": req.commitment_type,
-        },
-    )
-    return {"ok": True, **commitment}
-
-
-@router.get("/api/pricing/reservations", tags=["Billing"])
-def api_list_reservations(request: Request, customer_id: str = ""):
-    """List the authenticated customer's reserved commitments + savings.
-
-    Returns each commitment with realized savings (computed from GPU-hours
-    actually consumed on the committed GPU model during the commitment
-    window) plus a summary: count of active commitments, total realized
-    savings to date, and projected monthly savings at the committed
-    minimum daily usage.
-
-    Non-admin callers are always scoped to their own commitments; the
-    `customer_id` query param is honoured only for admins.
-    """
-    user = _require_auth(request)
-    _require_scope(user, "billing:read")
-    if not bool(user.get("is_admin")) or not customer_id:
-        customer_id = _analytics_customer_scope(user)
-
-    empty_summary = {
-        "active_count": 0,
-        "total_count": 0,
-        "realized_savings_cad": 0.0,
-        "projected_monthly_savings_cad": 0.0,
-    }
-    if not customer_id:
-        return {"ok": True, "customer_id": "", "reservations": [], "summary": empty_summary}
-
-    billing = get_billing_engine()
-    try:
-        reservations = billing.list_reservations(customer_id)
-    except Exception as e:
-        # `ok: True` with an empty list tells a customer they hold no reserved
-        # instances, which is a different statement from "we could not load
-        # them" and the more alarming one to be wrong about. The shape is kept
-        # so the dashboard still renders, with `degraded` so it can say so.
-        log.warning("reservations: failed to load for %s: %s", customer_id, e)
-        return {
-            "ok": True,
-            "degraded": True,
-            "customer_id": customer_id,
-            "reservations": [],
-            "summary": empty_summary,
-        }
-
-    active = [r for r in reservations if r.get("is_active")]
-    realized = round(sum(float(r.get("realized_savings_cad", 0)) for r in reservations), 2)
-    projected_monthly = round(
-        sum(
-            max(0.0, float(r["base_rate_cad"]) - float(r["discounted_rate_cad"]))
-            * float(r["min_hours_per_day"])
-            * 30
-            * int(r["quantity"])
-            for r in active
-        ),
-        2,
-    )
-    return {
-        "ok": True,
-        "customer_id": customer_id,
-        "reservations": reservations,
-        "summary": {
-            "active_count": len(active),
-            "total_count": len(reservations),
-            "realized_savings_cad": realized,
-            "projected_monthly_savings_cad": projected_monthly,
-        },
-    }
+def api_reserve_commitment():
+    """Reserved terms are not on sale; this refuses with a plain message and records nothing."""
+    raise HTTPException(409, detail=RESERVED_NOT_ON_SALE)
 
 
 @router.get("/api/analytics/usage", tags=["Billing"])

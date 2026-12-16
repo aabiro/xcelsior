@@ -77,7 +77,6 @@ def _mock_reputation_score(**kwargs):
         "last_activity_at": time.time(),
         "verifications": "[]",
         "search_boost": 1.0,
-        "pricing_premium_pct": 0.0,
     }
     defaults.update(kwargs)
     score = MagicMock()
@@ -706,9 +705,11 @@ class TestSlaTerms:
         result = _TOOL_HANDLERS["get_sla_terms"]({"tier": "secure"}, _user())
         assert result["tier"] == "secure"
 
-    def test_dedicated_tier(self):
+    def test_an_unknown_tier_is_answered_with_the_terms_it_actually_gets(self):
+        # Two SLA tiers exist. A name that is not one gets Community's terms,
+        # and the answer names Community rather than echoing the request.
         result = _TOOL_HANDLERS["get_sla_terms"]({"tier": "dedicated"}, _user())
-        assert result["tier"] == "dedicated"
+        assert result["tier"] == "community"
 
     def test_default(self):
         result = _TOOL_HANDLERS["get_sla_terms"]({}, _user())
@@ -726,7 +727,7 @@ class TestGetPricing:
         result = _TOOL_HANDLERS["get_pricing"]({}, _user())
         assert "reference_pricing" in result
         assert "spot_prices" not in result
-        assert set(result["service_tiers"]) == {"standard", "premium", "dedicated"}
+        assert "service_tiers" not in result  # one published rate per GPU
         assert "tiers" not in result  # the multiplier table is gone
         ref = result["reference_pricing"]
         assert isinstance(ref, dict)
@@ -994,7 +995,6 @@ class TestGetJobDetails:
             "total_cost_cad": 1.5,
             "docker_image": "pytorch:2.1",
             "priority": 1,
-            "tier": "standard",
             "owner": "u-123",
         },
     ]
@@ -1118,7 +1118,6 @@ class TestLaunchJob:
                 "vram_needed_gb": 24,
                 "gpu_count": 1,
                 "docker_image": "pytorch/pytorch:2.1-cuda12.1",
-                "tier": "standard",
             },
             _user(),
         )
@@ -1143,7 +1142,8 @@ class TestLaunchJob:
     def test_default_values(self):
         _TOOL_HANDLERS["launch_job"]({"docker_image": "test:latest"}, _user())
         spec = self.mock_preview.call_args.args[0]
-        assert spec["tier"] == "standard"
+        assert spec["whole_machine"] is False
+        assert "tier" not in spec
         assert spec["num_gpus"] == 1
 
     def test_missing_docker_image(self):

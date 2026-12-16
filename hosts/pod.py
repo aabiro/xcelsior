@@ -238,7 +238,7 @@ def listed_rate(model: str, vram_gb: int | None, mode: str) -> int | None:
     hit = _cache_get(_RATES, key)
     if hit is not None:
         return hit[1]
-    from service_tier_pricing import listed_rate_micros
+    from rate_quote import listed_rate_micros
 
     try:
         micros = listed_rate_micros(str(model), vram_gb or None, mode)

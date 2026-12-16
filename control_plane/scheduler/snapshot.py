@@ -274,7 +274,7 @@ def read_fleet(
         hosts.append(host)
 
     # Rank and cap on what a renter is billed on each host, not its asking price.
-    from service_tier_pricing import price_hosts_at_listed_rate
+    from rate_quote import price_hosts_at_listed_rate
 
     hosts = price_hosts_at_listed_rate(hosts)
     return SchedulerSnapshot(

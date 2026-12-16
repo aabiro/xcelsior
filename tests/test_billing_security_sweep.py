@@ -86,16 +86,6 @@ _CUSTOMER_MUTATIONS = [
             "order_id": "ORDER_PROBE",
         },
     ),
-    (
-        "POST",
-        "/api/pricing/reserve",
-        lambda u: {
-            "customer_id": u["customer_id"],
-            "gpu_model": "RTX 4090",
-            "commitment_type": "1_month",
-            "quantity": 1,
-        },
-    ),
 ]
 
 

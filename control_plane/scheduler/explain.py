@@ -63,7 +63,7 @@ def build_explanation(
         "vram_needed_gb": job.get("vram_needed_gb"),
         "region": job.get("region"),
         "max_price_per_hour": job.get("max_price_per_hour"),
-        "tier": job.get("tier"),
+        "whole_machine": job.get("host_exclusive") or None,
     }
     payload: dict[str, Any] = {
         "explain_version": EXPLAIN_VERSION,

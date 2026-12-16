@@ -16,27 +16,24 @@ from pricing_reference import (
     PRICING_MODES,
     build_gpu_pricing_reference,
     build_reference_list,
-    commitment_pricing_mode,
     estimate_job_cost,
-    get_on_demand_rate,
     get_rate,
-    get_reserved_rate,
     parse_gpu_name,
 )
-from service_tier_pricing import TierPricingUnavailable
+from rate_quote import RateUnavailable
 from stripe_catalog import catalog_path
 
 _CATALOG = json.loads(catalog_path().read_text())["service_tier_catalog"]["prices"]
 _CATALOG_MODELS = sorted({row["variant"]["gpu_model"] for row in _CATALOG})
 
 
-def _catalog_price(model, tier="standard", mode="on_demand", *, vram_gb=None, form_factor=None):
+def _catalog_price(model, mode="on_demand", *, vram_gb=None, form_factor=None):
     """(CAD rate, Stripe Price id) on the variant a quote picks."""
     rows = [
         row
         for row in _CATALOG
         if row["variant"]["gpu_model"] == model
-        and row["tier"] == tier
+        and row["tier"] == "standard"
         and row["mode"] == mode
         and (vram_gb is None or row["variant"]["vram_gb"] == vram_gb)
         and (form_factor is None or row["variant"]["form_factor"] == form_factor)
@@ -51,13 +48,6 @@ def _catalog_price(model, tier="standard", mode="on_demand", *, vram_gb=None, fo
     )
     price = row["price"]
     return float(Decimal(price["unit_amount_decimal"]) / 100), price["id"]
-
-
-def test_commitment_mode_mapping():
-    assert commitment_pricing_mode("1_month") == "reserved_1mo"
-    assert commitment_pricing_mode("3_month") == "reserved_3mo"
-    assert commitment_pricing_mode("1_year") == "reserved_1yr"
-    assert commitment_pricing_mode("6_month") is None
 
 
 def test_parse_gpu_name_splits_model_vram_and_form_factor():
@@ -82,8 +72,7 @@ def test_reference_covers_every_catalog_model_at_its_stripe_prices():
                 model,
                 mode,
             )
-        assert entry["premium_rate_cad"] == pytest.approx(_catalog_price(model, "premium")[0])
-        assert entry["dedicated_rate_cad"] == pytest.approx(_catalog_price(model, "dedicated")[0])
+        assert not [key for key in entry if key.startswith(("reserved", "premium", "dedicated"))]
     rates = [entry["base_rate_cad"] for entry in pricing.values()]
     assert rates == sorted(rates), "reference is cheapest first"
 
@@ -107,14 +96,6 @@ def test_reference_list_shape():
         assert row[f"{mode}_cad"] == pricing["RTX 4090"][f"{mode}_cad"]
 
 
-def test_rate_lookups_read_the_stripe_catalog():
-    assert get_on_demand_rate("RTX 4090") == pytest.approx(_catalog_price("RTX 4090")[0])
-    reserved = get_reserved_rate("RTX 4090", "3_month")
-    assert reserved == pytest.approx(_catalog_price("RTX 4090", mode="reserved_3mo")[0])
-    assert 0 < reserved < get_on_demand_rate("RTX 4090")
-    assert get_reserved_rate("RTX 4090", "6_month") == 0.0  # no Stripe Price for that term
-
-
 def test_get_rate_resolves_names_to_catalog_variants():
     expect = lambda *a, **k: pytest.approx(_catalog_price(*a, **k)[0])  # noqa: E731
     assert get_rate("NVIDIA GeForce RTX 3060") == expect("RTX 3060")
@@ -127,7 +108,7 @@ def test_get_rate_resolves_names_to_catalog_variants():
     assert get_rate("L40") == expect("L40")
     assert get_rate("L40") != get_rate("L40S")
     assert get_rate("RTX 4090", "spot") == expect("RTX 4090", mode="spot")
-    assert get_rate("RTX 4090", tier="premium") == expect("RTX 4090", "premium")
+    assert get_rate("RTX 4090", "reserved_1mo") == 0.0  # no Reserved term is sold
     # Orderings the old static table asserted, now held by the Stripe Prices.
     assert get_rate("A100 80GB") > get_rate("A100 40GB")
     assert get_rate("H200") > get_rate("H100")
@@ -163,7 +144,7 @@ def test_estimate_job_cost_is_the_launch_quote():
 
 
 def test_estimate_refuses_an_unpriced_gpu():
-    with pytest.raises(TierPricingUnavailable):
+    with pytest.raises(RateUnavailable):
         estimate_job_cost("Tesla K80", 1)
-    with pytest.raises(TierPricingUnavailable):
+    with pytest.raises(RateUnavailable):
         estimate_job_cost("RTX 4090 SXM", 1)

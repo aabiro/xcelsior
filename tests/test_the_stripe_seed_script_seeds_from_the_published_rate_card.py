@@ -3,15 +3,15 @@
 `api/scripts/seed_stripe_products.py` imported `_GPU_PRICING_BASE` from `db`
 long after that table was deleted, so it failed on import and nobody could
 re-seed a Stripe account or recreate a meter. Stripe owns compute prices now:
-the script reads each GPU variant's standard-tier Prices from the published
-snapshot (`service_tier_catalog`, the rows deploy imports into `gpu_pricing`)
-and leaves the other tiers to `sync_stripe_service_tiers.py`.
+the script reads each GPU variant's published Prices from the snapshot
+(`service_tier_catalog`, the rows deploy imports into `gpu_pricing`) and skips
+any row that is not a published rate, such as an old Reserved term.
 
 These tests import the script itself, so a stale import fails the suite. A dry
 run must need no Stripe key, make no Stripe call and write nothing it was not
 asked to. An apply, here against an in-memory stand-in for the Stripe SDK,
-creates each meter with the keys `stripe_meters` names and keeps the tier
-catalog the run does not own. The storage and token Prices follow the rates
+creates each meter with the keys `stripe_meters` names and keeps the rate
+snapshot the run does not own. The storage and token Prices follow the rates
 volumes and the serverless meter charge: change those and the seed follows.
 """
 
@@ -94,8 +94,7 @@ def _catalog() -> dict:
     rows = [
         _row(FOUR_090, "standard", "on_demand", "price_pub_1", "prod_pub_4090", "49.5"),
         _row(FOUR_090, "standard", "spot", "price_pub_2", "prod_pub_4090", "19.8"),
-        _row(FOUR_090, "premium", "on_demand", "price_pub_3", "prod_pub_4090", "79.2"),
-        _row(FOUR_090, "gpu-exclusive", "on_demand", "price_pub_4", "prod_pub_4090", "19.8"),
+        _row(FOUR_090, "standard", "reserved_1mo", "price_pub_3", "prod_pub_4090", "39.6"),
         _row(A100, "standard", "on_demand", "price_pub_5", "prod_pub_a100", "185"),
     ]
 
@@ -116,18 +115,13 @@ def _catalog() -> dict:
             ),
             "product_id": product,
             **spec,
-            "prices": [entry(row) for row in mine if row["tier"] != "gpu-exclusive"],
-            "gpu_exclusive_addon_prices": [
-                entry(row) for row in mine if row["tier"] == "gpu-exclusive"
-            ],
-            "queue_bid_unit_prices": [],
+            "prices": [entry(row) for row in mine if row["mode"] != "reserved_1mo"],
         }
 
     return {
         "stripe_mode": "live",
         "gpu_variants": [variant(FOUR_090, "prod_pub_4090"), variant(A100, "prod_pub_a100")],
-        "service_tier_catalog": {"catalog_version": "service-tiers-v1:test", "prices": rows},
-        "gpu_exclusive_price_rows": 1,
+        "service_tier_catalog": {"catalog_version": "rate-quote-v1:test", "prices": rows},
     }
 
 
@@ -212,7 +206,7 @@ def test_a_dry_run_plans_the_published_standard_prices_without_stripe(
     monkeypatch.setitem(sys.modules, "stripe", _NoStripe("stripe"))
 
     assert seed.main(["--dry-run", "--catalog", str(catalog_path)]) == 0
-    assert "2 GPU variants, 3 standard-tier Prices" in capsys.readouterr().out
+    assert "2 GPU variants, 3 published Prices" in capsys.readouterr().out
     assert catalog_path.read_bytes() == published
     assert sorted(p.name for p in tmp_path.iterdir()) == ["stripe_catalog.json"]
 
@@ -231,8 +225,7 @@ def test_a_dry_run_plans_the_published_standard_prices_without_stripe(
     }
     assert standard == {key: float(cents) / 100 for key, cents in STANDARD.items()}
     four_090 = _variant(plan, FOUR_090)
-    assert [e["price_id"] for e in four_090["prices"] if e["tier"] == "premium"] == ["price_pub_3"]
-    assert [e["price_id"] for e in four_090["gpu_exclusive_addon_prices"]] == ["price_pub_4"]
+    assert not [e for e in four_090["prices"] if e["mode"] == "reserved_1mo"]
     assert plan["service_tier_catalog"] == _catalog()["service_tier_catalog"]
     meters = {plan[key]["event_name"] for key in ("gpu_meter", "meter_serverless")}
     meters.add(plan["meter_volume_storage"]["event_name"])
@@ -247,7 +240,7 @@ def test_a_dry_run_plans_the_published_standard_prices_without_stripe(
     assert catalog_path.read_bytes() == published
 
 
-def test_an_apply_seeds_meters_and_standard_prices_and_keeps_the_tier_catalog(
+def test_an_apply_seeds_meters_and_published_prices_and_keeps_the_rate_snapshot(
     seed, tmp_path, monkeypatch
 ):
     catalog_path = _write_catalog(tmp_path)
@@ -291,7 +284,7 @@ def test_an_apply_seeds_meters_and_standard_prices_and_keeps_the_tier_catalog(
     by_tier: dict[str, set[str]] = {}
     for entry in four_090["prices"]:
         by_tier.setdefault(entry["tier"], set()).add(entry["price_id"])
-    assert by_tier["premium"] == {"price_pub_3"}
+    assert set(by_tier) == {"standard"}
     assert all(pid.startswith("price_fake_") for pid in by_tier["standard"])
     assert len(by_tier["standard"]) == 2
 

@@ -100,12 +100,6 @@ def test_pricing_rates():
     assert r.json().get("ok") is True
 
 
-def test_pricing_reservations():
-    r = client.get("/api/pricing/reservations")
-    assert r.status_code == 200
-    assert r.json().get("ok") is True
-
-
 def test_lightning_enabled_flag():
     r = client.get("/api/billing/lightning/enabled")
     assert r.status_code == 200

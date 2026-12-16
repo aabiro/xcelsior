@@ -1,14 +1,13 @@
 #!/usr/bin/env python3
-"""Seed the Stripe Products, standard-tier Prices and meters for Xcelsior.
+"""Seed the Stripe Products, published GPU Prices and meters for Xcelsior.
 
 Stripe owns compute prices. The published rate card is the verified snapshot in
 ``billing/stripe_catalog.json`` (its ``service_tier_catalog``), the same rows
 deploy imports into ``gpu_pricing``. This script reads each GPU variant's
-standard-tier Prices from that snapshot and makes sure the variant's Product,
-those Prices and the three billing meters exist in a Stripe account: to recreate
-a meter, or to rebuild a sandbox account. It never invents a rate. Premium,
-Dedicated and GPU-exclusive Prices are made from the standard ones by
-``api/scripts/sync_stripe_service_tiers.py``; run that afterwards.
+published Prices (one per pricing mode) from that snapshot and makes sure the
+variant's Product, those Prices and the three billing meters exist in a Stripe
+account: to recreate a meter, or to rebuild a sandbox account. It never
+invents a rate.
 
 Idempotent: Prices are found by ``lookup_key`` and Products by
 ``metadata.xcelsior_sku``. Re-run safe.
@@ -16,7 +15,7 @@ Idempotent: Prices are found by ``lookup_key`` and Products by
 ``--dry-run`` reads only the snapshot: it needs no Stripe key, never imports the
 Stripe SDK and writes nothing unless ``--manifest-out`` names a file.
 ``--apply`` merges what it seeded into the snapshot and keeps every key it does
-not own (the tier catalog and the other tiers', add-on and bid Prices).
+not own (the imported rate snapshot itself).
 
 Usage:
   python3 api/scripts/seed_stripe_products.py --dry-run
@@ -52,8 +51,7 @@ from money import (
     MICROS_PER_CAD,
     micros_to_cad,
 )  # noqa: E402
-from reserved_pricing import RESERVED_TIERS_BY_KEY  # noqa: E402
-from service_tier_pricing import stripe_amount_micros  # noqa: E402
+from rate_quote import RATE_TIER, stripe_amount_micros  # noqa: E402
 from stripe_catalog import variant_sku  # noqa: E402
 from stripe_meters import (  # noqa: E402
     CUSTOMER_KEY,
@@ -64,8 +62,8 @@ from stripe_meters import (  # noqa: E402
 )
 from volumes import VOLUME_PRICE_PER_GB_MONTH_CAD  # noqa: E402
 
-# The one tier this script writes; sync_stripe_service_tiers.py derives the rest.
-SEEDED_TIER = "standard"
+# The catalog rows this script writes: each GPU's one published rate per mode.
+SEEDED_TIER = RATE_TIER
 
 WALLET_PRODUCT_SKU = "xcelsior-compute-credits"
 METER_EVENT_NAME = EVENT_GPU_HOUR
@@ -134,44 +132,12 @@ def _platform_services() -> list[dict]:
     ]
 
 
-# Reserved commitment plan Products (GPU hourly rates use the reserved_* modes).
-# The discount and daily minimum come from reserved_pricing, the one schedule
-# both reservation endpoints charge; only the Product names live here.
-_RESERVED_PRODUCT_NAMES = {
-    "1_month": ("xcelsior-reserved-1-month", "Xcelsior Reserved — 1 Month", "1-month"),
-    "3_month": ("xcelsior-reserved-3-month", "Xcelsior Reserved — 3 Months", "3-month"),
-    "1_year": ("xcelsior-reserved-1-year", "Xcelsior Reserved — 1 Year", "1-year"),
-}
-
-
-def _reserved_commitment_products() -> list[dict]:
-    plans: list[dict] = []
-    for key, (sku, name, term) in _RESERVED_PRODUCT_NAMES.items():
-        tier = RESERVED_TIERS_BY_KEY[key]
-        bits = [f"{tier['discount_pct']}% off on-demand GPU rates", f"{term} commitment"]
-        if tier["min_hours_per_day"]:
-            bits.append(f"min {tier['min_hours_per_day']} hrs/day")
-        plans.append(
-            {
-                "sku": sku,
-                "name": name,
-                "description": " · ".join(bits) + ".",
-                "commitment_type": key,
-                "discount_pct": tier["discount_pct"],
-            }
-        )
-    return plans
-
-
-RESERVED_COMMITMENT_PRODUCTS: list[dict] = _reserved_commitment_products()
-
-
 class RateCardMissing(RuntimeError):
     """The published rate card is not there to seed from."""
 
 
 def load_rate_card(path: Path) -> dict:
-    """The published catalog snapshot; refuse one without its tier catalog."""
+    """The published catalog snapshot; refuse one without its rate snapshot."""
     if not path.exists():
         raise RateCardMissing(
             f"{path} is missing. GPU prices come from Stripe through this snapshot, "
@@ -232,14 +198,14 @@ def _product_description(model: str, vram: int, form_factor: str, high_freq: boo
 
 
 def _group_variants(catalog: dict) -> dict[str, dict]:
-    """Each GPU variant and its published standard-tier Prices, keyed by SKU.
+    """Each GPU variant and its published Prices, keyed by SKU.
 
     The amount, lookup key and nickname are the published Price's own, so a
     re-seed recreates exactly what the rate card already charges.
     """
     groups: dict[str, dict] = {}
     for row in catalog["service_tier_catalog"]["prices"]:
-        if row["tier"] != SEEDED_TIER:
+        if row["tier"] != SEEDED_TIER or str(row["mode"]).startswith("reserved"):
             continue
         variant = row["variant"]
         price = row["price"]
@@ -275,10 +241,9 @@ def _group_variants(catalog: dict) -> dict[str, dict]:
 def merge_into_catalog(catalog: dict, seeded: dict) -> dict:
     """The published catalog with what this run seeded; every other key kept.
 
-    The run owns the meters, the wallet, platform and reserved Products, each
-    GPU variant's Product and its standard-tier Prices. The tier catalog, the
-    other tiers' Prices and the add-on and bid Prices belong to
-    ``sync_stripe_service_tiers.py`` and stay as they were.
+    The run owns the meters, the wallet and platform Products, and each GPU
+    variant's Product and published Prices. The imported rate snapshot belongs
+    to ``import_compute_catalog.py`` and stays as it was.
     """
     merged = copy.deepcopy(catalog)
     for key, value in seeded.items():
@@ -549,41 +514,6 @@ def _seed_platform_services(stripe, dry_run: bool, manifest: dict) -> int:
     return created
 
 
-def _seed_reserved_commitments(stripe, dry_run: bool, manifest: dict) -> int:
-    created = 0
-    manifest["reserved_commitments"] = []
-    for plan in RESERVED_COMMITMENT_PRODUCTS:
-        sku = plan["sku"]
-        existing = None if dry_run else _find_product_by_sku(stripe, sku)
-        payload = {
-            "name": plan["name"],
-            "description": plan["description"],
-            "metadata": {
-                "xcelsior_sku": sku,
-                "xcelsior_catalog": "reserved_commitment",
-                "commitment_type": plan["commitment_type"],
-                "discount_pct": str(plan["discount_pct"]),
-            },
-            "statement_descriptor": "XCELSIOR RSVD",
-            "tax_code": "txcd_10000000",
-        }
-        if existing:
-            product_id = existing.id
-        elif dry_run:
-            product_id = f"prod_DRY_{sku[:30]}"
-            created += 1
-        else:
-            prod = stripe.Product.create(**payload)
-            product_id = prod.id
-            created += 1
-            time.sleep(0.05)
-        manifest["reserved_commitments"].append({**plan, "product_id": product_id})
-        print(
-            f"  [{'exists' if existing else 'created' if not dry_run else 'dry-run'}] {plan['name']}"
-        )
-    return created
-
-
 def _seed_gpu_catalog(
     stripe, dry_run: bool, manifest: dict, meter_id: str, groups: dict[str, dict]
 ) -> tuple[int, int]:
@@ -725,7 +655,7 @@ def _seed_gpu_catalog(
                     "lookup_key": lk,
                     "tier": price_row["tier"],
                     "mode": price_row["mode"],
-                    # Same float field sync_stripe_service_tiers.py writes; the
+                    # Same float field import_compute_catalog.py writes; the
                     # amount itself is the Price's.
                     "rate_cad_per_hr": micros_to_cad(micros),
                     "nickname": price_row["nickname"],
@@ -785,7 +715,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
     if not groups:
-        print(f"ERROR: {args.catalog} publishes no {SEEDED_TIER}-tier Prices", file=sys.stderr)
+        print(f"ERROR: {args.catalog} publishes no GPU Prices", file=sys.stderr)
         return 1
 
     if args.apply:
@@ -830,9 +760,8 @@ def main(argv: list[str] | None = None) -> int:
     print(f"Stripe mode: {mode}" + (" (dry run: no Stripe calls)" if args.dry_run else ""))
     print(
         f"Rate card: {args.catalog} — {variant_count} GPU variants, "
-        f"{price_count} {SEEDED_TIER}-tier Prices"
+        f"{price_count} published Prices"
     )
-    print("  Premium, Dedicated and GPU-exclusive Prices come from sync_stripe_service_tiers.py.")
     print()
 
     seeded: dict = {
@@ -849,9 +778,6 @@ def main(argv: list[str] | None = None) -> int:
     print("Platform services (serverless, storage, tokens):")
     plat_created = _seed_platform_services(stripe_mod, args.dry_run, seeded)
     print()
-    print("Reserved commitment plans:")
-    rsv_created = _seed_reserved_commitments(stripe_mod, args.dry_run, seeded)
-    print()
     print("GPU compute catalog (dynamic line-item SKUs — no checkout product picker):")
     created_p, created_pr = _seed_gpu_catalog(stripe_mod, args.dry_run, seeded, meter_id, groups)
 
@@ -866,18 +792,15 @@ def main(argv: list[str] | None = None) -> int:
     if args.dry_run:
         print(
             f"DRY RUN — GPU ~{created_p} products / ~{created_pr} prices; "
-            f"platform +{plat_created}; reserved +{rsv_created}"
+            f"platform +{plat_created}"
         )
         return 0
 
-    print(
-        f"Done — GPU {created_p} products, {created_pr} prices; "
-        f"platform {plat_created}; reserved {rsv_created}"
-    )
+    print(f"Done — GPU {created_p} products, {created_pr} prices; " f"platform {plat_created}")
     print()
     print("── Next ──")
-    print("  sync_stripe_service_tiers.py makes the other tiers' Prices from these, and")
-    print("  --update-manifest-from publishes them in the catalog deploy imports.")
+    print("  import_compute_catalog.py --update-manifest-from publishes a verified")
+    print("  snapshot of these Prices in the catalog deploy imports.")
     print()
     print("── Stripe Dashboard polish ──")
     print("  Run the internal polish_stripe_dashboard.py --apply")

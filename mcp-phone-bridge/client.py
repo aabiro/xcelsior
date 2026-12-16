@@ -81,7 +81,6 @@ ALLOWED_TOOLS: set[str] = {
     "list_serverless_endpoint_jobs",
     "list_serverless_endpoints",
     "list_ssh_keys",
-    "list_tiers",
     "list_user_images",
     "list_volume_snapshots",
     "list_volumes",

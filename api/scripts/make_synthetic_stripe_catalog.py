@@ -13,13 +13,12 @@ It never reads the live export and never contacts Stripe:
 * GPU models and their smallest VRAM come from ``hosts/gpu_catalog.json``, the
   public hardware list. ``EXTRA_VARIANTS`` adds the larger, SXM and
   high-frequency variants that variant choice is tested against.
-* Standard on-demand amounts are a formula of VRAM (``standard_on_demand_cents``),
-  not Stripe's prices. The other modes and tiers follow the tracked ratios:
-  reserved discounts from ``reserved_pricing``, tier factors from
-  ``service_tier_pricing.APPROVED_PRICE_FACTORS``. The spot ratio is invented.
-* The meters, wallet, platform and reserved Products are what
-  ``seed_stripe_products.py`` plans in a dry run; the per-variant entries are
-  built by ``sync_stripe_service_tiers.publish_catalog``, as the real export's are.
+* On-demand amounts are a formula of VRAM (``standard_on_demand_cents``), not
+  Stripe's prices. The spot ratio is invented. There is one rate per GPU
+  variant and mode, as in the real catalog.
+* The meters, wallet and platform Products are what ``seed_stripe_products.py``
+  plans in a dry run; the per-variant entries are built by
+  ``import_compute_catalog.publish_catalog``, as the real export's are.
 * Every id reads ``price_synthetic_…``, ``prod_synthetic_…`` or
   ``mtr_synthetic_…``, every Price is test mode (``livemode: false``), and the
   catalog says ``"stripe_mode": "synthetic"``.
@@ -85,14 +84,12 @@ EXTRA_VARIANTS = (
 
 #: Invented: spot at 40% of on-demand.
 SPOT_FACTOR = Decimal("0.4")
-#: CAD 0.01 per GPU-hour, the queue-bid unit.
-QUEUE_BID_CENTS = Decimal(1)
 
 #: Every key the code reads from a Stripe catalog, as dotted paths; ``[]``
 #: steps into each element of a list. The synthetic catalog must carry each one
 #: on every element, and so must the real export (or the list is wrong).
-#: Readers: ``sync_stripe_service_tiers`` (import_catalog, publish_catalog,
-#: price_plan), ``export_gpu_hardware_catalog``, ``seed_stripe_products``,
+#: Readers: ``import_compute_catalog`` (import_catalog, publish_catalog),
+#: ``export_gpu_hardware_catalog``, ``seed_stripe_products``,
 #: ``stripe_catalog``, ``stripe_connect`` (wallet Product on deposits), the
 #: session fixture in ``tests/conftest.py`` and the tests that read expected
 #: rates from the catalog.
@@ -113,7 +110,6 @@ REQUIRED_KEY_PATHS = (
     "gpu_variants[].prices[].tier",
     "gpu_variants[].prices[].mode",
     "gpu_variants[].prices[].lookup_key",
-    "gpu_variants[].queue_bid_unit_prices",
     "service_tier_catalog.catalog_version",
     "service_tier_catalog.prices[].tier",
     "service_tier_catalog.prices[].mode",
@@ -178,14 +174,9 @@ def standard_on_demand_cents(variant: dict[str, Any]) -> Decimal:
 
 
 def _mode_factors() -> dict[str, Decimal]:
-    from pricing_reference import PRICING_MODES, commitment_pricing_mode
-    from reserved_pricing import RESERVED_TIERS_BY_KEY
+    from pricing_reference import PRICING_MODES
 
     factors = {"on_demand": Decimal(1), "spot": SPOT_FACTOR}
-    for key, tier in RESERVED_TIERS_BY_KEY.items():
-        mode = commitment_pricing_mode(key)
-        if mode is not None:
-            factors[mode] = 1 - Decimal(tier["discount_pct"]) / 100
     if set(factors) != set(PRICING_MODES):
         raise ValueError(f"no synthetic ratio for {set(PRICING_MODES) ^ set(factors)}")
     return {mode: factors[mode] for mode in PRICING_MODES}
@@ -198,7 +189,7 @@ def _decimal_text(cents: Decimal) -> str:
 def _price(
     variant: dict[str, Any], tier: str, mode: str, cents: Decimal, product: str, meter: str
 ) -> dict[str, Any]:
-    from service_tier_pricing import POLICY_VERSION
+    from rate_quote import POLICY_VERSION
     from stripe_catalog import price_lookup_key
 
     lookup_key = price_lookup_key(
@@ -223,7 +214,6 @@ def _price(
         "livemode": False,
         "lookup_key": lookup_key,
         "metadata": {
-            "xcelsior_service_tier": tier,
             "pricing_policy": POLICY_VERSION,
             "synthetic": "true",
         },
@@ -245,24 +235,19 @@ def _price(
     }
 
 
-def tier_catalog(gpu_variants: list[dict[str, Any]], meter: str) -> dict[str, Any]:
-    from service_tier_pricing import APPROVED_PRICE_FACTORS, POLICY_VERSION, SERVICE_TIERS
+def rate_catalog(gpu_variants: list[dict[str, Any]], meter: str) -> dict[str, Any]:
+    """One published Price per GPU variant and pricing mode."""
+    from rate_quote import POLICY_VERSION, RATE_TIER
     from stripe_catalog import variant_sku
 
-    tier_factors = {tier: Decimal(1) for tier in SERVICE_TIERS}
-    tier_factors.update(APPROVED_PRICE_FACTORS)
     mode_factors = _mode_factors()
     rows = []
     for variant in gpu_variants:
         product = synthetic_id("prod", variant_sku(**variant))
         base = standard_on_demand_cents(variant)
-        for tier, tier_factor in tier_factors.items():
-            for mode, mode_factor in mode_factors.items():
-                cents = base * mode_factor * tier_factor
-                price = _price(variant, tier, mode, cents, product, meter)
-                rows.append({"variant": dict(variant), "mode": mode, "tier": tier, "price": price})
-        price = _price(variant, "queue-bid", "all", QUEUE_BID_CENTS, product, meter)
-        rows.append({"variant": dict(variant), "mode": "all", "tier": "queue-bid", "price": price})
+        for mode, mode_factor in mode_factors.items():
+            price = _price(variant, RATE_TIER, mode, base * mode_factor, product, meter)
+            rows.append({"variant": dict(variant), "mode": mode, "tier": RATE_TIER, "price": price})
     rows.sort(key=lambda row: row["price"]["lookup_key"])
     digest = _digest(json.dumps(rows, sort_keys=True, separators=(",", ":")))
     return {"catalog_version": f"{POLICY_VERSION}:{STRIPE_MODE}:{digest[:16]}", "prices": rows}
@@ -286,14 +271,13 @@ def build_catalog() -> dict[str, Any]:
     from stripe_catalog import variant_sku
 
     seed = _load_script("seed_stripe_products")
-    sync = _load_script("sync_stripe_service_tiers")
+    sync = _load_script("import_compute_catalog")
     gpu_variants = variants()
     planned: dict[str, Any] = {}
     with contextlib.redirect_stdout(io.StringIO()):
         seed._ensure_gpu_meter(None, True, planned)
         seed._ensure_wallet_product(None, True, planned)
         seed._seed_platform_services(None, True, planned)
-        seed._seed_reserved_commitments(None, True, planned)
     planned = _synthetic_ids(planned)
     manifest: dict[str, Any] = {
         "generated_at": GENERATED_AT,
@@ -309,7 +293,6 @@ def build_catalog() -> dict[str, Any]:
                 "platform_services",
                 "meter_serverless",
                 "meter_volume_storage",
-                "reserved_commitments",
             )
         },
         "gpu_variants": [
@@ -321,7 +304,7 @@ def build_catalog() -> dict[str, Any]:
             for variant in gpu_variants
         ],
     }
-    sync.publish_catalog(manifest, tier_catalog(gpu_variants, planned["gpu_meter"]["id"]))
+    sync.publish_catalog(manifest, rate_catalog(gpu_variants, planned["gpu_meter"]["id"]))
     manifest["price_rows"] = sum(len(variant["prices"]) for variant in manifest["gpu_variants"])
     missing = missing_key_paths(manifest)
     if missing:

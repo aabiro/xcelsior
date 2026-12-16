@@ -260,23 +260,23 @@ class TestHostRegistry:
 
 
 class TestJobQueue:
-    def test_exclusive_gpu_request_survives_persistence_and_dispatch(self):
-        # GPU exclusivity is a paid add-on, so the request names a priced GPU.
+    def test_a_whole_machine_request_survives_persistence_and_dispatch(self):
+        # A whole-machine rental is priced, so the request names a priced GPU.
         job = scheduler.submit_job(
-            "exclusive-smoke",
+            "whole-machine-smoke",
             1,
-            exclusive_gpu=True,
+            whole_machine=True,
             gpu_model=PRICED_GPU,
-            owner=fund_test_owner("exclusive-smoke-owner"),
+            owner=fund_test_owner("whole-machine-smoke-owner"),
         )
-        assert job["exclusive_gpu"] is True
+        assert job["host_exclusive"] is True
         stored = scheduler.get_job(job["job_id"])
-        assert stored["exclusive_gpu"] is True
-        assert scheduler.get_next_job()["exclusive_gpu"] is True
+        assert stored["host_exclusive"] is True
+        assert scheduler.get_next_job()["host_exclusive"] is True
 
-    def test_shared_gpu_is_default(self):
+    def test_a_shared_machine_is_the_default(self):
         job = scheduler.submit_job("shared-smoke", 1)
-        assert scheduler.get_job(job["job_id"])["exclusive_gpu"] is False
+        assert scheduler.get_job(job["job_id"])["host_exclusive"] is False
 
     def test_submit_and_list(self):
         job = scheduler.submit_job("llama3", 16, priority=1)
@@ -293,31 +293,24 @@ class TestJobQueue:
         nxt = scheduler.get_next_job()
         assert nxt["name"] == "job-a"
 
-    def test_higher_priority_goes_first(self):
-        # Queue priority comes from the purchased service tier.
+    def test_priced_launches_queue_in_the_order_they_arrive(self):
         owner = fund_test_owner("priority-order-owner")
-        scheduler.submit_job("low", 8, gpu_model=PRICED_GPU, owner=owner)
-        scheduler.submit_job("high", 8, gpu_model=PRICED_GPU, owner=owner, tier="premium")
+        scheduler.submit_job("first", 8, gpu_model=PRICED_GPU, owner=owner)
+        time.sleep(0.01)
+        scheduler.submit_job("second", 8, 50, gpu_model=PRICED_GPU, owner=owner, num_gpus=2)
         nxt = scheduler.get_next_job()
-        assert nxt["name"] == "high"
+        assert nxt["name"] == "first"
 
-    def test_tier_overrides_priority(self):
+    def test_a_priced_launch_ignores_the_priority_it_asks_for(self):
         job = scheduler.submit_job(
             "test",
             8,
-            priority=0,
-            tier="premium",
+            priority=99,
             gpu_model=PRICED_GPU,
-            owner=fund_test_owner("tier-priority-owner"),
+            owner=fund_test_owner("priced-priority-owner"),
         )
-        assert job["priority"] == 2
-        assert job["tier"] == "premium"
-
-    def test_invalid_tier_is_refused(self):
-        # An unknown tier no longer silently becomes on-demand: tiers are
-        # purchased, so guessing one would guess a price.
-        with pytest.raises(ValueError, match="Choose Standard, Premium, or Dedicated"):
-            scheduler.submit_job("test", 8, tier="nonexistent")
+        assert job["priority"] == 1
+        assert "tier" not in job
 
 
 # ── Phase 3+1: Process Queue ────────────────────────────────────────
@@ -526,17 +519,6 @@ class TestFailover:
             scheduler.update_job_status(
                 job["job_id"], "terminated", host_id="wrong_host", policy_reason="mining_detected"
             )
-
-
-# ── Phase 15: Priority Tiers ────────────────────────────────────────
-
-
-class TestPriorityTiers:
-    def test_list_tiers(self):
-        tiers = scheduler.list_tiers()
-        assert set(tiers) == {"standard", "premium", "dedicated"}
-        assert [tiers[t]["priority"] for t in ("standard", "premium", "dedicated")] == [1, 2, 3]
-        assert tiers["dedicated"]["scope"] == "physical_host"
 
 
 # ── Phase 17: Marketplace ───────────────────────────────────────────

@@ -124,23 +124,6 @@ def test_sla_summary_is_not_marked_degraded_when_healthy(auth) -> None:
     assert r.json().get("degraded") is not True
 
 
-def test_reservations_say_degraded_rather_than_none(monkeypatch, auth) -> None:
-    import routes.billing as billing_mod
-
-    class _Engine:
-        def list_reservations(self, _customer_id):
-            raise RuntimeError("reservations table unavailable")
-
-    monkeypatch.setattr(billing_mod, "get_billing_engine", lambda: _Engine())
-
-    r = client.get("/api/pricing/reservations", params={"customer_id": "cust-probe"}, headers=auth)
-    assert r.status_code == 200, r.text[:200]
-    body = r.json()
-    assert body.get("degraded") is True, (
-        "a failed lookup still tells the customer they hold no reserved " f"instances: {body}"
-    )
-
-
 # ── The discarded exception ───────────────────────────────────────────────
 
 

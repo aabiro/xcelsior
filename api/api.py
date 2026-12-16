@@ -200,7 +200,6 @@ def _start_background_tasks():
 
             me = get_marketplace_engine()
             me.update_spot_prices()
-            me.expire_reservations()
         except Exception as e:
             log.error("Spot updater error: %s", e)
 

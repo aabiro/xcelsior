@@ -62,36 +62,6 @@ class TestTimeToZero:
 
 
 # ═══════════════════════════════════════════════════════════════════════
-# Feature Tests: Early Termination Fee
-# ═══════════════════════════════════════════════════════════════════════
-
-
-class TestEarlyTerminationFee:
-    """Verify reservation cancellation with termination fee."""
-
-    def test_cancel_reservation_method_exists(self):
-        from marketplace import MarketplaceEngine
-
-        assert hasattr(MarketplaceEngine, "cancel_reservation")
-
-    def test_cancel_reservation_api_endpoint_exists(self):
-        """DELETE /api/v2/marketplace/reservations/{id} exists."""
-        source = Path(__file__).resolve().parent.parent / "api" / "routes" / "marketplace.py"
-        text = source.read_text()
-        assert "api/v2/marketplace/reservations/{reservation_id}" in text
-        assert (
-            "early_termination_fee"
-            in (Path(__file__).resolve().parent.parent / "billing" / "marketplace.py").read_text()
-        )
-
-    def test_termination_fee_formula(self):
-        """Fee = remaining_months * monthly_rate * 0.5."""
-        source = (Path(__file__).resolve().parent.parent / "billing" / "marketplace.py").read_text()
-        assert "* 0.5" in source
-        assert "remaining_months" in source
-
-
-# ═══════════════════════════════════════════════════════════════════════
 # Feature Tests: /v1/inference endpoints
 # ═══════════════════════════════════════════════════════════════════════
 

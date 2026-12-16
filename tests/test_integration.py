@@ -92,7 +92,7 @@ def test_job_lifecycle_and_billing_via_api():
 
     create = client.post(
         "/instance",
-        json={"name": "job-int", "vram_needed_gb": 8, "tier": "premium", "gpu_model": "A100"},
+        json={"name": "job-int", "vram_needed_gb": 8, "gpu_model": "A100"},
     )
     inst = create.json()["instance"]
     job_id = inst["job_id"]
@@ -167,7 +167,6 @@ class TestFullJobLifecycle:
             json={
                 "name": "lifecycle-job",
                 "vram_needed_gb": 16,
-                "tier": "premium",
                 "gpu_model": "A100",
             },
         ).json()["instance"]
@@ -407,14 +406,12 @@ class TestSecurityAdmission:
         )
         assert resp.status_code == 200
 
-    def test_tier_label_does_not_drive_isolation(self):
-        """A self-declared tier must not change where a job is placed.
+    def test_a_label_on_the_job_does_not_drive_isolation(self):
+        """A label a caller sets on a job must not change where it is placed.
 
-        This asserted that the top tier label preferred a gVisor host over a
-        runc host. Tiers are honour-based labels — inferring an isolation
-        requirement from one let a caller influence placement by renaming
-        itself. If a workload needs hardware isolation that must be an explicit
-        requirement, not a side effect of a tier string.
+        Inferring an isolation requirement from a label lets a caller
+        influence placement by renaming itself. If a workload needs hardware
+        isolation that must be an explicit requirement.
         """
         _reset_state()
         make_host("runc-h", "10.0.0.70", "A100", 40, 40, 1.0)
@@ -425,16 +422,15 @@ class TestSecurityAdmission:
         _admit_host("gvisor-h")
 
         job = scheduler.submit_job(
-            "tier-test",
+            "label-test",
             16,
-            tier="premium",
             gpu_model="A100",
-            owner=fund_test_owner("tier-label-owner"),
+            owner=fund_test_owner("label-owner"),
         )
         hosts = scheduler.load_hosts()
         cheapest = scheduler.allocate(job, hosts)
 
-        job["tier"] = "dedicated"
+        job["label"] = "isolated"
         assert scheduler.allocate(job, hosts) == cheapest
 
     def test_secure_docker_args_generated(self):

@@ -12,7 +12,7 @@ vi.mock("../api-client.js", async (original) => ({
 
 const gpu = (over: Partial<AvailableGpu>): AvailableGpu => ({
     gpu_model: "RTX 4090", vram_gb: 24, region: "ca-on", province: "ON",
-    count_available: 1, price_per_hour_cad: 1, service_tiers_available: true, ...over,
+    count_available: 1, price_per_hour_cad: 1, priced: true, ...over,
 });
 
 describe("buildStatsFromAvailable", () => {

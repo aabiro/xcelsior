@@ -235,7 +235,7 @@ def price_test_gpu(
         }
         for mode in modes
     ]
-    script = Path(__file__).resolve().parents[1] / "api/scripts/sync_stripe_service_tiers.py"
+    script = Path(__file__).resolve().parents[1] / "api/scripts/import_compute_catalog.py"
     spec = importlib.util.spec_from_file_location("test_gpu_price_import", script)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)

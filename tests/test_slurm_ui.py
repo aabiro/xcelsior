@@ -294,15 +294,14 @@ class TestSpotInstance:
         )
         assert r.status_code == 422
 
-    def test_spot_instance_premium_tier_rejected(self):
-        """Spot cannot use premium/dedicated tiers."""
+    def test_a_spot_instance_cannot_rent_the_whole_machine(self):
         r = client.post(
             "/instance",
             json={
-                "name": "spot-premium",
+                "name": "spot-whole-machine",
                 "vram_needed_gb": 8.0,
                 "pricing_mode": "spot",
-                "tier": "premium",
+                "whole_machine": True,
                 "gpu_model": "RTX 4090",
             },
         )

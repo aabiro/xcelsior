@@ -106,7 +106,6 @@ class TestDatabaseOps:
             "priority": 5,
             "submitted_at": time.time(),
             "vram_needed_gb": 16,
-            "tier": "premium",
         }
         with pool.connection() as conn:
             DatabaseOps.upsert_job(conn, job, backend="postgres")
@@ -116,7 +115,6 @@ class TestDatabaseOps:
         assert loaded is not None
         assert loaded["name"] == "gpu-training"
         assert loaded["priority"] == 5
-        assert loaded["tier"] == "premium"
 
     def test_write_host_read_back_matches(self):
         pool = _get_pg_pool()

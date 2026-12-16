@@ -21,15 +21,14 @@ EXECUTION_SPEC_VERSION = "v1"
 # execution input. Include the worker's storage/runtime inputs as well as the
 # scheduler's placement and billing constraints.
 EXECUTION_FIELDS = frozenset("""name vram_needed_gb num_gpus gpu_model region image docker_image
-    interactive command ssh_port pricing_mode tier nfs_server nfs_path
+    interactive command ssh_port pricing_mode nfs_server nfs_path
     nfs_mount_point volume_ids encrypted_workspace init_script git_repo
     auto_launch exposed_ports source_template_id owner owner_id tenant_id team_id
-    egress exclusive_gpu job_type serverless_worker_id serverless_endpoint_id
+    egress job_type serverless_worker_id serverless_endpoint_id
     environment volume_mounts http_port health_check_path volumes require_nfs
     encrypted_volumes require_image_signature image_signature_key required_runtime
     preferred_host_id hpc_cluster_id placement_preference max_price_per_hour spot_rate_cad
     spot preemptible scheduler serverless_billing_quote service_tier_quote
-    service_tier_price_id gpu_exclusive_price_id queue_bid_price_id queue_bid_units
     host_exclusive verification_gate_override launch_template_id gpu_share
     model_cache pinned_gpu_device_id""".split())
 

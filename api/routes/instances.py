@@ -59,7 +59,6 @@ from scheduler import (
     host_accepts_spot_job,
     list_hosts,
     list_jobs,
-    list_tiers,
     log,
     requeue_job,
     submit_job,
@@ -383,11 +382,13 @@ class JobIn(WholeGPURequest):
     name: str = Field(min_length=1, max_length=128)
     vram_needed_gb: float = Field(default=0, ge=0)
     priority: int = Field(default=0, ge=0, le=10)
-    tier: str | None = None
-    service_tier_price_id: str | None = Field(default=None, max_length=128)
-    gpu_exclusive_price_id: str | None = Field(default=None, max_length=128)
-    queue_bid_units: int = Field(default=0, ge=0, le=1000000, strict=True)
-    queue_bid_price_id: str | None = Field(default=None, max_length=128)
+    #: The Stripe Price of the rate the customer was shown
+    #: (``GET /api/pricing/launch-rate``). A launch whose rate has since moved
+    #: is refused, so nobody is charged a rate they did not see.
+    price_id: str | None = Field(default=None, max_length=128)
+    #: Rent every GPU on one machine. ``num_gpus`` must equal that machine's
+    #: GPU count; the price is the GPU's published rate times that count.
+    whole_machine: bool = False
     num_gpus: int = Field(default=1, ge=1, le=64)
     host_id: str | None = None
     #: One exact GPU on ``host_id`` (a ``gpu_device_id`` from the host's pod
@@ -408,7 +409,6 @@ class JobIn(WholeGPURequest):
     placement_preference: PlacementPreferenceBody | None = None
     volume_ids: list[str] | None = Field(default=None, max_length=16)
     encrypted_workspace: bool = False
-    exclusive_gpu: bool = False
     # P2.1 — optional provisioning hooks, all run inside the container with a
     # hard 15 s cap so interactive boot never blocks on them.
     init_script: str | None = Field(default=None, max_length=4096)
@@ -577,12 +577,7 @@ def _wallet_preflight(
     num_gpus: int = 1,
     host: dict | None = None,
     idempotency_key: str | None = None,
-    tier: str = "standard",
-    service_tier_price_id: str | None = None,
-    gpu_exclusive_price_id: str | None = None,
-    queue_bid_units: int = 0,
-    queue_bid_price_id: str | None = None,
-    gpu_exclusive: bool = False,
+    price_id: str | None = None,
     hold_micros: int | None = None,
 ) -> str | None:
     """Fund gate: durable wallet hold when available balance is sufficient.
@@ -620,12 +615,7 @@ def _wallet_preflight(
         gpu_model=gpu_model,
         num_gpus=num_gpus,
         host=host,
-        tier=tier,
-        service_tier_price_id=service_tier_price_id,
-        gpu_exclusive_price_id=gpu_exclusive_price_id,
-        queue_bid_units=queue_bid_units,
-        queue_bid_price_id=queue_bid_price_id,
-        gpu_exclusive=gpu_exclusive,
+        price_id=price_id,
     )
     hold_expires_in = 3600
     if hold_micros:
@@ -681,9 +671,7 @@ def _wallet_preflight(
     return str(result["hold_id"])
 
 
-def _direct_launch_spend_cap(
-    j: "JobIn", *, host: dict | None, tier: str, tier_quote: dict
-) -> int | None:
+def _direct_launch_spend_cap(j: "JobIn", *, host: dict | None, quote: dict) -> int | None:
     """The spending limit of a direct ``/instance`` launch, in micros, or None.
 
     Minutes become money at the same one-hour rate the launch hold is priced
@@ -702,12 +690,7 @@ def _direct_launch_spend_cap(
             gpu_model=j.gpu_model or (host.get("gpu_model") if host else None),
             num_gpus=j.num_gpus,
             host=host,
-            tier=tier,
-            service_tier_price_id=tier_quote["stripe_price_id"],
-            gpu_exclusive_price_id=tier_quote["gpu_exclusive_price_id"],
-            queue_bid_units=tier_quote["queue_bid_units"],
-            queue_bid_price_id=tier_quote["queue_bid_price_id"],
-            gpu_exclusive=j.exclusive_gpu,
+            price_id=quote["stripe_price_id"],
         )
     )
     cap = j.max_spend_micros or spend_cap.cap_from_minutes(
@@ -840,8 +823,8 @@ def api_submit_instance(j: JobIn, request: Request):
             raise HTTPException(422, detail="gpu_device_id needs the host_id it is on")
         if j.num_gpus != 1:
             raise HTTPException(422, detail="gpu_device_id launches exactly one GPU")
-        if str(j.tier or "").strip().lower() == "dedicated":
-            raise HTTPException(422, detail="A single GPU launches on Standard or Premium")
+        if j.whole_machine:
+            raise HTTPException(422, detail="A single pinned GPU cannot rent the whole machine")
         from control_plane.scheduler.filters import gpu_model_matches
         from host_metadata import normalize_gpu_model
         from pod import pinned_device_problem
@@ -948,9 +931,7 @@ def api_submit_instance(j: JobIn, request: Request):
         if problem:
             raise HTTPException(status_code=400, detail=problem)
 
-    with otel_span(
-        "job.submit", {"job.name": j.name, "job.tier": j.tier or "", "job.num_gpus": j.num_gpus}
-    ):
+    with otel_span("job.submit", {"job.name": j.name, "job.num_gpus": j.num_gpus}):
         customer_id = _effective_billing_customer_id(user)
         if target_host is not None:
             # Same decision submit_job stamps on the job, checked before any
@@ -968,36 +949,26 @@ def api_submit_instance(j: JobIn, request: Request):
                         "Choose another machine, or launch without one and we'll pick."
                     ),
                 )
-        from service_tier_pricing import normalize_tier, quote_tier, TierPricingUnavailable
+        from rate_quote import quote_rate, RateUnavailable
 
         try:
-            launch_tier = normalize_tier(j.tier)
             selected_model = j.gpu_model or (target_host.get("gpu_model") if target_host else None)
             if not selected_model:
-                raise ValueError("Select a GPU model before requesting a priced service tier")
-            tier_quote = quote_tier(
+                raise ValueError("Select a GPU model so the launch can be priced")
+            rate_quote = quote_rate(
                 selected_model,
                 j.pricing_mode,
-                tier=launch_tier,
                 num_gpus=j.num_gpus,
-                price_id=j.service_tier_price_id,
-                gpu_exclusive=j.exclusive_gpu,
-                gpu_exclusive_price_id=j.gpu_exclusive_price_id,
-                queue_bid_units=j.queue_bid_units,
-                queue_bid_price_id=j.queue_bid_price_id,
+                price_id=j.price_id,
                 min_vram_gb=j.vram_needed_gb or None,
+                whole_machine=j.whole_machine,
             )
-        except TierPricingUnavailable as exc:
+        except RateUnavailable as exc:
             raise HTTPException(409, detail=str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(422, detail=str(exc)) from exc
 
-        max_spend_micros = _direct_launch_spend_cap(
-            j,
-            host=target_host,
-            tier=launch_tier,
-            tier_quote=tier_quote,
-        )
+        max_spend_micros = _direct_launch_spend_cap(j, host=target_host, quote=rate_quote)
         hold_id = _wallet_preflight(
             customer_id,
             pricing_mode=j.pricing_mode,
@@ -1006,12 +977,7 @@ def api_submit_instance(j: JobIn, request: Request):
             host=target_host,
             # Per-submit attempt key — concurrent same-name launches each hold.
             idempotency_key=f"launch:{customer_id}:{uuid.uuid4().hex}",
-            tier=launch_tier,
-            service_tier_price_id=tier_quote["stripe_price_id"],
-            gpu_exclusive_price_id=tier_quote["gpu_exclusive_price_id"],
-            queue_bid_units=tier_quote["queue_bid_units"],
-            queue_bid_price_id=tier_quote["queue_bid_price_id"],
-            gpu_exclusive=j.exclusive_gpu,
+            price_id=rate_quote["stripe_price_id"],
             hold_micros=max_spend_micros,
         )
 
@@ -1055,10 +1021,10 @@ def api_submit_instance(j: JobIn, request: Request):
                         detail="Spot is retired. Launch on-demand: once a run starts, no host and no other customer can take its GPU away.",
                     )
 
-            if j.pricing_mode == "spot" and launch_tier != "standard":
+            if j.pricing_mode == "spot" and j.whole_machine:
                 raise HTTPException(
                     status_code=400,
-                    detail="Spot instances use the standard service tier only",
+                    detail="A spot instance cannot rent the whole machine",
                 )
 
             if j.pricing_mode == "spot" and target_host:
@@ -1082,11 +1048,8 @@ def api_submit_instance(j: JobIn, request: Request):
                 j.name,
                 vram_needed,
                 j.priority,
-                tier=launch_tier,
-                service_tier_price_id=tier_quote["stripe_price_id"],
-                gpu_exclusive_price_id=tier_quote["gpu_exclusive_price_id"],
-                queue_bid_units=tier_quote["queue_bid_units"],
-                queue_bid_price_id=tier_quote["queue_bid_price_id"],
+                price_id=rate_quote["stripe_price_id"],
+                whole_machine=j.whole_machine,
                 wallet_hold_id=hold_id,
                 num_gpus=j.num_gpus,
                 gpu_model=selected_model,
@@ -1101,7 +1064,6 @@ def api_submit_instance(j: JobIn, request: Request):
                 image_principals=image_principals,
                 volume_ids=validated_volume_ids,
                 encrypted_workspace=j.encrypted_workspace,
-                exclusive_gpu=j.exclusive_gpu,
                 init_script=j.init_script,
                 git_repo=j.git_repo,
                 auto_launch=j.auto_launch,
@@ -1125,14 +1087,14 @@ def api_submit_instance(j: JobIn, request: Request):
                     get_billing_engine().release_wallet_hold(hold_id, reason="launch_submit_failed")
                 except Exception:
                     pass
-            from service_tier_pricing import TierFundingRequired, TierSchedulingUnavailable
+            from rate_quote import FundingRequired, SchedulingUnavailable
             from control_plane.spot_admission import SpotAdmissionRejected
 
-            if isinstance(exc, TierFundingRequired):
+            if isinstance(exc, FundingRequired):
                 raise HTTPException(402, detail=str(exc)) from exc
-            if isinstance(exc, TierSchedulingUnavailable):
+            if isinstance(exc, SchedulingUnavailable):
                 raise HTTPException(503, detail=str(exc)) from exc
-            if isinstance(exc, (TierPricingUnavailable, SpotAdmissionRejected)):
+            if isinstance(exc, (RateUnavailable, SpotAdmissionRejected)):
                 raise HTTPException(409, detail=str(exc)) from exc
             raise
 
@@ -1158,12 +1120,11 @@ def api_submit_instance(j: JobIn, request: Request):
         # Lifecycle log — record the queued event so users and admin audit can
         # see the job entered the system even if it never advances further.
         try:
-            tier_label = job.get("tier") or getattr(j, "tier", None) or "standard"
             gpu_label = job.get("gpu_model") or getattr(j, "gpu_model", None) or "any"
             vram = job.get("vram_needed_gb")
             push_job_log(
                 job["job_id"],
-                f"Submitted — tier={tier_label}, gpu_model={gpu_label}"
+                f"Submitted — gpu_model={gpu_label}"
                 + (f", vram={vram}GB" if vram else "")
                 + " — waiting for scheduler to assign a host",
                 level="info",
@@ -1314,11 +1275,8 @@ def _enrich_instance(
         if not (j.get("gpu_model") or "").strip():
             j["gpu_model"] = actual_gpu
     elif j.get("status") == "queued":
-        tier_label = (j.get("tier") or "standard").capitalize()
         req_gpu = (j.get("gpu_model") or "").strip()
-        j["gpu_display"] = (
-            f"{req_gpu} ({tier_label})" if req_gpu else f"{tier_label} tier · any GPU"
-        )
+        j["gpu_display"] = req_gpu or "Any GPU"
 
     # Host + VRAM visible as soon as a host is assigned (not only when running)
     if hid and host:
@@ -1455,15 +1413,15 @@ def _enrich_instance(
     except Exception:
         pass
     if not j.get("rate_per_hour_cad") and pricing_mode != "spot":
-        tier = j.get("tier") or "standard"
         try:
             from db import _get_pg_pool
+            from rate_quote import RATE_TIER
 
             with _get_pg_pool().connection() as conn:
                 row = conn.execute(
                     """SELECT MIN(base_rate_micros)::bigint FROM gpu_pricing
                        WHERE tier = %s AND pricing_mode = 'on_demand' AND active = TRUE""",
-                    (tier,),
+                    (RATE_TIER,),
                 ).fetchone()
             if row and row[0]:
                 j["rate_per_hour_cad"] = micros_to_cad(
@@ -2455,7 +2413,6 @@ def emit_lifecycle_log(
         return
 
     host_id = job.get("host_id") or "—"
-    tier = job.get("tier") or "standard"
     gpu = job.get("host_gpu_model") or job.get("gpu_model") or job.get("gpu_type") or ""
     if not gpu and host_id and host_id != "—":
         try:
@@ -2528,7 +2485,7 @@ def emit_lifecycle_log(
         relaunch = int(job.get("relaunch_count", 0) or 0)
         relaunch_note = f", relaunch #{relaunch}" if relaunch else ""
         msg = (
-            f"Requeued — waiting for GPU (tier={tier}, gpu_model={gpu}, "
+            f"Requeued — waiting for GPU (gpu_model={gpu}, "
             f"retry {retry}/{max_r}{relaunch_note})"
         )
 
@@ -2936,12 +2893,6 @@ def api_instance_logs_download(job_id: str, request: Request):
         media_type="text/plain",
         headers={"Content-Disposition": f'attachment; filename="{safe_id}-logs.txt"'},
     )
-
-
-@router.get("/tiers", tags=["Instances"])
-def api_list_tiers():
-    """List all priority tiers with their multipliers."""
-    return {"tiers": list_tiers()}
 
 
 @router.post("/api/v2/scheduler/process-binpack", tags=["Jobs"])

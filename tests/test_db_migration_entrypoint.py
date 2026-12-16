@@ -119,7 +119,7 @@ def test_catalog_import_shares_the_one_shot_credential_and_waits_for_migration(
     if not migration_exit:
         assert calls[1][0][-2:] == ["api/scripts/maintain_db_partitions.py", "--grants-only"]
         assert calls[2][0][-2:] == ["--import-dsn-env", "XCELSIOR_POSTGRES_DSN_MIGRATOR"]
-        assert "api/scripts/sync_stripe_service_tiers.py" in calls[2][0]
+        assert "api/scripts/import_compute_catalog.py" in calls[2][0]
     with pytest.raises(RuntimeError, match="requires migration 147 or later"):
         entrypoint.run(tmp_path, private, target="145", import_compute_catalog=True)
 
@@ -151,7 +151,7 @@ def test_a_staged_release_stops_before_the_contract_and_still_imports_the_catalo
     assert entrypoint.run(tmp_path, private, target="148", import_compute_catalog=True) == 0
     assert calls[0][-3:] == ["alembic", "upgrade", "148"]
     assert calls[1][-1] == "--grants-only"
-    assert "api/scripts/sync_stripe_service_tiers.py" in calls[2]
+    assert "api/scripts/import_compute_catalog.py" in calls[2]
 
 
 @pytest.mark.parametrize("grants_exit", [0, 5])

@@ -8,7 +8,7 @@ import type { AvailableGpu } from "../api-client.js";
 
 const gpu = (over: Partial<AvailableGpu>): AvailableGpu => ({
     gpu_model: "RTX 3060", vram_gb: 12, region: "ca-on", province: "ON",
-    count_available: 1, price_per_hour_cad: 0.35, service_tiers_available: true, ...over,
+    count_available: 1, price_per_hour_cad: 0.35, priced: true, ...over,
 });
 
 describe("buildGpuChoices", () => {
@@ -31,7 +31,7 @@ describe("buildGpuChoices", () => {
 
     it("leaves out GPUs a launch would be refused for", () => {
         const feed = [
-            gpu({ gpu_model: "A", service_tiers_available: false }),
+            gpu({ gpu_model: "A", priced: false }),
             gpu({ gpu_model: "B", price_per_hour_cad: 0 }),
             gpu({ gpu_model: "C", count_available: 0 }),
             gpu({ gpu_model: "D", vram_gb: 0 }),

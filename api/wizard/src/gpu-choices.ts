@@ -56,7 +56,7 @@ export function buildGpuChoices(gpus: AvailableGpu[]): GpuChoice[] {
         const price = Number(gpu.price_per_hour_cad);
         const count = Math.max(0, Math.floor(Number(gpu.count_available) || 0));
         if (!model || !(vram > 0) || count === 0) continue;
-        if (gpu.service_tiers_available === false || !Number.isFinite(price) || price <= 0) continue;
+        if (gpu.priced === false || !Number.isFinite(price) || price <= 0) continue;
         const id = gpuChoiceId(model, vram);
         const existing = byKey.get(id);
         const region = String(gpu.region ?? "").trim();
@@ -77,7 +77,7 @@ export function buildGpuChoices(gpus: AvailableGpu[]): GpuChoice[] {
 /** Count of free GPUs the feed reported that cannot be launched yet (no price). */
 export function unpricedGpuCount(gpus: AvailableGpu[]): number {
     return gpus
-        .filter((gpu) => gpu.service_tiers_available === false || !(Number(gpu.price_per_hour_cad) > 0))
+        .filter((gpu) => gpu.priced === false || !(Number(gpu.price_per_hour_cad) > 0))
         .reduce((sum, gpu) => sum + Math.max(0, Math.floor(Number(gpu.count_available) || 0)), 0);
 }
 

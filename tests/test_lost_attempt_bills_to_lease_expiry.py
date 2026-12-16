@@ -17,7 +17,7 @@ import uuid
 import pytest
 
 from billing import get_billing_engine
-from service_tier_pricing import usage_charge_micros
+from rate_quote import usage_charge_micros
 from control_plane.db import run_transaction
 from control_plane.leases import expire_stale_leases
 from db import _get_pg_pool

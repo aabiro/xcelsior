@@ -1055,69 +1055,21 @@ class TestPricing:
         assert r.status_code == 200
         assert r.json()["ok"]
 
-    def test_reserved_plans(self):
-        """GET /api/pricing/reserved-plans returns 3 tiers."""
+    def test_reserved_plans_offer_nothing_to_buy(self):
+        """GET /api/pricing/reserved-plans says Reserved is not on sale."""
         r = client.get("/api/pricing/reserved-plans")
         assert r.status_code == 200
-        tiers = r.json()["reserved_tiers"]
-        assert "1_month" in tiers
-        assert "3_month" in tiers
-        assert "1_year" in tiers
-        # Check discount percentages
-        assert tiers["1_month"]["discount_pct"] == 20
-        assert tiers["3_month"]["discount_pct"] == 30
-        assert tiers["1_year"]["discount_pct"] == 45
+        assert r.json()["on_sale"] is False
+        assert r.json()["terms"] == []
 
-    def test_reserve_commitment(self):
-        """POST /api/pricing/reserve creates a commitment for the authenticated customer."""
-        import uuid
-
-        email = f"reserve-{uuid.uuid4().hex[:10]}@xcelsior.ca"
-        reg = client.post(
-            "/api/auth/register",
-            json={"email": email, "password": "StrongPass123!", "name": "Reserve Test"},
-        ).json()
-        login = client.post(
-            "/api/auth/login", json={"email": email, "password": "StrongPass123!"}
-        ).json()
-        headers = {"Authorization": f"Bearer {login['access_token']}"}
-        customer_id = reg["user"]["customer_id"]
+    def test_reserving_a_term_is_refused(self):
+        """POST /api/pricing/reserve refuses with a plain sentence."""
         r = client.post(
             "/api/pricing/reserve",
-            json={
-                "customer_id": customer_id,
-                "gpu_model": "RTX 4090",
-                "commitment_type": "1_month",
-                "quantity": 1,
-            },
-            headers=headers,
+            json={"gpu_model": "RTX 4090", "commitment_type": "1_month", "quantity": 1},
         )
-        assert r.status_code == 200
-        assert r.json()["ok"]
-
-    def test_reserve_invalid_commitment(self):
-        """Invalid commitment_type → 422."""
-        import uuid
-
-        email = f"reserve-bad-{uuid.uuid4().hex[:10]}@xcelsior.ca"
-        reg = client.post(
-            "/api/auth/register",
-            json={"email": email, "password": "StrongPass123!", "name": "Reserve Bad"},
-        ).json()
-        login = client.post(
-            "/api/auth/login", json={"email": email, "password": "StrongPass123!"}
-        ).json()
-        headers = {"Authorization": f"Bearer {login['access_token']}"}
-        r = client.post(
-            "/api/pricing/reserve",
-            json={
-                "customer_id": reg["user"]["customer_id"],
-                "gpu_model": "RTX 4090",
-                "commitment_type": "5_year",
-            },
-            headers=headers,
-        )
-        assert r.status_code == 422
+        assert r.status_code == 409
+        assert "not on sale" in r.text
 
 
 class TestBillingEndpoints:
@@ -1241,14 +1193,6 @@ class TestDashboard:
         assert r.status_code == 200
         # Check for key dashboard elements
         assert "host" in r.text.lower() or "Host" in r.text
-
-
-class TestTiersEndpoint:
-    def test_list_tiers(self):
-        r = client.get("/tiers")
-        assert r.status_code == 200
-        # Purchasable service tiers replaced the raw priority tiers.
-        assert set(r.json()["tiers"]) == {"standard", "premium", "dedicated"}
 
 
 def _marketplace_user(email: str) -> tuple[str, str]:

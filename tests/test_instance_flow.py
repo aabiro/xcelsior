@@ -509,9 +509,9 @@ class TestHostOfflineFailover:
 
         # The first attempt's funding hold ended with it. Billing re-funds a
         # requeued paid job (auto_billing_cycle) before it can place again.
-        from service_tier_pricing import refresh_pending_tier_funding
+        from rate_quote import refresh_pending_funding
 
-        refresh_pending_tier_funding()
+        refresh_pending_funding()
         # Re-process queue — should go to fo-h2
         _process_queue()
         inst = _get_instance(job_id)
@@ -624,9 +624,9 @@ class TestWalletEmptyStopStart:
 
         assert _get_instance(job_id)["status"] == "queued"
         # Starting requeues without a hold; billing re-funds it before placement.
-        from service_tier_pricing import refresh_pending_tier_funding
+        from rate_quote import refresh_pending_funding
 
-        refresh_pending_tier_funding()
+        refresh_pending_funding()
         second = _start_native_attempt(job_id, "pr-h1")
         assert second["attempt_id"] != first["attempt_id"]
         assert second["fencing_token"] > first["fencing_token"]

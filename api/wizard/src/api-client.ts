@@ -543,7 +543,7 @@ export interface AvailableGpu {
     /** The rate a launch is charged: the catalog price when one exists. */
     price_per_hour_cad: number;
     /** False when no price exists for this GPU yet, so a launch is refused. */
-    service_tiers_available?: boolean;
+    priced?: boolean;
 }
 
 export async function listAvailableGpus(baseUrl: string, token: string): Promise<AvailableGpu[]> {

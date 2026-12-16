@@ -12,19 +12,15 @@ import pytest
 
 from control_plane.launch import service
 from control_plane.spot_admission import SpotAdmissionRejected
-from service_tier_pricing import (
-    TierFundingRequired,
-    TierPricingUnavailable,
-    TierSchedulingUnavailable,
-)
+from rate_quote import FundingRequired, RateUnavailable, SchedulingUnavailable
 
 
 @pytest.mark.parametrize(
     ("exc", "status", "code"),
     [
-        (TierFundingRequired("fund the tier"), 402, "tier_funding_required"),
-        (TierSchedulingUnavailable("scheduler paused"), 503, "scheduling_unavailable"),
-        (TierPricingUnavailable("no price"), 409, "launch_refused"),
+        (FundingRequired("fund the launch"), 402, "funding_required"),
+        (SchedulingUnavailable("scheduler paused"), 503, "scheduling_unavailable"),
+        (RateUnavailable("no price"), 409, "launch_refused"),
         (SpotAdmissionRejected("no spot capacity"), 409, "launch_refused"),
     ],
 )

@@ -128,39 +128,36 @@ def _require_paid_scope(
     quote: dict[str, Any],
     num_gpus: int,
     host_exclusive: bool,
-    exclusive_gpu: bool,
     capabilities: dict[str, Any],
     job_spec: dict[str, Any] | None = None,
 ) -> None:
-    """Revalidate a purchased tier against immutable Prices, funds and the host.
+    """Revalidate a priced launch against its immutable Price, funds and the host.
 
     Runs under the job and host locks, so a revoked capability or an expired
     hold cannot be used by a score computed in an earlier transaction. A job
     with a spending limit holds what is left of its budget, which can be less
-    than an hour of its tier, so any live hold funds it (as in the queue).
+    than an hour of its rate, so any live hold funds it (as in the queue).
     """
     from control_plane.launch.spend_cap import funding_floor
-    from service_tier_pricing import validate_persisted_quote
+    from rate_quote import validate_persisted_quote
 
     try:
         required = funding_floor(job_spec, validate_persisted_quote(conn, quote))
     except ValueError as exc:
-        raise HostNotEligible("The funded service-tier price is invalid", reason=str(exc)) from exc
-    if quote.get("num_gpus") != num_gpus or bool(quote.get("host_exclusive")) != host_exclusive:
-        raise JobNotSchedulable("The allocation differs from the funded service-tier scope")
+        raise HostNotEligible("The funded launch price is invalid", reason=str(exc)) from exc
+    if quote.get("num_gpus") != num_gpus or quote.get("whole_machine") is not host_exclusive:
+        raise JobNotSchedulable("The allocation differs from the funded launch")
     if not conn.execute(
         """SELECT 1 FROM wallet_holds WHERE job_id=%s AND customer_id=%s
              AND status='held' AND expires_at>EXTRACT(EPOCH FROM clock_timestamp())
              AND amount_micros>=%s""",
         (job_id, owner, required),
     ).fetchone():
-        raise JobNotSchedulable("The service-tier funding hold is expired or unavailable")
+        raise JobNotSchedulable("The launch's funding hold is expired or unavailable")
     if capabilities.get("gpu_uuid_binding") is not True:
         raise HostNotEligible("Worker GPU allocation enforcement is not qualified")
     if host_exclusive and capabilities.get("dedicated_host") is not True:
         raise HostNotEligible("Physical-host exclusivity is not qualified")
-    if exclusive_gpu and not host_exclusive and capabilities.get("gpu_exclusivity") is not True:
-        raise HostNotEligible("GPU exclusivity is not qualified")
 
 
 def _device_matches_quote(row: Any, quote: dict[str, Any]) -> bool:
@@ -382,21 +379,20 @@ def reserve_and_bind(
             raise HostNotEligible(
                 reason.message, filter_reason=reason.code, filter_details=reason.details
             )
-    tier_quote = spec.get("service_tier_quote") or None
+    rate_quote = spec.get("service_tier_quote") or None
     host_exclusive = bool(spec.get("host_exclusive"))
-    if tier_quote:
+    if rate_quote:
         _require_paid_scope(
             conn,
             job_id=job_id,
             owner=_one(job, "owner_id", 10) or spec.get("owner"),
-            quote=tier_quote,
+            quote=rate_quote,
             num_gpus=num_gpus,
             host_exclusive=host_exclusive,
-            exclusive_gpu=bool(spec.get("exclusive_gpu")),
             capabilities=locked_host.get("capabilities") or {},
             job_spec=spec,
         )
-    # A Dedicated attempt owns the physical host; nothing else may join it.
+    # A whole-machine attempt owns the physical host; nothing else may join it.
     occupied = conn.execute(
         "SELECT host_exclusive FROM job_attempts WHERE host_id=%s AND ended_at IS NULL AND job_id<>%s",
         (host_id, job_id),
@@ -405,7 +401,8 @@ def reserve_and_bind(
         raise CapacityConflict("Physical host is reserved exclusively", host_id=host_id)
     if host_exclusive and occupied:
         raise CapacityConflict(
-            "Dedicated cannot share a physical host that is already occupied", host_id=host_id
+            "A whole-machine rental cannot share a machine that is already occupied",
+            host_id=host_id,
         )
     inventory_generation = int(_one(host, "inventory_generation", 2))
     if (
@@ -498,7 +495,7 @@ def reserve_and_bind(
 
     if host_exclusive and num_gpus != len(physical):
         raise CapacityConflict(
-            "Dedicated must reserve every GPU on the physical host",
+            "A whole-machine rental must reserve every GPU on the machine",
             requested=num_gpus,
             total=len(physical),
         )
@@ -552,7 +549,7 @@ def reserve_and_bind(
         ):
             continue
         # Re-read under the device lock, so a GPU the host started using after
-        # the snapshot is still refused. Dedicated needs every GPU free, so
+        # the snapshot is still refused. A whole machine needs every GPU free, so
         # outside use on any one of them refuses it too.
         # Only a positive compute process count blocks a device.
         if device_outside_use(_one(row, "outside_processes", 7)) is not None:
@@ -577,7 +574,7 @@ def reserve_and_bind(
             continue
         if requested_vram_mb and int(_one(row, "allocatable_vram_mb", 4)) < requested_vram_mb:
             continue
-        if tier_quote and not _device_matches_quote(row, tier_quote):
+        if rate_quote and not _device_matches_quote(row, rate_quote):
             continue
         free.append((device_id, str(_one(row, "gpu_uuid", 1))))
     if len(free) < num_gpus:

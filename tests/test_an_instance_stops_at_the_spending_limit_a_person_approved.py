@@ -494,8 +494,7 @@ def test_the_scheduler_counts_a_hold_under_an_hour_as_funding_a_capped_job(scrat
             owner=owner or spec.get("owner"),
             quote=quote,
             num_gpus=int(quote["num_gpus"]),
-            host_exclusive=bool(quote.get("host_exclusive")),
-            exclusive_gpu=False,
+            host_exclusive=quote["whole_machine"],
             capabilities={"gpu_uuid_binding": True, "dedicated_host": True},
             job_spec=spec,
         )
@@ -507,8 +506,7 @@ def test_the_scheduler_counts_a_hold_under_an_hour_as_funding_a_capped_job(scrat
                 owner=owner or spec.get("owner"),
                 quote=quote,
                 num_gpus=int(quote["num_gpus"]),
-                host_exclusive=bool(quote.get("host_exclusive")),
-                exclusive_gpu=False,
+                host_exclusive=quote["whole_machine"],
                 capabilities={"gpu_uuid_binding": True, "dedicated_host": True},
                 job_spec={},
             )

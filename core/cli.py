@@ -19,7 +19,6 @@ except ImportError:
     RICH_AVAILABLE = False
     console = None
 
-from service_tier_pricing import SERVICE_TIERS
 from scheduler import (
     register_host,
     remove_host,
@@ -34,7 +33,6 @@ from scheduler import (
     get_public_key,
     failover_and_reassign,
     requeue_job,
-    list_tiers,
     build_and_push,
     list_builds,
     generate_dockerfile,
@@ -59,7 +57,6 @@ def cmd_run(args):
         args.model,
         args.vram,
         args.priority,
-        tier=args.tier,
         num_gpus=getattr(args, "gpus", 1),
         gpu_model=getattr(args, "gpu", None),
         nfs_server=getattr(args, "nfs_server", None),
@@ -69,7 +66,7 @@ def cmd_run(args):
     gpus_str = f" | {job.get('num_gpus', 1)} GPUs" if job.get("num_gpus", 1) > 1 else ""
     gpu_str = f" | gpu={job.get('gpu_model')}" if job.get("gpu_model") else ""
     print(
-        f"Job submitted: {job['job_id']} | {job['name']} | {job['vram_needed_gb']}GB{gpus_str}{gpu_str} | tier={job['tier']} (priority {job['priority']})"
+        f"Job submitted: {job['job_id']} | {job['name']} | {job['vram_needed_gb']}GB{gpus_str}{gpu_str} | priority {job['priority']}"
     )
 
     print("  Job queued for the native scheduler.")
@@ -87,7 +84,6 @@ def cmd_jobs(args):
         table.add_column("Job ID")
         table.add_column("Name")
         table.add_column("VRAM", justify="right")
-        table.add_column("Tier")
         table.add_column("Host")
         for j in jobs:
             status = j["status"]
@@ -102,16 +98,14 @@ def cmd_jobs(args):
                 j["job_id"],
                 j["name"],
                 f"{j['vram_needed_gb']}GB",
-                j.get("tier", "free"),
                 j.get("host_id") or "—",
             )
         console.print(table)
     else:
         for j in jobs:
             host = j.get("host_id") or "—"
-            tier = j.get("tier", "free")
             print(
-                f"  [{j['status']:>9}] {j['job_id']} | {j['name']} | {j['vram_needed_gb']}GB | {tier} | host: {host}"
+                f"  [{j['status']:>9}] {j['job_id']} | {j['name']} | {j['vram_needed_gb']}GB | host: {host}"
             )
 
 
@@ -441,26 +435,6 @@ def cmd_builds(args):
     for b in builds:
         df = "Dockerfile" if b["has_dockerfile"] else "no Dockerfile"
         print(f"  {b['model']} | {b['path']} | {df}")
-
-
-def cmd_tiers(args):
-    """List available priority tiers."""
-    tiers = list_tiers()
-    if console is not None:
-        table = Table(title="Priority Tiers")
-        table.add_column("Tier", style="bold")
-        table.add_column("Priority", justify="right")
-        table.add_column("Multiplier", justify="right")
-        table.add_column("Label")
-        for name, info in tiers.items():
-            table.add_row(name, str(info["priority"]), f"{info['multiplier']}x", info["label"])
-        console.print(table)
-    else:
-        print("Priority tiers:")
-        for name, info in tiers.items():
-            print(
-                f"  {name:>10} | priority {info['priority']} | {info['multiplier']}x billing | {info['label']}"
-            )
 
 
 def cmd_serve(args):
@@ -1156,12 +1130,6 @@ def main():
     p_run.add_argument("--model", required=True, help="Model name")
     p_run.add_argument("--vram", type=float, default=0, help="VRAM needed (GB)")
     p_run.add_argument("--priority", type=int, default=0, help="Job priority")
-    p_run.add_argument(
-        "--tier",
-        choices=list(SERVICE_TIERS),
-        default=None,
-        help="Purchased service tier (Standard, Premium or Dedicated)",
-    )
     p_run.add_argument("--gpus", type=int, default=1, help="Number of GPUs needed (default 1)")
     p_run.add_argument("--gpu", default=None, help="Required GPU model, e.g. RTX 3060")
     p_run.add_argument("--nfs-server", default=None, help="NFS server for shared storage")
@@ -1372,10 +1340,6 @@ def main():
     # xcelsior builds
     p_builds = sub.add_parser("builds", help="List local builds")
     p_builds.set_defaults(func=cmd_builds)
-
-    # xcelsior tiers
-    p_tiers = sub.add_parser("tiers", help="List priority tiers and billing multipliers")
-    p_tiers.set_defaults(func=cmd_tiers)
 
     # xcelsior serve
     p_serve = sub.add_parser("serve", help="Start the API server")

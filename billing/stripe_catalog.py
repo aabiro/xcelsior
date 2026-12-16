@@ -28,20 +28,6 @@ _MANIFEST_PATH = _ROOT / "stripe_catalog.json"
 #: (run_db_migrations.py) does not read it.
 CATALOG_PATH_ENV = "XCELSIOR_STRIPE_CATALOG"
 
-_TIER_LABELS = {
-    "standard": "Standard",
-    "premium": "Premium",
-    "dedicated": "Dedicated",
-}
-
-_MODE_LABELS = {
-    "on_demand": "On-Demand",
-    "spot": "Spot",
-    "reserved_1mo": "Reserved 1 Month",
-    "reserved_3mo": "Reserved 3 Months",
-    "reserved_1yr": "Reserved 1 Year",
-}
-
 _PLATFORM_SKUS = {
     "serverless": "xcelsior-serverless-inference",
     "storage": "xcelsior-persistent-storage",
@@ -132,10 +118,6 @@ def resolve_platform_product_id(line_type: str, manifest: dict | None = None) ->
     if line_type == "wallet_deposit" and wp.get("sku") == "xcelsior-compute-credits":
         return wp.get("product_id")
     return None
-
-
-def format_line_name(gpu_model: str, tier: str, mode: str) -> str:
-    return f"{gpu_model} — {_TIER_LABELS.get(tier, tier)} · {_MODE_LABELS.get(mode, mode)}"
 
 
 def enrich_invoice_lines_with_catalog(

@@ -98,7 +98,7 @@ def _assert_resolved_to_a_priced_gpu(call: dict, value) -> None:
     """
     from db import pg_connection
 
-    model, price_id = call.get("gpu_model"), call.get("service_tier_price_id")
+    model, price_id = call.get("gpu_model"), call.get("price_id")
     assert model and model.strip().lower() != "any", (
         f"gpu_model={value!r} became {model!r}; an exact-match filter on that "
         "name selects nothing"

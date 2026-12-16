@@ -1852,7 +1852,7 @@ def api_list_hosts(request: Request, active_only: bool = True):
     """List hosts the caller may see."""
     user = _require_auth(request)
     _require_scope(user, "hosts:read")
-    from service_tier_pricing import listed_rate_lookup
+    from rate_quote import listed_rate_lookup
 
     hosts = visible_hosts(user, list_hosts(active_only=active_only))
     rate = listed_rate_lookup()  # one catalog read per GPU variant, not per host

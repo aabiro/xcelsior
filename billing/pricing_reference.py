@@ -1,14 +1,14 @@
 """GPU rates read from the imported Stripe compute catalog.
 
 Every amount here is a Stripe Price that
-``api/scripts/sync_stripe_service_tiers.py::import_catalog`` wrote into
+``api/scripts/import_compute_catalog.py::import_catalog`` wrote into
 ``gpu_pricing`` from ``billing/stripe_catalog.json`` (deploy runs it through
 ``run_db_migrations.py --import-compute-catalog``; the test session imports the
 same snapshot). Nothing in this module derives a price from a multiplier or a
 static table: a GPU, variant or mode without an imported Price has no rate.
 
 Free-text names resolve to one variant the same way a launch quote does
-(``service_tier_pricing.tier_catalog``): the requested VRAM and form factor when
+(``rate_quote.gpu_rate``): the requested VRAM and form factor when
 given, otherwise the smallest VRAM, then the standard-frequency pairing, then
 form factor.
 """
@@ -23,7 +23,7 @@ from money import CURRENCY, micros_to_cad
 
 log = logging.getLogger("xcelsior.pricing_reference")
 
-PRICING_MODES = ("on_demand", "spot", "reserved_1mo", "reserved_3mo", "reserved_1yr")
+PRICING_MODES = ("on_demand", "spot")
 
 _VRAM_RE = re.compile(r"\b(\d{1,3})\s*GB\b", re.IGNORECASE)
 _FORM_FACTOR_RE = re.compile(r"\b(SXM\d?|PCIe|OAM)\b", re.IGNORECASE)
@@ -31,20 +31,7 @@ _FORM_FACTOR_RE = re.compile(r"\b(SXM\d?|PCIe|OAM)\b", re.IGNORECASE)
 _MODE_FIELDS = {
     "on_demand": "base_rate_cad",
     "spot": "spot_cad",
-    "reserved_1mo": "reserved_1mo_cad",
-    "reserved_3mo": "reserved_3mo_cad",
-    "reserved_1yr": "reserved_1yr_cad",
 }
-
-_COMMITMENT_TO_MODE = {
-    "1_month": "reserved_1mo",
-    "3_month": "reserved_3mo",
-    "1_year": "reserved_1yr",
-}
-
-
-def commitment_pricing_mode(commitment_type: str) -> str | None:
-    return _COMMITMENT_TO_MODE.get(commitment_type)
 
 
 def parse_gpu_name(raw: str) -> tuple[str, int | None, str | None]:
@@ -72,16 +59,16 @@ def _variant_price(
     gpu_model: str,
     pricing_mode: str,
     *,
-    tier: str,
     vram_gb: int | None,
     form_factor: str | None,
 ) -> dict[str, Any] | None:
-    """The imported Price row for one model/mode/tier, on the quoted variant."""
+    """The imported Price row for one model and mode, on the quoted variant."""
     from db import pg_connection
     from psycopg.rows import dict_row
+    from rate_quote import RATE_TIER
 
     with pg_connection() as conn, conn.cursor(row_factory=dict_row) as cur:
-        # Same variant order as service_tier_pricing.tier_catalog.
+        # Same variant order as rate_quote.gpu_rate.
         return cur.execute(
             """SELECT gpu_model, vram_gb, form_factor, high_frequency,
                       base_rate_micros, stripe_price_id
@@ -92,7 +79,7 @@ def _variant_price(
                   AND (%s::text IS NULL OR form_factor=%s)
                 ORDER BY vram_gb, high_frequency, form_factor
                 LIMIT 1""",
-            (gpu_model, tier, pricing_mode, vram_gb, vram_gb, form_factor, form_factor),
+            (gpu_model, RATE_TIER, pricing_mode, vram_gb, vram_gb, form_factor, form_factor),
         ).fetchone()
 
 
@@ -100,7 +87,6 @@ def get_rate(
     gpu_model: str,
     pricing_mode: str = "on_demand",
     *,
-    tier: str = "standard",
     vram_gb: int | None = None,
 ) -> float:
     """Imported Stripe rate per GPU-hour in CAD, or 0.0 when the catalog has none."""
@@ -111,7 +97,6 @@ def get_rate(
         row = _variant_price(
             model,
             pricing_mode,
-            tier=tier,
             vram_gb=vram_gb if vram_gb is not None else parsed_vram,
             form_factor=form_factor,
         )
@@ -126,28 +111,23 @@ def quote_gpu(
     pricing_mode: str = "on_demand",
     *,
     num_gpus: int = 1,
-    tier: str = "standard",
 ) -> dict[str, Any]:
-    """The launch quote (``service_tier_pricing.quote_tier``) for a free-text GPU name.
+    """The launch quote (``rate_quote.quote_rate``) for a free-text GPU name.
 
-    Raises ``TierPricingUnavailable`` when no Stripe Price covers the GPU,
-    the requested VRAM or form factor, or the mode.
+    Raises ``RateUnavailable`` when no Stripe Price covers the GPU, the
+    requested VRAM or form factor, or the mode.
     """
-    from service_tier_pricing import TierPricingUnavailable, quote_tier
+    from rate_quote import RateUnavailable, quote_rate
 
     model, vram_gb, form_factor = parse_gpu_name(gpu_name)
     price_id = None
     if form_factor:
-        # quote_tier selects a variant by VRAM; pin the form factor by its Price.
-        row = _variant_price(
-            model, pricing_mode, tier="standard", vram_gb=vram_gb, form_factor=form_factor
-        )
+        # quote_rate selects a variant by VRAM; pin the form factor by its Price.
+        row = _variant_price(model, pricing_mode, vram_gb=vram_gb, form_factor=form_factor)
         if row is None:
-            raise TierPricingUnavailable("Stripe compute pricing is unavailable for this GPU")
+            raise RateUnavailable("Stripe compute pricing is unavailable for this GPU")
         price_id = row["stripe_price_id"]
-    return quote_tier(
-        model, pricing_mode, tier=tier, num_gpus=num_gpus, vram_gb=vram_gb, price_id=price_id
-    )
+    return quote_rate(model, pricing_mode, num_gpus=num_gpus, vram_gb=vram_gb, price_id=price_id)
 
 
 def estimate_job_cost(
@@ -157,14 +137,14 @@ def estimate_job_cost(
     pricing_mode: str = "on_demand",
     num_gpus: int = 1,
 ) -> dict[str, Any]:
-    """What ``duration_hours`` of a GPU costs at its Standard Stripe Price.
+    """What ``duration_hours`` of a GPU costs at its published Stripe Price.
 
     The rate is the quote a launch is charged (``quote_gpu``) and the total uses
     the metering rounding (``usage_charge_micros``), so an estimate and the
-    eventual usage charge agree. Raises ``TierPricingUnavailable`` for a GPU
-    or mode without a Price; there is no stand-in rate.
+    eventual usage charge agree. Raises ``RateUnavailable`` for a GPU or mode
+    without a Price; there is no stand-in rate.
     """
-    from service_tier_pricing import usage_charge_micros
+    from rate_quote import usage_charge_micros
 
     quote = quote_gpu(gpu_model, pricing_mode, num_gpus=num_gpus)
     cost_micros = usage_charge_micros(quote["total_rate_micros"], float(duration_hours) * 3600)
@@ -191,38 +171,40 @@ def _cad(micros: int | None) -> float | None:
 def build_gpu_pricing_reference() -> dict[str, dict[str, Any]]:
     """Per-GPU Stripe rates for each model's default variant, cheapest first.
 
-    Standard-tier rates for every pricing mode, plus the Premium and Dedicated
-    on-demand Prices. Empty when the catalog is not imported or unreadable.
+    The published rate of every pricing mode. Empty when the catalog is not
+    imported or unreadable.
     """
     from db import pg_connection
     from psycopg.rows import dict_row
+    from rate_quote import RATE_TIER
 
     try:
         with pg_connection() as conn, conn.cursor(row_factory=dict_row) as cur:
-            # Variant order matches service_tier_pricing.tier_catalog.
-            rows = cur.execute("""SELECT gpu_model, vram_gb, form_factor, high_frequency,
-                          tier, pricing_mode, base_rate_micros
+            # Variant order matches rate_quote.gpu_rate.
+            rows = cur.execute(
+                """SELECT gpu_model, vram_gb, form_factor, high_frequency,
+                          pricing_mode, base_rate_micros
                      FROM gpu_pricing
-                    WHERE active AND stripe_price_id IS NOT NULL
-                    ORDER BY gpu_model, vram_gb, high_frequency, form_factor""").fetchall()
+                    WHERE active AND stripe_price_id IS NOT NULL AND tier=%s
+                    ORDER BY gpu_model, vram_gb, high_frequency, form_factor""",
+                (RATE_TIER,),
+            ).fetchall()
     except Exception as exc:
         log.warning("gpu_pricing reference query failed: %s", exc)
         return {}
 
     variants: dict[str, tuple] = {}
-    micros: dict[str, dict[tuple[str, str], int]] = {}
+    micros: dict[str, dict[str, int]] = {}
     for row in rows:
         model = str(row["gpu_model"])
         variant = (row["vram_gb"], row["form_factor"], row["high_frequency"])
         if variants.setdefault(model, variant) != variant:
             continue
-        micros.setdefault(model, {})[(row["tier"], row["pricing_mode"])] = int(
-            row["base_rate_micros"]
-        )
+        micros.setdefault(model, {})[row["pricing_mode"]] = int(row["base_rate_micros"])
 
     pricing: dict[str, dict[str, Any]] = {}
     for model, rates in micros.items():
-        if ("standard", "on_demand") not in rates:
+        if "on_demand" not in rates:
             continue
         vram_gb, form_factor, high_frequency = variants[model]
         entry: dict[str, Any] = {
@@ -231,9 +213,7 @@ def build_gpu_pricing_reference() -> dict[str, dict[str, Any]]:
             "high_frequency": high_frequency,
         }
         for mode, field in _MODE_FIELDS.items():
-            entry[field] = _cad(rates.get(("standard", mode)))
-        entry["premium_rate_cad"] = _cad(rates.get(("premium", "on_demand")))
-        entry["dedicated_rate_cad"] = _cad(rates.get(("dedicated", "on_demand")))
+            entry[field] = _cad(rates.get(mode))
         pricing[model] = entry
     return dict(sorted(pricing.items(), key=lambda kv: (kv[1]["base_rate_cad"], kv[0])))
 
@@ -249,20 +229,6 @@ def build_reference_list(pricing: dict[str, dict[str, Any]] | None = None) -> li
                 "vram_gb": rates.get("vram_gb"),
                 "on_demand_cad": rates.get("base_rate_cad"),
                 "spot_cad": rates.get("spot_cad"),
-                "reserved_1mo_cad": rates.get("reserved_1mo_cad"),
-                "reserved_3mo_cad": rates.get("reserved_3mo_cad"),
-                "reserved_1yr_cad": rates.get("reserved_1yr_cad"),
             }
         )
     return out
-
-
-def get_on_demand_rate(gpu_model: str, *, tier: str = "standard") -> float:
-    """On-demand Stripe rate for reserve/commitment flows (0.0 when unpriced)."""
-    return get_rate(gpu_model, "on_demand", tier=tier)
-
-
-def get_reserved_rate(gpu_model: str, commitment_type: str, *, tier: str = "standard") -> float:
-    """Reserved Stripe rate for a commitment term (0.0 when unpriced)."""
-    mode = commitment_pricing_mode(commitment_type)
-    return get_rate(gpu_model, mode, tier=tier) if mode else 0.0

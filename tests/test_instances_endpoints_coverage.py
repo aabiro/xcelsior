@@ -65,13 +65,13 @@ def test_image_templates():
     assert len(r.json()["templates"]) >= 1
 
 
-def test_exclusive_gpu_launch_is_preserved_for_worker(instance_ctx):
+def test_a_whole_machine_launch_reaches_the_worker_as_host_exclusive(instance_ctx):
     response = client.post(
         "/instance",
         json={
-            "name": "exclusive-contract",
+            "name": "whole-machine-contract",
             "vram_needed_gb": 1,
-            "exclusive_gpu": True,
+            "whole_machine": True,
             "gpu_model": "RTX 4090",
         },
         headers=instance_ctx["headers"],
@@ -80,8 +80,9 @@ def test_exclusive_gpu_launch_is_preserved_for_worker(instance_ctx):
     job = response.json()["instance"]
     from scheduler import get_job
 
-    assert job["exclusive_gpu"] is True
-    assert get_job(job["job_id"])["exclusive_gpu"] is True
+    assert job["host_exclusive"] is True
+    assert "exclusive_gpu" not in job
+    assert get_job(job["job_id"])["host_exclusive"] is True
 
 
 def test_instance_log_stream(instance_ctx, monkeypatch):

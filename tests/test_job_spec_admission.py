@@ -60,7 +60,7 @@ def test_snapshot_keeps_storage_runtime_and_serverless_constraints_without_alias
     job = {
         "name": "native",
         "owner": "tenant",
-        "exclusive_gpu": True,
+        "host_exclusive": True,
         "required_runtime": "nvidia",
         "environment": {"MODEL": "model"},
         "volume_ids": ["volume"],
@@ -153,8 +153,8 @@ def test_submission_replay_does_not_recompute_changed_server_policy(native, monk
     [
         {"owner": "another-owner"},
         {"preferred_host_id": "other-host"},
-        {"exclusive_gpu": True},
-        {"tier": "premium"},
+        {"whole_machine": True},
+        {"price_id": "price_another_rate"},
         {"placement_preference": {"require_verified": True}},
     ],
 )
@@ -396,7 +396,6 @@ def test_native_worker_gets_admitted_context_and_real_fenced_callback_credential
         agent,
         owner=agent.owner,
         egress="restricted",
-        exclusive_gpu=True,
         encrypted_workspace=True,
         environment={"MODEL": "pinned"},
         volume_mounts={"volume": "/models"},

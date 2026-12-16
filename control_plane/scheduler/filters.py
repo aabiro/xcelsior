@@ -301,13 +301,14 @@ def gpu_count(job: dict, host: dict, ctx: FilterContext) -> FilterReason | None:
 
 
 def paid_isolation(job: dict, host: dict, ctx: FilterContext) -> FilterReason | None:
-    """A purchased tier runs only where the worker qualified that isolation.
+    """A priced launch runs only where the worker enforces its GPU allocation.
 
-    Dedicated is the whole physical host: every GPU, none already in use.
+    A whole-machine rental takes every GPU on one physical host, none already
+    in use, and only where the worker qualified physical-host isolation.
     Reservation repeats these checks under the host lock.
     """
     caps = host.get("capabilities") or {}
-    paid = job.get("service_tier_quote") or job.get("service_tier_price_id")
+    paid = job.get("service_tier_quote") or job.get("price_id")
     if paid and caps.get("gpu_uuid_binding") is not True:
         return FilterReason(
             "gpu_binding_unqualified", "Worker must enforce the allocated GPU UUIDs", {}
@@ -328,13 +329,9 @@ def paid_isolation(job: dict, host: dict, ctx: FilterContext) -> FilterReason | 
         if needed != total or free != total:
             return FilterReason(
                 "whole_host_unavailable",
-                "Dedicated requires every GPU on an unoccupied physical host",
+                "A whole-machine rental needs every GPU on an unoccupied machine",
                 {"requested": needed, "total": total, "free": free},
             )
-    elif job.get("exclusive_gpu") and caps.get("gpu_exclusivity") is not True:
-        return FilterReason(
-            "gpu_exclusivity_unqualified", "Host has not qualified GPU-only isolation", {}
-        )
     return None
 
 

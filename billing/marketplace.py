@@ -33,24 +33,12 @@ LIVE_OFFER_HOST_SQL = (
     " WHERE status = 'active' AND admission_state = 'admitted')"
 )
 
-# Reserved instance discount schedule (Phase 2.3).
-#
-# Derived from `reserved_pricing.py` rather than restated here. This dict and
-# `routes/billing.RESERVED_PRICING_TIERS` were maintained separately and had
-# diverged: they agreed at one and three months, then this one offered 6 months
-# at 40% while billing offered a year at 45%, so the quote depended on which
-# endpoint a customer reached.
 from control_plane.contracts import require_whole_gpu_count
 from money import CURRENCY, micros_to_cad
-from reserved_pricing import RESERVED_TIERS as _RESERVED_TIERS
-
-RESERVED_DISCOUNTS = {
-    months: tier["discount_pct"] / 100.0 for months, tier in _RESERVED_TIERS.items()
-}
 
 
 class MarketplaceEngine:
-    """GPU marketplace with offers, allocations, spot pricing, and reservations."""
+    """GPU marketplace with offers, allocations and spot pricing."""
 
     @contextmanager
     def _conn(self):
@@ -472,180 +460,11 @@ class MarketplaceEngine:
 
         return get_current_spot_prices_list()
 
-    # ── Reserved Instances ────────────────────────────────────────────
-
-    def create_reservation(
-        self,
-        customer_id: str,
-        gpu_model: str,
-        gpu_count: int,
-        period_months: int,
-    ) -> dict:
-        """Create a reserved instance commitment.
-
-        Locks in a discount for a term commitment. The schedule lives in
-        `reserved_pricing.RESERVED_TIERS` — this docstring used to state a
-        fourth set of numbers (10/20/30/40) that disagreed with the dict
-        directly above it, which is why the rates are no longer written here.
-        """
-        require_whole_gpu_count(gpu_count)
-        discount_pct = RESERVED_DISCOUNTS.get(period_months)
-        if discount_pct is None:
-            raise ValueError(
-                f"Invalid period: {period_months}. Options: {list(RESERVED_DISCOUNTS.keys())}"
-            )
-
-        # Find the current on-demand rate for this GPU
-        with self._conn() as conn:
-            offer = conn.execute(
-                cast(
-                    Any,
-                    f"""SELECT MIN(ask_cents_per_hour) as min_price
-                   FROM gpu_offers
-                   WHERE gpu_model ILIKE %s AND available = true AND {LIVE_OFFER_HOST_SQL}""",
-                ),
-                (f"%{gpu_model}%",),
-            ).fetchone()
-
-        base_cents = int(offer["min_price"]) if offer and offer["min_price"] else 20
-        discounted_cents = int(base_cents * (1 - discount_pct))
-        monthly_rate_cad = round(
-            (discounted_cents / 100) * 24 * 30.44 * gpu_count, 2
-        )  # ~hours/month
-
-        now = time.time()
-        starts_at = now
-        ends_at = now + (period_months * 30.44 * 86400)
-        reservation_id = f"res-{uuid.uuid4().hex[:12]}"
-
-        with self._conn() as conn:
-            conn.execute(
-                """INSERT INTO reservations
-                   (reservation_id, customer_id, gpu_model, gpu_count,
-                    period_months, discount_pct, monthly_rate_micros,
-                    starts_at, ends_at, status, created_at)
-                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'active', %s)""",
-                (
-                    reservation_id,
-                    customer_id,
-                    gpu_model,
-                    gpu_count,
-                    period_months,
-                    discount_pct,
-                    # Stored as integer micros; CAD is the boundary unit only.
-                    round(monthly_rate_cad * 1_000_000),
-                    starts_at,
-                    ends_at,
-                    now,
-                ),
-            )
-
-        log.info(
-            "RESERVATION %s: %s x%d for %d months @ $%.2f/month (%d%% off)",
-            reservation_id,
-            gpu_model,
-            gpu_count,
-            period_months,
-            monthly_rate_cad,
-            int(discount_pct * 100),
-        )
-        return {
-            "reservation_id": reservation_id,
-            "gpu_model": gpu_model,
-            "gpu_count": gpu_count,
-            "period_months": period_months,
-            "discount_pct": discount_pct,
-            "monthly_rate_cad": monthly_rate_cad,
-            "starts_at": starts_at,
-            "ends_at": ends_at,
-        }
-
-    def get_customer_reservations(self, customer_id: str) -> list[dict]:
-        with self._conn() as conn:
-            rows = conn.execute(
-                "SELECT * FROM reservations WHERE customer_id = %s ORDER BY created_at DESC",
-                (customer_id,),
-            ).fetchall()
-            return [dict(r) for r in rows]
-
-    def cancel_reservation(self, reservation_id: str, customer_id: str) -> dict:
-        """Cancel a reservation early and compute termination fee.
-
-        Per Phase 2.3: Early termination fee = remaining_months * monthly_rate * 0.5
-        """
-        with self._conn() as conn:
-            res = conn.execute(
-                "SELECT * FROM reservations WHERE reservation_id = %s AND customer_id = %s",
-                (reservation_id, customer_id),
-            ).fetchone()
-
-        if not res:
-            return {"error": "Reservation not found"}
-        res = dict(res)
-
-        if res["status"] != "active":
-            return {"error": f"Cannot cancel reservation with status '{res['status']}'"}
-
-        now = time.time()
-        ends_at = float(res["ends_at"])
-        remaining_sec = max(0, ends_at - now)
-        remaining_months = remaining_sec / (30 * 24 * 3600)
-        # `monthly_rate_cad` is not a column — 097 left only `monthly_rate_micros`,
-        # and this row comes straight from `SELECT *` with no projection step, so
-        # the old key raised KeyError before any of the rest of this ran.
-        monthly_rate = micros_to_cad(res["monthly_rate_micros"] or 0)
-
-        # Early termination fee: remaining_months * monthly_rate * 50%
-        termination_fee = round(remaining_months * monthly_rate * 0.5, 2)
-
-        with self._conn() as conn:
-            conn.execute(
-                """UPDATE reservations
-                   SET status = 'cancelled'
-                   WHERE reservation_id = %s""",
-                (reservation_id,),
-            )
-
-        log.info(
-            "RESERVATION %s cancelled: fee=$%.2f (%.1f months remaining @ $%.2f/mo)",
-            reservation_id,
-            termination_fee,
-            remaining_months,
-            monthly_rate,
-        )
-
-        return {
-            "reservation_id": reservation_id,
-            "status": "cancelled",
-            "remaining_months": round(remaining_months, 1),
-            "monthly_rate_cad": monthly_rate,
-            "early_termination_fee_cad": termination_fee,
-        }
-
-    def expire_reservations(self) -> int:
-        """Expire reservations past their end date. Called periodically."""
-        now = time.time()
-        with self._conn() as conn:
-            result = conn.execute(
-                "UPDATE reservations SET status = 'expired' WHERE status = 'active' AND ends_at < %s",
-                (now,),
-            )
-            return result.rowcount
-
     def get_effective_rate(self, customer_id: str, gpu_model: str) -> tuple[int, str]:
-        """Get the best rate for a customer, considering reservations.
+        """Get the best rate for a customer.
 
         Returns (price_cents_per_hour, pricing_type).
         """
-        # Check for active reservation
-        with self._conn() as conn:
-            res = conn.execute(
-                """SELECT discount_pct FROM reservations
-                   WHERE customer_id = %s AND gpu_model ILIKE %s AND status = 'active'
-                   ORDER BY discount_pct DESC LIMIT 1""",
-                (customer_id, f"%{gpu_model}%"),
-            ).fetchone()
-
         # Get base price
         with self._conn() as conn:
             offer = conn.execute(
@@ -659,10 +478,6 @@ class MarketplaceEngine:
             ).fetchone()
 
         base_cents = int(offer["min_price"]) if offer and offer["min_price"] else 20
-
-        if res:
-            discounted = int(base_cents * (1 - res["discount_pct"]))
-            return (discounted, "reserved")
 
         # Check spot price
         spot_prices = self.get_current_spot_prices()
@@ -698,10 +513,6 @@ class MarketplaceEngine:
                    FROM gpu_allocations WHERE released_at = 0""",
             ).fetchone()
 
-            reservations = conn.execute(
-                "SELECT COUNT(*) as active FROM reservations WHERE status = 'active'",
-            ).fetchone()
-
         return {
             "total_offers": offers["total_offers"] or 0,
             "available_offers": offers["available_offers"] or 0,
@@ -713,7 +524,6 @@ class MarketplaceEngine:
             "avg_cad_per_hour": round((offers["avg_cents"] or 0) / 100, 2),
             "active_allocations": active_allocs["active"] or 0,
             "gpus_in_use": int(active_allocs["gpus_allocated"] or 0),
-            "active_reservations": reservations["active"] or 0,
             "currency": CURRENCY,
         }
 

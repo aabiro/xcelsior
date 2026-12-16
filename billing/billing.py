@@ -125,9 +125,9 @@ GST_SMALL_SUPPLIER_THRESHOLD_CAD = 30_000.00
 
 
 def resolve_job_pricing_mode(job: dict) -> str:
-    """Normalized pricing mode for billing (on_demand | spot | reserved)."""
+    """Normalized pricing mode for billing (on_demand | spot)."""
     mode = str(job.get("pricing_mode") or "").strip().lower()
-    if mode in ("on_demand", "spot", "reserved"):
+    if mode in ("on_demand", "spot"):
         return mode
     if job.get("preemptible") or job.get("spot") or job.get("tier") == "spot":
         return "spot"
@@ -142,9 +142,9 @@ def resolve_compute_rate_cad(job: dict, host: dict | None = None) -> tuple[float
     """
     pricing_mode = resolve_job_pricing_mode(job)
     if job.get("service_tier_quote"):
-        from service_tier_pricing import validate_tier_snapshot
+        from rate_quote import validate_quote
 
-        return micros_to_cad(validate_tier_snapshot(job["service_tier_quote"])), pricing_mode
+        return micros_to_cad(validate_quote(job["service_tier_quote"])), pricing_mode
     num_gpus = max(1, int(job.get("num_gpus", 1) or 1))
 
     if pricing_mode == "spot":
@@ -402,12 +402,12 @@ def settle_attempt_meter(conn, attempt_id: str, meter_id: str) -> UsageMeter | N
             row.get("attempt_suspend_windows"),
         )
         gpu_count = int((row.get("pricing_snapshot") or {}).get("num_gpus") or 1)
-        from service_tier_pricing import validate_tier_snapshot, usage_charge_micros
+        from rate_quote import validate_quote, usage_charge_micros
 
         # One rounding for every run: the hourly rate in micros times the
         # billable seconds, rounded once to the micro, as the slices charge.
         hourly_micros = (
-            validate_tier_snapshot(row["pricing_snapshot"])
+            validate_quote(row["pricing_snapshot"])
             if row.get("pricing_snapshot")
             else cad_to_micros(rate * (1 - discount))
         )
@@ -448,11 +448,7 @@ class InvoiceLineItem:
     pricing_mode: str = ""
     gpu_model: str = ""
     stripe_product_id: str = ""
-    service_tier: str = ""
     stripe_price_id: str = ""
-    gpu_exclusive_price_id: str = ""
-    queue_bid_price_id: str = ""
-    queue_bid_units: int = 0
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -611,10 +607,10 @@ class BillingEngine:
         # captured rate. Host location never changes the compute amount.
         spot_discount = 0.0
 
-        from service_tier_pricing import validate_tier_snapshot, usage_charge_micros
+        from rate_quote import validate_quote, usage_charge_micros
 
         hourly_micros = (
-            validate_tier_snapshot(job["service_tier_quote"])
+            validate_quote(job["service_tier_quote"])
             if job.get("service_tier_quote")
             else cad_to_micros(base_rate)
         )
@@ -736,7 +732,7 @@ class BillingEngine:
 
         Wallet debits happen continuously; this invoice is what customers see
         on request or on monthly summaries. Line items are grouped (not per-job
-        pickers): GPU by model × tier × mode, serverless by GPU tier, storage
+        pickers): GPU by model × trust tier × mode, serverless by GPU, storage
         by volume. A charge belongs to the half-open period containing its
         completion time, including usage that started in an earlier month.
         Read endpoints use persist=False to preview without issuing records.
@@ -766,9 +762,6 @@ class BillingEngine:
             labels = {
                 "on_demand": "On-Demand",
                 "spot": "Spot",
-                "reserved_1mo": "Reserved 1 Month",
-                "reserved_3mo": "Reserved 3 Months",
-                "reserved_1yr": "Reserved 1 Year",
             }
             return labels.get(mode, mode.replace("_", " ").title())
 
@@ -779,11 +772,7 @@ class BillingEngine:
                     gpu_model,
                     trust_tier,
                     COALESCE(pricing_mode, 'on_demand') AS pricing_mode,
-                    COALESCE(pricing_snapshot->>'tier','') AS service_tier,
                     COALESCE(pricing_snapshot->>'stripe_price_id','') AS stripe_price_id,
-                    COALESCE(pricing_snapshot->>'gpu_exclusive_price_id','') AS gpu_exclusive_price_id,
-                    COALESCE(pricing_snapshot->>'queue_bid_price_id','') AS queue_bid_price_id,
-                    COALESCE((pricing_snapshot->>'queue_bid_units')::bigint,0) AS queue_bid_units,
                     SUM(CASE WHEN pricing_snapshot ? 'stripe_price_id'
                              THEN gpu_seconds ELSE duration_sec END) / 3600.0 AS gpu_hours,
                     SUM(total_cost_micros) AS subtotal_micros,
@@ -796,9 +785,7 @@ class BillingEngine:
                   AND completed_at < %s
                   AND total_cost_micros > 0
                 GROUP BY gpu_model, trust_tier, COALESCE(pricing_mode, 'on_demand'),
-                         pricing_snapshot->>'tier', pricing_snapshot->>'stripe_price_id',
-                         pricing_snapshot->>'gpu_exclusive_price_id',
-                         pricing_snapshot->>'queue_bid_price_id',pricing_snapshot->>'queue_bid_units'
+                         pricing_snapshot->>'stripe_price_id'
                 HAVING SUM(total_cost_micros) / 1000000.0 > 0
                 ORDER BY subtotal_micros DESC, gpu_model, trust_tier, pricing_mode""",
                 (customer_id, period_start, period_end),
@@ -811,10 +798,7 @@ class BillingEngine:
                 mode = str(row["pricing_mode"])
                 li = InvoiceLineItem(
                     description=(
-                        f"{row['gpu_model']} — {_mode_label(mode)} "
-                        f"({row['service_tier'] or row['trust_tier']} tier)"
-                        + (" + GPU exclusivity" if row["gpu_exclusive_price_id"] else "")
-                        + (" + queue bid" if row["queue_bid_price_id"] else "")
+                        f"{row['gpu_model']} — {_mode_label(mode)} ({row['trust_tier']} tier)"
                     ),
                     category="compute",
                     quantity=hours,
@@ -826,11 +810,7 @@ class BillingEngine:
                     line_type="compute",
                     pricing_mode=mode,
                     gpu_model=row["gpu_model"],
-                    service_tier=row["service_tier"],
                     stripe_price_id=row["stripe_price_id"],
-                    gpu_exclusive_price_id=row["gpu_exclusive_price_id"],
-                    queue_bid_price_id=row["queue_bid_price_id"],
-                    queue_bid_units=int(row["queue_bid_units"]),
                 )
                 line_items.append(li.to_dict())
                 subtotal_micros += cost_micros
@@ -1092,80 +1072,6 @@ class BillingEngine:
             "tiers_used": rows["tiers_used"] or 0,
             "currency": CURRENCY,
         }
-
-    # ── Reserved Commitments (UI-5.2) ─────────────────────────────────
-
-    def record_reservation(self, c: dict) -> None:
-        """Persist a reserved pricing commitment.
-
-        Idempotent on ``commitment_id`` so a retried POST does not create
-        duplicate commitments. Caller supplies the fully-priced commitment
-        dict (see ``routes/billing.py:api_reserve_commitment``).
-
-        Callers speak CAD; storage is integer micros. Converting here keeps the
-        unit boundary in one place instead of at every call site.
-        """
-        c = {
-            **c,
-            "base_rate_micros": round(float(c["base_rate_cad"]) * 1_000_000),
-            "discounted_rate_micros": round(float(c["discounted_rate_cad"]) * 1_000_000),
-        }
-        with self._conn() as conn:
-            conn.execute(
-                """INSERT INTO reserved_commitments
-                    (commitment_id, customer_id, commitment_type, gpu_model,
-                     quantity, province, base_rate_micros, discounted_rate_micros,
-                     discount_pct, min_hours_per_day, status, created_at,
-                     start_at, end_at)
-                   VALUES (%(commitment_id)s, %(customer_id)s, %(commitment_type)s,
-                           %(gpu_model)s, %(quantity)s, %(province)s,
-                           %(base_rate_micros)s, %(discounted_rate_micros)s,
-                           %(discount_pct)s, %(min_hours_per_day)s, %(status)s,
-                           %(created_at)s, %(start_at)s, %(end_at)s)
-                   ON CONFLICT (commitment_id) DO NOTHING""",
-                c,
-            )
-
-    def list_reservations(self, customer_id: str) -> list[dict]:
-        """Return a customer's reserved commitments with realized savings.
-
-        Realized savings are grounded in actual consumption: GPU-hours
-        metered on the committed GPU model during the commitment window,
-        times the per-hour gap between on-demand and discounted rates. A
-        commitment past its ``end_at`` that is still ``active`` is reported
-        as ``expired`` (the row is not mutated).
-        """
-        now = time.time()
-        with self._conn() as conn:
-            rows = conn.execute(
-                "SELECT *, "
-                "  base_rate_micros::double precision / 1000000.0 AS base_rate_cad, "
-                "  discounted_rate_micros::double precision / 1000000.0 AS discounted_rate_cad "
-                "FROM reserved_commitments WHERE customer_id = %s "
-                "ORDER BY created_at DESC",
-                (customer_id,),
-            ).fetchall()
-            out: list[dict] = []
-            for row in rows:
-                r = dict(row)
-                used = conn.execute(
-                    "SELECT COALESCE(SUM(gpu_seconds), 0) AS secs "
-                    "FROM usage_meters "
-                    "WHERE owner = %s AND gpu_model = %s "
-                    "AND started_at >= %s AND started_at < %s",
-                    (customer_id, r["gpu_model"], r["start_at"], r["end_at"]),
-                ).fetchone()
-                used_hours = float(used["secs"] or 0) / 3600.0
-                per_hour_savings = max(
-                    0.0, float(r["base_rate_cad"]) - float(r["discounted_rate_cad"])
-                )
-                r["realized_hours"] = round(used_hours, 2)
-                r["realized_savings_cad"] = round(used_hours * per_hour_savings, 2)
-                if r["status"] == "active" and now >= float(r["end_at"]):
-                    r["status"] = "expired"
-                r["is_active"] = r["status"] == "active"
-                out.append(r)
-            return out
 
     def generate_attestation(self) -> ProviderAttestation:
         """Generate a provider attestation bundle for procurement and compliance review."""
@@ -1634,32 +1540,17 @@ class BillingEngine:
         gpu_model: str | None = None,
         num_gpus: int = 1,
         host: dict | None = None,
-        tier: str = "standard",
-        service_tier_price_id: str | None = None,
-        gpu_exclusive_price_id: str | None = None,
-        queue_bid_units: int = 0,
-        queue_bid_price_id: str | None = None,
-        gpu_exclusive: bool = False,
+        price_id: str | None = None,
     ) -> float:
         """CAD amount to reserve for one launch (≈ one hour of compute)."""
         n = max(1, int(num_gpus or 1))
         mode = (pricing_mode or "on_demand").strip().lower()
         if gpu_model:
-            from service_tier_pricing import quote_tier
+            from rate_quote import quote_rate
 
-            return quote_tier(
-                gpu_model,
-                mode,
-                tier=tier,
-                num_gpus=n,
-                price_id=service_tier_price_id,
-                gpu_exclusive=gpu_exclusive,
-                gpu_exclusive_price_id=gpu_exclusive_price_id,
-                queue_bid_units=queue_bid_units,
-                queue_bid_price_id=queue_bid_price_id,
-            )["total_per_hour_cad"]
-        if tier != "standard" or service_tier_price_id or gpu_exclusive or queue_bid_units:
-            raise ValueError("A priced service tier requires a GPU model")
+            return quote_rate(gpu_model, mode, num_gpus=n, price_id=price_id)["total_per_hour_cad"]
+        if price_id:
+            raise ValueError("A quoted rate requires a GPU model")
         if mode == "spot":
             model = (gpu_model or "").strip() or "RTX 4090"
             try:
@@ -3618,15 +3509,13 @@ class BillingEngine:
         Rounding every slice separately drifted from the meter, which rounds the
         whole duration once, and provider settlement refuses any job whose
         charges differ from its meter by a single micro. It also means an
-        earlier unpaid shortfall is owed again by the next slice. A tier run and
-        any other run round the same way (``usage_charge_micros``).
+        earlier unpaid shortfall is owed again by the next slice. A quoted run
+        and any other run round the same way (``usage_charge_micros``).
         """
-        from service_tier_pricing import validate_tier_snapshot, usage_charge_micros
+        from rate_quote import validate_quote, usage_charge_micros
 
         hourly_micros = (
-            validate_tier_snapshot(pricing_snapshot)
-            if pricing_snapshot
-            else cad_to_micros(rate_per_hour)
+            validate_quote(pricing_snapshot) if pricing_snapshot else cad_to_micros(rate_per_hour)
         )
         return int(usage_charge_micros(hourly_micros, billed_seconds)), int(hourly_micros)
 
@@ -3681,7 +3570,6 @@ class BillingEngine:
         duration_sec = period_end - period_start
         host_id = job_row.get("host_id") or ""
         gpu_model = job_row.get("gpu_model") or ""
-        tier = job_row.get("tier", "free")
 
         from control_plane.attempt_billing import pinned_period_rate
 
@@ -3768,7 +3656,7 @@ class BillingEngine:
                    (cycle_id, job_id, attempt_id, customer_id, host_id, resource_type,
                     period_start, period_end, duration_seconds, rate_per_hour, gpu_model, tier,
                     amount_micros, status, pricing_mode, created_at, pricing_snapshot)
-                   VALUES (%s, %s, %s::uuid, %s, %s, 'gpu', %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                   VALUES (%s, %s, %s::uuid, %s, %s, 'gpu', %s, %s, %s, %s, %s, '', %s, %s, %s,
                            %s, %s)""",
                 (
                     cycle_id,
@@ -3781,7 +3669,6 @@ class BillingEngine:
                     billable(row_start, row_end),
                     rate_per_hour,
                     gpu_model,
-                    tier,
                     row_micros,
                     status,
                     pricing_mode,
@@ -3844,8 +3731,7 @@ class BillingEngine:
                           COALESCE(j.spec->>'pricing_mode', 'on_demand') AS pricing_mode,
                           (j.spec->>'spot_rate_cad')::double precision AS spot_rate_cad,
                           j.spec->>'preemptible' AS preemptible,
-                          j.spec->>'spot' AS spot,
-                          COALESCE(j.spec->>'tier', 'free') AS tier
+                          j.spec->>'spot' AS spot
                    FROM jobs j JOIN job_attempts a ON a.attempt_id=j.active_attempt_id
                    WHERE j.job_id=%s AND j.phase='running' AND a.status='running'
                      AND j.spec->>'execution_spec_version'='v1'
@@ -3937,7 +3823,7 @@ class BillingEngine:
                     row = conn.execute(
                         f"""SELECT j.job_id,a.host_id,a.attempt_id AS _terminal_attempt_id,
                             COALESCE(j.spec->>'owner_id',j.spec->>'owner') AS owner,
-                            j.spec->>'gpu_model' AS gpu_model,j.spec->>'tier' AS tier,
+                            j.spec->>'gpu_model' AS gpu_model,
                             COALESCE((j.spec->>'num_gpus')::int,1) AS num_gpus,
                             EXTRACT(EPOCH FROM a.started_at)::float8 AS started,
                             {billable_end_sql("a")} AS ended
@@ -3985,11 +3871,11 @@ class BillingEngine:
         from db import _get_pg_pool
         from psycopg.rows import dict_row
         from control_plane.billing_effects import lock_period, queue_failed_cycle_stop
-        from service_tier_pricing import refresh_pending_tier_funding
+        from rate_quote import refresh_pending_funding
 
         # Billing owns wallet mutation. Renew queued holds here, outside any
         # placement transaction, retaining the accepted Price and FIFO time.
-        refresh_pending_tier_funding()
+        refresh_pending_funding()
 
         now = time.time()
         billed = 0
@@ -4012,8 +3898,7 @@ class BillingEngine:
                           COALESCE(j.spec->>'pricing_mode', 'on_demand') AS pricing_mode,
                           (j.spec->>'spot_rate_cad')::double precision AS spot_rate_cad,
                           j.spec->>'preemptible' AS preemptible,
-                          j.spec->>'spot' AS spot,
-                          COALESCE(j.spec->>'tier', 'free') AS tier
+                          j.spec->>'spot' AS spot
                    FROM jobs j JOIN job_attempts a ON a.attempt_id=j.active_attempt_id
                    WHERE j.phase='running' AND a.status='running'
                      AND j.spec->>'execution_spec_version'='v1'

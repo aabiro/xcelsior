@@ -696,8 +696,8 @@ def stripe_compute_catalog():
             "tests/fixtures/stripe_catalog.synthetic.json, as hosted CI does.",
             pytrace=False,
         )
-    script = Path(PROJECT_ROOT) / "api/scripts/sync_stripe_service_tiers.py"
-    spec = importlib.util.spec_from_file_location("stripe_tier_test_import", script)
+    script = Path(PROJECT_ROOT) / "api/scripts/import_compute_catalog.py"
+    spec = importlib.util.spec_from_file_location("compute_catalog_test_import", script)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     manifest = json.loads(path.read_text())

@@ -272,7 +272,6 @@ class TestFullJobLifecycleE2E:
                 "name": "e2e-lifecycle",
                 "vram_needed_gb": 16,
                 "gpu_model": "A100",
-                "tier": "premium",
             },
         )
         assert job_resp.status_code == 200

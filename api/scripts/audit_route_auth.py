@@ -55,7 +55,6 @@ ALLOWLIST = frozenset(
         "api_liveness",
         "oauth_authorization_server_metadata",
         "api_gpu_available",
-        "api_list_tiers",
         "api_image_templates",
         "api_trust_tiers",
         "api_sla_targets",

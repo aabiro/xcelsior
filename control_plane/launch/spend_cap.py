@@ -55,7 +55,7 @@ def hold_seconds(budget_micros: int, hourly_burn_micros: int) -> int:
 def funding_floor_sql(job: LiteralString) -> LiteralString:
     """The least hold that funds a queued job, as SQL over the jobs alias ``job``.
 
-    A job without a spending limit holds one hour of its service-tier quote. A
+    A job without a spending limit holds one hour of its rate quote. A
     job with one holds what is left of its budget, which can be less than an
     hour (a ten-minute limit holds ten minutes, not an hour), so any live hold
     the funding path made for it counts. The amount is decided where the hold
@@ -75,7 +75,7 @@ def funding_floor(job_spec: dict[str, Any] | None, uncapped_micros: int) -> int:
     The placement recheck runs under the job lock and has the spec in hand, so
     it asks here; the queue and the scheduler's claim ask the SQL. Both say the
     same thing: any live hold for a job with a spending limit, else
-    ``uncapped_micros`` (one hour of its tier).
+    ``uncapped_micros`` (one hour of its quoted rate).
     """
     return 1 if launch_cap_of(job_spec) is not None else int(uncapped_micros)
 

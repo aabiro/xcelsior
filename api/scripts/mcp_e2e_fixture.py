@@ -120,11 +120,11 @@ def place(job_id: str, gpu_model: str) -> None:
         tick_max_placements=1,
     )
     # The priority pin above only ranks an unpaid job. A launch-plan job is a
-    # paid one (it carries a service-tier quote), and the claim ranks paid jobs
-    # by tier with no age boost, so any same-model unpaid job another suite left
-    # queued in the shared database outranks it. The claim takes its job with
-    # FOR UPDATE SKIP LOCKED, so holding row locks on those competitors for the
-    # length of this one tick makes it skip them without changing their rows.
+    # paid one (it carries a rate quote), and the claim ranks every paid job at
+    # one priority with no age boost, so a same-model job another suite left
+    # queued in the shared database can outrank it. The claim takes its job
+    # with FOR UPDATE SKIP LOCKED, so holding row locks on those competitors for
+    # the length of this one tick makes it skip them without changing their rows.
     with pool.connection() as hold:
         hold.execute(
             """

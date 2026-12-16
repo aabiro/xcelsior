@@ -174,7 +174,7 @@ def host_price_fields(host: dict[str, Any], rate_lookup=None) -> dict[str, Any]:
     older reader shows the price a launch is actually billed, never the asking
     price a worker registered with.
     """
-    from service_tier_pricing import host_listed_rate_micros
+    from rate_quote import host_listed_rate_micros
 
     return _price_fields(host_listed_rate_micros(host, rate_lookup))
 
@@ -187,7 +187,7 @@ def host_rate_fields(host: dict[str, Any], rate_lookup=None) -> dict[str, Any]:
     the same charge: one rate for every host at every ladder tier.
     """
     from provider_settlement import platform_cut_bps
-    from service_tier_pricing import host_listed_rate_micros
+    from rate_quote import host_listed_rate_micros
 
     from money import micros_to_cad
 
@@ -254,7 +254,7 @@ def describe_host(host: dict[str, Any], rate_lookup=None) -> dict[str, Any]:
 
 def enrich_host_for_api(host: dict[str, Any], rate_lookup=None) -> dict[str, Any]:
     """:func:`describe_host`, and what the host's owner keeps of the renter's rate."""
-    from service_tier_pricing import listed_rate_lookup
+    from rate_quote import listed_rate_lookup
 
     rate_lookup = rate_lookup or listed_rate_lookup()  # one catalog read for both
     out = describe_host(host, rate_lookup)

@@ -314,7 +314,7 @@ def _ensure_pg_tables(conn):
 
     Schema evolution is owned by Alembic (residual ensure-only objects
     live in migration 061). Compute prices have one writer, the Stripe
-    catalog import (``api/scripts/sync_stripe_service_tiers.py::import_catalog``,
+    catalog import (``api/scripts/import_compute_catalog.py::import_catalog``,
     run by ``run_db_migrations.py --import-compute-catalog`` at deploy), so
     startup writes no ``gpu_pricing`` rows. On an unmigrated database this
     refuses to invent schema and logs — operators must run

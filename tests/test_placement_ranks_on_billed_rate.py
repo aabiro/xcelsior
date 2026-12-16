@@ -1,6 +1,6 @@
 """Placement and host pages use the set rate, never a host's asking price.
 
-A launch is billed the catalog rate for its GPU (``quote_tier``) and the host is
+A launch is billed the catalog rate for its GPU (``quote_rate``) and the host is
 paid that charge less the platform cut, so a host's registered ``cost_per_hour``
 changes neither price nor pay. Placement still ranked and capped on it: a host
 that asked less won more jobs at the same pay, and a renter's price cap was
@@ -25,12 +25,12 @@ RATES = {"RTX 3060": 120_000, "RTX 2060": 80_000}
 
 @pytest.fixture
 def set_rates(monkeypatch):
-    import service_tier_pricing
+    import rate_quote
 
     def listed(gpu_model, vram_gb=None, mode="on_demand"):
         return RATES.get(gpu_model)
 
-    monkeypatch.setattr(service_tier_pricing, "listed_rate_micros", listed)
+    monkeypatch.setattr(rate_quote, "listed_rate_micros", listed)
 
 
 def _host(host_id, **over):
@@ -52,7 +52,7 @@ def _host(host_id, **over):
 
 
 def test_hosts_are_priced_at_the_listed_rate(set_rates):
-    from service_tier_pricing import price_hosts_at_listed_rate
+    from rate_quote import price_hosts_at_listed_rate
 
     asks_little = _host("a", cost_per_hour=0.01)
     unpriced = _host("b", gpu_model="Mystery GPU", cost_per_hour=0.33)
@@ -64,7 +64,7 @@ def test_hosts_are_priced_at_the_listed_rate(set_rates):
 
 def test_a_low_ask_no_longer_wins_the_job(set_rates):
     from control_plane.scheduler.scoring import rank_candidates
-    from service_tier_pricing import price_hosts_at_listed_rate
+    from rate_quote import price_hosts_at_listed_rate
 
     cheap_ask = _host("cheap-ask", cost_per_hour=0.01, reliability_score=0.2)
     reliable = _host("reliable", cost_per_hour=0.50, reliability_score=0.99)
@@ -76,7 +76,7 @@ def test_a_low_ask_no_longer_wins_the_job(set_rates):
 
 def test_a_price_cap_is_checked_against_the_billed_rate(set_rates):
     from control_plane.scheduler.filters import evaluate_host
-    from service_tier_pricing import price_hosts_at_listed_rate
+    from rate_quote import price_hosts_at_listed_rate
 
     # The ask (0.50) is over the cap; the rate a launch is billed (0.12) is not.
     [host] = price_hosts_at_listed_rate([_host("h", cost_per_hour=0.50)])

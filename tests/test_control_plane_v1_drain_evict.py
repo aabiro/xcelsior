@@ -120,8 +120,6 @@ def _running_job_on(host_id: str, headers: dict, *, native=True) -> str:
                 "host_id": host_id,
                 "gpu_model": "RTX 4090",
                 "image": "nvidia/cuda:12.6.3-runtime-ubuntu22.04",
-                # The highest shared tier ("urgent" was a raw priority tier).
-                "tier": "premium",
             },
             headers=headers,
         )
