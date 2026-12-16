@@ -10,7 +10,7 @@
     ]
   },
   "toolsListSplit": {
-    "readOnly": 55,
+    "readOnly": 54,
     "destructive": 31,
     "other": 1,
     "source": "the annotations in api/mcp/tool-surface.json; the screenshot lists every tool, so its count is the exact one",

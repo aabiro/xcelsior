@@ -1,9 +1,11 @@
 #!/usr/bin/env node
 /**
- * Re-cut the MCP launch-kit images that show the tool count.
+ * Re-cut the MCP launch-kit images that show the tool count or product copy.
  *
  * The images were designed on a canvas; four of them draw numbers that come
- * from api/mcp/tool-surface.json. Three say the count rounded down to the ten
+ * from api/mcp/tool-surface.json, and two carry product copy that has to say
+ * what Xcelsior sells (on-demand GPUs at one published rate per model). The
+ * copy lives in COPY below, so a change to what is sold is one edit here. Three say the count rounded down to the ten
  * ("80+ tools", the floor prose uses), so they stay true as tools are added;
  * the tools/list screenshot lists every tool, so it shows the exact count, the
  * split and the grid. This script erases those regions in each PNG (1x and
@@ -78,6 +80,19 @@ const SLATE = "rgb(132,146,166)";
 const ROWS = 23;
 const DOT = { readOnly: "rgb(0,212,255)", destructive: "rgb(245,158,11)", other: "rgb(70,86,111)" };
 
+// Product copy drawn into the images. Each line has to fit the width the
+// original line had; the script refuses to write an image whose copy overflows.
+const COPY = {
+  discover: ["Live GPU inventory at one", "published rate, by model,", "VRAM and region."],
+  launch: ["On-demand by the second, or", "a git repo as a training job."],
+  chip: "One rate per GPU",
+};
+// Card body text, measured from the originals: Geist 350 at 44 px (@2x), lines
+// 62.5 px apart, in the card's own text colour.
+const BODY = { font: [350, 44, SANS], color: "rgb(183,194,211)", pitch: 62.5, baseline: 796 };
+const bodyLines = (lines, x, maxWidth) =>
+  lines.map((s, i) => ({ s, x, y: BODY.baseline + BODY.pitch * i, font: BODY.font, color: BODY.color, maxWidth }));
+
 const IMAGES = [
   {
     file: "x/header-1500x500",
@@ -87,14 +102,28 @@ const IMAGES = [
   },
   {
     file: "github/social-preview-1280x640",
-    erase: [[240, 1066, 760, 1124]],
+    erase: [
+      [240, 1066, 760, 1124],
+      [836, 1066, 1352, 1124], // the second chip, inside its border (814 to 1373)
+    ],
     // 45.5, not the original 48: the "+" would otherwise run into the chip's border.
-    text: [{ s: `Hosted MCP · ${floor}+ tools`, x: 248, y: 1112, font: [500, 45.5, SANS], color: "rgb(213,221,232)" }],
+    text: [
+      { s: `Hosted MCP · ${floor}+ tools`, x: 248, y: 1112, font: [500, 45.5, SANS], color: "rgb(213,221,232)" },
+      { s: COPY.chip, center: [816, 1371], y: 1112, font: [500, 47, SANS], color: "rgb(213,221,232)", maxWidth: 476 },
+    ],
   },
   {
     file: "producthunt/gallery-4-capabilities-1270x760",
-    erase: [[630, 122, 930, 170]],
-    text: [{ s: `${floor}+ TOOLS`, x: 645, y: 159, font: [400, 37, MONO], ls: 6, color: SLATE }],
+    erase: [
+      [630, 122, 930, 170],
+      [190, 755, 850, 940], // the Discover card's body
+      [1712, 755, 2378, 940], // the Launch card's body
+    ],
+    text: [
+      { s: `${floor}+ TOOLS`, x: 645, y: 159, font: [400, 37, MONO], ls: 6, color: SLATE },
+      ...bodyLines(COPY.discover, 203, 600),
+      ...bodyLines(COPY.launch, 1726, 620),
+    ],
   },
   {
     file: "screenshots/mcp-tools-list-1270x760",
@@ -171,12 +200,15 @@ for (const image of IMAGES) {
           ctx.putImageData(fill, x0, y0);
         }
 
-        const draw = ({ s, x, y, font, ls = 0, color, then }) => {
+        const draw = ({ s, x, y, font, ls = 0, color, then, center, maxWidth }) => {
           const [weight, size, family] = font;
           ctx.font = `${weight} ${size * k}px ${family}`;
           ctx.letterSpacing = `${ls * k}px`;
           ctx.textBaseline = "alphabetic";
           ctx.fillStyle = color;
+          const measured = ctx.measureText(s).width / k;
+          if (maxWidth && measured > maxWidth) throw new Error(`"${s}" is ${Math.round(measured)} px wide; ${maxWidth} fit`);
+          if (center) x = center[0] + (center[1] - center[0] - measured) / 2;
           ctx.fillText(s, x * k, y * k);
           if (then) {
             const width = ctx.measureText(s).width;
