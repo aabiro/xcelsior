@@ -1,8 +1,9 @@
 """Automatic Resume, Phase 1, in the worker agent: which jobs are set up for it,
 when they are paused (a reboot or power-off, never an agent restart), what the
-renter is told, and how a paused job comes back or starts again at adoption.
-The engine itself (criu_hosts.pause_job / restore_job) is replaced here; its own
-tests are in test_a_paused_job_comes_back_on_its_own_host_or_starts_again.py.
+renter is told, and how a paused job comes back at adoption or its run ends as
+a host failure. The engine itself (criu_hosts.pause_job / restore_job) is
+replaced here; its own tests are in
+test_a_paused_job_comes_back_on_its_own_host_or_its_run_ends.py.
 """
 
 from __future__ import annotations
@@ -419,7 +420,9 @@ def test_adoption_hands_a_paused_attempt_to_its_restore_thread(agent, monkeypatc
     assert not worker._resume_take_over(auth["job_id"], auth)
 
 
-def test_an_exited_job_whose_pause_never_finished_is_started_cold(agent, monkeypatch):
+def test_an_exited_job_whose_pause_never_finished_goes_to_its_restore_thread_unsaved(
+    agent, monkeypatch
+):
     auth = _auth(automatic_resume=_protected(pause_windows=[[1.0, None]]))
     _hold(auth)
     threads = mock.Mock()
@@ -428,22 +431,40 @@ def test_an_exited_job_whose_pause_never_finished_is_started_cold(agent, monkeyp
     monkeypatch.setattr(
         worker, "_v2_container_state", mock.Mock(return_value=("exited", 137, auth["attempt_id"]))
     )
-    assert worker._resume_take_over(auth["job_id"], auth)  # no saved image: cold
+    assert worker._resume_take_over(auth["job_id"], auth)  # no saved image: its run ends
     assert threads.call_args.kwargs["args"] == (auth, False)
+
+
+def test_a_job_docker_started_again_after_a_save_that_stopped_it_goes_to_its_restore_thread(
+    agent, monkeypatch
+):
+    """An agent before 2.6.2 gave a stopped job its restart policy back, so Docker
+    started it again from the beginning on boot. Its run must still end."""
+    auth = _auth(automatic_resume={**_protected(pause_windows=[[1.0, None]]), "cold_start": True})
+    _hold(auth)
+    threads = mock.Mock()
+    monkeypatch.setattr(worker.threading, "Thread", threads)
+    monkeypatch.setattr(worker, "LogForwarder", mock.Mock())
+    monkeypatch.setattr(
+        worker, "_v2_container_state", mock.Mock(return_value=("running", 0, auth["attempt_id"]))
+    )
+    release = mock.Mock()
+    monkeypatch.setattr(criu_hosts, "release_cuda", release)
+    assert worker._resume_take_over(auth["job_id"], auth)
+    assert threads.call_args.kwargs["args"] == (auth, False)
+    release.assert_not_called()
+    assert auth["automatic_resume"]["pause_windows"] == [[1.0, None]], "still paused"
 
 
 def test_a_paused_job_is_restored_its_window_closed_and_then_adopted(agent, monkeypatch):
     auth = _auth(automatic_resume=_protected(state="paused", pause_windows=[[100.0, None]]))
     _hold(auth)
     restore = mock.Mock(return_value={"ok": True, "resumed_at": 160.0, "seconds": 11.0})
-    cold = mock.Mock()
     adopt = mock.Mock(return_value=True)
     monkeypatch.setattr(criu_hosts, "restore_job", restore)
-    monkeypatch.setattr(criu_hosts, "cold_restart", cold)
     monkeypatch.setattr(worker, "_v2_adopt_one", adopt)
     worker._resume_restore_attempt(auth, True)
     assert restore.call_args.kwargs["key"] == KEY
-    cold.assert_not_called()
     record = auth["automatic_resume"]
     assert record["state"] == "resumed" and record["pause_windows"] == [[100.0, 160.0]]
     assert record["protected"] is True
@@ -454,30 +475,32 @@ def test_a_paused_job_is_restored_its_window_closed_and_then_adopted(agent, monk
     adopt.assert_called_once_with(auth["job_id"], auth)
 
 
-def test_a_failed_restore_starts_the_job_again_and_deletes_the_image(agent, monkeypatch):
+def test_a_failed_restore_ends_the_run_and_never_starts_the_job_again(agent, monkeypatch):
     auth = _auth(automatic_resume=_protected(state="paused", pause_windows=[[100.0, None]]))
     _hold(auth)
-    order = []
+    # The control plane ends the run as a host failure and answers as to a
+    # fenced worker.
+    agent.replies["/agent/v2/attempts/status"] = (409, {"error": {"code": "fencing_violation"}})
     monkeypatch.setattr(
         criu_hosts,
         "restore_job",
         mock.Mock(return_value={"ok": False, "reason": "restore_failed", "error": "criu"}),
     )
     monkeypatch.setattr(
-        criu_hosts, "cold_restart", lambda **kw: order.append("cold") or {"ok": True}
-    )
-    monkeypatch.setattr(
         criu_hosts,
         "discard_resume",
-        lambda *a, **kw: order.append("discard") or {"discarded": True, "blob_sha256": "ab"},
+        mock.Mock(return_value={"discarded": True, "blob_sha256": "ab"}),
     )
-    adopt = mock.Mock(return_value=True)
+    adopt, stop = mock.Mock(return_value=True), mock.Mock()
     monkeypatch.setattr(worker, "_v2_adopt_one", adopt)
+    monkeypatch.setattr(worker, "_v2_stop_container", stop)
     worker._resume_restore_attempt(auth, True)
-    assert order == ["cold", "discard"]  # the restart policy is read before deletion
     record = auth["automatic_resume"]
     assert record["state"] == "restore_failed" and record["protected"] is False
-    assert record["reason"] == "restore_failed" and record["pause_windows"][0][1] is not None
+    # The job never ran again: the pause is still open when it is reported.
+    assert record["reason"] == "restore_failed" and record["pause_windows"] == [[100.0, None]]
+    reported = _status_reports(agent.posts)[-1]["runtime_metadata"]["automatic_resume"]
+    assert reported["state"] == "restore_failed" and reported["pause_windows"] == [[100.0, None]]
     erase = [b for p, b in agent.posts if p.endswith("/erase")]
     assert erase == [
         {
@@ -489,16 +512,38 @@ def test_a_failed_restore_starts_the_job_again_and_deletes_the_image(agent, monk
             "blob_sha256": "ab",
         }
     ]
-    adopt.assert_called_once()
+    adopt.assert_not_called()
+    assert auth["job_id"] not in worker._v2_attempts
+    stop.assert_called_once_with(
+        auth["job_id"], "status report fenced", auth["container_name"], auth["attempt_id"]
+    )
+
+
+def test_a_failed_restore_the_control_plane_never_heard_still_gives_up_the_run(agent, monkeypatch):
+    auth = _auth(automatic_resume=_protected(state="paused", pause_windows=[[100.0, None]]))
+    _hold(auth)
+    agent.replies["/agent/v2/attempts/status"] = (503, {})
+    monkeypatch.setattr(
+        criu_hosts, "restore_job", mock.Mock(return_value={"ok": False, "reason": "restore_failed"})
+    )
+    monkeypatch.setattr(criu_hosts, "discard_resume", mock.Mock(return_value={"discarded": True}))
+    adopt, stop = mock.Mock(), mock.Mock()
+    monkeypatch.setattr(worker, "_v2_adopt_one", adopt)
+    monkeypatch.setattr(worker, "_v2_stop_container", stop)
+    worker._resume_restore_attempt(auth, True)
+    adopt.assert_not_called()
+    assert auth["job_id"] not in worker._v2_attempts  # its lease expires: a host failure
+    stop.assert_called_once_with(
+        auth["job_id"], "run ended as a host failure", auth["container_name"], auth["attempt_id"]
+    )
 
 
 def test_a_paused_job_that_lost_its_lease_is_never_started_here(agent, monkeypatch):
     auth = _auth(automatic_resume=_protected(state="paused", pause_windows=[[100.0, None]]))
     _hold(auth)
     agent.replies["/agent/v2/leases/renew"] = (409, {})
-    restore, cold, adopt, stop = mock.Mock(), mock.Mock(), mock.Mock(), mock.Mock()
+    restore, adopt, stop = mock.Mock(), mock.Mock(), mock.Mock()
     monkeypatch.setattr(criu_hosts, "restore_job", restore)
-    monkeypatch.setattr(criu_hosts, "cold_restart", cold)
     monkeypatch.setattr(
         criu_hosts,
         "discard_resume",
@@ -508,7 +553,6 @@ def test_a_paused_job_that_lost_its_lease_is_never_started_here(agent, monkeypat
     monkeypatch.setattr(worker, "_v2_stop_container", stop)
     worker._resume_restore_attempt(auth, True)
     restore.assert_not_called()
-    cold.assert_not_called()
     adopt.assert_not_called()
     assert auth["job_id"] not in worker._v2_attempts
     assert [b["reason"] for p, b in agent.posts if p.endswith("/erase")] == ["attempt_lost"]
@@ -598,12 +642,15 @@ def test_what_the_agent_reports_is_what_the_control_plane_accepts(agent, record)
     assert REASONS == criu_hosts.RESUME_REASONS
 
 
-def test_a_cold_start_after_an_unsaved_pause_never_reads_as_protected(agent, monkeypatch):
+def test_a_run_whose_pause_never_saved_ends_and_never_reads_as_protected(agent, monkeypatch):
     auth = _auth(automatic_resume=_protected(pause_windows=[[100.0, None]]))
     _hold(auth)
-    monkeypatch.setattr(criu_hosts, "cold_restart", mock.Mock(return_value={"ok": True}))
+    restore = mock.Mock()
+    monkeypatch.setattr(criu_hosts, "restore_job", restore)
     monkeypatch.setattr(criu_hosts, "discard_resume", mock.Mock(return_value={"discarded": True}))
-    monkeypatch.setattr(worker, "_v2_adopt_one", mock.Mock(return_value=True))
+    adopt, stop = mock.Mock(return_value=True), mock.Mock()
+    monkeypatch.setattr(worker, "_v2_adopt_one", adopt)
+    monkeypatch.setattr(worker, "_v2_stop_container", stop)
     worker._resume_restore_attempt(auth, False)
     record = auth["automatic_resume"]
     assert (record["protected"], record["reason"], record["state"]) == (
@@ -611,7 +658,10 @@ def test_a_cold_start_after_an_unsaved_pause_never_reads_as_protected(agent, mon
         "checkpoint_failed",
         "restore_failed",
     )
-    assert record["pause_windows"][0][1] is not None
+    assert record["pause_windows"] == [[100.0, None]]
+    restore.assert_not_called()
+    adopt.assert_not_called()
+    stop.assert_called_once()
 
 
 def test_the_agents_resume_limits_are_the_control_planes():

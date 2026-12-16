@@ -30,9 +30,11 @@ from control_plane.automatic_resume import (
     PAUSE_LIMIT_FAILURE_CODE,
     PAUSE_LIMIT_LOG_LINE,
     RENTER_LOG_LINES,
+    RESTORE_FAILED_FAILURE_CODE,
     pause_limit_reached,
     record_pause_windows,
     report_for_attempt,
+    stored_pause_windows,
     validate_automatic_resume,
 )
 from control_plane.checkpoint_keys import ATTEMPT_ENDED, erase_checkpoint_key
@@ -86,9 +88,12 @@ class AttemptStatusResult:
     #: ``(ts, level, line)`` of a renter log line this report wrote to
     #: ``job_logs``, for the caller to push to live viewers after commit.
     renter_log: tuple[float, str, str] | None = None
-    #: The report ended the attempt as its host's failure (the pause limit).
-    #: The caller commits, then answers as to a fenced worker, which stops it.
+    #: The report ended the attempt as its host's failure (the pause limit,
+    #: or a restore that failed). The caller commits, then answers as to a
+    #: fenced worker, which stops it.
     fenced: bool = False
+    #: ``job_attempts.failure_code`` the attempt ended with, when fenced.
+    failure_code: str | None = None
 
 
 def _get(row: Any, key: str, index: int) -> Any:
@@ -186,6 +191,39 @@ def report_attempt_status(
                 (attempt_id,),
             ).fetchone()
             stored_windows = _get(timed, "pause_windows", 0)
+            if current == "running" and resume_report["state"] == "restore_failed":
+                # The machine could not continue the run: it ends here as its
+                # host's failure. The pause stays open, so nothing from the
+                # pause on is billed, including any run an older agent started
+                # again from the beginning before it reported.
+                from control_plane.leases import end_attempt_as_host_failure
+
+                ended = {**resume_report, "pause_windows": stored_pause_windows(stored_windows)}
+                conn.execute(
+                    "UPDATE jobs SET payload=COALESCE(payload,'{}'::jsonb) || %s::jsonb, "
+                    "version=version+1, updated_at=clock_timestamp() "
+                    "WHERE job_id=%s AND active_attempt_id=%s",
+                    (Jsonb({"automatic_resume": ended}), job_id, attempt_id),
+                )
+                renter_log = _announce_automatic_resume(
+                    conn, job_id=job_id, attempt_id=attempt_id, report=ended
+                )
+                end_attempt_as_host_failure(
+                    conn,
+                    job_id=job_id,
+                    attempt_id=attempt_id,
+                    failure_code=RESTORE_FAILED_FAILURE_CODE,
+                )
+                return AttemptStatusResult(
+                    job_id,
+                    attempt_id,
+                    "lost",
+                    True,
+                    True,
+                    renter_log,
+                    fenced=True,
+                    failure_code=RESTORE_FAILED_FAILURE_CODE,
+                )
             if current == "running" and pause_limit_reached(
                 stored_windows, resume_report["pause_windows"]
             ):
@@ -201,7 +239,14 @@ def report_attempt_status(
                 )
                 renter_log = _write_renter_line(conn, job_id, *PAUSE_LIMIT_LOG_LINE)
                 return AttemptStatusResult(
-                    job_id, attempt_id, "lost", True, True, renter_log, fenced=True
+                    job_id,
+                    attempt_id,
+                    "lost",
+                    True,
+                    True,
+                    renter_log,
+                    fenced=True,
+                    failure_code=PAUSE_LIMIT_FAILURE_CODE,
                 )
             windows = record_pause_windows(
                 stored_windows, resume_report["pause_windows"], float(_get(timed, "now", 1))

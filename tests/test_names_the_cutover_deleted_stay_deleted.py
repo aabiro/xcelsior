@@ -173,6 +173,7 @@ DELETED: dict[str, tuple[str, ...]] = {
         "host_checkpoint_class",
         "XCELSIOR_CHECKPOINT_TTL_SEC",
         "XCELSIOR_CHECKPOINT_DIR",
+        "cold_restart",
     ),
 }
 

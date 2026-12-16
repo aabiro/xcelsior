@@ -468,7 +468,7 @@ const en_dashboard: Record<string, string> = {
   "dash.instances.resume_no_key": "The key that locks your saved job was not available, so it could not be saved.",
   "dash.instances.resume_off": "Automatic Resume is not on for this machine.",
   "dash.instances.resume_protected": "Automatic Resume is on: if this machine restarts, your job continues from where it stopped, and the pause is not billed. If the machine is not back within {minutes} minutes, the run ends as a host failure.",
-  "dash.instances.resume_restore_failed": "Your job could not continue after the last restart, so it started again from the beginning.",
+  "dash.instances.resume_restore_failed": "This machine could not continue your run after it restarted, so the run ended as a host failure. The time after the restart was not billed.",
   "dash.instances.resume_runtime": "This job runs in a sandbox that Automatic Resume cannot save yet.",
   "dash.instances.resume_unsupported_memory": "This job uses GPU memory that cannot be saved (unified memory).",
   "dash.receipt.title": "Receipt",

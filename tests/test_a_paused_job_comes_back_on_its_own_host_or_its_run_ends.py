@@ -1,8 +1,10 @@
 """Automatic Resume, Phase 1: the engine in criu_hosts.py, with Docker and the root
 helper replaced by fakes. The same code ran for real on an RTX 2060 host on
 2026-12-13 with the hardened batch launch (read-only root, user 1000, tmpfs,
-restricted egress): saved, refused with a wrong key and a changed image, restored
-into a fresh container, and started cold after a refused restore.
+restricted egress): saved, refused with a wrong key and a changed image, and
+restored into a fresh container. A restore that fails is never followed by a
+start from the beginning: the run ends as a host failure (the worker agent's
+tests cover that).
 """
 
 from __future__ import annotations
@@ -428,15 +430,14 @@ def test_a_job_outside_a_holder_or_without_a_key_is_not_paused(tmp_path, docker)
     assert helper.calls == [] and docker.calls == []
 
 
-def test_a_pause_that_fails_after_the_dump_gives_the_restart_policy_back(tmp_path, docker):
+def test_a_pause_that_fails_after_the_dump_never_lets_docker_start_the_job_again(tmp_path, docker):
     docker.fail["commit"] = "no space left on device"
     result = _pause(docker, FakeHelper(), tmp_path, secrets.token_bytes(32))
     assert not result["ok"] and result["stopped"]
-    # Docker starts it again from the beginning on boot, as without a pause.
-    assert docker.containers[NAME]["HostConfig"]["RestartPolicy"] == {
-        "Name": "on-failure",
-        "MaximumRetryCount": 3,
-    }
+    # The run cannot continue and ends as a host failure: Docker must not start
+    # it again from the beginning on boot.
+    assert docker.containers[NAME]["HostConfig"]["RestartPolicy"]["Name"] == "no"
+    assert not docker.containers[NAME]["State"]["Running"]
     assert not (tmp_path / JOB / ATT).exists()
 
 
@@ -525,56 +526,7 @@ def test_a_missing_holder_is_made_again_from_its_saved_record(tmp_path, docker):
     assert docker.containers[NAME]["HostConfig"]["NetworkMode"] == f"container:{HOLDER}-new"
 
 
-# ── cold restart and cleanup ───────────────────────────────────────────
-
-
-def test_a_cold_restart_starts_only_this_attempts_stopped_container(tmp_path, docker):
-    key = secrets.token_bytes(32)
-    assert _pause(docker, FakeHelper(), tmp_path, key)["ok"]
-    docker.containers[HOLDER]["State"] = {"Running": False, "Status": "exited"}
-    cold = ch.cold_restart(
-        job_id=JOB,
-        attempt_id=ATT,
-        container_name=NAME,
-        run=docker.run,
-        api=docker.api,
-        root=tmp_path,
-    )
-    assert cold["ok"]
-    assert (
-        docker.containers[NAME]["State"]["Running"]
-        and docker.containers[HOLDER]["State"]["Running"]
-    )
-    assert docker.containers[NAME]["HostConfig"]["RestartPolicy"]["Name"] == "on-failure"
-
-    other = FakeDocker()
-    other.add(NAME, running=False, attempt="someone-else")
-    refused = ch.cold_restart(
-        job_id=JOB, attempt_id=ATT, container_name=NAME, run=other.run, api=other.api, root=tmp_path
-    )
-    assert not refused["ok"] and other.calls == []
-
-
-def test_a_cold_restart_with_no_saved_manifest_keeps_the_containers_restart_policy(
-    tmp_path, docker
-):
-    docker.add(HOLDER, running=True, attempt=ATT)
-    docker.add(NAME, running=False, attempt=ATT)
-    docker.containers[NAME]["HostConfig"]["RestartPolicy"] = {
-        "Name": "unless-stopped",
-        "MaximumRetryCount": 0,
-    }
-    cold = ch.cold_restart(
-        job_id=JOB,
-        attempt_id=ATT,
-        container_name=NAME,
-        run=docker.run,
-        api=docker.api,
-        root=tmp_path,
-    )
-    assert cold["ok"], cold
-    assert "update" not in docker.verbs()
-    assert docker.containers[NAME]["HostConfig"]["RestartPolicy"]["Name"] == "unless-stopped"
+# ── cleanup ────────────────────────────────────────────────────────────
 
 
 def test_discarding_a_paused_attempt_deletes_its_image_and_snapshot(tmp_path, docker):

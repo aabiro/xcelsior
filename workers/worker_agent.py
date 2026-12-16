@@ -270,7 +270,9 @@ PREFER_GVISOR = os.environ.get("XCELSIOR_PREFER_GVISOR", "true").lower() in ("1"
 #: processes (worker_privileged.py).
 #: 2.6.2: a host advertises gpu-criu only after a GPU job was saved and restored
 #: on it under the driver it runs now, and XCELSIOR_CHECKPOINT_CLASS can lower
-#: the class but never claim more (criu_hosts.py).
+#: the class but never claim more (criu_hosts.py). A protected job it cannot
+#: continue after a restart is never started again from the beginning: the run
+#: ends as a host failure.
 VERSION = "2.6.2"
 _HOST_SSH_USER_RE = re.compile(r"\A[A-Za-z0-9_.-]{1,64}\Z")
 
@@ -4393,7 +4395,7 @@ def v2_adopt_attempts() -> int:
                 auth = current
             _v2_attempts[job_id] = auth
         if _resume_take_over(job_id, auth):
-            continue  # a paused job: restored (or started cold), then adopted
+            continue  # a paused job: restored then adopted, or its run ended
         if _v2_adopt_one(job_id, auth):
             adopted += 1
     _v2_retry_resource_cleanup()
@@ -7988,8 +7990,9 @@ def _v2_exit_status(auth: dict, exit_code: int) -> str:
 # a fresh container on the same GPU. The attempt stays `running` throughout,
 # and its pause windows are reported so they are not billed. Off unless the
 # host owner sets XCELSIOR_AUTOMATIC_RESUME=1 and the control plane issues
-# checkpoint keys. A restore that fails starts the job again from the
-# beginning, as Docker's restart policy would have on boot.
+# checkpoint keys. A job that cannot continue (a failed save that already
+# stopped it, or a failed restore) is never started again from the beginning
+# in the same run: the run ends as a host failure.
 
 _RESUME_FEATURE = "attempts.checkpoint_key"
 _RESUME_STATES = ("running", "paused", "resumed", "restore_failed")
@@ -8269,8 +8272,9 @@ def _resume_pause_one(auth: dict) -> None:
             )
             return
         # Not saved. Protection is off for this attempt from here on, and the
-        # renter is told why. A job the dump already stopped starts again cold,
-        # and stays paused until then; one still running is paused no longer.
+        # renter is told why. A job the dump already stopped cannot continue:
+        # it stays paused, and when the agent starts again its run ends as a
+        # host failure. One still running is paused no longer.
         if not result.get("stopped"):
             windows[-1] = [opened, max(opened, time.time())]
         _resume_update(
@@ -8330,7 +8334,7 @@ def _resume_take_over(job_id: str, auth: dict) -> bool:
     state, _exit_code, label = _v2_container_state(job_id, auth["container_name"])
     if state == "unknown" or (state != "missing" and label != auth["attempt_id"]):
         return False
-    if state == "running":
+    if state == "running" and not record.get("cold_start"):
         if still_open:
             # A pause that never finished (the agent was stopped during it):
             # the job is running, so it is paused no longer, and CUDA must not
@@ -8340,7 +8344,10 @@ def _resume_take_over(job_id: str, auth: dict) -> bool:
             _resume_update(auth, pause_windows=windows, cold_start=False)
             _resume_report(auth)
         return False
-    if pending is None and state != "exited":
+    # Running after a save that stopped it ("cold_start"): Docker started it
+    # again from the beginning, because an agent before 2.6.2 gave its restart
+    # policy back. Its run cannot continue; the thread ends it as a host failure.
+    if pending is None and state not in ("exited", "running"):
         return False
     _v2_track_adopted(auth, confirmed=False)
     threading.Thread(
@@ -8353,7 +8360,7 @@ def _resume_take_over(job_id: str, auth: dict) -> bool:
 
 
 def _resume_restore_attempt(auth: dict, saved: bool) -> None:
-    """Bring one paused job back, or start it cold, then adopt it as usual."""
+    """Bring one paused job back and adopt it as usual, or end its run as a host failure."""
     import criu_hosts
 
     job_id = auth["job_id"]
@@ -8379,7 +8386,8 @@ def _resume_restore_attempt(auth: dict, saved: bool) -> None:
             return
         stop.wait(5)
     now = time.time()
-    windows = list((auth.get("automatic_resume") or {}).get("pause_windows") or [])
+    paused = list((auth.get("automatic_resume") or {}).get("pause_windows") or [])
+    windows = list(paused)
     if windows and windows[-1][1] is None:
         windows[-1] = [windows[-1][0], now]
     result: dict = {"ok": False, "reason": "restore_failed"}
@@ -8408,9 +8416,8 @@ def _resume_restore_attempt(auth: dict, saved: bool) -> None:
             float(result.get("seconds") or 0.0),
         )
     else:
-        cold = criu_hosts.cold_restart(
-            job_id=job_id, attempt_id=auth["attempt_id"], container_name=name
-        )
+        # The machine could not continue the run, so it ends as a host failure.
+        # It is never started again from the beginning in the same run.
         gone = criu_hosts.discard_resume(
             job_id, auth["attempt_id"], privd=_resume_privd, container_name=name
         )
@@ -8422,15 +8429,23 @@ def _resume_restore_attempt(auth: dict, saved: bool) -> None:
             # A pause that failed already reported why; keep that reason.
             reason=reason if saved else _resume_failure_reason(auth, "checkpoint_failed"),
             state="restore_failed",
-            pause_windows=windows,
+            # Still paused: the job never ran again.
+            pause_windows=paused,
             cold_start=False,
         )
         log.warning(
-            "automatic resume: job %s could not continue (%s); %s",
+            "automatic resume: job %s could not continue (%s); its run ends as a host failure",
             job_id,
             result.get("error") or result.get("reason"),
-            "started again from the beginning" if cold.get("ok") else "it could not start again",
         )
+        auth.pop("_resume_pausing", None)
+        # The control plane ends the run when it hears this and answers as to
+        # a fenced worker, which stops the container. Heard or not, this host
+        # gives up the attempt: a lease left to expire ends the run the same way.
+        _resume_report(auth)
+        if _v2_forget_attempt(job_id, auth):
+            _v2_stop_container(job_id, "run ended as a host failure", name, auth["attempt_id"])
+        return
     auth.pop("_resume_pausing", None)
     with _v2_attempts_lock:
         still_ours = _v2_attempts.get(job_id) is auth and not stop.is_set()

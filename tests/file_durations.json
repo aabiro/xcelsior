@@ -47,7 +47,7 @@
 "tests/test_a_new_provider_s_window_is_stored_once_and_never_moves.py": 0.58,
 "tests/test_a_password_login_for_a_social_account_matches_a_wrong_password.py": 0.56,
 "tests/test_a_password_reset_lets_its_owner_past_the_sign_in_limit.py": 0.88,
-"tests/test_a_paused_job_comes_back_on_its_own_host_or_starts_again.py": 0.38,
+"tests/test_a_paused_job_comes_back_on_its_own_host_or_its_run_ends.py": 0.38,
 "tests/test_a_paypal_order_is_captured_only_when_it_belongs_here.py": 0.04,
 "tests/test_a_person_sees_every_plan_waiting_for_their_approval.py": 1.63,
 "tests/test_a_piped_install_asks_its_questions_at_the_terminal.py": 4.84,

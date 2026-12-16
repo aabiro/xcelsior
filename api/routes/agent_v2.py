@@ -20,11 +20,7 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from control_plane.attempts import AttemptStatusRejected, report_attempt_status
-from control_plane.automatic_resume import (
-    MAX_PAUSE_WINDOWS,
-    PAUSE_LIMIT_FAILURE_CODE,
-    validate_automatic_resume,
-)
+from control_plane.automatic_resume import MAX_PAUSE_WINDOWS, validate_automatic_resume
 from control_plane.checkpoint_keys import erase_checkpoint_key_for_host, issue_checkpoint_key
 from control_plane.observations import ingest_observation
 from control_plane.commands import (
@@ -484,13 +480,14 @@ def api_v2_attempt_status(req: AttemptStatusRequest, request: Request):
         except Exception:
             log.debug("live resume log push skipped", exc_info=True)
     if result.fenced:
-        # Committed: the run ended as this host's failure (the pause limit).
-        # The worker hears what any fenced worker hears, and stops it.
+        # Committed: the run ended as this host's failure (the pause limit, or
+        # a restore that failed). The worker hears what any fenced worker
+        # hears, and stops it.
         raise _lease_conflict(
             FencingViolation(
                 "the run ended as a host failure; stop its container",
                 attempt_id=req.attempt_id,
-                reason=PAUSE_LIMIT_FAILURE_CODE,
+                reason=result.failure_code,
             )
         )
     if result.changed:

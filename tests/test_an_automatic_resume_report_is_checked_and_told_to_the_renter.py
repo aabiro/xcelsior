@@ -7,7 +7,8 @@ plane refuses a report that breaks the shape (unknown reason or state, more than
 50 windows, a window that ends before it starts, an open window that is not the
 last, another attempt's id), merges a good one into ``jobs.payload`` with the
 pause windows the control plane timed itself, and on a change of state appends
-one outbox event and writes one plain line to the renter's instance log. The
+one outbox event and writes one plain line to the renter's instance log. A
+report that the job could not continue ends the run as a host failure. The
 instance response carries ``resume_protection``.
 """
 
@@ -95,6 +96,8 @@ def test_each_change_of_state_is_told_once_and_a_repeat_is_not():
 
 def _tell_each_change(native: dict, job_id: str, attempt_id: str, live_buffers) -> None:
     """Pause, repeat the pause, resume, pause again, then fail to restore."""
+    from control_plane.automatic_resume import RESTORE_FAILED_FAILURE_CODE
+
     t = time.time() - 600  # the host's times; the control plane keeps its own
     heard_from = time.time()
     assert _post(native, _report(attempt_id)).status_code == 200
@@ -106,6 +109,8 @@ def _tell_each_change(native: dict, job_id: str, attempt_id: str, live_buffers) 
     assert _post(native, resumed).status_code == 200
     again = _report(attempt_id, state="paused", pause_windows=[[t, t + 60], [t + 120, None]])
     assert _post(native, again).status_code == 200
+    # As an agent before 2.6.2 reports it: the last window closed, because it
+    # had already started the job again from the beginning.
     failed = _report(
         attempt_id,
         protected=False,
@@ -113,16 +118,22 @@ def _tell_each_change(native: dict, job_id: str, attempt_id: str, live_buffers) 
         state="restore_failed",
         pause_windows=[[t, t + 60], [t + 120, t + 180]],
     )
-    assert _post(native, failed).status_code == 200
+    response = _post(native, failed)
+    assert response.status_code == 409, response.text
+    assert response.json()["error"]["code"] == "fencing_violation", "the worker stops it"
+    assert response.json()["error"]["details"]["reason"] == RESTORE_FAILED_FAILURE_CODE
 
     heard_until = time.time()
 
     with _get_pg_pool().connection() as conn:
-        windows = conn.execute(
-            "SELECT pause_windows FROM job_attempts WHERE attempt_id=%s", (attempt_id,)
-        ).fetchone()[0]
+        windows, status, code = conn.execute(
+            "SELECT pause_windows, status, failure_code FROM job_attempts WHERE attempt_id=%s",
+            (attempt_id,),
+        ).fetchone()
+    assert (status, code) == ("lost", RESTORE_FAILED_FAILURE_CODE), "a host failure"
     assert len(windows) == 2, "two pauses, each timed by the control plane"
-    flat = [moment for window in windows for moment in window]
+    assert windows[1][1] is None, "the last pause never closes: nothing after it is billed"
+    flat = [moment for window in windows for moment in window if moment is not None]
     assert flat == sorted(flat) and heard_from - 1 <= flat[0] and flat[-1] <= heard_until + 1
 
     events, lines = _told(job_id)

@@ -272,7 +272,7 @@ RESUME_SNAPSHOT_REPO = "xcelsior-resume"
 HOLDER_PREFIX = "xrh-"
 HOLDER_LABEL = "ai.xcelsior.resume_holder_for"
 #: The stopped source container's name while its fresh copy is restored, so a
-#: failed restore can give the name back and start it cold.
+#: failed restore can give the name back and the agent finds and stops it.
 PARKED_PREFIX = "xrs-"
 #: On each snapshot image, naming its job container. A second pause re-tags the
 #: snapshot and leaves the previous one untagged; this finds those to prune.
@@ -956,9 +956,10 @@ def pause_job(
         if cuda_held and not dumped:
             # The dump did not happen: the job is still alive. Give it back.
             result["job_running"] = _release_cuda(privd, container_name)
-        if policy_cleared:
-            # Alive: it keeps its policy. Stopped by the dump: Docker starts it
-            # again from the beginning on boot, as it would have without a pause.
+        if policy_cleared and not dumped:
+            # Alive: it keeps its policy. Stopped by the dump, it keeps "no":
+            # its run can no longer continue and ends as a host failure, so
+            # Docker must not start it again from the beginning on boot.
             flag = _restart_flag({"restart_policy": restart_policy})
             run(["docker", "update", "--restart", flag, container_name], timeout=30.0)
         discard_resume(job_id, attempt_id, privd=privd, run=run, root=root, keep_snapshot=False)
@@ -985,8 +986,9 @@ def restore_job(
     """Restore a paused job into a fresh container with the same name, on the same GPU.
 
     On any failure the fresh container is removed, the stopped source gets its
-    name back and the saved image is left in place; the caller then falls
-    through to :func:`cold_restart` and :func:`discard_resume`. A GPU job that
+    name back and the saved image is left in place; the caller then discards
+    the image (:func:`discard_resume`) and the run ends as a host failure. The
+    job is never started again from the beginning in the same run. A GPU job that
     comes back is this machine's proof that it can save one
     (:func:`record_gpu_checkpoint_proof`).
     """
@@ -1033,7 +1035,8 @@ def restore_job(
             current = _inspect(api, holder) or current
 
         # The old container, stopped by the dump, lends its name to the copy and
-        # is kept, so a failed restore can still start it cold. Only ours.
+        # is kept until the copy runs, so a failed restore gives the name back.
+        # Only ours.
         old = _inspect(api, container_name)
         if old is not None:
             if not _is_attempts(old, attempt_id):
@@ -1156,60 +1159,6 @@ def _restart_flag(manifest: dict[str, Any]) -> str:
     retries = policy.get("MaximumRetryCount")
     retries = retries if type(retries) is int and 0 < retries <= 100 else 0
     return f"{name}:{retries}" if name == "on-failure" and retries else name
-
-
-def cold_restart(
-    *,
-    job_id: str,
-    attempt_id: str,
-    container_name: str,
-    run: Runner = _run,
-    api: Callable[..., tuple[int, Any]] = docker_api,
-    root: Path | None = None,
-) -> dict[str, Any]:
-    """Start a paused job's stopped container from the beginning, as a reboot would.
-
-    The fall-through when a restore fails: Docker would have restarted the
-    container on boot by its restart policy, had the pause not set it to "no".
-    Call it before :func:`discard_resume`, which deletes the manifest that
-    records the policy. A container of another attempt is never started.
-    """
-    root = root or resume_root()
-    result: dict[str, Any] = {"ok": False, "error": ""}
-    try:
-        manifest = pending_resume(job_id, attempt_id, root=root) or {}
-        old = _inspect(api, container_name)
-        if old is None or not _is_attempts(old, attempt_id):
-            raise ResumeRefused("restore_failed", "the job's own container is not there")
-        if not (old.get("State") or {}).get("Running"):
-            holder = _inspect(api, holder_name(container_name))
-            if holder is None:
-                raise ResumeRefused("no_holder", "the job's network holder is gone")
-            if not (holder.get("State") or {}).get("Running"):
-                rc, _, err = run(["docker", "start", holder_name(container_name)], timeout=60.0)
-                if rc != 0:
-                    raise ResumeRefused("no_holder", f"holder start: {err[:200]}")
-            # A pause that never wrote its manifest has no record of the policy:
-            # the container keeps whatever it has rather than being set to "no".
-            if isinstance(manifest.get("restart_policy"), dict):
-                run(
-                    ["docker", "update", "--restart", _restart_flag(manifest), container_name],
-                    timeout=30.0,
-                )
-            rc, _, err = run(["docker", "start", container_name], timeout=120.0)
-            if rc != 0:
-                raise ResumeRefused("restore_failed", f"docker start: {err[:200]}")
-        after = _inspect(api, container_name)
-        if after is None or not (after.get("State") or {}).get("Running"):
-            raise ResumeRefused("restore_failed", "the container did not stay up")
-        result.update(ok=True, container_id=str(after.get("Id") or "")[:12])
-    except ResumeRefused as exc:
-        result["error"] = exc.detail
-        log.warning("automatic resume: cold restart of %s refused: %s", container_name, exc.detail)
-    except Exception as exc:
-        result["error"] = f"{type(exc).__name__}: {exc}"
-        log.exception("automatic resume: cold restart of %s failed", container_name)
-    return result
 
 
 def _safe_dir(root: Path, job_id: str, attempt_id: str) -> Path:

@@ -25,6 +25,8 @@ from control_plane.automatic_resume import (
     MAX_PAUSE_WINDOWS,
     PAUSE_LIMIT_FAILURE_CODE,
     PAUSE_LIMIT_LOG_LINE,
+    RENTER_LOG_LINES,
+    RESTORE_FAILED_FAILURE_CODE,
     pause_limit_reached,
     record_pause_windows,
 )
@@ -282,6 +284,7 @@ def test_a_run_paused_past_the_limit_ends_as_a_host_failure_and_the_pause_is_not
         heard_until = time.time()
         assert response.status_code == 409, response.text
         assert response.json()["error"]["code"] == "fencing_violation"
+        assert response.json()["error"]["details"]["reason"] == PAUSE_LIMIT_FAILURE_CODE
         with _get_pg_pool().connection() as conn:
             status, code, windows, ended, held = conn.execute(
                 "SELECT status, failure_code, pause_windows, EXTRACT(EPOCH FROM ended_at), "
@@ -312,3 +315,92 @@ def test_a_run_paused_past_the_limit_ends_as_a_host_failure_and_the_pause_is_not
     assert float(ended) >= float(lease_end[0]), "billing stops where the lease ended"
     assert active is None and job_status == "queued"
     assert PAUSE_LIMIT_LOG_LINE[1] in lines
+
+
+@pytest.mark.needs_db
+@pytest.mark.parametrize("agent", ["2.6.2", "2.6.1"])
+def test_a_run_its_machine_could_not_continue_ends_as_a_host_failure_billed_to_the_pause(agent):
+    """A failed restore ends the run as its host's failure; nothing from the pause on is billed.
+
+    An agent from 2.6.2 reports the job still paused and never starts it
+    again. An older one has already started it again from the beginning and
+    reports the pause closed. Either way the control plane keeps its own
+    window open, so the attempt bills only to where the pause began, ends
+    ``lost``, and the worker is answered as a fenced worker so it stops the
+    container.
+    """
+    import json
+
+    from fastapi.testclient import TestClient
+    from psycopg.types.json import Jsonb
+
+    from api import app
+    from control_plane.attempt_billing import billable_end_sql
+    from db import _get_pg_pool
+    from tests.fixtures.native_runtime import running_instance
+
+    with running_instance(age_sec=3600) as native:
+        attempt_id = native["authority"]["attempt_id"]
+        job_id = native["job_id"]
+        paused_at = time.time() - 1200  # the control plane heard the pause then
+        with _get_pg_pool().connection() as conn:
+            conn.execute(
+                "UPDATE job_attempts SET pause_windows=%s WHERE attempt_id=%s",
+                (Jsonb([[paused_at, None]]), attempt_id),
+            )
+        host_t = time.time() - 1300
+        reported = [[host_t, None]] if agent == "2.6.2" else [[host_t, host_t + 60]]
+        body = {
+            "job_id": job_id,
+            "host_id": native["host_id"],
+            **native["authority"],
+            "status": "running",
+            "runtime_metadata": {
+                "automatic_resume": {
+                    "attempt_id": attempt_id,
+                    "protected": False,
+                    "reason": "restore_failed",
+                    "state": "restore_failed",
+                    "pause_windows": reported,
+                }
+            },
+        }
+        response = TestClient(app).post(
+            "/agent/v2/attempts/status",
+            content=json.dumps(body),
+            headers={"Content-Type": "application/json"},
+        )
+        assert response.status_code == 409, response.text
+        assert response.json()["error"]["code"] == "fencing_violation"
+        assert response.json()["error"]["details"]["reason"] == RESTORE_FAILED_FAILURE_CODE
+        with _get_pg_pool().connection() as conn:
+            status, code, windows, started, billed_to, held = conn.execute(
+                "SELECT a.status, a.failure_code, a.pause_windows, "
+                "EXTRACT(EPOCH FROM a.started_at)::float8, "
+                f"{billable_end_sql('a')}, "
+                "a.failure_details->>'awaiting_stop_evidence' "
+                "FROM job_attempts a WHERE a.attempt_id=%s",
+                (attempt_id,),
+            ).fetchone()
+            job_status, active, stored = conn.execute(
+                "SELECT status, active_attempt_id, payload->'automatic_resume' FROM jobs "
+                "WHERE job_id=%s",
+                (job_id,),
+            ).fetchone()
+            lines = [
+                r[0]
+                for r in conn.execute(
+                    "SELECT line FROM job_logs WHERE job_id=%s", (job_id,)
+                ).fetchall()
+            ]
+            conn.execute("DELETE FROM job_logs WHERE job_id=%s", (job_id,))
+    assert (status, code) == ("lost", RESTORE_FAILED_FAILURE_CODE)
+    assert windows == [[paused_at, None]], "the host's report never closes the pause"
+    assert held == "true", "its GPU stays held until the stop is proven, as for any lost run"
+    assert billed_to > paused_at
+    assert billable_attempt_seconds(windows, started, billed_to) == pytest.approx(
+        paused_at - started, abs=0.01
+    ), "nothing from the pause on is billed"
+    assert active is None and job_status == "queued"
+    assert stored["state"] == "restore_failed" and stored["pause_windows"] == windows
+    assert RENTER_LOG_LINES["restore_failed"][1] in lines

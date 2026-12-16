@@ -565,8 +565,10 @@ def test_version_bumped_to_2_6_2():
     worker_privileged.py change with it (2026-12-16).
     2.6.2 advertises gpu-criu only after a GPU job was saved and restored on the
     machine under the driver it runs now, and XCELSIOR_CHECKPOINT_CLASS can
-    lower the class but never claim more. criu_hosts.py changes with it
-    (2026-12-16).
+    lower the class but never claim more. A protected job it cannot continue
+    after a restart (a failed restore, or a save that stopped it and failed) is
+    never started again from the beginning: the run ends as a host failure.
+    criu_hosts.py changes with it (2026-12-16).
     """
     assert worker_agent.VERSION == "2.6.2"
 
@@ -585,7 +587,7 @@ SIBLINGS_RELEASED_UNDER = {
         "worker_nvme_cache.py": "4f0bc295ce693b6a0b625e454c87bb2c2a0e4937880ba72c23e21e5288b2c19c",
         "worker_luks_volumes.py": "d717cf4a0386415bcde62ffbb55bacc6be96755ebc7b2da671ac8ad8b766d06b",
         "env_config.py": "98666f091fe24d0f8a87ff6e1a330887abf44bae626de0d15cb377aa02dcdff6",
-        "criu_hosts.py": "c27e6842c9ceb644b514e39450ea298eed0211cf311a2df3c7d7c0c117b158e8",
+        "criu_hosts.py": "a178cd1034c85e8b4b69254618846661e025ad8e50ffbbee44af73b664c34b96",
         "egress_isolation.py": "38d7c5a02c3c3e8da4f53aa5306c6691c276a1410c00ce0bddd34a340e431542",
         "worker_privileged.py": "30dacb61ab5cd755a0ba241ce923377aae1b51d3f69049e2042a9b07740762d1",
         "hardware_isolation.py": "f6e4b207f4d7b642296c338fc5989d399ebfea22e20756995b0a8269aee5d85d",

@@ -468,7 +468,7 @@ const fr_dashboard: Record<string, string> = {
   "dash.instances.resume_no_key": "La clé qui verrouille votre tâche sauvegardée n'était pas disponible ; elle n'a donc pas pu être sauvegardée.",
   "dash.instances.resume_off": "La reprise automatique n'est pas activée sur cette machine.",
   "dash.instances.resume_protected": "Reprise automatique activée : si cette machine redémarre, votre tâche reprend là où elle s'est arrêtée, et la pause n'est pas facturée. Si la machine n'est pas revenue d'ici {minutes} minutes, l'exécution prend fin comme une panne de l'hôte.",
-  "dash.instances.resume_restore_failed": "Votre tâche n'a pas pu reprendre après le dernier redémarrage ; elle a donc recommencé depuis le début.",
+  "dash.instances.resume_restore_failed": "Cette machine n'a pas pu poursuivre votre exécution après son redémarrage ; l'exécution a donc pris fin comme une panne de l'hôte. Le temps écoulé après le redémarrage n'a pas été facturé.",
   "dash.instances.resume_runtime": "Cette tâche s'exécute dans un bac à sable que la reprise automatique ne peut pas encore sauvegarder.",
   "dash.instances.resume_unsupported_memory": "Cette tâche utilise une mémoire GPU qui ne peut pas être sauvegardée (mémoire unifiée).",
   "dash.receipt.title": "Reçu",

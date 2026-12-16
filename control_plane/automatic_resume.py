@@ -17,8 +17,10 @@ billing arithmetic over its pause windows is
 
 A pause is never billed. It ends as a host failure, the way a host that stops
 answering ends, when the machine is not back within its lease (the restart
-window, :func:`restart_window_minutes`) or when the run would be paused more
-than :data:`MAX_PAUSE_WINDOWS` times (:func:`pause_limit_reached`).
+window, :func:`restart_window_minutes`), when the run would be paused more
+than :data:`MAX_PAUSE_WINDOWS` times (:func:`pause_limit_reached`), or when
+the machine reports it could not continue the run (``restore_failed``). A run
+is never started again from the beginning in the same attempt.
 """
 
 from __future__ import annotations
@@ -57,6 +59,9 @@ MAX_PAUSE_WINDOWS = 50
 
 #: ``job_attempts.failure_code`` of a run that reached the pause limit.
 PAUSE_LIMIT_FAILURE_CODE = "automatic_resume_pause_limit"
+#: ``job_attempts.failure_code`` of a run its machine could not continue after
+#: a restart (a failed restore, or a save that stopped the job and failed).
+RESTORE_FAILED_FAILURE_CODE = "automatic_resume_restore_failed"
 
 _FIELDS = frozenset({"attempt_id", "protected", "reason", "state", "pause_windows"})
 
@@ -74,7 +79,8 @@ RENTER_LOG_LINES: dict[str, tuple[str, str]] = {
     "resumed": ("info", "Your job continued from where it stopped."),
     "restore_failed": (
         "warning",
-        "Your job could not continue from where it stopped. It starts again from the beginning.",
+        "This machine could not continue your run after it restarted, so the run ended as a "
+        "host failure. The time after the restart was not billed.",
     ),
 }
 
@@ -106,8 +112,8 @@ PROTECTION_MESSAGES: dict[str, str] = {
     "unsupported_memory": "This job uses GPU memory that cannot be saved (unified memory).",
     "checkpoint_failed": "This machine could not save your job the last time it tried.",
     "restore_failed": (
-        "Your job could not continue after the last restart, so it started again from the "
-        "beginning."
+        "This machine could not continue your run after it restarted, so the run ended as a "
+        "host failure. The time after the restart was not billed."
     ),
     "no_key": "The key that locks your saved job was not available, so it could not be saved.",
 }
