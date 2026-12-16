@@ -1,8 +1,8 @@
 # Untested endpoints — coverage-gap worklist
 
-_Regenerated 2026-12-13 by `scripts/regenerate_untested_endpoints.py`: a route/CLI command counts as covered when **either** its path (prefix before `{…}`) **or** its handler function name appears anywhere under `tests/`._ CLI commands require a `test_cmd_*` smoke test in `tests/test_cli*.py`._
+_Regenerated 2026-12-16 by `scripts/regenerate_untested_endpoints.py`: a route/CLI command counts as covered when **either** its path (prefix before `{…}`) **or** its handler function name appears anywhere under `tests/`._ CLI commands require a `test_cmd_*` smoke test in `tests/test_cli*.py`._
 
-**8 of 665 routes (1%)** and **0 of 46 CLI commands** (0%) have no test signal.
+**8 of 649 routes (1%)** and **0 of 45 CLI commands** (0%) have no test signal.
 
 Workflow per item: write a `TestClient` (or CLI) test → if it works, tick the box; if it 500s/throws, fix-or-delete then tick. Caveat: a few may be exercised transitively; confirm with the test.
 
@@ -84,8 +84,6 @@ Workflow per item: write a `TestClient` (or CLI) test → if it works, tick the 
 - [x] `POST /agent/mining-alert` — `api_mining_alert`
 - [x] `GET /agent/network-download/{host_id}` — `api_agent_network_download`
 - [x] `GET /agent/popular-images` — `api_agent_popular_images`
-- [x] `GET /agent/preempt/{host_id}` — `api_agent_preempt`
-- [x] `POST /agent/preempt/{host_id}/{job_id}` — `api_schedule_preemption`
 - [x] `GET /agent/ssh-keys/{job_id}` — `api_agent_ssh_keys`
 - [x] `POST /agent/ssh-status/{job_id}` — `api_agent_ssh_status`  ✓ test_agent_endpoints_coverage.py
 - [x] `POST /agent/telemetry` — `api_agent_telemetry`
@@ -236,14 +234,12 @@ Workflow per item: write a `TestClient` (or CLI) test → if it works, tick the 
 - [x] `GET /api/billing/wallet/{customer_id}/history` — `api_wallet_history`  ✓ test_agent_endpoints_coverage.py
 - [x] `GET /api/billing/webhooks/health` — `api_payment_webhooks_health`
 - [x] `POST /api/pricing/estimate` — `api_estimate_cost`
+- [x] `GET /api/pricing/launch-rate` — `api_launch_rate`
 - [x] `GET /api/pricing/models` — `api_pricing_models`  ✓ test_billing_endpoints_coverage.py
 - [x] `GET /api/pricing/rates` — `api_pricing_rates`  ✓ test_billing_endpoints_coverage.py
 - [x] `GET /api/pricing/reference` — `api_reference_pricing`
-- [x] `GET /api/pricing/reservations` — `api_list_reservations`  ✓ test_billing_endpoints_coverage.py
 - [x] `POST /api/pricing/reserve` — `api_reserve_commitment`
 - [x] `GET /api/pricing/reserved-plans` — `api_reserved_plans`
-- [x] `GET /api/pricing/service-tiers` — `api_service_tier_catalog`
-- [x] `GET /api/pricing/spot-quote` — `api_spot_quote`  ✓ test_untested_endpoints_coverage.py
 - [x] `GET /api/receipt-pages` — `api_receipt_pages`
 - [x] `GET /api/receipt-pages/{slug}` — `api_receipt_page`
 - [x] `POST /api/v2/billing/auto-topup` — `api_billing_configure_topup`  ✓ test_billing_endpoints_coverage.py
@@ -329,12 +325,12 @@ Workflow per item: write a `TestClient` (or CLI) test → if it works, tick the 
 
 ### `routes/health.py` (0 untested)
 - [x] `GET /` — `root`  ✓ test_admin_endpoints_coverage.py
-- [x] `POST /_internal/legacy-auth/device` — `api_auth_verify_device`  ✓ test_health_endpoints_coverage.py
-- [x] `POST /_internal/legacy-auth/token` — `api_auth_verify_page`  ✓ test_health_endpoints_coverage.py
-- [x] `POST /_internal/legacy-auth/verify` — `_require_provider_or_admin`  ✓ test_health_endpoints_coverage.py
-- [x] `GET /_internal/legacy-auth/verify` — `_sized`  ✓ test_health_endpoints_coverage.py
-- [x] `GET /alerts/config` — `api_set_alert_config`  ✓ test_health_endpoints_coverage.py
-- [x] `PUT /alerts/config` — `api_generate_ssh_key`  ✓ test_health_endpoints_coverage.py
+- [x] `POST /_internal/legacy-auth/device` — `api_auth_device_token`  ✓ test_health_endpoints_coverage.py
+- [x] `POST /_internal/legacy-auth/token` — `api_auth_verify_device`  ✓ test_health_endpoints_coverage.py
+- [x] `POST /_internal/legacy-auth/verify` — `api_auth_verify_page`  ✓ test_health_endpoints_coverage.py
+- [x] `GET /_internal/legacy-auth/verify` — `_require_provider_or_admin`  ✓ test_health_endpoints_coverage.py
+- [x] `GET /alerts/config` — `api_get_alert_config`  ✓ test_health_endpoints_coverage.py
+- [x] `PUT /alerts/config` — `api_set_alert_config`  ✓ test_health_endpoints_coverage.py
 - [x] `GET /api/alerts/config` — `api_get_alert_config_alias`  ✓ test_health_endpoints_coverage.py
 - [x] `PUT /api/alerts/config` — `api_set_alert_config_alias`  ✓ test_health_endpoints_coverage.py
 - [x] `GET /api/diagnostics/network-download` — `network_download`
@@ -344,7 +340,7 @@ Workflow per item: write a `TestClient` (or CLI) test → if it works, tick the 
 - [x] `GET /api/slurm/status/{slurm_job_id}` — `api_slurm_status`
 - [x] `POST /api/slurm/submit` — `api_slurm_submit`
 - [x] `DELETE /api/slurm/{slurm_job_id}` — `api_slurm_cancel`  ✓ test_health_endpoints_coverage.py
-- [x] `GET /api/ssh/pubkey` — `api_auth_device_code`  ✓ test_health_endpoints_coverage.py
+- [x] `GET /api/ssh/pubkey` — `api_generate_token`  ✓ test_health_endpoints_coverage.py
 - [x] `GET /api/status` — `service_status`
 - [x] `GET /api/stream` — `sse_stream`
 - [x] `POST /build` — `api_build_image`  ✓ test_health_endpoints_coverage.py
@@ -353,16 +349,16 @@ Workflow per item: write a `TestClient` (or CLI) test → if it works, tick the 
 - [x] `GET /dashboard` — `dashboard`  ✓ test_auth_endpoints_coverage.py
 - [x] `GET /healthz` — `healthz`  ✓ test_health_endpoints_coverage.py
 - [x] `GET /legacy` — `legacy_dashboard`  ✓ test_health_endpoints_coverage.py
-- [x] `GET /legacy/{path:path}` — `api_get_alert_config`  ✓ test_health_endpoints_coverage.py
+- [x] `GET /legacy/{path:path}` — `_dashboard_html`  ✓ test_health_endpoints_coverage.py
 - [x] `GET /livez` — `livez`
 - [x] `GET /llms.txt` — `api_llms_txt`  ✓ test_health_endpoints_coverage.py
 - [x] `GET /metrics` — `metrics`  ✓ test_health_endpoints_coverage.py
 - [x] `GET /metrics/prometheus` — `metrics_prometheus`  ✓ test_health_endpoints_coverage.py
 - [x] `GET /readyz` — `readyz`
-- [x] `POST /ssh/keygen` — `api_get_pubkey`  ✓ test_health_endpoints_coverage.py
-- [x] `GET /ssh/pubkey` — `api_generate_token`  ✓ test_health_endpoints_coverage.py
+- [x] `POST /ssh/keygen` — `api_generate_ssh_key`  ✓ test_health_endpoints_coverage.py
+- [x] `GET /ssh/pubkey` — `api_get_pubkey`  ✓ test_health_endpoints_coverage.py
 - [x] `GET /startupz` — `startupz`
-- [x] `POST /token/generate` — `api_auth_device_token`
+- [x] `POST /token/generate` — `api_auth_device_code`
 
 ### `routes/host_admission.py` (0 untested)
 - [x] `GET /api/admin/admission-queue` — `api_admission_queue`  ✓ test_untested_endpoints_coverage.py
@@ -382,8 +378,6 @@ Workflow per item: write a `TestClient` (or CLI) test → if it works, tick the 
 - [x] `POST /api/hosts/{host_id}/enrollment` — `api_undrain_host`  ✓ test_hosts_endpoints_coverage.py
 - [x] `PATCH /api/hosts/{host_id}/location` — `api_update_host_location`  ✓ test_hosts_endpoints_coverage.py
 - [x] `GET /api/hosts/{host_id}/maintenance` — `api_enroll_host`  ✓ test_hosts_endpoints_coverage.py
-- [x] `GET /api/hosts/{host_id}/spot-preview` — `api_host_spot_preview`  ✓ test_hosts_endpoints_coverage.py
-- [x] `PATCH /api/hosts/{host_id}/spot-settings` — `api_update_host_spot_settings`  ✓ test_hosts_endpoints_coverage.py
 - [x] `POST /api/hosts/{host_id}/undrain` — `_brief`  ✓ test_hosts_endpoints_coverage.py
 - [x] `GET /api/locations` — `api_location_catalog`  ✓ test_hosts_endpoints_coverage.py
 - [x] `POST /api/locations/check` — `api_address_check`  ✓ test_hosts_endpoints_coverage.py
@@ -445,7 +439,6 @@ Workflow per item: write a `TestClient` (or CLI) test → if it works, tick the 
 - [x] `POST /instances/{job_id}/unlock` — `api_unlock_instance`  ✓ test_instances_endpoints_coverage.py
 - [x] `GET /internal/route/{slug}/{port}` — `api_internal_route`
 - [x] `POST /queue/process` — `api_process_queue`
-- [x] `GET /tiers` — `api_list_tiers`
 - [x] `GET /user-images` — `api_list_user_images`
 - [x] `PATCH /user-images/{image_id}` — `api_patch_user_image`
 - [x] `DELETE /user-images/{image_id}` — `api_delete_user_image`
@@ -456,11 +449,7 @@ Workflow per item: write a `TestClient` (or CLI) test → if it works, tick the 
 - [x] `POST /api/v2/marketplace/allocate` — `api_marketplace_allocate`
 - [x] `POST /api/v2/marketplace/offers` — `api_marketplace_create_offer`
 - [x] `POST /api/v2/marketplace/release/{allocation_id}` — `api_marketplace_release`  ✓ test_marketplace_endpoints_coverage.py
-- [x] `POST /api/v2/marketplace/reservations` — `api_marketplace_create_reservation`
-- [x] `DELETE /api/v2/marketplace/reservations/{reservation_id}` — `api_marketplace_cancel_reservation`
 - [x] `POST /api/v2/marketplace/search` — `api_marketplace_search_v2`  ✓ test_marketplace_endpoints_coverage.py
-- [x] `GET /api/v2/marketplace/spot-prices` — `api_marketplace_spot_prices`  ✓ test_marketplace_endpoints_coverage.py
-- [x] `GET /api/v2/marketplace/spot-prices/{gpu_model}/history` — `api_marketplace_spot_history`  ✓ test_marketplace_endpoints_coverage.py
 - [x] `GET /api/v2/marketplace/stats` — `api_marketplace_stats_v2`  ✓ test_marketplace_endpoints_coverage.py
 - [x] `GET /marketplace` — `api_get_marketplace`  ✓ test_marketplace_endpoints_coverage.py
 - [x] `POST /marketplace/list` — `api_list_rig`
@@ -674,12 +663,6 @@ Workflow per item: write a `TestClient` (or CLI) test → if it works, tick the 
 - [x] `GET /api/sla/violations/{host_id}` — `api_sla_violations`  ✓ test_sla_endpoints_coverage.py
 - [x] `GET /api/sla/{host_id}` — `api_sla_status`  ✓ test_sla_endpoints_coverage.py
 
-### `routes/spot.py` (0 untested)
-- [x] `GET /api/pricing/spot-enabled` — `api_spot_enabled`
-- [x] `GET /api/pricing/spot-floor-suggestion` — `api_spot_floor_suggestion`  ✓ test_untested_endpoints_coverage.py
-- [x] `GET /spot-prices` — `api_spot_prices`  ✓ test_marketplace_endpoints_coverage.py
-- [x] `POST /spot-prices/update` — `api_update_spot_prices`
-
 ### `routes/ssh.py` (0 untested)
 - [x] `POST /api/ssh/keys` — `api_add_ssh_key`
 - [x] `GET /api/ssh/keys` — `api_list_ssh_keys`
@@ -805,7 +788,6 @@ Workflow per item: write a `TestClient` (or CLI) test → if it works, tick the 
 - [x] `slurm-submit` — `cmd_slurm_submit`
 - [x] `ssh-keygen` — `cmd_ssh_keygen`
 - [x] `ssh-pubkey` — `cmd_ssh_pubkey`
-- [x] `tiers` — `cmd_tiers`
 - [x] `token-gen` — `cmd_token_gen`
 - [x] `verify` — `cmd_verify`
 - [x] `wallet` — `cmd_wallet`
