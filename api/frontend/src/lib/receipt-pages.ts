@@ -59,5 +59,5 @@ export function monthLabel(month: string | null): string | null {
 }
 
 export function pricingModeLabel(mode: string): string {
-  return mode === "on_demand" ? "on-demand" : mode === "reserved" ? "reserved" : mode;
+  return mode === "on_demand" ? "on-demand" : mode;
 }

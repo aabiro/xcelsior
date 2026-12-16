@@ -14,7 +14,6 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from control_plane.contracts import (
-    JOB_PRICING_MODES,
     LAUNCH_PRICING_MODES,
     PRICING_MODE_REFUSED,
     require_job_pricing_mode,
@@ -89,11 +88,10 @@ def test_another_customers_launch_waits_and_the_running_job_keeps_its_gpu(fleet)
 
 def test_a_launch_is_priced_on_demand_and_nothing_else():
     assert LAUNCH_PRICING_MODES == ("on_demand",)
-    assert "spot" not in JOB_PRICING_MODES
-    assert require_job_pricing_mode(None, allowed=LAUNCH_PRICING_MODES) == "on_demand"
-    assert require_job_pricing_mode(" On_Demand ", allowed=LAUNCH_PRICING_MODES) == "on_demand"
+    assert require_job_pricing_mode(None) == "on_demand"
+    assert require_job_pricing_mode(" On_Demand ") == "on_demand"
     with pytest.raises(ValueError, match="Launch with pricing_mode on_demand"):
-        require_job_pricing_mode("reserved", allowed=LAUNCH_PRICING_MODES)
+        require_job_pricing_mode("reserved")
 
 
 def test_the_modes_the_price_list_and_the_assistant_quote_are_the_modes_a_launch_may_name():
@@ -104,7 +102,7 @@ def test_the_modes_the_price_list_and_the_assistant_quote_are_the_modes_a_launch
     assert ai_assistant.LAUNCH_PRICING_MODES is LAUNCH_PRICING_MODES
 
 
-@pytest.mark.parametrize("mode", ["spot", "preemptible", "interruptible"])
+@pytest.mark.parametrize("mode", ["spot", "reserved", "preemptible", "interruptible"])
 def test_a_launch_naming_any_other_pricing_mode_is_refused_with_what_xcelsior_offers(mode):
     with pytest.raises(ValueError) as refused:
         require_job_pricing_mode(mode)

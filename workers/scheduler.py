@@ -1658,9 +1658,9 @@ def submit_job(
                     _append_submission_outbox(replay_conn, str(job_id).strip())
                     return replay
 
-    from control_plane.contracts import LAUNCH_PRICING_MODES, require_job_pricing_mode
+    from control_plane.contracts import require_job_pricing_mode
 
-    pricing_mode = require_job_pricing_mode(pricing_mode, allowed=LAUNCH_PRICING_MODES)
+    pricing_mode = require_job_pricing_mode(pricing_mode)
 
     from rate_quote import quote_rate
 

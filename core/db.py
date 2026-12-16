@@ -450,9 +450,15 @@ class DatabaseOps:
         priority = int(job.get("priority", 0) or 0)
         submitted_at = float(job.get("submitted_at", time.time()) or time.time())
         host_id = job.get("host_id")
-        from control_plane.contracts import require_job_pricing_mode
+        from control_plane.contracts import FINISHED_JOB_STATUSES, require_job_pricing_mode
 
-        pricing_mode = require_job_pricing_mode(job.get("pricing_mode"))
+        # A job that can still run is on demand; a finished one keeps the mode
+        # it ran under (the jobs table CHECK holds the same rule).
+        pricing_mode = (
+            str(job.get("pricing_mode") or "on_demand").strip().lower()
+            if status in FINISHED_JOB_STATUSES
+            else require_job_pricing_mode(job.get("pricing_mode"))
+        )
         # Validated at the API boundary (`host_key_fingerprint.parse_...`); this
         # only carries it. A value that never passed that boundary cannot reach
         # here, because nothing else writes the key into the job dict.

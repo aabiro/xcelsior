@@ -125,11 +125,11 @@ GST_SMALL_SUPPLIER_THRESHOLD_CAD = 30_000.00
 
 
 def resolve_job_pricing_mode(job: dict) -> str:
-    """The job's pricing mode for billing: one of ``JOB_PRICING_MODES``."""
-    from control_plane.contracts import JOB_PRICING_MODES
+    """The job's pricing mode for billing: one of ``LAUNCH_PRICING_MODES``."""
+    from control_plane.contracts import LAUNCH_PRICING_MODES
 
     mode = str(job.get("pricing_mode") or "").strip().lower()
-    return mode if mode in JOB_PRICING_MODES else "on_demand"
+    return mode if mode in LAUNCH_PRICING_MODES else "on_demand"
 
 
 def resolve_compute_rate_cad(job: dict, host: dict | None = None) -> tuple[float, str]:

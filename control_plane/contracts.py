@@ -26,10 +26,12 @@ _BUDGET_FIELDS = frozenset(
 )
 _COUNT_FIELDS = ("gpu_count", "gpu_count_total", "num_gpus")
 
-#: The pricing modes a stored job row may carry (the jobs table CHECK).
-JOB_PRICING_MODES = ("on_demand", "reserved")
-#: The one pricing mode a launch may name; anything else is refused.
+#: The one pricing mode a launch may name, and the one a job that can still run
+#: carries (the jobs table CHECK); anything else is refused.
 LAUNCH_PRICING_MODES = ("on_demand",)
+#: Job statuses that never run again. A finished job keeps the pricing mode it
+#: ran under, so its record still says how it was billed.
+FINISHED_JOB_STATUSES = ("completed", "failed", "cancelled", "terminated")
 #: What a launch that names any other pricing mode is told.
 PRICING_MODE_REFUSED = (
     "Xcelsior rents GPUs on demand, and once a run starts, no host and no other "
@@ -37,10 +39,10 @@ PRICING_MODE_REFUSED = (
 )
 
 
-def require_job_pricing_mode(value: object, allowed: tuple[str, ...] = JOB_PRICING_MODES) -> str:
+def require_job_pricing_mode(value: object) -> str:
     """The pricing mode a launch named, or ``ValueError`` with the refusal."""
     mode = str(value or "on_demand").strip().lower()
-    if mode not in allowed:
+    if mode not in LAUNCH_PRICING_MODES:
         raise ValueError(PRICING_MODE_REFUSED)
     return mode
 

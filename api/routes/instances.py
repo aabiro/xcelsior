@@ -443,9 +443,9 @@ class JobIn(WholeGPURequest):
     @field_validator("pricing_mode", mode="before")
     @classmethod
     def only_on_demand(cls, v: object) -> str:
-        from control_plane.contracts import LAUNCH_PRICING_MODES, require_job_pricing_mode
+        from control_plane.contracts import require_job_pricing_mode
 
-        return require_job_pricing_mode(v, allowed=LAUNCH_PRICING_MODES)
+        return require_job_pricing_mode(v)
 
     @field_validator("image")
     @classmethod

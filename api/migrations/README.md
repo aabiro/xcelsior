@@ -98,7 +98,20 @@ since spent on other content. The companion anticipated this and instructs
 the implementer to inspect the real head and renumber (§14, §22.10). This
 table is that renumbering, recorded once so no future work guesses.
 
-**Repository head: `206_one_rate_per_gpu_and_no_reserved_terms.py`.**
+**Repository head: `207_a_job_that_can_run_is_on_demand_and_a_listing_names_no_price.py`.**
+
+207 makes `jobs.pricing_mode` say what Xcelsior sells: a job that can still run
+is `on_demand`, and a finished job (completed, failed, cancelled or terminated)
+keeps the mode it ran under, so history still says how it was billed. It
+refuses to run while a job that has not finished carries `reserved`; that job
+needs a person to end or relaunch it on demand. The constraint is written again
+`NOT VALID`, then validated. It also removes `price_per_hour`, the asking price
+a host typed in and nothing billed, from every stored marketplace listing (the
+scheduler's `state` row): a launch is billed the published rate for its GPU
+model. Idempotent units through `lock_safe`; downgrade lets any job carry
+`reserved` again and does not restore the asking prices. It follows 206. The
+runtime floor stays 205: this code writes neither a reserved job nor a listing
+price, and reads neither.
 
 206 removes what only the service tiers and the old Reserved terms used. Every
 rental is priced at its GPU's one published rate, and no Reserved term is on

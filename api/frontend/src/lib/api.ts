@@ -4251,7 +4251,7 @@ export interface Instance {
   rate_is_estimate?: boolean;
   gpu_display?: string;
   tier?: string;
-  pricing_mode?: "on_demand" | "reserved";
+  pricing_mode?: "on_demand";
   num_gpus?: number;
   submitted_at: number;
   created_at?: number;
