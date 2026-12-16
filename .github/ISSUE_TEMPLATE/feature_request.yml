@@ -30,7 +30,7 @@ body:
     attributes:
       label: What do you want to do, and why?
       description: One or two sentences in the form "As a …, I want …, so that …".
-      placeholder: As a researcher training on spot GPUs, I want my instance to stop itself after N hours, so that a forgotten run cannot drain my wallet.
+      placeholder: As a researcher training on rented GPUs, I want my instance to stop itself after N hours, so that a forgotten run cannot drain my wallet.
     validations:
       required: true
   - type: textarea

@@ -35,10 +35,10 @@ broker then arbitrates between that work and the provider's.
 
 ### Lease kinds
 
-| Kind | Who | Holds the GPU | Preempted |
+| Kind | Who | Holds the GPU | Asked to yield |
 |---|---|---|---|
 | `reservation` | resident provider services that keep a model loaded (an inference service, an encoder, the MPS daemon) | a fixed VRAM amount, always | never; counted out of what Xcelsior may sell |
-| `work` | everything that runs to completion or serves for a while: provider renders and jobs, Xcelsior instances, batch jobs, serverless workers, spot | VRAM it declares, for as long as it runs | by the rules below, at its yield points |
+| `work` | everything that runs to completion or serves for a while: provider renders and jobs, Xcelsior instances, batch jobs, serverless workers | VRAM it declares, for as long as it runs | by the rules below, at its yield points |
 
 Reservations are capped (`max_reserved_fraction`, default 0.30 of the card's
 VRAM). A reservation that would pass the cap is refused, so resident services
@@ -48,10 +48,9 @@ cannot quietly take the card back.
 
 | Rank | Class | Examples | Yield grace | Hold |
 |---|---|---|---|---|
-| 3 | `committed` | Xcelsior on-demand work: instances and batch jobs (the renter pays wall-clock) | never preempted | none |
+| 3 | `committed` | Xcelsior on-demand work: instances and batch jobs (the renter pays wall-clock) | never | none |
 | 2 | `interactive` | Xcelsior serverless worker; a provider's request-driven service burst | 30 s (drain in-flight requests) | 1,800 s |
 | 1 | `batch` | provider renders and jobs | 120 s (stop at the next frame or chunk) | 5,400 s |
-| 0 | `spot` | Xcelsior spot | 30 s notice, as spot has today | `aging_s` |
 
 The hold is how long a granted lease keeps the rank it was granted at (see
 rules 3 and 5). A request may name its own `max_hold_s`; the host config sets
@@ -69,7 +68,7 @@ the defaults.
    VRAM they leave (`claimable_vram_mb`). Xcelsior-managed engines (the vLLM
    serverless images) are not exclusive: they run with a declared memory budget
    (`--gpu-memory-utilization`) and can share.
-3. **Preempt.** If a request cannot be granted, the broker asks granted
+3. **Yield.** If a request cannot be granted, the broker asks granted
    leases to yield, lowest rank first, newest first, until the request would
    fit. Within its hold a lease yields only to a request whose effective rank is
    strictly higher than the rank the lease was granted at, and of another class.
@@ -85,12 +84,12 @@ the defaults.
    least its class's rank. So a render that has waited `aging_s` behind a
    serverless worker that never scales to zero gets the card when the worker's
    1,800 s hold ends, and keeps it for its own hold (5,400 s, the render chunk
-   bound); the worker then preempts the next fresh render at once. Worst case
+   bound); the worker then takes the card from the next fresh render at once. Worst case
    on either side is a hold plus a grace, never forever. A lease that cannot
    yield must declare its hold, and outrunning it is rule 6's failure.
-6. **Yield is cooperative, and visible when it fails.** A preempted Xcelsior
-   lease that does not release within its grace is stopped by the agent, as spot
-   preemption is today. A preempted provider lease that does not release, or one
+6. **Yield is cooperative, and visible when it fails.** An Xcelsior lease asked
+   to yield that does not release within its grace is stopped by the agent. A
+   provider lease asked to yield that does not release, or one
    that cannot yield and outruns its declared hold, is never killed; the broker
    marks it `overdue`, the agent reports the device as `owner_busy`, and
    placement stops sending new Xcelsior work there until it clears. A resident
@@ -117,7 +116,7 @@ processes only).
   whatever it is doing. Declare its peak: what it holds above that makes the
   device `owner_busy`.
 - `work`: a provider job that does not lease. Counted at what it holds while it
-  runs, never preempted (the broker cannot ask it), and so the one way to keep
+  runs, never asked to yield (the broker cannot ask it), and so the one way to keep
   Xcelsior waiting without a bound; the waiter's starvation warnings say so.
   Beside an exclusive Xcelsior lease it is outside use: the renter was promised
   the card less its reservations.
@@ -189,8 +188,7 @@ defers the benchmark.
   `gpu_share: {"engine": "vllm", "vram_mb": n}` in its spec; it leases
   `interactive`, shares the card, and the agent passes
   `--gpu-memory-utilization n/total`. Every other workload runs code the host
-  does not control and leases exclusive: `spot` for spot, `committed` for the
-  rest. A start waits up to 150 s for the grant, then is refused
+  does not control and leases exclusive as `committed`. A start waits up to 150 s for the grant, then is refused
   (`gpu_shared_busy`) and placed again.
 
 ## Build order

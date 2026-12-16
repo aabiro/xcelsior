@@ -98,7 +98,7 @@ an exception string cannot be rendered into a choice.
 
 | Clause | How it is met | How it is proven |
 |---|---|---|
-| A migrated job resumes from its checkpoint, proven by comparing state before and after | P3 promotion + snapshot/relaunch | **not in this document** — needs two live instances; see §6 |
+| A running job stays on the host it started on | placement uses only free GPUs; nothing moves a running job | a higher-priority launch against a busy host waits and the running job gets no stop (`tests/test_a_launch_never_stops_a_running_job.py`) |
 | A placement preference that cannot be satisfied refuses clearly rather than silently falling back | constraints gate eligibility; refusal carries the failing number | ask for 99.9% where the best is 99.1%, assert the refusal names both |
 | Preference is honoured in the audit trail: reputation and SLA at time of placement are recorded | values copied into the record | place, then change the host's score, and assert the record still shows what was true then |
 
@@ -524,92 +524,20 @@ interest" or "right to erasure" finds nothing anywhere in the repository. Audit
 tables legitimately resolve this by pseudonymisation or a documented exemption.
 Which one applies here is a decision for the owner; recording it is the point.
 
-### 5.3a C3's design, and two findings that change what it can claim
+### 5.3 Running jobs stay put
 
-**1. "Re-run attestation on the target" cannot mean what it sounds like.**
-`host_attestation.validate_attestation` is a **shape check** — it asserts that an
+Xcelsior does not move a running job to a host its renter did not pick, to a
+cheaper host or any other. Once a run starts, no host and no other customer can
+take its GPU away, so a preference is evaluated once, at placement, and the
+record of that placement is the whole audit trail.
+
+One finding from designing a move path still applies at admission.
+`host_attestation.validate_attestation` is a **shape check**: it asserts that an
 `attested` tier carries a `tee_evidence_jwt` and a verify status of
-`verified`/`pending`. Its own docstring says it *"does not verify JWT crypto"*.
-It runs over stored data that does not change, so re-running it at migration
-returns the same answer it returned at admission, forever.
-
-And `attested_at` — the timestamp that would make freshness checkable — **has no
-readers anywhere in the codebase**. Written into the normalised dict, never
-consulted. That is `next_check_at` again, in a third subsystem.
-
-So attestation has the same staleness hole verification had. **It is not fixed
-here**, and that is deliberate: the requirement is that migration be *no weaker*
-than launch, not that it be stronger. Adding a freshness gate at migration only
-would reject a host that a launch would happily accept — asymmetric, and it
-would paper over the real defect, which is at admission. Recorded as owed.
-
-**2. There are no checkpoint encryption keys to carry across the move.** §5.3
-asks where they live, which presumes they exist. They do not: `StorageConfig`
-has no SSE, no KMS, no encryption fields of any kind, and `CHECKPOINT` is simply
-an artifact kind alongside logs and datasets. `user_encryption_keys` exists but
-is the privacy crypto-shred key for user data, not artifact encryption.
-
-The honest statement is therefore: a migration moves artifacts that are **not
-encrypted at rest by this codebase**. Confidentiality rests on bucket access
-control, presigned-URL expiry, and the NFS export boundary — none of which move
-with the job, so none of which needs custody transfer. **If per-tenant checkpoint
-encryption is added later, this is the paragraph that has to be rewritten before
-the move path is touched.**
-
-**3. What the migration gate actually does.** It re-runs *the launch gate
-itself* — `filter_hosts`, the same Stage-C filter `simulate_placement` uses — on
-the target, and then re-evaluates the same preference through
-`evaluate_preference`. Not a parallel reimplementation: the ranker lesson
-applies here too, and a second admission gate would drift from the first
-silently. This is real rather than decorative because `administrative_state`
-genuinely changes — a host can be drained, disabled, or go stale between launch
-and migration.
-
-The rule it enforces: **"migrated to cheaper" must never become a path onto a
-host that would have failed the gate at launch.** A migration that bypasses
-admission is a way to reach an unvetted host without ever asking for one.
-
-**What remains blocked.** Clause 1 — *"a migrated job resumes from its
-checkpoint, proven by comparing state before and after"* — needs two live
-instances that can share a volume, and the available hosts are network-isolated
-from each other. The gate above is testable against the database and is; the
-resume proof is not, and is left FAIL rather than softened.
-
-**4. Nothing persists a migration outcome, so the timeline clause has no
-source.** Found 2026-08-27 while checking whether P5's frontend clause —
-*"migration history on the instance timeline: what moved, when, why, and what it
-saved"* — was buildable.
-
-`MigrationOutcome` is a frozen dataclass with an `as_dict()`, returned by
-`migrate_job` and **discarded by the caller**. There is no table, no column, and
-no audit row. Every field the clause asks for is computed and then thrown away:
-`source_host_id`/`target_host_id` is *what moved*, `refusal` and the preference
-that drove the choice is *why*, and the price delta is *what it saved*.
-
-So the frontend clause is blocked twice over, and the second block outlives the
-first. Wiring C3 a caller — the part that needs two live instances sharing a
-volume — would still leave the timeline with nothing to read. **A migration
-history table is C3's first commit, before the executor gets a caller**, for the
-same reason C2's verification sweep comes before C2's launch surface: the record
-has to exist at the moment the first migration happens, or the first migration
-is the one that goes unrecorded.
-
-Not built here. Storage whose only writer is also unwritten is a schema designed
-against a guess about what that writer will produce, and `MigrationOutcome`'s
-own shape is the thing most likely to move when C3 acquires a real caller.
-
-What is *not* a reason to defer it: "there is no data yet". An empty migration
-timeline is honest and harmless — unlike C2's constraint gate, which would have
-refused every request. The reason is the schema, not the emptiness.
-
-### 5.3 What C3 owes
-
-The move re-runs **admission and attestation on the target**, and re-evaluates
-the same preference, before anything migrates. "Migrated to cheaper" must never
-become a path onto a host that would have failed the gate at launch — a
-migration that bypasses admission is a way to reach an unvetted host without
-ever asking for one. Where the checkpoint's encryption keys live across the move
-has to be stated before that code is written, not discovered during it.
+`verified`/`pending`, and its own docstring says it *"does not verify JWT
+crypto"*. `attested_at`, the timestamp that would make freshness checkable, **has
+no readers anywhere in the codebase**. Attestation has the same staleness hole
+verification had, and the fix belongs at admission. Recorded as owed.
 
 ## 6. Sequence
 
@@ -618,7 +546,5 @@ has to be stated before that code is written, not discovered during it.
 * **C1 — the record.** Reputation and SLA copied at placement time.
 * **C2 — the launch surface.** Preference as an input to placement simulation
   and launch, with the trade-off rendered before the user commits.
-* **C3 — migration.** Snapshot → stop → relaunch cheaper → verify, using P3 for
-  the checkpoint. This is the half needing live instances, and it is last
-  deliberately: the placement half is useful alone, and migration without it
-  would move jobs onto hosts nobody vetted.
+* **Placement is the whole story.** A running job is never moved: there is no
+  migration step after C2.

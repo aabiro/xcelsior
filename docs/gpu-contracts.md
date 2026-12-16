@@ -1,9 +1,9 @@
 # Whole-GPU rentals
 
 The scheduler allocates physical GPU UUIDs. A renter receives each allocated
-GPU for the duration of the job. Providers choose how many whole GPU slots to
-offer for spot. Slots kept out of spot remain eligible for other placement
-according to the host's availability settings. Memory capacity and minimum
+GPU for the duration of the job, and once the run starts no host and no other
+customer can take it away. A provider's GPUs are placed according to the host's
+availability settings. Memory capacity and minimum
 memory requirements are hardware and placement facts. The listing and launch
 APIs return HTTP 400 for fractional GPU counts and VRAM-budget contracts,
 including on the RTX 2060, RTX 3060, and GeForce RTX 5090.

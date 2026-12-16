@@ -95,8 +95,8 @@ api/docs/*
 !docs/reconciliation.md
 !api/docs/reconciliation.md
 # Cited by shipped source, so they cannot stay local-only. `docs/*` above had
-# swallowed all three: `scheduler.py`, `control_plane/scheduler/preference.py`,
-# `control_plane/scheduler/migration_gate.py` and **migration 105** all point a
+# swallowed all three: `scheduler.py`, `control_plane/scheduler/preference.py`
+# and **migration 105** all point a
 # reader at `placement-preference-plan.md` §-numbers, and a migration's comment
 # is permanent history. A clone follows those pointers to nothing.
 #
@@ -147,8 +147,6 @@ api/docs/*
 !api/docs/INFERENCE_DESIGN.md
 !docs/site-audit-report-2026-06-08-post-recovery.md
 !api/docs/site-audit-report-2026-06-08-post-recovery.md
-!docs/SPOT_INSTANCE_INTEGRATION_PLAN.md
-!api/docs/SPOT_INSTANCE_INTEGRATION_PLAN.md
 !docs/AI_ML_MASTER_INDEX_XCELSIOR.md
 !api/docs/AI_ML_MASTER_INDEX_XCELSIOR.md
 !docs/PXL_REGISTRY_SECTION_10_MIRROR.md

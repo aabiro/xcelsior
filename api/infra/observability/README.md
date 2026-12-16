@@ -52,8 +52,7 @@ Tempo retains seven days. All stateful components use named volumes.
 Production now runs the authoritative v2 scheduler in `active` mode. Worker
 execution, host commands and runtime status/connection reporting use durable v2
 protocols. The authenticated old work, lease, command-drain and status-PATCH
-routes return HTTP 410, as do the process-memory preemption poll and admin
-enqueue routes. Repair actions remain `report_only`.
+routes return HTTP 410. Repair actions remain `report_only`.
 
 The native **Xcelsior Control Plane** dashboard is at
 `/d/xcelsior-control-plane/xcelsior-control-plane`. Its 20 panels use raw

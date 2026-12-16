@@ -20,7 +20,7 @@ We believe AI infrastructure should be easier to trust, easier to access, and le
 
 | Area | What Xcelsior Delivers |
 | --- | --- |
-| Compute Access | On-demand, spot, and reserved GPU capacity for training, inference, experimentation, and production workloads. |
+| Compute Access | On-demand and reserved GPU capacity for training, inference, experimentation, and production workloads. Once a run starts, no host and no other customer can take its GPU away. |
 | Marketplace | Transparent hardware discovery, pricing visibility, provider insights, and clearer pathways to finding the right GPU for the job. |
 | Instances | Launch instances fast, use templates or custom images, monitor status, inspect logs, and manage lifecycle actions from one dashboard. |
 | Provider Network | Register hosts, onboard GPU workers, set pricing, track uptime, and participate in marketplace demand through a guided provider workflow. |
@@ -34,7 +34,7 @@ We believe AI infrastructure should be easier to trust, easier to access, and le
 
 - Launch GPU workloads without dealing with the usual mess of fragmented marketplace discovery, unclear pricing, and weak operational visibility.
 - Satisfy a security review with controls that are enforced rather than asserted: least-privilege credentials, approval before anything destructive or costly, and a complete audit trail.
-- Choose between flexible consumption models, from immediate on-demand capacity to spot pricing and reserved commitments.
+- Choose between immediate on-demand capacity and reserved commitments.
 - Use a unified dashboard for marketplace discovery, instance management, billing, notifications, analytics, compliance, and infrastructure insight.
 - Gain more transparency around the infrastructure behind the workload, including provider quality, telemetry, operational state, and reputation signals.
 - Move from experimentation to production with the same platform instead of stitching together separate tools for compute, payments, and host operations.

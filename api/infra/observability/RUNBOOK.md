@@ -180,10 +180,8 @@ Production uses `XCELSIOR_SCHEDULER_MODE=active` in the API, scheduler and
 maintenance worker. All standard placements use the transactional scheduler.
 The API advertises host claim/ACK and fenced runtime-metadata features; signed
 workers confirm v2 with legacy execution disabled. Old authenticated worker work,
-lease, command-drain and status-PATCH mutations return HTTP 410. The old
-process-memory preemption poll and admin enqueue routes also return 410; they
-cannot announce a request that v2 workers will never consume. Durable fair-share
-preemption remains the separately tracked B16.4 feature.
+lease, command-drain and status-PATCH mutations return HTTP 410. A launch never
+stops a running job: placement uses free GPUs only.
 
 Open **Xcelsior Control Plane** at
 `/d/xcelsior-control-plane/xcelsior-control-plane`:

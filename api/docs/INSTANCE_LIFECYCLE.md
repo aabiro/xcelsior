@@ -28,4 +28,4 @@ Removed symbols: `pause_instance`, `resume_instance`, `POST .../pause`, `POST ..
 
 Every instance is on-demand, billed by the second at the published rate for its GPU model, locked for the whole run. Once a run starts, no host and no other customer can take the GPU away; if the hardware fails, billing stops and the renter gets a credit.
 
-There is no spot and no preemption. `POST /instance` with `pricing_mode: "spot"` is refused unless a stack sets `XCELSIOR_SPOT_ENABLED` (it defaults to false; `workers/spot/feature.py`).
+`pricing_mode` is `on_demand`. `POST /instance` with any other mode answers 422 and says so: Xcelsior rents GPUs on demand, and a queued launch waits for a free GPU rather than stopping a running one (`control_plane/contracts.py`, `require_job_pricing_mode`).

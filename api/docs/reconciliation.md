@@ -166,9 +166,9 @@ received within 180 seconds by the API. Locks also serialize host observation
 receipt and price changes. `NOWAIT` contention records `authority_locked` and
 leaves repair for a later sweep. Rebound/stopped attempts, stale or conflicting
 observations, missing owner, and missing/nonfinite/negative prices are refused.
-Spot repair requires the locked rate and an explicit positive GPU count; it
-never fetches a replacement quote. On-demand follows the existing explicit
-host-rate model. This is not historical quote reconstruction.
+Repair follows the explicit host-rate model and requires an explicit positive
+GPU count; it never fetches a replacement quote. This is not historical quote
+reconstruction.
 
 A repaired meter captures its owner, start, and rate with `completed_at=NULL`
 and zero duration/cost. It causes no wallet debit, invoice line or provider
@@ -181,7 +181,7 @@ terminal attempt's database end time and captured rate, including a zero rate.
 Missing, reversed or future end times and conflicting host/job ownership refuse
 settlement. No current-time or current-price fallback fills missing evidence.
 Concurrent/repeated completion returns the same settled meter. Missing-terminal
-repair now uses the caller's transaction and preserves locked spot pricing
+repair now uses the caller's transaction and preserves the locked pricing
 fields instead of dropping them. Provider settlement refuses any open meter.
 This repair does not debit wallets or prove physical container termination.
 

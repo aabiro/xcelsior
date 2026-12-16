@@ -11,10 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 ALLOWED_FRAGMENTS = (
     "api/migrations/versions/040_retire_spot_bidding.py",
     "tests/test_no_max_bid_references.py",
-    "tests/test_spot_e2e_staging.py",
-    "api/docs/SPOT_INSTANCE_INTEGRATION_PLAN.md",
     "api/frontend/src/__tests__/launch-instance-modal.test.tsx",
-    "api/scripts/spot_staging_smoke.py",
     "CHANGELOG.md",
     "SPOT_ROLLOUT.md",
     "api/fern/pages/",

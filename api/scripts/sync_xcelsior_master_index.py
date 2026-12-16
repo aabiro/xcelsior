@@ -58,8 +58,8 @@ def _build_section(checked: dict[int, bool], evidence: dict) -> str:
         1: "Token endpoint GA with published price/SLO; ≥30% of served tokens KV-cache hits within a month of launch. | S6 F5 acceptance",
         2: "Stand up vLLM + LMCache on 2 mesh hosts (Qwen3-8B or similar Apache model); enable EAGLE-3 (`--speculative-algorithm EAGLE3`) and validate acceptance rate ≥0.75 on real traffic samples before keeping it on. | S6 F5.0",
         3: "Meter via existing `metering.py`: per-token ledger with cached-vs-computed token split (cached tokens priced lower — the marketing headline writes itself). | S6 F5.0",
-        4: 'xcelsior: add `checkpoint_class: gpu-criu` capability flag to host agent + scheduler so preempted jobs on capable hosts resume instead of restart; surface "resumable" as a job attribute in the API. | S6 F4.2',
-        5: "One demonstrated preempt→migrate→resume of a running job between two xcelsior hosts (or same host restart) with no output diff. | S6 F4 acceptance",
+        4: 'xcelsior: add `checkpoint_class: gpu-criu` capability flag to host agent + scheduler so jobs on capable hosts resume instead of restart; surface "resumable" as a job attribute in the API. | S6 F4.2',
+        5: "One demonstrated checkpoint→restore of a running job on its own host with no output diff. | S6 F4 acceptance",
         6: "Add Mooncake store (or LMCache remote tier) so prefix reuse survives host churn; KV-aware routing in the scheduler: route requests to the host holding their prefix (session affinity by prompt-prefix hash first; Dynamo router when >4 hosts). | S6 F5.1",
         7: "Publish `/v1/usage` SLO metrics (TTFT p95, tokens/s) per endpoint — sell against them. | S6 F5.1",
         8: "SCIP application or partner LOI submitted; attestation schema merged. | S6 F5 acceptance",
@@ -131,7 +131,7 @@ def _build_section(checked: dict[int, bool], evidence: dict) -> str:
     lines.extend(
         [
             "",
-            "*Excluded from S1 checklist scope (Xcelsior business/product): token pricing, serverless metering, spot GPU pricing, free-credit UI, unit-economics dashboards, marketplace landing copy, embeddings serving, prefix cache, multi-LoRA, chaos/metering ledger — see S1 scope boundary.*",
+            "*Excluded from S1 checklist scope (Xcelsior business/product): token pricing, serverless metering, free-credit UI, unit-economics dashboards, marketplace landing copy, embeddings serving, prefix cache, multi-LoRA, chaos/metering ledger — see S1 scope boundary.*",
             "",
             closure,
             "",
