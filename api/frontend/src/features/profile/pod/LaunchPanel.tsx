@@ -2,8 +2,8 @@
 
 /**
  * Launching the one GPU a visitor picked on the rack. They choose an image
- * from the published templates, on-demand or spot at the card's published
- * rate, and when it stops itself; the panel shows the most that can cost.
+ * from the published templates and when it stops itself, at the card's
+ * published on-demand rate; the panel shows the most that can cost.
  * Then it follows the instance's own status (placing, pulling the image,
  * starting) until the worker reports it running, and hands over the terminal.
  */
@@ -20,8 +20,6 @@ import { STOP_HOURS, launchPhase, maxCostMicros } from "./rack";
 /** How often a starting instance is read, and how long before the panel stops waiting on it. */
 const POLL_MS = 2_500;
 const PATIENCE_MS = 10 * 60_000;
-
-type Mode = "on_demand" | "spot";
 
 /** `POST /instance` fields for one exact GPU with a time limit (see `JobIn` in api/routes/instances.py). */
 type PinnedLaunch = LaunchInstanceParams & { gpu_device_id: string; max_runtime_minutes: number };
@@ -41,7 +39,7 @@ function readTemplates(): Promise<ImageTemplate[]> {
 /** The request a launch from the rack sends: this card, its host, its own model and VRAM, so the quote is the rate shown. */
 export function pinnedLaunch(
   gpu: Pick<PodGpu, "gpu_device_id" | "host_id" | "model" | "vram_gb">,
-  opts: { handle: string; template: Pick<ImageTemplate, "id" | "image">; mode: Mode; hours: number },
+  opts: { handle: string; template: Pick<ImageTemplate, "id" | "image">; hours: number },
 ): PinnedLaunch {
   return {
     name: `${gpu.model} on @${opts.handle}`.slice(0, 128),
@@ -52,7 +50,7 @@ export function pinnedLaunch(
     host_id: gpu.host_id,
     gpu_device_id: gpu.gpu_device_id,
     gpu_model: gpu.model,
-    pricing_mode: opts.mode,
+    pricing_mode: "on_demand",
     max_runtime_minutes: Math.round(opts.hours * 60),
     interactive: true,
   };
@@ -92,7 +90,6 @@ export default function LaunchPanel(props: LaunchPanelProps) {
   const [templates, setTemplates] = useState<ImageTemplate[] | null>(null);
   const [templatesFailed, setTemplatesFailed] = useState(false);
   const [image, setImage] = useState<string | null>(null);
-  const [mode, setMode] = useState<Mode>(gpu.rate_micros_per_hour.on_demand !== null ? "on_demand" : "spot");
   const [hours, setHours] = useState<number>(4);
   const [step, setStep] = useState<Step>({ kind: "pick", problem: null });
 
@@ -165,8 +162,7 @@ export default function LaunchPanel(props: LaunchPanelProps) {
   }, [runId, runSince, onRunning]);
 
   const template = templates?.find((x) => x.id === image) ?? null;
-  const rates = gpu.rate_micros_per_hour;
-  const rate = mode === "spot" ? rates.spot : rates.on_demand;
+  const rate = gpu.rate_micros_per_hour.on_demand;
   const taken = step.kind === "pick" && gpu.state !== "idle";
   const ready = !!template && rate !== null && !taken;
 
@@ -174,7 +170,7 @@ export default function LaunchPanel(props: LaunchPanelProps) {
     if (!template || rate === null) return;
     // The wait is timed from when the instance exists, so there is no clock to start yet.
     setStep({ kind: "run", id: null, phase: 0, since: 0 });
-    launchInstance(pinnedLaunch(gpu, { handle, template, mode, hours })).then(
+    launchInstance(pinnedLaunch(gpu, { handle, template, hours })).then(
       (res) => {
         const id = res.instance?.job_id;
         if (!id) {
@@ -188,7 +184,7 @@ export default function LaunchPanel(props: LaunchPanelProps) {
     );
   };
 
-  const modeLabel = t(mode === "spot" ? "profile.pod.launch.mode_spot" : "profile.pod.launch.mode_on_demand");
+  const modeLabel = t("profile.pod.launch.mode_on_demand");
   const imageLabel = template?.label ?? "";
 
   return (
@@ -248,25 +244,11 @@ export default function LaunchPanel(props: LaunchPanelProps) {
               <button
                 type="button"
                 role="radio"
-                aria-checked={mode === "on_demand"}
-                disabled={rates.on_demand === null}
+                aria-checked={rate !== null}
+                disabled={rate === null}
                 className="pf-opt pf-mono"
-                onClick={() => setMode("on_demand")}
               >
-                {tf(t, "profile.pod.launch.on_demand", { price: rateText(t, rates.on_demand, locale) ?? "—" })}
-              </button>
-              <button
-                type="button"
-                role="radio"
-                aria-checked={mode === "spot"}
-                disabled={rates.spot === null}
-                className="pf-opt pf-mono"
-                data-testid="launch-spot"
-                onClick={() => setMode("spot")}
-              >
-                {rates.spot === null
-                  ? t("profile.pod.launch.spot_none")
-                  : tf(t, "profile.pod.launch.spot", { price: rateText(t, rates.spot, locale) ?? "" })}
+                {tf(t, "profile.pod.launch.on_demand", { price: rateText(t, rate, locale) ?? "—" })}
               </button>
             </div>
           </div>

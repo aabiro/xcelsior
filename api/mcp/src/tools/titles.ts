@@ -21,7 +21,6 @@ import type { ToolName } from "../auth/scopes.js";
 const TITLES: Record<ToolName, string> = {
   // Discovery and pricing
   list_available_gpus: "List available GPUs",
-  get_spot_prices: "Get spot prices",
   get_pricing_reference: "Get pricing reference",
   search_marketplace: "Search the GPU marketplace",
   get_host_evidence: "Get host evidence",

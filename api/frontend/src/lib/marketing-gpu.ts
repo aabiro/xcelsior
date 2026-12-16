@@ -34,7 +34,6 @@ export interface MarketingGpuRow {
   total: number;
   vram_gb: number;
   price_cad: number;
-  spot_cad: number;
   locations: string[];
 }
 
@@ -82,9 +81,6 @@ export function curateMarketingGpus(rows: MarketingGpuRow[], max = 12): Marketin
     if (row.price_cad > 0 && (existing.price_cad === 0 || row.price_cad < existing.price_cad)) {
       existing.price_cad = row.price_cad;
     }
-    if (row.spot_cad > 0 && (existing.spot_cad === 0 || row.spot_cad < existing.spot_cad)) {
-      existing.spot_cad = row.spot_cad;
-    }
   }
 
   const all = [...byModel.values()];
@@ -123,7 +119,6 @@ export type PricingCardRow = {
   model: string;
   vram: number;
   onDemand: number;
-  spot: number | null;
 };
 
 /**

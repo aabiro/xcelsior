@@ -962,10 +962,13 @@ export default function InstanceDetailPage() {
                   : "-"}
             </p>
           </div>
-          <div>
-            <p className="text-xs text-text-muted">{t("dash.instances.preemption_count_label")}</p>
-            <p className="font-mono font-medium mt-0.5">{instance.preemption_count ?? 0}</p>
-          </div>
+          {/* Only an instance launched as spot before spot was retired was ever preempted. */}
+          {(instance.preemption_count ?? 0) > 0 && (
+            <div>
+              <p className="text-xs text-text-muted">{t("dash.instances.preemption_count_label")}</p>
+              <p className="font-mono font-medium mt-0.5">{instance.preemption_count}</p>
+            </div>
+          )}
         </div>
         {pricingMode === "spot" && instance.spot_rate_cad != null && (
           <p className="text-xs text-text-muted mt-3">{t("dash.instances.spot_rate_locked")}</p>

@@ -9,7 +9,7 @@ const GPUAvailabilityContent = dynamic(
 export const metadata: Metadata = {
   title: "GPU Availability",
   description:
-    "Live GPU availability across the Xcelsior network. See which models are online, what they cost, and spot rates updated in real time.",
+    "Live GPU availability across the Xcelsior network. See which models are online and the published on-demand rate for each.",
   alternates: { canonical: "https://xcelsior.ca/gpu-availability" },
   openGraph: {
     title: "GPU Availability | Xcelsior",

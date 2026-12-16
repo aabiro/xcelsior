@@ -1,11 +1,11 @@
 """Each charge of a job pays the platform cut in force when that charge was made.
 
-An instance is billed in periods, so one job can be charged inside the new
-provider's 0% window and after it, or before and after a change of ladder
-tier. The split once took one cut for the whole job, the cut at its last
-charge: $1 charged at 0% and $1 at 15% took $0.30 where $0.15 was owed, and $1
-charged while elite and $1 after a demotion took $0.26 where $0.23 was owed.
-The balance accrual and the internal per-job settlement take the same cuts.
+An instance is billed in periods, so one job can be charged inside a stored
+0% window and after it. The split once took one cut for the whole job, the cut
+at its last charge, and took $0.40 on $1 at 0% and $1 at 20% where $0.20 was
+owed. A change of ladder tier between charges changes no cut: every tier pays
+the one take rate. The balance accrual and the internal per-job settlement
+take the same cuts.
 """
 
 from __future__ import annotations
@@ -29,7 +29,7 @@ pytestmark = pytest.mark.needs_db
 
 @pytest.fixture
 def world(monkeypatch):
-    monkeypatch.setenv("XCELSIOR_PLATFORM_CUT", "0.15")
+    monkeypatch.delenv("XCELSIOR_PLATFORM_CUT", raising=False)
     w = World(time.time())
     yield w
     w.cleanup()
@@ -86,12 +86,12 @@ def test_a_charge_inside_the_new_provider_window_takes_no_cut(world, monkeypatch
     _accrue(job)
 
     [row] = _splits(world, job)
-    assert row["platform_share_micros"] == 150_000  # $1 at 0% + $1 at 15%
-    assert row["provider_share_micros"] == 1_850_000
-    assert row["platform_cut_bps"] == 750  # the job's effective cut
+    assert row["platform_share_micros"] == 200_000  # $1 at 0% + $1 at 20%
+    assert row["provider_share_micros"] == 1_800_000
+    assert row["platform_cut_bps"] == 1000  # the job's effective cut
 
 
-def test_a_charge_made_while_elite_keeps_the_elite_cut_after_a_demotion(world):
+def test_a_demotion_between_charges_leaves_the_cut_where_it_was(world):
     me, host = _owner(world)
     world.tier(me, "elite", world.now - 60 * DAY)
     world.tier(me, "veteran", world.now - 3 * DAY, reason="demoted_for_cause")
@@ -100,10 +100,10 @@ def test_a_charge_made_while_elite_keeps_the_elite_cut_after_a_demotion(world):
     _accrue(job)
 
     [row] = _splits(world, job)
-    assert row["platform_share_micros"] == 230_000  # $1 at 10% + $1 at 13%
+    assert row["platform_share_micros"] == 400_000  # $1 at 20% + $1 at 20%
 
 
-def test_a_charge_made_before_a_promotion_keeps_the_cut_it_was_made_under(world):
+def test_a_promotion_between_charges_leaves_the_cut_where_it_was(world):
     me, host = _owner(world)
     world.tier(me, "elite", world.now - 3 * DAY)
     job = _job_charged(world, host, world.renter(), 7, 1)  # operator, then elite
@@ -111,7 +111,7 @@ def test_a_charge_made_before_a_promotion_keeps_the_cut_it_was_made_under(world)
     _accrue(job)
 
     [row] = _splits(world, job)
-    assert row["platform_share_micros"] == 250_000  # $1 at 15% + $1 at 10%
+    assert row["platform_share_micros"] == 400_000  # $1 at 20% + $1 at 20%
 
 
 def test_a_job_that_keeps_billing_splits_only_its_new_charges_at_their_own_cut(world):
@@ -126,9 +126,9 @@ def test_a_job_that_keeps_billing_splits_only_its_new_charges_at_their_own_cut(w
     _accrue(job)
 
     first, second = _splits(world, job)
-    assert (first["source_total_micros"], first["platform_share_micros"]) == (1_000_000, 100_000)
-    assert (second["source_total_micros"], second["platform_cut_bps"]) == (1_000_000, 1300)
-    assert second["platform_share_micros"] == 130_000
+    assert (first["source_total_micros"], first["platform_share_micros"]) == (1_000_000, 200_000)
+    assert (second["source_total_micros"], second["platform_cut_bps"]) == (1_000_000, 2000)
+    assert second["platform_share_micros"] == 200_000
 
 
 @pytest.mark.parametrize("rail", ["stripe", "paypal", "wise"])
@@ -144,7 +144,7 @@ def test_the_per_job_settlement_takes_the_same_cut_for_each_charge(world, monkey
         row = prepare_settlement(conn, job_id=job, provider_id=me["provider_id"], rail=rail)
         conn.commit()
 
-    assert row["platform_share_micros"] == 250_000  # 0 + 150_000 + 100_000
+    assert row["platform_share_micros"] == 400_000  # 0 + 200_000 + 200_000
     assert row["source_total_micros"] == 3_000_000
 
 

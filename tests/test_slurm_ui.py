@@ -243,7 +243,16 @@ class TestSlurmCancel:
 
 
 class TestSpotInstance:
-    """Tests for spot instance launch via POST /instance."""
+    """Tests for spot instance launch via POST /instance.
+
+    Spot is retired for customers (``XCELSIOR_SPOT_ENABLED`` defaults off). The
+    spot path stays in the code until it is deleted, so these tests turn the
+    switch on to keep exercising it.
+    """
+
+    @pytest.fixture(autouse=True)
+    def _spot_switch_on(self, monkeypatch):
+        monkeypatch.setenv("XCELSIOR_SPOT_ENABLED", "true")
 
     def setup_method(self):
         _seed_wallet()

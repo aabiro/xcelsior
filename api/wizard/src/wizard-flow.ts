@@ -49,6 +49,17 @@ export interface WizardStep {
  */
 export const ASK_HEXARA_KEY = "?";
 
+/**
+ * What a host keeps of every rental, in percent, and what Xcelsior keeps: one
+ * rate for every host, at every ladder level, from the first rental. The
+ * server decides it (`_DEFAULT_CUT` in billing/provider_settlement.py, named by
+ * core/release_facts.py); the wizard ships to hosts without the repository, so
+ * it carries this copy, and tests/test_prose_says_80_plus_tools_and_a_20_percent_take.py
+ * fails when the copy and the server differ.
+ */
+export const HOST_KEEP_PCT = 80;
+export const TAKE_RATE_PCT = 100 - HOST_KEEP_PCT;
+
 
 /**
  * How long the sign-in screen shows the code before opening the browser.
@@ -263,41 +274,15 @@ export const WIZARD_STEPS: WizardStep[] = [
     },
 
     // ── Step 6: Provider — Pricing ─────────────────────────────────────
-    // Rates are set per GPU model: a launch is billed the catalog rate and the
-    // host is paid that charge less the platform cut. There is no price to
-    // choose, so this step says so instead of asking.
+    // The platform sets one rate per GPU model: a launch is billed that rate
+    // and the host keeps HOST_KEEP_PCT of it. There is no price to choose, so
+    // this step says so instead of asking.
     {
         id: "pricing",
         type: "confirm",
-        prompt: "Renters pay a set rate for your GPU model, and you keep it less the platform cut. There is no price to pick: jobs go to verified, reliable hosts first.",
+        prompt: `Renters pay the published rate for your GPU model, and you keep ${HOST_KEEP_PCT}% of every rental (Xcelsior keeps ${TAKE_RATE_PCT}%). There is no price to pick: jobs go to verified, reliable hosts first.`,
         confirmLabel: "Got it",
         condition: (a) => a.mode === "provide" || a.mode === "both",
-    },
-
-    // ── Step 7a: Provider — Spot instances ─────────────────────────────
-    {
-        id: "spot-enabled",
-        type: "select",
-        prompt: "Also accept spot jobs? They pay less and can stop early, but keep your GPU busy.",
-        options: [
-            { label: "✓ Yes — accept spot workloads (recommended)", value: "yes" },
-            { label: "✗ No — on-demand only", value: "no" },
-        ],
-        condition: (a) => a.mode === "provide" || a.mode === "both",
-    },
-    {
-        id: "spot-min-cents",
-        type: "text",
-        prompt: "Lowest price you'll take for a spot job, in cents per hour:",
-        placeholder: "10",
-        condition: (a) =>
-            (a.mode === "provide" || a.mode === "both") && a["spot-enabled"] === "yes",
-        validate: (v) => {
-            const n = parseInt(v, 10);
-            if (isNaN(n) || n < 0) return "Enter a non-negative integer (cents per hour)";
-            if (n > 100000) return "Floor seems too high";
-            return null;
-        },
     },
 
     // ── Step 7b: Provider — Pending host registration ──────────────────

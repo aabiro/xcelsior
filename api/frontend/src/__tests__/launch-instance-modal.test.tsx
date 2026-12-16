@@ -5,12 +5,9 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 const apiMocks = vi.hoisted(() => ({
   launchInstance: vi.fn(),
   fetchAvailableGPUs: vi.fn(),
-  fetchPricingReference: vi.fn(),
   fetchImageTemplates: vi.fn(),
-  fetchSpotPrices: vi.fn(),
   listAvailableVolumes: vi.fn(),
   fetchServiceTierCatalog: vi.fn(),
-  fetchSpotFeatureStatus: vi.fn(),
   classifyLaunchError: vi.fn(),
   apiFetch: vi.fn(async () => ({ subdivisions: [{ code: "ON", name: "Ontario", region: "ca-on" }] })),
 }));
@@ -54,12 +51,9 @@ describe("LaunchInstanceModal", () => {
     apiMocks.fetchAvailableGPUs.mockResolvedValue({
       gpus: [{ gpu_model: "RTX 4090", vram_gb: 24, count_available: 2, price_per_hour_cad: 0.55, region: "ca-on", province: "ON" }],
     });
-    apiMocks.fetchPricingReference.mockResolvedValue({
-      reference: [{ gpu_model: "RTX 4090", on_demand_cad: 0.55, spot_cad: 0.22 }],
-    });
     apiMocks.fetchImageTemplates.mockResolvedValue({ templates: [] });
     apiMocks.fetchServiceTierCatalog.mockImplementation(async (gpu_model: string, mode: string) => {
-      const base = mode === "spot" ? 0.22 : 0.55;
+      const base = 0.55;
       return {
         gpu_model, mode, vram_gb: 24, base_rate_micros: Math.round(base * 1_000_000), base_rate_per_gpu_cad: base,
         tiers: (["standard", "premium", "dedicated"] as const).map((tier, index) => ({
@@ -76,54 +70,22 @@ describe("LaunchInstanceModal", () => {
         physical_hosts: [{ host_id: "host-two-gpus", num_gpus: 2, region: "ca-on", available: true }],
       };
     });
-    // The real shape of `/spot-prices`: `prices` is the lookup, `spot_prices`
-    // is a **list**. This mock previously sent `spot_prices` as a Record — a
-    // shape the route has never returned — so the suite validated the inverted
-    // type instead of catching it, and the modal's `spot_prices || prices`
-    // chain looked correct here while returning `undefined` in the browser.
-    apiMocks.fetchSpotPrices.mockResolvedValue({
-      ok: true,
-      prices: { "RTX 4090": 0.22 },
-      spot_prices: [
-        {
-          gpu_model: "RTX 4090",
-          rate_cad: 0.22,
-          spot_cents: 22,
-          on_demand_cad: 0.55,
-          savings_pct: 60,
-          supply: 0,
-          demand: 0,
-          provider_floor_cents: 0,
-          recorded_at: 0,
-        },
-      ],
-    });
-    apiMocks.fetchSpotFeatureStatus.mockResolvedValue({ enabled: true, message: null });
     apiMocks.listAvailableVolumes.mockResolvedValue({ volumes: [] });
     apiMocks.launchInstance.mockResolvedValue({
-      instance: { job_id: "job-spot-1", status: "queued", docker_image: "nvcr.io/nvidia/pytorch:24.12-py3" },
+      instance: { job_id: "job-1", status: "queued", docker_image: "nvcr.io/nvidia/pytorch:24.12-py3" },
     });
     apiMocks.classifyLaunchError.mockImplementation((err: Error) => ({ message: err.message }));
   });
 
   it(
-    "shows spot rate with an optional bid and submits pricing_mode=spot",
+    "launches on-demand at the published rate, with an optional bid and no spot choice",
     async () => {
-      render(
-        <LaunchInstanceModal
-          open
-          onClose={() => {}}
-          initialGpuModel="RTX 4090"
-          initialPricingMode="spot"
-        />,
-      );
-
-      await waitFor(() => {
-        expect(screen.getByText(/Interruptible spot instance/i)).toBeInTheDocument();
-      });
+      render(<LaunchInstanceModal open onClose={() => {}} initialGpuModel="RTX 4090" />);
 
       expect(await screen.findByLabelText(/additional queue bid/i)).toHaveValue(0);
       expect(screen.queryByPlaceholderText(/bid/i)).not.toBeInTheDocument();
+      expect(screen.queryByText(/spot/i)).not.toBeInTheDocument();
+      expect(screen.queryByText(/interrupt/i)).not.toBeInTheDocument();
 
       expect(screen.getByPlaceholderText("docker.io/my-org/my-image:latest")).toHaveValue("nvcr.io/nvidia/pytorch:24.12-py3");
 
@@ -132,35 +94,33 @@ describe("LaunchInstanceModal", () => {
       }, { timeout: 5000 });
 
       for (const summary of screen.getAllByTestId("launch-total")) {
-        expect(summary).toHaveTextContent("$0.22/hr");
+        expect(summary).toHaveTextContent("$0.55/hr");
       }
       expect(screen.queryByText(/estimated tax/i)).not.toBeInTheDocument();
       expect(screen.getByRole("button", { name: "Close" })).toBeInTheDocument();
       expect(screen.getByText(/Applicable tax is calculated when you add credit/)).toBeInTheDocument();
+      expect(screen.getByText(/no host and no other customer can take its GPU away/)).toBeInTheDocument();
 
       fireEvent.click(screen.getByRole("button", { name: /^continue$/i }));
-
-      await waitFor(() => {
-        expect(screen.getByText(/Spot rate of/i)).toBeInTheDocument();
-      });
-
+      expect(screen.queryByText(/spot/i)).not.toBeInTheDocument();
 
       fireEvent.click(screen.getByRole("button", { name: /launch instance/i }));
 
       await waitFor(() => {
         expect(apiMocks.launchInstance).toHaveBeenCalledWith(
           expect.objectContaining({
-            pricing_mode: "spot",
             tier: "standard",
-            service_tier_price_id: "price_standard_spot",
+            service_tier_price_id: "price_standard_on_demand",
           }),
         );
       });
 
       const payload = apiMocks.launchInstance.mock.calls[0][0];
+      expect(payload.pricing_mode).toBeUndefined();
       expect(payload).not.toHaveProperty("max_bid");
       expect(payload).not.toHaveProperty("maxBid");
       expect(payload).not.toHaveProperty("priority");
+      expect(apiMocks.fetchServiceTierCatalog.mock.calls.every((call) => call[1] === "on_demand")).toBe(true);
     },
     15000,
   );
@@ -190,18 +150,16 @@ describe("LaunchInstanceModal", () => {
     })));
   });
 
-  it("offers an interruption tradeoff and recomputes the total when pricing mode changes", async () => {
+  it("offers no pricing-mode choice: the service tier is the only price a renter picks", async () => {
     render(<LaunchInstanceModal open onClose={() => {}} />);
     await waitFor(() => expect(screen.getByTestId("launch-total")).toHaveTextContent("$0.55/hr"));
-    expect(screen.getByText("Can your workload handle interruptions?")).toBeInTheDocument();
+    expect(screen.queryByText("Can your workload handle interruptions?")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^spot/i })).not.toBeInTheDocument();
     expect(screen.getByText("Service Tier")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /critical/i })).not.toBeInTheDocument();
     expect(screen.queryByText("dash.team.banner_title")).not.toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: /^spot/i }));
-    await waitFor(() => expect(screen.getByTestId("launch-total")).toHaveTextContent("$0.22/hr"));
     fireEvent.change(screen.getByLabelText("GPUs"), { target: { value: "3" } });
-    expect(screen.getByTestId("launch-total")).toHaveTextContent("$0.66/hr");
+    expect(screen.getByTestId("launch-total")).toHaveTextContent("$1.65/hr");
   });
 
   it("shows unavailable storage prices rather than counting them as free", async () => {

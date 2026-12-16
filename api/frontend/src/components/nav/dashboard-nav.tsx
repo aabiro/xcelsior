@@ -23,7 +23,6 @@ import {
   Shield,
   Sparkles,
   Store,
-  TrendingUp,
   Users,
   CircleUser,
   Zap,
@@ -92,7 +91,6 @@ const NAV_GROUPS: NavGroupDef[] = [
     items: [
       { href: "/dashboard/billing", key: "dash.billing", icon: CreditCard, modes: ["rent"] },
       { href: "/dashboard/marketplace", key: "dash.marketplace", icon: Store, modes: ["rent"] },
-      { href: "/dashboard/spot-pricing", key: "dash.spot_pricing", icon: TrendingUp, modes: ["rent"] },
       { href: "/dashboard/earnings", key: "dash.earnings", icon: DollarSign, modes: ["host"] },
     ],
   },

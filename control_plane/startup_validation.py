@@ -783,7 +783,7 @@ def _check_platform_cut() -> Finding | None:
             code="platform_cut",
             severity="error",
             message=str(exc),
-            remediation="Set the base platform cut to a decimal fraction such as 0.15, "
+            remediation="Set the base platform cut to a decimal fraction such as 0.20, "
             "or unset it for the default.",
         )
     return None

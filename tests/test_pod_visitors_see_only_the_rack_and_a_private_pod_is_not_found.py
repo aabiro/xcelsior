@@ -177,7 +177,9 @@ def test_a_running_job_reads_busy_with_its_start_and_is_mine_only_for_its_renter
     assert as_visitor[gpus[1]]["mine"] is False
 
 
-def test_rates_come_from_the_published_rate_card_and_spot_needs_the_hosts_pool(world, client):
+def test_rates_come_from_the_published_rate_card_and_no_gpu_offers_spot(world, client, monkeypatch):
+    # Spot is retired: even a host that once opted into a spot pool shows none.
+    monkeypatch.delenv("XCELSIOR_SPOT_ENABLED", raising=False)
     from tests._db_helpers import price_test_gpu
 
     owner = world.person()
@@ -194,7 +196,7 @@ def test_rates_come_from_the_published_rate_card_and_spot_needs_the_hosts_pool(w
     gpus = _pod(client, owner["handle"]).json()["gpus"]
     # price_test_gpu imports a 0.49/hr Standard price for both modes.
     assert gpus[plain[0]]["rate_micros_per_hour"] == {"on_demand": 490_000, "spot": None}
-    assert gpus[spotty[0]]["rate_micros_per_hour"] == {"on_demand": 490_000, "spot": 490_000}
+    assert gpus[spotty[0]]["rate_micros_per_hour"] == {"on_demand": 490_000, "spot": None}
 
 
 def test_an_unpriced_model_has_no_rate(world, client):

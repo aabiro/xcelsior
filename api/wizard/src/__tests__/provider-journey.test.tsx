@@ -130,13 +130,15 @@ describe("provider journey through the flow controller", () => {
         saveWizardCheckpoint({ ...checkpoint, answers: { ...checkpoint.answers, mode } });
         render(<Probe />);
         await settle();
-        const visited = await drive({ "spot-enabled": "no", "want-launch": "no" }, "done");
+        const visited = await drive({ "want-launch": "no" }, "done");
 
         expect(visited).toEqual(expect.arrayContaining([
             "gpu-detect", "version-check", "network-setup", "benchmark", "network-bench",
-            "verification", "pricing", "spot-enabled", "host-register", "admission-gate",
+            "verification", "pricing", "host-register", "admission-gate",
             "provider-summary", "worker-install",
         ]));
+        // Hosts are never asked about spot: a running job keeps its GPU.
+        expect(visited.filter((id) => id.startsWith("spot"))).toEqual([]);
         // Local verification runs before registration, so it reports local
         // readiness only; it must not carry a server verdict that cannot exist yet.
         const verification = flow.checkResults["verification"];
@@ -163,7 +165,7 @@ describe("provider journey through the flow controller", () => {
     it("on a one-GPU machine asks nothing about GPUs and leaves the worker offering every GPU", async () => {
         render(<Probe />);
         await settle();
-        const visited = await drive({ "spot-enabled": "no", "want-launch": "no" }, "done");
+        const visited = await drive({ "want-launch": "no" }, "done");
         expect(visited).not.toContain("host-gpu");
         expect(visited).not.toContain("host-gpu-also");
         expect(machine.installWorkerAgent.mock.calls[0][6]).toEqual([]);
@@ -188,7 +190,7 @@ describe("provider journey through the flow controller", () => {
             render(<Probe />);
             await settle();
             const visited = await drive(
-                { "host-gpu": "GPU-3060", "host-gpu-also": also, "spot-enabled": "no", "want-launch": "no" },
+                { "host-gpu": "GPU-3060", "host-gpu-also": also, "want-launch": "no" },
                 "done",
             );
             expect(visited.indexOf("host-gpu")).toBe(visited.indexOf("gpu-detect") + 1);
@@ -203,7 +205,7 @@ describe("provider journey through the flow controller", () => {
     it("registers the set rate for the GPU: a host picks no price", async () => {
         render(<Probe />);
         await settle();
-        await drive({ "spot-enabled": "no", "want-launch": "no" }, "done");
+        await drive({ "want-launch": "no" }, "done");
         expect(api.registerHost.mock.calls[0][2].cost_per_hour).toBe(0.49);
     });
 
@@ -211,7 +213,7 @@ describe("provider journey through the flow controller", () => {
         api.getPlatformRate.mockRejectedValue(new Error("Stripe compute pricing is unavailable"));
         render(<Probe />);
         await settle();
-        await expect(drive({ "spot-enabled": "no" }, "done"))
+        await expect(drive({}, "done"))
             .rejects.toThrow(/host-register failed/);
         expect(api.registerHost).not.toHaveBeenCalled();
         const [item] = flow.checkResults["host-register"].items;
@@ -222,7 +224,7 @@ describe("provider journey through the flow controller", () => {
         machine.runNetworkBenchmark.mockResolvedValue({ ...network, packet_loss_pct: 100, throughput_mbps: 0, latency_avg_ms: 0 });
         render(<Probe />);
         await settle();
-        await expect(drive({ "spot-enabled": "no" }, "verification"))
+        await expect(drive({}, "verification"))
             .rejects.toThrow(/network-bench failed/);
         flow.skipCheck();
         await settle();
@@ -234,7 +236,7 @@ describe("provider journey through the flow controller", () => {
         machine.installWorkerAgent.mockResolvedValue({ installed: false, detail: "Service installed, but no fresh worker heartbeat was confirmed." });
         render(<Probe />);
         await settle();
-        await expect(drive({ "spot-enabled": "no" }, "done"))
+        await expect(drive({}, "done"))
             .rejects.toThrow(/worker-install failed: Worker Agent: Service installed, but no fresh worker heartbeat/);
         expect(flow.isComplete).toBe(false);
     });

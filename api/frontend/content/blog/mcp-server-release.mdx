@@ -1,10 +1,10 @@
 ---
-title: "Introducing Xcelsior MCP: {mcpToolCount} Scoped Tools for Agent-Driven GPU Compute"
+title: "Introducing Xcelsior MCP: {mcpToolCountFloor}+ Scoped Tools for Agent-Driven GPU Compute"
 description: "Connect Claude, ChatGPT, Cursor, VS Code, or headless CI agents to Xcelsior's GPU cloud over Streamable HTTP with paste-and-consent OAuth 2.1 and strict spend guardrails."
 date: "2026-11-11"
 author: "Xcelsior Team"
 tags: ["MCP", "AI Agents", "OAuth", "Developer Tools", "GPU Cloud"]
-seoTitle: "Xcelsior MCP: {mcpToolCount} Scoped Tools for GPU Agents"
+seoTitle: "Xcelsior MCP: {mcpToolCountFloor}+ Scoped Tools for GPU Agents"
 seoDescription: "Connect Claude, ChatGPT, Cursor or VS Code to Xcelsior's GPU cloud over MCP, with paste-and-consent OAuth 2.1 and strict spend guardrails."
 ---
 
@@ -12,7 +12,7 @@ Your coding agent can write a PyTorch training loop, debug a CUDA kernel and bui
 
 **Xcelsior MCP** fixes that. It's our hosted Model Context Protocol server at [https://mcp.xcelsior.ca/mcp](https://mcp.xcelsior.ca/mcp), listed in the official MCP Registry as `io.github.aabiro/xcelsior`.
 
-It gives your agent **{mcpToolCount} scoped tools**. It can check live GPU availability, quote a launch and run it once you approve, manage serverless inference endpoints, attach persistent volumes, read telemetry and track billing. It never holds an unscoped API key.
+It gives your agent **{mcpToolCountFloor}+ scoped tools**. It can check live GPU availability, quote a launch and run it once you approve, manage serverless inference endpoints, attach persistent volumes, read telemetry and track billing. It never holds an unscoped API key.
 
 ---
 
@@ -31,13 +31,13 @@ There's no client secret to generate and nothing to drop into a `.env` file. Whe
 
 ---
 
-## {mcpToolCount} tools, each with a spending and security boundary
+## {mcpToolCountFloor}+ tools, each with a spending and security boundary
 
 Wrapping every REST route as a tool and handing it to an LLM is how you get surprise invoices. Every Xcelsior MCP tool has an explicit contract, an output schema and a scope check.
 
 | Area | What your agent can do |
 |---|---|
-| Discovery & pricing | Query live GPU offers, compare spot and on-demand rates, and simulate placement (`/api/v1/placements/simulate`) before spending anything |
+| Discovery & pricing | Query live GPU offers, read the published rate for each GPU model, and simulate placement (`/api/v1/placements/simulate`) before spending anything |
 | Approval-gated compute | Quote instances and multi-node image sweeps as fixed plans first. `create_instance` and `create_image_sweep` run only what you approved, with GPU count and rate bound by hash |
 | Lifecycle, logs & SSH | Watch container state, stream or download logs, manage SSH keys, and stop or tear down workloads |
 | Serverless & volumes | Create and scale serverless inference endpoints, preview artifact promotions, and provision persistent volumes |

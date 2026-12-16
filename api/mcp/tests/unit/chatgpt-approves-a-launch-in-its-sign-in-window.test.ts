@@ -32,11 +32,11 @@ const PLAN = {
   approval_mode: "human",
   expires_at: "2099-12-08T05:03:00Z",
   approval_url: "/dashboard/launch-plans/plan-2060",
-  canonical_spec: { name: "ten-minutes", gpu_model: "RTX 2060", num_gpus: 1, pricing_mode: "spot" },
+  canonical_spec: { name: "ten-minutes", gpu_model: "RTX 2060", num_gpus: 1, pricing_mode: "on_demand" },
   estimate: { hourly_burn_micros: 32_000, estimate_micros: 5_333, currency: "CAD" },
   spend_cap: { max_spend_micros: 5_333, hourly_burn_micros: 32_000, runway_minutes: 10, stop_margin_seconds: 60 },
 };
-const SUMMARY = "ten-minutes · 1× RTX 2060 (spot), at most CA$0.00533, about 10 min";
+const SUMMARY = "ten-minutes · 1× RTX 2060, at most CA$0.00533, about 10 min";
 
 type Call = {
   isError?: boolean;
@@ -77,9 +77,6 @@ async function connect(clientId: string) {
       if (path === "/api/v1/launch-plans/plan-2060") return { ok: true, plan: { ...PLAN, status: state.status } };
       if (path === "/api/v2/gpu/available") {
         return { gpus: [{ gpu_model: "RTX 2060", vram_gb: 6, price_per_hour_cad: 0.08, count_available: 1 }] };
-      }
-      if (path.startsWith("/api/v1/spot") || path.includes("spot")) {
-        return { spot_prices: [{ gpu_model: "RTX 2060", rate_cad: 0.032, spot_cents: 3.2 }] };
       }
       throw new Error(`unexpected GET ${path}`);
     },
@@ -180,7 +177,7 @@ describe("in ChatGPT", () => {
   it("schedule_under_budget asks the same way", async () => {
     const { state, call, close } = await connect(CHATGPT);
     const refused = await call("schedule_under_budget", {
-      name: "t", max_hourly_cad: 1, num_gpus: 1, pricing_mode: "spot", max_minutes: 10,
+      name: "t", max_hourly_cad: 1, num_gpus: 1, pricing_mode: "on_demand", max_minutes: 10,
       confirm: true, plan_id: "plan-2060",
     });
     expect(state.asked).toBe(1);

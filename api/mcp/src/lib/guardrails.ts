@@ -1,7 +1,6 @@
 export interface ShouldIRunInput {
   gpu_model: string;
   duration_hours: number;
-  spot?: boolean;
   max_hourly_cad?: number;
 }
 

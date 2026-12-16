@@ -36,7 +36,7 @@ class ReputationTier(str, Enum):
     SILVER = "silver"  # 250–449: Priority payout status
     GOLD = "gold"  # 450–649: Verified Badge status
     PLATINUM = "platinum"  # 650–849: Featured listing placement
-    DIAMOND = "diamond"  # 850+: Reduced platform commission
+    DIAMOND = "diamond"  # 850+: Maximum visibility
 
 
 TIER_THRESHOLDS = {
@@ -174,7 +174,7 @@ class ReputationScore:
 
     # Marketplace impact
     search_boost: float = 1.0  # Higher tier = more visibility
-    pricing_premium_pct: float = 0.0  # Gold/Platinum can charge more
+    pricing_premium_pct: float = 0.0  # always 0: prices are platform-set
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -193,22 +193,13 @@ TIER_SEARCH_BOOST = {
     ReputationTier.DIAMOND: 2.0,  # Maximum marketplace visibility
 }
 
-# Advertised per-tier premium (score field, /api/reputation tiers, the trust
-# page and provider_expectations copy). No customer price reads it: compute
-# prices are Stripe Prices only (billing/pricing_reference.py), identical for
-# every host reputation tier.
-TIER_PRICING_PREMIUM = {
-    ReputationTier.NEW_USER: 0.0,
-    ReputationTier.BRONZE: 0.0,
-    ReputationTier.SILVER: 0.05,  # 5% premium allowed
-    ReputationTier.GOLD: 0.20,  # 20% premium (matches $0.50→$0.60)
-    ReputationTier.PLATINUM: 0.40,  # 40% premium ($0.50→$0.70)
-    ReputationTier.DIAMOND: 0.50,  # 50% premium ($0.50→$0.75)
-}
+# Pricing is platform-set: Xcelsior publishes one rate per GPU model, and no
+# host charges more for a reputation tier. The field stays in the score and
+# the /api/reputation tiers shape for its readers, at zero for every tier.
+TIER_PRICING_PREMIUM = {tier: 0.0 for tier in ReputationTier}
 
-# A reputation tier changes no platform cut. The cut is the host ladder's
-# (``hosts/ladder.py``): a reputation tier once advertised 12/10/8% for Gold,
-# Platinum and Diamond, which settlement never paid.
+# A reputation tier changes no platform cut either: every host pays the one
+# take rate (``hosts/ladder.py``, ``billing/provider_settlement.py``).
 
 
 # ── Reputation Store ──────────────────────────────────────────────────

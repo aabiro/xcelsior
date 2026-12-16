@@ -3,10 +3,12 @@
  * Re-cut the MCP launch-kit images that show the tool count.
  *
  * The images were designed on a canvas; four of them draw numbers that come
- * from api/mcp/tool-surface.json (the count, and the tools/list screenshot's
- * split and grid). This script erases those regions in each PNG (1x and @2x)
- * and redraws them from the surface, with the fonts and positions measured
- * from the originals. Then it updates baked-in.json, which
+ * from api/mcp/tool-surface.json. Three say the count rounded down to the ten
+ * ("80+ tools", the floor prose uses), so they stay true as tools are added;
+ * the tools/list screenshot lists every tool, so it shows the exact count, the
+ * split and the grid. This script erases those regions in each PNG (1x and
+ * @2x) and redraws them from the surface, with the fonts and positions
+ * measured from the originals. Then it updates baked-in.json, which
  * tests/test_release_facts.py holds to the surface.
  *
  *   node scripts/build-mcp-launch-kit.mjs --date "22 NOV 2026" [--live tools.json]
@@ -63,6 +65,8 @@ if (live) {
 const kind = (t) =>
   t.annotations?.readOnlyHint ? "readOnly" : t.annotations?.destructiveHint ? "destructive" : "other";
 const count = tools.length;
+// The same rule as mcp_tool_count_floor() in core/release_facts.py.
+const floor = Math.floor(count / 10) * 10;
 const split = { readOnly: 0, destructive: 0, other: 0 };
 for (const t of tools) split[kind(t)] += 1;
 if (count > 999) throw new Error("the headline is laid out for at most three digits");
@@ -77,18 +81,20 @@ const DOT = { readOnly: "rgb(0,212,255)", destructive: "rgb(245,158,11)", other:
 const IMAGES = [
   {
     file: "x/header-1500x500",
-    erase: [[1550, 215, 2190, 285]],
-    text: [{ s: `${count} tools · any MCP client`, x: 1559, y: 266, font: [400, 54.5, SANS], color: SLATE }],
+    // Wide enough for the "+": a re-cut must erase what the last one drew.
+    erase: [[1550, 215, 2240, 285]],
+    text: [{ s: `${floor}+ tools · any MCP client`, x: 1559, y: 266, font: [400, 54.5, SANS], color: SLATE }],
   },
   {
     file: "github/social-preview-1280x640",
     erase: [[240, 1066, 760, 1124]],
-    text: [{ s: `Hosted MCP · ${count} tools`, x: 248, y: 1112, font: [500, 48, SANS], color: "rgb(213,221,232)" }],
+    // 45.5, not the original 48: the "+" would otherwise run into the chip's border.
+    text: [{ s: `Hosted MCP · ${floor}+ tools`, x: 248, y: 1112, font: [500, 45.5, SANS], color: "rgb(213,221,232)" }],
   },
   {
     file: "producthunt/gallery-4-capabilities-1270x760",
-    erase: [[630, 122, 880, 170]],
-    text: [{ s: `${count} TOOLS`, x: 645, y: 159, font: [400, 37, MONO], ls: 6, color: SLATE }],
+    erase: [[630, 122, 930, 170]],
+    text: [{ s: `${floor}+ TOOLS`, x: 645, y: 159, font: [400, 37, MONO], ls: 6, color: SLATE }],
   },
   {
     file: "screenshots/mcp-tools-list-1270x760",
@@ -223,7 +229,7 @@ await browser.close();
 
 const bakedPath = path.join(KIT, "baked-in.json");
 const baked = JSON.parse(fs.readFileSync(bakedPath, "utf8"));
-baked.mcpToolCount.value = count;
+baked.mcpToolCountFloor.value = floor;
 baked.toolsListSplit = {
   readOnly: split.readOnly,
   destructive: split.destructive,
@@ -234,4 +240,4 @@ baked.toolsListSplit = {
   checkedAgainstLive: live ? date : "not yet: run again with --live after deploying",
 };
 fs.writeFileSync(bakedPath, `${JSON.stringify(baked, null, 2)}\n`);
-console.log(`baked-in.json: ${count} tools, split ${split.readOnly}/${split.destructive}/${split.other}`);
+console.log(`baked-in.json: ${floor}+ tools, ${count} listed, split ${split.readOnly}/${split.destructive}/${split.other}`);

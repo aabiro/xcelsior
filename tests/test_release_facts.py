@@ -74,13 +74,26 @@ def test_render_fills_known_placeholders_and_leaves_other_braces() -> None:
 
 
 def test_llms_txt_holds_placeholders_and_renders_them_all() -> None:
+    """Agents read the MCP floor ("80+ customer tools") and the take rate from it."""
     raw = (ROOT / "llms.txt").read_text()
-    for token in ("{mcpToolCount}", "{xcelAiToolCount}", "{wizardPackage}"):
+    for token in (
+        "{mcpToolCountFloor}",
+        "{xcelAiToolCount}",
+        "{wizardPackage}",
+        "{takeRatePct}",
+        "{hostKeepPct}",
+    ):
         assert token in raw, token
+    assert "{mcpToolCount}" not in raw, "prose quotes the floor, not the exact count"
     rendered = facts.render(raw)
-    assert not re.search(r"\{(?:mcpToolCount|xcelAiToolCount|wizardPackage|apiVersion)\}", rendered)
-    assert f"{facts.mcp_tool_count()} customer tools" in rendered
+    assert not re.search(
+        r"\{(?:" + "|".join(t.strip("{}") for t in facts.PLACEHOLDERS) + r")\}", rendered
+    )
+    assert f"{facts.mcp_tool_count_floor()}+ customer tools" in rendered
     assert f"{facts.xcel_ai_tool_count()} tools across" in rendered
+    prose = " ".join(rendered.split())
+    assert f"Xcelsior keeps {facts.take_rate_pct()}% of every rental" in prose
+    assert f"the host keeps {facts.host_keep_pct()}%" in prose
 
 
 # ── the written copies ───────────────────────────────────────────────
@@ -107,10 +120,11 @@ def test_the_registry_entry_names_the_versions_in_the_manifests() -> None:
 def test_no_tracked_file_types_either_tool_count() -> None:
     """A count followed by "tools" is a copy; it should be a placeholder or a read.
 
-    The plan doc keeps a dated count history, and changelogs record what
-    each release had; neither claims to be current.
+    The plan doc keeps a dated count history, changelogs record what each
+    release had, and this module's docstring tells how a typed count went
+    stale; none claims to be current.
     """
-    history = {"api/docs/mcp-agent-native-implementation-plan.md"}
+    history = {"api/docs/mcp-agent-native-implementation-plan.md", "tests/test_release_facts.py"}
     counts = "|".join(sorted({str(facts.mcp_tool_count()), str(facts.xcel_ai_tool_count())}))
     out = subprocess.run(
         [
@@ -131,6 +145,36 @@ def test_no_tracked_file_types_either_tool_count() -> None:
     hits = [line for line in out.stdout.splitlines() if line.split(":", 1)[0] not in history]
     assert not hits, "typed tool counts:\n" + "\n".join(hits)
 
+    # Prose says the floor ("80+ tools"); a floor the count has left behind is
+    # as stale as a typed count.
+    floor = facts.mcp_tool_count_floor()
+    typed_floor = (
+        r"\b([0-9]+)\+[ -]?(MCP |customer |scoped |published |agent )?(tools|outils|Tools|Outils)\b"
+    )
+    out = subprocess.run(
+        [
+            "git",
+            "grep",
+            "-nIE",
+            typed_floor,
+            "--",
+            ".",
+            ":!**/package-lock.json",
+            ":!**/CHANGELOG.md",
+        ],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    stale = [
+        line
+        for line in out.stdout.splitlines()
+        if line.split(":", 1)[0] not in history
+        and any(int(n) != floor for n, *_ in re.findall(typed_floor, line.split(":", 2)[2]))
+    ]
+    assert not stale, f"typed tool floors other than {floor}+:\n" + "\n".join(stale)
+
 
 def test_the_website_reads_the_count_and_has_no_override() -> None:
     config = (FRONTEND / "src/lib/mcp-tool-count.ts").read_text()
@@ -140,20 +184,32 @@ def test_the_website_reads_the_count_and_has_no_override() -> None:
         assert "NEXT_PUBLIC_MCP_TOOL_COUNT" not in (ROOT / path).read_text(), path
 
 
-def test_translations_use_the_count_placeholder() -> None:
+def test_translations_say_the_tool_floor_never_the_exact_count() -> None:
+    """Copy says "80+ tools": the floor holds as tools are added, an exact count does not."""
     for locale in ("en", "fr"):
         for suffix in ("", "-public"):
             text = (FRONTEND / f"src/lib/i18n/{locale}{suffix}.ts").read_text()
-            assert re.search(r'"home\.cmp_agents_x":\s*"\{mcpToolCount\}', text)
+            entry = re.search(r'"home\.cmp_agents_x":\s*"([^"]*)"', text)
+            assert entry and "{mcpToolCountFloor}" in entry.group(1), (locale, suffix)
+            assert "{mcpToolCount}" not in text, (locale, suffix)
 
 
 def test_static_docs_do_not_quote_a_tool_count() -> None:
-    """Fern and the README cannot render placeholders, so they name no count."""
-    for relative in ("README.md", "api/fern/pages/mcp.mdx", "api/fern/pages/llm-integration.mdx"):
+    """Fern, the support docs and the README cannot render placeholders, so they
+    say the floor ("80+ tools") or nothing, never an exact count."""
+    floor = facts.mcp_tool_count_floor()
+    for relative in (
+        "README.md",
+        "api/fern/pages/mcp.mdx",
+        "api/fern/pages/llm-integration.mdx",
+        "api/support_docs/mcp.mdx",
+    ):
         text = (ROOT / relative).read_text()
         assert not re.search(
             r"\b\d+[ -](?:MCP tools|customer tools|tool reference|tools across)\b", text
         ), relative
+        for typed in re.findall(r"\b(\d+)\+ (?:\w+ )?tools\b", text):
+            assert int(typed) == floor, f"{relative}: {typed}+ tools, the floor is {floor}"
 
 
 def test_version_literals_live_only_in_their_manifests() -> None:
@@ -184,7 +240,11 @@ def test_launch_kit_images_show_the_current_count() -> None:
     named in baked-in.json and updates the values there."""
     baked = json.loads((LAUNCH_KIT / "baked-in.json").read_text())
     tools = json.loads((ROOT / "api/mcp/tool-surface.json").read_text())["tools"]
-    assert baked["mcpToolCount"]["value"] == len(tools), baked["mcpToolCount"]["images"]
+    # Three images say the floor ("80+ tools"), as prose does, so a new tool
+    # does not stale them; the tools/list screenshot lists every tool, so its
+    # split (which sums to the exact count) is held below.
+    floor = baked["mcpToolCountFloor"]
+    assert floor["value"] == facts.mcp_tool_count_floor(), floor["images"]
     read_only = sum(1 for t in tools if t["annotations"].get("readOnlyHint"))
     destructive = sum(1 for t in tools if t["annotations"].get("destructiveHint"))
     split = baked["toolsListSplit"]
@@ -193,7 +253,7 @@ def test_launch_kit_images_show_the_current_count() -> None:
         destructive,
         len(tools) - read_only - destructive,
     ), split["images"]
-    for section in ("mcpToolCount", "toolsListSplit", "capturedOnly"):
+    for section in ("mcpToolCountFloor", "toolsListSplit", "capturedOnly"):
         for image in baked[section]["images"]:
             assert (LAUNCH_KIT / f"{image}.png").is_file(), image
 

@@ -22,8 +22,9 @@ import {
 import { cn } from "@/lib/utils";
 
 // ── Tier config (self-contained, matches backend TIER_THRESHOLDS) ──────────
-// A reputation tier sets no platform fee: what a host keeps is its ladder tier's
-// (hosts/ladder.py), shown on its profile.
+// A reputation tier sets no platform fee and no price: every host keeps the same
+// share (hosts/ladder.py) and Xcelsior sets one rate per GPU model. A tier
+// decides search placement.
 
 const TIERS = [
   {
@@ -35,7 +36,6 @@ const TIERS = [
     color: "#64748b",
     glow: "shadow-slate-500/30",
     searchBoost: "0.8×",
-    pricingPremium: "0%",
     perk: "Baseline access",
     unlock: "Create an account.",
   },
@@ -48,7 +48,6 @@ const TIERS = [
     color: "#cd7f32",
     glow: "shadow-amber-700/40",
     searchBoost: "1.0×",
-    pricingPremium: "0%",
     perk: "Standard marketplace visibility",
     unlock: "Earn 100 reputation points.",
   },
@@ -61,8 +60,7 @@ const TIERS = [
     color: "#c0c0c0",
     glow: "shadow-gray-400/40",
     searchBoost: "1.1×",
-    pricingPremium: "5%",
-    perk: "Priority payout status",
+    perk: "Higher search placement",
     unlock: "Reach 250 points, verify phone or gov ID.",
   },
   {
@@ -74,8 +72,7 @@ const TIERS = [
     color: "#f59e0b",
     glow: "shadow-yellow-500/40",
     searchBoost: "1.25×",
-    pricingPremium: "20%",
-    perk: "Verified badge + 20% pricing premium",
+    perk: "Verified badge",
     unlock: "Reach 450 points, hardware audit recommended.",
   },
   {
@@ -87,7 +84,6 @@ const TIERS = [
     color: "#38bdf8",
     glow: "shadow-cyan-400/40",
     searchBoost: "1.5×",
-    pricingPremium: "40%",
     perk: "Featured listing placement",
     unlock: "Reach 650 points, low failure rate required.",
   },
@@ -100,8 +96,7 @@ const TIERS = [
     color: "#a78bfa",
     glow: "shadow-purple-400/40",
     searchBoost: "2.0×",
-    pricingPremium: "50%",
-    perk: "Max visibility + 50% pricing premium",
+    perk: "Maximum visibility",
     unlock: "Reach 850 points, sustained through ongoing activity.",
   },
 ] as const;
@@ -161,14 +156,10 @@ function TierTooltip({ tier, visible, position }: { tier: (typeof TIERS)[number]
         <span className="ml-auto text-text-muted font-mono">{tier.threshold}+ pts</span>
       </div>
       <p className="text-text-secondary mb-2">{tier.perk}</p>
-      <div className="grid grid-cols-2 gap-1 mb-2">
+      <div className="mb-2">
         <div className="rounded bg-surface px-1.5 py-1 text-center">
           <div className="text-text-muted text-[10px]">Search</div>
           <div className="font-mono font-medium">{tier.searchBoost}</div>
-        </div>
-        <div className="rounded bg-surface px-1.5 py-1 text-center">
-          <div className="text-text-muted text-[10px]">Premium</div>
-          <div className="font-mono font-medium">+{tier.pricingPremium}</div>
         </div>
       </div>
       <p className="text-text-muted text-[10px]">{tier.unlock}</p>
@@ -510,14 +501,10 @@ export default function ReputationPage() {
                   )}
                 </div>
                 {/* Current perks grid */}
-                <div className="grid grid-cols-2 gap-2 text-center text-xs w-full sm:w-auto">
+                <div className="text-center text-xs w-full sm:w-auto">
                   <div className="rounded-lg bg-surface p-2 border border-border">
                     <div className="text-text-muted text-[10px] mb-0.5">Search Boost</div>
                     <div className="font-mono font-semibold">{tierCfg.searchBoost}</div>
-                  </div>
-                  <div className="rounded-lg bg-surface p-2 border border-border">
-                    <div className="text-text-muted text-[10px] mb-0.5">Price Premium</div>
-                    <div className="font-mono font-semibold">+{tierCfg.pricingPremium}</div>
                   </div>
                 </div>
               </div>

@@ -1,8 +1,9 @@
-"""A payout split carries the cut of the tier the host held when the job was charged.
+"""A payout split carries the one take rate, whatever tier the host held when charged.
 
-Operator keeps 85%, veteran 87%, elite and zenith 90% (``hosts/ladder.py``).
-The cut is read when the split is written and stored on it, so a promotion
-never rewrites an earlier split, and the new provider's 0% window still wins.
+Every ladder tier pays the same cut, 20% so the host keeps 80%
+(``hosts/ladder.py``); the ladder changes only how often a host is paid. The
+cut is read when the split is written and stored on it, so a later change of
+the rate never rewrites an earlier split, and a stored 0% window still wins.
 Everything is real here: the jobs, charges, meters and the accrual the
 background cycle runs.
 """
@@ -25,7 +26,7 @@ pytestmark = pytest.mark.needs_db
 
 @pytest.fixture
 def world(monkeypatch):
-    monkeypatch.setenv("XCELSIOR_PLATFORM_CUT", "0.15")
+    monkeypatch.delenv("XCELSIOR_PLATFORM_CUT", raising=False)
     # No marketplace listing here: the new-provider window applies only where a test says so.
     monkeypatch.setattr(payouts, "_intro_window_end", lambda conn, user_id: None)
     w = World(time.time())
@@ -47,37 +48,40 @@ def _split_cut(w: World, job_id: str) -> int:
     return int(row["platform_cut_bps"])
 
 
-@pytest.mark.parametrize(
-    "tier, cut", [("operator", 1500), ("veteran", 1300), ("elite", 1000), ("zenith", 1000)]
-)
-def test_each_tier_pays_its_own_cut(world, tier, cut):
+BASE = 2000
+
+
+@pytest.mark.parametrize("tier", ["operator", "veteran", "elite", "zenith"])
+def test_every_tier_pays_the_one_take_rate(world, tier):
     me, host, renter = _host(world)
     if tier != "operator":
         world.tier(me, tier, world.now - 30 * DAY)
     job = world.job(host, renter, start=world.now - 2 * DAY, seconds=3600, charge="paid")
-    assert _split_cut(world, job) == cut
+    assert _split_cut(world, job) == BASE
 
 
-def test_a_promotion_leaves_earlier_splits_alone_and_later_charges_carry_the_new_cut(world):
+def test_a_promotion_changes_no_cut_before_or_after_it(world):
     me, host, renter = _host(world)
     before = world.job(host, renter, start=world.now - 5 * DAY, seconds=3600, charge="paid")
-    assert _split_cut(world, before) == 1500
+    assert _split_cut(world, before) == BASE
 
     world.tier(me, "veteran", world.now - 3 * DAY)
     after = world.job(host, renter, start=world.now - 2 * DAY, seconds=3600, charge="paid")
-    assert _split_cut(world, after) == 1300
+    assert _split_cut(world, after) == BASE
     [row] = world.sql("SELECT platform_cut_bps FROM payout_splits WHERE job_id = %s", (before,))
-    assert row["platform_cut_bps"] == 1500
+    assert row["platform_cut_bps"] == BASE
 
 
-def test_a_charge_made_before_a_promotion_keeps_the_old_cut_when_accrued_after_it(world):
+def test_a_split_keeps_the_rate_it_was_written_at(world, monkeypatch):
     me, host, renter = _host(world)
     job = world.job(host, renter, start=world.now - 5 * DAY, seconds=3600, charge="paid")
-    world.tier(me, "elite", world.now - 1 * DAY)
-    assert _split_cut(world, job) == 1500
+    assert _split_cut(world, job) == BASE
+    monkeypatch.setenv("XCELSIOR_PLATFORM_CUT", "0.12")
+    [row] = world.sql("SELECT platform_cut_bps FROM payout_splits WHERE job_id = %s", (job,))
+    assert row["platform_cut_bps"] == BASE
 
 
-def test_the_new_provider_zero_cut_still_wins_over_any_tier(world, monkeypatch):
+def test_a_stored_zero_window_still_wins_over_any_tier(world, monkeypatch):
     me, host, renter = _host(world)
     world.tier(me, "zenith", world.now - 30 * DAY)
     monkeypatch.setattr(payouts, "_intro_window_end", lambda conn, user_id: float("inf"))
@@ -85,28 +89,28 @@ def test_the_new_provider_zero_cut_still_wins_over_any_tier(world, monkeypatch):
     assert _split_cut(world, job) == 0
 
 
-def test_a_tier_never_pays_a_larger_cut_than_the_base(world, monkeypatch):
+def test_every_tier_follows_a_change_to_the_take_rate(world, monkeypatch):
     monkeypatch.setenv("XCELSIOR_PLATFORM_CUT", "0.12")
     me, host, renter = _host(world)
     first = world.job(host, renter, start=world.now - 6 * DAY, seconds=3600, charge="paid")
     assert _split_cut(world, first) == 1200
-    world.tier(me, "veteran", world.now - 4 * DAY)
+    world.tier(me, "elite", world.now - 4 * DAY)
     second = world.job(host, renter, start=world.now - 2 * DAY, seconds=3600, charge="paid")
     assert _split_cut(world, second) == 1200
 
 
-def test_an_account_with_no_tier_recorded_pays_the_base_cut(world):
+def test_an_account_with_no_tier_recorded_pays_the_take_rate(world):
     me = world.person()
     world.provider_account(me)
     host = world.host(me, admitted_days_ago=10)
     job = world.job(host, world.renter(), start=world.now - DAY, seconds=3600, charge="paid")
-    assert _split_cut(world, job) == 1500
+    assert _split_cut(world, job) == BASE
 
 
-def test_a_demotion_takes_the_larger_cut_from_its_moment_on(world):
+def test_a_demotion_changes_no_cut(world):
     me, host, renter = _host(world)
     world.tier(me, "elite", world.now - 40 * DAY)
     elite = world.job(host, renter, start=world.now - 10 * DAY, seconds=3600, charge="paid")
     world.tier(me, "veteran", world.now - 5 * DAY, reason="demoted_for_cause")
     veteran = world.job(host, renter, start=world.now - 2 * DAY, seconds=3600, charge="paid")
-    assert (_split_cut(world, elite), _split_cut(world, veteran)) == (1000, 1300)
+    assert (_split_cut(world, elite), _split_cut(world, veteran)) == (BASE, BASE)

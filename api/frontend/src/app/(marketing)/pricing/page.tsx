@@ -8,29 +8,20 @@ const PricingContent = dynamic(
   { loading: () => <div className="min-h-[40vh]" aria-hidden /> },
 );
 
-/** The spot figure in the description comes from the rate card, like the page's own. */
-function describe(spot: number | null): string {
-  return spot ? `One published rate per GPU, spot up to ${spot}% off.` : "One published rate per GPU.";
-}
-
-export async function generateMetadata(): Promise<Metadata> {
-  const { maxSpotSaving } = await loadPricing();
-  const summary = describe(maxSpotSaving);
-  return {
-    title: "Pricing",
-    description: `GPU compute pricing. ${summary}`,
-    alternates: { canonical: "https://xcelsior.ca/pricing" },
-    openGraph: {
-      title: "Pricing | Xcelsior",
-      description: `GPU compute at ${summary.charAt(0).toLowerCase()}${summary.slice(1)}`,
-      url: "https://xcelsior.ca/pricing",
-    },
-    twitter: {
-      title: "Pricing | Xcelsior",
-      description: `GPU compute at ${summary.charAt(0).toLowerCase()}${summary.slice(1)}`,
-    },
-  };
-}
+export const metadata: Metadata = {
+  title: "Pricing",
+  description: "GPU compute pricing. One published rate per GPU, locked for the run.",
+  alternates: { canonical: "https://xcelsior.ca/pricing" },
+  openGraph: {
+    title: "Pricing | Xcelsior",
+    description: "GPU compute at one published rate per GPU, locked for the run.",
+    url: "https://xcelsior.ca/pricing",
+  },
+  twitter: {
+    title: "Pricing | Xcelsior",
+    description: "GPU compute at one published rate per GPU, locked for the run.",
+  },
+};
 
 export default async function PricingPage() {
   const { rows: gpus, fleet } = await loadPricing();
@@ -39,7 +30,7 @@ export default async function PricingPage() {
     "@context": "https://schema.org",
     "@type": "Product",
     name: "Xcelsior GPU Compute",
-    description: "GPU compute marketplace. On-demand and spot rates, billed by the second.",
+    description: "GPU compute marketplace. One published on-demand rate per GPU model, billed by the second.",
     brand: { "@type": "Brand", name: "Xcelsior" },
     offers: gpus.map((g) => ({
       "@type": "Offer",
@@ -66,7 +57,7 @@ export default async function PricingPage() {
         name: "How is usage billed?",
         acceptedAnswer: {
           "@type": "Answer",
-          text: "By the second, from your prepaid wallet. An on-demand run keeps the rate it was placed at; a spot run keeps the rate it was submitted at and can be preempted.",
+          text: "By the second, from your prepaid wallet. A run keeps the rate it started at, and once it starts no host and no other customer can take its GPU away.",
         },
       },
     ],

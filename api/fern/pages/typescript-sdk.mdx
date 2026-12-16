@@ -77,7 +77,7 @@ const instance = await client.instances.create({
   gpu_model: "RTX 4090",
   num_gpus: 1,
   vram_needed_gb: 48,
-  pricing_mode: "spot",
+  max_runtime_minutes: 120,
 });
 
 const status = await client.instances.get({ job_id: "job-id-123" });
@@ -102,7 +102,6 @@ const usage = await client.billing.getUsage({ customer_id: "customer-123" });
 const estimate = await client.billing.estimateCost({
   gpu_model: "RTX 4090",
   duration_hours: 24,
-  spot: true,
 });
 
 const reference = await client.billing.referencePricing();
@@ -119,13 +118,7 @@ const results = await client.marketplace.searchGet({
 });
 
 const stats = await client.marketplace.getStats();
-const spot = await client.marketplaceV2.getSpotPrices();
-
-const reservation = await client.marketplaceV2.createReservation({
-  gpu_model: "RTX 4090",
-  gpu_count: 1,
-  period_months: 1,
-});
+const evidence = await client.marketplaceV2.getHostEvidence({ host_id: "host-123" });
 ```
 
 ### Volumes
@@ -185,7 +178,7 @@ The SDK is organized around the main product areas exposed in Xcelsior's public 
 | Instances | `client.instances` | Instance creation, status, logs, cancellation |
 | Billing | `client.billing` | Wallets, payments, invoices, pricing |
 | Marketplace | `client.marketplace` | Listings, search, and marketplace insights |
-| Marketplace v2 | `client.marketplaceV2` | Reservations and advanced capacity search |
+| Marketplace v2 | `client.marketplaceV2` | Advanced capacity search, host evidence, and marketplace stats |
 | Volumes | `client.volumes` | Persistent storage volumes |
 | Artifacts | `client.artifacts` | Artifact upload and download URLs |
 | Serverless | `client.serverless` | Autoscaling inference endpoints, queue API, OpenAI proxy |

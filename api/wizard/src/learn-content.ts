@@ -1,13 +1,13 @@
 // learn-content.ts — Xcelsior-flavored Learn/Tips slides (Part C).
 //
 // PostHog teaches "events"; we teach the GPU marketplace: matching, XCU
-// scoring, spot pricing, provider earnings. Charts are precomputed from
+// scoring, one published rate per GPU model, provider earnings. Charts are precomputed from
 // ascii-viz at module load (those renderers are pure & deterministic), keeping
 // the slide list plain data the slideshow just maps over.
 
 import { sparkline, barChart, lineChart, pipeline, trimNumber } from "./ascii-viz.js";
 import type { MarketplaceStats } from "./marketplace-stats.js";
-import { ASK_HEXARA_KEY } from "./wizard-flow.js";
+import { ASK_HEXARA_KEY, HOST_KEEP_PCT } from "./wizard-flow.js";
 
 export type SlideMode = "learn" | "tips";
 
@@ -35,8 +35,6 @@ const XCU_BARS = barChart([
     { label: "RTX 3090", value: 28 },
 ], { width: 22, valueMode: "value" });
 
-const SPOT_SPARK = sparkline([42, 38, 45, 40, 33, 36, 30, 28, 34, 31, 26, 29]);
-
 const EARNINGS_LINE = lineChart([120, 180, 240, 210, 320, 380, 460, 540], {
     width: 26, height: 5, axis: true,
 });
@@ -58,7 +56,7 @@ export const LEARN_SLIDES: LearnSlide[] = [
         lines: [
             "Xcelsior matches your job to the best",
             "available GPU across many providers —",
-            "by VRAM, price, region and reputation.",
+            "by VRAM, GPU model, region, reputation.",
         ],
         chartCaption: "Job lifecycle",
         chart: [JOB_PIPELINE],
@@ -76,22 +74,20 @@ export const LEARN_SLIDES: LearnSlide[] = [
     },
     {
         mode: "learn",
-        heading: "Spot & interruptible pricing",
+        heading: "One rate, locked for the run",
         lines: [
-            "Spot instances run on idle capacity at a",
-            "fraction of on-demand price. Set a floor;",
-            "the market clears the rest.",
+            "Each GPU model has one published rate,",
+            "the same on any host. Once a run starts,",
+            "nobody can take the GPU away.",
         ],
-        chartCaption: "Example: spot ¢/hr over a day",
-        chart: [SPOT_SPARK],
     },
     {
         mode: "learn",
         heading: "Providers earn while idle",
         lines: [
-            "Share a GPU and earn per second of use.",
-            "Reputation tiers unlock higher rates and",
-            "priority placement over time.",
+            `Share a GPU, keep ${HOST_KEEP_PCT}% of every rental.`,
+            "Reliability wins placement, and the",
+            "ladder pays you more often over time.",
         ],
         chartCaption: "Example earnings ramp ($/wk)",
         chart: EARNINGS_LINE,
@@ -127,7 +123,7 @@ export const LEARN_SLIDES: LearnSlide[] = [
         mode: "learn",
         heading: "Everything Xcelsior does",
         lines: [
-            "◆ Marketplace      ◆ Spot instances",
+            "◆ Marketplace      ◆ GPU instances",
             "◆ Serverless infer ◆ Persistent volumes",
             "◆ Hardware verify  ◆ Earnings dashboard",
         ],

@@ -137,7 +137,7 @@ export function registerComputeTools(
         ),
         git_repo: z.string().max(512).optional(),
         init_script: z.string().max(4096).optional(),
-        pricing_mode: z.enum(["on_demand", "spot"]).default("on_demand"),
+        pricing_mode: z.enum(["on_demand"]).default("on_demand"),
         tier: z.enum(["standard", "premium", "dedicated"]).optional().describe("Paid service tier. Dedicated reserves the entire physical host and requires its full GPU count."),
         service_tier_price_id: z.string().max(128).optional(),
         exclusive_gpu: z.boolean().optional().describe("Optional paid GPU-only exclusivity for Standard or Premium. Included in Dedicated."),

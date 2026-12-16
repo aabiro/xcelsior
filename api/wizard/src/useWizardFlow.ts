@@ -9,7 +9,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { openUrl as openBrowser } from "./open-url.js";
 import { configDirectory, updateEnvFile, writePrivateFile } from "./config-files.js";
 import {
-    WIZARD_STEPS, getNextStep, STATIC_STEP_HELP, type WizardStep, IMAGE_TEMPLATES, WORKLOAD_IMAGE_MAP, DEVICE_BROWSER_DELAY_MS,
+    WIZARD_STEPS, getNextStep, STATIC_STEP_HELP, type WizardStep, IMAGE_TEMPLATES, WORKLOAD_IMAGE_MAP, DEVICE_BROWSER_DELAY_MS, HOST_KEEP_PCT,
 } from "./wizard-flow.js";
 import {
     streamChat, confirmAction, type ApiClientConfig,
@@ -222,8 +222,6 @@ export interface ProviderSummaryData {
     runtimeRecommendation: string;
     reputationPoints: number;
     tier: string;
-    spotEnabled?: boolean;
-    spotMinCents?: number;
 }
 
 export interface PendingConfirmation {
@@ -1360,11 +1358,11 @@ export function useWizardFlow(): UseWizardFlowReturn {
                 const token = currentAnswers["api-key"] as string;
                 let costPerHour: number;
                 try {
-                    // The set rate renters pay for this GPU. A host does not
-                    // choose a price; it is paid this rate less the platform cut.
+                    // The published rate renters pay for this GPU. A host does
+                    // not choose a price; it keeps HOST_KEEP_PCT of this rate.
                     const platform = await checked(getPlatformRate(API_BASE_URL, gpu.gpu_model, gpu.total_vram_gb));
                     costPerHour = platform.rate_per_hour;
-                    streamItem("Rate", true, `renters pay $${costPerHour.toFixed(2)}/hr for ${platform.gpu_model}${platform.standard_variant ? "" : ` ${platform.vram_gb} GB`}; you keep it less the platform cut`);
+                    streamItem("Rate", true, `renters pay $${costPerHour.toFixed(2)}/hr for ${platform.gpu_model}${platform.standard_variant ? "" : ` ${platform.vram_gb} GB`}; you keep ${HOST_KEEP_PCT}%`);
                 } catch (err) {
                     assertCurrent();
                     return [{ name: "Host Registration", ok: false,
@@ -1387,12 +1385,6 @@ export function useWizardFlow(): UseWizardFlowReturn {
                     if (v.version) versions[v.component] = v.version;
                 }
 
-                const spotEnabled = currentAnswers["spot-enabled"] !== "no";
-                const spotMinRaw = currentAnswers["spot-min-cents"] as string | undefined;
-                const spotMinCents = spotEnabled && spotMinRaw
-                    ? parseInt(spotMinRaw, 10)
-                    : 0;
-
                 try {
                     assertCurrent();
                     const host = await checked(registerHost(API_BASE_URL, token, {
@@ -1403,8 +1395,8 @@ export function useWizardFlow(): UseWizardFlowReturn {
                         free_vram_gb: gpu.free_vram_gb,
                         cost_per_hour: costPerHour,
                         versions,
-                        spot_enabled: spotEnabled,
-                        spot_min_cents: spotMinCents,
+                        // No spot: a running job keeps its GPU until it ends.
+                        spot_enabled: false,
                     }));
 
                     // Store host ID and cost
@@ -1470,10 +1462,6 @@ export function useWizardFlow(): UseWizardFlowReturn {
                         runtimeRecommendation: runtime,
                         reputationPoints: (result.details as Record<string, number>)?.reputation_points ?? 0,
                         tier: (result.details as Record<string, string>)?.tier ?? "Unranked",
-                        spotEnabled: currentAnswers["spot-enabled"] !== "no",
-                        spotMinCents: currentAnswers["spot-enabled"] !== "no"
-                            ? parseInt(String(currentAnswers["spot-min-cents"] || "0"), 10) || 0
-                            : 0,
                     });
 
                     return [

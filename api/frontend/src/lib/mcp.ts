@@ -52,7 +52,6 @@ export function configJson(agentId: string, tokenPlaceholder = "YOUR_OAUTH_TOKEN
             },
             tools: [
               "list_available_gpus",
-              "get_spot_prices",
               "get_pricing_reference",
               "search_marketplace",
               "list_tiers",

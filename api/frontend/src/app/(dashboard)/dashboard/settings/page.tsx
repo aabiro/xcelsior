@@ -1117,7 +1117,7 @@ function ProfileTab({
                 )}
               </div>
               {/* Account type, address, business profile and hosting live on
-                  the Account & hosting tab. Billing and spot pricing are in the
+                  the Account & hosting tab. Billing is in the
                   main navigation. This tab is the profile alone. */}
             </div>
           </SettingsSection>

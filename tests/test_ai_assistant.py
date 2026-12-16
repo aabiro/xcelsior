@@ -197,7 +197,7 @@ class TestAiRateLimit:
 class TestToolDefinitions:
     def test_tools_count(self):
         tools = _build_tools()
-        assert len(tools) == 34
+        assert len(tools) == 33
 
     def test_all_tools_have_required_fields(self):
         for tool in _build_tools():
@@ -540,17 +540,14 @@ def _catalog_standard(model, mode="on_demand", *, vram_gb=None):
 
 
 class TestEstimateCost:
-    """Tests for _tool_estimate_cost — Stripe quotes per pricing mode from the imported catalog."""
+    """Tests for _tool_estimate_cost — the on-demand Stripe quote from the imported catalog."""
 
     def test_rtx4090(self):
         result = _TOOL_HANDLERS["estimate_cost"](
             {"gpu_model": "RTX 4090", "gpu_count": 2, "hours": 10}, _user()
         )
         assert "on_demand_cad" in result
-        assert "spot_cad" in result
-        assert "reserved_1mo_cad" in result
         assert result["on_demand_cad"] > 0
-        assert result["spot_cad"] < result["on_demand_cad"]
         assert result["gpu_count"] == 2
         assert result["hours"] == 10
 
@@ -574,12 +571,14 @@ class TestEstimateCost:
         assert "error" in result
         assert "Unknown GPU" in result["error"]
 
-    def test_uses_stripe_price_per_mode(self):
+    def test_quotes_only_what_is_sold(self):
         result = _TOOL_HANDLERS["estimate_cost"](
             {"gpu_model": "RTX 4090", "gpu_count": 2, "hours": 3}, _user()
         )
         assert "tier_multipliers" not in result
-        for mode in ("on_demand", "spot", "reserved_1mo", "reserved_3mo", "reserved_1yr"):
+        assert set(result["rates_cad_per_gpu_hr"]) == {"on_demand"}
+        assert not any(key.startswith(("spot", "reserved")) for key in result)
+        for mode in ("on_demand",):
             rate, price_id = _catalog_standard("RTX 4090", mode)
             assert result["rates_cad_per_gpu_hr"][mode] == pytest.approx(rate), mode
             assert result["stripe_price_ids"][mode] == price_id, mode
@@ -608,12 +607,12 @@ class TestEstimateCost:
         )
         assert r80["base_rate_cad_per_gpu_hr"] > r40["base_rate_cad_per_gpu_hr"]
 
-    def test_spot_selects_the_spot_estimate(self):
+    def test_asking_for_spot_still_quotes_on_demand(self):
         result = _TOOL_HANDLERS["estimate_cost"](
             {"gpu_model": "RTX 4090", "gpu_count": 1, "hours": 2, "pricing_mode": "spot"}, _user()
         )
-        assert result["pricing_mode"] == "spot"
-        assert result["estimate_cad"] == result["spot_cad"]
+        assert result["pricing_mode"] == "on_demand"
+        assert result["estimate_cad"] == result["on_demand_cad"]
 
     def test_fractional_gpu_count_rejected(self):
         result = _TOOL_HANDLERS["estimate_cost"](
@@ -638,13 +637,6 @@ class TestEstimateCost:
             {"gpu_model": "RTX 4090", "gpu_count": 1, "hours": 10}, _user()
         )
         assert r10["on_demand_cad"] == pytest.approx(r1["on_demand_cad"] * 10, rel=0.01)
-
-    def test_reserved_cheaper_than_on_demand(self):
-        result = _TOOL_HANDLERS["estimate_cost"](
-            {"gpu_model": "RTX 4090", "gpu_count": 1, "hours": 1}, _user()
-        )
-        for term in ("reserved_1mo_cad", "reserved_3mo_cad", "reserved_1yr_cad"):
-            assert result[term] < result["on_demand_cad"], term
 
     def test_rtx3090(self):
         result = _TOOL_HANDLERS["estimate_cost"](
@@ -728,12 +720,12 @@ class TestSlaTerms:
 
 
 class TestGetPricing:
-    """Tests for _tool_get_pricing — imported Stripe catalog plus the live spot market."""
+    """Tests for _tool_get_pricing — the published on-demand rate from the imported catalog."""
 
     def test_returns_pricing(self):
         result = _TOOL_HANDLERS["get_pricing"]({}, _user())
         assert "reference_pricing" in result
-        assert "spot_prices" in result
+        assert "spot_prices" not in result
         assert set(result["service_tiers"]) == {"standard", "premium", "dedicated"}
         assert "tiers" not in result  # the multiplier table is gone
         ref = result["reference_pricing"]
@@ -750,10 +742,7 @@ class TestGetPricing:
         for gpu in models:
             entry = result["reference_pricing"][gpu]
             assert entry["base_rate_cad"] == pytest.approx(_catalog_standard(gpu)[0]), gpu
-            assert entry["spot_cad"] == pytest.approx(_catalog_standard(gpu, "spot")[0]), gpu
-            assert entry["reserved_1yr_cad"] == pytest.approx(
-                _catalog_standard(gpu, "reserved_1yr")[0]
-            ), gpu
+            assert not any(key.startswith(("spot", "reserved")) for key in entry), gpu
 
 
 class TestSearchMarketplace:
@@ -1836,7 +1825,6 @@ class TestToolHandlerIntegration:
             )
             assert "error" not in est, gpu_name
             assert est["base_rate_cad_per_gpu_hr"] == entry["base_rate_cad"], gpu_name
-            assert est["spot_cad"] == entry["spot_cad"], gpu_name
 
     def test_gpu_availability_matches_marketplace(self):
         """get_gpu_availability and search_marketplace should use same data source."""

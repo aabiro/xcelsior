@@ -12,24 +12,21 @@ os.environ.setdefault("XCELSIOR_ENV", "test")
 
 
 class TestSpotFeatureFlag:
-    def test_enabled_by_default(self, monkeypatch):
+    def test_spot_is_retired_by_default(self, monkeypatch):
         monkeypatch.delenv("XCELSIOR_SPOT_ENABLED", raising=False)
         from spot.feature import spot_feature_status, spot_global_enabled
 
-        assert spot_global_enabled() is True
+        assert spot_global_enabled() is False
         status = spot_feature_status()
-        assert status["enabled"] is True
-        assert status["message"] is None
+        assert status["enabled"] is False
+        assert "retired" in (status["message"] or "").lower()
 
-    def test_kill_switch(self, monkeypatch):
-        monkeypatch.setenv("XCELSIOR_SPOT_ENABLED", "false")
-        import importlib
+    def test_the_switch_still_turns_it_on_for_the_code_that_remains(self, monkeypatch):
+        monkeypatch.setenv("XCELSIOR_SPOT_ENABLED", "true")
+        from spot.feature import spot_feature_status, spot_global_enabled
 
-        import spot.feature as sf
-
-        importlib.reload(sf)
-        assert sf.spot_global_enabled() is False
-        assert "unavailable" in (sf.spot_feature_status().get("message") or "").lower()
+        assert spot_global_enabled() is True
+        assert spot_feature_status()["message"] is None
 
 
 class TestSpotMetrics:

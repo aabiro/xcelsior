@@ -52,7 +52,6 @@ export interface ScopeRequirement {
  */
 const TOOL_SCOPE_REGISTRY = {
   list_available_gpus: { allOf: ["gpu:read"] },
-  get_spot_prices: { allOf: ["marketplace:read"] },
   get_pricing_reference: { allOf: ["gpu:read"] },
   search_marketplace: { allOf: ["marketplace:read"] },
   // The evidence behind a listing: verification, benchmark history, reputation.
@@ -265,8 +264,8 @@ const TOOL_SCOPE_REGISTRY = {
   list_providers: { allOf: ["providers:read"] },
   get_provider_account: { allOf: ["providers:read"] },
   get_provider_earnings: { allOf: ["providers:read"] },
-  // P6's yield axis. Reputation is what a tier — and therefore the commission
-  // rate, the search boost and the pricing premium — is computed from, so this
+  // P6's yield axis. Reputation is what a tier — and therefore the search
+  // boost — is computed from, so this
   // is the half of "why am I not earning more" that `get_provider_earnings`
   // cannot answer.
   //

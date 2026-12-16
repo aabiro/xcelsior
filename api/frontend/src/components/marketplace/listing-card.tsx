@@ -2,7 +2,6 @@
 
 import { Cpu, MapPin, ArrowRight } from "lucide-react";
 import type { MarketplaceListing } from "@/lib/api";
-import { SpotSavingsPill } from "@/components/spot/spot-surface";
 import { EvidenceSummary, VerificationChip } from "@/components/hosts/host-evidence";
 import { useLocale } from "@/lib/locale";
 import { regionLabel, useSubdivisionNames } from "@/features/serverless/region-names";
@@ -10,19 +9,12 @@ import { regionLabel, useSubdivisionNames } from "@/features/serverless/region-n
 interface ListingCardProps {
   listing: MarketplaceListing;
   onClick: () => void;
-  /** Live spot rate from unified pricing API (CAD/hr). */
-  spotRateCad?: number;
 }
 
-export function ListingCard({ listing, onClick, spotRateCad }: ListingCardProps) {
+export function ListingCard({ listing, onClick }: ListingCardProps) {
   const { t, locale } = useLocale();
   const regionNames = useSubdivisionNames(listing.region ? [listing.region] : []);
   const price = listing.price_per_hour_cad ?? listing.price_per_hour ?? 0;
-  const spot = spotRateCad ?? null;
-  const savingsPct =
-    spot != null && spot > 0 && price > spot
-      ? Math.round((1 - spot / price) * 100)
-      : null;
   // A region is a code ("ca-on"); renters read it by name, country first ("Canada, Ontario").
   const region = listing.region ? regionLabel(listing.region, locale, regionNames) : "Global";
   const model = listing.gpu_model || "GPU";
@@ -92,14 +84,6 @@ export function ListingCard({ listing, onClick, spotRateCad }: ListingCardProps)
             </span>
             <span className="text-xs text-text-muted">/hr on-demand</span>
           </div>
-          {spot != null && spot > 0 && (
-            <div className="mt-1 flex items-center gap-2">
-              <span className="text-[11px] font-mono font-semibold text-emerald tabular-nums">
-                ${spot.toFixed(2)}/hr spot
-              </span>
-              {savingsPct != null && savingsPct > 0 && <SpotSavingsPill pct={savingsPct} />}
-            </div>
-          )}
         </div>
         <span className="inline-flex items-center gap-1 rounded-full border border-ice-blue/30 bg-ice-blue/5 px-2.5 py-1 text-[11px] font-medium text-ice-blue opacity-0 group-hover:opacity-100 transition-opacity">
           Launch <ArrowRight className="h-3 w-3" />

@@ -17,7 +17,7 @@ import { MIN_NVIDIA_DRIVER_MAJOR } from "@/lib/host-setup-requirements";
 import {
   Server, Plus, Search, RefreshCw, ArrowUpDown, ArrowUp, ArrowDown, Terminal,
   Cpu, Check, DollarSign, Activity, Zap, ChevronRight, Info, AlertCircle,
-  HardDrive, Globe, Shield, ShieldAlert, Package, Code2, Clipboard, ArrowRight, ArrowLeft, Trash2, Gift,
+  HardDrive, Globe, Shield, ShieldAlert, Package, Code2, Clipboard, ArrowRight, ArrowLeft, Trash2,
   X,
 } from "lucide-react";
 import { DeleteHostDialog } from "@/components/hosts/delete-host-dialog";
@@ -164,11 +164,6 @@ export default function HostsPage() {
               </button>{" "}
               to accept and execute jobs.
             </p>
-            {/* The window's length is PROVIDER_INTRO_FEE_DAYS, read through release facts. */}
-            <div className="mt-3 inline-flex items-center gap-2 rounded-full border border-emerald/30 bg-emerald/10 px-3 py-1 text-xs font-medium text-emerald">
-              <Gift className="h-3.5 w-3.5" />
-              {t("dash.hosts.intro_fee")}
-            </div>
           </div>
           <div className="flex flex-wrap gap-3">
             <Button
@@ -418,11 +413,6 @@ export default function HostsPage() {
                           <div>
                             <p className="font-medium text-text-primary group-hover/link:text-accent-cyan transition-colors flex items-center gap-2 flex-wrap">
                               {host.hostname || "Unnamed Host"}
-                              {host.spot_enabled !== false && (
-                                <span className="rounded-full border border-emerald/30 bg-emerald/10 px-1.5 py-0 text-[9px] font-medium uppercase tracking-wide text-emerald">
-                                  Spot
-                                </span>
-                              )}
                             </p>
                             <p className="text-xs text-text-muted font-mono mt-0.5">
                               {host.host_id?.slice(0, 12)}...
@@ -520,7 +510,6 @@ function RegisterHostForm({ api, onDone }: { api: ReturnType<typeof useApi>; onD
   const [province, setProvince] = useState(user?.province || "");
   const location = country ? (province ? `${country}-${province}` : country).toLowerCase() : "";
   const [notes, setNotes] = useState("");
-  const [spotEnabled, setSpotEnabled] = useState(true);
   const [loading, setLoading] = useState(false);
 
   async function handleSubmit(e: React.FormEvent) {
@@ -559,8 +548,6 @@ function RegisterHostForm({ api, onDone }: { api: ReturnType<typeof useApi>; onD
         province,
         region: location || undefined,
         notes: notes.trim() || undefined,
-        spot_enabled: spotEnabled,
-        spot_min_cents: 0,
       });
       toast.success("Host registered as pending. Install the worker agent to begin verification.");
       onDone();
@@ -670,30 +657,6 @@ function RegisterHostForm({ api, onDone }: { api: ReturnType<typeof useApi>; onD
             <LocationFields country={country} province={province}
               onCountryChange={setCountry} onProvinceChange={setProvince} />
             <p className="text-xs text-text-muted">Physical location of this host. Update it if it differs from your profile.</p>
-          </div>
-
-          <div className="rounded-lg border border-emerald/20 bg-emerald/5 p-4 space-y-3">
-            <div className="flex items-center justify-between gap-3">
-              <div>
-                <p className="text-sm font-medium">Take spot jobs</p>
-                <p className="text-xs text-text-muted">Lower-priced work that can be stopped when a full-price job wants the GPU. Xcelsior sets the rates.</p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setSpotEnabled(!spotEnabled)}
-                className={cn(
-                  "h-5 w-9 rounded-full relative shrink-0 transition-colors",
-                  spotEnabled ? "bg-emerald" : "bg-border",
-                )}
-              >
-                <div
-                  className={cn(
-                    "absolute top-0.5 h-4 w-4 rounded-full bg-white transition-transform shadow-sm",
-                    spotEnabled ? "translate-x-4" : "translate-x-0.5",
-                  )}
-                />
-              </button>
-            </div>
           </div>
 
           <div className="space-y-2">

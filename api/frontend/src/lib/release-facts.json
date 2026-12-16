@@ -1,11 +1,11 @@
 {
   "$comment": "Written by api/scripts/generate_release_facts.py from the files that decide each value (core/release_facts.py names them). Do not edit: regenerate, and tests/test_release_facts.py fails until you do.",
-  "mcpToolCount": 88,
+  "mcpToolCount": 87,
+  "mcpToolCountFloor": 80,
   "verificationCheckCount": 7,
   "wizardPackage": "@xcelsior-gpu/wizard@0.1.12",
   "foundingCohortSize": 25,
-  "keepStartPct": 85,
-  "keepTopPct": 90,
-  "introFeeDays": 30,
+  "takeRatePct": 20,
+  "hostKeepPct": 80,
   "currency": "CAD"
 }

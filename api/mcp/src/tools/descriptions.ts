@@ -41,14 +41,6 @@ const DESCRIPTIONS: Record<ToolName, string> = {
     "currently verified hosts take jobs, so only their GPUs are counted as free. Read-only and " +
     "free. Counts use the placement snapshot and fresh worker observations; inventory changes continuously.",
 
-  get_spot_prices:
-    "Get live interruptible (spot) hourly rates in CAD for each GPU model, with the on-demand " +
-    "rate and the saving. Use when the workload can checkpoint and resume, which is most " +
-    "training and batch work — a spot rate is never above on-demand, so spot is worth offering " +
-    "there. Do not use for a workload that cannot tolerate preemption. Read-only and free; spot " +
-    "rates start from Xcelsior's published rate card and move with live supply and demand " +
-    "throughout the day.",
-
   get_pricing_reference:
     "Get Xcelsior's on-demand hourly rate table in CAD, by GPU model. Use when quoting a price " +
     "or comparing models, instead of estimating a rate from memory. Read-only and free. This is " +
@@ -842,8 +834,8 @@ const DESCRIPTIONS: Record<ToolName, string> = {
     "stops if nobody acts', not 'whether the job will make it'.",
 
   estimate_job_cost:
-    "Estimate what a GPU job will cost in CAD: hourly rate and projected total for the duration, " +
-    "on-demand by default or spot when the workload can checkpoint. Use when the user asks what " +
+    "Estimate what a GPU job will cost in CAD: the published on-demand hourly rate and the " +
+    "projected total for the duration. Use when the user asks what " +
     "something would cost. Read-only and free — it estimates only. If you are about to launch, " +
     "call should_i_run_this instead, which also checks the balance.",
 

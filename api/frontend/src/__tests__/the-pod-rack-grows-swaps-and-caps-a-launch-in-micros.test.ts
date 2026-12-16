@@ -136,6 +136,8 @@ describe("the owner and a visitor are offered different things", () => {
   it("lets a visitor launch a free card with a rate, open their own, and ask about a busy one", () => {
     expect(visitorActions(gpu("a"), { signedIn: true })).toEqual(["launch"]);
     expect(visitorActions(gpu("a", "idle", { rate_micros_per_hour: { on_demand: null, spot: null } }), { signedIn: true })).toEqual([]);
+    // Spot is retired: a card with only a spot rate has no rate a launch can use.
+    expect(visitorActions(gpu("a", "idle", { rate_micros_per_hour: { on_demand: null, spot: 200_000 } }), { signedIn: true })).toEqual([]);
     expect(visitorActions(gpu("a", "busy", { mine: true }), { signedIn: true })).toEqual(["open_terminal"]);
     expect(visitorActions(gpu("a", "busy"), { signedIn: true })).toEqual(["notify"]);
     expect(visitorActions(gpu("a", "busy"), { signedIn: false })).toEqual(["sign_in_to_notify"]);
@@ -175,11 +177,10 @@ describe("a launch costs at most the rate for the hours it may run, in micros", 
     expect(formatMicrosAmount(maxCostMicros(490_000, 12), "fr")).toBe("5,88 $");
   });
 
-  it("pins the launch to this card and host, and stops it after the hours chosen", () => {
+  it("pins the launch to this card and host, on-demand, and stops it after the hours chosen", () => {
     const req = pinnedLaunch(gpu("gpu-7", "idle", { host_id: "host-9", vram_gb: 16 }), {
       handle: "kestrel",
       template: { id: "pytorch", image: "pytorch/pytorch:latest" },
-      mode: "spot",
       hours: 12,
     });
     expect(req).toMatchObject({
@@ -188,7 +189,7 @@ describe("a launch costs at most the rate for the hours it may run, in micros", 
       gpu_model: "RTX 4090",
       vram_needed_gb: 16,
       num_gpus: 1,
-      pricing_mode: "spot",
+      pricing_mode: "on_demand",
       image: "pytorch/pytorch:latest",
       launch_template_id: "pytorch",
       max_runtime_minutes: 720,

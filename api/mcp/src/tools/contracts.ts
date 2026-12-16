@@ -52,9 +52,8 @@ interface ToolPolicyBase {
    *
    * The rationale this replaces said "everything else reads our own records",
    * and that sentence is how `schedule_under_budget` was missed: it reads
-   * `/api/v2/gpu/available` and `/api/v2/marketplace/spot-prices` — the exact
-   * two feeds behind `list_available_gpus` and `get_spot_prices`, both flagged
-   * — and then **spends money against the answer**. A summary of a list is not
+   * `/api/v2/gpu/available` — the exact feed behind `list_available_gpus`,
+   * flagged — and then **spends money against the answer**. A summary of a list is not
    * a check of it.
    */
   openWorld?: boolean;
@@ -142,7 +141,6 @@ export type ToolPolicy =
 // keep the narrower reading; they are never published to the directory.
 const TOOL_POLICY: Record<ToolName, ToolPolicy> = {
   list_available_gpus: { readOnly: true, destructive: false, audience: "customer", openWorld: true },
-  get_spot_prices: { readOnly: true, destructive: false, audience: "customer", openWorld: true },
   get_pricing_reference: { readOnly: true, destructive: false, audience: "customer" },
   search_marketplace: { readOnly: true, destructive: false, audience: "customer", openWorld: true },
   // Our own records about a host (verification, benchmarks, reputation, job

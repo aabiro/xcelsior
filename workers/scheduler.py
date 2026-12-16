@@ -4091,12 +4091,11 @@ def list_builds():
 MARKETPLACE_FILE = os.environ.get(
     "XCELSIOR_MARKETPLACE_FILE", os.path.join(os.path.dirname(__file__), "marketplace.json")
 )
-# Phase 4 supply incentive: new providers pay 0% platform fee for their first
-# N days of listing, to bootstrap liquidity. Set to 0 to disable. Each account's
-# window is stored when it first lists (billing/intro_window.py), with the
-# length in force then, so a change here never moves a window already open.
-# 30 days since 2026-12-09 (owner decision; it was 90).
-PROVIDER_INTRO_FEE_DAYS = int(os.environ.get("XCELSIOR_PROVIDER_INTRO_FEE_DAYS", "30"))
+# The new-provider fee window: off. The definitive billing rules charge a new
+# host the take rate from their first rental, because Xcelsior brings them the
+# renter. An account that lists while this is 0 gets a window with no length
+# (billing/intro_window.py), so nothing it earns is exempt.
+PROVIDER_INTRO_FEE_DAYS = int(os.environ.get("XCELSIOR_PROVIDER_INTRO_FEE_DAYS", "0"))
 
 
 def load_marketplace():

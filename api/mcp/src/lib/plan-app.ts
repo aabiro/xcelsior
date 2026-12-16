@@ -185,7 +185,7 @@ function showPlan(data) {
   const spec = data.canonical_spec || {};
   const count = Number(spec.num_gpus) || 1;
   const gpu = spec.gpu_model || "GPU";
-  $("title").textContent = count + " × " + gpu + (spec.pricing_mode === "spot" ? " · spot" : "");
+  $("title").textContent = count + " × " + gpu;
   const limit = data.spending_limit || {};
   const facts = [limit.amount ? "At most " + limit.amount : "", minutesPhrase(limit.approx_minutes), limit.hourly_rate || ""];
   $("facts").textContent = facts.filter(Boolean).join(" · ");

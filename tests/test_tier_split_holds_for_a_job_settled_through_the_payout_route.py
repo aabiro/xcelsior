@@ -2,9 +2,9 @@
 
 ``provider_settlement.prepare_settlement`` settles one job, for the Stripe
 transfer, the PayPal order or the Wise queue. It once took the flat base cut
-for every host, so a veteran settled there kept 85% instead of 87%, and a new
-provider inside its 0% window paid 15%. It now takes each charge's cut from
-``provider_payouts``, as the accrual does. ``POST /api/providers/{id}/payout``
+whatever the charge's own cut was, so a provider inside a stored 0% window
+paid the full rate. It now takes each charge's cut from ``provider_payouts``,
+as the accrual does: the one take rate at every ladder tier. ``POST /api/providers/{id}/payout``
 that reached it is retired (410); provider money leaves through the balance.
 """
 
@@ -31,7 +31,7 @@ RAILS = ("stripe", "paypal", "wise")
 
 @pytest.fixture
 def world(monkeypatch):
-    monkeypatch.setenv("XCELSIOR_PLATFORM_CUT", "0.15")
+    monkeypatch.delenv("XCELSIOR_PLATFORM_CUT", raising=False)
     w = World(time.time())
     yield w
     w.cleanup()
@@ -58,12 +58,12 @@ def _settle(job_id: str, provider_id: str, rail: str) -> dict:
 
 @pytest.mark.needs_db
 @pytest.mark.parametrize("rail", RAILS)
-def test_a_veteran_settled_job_by_job_keeps_87_percent(world, rail):
+def test_a_veteran_settled_job_by_job_keeps_80_percent(world, rail):
     me, _host, job = _job(world, "veteran")
     row = _settle(job, me["provider_id"], rail)
-    assert row["platform_cut_bps"] == 1300
+    assert row["platform_cut_bps"] == 2000
     assert row["total_micros"] == CHARGE_MICROS
-    assert row["provider_share_micros"] == CHARGE_MICROS * 87 // 100
+    assert row["provider_share_micros"] == CHARGE_MICROS * 80 // 100
 
 
 @pytest.mark.needs_db
@@ -80,8 +80,8 @@ def test_a_new_provider_settled_job_by_job_keeps_everything(world, monkeypatch, 
 def test_an_operator_settled_job_by_job_pays_the_base_cut(world):
     me, _host, job = _job(world, None)
     row = _settle(job, me["provider_id"], "wise")
-    assert row["platform_cut_bps"] == 1500
-    assert row["provider_share_micros"] == CHARGE_MICROS * 85 // 100
+    assert row["platform_cut_bps"] == 2000
+    assert row["provider_share_micros"] == CHARGE_MICROS * 80 // 100
 
 
 def _settlement_calls(rel: str) -> list[ast.Call]:

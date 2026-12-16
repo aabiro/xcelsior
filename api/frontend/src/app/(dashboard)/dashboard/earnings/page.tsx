@@ -10,7 +10,7 @@ import Link from "next/link";
 import { Badge } from "@/components/ui/badge";
 import {
   DollarSign, TrendingUp, RefreshCw, ArrowUpRight, ExternalLink,
-  Percent, AlertTriangle, CheckCircle, Loader2, LinkIcon, Unlink, Gift,
+  Percent, AlertTriangle, CheckCircle, Loader2, LinkIcon, Unlink,
 } from "lucide-react";
 import { PayoutRequirements } from "@/components/providers/payout-requirements";
 import type { ProviderAccount } from "@/lib/api";
@@ -61,10 +61,8 @@ export default function EarningsPage() {
   const [earnings, setEarnings] = useRemembered<{
     total_jobs: number; total_earned_cad: number;
     total_platform_cad: number; total_tax_cad: number;
-    spot_earned_cad?: number; on_demand_earned_cad?: number;
   } | null>("earnings.earnings", null);
   const [payouts, setPayouts] = useRemembered<Payout[]>("earnings.payouts", []);
-  const [introFee, setIntroFee] = useRemembered<{ window_days: number; active: boolean; days_remaining: number } | null>("earnings.introFee", null);
   const [provider, setProvider] = useRemembered<ProviderInfo | null>("earnings.provider", null);
   const [gst, setGst] = useRemembered<GstReading | null>("earnings.gst", null);
   const [loading, setLoading] = useRemembered("earnings.loading", true);
@@ -102,7 +100,6 @@ export default function EarningsPage() {
       if (earningsRes.status === "fulfilled" && earningsRes.value) {
         setEarnings(earningsRes.value.earnings);
         setPayouts(earningsRes.value.recent_payouts || []);
-        setIntroFee(earningsRes.value.intro_fee || null);
       }
       if (providerRes.status === "fulfilled" && providerRes.value?.provider) {
         setProvider(providerRes.value.provider as ProviderInfo);
@@ -118,7 +115,7 @@ export default function EarningsPage() {
     } finally {
       setLoading(false);
     }
-  }, [providerId, customerId, setEarnings, setPayouts, setIntroFee, setProvider, setGst, setPlatformPayPal, setLoading]);
+  }, [providerId, customerId, setEarnings, setPayouts, setProvider, setGst, setPlatformPayPal, setLoading]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -287,22 +284,6 @@ export default function EarningsPage() {
         </Button>
       </div>
 
-      {/* New-provider 0% platform-fee window */}
-      {introFee?.active && (
-        <div className="flex items-center gap-3 rounded-xl border border-emerald/30 bg-emerald/10 px-4 py-3">
-          <Gift className="h-5 w-5 shrink-0 text-emerald" />
-          <div className="text-sm">
-            <span className="font-semibold text-emerald">{t("dash.earnings.intro_active")}</span>{" "}
-            <span className="text-text-secondary">
-              {t(
-                introFee.days_remaining === 1 ? "dash.earnings.intro_left_one" : "dash.earnings.intro_left",
-                { days: introFee.days_remaining },
-              )}
-            </span>
-          </div>
-        </div>
-      )}
-
       {loading ? (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-4">
           {[...Array(4)].map((_, i) => <div key={i} className="h-28 rounded-xl bg-surface skeleton-pulse" />)}
@@ -339,32 +320,6 @@ export default function EarningsPage() {
             />
           </div>
 
-          {(earnings?.spot_earned_cad != null || earnings?.on_demand_earned_cad != null) && (
-            <Card>
-              <CardHeader>
-                <CardTitle className="text-base">Revenue by pricing mode</CardTitle>
-                <CardDescription>
-                  Spot jobs may be interrupted, payout reflects actual runtime only.
-                </CardDescription>
-              </CardHeader>
-              <CardContent>
-                <div className="grid gap-4 sm:grid-cols-2">
-                  <div className="rounded-lg border border-emerald/20 bg-emerald/5 p-4">
-                    <p className="text-xs text-text-muted">Spot earnings</p>
-                    <p className="text-xl font-bold font-mono text-emerald mt-1">
-                      ${(earnings?.spot_earned_cad ?? 0).toFixed(2)}
-                    </p>
-                  </div>
-                  <div className="rounded-lg border border-border/60 bg-surface/50 p-4">
-                    <p className="text-xs text-text-muted">On-demand earnings</p>
-                    <p className="text-xl font-bold font-mono mt-1">
-                      ${(earnings?.on_demand_earned_cad ?? 0).toFixed(2)}
-                    </p>
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
-          )}
 
           {!sellerReady && <p className="text-sm text-text-secondary">
             <Link href="/onboarding/provider?redirect=%2Fdashboard%2Fearnings" className="text-accent-cyan underline">Complete your provider profile</Link> to set up payouts.

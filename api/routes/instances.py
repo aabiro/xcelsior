@@ -612,7 +612,7 @@ def _wallet_preflight(
         if not spot_global_enabled():
             raise HTTPException(
                 503,
-                detail="Spot instances are temporarily unavailable. Please use on-demand or try again later.",
+                detail="Spot is retired. Launch on-demand: once a run starts, no host and no other customer can take its GPU away.",
             )
 
     hold_amount = be.estimate_launch_hold_cad(
@@ -1052,7 +1052,7 @@ def api_submit_instance(j: JobIn, request: Request):
                 if not spot_global_enabled():
                     raise HTTPException(
                         503,
-                        detail="Spot instances are temporarily unavailable. Please use on-demand or try again later.",
+                        detail="Spot is retired. Launch on-demand: once a run starts, no host and no other customer can take its GPU away.",
                     )
 
             if j.pricing_mode == "spot" and launch_tier != "standard":

@@ -51,6 +51,6 @@ export const HEXARA_MOVE_FRAME_PLAN = {
             "3 Chin up past neutral — slight overshoot",
             "4 Return to neutral with tiny smile line / closed happy eyes",
         ],
-        wizardSteps: ["sdk-snippet", "sdk-install", "pricing", "image-pick", "spot-enabled", "provider-summary"],
+        wizardSteps: ["sdk-snippet", "sdk-install", "pricing", "image-pick", "provider-summary"],
     },
 } as const;

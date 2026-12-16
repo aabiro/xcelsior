@@ -993,7 +993,7 @@ class BillingEngine:
         provider_id: str,
         job_id: str,
         gross_amount_cad: float,
-        platform_fee_pct: float = 0.15,  # 15% platform fee
+        platform_fee_pct: float | None = None,
     ) -> dict:
         """Record a payout to a compute provider (Stripe Connect ready).
 
@@ -1002,6 +1002,10 @@ class BillingEngine:
         """
         from decimal import ROUND_FLOOR
 
+        from provider_settlement import platform_cut_bps
+
+        if platform_fee_pct is None:
+            platform_fee_pct = platform_cut_bps() / 10_000
         gross_micros = cad_to_micros(gross_amount_cad)
         payout_micros = int(
             (Decimal(gross_micros) * (1 - Decimal(str(platform_fee_pct)))).to_integral_value(

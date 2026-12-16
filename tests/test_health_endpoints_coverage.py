@@ -39,8 +39,10 @@ def test_llms_txt_is_served_with_its_counts_and_pins_filled_in():
 
     r = client.get("/llms.txt")
     assert r.status_code == 200
-    assert not re.search(r"\{(?:mcpToolCount|xcelAiToolCount|wizardPackage|apiVersion)\}", r.text)
-    assert f"{release_facts.mcp_tool_count()} customer tools" in r.text
+    assert not re.search(
+        r"\{(?:" + "|".join(t.strip("{}") for t in release_facts.PLACEHOLDERS) + r")\}", r.text
+    )
+    assert f"{release_facts.mcp_tool_count_floor()}+ customer tools" in r.text
     assert f"npx {release_facts.wizard_package()}" in r.text
     assert app.version == release_facts.api_version()
 

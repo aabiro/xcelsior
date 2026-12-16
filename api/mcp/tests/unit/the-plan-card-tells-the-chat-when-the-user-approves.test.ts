@@ -26,7 +26,7 @@ const PREVIEW = {
   approval_required: true,
   approval_url: URL_,
   expires_at: new Date(Date.now() + 60 * 60_000).toISOString(),
-  canonical_spec: { gpu_model: "RTX 2060", num_gpus: 1, pricing_mode: "spot" },
+  canonical_spec: { gpu_model: "RTX 2060", num_gpus: 1, pricing_mode: "on_demand" },
   spending_limit: { amount: "CA$0.0053", approx_minutes: 10, hourly_rate: "CA$0.032/hr" },
 };
 
@@ -172,7 +172,7 @@ describe("the card in an MCP Apps host (Claude, ChatGPT)", () => {
     expect(host.sent[0]).toMatchObject({ method: "ui/initialize", params: { protocolVersion: "2026-01-26" } });
     expect(host.sent.some((m) => m.method === "ui/notifications/initialized")).toBe(true);
     expect(host.elements.card.hidden).toBe(false);
-    expect(host.elements.title.textContent).toBe("1 × RTX 2060 · spot");
+    expect(host.elements.title.textContent).toBe("1 × RTX 2060");
     expect(host.elements.facts.textContent).toBe("At most CA$0.0053 · about 10 min · CA$0.032/hr");
     expect(host.elements.pill.textContent).toBe("Waiting for you");
 
@@ -263,7 +263,7 @@ describe("the card in ChatGPT's window.openai, when the MCP Apps bridge does not
     };
     const host = mountCard({ bridge: false, openai });
     await vi.advanceTimersByTimeAsync(3_000);
-    expect(host.elements.title.textContent).toBe("1 × RTX 2060 · spot");
+    expect(host.elements.title.textContent).toBe("1 × RTX 2060");
     host.elements.open.listeners.click();
     expect(openai.openExternal).toHaveBeenCalledWith({ href: URL_ });
     await vi.advanceTimersByTimeAsync(3_000);

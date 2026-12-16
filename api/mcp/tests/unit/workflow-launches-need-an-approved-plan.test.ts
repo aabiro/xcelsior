@@ -53,7 +53,8 @@ const MARKET = {
     if (path === "/api/v2/gpu/available") {
       return { gpus: [{ gpu_model: "RTX 3060", vram_gb: 12, price_per_hour_cad: 0.5, count_available: 1 }] };
     }
-    return { spot_prices: [{ gpu_model: "RTX 3060", rate_cad: 0.4, spot_cents: 40 }] };
+    // The published on-demand rate is the only price feed a workflow reads.
+    throw new Error(`unexpected GET ${path}`);
   },
 };
 
@@ -76,8 +77,8 @@ function recordingClient(extra: Partial<XcelsiorApiClient> = {}) {
 describe.each(["run_training_job", "schedule_under_budget"])("%s", (tool) => {
   const args =
     tool === "run_training_job"
-      ? { name: "t", gpu_model: "RTX 3060", num_gpus: 1, pricing_mode: "spot", wait_timeout_seconds: 30, log_tail: 5, ...LIMIT }
-      : { name: "t", max_hourly_cad: 1, num_gpus: 1, pricing_mode: "spot", ...LIMIT };
+      ? { name: "t", gpu_model: "RTX 3060", num_gpus: 1, pricing_mode: "on_demand", wait_timeout_seconds: 30, log_tail: 5, ...LIMIT }
+      : { name: "t", max_hourly_cad: 1, num_gpus: 1, pricing_mode: "on_demand", ...LIMIT };
 
   it("prepares a plan on preview and never posts /instance", async () => {
     const { client, posted } = recordingClient();
@@ -142,7 +143,7 @@ describe("schedule_under_budget checks the plan's quote, not only the listing", 
       },
     } as Partial<XcelsiorApiClient>);
     const out = parse(
-      await capture("schedule_under_budget", client)({ max_hourly_cad: 1, num_gpus: 1, pricing_mode: "spot", confirm: false, ...LIMIT }),
+      await capture("schedule_under_budget", client)({ max_hourly_cad: 1, num_gpus: 1, pricing_mode: "on_demand", confirm: false, ...LIMIT }),
     );
     expect(posted.map((p) => p.path)).toEqual([
       "/api/v1/launch-plans",
@@ -155,24 +156,28 @@ describe("schedule_under_budget checks the plan's quote, not only the listing", 
 
   it("binds the selected GPU into the plan", async () => {
     const { client, posted } = recordingClient();
-    await capture("schedule_under_budget", client)({ max_hourly_cad: 1, num_gpus: 1, pricing_mode: "spot", confirm: false, ...LIMIT });
-    expect(posted[0].body).toMatchObject({ gpu_model: "RTX 3060", pricing_mode: "spot" });
+    await capture("schedule_under_budget", client)({ max_hourly_cad: 1, num_gpus: 1, pricing_mode: "on_demand", confirm: false, ...LIMIT });
+    expect(posted[0].body).toMatchObject({ gpu_model: "RTX 3060", pricing_mode: "on_demand" });
   });
 });
 
 describe("schedule_under_budget reads the prices the API returns", () => {
-  // The route field names, not invented ones: it read price_cad and spot_cad,
-  // which neither route writes, and so never found a GPU for anyone.
-  it.each([
-    ["on_demand", 0.5],
-    ["spot", 0.4],
-  ])("prices %s from the feed", async (pricing_mode, hourly) => {
-    const { client } = recordingClient();
+  // The route field name, not an invented one: it read price_cad, which the
+  // route does not write, and so never found a GPU for anyone.
+  it("prices a GPU at its published on-demand rate, from the one feed", async () => {
+    const read: string[] = [];
+    const { client } = recordingClient({
+      async get(path: string) {
+        read.push(path);
+        return MARKET.get(path);
+      },
+    } as Partial<XcelsiorApiClient>);
     const out = parse(
-      await capture("schedule_under_budget", client)({ max_hourly_cad: 1, num_gpus: 1, pricing_mode, confirm: false, ...LIMIT }),
+      await capture("schedule_under_budget", client)({ max_hourly_cad: 1, num_gpus: 1, confirm: false, ...LIMIT }),
     );
+    expect(read).toEqual(["/api/v2/gpu/available"]);
     expect(out.found).toBe(true);
-    expect(out.selected.hourly_cad).toBe(hourly);
+    expect(out.selected.hourly_cad).toBe(0.5);
   });
 
   it("finds nothing when the listed price is above the budget", async () => {
@@ -190,8 +195,8 @@ describe("a workflow launch always names an image", () => {
   // plan had no image, the user approved it, and the host refused to start it
   // ("no image specified"), reported as container_failed with no details.
   it.each([
-    ["run_training_job", { name: "t", gpu_model: "RTX 3060", num_gpus: 1, pricing_mode: "spot", wait_timeout_seconds: 30, log_tail: 5 }],
-    ["schedule_under_budget", { name: "t", max_hourly_cad: 1, num_gpus: 1, pricing_mode: "spot" }],
+    ["run_training_job", { name: "t", gpu_model: "RTX 3060", num_gpus: 1, pricing_mode: "on_demand", wait_timeout_seconds: 30, log_tail: 5 }],
+    ["schedule_under_budget", { name: "t", max_hourly_cad: 1, num_gpus: 1, pricing_mode: "on_demand" }],
   ])("%s plans the default image when none is given", async (tool, args) => {
     const { client, posted } = recordingClient();
     await capture(tool, client)({ ...args, confirm: false, ...LIMIT });
@@ -201,7 +206,7 @@ describe("a workflow launch always names an image", () => {
   it("run_training_job keeps the image the caller names", async () => {
     const { client, posted } = recordingClient();
     await capture("run_training_job", client)({
-      name: "t", gpu_model: "RTX 3060", num_gpus: 1, pricing_mode: "spot", wait_timeout_seconds: 30, log_tail: 5,
+      name: "t", gpu_model: "RTX 3060", num_gpus: 1, pricing_mode: "on_demand", wait_timeout_seconds: 30, log_tail: 5,
       image: " pytorch/pytorch:2.4.0-cuda12.4-cudnn9-runtime ", confirm: false, ...LIMIT,
     });
     expect(posted[0].body).toMatchObject({ image: "pytorch/pytorch:2.4.0-cuda12.4-cudnn9-runtime" });

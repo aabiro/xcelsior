@@ -35,7 +35,7 @@ curl -X POST https://xcelsior.ca/instance \
 | `vram_needed_gb` | float | Required GPU VRAM in GB |
 | `priority` | int | 0-10 (higher = more urgent) |
 | `tier` | string | Service tier: `standard` (the default), `premium` or `dedicated` |
-| `pricing_mode` | string | `on_demand` (the default) or `spot` |
+| `pricing_mode` | string | `on_demand`, the default and the one mode sold |
 | `max_runtime_minutes` / `max_spend_micros` | int | Optional spending limit, as time or money (give one); the instance stops before it is reached |
 
 ## Instance Lifecycle
@@ -54,7 +54,6 @@ queued → assigned → running → completed
 | `completed` | Finished successfully |
 | `failed` | Execution error |
 | `cancelled` | Cancelled by submitter |
-| `preempted` | A spot instance whose GPU was reclaimed; it goes back in the queue |
 | `stopped` | Stopped by its owner: GPU billing has ended, storage is still billed |
 | `terminated` | Removed by its owner |
 
@@ -68,33 +67,9 @@ The scheduler uses a 3-step filtering process:
 
 The scheduler places a queued instance on its own. `POST /queue/process` is a retired admin route and does not allocate work.
 
-## Spot Instances
+## Once a Run Starts
 
-Submit interruptible instances at the published spot rate:
-
-```bash
-curl -X POST https://xcelsior.ca/instance \
-  -H "Authorization: Bearer $XCELSIOR_BEARER_TOKEN" \
-  -d '{
-    "name": "batch-embeddings",
-    "gpu_model": "RTX 4090",
-    "vram_needed_gb": 8,
-    "pricing_mode": "spot"
-  }'
-```
-
-Spot instances are **preemptible**: when on-demand work needs GPU capacity on a full host, running spot jobs are reclaimed (lowest priority first). Preemption is **capacity-driven**, not auction-based, customers do not submit bids.
-
-Check feature availability:
-
-```bash
-GET /api/pricing/spot-enabled
-```
-
-Preemption runs through durable, policy-gated scheduler plans. The operator
-capacity-preview endpoint has been retired. A victim retains its allocation
-until the fenced attempt confirms settlement. Preemption is disabled by default;
-spot eligibility alone does not enable automatic eviction.
+An instance is billed the published rate for its GPU model, locked when the run starts and kept for the whole run. Once it is running, no host and no other customer can take the GPU away: it runs until it reaches its spending limit, you stop it, or your wallet runs out. If the hardware fails, billing stops and you get a credit.
 
 ## Listing Instances
 

@@ -28,7 +28,6 @@ export function GlobalLaunchModal() {
       open={open}
       onClose={() => setOpen(false)}
       initialGpuModel={opts.gpu}
-      initialPricingMode={opts.mode}
       preSelectedVolumeIds={opts.volumeIds}
       // Success step handles next steps; nothing to do here but allow a refresh
       // signal for any listeners that care.

@@ -26,11 +26,11 @@ Queued means the scheduler has accepted the job but has not yet found a host tha
 
 Jobs are assigned automatically when capacity frees up; you do not need to resubmit.
 
-## My spot instance was interrupted
+## My instance stopped because the host failed
 
-This is expected behaviour, not a fault. Spot instances run on spare capacity, and a non-interruptible workload can reclaim that GPU. When that happens your instance is preempted and metering stops at the moment of preemption — you are billed pro-rata to the second, never for the full hour.
+Once an instance is running, no host and no other customer can take the GPU away. If the hardware under it fails, billing stops at that moment and you get a credit; you are billed to the second, never for time you did not get.
 
-To avoid interruption entirely, use an On-Demand instance. To survive interruption gracefully, checkpoint your work to a persistent volume so a restarted run can resume from the last checkpoint.
+To resume quickly after a hardware failure, checkpoint your work to a persistent volume so a new run can pick up from the last checkpoint.
 
 ## My balance ran out mid-job
 

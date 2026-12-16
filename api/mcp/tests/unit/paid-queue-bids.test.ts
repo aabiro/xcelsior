@@ -30,8 +30,8 @@ function harness() {
 describe("paid tier contracts (queue bidding off)",()=>{
   it("lists exact Stripe prices for the requested GPU and pricing mode",async()=>{
     const h=harness();
-    await h.call("list_tiers",{gpu_model:"RTX 4090",pricing_mode:"spot"});
-    expect(h.calls).toEqual([{path:"/api/pricing/service-tiers",query:{gpu_model:"RTX 4090",mode:"spot"}}]);
+    await h.call("list_tiers",{gpu_model:"RTX 4090",pricing_mode:"on_demand"});
+    expect(h.calls).toEqual([{path:"/api/pricing/service-tiers",query:{gpu_model:"RTX 4090",mode:"on_demand"}}]);
   });
 
   it("forwards the paid tier and exclusivity identities into a launch preview",async()=>{

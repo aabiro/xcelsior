@@ -1,25 +1,20 @@
 ---
 title: GPU Instances
-subtitle: On-Demand and Spot GPU instances for AI workloads.
+subtitle: On-demand GPU instances for AI workloads.
 slug: instances
 ---
 
 # GPU Instances
 
-Xcelsior provides access to a decentralized marketplace of consumer and data-center GPUs. You can rent these GPUs, billed by the second, using two main pricing models: **On-Demand** and **Spot**.
+Xcelsior provides access to a decentralized marketplace of consumer and data-center GPUs. You rent them as **on-demand instances**, billed by the second.
 
-## Pricing Models
+## Pricing
 
-### On-Demand Instances
-On-Demand instances are not preemptible: the platform never stops one to make room for other work. An instance runs until it reaches a spending limit you set, you stop it, or your wallet runs out, though a host can still fail. The hourly rate is fixed at the time of creation and will not change while the instance is running.
-- **Best for:** Critical workloads, long-running training jobs, or interactive development where preemption is unacceptable.
+Each GPU model has one published rate, set by the platform and the same on any host. The rate is locked when the instance starts and does not change for the whole run.
+
+Once an instance is running, no host and no other customer can take the GPU away. It runs until it reaches a spending limit you set, you stop it, or your wallet runs out. If the hardware fails, billing stops and you get a credit.
+- **Best for:** Training runs, inference, batch jobs and interactive development.
 - **Billing:** Billed by the second, drawn from your wallet balance.
-
-### Spot Instances (Interruptible)
-Spot instances run on spare GPU capacity at a published spot rate — there is no bidding — that is never above the On-Demand rate. The trade-off is that **Spot instances can be preempted** (interrupted) if a higher-paying On-Demand job requests the same host.
-- **Best for:** Fault-tolerant workloads, batch processing, model checkpoints, and stateless inference.
-- **Preemption:** If preempted, your instance will receive a termination signal and be cleanly moved back to the queue until capacity frees up again. Any attached persistent volumes will be safely detached.
-- **Pricing:** Billed at the spot rate locked when you submit (`spot_rate_cad`). The rate is kept if the instance is preempted and requeued.
 
 ## Instance Lifecycle
 

@@ -164,23 +164,14 @@ export default function TrustPage() {
                 {tier.description && (
                   <p className="text-xs text-text-secondary mb-2">{tier.description}</p>
                 )}
-                {/* The economics a provider is actually deciding on. Both are
-                    on the wire and `get_trust_tiers` quotes them to an agent;
-                    only the browser could not see them. Fractions, not
-                    percents — 0.15 is 15%. */}
+                {/* The commission is on the wire and `get_trust_tiers` quotes
+                    it to an agent. A fraction, not a percent: 0.20 is 20%.
+                    No tier carries a price premium; Xcelsior sets the rate. */}
                 <dl className="mb-2 grid grid-cols-2 gap-x-3 gap-y-1 text-[11px]">
                   <dt className="text-text-muted">Commission</dt>
                   <dd className="text-right font-medium">
                     {(tier.platform_commission * 100).toFixed(1)}%
                   </dd>
-                  {tier.pricing_premium_pct > 0 && (
-                    <>
-                      <dt className="text-text-muted">Price premium</dt>
-                      <dd className="text-right font-medium text-emerald">
-                        +{(tier.pricing_premium_pct * 100).toFixed(0)}%
-                      </dd>
-                    </>
-                  )}
                 </dl>
                 {/* A sentence, not a list — see `TrustTier.unlock_requirements`. */}
                 {tier.unlock_requirements && (

@@ -1096,12 +1096,12 @@
     "notes": "a compatibility shim: the handler is `api_inference_compat_*`, tagged 'Serverless (compat)', and its whole body delegates to the corresponding api_serverless_* function. Folded into the serverless surface the MCP already calls, and the code declares it rather than leaving it to be inferred"
   },
   "GET /api/v2/marketplace/spot-prices": {
-    "class": "covered",
-    "notes": "MCP server calls this path"
+    "class": "internal",
+    "notes": "spot is retired and no agent tool offers it; the route stays until the spot code is deleted"
   },
   "GET /api/v2/marketplace/spot-prices/{gpu_model}/history": {
-    "class": "gap",
-    "notes": "get_spot_prices returns the current rate only. History is what makes a spot-vs-on-demand recommendation defensible rather than a snapshot guess."
+    "class": "internal",
+    "notes": "spot is retired and no agent tool offers it; the route stays until the spot code is deleted"
   },
   "GET /api/v2/marketplace/stats": {
     "class": "gap",

@@ -1,8 +1,9 @@
 """The public docs state the host ladder exactly as ``hosts/ladder.py`` runs it.
 
-What each tier keeps, how often it is paid, what reaches it and what costs it
-are read from the ladder's table here, so a change to the ladder fails this
-test until the Earn, Trust and Marketplace pages say the same.
+What every tier keeps (one share, the same at every tier), how often each
+tier is paid, what reaches it and what costs it are read from the ladder's
+table here, so a change to the ladder fails this test until the Earn, Trust
+and Marketplace pages say the same.
 """
 
 from __future__ import annotations
@@ -24,8 +25,8 @@ PAGES = Path(__file__).resolve().parents[1] / "api" / "fern" / "pages"
 
 @pytest.fixture(autouse=True)
 def base_cut(monkeypatch):
-    # The docs state the production base cut, 15% (owner's ruling, 2026-12-08).
-    monkeypatch.setenv("XCELSIOR_PLATFORM_CUT", "0.15")
+    # The docs state the take rate the code ships with, not an override.
+    monkeypatch.delenv("XCELSIOR_PLATFORM_CUT", raising=False)
 
 
 def _page(name: str) -> str:
@@ -49,15 +50,21 @@ def test_the_earn_page_states_the_counting_and_demotion_rules():
     assert f"{drops} in {days} days takes an Elite or Zenith host back to Veteran" in earn
 
 
-def test_the_marketplace_page_states_each_tier_s_share():
+def test_every_page_states_the_one_share_every_host_keeps():
+    keeps = {r["keep_pct"] for r in pe.ladder_table()}
+    assert len(keeps) == 1, "every ladder tier keeps the same share"
+    keep = pe.host_keep_pct()
+    for name in ("earn", "trust", "marketplace"):
+        text = _page(name)
+        assert keep in text, name
+        stated = set(re.findall(r"(?<!Xcelsior )\bkeeps? (\d{2})%", text))
+        assert stated <= {keep.rstrip("%")}, (name, stated)
+
+
+def test_the_marketplace_example_cut_is_the_take_rate():
     page = _page("marketplace")
-    keep = {r["tier"]: f"{r['keep_pct']:g}%" for r in pe.ladder_table()}
-    assert f"Operator: {keep['operator']}" in page
-    assert f"Veteran: {keep['veteran']}" in page
-    assert keep["elite"] == keep["zenith"]
-    assert f"Elite and Zenith: {keep['elite']}" in page
-    example = re.search(r'"platform_cut": ([0-9.]+)', page)
-    assert example and float(example.group(1)) * 10_000 == ladder.cut_bps_for("operator")
+    for example in re.findall(r'"platform_cut": ([0-9.]+)', page):
+        assert round(float(example) * 10_000) == ladder.cut_bps_for("operator")
 
 
 def test_no_page_says_a_reputation_tier_changes_the_cut_or_the_price():
@@ -65,5 +72,5 @@ def test_no_page_says_a_reputation_tier_changes_the_cut_or_the_price():
         text = _page(name)
         assert not re.search(r"\|\s*(Our )?[Cc]ommission\s*\|", text), name
         assert "price premium" not in text.lower(), name
-        for stale in ("12%", "92%", "| 8% |", "| 10% |"):
+        for stale in ("12%", "92%", "| 8% |", "| 10% |", "85%", "87%", "90%"):
             assert stale not in text, (name, stale)

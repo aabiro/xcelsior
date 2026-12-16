@@ -2,16 +2,13 @@ import { curatePricingGpus, type PricingCardRow } from "@/lib/marketing-gpu";
 
 /**
  * The pricing page's rows, its share image and its metadata all read the
- * published rate card (`/api/pricing/reference`, the researched per-GPU rates)
- * and the live spot market. Nothing here is invented: a rate the card does not
- * carry is `null` and shows as "—", and when the card cannot be read the page
- * says so instead of showing a stand-in list.
+ * published rate card (`/api/pricing/reference`, the researched per-GPU rates):
+ * one on-demand rate per GPU model, the same on every host. Nothing here is
+ * invented, and when the card cannot be read the page says so instead of
+ * showing a stand-in list.
  *
- * It replaced a hard-coded six-GPU fallback list and spot/reserved rates
- * derived by fixed ratios (x0.4, x0.8, x0.55) — prices no one had set.
- *
- * The card's reserved columns are not read: no checkout sells a reserved plan
- * and no bill applies one, so the page shows no reserved price.
+ * The card's spot and reserved columns are not read: spot is retired, and no
+ * checkout sells a reserved plan, so the page shows neither.
  */
 
 const BACKEND = process.env.NEXT_PUBLIC_API_URL || process.env.INTERNAL_API_URL || "https://xcelsior.ca";
@@ -19,7 +16,6 @@ const BACKEND = process.env.NEXT_PUBLIC_API_URL || process.env.INTERNAL_API_URL 
 interface RateCardEntry {
   vram_gb?: number;
   base_rate_cad: number;
-  spot_cad?: number | null;
 }
 
 interface FleetRow {
@@ -33,7 +29,6 @@ export interface PricingData {
   rows: PricingCardRow[];
   /** Models with at least one listed GPU in the live fleet, and how many are free now. */
   fleet: Record<string, number>;
-  maxSpotSaving: number | null;
 }
 
 async function fetchJson<T>(path: string, revalidate: number): Promise<T | null> {
@@ -45,23 +40,11 @@ async function fetchJson<T>(path: string, revalidate: number): Promise<T | null>
   }
 }
 
-function savings(rows: PricingCardRow[], pick: (row: PricingCardRow) => number | null): number | null {
-  const pct = rows
-    .map((row) => {
-      const rate = pick(row);
-      return rate === null || !row.onDemand ? null : Math.round((1 - rate / row.onDemand) * 100);
-    })
-    .filter((value): value is number => value !== null);
-  return pct.length ? Math.max(...pct) : null;
-}
-
 export async function loadPricing(max = 10): Promise<PricingData> {
-  const [card, spot, available] = await Promise.all([
+  const [card, available] = await Promise.all([
     fetchJson<{ pricing?: Record<string, RateCardEntry> }>("/api/pricing/reference", 3600),
-    fetchJson<{ prices?: Record<string, number>; spot_prices?: Record<string, number> }>("/spot-prices", 300),
     fetchJson<{ inventory?: FleetRow[]; gpus?: FleetRow[] }>("/api/v2/gpu/available", 300),
   ]);
-  const liveSpot = spot?.prices || spot?.spot_prices || {};
 
   const fleet: Record<string, number> = {};
   for (const gpu of available?.inventory?.length ? available.inventory : available?.gpus || []) {
@@ -79,14 +62,9 @@ export async function loadPricing(max = 10): Promise<PricingData> {
       model,
       vram: rate.vram_gb as number,
       onDemand: rate.base_rate_cad,
-      spot: liveSpot[model] ?? rate.spot_cad ?? null,
     }));
 
   // GPUs a renter can take today are always listed, whatever the marquee order.
   const rows = curatePricingGpus(all, max, Object.keys(fleet));
-  return {
-    rows,
-    fleet,
-    maxSpotSaving: savings(rows, (row) => row.spot),
-  };
+  return { rows, fleet };
 }

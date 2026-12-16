@@ -1029,7 +1029,8 @@ html:has(.site-nav) {
 
 .site-pricing-cards {
   display: grid;
-  grid-template-columns: repeat(2, 1fr);
+  /* One column per plan on sale, so a single plan spans the row. */
+  grid-template-columns: repeat(auto-fit, minmax(0, 1fr));
   border-bottom: 1px solid var(--line);
 }
 

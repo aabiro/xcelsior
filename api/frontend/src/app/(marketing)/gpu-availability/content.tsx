@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { AuthAwareLink } from "@/components/marketing/auth-aware-link";
-import { AlertCircle, ArrowRight, ChevronRight, Clock, RefreshCw } from "lucide-react";
+import { AlertCircle, ArrowRight, Clock, RefreshCw } from "lucide-react";
 import { SITE_ASSETS, siteIcon } from "@/lib/brand-assets";
 import { useLocale } from "@/lib/locale";
 import {
@@ -18,7 +18,6 @@ import {
 const API = process.env.NEXT_PUBLIC_API_URL ?? "";
 
 type LoadState = "loading" | "ready" | "degraded" | "error";
-type PriceMode = "spot" | "ondemand";
 type SiteTone = "cyan" | "coral" | "gold" | "green" | "violet";
 
 const WORKLOADS = [
@@ -55,20 +54,15 @@ async function fetchGpuSummaries(): Promise<{
 }> {
   let hostsOk = false;
   let pricingOk = false;
-  const [gpuRes, pricingRes, spotRes] = await Promise.all([
+  const [gpuRes, pricingRes] = await Promise.all([
     fetch(`${API}/api/v2/gpu/available`, { credentials: "omit" }),
     fetch(`${API}/api/pricing/reference`, { credentials: "omit" }),
-    // The live spot market, the same figure the pricing page shows.
-    fetch(`${API}/spot-prices`, { credentials: "omit" }).catch(() => null),
   ]);
 
   hostsOk = gpuRes.ok;
   pricingOk = pricingRes.ok;
   const gpuBody = hostsOk ? await gpuRes.json() : { gpus: [] };
   const pricingBody = pricingOk ? await pricingRes.json() : { pricing: {} };
-
-  const spotBody = spotRes?.ok ? await spotRes.json().catch(() => ({})) : {};
-  const liveSpot: Record<string, number> = spotBody.prices || spotBody.spot_prices || {};
 
   // Every listed GPU (count_total), not only the free ones: a busy GPU still
   // exists, and counting only free ones made "available of total" read 0 of 0.
@@ -105,16 +99,12 @@ async function fetchGpuSummaries(): Promise<{
   for (const [model, entry] of byModel) {
     const ref = pricing[model] || pricing[Object.keys(pricing).find((k) => normalizeGpuModel(k) === model) || ""] || {};
     const base = (ref.base_rate_cad as number) || 0;
-    const spotKey = Object.keys(liveSpot).find((k) => normalizeGpuModel(k) === model);
-    // A spot rate the market or the card publishes; never a fraction of on-demand.
-    const spot = (spotKey ? liveSpot[spotKey] : 0) || (ref.spot_cad as number) || 0;
     summaries.push({
       gpu_model: model,
       available: entry.available,
       total: entry.total,
       vram_gb: entry.vram || (ref.vram_gb as number) || 0,
       price_cad: base,
-      spot_cad: spot,
       locations: Array.from(entry.locations),
     });
   }
@@ -171,23 +161,14 @@ function barWidth(value: number, total: number, fallback: number) {
   return `${Math.max(18, Math.min(100, Math.round((value / total) * 100)))}%`;
 }
 
+/** The published on-demand rate of the GPU the visitor is looking at. */
 function GpuPriceDock({
   gpu,
-  priceMode,
-  onToggleMode,
   t,
 }: {
   gpu: MarketingGpuRow;
-  priceMode: PriceMode;
-  onToggleMode: () => void;
   t: (key: string) => string;
 }) {
-  const spotOff = gpu.price_cad > 0 && gpu.spot_cad > 0
-    ? Math.round((1 - gpu.spot_cad / gpu.price_cad) * 100)
-    : 0;
-  const active = priceMode === "spot" ? gpu.spot_cad : gpu.price_cad;
-  const label = priceMode === "spot" ? t("gpus.spot") : t("gpus.ondemand");
-
   return (
     <div
       className="site-price-dock"
@@ -195,29 +176,21 @@ function GpuPriceDock({
     >
       <div className="site-container">
         <div className="site-rails site-price-dock-shell">
-          <button
-            type="button"
-            onClick={onToggleMode}
-            className="site-price-dock-card"
-          >
+          <div className="site-price-dock-card">
             <span className="site-icon-box site-price-dock-icon" aria-hidden>
               <ThemeIcon name="gpu" />
             </span>
             <span className="site-price-dock-main">
               <span className="site-price-dock-title">{marketingGpuLabel(gpu.gpu_model)}</span>
-              <span className="site-price-dock-copy">{gpu.vram_gb} GB · {label}</span>
+              <span className="site-price-dock-copy">{gpu.vram_gb} GB · {t("gpus.ondemand")}</span>
             </span>
             <span className="site-price-dock-value">
               <strong>
-                {formatPrice(active)}
+                {formatPrice(gpu.price_cad)}
                 <span>/hr</span>
               </strong>
-              <span className={priceMode === "spot" && spotOff > 0 ? "site-price-dock-note" : "site-price-dock-note site-price-dock-note-hidden"}>
-                −{spotOff > 0 ? spotOff : 0}% vs on-demand
-              </span>
             </span>
-            <ChevronRight className="site-price-dock-chevron" />
-          </button>
+          </div>
           <AuthAwareLink intent="launch" className="site-button site-button-primary site-price-dock-cta">
             {t("gpus.deploy")} <ArrowRight className="h-3.5 w-3.5" />
           </AuthAwareLink>
@@ -235,8 +208,6 @@ export function GPUAvailabilityContent() {
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
   const [selectedModel, setSelectedModel] = useState<string | null>(null);
   const [hoveredModel, setHoveredModel] = useState<string | null>(null);
-  const [priceMode, setPriceMode] = useState<PriceMode>("spot");
-  const [cyclePrices, setCyclePrices] = useState(false);
   const cardsRef = useRef<HTMLDivElement>(null);
   const [cardsInView, setCardsInView] = useState(false);
 
@@ -281,30 +252,23 @@ export function GPUAvailabilityContent() {
     };
   }, []);
 
-  const spotPrices = gpus.filter((g) => g.spot_cad > 0).map((g) => g.spot_cad);
-  const cheapestSpot = spotPrices.length ? Math.min(...spotPrices) : 0;
+  const prices = gpus.filter((g) => g.price_cad > 0).map((g) => g.price_cad);
+  const cheapest = prices.length ? Math.min(...prices) : 0;
   const totalAvailable = gpus.reduce((sum, g) => sum + g.available, 0);
   const modelsWithStock = gpus.filter((g) => g.available > 0).length;
   const regionsLive = useMemo(
     () => new Set(gpus.flatMap((gpu) => gpu.locations)).size,
     [gpus],
   );
-  const bestSpotGpu = useMemo(() => {
-    const withSpot = gpus.filter((g) => g.spot_cad > 0);
-    if (!withSpot.length) return gpus[0] ?? null;
-    return withSpot.reduce((a, b) => (a.spot_cad <= b.spot_cad ? a : b));
+  // The cheapest published on-demand rate in the fleet.
+  const bestGpu = useMemo(() => {
+    const priced = gpus.filter((g) => g.price_cad > 0);
+    if (!priced.length) return gpus[0] ?? null;
+    return priced.reduce((a, b) => (a.price_cad <= b.price_cad ? a : b));
   }, [gpus]);
 
-  const activeModel = hoveredModel ?? selectedModel ?? bestSpotGpu?.gpu_model ?? gpus[0]?.gpu_model ?? null;
+  const activeModel = hoveredModel ?? selectedModel ?? bestGpu?.gpu_model ?? gpus[0]?.gpu_model ?? null;
   const activeGpu = gpus.find((g) => g.gpu_model === activeModel) ?? null;
-
-  useEffect(() => {
-    if (!cyclePrices) return;
-    const id = setInterval(() => {
-      setPriceMode((m) => (m === "spot" ? "ondemand" : "spot"));
-    }, 2200);
-    return () => clearInterval(id);
-  }, [cyclePrices]);
 
   useEffect(() => {
     const el = cardsRef.current;
@@ -319,13 +283,6 @@ export function GPUAvailabilityContent() {
 
   const handleCardInteract = useCallback((model: string) => {
     setSelectedModel(model);
-    setCyclePrices(true);
-    setPriceMode("spot");
-  }, []);
-
-  const togglePriceMode = useCallback(() => {
-    setPriceMode((m) => (m === "spot" ? "ondemand" : "spot"));
-    setCyclePrices(false);
   }, []);
 
   const handleRowKeyDown = useCallback((event: React.KeyboardEvent<HTMLTableRowElement>, model: string) => {
@@ -337,7 +294,7 @@ export function GPUAvailabilityContent() {
   const telemetryBars = [
     {
       label: t("gpus.stat_cheapest"),
-      value: cheapestSpot ? `${formatPrice(cheapestSpot)}/hr` : "—",
+      value: cheapest ? `${formatPrice(cheapest)}/hr` : "—",
       width: "100%",
     },
     {
@@ -387,10 +344,10 @@ export function GPUAvailabilityContent() {
                     </span>
                     <div>
                       <div className="site-mono" style={{ color: "var(--text)", fontSize: 13, fontWeight: 600 }}>
-                        {bestSpotGpu ? marketingGpuLabel(bestSpotGpu.gpu_model) : t("gpus.none_listed")}
+                        {bestGpu ? marketingGpuLabel(bestGpu.gpu_model) : t("gpus.none_listed")}
                       </div>
                       <div className="site-mono" style={{ color: "var(--text-4)", fontSize: 11 }}>
-                        {bestSpotGpu ? `${bestSpotGpu.vram_gb} GB VRAM` : "Live inventory"}
+                        {bestGpu ? `${bestGpu.vram_gb} GB VRAM` : "Live inventory"}
                       </div>
                     </div>
                   </div>
@@ -425,7 +382,7 @@ export function GPUAvailabilityContent() {
           <div className="site-rails site-kpi-strip">
             <div className="site-kpi">
               <div className="site-kpi-label">{t("gpus.stat_cheapest")}</div>
-              <div className="site-kpi-value">{formatPrice(cheapestSpot)}</div>
+              <div className="site-kpi-value">{formatPrice(cheapest)}</div>
             </div>
             <div className="site-kpi">
               <div className="site-kpi-label">{t("gpus.stat_models")}</div>
@@ -587,14 +544,13 @@ export function GPUAvailabilityContent() {
                     <th>{t("pricing.col_gpu")}</th>
                     <th>{t("gpus.available")}</th>
                     <th>{t("pricing.col_vram")}</th>
-                    <th>{t("pricing.col_spot")}</th>
                     <th>{t("pricing.col_ondemand")}</th>
                   </tr>
                 </thead>
                 <tbody>
                   {gpus.map((gpu) => {
                     const isActive = gpu.gpu_model === activeModel;
-                    const isBest = gpu.gpu_model === bestSpotGpu?.gpu_model && gpu.spot_cad > 0;
+                    const isBest = gpu.gpu_model === bestGpu?.gpu_model && gpu.price_cad > 0;
                     const availability = availabilityMeta(gpu, t);
                     return (
                       <tr
@@ -604,15 +560,9 @@ export function GPUAvailabilityContent() {
                         aria-pressed={isActive}
                         onClick={() => handleCardInteract(gpu.gpu_model)}
                         onKeyDown={(event) => handleRowKeyDown(event, gpu.gpu_model)}
-                        onMouseEnter={() => {
-                          setHoveredModel(gpu.gpu_model);
-                          setCyclePrices(true);
-                        }}
+                        onMouseEnter={() => setHoveredModel(gpu.gpu_model)}
                         onMouseLeave={() => setHoveredModel(null)}
-                        onFocus={() => {
-                          setHoveredModel(gpu.gpu_model);
-                          setCyclePrices(true);
-                        }}
+                        onFocus={() => setHoveredModel(gpu.gpu_model)}
                         onBlur={() => setHoveredModel(null)}
                         className={`site-fleet-row${isActive ? " site-fleet-row-active" : ""}${isBest ? " site-fleet-row-best" : ""}`}
                       >
@@ -634,8 +584,7 @@ export function GPUAvailabilityContent() {
                           <span className="site-chip" data-tone={availability.tone}>{availability.label}</span>
                         </td>
                         <td>{gpu.vram_gb} GB</td>
-                        <td className={priceMode === "spot" ? "site-table-x" : undefined}>{formatPrice(gpu.spot_cad)}</td>
-                        <td className={priceMode === "ondemand" ? "site-table-x" : undefined}>{formatPrice(gpu.price_cad)}</td>
+                        <td className="site-table-x">{formatPrice(gpu.price_cad)}</td>
                       </tr>
                     );
                   })}
@@ -688,12 +637,7 @@ export function GPUAvailabilityContent() {
       </div>
 
       {activeGpu && cardsInView ? (
-        <GpuPriceDock
-          gpu={activeGpu}
-          priceMode={priceMode}
-          onToggleMode={togglePriceMode}
-          t={t}
-        />
+        <GpuPriceDock gpu={activeGpu} t={t} />
       ) : null}
     </>
   );

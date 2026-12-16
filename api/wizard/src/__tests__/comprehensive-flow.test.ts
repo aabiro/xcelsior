@@ -559,8 +559,8 @@ describe("getNextStep edge cases", () => {
 // ══════════════════════════════════════════════════════════════════════
 
 describe("step structure integrity", () => {
-    it("all 37 steps present", () => {
-        expect(WIZARD_STEPS).toHaveLength(37);
+    it("all 35 steps present", () => {
+        expect(WIZARD_STEPS).toHaveLength(35);
     });
 
     it("no duplicate step IDs", () => {
@@ -1059,7 +1059,7 @@ describe("step type distribution", () => {
         expect(counts["select"]).toBeGreaterThanOrEqual(4); // mode, workload, gpu-preference, gpu-pick, image-pick
         expect(counts["auto-check"]).toBeGreaterThanOrEqual(8); // docker, api, gpu-detect, versions, benchmark, network, verify, host-register, admission, wallet, launch
         expect(counts["confirm"]).toBeGreaterThanOrEqual(2); // pricing, provider-summary, confirm-launch, confirm-setup
-        expect(counts["text"]).toBe(1); // spot-min-cents
+        expect(counts["text"] ?? 0).toBe(0); // no free-text step: a host sets no price and no spot floor
         expect(counts["done"]).toBe(1);
         expect(counts["device-auth"]).toBe(1);
         expect(counts["auto-fetch"]).toBe(1); // browse-gpus
@@ -1232,7 +1232,7 @@ describe("flow step counts per mode", () => {
         });
         // mode + docker-check + device-auth + api-check + gpu-detect + version-check +
         // benchmark + network-bench + verification + pricing + host-register +
-        // includes spot-enabled + network-setup + worker-install steps
+        // includes network-setup + worker-install steps
         expect(visited.length).toBeGreaterThanOrEqual(14);
         expect(visited.length).toBeLessThanOrEqual(18);
     });

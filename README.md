@@ -68,32 +68,7 @@ graph TB
 | **Reputation Engine** | Multi-factor scoring with 7-day grace decay. New user → Bronze → Silver → Gold → Platinum → Diamond tiers, which weight placement. |
 | **Private Mesh** | Headscale overlay network — GPU workers never exposed to the public internet. |
 | **Admission Gating** | Hosts must pass version checks + GPU fingerprinting before receiving any work. |
-| **Spot Instances** | Interruptible GPUs at published spot rates (no bidding). Capacity-based preemption when on-demand needs capacity. |
-
----
-
-## Spot Instances
-
-Spot workloads use **`pricing_mode: "spot"`** — not an auction. Customers accept the **published spot rate** at launch; the rate is **locked for billing** when the job is submitted. Preemption is **capacity-driven** (on-demand contention or host drain), not bid-based.
-
-```bash
-# Launch an interruptible spot instance
-curl -X POST https://xcelsior.ca/instance \
-  -H "Authorization: Bearer $XCELSIOR_TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{"name": "embed-batch", "vram_needed_gb": 8, "pricing_mode": "spot", "gpu_model": "RTX 4090"}'
-```
-
-| | On-Demand | Spot |
-|---|-----------|------|
-| Availability | Starts when a matching GPU is free | Best-effort; may queue |
-| Price | Published catalog rate | Published spot rate, moves with supply and demand, never above on-demand |
-| Preemption | No | Yes — when higher-priority work needs GPUs |
-| Billing | Per second at the on-demand rate | Per second at `spot_rate_cad`, locked at submission |
-
-**Provider controls:** `spot_enabled`, `spot_gpu_slots`, `spot_min_cents` per host. **Kill switch:** `XCELSIOR_SPOT_ENABLED=false` disables new spot launches (503). The on-call runbook and the staging/production rollout plan are internal and not in this repository.
-
-> **Breaking change:** `max_bid` and spot bidding are removed. Use `pricing_mode=spot` instead. See [CHANGELOG.md](CHANGELOG.md).
+| **One Rate, Locked** | Each GPU model has one published on-demand rate, set by the platform, the same on any host, and locked for the whole run. Once a run starts, no host and no other customer can take the GPU away; if hardware fails, billing stops and the renter gets a credit. |
 
 ---
 
@@ -162,9 +137,9 @@ api/mcp-cli/             @xcelsior-gpu/mcp: stdio MCP package and browser sign-i
 api/wizard/              Onboarding wizard: rent, provide, or SDK setup (TypeScript)
 api/fern/                Public OpenAPI and API documentation (docs.xcelsior.ca)
 api/scripts/             Deployment, install, and bootstrap scripts
-workers/scheduler.py     Job queue, host allocation, spot pricing
+workers/scheduler.py     Job queue, host allocation
 workers/worker_agent.py  Pull-based GPU agent, telemetry, Docker execution
-control_plane/           Placement, reservations, leases, billing snapshots, preemption
+control_plane/           Placement, leases, attempts, billing snapshots, reconciliation
 auth/security.py         Version gating, least-privilege containers, egress rules, gVisor/Kata
 billing/                 Metering, wallet holds, tax, payouts (Stripe Connect, PayPal, Wise)
 core/events.py           Event-sourced job state machine, auditable history

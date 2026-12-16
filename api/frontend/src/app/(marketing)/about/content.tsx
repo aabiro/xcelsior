@@ -12,16 +12,16 @@ const values = [
   { icon: "users", title: "about.val_community_title", desc: "about.val_community_desc" },
 ] as const;
 
-// One entry per step, in order. The month label shows once, on the first step
-// of that month. Dates come from the git history and the company record: first
-// commit 2026-02-09, incorporation 2026-06-06, serverless GA with live billing
+// One entry per step, in order. A date label shows once, on the first step
+// with it. Dates come from the company record and the git history: founded
+// 2026-02-08 (first commit 2026-02-09), incorporation 2026-06-06, serverless GA with live billing
 // 2026-06-08, hosted MCP server 2026-06-16, Slurm lab validation 2026-11-07,
 // Xcelsior MCP post 2026-11-11. Nothing here may predate February 2026.
 const milestones = [
   { whenKey: "about.journey_2026_02", textKey: "about.journey_2026_02_start" },
   { whenKey: "about.journey_2026_06", textKey: "about.journey_2026_06_inc" },
-  { whenKey: "about.journey_2026_06", textKey: "about.journey_2026_06_serverless" },
-  { whenKey: "about.journey_2026_06", textKey: "about.journey_2026_06_mcp" },
+  { whenKey: "about.journey_2026_06_08", textKey: "about.journey_2026_06_serverless" },
+  { whenKey: "about.journey_2026_06_16", textKey: "about.journey_2026_06_mcp" },
   { whenKey: "about.journey_2026_11", textKey: "about.journey_2026_11_mcp" },
   { whenKey: "about.journey_2026_11", textKey: "about.journey_2026_11_slurm" },
 ] as const;

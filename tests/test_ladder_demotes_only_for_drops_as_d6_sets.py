@@ -69,5 +69,5 @@ def test_two_drops_write_a_demotion_from_veteran_with_its_facts(world):
         "WHERE user_id = %s AND reason = 'demoted_for_cause'",
         (me["user_id"],),
     )
-    assert (row["tier"], row["cut_bps"]) == ("operator", 1500)
+    assert (row["tier"], row["cut_bps"]) == ("operator", 2000)
     assert row["facts"]["drops_30d"] == 2

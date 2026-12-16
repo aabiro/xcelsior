@@ -2281,7 +2281,9 @@ async function fetchEarnings() {
     });
 
     document.getElementById('stat-total-earned').textContent = '$' + totalEarned.toFixed(2);
-    document.getElementById('stat-pending-payout').textContent = '$' + (totalEarned * 0.15).toFixed(2); // Estimate 15% pending
+    // The take rate is filled in by the server from the one place it is set.
+    const platformCut = Number('__XCELSIOR_PLATFORM_CUT__') || 0;
+    document.getElementById('stat-pending-payout').textContent = '$' + (totalEarned * (1 - platformCut)).toFixed(2);
     document.getElementById('stat-total-payouts').textContent = records.length;
 
     // Utilization rate: compute total hours running / total hours possible
@@ -2300,7 +2302,7 @@ async function fetchEarnings() {
       : '<tr><td colspan="5" style="color:#555">No payouts yet</td></tr>';
 
     document.getElementById('earnings-by-period-table').innerHTML =
-      `<tr><td>Current cycle</td><td>$${totalEarned.toFixed(2)}</td><td>$${(totalEarned * 0.15).toFixed(2)}</td><td>$${(totalEarned * 0.85).toFixed(2)}</td></tr>`;
+      `<tr><td>Current cycle</td><td>$${totalEarned.toFixed(2)}</td><td>$${(totalEarned * platformCut).toFixed(2)}</td><td>$${(totalEarned * (1 - platformCut)).toFixed(2)}</td></tr>`;
 
   } catch(e) {
     document.getElementById('earnings-by-host-table').innerHTML = '<tr><td colspan="5" style="color:#555">Earnings unavailable</td></tr>';

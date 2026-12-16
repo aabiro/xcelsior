@@ -392,7 +392,9 @@ class TestStagingChecklistApiSurface:
         assert "max_bid" not in props
         assert "pricing_mode" in props
 
-    def test_spot_launch_rejects_max_bid_field(self):
+    def test_spot_launch_rejects_max_bid_field(self, monkeypatch):
+        # Spot is retired for customers; the switch turns the remaining path on.
+        monkeypatch.setenv("XCELSIOR_SPOT_ENABLED", "true")
         from fastapi.testclient import TestClient
         from api import app
 

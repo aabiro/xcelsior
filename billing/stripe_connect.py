@@ -5,7 +5,7 @@
 # - Stripe Connect for provider onboarding (identity, bank, tax)
 # - Credit-first billing: users deposit CAD, providers withdraw
 # - Automated GST/HST collection per province
-# - Platform commission split (15%: the host keeps 85%)
+# - Platform commission split (the take rate, XCELSIOR_PLATFORM_CUT)
 # - Provider incorporation verification
 #
 # Requires XCELSIOR_STRIPE_SECRET_KEY to be set with a valid Stripe key.

@@ -87,6 +87,7 @@ INTERNAL_FLAGS: dict[str, str] = {
     "XCELSIOR_BURST_ENABLED": "operator capacity overflow to other clouds, not a customer option",
     "XCELSIOR_ANALYTICS_EXPORT_ENABLED": "internal analytics projection",
     "XCELSIOR_RETRIEVAL_ENABLED": "internal retrieval and model service",
+    "XCELSIOR_SPOT_ENABLED": "spot is retired; the switch only lets a test stack run the old path",
 }
 
 

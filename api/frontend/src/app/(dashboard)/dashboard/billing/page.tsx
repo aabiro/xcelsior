@@ -2,7 +2,6 @@
 
 import { useEffect, useState, useCallback, useRef, useMemo } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
-import Link from "next/link";
 import posthog from "posthog-js";
 import { Card, CardHeader, CardTitle, CardContent, CardDescription } from "@/components/ui/card";
 import { StatCard } from "@/components/ui/stat-card";
@@ -22,8 +21,7 @@ import {
   CreditCard, DollarSign, RefreshCw, Download, Plus, FileText,
   ArrowUpRight, ArrowDownRight, HardDrive, Leaf, Clock, Zap, Receipt, Loader2,
   Bitcoin, Activity, Gift, Sparkles, CheckCircle2, RotateCcw, Trash2,
-  TrendingDown, Cloud, Wallet as WalletIcon, ChevronLeft, ChevronRight,
-  ArrowRight,
+  Cloud, Wallet as WalletIcon, ChevronLeft, ChevronRight,
 } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 import { useRemembered } from "@/lib/use-remembered";
@@ -1096,7 +1094,7 @@ export default function BillingPage() {
                     )}
                   </div>
                 </div>
-                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <div className="grid gap-3 sm:grid-cols-3">
                   <div className="rounded-lg border border-border/70 bg-surface/50 p-3">
                     <div className="flex items-center gap-2 text-xs text-text-muted mb-1">
                       <Zap className="h-3.5 w-3.5 text-ice" />
@@ -1117,21 +1115,6 @@ export default function BillingPage() {
                       Storage
                     </div>
                     <p className="text-lg font-bold font-mono tabular-nums">{formatCad(spendBreakdown.storage)}</p>
-                  </div>
-                  <div className="rounded-lg border border-emerald/25 bg-emerald/[0.04] p-3">
-                    <div className="flex items-center gap-2 text-xs text-emerald mb-1">
-                      <TrendingDown className="h-3.5 w-3.5" />
-                      Save with spot
-                    </div>
-                    <p className="text-xs text-text-secondary leading-relaxed">
-                      Interruptible spot instances bill at published rates, often 40-60% below on-demand.
-                    </p>
-                    <Link
-                      href="/dashboard/spot-pricing"
-                      className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-accent-cyan hover:underline"
-                    >
-                      View spot pricing <ArrowRight className="h-[1em] w-[1em] shrink-0" aria-hidden />
-                    </Link>
                   </div>
                 </div>
               </CardContent>

@@ -38,10 +38,10 @@ _TIER_UNLOCK_REQUIREMENTS = {
 _TIER_DESCRIPTIONS = {
     ReputationTier.NEW_USER: "Baseline access — build your reputation to unlock perks.",
     ReputationTier.BRONZE: "Established presence — standard marketplace visibility.",
-    ReputationTier.SILVER: "Trusted provider — priority payout status and small pricing premium.",
-    ReputationTier.GOLD: "Verified provider — verified badge, higher visibility, 20% pricing premium.",
-    ReputationTier.PLATINUM: "Elite provider — featured listing placement, 40% pricing premium.",
-    ReputationTier.DIAMOND: "Top-tier provider — maximum visibility, 50% pricing premium.",
+    ReputationTier.SILVER: "Trusted provider — priority payout status.",
+    ReputationTier.GOLD: "Verified provider — verified badge and higher visibility.",
+    ReputationTier.PLATINUM: "Elite provider — featured listing placement.",
+    ReputationTier.DIAMOND: "Top-tier provider — maximum visibility.",
 }
 
 
@@ -71,7 +71,7 @@ def api_trust_tiers(request: Request):
 
     user = _require_auth(request)
     _require_scope(user, "reputation:read")
-    # A reputation tier pays the base cut; only the host ladder lowers it.
+    # Every host pays the one take rate, whatever its reputation or ladder tier.
     commission = base_cut_bps() / 10_000
     tiers = []
     for tier in ReputationTier:

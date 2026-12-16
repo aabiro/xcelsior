@@ -439,13 +439,13 @@ def test_stripe_transfer_uses_exact_db_amount_and_is_idempotent(
 
     assert first["settlement_status"] == "paid"
     assert first["source_total_micros"] == authority["source_micros"]
-    assert first["provider_share_micros"] == 8_510_000
+    assert first["provider_share_micros"] == 8_010_000
     assert second["stripe_transfer_id"] == "tr_exact_080"
     assert "claim_token" not in first
     assert "rail_idempotency_key" not in first
     fake_stripe.Transfer.create.assert_called_once()
     kwargs = fake_stripe.Transfer.create.call_args.kwargs
-    assert kwargs["amount"] == 851
+    assert kwargs["amount"] == 801
     assert kwargs["currency"] == "cad"
     assert kwargs["idempotency_key"] == f"provider-settlement:{authority['job_id']}"
 
@@ -523,7 +523,7 @@ def test_paypal_order_and_capture_use_persisted_exact_authority(
     purchase = posts[0][1]["json"]["purchase_units"][0]
     assert created["order_id"] == order_id
     assert purchase["amount"]["value"] == "10.01"
-    assert purchase["payment_instruction"]["platform_fees"][0]["amount"]["value"] == "1.50"
+    assert purchase["payment_instruction"]["platform_fees"][0]["amount"]["value"] == "2.00"
     assert (
         posts[0][1]["headers"]["PayPal-Request-Id"] == f"provider-settlement:{authority['job_id']}"
     )

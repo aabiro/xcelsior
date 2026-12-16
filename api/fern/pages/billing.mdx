@@ -27,7 +27,7 @@ Credits are bought, not deposited directly: the direct deposit route (`POST /api
 | Bitcoin | `POST /api/billing/crypto/deposit` |
 | Lightning | `POST /api/billing/lightning/deposit` |
 
-`amount_cad` is the credit you receive, before tax. A card payment adds the sales tax for the address saved on your account.
+`amount_cad` is the credit you receive, before tax. A card payment adds the sales tax for the address saved on your account. The smallest top-up is $5.00; the server refuses a smaller amount.
 
 ## Invoicing
 
@@ -67,26 +67,9 @@ Content-Type: application/json
 
 The failure decides the refund: a hardware or GPU fault is refunded in full, a network or timeout fault by half, and an out-of-memory exit or a crash in your own code not at all. If your job failed on the host's side, contact support.
 
-## Spot Instance Metering
-
-Spot (interruptible) instances bill at the **locked spot rate** (`spot_rate_cad`), set from the live spot quote for the requested GPU model when the job is submitted — not the host's on-demand `cost_per_hour` and not a customer bid.
-
-- **Launch:** Wallet preflight estimates one hour at the live unified spot quote for the requested GPU model.
-- **While running:** Usage ticks debit the renter at `spot_rate_cad` × elapsed seconds.
-- **On preemption:** Metering stops at `preempted_at`; billing is per second, so a partial hour costs only the seconds used. The job is requeued with `pricing_mode=spot` and its locked rate preserved — nothing re-locks a spot rate after submission.
-- **Provider payout:** Marketplace allocations use `gpu_allocations.price_cents_per_hour` for `allocation_type=spot`. Earnings API exposes `spot_earned_cad` vs `on_demand_earned_cad`.
-
-```bash
-# Launch spot, rate shown in launch UI / GET /spot-prices
-curl -X POST https://xcelsior.ca/instance \
-  -H "Authorization: Bearer $XCELSIOR_BEARER_TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{"name": "spot-job", "vram_needed_gb": 8, "pricing_mode": "spot"}'
-```
-
 ## Provider payouts
 
-Register a provider account with `POST /api/providers/register`. That starts Stripe Connect onboarding in the dashboard. Earnings from completed jobs land in the provider balance, minus the platform fee.
+Register a provider account with `POST /api/providers/register`. That starts Stripe Connect onboarding in the dashboard. A host keeps 80% of every rental and Xcelsior keeps 20%: one rate for every host, at every ladder level, from the first rental. Earnings land in the provider balance as they are earned and can be withdrawn from there. A host's first withdrawal waits 7 days from the first time they ask, and withdrawals start at $20.
 
 Withdraw the whole balance with `POST /api/providers/{provider_id}/withdrawals`. The caller has to be signed in to the dashboard. The destination is Stripe or Wise, whichever the provider chose.
 

@@ -113,14 +113,15 @@ def test_a_launch_refused_for_a_missing_volume_leaves_no_active_hold(cleanup, mo
     assert _held_cad(cid) == pytest.approx(before)
 
 
-def test_a_launch_refused_because_the_host_rejects_spot_leaves_no_active_hold(cleanup, monkeypatch):
+def test_a_spot_launch_refused_because_spot_is_retired_leaves_no_active_hold(cleanup, monkeypatch):
+    monkeypatch.delenv("XCELSIOR_SPOT_ENABLED", raising=False)
     cid = _customer(cleanup)
     host_id = f"host-{uuid.uuid4().hex[:8]}"
     host = {
         "host_id": host_id,
         "status": "active",
         "gpu_model": "RTX 4090",
-        "spot_enabled": False,
+        "spot_enabled": True,
     }
     monkeypatch.setattr("routes.instances.list_hosts", lambda active_only=False: [host])
     monkeypatch.setattr("scheduler.host_can_run_egress", lambda _host, _job: True)
@@ -131,6 +132,6 @@ def test_a_launch_refused_because_the_host_rejects_spot_leaves_no_active_hold(cl
         host_id=host_id,
         image="pytorch/pytorch:2.5.1-cuda12.4-cudnn9-runtime",
     )
-    assert exc.status_code == 409
-    assert "spot" in str(exc.detail).lower()
+    assert exc.status_code == 503
+    assert "retired" in str(exc.detail).lower()
     assert _held_cad(cid) == pytest.approx(before)

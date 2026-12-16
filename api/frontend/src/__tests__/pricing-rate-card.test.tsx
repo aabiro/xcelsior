@@ -5,8 +5,9 @@ import { loadPricing } from "@/app/(marketing)/pricing/rates";
 // The pricing page read a hard-coded six-GPU list when the rate card was slow,
 // and derived spot/reserved rates by fixed ratios. Its share image showed
 // three invented prices. Everything now reads the published rate card
-// (owner, 2026-11-23). The card's reserved columns are not shown: no checkout
-// sells a reserved plan and no bill applies one.
+// (owner, 2026-11-23): one on-demand rate per GPU model. The card's spot and
+// reserved columns are not shown: spot is retired, and no checkout sells a
+// reserved plan.
 
 vi.mock("@/lib/locale", () => ({ useLocale: () => ({ t: (key: string) => key }) }));
 const mocks = vi.hoisted(() => ({ apiFetch: vi.fn() }));
@@ -29,35 +30,38 @@ const inventory = [
   { gpu_model: "H100", vram_gb: 80, count_total: 1, count_available: 0 },
 ];
 
-function backend({ cardOk = true, spot = {} as Record<string, number>, fleet = inventory as unknown[] } = {}) {
-  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+function backend({ cardOk = true, fleet = inventory as unknown[] } = {}) {
+  const fetchMock = vi.fn(async (url: string) => {
     if (url.includes("/api/pricing/reference")) {
       if (!cardOk) throw new Error("offline");
       return { ok: true, json: async () => card };
     }
-    if (url.includes("/spot-prices")) return { ok: true, json: async () => ({ prices: spot }) };
+    if (url.includes("/spot-prices")) return { ok: true, json: async () => ({ prices: { H100: 1.56 } }) };
     return { ok: true, json: async () => ({ inventory: fleet, gpus: [] }) };
-  }));
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  return fetchMock;
 }
 
 afterEach(() => vi.unstubAllGlobals());
 
 describe("pricing rates", () => {
-  it("uses the rate card as published, with no invented spot rate and no reserved rate", async () => {
+  it("uses the rate card's on-demand rate as published, with no spot rate and no reserved rate", async () => {
     backend();
     const { rows } = await loadPricing();
     const r3060 = rows.find((row) => row.model === "RTX 3060");
-    expect(r3060).toEqual({ model: "RTX 3060", vram: 12, onDemand: 0.12, spot: null });
+    expect(r3060).toEqual({ model: "RTX 3060", vram: 12, onDemand: 0.12 });
+    expect(rows.find((row) => row.model === "H100")).toEqual({ model: "H100", vram: 80, onDemand: 2.6 });
     expect(rows.find((row) => row.model === "H100")).not.toHaveProperty("reserved1y");
     // A row without its memory on the card is left out, not guessed at 24 GB.
     expect(rows.some((row) => row.model === "Mystery")).toBe(false);
   });
 
-  it("prefers the live spot market and computes savings from the rows", async () => {
-    backend({ spot: { H100: 1.56 } });
-    const { rows, maxSpotSaving } = await loadPricing();
-    expect(rows.find((row) => row.model === "H100")?.spot).toBe(1.56);
-    expect(maxSpotSaving).toBe(60); // B200 and RTX 2060 card spot
+  it("never reads the spot market: every GPU model has one published rate", async () => {
+    const fetchMock = backend();
+    const result = await loadPricing();
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes("spot"))).toBe(false);
+    expect(result).not.toHaveProperty("maxSpotSaving");
   });
 
   it("always lists the GPUs in the live fleet", async () => {
@@ -80,7 +84,6 @@ describe("pricing rates", () => {
     backend({ cardOk: false });
     const result = await loadPricing();
     expect(result.rows).toEqual([]);
-    expect(result.maxSpotSaving).toBeNull();
   });
 });
 

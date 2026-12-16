@@ -549,13 +549,12 @@ class TestMarketplace:
         assert listing["host_id"] == "h1"
         assert listing["active"]
 
-    def test_new_provider_gets_intro_fee(self):
-        # Phase 4 supply incentive: an account's first listing opens its window,
-        # and a rig listed inside it pays 0% platform fee, regardless of reputation.
-        assert scheduler.PROVIDER_INTRO_FEE_DAYS > 0
+    def test_a_new_provider_pays_the_take_rate_from_its_first_listing(self):
+        # No fee waiver: an account's first listing pays the same cut as every other.
+        assert scheduler.PROVIDER_INTRO_FEE_DAYS == 0
         make_host("h1", "10.0.0.1", "RTX 4090", 24, 24)
         listing = scheduler.list_rig("h1", "RTX 4090", 24, 0.30, owner="alice")
-        assert listing["platform_cut"] == 0.0
+        assert listing["platform_cut"] == scheduler.base_platform_cut()
 
     def test_established_provider_pays_platform_cut(self):
         # An account whose window closed pays the base cut, and listing another

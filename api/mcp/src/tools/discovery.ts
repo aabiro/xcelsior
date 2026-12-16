@@ -37,24 +37,6 @@ export function registerDiscoveryTools(
   );
 
   server.registerTool(
-    "get_spot_prices",
-    {
-      inputSchema: z.object({}),
-      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
-    },
-    async () => {
-      const denied = scopeDenied("get_spot_prices", user);
-      if (denied) return denied;
-      try {
-        const data = await client.get("/api/v2/marketplace/spot-prices");
-        return jsonText(data);
-      } catch (e) {
-        return jsonText({ error: formatApiError(e) });
-      }
-    },
-  );
-
-  server.registerTool(
     "get_pricing_reference",
     {
       inputSchema: z.object({}),
@@ -122,7 +104,7 @@ export function registerDiscoveryTools(
     {
       inputSchema: z.object({
         gpu_model: z.string().optional().describe("GPU model to include its live Stripe tier and exclusivity Prices"),
-        pricing_mode: z.enum(["on_demand", "spot"]).default("on_demand"),
+        pricing_mode: z.enum(["on_demand"]).default("on_demand"),
       }),
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },

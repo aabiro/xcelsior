@@ -85,7 +85,11 @@ def test_the_two_keys_agree_where_they_overlap():
 
 
 def test_the_launch_modal_no_longer_prefers_the_array():
-    """The `||` chain is the defect; make it un-writable again without failing."""
+    """The `||` chain is the defect; make it un-writable again without failing.
+
+    Spot is retired from the launch modal: every launch is on-demand, so the
+    modal reads no spot price at all, and the inverted chain cannot come back.
+    """
     modal = (ROOT / "api/frontend/src/components/instances/launch-instance-modal.tsx").read_text(
         encoding="utf-8"
     )
@@ -94,7 +98,6 @@ def test_the_launch_modal_no_longer_prefers_the_array():
         "array is truthy, so `prices` is unreachable and every lookup returns "
         "undefined."
     )
-    assert "res.prices ??" in modal, (
-        "the modal no longer reads `prices` first; it is the only key already "
-        "shaped as the lookup this component indexes"
-    )
+    assert (
+        "fetchSpotPrices" not in modal
+    ), "the launch modal reads spot prices again; spot is retired, every launch is on-demand"

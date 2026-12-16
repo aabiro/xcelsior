@@ -21,7 +21,7 @@ export function registerPlaybooks(server: McpServer): void {
     "cheapest-gpu-now",
     {
       title: "Find cheapest available GPU",
-      description: "Playbook: discover spot/on-demand options under a budget",
+      description: "Playbook: find on-demand GPUs under a budget",
       argsSchema: {
         max_hourly_cad: z.number().positive().optional().describe("Max CAD per hour"),
         gpu_model: z.string().optional().describe("Optional GPU model filter"),
@@ -38,7 +38,7 @@ export function registerPlaybooks(server: McpServer): void {
               type: "text",
               text: [
                 `Find the cheapest GPU capacity available right now${model}${budget}.`,
-                "1. Call list_available_gpus and get_spot_prices.",
+                "1. Call list_available_gpus or search_marketplace for live availability and the published on-demand rates.",
                 "2. Call should_i_run_this before any launch.",
                 "3. If approved, use schedule_under_budget or create_instance with confirm:false first.",
               ].join("\n"),
@@ -70,10 +70,9 @@ export function registerPlaybooks(server: McpServer): void {
               type: "text",
               text: [
                 `Launch a fine-tuning instance on ${gpu_model}.${repo}`,
-                "1. Call should_i_run_this to confirm the job is affordable. Consider spot:true if the training script checkpoints.",
-                "2. Compare live spot and on-demand rates with get_spot_prices before choosing one.",
-                "3. Use run_training_job with confirm:false for preview, then confirm:true to launch.",
-                "4. Use watch_instance to monitor GPU utilization.",
+                "1. Call should_i_run_this to confirm the job is affordable at the published on-demand rate.",
+                "2. Use run_training_job with confirm:false for preview, then confirm:true to launch.",
+                "3. Use watch_instance to monitor GPU utilization.",
               ].join("\n"),
             },
           },

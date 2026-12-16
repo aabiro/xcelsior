@@ -199,10 +199,6 @@
    "kind": "dashboard"
   },
   {
-   "path": "/dashboard/spot-pricing",
-   "kind": "dashboard"
-  },
-  {
    "path": "/dashboard/telemetry",
    "kind": "dashboard"
   },

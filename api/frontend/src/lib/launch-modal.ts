@@ -14,8 +14,6 @@ export const LAUNCH_MODAL_EVENT = "xcelsior:open-launch-modal";
 export interface LaunchModalOptions {
   /** Pre-select a GPU model. */
   gpu?: string;
-  /** Pre-select a pricing mode. */
-  mode?: "spot" | "on_demand";
   /** Pre-attach volumes. */
   volumeIds?: string[];
 }

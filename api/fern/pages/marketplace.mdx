@@ -6,7 +6,7 @@ slug: marketplace
 
 ## Overview
 
-The Xcelsior Marketplace lets GPU providers list their rigs for rent and submitters browse available compute. Every GPU model has one published rate, the same on any host, and that is what a launch is billed. The host keeps a share of it set by the host ladder (see Platform Fees below).
+The Xcelsior Marketplace lets GPU providers list their rigs for rent and submitters browse available compute. Xcelsior sets one published rate for each GPU model, the same on any host, and that is what a launch is billed. Hosts do not set prices, and the host keeps 80% of it (see Platform Fee below).
 
 Examples below use `XCELSIOR_BEARER_TOKEN`, which can be an API key or an OAuth access token.
 
@@ -31,7 +31,7 @@ curl -X POST https://xcelsior.ca/marketplace/list \
 | `host_id` | string | Registered host identifier |
 | `gpu_model` | string | GPU model name |
 | `vram_gb` | int | Available VRAM |
-| `price_per_hour` | float | Your asking rate per hour. It is stored with the listing but not billed: renters pay the published rate for the GPU model. |
+| `price_per_hour` | float | Required by this route, but not a price: it is stored with the listing and never billed. Renters pay the published rate for the GPU model. |
 | `description` | string | Optional listing description |
 
 ## Browsing the Marketplace
@@ -40,7 +40,7 @@ curl -X POST https://xcelsior.ca/marketplace/list \
 GET /marketplace
 ```
 
-Returns the active listings of live, admitted hosts with GPU specs and each host's evidence. `price_per_hour_cad` is the rate a launch on that GPU is billed; `price_per_hour` is the host's own ask, which is not billed.
+Returns the active listings of live, admitted hosts with GPU specs and each host's evidence. `price_per_hour_cad` is the published rate a launch on that GPU is billed; `price_per_hour` is the value stored with the listing, which is not billed.
 
 ### Response Example
 
@@ -55,7 +55,7 @@ Returns the active listings of live, admitted hosts with GPU specs and each host
       "price_per_hour_cad": 1.20,
       "price_source": "standard_tier",
       "owner": "alice",
-      "platform_cut": 0.15,
+      "platform_cut": 0.20,
       "active": true,
       "total_jobs": 42,
       "total_earned": 156.80
@@ -64,26 +64,12 @@ Returns the active listings of live, admitted hosts with GPU specs and each host
 }
 ```
 
-## Platform Fees
+## Platform Fee
 
-A host keeps a share of what renters pay that grows with the host ladder ([Earn as a Provider](/earn)):
-- Operator: 85% (a 15% platform fee)
-- Veteran: 87%
-- Elite and Zenith: 90%
-- Paid out to Stripe Connect or Wise
+Xcelsior keeps 20% of every rental, and the host keeps 80%. It is one rate for every host, at every [host ladder](/earn) level, from the first rental. The ladder changes how often a host is paid, never what a host keeps. Earnings are paid out to Stripe Connect or Wise.
 
 ## Unlisting a Rig
 
 ```bash
 DELETE /marketplace/{host_id}
 ```
-
-## Spot Pricing
-
-Dynamic spot prices fluctuate based on supply and demand:
-
-```bash
-GET /spot-prices
-```
-
-Returns current per-GPU-model spot rates. Providers can offer discounted spot capacity for interruptible workloads.

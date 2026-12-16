@@ -15,7 +15,6 @@ const ROUTE_LABELS: Record<string, string> = {
   telemetry: "Telemetry",
   billing: "Billing",
   marketplace: "Marketplace",
-  "spot-pricing": "Spot Pricing",
   earnings: "Earnings",
   reputation: "Reputation",
   compliance: "Compliance",

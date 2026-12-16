@@ -23,7 +23,6 @@ export function registerGuardrailTools(
       inputSchema: z.object({
         gpu_model: z.string().default("RTX 4090"),
         duration_hours: z.number().min(0).max(8760).default(1),
-        spot: z.boolean().default(false),
         max_hourly_cad: z.number().positive().optional().describe("Reject if hourly rate exceeds this"),
       }),
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
@@ -38,7 +37,6 @@ export function registerGuardrailTools(
           client.post("/api/pricing/estimate", {
             gpu_model: args.gpu_model,
             duration_hours: args.duration_hours,
-            spot: args.spot,
           }),
           client.get(`/api/billing/wallet/${encodeURIComponent(cid)}`),
         ]);

@@ -48,7 +48,7 @@ export function registerResources(server: McpServer, client: XcelsiorApiClient):
     "xcelsior://pricing/reference",
     {
       title: "GPU pricing reference",
-      description: "Cached on-demand and spot CAD hourly rates",
+      description: "Cached published on-demand CAD hourly rates",
       mimeType: "application/json",
     },
     async () => {

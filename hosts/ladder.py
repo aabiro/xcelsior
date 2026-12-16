@@ -1,18 +1,21 @@
 """The host ladder: operator, veteran, elite, zenith (plan Phase 6, R46).
 
 A host account climbs by what its machines did, read from the track record
-(``hosts/track_record.py``), and each tier keeps a larger share of what its
-renters pay and is paid more often:
+(``hosts/track_record.py``). Every tier pays the same take rate, the base cut
+``provider_settlement.platform_cut_bps()`` (20%, so a host keeps 80%); a
+higher tier is paid more often and shows its standing on the profile:
 
-=========  =====  ================================================================
-tier       keeps  reached with
-=========  =====  ================================================================
-operator   85%    a first admitted host
-veteran    87%    30 days hosted, 25 counted jobs, 98% 30-day success, no drop in 30
-elite      90%    90 days hosted, 150 counted jobs, 99% success, no drop in 60
-zenith     90%    365 days hosted, 2,500 counted jobs, 99.5% success, 99.9% 30-day
-                  uptime, no drop in 120
-=========  =====  ================================================================
+=========  ======================  ===================================================
+tier       paid                    reached with
+=========  ======================  ===================================================
+operator   every Monday            a first admitted host
+veteran    Mondays and Thursdays   30 days hosted, 25 counted jobs, 98% 30-day success,
+                                   no drop in 30
+elite      every day               90 days hosted, 150 counted jobs, 99% success, no
+                                   drop in 60
+zenith     every day               365 days hosted, 2,500 counted jobs, 99.5% success,
+                                   99.9% 30-day uptime, no drop in 120
+=========  ======================  ===================================================
 
 A **counted job** ended, ran at least 10 minutes, and comes from a renter mix
 in which no single renter supplies more than a quarter of the counted jobs
@@ -28,8 +31,9 @@ records it yet, so it demotes nobody. A pause, downtime, a hardware fault and
 the platform's own storage failing never demote.
 
 Every change is a ``provider_tier_history`` row with the facts it was decided
-on. The cut a payout uses is the tier in force when the charge was made, so a
-promotion never rewrites an earlier split (``billing/provider_payouts.py``).
+on. A payout splits each charge at the cut in force when the charge was made
+(``billing/provider_payouts.py``), so a change of take rate never rewrites an
+earlier split.
 """
 
 from __future__ import annotations
@@ -45,12 +49,6 @@ log = logging.getLogger("xcelsior.ladder")
 
 TIER_KEYS = ("operator", "veteran", "elite", "zenith")
 RANK = {key: n for n, key in enumerate(TIER_KEYS)}
-
-#: Platform cut, in basis points, at each tier above operator. Operator pays
-#: the base cut, ``provider_settlement.platform_cut_bps()``; a tier never pays
-#: more than the base. The one table every reader uses: payouts, the profile's
-#: ladder, and the copy in ``core/provider_expectations.py``.
-TIER_CUT_BPS = {"veteran": 1300, "elite": 1000, "zenith": 1000}
 
 #: Weekdays (Monday = 0) the automatic withdrawal runs at each tier. Only the
 #: schedule changes: nothing is paid before it has settled.
@@ -187,9 +185,14 @@ def base_cut_bps() -> int:
 
 
 def cut_bps_for(tier: str | None) -> int:
-    """The platform cut at a tier; the base cut for operator or no tier."""
-    base = base_cut_bps()
-    return min(base, TIER_CUT_BPS[tier]) if tier in TIER_CUT_BPS else base
+    """The platform cut at a tier: the one take rate, the same at every tier.
+
+    The definitive billing rules set one take rate for every host, so a tier
+    changes how often a host is paid, never what it keeps. The one reader
+    every caller uses: payouts, the profile's ladder, and the copy in
+    ``core/provider_expectations.py``.
+    """
+    return base_cut_bps()
 
 
 def payout_weekdays(tier: str | None) -> tuple[int, ...]:

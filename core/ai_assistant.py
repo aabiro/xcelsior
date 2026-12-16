@@ -70,8 +70,12 @@ from ai_assistant_config import (
     verify_confirmation_token,
 )
 from money import CURRENCY, round_to_micro
+from release_facts import host_keep_pct, take_rate_pct
 
 log = logging.getLogger("xcelsior.ai_assistant")
+
+_TAKE_RATE_PCT = take_rate_pct()
+_HOST_KEEP_PCT = host_keep_pct()
 
 _sign_confirmation_id = sign_confirmation_id
 _verify_confirmation_token = verify_confirmation_token
@@ -621,7 +625,7 @@ def _build_tools() -> list[dict]:
         },
         {
             "name": "get_pricing",
-            "description": "Get current pricing information including spot, on-demand, and reserved rates for GPU types.",
+            "description": "Get the published on-demand rate per GPU model. Xcelsior sets one rate per model, the same on every host.",
             "input_schema": {"type": "object", "properties": {}, "required": []},
         },
         {
@@ -663,7 +667,7 @@ def _build_tools() -> list[dict]:
         },
         {
             "name": "estimate_cost",
-            "description": "Estimate the cost for a GPU job given model, count, and duration, at its Stripe prices for on-demand, spot, and 1-month/3-month/1-year reserved.",
+            "description": "Estimate the cost for a GPU job given model, count, and duration, at its published on-demand rate.",
             "input_schema": {
                 "type": "object",
                 "properties": {
@@ -908,25 +912,6 @@ def _build_tools() -> list[dict]:
             "input_schema": {"type": "object", "properties": {}, "required": []},
         },
         {
-            "name": "get_spot_price_history",
-            "description": "Get historical spot price trend for a GPU model over recent days. Useful for timing decisions.",
-            "input_schema": {
-                "type": "object",
-                "properties": {
-                    "gpu_model": {
-                        "type": "string",
-                        "description": "GPU model to get history for (e.g. 'RTX 4090', 'A100')",
-                    },
-                    "days": {
-                        "type": "integer",
-                        "description": "Number of days of history (default 7, max 90)",
-                        "default": 7,
-                    },
-                },
-                "required": ["gpu_model"],
-            },
-        },
-        {
             "name": "get_team_info",
             "description": "Get the user's team details: name, plan, members, roles, and member activity.",
             "input_schema": {"type": "object", "properties": {}, "required": []},
@@ -1162,10 +1147,15 @@ def _tool_search_marketplace(args: dict, _user: dict) -> dict:
     }
 
 
+# What a customer can buy today: on-demand at the published rate. Xcelsior sets
+# one rate per GPU model; there is no spot, and the assistant quotes nothing else.
+_SOLD_PRICING_MODES = ("on_demand",)
+_SOLD_RATE_FIELDS = ("vram_gb", "form_factor", "high_frequency", "base_rate_cad")
+
+
 def _tool_get_pricing(_args: dict, _user: dict) -> dict:
-    """Stripe rates per GPU and mode, the live spot market, and the service tiers."""
+    """The published on-demand rate per GPU model and the service tiers."""
     from pricing_reference import build_gpu_pricing_reference
-    from scheduler import get_current_spot_prices
     from service_tier_pricing import SERVICE_TIERS
 
     pricing = build_gpu_pricing_reference()
@@ -1173,11 +1163,12 @@ def _tool_get_pricing(_args: dict, _user: dict) -> dict:
         return {"error": "Stripe compute pricing is unavailable right now."}
     return {
         "currency": CURRENCY,
-        # Per model's default variant: Standard Stripe Price per GPU-hour by
-        # mode (base_rate_cad = on-demand, spot_cad, reserved_*_cad), plus the
-        # Premium and Dedicated on-demand Prices.
-        "reference_pricing": pricing,
-        "spot_prices": get_current_spot_prices(),
+        # Per model's default variant: the Standard on-demand Stripe Price per
+        # GPU-hour (base_rate_cad), the same on every host.
+        "reference_pricing": {
+            model: {k: entry[k] for k in _SOLD_RATE_FIELDS if k in entry}
+            for model, entry in pricing.items()
+        },
         "service_tiers": {tier: dict(policy) for tier, policy in SERVICE_TIERS.items()},
     }
 
@@ -1378,18 +1369,17 @@ def _tool_recommend_gpu(args: dict, _user: dict) -> dict:  # noqa: C901
 
 
 def _tool_estimate_cost(args: dict, _user: dict) -> dict:
-    """Cost of a GPU job at its Stripe Prices in every pricing mode.
+    """Cost of a GPU job at its published on-demand Stripe Price.
 
-    Each mode is the quote a launch would be charged (Standard tier), so the
+    The quote is what a launch would be charged (Standard tier), so the
     estimate and the eventual charge come from the same Stripe Price.
     """
-    from pricing_reference import PRICING_MODES, estimate_job_cost
+    from pricing_reference import estimate_job_cost
     from service_tier_pricing import TierPricingUnavailable
 
     gpu_model = args.get("gpu_model", "RTX 4090")
     gpu_count = args.get("gpu_count", 1)
     hours = args.get("hours", 1)
-    use_spot = bool(args.get("spot") or args.get("pricing_mode") == "spot")
     if (
         isinstance(gpu_count, bool)
         or not isinstance(gpu_count, (int, float))
@@ -1402,7 +1392,7 @@ def _tool_estimate_cost(args: dict, _user: dict) -> dict:
     gpu_count = int(gpu_count)
 
     estimates = {}
-    for mode in PRICING_MODES:
+    for mode in _SOLD_PRICING_MODES:
         try:
             estimates[mode] = estimate_job_cost(
                 gpu_model, hours, pricing_mode=mode, num_gpus=gpu_count
@@ -1416,7 +1406,7 @@ def _tool_estimate_cost(args: dict, _user: dict) -> dict:
             "Try 'RTX 4090', 'A100 80GB', 'H100', etc."
         }
 
-    selected = "spot" if use_spot else "on_demand"
+    selected = "on_demand"
     result = {
         "gpu_model": on_demand["gpu_model"],
         "vram_gb": on_demand["vram_gb"],
@@ -2040,45 +2030,6 @@ def _tool_get_inference_endpoints(_args: dict, user: dict) -> dict:
         return {"endpoints": [], "count": 0, "error": str(e)}
 
 
-def _tool_get_spot_price_history(args: dict, _user: dict) -> dict:
-    """Get historical spot price for a GPU model."""
-    gpu_model = (args.get("gpu_model") or "").strip()
-    days = min(int(args.get("days") or 7), 90)
-    if not gpu_model:
-        return {"error": "gpu_model is required."}
-    cutoff = time.time() - (days * 86400)
-    try:
-        with _ai_db() as conn:
-            rows = conn.execute(
-                "SELECT clearing_price_cents, supply_count, demand_count, recorded_at "
-                "FROM spot_price_history WHERE gpu_model ILIKE %s AND recorded_at >= %s "
-                "ORDER BY recorded_at ASC LIMIT 200",
-                (f"%{gpu_model}%", cutoff),
-            ).fetchall()
-        data = [
-            {
-                "price_cad_per_hour": round_to_micro(r["clearing_price_cents"] / 100),
-                "supply_count": r["supply_count"],
-                "demand_count": r["demand_count"],
-                "recorded_at": r["recorded_at"],
-            }
-            for r in rows
-        ]
-        avg_price = (
-            round_to_micro(sum(d["price_cad_per_hour"] for d in data) / len(data)) if data else 0
-        )
-        return {
-            "gpu_model": gpu_model,
-            "days": days,
-            "data_points": len(data),
-            "avg_price_cad_per_hour": avg_price,
-            "history": data,
-        }
-    except Exception as e:
-        log.error("get_spot_price_history failed: %s", e)
-        return {"history": [], "error": str(e)}
-
-
 def _tool_get_team_info(_args: dict, user: dict) -> dict:
     """Get the user's team info."""
     email = user.get("email", "")
@@ -2261,7 +2212,6 @@ _TOOL_HANDLERS = {
     "add_ssh_key": _tool_add_ssh_key,
     "get_sla_status": _tool_get_sla_status,
     "get_inference_endpoints": _tool_get_inference_endpoints,
-    "get_spot_price_history": _tool_get_spot_price_history,
     "get_team_info": _tool_get_team_info,
     "get_benchmarks": _tool_get_benchmarks,
     "get_provider_info": _tool_get_provider_info,
@@ -2866,64 +2816,22 @@ def _prompt_pricing(kv: dict) -> str:
     gpu = kv.get("gpu", "unknown")
     vram = kv.get("vram", "unknown")
     tflops = kv.get("tflops", "unknown")
-    return f"""## WIZARD STEP: Provider Pricing Strategy
-You are Hexara. This provider is choosing their hourly pricing model for their GPU.
+    return f"""## WIZARD STEP: What Renters Pay
+You are Hexara. This provider is seeing what renters pay for their GPU and what they keep.
 Hardware: {gpu} / {vram} VRAM / {tflops} TFLOPS (XCU score)
 
-THE THREE PRICING STRATEGIES:
-
-**1. Recommended (Xcelsior auto-prices)**
-- Xcelsior sets your rate based on live marketplace data for this GPU model.
-- Adjusts automatically as market rates shift — you always stay competitive.
-- Best choice for new providers. No pricing research needed.
-- Typical result: 60–80% utilisation from day one.
-
-**2. Competitive (10% below marketplace median)**
-- Guarantees you're cheaper than ~80% of equivalent listings.
-- Maximises utilisation (bookings) at the cost of per-hour margin.
-- Good if you want fast onboarding / reputation building.
-- Not ideal long-term — you leave money on the table once you have reviews.
-
-**3. Custom (you set $/hr)**
-- Full control. You can charge premium for a well-reviewed, reliable host.
-- Risk: if you price >20% above median, bookings drop sharply.
-- Best for experienced providers with a track record.
+HOW PRICING WORKS:
+- Xcelsior sets the price. Every GPU model has one published hourly rate, the same on every host.
+- Hosts do not set, raise or discount their rate, and no host can charge a premium.
+- The host keeps {_HOST_KEEP_PCT}% of every rental; Xcelsior keeps {_TAKE_RATE_PCT}%. The split is the same at every ladder tier, from the first rental.
+- Climbing the host ladder gets a host paid more often, not a bigger share.
+- What wins a host more rentals is reliability: uptime, passing verification, and finishing jobs.
 
 YOUR ROLE AS HEXARA:
-1. Call `search_marketplace` with the GPU model to show current live rates for comparable GPUs.
-2. Call `estimate_cost` for this GPU at 40%, 60%, and 80% utilisation to show monthly earnings.
-3. Present the three options with concrete numbers (e.g., "Recommended would set you at $1.18/hr; at 60% uptime that's ~$510/month").
-4. For a first-time provider: recommend Option 1 (Recommended). Explain they can switch to custom any time from {_BASE_DOMAIN}/dashboard.
-5. If they're a returning provider who knows the market: let them decide between Competitive and Custom after seeing the data.
-6. NEVER recommend a rate without first pulling real marketplace data with `search_marketplace`."""
-
-
-def _prompt_custom_rate(kv: dict) -> str:
-    gpu = kv.get("gpu", "unknown")
-    vram = kv.get("vram", "unknown")
-    tflops = kv.get("tflops", "unknown")
-    return f"""## WIZARD STEP: Custom Hourly Rate
-You are Hexara. This provider has chosen to set a custom hourly rate for their {gpu} ({vram} VRAM, {tflops} TFLOPS).
-
-YOUR JOB:
-1. Call `search_marketplace` right now to get current listings for "{gpu}" or equivalent VRAM tier.
-2. Show them: lowest listed rate, median rate, highest rate, and typical utilisation at each price point.
-3. Give them a specific amount recommendation based on the live data, like: "The median {gpu} on the marketplace is $1.24/hr. I'd suggest $1.18–$1.22 to stay competitive while still earning above baseline."
-
-PRICING GUARDRAILS TO ENFORCE:
-- **More than 25% above median**: warn them directly — "At that rate you'll get <20% utilisation. Most renters sort by price and will skip you."
-- **More than 30% below median**: warn them — "You're pricing below sustainable rates. At 60% utilisation you'd earn $X/month, which may not cover power costs."
-- **Below $0.30/hr for any GPU**: flag as almost certainly unprofitable after electricity.
-
-POWER COST CONTEXT (for helping them think about it):
-- RTX 4090: ~450W TDP = ~$0.09/hr electricity at $0.20/kWh
-- A100: ~400W TDP = ~$0.08/hr electricity at $0.20/kWh
-- Minimum profitable rate = electricity cost + $0.10/hr margin at minimum
-
-RATE CAN CHANGE ANY TIME: {_BASE_DOMAIN}/dashboard → My GPU → Edit Rate
-Current bookings are NOT affected by rate changes — only new bookings use the new rate.
-
-After they enter a rate, confirm it makes sense vs market data before they proceed."""
+1. Call `get_pricing` to show the published rate for this GPU model.
+2. Call `estimate_cost` for this GPU at 40%, 60%, and 80% utilisation, then take {_HOST_KEEP_PCT}% of each to show what the host would earn in a month.
+3. There is no rate to choose. If they ask to charge more or less, explain that Xcelsior sets one rate per GPU model so renters see the same price on every host.
+4. NEVER quote a rate without first pulling it with `get_pricing`."""
 
 
 def _prompt_host_register(kv: dict) -> str:
@@ -3007,17 +2915,17 @@ THE THREE TIERS EXPLAINED:
 
 **Community tier (baseline)**
 - Requirement: verified GPU, Docker working, network reachable
-- Earnings: standard marketplace rate
+- Earnings: the published rate for the GPU model
 - Who uses this: new providers, residential setups
 - Renters see: no security badge, standard trust
 
-**Secure tier — +15% earnings premium**
+**Secure tier**
 - Requirement: runc isolation passing (containers run in a hardened runc runtime, not just Docker's shim)
 - What runc provides: kernel namespace isolation, seccomp filtering, no privilege escalation
 - Renters see: "⛹ Secure" badge on listing — dedicated clients specifically filter for this
-- This tier earns 15% above whatever rate is set
+- The rate and the host's share are the same as Community
 
-**Dedicated tier — +40% earnings premium**
+**Dedicated tier**
 - Requirement: air-gapped or dedicated-hardware setup, no shared infrastructure, physical access controls
 - Must be pre-approved by Xcelsior — contact support@xcelsior.ca
 - Renters see: "🛡 Dedicated" badge — used by government/healthcare/finance workloads
@@ -3025,8 +2933,8 @@ THE THREE TIERS EXPLAINED:
 
 WHEN GATE PASSED:
 - Tell them their exact tier and what it means in practice.
-- If Secure: "Your setup passed runc isolation. You'll earn 15% above your base rate on all jobs. Dedicated renters will be able to book you."
-- If Community: "You're qualified for the marketplace at standard rates. Once you've built a track record, you can upgrade to Secure tier by configuring runc."
+- If Secure: "Your setup passed runc isolation. Renters who need isolation can now book you."
+- If Community: "You're qualified for the marketplace. Once you've built a track record, you can upgrade to Secure tier by configuring runc."
 
 WHEN GATE FAILED (security runtime check):
 ```bash
@@ -3087,11 +2995,11 @@ journalctl -u xcelsior-worker -f    # live logs
 WHAT TO WATCH FOR:
 - First job arrival time: varies by demand. Consumer GPUs often get first job within 1 hour during peak hours (weekday 9am–6pm ET).
 - {_BASE_DOMAIN}/dashboard → Revenue tab: shows live earnings, uptime %, and booking history.
-- {_BASE_DOMAIN}/dashboard → My GPU: change rate, stop/start listing, view reviews.
+- {_BASE_DOMAIN}/dashboard → My GPU: stop/start listing, view reviews.
 
-TIER EARNINGS NOTE:
-- Community: 100% of rate is yours minus Xcelsior 15% platform fee
-- Secure: +15% rate premium applied, same 15% platform fee on total
+EARNINGS NOTE:
+- Every host keeps {_HOST_KEEP_PCT}% of what renters pay; Xcelsior keeps {_TAKE_RATE_PCT}%. Same at every tier, from the first rental.
+- The rate is the published one for the GPU model; hosts don't set it.
 
 CALL TO ACTION: Tell them to check {_BASE_DOMAIN}/dashboard to watch for their first booking, and to run `journalctl -u xcelsior-worker -f` if they want to see live activity.
 
@@ -3158,23 +3066,21 @@ THE THREE SELECTION MODES:
 - Picks the minimum viable GPU (meets VRAM requirements, lowest rate).
 - Choose this when: you're not in a hurry, it's a long multi-day training run, budget is tight.
 - Risk: cheapest = lowest-XCU, possibly older hardware, slower per-token.
-- Spot pricing (interruptible): 40–60% cheaper than on-demand if workload supports checkpointing.
 
 **Specific model** — user knows exactly what they want (e.g., A100 80GB)
 - Best when: you've benchmarked this workload on this GPU before, or you need a specific CUDA capability level.
 - Wizard will filter marketplace to that model only.
 
-SPOT PRICING EXPLANATION (offer this proactively for training workloads):
-- Spot instances can be interrupted by the host if they need their GPU back (rare but possible).
-- Xcelsior saves checkpoints automatically every N minutes if spot is selected (configurable).
-- Price: typically 40–65% below on-demand for the same GPU.
-- Best for: training runs with checkpoint support (PyTorch Lightning, Hugging Face Trainer, etc.).
+NO SPOT, NO BUMPING:
+- Xcelsior does not sell spot or interruptible instances. Every instance is on-demand at the published rate.
+- Once a run starts, no host and no other customer can take its GPU away. No bidding, no bumping.
+- For a long training run, still recommend checkpointing so a host failure costs minutes, not days.
 
 YOUR ROLE:
 - Ask about their budget vs. time constraint if they're unsure.
 - Call `search_marketplace` to show current best-available and cheapest options for their workload.
-- Make a concrete recommendation: "Given you're fine-tuning a 7B model and not in a rush, I'd go with Cheapest — an RTX 4090 at $0.95/hr spot should get this done for under $15 total."
-- For any multi-day training run: recommend spot pricing and confirm they have checkpoint support."""
+- Make a concrete recommendation: "Given you're fine-tuning a 7B model and not in a rush, I'd go with Cheapest — the cheapest GPU that fits the model, at its published rate, with a spending limit set."
+- For any multi-day training run: confirm they have checkpoint support."""
 
 
 def _prompt_browse_gpus(kv: dict) -> str:
@@ -3191,7 +3097,6 @@ HOW TO READ A GPU LISTING:
 - `vram_gb`: VRAM in GB — most important for model fit
 - `tflops`: FP16 TFLOPS = XCU score — higher = faster training/inference
 - `rate_cad`: $/hr on-demand price
-- `spot_rate_cad`: $/hr interruptible spot price (if available)
 - `tier`: Community / Secure / Dedicated — security level
 - `location`: datacenter or residential, region
 - `uptime_pct`: host's historical uptime — aim for >99% for reliable workloads
@@ -3201,7 +3106,6 @@ WHEN BROWSE SUCCEEDED:
 - Highlight any Secure-tier listings — they're generally more reliable for production use.
 - If there are many options: "Here are the top 3 for your workload..."
 - If there's one obvious winner: "This one stands out — RTX 4090 at $1.15/hr, 99.2% uptime, Secure tier."
-- Always show spot price alongside on-demand if available.
 
 WHEN BROWSE FAILED OR RETURNED NO RESULTS:
 - Call `search_marketplace` yourself with the workload description and present results directly.
@@ -3362,7 +3266,7 @@ BILLING:
 IF SOMETHING LOOKS WRONG IN THEIR CONFIG:
 - Wrong GPU: go back one step (Left arrow or b)
 - Wrong image: go back two steps
-- Rate looks unexpected: it may reflect spot pricing if they chose "cheapest"
+- Rate looks unexpected: every GPU model has one published rate; check the model and GPU count
 
 IF EVERYTHING LOOKS RIGHT:
 - Give a brief, confident "you're good to go" message.
@@ -3729,7 +3633,6 @@ _WIZARD_STEP_BUILDERS: dict[str, "Callable[[dict], str]"] = {
     "network-bench": _prompt_network_bench,
     "verification": _prompt_verification,
     "pricing": _prompt_pricing,
-    "custom-rate": _prompt_custom_rate,
     "host-register": _prompt_host_register,
     "admission-gate": _prompt_admission_gate,
     "confirm-setup": _prompt_confirm_setup,
@@ -3915,7 +3818,7 @@ When a user wants to rent GPU compute, guide them step-by-step:
 3. Use `estimate_cost` to show them pricing for different durations and tiers.
 4. Use `search_marketplace` to show real-time availability for recommended GPUs.
 5. If they're ready, prepare a launch with `launch_job` (will require confirmation). It returns an approval link and does not start the instance.
-6. Explain pricing tiers: spot (cheapest, interruptible), on-demand (reliable), reserved (discount).
+6. Explain pricing: one published on-demand rate per GPU model, billed by the second. There is no spot and no bumping.
 7. Explain the $5 welcome bonus for new accounts: save a card and complete a card top-up of at least $5 before claiming it.
 """
 

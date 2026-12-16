@@ -293,8 +293,7 @@
           "type": "enum",
           "optional": true,
           "values": [
-            "on_demand",
-            "spot"
+            "on_demand"
           ]
         },
         "tier": {
@@ -648,10 +647,6 @@
         },
         "duration_hours": {
           "type": "number",
-          "optional": true
-        },
-        "spot": {
-          "type": "boolean",
           "optional": true
         }
       },
@@ -1431,24 +1426,6 @@
       "hasOutputSchema": true
     },
     {
-      "name": "get_spot_prices",
-      "version": "2.0.0",
-      "tenantClass": "tenant",
-      "requiredScopes": [
-        "marketplace:read"
-      ],
-      "idempotency": "read",
-      "retry": "safe",
-      "annotations": {
-        "readOnlyHint": true,
-        "destructiveHint": false,
-        "idempotentHint": true,
-        "openWorldHint": true
-      },
-      "input": {},
-      "hasOutputSchema": true
-    },
-    {
       "name": "get_trust_tiers",
       "version": "2.0.0",
       "tenantClass": "tenant",
@@ -1812,8 +1789,7 @@
           "type": "enum",
           "optional": true,
           "values": [
-            "on_demand",
-            "spot"
+            "on_demand"
           ]
         }
       },
@@ -2350,8 +2326,7 @@
           "type": "enum",
           "optional": true,
           "values": [
-            "on_demand",
-            "spot"
+            "on_demand"
           ]
         },
         "host_id": {
@@ -2427,8 +2402,7 @@
           "type": "enum",
           "optional": true,
           "values": [
-            "on_demand",
-            "spot"
+            "on_demand"
           ]
         },
         "name": {
@@ -2574,10 +2548,6 @@
         },
         "duration_hours": {
           "type": "number",
-          "optional": true
-        },
-        "spot": {
-          "type": "boolean",
           "optional": true
         },
         "max_hourly_cad": {

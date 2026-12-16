@@ -1,4 +1,9 @@
-"""Spot instance feature flag — global kill switch for launch."""
+"""Spot is retired: new spot launches are refused unless a stack turns them back on.
+
+The definitive billing rules remove spot and preemption: once a run starts, no
+host and no other customer can take its GPU away. The switch stays only so a
+test stack can still exercise the old path until the spot code is deleted.
+"""
 
 from __future__ import annotations
 
@@ -10,8 +15,8 @@ def _env_bool(name: str, default: str) -> bool:
 
 
 def spot_global_enabled() -> bool:
-    """Global spot launch switch. Defaults on (test + prod)."""
-    return _env_bool("XCELSIOR_SPOT_ENABLED", "true")
+    """Whether a new spot launch is accepted. Off unless a stack sets it."""
+    return _env_bool("XCELSIOR_SPOT_ENABLED", "false")
 
 
 def spot_feature_status() -> dict:
@@ -23,6 +28,6 @@ def spot_feature_status() -> dict:
         "message": (
             None
             if enabled
-            else "Spot instances are temporarily unavailable. On-demand launches are unaffected."
+            else "Spot is retired. Launch on-demand: once a run starts, no host and no other customer can take its GPU away."
         ),
     }

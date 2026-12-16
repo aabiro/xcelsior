@@ -124,7 +124,7 @@ async function buildIndex(
     title: "GPU pricing reference — CAD hourly rates by model",
     url: `${sources.siteUrl}/pricing`,
     summary:
-      "Live on-demand and spot hourly rates in CAD for every GPU model Xcelsior offers, " +
+      "The published on-demand hourly rate in CAD for every GPU model Xcelsior offers, " +
       "with VRAM and tier.",
     load: async () => JSON.stringify(await client.get("/api/pricing/reference"), null, 2),
   });

@@ -32,9 +32,6 @@ type GpuRow = {
   region?: string;
 };
 
-/** A row of `/api/v2/marketplace/spot-prices` (`SpotQuote.to_api_dict`). */
-type SpotRow = { gpu_model?: string; rate_cad?: number; spot_cents?: number };
-
 /**
  * Prepare a launch plan: the only way these workflows spend money.
  *
@@ -186,7 +183,7 @@ export function registerWorkflowTools(
         image: z.string().optional(),
         git_repo: z.string().max(512).optional(),
         init_script: z.string().max(4096).optional(),
-        pricing_mode: z.enum(["on_demand", "spot"]).default("on_demand"),
+        pricing_mode: z.enum(["on_demand"]).default("on_demand"),
         host_id: z.string().optional(),
         // Required on the preview, enforced in the handler: the execute call
         // carries only plan_id, and the approved plan already holds the limit.
@@ -307,7 +304,7 @@ export function registerWorkflowTools(
         gpu_model: z.string().optional(),
         vram_needed_gb: z.number().min(0).default(0),
         num_gpus: z.number().int().min(1).max(64).default(1),
-        pricing_mode: z.enum(["on_demand", "spot"]).default("spot"),
+        pricing_mode: z.enum(["on_demand"]).default("on_demand"),
         name: z.string().min(1).max(128).optional(),
         ...limitInputs(),
         confirm: z
@@ -355,31 +352,18 @@ export function registerWorkflowTools(
       if (!limit.ok) return limit.result;
 
       try {
-        const [gpuRes, spotRes] = await Promise.all([
-          client.get("/api/v2/gpu/available"),
-          client.get("/api/v2/marketplace/spot-prices"),
-        ]);
-        // Read the fields these routes actually write. This read `price_cad`
-        // and `spot_cad`, which neither returns, so every price was 0 and
-        // every GPU was filtered out: the tool never found anything.
+        // One read: every GPU model has one published on-demand rate, the same
+        // on any host, and the launch locks it for the run, so the listed rate
+        // is the one to hold against the budget. Read the field the route
+        // actually writes: this once read `price_cad`, which it does not
+        // return, so every price was 0 and the tool never found anything.
+        const gpuRes = await client.get("/api/v2/gpu/available");
         const gpus = ((gpuRes as { gpus?: GpuRow[] }).gpus || []) as GpuRow[];
-        const spotList = ((spotRes as { spot_prices?: SpotRow[] }).spot_prices || []) as SpotRow[];
-        const spotByModel = new Map(
-          spotList.map((s) => [
-            String(s.gpu_model || ""),
-            Number(s.rate_cad) || (Number(s.spot_cents) || 0) / 100,
-          ]),
-        );
 
         const candidates = gpus
           .filter((g) => (g.count_available || 0) > 0)
           .filter((g) => !args.gpu_model || g.gpu_model === args.gpu_model)
-          .map((g) => {
-            const model = String(g.gpu_model || "");
-            const listed = Number(g.price_per_hour_cad) || 0;
-            const hourly = args.pricing_mode === "spot" ? spotByModel.get(model) || listed : listed;
-            return { ...g, hourly_cad: hourly };
-          })
+          .map((g) => ({ ...g, hourly_cad: Number(g.price_per_hour_cad) || 0 }))
           .filter((g) => g.hourly_cad > 0 && g.hourly_cad <= args.max_hourly_cad)
           .sort((a, b) => a.hourly_cad - b.hourly_cad);
 

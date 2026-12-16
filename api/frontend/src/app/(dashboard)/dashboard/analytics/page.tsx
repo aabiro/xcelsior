@@ -32,7 +32,6 @@ import {
 } from "./charts";
 import type { Insight } from "./charts";
 import { AnalyticsAiPanel } from "./analytics-ai-panel";
-import { topSpotRates } from "./spot-rates";
 import {
   ComputeTabEmpty,
   FinancialTabEmpty,
@@ -274,7 +273,6 @@ export default function AnalyticsPage() {
   const [lastUpdated, setLastUpdated] = useRemembered<Date | null>("analytics.lastUpdated", null);
   const [aiOpen, setAiOpen] = useState(false);
   const [walletKpis, setWalletKpis] = useRemembered("analytics.walletKpis", { balance: 0, deposited: 0, spent: 0 });
-  const [spotPrices, setSpotPrices] = useRemembered<{ model: string; price: number }[]>("analytics.spotPrices", []);
   const sseDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const api = useApi();
   const { user } = useAuth();
@@ -297,17 +295,13 @@ export default function AnalyticsPage() {
         api.fetchAnalytics({ days: String(days), group_by: "province" }),
         api.fetchAnalytics({ days: String(days), group_by: "day", offset_days: String(days) }),
         api.fetchEnhancedAnalytics(days),
-        api.fetchSpotPrices(),
         api.fetchMarketplaceStatsV2(),
         api.fetchLeaderboard(),
         api.fetchAvailableGPUs(),
       ]);
-      const [usageRes, gpuRes, provinceRes, prevWindowRes, enhancedRes, spotRes, mktRes, lbRes, gpuRes2] = results;
+      const [usageRes, gpuRes, provinceRes, prevWindowRes, enhancedRes, mktRes, lbRes, gpuRes2] = results;
       if (usageRes.status === "fulfilled") setData(usageRes.value);
       if (enhancedRes.status === "fulfilled") setEnhanced(enhancedRes.value as EnhancedAnalytics);
-      if (spotRes.status === "fulfilled" && spotRes.value) {
-        setSpotPrices(topSpotRates(spotRes.value));
-      }
       setGpuBreakdown(gpuRes.status === "fulfilled" ? (((gpuRes.value as any)?.analytics ?? []) as any[]) : []);
       setProvinceBreakdown(provinceRes.status === "fulfilled" ? (((provinceRes.value as any)?.analytics ?? []) as any[]) : []);
       setPreviousSummary(prevWindowRes.status === "fulfilled" ? ((prevWindowRes.value as any)?.summary ?? null) : null);
@@ -349,7 +343,7 @@ export default function AnalyticsPage() {
       setLoaded(true);
     }
   }, [
-    api, range, setData, setEnhanced, setSpotPrices, setGpuBreakdown, setProvinceBreakdown, setPreviousSummary,
+    api, range, setData, setEnhanced, setGpuBreakdown, setProvinceBreakdown, setPreviousSummary,
     setMarketplaceStats, setLeaderboardCount, setGpuModelsAvailable, setLastUpdated, setLoaded,
   ]);
 
@@ -829,7 +823,6 @@ export default function AnalyticsPage() {
             </div>
             ) : (
               <PlatformPulseOverview
-                spotPrices={spotPrices}
                 marketplaceStats={marketplaceStats}
                 walletBalance={walletKpis.balance}
                 leaderboardCount={leaderboardCount}
@@ -927,33 +920,6 @@ export default function AnalyticsPage() {
                 </div>
               </FadeIn>
 
-              {/* Spot Pricing */}
-              {spotPrices.length > 0 && (
-                <FadeIn delay={0.35}>
-                  <div>
-                    <div className="flex items-center gap-2 mb-3">
-                      <Zap className="h-4 w-4 text-accent-gold" />
-                      <h3 className="text-sm font-semibold">Current Spot Rates</h3>
-                      <span className="text-[10px] text-text-muted font-mono">{spotPrices.length} models</span>
-                    </div>
-                    <Card className="glow-card overflow-hidden">
-                      <div className="divide-y divide-border/40">
-                        {spotPrices.map((sp) => (
-                          <div key={sp.model} className="flex items-center justify-between px-5 py-3 hover:bg-surface-hover/50 transition-colors">
-                            <div className="flex items-center gap-3">
-                              <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-accent-gold/10">
-                                <Cpu className="h-4 w-4 text-accent-gold" />
-                              </div>
-                              <span className="text-sm font-medium">{sp.model}</span>
-                            </div>
-                            <span className="text-sm font-mono font-semibold text-accent-gold">${sp.price.toFixed(4)}/hr</span>
-                          </div>
-                        ))}
-                      </div>
-                    </Card>
-                  </div>
-                </FadeIn>
-              )}
             </div>
             ) : (
               <FinancialTabEmpty />

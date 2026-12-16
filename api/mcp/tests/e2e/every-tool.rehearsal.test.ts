@@ -155,7 +155,6 @@ const REHEARSALS: Record<string, Rehearsal> = {
     args: () => ({ permissions: ["billing:write"], reason: "Live rehearsal" }),
   },
   list_available_gpus: { args: () => ({}) },
-  get_spot_prices: { args: () => ({}) },
   get_pricing_reference: { args: () => ({}) },
   search_marketplace: { args: () => ({ gpu_model: GPU }) },
   list_tiers: { args: () => ({}) },
@@ -761,7 +760,7 @@ const VARIANTS: Variant[] = [
     label: `entity_type=${entity_type}`,
     run: () => call("get_reputation_leaderboard", { entity_type }),
   })),
-  ...(["on_demand", "spot"] as const).map((pricing_mode) => ({
+  ...(["on_demand"] as const).map((pricing_mode) => ({
     tool: "list_tiers",
     label: `pricing_mode=${pricing_mode}`,
     run: () => call("list_tiers", { pricing_mode }),
@@ -784,7 +783,7 @@ const VARIANTS: Variant[] = [
   // Launch variants are priced, not launched: the preview is where the
   // pricing mode and tier change the answer, and one launch per variant would
   // only repeat the happy path's.
-  ...(["on_demand", "spot"] as const).flatMap((pricing_mode) =>
+  ...(["on_demand"] as const).flatMap((pricing_mode) =>
     (["standard", "premium", "dedicated"] as const).map((tier) => ({
       tool: "create_instance",
       label: `preview pricing_mode=${pricing_mode} tier=${tier}`,
@@ -802,7 +801,7 @@ const VARIANTS: Variant[] = [
       },
     })),
   ),
-  ...(["on_demand", "spot"] as const).map((pricing_mode) => ({
+  ...(["on_demand"] as const).map((pricing_mode) => ({
     tool: "run_training_job",
     label: `preview pricing_mode=${pricing_mode}`,
     run: () =>
@@ -815,7 +814,7 @@ const VARIANTS: Variant[] = [
         confirm: false,
       }),
   })),
-  ...(["on_demand", "spot"] as const).map((pricing_mode) => ({
+  ...(["on_demand"] as const).map((pricing_mode) => ({
     tool: "schedule_under_budget",
     label: `preview pricing_mode=${pricing_mode}`,
     run: () =>

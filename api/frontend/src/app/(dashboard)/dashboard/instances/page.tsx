@@ -363,7 +363,6 @@ export default function InstancesPage() {
 
   const launchOpen = searchParams.get("launch") === "true";
   const launchGpu = searchParams.get("gpu") || undefined;
-  const launchMode = searchParams.get("mode") === "spot" ? "spot" as const : undefined;
 
   const openLaunchModal = useCallback(() => {
     const next = new URLSearchParams(searchParams.toString());
@@ -685,7 +684,6 @@ export default function InstancesPage() {
         open={launchOpen}
         onClose={closeLaunchModal}
         initialGpuModel={launchGpu}
-        initialPricingMode={launchMode}
         onLaunched={(jobId, inst) => {
           // Don't close, the modal shows its own success step. Just refresh
           // the list behind it so the new instance is present when they close.

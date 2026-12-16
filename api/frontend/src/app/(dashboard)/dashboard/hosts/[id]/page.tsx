@@ -20,7 +20,6 @@ import { HostEvidenceCard } from "@/components/hosts/host-evidence";
 import { toast } from "sonner";
 import { useLocale } from "@/lib/locale";
 import { HostLocationForm } from "@/components/ui/province-selector";
-import { HostSpotSettings } from "@/components/hosts/host-spot-settings";
 import { HostRate } from "@/components/hosts/host-rate";
 import { readTelemetry } from "@/lib/telemetry";
 import { useBreadcrumbLabel } from "@/lib/breadcrumb-labels";
@@ -173,7 +172,6 @@ function HostDetailContent({ id }: { id: string }) {
       </div>
 
       <HostLocationForm host={host} onSaved={setHost} />
-      <HostSpotSettings host={host} onUpdated={setHost} />
 
       {/* What a renter sees: verification freshness, the benchmark, standing. */}
       <HostEvidenceCard evidence={evidence} />

@@ -16,7 +16,7 @@ import { PACKAGE_VERSION } from "./version.js";
 const SERVER_INFO = {
   name: "xcelsior-mcp",
   title: "Xcelsior MCP",
-  description: "Rent GPUs, launch spot instances and run serverless inference on the Xcelsior marketplace.",
+  description: "Rent GPUs by the second and run serverless inference on the Xcelsior marketplace.",
   version: PACKAGE_VERSION,
   websiteUrl: "https://xcelsior.ca/mcp",
 };
@@ -37,8 +37,9 @@ export function createMcpServer(
     },
     instructions: [
       "You are connected to Xcelsior — a GPU compute marketplace with transparent pricing and infrastructure for teams worldwide. Every GPU model has one published on-demand rate, the same on any host.",
-      "Two ways to run work: rent a GPU instance billed by the second (on-demand or interruptible spot), or call a serverless inference endpoint, whose running workers bill GPU time by the second (preset chat, embedding and rerank endpoints bill the higher of that and their per-token price).",
-      "Always discover before launching: list_available_gpus, get_spot_prices, and search_marketplace return live rates and availability. A spot rate is never above the on-demand rate (get_spot_prices shows each model's live saving), but a spot instance can be preempted, so offer spot for checkpointable work.",
+      "Two ways to run work: rent an on-demand GPU instance billed by the second, or call a serverless inference endpoint, whose running workers bill GPU time by the second (preset chat, embedding and rerank endpoints bill the higher of that and their per-token price).",
+      "The rate is locked for the run when it starts, and nothing running can be preempted: no host and no other customer can take the GPU away.",
+      "Always discover before launching: list_available_gpus and search_marketplace return live rates and availability.",
       "Prefer serverless for bursty inference. Endpoints can scale to zero workers, and model-cache storage is billed separately while the volume exists.",
       "Rates are quoted and settled in CAD; call get_pricing_reference for the live table rather than assuming a price.",
       "Check spend before committing: should_i_run_this, or estimate_job_cost + get_wallet_balance.",

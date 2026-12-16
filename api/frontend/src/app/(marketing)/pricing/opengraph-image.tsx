@@ -13,7 +13,7 @@ export const contentType = "image/png";
 export const revalidate = 3600;
 
 export default async function PricingOG() {
-  const { rows, maxSpotSaving } = await loadPricing();
+  const { rows } = await loadPricing();
   // The cheapest GPU on the card, the dearest, and one between: the range a
   // renter will find on the page, at the page's own rates. It replaced three
   // invented prices ("RTX 4090 $0.45/hr", "A100 80GB $1.89/hr", "H100 SXM
@@ -95,7 +95,7 @@ export default async function PricingOG() {
             marginBottom: 40,
           }}
         >
-          {maxSpotSaving ? `One published rate per GPU · spot up to ${maxSpotSaving}% off` : "One published rate per GPU"}
+          One published rate per GPU · locked for the run
         </p>
 
         {/* GPU price cards */}

@@ -1,9 +1,9 @@
 """The host listing shows what each host's owner keeps at their ladder tier.
 
-``host_earns_per_hour`` and ``platform_cut_pct`` were the flat base cut for
-every host, so a Veteran host was shown keeping 85% while settlement paid it
-87%. The listing now takes each owner's cut from the ladder, for every owner
-in the response in one query, joined through ``hosts.owner_user_id``.
+``host_earns_per_hour`` and ``platform_cut_pct`` come from the cut settlement
+pays: the ladder's, which is the one take rate at every tier, so a Veteran and
+an Operator are both listed keeping 80%. Every owner in the response is
+resolved in one query, joined through ``hosts.owner_user_id``.
 """
 
 import os
@@ -50,7 +50,7 @@ def _account(tier: str | None) -> str:
 
 @pytest.fixture
 def owners(monkeypatch):
-    monkeypatch.setenv("XCELSIOR_PLATFORM_CUT", "0.15")
+    monkeypatch.delenv("XCELSIOR_PLATFORM_CUT", raising=False)
     hosts = {}
     for tier in ("veteran", None):
         owner = _account(tier)
@@ -66,23 +66,23 @@ def _listed(host_ids) -> dict:
     return {h["host_id"]: h for h in listing.json()["hosts"] if h["host_id"] in host_ids}
 
 
-def test_a_veteran_host_is_listed_keeping_87_percent_and_an_operator_host_85(owners):
+def test_a_veteran_host_and_an_operator_host_are_both_listed_keeping_80_percent(owners):
     listed = _listed(owners.values())
 
     veteran, operator = listed[owners["veteran"]], listed[owners["operator"]]
-    assert veteran["platform_cut_pct"] == 13.0
-    assert operator["platform_cut_pct"] == 15.0
+    assert veteran["platform_cut_pct"] == 20.0
+    assert operator["platform_cut_pct"] == 20.0
     rate = veteran["renter_rate_per_hour"]
     assert rate and rate == operator["renter_rate_per_hour"]
-    assert veteran["host_earns_per_hour"] == pytest.approx(rate * 0.87, abs=1e-6)
-    assert operator["host_earns_per_hour"] == pytest.approx(rate * 0.85, abs=1e-6)
+    assert veteran["host_earns_per_hour"] == pytest.approx(rate * 0.80, abs=1e-6)
+    assert operator["host_earns_per_hour"] == pytest.approx(rate * 0.80, abs=1e-6)
 
 
 def test_one_host_read_shows_its_owners_cut_too(owners):
     one = client.get(f"/host/{owners['veteran']}", headers=_admin())
 
     assert one.status_code == 200, one.text
-    assert one.json()["host"]["platform_cut_pct"] == 13.0
+    assert one.json()["host"]["platform_cut_pct"] == 20.0
 
 
 def test_resolving_every_owners_cut_is_one_tier_query_not_one_per_host(owners, monkeypatch):

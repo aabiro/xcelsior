@@ -132,14 +132,13 @@ def _hardcoded_ladder() -> dict[str, dict[str, str]]:
     block = text[start : start + 6000]
     found = {}
     for m in re.finditer(
-        r'key: "(\w+)".*?threshold: (\d+).*?searchBoost: "([^"]+)".*?pricingPremium: "([^"]+)"',
+        r'key: "(\w+)".*?threshold: (\d+).*?searchBoost: "([^"]+)"',
         block,
         re.DOTALL,
     ):
         found[m.group(1)] = {
             "threshold": m.group(2),
             "search_boost": m.group(3),
-            "pricing_premium_pct": m.group(4),
         }
     return found
 
@@ -147,8 +146,8 @@ def _hardcoded_ladder() -> dict[str, dict[str, str]]:
 def test_the_hardcoded_reputation_ladder_still_matches_the_server():
     """A second copy of the ladder, and this one decides what providers earn.
 
-    `/dashboard/reputation` renders a local `TIERS` array carrying thresholds,
-    search boost, pricing premium and **platform fee**. Those numbers are the
+    `/dashboard/reputation` renders a local `TIERS` array carrying thresholds
+    and search boost. Those numbers are the
     ones a provider reads to decide whether chasing a tier is worth it, and the
     server enforces its own copy in `reputation.py`.
 
@@ -160,7 +159,9 @@ def test_the_hardcoded_reputation_ladder_still_matches_the_server():
 
     A reputation tier no longer sets the platform fee: the host ladder does
     (`hosts/ladder.py`), so the page stopped advertising a fee per reputation
-    tier, and this guard checks that it does not start again.
+    tier, and this guard checks that it does not start again. Xcelsior sets
+    one rate per GPU model, so no tier carries a price premium either, and the
+    page must not advertise one.
 
     The deeper fix is for the page to read `/api/trust-tiers` and keep only its
     presentation locally. This guard is the cheap half: it fails the day the
@@ -170,7 +171,12 @@ def test_the_hardcoded_reputation_ladder_still_matches_the_server():
     hardcoded = _hardcoded_ladder()
 
     assert hardcoded, "could not parse `TIERS` from the reputation page; re-point this guard"
-    assert "platformFee" not in REPUTATION_PAGE.read_text(encoding="utf-8"), (
+    page = REPUTATION_PAGE.read_text(encoding="utf-8")
+    assert "pricingPremium" not in page and "premium" not in page.lower(), (
+        "the reputation page advertises a price premium, but Xcelsior sets one "
+        "rate per GPU model and no tier raises it"
+    )
+    assert "platformFee" not in page, (
         "the reputation page advertises a platform fee per reputation tier, but the "
         "host ladder decides the fee; a provider would read the wrong number"
     )
@@ -183,13 +189,7 @@ def test_the_hardcoded_reputation_ladder_still_matches_the_server():
         assert int(local["threshold"]) == int(
             remote["threshold"]
         ), f"{tier}: page says {local['threshold']} points, server says {remote['threshold']}"
-        # Fractions on the wire, formatted strings on the page: compare numbers.
-        assert float(local["pricing_premium_pct"].rstrip("%")) == round(
-            float(remote["pricing_premium_pct"]) * 100
-        ), (
-            f"{tier}: page advertises a {local['pricing_premium_pct']} price "
-            f"premium, server applies {float(remote['pricing_premium_pct']) * 100:.0f}%"
-        )
+        assert float(remote["pricing_premium_pct"]) == 0, f"{tier}: the server applies a premium"
         assert float(local["search_boost"].rstrip("\u00d7x")) == float(remote["search_boost"]), (
             f"{tier}: page says {local['search_boost']} search boost, server "
             f"applies {remote['search_boost']}"
@@ -232,8 +232,8 @@ def test_the_dashboards_tier_maps_key_on_the_ladder_it_renders():
 def test_the_economics_a_provider_decides_on_are_present():
     """P6 parity: the agent quotes these, so the dashboard must be able to.
 
-    A provider choosing whether to chase a tier is comparing commission against
-    premium. Both are on the wire; only the browser could not see them.
+    A provider choosing whether to chase a tier reads its commission (the one
+    take rate at every tier) and sees that no tier carries a price premium.
     """
     for entry in _tiers():
         assert isinstance(entry["platform_commission"], (int, float))

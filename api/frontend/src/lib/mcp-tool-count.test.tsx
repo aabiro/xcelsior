@@ -2,10 +2,10 @@ import { describe, expect, it, vi } from "vitest";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import releaseFacts from "./release-facts.json";
 import {
-  INTRO_FEE_DAYS,
-  KEEP_START_PCT,
-  KEEP_TOP_PCT,
+  HOST_KEEP_PCT,
   MCP_TOOL_COUNT,
+  MCP_TOOL_COUNT_FLOOR,
+  TAKE_RATE_PCT,
   VERIFICATION_CHECK_COUNT,
   withMcpToolCount,
 } from "./mcp-tool-count";
@@ -28,18 +28,24 @@ describe("MCP tool count", () => {
     expect(withMcpToolCount("{mcpToolCount} tools")).toBe(`${MCP_TOOL_COUNT} tools`);
   });
 
+  it("rounds down to the ten for prose, so \"80+ tools\" stays true as tools are added", () => {
+    expect(MCP_TOOL_COUNT_FLOOR).toBe(releaseFacts.mcpToolCountFloor);
+    expect(MCP_TOOL_COUNT_FLOOR).toBe(Math.floor(MCP_TOOL_COUNT / 10) * 10);
+    expect(withMcpToolCount("{mcpToolCountFloor}+ tools")).toBe(`${MCP_TOOL_COUNT_FLOOR}+ tools`);
+  });
+
   it("reaches the English and French copy, server-rendered and client-side, and the blog", async () => {
-    const n = String(MCP_TOOL_COUNT);
+    const n = String(MCP_TOOL_COUNT_FLOOR);
     const { result } = renderHook(() => useLocale(), { wrapper: LocaleProvider });
-    expect(result.current.t("home.cmp_agents_x")).toMatch(new RegExp(`^${n} tools`));
+    expect(result.current.t("home.cmp_agents_x")).toMatch(new RegExp(`^${n}\\+ tools`));
     act(() => result.current.toggleLocale());
-    await waitFor(() => expect(result.current.t("home.cmp_agents_x")).toMatch(new RegExp(`^${n} outils`)));
-    expect(createTranslator("en")("home.cmp_agents_x")).toMatch(new RegExp(`^${n} tools`));
-    expect(createTranslator("fr")("home.cmp_agents_x")).toMatch(new RegExp(`^${n} outils`));
+    await waitFor(() => expect(result.current.t("home.cmp_agents_x")).toMatch(new RegExp(`^Plus de ${n} outils`)));
+    expect(createTranslator("en")("home.cmp_agents_x")).toMatch(new RegExp(`^${n}\\+ tools`));
+    expect(createTranslator("fr")("home.cmp_agents_x")).toMatch(new RegExp(`^Plus de ${n} outils`));
     const post = getPostBySlug("mcp-server-release");
-    expect(post?.title).toContain(`${n} Scoped Tools`);
-    expect(post?.content).toContain(`${n} scoped tools`);
-    expect(post?.content).not.toContain("{mcpToolCount}");
+    expect(post?.title).toContain(`${n}+ Scoped Tools`);
+    expect(post?.content).toContain(`${n}+ scoped tools`);
+    expect(post?.content).not.toContain("{mcpToolCount");
     expect(getAllPosts().find((entry) => entry.slug === post?.slug)?.title).toBe(post?.title);
   });
 });
@@ -55,18 +61,17 @@ describe("verification check count", () => {
 });
 
 describe("what a host keeps", () => {
-  it("is the release facts' figures, filled into English and French copy", () => {
-    expect(KEEP_START_PCT).toBe(releaseFacts.keepStartPct);
-    expect(KEEP_TOP_PCT).toBe(releaseFacts.keepTopPct);
-    expect(INTRO_FEE_DAYS).toBe(releaseFacts.introFeeDays);
-    expect(KEEP_START_PCT < KEEP_TOP_PCT && KEEP_TOP_PCT < 100).toBe(true);
+  it("is the one take rate from the release facts, filled into English and French copy", () => {
+    expect(TAKE_RATE_PCT).toBe(releaseFacts.takeRatePct);
+    expect(HOST_KEEP_PCT).toBe(releaseFacts.hostKeepPct);
+    expect(TAKE_RATE_PCT + HOST_KEEP_PCT).toBe(100);
     for (const locale of ["en", "fr"] as const) {
       const t = createTranslator(locale);
-      for (const key of ["features.payouts_desc", "features.prod_hosting_b1"]) {
-        expect(t(key)).toContain(`${KEEP_START_PCT}`);
-        expect(t(key)).toContain(`${KEEP_TOP_PCT}`);
-        expect(t(key)).not.toMatch(/\{keep/);
+      for (const key of ["features.payouts_desc", "features.prod_hosting_b1", "terms.s6_p1"]) {
+        expect(t(key)).toContain(`${HOST_KEEP_PCT}`);
+        expect(t(key)).not.toMatch(/\{(hostKeepPct|takeRatePct|keep)/);
       }
+      expect(t("terms.s6_p1")).toContain(`${TAKE_RATE_PCT}`);
     }
   });
 });

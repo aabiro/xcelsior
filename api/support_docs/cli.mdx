@@ -27,10 +27,10 @@ If you want to run a workload, the wizard will:
 - Launch your first instance and provide you with the direct SSH connection string.
 
 ### 2. Provide a GPU (Host)
-If you have an idle GPU and want to earn CAD, the wizard will:
+If you have an idle GPU and want to earn from it, the wizard will:
 - Detect your NVIDIA GPU and verify your CUDA driver versions.
 - Run an automated benchmark to classify your GPU's performance tier.
-- Show the set rate renters pay for your GPU, and that you keep it less the platform cut.
+- Show the published rate renters pay for your GPU, and that you keep 80% of it (Xcelsior keeps 20%).
 - Register your host with the central marketplace.
 - Install the Xcelsior worker agent as a background systemd service so your GPU can accept jobs securely.
 
@@ -59,19 +59,18 @@ const listings = await client.marketplace.list();
 const quote = await client.billing.estimateCost({
   gpu_model: "RTX 4090",
   duration_hours: 1,
-  spot: true,
 });
 const run = await client.instances.create({
   name: "training-run",
   gpu_model: "RTX 4090",
   num_gpus: 1,
-  pricing_mode: "spot",
+  max_runtime_minutes: 60,
 });
 const logs = await client.instances.getLogs({ job_id: "JOB_ID" });
 await client.instances.cancel({ job_id: "JOB_ID" });
 ```
 
-The published client is organised by resource — `artifacts`, `auth`, `billing`, `inference`, `instances`, `marketplace`, `marketplaceV2`, `serverless`, and `volumes`. Filtered marketplace search is `marketplace.searchGet`. Spot prices are `marketplaceV2.getSpotPrices`. Authenticate with an `xcel_ai_...` key from **Dashboard → MCP** or **Settings → API & SSH**. Quick Connect exports it as `XCELSIOR_ACCESS_TOKEN`; the SDK README uses `XCELSIOR_API_TOKEN` for the same value. See the TypeScript SDK page for the full surface.
+The published client is organised by resource — `artifacts`, `auth`, `billing`, `inference`, `instances`, `marketplace`, `marketplaceV2`, `serverless`, and `volumes`. Filtered marketplace search is `marketplace.searchGet`. The published rate table is `billing.referencePricing`. Authenticate with an `xcel_ai_...` key from **Dashboard → MCP** or **Settings → API & SSH**. Quick Connect exports it as `XCELSIOR_ACCESS_TOKEN`; the SDK README uses `XCELSIOR_API_TOKEN` for the same value. See the TypeScript SDK page for the full surface.
 
 ## Driving Xcelsior from an AI agent
 

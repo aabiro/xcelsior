@@ -11,16 +11,12 @@ import { TemplateArtwork } from "@/components/instances/template-artwork";
 import {
   launchInstance,
   fetchAvailableGPUs,
-  fetchPricingReference,
   fetchImageTemplates,
-  fetchSpotPrices,
   classifyLaunchError,
   listAvailableVolumes,
   fetchServiceTierCatalog,
-  fetchSpotFeatureStatus,
 } from "@/lib/api";
 import type {
-  PricingReference,
   GpuAvailability,
   ImageTemplate,
   LaunchErrorInfo,
@@ -33,7 +29,6 @@ import { PlacementPreferenceControl } from "@/components/instances/placement-pre
 import { cn, generateFunName } from "@/lib/utils";
 import { markInstanceLaunched } from "@/components/InstallBanner";
 import {
-  Activity,
   AlertTriangle,
   Box,
   CheckCircle,
@@ -44,7 +39,6 @@ import {
   MapPin,
   RefreshCw,
   Rocket,
-  TrendingDown,
   X,
   Zap,
 } from "lucide-react";
@@ -53,31 +47,14 @@ import { useAuth } from "@/lib/auth";
 import { useLocale } from "@/lib/locale";
 import { regionLabel, useSubdivisionNames } from "@/features/serverless/region-names";
 import { getTeamContext } from "@/lib/team-context";
-import {
-  SpotInterruptWarning,
-  SpotKillSwitchBanner,
-  SpotRateDisplay,
-  SpotSavingsPill,
-} from "@/components/spot/spot-surface";
 import { useInlineAddFunds } from "@/components/billing/use-inline-add-funds";
 import { useStaticBackdrop } from "@/components/ui/use-static-backdrop";
 
 /* ───────────────────────── Constants ───────────────────────── */
 
-const PRICING_MODES = [
-  {
-    value: "on_demand" as const,
-    label: "On-Demand",
-    icon: Activity,
-    desc: "Keep it running. Your allocated GPU cannot be reclaimed by another customer.",
-  },
-  {
-    value: "spot" as const,
-    label: "Spot",
-    icon: TrendingDown,
-    desc: "Lower cost. Your instance can be interrupted; save checkpoints so work can resume.",
-  },
-];
+// Every launch is on-demand: one published rate per GPU model, locked for the
+// run, and nothing can take the GPU away once it starts.
+const PRICING_MODE = "on_demand" as const;
 
 // Same conversion used by persistent-volume metering in billing/billing.py.
 const HOURS_PER_MONTH = 730;
@@ -109,10 +86,8 @@ export interface LaunchInstanceModalProps {
   preSelectedVolumeIds?: string[];
   /** Pre-select a user template image */
   templateId?: string;
-  /** Pre-select GPU model (e.g. from spot pricing page) */
+  /** Pre-select GPU model */
   initialGpuModel?: string;
-  /** Pre-select pricing mode */
-  initialPricingMode?: "on_demand" | "spot";
 }
 
 /* ───────────────────────── Component ───────────────────────── */
@@ -125,7 +100,6 @@ export function LaunchInstanceModal({
   preSelectedVolumeIds,
   templateId,
   initialGpuModel,
-  initialPricingMode,
 }: LaunchInstanceModalProps) {
   const { user } = useAuth();
   const { t, locale } = useLocale();
@@ -142,7 +116,6 @@ export function LaunchInstanceModal({
   const [gpuModel, setGpuModel] = useState("");
   const [vramGb, setVramGb] = useState<number | "">("");
   const [numGpus, setNumGpus] = useState("1");
-  const [pricingMode, setPricingMode] = useState<"on_demand" | "spot">("on_demand");
   const [tier, setTier] = useState<"standard" | "premium" | "dedicated">("standard");
   const [gpuExclusive, setGpuExclusive] = useState(false);
   const [queueBid, setQueueBid] = useState("0.00");
@@ -164,10 +137,8 @@ export function LaunchInstanceModal({
   const [encryptedWorkspace, setEncryptedWorkspace] = useState(false);
 
   // Fetched data
-  const [pricing, setPricing] = useState<PricingReference[]>([]);
   const [availableGpus, setAvailableGpus] = useState<GpuAvailability[]>([]);
   const [templates, setTemplates] = useState(FALLBACK_TEMPLATES);
-  const [spotPrices, setSpotPrices] = useState<Record<string, number>>({});
 
   // UI state
   const [submitting, setSubmitting] = useState(false);
@@ -175,15 +146,7 @@ export function LaunchInstanceModal({
   const { openAddFunds, addFundsDialog } = useInlineAddFunds(() => setLaunchError(null));
   const [instanceId, setInstanceId] = useState("");
   const [gpuLoading, setGpuLoading] = useState(true);
-  const [spotQuoteLoading, setSpotQuoteLoading] = useState(false);
-  const [spotQuoteError, setSpotQuoteError] = useState<string | null>(null);
   const [quoteRefresh, setQuoteRefresh] = useState(0);
-  const [spotFeature, setSpotFeature] = useState<{
-    enabled: boolean;
-    message?: string | null;
-  }>({ enabled: true });
-  const effectivePricingMode =
-    !spotFeature.enabled && pricingMode === "spot" ? "on_demand" : pricingMode;
   const priorityLabel = tier === "dedicated" ? "Highest" : tier === "premium" ? "Premium" : "Standard";
 
   const defaultImage = templates.find((t) => t.id === "pytorch")?.image ?? FALLBACK_TEMPLATES[0].image;
@@ -251,9 +214,7 @@ export function LaunchInstanceModal({
   const estimatedGpu = resolvedGpu || gpuModelOptions
     .filter((entry) => entry.minPricePerHourCad != null)
     .sort((a, b) => a.minPricePerHourCad! - b.minPricePerHourCad!)[0]?.gpu_model;
-  const estimatedInventory = gpuModelOptions.find((entry) => entry.gpu_model === estimatedGpu);
-  const estimatedPricing = pricing.find((entry) => entry.gpu_model === estimatedGpu);
-  const currentCatalog = tierCatalog?.gpu_model === estimatedGpu && tierCatalog?.mode === effectivePricingMode && (!resolvedVramGb || tierCatalog.vram_gb === resolvedVramGb) ? tierCatalog : null;
+  const currentCatalog = tierCatalog?.gpu_model === estimatedGpu && tierCatalog?.mode === PRICING_MODE && (!resolvedVramGb || tierCatalog.vram_gb === resolvedVramGb) ? tierCatalog : null;
   const selectedTierPrice = currentCatalog?.tiers.find((entry) => entry.tier === tier);
   const exclusiveAddon = gpuExclusive && tier !== "dedicated" ? currentCatalog?.gpu_exclusive_addon : null;
   const addonReady = !gpuExclusive || tier === "dedicated" || !!exclusiveAddon;
@@ -275,16 +236,6 @@ export function LaunchInstanceModal({
   const computeBasePerHour = currentCatalog ? currentCatalog.base_rate_micros * Number(numGpus) / 1_000_000 : null;
   const tierAdditionPerHour = selectedTierPrice ? selectedTierPrice.tier_addition_micros * Number(numGpus) / 1_000_000 : null;
   const exclusivityPerHour = exclusiveAddon ? exclusiveAddon.unit_amount_micros * Number(numGpus) / 1_000_000 : 0;
-  const onDemandRate = listing
-    ? listingRate
-    : estimatedInventory?.minPricePerHourCad ?? estimatedPricing?.on_demand_cad ?? null;
-  const spotRate = effectivePricingMode === "spot"
-    ? effectiveRate
-    : spotPrices[estimatedGpu ?? ""] ?? estimatedPricing?.spot_cad ?? null;
-  const savingsPct =
-    onDemandRate != null && spotRate != null && onDemandRate > spotRate
-      ? Math.round((1 - spotRate / onDemandRate) * 100)
-      : null;
   const computePerHour = effectiveRate != null ? effectiveRate * Number(numGpus) : null;
   const selectedVolumes = availableVolumes.filter((v) => selectedVolumeIds.includes(v.volume_id));
   const volumePrices = selectedVolumes.map((volume) =>
@@ -327,7 +278,7 @@ export function LaunchInstanceModal({
       <p className="text-[11px] text-text-muted">
         Prices are locked when your launch is accepted. Usage is billed per second.{" "}
         Rates spend pretax credits. Applicable tax is calculated when you add credit.{" "}
-        {effectivePricingMode === "spot" ? "Spot uses spare capacity and can be interrupted." : "On-demand protects your allocation from reclamation by another customer."}
+        Once your instance starts, no host and no other customer can take its GPU away.
       </p>
     </div>
   );
@@ -346,9 +297,6 @@ export function LaunchInstanceModal({
   // Fetch reference data
   useEffect(() => {
     if (!open) return;
-    fetchPricingReference()
-      .then((r) => setPricing(r.reference || []))
-      .catch(() => {});
     setGpuLoading(true);
     fetchAvailableGPUs()
       .then((r) => {
@@ -374,26 +322,6 @@ export function LaunchInstanceModal({
         }
       })
       .catch(() => {});
-    fetchSpotPrices()
-      // `prices` is the lookup this component wants — `{"A10": 0.42}`.
-      // `spot_prices` is a **list** of rows. This read `res.spot_prices ||
-      // res.prices`, and a non-empty array is truthy, so the correctly-shaped
-      // fallback was unreachable and every `spotPrices[gpuModel]` was
-      // `undefined` — the per-listing spot price simply never rendered.
-      //
-      // The list is still the fallback rather than being dropped: it carries
-      // the same rates, so deriving the lookup from it keeps this working if
-      // `prices` is ever retired.
-      .then((res) =>
-        setSpotPrices(
-          res.prices ??
-            Object.fromEntries((res.spot_prices ?? []).map((row) => [row.gpu_model, row.rate_cad])),
-        ),
-      )
-      .catch(() => {});
-    fetchSpotFeatureStatus()
-      .then((res) => setSpotFeature({ enabled: res.enabled, message: res.message }))
-      .catch(() => setSpotFeature({ enabled: true }));
     listAvailableVolumes()
       .then((r) => setAvailableVolumes(r.volumes || []))
       .catch(() => {});
@@ -417,41 +345,25 @@ export function LaunchInstanceModal({
     launchRegion.length > 0 &&
     selectedVolumes.some((v) => v.region && v.region.toLowerCase() !== launchRegion);
 
-  // The selected mode's catalog supplies every price used in the summary.
+  // The on-demand catalog supplies every price used in the summary.
   useEffect(() => {
-    if (!open || !estimatedGpu) {
-      setSpotQuoteLoading(false);
-      return;
-    }
+    if (!open || !estimatedGpu) return;
     const controller = new AbortController();
     setTierCatalog(null);
     setTierPricingError(null);
-    if (effectivePricingMode === "spot") {
-      setSpotQuoteLoading(true);
-      setSpotQuoteError(null);
-    }
-    fetchServiceTierCatalog(estimatedGpu, effectivePricingMode, resolvedVramGb)
+    fetchServiceTierCatalog(estimatedGpu, PRICING_MODE, resolvedVramGb)
       .then((catalog) => {
         if (controller.signal.aborted) return;
         setTierCatalog(catalog);
-        if (effectivePricingMode === "spot") setSpotQuoteError(null);
       })
       .catch(() => {
         if (controller.signal.aborted) return;
         setTierPricingError("Unable to load service-tier prices. Retry before launching.");
-        if (effectivePricingMode === "spot") {
-          setSpotQuoteError("Unable to load spot rate. Check your connection and retry.");
-        }
-      })
-      .finally(() => {
-        if (!controller.signal.aborted && effectivePricingMode === "spot") {
-          setSpotQuoteLoading(false);
-        }
       });
     return () => controller.abort();
-  }, [open, estimatedGpu, effectivePricingMode, resolvedVramGb, quoteRefresh]);
+  }, [open, estimatedGpu, resolvedVramGb, quoteRefresh]);
 
-  function reloadSpotQuote() {
+  function reloadTierPricing() {
     setQuoteRefresh((value) => value + 1);
   }
 
@@ -486,18 +398,15 @@ export function LaunchInstanceModal({
       setImage(null);
       setNumGpus("1");
       setVramGb("");
-      setPricingMode(initialPricingMode ?? "on_demand");
       setTier("standard");
       setGpuExclusive(false);
       setQueueBid("0.00");
       setSelectedVolumeIds(preSelectedVolumeIds ?? []);
       setLaunchError(null);
       setInstanceId("");
-      setSpotQuoteError(null);
-      setSpotQuoteLoading(false);
       if (!listing) setGpuModel(initialGpuModel ?? "");
     }
-  }, [open, listing, initialGpuModel, initialPricingMode, preSelectedVolumeIds]);
+  }, [open, listing, initialGpuModel, preSelectedVolumeIds]);
 
   async function handleSubmit() {
     if (launchBlocked) {
@@ -529,9 +438,6 @@ export function LaunchInstanceModal({
         launch_template_id: !templateImageId && selectedTemplate ? selectedTemplate.id : undefined,
       };
       if (listing?.host_id) params.host_id = listing.host_id;
-      if (effectivePricingMode === "spot") {
-        params.pricing_mode = "spot";
-      }
       const res = await launchInstance(params);
       const jobId = res.instance?.job_id || "";
       setInstanceId(jobId);
@@ -539,7 +445,7 @@ export function LaunchInstanceModal({
       toast.success("Instance launched, provisioning now.");
       posthog.capture("gpu_instance_launched", {
         gpu_model: resolvedGpu || null,
-        pricing_mode: effectivePricingMode,
+        pricing_mode: PRICING_MODE,
         tier: params.tier,
         num_gpus: params.num_gpus,
         has_volume: (params.volume_ids?.length ?? 0) > 0,
@@ -630,9 +536,6 @@ export function LaunchInstanceModal({
                     </div>
                     <div className="text-right">
                       <p className="text-sm font-bold font-mono">${listingRate.toFixed(2)}<span className="text-xs font-normal text-text-muted">/hr</span></p>
-                      {spotPrices[listing.gpu_model] != null && (
-                        <p className="text-xs text-emerald font-mono">${spotPrices[listing.gpu_model].toFixed(2)}<span className="font-normal text-text-muted">/hr spot</span></p>
-                      )}
                     </div>
                   </div>
                 )}
@@ -792,49 +695,6 @@ export function LaunchInstanceModal({
                   </div>
                 )}
 
-                {/* Pricing Mode */}
-                <div className="space-y-1.5">
-                  <Label className="text-xs">Can your workload handle interruptions?</Label>
-                  {!spotFeature.enabled && (
-                    <SpotKillSwitchBanner message={spotFeature.message} />
-                  )}
-                  <div className="grid grid-cols-2 gap-2">
-                    {PRICING_MODES.map((mode) => {
-                      const Icon = mode.icon;
-                      const spotDisabled = mode.value === "spot" && !spotFeature.enabled;
-                      return (
-                        <button
-                          key={mode.value}
-                          type="button"
-                          disabled={spotDisabled}
-                          onClick={() => {
-                            if (spotDisabled) return;
-                            setPricingMode(mode.value);
-                          }}
-                          className={cn(
-                            spotDisabled && "opacity-50 cursor-not-allowed",
-                            "rounded-lg border p-3 text-left transition-colors",
-                            effectivePricingMode === mode.value
-                              ? "border-ice-blue/40 bg-ice-blue/5"
-                              : "border-border hover:border-text-muted",
-                          )}
-                        >
-                          <div className="flex items-center gap-2 mb-1">
-                            <Icon className="h-4 w-4" />
-                            <span className="text-sm font-medium">{mode.label}</span>
-                            {mode.value === "spot" && savingsPct != null && savingsPct > 0 && (
-                              <span className="ml-auto rounded-full bg-emerald/20 px-1.5 py-0.5 text-[10px] font-medium text-emerald">
-                                Save {savingsPct}%
-                              </span>
-                            )}
-                          </div>
-                          <p className="text-xs text-text-muted">{mode.desc}</p>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
                 <div className="space-y-2">
                   <Label className="text-xs">Service Tier</Label>
                   <div className="grid grid-cols-3 gap-2">
@@ -860,7 +720,7 @@ export function LaunchInstanceModal({
                       </button>;
                     })}
                   </div>
-                  {tierPricingError && <div className="flex items-center justify-between gap-2 text-xs text-accent-red"><span>{tierPricingError}</span><Button variant="outline" size="sm" onClick={reloadSpotQuote}>Retry pricing</Button></div>}
+                  {tierPricingError && <div className="flex items-center justify-between gap-2 text-xs text-accent-red"><span>{tierPricingError}</span><Button variant="outline" size="sm" onClick={reloadTierPricing}>Retry pricing</Button></div>}
                 </div>
 
                 {/* Queue bidding is off server-side (QUEUE_BIDS_ENABLED); the catalog then has no bid unit and the field is not shown. */}
@@ -889,37 +749,6 @@ export function LaunchInstanceModal({
                   </label>
                 )}
 
-                {effectivePricingMode === "spot" && (
-                  <SpotInterruptWarning>
-                    {spotQuoteError ? (
-                      <div className="flex items-center justify-between gap-2">
-                        <p className="text-xs text-accent-red">{spotQuoteError}</p>
-                        <Button type="button" variant="outline" size="sm" onClick={reloadSpotQuote}>
-                          <RefreshCw className="h-3 w-3" /> Retry
-                        </Button>
-                      </div>
-                    ) : spotRate != null || spotQuoteLoading ? (
-                      <div className="flex flex-wrap items-center gap-2">
-                        <SpotRateDisplay
-                          rateCad={spotRate}
-                          onDemandCad={onDemandRate}
-                          savingsPct={savingsPct}
-                          loading={spotQuoteLoading && spotRate == null}
-                          size="lg"
-                        />
-                        {savingsPct != null && savingsPct > 0 && (
-                          <SpotSavingsPill pct={savingsPct} className="text-xs" />
-                        )}
-                      </div>
-                    ) : (
-                      <p className="text-xs text-text-muted">Select a GPU to see the spot rate.</p>
-                    )}
-                    <p className="text-xs text-text-muted">
-                      Published spot pricing with no bidding. Your instance may be reclaimed when
-                      capacity is needed and will automatically requeue when GPUs are free.
-                    </p>
-                  </SpotInterruptWarning>
-                )}
 
                 {/* Attached Volumes */}
                 <div className="space-y-2">
@@ -1100,7 +929,7 @@ export function LaunchInstanceModal({
                     )}
                     <div className="flex justify-between"><span className="text-text-muted">Instance</span><span>{instanceName}</span></div>
                     <div className="flex justify-between"><span className="text-text-muted">Image</span><span className="text-right" title={resolvedImage}>{resolvedImage}</span></div>
-                    <div className="flex justify-between"><span className="text-text-muted">Pricing</span><span className="capitalize">{effectivePricingMode === "on_demand" ? "On-Demand" : "Spot"}</span></div>
+                    <div className="flex justify-between"><span className="text-text-muted">Pricing</span><span>On-Demand</span></div>
                     <div className="flex justify-between"><span className="text-text-muted">Service tier</span><span>{selectedTierPrice?.label}</span></div>
                     <div className="flex justify-between"><span className="text-text-muted">Queue priority</span><span>{priorityLabel}</span></div>
                     {selectedVolumeIds.length > 0 && (
@@ -1127,12 +956,6 @@ export function LaunchInstanceModal({
                 <p className="text-xs text-text-muted">
                   Your wallet will be charged based on actual usage. You can stop the instance at any time.
                 </p>
-                {effectivePricingMode === "spot" && effectiveRate != null && (
-                  <p className="text-xs text-amber-200/90 rounded-md border border-amber-500/20 bg-amber-500/5 px-3 py-2">
-                    Spot rate of ${effectiveRate.toFixed(2)}/hr is locked at launch for billing.
-                    Future launches may reflect updated spot prices.
-                  </p>
-                )}
 
                 {launchError && (
                   <div className="rounded-lg border border-accent-red/30 bg-accent-red/10 p-3 flex items-start gap-3">

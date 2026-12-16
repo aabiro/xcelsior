@@ -40,7 +40,7 @@ export const metadata: Metadata = {
     template: "%s | Xcelsior",
   },
   description:
-    "Rent GPUs from independent hosts, billed by the second at one published rate per GPU, with published spot rates. Drive it from any MCP agent or from Xcel AI in the dashboard.",
+    "Rent GPUs from independent hosts, billed by the second at one published rate per GPU, locked for the run. Drive it from any MCP agent or from Xcel AI in the dashboard.",
   keywords: [
     "GPU compute",
     "MCP",
@@ -49,7 +49,6 @@ export const metadata: Metadata = {
     "AI compute",
     "machine learning",
     "cloud GPU",
-    "spot GPU",
   ],
   metadataBase: new URL("https://xcelsior.ca"),
   alternates: {
@@ -72,7 +71,7 @@ export const metadata: Metadata = {
     ],
     title: "Xcelsior — The Agent-Native GPU Cloud",
     description:
-      "Rent GPUs from independent hosts, billed by the second at one published rate per GPU, with published spot rates. Drive it from any MCP agent or from Xcel AI in the dashboard.",
+      "Rent GPUs from independent hosts, billed by the second at one published rate per GPU, locked for the run. Drive it from any MCP agent or from Xcel AI in the dashboard.",
     url: "https://xcelsior.ca",
     siteName: "Xcelsior",
     locale: "en_CA",
@@ -83,7 +82,7 @@ export const metadata: Metadata = {
     card: "summary_large_image",
     images: [SITE_ASSETS.ogImage1200x630],
     title: "Xcelsior — The Agent-Native GPU Cloud",
-    description: "Fast GPUs for your AI agents. Native MCP, real telemetry, spot pricing. Ever upward.",
+    description: "Fast GPUs for your AI agents. Native MCP, real telemetry, one published rate per GPU. Ever upward.",
   },
   appleWebApp: {
     capable: true,
@@ -152,8 +151,8 @@ export default function RootLayout({
               url: "https://xcelsior.ca",
               logo: `${BRAND_ASSET_ORIGIN}${SITE_ASSETS.appGradientRounded512}`,
               description:
-                "Rent GPUs from independent hosts, billed by the second at one published rate per GPU, with published spot rates. Drive it from any MCP agent or from Xcel AI in the dashboard.",
-              foundingDate: "2026-02",
+                "Rent GPUs from independent hosts, billed by the second at one published rate per GPU, locked for the run. Drive it from any MCP agent or from Xcel AI in the dashboard.",
+              foundingDate: "2026-02-08",
               address: {
                 "@type": "PostalAddress",
                 addressCountry: "CA",

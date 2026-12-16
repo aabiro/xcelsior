@@ -205,7 +205,7 @@ class TestReliability:
 
 
 class TestMarketplaceBoost:
-    """Search boost and pricing premium by tier."""
+    """Search boost by tier, and no pricing premium at any tier."""
 
     def test_bronze_boost_is_1(self):
         assert TIER_SEARCH_BOOST[ReputationTier.BRONZE] == 1.0
@@ -213,11 +213,10 @@ class TestMarketplaceBoost:
     def test_platinum_boost_highest(self):
         assert TIER_SEARCH_BOOST[ReputationTier.PLATINUM] > TIER_SEARCH_BOOST[ReputationTier.GOLD]
 
-    def test_gold_pricing_premium(self):
-        assert TIER_PRICING_PREMIUM[ReputationTier.GOLD] > 0
-
-    def test_bronze_no_premium(self):
-        assert TIER_PRICING_PREMIUM[ReputationTier.BRONZE] == 0.0
+    def test_no_tier_charges_a_pricing_premium(self):
+        # Xcelsior sets one rate per GPU model; a reputation tier never raises it.
+        assert set(TIER_PRICING_PREMIUM.values()) == {0.0}
+        assert set(TIER_PRICING_PREMIUM) == set(ReputationTier)
 
 
 # ── Event History ─────────────────────────────────────────────────────

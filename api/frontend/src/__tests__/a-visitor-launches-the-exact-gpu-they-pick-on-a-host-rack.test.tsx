@@ -101,7 +101,7 @@ async function openLaunchOn(bay: number) {
 }
 
 describe("a visitor launches the card they pick on the rack", () => {
-  it("shows the most it can cost for the hours chosen, and spot only when the card has a spot rate", async () => {
+  it("shows the most it can cost for the hours chosen, at the card's on-demand rate, and offers no spot", async () => {
     api.pod.mockResolvedValue(VISITOR_POD());
     render(<PodSection profile={profile()} />);
     const panel = await openLaunchOn(1);
@@ -109,8 +109,8 @@ describe("a visitor launches the card they pick on the rack", () => {
     expect(within(panel).getByTestId("launch-max")).toHaveTextContent("$1.96");
     fireEvent.click(within(panel).getByRole("radio", { name: "12 h" }));
     expect(within(panel).getByTestId("launch-max")).toHaveTextContent("$5.88");
-    expect(within(panel).getByTestId("launch-spot")).toBeDisabled();
-    expect(within(panel).getByTestId("launch-spot")).toHaveTextContent("Spot · not offered");
+    expect(within(panel).queryByTestId("launch-spot")).toBeNull();
+    expect(panel.textContent).not.toMatch(/spot/i);
     expect(panel.textContent).not.toMatch(/CAD/);
   });
 

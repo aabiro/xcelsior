@@ -35,7 +35,7 @@ describe("buildTaskList", () => {
     it("excludes optional runtime-gated steps from the stable denominator", () => {
         const ids = buildTaskList("provide").map((t) => t.id);
         expect(ids).not.toContain("custom-rate"); // there is no price to set
-        expect(ids).not.toContain("spot-min-cents");
+        expect(ids.filter((id) => id.startsWith("spot"))).toEqual([]); // hosts are not asked about spot
     });
 
     it("every task gets a human label, never the raw id", () => {

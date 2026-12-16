@@ -130,7 +130,7 @@ export function legendCounts(pod: Pick<Pod, "bays" | "gpus">): Record<StateGroup
 
 /** A visitor can launch it: free, and the rate card has a price for it. */
 export function launchable(gpu: Pick<PodGpu, "state" | "rate_micros_per_hour">): boolean {
-  return gpu.state === "idle" && (gpu.rate_micros_per_hour.on_demand !== null || gpu.rate_micros_per_hour.spot !== null);
+  return gpu.state === "idle" && gpu.rate_micros_per_hour.on_demand !== null;
 }
 
 /**

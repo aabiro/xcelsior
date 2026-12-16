@@ -1557,8 +1557,12 @@ class TestSpotPricingEndpoints:
         r = client.post("/spot-prices/update")
         assert r.status_code == 200
 
-    def test_submit_spot_instance(self):
-        """POST /instance with pricing_mode=spot submits interruptible job."""
+    def test_submit_spot_instance(self, monkeypatch):
+        """POST /instance with pricing_mode=spot submits interruptible job.
+
+        Spot is retired for customers; the switch turns the remaining path on.
+        """
+        monkeypatch.setenv("XCELSIOR_SPOT_ENABLED", "true")
         r = client.post(
             "/instance",
             json={

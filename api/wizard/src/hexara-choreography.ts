@@ -58,8 +58,6 @@ const STEP_ENTRY: Record<string, BranchId> = {
     "network-bench": "cast",
     verification: "cast",
     pricing: "wave",
-    "spot-enabled": "nod",
-    "spot-min-cents": "type",
     "host-register": "cast",
     "admission-gate": "cast",
     "provider-summary": "wave",
@@ -91,7 +89,7 @@ const CHECK_SUCCESS: Record<string, BranchId> = {
 
 /** Steps where long thinking should show typing instead of generic cast. */
 const TYPING_STEPS = new Set([
-    "sdk-credentials", "ssh-key-setup", "worker-install", "spot-min-cents",
+    "sdk-credentials", "ssh-key-setup", "worker-install",
 ]);
 
 /** Steps where idle inspection should peek instead of generic wave. */
@@ -104,8 +102,8 @@ function stepApplies(stepId: string, mode?: string): boolean {
     const sdkOnly = stepId.startsWith("sdk-");
     const provideOnly = [
         "docker-check", "gpu-detect", "version-check", "network-setup", "benchmark",
-        "network-bench", "verification", "pricing", "spot-enabled",
-        "spot-min-cents", "host-register", "admission-gate", "provider-summary",
+        "network-bench", "verification", "pricing",
+        "host-register", "admission-gate", "provider-summary",
         "worker-install", "confirm-setup",
     ].includes(stepId);
     const rentOnly = [
@@ -198,7 +196,7 @@ export function computeWizardBranch(ctx: HexaraContext): BranchId | null {
         if (ctx.step.type === "select") {
             if (ctx.step.id === "mode") return "dance";
             if (ctx.step.id === "gpu-pick") return "celebrate";
-            if (ctx.step.id === "pricing" || ctx.step.id === "spot-enabled") return "nod";
+            if (ctx.step.id === "pricing") return "nod";
             if (PEEK_STEPS.has(ctx.step.id)) return "peek";
             return "wave";
         }

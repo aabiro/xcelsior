@@ -47,25 +47,16 @@ export function AnalyticsTabEmpty({
 }
 
 export function PlatformPulseOverview({
-  spotPrices,
   marketplaceStats,
   walletBalance,
   leaderboardCount,
   gpuModelsAvailable,
 }: {
-  spotPrices: { model: string; price: number }[];
   marketplaceStats: { total_offers: number; total_gpus: number; avg_price: number } | null;
   walletBalance: number | null;
   leaderboardCount: number;
   gpuModelsAvailable: number;
 }) {
-  const spotChart = spotPrices.slice(0, 8).map((s) => ({
-    name: s.model,
-    spend: s.price,
-    jobs: 0,
-    hours: 0,
-  }));
-
   return (
     <div className="space-y-6">
       <div className="rounded-2xl border border-accent-cyan/15 bg-gradient-to-br from-accent-cyan/5 via-surface to-accent-violet/5 p-5 md:p-6">
@@ -105,23 +96,6 @@ export function PlatformPulseOverview({
         />
       </div>
 
-      {spotChart.length > 0 && (
-        <FadeIn delay={0.1}>
-          <div>
-            <div className="flex items-center gap-2 mb-3">
-              <Zap className="h-4 w-4 text-accent-gold" />
-              <h3 className="text-sm font-semibold">Current spot rates</h3>
-            </div>
-            <TopGpuChart
-              data={spotChart}
-              title="Highest rates right now"
-              subtitle={`Top ${spotChart.length} GPUs, price per GPU-hour`}
-              valueSuffix="/hr"
-              showUsage={false}
-            />
-          </div>
-        </FadeIn>
-      )}
 
       <div className="flex flex-col items-center py-8">
         <div className="relative flex h-20 w-20 items-center justify-center rounded-2xl bg-surface mb-5 ring-1 ring-border/50">

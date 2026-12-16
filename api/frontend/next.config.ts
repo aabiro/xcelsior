@@ -106,6 +106,13 @@ const nextConfig: NextConfig = {
         permanent: false,
       },
       {
+        // Spot is retired: every GPU model has one published on-demand rate,
+        // so the spot rate page is gone and old links land on the marketplace.
+        source: "/dashboard/spot-pricing",
+        destination: "/dashboard/marketplace",
+        permanent: true,
+      },
+      {
         source: "/docs",
         destination: "https://docs.xcelsior.ca",
         permanent: false,

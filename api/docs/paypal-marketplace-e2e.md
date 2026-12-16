@@ -127,7 +127,7 @@ PayPal’s sandbox event picker typically offers **only these two** onboarding-r
    }
    ```
 5. **Verify:**
-   - `payout_splits` row: `payment_rail=paypal`, `platform_share_cad` ≈ 15% of total
+   - `payout_splits` row: `payment_rail=paypal`, `platform_share_cad` ≈ 20% of total
    - Earnings → **Payout History** shows **PayPal** rail badge
    - Wallet **not** credited (marketplace `custom_id` is `provider_id:job_id`)
 
@@ -163,4 +163,4 @@ in to the dashboard.
 | `PAYPAL_SANDBOX_BUYER_EMAIL` | `aaryn.biro@xcelsior.ca` | Checkout popup login |
 | `PAYPAL_WEBHOOK_ID` | `5Y031871B5304413V` | Sandbox webhook |
 
-Platform fee: `XCELSIOR_PLATFORM_CUT` (default `0.15` = 15%).
+Platform fee: `XCELSIOR_PLATFORM_CUT` (default `0.20` = 20%, one rate for every host at every ladder level).

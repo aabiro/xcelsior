@@ -227,9 +227,9 @@ def _registered_tool_names() -> set[str]:
 #: It does now. `test never points at a tool that does not exist` closes that
 #: gap, matching verb-prefixed names only so a field like `low_balance` cannot
 #: make it cry wolf.
-#: **78 with the reputation reads.** P6's yield axis: tier drives the platform
-#: commission, the search boost and the pricing premium, so reputation is the
-#: half of "why am I not earning more" that earnings alone cannot answer.
+#: **78 with the reputation reads.** P6's yield axis: tier drives the search
+#: boost, so reputation is the half of "why am I not earning more" that
+#: earnings alone cannot answer.
 #: `get_reputation_journey` is the actionable one — milestones with live
 #: progress, rather than advice.
 #: **80** with `claim_reputation_milestones` and `get_paypal_status`. The first
@@ -307,7 +307,11 @@ def _registered_tool_names() -> set[str]:
 #: reads what is left with the first and asks a person to raise it with the
 #: second, which only prepares a plan. Customer tools under `instances:read` and
 #: `instances:write`, so the customer profile publishes 88.
-EXPECTED_TOOL_TOTAL = 109
+#: **108** without `get_spot_prices` (2026-12-16). Spot is retired: every GPU
+#: model has one published on-demand rate, locked for the run, and nothing
+#: running is preempted, so there is no spot price to read. The customer
+#: profile publishes 87.
+EXPECTED_TOOL_TOTAL = 108
 
 #: The customer profile is what `mcp.xcelsior.ca/mcp` serves and what a
 #: directory lists. It is the total minus two exclusions, and the decomposition

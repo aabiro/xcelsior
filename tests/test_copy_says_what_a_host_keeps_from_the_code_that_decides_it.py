@@ -1,12 +1,9 @@
 """Copy says what a host keeps through release facts, never as a typed number.
 
-What a host keeps of a charge is decided in code: the default platform cut
-(``_DEFAULT_CUT`` in ``billing/provider_settlement.py``), the ladder's tier cuts
-(``TIER_CUT_BPS`` in ``hosts/ladder.py``) and the new provider's 0% window
-(``PROVIDER_INTRO_FEE_DAYS`` in ``workers/scheduler.py``). ``core/release_facts.py``
-reads them, and copy quotes ``{keepStartPct}``, ``{keepTopPct}`` and
-``{introFeeDays}``. The website said "85% to provider, 15% platform" after the
-ladder let a veteran keep 87% and an elite host 90%.
+What a host keeps of a charge is decided in code: the take rate
+(``_DEFAULT_CUT`` in ``billing/provider_settlement.py``), one rate for every
+host at every ladder tier. ``core/release_facts.py`` reads it, and copy quotes
+``{takeRatePct}`` and ``{hostKeepPct}``, so a typed share cannot drift from it.
 """
 
 from __future__ import annotations
@@ -23,8 +20,8 @@ FRONTEND_SRC = ROOT / "api" / "frontend" / "src"
 _FRONTEND_SRC_REL = "api/frontend/src/"
 SOURCES = (FRONTEND_SRC / "lib" / "i18n" / "en.ts", FRONTEND_SRC / "lib" / "i18n" / "fr.ts")
 
-#: Copy about who keeps what. A percentage in such copy other than 100% (the
-#: new provider's window keeps everything) is a typed figure.
+#: Copy about who keeps what. A percentage in such copy other than 100% is a
+#: typed figure.
 ABOUT_KEEPING = re.compile(
     r"provider|fournisseur|host|hôte|platform|plateforme|keep|gard|revenue|revenu"
     r"|commission|fee|frais|payout|paiement",
@@ -33,7 +30,7 @@ ABOUT_KEEPING = re.compile(
 PERCENT = re.compile(r"(?<![\d{.,])(\d{1,3})(?:\s| )?%")
 ENTRY = re.compile(r'^\s*"([^"]+)":\s*"((?:[^"\\]|\\.)*)"', re.MULTILINE)
 #: A page typing a fee or a share next to a number instead of reading copy.
-#: 0% (the new provider's window) is a definition, not a figure.
+#: 0% is a definition, not a figure.
 _FIGURE = r"(?<![\d.])(?!0 ?%)\d{1,2} ?%"
 PAGE_FIGURE = re.compile(
     rf"({_FIGURE}[^\"'`\n]{{0,40}}(platform|provider|fournisseur|plateforme))"
@@ -47,13 +44,11 @@ def test_the_keep_figures_are_read_from_the_code_that_decides_them() -> None:
     from provider_settlement import _DEFAULT_CUT
 
     base_bps = int(Decimal(_DEFAULT_CUT) * 10_000)
-    top_bps = min(base_bps, *ladder.TIER_CUT_BPS.values())
-    assert facts.keep_start_pct() == (10_000 - base_bps) / 100
-    assert facts.keep_top_pct() == (10_000 - top_bps) / 100
-    assert facts.keep_start_pct() < facts.keep_top_pct() < 100
-    assert facts.intro_fee_days() > 0
-    assert facts.render("{keepStartPct}/{keepTopPct}/{introFeeDays}") == (
-        f"{facts.keep_start_pct()}/{facts.keep_top_pct()}/{facts.intro_fee_days()}"
+    assert facts.take_rate_pct() == base_bps / 100
+    assert facts.host_keep_pct() == (10_000 - base_bps) / 100
+    assert {ladder.cut_bps_for(tier) for tier in ladder.TIER_KEYS} == {base_bps}
+    assert facts.render("{takeRatePct}/{hostKeepPct}") == (
+        f"{facts.take_rate_pct():g}/{facts.host_keep_pct():g}"
     )
 
 
@@ -67,8 +62,8 @@ def test_translations_quote_what_a_host_keeps_through_placeholders() -> None:
             if figures:
                 typed.append(f"{source.name} {key}: {figures} in {value!r}")
     assert not typed, (
-        "Copy about what a host keeps types a percentage. Quote {keepStartPct}, "
-        "{keepTopPct} or {introFeeDays} instead:\n" + "\n".join(typed)
+        "Copy about what a host keeps types a percentage. Quote {hostKeepPct} "
+        "or {takeRatePct} instead:\n" + "\n".join(typed)
     )
 
 
@@ -79,15 +74,12 @@ def test_the_keep_copy_uses_the_placeholders() -> None:
             "features.payouts_desc",
             "features.prod_hosting_b1",
             "dash.earnings.payouts_desc",
-            # The terms of service (owner-approved wording, 2026-12-09).
             "terms.s6_p1",
         ):
-            assert "{keepStartPct}" in entries[key] and "{keepTopPct}" in entries[key], (
-                source.name,
-                key,
-            )
-        for key in ("dash.hosts.intro_fee", "terms.s6_p1"):
-            assert "{introFeeDays}" in entries[key], (source.name, key)
+            assert "{hostKeepPct}" in entries[key], (source.name, key)
+        assert "{takeRatePct}" in entries["terms.s6_p1"], source.name
+        for gone in ("{keepStartPct}", "{keepTopPct}", "{introFeeDays}"):
+            assert not any(gone in value for value in entries.values()), (source.name, gone)
 
 
 def test_pages_do_not_type_a_fee_or_a_share() -> None:

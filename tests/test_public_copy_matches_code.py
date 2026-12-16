@@ -4,8 +4,12 @@ Each phrase below was on the site, in the docs or in an agent prompt while the
 code did something else. The test reads the copy where people and agents see it
 and fails if one comes back.
 
-* Spot locks when the job is **submitted** (`control_plane/spot_admission.py`,
-  called from `scheduler.submit_job`), and nothing re-locks it on requeue.
+* There is no spot, no bidding and no preemption (owner, 2026-12-16): each GPU
+  model has one published rate, it locks when a run launches and holds for the
+  whole run, and a host keeps the same share at every ladder level. Copy that
+  pairs spot with on-demand, offers ``pricing_mode: "spot"`` or quotes another
+  host share is false. The phrases about when a spot rate locked stay listed so
+  those claims cannot come back either.
 * Billing is **per second** (`rate_micros × seconds ÷ 3600`), not by the hour.
 * Renters see live telemetry only for their own GPUs, from the per-GPU store
   (``hosts/gpu_telemetry.py``). Until 2026-11-22 the renter route read a store
@@ -61,6 +65,16 @@ FALSE_PHRASES = [
     (r"voir l'état avant de louer", "listings show no host health yet"),
     (r"see it before you rent|visible avant la location", "listings show no throttling data yet"),
     (r"every host, verified|chaque hôte, vérifié", "not every host is verified"),
+    (
+        r"on-demand (or|and|vs\.?) (interruptible )?spot|spot (or|and|vs\.?) on-demand"
+        r"|à la demande ou (en )?spot|spot (et|ou) à la demande",
+        "spot is retired: on-demand is the one way to rent an instance",
+    ),
+    (r"pricing_mode\W{0,4}spot", "spot is retired: on-demand is the one way to rent an instance"),
+    (
+        r"\b(keep|keeps|gardez|conservez|garde|conserve)\s+(85|87|90|92|100)\s?%",
+        "a host keeps 80% at every ladder level, from the first rental",
+    ),
 ]
 
 # Renter-facing keys: the host dashboard's own live gauges are real and stay.
@@ -127,10 +141,10 @@ def test_renter_telemetry_copy_has_the_real_route_behind_it():
     )
 
 
-def test_the_spot_copy_says_submit():
+def test_the_pricing_copy_says_one_locked_rate_and_no_spot():
     values = dict(_i18n_pairs(I18N / "en.ts"))
-    assert "locks when you submit" in values["home.hero_desc"]
-    assert "locks when you submit" in values["home.val_pricing_desc"]
+    assert "locks when you launch" in values["home.hero_desc"]
+    assert "no spot market" in values["home.val_pricing_desc"]
     assert "billed by the second" in values["home.feat_marketplace_desc"]
 
 

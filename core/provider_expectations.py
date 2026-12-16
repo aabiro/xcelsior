@@ -20,11 +20,10 @@
 # DESIGN PRINCIPLE — the incentives cannot bankrupt the platform
 # --------------------------------------------------------------
 # Every reward a provider unlocks is self-funding:
-#   * A reputation tier (Bronze to Diamond) never changes what a host keeps.
-#   * The host ladder does: each tier keeps what hosts/ladder.py computes from
-#     its cut and the platform cut. The difference comes out of the
-#     platform's own share of jobs a renter paid for, and only a record of
-#     reliable hosting earns it, so it never pays for anything not delivered.
+#   * Every host keeps the same share of every rental: one take rate, the
+#     platform cut, at every ladder tier. Neither a reputation tier (Bronze to
+#     Diamond) nor a ladder tier changes it, and neither changes a price.
+#   * The host ladder pays reliable hosting by paying it more often.
 #   * Higher search boost = more matched, billable hours — allocation, not cash.
 # There is no flat cash bonus to subsidize. "Earn more" always means "you became
 # more valuable to the network," never "we paid you to show up."
@@ -78,15 +77,15 @@ _WEEKLY_GOAL_FACTS = [
 
 
 def weekly_uptime_goals() -> list[dict]:
-    """Uptime goals, with each keep share read from the host ladder.
+    """Uptime goals, with each tier's payout days read from the host ladder.
 
-    A tier never pays a larger platform cut than the base, so a lower base
-    cut raises what a veteran keeps. The words have to follow that, the same
-    way the welcome email follows ``ladder_table``.
+    Every tier keeps the same share, so the goals name what climbing changes:
+    how often a host is paid. The words follow ``ladder_table``, the same way
+    the welcome email does.
     """
     rows = {row["tier"]: row for row in ladder_table()}
-    veteran = _pct(rows["veteran"]["keep_pct"])
-    top = _pct(max(rows["elite"]["keep_pct"], rows["zenith"]["keep_pct"]))
+    veteran = rows["veteran"]["payout_plain"]
+    top = rows["zenith"]["payout_plain"]
     unlocks = {
         "casual": (
             "Stay listed and outrun activity decay. You keep earning hosting "
@@ -94,11 +93,11 @@ def weekly_uptime_goals() -> list[dict]:
         ),
         "reliable": (
             "A strong reliability multiplier, and the uptime and job record that "
-            f"climbs the host ladder: veteran keeps {veteran} and is paid twice a week."
+            f"climbs the host ladder: veteran is paid {veteran}."
         ),
         "pro": (
             "The fastest path to elite and zenith on the host ladder, where you "
-            f"keep {top} and are paid every day, and top search placement."
+            f"are paid {top}, and top search placement."
         ),
     }
     return [{**goal, "unlocks": unlocks[goal["key"]]} for goal in _WEEKLY_GOAL_FACTS]
@@ -133,8 +132,8 @@ def tier_reward_table() -> list[dict]:
     """The concrete 'what you get for climbing' table, derived from the real
     reputation constants.
 
-    A reputation tier changes no cut: what a host keeps is the ladder's
-    (:func:`ladder_table`), so this table does not repeat it.
+    A reputation tier changes no cut and no price: every host keeps the same
+    share (:func:`ladder_table`), so this table does not repeat it.
     """
     rows = []
     for tier in _TIER_ORDER:
@@ -186,8 +185,8 @@ def payout_schedule() -> list[dict]:
 
 
 def ladder_table() -> list[dict]:
-    """The host ladder, read from ``hosts/ladder.py``: what each tier keeps,
-    how often it is paid, and what reaches it."""
+    """The host ladder, read from ``hosts/ladder.py``: what each tier keeps
+    (the same share at every tier), how often it is paid, and what reaches it."""
     from ladder import CRITERIA, PAYOUT_WEEKDAYS, TIER_KEYS, cut_bps_for
 
     rows = []
@@ -233,18 +232,17 @@ def ladder_terms(row: dict) -> str:
 
 def ladder_markdown_row(row: dict) -> str:
     """One row of the Earn page's ladder table."""
-    return (
-        f"| {row['label']} | {ladder_terms(row)} | **{_pct(row['keep_pct'])}** "
-        f"| {row['payout_plain']} |"
-    )
+    return f"| {row['label']} | {ladder_terms(row)} | {row['payout_plain']} |"
 
 
 def _ladder_sentence(row: dict) -> str:
-    """'Veteran (30 days hosted, ...) keeps 87%, paid Mondays and Thursdays.'"""
-    return (
-        f"{row['label']} ({ladder_terms(row)}) keeps {_pct(row['keep_pct'])}, "
-        f"paid {row['payout_plain']}."
-    )
+    """'Veteran (30 days hosted, ...) is paid Mondays and Thursdays.'"""
+    return f"{row['label']} ({ladder_terms(row)}) is paid {row['payout_plain']}."
+
+
+def host_keep_pct() -> str:
+    """What every host keeps of every rental, in words: '80%'."""
+    return _pct(ladder_table()[0]["keep_pct"])
 
 
 def ladder_copy() -> str:
@@ -254,8 +252,9 @@ def ladder_copy() -> str:
     rows = ladder_table()
     first = rows[0]
     return (
-        f"You start as an {first['label']} and keep {_pct(first['keep_pct'])} of what "
-        f"renters pay, paid {first['payout_plain']}. "
+        f"You keep {host_keep_pct()} of what renters pay, at every tier. You start as "
+        f"an {first['label']}, paid {first['payout_plain']}, and climbing gets you paid "
+        "more often. "
         + " ".join(_ladder_sentence(r) for r in rows[1:])
         + f" A counted job ran at least {COUNTED_JOB_MIN_SECONDS // 60} minutes, and no "
         f"single renter can be more than {RENTER_SHARE_CAP_PCT}% of them. Payouts are "
@@ -369,9 +368,9 @@ def provider_welcome_notification() -> tuple[str, str]:
     body = (
         f"Aim for {RECOMMENDED_WEEKLY_HOURS} online hours a week. You earn points "
         "for every job and every day you host, multiplied by how reliable you are "
-        "— so staying online when you said you would is what counts. On the host "
-        f"ladder you keep {_pct(ladder_table()[0]['keep_pct'])} to start and up to "
-        f"{_pct(ladder_table()[-1]['keep_pct'])}, paid more often as you climb. "
+        "— so staying online when you said you would is what counts. You keep "
+        f"{host_keep_pct()} of every rental, and the host ladder pays you more often "
+        "as you climb. "
         "The one rule that matters: don't vanish mid-job. If you need to "
         "go offline, stop accepting new jobs first — planned downtime is free, a "
         "dropped job is not. Open the Earn page for the full breakdown."

@@ -31,7 +31,6 @@ const PAGES: Array<{ path: string; heading?: RegExp }> = [
   { path: "/dashboard/notifications" },
   { path: "/dashboard/reputation" },
   { path: "/dashboard/settings" },
-  { path: "/dashboard/spot-pricing" },
   { path: "/dashboard/telemetry" },
   { path: "/dashboard/templates" },
   { path: "/dashboard/trust" },

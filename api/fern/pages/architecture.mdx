@@ -34,7 +34,7 @@ slug: architecture
 | Module | Purpose |
 |--------|---------|
 | `api.py` | FastAPI app, public developer API, dashboard, SSE streaming, session auth |
-| `scheduler.py` | Job queue, host registry, allocation, spot pricing, preemption |
+| `scheduler.py` | Job queue, host registry, allocation |
 | `worker_agent.py` | Pull-based GPU agent, telemetry, mining detection, Docker execution |
 | `security.py` | 4-layer defense: version gating, least-privilege, egress, gVisor |
 | `billing.py` | CAD pricing, wallets, and Stripe Connect |
@@ -54,7 +54,7 @@ slug: architecture
 3. **Assign** → Job matched to admitted host with sufficient VRAM
 4. **Execute** → Worker agent pulls job, runs in sandboxed container
 5. **Complete** → Results uploaded as artifacts, billing finalized
-6. **Settle** → The provider's share, after the platform fee, accrues to their balance, withdrawn to Stripe Connect or Wise
+6. **Settle** → The host keeps 80% of what the run billed (Xcelsior keeps 20%); it accrues to their balance, withdrawn to Stripe Connect or Wise
 
 ### Host Admission
 

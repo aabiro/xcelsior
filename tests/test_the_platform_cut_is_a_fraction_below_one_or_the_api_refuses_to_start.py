@@ -36,12 +36,12 @@ def test_a_fraction_below_one_is_its_cut_in_basis_points(monkeypatch, configured
 
 
 @pytest.mark.parametrize("configured", [None, "", "   "])
-def test_an_unset_or_blank_cut_is_the_default_fifteen_percent(monkeypatch, configured):
+def test_an_unset_or_blank_cut_is_the_default_twenty_percent(monkeypatch, configured):
     if configured is None:
         monkeypatch.delenv(VARIABLE, raising=False)
     else:
         monkeypatch.setenv(VARIABLE, configured)
-    assert platform_cut_bps() == 1500
+    assert platform_cut_bps() == 2000
 
 
 @pytest.mark.parametrize(

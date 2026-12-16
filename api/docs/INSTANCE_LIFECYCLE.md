@@ -24,19 +24,8 @@ Status updates and agent callbacks use `X-Xcelsior-API-Key` / `XCELSIOR_API_TOKE
 
 Removed symbols: `pause_instance`, `resume_instance`, `POST .../pause`, `POST .../resume`. See `billing.py` and migration `031_drop_pause_resume_state`.
 
-## Spot (interruptible) instances
+## Once a run starts
 
-Spot jobs are submitted with `pricing_mode: "spot"` on `POST /instance`. They are **preemptible** and billed at the **spot rate locked at assignment** (`spot_rate_cad`), not the host on-demand rate.
+Every instance is on-demand, billed by the second at the published rate for its GPU model, locked for the whole run. Once a run starts, no host and no other customer can take the GPU away; if the hardware fails, billing stops and the renter gets a credit.
 
-| Stage | Status | Notes |
-|-------|--------|-------|
-| Submit | `queued` | `pricing_mode=spot`, `preemptible=true`, `tier=spot` |
-| Assigned | `assigned` → `running` | Host must have `spot_enabled` and free spot GPU slots |
-| Preempted | `preempted` → `queued` | Worker or scheduler evicts; volumes detached; auto-requeue |
-| Terminal | `completed` / `failed` / `cancelled` | Same as on-demand |
-
-**Preemption path:** `running` → `preempted` (SIGTERM grace) → `queued` with `preempted_at` and `preemption_count` incremented. Capacity-based eviction (on-demand contention) is Phase 7; bid-based eviction is retired.
-
-**API fields on instance detail:** `pricing_mode`, `spot_rate_cad`, `preemptible`, `preempted_at`, `preemption_count`.
-
-**Host payload (scheduler):** `spot_enabled` (default `true`), `spot_gpu_slots` (default = `gpu_count`). Spot jobs may only allocate when the spot pool has headroom.
+There is no spot and no preemption. `POST /instance` with `pricing_mode: "spot"` is refused unless a stack sets `XCELSIOR_SPOT_ENABLED` (it defaults to false; `workers/spot/feature.py`).

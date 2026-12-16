@@ -3,7 +3,9 @@
 Each value is read from the one file that decides it, so a copy cannot drift:
 
 - the MCP tool count: ``api/mcp/tool-surface.json``, which ``npm run
-  surface:update`` writes from the server's code;
+  surface:update`` writes from the server's code. Prose quotes it rounded down
+  to the ten, as "80+ tools" (``{mcpToolCountFloor}+``), so the claim stays
+  true as tools are added; only machine-read surfaces carry the exact count;
 - the Xcel AI tool count: the assistant's own tool list;
 - a package version: that package's manifest;
 - the wizard release every instruction pins, and the SPIRE release:
@@ -13,13 +15,11 @@ Each value is read from the one file that decides it, so a copy cannot drift:
 - the founding cohort ("the first 25 outside hosts"): ``FOUNDING_COHORT_SIZE``
   here, the one place it is decided. ``core/badges.py`` awards the founding
   badge from it;
-- what a host keeps ("85% to start, up to 90% as you climb, 100% in your
-  first 30 days"): the default platform cut (``_DEFAULT_CUT`` in
-  ``billing/provider_settlement.py``), the ladder's tier cuts
-  (``TIER_CUT_BPS`` in ``hosts/ladder.py``) and the new provider's 0% window
-  (``PROVIDER_INTRO_FEE_DAYS`` in ``workers/scheduler.py``). These are the
-  defaults the code ships with; a deployment that overrides one by its
-  environment variable should regenerate the copy;
+- the take rate and what a host keeps ("Xcelsior keeps 20%, hosts keep 80%"):
+  the platform cut (``_DEFAULT_CUT`` in ``billing/provider_settlement.py``),
+  one rate for every host at every ladder tier (``ladder.cut_bps_for``). It is
+  the default the code ships with; a deployment that overrides it by its
+  environment variable is out of step with the published rules;
 - the currency ("CAD"): ``CURRENCY`` in ``billing/money.py``, the one place
   the code names it, until the pricing engine's ``pricing_config`` holds it.
 
@@ -55,8 +55,6 @@ MCP_CLI_PACKAGE = ROOT / "api" / "mcp-cli" / "package.json"
 INSTALLER = ROOT / "api" / "scripts" / "install.sh"
 VERIFICATION = ROOT / "hosts" / "verification.py"
 SETTLEMENT = ROOT / "billing" / "provider_settlement.py"
-LADDER = ROOT / "hosts" / "ladder.py"
-SCHEDULER = ROOT / "workers" / "scheduler.py"
 WORKER_AGENT = ROOT / "workers" / "worker_agent.py"
 MONEY = ROOT / "billing" / "money.py"
 
@@ -76,6 +74,11 @@ def _manifest(path: Path) -> dict:
 def mcp_tool_count() -> int:
     """Tools the hosted MCP server publishes to a customer."""
     return len(_manifest(MCP_SURFACE)["tools"])
+
+
+def mcp_tool_count_floor() -> int:
+    """The tool count rounded down to the ten: prose says "80+ tools" from it."""
+    return mcp_tool_count() // 10 * 10
 
 
 def xcel_ai_tool_count() -> int:
@@ -128,49 +131,23 @@ def worker_agent_version() -> str:
     return str(ast.literal_eval(_assigned(WORKER_AGENT, "VERSION")))
 
 
-def _keep_pct(cut_bps: int) -> int | float:
-    keep = (10_000 - cut_bps) / 100
-    return int(keep) if keep == int(keep) else keep
-
-
 @lru_cache(maxsize=None)
-def _ladder_cuts_bps() -> tuple[int, int]:
-    """The default platform cut and the lowest any ladder tier pays, in basis points.
+def take_rate_pct() -> int | float:
+    """What Xcelsior keeps of every rental, in percent: 20.
 
     Read from the source: the generator runs with ``core`` alone on its path.
-    A tier never pays more than the base cut (``ladder.cut_bps_for``).
+    Every host pays it at every ladder tier (``ladder.cut_bps_for``).
     """
     from decimal import Decimal
 
-    base = int(Decimal(ast.literal_eval(_assigned(SETTLEMENT, "_DEFAULT_CUT"))) * 10_000)
-    tiers = ast.literal_eval(_assigned(LADDER, "TIER_CUT_BPS"))
-    return base, min([base, *tiers.values()])
+    pct = Decimal(ast.literal_eval(_assigned(SETTLEMENT, "_DEFAULT_CUT"))) * 100
+    return int(pct) if pct == int(pct) else float(pct)
 
 
-def keep_start_pct() -> int | float:
-    """What a host keeps of a charge at the first ladder tier (operator): 85."""
-    return _keep_pct(_ladder_cuts_bps()[0])
-
-
-def keep_top_pct() -> int | float:
-    """What a host keeps of a charge at the top of the ladder: 90."""
-    return _keep_pct(_ladder_cuts_bps()[1])
-
-
-@lru_cache(maxsize=None)
-def intro_fee_days() -> int:
-    """Days of the new provider's 0% platform-fee window: the default of
-    ``int(os.environ.get("XCELSIOR_PROVIDER_INTRO_FEE_DAYS", "30"))``."""
-    value = _assigned(SCHEDULER, "PROVIDER_INTRO_FEE_DAYS")
-    for node in ast.walk(value):
-        if (
-            isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Attribute)
-            and node.func.attr == "get"
-            and len(node.args) == 2
-        ):
-            return int(ast.literal_eval(node.args[1]))
-    raise RuntimeError(f"{SCHEDULER} no longer reads PROVIDER_INTRO_FEE_DAYS with a default")
+def host_keep_pct() -> int | float:
+    """What a host keeps of every rental, in percent: 80."""
+    keep = 100 - take_rate_pct()
+    return int(keep) if keep == int(keep) else keep
 
 
 @lru_cache(maxsize=None)
@@ -220,14 +197,14 @@ def currency() -> str:
 #: imports the assistant.
 PLACEHOLDERS: dict[str, Callable[[], object]] = {
     "{mcpToolCount}": mcp_tool_count,
+    "{mcpToolCountFloor}": mcp_tool_count_floor,
     "{xcelAiToolCount}": xcel_ai_tool_count,
     "{wizardPackage}": wizard_package,
     "{apiVersion}": api_version,
     "{verificationCheckCount}": verification_check_count,
     "{foundingCohortSize}": founding_cohort_size,
-    "{keepStartPct}": keep_start_pct,
-    "{keepTopPct}": keep_top_pct,
-    "{introFeeDays}": intro_fee_days,
+    "{takeRatePct}": take_rate_pct,
+    "{hostKeepPct}": host_keep_pct,
     "{currency}": currency,
 }
 
@@ -250,12 +227,12 @@ def frontend_facts() -> dict:
             "regenerate, and tests/test_release_facts.py fails until you do."
         ),
         "mcpToolCount": mcp_tool_count(),
+        "mcpToolCountFloor": mcp_tool_count_floor(),
         "verificationCheckCount": verification_check_count(),
         "wizardPackage": wizard_package(),
         "foundingCohortSize": founding_cohort_size(),
-        "keepStartPct": keep_start_pct(),
-        "keepTopPct": keep_top_pct(),
-        "introFeeDays": intro_fee_days(),
+        "takeRatePct": take_rate_pct(),
+        "hostKeepPct": host_keep_pct(),
         "currency": currency(),
     }
 

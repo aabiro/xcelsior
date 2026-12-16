@@ -145,16 +145,22 @@ def startupz():
 @router.get("/dashboard", response_class=HTMLResponse, tags=["Infrastructure"])
 def dashboard():
     """The dashboard. HTML + JS. No React. No npm. No build step."""
-    html = (TEMPLATES_DIR / "dashboard.html").read_text()
-    return HTMLResponse(content=html)
+    return HTMLResponse(content=_dashboard_html())
 
 
 @router.get("/legacy", response_class=HTMLResponse, tags=["Infrastructure"])
 @router.get("/legacy/{path:path}", response_class=HTMLResponse, tags=["Infrastructure"])
 def legacy_dashboard(path: str = ""):
     """Legacy dashboard preserved at /legacy while Next.js serves /."""
+    return HTMLResponse(content=_dashboard_html())
+
+
+def _dashboard_html() -> str:
+    """The dashboard page with the take rate filled in from where it is set."""
+    from provider_settlement import platform_cut_bps
+
     html = (TEMPLATES_DIR / "dashboard.html").read_text()
-    return HTMLResponse(content=html)
+    return html.replace("__XCELSIOR_PLATFORM_CUT__", str(platform_cut_bps() / 10_000))
 
 
 # ── Model: AlertConfig ──

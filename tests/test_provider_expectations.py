@@ -85,17 +85,18 @@ def test_ladder_table_is_the_ladder_s_own_numbers():
         assert row["no_drops_days"] == criteria.no_drops_days
 
 
-def test_email_states_every_tier_s_share_and_terms_from_the_ladder(monkeypatch):
-    monkeypatch.setenv("XCELSIOR_PLATFORM_CUT", "0.15")
+def test_email_states_the_one_share_and_every_tier_s_terms_from_the_ladder(monkeypatch):
+    monkeypatch.delenv("XCELSIOR_PLATFORM_CUT", raising=False)
     body = pe.provider_welcome_email_text("Dana")
     assert "Dana" in body
+    assert f"keep {pe.host_keep_pct()} of what renters pay, at every tier" in body
     for row in pe.ladder_table():
         assert f"{row['label']}" in body
-        assert f"keep {row['keep_pct']:g}%" in body or f"keeps {row['keep_pct']:g}%" in body
         assert f"paid {row['payout_plain']}" in body
         if row["counted_jobs"]:
             assert f"{row['counted_jobs']:,} counted jobs" in body
-    assert "85%" in body and "87%" in body and "90%" in body
+    for other in ("85%", "87%", "90%"):
+        assert other not in body
     # The reliability warning must state the real SLA penalty magnitude.
     assert str(abs(PENALTY_POINTS[PenaltyType.SLA_BREACH])) in body
     # It must reference the recommended weekly target.
@@ -106,13 +107,12 @@ def test_copy_follows_a_change_to_the_base_cut(monkeypatch):
     monkeypatch.setenv("XCELSIOR_PLATFORM_CUT", "0.12")
     body = pe.provider_welcome_email_text("Dana")
     assert "keep 88% of what renters pay" in body
-    assert "85%" not in body
+    assert "80%" not in body
     rows = {row["tier"]: row for row in pe.ladder_table()}
+    assert {row["keep_pct"] for row in rows.values()} == {88}
     goals = {goal["key"]: goal["unlocks"] for goal in pe.weekly_uptime_goals()}
-    assert f"veteran keeps {rows['veteran']['keep_pct']:g}%" in goals["reliable"]
-    assert "87%" not in goals["reliable"]
-    top = max(rows["elite"]["keep_pct"], rows["zenith"]["keep_pct"])
-    assert f"keep {top:g}%" in goals["pro"]
+    assert f"paid {rows['veteran']['payout_plain']}" in goals["reliable"]
+    assert f"paid {rows['elite']['payout_plain']}" in goals["pro"]
 
 
 def test_no_copy_promises_what_the_code_does_not_do():

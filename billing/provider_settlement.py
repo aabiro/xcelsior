@@ -81,20 +81,22 @@ def _half_up_div(numerator: int, denominator: int) -> int:
     return (numerator + denominator // 2) // denominator
 
 
-#: The base cut as a plain decimal fraction: ``0``, ``0.15``, ``.15``. No sign,
+#: The cut as a plain decimal fraction: ``0``, ``0.20``, ``.2``. No sign,
 #: exponent, percent or whole number, so a value can mean only one thing.
 _CUT_FRACTION = re.compile(r"0(\.\d+)?|0?\.\d+")
-_DEFAULT_CUT = "0.15"
+#: The take rate: 20% of every rental, one rate for every host, so a host keeps
+#: 80% (definitive billing rules, "Hosts: floors and the take rate").
+_DEFAULT_CUT = "0.20"
 
 
 def platform_cut_bps(raw: str | Decimal | None = None) -> int:
-    """The configured base commission (``XCELSIOR_PLATFORM_CUT``) in integer basis points.
+    """The configured take rate (``XCELSIOR_PLATFORM_CUT``) in integer basis points.
 
     Only a finite decimal fraction from 0 up to, not including, 1 is accepted:
-    ``0.15`` is 15%. Anything else raises ``ValueError``. "1", "1.0" and "1e2"
+    ``0.20`` is 20%. Anything else raises ``ValueError``. "1", "1.0" and "1e2"
     were once all read as a 100% cut (a whole number counted as a percent), and
     "NaN" raised a decimal error from deep inside a payout. An unset or blank
-    variable is the default, 0.15. ``control_plane.startup_validation`` checks
+    variable is the default, 0.20. ``control_plane.startup_validation`` checks
     the value when the API starts, so a bad one refuses the boot instead.
     """
 
@@ -109,7 +111,7 @@ def platform_cut_bps(raw: str | Decimal | None = None) -> int:
     if decimal is None or not decimal.is_finite() or not Decimal(0) <= decimal < Decimal(1):
         raise ValueError(
             "XCELSIOR_PLATFORM_CUT must be a decimal fraction from 0 up to, not including, "
-            f"1 (0.15 is a 15% cut); got {raw!r}"
+            f"1 (0.20 is a 20% cut); got {raw!r}"
         )
     return int((decimal * Decimal(10_000)).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
 

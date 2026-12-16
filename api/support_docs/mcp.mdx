@@ -38,7 +38,7 @@ Then authenticate by exporting the same access token from Quick Connect:
 export XCELSIOR_ACCESS_TOKEN="xcel_ai_..."
 ```
 
-The agent installs `@xcelsior-gpu/sdk` and can then list GPUs, check spot pricing, estimate cost, launch and monitor instances, and check your balance — in natural language, without speaking the Model Context Protocol at all.
+The agent installs `@xcelsior-gpu/sdk` and can then list GPUs, read the published rates, estimate cost, launch and monitor instances, and check your balance — in natural language, without speaking the Model Context Protocol at all.
 
 This is the command-line route: you install once from your shell, and any agent on that machine picks it up. Because it goes through the generated SDK rather than hand-written requests, the agent gets typed responses and real error classes, and cannot drift from the API's wire format.
 
@@ -46,11 +46,11 @@ The skill is open source at [github.com/xcelsior-gpu/skill](https://github.com/x
 
 ## Agent Tool Capabilities
 
-We expose a curated surface of high-level tools designed specifically for AI agents. The tools fall into these groups:
+We expose 80+ high-level tools designed specifically for AI agents. The main groups:
 
 ### 1. Discovery (Read-only)
 - `list_available_gpus`: Search the active fleet.
-- `get_spot_prices`: Check the live dynamic spot pricing.
+- `get_pricing_reference`: Read the published on-demand rate for each GPU model.
 - `search_marketplace`: Filter GPU hosts.
 
 ### 2. Compute Lifecycle
@@ -70,7 +70,7 @@ We expose a curated surface of high-level tools designed specifically for AI age
 
 ### 5. Composite Workflows
 - `run_training_job`: Instructs the agent to spin up an instance, wait for it to boot, and stream the logs back.
-- `schedule_under_budget`: Tells the agent to wait and poll spot prices until a specific GPU model drops below your specified CAD/hour max budget.
+- `schedule_under_budget`: Finds the cheapest available GPU at or below your maximum hourly rate and prepares a launch plan for you to approve.
 
 ## Security & Guardrails
 

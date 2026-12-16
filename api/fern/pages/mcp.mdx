@@ -12,7 +12,7 @@ This guide covers connecting your AI client to your Xcelsior account (`https://m
 
 You can use Xcelsior MCP to help an AI assistant:
 
-- Browse live GPU availability, spot prices, reference rates, marketplace listings, and the evidence behind a host (verification, benchmarks, job success).
+- Browse live GPU availability, the published rate for each GPU model, marketplace listings, and the evidence behind a host (verification, benchmarks, job success).
 - Preview, launch, monitor, stop, and terminate interactive GPU instances, training jobs, pipelines, and image sweeps, and read or raise an instance's spending limit.
 - Manage SSH public keys and open authenticated terminal access to running instances.
 - Create, attach, detach, snapshot, and restore persistent storage volumes and promote job artifacts.
@@ -138,7 +138,7 @@ The consent screen groups permissions by domain. Xcelsior checks the token's gra
 
 | Permission group | What the client can access | Scopes | Representative tools |
 | --- | --- | --- | --- |
-| **GPU & Marketplace Discovery** | Browse available GPUs, spot prices, reference rates, service tiers, and host evidence. | `gpu:read`, `marketplace:read` | `list_available_gpus`, `get_spot_prices`, `get_pricing_reference`, `search_marketplace`, `get_host_evidence`, `list_tiers` |
+| **GPU & Marketplace Discovery** | Browse available GPUs, the published rate table, service tiers, and host evidence. | `gpu:read`, `marketplace:read` | `list_available_gpus`, `get_pricing_reference`, `search_marketplace`, `get_host_evidence`, `list_tiers` |
 | **Instances & Placement (Read)** | View instances, logs, spending limits, placement explanations, timelines, active leases, and user snapshots. | `instances:read` | `list_instances`, `get_instance`, `get_instance_logs`, `get_instance_budget`, `explain_instance_placement`, `get_instance_timeline`, `list_user_images` |
 | **Instances & Pipelines (Write / Operate)** | Preview, launch, stop, cancel, terminate, retry, or reconcile instances, pipelines, and sweeps, and raise a spending limit. | `instances:write`, `instances:operate` | `create_instance`, `run_training_job`, `schedule_under_budget`, `stop_instance`, `extend_instance_budget`, `cancel_instance`, `terminate_instance`, `run_pipeline`, `revoke_launch_plan` |
 | **Instance Terminal & SSH** | Register/list/delete SSH public keys and open terminal access to running instances. | `instances:connect`, `ssh:write`, `ssh:read` | `open_instance_access`, `register_ssh_key`, `list_ssh_keys`, `delete_ssh_key` |
@@ -221,8 +221,7 @@ The customer profile at `https://mcp.xcelsior.ca/mcp` exposes the tools grouped 
 | Tool | Description | Required scope |
 | --- | --- | --- |
 | `list_available_gpus` | List currently available GPUs with VRAM, region, and pricing. | `gpu:read` |
-| `get_spot_prices` | Get live spot prices across GPU models. | `marketplace:read` |
-| `get_pricing_reference` | Get reference on-demand and spot pricing by GPU model. | `gpu:read` |
+| `get_pricing_reference` | Get the published on-demand hourly rate for each GPU model. | `gpu:read` |
 | `search_marketplace` | Search marketplace GPU listings with hardware and price filters. | `marketplace:read` |
 | `get_host_evidence` | Get one host's evidence: verification state, benchmark runs, reputation tier, and 30-day job success. | `marketplace:read` |
 | `list_tiers` | List the Standard, Premium and Dedicated service tiers and their queue and isolation policies. | `gpu:read` |
@@ -243,7 +242,7 @@ The customer profile at `https://mcp.xcelsior.ca/mcp` exposes the tools grouped 
 | `should_i_run_this` | Check estimated job cost against current wallet balance and active burn. | `billing:read`, `instances:read` |
 | `create_instance` | Preview (`confirm: false`) or launch an interactive GPU instance; the preview needs `max_minutes` or `max_spend_cad`. | `instances:write` |
 | `run_training_job` | Preview or launch a batch training job with wallet pre-check. | `instances:write`, `billing:read` |
-| `schedule_under_budget` | Schedule a job when spot/marketplace pricing meets your budget. | `instances:write`, `gpu:read`, `marketplace:read` |
+| `schedule_under_budget` | Find the cheapest available GPU at or below a maximum hourly rate and prepare a launch plan for it. | `instances:write`, `gpu:read`, `marketplace:read` |
 | `stop_instance` | Stop a running instance and end its compute billing, keeping the container and volumes (`confirm: true`). | `instances:write` |
 | `get_instance_budget` | Read an instance's spending limit, what it has spent, and about how long it can still run. | `instances:read` |
 | `extend_instance_budget` | Prepare a plan to raise an instance's spending limit; applies once a human approves it. | `instances:write` |
@@ -327,7 +326,7 @@ Bitcoin and Lightning deposits are made in the dashboard: the hosted connector d
 | --- | --- | --- |
 | `list_providers` | List provider accounts owned by the caller. | `providers:read` |
 | `get_provider_account` | Get provider account status and Stripe Connect requirement field names. | `providers:read` |
-| `get_provider_earnings` | Get aggregate provider earnings, payout history, and intro-fee status. | `providers:read` |
+| `get_provider_earnings` | Get aggregate provider earnings and payout history: earned, paid out, and pending. | `providers:read` |
 | `get_paypal_status` | Get PayPal payout onboarding status (merchant/payer IDs redacted). | `providers:read` |
 | `get_wise_status` | Get Wise payout status: masked destination hint, cool-off state, queued earnings, minimum threshold, and latest batch payout. | `providers:read` |
 | `register_provider` | Register a provider account (onboarding completed in browser). | `providers:onboard` |

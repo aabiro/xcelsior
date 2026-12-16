@@ -59,6 +59,7 @@ export function TermsContent({ embedded = false }: { embedded?: boolean } = {}) 
               <li>{t("terms.s5_p4")}</li>
               <li>{t("terms.s5_p5")}</li>
               <li>{t("terms.s5_p6")}</li>
+              <li>{t("terms.s5_p7")}</li>
             </ul>
           </Section>
 

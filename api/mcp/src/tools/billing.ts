@@ -289,13 +289,6 @@ export function registerBillingTools(
       inputSchema: z.object({
         gpu_model: z.string().default("RTX 4090"),
         duration_hours: z.number().min(0).max(8760).default(1),
-        spot: z
-          .boolean()
-          .default(false)
-          .describe(
-            "Price as interruptible spot capacity instead of on-demand. Never above the on-demand " +
-              "rate, but the instance can be reclaimed — only use for workloads that checkpoint.",
-          ),
       }),
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
@@ -306,7 +299,6 @@ export function registerBillingTools(
         const data = await client.post("/api/pricing/estimate", {
           gpu_model: args.gpu_model,
           duration_hours: args.duration_hours,
-          spot: args.spot,
         });
         return jsonText(data);
       } catch (e) {

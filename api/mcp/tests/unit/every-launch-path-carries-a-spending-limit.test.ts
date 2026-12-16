@@ -79,7 +79,6 @@ const PIPELINE = {
 
 const MARKET: Record<string, unknown> = {
   "/api/v2/gpu/available": { gpus: [{ gpu_model: "RTX 3060", price_per_hour_cad: 0.5, count_available: 1 }] },
-  "/api/v2/marketplace/spot-prices": { spot_prices: [{ gpu_model: "RTX 3060", rate_cad: 0.4 }] },
 };
 
 function harness(responses: Record<string, unknown> = {}) {

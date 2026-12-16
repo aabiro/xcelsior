@@ -55,7 +55,7 @@ export function buildXcelsiorContext(baseUrl = "https://xcelsior.ca"): string {
         "- `xcelsior worker install` — run the provider worker agent as a background service.",
         "- `xcelsior ai` — ask Hexara (the assistant) about your account, jobs, or hardware.",
         "",
-        "Concepts: XCU score (normalized compute), spot/interruptible pricing, 7-point hardware",
+        "Concepts: XCU score (normalized compute), one published rate per GPU model, 7-point hardware",
         "verification, provider reputation tiers.",
         "",
         `Dashboard & docs: ${baseUrl}/dashboard`,

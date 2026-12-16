@@ -13,7 +13,6 @@ interface GpuRow {
   model: string;
   vram: number;
   onDemand: number;
-  spot: number | null;
 }
 
 const plans = [
@@ -24,20 +23,11 @@ const plans = [
     price: "pricing.tier_ondemand_from",
     unit: "pricing.tier_ondemand_unit",
     features: ["pricing.tier_ondemand_i1", "pricing.tier_ondemand_i2", "pricing.tier_ondemand_i3", "pricing.tier_ondemand_i4"],
-    featured: false,
-  },
-  // Reserved plans are not sold here: the dashboard hides them
-  // (RESERVED_PLANS_ENABLED) and no rate path applies a commitment's discount
-  // to a run, so a "Reserved" card advertised a price nobody could be billed.
-  {
-    icon: "dollar",
-    title: "pricing.tier_spot_title",
-    desc: "pricing.tier_spot_desc",
-    price: "pricing.tier_spot_from",
-    unit: "pricing.tier_ondemand_unit",
-    features: ["pricing.tier_spot_i1", "pricing.tier_spot_i2", "pricing.tier_spot_i3", "pricing.tier_spot_i4"],
     featured: true,
   },
+  // One plan. Reserved plans are not sold (RESERVED_PLANS_ENABLED is off and no
+  // rate path applies a commitment's discount), and spot is retired: every GPU
+  // model has one published on-demand rate, and nothing running is preempted.
 ] as const;
 
 function ThemeIcon({ name }: { name: string }) {
@@ -73,23 +63,14 @@ export function PricingContent({ gpus }: { gpus: GpuRow[] }) {
     return known.length ? Math.min(...known) : null;
   };
   const rateLabel = (value: number | null) => value === null ? "—" : formatHourlyRate(value);
-  const cheapestSpot = minimum(gpus.map(gpu => gpu.spot));
-  const maxSpotSaving = gpus.reduce((best, gpu) => {
-    if (!gpu.onDemand || gpu.spot === null) return best;
-    return Math.max(best, Math.round((1 - gpu.spot / gpu.onDemand) * 100));
-  }, 0);
-  // Each plan's from-price is the cheapest row this page lists, never a fixed figure.
-  const fromPrices: Record<string, number | null> = {
-    "pricing.tier_ondemand_from": gpus.length ? Math.min(...gpus.map((gpu) => gpu.onDemand)) : null,
-    "pricing.tier_spot_from": cheapestSpot,
-  };
-  const onDemandFrom = fromPrices["pricing.tier_ondemand_from"];
-  const spotSavingLabel = cheapestSpot === null ? "—" : `${maxSpotSaving}%`;
-  const bestGpu = [...gpus].filter(gpu => gpu.spot !== null).sort((a, b) => a.spot! - b.spot!)[0];
+  // The from-price is the cheapest row this page lists, never a fixed figure.
+  const onDemandFrom = minimum(gpus.map((gpu) => gpu.onDemand));
+  const fromPrices: Record<string, number | null> = { "pricing.tier_ondemand_from": onDemandFrom };
   const rows = useMemo(
-    () => [...gpus].sort((a, b) => (a.spot ?? Infinity) - (b.spot ?? Infinity) || a.model.localeCompare(b.model)),
+    () => [...gpus].sort((a, b) => a.onDemand - b.onDemand || a.model.localeCompare(b.model)),
     [gpus],
   );
+  const bestGpu = rows[0];
 
   return (
     <>
@@ -103,7 +84,7 @@ export function PricingContent({ gpus }: { gpus: GpuRow[] }) {
                 <span>{t("pricing.badge")}</span>
               </div>
               <h1 className="site-hero-title">
-                {t("pricing.title")} <span className="site-gradient-text">{t("pricing.col_spot")}</span>
+                <span className="site-gradient-text">{t("pricing.title")}</span>
               </h1>
               <p className="site-hero-copy">{t("pricing.subtitle")}</p>
               <div className="site-hero-actions">
@@ -140,8 +121,6 @@ export function PricingContent({ gpus }: { gpus: GpuRow[] }) {
                 </div>
 
                 {[
-                  [t("pricing.col_spot"), `${rateLabel(cheapestSpot)}/hr`, cheapestSpot === null ? "0%" : "100%"],
-                  [t("pricing.stat_spot_save"), spotSavingLabel, `${Math.min(maxSpotSaving, 100)}%`],
                   [t("pricing.col_ondemand"), `${rateLabel(onDemandFrom)}/hr`, onDemandFrom === null ? "0%" : "100%"],
                 ].map(([label, value, width]) => (
                   <div key={label} className="site-meter">
@@ -157,28 +136,14 @@ export function PricingContent({ gpus }: { gpus: GpuRow[] }) {
 
                 <div className="site-telemetry-price">
                   <span className="site-mono" style={{ color: "var(--text-4)", fontSize: 11, textTransform: "uppercase" }}>
-                    {t("pricing.col_spot")}
+                    {t("pricing.col_ondemand")}
                   </span>
-                  <strong style={{ color: "var(--text)", fontSize: 25 }}>{rateLabel(cheapestSpot)}/hr</strong>
+                  <strong style={{ color: "var(--text)", fontSize: 25 }}>{rateLabel(onDemandFrom)}/hr</strong>
                 </div>
               </div>
             </div>
           </div>
 
-          <div className="site-rails site-kpi-strip">
-            <div className="site-kpi">
-              <div className="site-kpi-label">{t("pricing.col_spot")}</div>
-              <div className="site-kpi-value">{rateLabel(cheapestSpot)}</div>
-            </div>
-            <div className="site-kpi">
-              <div className="site-kpi-label">{t("pricing.stat_spot_save")}</div>
-              <div className="site-kpi-value">{spotSavingLabel}</div>
-            </div>
-            <div className="site-kpi">
-              <div className="site-kpi-label">{t("pricing.col_ondemand")}</div>
-              <div className="site-kpi-value">{rateLabel(onDemandFrom)}</div>
-            </div>
-          </div>
         </div>
       </section>
 
@@ -191,11 +156,6 @@ export function PricingContent({ gpus }: { gpus: GpuRow[] }) {
               <article key={plan.title} className={`site-plan-card ${plan.featured ? "site-plan-card-featured" : ""}`}>
                 <div className="site-icon-box">
                   <ThemeIcon name={plan.icon} />
-                </div>
-                {/* Kept on every card, empty when there is nothing to say, so the
-                    titles, prices and rules line up across the row. */}
-                <div className="site-product-badge site-plan-badge" aria-hidden={!plan.featured}>
-                  {plan.featured && fromPrices[plan.price] !== null && maxSpotSaving > 0 ? t("pricing.tier_spot_saving", { pct: maxSpotSaving }) : "\u00a0"}
                 </div>
                 <h3 className="site-card-title">{t(plan.title)}</h3>
                 <p className="site-card-copy">{t(plan.desc)}</p>
@@ -228,12 +188,11 @@ export function PricingContent({ gpus }: { gpus: GpuRow[] }) {
                 <tr>
                   <th>{t("pricing.col_gpu")}</th>
                   <th>{t("pricing.col_vram")}</th>
-                  <th>{t("pricing.col_spot")}</th>
                   <th>{t("pricing.col_ondemand")}</th>
                 </tr>
               </thead>
               <tbody>
-                {!rows.length && <tr><td colSpan={4}>{t("pricing.rates_unavailable")}</td></tr>}
+                {!rows.length && <tr><td colSpan={3}>{t("pricing.rates_unavailable")}</td></tr>}
                 {rows.map((gpu) => (
                   <tr key={gpu.model}>
                     <td className="site-table-feature">
@@ -241,8 +200,7 @@ export function PricingContent({ gpus }: { gpus: GpuRow[] }) {
                       {marketingGpuLabel(gpu.model)}
                     </td>
                     <td>{gpu.vram} GB</td>
-                    <td className="site-table-x">{rateLabel(gpu.spot)}</td>
-                    <td>{formatHourlyRate(gpu.onDemand)}</td>
+                    <td className="site-table-x">{formatHourlyRate(gpu.onDemand)}</td>
                   </tr>
                 ))}
               </tbody>

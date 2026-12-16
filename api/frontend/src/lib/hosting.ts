@@ -10,7 +10,7 @@ export function hostingEnabled(user: Pick<User, "role" | "provider_id" | "onboar
 
 export function routeWorkspaceMode(pathname: string): WorkspaceMode | null {
   if (/^\/dashboard\/(hosting|hosts|earnings|telemetry)(\/|$)/.test(pathname)) return "host";
-  if (/^\/dashboard\/(instances|templates|inference|hpc|volumes|artifacts|billing|marketplace|spot-pricing)(\/|$)/.test(pathname)) return "rent";
+  if (/^\/dashboard\/(instances|templates|inference|hpc|volumes|artifacts|billing|marketplace)(\/|$)/.test(pathname)) return "rent";
   return null;
 }
 
