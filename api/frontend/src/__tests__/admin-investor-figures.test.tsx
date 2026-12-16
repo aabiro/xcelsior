@@ -131,7 +131,7 @@ function revenuePayload(kind: "full" | "empty" | "unavailable") {
     : money(kind === "empty" ? 0 : 8, {
       previous: { status: "empty", micros: 0, cad: 0, billed_jobs: 0, change_pct: null, note: "The previous window has no amount, so there is no percent change." },
     });
-  const products = ["on_demand", "reserved", "serverless", "storage"].map((product) => ({
+  const products = ["on_demand", "serverless", "storage"].map((product) => ({
     product,
     label: product,
     micros: product === "on_demand" && kind === "full" ? 8_000_000 : 0,
@@ -146,7 +146,7 @@ function revenuePayload(kind: "full" | "empty" | "unavailable") {
     charged_usage: usage,
     product_mix: kind === "unavailable"
       ? { status: "unavailable", note: "Charged usage could not be read." }
-      : { status: kind === "empty" ? "empty" : "ok", products, definition: "Charged usage split into on-demand, reserved, serverless, and storage.", note: "" },
+      : { status: kind === "empty" ? "empty" : "ok", products, definition: "Charged usage split into on-demand, serverless, and storage.", note: "" },
     daily: kind === "unavailable" ? null : kind === "full" ? [{ date: "2026-12-01", revenue: 8, jobs: 1, gpu_hours: 1 }] : [],
     daily_deposits: kind === "unavailable" ? null : [],
     deposits: kind === "unavailable"

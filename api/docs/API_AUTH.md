@@ -28,7 +28,6 @@ Some marketplace/SLA/compute-score routes are intentionally unauthenticated read
 
 | Route | Guard |
 |-------|-------|
-| `POST /api/pricing/reserve` | `_require_customer_access` — caller must own `customer_id` |
 | `GET /hosts/ca` | `_require_auth` + `hosts:read` |
 
 CI tracks these in `GUARDED_ROUTE_HANDLERS` (`python scripts/audit_route_auth.py --guarded --strict`).

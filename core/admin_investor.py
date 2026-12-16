@@ -64,7 +64,7 @@ ADOPTION_HISTORY_NOTE = (
     "those records existed are unknown, not zero."
 )
 
-_PRODUCTS = ("on_demand", "reserved", "serverless", "storage")
+_PRODUCTS = ("on_demand", "serverless", "storage")
 
 
 def window_bounds(days: int, now: float | None = None) -> dict[str, float | int]:
@@ -288,7 +288,6 @@ def charged_usage(real_keys: list[str], since: float, until: float) -> dict[str,
                       COALESCE(m.province, '') AS province,
                       CASE
                         WHEN j.spec->>'job_type' = 'serverless_worker' THEN 'serverless'
-                        WHEN COALESCE(m.pricing_mode, 'on_demand') LIKE 'reserved%%' THEN 'reserved'
                         ELSE 'on_demand'
                       END AS product
                  FROM usage_meters m
@@ -321,7 +320,6 @@ def charged_usage(real_keys: list[str], since: float, until: float) -> dict[str,
                       CASE
                         WHEN b.resource_type LIKE 'serverless%%' THEN 'serverless'
                         WHEN b.resource_type IN ('volume', 'storage') THEN 'storage'
-                        WHEN COALESCE(b.pricing_mode, 'on_demand') LIKE 'reserved%%' THEN 'reserved'
                         ELSE 'on_demand'
                       END AS product
                  FROM billing_cycles b
@@ -638,7 +636,6 @@ def segments(
                 """SELECT m.owner AS owner,
                           CASE
                             WHEN j.spec->>'job_type' = 'serverless_worker' THEN 'serverless'
-                            WHEN COALESCE(m.pricing_mode, 'on_demand') LIKE 'reserved%%' THEN 'reserved'
                             ELSE 'on_demand'
                           END AS product
                      FROM usage_meters m
@@ -651,7 +648,6 @@ def segments(
                           CASE
                             WHEN b.resource_type LIKE 'serverless%%' THEN 'serverless'
                             WHEN b.resource_type IN ('volume', 'storage') THEN 'storage'
-                            WHEN COALESCE(b.pricing_mode, 'on_demand') LIKE 'reserved%%' THEN 'reserved'
                             ELSE 'on_demand'
                           END
                      FROM billing_cycles b
@@ -825,7 +821,7 @@ def marketplace_settlement(real_keys: list[str], since: float, until: float) -> 
         "definition": (
             "Platform fee on settled marketplace jobs for real customers, plus "
             "settlements whose job has no owner. Not charged usage, and not the "
-            "sum of on-demand, reserved, serverless, and storage."
+            "sum of on-demand, serverless, and storage."
         ),
         "gross_cad": micros_to_cad(gross),
         "provider_payout_cad": micros_to_cad(payout),

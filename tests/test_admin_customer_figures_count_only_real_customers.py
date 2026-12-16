@@ -378,10 +378,7 @@ def test_admin_customer_revenue_journey_and_adoption_count_only_real_customers(k
         == STORAGE_MICROS
     )
     assert (
-        sum(
-            _product_micros(usage, product)
-            for product in ("on_demand", "reserved", "serverless", "storage")
-        )
+        sum(_product_micros(usage, product) for product in ("on_demand", "serverless", "storage"))
         == usage["micros"]
     )
 

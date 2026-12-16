@@ -720,9 +720,7 @@ def api_admin_revenue(request: Request, days: int = 90):
         products = usage.get("by_product") or []
         result["product_mix"] = {
             "status": usage.get("status"),
-            "definition": (
-                "Charged usage split into on-demand, reserved, serverless, and storage."
-            ),
+            "definition": "Charged usage split into on-demand, serverless, and storage.",
             "products": products,
             "note": usage.get("note") or "",
         }

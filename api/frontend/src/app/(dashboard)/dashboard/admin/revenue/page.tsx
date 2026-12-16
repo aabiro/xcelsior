@@ -24,7 +24,6 @@ const RANGE_PRESETS = [
 
 const PRODUCT_LABELS: Record<string, string> = {
   on_demand: "On-demand",
-  reserved: "Reserved",
   serverless: "Serverless",
   storage: "Storage",
 };
@@ -189,7 +188,7 @@ export default function AdminRevenuePage() {
                   </table>
                 )}
                 <p className="mt-2 text-xs text-text-muted">
-                  {data.product_mix?.definition || "On-demand, reserved, serverless, and storage. These lines are the charged-usage total, not a margin."}
+                  {data.product_mix?.definition || "On-demand, serverless, and storage. These lines are the charged-usage total, not a margin."}
                 </p>
               </CardContent>
             </Card>

@@ -266,16 +266,6 @@ paths:
     get:
       x-fern-sdk-group-name: billing
       x-fern-sdk-method-name: referencePricing
-  /api/pricing/reserve:
-    post:
-      x-fern-sdk-group-name: billing
-      x-fern-sdk-method-name: reserveCommitment
-      x-fern-ignore: true
-  /api/pricing/reserved-plans:
-    get:
-      x-fern-sdk-group-name: billing
-      x-fern-sdk-method-name: listReservedPlans
-      x-fern-ignore: true
   /marketplace:
     get:
       x-fern-sdk-group-name: marketplace

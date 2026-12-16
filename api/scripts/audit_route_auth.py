@@ -87,11 +87,7 @@ CRITICAL_ADMIN_HANDLERS = frozenset(
 ADMIN_GUARD_NAMES = frozenset({"_require_admin"})
 
 # Customer/host routes audited in CI — add new sensitive handlers here.
-GUARDED_ROUTE_HANDLERS = frozenset(
-    {
-        ("routes/billing.py", "api_reserve_commitment"),
-    }
-)
+GUARDED_ROUTE_HANDLERS: frozenset[tuple[str, str]] = frozenset()
 
 
 def _handler_body_text(lines: list[str], node: ast.FunctionDef, max_lines: int = 40) -> str:
