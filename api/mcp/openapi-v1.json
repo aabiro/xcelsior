@@ -8151,29 +8151,6 @@
             ],
             "title": "Error Message"
           },
-          "resume_from": {
-            "anyOf": [
-              {
-                "additionalProperties": true,
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Resume From"
-          },
-          "resumable": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Resumable"
-          },
           "automatic_resume": {
             "anyOf": [
               {
@@ -9183,29 +9160,6 @@
               }
             ],
             "title": "Error Message"
-          },
-          "resume_from": {
-            "anyOf": [
-              {
-                "additionalProperties": true,
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Resume From"
-          },
-          "resumable": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Resumable"
           },
           "policy_reason": {
             "anyOf": [

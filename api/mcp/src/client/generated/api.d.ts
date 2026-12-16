@@ -3649,12 +3649,6 @@ export interface components {
             interactive?: boolean | null;
             /** Error Message */
             error_message?: string | null;
-            /** Resume From */
-            resume_from?: {
-                [key: string]: unknown;
-            } | null;
-            /** Resumable */
-            resumable?: boolean | null;
             automatic_resume?: components["schemas"]["AutomaticResume"] | null;
         };
         /** SLAEnforceRequest */
@@ -4110,12 +4104,6 @@ export interface components {
             interactive?: boolean | null;
             /** Error Message */
             error_message?: string | null;
-            /** Resume From */
-            resume_from?: {
-                [key: string]: unknown;
-            } | null;
-            /** Resumable */
-            resumable?: boolean | null;
             /** Policy Reason */
             policy_reason?: "mining_detected" | null;
         };
