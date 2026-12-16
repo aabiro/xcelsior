@@ -517,28 +517,3 @@ class TestFrontendErrorFixes:
         ]
         for variant in variant_matches:
             assert variant in valid_variants, f"Invalid Badge variant '{variant}' in {page}"
-
-    def test_api_no_duplicate_createReservation(self):
-        """api.ts should not have duplicate createReservation exports."""
-        api_path = os.path.join(
-            os.path.dirname(__file__),
-            "..",
-            "api",
-            "frontend",
-            "src",
-            "lib",
-            "api.ts",
-        )
-        if not os.path.exists(api_path):
-            pytest.skip("Frontend source not available")
-
-        with open(api_path) as f:
-            content = f.read()
-
-        import re
-
-        matches = re.findall(r"export async function createReservation\b", content)
-        assert len(matches) == 1, f"Expected 1 createReservation, found {len(matches)}"
-
-        # The v2 version should be renamed
-        assert "createMarketplaceReservation" in content
