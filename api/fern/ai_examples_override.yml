@@ -82,13 +82,6 @@ paths:
                 confidence_threshold: 0.75
                 max_results: 5
             webhook: https://webhook.site/unique-callback-url
-  /api/v2/marketplace/reservations:
-    post:
-      x-fern-examples:
-        - request:
-            gpu_model: NVIDIA A100
-            gpu_count: 4
-            period_months: 12
   /v1/serverless/endpoint_id/runsync:
     post:
       x-fern-examples:
@@ -201,7 +194,7 @@ paths:
             image_ref: xcelsior/resnet50:latest
             docker_image: xcelsior/resnet50:latest
             gpu_type: NVIDIA A100
-            gpu_tier: premium
+            gpu_tier: NVIDIA A100
             gpu_count: 2
             region: ca-east
             min_workers: 1
@@ -274,7 +267,7 @@ paths:
             image_ref: xcelsior/resnet50:latest
             docker_image: xcelsior/resnet50:latest
             gpu_type: nvidia-a100
-            gpu_tier: premium
+            gpu_tier: NVIDIA A100
             gpu_count: 2
             region: ca-east
             min_workers: 1

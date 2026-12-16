@@ -138,7 +138,7 @@ The consent screen groups permissions by domain. Xcelsior checks the token's gra
 
 | Permission group | What the client can access | Scopes | Representative tools |
 | --- | --- | --- | --- |
-| **GPU & Marketplace Discovery** | Browse available GPUs, the published rate table, service tiers, and host evidence. | `gpu:read`, `marketplace:read` | `list_available_gpus`, `get_pricing_reference`, `search_marketplace`, `get_host_evidence`, `list_tiers` |
+| **GPU & Marketplace Discovery** | Browse available GPUs, the published rate table, and host evidence. | `gpu:read`, `marketplace:read` | `list_available_gpus`, `get_pricing_reference`, `search_marketplace`, `get_host_evidence` |
 | **Instances & Placement (Read)** | View instances, logs, spending limits, placement explanations, timelines, active leases, and user snapshots. | `instances:read` | `list_instances`, `get_instance`, `get_instance_logs`, `get_instance_budget`, `explain_instance_placement`, `get_instance_timeline`, `list_user_images` |
 | **Instances & Pipelines (Write / Operate)** | Preview, launch, stop, cancel, terminate, retry, or reconcile instances, pipelines, and sweeps, and raise a spending limit. | `instances:write`, `instances:operate` | `create_instance`, `run_training_job`, `schedule_under_budget`, `stop_instance`, `extend_instance_budget`, `cancel_instance`, `terminate_instance`, `run_pipeline`, `revoke_launch_plan` |
 | **Instance Terminal & SSH** | Register/list/delete SSH public keys and open terminal access to running instances. | `instances:connect`, `ssh:write`, `ssh:read` | `open_instance_access`, `register_ssh_key`, `list_ssh_keys`, `delete_ssh_key` |
@@ -224,7 +224,6 @@ The customer profile at `https://mcp.xcelsior.ca/mcp` exposes the tools grouped 
 | `get_pricing_reference` | Get the published on-demand hourly rate for each GPU model. | `gpu:read` |
 | `search_marketplace` | Search marketplace GPU listings with hardware and price filters. | `marketplace:read` |
 | `get_host_evidence` | Get one host's evidence: verification state, benchmark runs, reputation tier, and 30-day job success. | `marketplace:read` |
-| `list_tiers` | List the Standard, Premium and Dedicated service tiers and their queue and isolation policies. | `gpu:read` |
 
 ### Instances, placement, and sweeps
 

@@ -62,7 +62,7 @@ npx @xcelsior-gpu/wizard@latest
 ## How It Works
 
 1. **Providers** register GPU hosts via the worker agent. Hosts undergo automated admission gating (driver versions, security checks).
-2. **Renters** launch instances specifying the GPU model, VRAM, priority, and service tier.
+2. **Renters** launch instances specifying the GPU model, VRAM and GPU count. Every GPU model has one published rate, the same on any host.
 3. **The scheduler** places each instance on an admitted host by free capacity, fit, and host reliability.
 4. **Billing** charges each run by the second from a prepaid wallet, adds Canadian sales tax where it applies, and credits each provider's share to a balance they withdraw to Stripe or Wise.
 

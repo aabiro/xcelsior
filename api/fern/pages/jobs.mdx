@@ -20,8 +20,6 @@ curl -X POST https://xcelsior.ca/instance \
     "name": "llama-70b-inference",
     "gpu_model": "A100",
     "vram_needed_gb": 48,
-    "priority": 8,
-    "tier": "dedicated",
     "max_runtime_minutes": 120
   }'
 ```
@@ -33,8 +31,9 @@ curl -X POST https://xcelsior.ca/instance \
 | `name` | string | Instance identifier |
 | `gpu_model` | string | GPU model to run on. Needed to price the launch unless you name a `host_id` |
 | `vram_needed_gb` | float | Required GPU VRAM in GB |
-| `priority` | int | 0-10 (higher = more urgent) |
-| `tier` | string | Service tier: `standard` (the default), `premium` or `dedicated` |
+| `num_gpus` | int | How many GPUs, 1 by default. Billed at the GPU model's published rate per GPU |
+| `whole_machine` | bool | Rent every GPU on one machine. `num_gpus` must equal that machine's GPU count; the price is the same rate times its GPU count |
+| `price_id` | string | Optional. The `stripe_price_id` of the rate you were shown (`GET /api/pricing/launch-rate`). If the rate has changed, the launch is refused instead of charging a rate you did not see |
 | `pricing_mode` | string | `on_demand`, the default and the one mode sold |
 | `max_runtime_minutes` / `max_spend_micros` | int | Optional spending limit, as time or money (give one); the instance stops before it is reached |
 

@@ -119,10 +119,6 @@ paths:
       x-fern-sdk-group-name: instances
       x-fern-sdk-method-name: streamLogs
       x-fern-ignore: true
-  /tiers:
-    get:
-      x-fern-sdk-group-name: instances
-      x-fern-sdk-method-name: listTiers
   /failover:
     post:
       x-fern-ignore: true
@@ -330,14 +326,6 @@ paths:
       x-fern-sdk-group-name: marketplaceV2
       x-fern-sdk-method-name: release
       x-fern-ignore: true
-  /api/v2/marketplace/reservations:
-    post:
-      x-fern-sdk-group-name: marketplaceV2
-      x-fern-sdk-method-name: createReservation
-  /api/v2/marketplace/reservations/{reservation_id}:
-    delete:
-      x-fern-sdk-group-name: marketplaceV2
-      x-fern-sdk-method-name: cancelReservation
   /api/v2/marketplace/spot-prices:
     get:
       x-fern-sdk-group-name: marketplaceV2
