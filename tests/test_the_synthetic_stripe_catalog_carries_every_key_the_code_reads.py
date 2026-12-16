@@ -13,7 +13,10 @@ fail where the real catalog works. Three things keep them together:
   carry every listed key, always.
 * Where the real export is present (local runs), it must carry every listed key
   too, so the list cannot name a key the real catalog lacks, and the synthetic
-  catalog must carry every key path the export has, read or not.
+  catalog must carry every key path the export has that the code could read.
+  A key no tracked code names (one a deletion removed, still in an export taken
+  before it) cannot be read; it is reported as a stale export, not as a key the
+  synthetic catalog lacks.
 * The committed fixture must be exactly what the generator writes, and must
   hold nothing that looks like a live Stripe identity.
 """
@@ -27,6 +30,7 @@ import os
 import re
 import subprocess
 import sys
+import warnings
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -224,8 +228,46 @@ def test_the_live_export_carries_every_key_the_list_requires():
     )
 
 
+#: Where code that could read a catalog lives: source files, less the migrations
+#: (history) and the test that keeps deleted names deleted.
+_CODE = ("*.py", "*.ts", "*.tsx", "*.js", "*.mjs", "*.cjs", "*.sh")
+_NOT_READERS = (
+    ":!api/migrations/versions/**",
+    ":!tests/test_names_the_cutover_deleted_stay_deleted.py",
+)
+
+
+def _named_in_code(key: str) -> bool:
+    found = subprocess.run(
+        ["git", "grep", "-qIwF", "-e", key, "--", *_CODE, *_NOT_READERS],
+        cwd=ROOT,
+        capture_output=True,
+        check=False,
+    )
+    return found.returncode == 0
+
+
+def _unread(paths: set[str]) -> set[str]:
+    """The paths with a key that no tracked code names, so no code can read them."""
+    keys = {step.removesuffix("[]") for path in paths for step in path.split(".")}
+    unnamed = {key for key in keys if not _named_in_code(key)}
+    return {
+        path
+        for path in paths
+        if any(step.removesuffix("[]") in unnamed for step in path.split("."))
+    }
+
+
 def test_the_synthetic_catalog_has_every_key_path_the_live_export_has():
     absent = generator.key_paths(_live_export()) - generator.key_paths(SYNTHETIC)
+    stale = _unread(absent)
+    if stale:
+        warnings.warn(
+            "The live Stripe export is stale: it has keys no code reads any more, "
+            f"{sorted(stale)}. Export the catalog again.",
+            stacklevel=1,
+        )
+    absent -= stale
     assert not absent, (
         f"The live export has keys the synthetic catalog lacks: {sorted(absent)}. "
         "Make api/scripts/make_synthetic_stripe_catalog.py write them and regenerate."
