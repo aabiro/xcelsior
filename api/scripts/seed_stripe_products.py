@@ -175,11 +175,13 @@ def _load_dotenv() -> None:
 
 
 def _resolve_secret_key(mode: str) -> str:
-    if mode == "sandbox":
-        return os.environ.get("XCELSIOR_STRIPE_SANDBOX_SECRET_KEY", "") or os.environ.get(
-            "XCELSIOR_STRIPE_SECRET_KEY", ""
-        )
-    return os.environ.get("XCELSIOR_STRIPE_SECRET_KEY", "")
+    """The secret key for ``mode``; never a live one in the test environment or in sandbox mode."""
+    from stripe_key_policy import usable_stripe_secret_key
+
+    source = "XCELSIOR_STRIPE_SECRET_KEY"
+    if mode == "sandbox" and os.environ.get("XCELSIOR_STRIPE_SANDBOX_SECRET_KEY"):
+        source = "XCELSIOR_STRIPE_SANDBOX_SECRET_KEY"
+    return usable_stripe_secret_key(os.environ.get(source, ""), source=source, mode=mode or "live")
 
 
 def _product_name(model: str, vram: int, form_factor: str, high_freq: bool) -> str:

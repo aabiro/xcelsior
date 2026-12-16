@@ -23,6 +23,7 @@ from enum import Enum
 from typing import Any, Optional, cast
 
 from money import cad_to_micros, cad_to_minor, CURRENCY, CURRENCY_LOWER
+from stripe_key_policy import stripe_mode, usable_stripe_secret_key
 from seller_identity import (
     SellerProfileRequired,
     normalize_seller_profile,
@@ -44,33 +45,30 @@ log = logging.getLogger("xcelsior.stripe")
 # ── Configuration ─────────────────────────────────────────────────────
 
 # When XCELSIOR_STRIPE_MODE=sandbox, use the *_SANDBOX_* keys instead of live keys.
-_STRIPE_MODE = os.environ.get("XCELSIOR_STRIPE_MODE", "live").lower()
+_STRIPE_MODE = stripe_mode()
 if _STRIPE_MODE == "sandbox":
-    STRIPE_SECRET_KEY = os.environ.get("XCELSIOR_STRIPE_SANDBOX_SECRET_KEY", "") or os.environ.get(
+    _raw_secret_key = os.environ.get("XCELSIOR_STRIPE_SANDBOX_SECRET_KEY", "") or os.environ.get(
         "XCELSIOR_STRIPE_SECRET_KEY", ""
     )
     STRIPE_WEBHOOK_SECRET = os.environ.get(
         "XCELSIOR_STRIPE_SANDBOX_WEBHOOK_SECRET", ""
     ) or os.environ.get("XCELSIOR_STRIPE_WEBHOOK_SECRET", "")
-
-    # **Sandbox must never resolve to a live key.** The `or` above falls back to
-    # `XCELSIOR_STRIPE_SECRET_KEY` when no sandbox key is set, which is a
-    # convenience for an environment that has only one key — and a live key is
-    # exactly the case where that convenience charges a real card while the
-    # operator believes they are in a sandbox. An environment that asks for
-    # sandbox and has no sandbox key gets Stripe *disabled*, loudly, rather than
-    # silently promoted to live.
-    if STRIPE_SECRET_KEY.startswith("sk_live"):
-        log.error(
-            "XCELSIOR_STRIPE_MODE=sandbox resolved to a LIVE secret key — "
-            "refusing. Set XCELSIOR_STRIPE_SANDBOX_SECRET_KEY, or set "
-            "XCELSIOR_STRIPE_MODE=live if live is genuinely intended."
-        )
-        STRIPE_SECRET_KEY = ""
-        STRIPE_WEBHOOK_SECRET = ""
 else:
-    STRIPE_SECRET_KEY = os.environ.get("XCELSIOR_STRIPE_SECRET_KEY", "")
+    _raw_secret_key = os.environ.get("XCELSIOR_STRIPE_SECRET_KEY", "")
     STRIPE_WEBHOOK_SECRET = os.environ.get("XCELSIOR_STRIPE_WEBHOOK_SECRET", "")
+# A live key is refused in the test environment and in sandbox mode (where the
+# `or` above falls back to the main key when no sandbox key is set): Stripe is
+# disabled, loudly, rather than charging a real card while the operator
+# believes they are testing.
+_key_source = (
+    "XCELSIOR_STRIPE_SANDBOX_SECRET_KEY"
+    if _STRIPE_MODE == "sandbox" and os.environ.get("XCELSIOR_STRIPE_SANDBOX_SECRET_KEY")
+    else "XCELSIOR_STRIPE_SECRET_KEY"
+)
+STRIPE_SECRET_KEY = usable_stripe_secret_key(_raw_secret_key, source=_key_source, mode=_STRIPE_MODE)
+if _raw_secret_key and not STRIPE_SECRET_KEY:
+    STRIPE_WEBHOOK_SECRET = ""
+del _raw_secret_key, _key_source
 STRIPE_ENABLED = bool(STRIPE_SECRET_KEY and STRIPE_SECRET_KEY.startswith("sk_"))
 
 

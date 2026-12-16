@@ -23,6 +23,7 @@ from pydantic import BaseModel
 from db import _get_pg_pool
 from psycopg.rows import dict_row
 from money import CURRENCY, CURRENCY_LOWER
+from stripe_key_policy import usable_stripe_secret_key
 
 log = logging.getLogger("xcelsior.stripe_connect_v2")
 
@@ -31,7 +32,10 @@ router = APIRouter(tags=["Stripe Connect V2"])
 # ── Environment / Configuration ───────────────────────────────────────
 # Stripe secret key — must start with "sk_test_" or "sk_live_".
 # Set via .env or environment. Missing key → routes return 503.
-STRIPE_SECRET_KEY = os.environ.get("XCELSIOR_STRIPE_SECRET_KEY", "")
+# A live key is refused in the test environment and in sandbox mode.
+STRIPE_SECRET_KEY = usable_stripe_secret_key(
+    os.environ.get("XCELSIOR_STRIPE_SECRET_KEY", ""), source="XCELSIOR_STRIPE_SECRET_KEY"
+)
 if not STRIPE_SECRET_KEY:
     log.warning(
         "XCELSIOR_STRIPE_SECRET_KEY is not set. "

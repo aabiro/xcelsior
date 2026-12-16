@@ -21,6 +21,10 @@ from pathlib import Path
 _HERE = Path(__file__).resolve().parent
 ROOT = _HERE.parent.parent if _HERE.parent.name == "api" else _HERE.parent
 MANIFEST = ROOT / "billing" / "stripe_catalog.json"
+# The key policy (billing/stripe_key_policy.py) and what it reads (core/).
+for _pkg in ("core", "billing"):
+    if str(ROOT / _pkg) not in sys.path:
+        sys.path.insert(0, str(ROOT / _pkg))
 CANONICAL_SKU = "xcelsior-compute-credits"
 WALLET_NAME = "Xcelsior Compute Credits"
 
@@ -48,11 +52,13 @@ def _stripe_metadata(obj) -> dict[str, str]:
 
 
 def _resolve_key(mode: str | None) -> str:
-    if mode == "sandbox":
-        return os.environ.get("XCELSIOR_STRIPE_SANDBOX_SECRET_KEY", "") or os.environ.get(
-            "XCELSIOR_STRIPE_SECRET_KEY", ""
-        )
-    return os.environ.get("XCELSIOR_STRIPE_SECRET_KEY", "")
+    """The secret key for ``mode``; never a live one in the test environment or in sandbox mode."""
+    from stripe_key_policy import usable_stripe_secret_key
+
+    source = "XCELSIOR_STRIPE_SECRET_KEY"
+    if mode == "sandbox" and os.environ.get("XCELSIOR_STRIPE_SANDBOX_SECRET_KEY"):
+        source = "XCELSIOR_STRIPE_SANDBOX_SECRET_KEY"
+    return usable_stripe_secret_key(os.environ.get(source, ""), source=source, mode=mode or "live")
 
 
 def main() -> int:

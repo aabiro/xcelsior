@@ -96,9 +96,14 @@ def test_sandbox_with_a_sandbox_key_uses_it(monkeypatch):
 
 
 def test_live_mode_is_untouched(monkeypatch):
-    """Production's behaviour must not move; only sandbox's fallback does."""
+    """Production's behaviour must not move; only sandbox's fallback does.
+
+    The suite runs with XCELSIOR_ENV=test, which refuses a live key of its own
+    accord, so this case sets the production environment it describes.
+    """
     mod = _reload_with(
         monkeypatch,
+        XCELSIOR_ENV="production",
         XCELSIOR_STRIPE_MODE="live",
         XCELSIOR_STRIPE_SECRET_KEY="sk_live_not_a_real_key_0000000000",
     )
