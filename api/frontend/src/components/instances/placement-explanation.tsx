@@ -51,7 +51,6 @@ const CONSTRAINT_PHRASES: Record<string, string> = {
   host_observation_stale: "have not reported in recently",
   region_mismatch: "are in a different region",
   price_above_max: "cost more than your maximum price",
-  tier_mismatch: "are on a different service tier",
 };
 
 export function constraintPhrase(code: string): string {

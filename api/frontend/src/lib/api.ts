@@ -831,12 +831,10 @@ export interface LaunchInstanceParams {
   vram_needed_gb?: number;
   num_gpus?: number;
   priority?: string | number;
-  tier?: string;
-  service_tier_price_id?: string;
-  gpu_exclusive_price_id?: string;
-  queue_bid_units?: number;
-  queue_bid_price_id?: string;
-  exclusive_gpu?: boolean;
+  /** Rent every GPU on one machine; num_gpus must equal that machine's GPU count. */
+  whole_machine?: boolean;
+  /** The Stripe Price of the rate shown (from fetchLaunchRate); a changed rate refuses the launch. */
+  price_id?: string;
   host_id?: string;
   gpu_model?: string;
   pricing_mode?: "on_demand";
@@ -1315,33 +1313,6 @@ export async function estimatePrice(data: {
     host_tier: string;
     effective_cost_cad: number; savings_pct: number;
   }>("/api/pricing/estimate", { method: "POST", body: JSON.stringify(data) });
-}
-
-export async function createReservation(data: {
-  customer_id: string; gpu_model: string;
-  commitment_type: "1_month" | "3_month" | "1_year";
-  quantity?: number;
-}) {
-  return apiFetch<{
-    ok: boolean; commitment_id: string;
-    discounted_rate_cad: number; total_commitment_value_cad: number;
-    start_date: string; end_date: string;
-  }>("/api/pricing/reserve", { method: "POST", body: JSON.stringify(data) });
-}
-
-export async function fetchReservations(customerId?: string) {
-  const qs = customerId ? `?customer_id=${encodeURIComponent(customerId)}` : "";
-  return apiFetch<{
-    ok: boolean;
-    customer_id: string;
-    reservations: ReservedCommitment[];
-    summary: {
-      active_count: number;
-      total_count: number;
-      realized_savings_cad: number;
-      projected_monthly_savings_cad: number;
-    };
-  }>(`/api/pricing/reservations${qs}`);
 }
 
 // ── Provider / Earnings ───────────────────────────────────────────────
@@ -1850,9 +1821,6 @@ export async function fetchPricingReference() {
     pricing?: Record<string, {
       base_rate_cad?: number;
       cad_per_hour?: number;
-      reserved_1mo_cad?: number;
-      reserved_3mo_cad?: number;
-      reserved_1yr_cad?: number;
     }>;
   }>("/api/pricing/reference");
 
@@ -1866,38 +1834,9 @@ export async function fetchPricingReference() {
       typeof pricing?.base_rate_cad === "number"
         ? pricing.base_rate_cad
         : Number(pricing?.cad_per_hour ?? 0),
-    reserved_1mo_cad: pricing?.reserved_1mo_cad,
-    reserved_3mo_cad: pricing?.reserved_3mo_cad,
-    reserved_1yr_cad: pricing?.reserved_1yr_cad,
   }));
 
   return { ok: res.ok, reference };
-}
-
-/**
- * `/api/pricing/reserved-plans` sends `reserved_tiers`, a **dict** keyed by
- * commitment length (`"1_month"`, …) — not a `plans` array.
- *
- * The old declaration was fictional in every part: wrong key, wrong container,
- * and an element type (`plan_id`, `name`, `duration_months`, `gpu_model`,
- * `price_per_hour_cad`) sharing exactly one field with the wire. Latent only
- * because `RESERVED_PLANS_ENABLED` is `false` — and the flag's own comment says
- * the feature "can be re-enabled by flipping this flag back to true", at which
- * point it would have rendered nothing with no error.
- */
-export interface ReservedTier {
-  commitment: string;
-  discount_pct: number;
-  description: string;
-  min_hours_per_day: number;
-  /** Per-GPU sample rates, keyed by model. */
-  sample_hourly_rates_cad: Record<string, number>;
-}
-
-export async function fetchReservedPlans() {
-  return apiFetch<{ ok: boolean; currency: string; reserved_tiers: Record<string, ReservedTier> }>(
-    "/api/pricing/reserved-plans",
-  );
 }
 
 // ── Reputation ────────────────────────────────────────────────────────
@@ -2175,80 +2114,57 @@ export async function fetchTransparencyReport(months = 12) {
   }>(`/api/transparency/report?months=${months}`);
 }
 
-// ── Compliance ────────────────────────────────────────────────────────
-export interface ServiceTierPrice {
-  tier: "standard" | "premium" | "dedicated";
-  label: string;
-  priority: number;
-  scope: string;
-  stripe_price_id: string;
-  stripe_product_id: string;
-  unit_amount_micros: number;
-  base_rate_micros: number;
-  tier_addition_micros: number;
-  rate_per_gpu_cad: number;
-  tier_addition_per_gpu_cad: number;
-}
-
-export interface ServiceTierCatalog {
+// ── Launch rate ───────────────────────────────────────────────────────
+/** One GPU's published rate, and the machines it can be rented as a whole (`GET /api/pricing/launch-rate`). */
+export interface LaunchRate {
+  ok: boolean;
+  currency: string;
   gpu_model: string;
   mode: string;
   vram_gb: number;
-  base_rate_micros: number;
-  base_rate_per_gpu_cad: number;
-  tiers: ServiceTierPrice[];
-  gpu_exclusive_addon: { stripe_price_id: string; unit_amount_micros: number; rate_per_gpu_cad: number } | null;
-  queue_bid_unit: { stripe_price_id: string; unit_amount_micros: number } | null;
-  queue_bid_policy: { version: string; aging_interval_seconds: number; aging_fraction_bps: number; max_tier_promotion: number } | null;
-  physical_hosts: { host_id: string; num_gpus: number; region: string; available: boolean }[];
+  form_factor: string;
+  high_frequency: boolean;
+  stripe_price_id: string;
+  unit_amount_micros: number;
+  rate_per_gpu_cad: number;
+  catalog_version: string;
+  whole_machines: { host_id: string; num_gpus: number; region: string; available: boolean }[];
 }
 
-export async function fetchServiceTierCatalog(gpu_model: string, mode = "on_demand", vram_gb?: number) {
+export async function fetchLaunchRate(gpu_model: string, mode = "on_demand", vram_gb?: number) {
   const qs = new URLSearchParams({ gpu_model, mode });
   if (vram_gb) qs.set("vram_gb", String(vram_gb));
-  return apiFetch<ServiceTierCatalog>(`/api/pricing/service-tiers?${qs}`);
+  return apiFetch<LaunchRate>(`/api/pricing/launch-rate?${qs}`);
 }
 
 export async function fetchPricingRates(params: {
   gpu_model: string;
-  tier?: string;
   vram_gb?: number;
   mode?: string;
-  priority?: string;
   num_gpus?: number;
-  service_tier_price_id?: string;
-  gpu_exclusive_price_id?: string;
-  queue_bid_units?: number;
-  queue_bid_price_id?: string;
-  exclusive_gpu?: boolean;
+  price_id?: string;
+  whole_machine?: boolean;
 }) {
   const qs = new URLSearchParams({
     gpu_model: params.gpu_model,
-    tier: params.tier || "standard",
     mode: params.mode || "on_demand",
-    priority: params.priority || "normal",
     num_gpus: String(params.num_gpus || 1),
   });
   if (params.vram_gb) qs.set("vram_gb", String(params.vram_gb));
-  if (params.service_tier_price_id) qs.set("service_tier_price_id", params.service_tier_price_id);
-  if (params.gpu_exclusive_price_id) qs.set("gpu_exclusive_price_id", params.gpu_exclusive_price_id);
-  if (params.queue_bid_units) qs.set("queue_bid_units", String(params.queue_bid_units));
-  if (params.queue_bid_price_id) qs.set("queue_bid_price_id", params.queue_bid_price_id);
-  if (params.exclusive_gpu) qs.set("exclusive_gpu", "true");
+  if (params.price_id) qs.set("price_id", params.price_id);
+  if (params.whole_machine) qs.set("whole_machine", "true");
   return apiFetch<{
     ok: boolean;
     currency: string;
     gpu_model: string;
     vram_gb: number;
-    tier: string;
     pricing_mode: string;
-    priority: string;
     num_gpus: number;
+    whole_machine: boolean;
     base_rate_cad: number;
-    priority_multiplier: number;
-    multi_gpu_discount: number;
     effective_rate_per_gpu: number;
     total_per_hour: number;
+    stripe_price_id: string;
     tax_collection: "credit_deposit";
     tax_rate: null;
     tax_description: string;
@@ -4550,29 +4466,6 @@ export interface TelemetryData {
 export interface PricingReference {
   gpu_model: string;
   on_demand_cad: number;
-  reserved_1mo_cad?: number;
-  reserved_3mo_cad?: number;
-  reserved_1yr_cad?: number;
-}
-
-export interface ReservedCommitment {
-  commitment_id: string;
-  customer_id: string;
-  commitment_type: string;
-  gpu_model: string;
-  quantity: number;
-  province?: string;
-  base_rate_cad: number;
-  discounted_rate_cad: number;
-  discount_pct: number;
-  min_hours_per_day: number;
-  status: string;
-  is_active: boolean;
-  created_at: number;
-  start_at: number;
-  end_at: number;
-  realized_hours: number;
-  realized_savings_cad: number;
 }
 
 export interface ReputationEntry {
@@ -4934,7 +4827,6 @@ export interface GpuAvailability {
   province: string;
   count_available: number;
   price_per_hour_cad: number;
-  service_tiers_available?: boolean;
   /** The hosts this row aggregates, and how many of them are verified. */
   host_ids?: string[];
   evidence?: {
@@ -5006,17 +4898,6 @@ export async function fetchMarketplaceStatsV2() {
     currency: string;
   }>(
     "/api/v2/marketplace/stats",
-  );
-}
-
-export async function createMarketplaceReservation(data: {
-  gpu_model: string;
-  gpu_count?: number;
-  period_months: number;
-}) {
-  return apiFetch<{ ok: boolean; reservation: Record<string, unknown> }>(
-    "/api/v2/marketplace/reservations",
-    { method: "POST", body: JSON.stringify(data) },
   );
 }
 

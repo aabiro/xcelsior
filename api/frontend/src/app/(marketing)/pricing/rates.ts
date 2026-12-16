@@ -7,8 +7,8 @@ import { curatePricingGpus, type PricingCardRow } from "@/lib/marketing-gpu";
  * invented, and when the card cannot be read the page says so instead of
  * showing a stand-in list.
  *
- * The card's reserved columns are not read: no checkout sells a reserved plan,
- * so the page does not show one.
+ * Reserved rentals are not on sale yet, so the card carries no reserved rate
+ * and the page shows none.
  */
 
 const BACKEND = process.env.NEXT_PUBLIC_API_URL || process.env.INTERNAL_API_URL || "https://xcelsior.ca";

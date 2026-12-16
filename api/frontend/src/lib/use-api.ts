@@ -22,8 +22,6 @@ export function useApi() {
     searchMarketplace: api.searchMarketplace,
     fetchTelemetry: api.fetchTelemetry,
     fetchPricingReference: api.fetchPricingReference,
-    fetchReservedPlans: api.fetchReservedPlans,
-    fetchReservations: api.fetchReservations,
     fetchLeaderboard: api.fetchLeaderboard,
     fetchAnalytics: api.fetchAnalytics,
     fetchEnhancedAnalytics: api.fetchEnhancedAnalytics,

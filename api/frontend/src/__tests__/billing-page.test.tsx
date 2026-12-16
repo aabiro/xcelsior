@@ -11,7 +11,6 @@ const apiMocks = vi.hoisted(() => ({
   fetchUsageStatement: vi.fn(),
   downloadInvoice: vi.fn(),
   fetchUsageSummary: vi.fn(),
-  fetchReservedPlans: vi.fn(),
   fetchPaymentMethods: vi.fn(),
   fetchAutoTopup: vi.fn(),
   configureAutoTopup: vi.fn(),
@@ -146,7 +145,6 @@ vi.setConfig({ testTimeout: 15_000 });
       total_cost_cad: 0,
       hosts_used: 0,
     });
-    apiMocks.fetchReservedPlans.mockResolvedValue({});
     apiMocks.fetchPaymentMethods.mockResolvedValue({ ok: true, payment_methods: [] });
     apiMocks.fetchAutoTopup.mockResolvedValue({
       ok: true,

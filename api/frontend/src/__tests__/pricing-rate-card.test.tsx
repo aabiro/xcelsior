@@ -5,7 +5,7 @@ import { loadPricing } from "@/app/(marketing)/pricing/rates";
 // The pricing page reads the published rate card (owner, 2026-11-23): one
 // on-demand rate per GPU model, the same on every host, and only the GPUs the
 // live fleet lists. It never falls back to a typed-in list or derives a rate.
-// The card's reserved columns are not shown: no checkout sells a reserved plan.
+// The card carries no reserved rate: reserved rentals are not on sale.
 
 vi.mock("@/lib/locale", () => ({ useLocale: () => ({ t: (key: string) => key }) }));
 const mocks = vi.hoisted(() => ({ apiFetch: vi.fn() }));
@@ -13,10 +13,10 @@ vi.mock("@/lib/api", () => mocks);
 
 const card = {
   pricing: {
-    "RTX 2060": { vram_gb: 6, base_rate_cad: 0.08, reserved_1mo_cad: 0.064, reserved_1yr_cad: 0.044 },
+    "RTX 2060": { vram_gb: 6, base_rate_cad: 0.08 },
     "RTX 3060": { vram_gb: 12, base_rate_cad: 0.12 },
-    B200: { vram_gb: 192, base_rate_cad: 9.5, reserved_1mo_cad: 7.6, reserved_1yr_cad: 5.225 },
-    H100: { vram_gb: 80, base_rate_cad: 2.6, reserved_1mo_cad: 2.08, reserved_1yr_cad: 1.43 },
+    B200: { vram_gb: 192, base_rate_cad: 9.5 },
+    H100: { vram_gb: 80, base_rate_cad: 2.6 },
     Mystery: { base_rate_cad: 1 },
   },
 };

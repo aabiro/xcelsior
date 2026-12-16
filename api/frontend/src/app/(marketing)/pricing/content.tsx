@@ -25,8 +25,7 @@ const plans = [
     features: ["pricing.tier_ondemand_i1", "pricing.tier_ondemand_i2", "pricing.tier_ondemand_i3", "pricing.tier_ondemand_i4"],
     featured: true,
   },
-  // One plan. Reserved plans are not sold (RESERVED_PLANS_ENABLED is off and no
-  // rate path applies a commitment's discount): every GPU model has one
+  // One plan. Reserved rentals are not on sale yet: every GPU model has one
   // published on-demand rate, and once a run starts no host and no other
   // customer can take its GPU away.
 ] as const;

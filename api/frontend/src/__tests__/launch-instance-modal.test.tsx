@@ -7,7 +7,7 @@ const apiMocks = vi.hoisted(() => ({
   fetchAvailableGPUs: vi.fn(),
   fetchImageTemplates: vi.fn(),
   listAvailableVolumes: vi.fn(),
-  fetchServiceTierCatalog: vi.fn(),
+  fetchLaunchRate: vi.fn(),
   classifyLaunchError: vi.fn(),
   apiFetch: vi.fn(async () => ({ subdivisions: [{ code: "ON", name: "Ontario", region: "ca-on" }] })),
 }));
@@ -46,30 +46,24 @@ vi.mock("@/components/InstallBanner", () => ({
 import { LaunchInstanceModal } from "@/components/instances/launch-instance-modal";
 
 describe("LaunchInstanceModal", () => {
+  function rate(gpu_model: string, mode: string, unit_amount_micros: number, whole_machines: { host_id: string; num_gpus: number; region: string; available: boolean }[] = []) {
+    return {
+      ok: true, currency: "CAD", gpu_model, mode, vram_gb: gpu_model === "RTX 3060" ? 12 : 24,
+      form_factor: "PCIe", high_frequency: false, stripe_price_id: `price_${gpu_model.replace(/ /g, "_")}_${mode}`,
+      unit_amount_micros, rate_per_gpu_cad: unit_amount_micros / 1_000_000, catalog_version: "test",
+      whole_machines,
+    };
+  }
+
   beforeEach(() => {
     vi.clearAllMocks();
     apiMocks.fetchAvailableGPUs.mockResolvedValue({
       gpus: [{ gpu_model: "RTX 4090", vram_gb: 24, count_available: 2, price_per_hour_cad: 0.55, region: "ca-on", province: "ON" }],
     });
     apiMocks.fetchImageTemplates.mockResolvedValue({ templates: [] });
-    apiMocks.fetchServiceTierCatalog.mockImplementation(async (gpu_model: string, mode: string) => {
-      const base = 0.55;
-      return {
-        gpu_model, mode, vram_gb: 24, base_rate_micros: Math.round(base * 1_000_000), base_rate_per_gpu_cad: base,
-        tiers: (["standard", "premium", "dedicated"] as const).map((tier, index) => ({
-          tier, label: tier[0].toUpperCase() + tier.slice(1), priority: index + 1,
-          stripe_price_id: `price_${tier}_${mode}`, stripe_product_id: "prod_gpu",
-          unit_amount_micros: Math.round(base * [1, 1.6, 2.8][index] * 1_000_000),
-          base_rate_micros: Math.round(base * 1_000_000),
-          tier_addition_micros: Math.round(base * [0, 0.6, 1.8][index] * 1_000_000),
-          rate_per_gpu_cad: base * [1, 1.6, 2.8][index], tier_addition_per_gpu_cad: base * [0, 0.6, 1.8][index],
-        })),
-        gpu_exclusive_addon: { stripe_price_id: "price_gpu_exclusive", unit_amount_micros: Math.round(base * 0.4 * 1_000_000), rate_per_gpu_cad: base * 0.4 },
-        queue_bid_unit: {stripe_price_id: "price_queue_bid", unit_amount_micros: 10000},
-        queue_bid_policy: {version:"tier-bid-aging-v1",aging_interval_seconds:900,aging_fraction_bps:1000,max_tier_promotion:1},
-        physical_hosts: [{ host_id: "host-two-gpus", num_gpus: 2, region: "ca-on", available: true }],
-      };
-    });
+    apiMocks.fetchLaunchRate.mockImplementation(async (gpu_model: string, mode: string) =>
+      rate(gpu_model, mode, 550_000, [{ host_id: "host-two-gpus", num_gpus: 2, region: "ca-on", available: true }]),
+    );
     apiMocks.listAvailableVolumes.mockResolvedValue({ volumes: [] });
     apiMocks.launchInstance.mockResolvedValue({
       instance: { job_id: "job-1", status: "queued", docker_image: "nvcr.io/nvidia/pytorch:24.12-py3" },
@@ -78,14 +72,15 @@ describe("LaunchInstanceModal", () => {
   });
 
   it(
-    "launches on-demand at the published rate, with an optional bid and no spot choice",
+    "launches on demand at the GPU's published rate and pins the Price it showed",
     async () => {
       render(<LaunchInstanceModal open onClose={() => {}} initialGpuModel="RTX 4090" />);
 
-      expect(await screen.findByLabelText(/additional queue bid/i)).toHaveValue(0);
-      expect(screen.queryByPlaceholderText(/bid/i)).not.toBeInTheDocument();
       expect(screen.queryByText(/spot/i)).not.toBeInTheDocument();
       expect(screen.queryByText(/interrupt/i)).not.toBeInTheDocument();
+      expect(screen.queryByText(/service tier/i)).not.toBeInTheDocument();
+      expect(screen.queryByText(/queue bid/i)).not.toBeInTheDocument();
+      expect(screen.queryByText(/premium/i)).not.toBeInTheDocument();
 
       expect(screen.getByPlaceholderText("docker.io/my-org/my-image:latest")).toHaveValue("nvcr.io/nvidia/pytorch:24.12-py3");
 
@@ -108,19 +103,17 @@ describe("LaunchInstanceModal", () => {
 
       await waitFor(() => {
         expect(apiMocks.launchInstance).toHaveBeenCalledWith(
-          expect.objectContaining({
-            tier: "standard",
-            service_tier_price_id: "price_standard_on_demand",
-          }),
+          expect.objectContaining({ price_id: "price_RTX_4090_on_demand" }),
         );
       });
 
       const payload = apiMocks.launchInstance.mock.calls[0][0];
       expect(payload.pricing_mode).toBeUndefined();
-      expect(payload).not.toHaveProperty("max_bid");
-      expect(payload).not.toHaveProperty("maxBid");
-      expect(payload).not.toHaveProperty("priority");
-      expect(apiMocks.fetchServiceTierCatalog.mock.calls.every((call) => call[1] === "on_demand")).toBe(true);
+      expect(payload.whole_machine).toBeUndefined();
+      for (const gone of ["tier", "service_tier_price_id", "gpu_exclusive_price_id", "queue_bid_units", "queue_bid_price_id", "exclusive_gpu", "max_bid", "priority"]) {
+        expect(payload).not.toHaveProperty(gone);
+      }
+      expect(apiMocks.fetchLaunchRate.mock.calls.every((call) => call[1] === "on_demand")).toBe(true);
     },
     15000,
   );
@@ -133,10 +126,10 @@ describe("LaunchInstanceModal", () => {
     render(<LaunchInstanceModal open onClose={() => {}} />);
 
     await waitFor(() => expect(screen.getByTestId("launch-total")).toHaveTextContent("$0.55/hr"));
-    const quoteCount = apiMocks.fetchServiceTierCatalog.mock.calls.length;
+    const quoteCount = apiMocks.fetchLaunchRate.mock.calls.length;
     fireEvent.change(screen.getByLabelText("GPUs"), { target: { value: "2" } });
     expect(screen.getByTestId("launch-total")).toHaveTextContent("$1.10/hr");
-    expect(apiMocks.fetchServiceTierCatalog).toHaveBeenCalledTimes(quoteCount);
+    expect(apiMocks.fetchLaunchRate).toHaveBeenCalledTimes(quoteCount);
 
     fireEvent.click(screen.getByRole("button", { name: /Models/ }));
     expect(screen.getByTestId("launch-total")).toHaveTextContent("$1.13/hr");
@@ -146,17 +139,17 @@ describe("LaunchInstanceModal", () => {
     expect(screen.getByTestId("launch-total")).toHaveTextContent("$1.13/hr");
     fireEvent.click(screen.getByRole("button", { name: /launch instance/i }));
     await waitFor(() => expect(apiMocks.launchInstance).toHaveBeenCalledWith(expect.objectContaining({
-      num_gpus: 2, volume_ids: ["vol-models"], tier: "standard", service_tier_price_id: "price_standard_on_demand",
+      num_gpus: 2, volume_ids: ["vol-models"], price_id: "price_RTX_4090_on_demand",
     })));
   });
 
-  it("offers no pricing-mode choice: the service tier is the only price a renter picks", async () => {
+  it("offers no pricing-mode or tier choice: every GPU is billed at its one published rate", async () => {
     render(<LaunchInstanceModal open onClose={() => {}} />);
     await waitFor(() => expect(screen.getByTestId("launch-total")).toHaveTextContent("$0.55/hr"));
     expect(screen.queryByText("Can your workload handle interruptions?")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^spot/i })).not.toBeInTheDocument();
-    expect(screen.getByText("Service Tier")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /critical/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^(standard|premium|dedicated)/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("checkbox", { name: /exclusive/i })).not.toBeInTheDocument();
     expect(screen.queryByText("dash.team.banner_title")).not.toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("GPUs"), { target: { value: "3" } });
     expect(screen.getByTestId("launch-total")).toHaveTextContent("$1.65/hr");
@@ -172,85 +165,32 @@ describe("LaunchInstanceModal", () => {
     expect(screen.getByTestId("launch-total")).toHaveTextContent("Unavailable");
   });
 
-  it("adds a Stripe queue bid immediately for every GPU and pins its Price", async () => {
+  it("rents a whole machine at the per-GPU rate times its GPU count, with no extra charge", async () => {
     render(<LaunchInstanceModal open onClose={() => {}} />);
     await waitFor(() => expect(screen.getByTestId("launch-total")).toHaveTextContent("$0.55/hr"));
-    const calls = apiMocks.fetchServiceTierCatalog.mock.calls.length;
-    fireEvent.change(screen.getByLabelText(/additional queue bid/i), {target:{value:"0.20"}});
-    expect(screen.getByTestId("launch-total")).toHaveTextContent("$0.75/hr");
-    fireEvent.change(screen.getByLabelText("GPUs"), {target:{value:"2"}});
-    expect(screen.getByTestId("launch-total")).toHaveTextContent("$1.50/hr");
-    fireEvent.click(screen.getByRole("button", {name:/^premium/i}));
-    expect(screen.getByTestId("launch-total")).toHaveTextContent("$2.16/hr");
-    expect(apiMocks.fetchServiceTierCatalog.mock.calls).toHaveLength(calls);
-    fireEvent.click(screen.getByRole("button", {name:"Continue"}));
-    expect(screen.getByTestId("launch-total")).toHaveTextContent("$2.16/hr");
-    fireEvent.click(screen.getByRole("button",{name:/launch instance/i}));
-    await waitFor(()=>expect(apiMocks.launchInstance).toHaveBeenCalledWith(expect.objectContaining({queue_bid_units:20,queue_bid_price_id:"price_queue_bid",tier:"premium",num_gpus:2})));
-  });
-
-  it("shows no queue bid field and sends no bid when the catalog offers no bid unit", async () => {
-    const base = apiMocks.fetchServiceTierCatalog.getMockImplementation()!;
-    apiMocks.fetchServiceTierCatalog.mockImplementation(async (...args: unknown[]) => ({...(await base(...args)), queue_bid_unit: null, queue_bid_policy: null}));
-    render(<LaunchInstanceModal open onClose={() => {}} />);
-    await waitFor(() => expect(screen.getByTestId("launch-total")).toHaveTextContent("$0.55/hr"));
-    expect(screen.queryByLabelText(/additional queue bid/i)).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", {name:"Continue"}));
-    fireEvent.click(screen.getByRole("button",{name:/launch instance/i}));
-    await waitFor(()=>expect(apiMocks.launchInstance).toHaveBeenCalled());
-    const body = apiMocks.launchInstance.mock.calls[0][0];
-    expect(body.queue_bid_units).toBe(0);
-    expect(body.queue_bid_price_id).toBeUndefined();
-  });
-
-  it("refuses fractional Stripe bid units and negative bids", async () => {
-    render(<LaunchInstanceModal open onClose={() => {}} />);
-    await waitFor(() => expect(screen.getByTestId("launch-total")).toHaveTextContent("$0.55/hr"));
-    for(const value of ["0.201", "-0.10"]){
-      fireEvent.change(screen.getByLabelText(/additional queue bid/i), {target:{value}});
-      expect(screen.getByTestId("launch-total")).toHaveTextContent("Unavailable");
-      expect(screen.getByRole("button",{name:"Continue"})).toBeDisabled();
-    }
-  });
-
-  it("adds the Stripe Premium price immediately and offers cheaper GPU-only exclusivity", async () => {
-    render(<LaunchInstanceModal open onClose={() => {}} />);
-    await waitFor(() => expect(screen.getByTestId("launch-total")).toHaveTextContent("$0.55/hr"));
-    const calls = apiMocks.fetchServiceTierCatalog.mock.calls.length;
-    fireEvent.click(screen.getByRole("button", { name: /^premium/i }));
-    expect(screen.getByTestId("launch-total")).toHaveTextContent("$0.88/hr");
-    expect(apiMocks.fetchServiceTierCatalog).toHaveBeenCalledTimes(calls);
-    fireEvent.click(screen.getByRole("button", { name: /^standard/i }));
-    fireEvent.click(screen.getByRole("checkbox", { name: /Exclusive allocated GPUs/i }));
-    expect(screen.getByTestId("launch-total")).toHaveTextContent("$0.77/hr");
-  });
-
-  it("Dedicated reserves and prices every GPU on a physical host without an extra GPU-only fee", async () => {
-    render(<LaunchInstanceModal open onClose={() => {}} />);
-    await waitFor(() => expect(screen.getByTestId("launch-total")).toHaveTextContent("$0.55/hr"));
-    fireEvent.click(screen.getByRole("checkbox", { name: /Exclusive allocated GPUs/i }));
-    fireEvent.click(screen.getByRole("button", { name: /^dedicated/i }));
-    expect(screen.getByTestId("launch-total")).toHaveTextContent("$3.08/hr");
+    fireEvent.click(screen.getByRole("checkbox", { name: /Rent the whole machine/i }));
+    expect(screen.getByTestId("launch-total")).toHaveTextContent("$1.10/hr");
     expect(screen.getByLabelText("GPUs")).toHaveValue(2);
     expect(screen.getByLabelText("GPUs")).toBeDisabled();
-    expect(screen.queryByRole("checkbox", { name: /Exclusive allocated GPUs/i })).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Machine size")).toHaveValue("2");
     fireEvent.click(screen.getByRole("button", { name: /^continue$/i }));
+    expect(screen.getByText("Whole machine")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /launch instance/i }));
     await waitFor(() => expect(apiMocks.launchInstance).toHaveBeenCalledWith(expect.objectContaining({
-      tier: "dedicated", num_gpus: 2, service_tier_price_id: "price_dedicated_on_demand", exclusive_gpu: false,
+      whole_machine: true, num_gpus: 2, price_id: "price_RTX_4090_on_demand",
     })));
   });
 
-  it("refuses to launch when Stripe-backed tier prices could not be loaded", async () => {
-    apiMocks.fetchServiceTierCatalog.mockRejectedValue(new Error("unavailable"));
+  it("refuses to launch when the GPU's rate could not be loaded", async () => {
+    apiMocks.fetchLaunchRate.mockRejectedValue(new Error("unavailable"));
     render(<LaunchInstanceModal open onClose={() => {}} />);
-    expect(await screen.findByText(/Unable to load service-tier prices/)).toBeInTheDocument();
+    expect(await screen.findByText(/could not load this GPU's rate/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /^continue$/i })).toBeDisabled();
   });
 
-  it("disables Dedicated and falls back to Standard when no qualified physical hosts are available", async () => {
-    // Each step waits on a pricing-catalog fetch for the newly chosen model: the
-    // default 1 s was enough alone but not in a full run beside ~90 other files.
+  it("offers the whole machine only for a GPU some machine can be rented whole for, and drops it when the GPU changes", async () => {
+    // Each step waits on a rate fetch for the newly chosen model: the default
+    // 1 s was enough alone but not in a full run beside ~90 other files.
     const slow = { timeout: 5000 };
     apiMocks.fetchAvailableGPUs.mockResolvedValue({
       gpus: [
@@ -258,37 +198,26 @@ describe("LaunchInstanceModal", () => {
         { gpu_model: "RTX 3060", vram_gb: 12, count_available: 1, price_per_hour_cad: 0.14, region: "ca-on", province: "ON" },
       ],
     });
-    apiMocks.fetchServiceTierCatalog.mockImplementation(async (gpuModel: string, mode = "on_demand") => ({
-      gpu_model: gpuModel,
-      vram_gb: gpuModel === "RTX 3060" ? 12 : 24,
-      mode,
-      currency: "cad",
-      base_rate_micros: gpuModel === "RTX 3060" ? 140_000 : 550_000,
-      tiers: [
-        { tier: "standard", label: "Standard", priority: 1, stripe_price_id: `price_std_${gpuModel}`, unit_amount_micros: gpuModel === "RTX 3060" ? 140_000 : 550_000, tier_addition_micros: 0 },
-        { tier: "premium", label: "Premium", priority: 2, stripe_price_id: `price_prem_${gpuModel}`, unit_amount_micros: gpuModel === "RTX 3060" ? 224_000 : 880_000, tier_addition_micros: gpuModel === "RTX 3060" ? 84_000 : 330_000 },
-        { tier: "dedicated", label: "Dedicated", priority: 3, stripe_price_id: `price_ded_${gpuModel}`, unit_amount_micros: gpuModel === "RTX 3060" ? 392_000 : 1_540_000, tier_addition_micros: gpuModel === "RTX 3060" ? 252_000 : 990_000 },
-      ],
-      gpu_exclusive_addon: { stripe_price_id: `price_excl_${gpuModel}`, unit_amount_micros: 56_000 },
-      queue_bid_unit: { stripe_price_id: "price_queue_bid", unit_amount_micros: 10_000 },
-      physical_hosts: gpuModel === "RTX 3060" ? [] : [{ host_id: "host-3090", num_gpus: 2, region: "ca-on", available: true }],
-    }));
+    apiMocks.fetchLaunchRate.mockImplementation(async (gpuModel: string, mode = "on_demand") =>
+      gpuModel === "RTX 3060"
+        ? rate(gpuModel, mode, 140_000)
+        : rate(gpuModel, mode, 550_000, [{ host_id: "host-3090", num_gpus: 2, region: "ca-on", available: true }]),
+    );
 
     render(<LaunchInstanceModal open onClose={() => {}} />);
     await waitFor(() => expect(screen.getByTestId("launch-total")).toHaveTextContent("$0.14/hr"), slow);
-    const dedicatedBtn = screen.getByRole("button", { name: /^dedicated/i });
-    expect(dedicatedBtn).toBeDisabled();
-    expect(dedicatedBtn).toHaveTextContent("No qualified physical hosts available");
+    expect(screen.queryByRole("checkbox", { name: /Rent the whole machine/i })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: /^continue$/i })).toBeEnabled();
 
     fireEvent.change(screen.getByLabelText("GPU Model"), { target: { value: "RTX 3090" } });
-    await waitFor(() => expect(screen.getByRole("button", { name: /^dedicated/i })).toBeEnabled(), slow);
-    fireEvent.click(screen.getByRole("button", { name: /^dedicated/i }));
+    const wholeMachine = await screen.findByRole("checkbox", { name: /Rent the whole machine/i }, slow);
+    fireEvent.click(wholeMachine);
     expect(screen.getByLabelText("GPUs")).toHaveValue(2);
 
     fireEvent.change(screen.getByLabelText("GPU Model"), { target: { value: "RTX 3060" } });
-    await waitFor(() => expect(screen.getByRole("button", { name: /^standard/i })).toHaveAttribute("aria-pressed", "true"), slow);
-    expect(screen.getByRole("button", { name: /^dedicated/i })).toBeDisabled();
+    await waitFor(() => expect(screen.getByTestId("launch-total")).toHaveTextContent("$0.28/hr"), slow);
+    expect(screen.queryByRole("checkbox", { name: /Rent the whole machine/i })).not.toBeInTheDocument();
+    expect(screen.getByLabelText("GPUs")).toBeEnabled();
     expect(screen.getByRole("button", { name: /^continue$/i })).toBeEnabled();
   });
 

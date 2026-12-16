@@ -14,16 +14,16 @@ import {
   fetchImageTemplates,
   classifyLaunchError,
   listAvailableVolumes,
-  fetchServiceTierCatalog,
+  fetchLaunchRate,
 } from "@/lib/api";
 import type {
   GpuAvailability,
   ImageTemplate,
   LaunchErrorInfo,
   LaunchInstanceParams,
+  LaunchRate,
   MarketplaceListing,
   Volume,
-  ServiceTierCatalog,
 } from "@/lib/api";
 import { PlacementPreferenceControl } from "@/components/instances/placement-preference-control";
 import { cn, generateFunName } from "@/lib/utils";
@@ -116,11 +116,9 @@ export function LaunchInstanceModal({
   const [gpuModel, setGpuModel] = useState("");
   const [vramGb, setVramGb] = useState<number | "">("");
   const [numGpus, setNumGpus] = useState("1");
-  const [tier, setTier] = useState<"standard" | "premium" | "dedicated">("standard");
-  const [gpuExclusive, setGpuExclusive] = useState(false);
-  const [queueBid, setQueueBid] = useState("0.00");
-  const [tierCatalog, setTierCatalog] = useState<ServiceTierCatalog | null>(null);
-  const [tierPricingError, setTierPricingError] = useState<string | null>(null);
+  const [wholeMachine, setWholeMachine] = useState(false);
+  const [launchRate, setLaunchRate] = useState<LaunchRate | null>(null);
+  const [ratePricingError, setRatePricingError] = useState<string | null>(null);
 
   // Volume picker state
   const [availableVolumes, setAvailableVolumes] = useState<Volume[]>([]);
@@ -147,7 +145,6 @@ export function LaunchInstanceModal({
   const [instanceId, setInstanceId] = useState("");
   const [gpuLoading, setGpuLoading] = useState(true);
   const [quoteRefresh, setQuoteRefresh] = useState(0);
-  const priorityLabel = tier === "dedicated" ? "Highest" : tier === "premium" ? "Premium" : "Standard";
 
   const defaultImage = templates.find((t) => t.id === "pytorch")?.image ?? FALLBACK_TEMPLATES[0].image;
   const resolvedImage = (image ?? defaultImage).trim();
@@ -214,28 +211,13 @@ export function LaunchInstanceModal({
   const estimatedGpu = resolvedGpu || gpuModelOptions
     .filter((entry) => entry.minPricePerHourCad != null)
     .sort((a, b) => a.minPricePerHourCad! - b.minPricePerHourCad!)[0]?.gpu_model;
-  const currentCatalog = tierCatalog?.gpu_model === estimatedGpu && tierCatalog?.mode === PRICING_MODE && (!resolvedVramGb || tierCatalog.vram_gb === resolvedVramGb) ? tierCatalog : null;
-  const selectedTierPrice = currentCatalog?.tiers.find((entry) => entry.tier === tier);
-  const exclusiveAddon = gpuExclusive && tier !== "dedicated" ? currentCatalog?.gpu_exclusive_addon : null;
-  const addonReady = !gpuExclusive || tier === "dedicated" || !!exclusiveAddon;
-  const bidUnit = currentCatalog?.queue_bid_unit;
-  const bidAmount = queueBid.trim() === "" ? 0 : Number(queueBid);
-  const bidMicros = Math.round(bidAmount * 1_000_000);
-  const bidUnits = bidUnit ? Math.round(bidMicros / bidUnit.unit_amount_micros) : 0;
-  const bidReady = Number.isFinite(bidAmount) && bidAmount >= 0 && Math.abs(bidMicros / 1_000_000 - bidAmount) < 1e-12 && bidUnits <= 1_000_000 && (bidAmount === 0 || bidMicros > 0 && !!bidUnit && bidUnits * bidUnit.unit_amount_micros === bidMicros);
-  const effectiveRate = selectedTierPrice && addonReady && bidReady ? (selectedTierPrice.unit_amount_micros + (exclusiveAddon?.unit_amount_micros ?? 0) + bidMicros) / 1_000_000 : null;
-  const nextQueueTier = currentCatalog?.tiers.find((entry) => entry.priority === (selectedTierPrice?.priority ?? 0) + 1);
-  const promotionMinutes = bidReady && bidMicros > 0 && nextQueueTier && selectedTierPrice
-    ? Math.ceil(Math.max(0, nextQueueTier.unit_amount_micros - selectedTierPrice.unit_amount_micros - bidMicros) * 10 / bidMicros) * 15
-    : null;
+  const currentRate = launchRate?.gpu_model === estimatedGpu && launchRate?.mode === PRICING_MODE && (!resolvedVramGb || launchRate.vram_gb === resolvedVramGb) ? launchRate : null;
+  // One published rate per GPU; a launch pays it for every GPU it uses.
+  const effectiveRate = currentRate ? currentRate.unit_amount_micros / 1_000_000 : null;
   const isEstimatedRate = false;
-  const physicalHosts = currentCatalog?.physical_hosts.filter((host) => !listing?.host_id || host.host_id === listing.host_id) ?? [];
-  const wholeHostSizes = [...new Set(physicalHosts.map((host) => host.num_gpus))].sort((a, b) => a-b);
-  const hasQualifiedWholeHost = wholeHostSizes.length > 0;
-  const wholeHostReady = tier !== "dedicated" || wholeHostSizes.includes(Number(numGpus));
-  const computeBasePerHour = currentCatalog ? currentCatalog.base_rate_micros * Number(numGpus) / 1_000_000 : null;
-  const tierAdditionPerHour = selectedTierPrice ? selectedTierPrice.tier_addition_micros * Number(numGpus) / 1_000_000 : null;
-  const exclusivityPerHour = exclusiveAddon ? exclusiveAddon.unit_amount_micros * Number(numGpus) / 1_000_000 : 0;
+  const wholeMachines = currentRate?.whole_machines.filter((machine) => !listing?.host_id || machine.host_id === listing.host_id) ?? [];
+  const wholeMachineSizes = [...new Set(wholeMachines.map((machine) => machine.num_gpus))].sort((a, b) => a-b);
+  const wholeMachineReady = !wholeMachine || wholeMachineSizes.includes(Number(numGpus));
   const computePerHour = effectiveRate != null ? effectiveRate * Number(numGpus) : null;
   const selectedVolumes = availableVolumes.filter((v) => selectedVolumeIds.includes(v.volume_id));
   const volumePrices = selectedVolumes.map((volume) =>
@@ -258,14 +240,8 @@ export function LaunchInstanceModal({
       </div>
       <div className="flex justify-between gap-3 text-xs">
         <span className="text-text-muted">Compute ({numGpus} {Number(numGpus) === 1 ? "GPU" : "GPUs"})</span>
-        <span>{computeBasePerHour != null ? hourlyPrice(computeBasePerHour) : "Loading prices…"}</span>
+        <span>{computePerHour != null ? hourlyPrice(computePerHour) : "Loading prices…"}</span>
       </div>
-      <div className="flex justify-between gap-3 text-xs">
-        <span className="text-text-muted">{selectedTierPrice?.label ?? tier} service tier</span>
-        <span>{tierAdditionPerHour != null ? `+${hourlyPrice(tierAdditionPerHour)}` : "Loading prices…"}</span>
-      </div>
-      {exclusiveAddon && <div className="flex justify-between gap-3 text-xs"><span className="text-text-muted">Exclusive allocated GPUs</span><span>+{hourlyPrice(exclusivityPerHour)}</span></div>}
-      {bidMicros > 0 && bidReady && <div className="flex justify-between gap-3 text-xs"><span className="text-text-muted">Queue bid ({numGpus} {Number(numGpus) === 1 ? "GPU" : "GPUs"})</span><span>+{hourlyPrice(bidMicros * Number(numGpus) / 1_000_000)}</span></div>}
       {selectedVolumeIds.length > 0 && (
         <>
           <div className="flex justify-between gap-3 text-xs">
@@ -284,15 +260,15 @@ export function LaunchInstanceModal({
   );
 
   useEffect(() => {
-    if (!currentCatalog || tier !== "dedicated") return;
-    if (!wholeHostSizes.length) {
-      setTier("standard");
+    if (!currentRate || !wholeMachine) return;
+    if (!wholeMachineSizes.length) {
+      setWholeMachine(false);
       return;
     }
-    if (!wholeHostSizes.includes(Number(numGpus))) {
-      setNumGpus(String(wholeHostSizes[0]));
+    if (!wholeMachineSizes.includes(Number(numGpus))) {
+      setNumGpus(String(wholeMachineSizes[0]));
     }
-  }, [currentCatalog, tier, wholeHostSizes, numGpus]);
+  }, [currentRate, wholeMachine, wholeMachineSizes, numGpus]);
 
   // Fetch reference data
   useEffect(() => {
@@ -345,25 +321,25 @@ export function LaunchInstanceModal({
     launchRegion.length > 0 &&
     selectedVolumes.some((v) => v.region && v.region.toLowerCase() !== launchRegion);
 
-  // The on-demand catalog supplies every price used in the summary.
+  // The published rate supplies every compute price used in the summary.
   useEffect(() => {
     if (!open || !estimatedGpu) return;
     const controller = new AbortController();
-    setTierCatalog(null);
-    setTierPricingError(null);
-    fetchServiceTierCatalog(estimatedGpu, PRICING_MODE, resolvedVramGb)
-      .then((catalog) => {
+    setLaunchRate(null);
+    setRatePricingError(null);
+    fetchLaunchRate(estimatedGpu, PRICING_MODE, resolvedVramGb)
+      .then((rate) => {
         if (controller.signal.aborted) return;
-        setTierCatalog(catalog);
+        setLaunchRate(rate);
       })
       .catch(() => {
         if (controller.signal.aborted) return;
-        setTierPricingError("Unable to load service-tier prices. Retry before launching.");
+        setRatePricingError("We could not load this GPU's rate. Retry before launching.");
       });
     return () => controller.abort();
   }, [open, estimatedGpu, resolvedVramGb, quoteRefresh]);
 
-  function reloadTierPricing() {
+  function reloadRatePricing() {
     setQuoteRefresh((value) => value + 1);
   }
 
@@ -398,9 +374,7 @@ export function LaunchInstanceModal({
       setImage(null);
       setNumGpus("1");
       setVramGb("");
-      setTier("standard");
-      setGpuExclusive(false);
-      setQueueBid("0.00");
+      setWholeMachine(false);
       setSelectedVolumeIds(preSelectedVolumeIds ?? []);
       setLaunchError(null);
       setInstanceId("");
@@ -415,7 +389,7 @@ export function LaunchInstanceModal({
     }
     if (!instanceName.trim()) { toast.error("Enter an instance name"); return; }
     if (!resolvedImage) { toast.error("Select a Docker image"); return; }
-    if (!selectedTierPrice || !wholeHostReady || !addonReady || !volumePricingKnown || !bidReady) { toast.error("Refresh resource prices and check your queue bid and host configuration"); return; }
+    if (!currentRate || !wholeMachineReady || !volumePricingKnown) { toast.error("Refresh the prices and check the GPU count before launching"); return; }
     setSubmitting(true);
     try {
       const params: LaunchInstanceParams = {
@@ -423,12 +397,8 @@ export function LaunchInstanceModal({
         image: resolvedImage,
         vram_needed_gb: resolvedVramGb,
         num_gpus: Number(numGpus),
-        tier,
-        service_tier_price_id: selectedTierPrice.stripe_price_id,
-        gpu_exclusive_price_id: exclusiveAddon?.stripe_price_id,
-        queue_bid_units: bidUnits,
-        queue_bid_price_id: bidUnits > 0 ? bidUnit?.stripe_price_id : undefined,
-        exclusive_gpu: gpuExclusive && tier !== "dedicated",
+        price_id: currentRate.stripe_price_id,
+        whole_machine: wholeMachine || undefined,
         gpu_model: estimatedGpu,
         volume_ids: selectedVolumeIds.length > 0 ? selectedVolumeIds : undefined,
         encrypted_workspace: encryptedWorkspace || undefined,
@@ -446,7 +416,7 @@ export function LaunchInstanceModal({
       posthog.capture("gpu_instance_launched", {
         gpu_model: resolvedGpu || null,
         pricing_mode: PRICING_MODE,
-        tier: params.tier,
+        whole_machine: Boolean(params.whole_machine),
         num_gpus: params.num_gpus,
         has_volume: (params.volume_ids?.length ?? 0) > 0,
         from_marketplace: Boolean(listing?.host_id),
@@ -684,7 +654,7 @@ export function LaunchInstanceModal({
                         <Label htmlFor="launch-gpu-count" className="text-xs">GPUs</Label>
                         <NumberInput
                           id="launch-gpu-count"
-                          disabled={tier === "dedicated"}
+                          disabled={wholeMachine}
                           min={1}
                           max={8}
                           value={numGpus}
@@ -695,60 +665,31 @@ export function LaunchInstanceModal({
                   </div>
                 )}
 
-                <div className="space-y-2">
-                  <Label className="text-xs">Service Tier</Label>
-                  <div className="grid grid-cols-3 gap-2">
-                    {(["standard", "premium", "dedicated"] as const).map((value) => {
-                      const price = currentCatalog?.tiers.find((entry) => entry.tier === value);
-                      const count = value === "dedicated" ? wholeHostSizes[0] ?? Number(numGpus) : Number(numGpus);
-                      const dedicatedUnavailable = value === "dedicated" && !hasQualifiedWholeHost;
-                      return <button
-                        key={value} type="button" disabled={!price || dedicatedUnavailable}
-                        aria-pressed={tier === value}
-                        onClick={() => {
-                          setTier(value);
-                          if (value === "dedicated") {
-                            setGpuExclusive(false);
-                            if (wholeHostSizes.length) setNumGpus(String(wholeHostSizes[0]));
-                          }
+                {ratePricingError && <div className="flex items-center justify-between gap-2 text-xs text-accent-red"><span>{ratePricingError}</span><Button variant="outline" size="sm" onClick={reloadRatePricing}>Retry pricing</Button></div>}
+
+                {wholeMachineSizes.length > 0 && (
+                  <div className="space-y-1.5 rounded-lg border border-border p-3">
+                    <label className="flex items-start gap-3 text-xs">
+                      <input
+                        type="checkbox"
+                        checked={wholeMachine}
+                        onChange={(event) => {
+                          setWholeMachine(event.target.checked);
+                          if (event.target.checked) setNumGpus(String(wholeMachineSizes[0]));
                         }}
-                        className={cn("rounded-lg border p-3 text-left transition-colors disabled:opacity-50", tier === value ? "border-ice-blue/40 bg-ice-blue/5" : "border-border hover:border-text-muted")}
-                      >
-                        <p className="text-sm font-medium capitalize">{value}</p>
-                        <p className="mt-1 text-xs font-mono">{price ? `+${hourlyPrice(price.tier_addition_micros * count / 1_000_000)}` : "Loading prices…"}</p>
-                        <p className="mt-1 text-[11px] text-text-muted">{value === "standard" ? "Standard scheduling" : value === "premium" ? "Priority scheduling" : currentCatalog && !hasQualifiedWholeHost ? "No qualified physical hosts available" : "Entire physical host · highest priority"}</p>
-                      </button>;
-                    })}
+                      />
+                      <span>
+                        <span className="font-medium">Rent the whole machine</span>
+                        <span className="mt-1 block text-text-muted">Every GPU on one machine is yours, and no other customer&apos;s work runs on it. You pay the same rate for each GPU.</span>
+                      </span>
+                    </label>
+                    {wholeMachine && (
+                      <Select id="launch-whole-machine" aria-label="Machine size" value={numGpus} onChange={(event) => setNumGpus(event.target.value)}>
+                        {wholeMachineSizes.map((count) => <option key={count} value={count}>{count} {count === 1 ? "GPU" : "GPUs"}</option>)}
+                      </Select>
+                    )}
                   </div>
-                  {tierPricingError && <div className="flex items-center justify-between gap-2 text-xs text-accent-red"><span>{tierPricingError}</span><Button variant="outline" size="sm" onClick={reloadTierPricing}>Retry pricing</Button></div>}
-                </div>
-
-                {/* Queue bidding is off server-side (QUEUE_BIDS_ENABLED); the catalog then has no bid unit and the field is not shown. */}
-                {bidUnit && <div className="space-y-1.5 rounded-lg border border-border p-3">
-                  <Label htmlFor="launch-queue-bid" className="text-xs">Additional queue bid (/hr per GPU)</Label>
-                  <Input id="launch-queue-bid" type="number" min="0" step={bidUnit.unit_amount_micros / 1_000_000} value={queueBid} onChange={(event) => setQueueBid(event.target.value)} />
-                  <p className="text-[11px] text-text-muted">Optional. Moves your job ahead within its service tier. Added to the running compute rate; no charge while waiting.</p>
-                  <details className="text-[11px] text-text-muted"><summary className="cursor-pointer">How queue aging works</summary><p className="mt-1">Every 15 minutes adds free scheduling credit equal to 10% of your original bid. Your bid plus that credit can promote queue position by one tier. Promoted jobs join a FIFO section behind customers who purchased that tier. Your price and hardware isolation stay unchanged.</p></details>
-                  {promotionMinutes != null && <p className="text-[11px] text-text-secondary">{promotionMinutes === 0 ? `Qualifies for the back of the ${nextQueueTier?.label} queue.` : `Can join the back of the ${nextQueueTier?.label} queue after ${promotionMinutes} minutes waiting.`} Starting still depends on available capacity.</p>}
-                  {!bidReady && <p className="text-xs text-accent-red">Enter a nonnegative amount in {hourlyPrice(bidUnit.unit_amount_micros / 1_000_000)} increments.</p>}
-                </div>}
-
-                {tier === "dedicated" ? (
-                  <div className="space-y-1.5">
-                    <Label htmlFor="launch-whole-host" className="text-xs">Physical host size</Label>
-                    <Select id="launch-whole-host" value={numGpus} onChange={(event) => setNumGpus(event.target.value)} disabled={!wholeHostSizes.length}>
-                      {!wholeHostSizes.length && <option>No qualified physical hosts available</option>}
-                      {wholeHostSizes.map((count) => <option key={count} value={count}>Entire host · {count} {count === 1 ? "GPU" : "GPUs"}</option>)}
-                    </Select>
-                    <p className="text-[11px] text-text-muted">All GPUs on one physical host are reserved for you. The total includes every GPU; another customer&apos;s workload cannot share that host.</p>
-                  </div>
-                ) : (
-                  <label className="flex items-start gap-3 rounded-lg border border-border p-3 text-xs">
-                    <input type="checkbox" checked={gpuExclusive} disabled={!currentCatalog?.gpu_exclusive_addon} onChange={(event) => setGpuExclusive(event.target.checked)} />
-                    <span><span className="font-medium">Exclusive allocated GPUs</span><span className="ml-2 font-mono">{currentCatalog?.gpu_exclusive_addon ? `+${hourlyPrice(currentCatalog.gpu_exclusive_addon.rate_per_gpu_cad * Number(numGpus))}` : "Loading price…"}</span><span className="mt-1 block text-text-muted">Keep the allocated GPUs free of other GPU processes while allowing other GPUs on the host to serve other customers.</span></span>
-                  </label>
                 )}
-
 
                 {/* Attached Volumes */}
                 <div className="space-y-2">
@@ -889,7 +830,7 @@ export function LaunchInstanceModal({
                 <Button
                   className="w-full"
                   onClick={() => setStep("confirm")}
-                  disabled={launchBlocked || !instanceName.trim() || !resolvedImage || gpuLoading || !selectedTierPrice || !wholeHostReady || !addonReady || !volumePricingKnown || !bidReady}
+                  disabled={launchBlocked || !instanceName.trim() || !resolvedImage || gpuLoading || !currentRate || !wholeMachineReady || !volumePricingKnown}
                 >
                   {gpuLoading ? <>Loading GPU inventory…</> : "Continue"}
                 </Button>
@@ -930,8 +871,9 @@ export function LaunchInstanceModal({
                     <div className="flex justify-between"><span className="text-text-muted">Instance</span><span>{instanceName}</span></div>
                     <div className="flex justify-between"><span className="text-text-muted">Image</span><span className="text-right" title={resolvedImage}>{resolvedImage}</span></div>
                     <div className="flex justify-between"><span className="text-text-muted">Pricing</span><span>On-Demand</span></div>
-                    <div className="flex justify-between"><span className="text-text-muted">Service tier</span><span>{selectedTierPrice?.label}</span></div>
-                    <div className="flex justify-between"><span className="text-text-muted">Queue priority</span><span>{priorityLabel}</span></div>
+                    {wholeMachine && (
+                      <div className="flex justify-between"><span className="text-text-muted">Machine</span><span>Whole machine</span></div>
+                    )}
                     {selectedVolumeIds.length > 0 && (
                       <div className="flex justify-between">
                         <span className="text-text-muted">Volumes</span>
@@ -947,7 +889,7 @@ export function LaunchInstanceModal({
                       </div>
                     )}
                     <div className="flex justify-between font-medium text-sm pt-1 border-t border-accent-gold/20">
-                      <span>Rate</span>
+                      <span>Rate per GPU</span>
                       <span>{effectiveRate != null ? `${isEstimatedRate ? "~" : ""}$${effectiveRate.toFixed(2)}/hr${isEstimatedRate ? " est." : ""}` : "-"}</span>
                     </div>
                   </div>

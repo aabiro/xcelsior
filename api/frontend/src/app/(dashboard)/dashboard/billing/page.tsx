@@ -19,7 +19,7 @@ import { UsageStatementDialog } from "@/components/billing/usage-statement-dialo
 import { ScaResumePanel } from "@/components/billing/sca-resume-panel";
 import {
   CreditCard, DollarSign, RefreshCw, Download, Plus, FileText,
-  ArrowUpRight, ArrowDownRight, HardDrive, Leaf, Clock, Zap, Receipt, Loader2,
+  ArrowUpRight, ArrowDownRight, HardDrive, Clock, Zap, Receipt, Loader2,
   Bitcoin, Activity, Gift, Sparkles, CheckCircle2, RotateCcw, Trash2,
   Cloud, Wallet as WalletIcon, ChevronLeft, ChevronRight,
 } from "lucide-react";
@@ -29,7 +29,7 @@ import { useLocale } from "@/lib/locale";
 import { getBillingCustomerId, getTeamContext } from "@/lib/team-context";
 import { TeamContextBanner } from "@/components/team/team-context-banner";
 import * as api from "@/lib/api";
-import type { Wallet, WalletTransaction, Invoice, ReservedCommitment, SavedPaymentMethod } from "@/lib/api";
+import type { Wallet, WalletTransaction, Invoice, SavedPaymentMethod } from "@/lib/api";
 import { toast } from "sonner";
 import { AnimatePresence, animate, motion, type AnimationPlaybackControls } from "framer-motion";
 import {
@@ -42,12 +42,6 @@ const FREE_CREDIT_TRANSFER_DURATION_S = 2.2;
 const FREE_CREDIT_TRANSFER_DURATION_MS = FREE_CREDIT_TRANSFER_DURATION_S * 1000;
 const FREE_CREDIT_SUCCESS_HOLD_MS = 1400;
 
-// Reserved-commitment pricing is intentionally hidden from the UI for now. The
-// backend endpoints (/api/pricing/reserved-plans, /api/pricing/reserve) remain
-// live, so the feature can be re-enabled by flipping this flag back to true.
-// See roadmap UI-5.2. When false, the page skips the reserved-plan fetches and
-// hides the "Reserved Plans" + "Active Commitments" sections entirely.
-const RESERVED_PLANS_ENABLED = false;
 const STATEMENTS_PAGE_SIZE = 3;
 
 // Refunds are credited to the wallet ledger as `tx_type = 'refund'` with a
@@ -109,15 +103,6 @@ export default function BillingPage() {
     job_count: number; total_gpu_hours: number; total_cost_cad: number;
     hosts_used: number;
   } | null>("billing.usage", null);
-  const [reservedTiers, setReservedTiers] = useRemembered<Record<string, {
-    commitment: string; discount_pct: number; description: string;
-    min_hours_per_day: number; sample_hourly_rates_cad: Record<string, number>;
-  }> | null>("billing.reservedTiers", null);
-  const [reservations, setReservations] = useRemembered<ReservedCommitment[]>("billing.reservations", []);
-  const [reservationSummary, setReservationSummary] = useRemembered<{
-    active_count: number; total_count: number;
-    realized_savings_cad: number; projected_monthly_savings_cad: number;
-  } | null>("billing.reservationSummary", null);
   const [paymentMethods, setPaymentMethods] = useRemembered<SavedPaymentMethod[]>("billing.paymentMethods", []);
   const [walletPaymentMethods, setWalletPaymentMethods] = useRemembered<api.SavedWalletPaymentMethod[]>("billing.walletPaymentMethods", []);
   const [cardsLoading, setCardsLoading] = useRemembered("billing.cardsLoading", true);
@@ -188,7 +173,6 @@ export default function BillingPage() {
   const [paymentRailsLoading, setPaymentRailsLoading] = useRemembered("billing.paymentRailsLoading", true);
 
   const [csvLoading, setCsvLoading] = useState(false);
-  const [subscribing, setSubscribing] = useState<string | null>(null);
   const [freeCreditsAvailable, setFreeCreditsAvailable] = useRemembered("billing.freeCreditsAvailable", false);
   const [claimingCredits, setClaimingCredits] = useState(false);
   const [freeCreditAnimationState, setFreeCreditAnimationState] = useState<FreeCreditAnimationState>("idle");
@@ -208,15 +192,11 @@ export default function BillingPage() {
     if (!customerId) return;
     if (opts?.showSkeleton) setLoading(true);
     try {
-      const [walletRes, histRes, invoiceRes, usageRes, plansRes, reservationsRes] = await Promise.allSettled([
+      const [walletRes, histRes, invoiceRes, usageRes] = await Promise.allSettled([
         api.fetchWallet(customerId),
         api.fetchWalletHistory(customerId),
         api.fetchInvoices(customerId),
         api.fetchUsageSummary(customerId),
-        RESERVED_PLANS_ENABLED ? api.fetchReservedPlans() : Promise.resolve({}),
-        RESERVED_PLANS_ENABLED
-          ? api.fetchReservations(customerId)
-          : Promise.resolve({ reservations: [] as ReservedCommitment[], summary: null }),
       ]);
       if (walletRes.status === "fulfilled") setWallet(walletRes.value.wallet);
       if (histRes.status === "fulfilled") setTransactions(histRes.value.transactions || []);
@@ -228,21 +208,13 @@ export default function BillingPage() {
         const u = usageRes.value;
         setUsage({ job_count: u.job_count, total_gpu_hours: u.total_gpu_hours, total_cost_cad: u.total_cost_cad, hosts_used: u.hosts_used });
       }
-      if (plansRes.status === "fulfilled" && (plansRes.value as Record<string, unknown>).reserved_tiers) {
-        setReservedTiers((plansRes.value as Record<string, unknown>).reserved_tiers as typeof reservedTiers);
-      }
-      if (reservationsRes.status === "fulfilled") {
-        setReservations(reservationsRes.value.reservations || []);
-        setReservationSummary(reservationsRes.value.summary || null);
-      }
     } catch {
       toast.error("Failed to load billing data");
     } finally {
       setLoading(false);
     }
   }, [
-    customerId, setWallet, setTransactions, setInvoices, setUsage, setReservedTiers, setReservations,
-    setReservationSummary, setLoading,
+    customerId, setWallet, setTransactions, setInvoices, setUsage, setLoading,
   ]);
 
   const clearFreeCreditTimers = useCallback(() => {
@@ -579,30 +551,6 @@ export default function BillingPage() {
     }
   };
 
-  // Reserved plan subscription
-  const handleSubscribe = async (commitmentType: string, gpuModel: string) => {
-    if (!customerId) return;
-    setSubscribing(commitmentType);
-    try {
-      await api.createReservation({
-        customer_id: customerId,
-        gpu_model: gpuModel,
-        commitment_type: commitmentType as "1_month" | "3_month" | "1_year",
-      });
-      toast.success(`Reserved ${commitmentType.replace("_", " ")} plan activated`);
-      load();
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Subscription failed");
-    } finally {
-      setSubscribing(null);
-    }
-  };
-
-  const tierMeta: Record<string, { label: string; accent: string; icon: typeof Clock }> = {
-    "1_month": { label: "1 Month", accent: "text-ice", icon: Clock },
-    "3_month": { label: "3 Months", accent: "text-accent-gold", icon: Zap },
-    "1_year":  { label: "1 Year", accent: "text-emerald", icon: Leaf },
-  };
 
   const currentWalletBalance = displayWalletBalance;
   const freeCreditFlowActive = claimingCredits || freeCreditAnimationState !== "idle";
@@ -1321,134 +1269,6 @@ export default function BillingPage() {
                 )}
               </CardContent>
             </Card>
-          )}
-
-          {/* Reserved Plans */}
-          {RESERVED_PLANS_ENABLED && reservedTiers && (
-            <div>
-              <h2 className="text-lg font-semibold mb-3">{t("dash.billing.reserved_plans")}</h2>
-              <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-                {Object.entries(reservedTiers).map(([key, tier]) => {
-                  const meta = tierMeta[key] || { label: key, accent: "text-text-primary", icon: Clock };
-                  const Icon = meta.icon;
-                  const sample = Object.entries(tier.sample_hourly_rates_cad || {})[0];
-                  return (
-                    <Card key={key} className="relative overflow-hidden">
-                      <CardHeader className="pb-2">
-                        <div className="flex items-center gap-2">
-                          <Icon className={`h-4 w-4 ${meta.accent}`} />
-                          <CardTitle className="text-base">{meta.label}</CardTitle>
-                        </div>
-                        <CardDescription>{tier.description}</CardDescription>
-                      </CardHeader>
-                      <CardContent className="space-y-3">
-                        <div className="flex items-baseline gap-1">
-                          <span className={`text-3xl font-bold font-mono ${meta.accent}`}>
-                            {tier.discount_pct}%
-                          </span>
-                          <span className="text-sm text-text-muted">discount</span>
-                        </div>
-                        {sample && (
-                          <p className="text-xs text-text-secondary">
-                            e.g. {sample[0]}: <span className="font-mono">${sample[1].toFixed(2)}/hr</span>
-                          </p>
-                        )}
-                        {tier.min_hours_per_day > 0 && (
-                          <p className="text-xs text-text-muted">
-                            Min {tier.min_hours_per_day}h/day commitment
-                          </p>
-                        )}
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          className="w-full"
-                          // A plan is for the GPU the backend quoted; with no quote there is
-                          // nothing to reserve (it used to reserve an RTX 4090 nobody picked).
-                          disabled={subscribing === key || !sample}
-                          onClick={() => { if (sample) void handleSubscribe(key, sample[0]); }}
-                        >
-                          {subscribing === key ? (
-                            <><Loader2 className="h-3.5 w-3.5 animate-spin" /> Subscribing…</>
-                          ) : (
-                            t("dash.billing.subscribe")
-                          )}
-                        </Button>
-                      </CardContent>
-                    </Card>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
-          {/* Active Commitments + savings */}
-          {RESERVED_PLANS_ENABLED && reservations.length > 0 && (
-            <div>
-              <div className="flex items-center justify-between mb-3">
-                <h2 className="text-lg font-semibold">Active Commitments</h2>
-                {reservationSummary && reservationSummary.realized_savings_cad > 0 && (
-                  <div className="flex items-center gap-1.5 text-sm text-emerald">
-                    <Sparkles className="h-4 w-4" />
-                    <span className="font-medium">
-                      You&apos;ve saved {formatCad(reservationSummary.realized_savings_cad)} with reserved pricing
-                    </span>
-                  </div>
-                )}
-              </div>
-              {reservationSummary && reservationSummary.projected_monthly_savings_cad > 0 && (
-                <p className="text-xs text-text-muted mb-3">
-                  Projected savings of {formatCad(reservationSummary.projected_monthly_savings_cad)}/month
-                  at your committed minimum usage across {reservationSummary.active_count} active{" "}
-                  {reservationSummary.active_count === 1 ? "commitment" : "commitments"}.
-                </p>
-              )}
-              <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-                {reservations.map((r) => (
-                  <Card key={r.commitment_id} className="overflow-hidden">
-                    <CardContent className="space-y-2 pt-4">
-                      <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-2">
-                          <span className="font-medium">{r.gpu_model}</span>
-                          <Badge variant="info" className="text-[10px]">
-                            {tierMeta[r.commitment_type]?.label || r.commitment_type.replace("_", " ")}
-                          </Badge>
-                        </div>
-                        <Badge
-                          variant={r.is_active ? "active" : "default"}
-                          className={`text-[10px] ${r.is_active ? "" : "text-text-muted"}`}
-                        >
-                          {r.is_active ? "Active" : r.status}
-                        </Badge>
-                      </div>
-                      <div className="flex items-baseline gap-2">
-                        <span className="text-lg font-bold font-mono text-emerald">
-                          {formatCad(r.discounted_rate_cad)}/hr
-                        </span>
-                        <span className="text-xs text-text-muted line-through font-mono">
-                          {formatCad(r.base_rate_cad)}/hr
-                        </span>
-                        <span className="text-xs font-medium text-emerald">−{r.discount_pct}%</span>
-                        {r.quantity > 1 && (
-                          <span className="text-xs text-text-muted">×{r.quantity} slots</span>
-                        )}
-                      </div>
-                      <div className="flex items-center gap-1.5 text-xs text-text-muted">
-                        <Clock className="h-3 w-3" />
-                        {new Date(r.start_at * 1000).toLocaleDateString("en-CA", { month: "short", day: "numeric", year: "numeric" })}
-                        {", "}
-                        {new Date(r.end_at * 1000).toLocaleDateString("en-CA", { month: "short", day: "numeric", year: "numeric" })}
-                      </div>
-                      <div className="flex items-center justify-between text-xs pt-1 border-t border-border/40">
-                        <span className="text-text-muted">{r.realized_hours.toFixed(1)} GPU-hrs used</span>
-                        <span className="font-medium text-emerald">
-                          {formatCad(r.realized_savings_cad)} saved
-                        </span>
-                      </div>
-                    </CardContent>
-                  </Card>
-                ))}
-              </div>
-            </div>
           )}
 
           {/* Invoices */}
