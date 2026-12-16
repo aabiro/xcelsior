@@ -780,6 +780,12 @@
    "params": false
   },
   {
+   "path": "/api/pricing/launch-rate",
+   "kind": "public",
+   "module": "billing",
+   "params": false
+  },
+  {
    "path": "/api/pricing/models",
    "kind": "public",
    "module": "billing",
@@ -798,19 +804,7 @@
    "params": false
   },
   {
-   "path": "/api/pricing/reservations",
-   "kind": "user",
-   "module": "billing",
-   "params": false
-  },
-  {
    "path": "/api/pricing/reserved-plans",
-   "kind": "public",
-   "module": "billing",
-   "params": false
-  },
-  {
-   "path": "/api/pricing/service-tiers",
    "kind": "public",
    "module": "billing",
    "params": false
@@ -1811,12 +1805,6 @@
    "path": "/startupz",
    "kind": "public",
    "module": "health",
-   "params": false
-  },
-  {
-   "path": "/tiers",
-   "kind": "public",
-   "module": "instances",
    "params": false
   },
   {

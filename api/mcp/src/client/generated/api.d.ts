@@ -2550,19 +2550,13 @@ export interface components {
              * @default 0
              */
             priority: number;
-            /** Tier */
-            tier?: string | null;
-            /** Service Tier Price Id */
-            service_tier_price_id?: string | null;
-            /** Gpu Exclusive Price Id */
-            gpu_exclusive_price_id?: string | null;
+            /** Price Id */
+            price_id?: string | null;
             /**
-             * Queue Bid Units
-             * @default 0
+             * Whole Machine
+             * @default false
              */
-            queue_bid_units: number;
-            /** Queue Bid Price Id */
-            queue_bid_price_id?: string | null;
+            whole_machine: boolean;
             /**
              * Num Gpus
              * @default 1
@@ -2608,11 +2602,6 @@ export interface components {
              * @default false
              */
             encrypted_workspace: boolean;
-            /**
-             * Exclusive Gpu
-             * @default false
-             */
-            exclusive_gpu: boolean;
             /** Init Script */
             init_script?: string | null;
             /** Git Repo */
@@ -3644,46 +3633,6 @@ export interface components {
         ResendVerificationRequest: {
             /** Email */
             email: string;
-        };
-        /** ReservationCreate */
-        ReservationCreate: {
-            /** Gpu Model */
-            gpu_model: string;
-            /**
-             * Gpu Count
-             * @default 1
-             */
-            gpu_count: number;
-            /**
-             * Period Months
-             * @default 1
-             */
-            period_months: number;
-        };
-        /** ReservedCommitmentRequest */
-        ReservedCommitmentRequest: {
-            /** Customer Id */
-            customer_id: string;
-            /**
-             * Gpu Model
-             * @default RTX 4090
-             */
-            gpu_model: string;
-            /**
-             * Commitment Type
-             * @default 1_month
-             */
-            commitment_type: string;
-            /**
-             * Quantity
-             * @default 1
-             */
-            quantity: number;
-            /**
-             * Province
-             * @deprecated
-             */
-            province?: string | null;
         };
         /** ReviewBody */
         ReviewBody: {

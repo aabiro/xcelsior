@@ -54,7 +54,6 @@ export function configJson(agentId: string, tokenPlaceholder = "YOUR_OAUTH_TOKEN
               "list_available_gpus",
               "get_pricing_reference",
               "search_marketplace",
-              "list_tiers",
             ],
           },
         },

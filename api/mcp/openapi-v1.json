@@ -5481,18 +5481,7 @@
             "title": "Priority",
             "default": 0
           },
-          "tier": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Tier"
-          },
-          "service_tier_price_id": {
+          "price_id": {
             "anyOf": [
               {
                 "type": "string",
@@ -5502,38 +5491,12 @@
                 "type": "null"
               }
             ],
-            "title": "Service Tier Price Id"
+            "title": "Price Id"
           },
-          "gpu_exclusive_price_id": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 128
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Gpu Exclusive Price Id"
-          },
-          "queue_bid_units": {
-            "type": "integer",
-            "maximum": 1000000.0,
-            "minimum": 0.0,
-            "title": "Queue Bid Units",
-            "default": 0
-          },
-          "queue_bid_price_id": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 128
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Queue Bid Price Id"
+          "whole_machine": {
+            "type": "boolean",
+            "title": "Whole Machine",
+            "default": false
           },
           "num_gpus": {
             "type": "integer",
@@ -5680,11 +5643,6 @@
           "encrypted_workspace": {
             "type": "boolean",
             "title": "Encrypted Workspace",
-            "default": false
-          },
-          "exclusive_gpu": {
-            "type": "boolean",
-            "title": "Exclusive Gpu",
             "default": false
           },
           "init_script": {
@@ -8170,75 +8128,6 @@
           "email"
         ],
         "title": "ResendVerificationRequest"
-      },
-      "ReservationCreate": {
-        "properties": {
-          "gpu_model": {
-            "type": "string",
-            "title": "Gpu Model"
-          },
-          "gpu_count": {
-            "type": "integer",
-            "title": "Gpu Count",
-            "default": 1
-          },
-          "period_months": {
-            "type": "integer",
-            "title": "Period Months",
-            "default": 1
-          }
-        },
-        "type": "object",
-        "required": [
-          "gpu_model"
-        ],
-        "title": "ReservationCreate"
-      },
-      "ReservedCommitmentRequest": {
-        "properties": {
-          "customer_id": {
-            "type": "string",
-            "maxLength": 128,
-            "minLength": 1,
-            "title": "Customer Id"
-          },
-          "gpu_model": {
-            "type": "string",
-            "maxLength": 64,
-            "title": "Gpu Model",
-            "default": "RTX 4090"
-          },
-          "commitment_type": {
-            "type": "string",
-            "pattern": "^(1_month|3_month|1_year)$",
-            "title": "Commitment Type",
-            "default": "1_month"
-          },
-          "quantity": {
-            "type": "integer",
-            "maximum": 1000.0,
-            "minimum": 1.0,
-            "title": "Quantity",
-            "default": 1
-          },
-          "province": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Province",
-            "deprecated": true
-          }
-        },
-        "type": "object",
-        "required": [
-          "customer_id"
-        ],
-        "title": "ReservedCommitmentRequest"
       },
       "ReviewBody": {
         "properties": {

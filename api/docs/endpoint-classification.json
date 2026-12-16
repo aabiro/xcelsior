@@ -131,10 +131,6 @@
     "class": "redundant",
     "notes": "a compatibility shim: the handler is `api_inference_compat_*`, tagged 'Serverless (compat)', and its whole body delegates to the corresponding api_serverless_* function. Folded into the serverless surface the MCP already calls, and the code declares it rather than leaving it to be inferred"
   },
-  "DELETE /api/v2/marketplace/reservations/{reservation_id}": {
-    "class": "gap",
-    "notes": "Cancelling a commitment early has no tool, the same asymmetry as the DELETEs above: reachable to enter, unreachable to exit."
-  },
   "DELETE /api/v2/privacy/consent/{purpose}": {
     "class": "internal",
     "notes": "consent and erasure records under privacy law. Two generations of the API sit side by side; both are the account holder's own compliance surface and no phase asks an agent to consent or erase on someone's behalf"
@@ -693,23 +689,15 @@
   },
   "GET /api/pricing/rates": {
     "class": "gap",
-    "notes": "Returns the *breakdown* of an hourly rate — base, priority multiplier, premium, multi-GPU discount, tax. estimate_job_cost returns a total from /api/pricing/estimate; nothing lets an agent explain why a price is what it is."
+    "notes": "Returns the breakdown of an hourly rate: the GPU's published rate, the GPU count, the total and the tax. estimate_job_cost returns a total from /api/pricing/estimate; nothing lets an agent explain why a price is what it is."
   },
   "GET /api/pricing/reference": {
     "class": "covered",
     "notes": "MCP server calls this path"
   },
-  "GET /api/pricing/reservations": {
-    "class": "gap",
-    "notes": "Lists the caller's own commitments — the read half of POST /api/pricing/reserve, and unreachable for the same reason."
-  },
   "GET /api/pricing/reserved-plans": {
-    "class": "gap",
-    "notes": "The reserved-tier catalogue and its discounts. Nothing on the surface can tell a user a commitment would be cheaper than what they are doing."
-  },
-  "GET /api/pricing/service-tiers": {
-    "class": "covered",
-    "notes": "list_tiers(gpu_model, pricing_mode) returns exact Stripe Prices, the optional GPU exclusivity add-on, policy and qualified whole-host GPU counts. create_instance carries the selected tier and both Price IDs into a bound launch plan."
+    "class": "redundant",
+    "notes": "Reserved rentals are not on sale: the route says so and lists no terms, so a tool would have nothing to show."
   },
   "GET /api/pricing/spot-enabled": {
     "class": "gap",
@@ -1374,10 +1362,6 @@
   "GET /startupz": {
     "class": "internal",
     "notes": "Startup probe."
-  },
-  "GET /tiers": {
-    "class": "covered",
-    "notes": "MCP server calls this path"
   },
   "GET /user-images": {
     "class": "covered",
@@ -2096,8 +2080,8 @@
     "notes": "MCP server calls this path"
   },
   "POST /api/pricing/reserve": {
-    "class": "gap",
-    "notes": "Creates a reserved pricing commitment. Money-moving with a term and no tool. Note for whoever builds it: POST /api/v2/marketplace/reservations also creates a reservation — which of the two is canonical is a product decision, and a tool must not be written against both."
+    "class": "redundant",
+    "notes": "Refuses with 409: Reserved rentals are not on sale. A tool would have nothing to buy."
   },
   "POST /api/privacy/config": {
     "class": "internal",
@@ -2386,10 +2370,6 @@
   "POST /api/v2/marketplace/release/{allocation_id}": {
     "class": "internal",
     "notes": "The release half of the allocation primitive above, same scope, same reason: it is the scheduler's bookkeeping, not a user action."
-  },
-  "POST /api/v2/marketplace/reservations": {
-    "class": "gap",
-    "notes": "Creates a reserved-capacity commitment — a spending decision with a term. No tool makes one, so the cheaper-than-on-demand path is browser-only."
   },
   "POST /api/v2/marketplace/search": {
     "class": "covered",
@@ -2802,5 +2782,9 @@
   "PUT /host": {
     "class": "gap",
     "notes": "Provider axis. Registering or updating a rig is how supply reaches the marketplace, and docs/mcp-provider-axis-plan.md records that the provider class has zero tools today."
+  },
+  "GET /api/pricing/launch-rate": {
+    "class": "gap",
+    "notes": "The launch form reads the GPU's published rate and its Stripe Price here, with the machines it can be rented as a whole, and pins the launch to that Price. No tool reads it, so create_instance's price_id has no source an agent can call and an agent's launch is quoted at the current rate."
   }
 }

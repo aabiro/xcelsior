@@ -3323,26 +3323,6 @@
         }
       }
     },
-    "/tiers": {
-      "get": {
-        "tags": [
-          "Instances"
-        ],
-        "summary": "List Tiers",
-        "description": "List all priority tiers with their multipliers.",
-        "operationId": "api_list_tiers_tiers_get",
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            }
-          }
-        }
-      }
-    },
     "/marketplace/search": {
       "get": {
         "tags": [
@@ -3689,87 +3669,6 @@
             "content": {
               "application/json": {
                 "schema": {}
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v2/marketplace/reservations": {
-      "post": {
-        "tags": [
-          "Marketplace v2"
-        ],
-        "summary": "Create Reservation",
-        "description": "Create a reserved instance commitment.",
-        "operationId": "api_marketplace_create_reservation_api_v2_marketplace_reservations_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ReservationCreate"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v2/marketplace/reservations/{reservation_id}": {
-      "delete": {
-        "tags": [
-          "Marketplace v2"
-        ],
-        "summary": "Cancel Reservation",
-        "description": "Cancel a reserved instance commitment early.\n\nComputes early termination fee: remaining_months * monthly_rate * 50%.",
-        "operationId": "api_marketplace_cancel_reservation_api_v2_marketplace_reservations__reservation_id__delete",
-        "parameters": [
-          {
-            "name": "reservation_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Reservation Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
               }
             }
           }
@@ -4639,18 +4538,7 @@
             "title": "Priority",
             "default": 0
           },
-          "tier": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Tier"
-          },
-          "service_tier_price_id": {
+          "price_id": {
             "anyOf": [
               {
                 "type": "string",
@@ -4660,38 +4548,12 @@
                 "type": "null"
               }
             ],
-            "title": "Service Tier Price Id"
+            "title": "Price Id"
           },
-          "gpu_exclusive_price_id": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 128
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Gpu Exclusive Price Id"
-          },
-          "queue_bid_units": {
-            "type": "integer",
-            "maximum": 1000000.0,
-            "minimum": 0.0,
-            "title": "Queue Bid Units",
-            "default": 0
-          },
-          "queue_bid_price_id": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 128
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Queue Bid Price Id"
+          "whole_machine": {
+            "type": "boolean",
+            "title": "Whole Machine",
+            "default": false
           },
           "num_gpus": {
             "type": "integer",
@@ -4838,11 +4700,6 @@
           "encrypted_workspace": {
             "type": "boolean",
             "title": "Encrypted Workspace",
-            "default": false
-          },
-          "exclusive_gpu": {
-            "type": "boolean",
-            "title": "Exclusive Gpu",
             "default": false
           },
           "init_script": {
@@ -5281,29 +5138,6 @@
           "password"
         ],
         "title": "RegisterRequest"
-      },
-      "ReservationCreate": {
-        "properties": {
-          "gpu_model": {
-            "type": "string",
-            "title": "Gpu Model"
-          },
-          "gpu_count": {
-            "type": "integer",
-            "title": "Gpu Count",
-            "default": 1
-          },
-          "period_months": {
-            "type": "integer",
-            "title": "Period Months",
-            "default": 1
-          }
-        },
-        "type": "object",
-        "required": [
-          "gpu_model"
-        ],
-        "title": "ReservationCreate"
       },
       "RunJobRequest": {
         "properties": {
