@@ -530,7 +530,7 @@ class TestMarketplace:
 
     def test_a_listing_carries_no_platform_cut_of_its_own(self):
         listing = scheduler.list_rig("h1", "RTX 4090", 24, 0.30, owner="alice")
-        assert not {"platform_cut", "platform_cut_source"} & set(listing)
+        assert not [key for key in listing if key.startswith("platform_cut")]
 
     def test_unlist_rig(self):
         scheduler.list_rig("h1", "RTX 4090", 24, 0.30)
