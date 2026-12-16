@@ -10,14 +10,14 @@
 const STOP_REASONS: Record<string, string> = {
   spend_cap: "it reached its spending limit and stopped itself, as approved",
   low_balance: "the wallet ran too low to keep paying for it",
+  billing_suspended: "billing on the account was suspended",
   user: "it was stopped on request, from the dashboard or by an agent",
-  preempted: "the host took it back (it was an interruptible spot instance)",
-  refusal: "the host refused to run it",
+  refusal: "the host machine refused to start it",
   idle: "it sat idle past its idle limit",
-  host_lost: "its host went offline",
+  host_lost: "its host machine failed or went offline",
 };
 
-const ENDED = new Set(["stopped", "completed", "failed", "cancelled", "terminated", "preempted"]);
+const ENDED = new Set(["stopped", "completed", "failed", "cancelled", "terminated"]);
 
 function utcClock(seconds: unknown): string | null {
   if (typeof seconds !== "number" || !Number.isFinite(seconds) || seconds <= 0) return null;

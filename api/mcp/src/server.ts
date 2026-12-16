@@ -36,9 +36,9 @@ export function createMcpServer(
       prompts: {},
     },
     instructions: [
-      "You are connected to Xcelsior — a GPU compute marketplace with transparent pricing and infrastructure for teams worldwide. Every GPU model has one published on-demand rate, the same on any host.",
-      "Two ways to run work: rent an on-demand GPU instance billed by the second, or call a serverless inference endpoint, whose running workers bill GPU time by the second (preset chat, embedding and rerank endpoints bill the higher of that and their per-token price).",
-      "The rate is locked for the run when it starts, and nothing running can be preempted: no host and no other customer can take the GPU away.",
+      "You are connected to Xcelsior — a GPU compute marketplace with transparent pricing and infrastructure for teams worldwide. Xcelsior sets one published rate per GPU model, the same on any host.",
+      "Two ways to run work: rent an on-demand GPU instance billed by the second at that rate, or call a serverless inference endpoint, whose running workers bill GPU time by the second (preset chat, embedding and rerank endpoints bill the higher of that and their per-token price).",
+      "The rate is locked for the run when it starts. Once a run starts, no host and no other customer can take its GPU away; it ends when the user stops it, when it reaches its max_minutes or max_spend_cad limit, when the wallet balance runs out, or if its host machine fails.",
       "Always discover before launching: list_available_gpus and search_marketplace return live rates and availability.",
       "Prefer serverless for bursty inference. Endpoints can scale to zero workers, and model-cache storage is billed separately while the volume exists.",
       "Rates are quoted and settled in CAD; call get_pricing_reference for the live table rather than assuming a price.",

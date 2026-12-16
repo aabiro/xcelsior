@@ -7,7 +7,7 @@ const NAMES = Object.keys(TOOL_CONTRACTS).sort();
 /** Words that state what a call costs or changes. */
 const IMPACT = /\b(bill|bills|billing|cost|costs|spend|spends|charge|charged|free|per million tokens|hourly)\b/i;
 /** Words that warn a call cannot simply be undone. */
-const IRREVERSIBILITY = /\b(irreversible|cannot be (recovered|resumed)|is lost|destroyed|preempt)/i;
+const IRREVERSIBILITY = /\b(irreversible|cannot be (recovered|resumed)|is lost|destroyed)/i;
 
 describe("tool descriptions", () => {
   it("covers every tool and nothing else", () => {
@@ -41,7 +41,7 @@ describe("tool descriptions", () => {
     for (const name of NAMES) {
       if (TOOL_CONTRACTS[name].annotations.readOnlyHint) continue;
       expect(TOOL_DESCRIPTIONS[name], `${name} mutates but reads like a query`).toMatch(
-        /\b(spend|spends|launch|launching|create|creates|cancel|cancelling|terminate|destroy|destroyed|retry|retrying|reissue|reissues|preempt|remove|removal|stop|stops|corrects|resume|resumes|enqueue)\b/i,
+        /\b(spend|spends|launch|launching|create|creates|cancel|cancelling|terminate|destroy|destroyed|retry|retrying|reissue|reissues|remove|removal|stop|stops|corrects|resume|resumes|enqueue)\b/i,
       );
     }
   });

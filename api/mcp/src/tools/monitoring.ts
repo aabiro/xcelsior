@@ -9,7 +9,7 @@ import { instanceStateSentence } from "../lib/instance-state.js";
 import { scopeDenial } from "../auth/denial.js";
 import type { AuthUser } from "../auth/bearer.js";
 
-const TERMINAL_PHASES = ["completed", "failed", "cancelled", "terminated", "preempted"];
+const TERMINAL_PHASES = ["completed", "failed", "cancelled", "terminated"];
 
 function scopeDenied(tool: string, user: AuthUser | undefined) {
   const denial = scopeDenial(tool, user);
@@ -135,7 +135,7 @@ export function registerMonitoringTools(
               : phase;
         // An instance that ended says why, so the agent tells the user before
         // they try a closed SSH port.
-        const ended = /^(stopped|completed|failed|cancelled|terminated|preempted)$/.test(lastStatus);
+        const ended = /^(stopped|completed|failed|cancelled|terminated)$/.test(lastStatus);
         const state = ended ? instanceStateSentence({ job_id, ...lastInstance }) : null;
         return structuredResult({
           ok: true,

@@ -22,10 +22,21 @@ describe("instanceStateSentence", () => {
 
   it.each([
     ["low_balance", /the wallet ran too low/],
-    ["preempted", /spot instance/],
+    ["billing_suspended", /billing on the account was suspended/],
+    ["user", /stopped on request/],
+    ["refusal", /the host machine refused to start it/],
+    ["idle", /idle past its idle limit/],
+    ["host_lost", /its host machine failed or went offline/],
     ["some_new_reason", /because of some new reason/],
   ])("explains %s", (reason, sentence) => {
     expect(instanceStateSentence({ job_id: "j", status: "stopped", stop_reason: reason })).toMatch(sentence);
+  });
+
+  it("never says a host or another customer took a run's GPU back: nobody can", () => {
+    for (const reason of ["spend_cap", "low_balance", "billing_suspended", "user", "refusal", "idle", "host_lost"]) {
+      const s = instanceStateSentence({ job_id: "j", status: "stopped", stop_reason: reason });
+      expect(s).not.toMatch(/took it back|taken back|reclaimed|preempt|interruptible|spot/i);
+    }
   });
 
   it("falls back to the error, and otherwise says where to look", () => {

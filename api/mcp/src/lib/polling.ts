@@ -1,6 +1,6 @@
 import type { XcelsiorApiClient } from "../client/api.js";
 
-const TERMINAL = new Set(["completed", "failed", "cancelled", "terminated", "preempted"]);
+const TERMINAL = new Set(["completed", "failed", "cancelled", "terminated"]);
 
 export interface WaitForInstanceOptions {
   timeoutMs?: number;
