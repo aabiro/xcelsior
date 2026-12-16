@@ -597,8 +597,6 @@ const en_dashboard: Record<string, string> = {
   "dash.billing.gst_number_placeholder": "123456789RT0001",
   "dash.billing.business_hint": "Optional. Add these if you are buying for a business. Individuals can leave them blank.",
   "dash.billing.business_saved": "Business details saved",
-  "dash.billing.reserved_plans": "Reserved Plans",
-  "dash.billing.subscribe": "Subscribe",
   "dash.billing.invoices": "Usage statements",
   "dash.billing.invoices_desc": "Pretax credit usage. Tax is collected when adding credit and appears on your payment receipt.",
   "dash.billing.no_invoices": "No completed usage to report yet",

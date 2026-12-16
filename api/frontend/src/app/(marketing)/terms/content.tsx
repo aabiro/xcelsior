@@ -82,28 +82,26 @@ export function TermsContent({ embedded = false }: { embedded?: boolean } = {}) 
                   <tr>
                     <th>{t("terms.s7_col_tier")}</th>
                     <th>{t("terms.s7_col_uptime")}</th>
-                    <th>{t("terms.s7_col_credit")}</th>
                   </tr>
                 </thead>
                 <tbody>
                   <tr>
                     <td className="site-table-feature">{t("terms.s7_community")}</td>
                     <td>{t("terms.s7_community_up")}</td>
-                    <td>{t("terms.s7_community_cr")}</td>
                   </tr>
                   <tr>
                     <td className="site-table-feature">{t("terms.s7_secure")}</td>
                     <td>{t("terms.s7_secure_up")}</td>
-                    <td>{t("terms.s7_secure_cr")}</td>
-                  </tr>
-                  <tr>
-                    <td className="site-table-feature">{t("terms.s7_enterprise")}</td>
-                    <td>{t("terms.s7_enterprise_up")}</td>
-                    <td>{t("terms.s7_enterprise_cr")}</td>
                   </tr>
                 </tbody>
               </table>
             </div>
+            <p className="site-legal-paragraph-gap">{t("terms.s7_credit_intro")}</p>
+            <ul className="site-legal-list">
+              <li>{t("terms.s7_credit_band1")}</li>
+              <li>{t("terms.s7_credit_band2")}</li>
+              <li>{t("terms.s7_credit_band3")}</li>
+            </ul>
             <p className="site-legal-paragraph-gap">{t("terms.s7_note")}</p>
           </Section>
 

@@ -595,8 +595,6 @@ const fr_dashboard: Record<string, string> = {
   "dash.billing.gst_number_placeholder": "123456789RT0001",
   "dash.billing.business_hint": "Facultatif. Ajoutez-les si vous achetez pour une entreprise. Un particulier peut les laisser vides.",
   "dash.billing.business_saved": "Renseignements d'entreprise enregistrés",
-  "dash.billing.reserved_plans": "Plans réservés",
-  "dash.billing.subscribe": "S'abonner",
   "dash.billing.invoices": "Relevés d’utilisation",
   "dash.billing.invoices_desc": "Utilisation des crédits avant taxes. Les taxes sont perçues à l’ajout de crédits et figurent sur le reçu de paiement.",
   "dash.billing.no_invoices": "Aucune utilisation terminée à afficher",

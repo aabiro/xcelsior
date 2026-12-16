@@ -20,7 +20,7 @@ import { badgeVisual } from "@/features/profile/badge-catalog";
 import { ABOUT_MAX, countryLabel, formatCount, formatDay } from "@/features/profile/format";
 import { badgeName, pctText, tf, type Translate } from "@/features/profile/text";
 
-const SLA_TIERS = new Set(["community", "secure", "dedicated"]);
+const SLA_TIERS = new Set(["community", "secure"]);
 /** Where a host finishes payout setup, which is what verifies who they are. */
 const VERIFY_PATH = "/dashboard/earnings";
 

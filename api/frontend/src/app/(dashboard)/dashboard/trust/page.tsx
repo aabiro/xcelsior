@@ -22,11 +22,10 @@ import { EvidenceSummary, VerificationChip } from "@/components/hosts/host-evide
  * These three maps key on `ReputationTier` — the vocabulary `/api/trust-tiers`
  * returns and this page renders.
  *
- * They used to key on `community / secure / dedicated / regulated`, which is
- * `sla.SLATier`: a **different** ladder, for host hardware class rather than
- * provider standing. Nothing on this page ever supplied those keys, so every
- * lookup missed — no colour, the same fallback icon on every card. The tier
- * cards are the only consumer, so re-keying them costs nothing elsewhere.
+ * They do not key on `sla.SLATier` (`community`, `secure`): that is a
+ * **different** ladder, for host hardware class rather than provider standing,
+ * and this page never receives its keys. A map keyed on it would miss every
+ * lookup: no colour, the same fallback icon on every card.
  *
  * Presentation only, and every lookup falls back. A tier added to
  * `ReputationTier` renders with the default icon and its own name rather than
