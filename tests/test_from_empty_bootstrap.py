@@ -33,8 +33,6 @@ REQUIRED_AT_HEAD = (
     "job_attempts",
     "host_observation_sessions",
     "alembic_version",
-    "connect_accounts",
-    "connect_products",
     # Residual tables formerly ensure-only (migration 061).
     "job_logs",
     "oauth_clients",
@@ -46,7 +44,7 @@ REQUIRED_AT_HEAD = (
     "volume_checkpoint_reads",
     "launch_passphrases",
 )
-EXPECTED_HEAD = "209"
+EXPECTED_HEAD = "210"
 
 
 def _admin_dsn() -> str | None:

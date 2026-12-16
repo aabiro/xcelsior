@@ -98,7 +98,23 @@ since spent on other content. The companion anticipated this and instructs
 the implementer to inspect the real head and renumber (§14, §22.10). This
 table is that renumbering, recorded once so no future work guesses.
 
-**Repository head: `209_launch_passphrases.py`.**
+**Repository head: `210_no_sample_storefront_tables_and_no_placement_premium.py`.**
+
+210 drops what only the deleted Stripe Connect sample and the placement premium
+used. `connect_accounts` and `connect_products` (139) held the sample
+storefront's accounts and products, and `marketplace_sales` (039) the checkout
+sales its deleted webhook handler recorded; nothing writes or reads them, and
+provider payouts keep their own tables. A placement preference no longer
+carries a premium cap: every host of one GPU model bills the same published
+rate, so `placement_decisions.baseline_price_micros`, the cheapest eligible
+host's rate the premium was measured from, is dropped, and the chosen host's
+rate keeps a CHECK of its own (`ck_placement_price`). It refuses to run while a
+job that has not finished carries a placement preference with a premium cap,
+since this release refuses one; that job needs a person to end it or launch it
+again. Decisions already recorded keep the preference they were asked under.
+Idempotent units through `lock_safe`; downgrade re-creates the three tables and
+the baseline column empty. It follows 209. The runtime floor stays 205: this
+code reads none of what 210 drops.
 
 209 adds the optional launch passphrase verifier and an attempt counter per
 billing workspace. No existing account is enrolled. Apply before serving the

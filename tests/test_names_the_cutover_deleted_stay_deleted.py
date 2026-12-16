@@ -203,6 +203,19 @@ DELETED: dict[str, tuple[str, ...]] = {
         "rate_source = host.get",
         "_handle_checkout_completed",
     ),
+    "connect sample tables and placement premium": (
+        '"connect_accounts"',
+        '"connect_products"',
+        '"marketplace_sales"',
+        "UPDATE connect_accounts",
+        "connect_contacts_anonymized",
+        "premium_pct",
+        "premium_exceeded",
+        '"baseline_price"',
+        "baseline_price=",
+        "baseline_price:",
+        "baseline_price_micros,",
+    ),
 }
 
 

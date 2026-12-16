@@ -585,16 +585,6 @@ def delete_authoritative_subject(
                 (anonymous_email, provider_id),
             )
 
-        counts["connect_contacts_anonymized"] = conn.execute(
-            """
-            UPDATE connect_accounts
-               SET contact_email = %s,
-                   display_name = 'Deleted provider'
-             WHERE lower(contact_email) = %s
-            """,
-            (anonymous_email, stored_email),
-        ).rowcount
-
         counts["retention_records"] = conn.execute(
             """
             UPDATE retention_records

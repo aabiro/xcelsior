@@ -119,7 +119,7 @@ ledger, audit and legal retention forbid both (data-architecture companion
 `billing_cycles`, `payout_ledger`, `payout_splits`, `usage_meters`,
 `serverless_token_ledger`, `slurm_billing_segments`, `payment_intents`,
 `crypto_deposits`, `ln_deposits`, `fintrac_reports`, `wise_payouts`,
-`marketplace_sales`, `stripe_meter_event_outbox`), audit
+`stripe_meter_event_outbox`), audit
 and events (`audit_events_v2`, `events`, `event_snapshots`, `outbox_events`,
 `projection_deliveries`, `mcp_tool_audit`, `placement_decisions`,
 `placement_decision_observations`, `scheduler_shadow_decisions`,
@@ -196,10 +196,8 @@ reader audit (§7).
 - `gpu_model`, `region` and prices copied onto billing, pricing and usage
   rows: what the charge was for, at the time.
 - `team_invites.email`: an address that may not have an account yet.
-- `provider_accounts.email`, `connect_accounts.contact_email`: the contact
-  given to Stripe/PayPal at onboarding, which those services hold their own
-  copy of.
-- `marketplace_sales.customer_email`: the receipt.
+- `provider_accounts.email`: the contact given to Stripe/PayPal at
+  onboarding, which those services hold their own copy of.
 - Actor fields on audit-like rows (`created_by`, `approved_by`,
   `requested_by`): who acted, as they were then.
 
