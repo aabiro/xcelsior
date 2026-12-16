@@ -22,6 +22,10 @@ carries a placement preference naming ``max_premium_pct``: the release this
 migration ships with refuses such a preference, so that job needs a person to
 end it or launch it again. A finished job keeps its admitted spec as it was.
 
+This is a contract step: the release before it writes the baseline column on
+every placement record and anonymises ``connect_accounts`` on every erasure
+request, so apply it once this release is serving.
+
 Downgrade re-creates the three tables empty, in their last shape, and puts the
 baseline column back empty with the shared CHECK.
 

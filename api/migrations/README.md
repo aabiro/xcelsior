@@ -113,8 +113,10 @@ job that has not finished carries a placement preference with a premium cap,
 since this release refuses one; that job needs a person to end it or launch it
 again. Decisions already recorded keep the preference they were asked under.
 Idempotent units through `lock_safe`; downgrade re-creates the three tables and
-the baseline column empty. It follows 209. The runtime floor stays 205: this
-code reads none of what 210 drops.
+the baseline column empty. It is a contract step: the release before it writes
+the baseline column on every placement record and updates `connect_accounts` on
+every erasure request, so apply it once this release is serving. It follows 209.
+The runtime floor stays 205: this code reads none of what 210 drops.
 
 209 adds the optional launch passphrase verifier and an attempt counter per
 billing workspace. No existing account is enrolled. Apply before serving the
