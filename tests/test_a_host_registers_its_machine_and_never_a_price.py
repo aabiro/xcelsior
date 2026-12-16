@@ -76,3 +76,20 @@ def test_an_offer_takes_no_ask_and_is_shown_at_the_published_rate():
     _with_listed_price(offers)
     assert offers[0]["rate_micros_per_hour"] == listed_rate_micros("RTX 4090", 24)
     assert "price_source" not in offers[0]
+
+
+def test_migration_208_strips_every_price_key_the_host_writer_refuses():
+    """The migration keeps its own copy of the keys; it must name the writer's set."""
+    import importlib.util
+    from pathlib import Path
+
+    from host_metadata import HOST_PRICE_KEYS
+
+    path = (
+        Path(__file__).resolve().parents[1] / "api/migrations/versions/208_a_host_sets_no_price.py"
+    )
+    spec = importlib.util.spec_from_file_location("migration_208", path)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert set(module._HOST_PRICE_KEYS) == set(HOST_PRICE_KEYS)

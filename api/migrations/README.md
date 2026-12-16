@@ -98,7 +98,22 @@ since spent on other content. The companion anticipated this and instructs
 the implementer to inspect the real head and renumber (§14, §22.10). This
 table is that renumbering, recorded once so no future work guesses.
 
-**Repository head: `207_a_job_that_can_run_is_on_demand_and_a_listing_names_no_price.py`.**
+**Repository head: `208_a_host_sets_no_price.py`.**
+
+208 removes the last numbers a host could set as a price. Xcelsior publishes one
+rate per GPU model, the same on any host, and serverless GPU time now bills it
+as an instance launch does. It drops `gpu_offers.ask_cents_per_hour` (with its
+`idx_gpu_offers_available` index), which admission copied from the
+`cost_per_hour` a host registered with and serverless billing read first, and
+`gpu_allocations.price_cents_per_hour`, a copy of that ask that charged nothing.
+It removes `cost_per_hour` and the other derived price keys
+(`host_metadata.HOST_PRICE_KEYS`) from every `hosts.payload`, and
+`cost_per_hour` from every autoscale pool entry (the scheduler's `state` row):
+a host's price is worked out from the published rate whenever it is read.
+Idempotent units through `lock_safe`. It is a contract step: the release before
+it reads the ask column, so apply it once this release is serving. Downgrade
+adds both columns back filled with 0 and does not restore the hosts' figures.
+It follows 207.
 
 207 makes `jobs.pricing_mode` say what Xcelsior sells: a job that can still run
 is `on_demand`, and a finished job (completed, failed, cancelled or terminated)
