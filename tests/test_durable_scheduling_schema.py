@@ -33,21 +33,12 @@ def test_policy_revisions_are_operator_owned(provisioned_roles, service, stateme
             conn.execute(statement)
 
 
-def test_expansion_and_rollback_enable_no_preemption():
-    import importlib.util
-    from pathlib import Path
-
-    path = Path(__file__).parents[1] / "api/migrations/versions/133_durable_scheduling_policy.py"
-    spec = importlib.util.spec_from_file_location("durable_scheduling_expansion", path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+def test_no_team_policy_or_table_can_plan_a_preemption():
     with psycopg.connect(os.environ["XCELSIOR_POSTGRES_DSN"]) as conn:
-        columns = dict(
-            conn.execute("""SELECT column_name,column_default FROM information_schema.columns
+        columns = {
+            row[0] for row in conn.execute("""SELECT column_name FROM information_schema.columns
             WHERE table_name='scheduling_team_policies'""").fetchall()
-        )
-        assert columns["preemption_enabled"] == "false"
-        assert columns["force_after_deadline"] == "false"
-        before = conn.execute("SELECT count(*) FROM preemption_plans").fetchone()
-        module.downgrade()
-        assert conn.execute("SELECT count(*) FROM preemption_plans").fetchone() == before
+        }
+        assert not columns & {"preemption_enabled", "grace_seconds", "force_after_deadline"}
+        for table in ("preemption_plans", "preemption_plan_victims", "preemption_plan_devices"):
+            assert conn.execute("SELECT to_regclass(%s)", (table,)).fetchone() == (None,)

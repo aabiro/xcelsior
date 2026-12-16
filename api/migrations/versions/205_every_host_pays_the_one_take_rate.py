@@ -28,7 +28,7 @@ the code ships with (20%, 2000 bps) for every row, which is the cut every tier
 carried.
 
 Revision ID: 205
-Revises: 203
+Revises: 204
 """
 
 from sqlalchemy import text
@@ -36,7 +36,7 @@ from sqlalchemy import text
 from migrations.lock_safe import apply_in_own_transactions
 
 revision = "205"
-down_revision = "203"
+down_revision = "204"
 branch_labels = None
 depends_on = None
 

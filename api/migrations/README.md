@@ -123,8 +123,22 @@ host pays the one take rate at every ladder tier from the first rental, and a
 split stores the cut it used. The tier history's terms named the column, so
 they are written again without it (`NOT VALID`, then validated). The release
 before it reads the window on every split, so it runs with the payout and
-track-record cycles stopped. It follows 203. Runtime floor 205: a tier change
+track-record cycles stopped. It follows 204. Runtime floor 205: a tier change
 writes no cut. Downgrade restores the empty table and the column at 2000 bps.
+
+204 removes spot pricing and preemption from the schema: once a run starts, no
+host and no other customer can take its GPU away. It refuses to run while a job
+waits as `preempted` or a spot job has not ended. Finished spot jobs are
+recorded as on demand, `jobs.pricing_mode` accepts `on_demand` and `reserved`
+only, and an attempt that ended `preempted` is recorded as `failed`. It drops
+`spot_prices`, `spot_price_history`, the three `preemption_plan*` tables,
+`jobs.spot_rate_micros`, the `gpu_offers` spot columns, `gpu_pricing` spot rows
+and `spot_discount`, `usage_meters.spot_discount`, and the team policy's
+preemption columns, and strips the spot keys from stored host registrations.
+Meters and billing cycles keep the mode they were charged under. Run it with
+the scheduler and background worker stopped, as 202: the release before writes
+`jobs.spot_rate_micros` on every job write. It follows 203. Nothing in this
+release reads what 204 drops.
 
 203 adds `job_attempts.suspend_windows`, the seconds a resource-abuse suspend
 kept the attempt's container paused, timed by the control plane, which the
