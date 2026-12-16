@@ -408,7 +408,7 @@ const fr_public: Record<string, string> = {
   "terms.s4_p3": "Faire de la rétro-ingénierie, décompiler ou extraire des données de la plateforme au-delà de l'utilisation documentée de l'API.",
   "terms.s4_p4": "Contourner les limites de ressources, les politiques d'ordonnancement ou les systèmes de réputation.",
   "terms.s4_p5": "Déclarer faussement les capacités matérielles lors de l'inscription en tant que fournisseur.",
-  "terms.s4_note": "Les violations peuvent entraîner la suspension immédiate du compte, la perte des dépôts et le renvoi aux forces de l'ordre.",
+  "terms.s4_note": "Les violations peuvent entraîner la suspension immédiate du compte et le renvoi aux forces de l'ordre.",
   "terms.s5_title": "Facturation et paiements",
   "terms.s5_p1": "Tous les prix sont indiqués et facturés dans une seule devise, le {currencyName} ({currency}).",
   "terms.s5_p2": "Le paiement est traité par Stripe. En payant, vous acceptez également les conditions d'utilisation de Stripe.",

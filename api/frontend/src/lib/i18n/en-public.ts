@@ -408,7 +408,7 @@ const en_public: Record<string, string> = {
   "terms.s4_p3": "Reverse-engineer, decompile, or scrape the platform beyond documented API usage.",
   "terms.s4_p4": "Circumvent resource limits, scheduling policies, or reputation systems.",
   "terms.s4_p5": "Misrepresent hardware capabilities when listing as a Provider.",
-  "terms.s4_note": "Violations may result in immediate account suspension, forfeiture of deposits, and referral to law enforcement.",
+  "terms.s4_note": "Violations may result in immediate account suspension and referral to law enforcement.",
   "terms.s5_title": "Billing & Payments",
   "terms.s5_p1": "All prices are quoted and charged in one currency, the {currencyName} ({currency}).",
   "terms.s5_p2": "Payment is processed by Stripe. By paying, you also agree to Stripe's terms of service.",
