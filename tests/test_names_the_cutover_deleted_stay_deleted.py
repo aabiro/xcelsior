@@ -49,6 +49,7 @@ DELETED: dict[str, tuple[str, ...]] = {
         "home.cmp_spot",
         "features.spot_",
         "Spot Reclaimed",
+    ),
     "intro window and per-level cuts (Phase 6)": (
         "intro_window",
         "provider_intro_windows",
