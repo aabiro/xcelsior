@@ -58,7 +58,6 @@ export function registerDiagnosticTools(server: McpServer, client: XcelsiorApiCl
         min_uptime_pct: z.number().min(0).max(100).optional(),
         min_tier: z.string().max(32).optional(),
         require_verified: z.boolean().default(false),
-        max_premium_pct: z.number().min(0).max(10000).optional(),
       }),
     }),
     outputSchema: output,

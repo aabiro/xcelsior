@@ -184,60 +184,6 @@ def test_a_constrained_request_gets_the_efficient_survivor():
     )
 
 
-def test_the_premium_is_still_measured_against_the_cheapest_eligible_host():
-    """Cheapest-eligible → chosen-efficient. That *is* what the constraint cost."""
-    result = choose_host(list(CONSTRAINED), PlacementPreference(require_verified=True))
-    assert result.baseline_price == 10, "the baseline moved off the cheapest eligible host"
-    assert result.chosen_price == 20
-    assert result.premium_pct == pytest.approx(100.0)
-
-
-#: A premium only exists when the cheapest *eligible* host is not a survivor —
-#: otherwise the baseline is itself the answer and the premium is 0%. So the
-#: cheapest host here fails the constraint.
-PREMIUM_FLEET = [
-    _candidate("unverified-cheap", 10, gpu_model="RTX 3060", compute_score=1.0, state="unverified"),
-    _candidate("mid", 11, gpu_model="RTX 4080", compute_score=4.0),
-    _candidate("fast-dearer", 20, gpu_model="RTX 4090", compute_score=8.3),
-]
-
-
-def test_a_premium_bound_picks_the_best_host_that_fits_it():
-    """The bound filters, then the ranker chooses among what is left.
-
-    `fast-dearer` wins on efficiency but costs 100% over the baseline. Refusing
-    on that while `mid` sat inside the cap would be over-refusing; placing on
-    `fast-dearer` anyway would ignore a bound the user stated.
-    """
-    result = choose_host(
-        list(PREMIUM_FLEET),
-        PlacementPreference(require_verified=True, max_premium_pct=15),
-    )
-    assert not isinstance(result, PlacementRefused), getattr(result, "detail", "")
-    assert (
-        result.host["host_id"] == "mid"
-    ), "a survivor inside the premium bound was passed over for one outside it"
-    assert result.premium_pct == pytest.approx(10.0)
-
-
-def test_a_premium_bound_refuses_with_the_cheapest_survivors_number():
-    """When no survivor fits, the number reported is the smallest overage.
-
-    If the cheapest survivor is over the cap then every survivor is, so quoting
-    it tells the user the least they would have to relax by.
-    """
-    result = choose_host(
-        list(PREMIUM_FLEET),
-        PlacementPreference(require_verified=True, max_premium_pct=5),
-    )
-    assert isinstance(result, PlacementRefused)
-    assert result.code == "premium_exceeded"
-    assert result.best_available == pytest.approx(10.0), (
-        "the refusal quoted the efficient host's premium rather than the "
-        "cheapest survivor's, overstating what the user must relax by"
-    )
-
-
 # ── 3. The truthiness hazard stays closed ─────────────────────────────
 
 

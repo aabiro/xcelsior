@@ -15,11 +15,10 @@ def normalize_preference(raw: dict) -> dict:
     if not isinstance(raw, dict) or set(raw) - set(PlacementPreference.__dataclass_fields__):
         raise ValueError("invalid placement preference")
     values = asdict(PlacementPreference(**raw))
-    for key, maximum in [("min_uptime_pct", 10000), ("max_premium_pct", 1000000)]:
-        bps = pct_to_bps(values[key])
-        if bps is not None and not 0 <= bps <= maximum:
-            raise ValueError("placement preference exceeds its boundary")
-        values[key] = bps_to_pct(bps)
+    bps = pct_to_bps(values["min_uptime_pct"])
+    if bps is not None and not 0 <= bps <= 10000:
+        raise ValueError("placement preference exceeds its boundary")
+    values["min_uptime_pct"] = bps_to_pct(bps)
     values["min_tier"] = str(values["min_tier"] or "").strip().lower() or None
     if type(values["require_verified"]) is not bool:
         raise ValueError("verification preference must be boolean")
@@ -49,8 +48,8 @@ def require_preferred_host(
 ):
     """Run inside the same serializable reservation/planning transaction.
 
-    Predicate reads include current fleet prices, capacity and evidence, so a
-    conflicting writer cannot silently invalidate the premium baseline. No
+    Predicate reads include current fleet capacity and evidence, so a
+    conflicting writer cannot silently invalidate the constraints. No
     additional identity-table write privilege is granted to the scheduler.
     """
     from control_plane.scheduler.reservation import HostNotEligible

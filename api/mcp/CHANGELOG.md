@@ -13,6 +13,14 @@ reflected here and version-bumped fails the build.
 
 ## Unreleased
 
+- Changed (breaking): `evaluate_placement_preference` (**2.0.0 → 3.0.0**,
+  2026-12-16) takes no `max_premium_pct`, and its result carries no
+  `premium_pct` or `baseline_price` and never refuses with `premium_exceeded`.
+  Every host of one GPU model bills the same published rate, so there was no
+  premium for a cap to bound. A placement names `chosen_price`, the chosen
+  host's published rate in cents per GPU-hour. The constraints it takes are
+  minimum uptime, minimum reputation tier and verified hosts only.
+
 - Changed (breaking): `request_provider_payout` withdraws the provider's
   whole balance instead of settling one job. It takes `provider_id`, an
   optional `method` (`stripe` or `wise`) and `confirm`; `job_id` and

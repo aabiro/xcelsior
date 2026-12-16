@@ -440,12 +440,11 @@ const DESCRIPTIONS: Record<ToolName, string> = {
 
   evaluate_placement_preference:
     "Check what a placement preference would actually get you, before committing to anything. " +
-    "Takes a spec plus constraints — minimum uptime, minimum reputation tier, verified hosts " +
-    "only — and an optional cap on the premium over the cheapest eligible host. Returns the host " +
-    "it would pick and that premium, or a clear refusal naming the constraint that failed and " +
-    "the best value actually available, so the user can decide whether to relax it. The premium " +
-    "compares published rates: every host of one GPU model has the same rate, so it is zero " +
-    "unless the constraints move the job to a dearer GPU model. Use whenever a user says " +
+    "Takes a spec plus constraints: minimum uptime, minimum reputation tier, verified hosts " +
+    "only. Returns the host it would pick and its rate (chosen_price, in cents per GPU-hour: " +
+    "the published rate for its GPU model, the same on every host of that model), or a clear " +
+    "refusal naming the constraint that failed and the best value actually available, so the " +
+    "user can decide whether to relax it. Use whenever a user says " +
     "they want reliable, verified, or high-uptime capacity: this answers whether that is " +
     "possible right now, rather than quietly placing on something that does not meet it. Differs from " +
     "simulate_instance_placement, which only answers whether any host is available at all. " +

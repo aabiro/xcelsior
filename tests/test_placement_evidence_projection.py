@@ -54,6 +54,7 @@ from control_plane.scheduler.preference import (  # noqa: E402
     PlacementRefused,
     choose_host,
     host_uptime_pct,
+    usable_price,
 )
 
 DAY = 86400.0
@@ -345,7 +346,7 @@ def test_dollars_per_hour_becomes_cents_per_hour():
     assert normalise_price_cents({"cost_per_hour": "not a number"}) is None
 
 
-def test_mixed_units_would_have_made_the_premium_wrong_by_100x():
+def test_mixed_units_are_normalised_to_one_before_ranking():
     """Both shapes in one list, normalised to one unit before ranking."""
     candidates = [
         {"host_id": "cheap", "cost_per_hour": 0.20},  # 20 cents
@@ -388,9 +389,9 @@ def test_a_scheduler_shaped_candidate_list_places_on_real_evidence(hosts):
     constrained = choose_host(merged, PlacementPreference(min_uptime_pct=99.5))
     assert not isinstance(constrained, PlacementRefused), getattr(constrained, "detail", "")
     assert constrained.host["host_id"] == reliable
-    assert constrained.premium_pct == pytest.approx(
-        10.0
-    ), "the premium is measured in one unit against the cheapest eligible host"
+    assert constrained.chosen_price == usable_price(
+        merged[1]
+    ), "the chosen host's rate is read in the one unit the projection uses"
     assert constrained.evidence["uptime_pct"] == pytest.approx(host_uptime_pct(merged[1]))
 
 

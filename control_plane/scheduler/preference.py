@@ -1,4 +1,4 @@
-"""Placement preference: constraints that gate, and a premium that bounds.
+"""Placement preference: constraints that decide which hosts may run a job.
 
 C0 of `docs/placement-preference-plan.md`. Pure functions over a host list, so
 the refusal semantics can be driven directly rather than through a scheduler.
@@ -10,9 +10,8 @@ host. This is the failure mode that would quietly destroy trust."*
 ## The distinction the whole module turns on
 
 A **preference over eligible hosts** ranks them. A **constraint** decides who is
-eligible at all. Both are useful; they are not interchangeable, and the plan's
-own example contains both — *"above 99.5% uptime"* gates, *"even at 15% more"*
-bounds what the gate may cost.
+eligible at all. Both are useful, and they are not interchangeable: *"above
+99.5% uptime"* is a constraint.
 
 Treating a constraint as a ranking is what produces the silent fallback: the
 99.1% host sorts last but still wins when nothing better exists, and the user is
@@ -109,38 +108,24 @@ class PlacementPreference:
     #: cannot carry it, and pointing `min_tier` at reputation only moved the
     #: mistake onto a real vocabulary on the wrong dimension.
     require_verified: bool = False
-    #: How much more than the cheapest *eligible* host they will pay to satisfy
-    #: the constraints. `None` means no bound — they will pay what it costs.
-    #: Every host of one GPU model has the same published rate, so this only
-    #: bounds a move to a dearer GPU model.
-    max_premium_pct: float | None = None
 
     def is_empty(self) -> bool:
-        return (
-            self.min_uptime_pct is None
-            and self.min_tier is None
-            and self.max_premium_pct is None
-            and not self.require_verified
-        )
+        return self.min_uptime_pct is None and self.min_tier is None and not self.require_verified
 
 
-#: Basis points per percent. 1 bps = 0.01%, so 99.5% is 9950 and a 15% premium
-#: bound is 1500.
+#: Basis points per percent. 1 bps = 0.01%, so 99.5% is 9950.
 BPS_PER_PCT = Decimal("100")
 
 
 def pct_to_bps(pct: float | str | Decimal | None) -> int | None:
     """Percent -> integer basis points, without a binary-float round trip.
 
-    The same discipline `money.cad_to_micros` uses, and for the same reason on a
-    different unit. `max_premium_pct` gates a **price** comparison — "at most 15%
-    more than the cheapest eligible host" — and 15.0 as a binary float is
-    15.000000000000002, so a host sitting exactly on the bound falls either side
-    depending on a representation nobody typed. `Decimal(str(...))` reads the
+    The same discipline `money.cad_to_micros` uses, on a different unit.
+    `min_uptime_pct` is compared against measured uptime, and 99.95% and 99.9%
+    are different SLAs whose distinction lives in the third decimal place. A
+    binary float can put a host sitting exactly on the bound either side of it
+    depending on a representation nobody typed; `Decimal(str(...))` reads the
     number the caller wrote rather than the float it became.
-
-    `min_uptime_pct` earns it for a different reason: 99.95% and 99.9% are
-    different SLAs, and the distinction lives in the third decimal place.
     """
     if pct is None:
         return None
@@ -184,18 +169,15 @@ class PlacementChoice:
     """The host chosen, and what was true about it when it was chosen."""
 
     host: dict
-    baseline_price: float
+    #: The chosen host's published rate, in cents per GPU-hour.
     chosen_price: float
-    premium_pct: float
     evidence: dict = field(default_factory=dict)
 
     def as_dict(self) -> dict:
         return {
             "refused": False,
             "host_id": str(self.host.get("host_id")),
-            "baseline_price": self.baseline_price,
             "chosen_price": self.chosen_price,
-            "premium_pct": round(self.premium_pct, 2),
             "evidence": self.evidence,
         }
 
@@ -216,17 +198,11 @@ def host_uptime_pct(host: dict) -> float | None:
 def usable_price(host: dict) -> float | None:
     """The host's price, or None when it does not have a usable one.
 
-    **A host without a usable price is ineligible**, and that is a correctness
-    fix rather than tidiness. The previous version fell back to `0`, which sorted
-    such a host first and made it the premium baseline; `baseline > 0` then
-    failed and the premium was reported as **0.0**. The same two hosts that
-    correctly refuse at 200% over a 15% cap would place on the dearest one and
-    report that the cap held.
-
     The price is the published rate of the host's GPU model
     (`host_projection.normalise_price_cents`), the same on every host of that
-    model, so a premium only arises when the constraints move a job to a
-    dearer GPU model.
+    model. **A host without one is ineligible**: nothing can be quoted or
+    billed for it, and treating it as `0` would sort it first and place a job
+    on a machine that cannot be charged for.
     """
     raw = host.get("price_cents_per_hour")
     if raw is None:
@@ -316,12 +292,6 @@ def choose_host(
     `hosts` are already past the hard filters — this decides among hosts that
     *could* run the job, not whether any can.
 
-    The baseline is computed **before** the constraints are applied, because
-    "15% more" has to be 15% more than something the user would recognise: the
-    cheapest host that could have run the job. Measuring the premium against the
-    chosen host instead would make the bound vacuous, and against the cheapest
-    host overall would compare against something ineligible.
-
     Among the survivors the winner is the one `ranking.host_efficiency_score`
     ranks highest — **the same ranker `scheduler.allocate_best_host` uses**, so
     stating a preference changes who is *eligible* and never changes the rule by
@@ -360,28 +330,18 @@ def choose_host(
         return PlacementRefused(
             code="no_priced_hosts",
             detail=(
-                f"{len(hosts)} host(s) match the job but none publishes a usable "
-                "price, so no premium bound can be honoured"
+                f"{len(hosts)} host(s) match the job but none has a published "
+                "rate for its GPU, so none can be rented"
             ),
         )
 
     ranked = sorted(priced, key=_price)
-    baseline = _price(ranked[0])
-    if baseline <= 0:
-        # Unreachable given the filter above, and asserted anyway: a zero
-        # baseline is what silently turns every premium into 0%.
-        return PlacementRefused(
-            code="no_priced_hosts",
-            detail="the cheapest eligible host has no usable price",
-        )
 
     if preference is None or preference.is_empty():
         chosen = ranked[0]
         return PlacementChoice(
             host=chosen,
-            baseline_price=baseline,
             chosen_price=_price(chosen),
-            premium_pct=0.0,
             evidence=placement_evidence(chosen),
         )
 
@@ -493,31 +453,6 @@ def choose_host(
                 best_available=best,
             )
 
-    def _premium(host: dict) -> float:
-        return ((_price(host) - baseline) / baseline * 100.0) if baseline > 0 else 0.0
-
-    # `survivors` is still in ascending price order, so the first one is the
-    # cheapest that satisfies every constraint. The bound is checked against
-    # *it*, because if the cheapest survivor is over the cap then no survivor
-    # is, and the number the user gets back is the smallest one available.
-    affordable = survivors
-    if preference.max_premium_pct is not None:
-        affordable = [h for h in survivors if _premium(h) <= preference.max_premium_pct]
-        if not affordable:
-            cheapest_premium = _premium(survivors[0])
-            # The user said what reliability was worth to them, and this exceeds
-            # it. Placing anyway would be answering a question they did not ask.
-            return PlacementRefused(
-                code="premium_exceeded",
-                detail=(
-                    f"the cheapest host meeting the preference costs "
-                    f"{cheapest_premium:.1f}% more than the cheapest eligible "
-                    f"host, above the {preference.max_premium_pct}% you allowed"
-                ),
-                asked=preference.max_premium_pct,
-                best_available=round(cheapest_premium, 1),
-            )
-
     # **Rank, do not just take the cheapest.** Taking `survivors[0]` was a second
     # selection policy hiding behind the same call: `allocate_best_host` ranks by
     # compute efficiency weighted by reputation, so a constrained request would
@@ -527,14 +462,11 @@ def choose_host(
     # decides *which of them*.
     from control_plane.scheduler.ranking import host_efficiency_score
 
-    chosen = max(affordable, key=host_efficiency_score)
-    chosen_price = _price(chosen)
+    chosen = max(survivors, key=host_efficiency_score)
 
     return PlacementChoice(
         host=chosen,
-        baseline_price=baseline,
-        chosen_price=chosen_price,
-        premium_pct=_premium(chosen),
+        chosen_price=_price(chosen),
         evidence=placement_evidence(chosen),
     )
 

@@ -4990,24 +4990,11 @@
             "type": "boolean",
             "title": "Require Verified",
             "default": false
-          },
-          "max_premium_pct": {
-            "anyOf": [
-              {
-                "type": "number",
-                "maximum": 10000.0,
-                "minimum": 0.0
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Max Premium Pct"
           }
         },
         "type": "object",
         "title": "PlacementPreferenceBody",
-        "description": "A stated placement preference on a launch — the same shape\n`/api/v1/placements/evaluate` takes, so what a user previewed is what they\ncan submit.\n\nBounds mirror `routes.action_plans.PlacementPreferenceIn` deliberately: one\nvalidator disagreeing with another is how a request that previewed fine gets\nrefused at launch. The database CHECKs (migration 115) sit beneath both."
+        "description": "A stated placement preference on a launch — the same shape\n`/api/v1/placements/evaluate` takes, so what a user previewed is what they\ncan submit.\n\nBounds mirror `routes.action_plans.PlacementPreferenceIn` deliberately: one\nvalidator disagreeing with another is how a request that previewed fine gets\nrefused at launch. `native_preference.normalize_preference` checks the\nadmitted form beneath both."
       },
       "RegisterRequest": {
         "properties": {

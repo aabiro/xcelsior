@@ -95,7 +95,7 @@ def test_a_constrained_request_gets_a_typed_answer_and_is_recorded():
         ), "a refusal named a host — the silent fallback this gate exists to stop"
     else:
         assert preference.get("host_id"), "a placement with no host"
-        assert preference.get("premium_pct") is not None
+        assert preference.get("chosen_price"), "a placement with no rate"
 
     # Clause 3: the trail was written by the deployed code, not a fixture.
     assert body.get("decision_id"), (

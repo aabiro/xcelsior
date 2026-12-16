@@ -3403,7 +3403,6 @@ export interface PlacementPreferenceInput {
   min_uptime_pct?: number | null;
   min_tier?: string | null;
   require_verified?: boolean;
-  max_premium_pct?: number | null;
 }
 
 /** Either the host a preference would pick, or the number that made it refuse. */
@@ -3414,9 +3413,8 @@ export interface PlacementDecision {
   asked?: unknown;
   best_available?: unknown;
   host_id?: string;
-  baseline_price?: number;
+  /** The chosen host's published rate, in cents per GPU-hour. */
   chosen_price?: number;
-  premium_pct?: number;
 }
 
 /** What a stated preference would place on, or why it refuses — read-only.

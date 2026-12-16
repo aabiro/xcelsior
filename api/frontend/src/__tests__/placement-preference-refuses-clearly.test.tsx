@@ -20,7 +20,11 @@ import { render, screen, waitFor, fireEvent } from "@testing-library/react";
  */
 
 const evaluatePlacement = vi.fn();
-vi.mock("@/lib/api", () => ({ evaluatePlacement: (...a: unknown[]) => evaluatePlacement(...a) }));
+const fetchTrustTiers = vi.fn();
+vi.mock("@/lib/api", () => ({
+  evaluatePlacement: (...a: unknown[]) => evaluatePlacement(...a),
+  fetchTrustTiers: (...a: unknown[]) => fetchTrustTiers(...a),
+}));
 
 import { PlacementPreferenceControl } from "@/components/instances/placement-preference-control";
 
@@ -29,6 +33,15 @@ const SPEC = { gpu_model: "RTX 4090", num_gpus: 1 };
 describe("placement preference refuses clearly", () => {
   beforeEach(() => {
     evaluatePlacement.mockReset();
+    fetchTrustTiers.mockReset();
+    fetchTrustTiers.mockResolvedValue({
+      ok: true,
+      tiers: [
+        { tier: "silver", threshold: 250 },
+        { tier: "new_user", threshold: 0 },
+        { tier: "bronze", threshold: 100 },
+      ],
+    });
   });
 
   it("shows the refusal, with what was asked beside what is available", async () => {
@@ -79,5 +92,24 @@ describe("placement preference refuses clearly", () => {
     render(<PlacementPreferenceControl spec={SPEC} />);
     await new Promise((r) => setTimeout(r, 600));
     expect(evaluatePlacement).not.toHaveBeenCalled();
+  });
+
+  it("offers the server's reputation tiers, worst to best, and no premium cap", async () => {
+    render(<PlacementPreferenceControl spec={SPEC} />);
+    await waitFor(() => expect(screen.getByRole("option", { name: "silver" })).toBeTruthy());
+    const names = screen.getAllByRole("option").map((o) => o.textContent);
+    expect(names).toEqual(["any", "new user", "bronze", "silver"]);
+    expect(screen.queryByText(/premium/i)).toBeNull();
+  });
+
+  it("names the published rate of the host it would place on", async () => {
+    evaluatePlacement.mockResolvedValue({
+      ok: true,
+      preference: { refused: false, host_id: "h1", chosen_price: 45 },
+    });
+    render(<PlacementPreferenceControl spec={SPEC} />);
+    fireEvent.click(screen.getByRole("checkbox"));
+    await waitFor(() => expect(screen.getByText(/Satisfiable/i)).toBeTruthy(), { timeout: 3000 });
+    expect(screen.getByText(/\$0\.45\/hr per GPU/)).toBeTruthy();
   });
 });

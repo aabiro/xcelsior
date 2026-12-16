@@ -3120,7 +3120,8 @@ export interface components {
          *
          *     Bounds mirror `routes.action_plans.PlacementPreferenceIn` deliberately: one
          *     validator disagreeing with another is how a request that previewed fine gets
-         *     refused at launch. The database CHECKs (migration 115) sit beneath both.
+         *     refused at launch. `native_preference.normalize_preference` checks the
+         *     admitted form beneath both.
          */
         PlacementPreferenceBody: {
             /** Min Uptime Pct */
@@ -3132,12 +3133,10 @@ export interface components {
              * @default false
              */
             require_verified: boolean;
-            /** Max Premium Pct */
-            max_premium_pct?: number | null;
         };
         /**
          * PlacementPreferenceIn
-         * @description A stated placement preference — constraints that gate, a bound that caps.
+         * @description A stated placement preference: constraints on which hosts may run a job.
          *
          *     Deliberately **not** part of `JobIn`. The spec is what to run; this is which
          *     host may run it. Folding it into the spec would put it inside `canonicalize`
@@ -3154,8 +3153,6 @@ export interface components {
              * @default false
              */
             require_verified: boolean;
-            /** Max Premium Pct */
-            max_premium_pct?: number | null;
         };
         /** PoolHost */
         PoolHost: {

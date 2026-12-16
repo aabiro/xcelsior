@@ -1741,8 +1741,8 @@ def submit_job(
         "source_template_id": source_template_id or "",
         "job_type": (job_type or "").strip(),
         "pricing_mode": pricing_mode,
-        # `upsert_job` converts this to the integer basis points the schema
-        # stores. It stays a percent here because that is what the caller said.
+        # As the caller stated it; `job_specs.make_execution_spec` normalises
+        # it when the job is admitted.
         "placement_preference": placement_preference or None,
         "region": normalized_region,
         "trace_id": trace_id,

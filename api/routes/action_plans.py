@@ -134,7 +134,7 @@ def api_simulate_placement(j: JobIn, request: Request):
 
 
 class PlacementPreferenceIn(BaseModel):
-    """A stated placement preference — constraints that gate, a bound that caps.
+    """A stated placement preference: constraints on which hosts may run a job.
 
     Deliberately **not** part of `JobIn`. The spec is what to run; this is which
     host may run it. Folding it into the spec would put it inside `canonicalize`
@@ -145,7 +145,6 @@ class PlacementPreferenceIn(BaseModel):
     min_uptime_pct: float | None = Field(default=None, ge=0, le=100)
     min_tier: str | None = Field(default=None, max_length=32)
     require_verified: bool = False
-    max_premium_pct: float | None = Field(default=None, ge=0, le=10_000)
 
 
 class PlacementEvaluationIn(BaseModel):
@@ -197,7 +196,6 @@ def api_evaluate_placement(body: PlacementEvaluationIn, request: Request):
         min_uptime_pct=body.preference.min_uptime_pct,
         min_tier=body.preference.min_tier,
         require_verified=body.preference.require_verified,
-        max_premium_pct=body.preference.max_premium_pct,
     )
 
     job = {

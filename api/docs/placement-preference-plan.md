@@ -1,7 +1,7 @@
 # Placement preference that refuses instead of settling
 
-*Plan phase P5, the placement half. "Prefer verified hosts above 99.5% uptime
-even at 15% more" — and say so plainly when no such host exists.*
+*Plan phase P5, the placement half. "Prefer verified hosts above 99.5% uptime"
+— and say so plainly when no such host exists.*
 
 ## 0. Directive to the implementer
 
@@ -30,31 +30,24 @@ different question than the one asked.
 The distinction this phase must keep is between a **preference over eligible
 hosts** (rank them: cheapest first, or most reliable first) and a **constraint
 that gates eligibility** (99.5% or nothing). Both are useful and they are not
-interchangeable. The plan's own example contains both: *"above 99.5% uptime"* is
-a constraint; *"even at 15% more"* is a bound on what the constraint may cost.
+interchangeable. The plan's own example is a constraint: *"above 99.5% uptime"*.
 
 ## 2. The shape
 
 ```
 preference {
   min_uptime_pct     99.5      # constraint: gates eligibility
-  min_tier           verified  # constraint
-  max_premium_pct    15        # bound: how much more than the cheapest
-                               # eligible host the user will pay to get it
+  min_tier           gold      # constraint: a reputation tier or better
+  require_verified   true      # constraint: a host verified and rechecked
 }
 ```
 
 Evaluated in one pass over the hosts a hard filter already admitted:
 
-1. Compute the **baseline** — the cheapest host that satisfies the job's
-   requirements, ignoring preference. This is what "15% more" is 15% more *than*,
-   and computing it first is what makes the premium meaningful rather than
-   relative to whatever happened to be picked.
-2. Apply the constraints. If nothing survives, **refuse** with the best
+1. Apply the constraints. If nothing survives, **refuse** with the best
    available figure quoted, so the user can decide whether to relax.
-3. Among survivors, take the cheapest. If it exceeds `baseline × (1 + premium)`,
-   **refuse** — the user set a price they would pay for reliability and this
-   exceeds it.
+2. Among survivors, the one ranker (`ranking.host_efficiency_score`) picks the
+   host, and the answer names that host's rate.
 
 Every refusal names the number that failed. "No host matched" is not an answer
 anyone can act on; "the best available uptime is 99.1%, you asked for 99.5%" is.
@@ -72,12 +65,12 @@ harsh on new providers and it is the right default: the user asked for evidence
 of reliability, and there is none. The provider surface (P6) is where a new host
 earns history; it is not this phase's job to grant it by omission.
 
-### 3.2 The premium is measured against the cheapest *eligible* host
+### 3.2 A preference bounds reliability, never price
 
-Not against the cheapest host overall, and not against the chosen one. Against
-the cheapest host that could have run the job at all. Any other baseline makes
-"15% more" mean something the user did not say — most sharply if measured
-against the chosen host, where the bound becomes vacuous.
+Every host of one GPU model bills that model's published rate, so a constraint
+cannot make the same GPU cost more. A placement names the chosen host's rate,
+and a customer who wants to spend less picks a GPU model or sets a spending
+limit on the launch.
 
 ### 3.3 What is recorded is what was true at placement time
 
@@ -148,7 +141,7 @@ The check found the tier vocabulary was **invented** —
 Re-pointing it at `TIER_THRESHOLDS` fixed the vocabulary and **landed on the
 wrong axis**: `verified` is not a reputation tier here, it is
 `host_verifications.state`. So the plan's own example — *"prefer verified hosts
-above 99.5% uptime even at 15% more"* — still could not be expressed. That is
+above 99.5% uptime"* — still could not be expressed. That is
 what `require_verified` is for, and it is why one fix produced two.
 
 The stored tier is also not trustworthy on its own:
@@ -306,9 +299,8 @@ say *which* verification it copied.
   probing a real UPDATE and a real DELETE rather than describing the property.
   Refusals are recorded alongside placements — a preference that refused was
   honoured *by* the refusal, and a successes-only table could not answer "why
-  did nothing launch last Tuesday". Prices are integer micros, so the premium is
-  recomputed from two exact integers rather than stored as a rounded percentage
-  nobody can check.
+  did nothing launch last Tuesday". The chosen host's rate is stored in integer
+  micros.
 - **What a refusal may disclose — decided.** `best_available` returns a fleet
   aggregate to anyone who probes, and a loop over varying constraints maps the
   distribution. **Accepted for the refusal payload**: every candidate is a host
@@ -342,8 +334,8 @@ any dict fixture could.
    `gpu_offers` column, but the host dicts `scheduler.allocate_best_host` ranks
    carry **`cost_per_hour`, in dollars** — which `usable_price` reads as neither
    of its two keys. Against a real candidate list every request would have
-   refused `no_priced_hosts`, and a list mixing both shapes would have computed
-   the premium **wrong by 100×**. `normalise_price_cents` converts at the
+   refused `no_priced_hosts`, and a list mixing both shapes would have ranked
+   hosts **wrong by 100×**. `normalise_price_cents` converts at the
    boundary so `usable_price` sees one key in one unit.
 2. **`sla_monthly` inflates uptime for most of every month.** `sla.py` writes
    `total_seconds = days_in_month * 86400` — the *whole* calendar month — while
@@ -379,7 +371,7 @@ them, all at 20 cents/hour:
 
 | preference | answer |
 |---|---|
-| none | places on the cheapest, +0.0% |
+| none | places on the cheapest |
 | `require_verified` | **refused** `verification_unsatisfiable` — all three are `unverified` |
 | `min_uptime_pct=99.5` | **refused** `insufficient_history` — longest window 0.0 days of 30 required |
 | `min_tier=bronze` | **refused** `tier_unsatisfiable` — best available `new_user` |
@@ -473,16 +465,11 @@ price order. Routing constrained requests through the second would not only have
 skipped the fallback — it would have **changed the ranking** for those requests.
 A user who states `require_verified` and nothing else has asked for
 verification; answering with the cheapest verified host is answering a question
-they did not ask, which is the objection `premium_exceeded` already raises about
-placing over a stated bound.
+they did not ask.
 
 The ranker now lives in `control_plane/scheduler/ranking.py` and neither path
 owns it. The constraints decide **who is eligible**; the ranker decides **which
-of them**. The premium is still measured cheapest-eligible → chosen, so it still
-reads as "what your constraint cost you". A premium bound filters *before* the
-ranking, so a survivor inside the cap is never passed over for one outside it,
-and the refusal still quotes the cheapest survivor's overage — the least the
-user would have to relax by.
+of them**.
 
 Every existing preference test passed unchanged after this, which is itself the
 finding: **a fleet where cheapest and most-efficient agree cannot tell the two
@@ -542,7 +529,7 @@ verification had, and the fix belongs at admission. Recorded as owed.
 ## 6. Sequence
 
 * **C0 — the preference, evaluated and refused.** Pure function over hosts:
-  baseline, constraints, premium bound, typed refusal. No route, no storage.
+  constraints and a typed refusal. No route, no storage.
 * **C1 — the record.** Reputation and SLA copied at placement time.
 * **C2 — the launch surface.** Preference as an input to placement simulation
   and launch, with the trade-off rendered before the user commits.

@@ -38,7 +38,6 @@ else:
 
 from control_plane.scheduler.placement_record import (  # noqa: E402
     list_placements,
-    premium_pct,
     price_micros,
     read_placement,
     record_placement,
@@ -104,9 +103,8 @@ def test_a_placement_records_what_was_true_at_the_time(tenant):
     assert stored["evidence"]["verification_status"] == "verified"
     assert stored["evidence"]["uptime_pct"] == pytest.approx(100.0)
     assert stored["candidate_count"] == 2
-    assert stored["baseline_price_micros"] == 200_000, "20 cents/hour in micros"
-    assert stored["chosen_price_micros"] == 220_000
-    assert stored["premium_pct"] == pytest.approx(10.0)
+    assert stored["chosen_price_micros"] == 220_000, "22 cents/hour in micros"
+    assert set(stored["asked"]) == {"min_uptime_pct", "min_tier", "require_verified"}
 
 
 def test_a_refusal_is_recorded_with_the_number_that_failed(tenant):
@@ -134,7 +132,7 @@ def test_a_refusal_is_recorded_with_the_number_that_failed(tenant):
         stored["candidate_count"] == 2
     ), "a refusal is only interpretable against the field it refused over"
     assert stored["candidates"][0]["verification_status"] == "unverified"
-    assert stored["premium_pct"] is None
+    assert stored["chosen_price_micros"] is None
 
 
 # ── WORM, probed rather than described ────────────────────────────────
@@ -301,12 +299,12 @@ def test_a_refusal_without_a_code_is_not_representable(tenant):
 
 
 def test_a_zero_price_is_not_representable(tenant):
-    """A zero baseline is what silently turns every premium into 0%."""
-    with pytest.raises(Exception, match="ck_placement_prices"):
+    """A host with no published rate cannot be rented, and a zero would say it was."""
+    with pytest.raises(Exception, match="ck_placement_price"):
         with pg_transaction() as conn:
             conn.execute(
                 "INSERT INTO placement_decisions "
-                " (tenant_id, outcome, host_id, baseline_price_micros) "
+                " (tenant_id, outcome, host_id, chosen_price_micros) "
                 " VALUES (%s, 'placed', 'h', 0)",
                 (tenant,),
             )
@@ -379,12 +377,6 @@ def test_prices_convert_to_micros_and_refuse_zero():
     assert price_micros(20.5) == 205_000
     assert price_micros(0) is None
     assert price_micros(None) is None
-
-
-def test_the_premium_is_recomputed_not_stored():
-    assert premium_pct(200_000, 220_000) == pytest.approx(10.0)
-    assert premium_pct(0, 220_000) is None
-    assert premium_pct(200_000, None) is None
 
 
 # ── One row per decision, a count per asking ──────────────────────────

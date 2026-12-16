@@ -368,13 +368,13 @@ class PlacementPreferenceBody(BaseModel):
 
     Bounds mirror `routes.action_plans.PlacementPreferenceIn` deliberately: one
     validator disagreeing with another is how a request that previewed fine gets
-    refused at launch. The database CHECKs (migration 115) sit beneath both.
+    refused at launch. `native_preference.normalize_preference` checks the
+    admitted form beneath both.
     """
 
     min_uptime_pct: float | None = Field(default=None, ge=0, le=100)
     min_tier: str | None = Field(default=None, max_length=32)
     require_verified: bool = False
-    max_premium_pct: float | None = Field(default=None, ge=0, le=10_000)
 
 
 class JobIn(WholeGPURequest):

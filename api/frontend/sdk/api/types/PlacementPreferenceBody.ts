@@ -7,11 +7,11 @@
  *
  * Bounds mirror `routes.action_plans.PlacementPreferenceIn` deliberately: one
  * validator disagreeing with another is how a request that previewed fine gets
- * refused at launch. The database CHECKs (migration 115) sit beneath both.
+ * refused at launch. `native_preference.normalize_preference` checks the
+ * admitted form beneath both.
  */
 export interface PlacementPreferenceBody {
     min_uptime_pct?: (number | null) | undefined;
     min_tier?: (string | null) | undefined;
     require_verified?: boolean | undefined;
-    max_premium_pct?: (number | null) | undefined;
 }

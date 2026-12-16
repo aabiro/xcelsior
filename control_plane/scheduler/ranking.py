@@ -8,13 +8,10 @@ reputation** — XCU per unit price, times the host's search boost.
 That difference is invisible and it matters: a user who states
 `require_verified` and nothing else has asked for verification. Answering with
 *the cheapest* verified host rather than the best one they could have had is
-answering a question they did not ask — the same objection `choose_host`'s own
-`premium_exceeded` refusal raises about placing over a stated bound.
+answering a question they did not ask.
 
-So the ranker lives here and neither path owns it. The premium is still measured
-against the **cheapest eligible** host, because "15% more" has to be 15% more
-than a number the user would recognise; what changes is only which survivor is
-picked once the constraints have been applied.
+So the ranker lives here and neither path owns it. The constraints decide which
+hosts are eligible; this decides which of them is picked.
 
 ## Why this is unit-safe
 

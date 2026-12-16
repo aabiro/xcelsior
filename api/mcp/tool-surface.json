@@ -641,7 +641,7 @@
     },
     {
       "name": "evaluate_placement_preference",
-      "version": "2.0.0",
+      "version": "3.0.0",
       "tenantClass": "tenant",
       "requiredScopes": [
         "gpu:read",

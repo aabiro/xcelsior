@@ -43,17 +43,15 @@ from control_plane.scheduler.preference import (
     verification_status,
 )
 
-#: Cents per hour → micros of CAD per hour. Money is integer micros; the premium
-#: is recomputed from two exact integers rather than stored as a rounded
-#: percentage that cannot be checked against anything.
+#: Cents per hour → micros per hour. Money is integer micros.
 MICROS_PER_CENT = 10_000
 
 
 def price_micros(cents_per_hour: float | None) -> int | None:
     """Round to micros, or None when there is no usable price.
 
-    `None` rather than `0`: the table's CHECK rejects a zero price precisely
-    because a zero baseline is what silently turns every premium into 0%.
+    `None` rather than `0`: the table's CHECK rejects a zero price, because a
+    host with no published rate cannot be rented and a zero would claim it was.
     """
     if cents_per_hour is None:
         return None
@@ -71,7 +69,6 @@ def preference_as_dict(preference: PlacementPreference | None) -> dict:
         "min_uptime_pct": preference.min_uptime_pct,
         "min_tier": preference.min_tier,
         "require_verified": preference.require_verified,
-        "max_premium_pct": preference.max_premium_pct,
     }
 
 
@@ -191,7 +188,6 @@ def record_placement(
             refusal_code=decision.code,
             refusal_detail=decision.detail,
             evidence={"asked": decision.asked, "best_available": decision.best_available},
-            baseline_price_micros=None,
             chosen_price_micros=None,
         )
     else:
@@ -201,7 +197,6 @@ def record_placement(
             refusal_code=None,
             refusal_detail=None,
             evidence=decision.evidence,
-            baseline_price_micros=price_micros(decision.baseline_price),
             chosen_price_micros=price_micros(decision.chosen_price),
         )
 
@@ -219,9 +214,8 @@ def record_placement(
         conn.execute(
             """INSERT INTO placement_decisions
                  (tenant_id, job_id, host_id, outcome, refusal_code, refusal_detail,
-                  asked, evidence, candidate_count, candidates,
-                  baseline_price_micros, chosen_price_micros)
-               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                  asked, evidence, candidate_count, candidates, chosen_price_micros)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             RETURNING decision_id""",
             (
                 row["tenant_id"],
@@ -234,7 +228,6 @@ def record_placement(
                 json.dumps(row["evidence"], default=str),
                 row["candidate_count"],
                 json.dumps(row["candidates"], default=str),
-                row["baseline_price_micros"],
                 row["chosen_price_micros"],
             ),
         ).fetchone()[0]
@@ -278,7 +271,7 @@ def read_placement(conn, decision_id: str, *, tenant_id: str) -> dict | None:
     record = conn.execute(
         """SELECT decision_id, tenant_id, job_id, host_id, outcome, refusal_code,
                   refusal_detail, asked, evidence, candidate_count, candidates,
-                  baseline_price_micros, chosen_price_micros, decided_at
+                  chosen_price_micros, decided_at
              FROM placement_decisions
             WHERE decision_id = %s AND tenant_id = %s""",
         (decision_id, tenant_id),
@@ -297,32 +290,19 @@ def read_placement(conn, decision_id: str, *, tenant_id: str) -> dict | None:
         "evidence",
         "candidate_count",
         "candidates",
-        "baseline_price_micros",
         "chosen_price_micros",
         "decided_at",
     )
     out = {k: record[i] for i, k in enumerate(keys)}
     out["decision_id"] = str(out["decision_id"])
-    out["premium_pct"] = premium_pct(out["baseline_price_micros"], out["chosen_price_micros"])
     return out
-
-
-def premium_pct(baseline_micros: int | None, chosen_micros: int | None) -> float | None:
-    """Recomputed from the two stored integers rather than stored.
-
-    A stored percentage is a rounded number nobody can check; two exact integers
-    can be re-divided by anyone reading the row.
-    """
-    if not baseline_micros or not chosen_micros or baseline_micros <= 0:
-        return None
-    return (chosen_micros - baseline_micros) / baseline_micros * 100.0
 
 
 def list_placements(conn, *, tenant_id: str, limit: int = 50) -> list[dict]:
     """Most recent first, for the tenant that made them."""
     rows = conn.execute(
         """SELECT decision_id, job_id, host_id, outcome, refusal_code,
-                  candidate_count, baseline_price_micros, chosen_price_micros, decided_at
+                  candidate_count, chosen_price_micros, decided_at
              FROM placement_decisions
             WHERE tenant_id = %s
          ORDER BY decided_at DESC
@@ -336,7 +316,6 @@ def list_placements(conn, *, tenant_id: str, limit: int = 50) -> list[dict]:
         "outcome",
         "refusal_code",
         "candidate_count",
-        "baseline_price_micros",
         "chosen_price_micros",
         "decided_at",
     )
@@ -344,8 +323,5 @@ def list_placements(conn, *, tenant_id: str, limit: int = 50) -> list[dict]:
     for record in rows:
         item = {k: record[i] for i, k in enumerate(keys)}
         item["decision_id"] = str(item["decision_id"])
-        item["premium_pct"] = premium_pct(
-            item["baseline_price_micros"], item["chosen_price_micros"]
-        )
         out.append(item)
     return out

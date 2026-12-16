@@ -1,26 +1,24 @@
-"""A premium bound gates a price, so its conversion must be exact.
+"""An uptime bound gates a measurement, so its conversion must be exact.
 
-`max_premium_pct` says "pay at most 15% more than the cheapest eligible host".
-The API takes a percent, the schema stores integer basis points, and the whole
-value of that choice is lost if the conversion between them goes through binary
-floating point.
+`min_uptime_pct` says "only hosts with at least 99.5% measured uptime". The API
+takes a percent and the admitted preference is normalised through integer
+basis points, and the whole value of that is lost if the conversion between
+them goes through binary floating point: 99.95% and 99.9% are different SLAs,
+and the difference lives in the third decimal place.
 
 ## The trap, with the actual numbers
 
 `int(8.7 * 100)` is **869**, not 870, because 8.7 has no exact binary
 representation and the product lands at 869.9999999999999. `int(1.15 * 100)` is
-**114**. A user asking to pay at most 8.7% more would silently get a bound of
-8.69%, and a host priced exactly at the stated bound would be refused — or
-accepted — depending on a rounding artefact nobody typed.
+**114**. A user asking for 8.7% would silently get a bound of 8.69%, and a host
+measured exactly at the stated bound would be refused or accepted depending on
+a rounding artefact nobody typed.
 
 `money.cad_to_micros` already solved this for currency: read the number the
 caller *wrote* with `Decimal(str(...))` rather than the float it became, then
 quantize with `ROUND_HALF_UP`. `pct_to_bps` is the same discipline on a
 different unit, and this file is the proof it holds where the naive version
 fails.
-
-`min_uptime_pct` earns the same care for a different reason: 99.95% and 99.9%
-are different SLAs and the difference lives in the third decimal place.
 """
 
 from __future__ import annotations
@@ -125,7 +123,6 @@ def test_a_preference_round_trips_through_the_database_exactly():
             "min_uptime_pct": 8.7,  # naive float conversion yields 869
             "min_tier": "  GOLD  ",  # whitespace and case the caller did not mean
             "require_verified": True,
-            "max_premium_pct": 1.15,  # naive float conversion yields 114
         },
     }
     pool = _pg()
@@ -142,7 +139,7 @@ def test_a_preference_round_trips_through_the_database_exactly():
                 (job_id,),
             ).fetchone()["preference"]
         assert pct_to_bps(row["min_uptime_pct"]) == 870, "the float trap reached stored admission"
-        assert pct_to_bps(row["max_premium_pct"]) == 115, "the float trap reached stored admission"
+        assert set(row) == {"min_uptime_pct", "min_tier", "require_verified"}
         assert row["min_tier"] == "gold"
         assert row["require_verified"] is True
     finally:
@@ -219,19 +216,35 @@ def test_the_boundary_bounds_match_the_evaluate_route():
     from routes.action_plans import PlacementPreferenceIn
     from routes.instances import PlacementPreferenceBody
 
-    for field in ("min_uptime_pct", "min_tier", "require_verified", "max_premium_pct"):
-        assert field in PlacementPreferenceBody.model_fields, field
-        assert field in PlacementPreferenceIn.model_fields, field
+    assert (
+        set(PlacementPreferenceBody.model_fields)
+        == set(PlacementPreferenceIn.model_fields)
+        == {
+            "min_uptime_pct",
+            "min_tier",
+            "require_verified",
+        }
+    )
 
     def bounds(model, name):
         meta = model.model_fields[name].metadata
         return sorted((type(m).__name__, getattr(m, "ge", getattr(m, "le", None))) for m in meta)
 
-    for field in ("min_uptime_pct", "max_premium_pct"):
-        assert bounds(PlacementPreferenceBody, field) == bounds(PlacementPreferenceIn, field), (
-            f"{field} is bounded differently on the launch body than on the "
-            "evaluate route, so a preview can succeed where the launch refuses"
-        )
+    assert bounds(PlacementPreferenceBody, "min_uptime_pct") == bounds(
+        PlacementPreferenceIn, "min_uptime_pct"
+    ), (
+        "min_uptime_pct is bounded differently on the launch body than on the "
+        "evaluate route, so a preview can succeed where the launch refuses"
+    )
+
+
+def test_a_preference_naming_anything_but_its_three_constraints_is_not_admitted():
+    """A preference bounds reliability, never price: every host of one GPU model
+    bills its published rate, so there is no price bound for it to carry."""
+    from control_plane.scheduler.native_preference import normalize_preference
+
+    with pytest.raises(ValueError, match="invalid placement preference"):
+        normalize_preference({"require_verified": True, "max_price_pct": 15})
 
 
 def test_the_preference_never_enters_the_spec():

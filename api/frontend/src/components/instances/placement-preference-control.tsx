@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { AlertTriangle, Check, Loader2, ShieldCheck } from "lucide-react";
 import {
   evaluatePlacement,
+  fetchTrustTiers,
   type PlacementDecision,
   type PlacementPreferenceInput,
 } from "@/lib/api";
@@ -13,8 +14,8 @@ import {
  * showing the price/reliability trade-off it implies before launch."*
  *
  * The control plane has answered this since P5 — `POST /api/v1/placements/evaluate`
- * returns either the host a preference would pick (with `baseline_price`,
- * `chosen_price` and `premium_pct`) or a typed refusal carrying the number that
+ * returns either the host a preference would pick (with `chosen_price`, its
+ * GPU model's published rate) or a typed refusal carrying the number that
  * failed. `evaluate_placement_preference` put it on the tool surface. The launch
  * modal offered none of it, so a human could not state a reliability floor at
  * all, let alone see what it costs.
@@ -33,8 +34,6 @@ export interface PlacementSpec {
   vram_gb?: number;
   region?: string;
 }
-
-const TIERS = ["", "standard", "premium", "verified"] as const;
 
 export function PlacementPreferenceControl({
   spec,
@@ -55,19 +54,33 @@ export function PlacementPreferenceControl({
   const [minUptime, setMinUptime] = useState<string>("");
   const [minTier, setMinTier] = useState<string>("");
   const [requireVerified, setRequireVerified] = useState(false);
-  const [maxPremium, setMaxPremium] = useState<string>("");
+  // The reputation tiers the server ranks hosts by, worst to best, read from
+  // `GET /api/trust-tiers` so the picker offers only names the gate accepts.
+  const [tiers, setTiers] = useState<string[]>([]);
   const [decision, setDecision] = useState<PlacementDecision | null>(null);
   const [checking, setChecking] = useState(false);
 
-  const stated =
-    minUptime !== "" || minTier !== "" || requireVerified || maxPremium !== "";
+  const stated = minUptime !== "" || minTier !== "" || requireVerified;
+
+  useEffect(() => {
+    let live = true;
+    fetchTrustTiers()
+      .then((res) => {
+        if (live) setTiers([...res.tiers].sort((a, b) => a.threshold - b.threshold).map((t) => t.tier));
+      })
+      .catch(() => {
+        if (live) setTiers([]);
+      });
+    return () => {
+      live = false;
+    };
+  }, []);
 
   const evaluate = useCallback(async () => {
     const pref: PlacementPreferenceInput = {
       min_uptime_pct: minUptime === "" ? null : Number(minUptime),
       min_tier: minTier === "" ? null : minTier,
       require_verified: requireVerified,
-      max_premium_pct: maxPremium === "" ? null : Number(maxPremium),
     };
     if (!stated) {
       setDecision(null);
@@ -87,7 +100,7 @@ export function PlacementPreferenceControl({
     } finally {
       setChecking(false);
     }
-  }, [minUptime, minTier, requireVerified, maxPremium, spec, stated, onChange]);
+  }, [minUptime, minTier, requireVerified, spec, stated, onChange]);
 
   useEffect(() => {
     const t = setTimeout(() => void evaluate(), 400);
@@ -127,20 +140,10 @@ export function PlacementPreferenceControl({
             onChange={(e) => setMinTier(e.target.value)}
             className="mt-1 w-full bg-surface border border-border rounded px-2 py-1.5 text-sm"
           >
-            {TIERS.map((t) => (
-              <option key={t || "any"} value={t}>{t || "any"}</option>
+            {["", ...tiers].map((t) => (
+              <option key={t || "any"} value={t}>{t ? t.replace(/_/g, " ") : "any"}</option>
             ))}
           </select>
-        </label>
-        <label className="text-xs text-text-secondary">
-          Max premium % over cheapest
-          <input autoComplete="off"
-            type="number" min={0} step={1}
-            value={maxPremium}
-            onChange={(e) => setMaxPremium(e.target.value)}
-            placeholder="no cap"
-            className="mt-1 w-full bg-surface border border-border rounded px-2 py-1.5 text-sm"
-          />
         </label>
         <label className="flex items-center gap-2 text-xs text-text-secondary sm:mt-5">
           <input
@@ -182,16 +185,9 @@ export function PlacementPreferenceControl({
             <Check className="w-3.5 h-3.5" /> Satisfiable
           </p>
           <p className="text-text-secondary">
-            ${Number(decision.chosen_price ?? 0).toFixed(2)}/hr on this preference
-            {typeof decision.baseline_price === "number" && (
-              <> · cheapest available ${decision.baseline_price.toFixed(2)}/hr</>
-            )}
+            ${(Number(decision.chosen_price ?? 0) / 100).toFixed(2)}/hr per GPU, the published rate
+            for this GPU model
           </p>
-          {typeof decision.premium_pct === "number" && decision.premium_pct > 0 && (
-            <p className="text-text-muted">
-              You pay <span className="font-mono">{decision.premium_pct}%</span> more for it.
-            </p>
-          )}
         </div>
       )}
     </div>

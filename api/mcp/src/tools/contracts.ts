@@ -223,7 +223,7 @@ const TOOL_POLICY: Record<ToolName, ToolPolicy> = {
   delete_serverless_endpoint: { readOnly: false, destructive: true, audience: "customer", idempotency: "keyed" },
   explain_instance_placement: { readOnly: true, destructive: false, audience: "customer" },
   simulate_instance_placement: { readOnly: true, destructive: false, audience: "customer" },
-  evaluate_placement_preference: { readOnly: true, destructive: false, audience: "customer" },
+  evaluate_placement_preference: { readOnly: true, destructive: false, audience: "customer", version: "3.0.0" },
   get_instance_timeline: { readOnly: true, destructive: false, audience: "customer" },
   get_instance_receipt: { readOnly: true, destructive: false, audience: "customer" },
   get_event_history: { readOnly: true, destructive: false, audience: "customer" },

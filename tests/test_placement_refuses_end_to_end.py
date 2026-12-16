@@ -267,17 +267,8 @@ def test_a_satisfiable_constraint_gets_the_host_that_meets_it(client, fleet):
     pref = body["preference"]
     assert pref["refused"] is False, pref
     assert pref["host_id"] == fleet["good"]
-    assert pref["premium_pct"] == pytest.approx(
-        0.0
-    ), "every host of one GPU model bills its published rate, so there is no premium"
-
-
-def test_a_zero_premium_bound_is_met_by_a_constraint_that_keeps_the_gpu_model(client, fleet):
-    """A premium arises only from a dearer GPU model, never from the host chosen."""
-    body, _ = _evaluate(client, fleet, {"require_verified": True, "max_premium_pct": 0})
-    pref = body["preference"]
-    assert pref["refused"] is False, pref
-    assert pref["host_id"] == fleet["good"]
+    assert pref["chosen_price"] > 0, "a placement names the rate the chosen host bills"
+    assert set(pref) == {"refused", "host_id", "chosen_price", "evidence"}
 
 
 def test_the_verified_constraint_does_not_fall_back_to_unverified(client, fleet):

@@ -7,10 +7,9 @@ question, and they will stop checking.
 
 ## The two halves that are not interchangeable
 
-A **preference over eligible hosts** ranks. A **constraint** gates eligibility.
-The plan's own example contains both: *"above 99.5% uptime"* gates, *"even at 15%
-more"* bounds what the gate may cost. Treating the constraint as a ranking is
-exactly how silent fallback happens — the 99.1% host sorts last and still wins
+A **preference over eligible hosts** ranks. A **constraint** gates eligibility:
+*"above 99.5% uptime"* is a constraint. Treating it as a ranking is exactly how
+silent fallback happens — the 99.1% host sorts last and still wins
 when nothing better exists.
 
 ## Why every refusal carries a number
@@ -100,7 +99,7 @@ def test_no_preference_takes_the_cheapest(_=None):
 
     result = choose_host(FLEET)
     assert result.as_dict()["host_id"] == "cheap-flaky"
-    assert result.as_dict()["premium_pct"] == 0.0
+    assert result.as_dict()["chosen_price"] == 100
 
 
 def test_a_satisfiable_uptime_constraint_picks_the_cheapest_that_meets_it():
@@ -150,43 +149,20 @@ def test_a_host_with_no_uptime_history_does_not_satisfy_a_reliability_constraint
     assert d["code"] == "insufficient_history"
 
 
-def test_the_premium_is_measured_against_the_cheapest_eligible_host():
-    """`mid-good` is 10% dearer than `cheap-flaky`, so a 15% allowance admits it."""
-    from control_plane.scheduler.preference import PlacementPreference, choose_host
+def test_a_constraint_only_a_dearer_gpu_meets_places_there_at_its_published_rate():
+    """No premium is measured or capped: the customer is told the rate they will pay.
 
-    result = choose_host(FLEET, PlacementPreference(min_uptime_pct=99.5, max_premium_pct=15))
-    d = result.as_dict()
-    assert d["refused"] is False
-    assert d["host_id"] == "mid-good"
-    assert d["premium_pct"] == pytest.approx(10.0, abs=0.1)
-
-
-def test_a_preference_costing_more_than_allowed_refuses():
-    """ "Even at 15% more" is a bound, and a bound that is not enforced is a hint."""
-    from control_plane.scheduler.preference import PlacementPreference, choose_host
-
-    result = choose_host(FLEET, PlacementPreference(min_uptime_pct=99.9, max_premium_pct=15))
-    d = result.as_dict()
-    assert d["refused"] is True
-    assert d["code"] == "premium_exceeded"
-    assert d["best_available"] == pytest.approx(
-        100.0, abs=0.1
-    ), "dear-great is 100% dearer than the baseline; the refusal should say so"
-
-
-def test_the_premium_baseline_is_not_the_chosen_host():
-    """Measured against the chosen host, any bound is vacuous — it is always 0%.
-
-    Asserted separately because it is the mistake that would make every other
-    premium test pass while the bound did nothing.
+    Every host of one GPU model has the same published rate, so a constraint
+    can only lead to a dearer host by leading to a dearer GPU model, and the
+    rate of the host chosen is what the result carries.
     """
     from control_plane.scheduler.preference import PlacementPreference, choose_host
 
-    result = choose_host(FLEET, PlacementPreference(min_uptime_pct=99.9, max_premium_pct=15))
-    assert result.as_dict()["refused"] is True, (
-        "the premium was measured against the chosen host, so the bound can "
-        "never be exceeded and never refuses"
-    )
+    d = choose_host(FLEET, PlacementPreference(min_uptime_pct=99.9)).as_dict()
+    assert d["refused"] is False
+    assert d["host_id"] == "dear-great"
+    assert d["chosen_price"] == 200
+    assert set(d) == {"refused", "host_id", "chosen_price", "evidence"}
 
 
 def test_a_tier_constraint_gates_rather_than_ranks():
@@ -289,37 +265,21 @@ def test_insufficient_history_is_its_own_refusal():
     assert "days" in result["detail"], "the refusal does not say how much history exists"
 
 
-def test_a_host_with_no_usable_price_cannot_become_the_premium_baseline():
-    """The premium bound's second vacuous path, and the worse one.
+def test_a_host_with_no_usable_price_is_never_chosen():
+    """A host with no published rate cannot be billed, so it cannot be placed on.
 
-    `_price` fell back to `0` for a missing or zero price. That host sorted
-    first, became the baseline, `baseline > 0` failed, and the premium was
-    reported as **0.0** — so the same two hosts that correctly refuse at 200%
-    over a 15% cap would place on the dearest and report the cap held.
-
-    The trigger is **provider-controlled**: an ask of `0` from one provider
-    changed what every other tenant's bound meant, which makes it cross-tenant
-    rather than cosmetic.
+    Read as `0`, it would sort first and win every unconstrained placement and
+    every constrained one it met, on a machine nobody can be charged for.
     """
     from control_plane.scheduler.preference import PlacementPreference, choose_host
 
-    free = _host("free", 0, up=0.0, total=YEAR)
+    free = _host("free", 0, up=99.99, total=YEAR)
     cheap = _host("cheap", 100, up=97.0, total=YEAR)
     dear = _host("dear", 300, up=99.95, total=YEAR)
-    pref = PlacementPreference(min_uptime_pct=99.9, max_premium_pct=15)
 
-    without_free = choose_host([cheap, dear], pref).as_dict()
-    with_free = choose_host([free, cheap, dear], pref).as_dict()
-
-    assert without_free["code"] == "premium_exceeded"
-    assert with_free["refused"] is True, (
-        "a zero-priced host made the premium cap vacuous — the user is told "
-        "their cap held while paying 3x"
-    )
-    assert with_free["code"] == "premium_exceeded"
-    assert (
-        with_free["best_available"] == without_free["best_available"]
-    ), "an unpriced third-party host changed the premium this tenant was quoted"
+    assert choose_host([free, cheap, dear]).as_dict()["host_id"] == "cheap"
+    constrained = choose_host([free, cheap, dear], PlacementPreference(min_uptime_pct=99.9))
+    assert constrained.as_dict()["host_id"] == "dear"
 
 
 def test_hosts_without_any_usable_price_are_refused_rather_than_placed():
@@ -327,7 +287,7 @@ def test_hosts_without_any_usable_price_are_refused_rather_than_placed():
 
     result = choose_host(
         [_host("free", 0, up=99.99, total=YEAR)],
-        PlacementPreference(max_premium_pct=15),
+        PlacementPreference(min_uptime_pct=99.0),
     ).as_dict()
     assert result["refused"] is True
     assert result["code"] == "no_priced_hosts"
@@ -438,9 +398,9 @@ def test_verification_refusal_names_the_states_present():
 
 
 def test_the_gates_own_example_is_expressible():
-    """ "Prefer verified hosts above 99.5% uptime even at 15% more."
+    """ "Prefer verified hosts above 99.5% uptime."
 
-    All three constraints at once, which is the sentence P5 is written around.
+    Both constraints at once, which is the sentence P5 is written around.
     Until `require_verified` existed this could not be said at all.
     """
     from control_plane.scheduler.preference import PlacementPreference, choose_host
@@ -450,11 +410,11 @@ def test_the_gates_own_example_is_expressible():
         _verified("verified-ok", 110, "verified", up=99.6, total=YEAR),
         _verified("verified-dear", 300, "verified", up=99.99, total=YEAR),
     ]
-    pref = PlacementPreference(require_verified=True, min_uptime_pct=99.5, max_premium_pct=15)
+    pref = PlacementPreference(require_verified=True, min_uptime_pct=99.5)
     d = choose_host(fleet, pref).as_dict()
     assert d["refused"] is False
     assert d["host_id"] == "verified-ok"
-    assert d["premium_pct"] == pytest.approx(10.0, abs=0.1)
+    assert d["chosen_price"] == 110
 
 
 def test_evidence_copies_the_verification_state_because_it_is_revocable():
