@@ -215,10 +215,14 @@ describe("LaunchInstanceModal", () => {
     expect(screen.getByLabelText("GPUs")).toHaveValue(2);
 
     fireEvent.change(screen.getByLabelText("GPU Model"), { target: { value: "RTX 3060" } });
-    await waitFor(() => expect(screen.getByTestId("launch-total")).toHaveTextContent("$0.28/hr"), slow);
-    expect(screen.queryByRole("checkbox", { name: /Rent the whole machine/i })).not.toBeInTheDocument();
-    expect(screen.getByLabelText("GPUs")).toBeEnabled();
-    expect(screen.getByRole("button", { name: /^continue$/i })).toBeEnabled();
+    // Dropping the whole-machine choice settles after the new rate arrives, so
+    // wait for the settled form rather than the first render showing the total.
+    await waitFor(() => {
+      expect(screen.getByTestId("launch-total")).toHaveTextContent("$0.28/hr");
+      expect(screen.queryByRole("checkbox", { name: /Rent the whole machine/i })).not.toBeInTheDocument();
+      expect(screen.getByLabelText("GPUs")).toBeEnabled();
+      expect(screen.getByRole("button", { name: /^continue$/i })).toBeEnabled();
+    }, slow);
   });
 
   it("shows a listing's region by name, country first", async () => {
