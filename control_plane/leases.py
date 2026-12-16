@@ -513,8 +513,51 @@ def expire_stale_leases(
     return expired
 
 
-def _expire_lease_row(conn: Connection, row: Any, *, lock_nowait: bool) -> dict[str, Any]:
-    """Settle one locked stale lease row; see :func:`expire_stale_leases`."""
+def end_attempt_as_host_failure(
+    conn: Connection, *, job_id: str, attempt_id: str, failure_code: str
+) -> dict[str, Any] | None:
+    """End a running attempt now, the way a host that stopped answering ends it.
+
+    For a host that is still answering but whose run must end as its failure
+    (Automatic Resume's pause limit). Its lease expires at this moment, so the
+    run bills to here (``attempt_billing.billable_end_sql``), and then
+    everything :func:`expire_stale_leases` does follows: the attempt is
+    ``lost`` with ``failure_code``, its checkpoint key is erased, its devices
+    stay held until the stop is proven, and work still desired running is
+    requeued after that. None when the attempt holds no active lease. The
+    caller holds the job lock and the billing period lock.
+    """
+    conn.execute(
+        """UPDATE placement_leases SET expires_at = LEAST(expires_at, clock_timestamp())
+            WHERE attempt_id = %s AND job_id = %s AND status = 'active'""",
+        (attempt_id, job_id),
+    )
+    row = conn.execute(
+        """
+        SELECT l.lease_id, l.job_id, l.attempt_id, l.host_id, l.fencing_token, l.status,
+               j.status AS job_status, j.desired_state,
+               j.lifecycle_intent,
+               j.spec->>'job_type' AS job_type,
+               (j.active_attempt_id=l.attempt_id AND j.host_id=l.host_id) AS current_authority
+          FROM placement_leases l JOIN jobs j ON j.job_id = l.job_id
+         WHERE l.attempt_id = %s AND l.job_id = %s AND l.status = 'active'
+           FOR UPDATE OF j, l
+        """,
+        (attempt_id, job_id),
+    ).fetchone()
+    if row is None:
+        return None
+    return _expire_lease_row(conn, row, lock_nowait=False, failure_code=failure_code)
+
+
+def _expire_lease_row(
+    conn: Connection, row: Any, *, lock_nowait: bool, failure_code: str | None = None
+) -> dict[str, Any]:
+    """Settle one locked stale lease row; see :func:`expire_stale_leases`.
+
+    ``failure_code`` names why an active lease ended, when it is not that its
+    renewals stopped (:func:`end_attempt_as_host_failure`).
+    """
     lease_id = str(_get(row, "lease_id", 0))
     job_id = str(_get(row, "job_id", 1))
     attempt_id = str(_get(row, "attempt_id", 2))
@@ -559,7 +602,10 @@ def _expire_lease_row(conn: Connection, row: Any, *, lock_nowait: bool) -> dict[
             ).fetchall()
     was = str(_get(row, "status", 5))
     terminal = "failed" if was == "offered" else "lost"
-    failure_code = "lease_claim_timeout" if was == "offered" else "lease_renewal_timeout"
+    if was == "offered":
+        failure_code = "lease_claim_timeout"
+    elif failure_code is None:
+        failure_code = "lease_renewal_timeout"
     job_status = str(_get(row, "job_status", 6))
     desired = str(_get(row, "desired_state", 7))
     intent = _get(row, "lifecycle_intent", 8)
@@ -897,26 +943,29 @@ def _settle_proven_stop(
          WHERE attempt_id = %s AND status = 'lost'
            AND failure_details->>'awaiting_stop_evidence' = 'true'
            AND failure_details->'stop_evidence' IS NULL
-        RETURNING attempt_id
+        RETURNING attempt_id, failure_code
         """,
         (Jsonb(evidence), attempt_id),
     ).fetchone()
     if settled is None:
         return None
+    # Why the lease ended: its renewals stopped, or the run ended as its host's
+    # failure for another reason (end_attempt_as_host_failure).
+    reason = str(_get(settled, "failure_code", 1) or "lease_renewal_timeout")
     released = conn.execute(
         """
         UPDATE gpu_device_allocations
            SET status = 'released', released_at = clock_timestamp(),
-               release_reason = 'lease_renewal_timeout'
+               release_reason = %s
          WHERE attempt_id = %s AND status = 'active'
         """,
-        (attempt_id,),
+        (reason, attempt_id),
     ).rowcount
     requeued = conn.execute(
         """
         UPDATE jobs
            SET next_schedule_at = clock_timestamp(),
-               reason_code = 'lease_renewal_timeout',
+               reason_code = %s,
                reason_details = COALESCE(reason_details, '{}'::jsonb)
                    || jsonb_build_object('stop_evidence', %s::text),
                version = version + 1,
@@ -925,7 +974,7 @@ def _settle_proven_stop(
            AND reason_code = 'awaiting_stop_evidence'
            AND reason_details->>'attempt_id' = %s
         """,
-        (evidence["kind"], job_id, attempt_id),
+        (reason, evidence["kind"], job_id, attempt_id),
     ).rowcount
     from control_plane.outbox import append_event
 

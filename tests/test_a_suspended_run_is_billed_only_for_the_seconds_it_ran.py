@@ -38,6 +38,14 @@ def test_a_report_that_is_not_a_suspend_opens_nothing():
     assert record_suspend_windows(None, False, NOW) == []
 
 
+def test_no_suspend_is_billed_however_many_came_before():
+    many = [[NOW + i, NOW + i + 1] for i in range(0, 200, 2)]
+    windows = record_suspend_windows(many, True, NOW + 900)
+    assert windows == [*many, [NOW + 900, None]]
+    end = NOW + 1000
+    assert billable_attempt_seconds(None, NOW, end, windows) == (end - NOW) - len(many) - 100
+
+
 def test_a_suspend_and_a_pause_that_overlap_are_taken_out_once():
     start, end = NOW, NOW + 3600
     pauses = [[NOW + 600, NOW + 1200]]

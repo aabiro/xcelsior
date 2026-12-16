@@ -21,7 +21,13 @@ import uuid
 import pytest
 
 from control_plane.attempt_billing import billable_attempt_seconds
-from control_plane.automatic_resume import MAX_PAUSE_WINDOWS, record_pause_windows
+from control_plane.automatic_resume import (
+    MAX_PAUSE_WINDOWS,
+    PAUSE_LIMIT_FAILURE_CODE,
+    PAUSE_LIMIT_LOG_LINE,
+    pause_limit_reached,
+    record_pause_windows,
+)
 
 START, END = 1_000_000.0, 1_003_600.0
 
@@ -92,9 +98,18 @@ def test_a_host_that_does_not_know_it_paused_is_running_again():
     assert record_pause_windows([[NOW, None]], [], NOW + 5) == [[NOW, NOW + 5]]
 
 
-def test_a_pause_past_the_last_window_is_billed():
+def test_a_pause_past_the_limit_is_never_opened_and_ends_the_run_instead():
     full = [[NOW + i, NOW + i] for i in range(MAX_PAUSE_WINDOWS)]
+    assert pause_limit_reached(full, [[1.0, None]])
     assert record_pause_windows(full, [[1.0, None]], NOW + 900) == full
+
+
+def test_the_last_pause_inside_the_limit_is_allowed_and_closing_one_never_ends_a_run():
+    almost = [[NOW + i, NOW + i] for i in range(MAX_PAUSE_WINDOWS - 1)]
+    assert not pause_limit_reached(almost, [[1.0, None]])
+    full_and_open = [*almost, [NOW + 900, None]]
+    assert not pause_limit_reached(full_and_open, [[1.0, 2.0]]), "a return is never a failure"
+    assert not pause_limit_reached(full_and_open, [[1.0, None]]), "a repeat of the open pause"
 
 
 def test_a_window_never_ends_before_it_started():
@@ -213,3 +228,87 @@ def test_a_report_leaves_the_control_planes_windows_on_the_attempt():
     assert before - 1 <= start <= heard + 1, "the pause starts when the control plane heard"
     assert start <= end <= time.time() + 1
     assert report["pause_windows"] == stored, "the renter sees the windows billing uses"
+
+
+@pytest.mark.needs_db
+def test_a_run_paused_past_the_limit_ends_as_a_host_failure_and_the_pause_is_not_billed():
+    """The 51st pause is not billed: the run ends as its host's failure, at that moment.
+
+    It ends the way a run whose host stopped answering ends: the lease expires
+    now, the attempt is ``lost``, billing stops there, and the worker is
+    answered as a fenced worker so it stops the container. The renter's log
+    says what happened.
+    """
+    import json
+
+    from fastapi.testclient import TestClient
+    from psycopg.types.json import Jsonb
+
+    from api import app
+    from db import _get_pg_pool
+    from tests.fixtures.native_runtime import running_instance
+
+    with running_instance(age_sec=3600) as native:
+        attempt_id = native["authority"]["attempt_id"]
+        job_id = native["job_id"]
+        past = time.time() - 3000
+        full = [[past + i, past + i + 1] for i in range(MAX_PAUSE_WINDOWS)]
+        with _get_pg_pool().connection() as conn:
+            conn.execute(
+                "UPDATE job_attempts SET pause_windows=%s WHERE attempt_id=%s",
+                (Jsonb(full), attempt_id),
+            )
+        heard_from = time.time()
+        body = {
+            "job_id": job_id,
+            "host_id": native["host_id"],
+            **native["authority"],
+            "status": "running",
+            "runtime_metadata": {
+                "automatic_resume": {
+                    "attempt_id": attempt_id,
+                    "protected": True,
+                    "reason": "protected",
+                    "state": "paused",
+                    "pause_windows": [*full[1:], [time.time(), None]],
+                }
+            },
+        }
+        response = TestClient(app).post(
+            "/agent/v2/attempts/status",
+            content=json.dumps(body),
+            headers={"Content-Type": "application/json"},
+        )
+        heard_until = time.time()
+        assert response.status_code == 409, response.text
+        assert response.json()["error"]["code"] == "fencing_violation"
+        with _get_pg_pool().connection() as conn:
+            status, code, windows, ended, held = conn.execute(
+                "SELECT status, failure_code, pause_windows, EXTRACT(EPOCH FROM ended_at), "
+                "failure_details->>'awaiting_stop_evidence' FROM job_attempts "
+                "WHERE attempt_id=%s",
+                (attempt_id,),
+            ).fetchone()
+            lease_end = conn.execute(
+                "SELECT EXTRACT(EPOCH FROM expires_at), status FROM placement_leases "
+                "WHERE attempt_id=%s",
+                (attempt_id,),
+            ).fetchone()
+            job_status, active = conn.execute(
+                "SELECT status, active_attempt_id FROM jobs WHERE job_id=%s", (job_id,)
+            ).fetchone()
+            lines = [
+                r[0]
+                for r in conn.execute(
+                    "SELECT line FROM job_logs WHERE job_id=%s", (job_id,)
+                ).fetchall()
+            ]
+            conn.execute("DELETE FROM job_logs WHERE job_id=%s", (job_id,))
+    assert (status, code) == ("lost", PAUSE_LIMIT_FAILURE_CODE)
+    assert windows == full, "no 51st window: nothing past the limit is paused"
+    assert held == "true", "its GPU stays held until the stop is proven, as for any lost run"
+    assert heard_from - 1 <= float(lease_end[0]) <= heard_until + 1
+    assert lease_end[1] == "expired"
+    assert float(ended) >= float(lease_end[0]), "billing stops where the lease ended"
+    assert active is None and job_status == "queued"
+    assert PAUSE_LIMIT_LOG_LINE[1] in lines

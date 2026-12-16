@@ -17,7 +17,7 @@ from dataclasses import dataclass, field, asdict
 from datetime import datetime, timezone
 from enum import Enum
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 from money import micros_to_cad
 
 log = logging.getLogger("xcelsior.sla")
@@ -111,6 +111,28 @@ def compute_credit_pct(uptime_pct: float, tier: str | SLATier = SLATier.COMMUNIT
 #: neither uptime nor downtime: counting it as uptime would let a host that was
 #: never watched read 100%.
 MONITORING_STARTED = "monitoring_started"
+
+#: ``sla_downtime.reason`` of an Automatic Resume pause: the machine restarted
+#: while a protected run waited on it. The renter is not billed for it, and it
+#: is downtime like any other, however short.
+AUTOMATIC_RESUME_PAUSE = "automatic_resume_pause"
+
+
+def record_pause_downtime(conn: Any, host_id: str, start: float, end: float) -> None:
+    """Log one finished Automatic Resume pause as the host's downtime, in ``conn``'s transaction.
+
+    The health check counts a machine down only after it has missed its
+    heartbeats for a while, so a quick restart would never reach this log. The
+    control plane times each pause itself, and this records it as it closes.
+    Overlap with what the health check recorded is merged where uptime is read.
+    """
+    if not host_id or end <= start:
+        return
+    conn.execute(
+        """INSERT INTO sla_downtime (host_id, start_ts, end_ts, reason, resolved, created_at)
+           VALUES (%s, %s, %s, %s, 1, %s)""",
+        (host_id, start, end, AUTOMATIC_RESUME_PAUSE, end),
+    )
 
 
 def month_bounds(month: str) -> tuple[float, float]:
@@ -600,13 +622,14 @@ class SLAEngine:
                    WHERE host_id=%s AND (end_ts > %s OR resolved=0) AND start_ts < %s""",
                 (host_id, cutoff, now),
             ).fetchall()
-        downtime = 0.0
+        spans = []
         for row in rows:
             start = max(row["start_ts"], cutoff)
             end = row["end_ts"] if row["end_ts"] and row["resolved"] else now
             end = min(end, now)
             if end > start:
-                downtime += end - start
+                spans.append((start, end))
+        downtime = sum(end - start for start, end in _merged(spans))
         return max(0, 100.0 * (1.0 - downtime / window_sec))
 
     # ── Auto-Credit Issuance ──────────────────────────────────────────

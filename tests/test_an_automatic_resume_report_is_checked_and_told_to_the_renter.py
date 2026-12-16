@@ -24,8 +24,10 @@ from control_plane.automatic_resume import (
     EVENT_TYPES,
     MAX_PAUSE_WINDOWS,
     PROTECTION_MESSAGES,
+    PAUSE_LIMIT_LOG_LINE,
     REASONS,
     RENTER_LOG_LINES,
+    restart_window_minutes,
     validate_automatic_resume,
 )
 from db import _get_pg_pool
@@ -206,10 +208,12 @@ def test_the_instance_shows_protection_only_for_its_newest_attempt():
     report = _report(ATTEMPT)
     current = {"job_id": "j1", "status": "running", "automatic_resume": report}
     _enrich_instance(current, {}, billed={}, attempts={"j1": ATTEMPT})
+    minutes = restart_window_minutes()
     assert current["resume_protection"] == {
         "protected": True,
         "reason": "protected",
-        "message": PROTECTION_MESSAGES["protected"],
+        "message": PROTECTION_MESSAGES["protected"].replace("{minutes}", str(minutes)),
+        "restart_window_minutes": minutes,
     }
     stale = {"job_id": "j1", "status": "running", "automatic_resume": report}
     _enrich_instance(stale, {}, billed={}, attempts={"j1": "another-attempt"})
@@ -267,13 +271,29 @@ def test_an_attempt_lookup_that_fails_keeps_the_stored_report_and_its_pauses(mon
     assert j["cost_cad"] == 3.0
 
 
+def test_the_protected_sentence_names_the_restart_window_from_the_lease_setting(monkeypatch):
+    """The window is the run's lease, one setting, so the sentence can never promise more."""
+    from control_plane.automatic_resume import resume_protection
+    from control_plane.scheduler.config import SchedulerConfig
+
+    monkeypatch.delenv("XCELSIOR_SCHEDULER_LEASE_RENEWAL_TTL_SEC", raising=False)
+    assert restart_window_minutes() * 60 == SchedulerConfig.from_env().lease_renewal_ttl_sec
+    monkeypatch.setenv("XCELSIOR_SCHEDULER_LEASE_RENEWAL_TTL_SEC", "659")
+    protection = resume_protection(_report(ATTEMPT))
+    assert protection["restart_window_minutes"] == 10, "rounded down, never up"
+    assert "within 10 minutes, the run ends as a host failure" in protection["message"]
+    assert "not billed" in protection["message"]
+    assert "{minutes}" in PROTECTION_MESSAGES["protected"], "the number is never copied in"
+
+
 def test_every_reason_has_one_renter_message_and_every_event_is_registered():
     from analytics.contracts import CONTRACTS
 
     assert set(PROTECTION_MESSAGES) == REASONS
     registered = {c.event_type for c in CONTRACTS}
     assert set(EVENT_TYPES.values()) <= registered
-    for message in [*PROTECTION_MESSAGES.values(), *(l for _lvl, l in RENTER_LOG_LINES.values())]:
+    lines = [*(l for _lvl, l in RENTER_LOG_LINES.values()), PAUSE_LIMIT_LOG_LINE[1]]
+    for message in [*PROTECTION_MESSAGES.values(), *lines]:
         assert "—" not in message and "–" not in message, message
 
 
@@ -296,3 +316,55 @@ def test_the_dashboard_says_what_the_api_says_about_protection_in_both_languages
         assert set(found) - {"title"} == set(PROTECTION_MESSAGES), name
         if name.startswith("en"):
             assert {k: found[k] for k in PROTECTION_MESSAGES} == PROTECTION_MESSAGES, name
+
+
+@pytest.mark.needs_db
+def test_each_finished_pause_counts_against_the_machines_uptime():
+    """A restart too short for the health check to notice is still downtime.
+
+    Each pause the control plane closes is logged in ``sla_downtime``, so a
+    ``docker.service`` stop or a quick reboot counts against the machine like
+    any other outage, and overlap with what the health check saw is counted once.
+    """
+    from sla import AUTOMATIC_RESUME_PAUSE, get_sla_engine
+
+    with running_instance() as native:
+        host_id, attempt_id = native["host_id"], native["authority"]["attempt_id"]
+        t = time.time()
+        assert (
+            _post(
+                native, _report(attempt_id, state="paused", pause_windows=[[t, None]])
+            ).status_code
+            == 200
+        )
+        with _get_pg_pool().connection() as conn:
+            assert (
+                conn.execute(
+                    "SELECT count(*) FROM sla_downtime WHERE host_id=%s", (host_id,)
+                ).fetchone()[0]
+                == 0
+            ), "an open pause is not logged until it ends"
+        resumed = _report(attempt_id, state="resumed", pause_windows=[[t, t + 60]])
+        assert _post(native, resumed).status_code == 200
+        assert _post(native, resumed).status_code == 200, "a repeat logs nothing more"
+        with _get_pg_pool().connection() as conn:
+            window = conn.execute(
+                "SELECT pause_windows->0 FROM job_attempts WHERE attempt_id=%s", (attempt_id,)
+            ).fetchone()[0]
+            rows = conn.execute(
+                "SELECT start_ts, end_ts, reason, resolved FROM sla_downtime WHERE host_id=%s",
+                (host_id,),
+            ).fetchall()
+            assert [tuple(r) for r in rows] == [
+                (window[0], window[1], AUTOMATIC_RESUME_PAUSE, 1)
+            ], "the window billing took out, as the host's downtime"
+            # The health check saw part of the same outage: counted once.
+            conn.execute(
+                "INSERT INTO sla_downtime (host_id, start_ts, end_ts, reason, resolved, created_at) "
+                "VALUES (%s, %s, %s, 'heartbeat_miss', 1, %s)",
+                (host_id, window[0], window[1], window[1]),
+            )
+        uptime = get_sla_engine().get_host_uptime_pct(host_id, window_sec=86400)
+        assert uptime == pytest.approx(100.0 * (1 - (window[1] - window[0]) / 86400), abs=1e-6)
+        with _get_pg_pool().connection() as conn:
+            conn.execute("DELETE FROM sla_downtime WHERE host_id=%s", (host_id,))

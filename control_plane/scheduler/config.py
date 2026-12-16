@@ -44,6 +44,17 @@ def _int_env(name: str, default: int, *, minimum: int = 1) -> int:
         return default
 
 
+#: How long a claimed lease lives without a renewal. A host that stops renewing
+#: loses its run after this (and the expiry sweep's grace). It is also
+#: Automatic Resume's restart window (automatic_resume.restart_window_minutes).
+DEFAULT_LEASE_RENEWAL_TTL_SEC = 300
+
+
+def lease_renewal_ttl_sec() -> int:
+    """The renewal TTL new leases get, from ``XCELSIOR_SCHEDULER_LEASE_RENEWAL_TTL_SEC``."""
+    return _int_env("XCELSIOR_SCHEDULER_LEASE_RENEWAL_TTL_SEC", DEFAULT_LEASE_RENEWAL_TTL_SEC)
+
+
 def _bool_env(name: str, default: bool) -> bool:
     raw = os.environ.get(name)
     if raw is None or not raw.strip():
@@ -135,7 +146,7 @@ class SchedulerConfig:
     tick_max_placements: int = 10
     # Lease shape handed to reservations.
     lease_claim_ttl_sec: int = 60
-    lease_renewal_ttl_sec: int = 300
+    lease_renewal_ttl_sec: int = DEFAULT_LEASE_RENEWAL_TTL_SEC
     # Off until a cluster is ready to take jobs. A job that names
     # hpc_cluster_id stays queued (reason slurm_placement_disabled) and is
     # never placed on a host. On, the scheduler places it on that cluster,
@@ -191,7 +202,7 @@ class SchedulerConfig:
             canary_host_ids=_csv_env("XCELSIOR_SCHEDULER_CANARY_HOSTS"),
             tick_max_placements=_int_env("XCELSIOR_SCHEDULER_TICK_MAX_PLACEMENTS", 10),
             lease_claim_ttl_sec=_int_env("XCELSIOR_SCHEDULER_LEASE_CLAIM_TTL_SEC", 60),
-            lease_renewal_ttl_sec=_int_env("XCELSIOR_SCHEDULER_LEASE_RENEWAL_TTL_SEC", 300),
+            lease_renewal_ttl_sec=lease_renewal_ttl_sec(),
             slurm_placement=slurm_placement_mode() != "off",
             slurm_placement_mode=slurm_placement_mode(),
             slurm_tenants=slurm_tenants(),

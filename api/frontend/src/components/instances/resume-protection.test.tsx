@@ -3,16 +3,30 @@ import { render, screen } from "@testing-library/react";
 import { ResumeProtection } from "./resume-protection";
 import type { Instance } from "@/lib/api";
 
-vi.mock("@/lib/locale", () => ({ useLocale: () => ({ t: (key: string) => `T:${key}` }) }));
+vi.mock("@/lib/locale", () => ({
+  useLocale: () => ({
+    t: (key: string, vars?: Record<string, string | number>) =>
+      vars ? `T:${key}:${JSON.stringify(vars)}` : `T:${key}`,
+  }),
+}));
 
 function instance(resume_protection?: Instance["resume_protection"]): Instance {
   return { job_id: "j1", status: "running", resume_protection } as unknown as Instance;
 }
 
 describe("Automatic Resume on the instance page", () => {
-  it("tells the renter a protected job continues after a restart", () => {
-    render(<ResumeProtection instance={instance({ protected: true, reason: "protected", message: "m" })} />);
-    expect(screen.getByText("T:dash.instances.resume_protected")).toBeTruthy();
+  it("tells the renter a protected job continues after a restart, within the window the API names", () => {
+    render(
+      <ResumeProtection
+        instance={instance({ protected: true, reason: "protected", message: "m", restart_window_minutes: 5 })}
+      />,
+    );
+    expect(screen.getByText('T:dash.instances.resume_protected:{"minutes":5}')).toBeTruthy();
+  });
+
+  it("uses the API's own sentence when it does not name the window", () => {
+    render(<ResumeProtection instance={instance({ protected: true, reason: "protected", message: "from the API" })} />);
+    expect(screen.getByText("from the API")).toBeTruthy();
   });
 
   it("tells the renter why a job is not protected when it was meant to be", () => {

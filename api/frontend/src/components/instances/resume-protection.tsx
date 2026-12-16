@@ -6,7 +6,8 @@ import type { Instance } from "@/lib/api";
 import { useLocale } from "@/lib/locale";
 
 /**
- * Whether a restart of the host would save this job and continue it there.
+ * Whether a restart of the host would save this job and continue it there, and
+ * how long the machine has to come back.
  *
  * Shown only when it says something: a protected job, or one that was meant to
  * be and is not (a failed save or restore, an unsupported shape). "Off" on a
@@ -17,7 +18,10 @@ export function ResumeProtection({ instance }: { instance: Instance }) {
   const protection = instance.resume_protection;
   if (!protection || (!protection.protected && protection.reason === "off")) return null;
   const key = `dash.instances.resume_${protection.reason}`;
-  const text = t(key);
+  // The protected sentence names the restart window, a number only the API knows.
+  const minutes = protection.restart_window_minutes;
+  const vars = minutes === undefined ? undefined : { minutes };
+  const text = protection.reason === "protected" && !vars ? key : t(key, vars);
   const Icon = protection.protected ? ShieldCheck : ShieldAlert;
   return (
     <Card className="flex items-start gap-3" data-testid="resume-protection">

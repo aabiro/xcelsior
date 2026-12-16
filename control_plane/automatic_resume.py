@@ -14,6 +14,11 @@ This module is the one source for that report's vocabulary and limits, for the
 renter's words about it, and for the outbox events a state change appends. The
 billing arithmetic over its pause windows is
 :func:`control_plane.attempt_billing.billable_attempt_seconds`.
+
+A pause is never billed. It ends as a host failure, the way a host that stops
+answering ends, when the machine is not back within its lease (the restart
+window, :func:`restart_window_minutes`) or when the run would be paused more
+than :data:`MAX_PAUSE_WINDOWS` times (:func:`pause_limit_reached`).
 """
 
 from __future__ import annotations
@@ -46,8 +51,12 @@ REASONS = frozenset(
 #: Where the job is in the pause/restore cycle.
 STATES = frozenset({"running", "paused", "resumed", "restore_failed"})
 
-#: Most pause windows one report may carry.
+#: Most pause windows one report may carry, and the pause limit: a run that
+#: would be paused once more ends as a host failure.
 MAX_PAUSE_WINDOWS = 50
+
+#: ``job_attempts.failure_code`` of a run that reached the pause limit.
+PAUSE_LIMIT_FAILURE_CODE = "automatic_resume_pause_limit"
 
 _FIELDS = frozenset({"attempt_id", "protected", "reason", "state", "pause_windows"})
 
@@ -69,11 +78,21 @@ RENTER_LOG_LINES: dict[str, tuple[str, str]] = {
     ),
 }
 
+#: The renter's log line when a run reaches the pause limit.
+PAUSE_LIMIT_LOG_LINE: tuple[str, str] = (
+    "warning",
+    "This machine restarted more often than Automatic Resume allows, so the run on it ended "
+    "as a host failure. The pauses were not billed.",
+)
+
 #: What the renter reads about protection, one sentence per reason.
 PROTECTION_MESSAGES: dict[str, str] = {
+    # {minutes} is the restart window (restart_window_minutes), filled in by
+    # resume_protection and by the dashboard from the same response.
     "protected": (
         "Automatic Resume is on: if this machine restarts, your job continues from where it "
-        "stopped."
+        "stopped, and the pause is not billed. If the machine is not back within {minutes} "
+        "minutes, the run ends as a host failure."
     ),
     "off": "Automatic Resume is not on for this machine.",
     "no_checkpoint_stack": "This machine cannot save running jobs yet, so Automatic Resume is off.",
@@ -144,9 +163,23 @@ def validate_automatic_resume(value: Any, *, attempt_id: str | None) -> dict[str
     }
 
 
-def _pause_windows(windows: Any) -> list[list[float | None]]:
+def restart_window_minutes() -> int:
+    """Whole minutes a protected machine has to come back before its run ends.
+
+    The run's lease: the agent renews it as it finishes saving the job, and a
+    lease not renewed by then ends the run as a host failure. Rounded down, so
+    the renter is never promised more than the lease gives.
+    """
+    from control_plane.scheduler.config import lease_renewal_ttl_sec
+
+    return max(1, lease_renewal_ttl_sec() // 60)
+
+
+def _pause_windows(
+    windows: Any, *, limit: int | None = MAX_PAUSE_WINDOWS
+) -> list[list[float | None]]:
     """``windows`` normalized, or ``ValueError`` saying which rule it breaks."""
-    if not isinstance(windows, (list, tuple)) or len(windows) > MAX_PAUSE_WINDOWS:
+    if not isinstance(windows, (list, tuple)) or (limit is not None and len(windows) > limit):
         raise ValueError(f"automatic_resume.pause_windows must be at most {MAX_PAUSE_WINDOWS}")
     normalized: list[list[float | None]] = []
     for index, window in enumerate(windows):
@@ -171,12 +204,13 @@ def stored_pause_windows(value: Any) -> list[list[float | None]]:
     """An attempt's ``job_attempts.pause_windows``, or none when it is unset or malformed.
 
     Only the control plane writes that column, so a malformed value is a bug;
-    taking nothing out bills the time rather than guessing at a pause.
+    taking nothing out bills the time rather than guessing at a pause. The
+    report's length limit does not apply: suspend windows have none.
     """
     if value is None:
         return []
     try:
-        return _pause_windows(value)
+        return _pause_windows(value, limit=None)
     except ValueError:
         return []
 
@@ -193,7 +227,9 @@ def record_pause_windows(stored: Any, reported: Any, now: float) -> list[list[fl
     charged, leave the charges above the meter, and settlement would refuse
     the job. The agent reports the pause before it freezes the job and the
     return after the job runs again, so the control plane's window covers the
-    real pause. After ``MAX_PAUSE_WINDOWS`` windows a further pause is billed.
+    real pause. A pause past the limit is never opened here, because it is
+    never allowed: the caller checks :func:`pause_limit_reached` first and
+    ends the run as a host failure instead.
     """
     windows = stored_pause_windows(stored)
     host_paused = bool(reported) and reported[-1][1] is None
@@ -204,6 +240,18 @@ def record_pause_windows(stored: Any, reported: Any, now: float) -> list[list[fl
         opened = windows[-1][0] or now  # a start is always set; the "or" is for the checker
         windows[-1] = [opened, max(now, opened)]
     return windows
+
+
+def pause_limit_reached(stored: Any, reported: Any) -> bool:
+    """True when a report pauses a run that has already been paused the most times allowed.
+
+    Such a run ends as a host failure (``PAUSE_LIMIT_FAILURE_CODE``) rather
+    than being paused again; no pause is ever billed.
+    """
+    windows = stored_pause_windows(stored)
+    host_paused = bool(reported) and reported[-1][1] is None
+    paused = bool(windows) and windows[-1][1] is None
+    return host_paused and not paused and len(windows) >= MAX_PAUSE_WINDOWS
 
 
 def report_for_attempt(value: Any, attempt_id: Any) -> dict[str, Any] | None:
@@ -217,12 +265,21 @@ def report_for_attempt(value: Any, attempt_id: Any) -> dict[str, Any] | None:
 
 
 def resume_protection(report: dict[str, Any] | None) -> dict[str, Any]:
-    """``{protected, reason, message}`` for the instance response."""
+    """``{protected, reason, message}`` for the instance response.
+
+    A protected run also carries ``restart_window_minutes``, the number its
+    message names, so the dashboard says the same in each language.
+    """
     if report is None:
         return {"protected": False, "reason": "off", "message": PROTECTION_MESSAGES["off"]}
     reason = str(report["reason"])
-    return {
+    protection: dict[str, Any] = {
         "protected": bool(report["protected"]),
         "reason": reason,
         "message": PROTECTION_MESSAGES[reason],
     }
+    if reason == "protected":
+        minutes = restart_window_minutes()
+        protection["message"] = protection["message"].replace("{minutes}", str(minutes))
+        protection["restart_window_minutes"] = minutes
+    return protection

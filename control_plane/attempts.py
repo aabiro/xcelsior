@@ -27,7 +27,10 @@ from control_plane.leases import require_current_fence
 from control_plane.attempt_billing import sync_attempt_billing
 from control_plane.automatic_resume import (
     EVENT_TYPES as RESUME_EVENT_TYPES,
+    PAUSE_LIMIT_FAILURE_CODE,
+    PAUSE_LIMIT_LOG_LINE,
     RENTER_LOG_LINES,
+    pause_limit_reached,
     record_pause_windows,
     report_for_attempt,
     validate_automatic_resume,
@@ -83,6 +86,9 @@ class AttemptStatusResult:
     #: ``(ts, level, line)`` of a renter log line this report wrote to
     #: ``job_logs``, for the caller to push to live viewers after commit.
     renter_log: tuple[float, str, str] | None = None
+    #: The report ended the attempt as its host's failure (the pause limit).
+    #: The caller commits, then answers as to a fenced worker, which stops it.
+    fenced: bool = False
 
 
 def _get(row: Any, key: str, index: int) -> Any:
@@ -180,6 +186,23 @@ def report_attempt_status(
                 (attempt_id,),
             ).fetchone()
             stored_windows = _get(timed, "pause_windows", 0)
+            if current == "running" and pause_limit_reached(
+                stored_windows, resume_report["pause_windows"]
+            ):
+                # No pause past the limit is billed or allowed: the run ends
+                # here as its host's failure, as if the host stopped answering.
+                from control_plane.leases import end_attempt_as_host_failure
+
+                end_attempt_as_host_failure(
+                    conn,
+                    job_id=job_id,
+                    attempt_id=attempt_id,
+                    failure_code=PAUSE_LIMIT_FAILURE_CODE,
+                )
+                renter_log = _write_renter_line(conn, job_id, *PAUSE_LIMIT_LOG_LINE)
+                return AttemptStatusResult(
+                    job_id, attempt_id, "lost", True, True, renter_log, fenced=True
+                )
             windows = record_pause_windows(
                 stored_windows, resume_report["pause_windows"], float(_get(timed, "now", 1))
             )
@@ -188,6 +211,13 @@ def report_attempt_status(
                     "UPDATE job_attempts SET pause_windows=%s WHERE attempt_id=%s",
                     (Jsonb(windows), attempt_id),
                 )
+                closed = _closed_window(stored_windows, windows)
+                if closed is not None:
+                    # A pause is the machine being down: it counts against
+                    # the host's uptime like any other downtime.
+                    from sla import record_pause_downtime
+
+                    record_pause_downtime(conn, host_id, closed[0], closed[1])
             resume_report = {**resume_report, "pause_windows": windows}
             runtime_metadata = {**runtime_metadata, "automatic_resume": resume_report}
             # Compared before the merge below replaces it, under the job lock.
@@ -582,12 +612,28 @@ def _announce_automatic_resume(
             f"{last_window[0] if last_window else 'none'}"
         ),
     )
-    level, line = RENTER_LOG_LINES[state]
-    # The renter's instance log reads job_logs; writing it here commits the line
-    # with the state it describes.
+    return _write_renter_line(conn, job_id, *RENTER_LOG_LINES[state])
+
+
+def _write_renter_line(
+    conn: Connection, job_id: str, level: str, line: str
+) -> tuple[float, str, str]:
+    """One line in the renter's instance log, committed with what it describes."""
+    # The renter's instance log reads job_logs.
     row = conn.execute(
         "INSERT INTO job_logs (job_id, ts, level, line) "
         "VALUES (%s, EXTRACT(EPOCH FROM clock_timestamp()), %s, %s) RETURNING ts",
         (job_id, level, line),
     ).fetchone()
     return float(_get(row, "ts", 0)), level, line
+
+
+def _closed_window(before: Any, after: list[list[float | None]]) -> tuple[float, float] | None:
+    """The pause window this report closed, if it closed one."""
+    from control_plane.automatic_resume import stored_pause_windows
+
+    old = stored_pause_windows(before)
+    if not old or old[-1][1] is not None or len(after) != len(old):
+        return None
+    start, end = after[-1]
+    return None if start is None or end is None else (float(start), float(end))

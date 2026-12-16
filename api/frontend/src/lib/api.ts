@@ -4312,7 +4312,13 @@ export interface Instance {
   }[];
   storage_cost_cad?: number;
   /** Automatic Resume: whether a restart of this machine would save and continue the job. */
-  resume_protection?: { protected: boolean; reason: string; message: string };
+  resume_protection?: {
+    protected: boolean;
+    reason: string;
+    message: string;
+    /** On a protected run: minutes the machine has to come back before the run ends as a host failure. */
+    restart_window_minutes?: number;
+  };
   volume_ids?: string[];
   // Queue diagnostics
   queue_reason?: string;

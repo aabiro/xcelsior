@@ -20,7 +20,11 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from control_plane.attempts import AttemptStatusRejected, report_attempt_status
-from control_plane.automatic_resume import MAX_PAUSE_WINDOWS, validate_automatic_resume
+from control_plane.automatic_resume import (
+    MAX_PAUSE_WINDOWS,
+    PAUSE_LIMIT_FAILURE_CODE,
+    validate_automatic_resume,
+)
 from control_plane.checkpoint_keys import erase_checkpoint_key_for_host, issue_checkpoint_key
 from control_plane.observations import ingest_observation
 from control_plane.commands import (
@@ -31,6 +35,7 @@ from control_plane.commands import (
 )
 from control_plane.db import run_transaction
 from control_plane.leases import (
+    FencingViolation,
     LeaseClaimRejected,
     LeaseError,
     LeaseRenewRejected,
@@ -478,6 +483,16 @@ def api_v2_attempt_status(req: AttemptStatusRequest, request: Request):
             push_job_log(req.job_id, line, level, ts, persist=False)
         except Exception:
             log.debug("live resume log push skipped", exc_info=True)
+    if result.fenced:
+        # Committed: the run ended as this host's failure (the pause limit).
+        # The worker hears what any fenced worker hears, and stops it.
+        raise _lease_conflict(
+            FencingViolation(
+                "the run ended as a host failure; stop its container",
+                attempt_id=req.attempt_id,
+                reason=PAUSE_LIMIT_FAILURE_CODE,
+            )
+        )
     if result.changed:
         # The host's owner hears that a customer is on its GPU, or has left it
         # (core/rental_notices.py). Off this request, and it never raises.

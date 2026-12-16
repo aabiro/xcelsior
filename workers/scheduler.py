@@ -1333,7 +1333,10 @@ def check_hosts():
 
 
 def _record_sla_liveness(*, observed: list[str], down: dict[str, float], up: list[str], now: float):
-    """Write this check's verdicts to the SLA downtime log, which nothing else writes.
+    """Write this check's verdicts to the SLA downtime log.
+
+    The only other writer is Automatic Resume, which logs each finished pause
+    as it closes (``sla.record_pause_downtime``).
 
     Outside the host transaction and never raising: the SLA log is a record of
     what the health check saw, and failing to write it must not stop the check

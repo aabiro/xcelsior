@@ -90,13 +90,14 @@ def record_suspend_windows(stored: Any, suspended: bool, now: float) -> list[lis
     and billing refuses an attempt that owes less than it paid. A run that is
     resumed bills again from the resume; one terminated while suspended bills
     nothing after the suspend, because an open window ends where the attempt
-    does. After ``MAX_PAUSE_WINDOWS`` windows a further suspend is billed.
+    does. Every suspend opens a window, however many there were before: no
+    suspended second is ever billed.
     """
-    from control_plane.automatic_resume import MAX_PAUSE_WINDOWS, stored_pause_windows
+    from control_plane.automatic_resume import stored_pause_windows
 
     windows = stored_pause_windows(stored)
     open_now = bool(windows) and windows[-1][1] is None
-    if suspended and not open_now and len(windows) < MAX_PAUSE_WINDOWS:
+    if suspended and not open_now:
         windows.append([now, None])
     elif open_now and not suspended:
         opened = windows[-1][0] or now  # a start is always set; the "or" is for the checker
