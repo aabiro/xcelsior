@@ -268,7 +268,11 @@ PREFER_GVISOR = os.environ.get("XCELSIOR_PREFER_GVISOR", "true").lower() in ("1"
 #: host through hardware_isolation; nothing else asks the agent for an
 #: exclusive GPU, so the root helper no longer pauses other users' GPU
 #: processes (worker_privileged.py).
-VERSION = "2.6.1"
+#: 2.6.2: a host advertises gpu-criu only after a GPU job was saved and restored
+#: on it under the driver it runs now, and XCELSIOR_CHECKPOINT_CLASS can lower
+#: the class but never claim more (criu_hosts.py). The legacy resume_from
+#: status field and the spot-era checkpoint helpers are gone.
+VERSION = "2.6.2"
 _HOST_SSH_USER_RE = re.compile(r"\A[A-Za-z0-9_.-]{1,64}\Z")
 
 
@@ -3010,7 +3014,6 @@ def report_job_status(
     ssh_port=None,
     interactive=None,
     error_message=None,
-    resume_from=None,
     policy_reason=None,
     *,
     expected_v2_auth=None,
@@ -3035,8 +3038,6 @@ def report_job_status(
             runtime_metadata[name] = value
     if error_message:
         runtime_metadata["error_message"] = error_message[:500]
-    if resume_from:
-        runtime_metadata.update(resume_from=resume_from, resumable=bool(resume_from.get("success")))
     if status == "running":
         automatic_resume = _resume_metadata(v2_auth)
         if automatic_resume:

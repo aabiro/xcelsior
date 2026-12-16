@@ -1,4 +1,11 @@
-"""CRIU / gpu-criu checkpoint capability and resumable job tests."""
+"""A host claims only the checkpoint class it has proved, and no setting can claim more.
+
+Installed tools (CRIU, Docker's checkpoint support, a recent driver and
+cuda-checkpoint) make a launch protectable, but only a GPU job saved and
+restored on the machine under the driver it runs now earns ``gpu-criu``.
+``XCELSIOR_CHECKPOINT_CLASS`` can lower what the probe found, never raise it,
+and a host that can no longer claim a class stops showing one.
+"""
 
 from __future__ import annotations
 
@@ -6,7 +13,9 @@ from unittest.mock import patch
 
 import pytest
 
+import criu_hosts
 from criu_hosts import (
+    CHECKPOINT_CLASS_DOCKER_CRIU,
     CHECKPOINT_CLASS_GPU_CRIU,
     CHECKPOINT_CLASS_NONE,
     MIN_NVIDIA_DRIVER_MAJOR,
@@ -14,131 +23,126 @@ from criu_hosts import (
     REFERENCE_CHECKPOINT_GPU,
     _parse_nvidia_driver_version,
     cuda_driver_requirements,
-    docker_checkpoint_local,
-    enrich_job_resumable,
-    host_supports_checkpoint,
-    job_is_resumable,
     merge_checkpoint_capabilities,
     probe_checkpoint_stack,
+    record_gpu_checkpoint_proof,
 )
-from scheduler import register_host
-from tests._db_helpers import make_host
+
+DRIVER = "580.65.06"
 
 
-def test_probe_forced_gpu_criu():
-    probe = probe_checkpoint_stack(force_class=CHECKPOINT_CLASS_GPU_CRIU)
+def _machine(*, criu: bool = True, experimental: bool = True, driver: str = DRIVER):
+    def fake_run(cmd, **kwargs):
+        if cmd[0] == "criu":
+            return (0, "Version: 4.2", "") if criu else (127, "", "not found")
+        if cmd[:2] == ["docker", "info"]:
+            return 0, "true" if experimental else "false", ""
+        if cmd[0] == "nvidia-smi":
+            return (0, driver, "") if driver else (127, "", "not found")
+        return 0, "", ""
+
+    return fake_run
+
+
+@pytest.fixture
+def machine(monkeypatch, tmp_path):
+    """A machine with every tool installed and nothing proved yet."""
+    monkeypatch.delenv("XCELSIOR_CHECKPOINT_CLASS", raising=False)
+    monkeypatch.setattr(criu_hosts, "cuda_checkpoint_available", lambda *a: True)
+    with patch("criu_hosts._run", side_effect=_machine()):
+        yield tmp_path
+
+
+def test_installed_tools_make_a_launch_protectable_but_never_claim_gpu_criu(machine):
+    probe = probe_checkpoint_stack(root=machine)
+    assert probe["checkpoint_class"] == CHECKPOINT_CLASS_DOCKER_CRIU
+    assert probe["gpu_checkpoint_ready"] is True
+    assert probe["gpu_checkpoint_proven"] is False
+
+
+def test_a_gpu_job_restored_here_under_this_driver_earns_gpu_criu(machine):
+    record_gpu_checkpoint_proof(DRIVER, root=machine)
+    probe = probe_checkpoint_stack(root=machine)
     assert probe["checkpoint_class"] == CHECKPOINT_CLASS_GPU_CRIU
-    assert probe["criu_available"] is True
+    assert probe["gpu_checkpoint_proven"] is True
 
 
-def test_resolve_checkpoint_class_from_probe():
-    assert (
-        probe_checkpoint_stack(force_class=CHECKPOINT_CLASS_GPU_CRIU)["checkpoint_class"]
-        == CHECKPOINT_CLASS_GPU_CRIU
-    )
+def test_a_proof_from_another_driver_proves_nothing(machine):
+    record_gpu_checkpoint_proof("570.10.01", root=machine)
+    assert probe_checkpoint_stack(root=machine)["checkpoint_class"] == CHECKPOINT_CLASS_DOCKER_CRIU
 
 
-def test_host_supports_checkpoint():
-    assert host_supports_checkpoint({"checkpoint_class": "gpu-criu"})
-    assert host_supports_checkpoint({"checkpoint_class": "docker-criu"})
-    assert not host_supports_checkpoint({"checkpoint_class": ""})
-    assert not host_supports_checkpoint(None)
+def test_the_setting_cannot_claim_a_class_the_probe_did_not_prove(machine, monkeypatch):
+    monkeypatch.setenv("XCELSIOR_CHECKPOINT_CLASS", CHECKPOINT_CLASS_GPU_CRIU)
+    probe = probe_checkpoint_stack(root=machine)
+    assert probe["checkpoint_class"] == CHECKPOINT_CLASS_DOCKER_CRIU
+    with patch("criu_hosts._run", side_effect=_machine(criu=False)):
+        probe = probe_checkpoint_stack(root=machine)
+    assert probe["checkpoint_class"] == CHECKPOINT_CLASS_NONE
+    assert probe["gpu_checkpoint_ready"] is False
 
 
-def test_job_resumable_requires_success_meta():
-    assert not job_is_resumable({})
-    assert job_is_resumable(
-        {
-            "resume_from": {
-                "success": True,
-                "checkpoint_name": "ckpt-j1",
-                "created_at": __import__("time").time(),
-            }
-        }
-    )
-    assert not job_is_resumable({"resume_from": {"success": False}})
-    # A name without a recorded success used to count as a checkpoint.
-    assert not job_is_resumable({"resume_from": {"checkpoint_name": "ckpt-j1"}})
-    # Success with no image name cannot be restored.
-    assert not job_is_resumable(
-        {
-            "resume_from": {
-                "success": True,
-                "checkpoint_name": "",
-                "created_at": __import__("time").time(),
-            }
-        }
-    )
-    # Missing, zero, or non-numeric clocks used to skip the TTL forever.
-    assert not job_is_resumable({"resume_from": {"success": True, "checkpoint_name": "ckpt-j1"}})
-    assert not job_is_resumable(
-        {"resume_from": {"success": True, "checkpoint_name": "ckpt-j1", "created_at": 0}}
-    )
-    assert not job_is_resumable(
-        {
-            "resume_from": {
-                "success": True,
-                "checkpoint_name": "ckpt-j1",
-                "created_at": "not-a-time",
-            }
-        }
-    )
-    assert not job_is_resumable(
-        {
-            "resume_from": {
-                "success": True,
-                "checkpoint_name": "ckpt-j1",
-                "created_at": 1,
-            }
-        }
-    )
+@pytest.mark.parametrize(
+    "setting,expected",
+    [("docker-criu", CHECKPOINT_CLASS_DOCKER_CRIU), ("none", CHECKPOINT_CLASS_NONE)],
+)
+def test_the_setting_can_lower_the_class_and_then_protects_nothing(
+    machine, monkeypatch, setting, expected
+):
+    record_gpu_checkpoint_proof(DRIVER, root=machine)
+    monkeypatch.setenv("XCELSIOR_CHECKPOINT_CLASS", setting)
+    probe = probe_checkpoint_stack(root=machine)
+    assert probe["checkpoint_class"] == expected
+    assert probe["gpu_checkpoint_ready"] is False
+    assert probe["gpu_checkpoint_proven"] is False
 
 
-def test_enrich_job_resumable():
-    import time
-
-    j = enrich_job_resumable(
-        {
-            "job_id": "j1",
-            "resume_from": {
-                "success": True,
-                "checkpoint_name": "ckpt-j1",
-                "created_at": time.time(),
-            },
-        }
-    )
-    assert j["resumable"] is True
+def test_an_unknown_setting_is_ignored(machine, monkeypatch):
+    monkeypatch.setenv("XCELSIOR_CHECKPOINT_CLASS", "everything")
+    assert probe_checkpoint_stack(root=machine)["checkpoint_class"] == CHECKPOINT_CLASS_DOCKER_CRIU
 
 
-def test_merge_checkpoint_capabilities():
+@pytest.mark.parametrize(
+    "tools",
+    [
+        {"criu": False},
+        {"experimental": False},
+        {"driver": "550.54.14"},
+        {"driver": ""},
+    ],
+)
+def test_a_missing_tool_or_an_old_driver_is_not_ready_for_gpu_jobs(machine, tools):
+    record_gpu_checkpoint_proof(tools.get("driver", DRIVER) or DRIVER, root=machine)
+    with patch("criu_hosts._run", side_effect=_machine(**tools)):
+        probe = probe_checkpoint_stack(root=machine)
+    assert probe["gpu_checkpoint_ready"] is False
+    assert probe["checkpoint_class"] != CHECKPOINT_CLASS_GPU_CRIU
+
+
+def test_without_cuda_checkpoint_the_machine_is_not_ready_for_gpu_jobs(machine, monkeypatch):
+    monkeypatch.setattr(criu_hosts, "cuda_checkpoint_available", lambda *a: False)
+    probe = probe_checkpoint_stack(root=machine)
+    assert probe["gpu_checkpoint_ready"] is False
+    assert probe["checkpoint_class"] == CHECKPOINT_CLASS_DOCKER_CRIU
+
+
+def test_the_heartbeat_always_carries_the_class_so_a_lost_one_is_cleared():
     host = merge_checkpoint_capabilities(
-        {"host_id": "h1"},
-        probe_checkpoint_stack(force_class=CHECKPOINT_CLASS_GPU_CRIU),
+        {"host_id": "h1"}, {"checkpoint_class": "", "gpu_checkpoint_ready": False}
     )
-    assert host["checkpoint_class"] == CHECKPOINT_CLASS_GPU_CRIU
-    assert host["capabilities"]["checkpoint"]["class"] == CHECKPOINT_CLASS_GPU_CRIU
+    assert host["checkpoint_class"] == ""
+    assert host["capabilities"]["checkpoint"]["class"] == ""
 
 
-def test_register_host_preserves_checkpoint_class():
-    entry = make_host(
-        "criu-test-host",
-        "127.0.0.1",
-        "RTX 2060",
-        6,
-        6,
-        cost_per_hour=0.35,
+def test_a_stored_class_is_replaced_by_the_one_the_agent_reports_even_when_empty():
+    from host_metadata import merge_host_update
+
+    stored = {"host_id": "h1", "checkpoint_class": "gpu-criu"}
+    assert (
+        merge_host_update(stored, {"host_id": "h1", "checkpoint_class": ""})["checkpoint_class"]
+        == ""
     )
-    assert entry["host_id"] == "criu-test-host"
-
-
-@patch("criu_hosts._run", return_value=(0, "", ""))
-def test_docker_checkpoint_local_success(mock_run, tmp_path, monkeypatch):
-    monkeypatch.setenv("XCELSIOR_CHECKPOINT_DIR", str(tmp_path))
-    meta = docker_checkpoint_local("xcl-job1", "job1", checkpoint_class=CHECKPOINT_CLASS_GPU_CRIU)
-    assert meta is not None
-    assert meta["success"] is True
-    assert meta["checkpoint_class"] == CHECKPOINT_CLASS_GPU_CRIU
-    assert meta["job_id"] == "job1"
+    assert merge_host_update(stored, {"host_id": "h1"})["checkpoint_class"] == "gpu-criu"
 
 
 def test_cuda_driver_requirements_pinned_for_criugpu():
@@ -149,40 +153,14 @@ def test_cuda_driver_requirements_pinned_for_criugpu():
     assert "gpu-criu" in reqs["checkpoint_classes"]
 
 
-def test_rtx_2060_driver_580_qualifies_for_gpu_criu_gate():
-    """Row 31: ASUS RTX 2060 + driver 580 passes the CRIUgpu driver gate (criu install is host ops)."""
+def test_rtx_2060_driver_580_meets_the_driver_floor():
+    """Row 31: the reference RTX 2060 host's driver 580 is above the floor."""
     driver_ver = _parse_nvidia_driver_version(f"{REFERENCE_CHECKPOINT_DRIVER}.65.02")
     assert driver_ver is not None
     assert driver_ver >= MIN_NVIDIA_DRIVER_MAJOR
-    probe = probe_checkpoint_stack(force_class=CHECKPOINT_CLASS_GPU_CRIU)
-    assert probe["nvidia_driver_version"] >= MIN_NVIDIA_DRIVER_MAJOR
 
 
-def test_docker_checkpoint_rejects_path_escape(monkeypatch, tmp_path):
-    monkeypatch.setenv("XCELSIOR_CHECKPOINT_DIR", str(tmp_path))
-    called = []
-
-    def fake_run(cmd, **kwargs):
-        called.append(cmd)
-        return 0, "", ""
-
-    with patch("criu_hosts._run", side_effect=fake_run):
-        assert docker_checkpoint_local("ctr", "../evil") is None
-        assert docker_checkpoint_local("ctr", "ok/../../etc") is None
-        assert docker_checkpoint_local("../ctr", "job1") is None
-    assert called == []
-
-
-def test_probe_empty_without_criu(monkeypatch):
-    monkeypatch.delenv("XCELSIOR_CHECKPOINT_CLASS", raising=False)
-
-    def fake_run(cmd, **kwargs):
-        if "criu" in str(cmd):
-            return 127, "", "not found"
-        if "docker" in str(cmd):
-            return 0, "false", ""
-        return 0, "", ""
-
-    with patch("criu_hosts._run", side_effect=fake_run):
-        probe = probe_checkpoint_stack()
+def test_probe_empty_without_criu(machine):
+    with patch("criu_hosts._run", side_effect=_machine(criu=False)):
+        probe = probe_checkpoint_stack(root=machine)
     assert probe["checkpoint_class"] == CHECKPOINT_CLASS_NONE

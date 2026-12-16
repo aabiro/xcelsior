@@ -946,7 +946,7 @@ class HostIn(WholeGPURequest):
     agent_sha256: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$|^$")
     cpu_count: int | None = Field(default=None, ge=1, le=512)
     ssh_user: str | None = Field(default=None, max_length=64, pattern=r"^[A-Za-z0-9_.-]{1,64}$|^$")
-    # CRIU checkpoint capability (S6 F4.2): docker-criu | gpu-criu | empty
+    # What the machine can save for Automatic Resume: docker-criu | gpu-criu | empty
     checkpoint_class: str | None = Field(default=None, max_length=32)
     capabilities: dict | None = None
     cuda_driver_version: str | None = Field(default=None, max_length=32)
@@ -1059,7 +1059,8 @@ def api_register_host(h: HostIn, request: Request):
         entry["cpu_count"] = int(h.cpu_count)
     if h.ssh_user:
         entry["ssh_user"] = h.ssh_user.strip()
-    if h.checkpoint_class:
+    if h.checkpoint_class is not None:
+        # Empty included: a machine that can no longer claim a class stops showing one.
         entry["checkpoint_class"] = h.checkpoint_class.strip().lower()
     if h.capabilities:
         entry["capabilities"] = h.capabilities

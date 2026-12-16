@@ -416,8 +416,6 @@ class RuntimeMetadata(BaseModel):
     public_ssh_port: int | None = Field(default=None, ge=10000, le=65000)
     interactive: bool | None = None
     error_message: str | None = Field(default=None, max_length=500)
-    resume_from: dict[str, Any] | None = None
-    resumable: bool | None = None
     automatic_resume: AutomaticResume | None = None
 
 

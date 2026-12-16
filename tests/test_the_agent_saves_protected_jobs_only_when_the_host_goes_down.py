@@ -173,7 +173,7 @@ def test_only_a_job_the_renter_has_seen_running_is_marked_for_pausing(agent):
 
 
 def test_a_protected_launch_gets_a_holder_and_any_other_launch_runs_as_today(monkeypatch):
-    probe = {"checkpoint_class": "gpu-criu", "cuda_checkpoint_available": True}
+    probe = {"checkpoint_class": "docker-criu", "gpu_checkpoint_ready": True}
     monkeypatch.setattr(criu_hosts, "probe_checkpoint_stack", lambda: probe)
     name = "xcl-job-attempt1"
     argv = [

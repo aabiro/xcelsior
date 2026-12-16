@@ -571,8 +571,6 @@ class StatusUpdate(BaseModel):
     ssh_port: int | None = None
     interactive: bool | None = None
     error_message: str | None = None
-    resume_from: dict | None = None
-    resumable: bool | None = None
     policy_reason: Literal["mining_detected"] | None = None
 
 
@@ -1265,16 +1263,6 @@ def _enrich_instance(
             pass
         if j.get("status") in ("running", "starting", "completed", "failed") and host:
             j.setdefault("host_ip", host.get("ip", ""))
-
-    try:
-        from criu_hosts import enrich_job_resumable
-
-        enrich_job_resumable(j)
-    except Exception:
-        # Fail closed. A bare resume_from dict is not evidence of a checkpoint.
-        j.setdefault("resumable", False)
-    if hid and host and host.get("checkpoint_class"):
-        j.setdefault("host_checkpoint_class", host.get("checkpoint_class"))
 
     # Automatic Resume: the agent's report counts only for the job's newest
     # attempt, so an earlier attempt's pauses or protection never show here.

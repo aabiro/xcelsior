@@ -480,8 +480,8 @@ def test_self_sha256_matches_disk():
     assert worker_agent._self_sha256() == expected
 
 
-def test_version_bumped_to_2_6_1():
-    """Lock: the agent that stops a job early only for a host eviction ships as v2.6.1.
+def test_version_bumped_to_2_6_2():
+    """Lock: the agent that claims a GPU checkpoint class only once it proved one ships as v2.6.2.
 
     2.3.0 sent GPU identity and allocatable VRAM (Phase 0, 2026-11-22). 2.4.0
     added each GPU's outside use to the observation (2026-11-25). 2.4.1 writes a
@@ -563,8 +563,12 @@ def test_version_bumped_to_2_6_1():
     whole-machine rental holds every GPU on the host, and the root helper no
     longer pauses other users' GPU processes. gpu_broker.py, criu_hosts.py and
     worker_privileged.py change with it (2026-12-16).
+    2.6.2 advertises gpu-criu only after a GPU job was saved and restored on the
+    machine under the driver it runs now, and XCELSIOR_CHECKPOINT_CLASS can
+    lower the class but never claim more. criu_hosts.py changes with it
+    (2026-12-16).
     """
-    assert worker_agent.VERSION == "2.6.1"
+    assert worker_agent.VERSION == "2.6.2"
 
 
 #: The sibling modules as released under this agent version. An upgrade at the
@@ -572,7 +576,7 @@ def test_version_bumped_to_2_6_1():
 #: already at that sha), so a sibling changed under an old version never reaches
 #: a host: 77870bf9 changed worker_image_cache.py alone under 2.4.7.
 SIBLINGS_RELEASED_UNDER = {
-    "version": "2.6.1",
+    "version": "2.6.2",
     "sha256": {
         "security.py": "3697cbfa6308cd6b1d1ad7536313ca4441fe569654d6db0a750254d2638e655a",
         "nvml_telemetry.py": "7eaf9302f75bbd9235c3d78bc5d6c885bdc65907f9ee749d711030f91d75cc16",
@@ -581,7 +585,7 @@ SIBLINGS_RELEASED_UNDER = {
         "worker_nvme_cache.py": "4f0bc295ce693b6a0b625e454c87bb2c2a0e4937880ba72c23e21e5288b2c19c",
         "worker_luks_volumes.py": "d717cf4a0386415bcde62ffbb55bacc6be96755ebc7b2da671ac8ad8b766d06b",
         "env_config.py": "98666f091fe24d0f8a87ff6e1a330887abf44bae626de0d15cb377aa02dcdff6",
-        "criu_hosts.py": "7375d8b04101c5de55a63a96ba5bdbf3d50e294d05588aaee3113d10b0e82763",
+        "criu_hosts.py": "c27e6842c9ceb644b514e39450ea298eed0211cf311a2df3c7d7c0c117b158e8",
         "egress_isolation.py": "38d7c5a02c3c3e8da4f53aa5306c6691c276a1410c00ce0bddd34a340e431542",
         "worker_privileged.py": "30dacb61ab5cd755a0ba241ce923377aae1b51d3f69049e2042a9b07740762d1",
         "hardware_isolation.py": "f6e4b207f4d7b642296c338fc5989d399ebfea22e20756995b0a8269aee5d85d",

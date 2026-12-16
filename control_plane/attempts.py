@@ -154,8 +154,6 @@ def report_attempt_status(
             "public_ssh_port",
             "interactive",
             "error_message",
-            "resume_from",
-            "resumable",
             "automatic_resume",
         }
         if set(runtime_metadata).difference(allowed):

@@ -23,6 +23,7 @@ HOLDER = ch.holder_name(NAME)
 FENCE = 4
 CDI = "nvidia.com/gpu=GPU-11111111-2222-3333-4444-555555555555"
 IMAGE = "example/train:1"
+DRIVER = "580.65.06"
 
 
 class FakeDocker:
@@ -176,6 +177,7 @@ def _restore(docker, helper, root, key, fence=FENCE):
         run=docker.run,
         api=docker.api,
         root=root,
+        driver=lambda: DRIVER,
     )
 
 
@@ -218,7 +220,7 @@ def _argv(*extra: str) -> list[str]:
         ),
         (
             True,
-            {"checkpoint_class": "gpu-criu"},
+            {"checkpoint_class": "gpu-criu", "gpu_checkpoint_ready": False},
             False,
             1,
             _argv("--device", CDI),
@@ -235,7 +237,7 @@ def test_only_a_single_cdi_gpu_batch_job_under_runc_is_protected(
     enabled, probe, interactive, gpus, argv, reason
 ):
     if probe is None:
-        probe = {"checkpoint_class": "gpu-criu", "cuda_checkpoint_available": True}
+        probe = {"checkpoint_class": "docker-criu", "gpu_checkpoint_ready": True}
     assert (
         ch.resume_launch_reason(
             enabled=enabled, probe=probe, interactive=interactive, num_gpus=gpus, docker_args=argv
@@ -461,6 +463,30 @@ def test_a_restored_job_runs_in_a_fresh_container_with_its_own_policy(tmp_path, 
     ) in helper.calls
     assert not (tmp_path / JOB / ATT).exists()
     assert ["docker", "rmi", ch.snapshot_image(NAME)] not in docker.calls  # the copy runs from it
+
+
+def test_a_gpu_job_that_comes_back_proves_the_machine_can_save_one_under_its_driver(
+    tmp_path, docker
+):
+    assert not ch.gpu_checkpoint_proven(DRIVER, root=tmp_path)
+    key = secrets.token_bytes(32)
+    helper = FakeHelper()
+    assert _pause(docker, helper, tmp_path, key)["ok"]
+    assert not ch.gpu_checkpoint_proven(DRIVER, root=tmp_path), "a save alone proves nothing"
+    assert _restore(docker, helper, tmp_path, key)["ok"]
+    assert ch.gpu_checkpoint_proven(DRIVER, root=tmp_path)
+    assert not ch.gpu_checkpoint_proven(
+        "590.10.01", root=tmp_path
+    ), "a new driver must prove it again"
+
+
+def test_a_restore_that_fails_proves_nothing(tmp_path, docker):
+    key = secrets.token_bytes(32)
+    helper = FakeHelper()
+    assert _pause(docker, helper, tmp_path, key)["ok"]
+    docker.fail["start"] = "criu failed"
+    assert not _restore(docker, helper, tmp_path, key)["ok"]
+    assert not ch.gpu_checkpoint_proven(DRIVER, root=tmp_path)
 
 
 def test_a_failed_restore_gives_the_source_its_name_back_and_keeps_the_image(tmp_path, docker):

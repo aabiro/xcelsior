@@ -2179,10 +2179,9 @@ def update_job_status(job_id, status, host_id=None, **kwargs):
             # The gate is correct for logs (a failover must not erase the
             # evidence of why it failed over) and fatal for a fingerprint.
             #
-            # Every placement path reaches this line: normal placement, the CRIU
-            # checkpoint migration, and failover. `_upsert_job_row` writes the
-            # column in the same statement as `host_id`, so the two move
-            # together or not at all.
+            # Every placement path reaches this line: normal placement and
+            # failover. `_upsert_job_row` writes the column in the same
+            # statement as `host_id`, so the two move together or not at all.
             if str(host_id) != str(old_host_id or ""):
                 j.pop("host_key_fingerprint", None)
         if status == "running":

@@ -1,18 +1,21 @@
-"""GPU/Docker checkpoint capability probing and resumable-job helpers.
+"""Automatic Resume on the host: what this machine can save, and saving and restoring a job.
 
-Xcelsior checkpoints a running job so it can continue where it stopped on the
-same host. Two classes of host can:
+Automatic Resume protects a run from its own machine's restart or shutdown.
+When the machine goes down, the agent saves a running GPU job to this host's
+disk and stops its container; when the agent starts again it restores the job
+into a fresh container on the same GPU, and the job continues from where it
+stopped. Nothing here moves a job to another machine.
 
-- ``docker-criu``: Docker ``checkpoint create`` (CPU + process state; GPU via driver ≥570)
-- ``gpu-criu``: same stack + NVIDIA driver gate for CUDA context restore (CRIUgpu path)
+The first half of this file says what the machine can do. Hosts report a
+``checkpoint_class`` on heartbeat, for the operator: ``docker-criu`` when CRIU
+and Docker's checkpoint support are installed, and ``gpu-criu`` only once a GPU
+job has been saved and restored on this machine under the driver it runs now.
+Installed tools are not proof that a GPU job comes back, so they never earn
+``gpu-criu`` on their own. Whether a launch is protected is decided by
+:func:`resume_launch_reason` from the tools themselves.
 
-Hosts report ``checkpoint_class`` on heartbeat. A job's ``resume_from`` record
-says whether it holds a checkpoint that succeeded, is named, and is fresh.
-
-The second half of this file is Automatic Resume, Phase 1: a running GPU job is
-saved to this host's disk when the host shuts down, and restored into a fresh
-container on the same GPU when the agent starts again. See "Automatic Resume"
-below for what it needs and why.
+The second half is the pause and restore. See "Automatic Resume" below for
+what it needs and why.
 """
 
 from __future__ import annotations
@@ -26,7 +29,6 @@ import logging
 import os
 import re
 import secrets
-import shlex
 import shutil
 import socket
 import subprocess
@@ -41,14 +43,18 @@ log = logging.getLogger("xcelsior.criu_hosts")
 CHECKPOINT_CLASS_NONE = ""
 CHECKPOINT_CLASS_DOCKER_CRIU = "docker-criu"
 CHECKPOINT_CLASS_GPU_CRIU = "gpu-criu"
+#: Each class claims everything the ones before it do.
+_CLASS_ORDER = (CHECKPOINT_CLASS_NONE, CHECKPOINT_CLASS_DOCKER_CRIU, CHECKPOINT_CLASS_GPU_CRIU)
 
 MIN_NVIDIA_DRIVER_MAJOR = 570
 # Validated reference host: ASUS RTX 2060 + driver 580.x (CRIUgpu gate passes; criu binary host ops).
 REFERENCE_CHECKPOINT_GPU = "RTX 2060"
 REFERENCE_CHECKPOINT_DRIVER = "580"
-_CHECKPOINT_DIR = Path(os.environ.get("XCELSIOR_CHECKPOINT_DIR", "checkpoints"))
+#: Beside the paused jobs: the driver under which a GPU job was last saved and
+#: restored on this machine.
+GPU_PROOF_NAME = "gpu-checkpoint-proven.json"
 # One path segment. A slash or ".." in a job id becomes a directory escape
-# once the name is joined under /tmp/xcelsior-checkpoints.
+# once the name is joined under a checkpoint directory.
 _CHECKPOINT_PART = re.compile(r"^[A-Za-z0-9._-]{1,200}$")
 
 
@@ -61,7 +67,7 @@ def checkpoint_part_is_safe(value: str) -> bool:
 
 
 def cuda_driver_requirements() -> dict[str, Any]:
-    """Pinned CUDA/driver requirements for CRIUgpu rollout (§10 row 31)."""
+    """Pinned CUDA/driver requirements for saving GPU jobs (§10 row 31)."""
     return {
         "min_nvidia_driver_major": MIN_NVIDIA_DRIVER_MAJOR,
         "reference_gpu": REFERENCE_CHECKPOINT_GPU,
@@ -70,24 +76,16 @@ def cuda_driver_requirements() -> dict[str, Any]:
         "criu_required": True,
         "checkpoint_classes": [CHECKPOINT_CLASS_DOCKER_CRIU, CHECKPOINT_CLASS_GPU_CRIU],
         "notes": (
-            f"NVIDIA driver >={MIN_NVIDIA_DRIVER_MAJOR} enables gpu-criu CUDA context restore; "
+            f"NVIDIA driver >={MIN_NVIDIA_DRIVER_MAJOR} and cuda-checkpoint are needed to save "
+            "a GPU job; gpu-criu is reported only after one was saved and restored here. "
             "Docker experimental=true required for checkpoint create."
         ),
     }
 
 
-def _run(cmd: list[str] | str, *, timeout: float = 15.0) -> tuple[int, str, str]:
+def _run(cmd: list[str], *, timeout: float = 15.0) -> tuple[int, str, str]:
     try:
-        if isinstance(cmd, str):
-            proc = subprocess.run(
-                cmd,
-                shell=True,
-                capture_output=True,
-                text=True,
-                timeout=timeout,
-            )
-        else:
-            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
         return proc.returncode, (proc.stdout or "").strip(), (proc.stderr or "").strip()
     except (subprocess.TimeoutExpired, FileNotFoundError, OSError) as exc:
         return 127, "", str(exc)
@@ -103,31 +101,69 @@ def _parse_nvidia_driver_version(raw: str) -> float | None:
         return None
 
 
-def probe_checkpoint_stack(*, force_class: str | None = None) -> dict[str, Any]:
-    """Probe local Docker/CRIU/NVIDIA stack for checkpoint capability."""
-    if force_class:
-        fc = force_class.strip().lower()
-        if fc in (CHECKPOINT_CLASS_DOCKER_CRIU, CHECKPOINT_CLASS_GPU_CRIU):
-            return {
-                "criu_available": True,
-                "criu_version": "forced",
-                "docker_experimental": True,
-                "nvidia_driver": "forced",
-                "nvidia_driver_version": 999.0,
-                "checkpoint_class": fc,
-                "probe_source": "env_force",
-                "cuda_checkpoint_available": cuda_checkpoint_available(),
-            }
+def nvidia_driver() -> str:
+    """The NVIDIA driver version this machine runs, or "" when there is none."""
+    rc, out, _ = _run(["nvidia-smi", "--query-gpu=driver_version", "--format=csv,noheader"])
+    return out.splitlines()[0].strip() if rc == 0 and out else ""
 
-    forced = os.environ.get("XCELSIOR_CHECKPOINT_CLASS", "").strip().lower()
-    if forced in (CHECKPOINT_CLASS_DOCKER_CRIU, CHECKPOINT_CLASS_GPU_CRIU):
-        return probe_checkpoint_stack(force_class=forced)
 
+def gpu_checkpoint_proven(driver: str, *, root: Path | None = None) -> bool:
+    """A GPU job was saved and restored on this machine under ``driver``."""
+    if not driver:
+        return False
+    try:
+        proof = json.loads(((root or resume_root()) / GPU_PROOF_NAME).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(proof, dict) and proof.get("driver") == driver
+
+
+def record_gpu_checkpoint_proof(
+    driver: str, *, root: Path | None = None, clock: Callable[[], float] = time.time
+) -> None:
+    """Note that a GPU job came back here under ``driver``. Never raises."""
+    if not driver:
+        return
+    try:
+        directory = root or resume_root()
+        directory.mkdir(parents=True, exist_ok=True)
+        tmp = directory / f"{GPU_PROOF_NAME}.tmp"
+        tmp.write_text(json.dumps({"driver": driver, "at": clock()}), encoding="utf-8")
+        os.replace(tmp, directory / GPU_PROOF_NAME)
+    except OSError as exc:
+        log.warning("automatic resume: could not record the GPU checkpoint proof: %s", exc)
+
+
+def _class_cap() -> str | None:
+    """The most ``XCELSIOR_CHECKPOINT_CLASS`` lets this machine claim, or None (no cap).
+
+    It can only lower what the probe found: ``none`` claims nothing,
+    ``docker-criu`` at most that, and ``gpu-criu`` only what the probe proved.
+    """
+    raw = os.environ.get("XCELSIOR_CHECKPOINT_CLASS", "").strip().lower()
+    if not raw:
+        return None
+    if raw in ("none", "off"):
+        return CHECKPOINT_CLASS_NONE
+    if raw in (CHECKPOINT_CLASS_DOCKER_CRIU, CHECKPOINT_CLASS_GPU_CRIU):
+        return raw
+    log.warning("XCELSIOR_CHECKPOINT_CLASS=%r is not none, docker-criu or gpu-criu; ignored", raw)
+    return None
+
+
+def probe_checkpoint_stack(*, root: Path | None = None) -> dict[str, Any]:
+    """What this machine can save, from its own tools and its own record.
+
+    ``gpu_checkpoint_ready`` (CRIU, Docker's checkpoint support, driver
+    >= :data:`MIN_NVIDIA_DRIVER_MAJOR` and cuda-checkpoint) is what a launch
+    needs to be protected. ``checkpoint_class`` is what the host advertises.
+    ``XCELSIOR_CHECKPOINT_CLASS`` may lower both, never raise them.
+    """
     criu_rc, criu_out, _ = _run(["criu", "--version"])
     criu_available = criu_rc == 0
     criu_version = criu_out.splitlines()[0] if criu_out else ""
 
-    docker_rc, docker_out, docker_err = _run(["docker", "info", "--format", "{{.Experimental}}"])
+    docker_rc, docker_out, _ = _run(["docker", "info", "--format", "{{.Experimental}}"])
     docker_experimental = docker_rc == 0 and docker_out.lower() == "true"
     if not docker_experimental:
         # Docker 29+ removed {{.Experimental}} template field; parse human output.
@@ -135,21 +171,27 @@ def probe_checkpoint_stack(*, force_class: str | None = None) -> dict[str, Any]:
         if text_rc == 0 and "experimental: true" in text_out.lower():
             docker_experimental = True
 
-    nvidia_rc, nvidia_out, _ = _run(
-        [
-            "nvidia-smi",
-            "--query-gpu=driver_version",
-            "--format=csv,noheader",
-        ]
-    )
-    driver_raw = nvidia_out.splitlines()[0].strip() if nvidia_rc == 0 and nvidia_out else ""
+    driver_raw = nvidia_driver()
     driver_ver = _parse_nvidia_driver_version(driver_raw)
+    cuda_checkpoint = cuda_checkpoint_available()
 
     checkpoint_class = CHECKPOINT_CLASS_NONE
+    gpu_ready = False
+    proven = False
     if criu_available and docker_experimental:
         checkpoint_class = CHECKPOINT_CLASS_DOCKER_CRIU
-        if driver_ver is not None and driver_ver >= MIN_NVIDIA_DRIVER_MAJOR:
+        gpu_ready = (
+            driver_ver is not None and driver_ver >= MIN_NVIDIA_DRIVER_MAJOR and cuda_checkpoint
+        )
+        proven = gpu_ready and gpu_checkpoint_proven(driver_raw, root=root)
+        if proven:
             checkpoint_class = CHECKPOINT_CLASS_GPU_CRIU
+
+    cap = _class_cap()
+    if cap is not None:
+        checkpoint_class = min(checkpoint_class, cap, key=_CLASS_ORDER.index)
+        if cap != CHECKPOINT_CLASS_GPU_CRIU:
+            gpu_ready = False
 
     return {
         "criu_available": criu_available,
@@ -158,146 +200,31 @@ def probe_checkpoint_stack(*, force_class: str | None = None) -> dict[str, Any]:
         "nvidia_driver": driver_raw,
         "nvidia_driver_version": driver_ver,
         "checkpoint_class": checkpoint_class,
+        "gpu_checkpoint_ready": gpu_ready,
+        "gpu_checkpoint_proven": proven and checkpoint_class == CHECKPOINT_CLASS_GPU_CRIU,
         "probe_source": "local",
         "min_nvidia_driver": MIN_NVIDIA_DRIVER_MAJOR,
-        # GPU memory needs NVIDIA's utility as well (Automatic Resume only).
-        "cuda_checkpoint_available": cuda_checkpoint_available(),
+        "cuda_checkpoint_available": cuda_checkpoint,
     }
-
-
-def host_supports_checkpoint(host: dict[str, Any] | None) -> bool:
-    """True when a host row advertises docker-criu or gpu-criu."""
-    if not host:
-        return False
-    cls = str(host.get("checkpoint_class") or "").strip().lower()
-    return cls in (CHECKPOINT_CLASS_DOCKER_CRIU, CHECKPOINT_CLASS_GPU_CRIU)
-
-
-def host_checkpoint_class(host: dict[str, Any] | None) -> str:
-    return str((host or {}).get("checkpoint_class") or "").strip().lower()
-
-
-def job_has_checkpoint(job: dict[str, Any] | None) -> bool:
-    """True only for a successful checkpoint that names its image.
-
-    A name with no success flag, or success with no name, is not a checkpoint.
-    Callers were treating the name alone as proof, including records that never
-    finished and records with no creation time.
-    """
-    if not job:
-        return False
-    meta = job.get("resume_from")
-    if not isinstance(meta, dict) or meta.get("success") is not True:
-        return False
-    return checkpoint_part_is_safe(str(meta.get("checkpoint_name") or ""))
-
-
-def job_is_resumable(job: dict[str, Any] | None) -> bool:
-    """A job can resume when its checkpoint succeeded, is named, and is inside the TTL.
-
-    A missing, zero, or non-numeric ``created_at`` is not resumable. The old
-    check skipped the TTL in those cases, so an undated name stayed resumable
-    forever.
-    """
-    if job is None or not job_has_checkpoint(job):
-        return False
-    meta = job.get("resume_from") or {}
-    raw_created = meta.get("created_at")
-    if raw_created is None:
-        return False
-    try:
-        created = float(raw_created)
-    except (TypeError, ValueError):
-        return False
-    # NaN compares false against every bound, which would skip the TTL.
-    if created != created or created <= 0:
-        return False
-    ttl = float(os.environ.get("XCELSIOR_CHECKPOINT_TTL_SEC", "86400"))
-    if (time.time() - created) > ttl:
-        return False
-    return True
-
-
-def enrich_job_resumable(job: dict[str, Any]) -> dict[str, Any]:
-    """Add ``resumable`` and ``checkpoint_class`` fields for API consumers."""
-    job["resumable"] = job_is_resumable(job)
-    raw_meta = job.get("resume_from")
-    meta: dict[str, Any] = raw_meta if isinstance(raw_meta, dict) else {}
-    job["checkpoint_class"] = str(meta.get("checkpoint_class") or job.get("checkpoint_class") or "")
-    return job
-
-
-def docker_checkpoint_local(
-    container_name: str,
-    job_id: str,
-    *,
-    checkpoint_class: str = CHECKPOINT_CLASS_DOCKER_CRIU,
-    leave_running: bool = False,
-) -> dict[str, Any] | None:
-    """Create a local Docker CRIU checkpoint (worker-agent path)."""
-    container_name = (container_name or "").strip()
-    job_id = (job_id or "").strip()
-    if not checkpoint_part_is_safe(container_name) or not checkpoint_part_is_safe(job_id):
-        log.error("checkpoint name rejected container=%s job=%s", container_name, job_id)
-        return None
-
-    checkpoint_name = f"ckpt-{job_id}-{int(time.time())}"
-    if not checkpoint_part_is_safe(checkpoint_name):
-        return None
-    remote_dir = Path(f"/tmp/xcelsior-checkpoints/{checkpoint_name}")
-    local_dir = _CHECKPOINT_DIR / checkpoint_name
-    local_dir.mkdir(parents=True, exist_ok=True)
-
-    leave = "false" if not leave_running else "true"
-    cmd = (
-        f"docker checkpoint create "
-        f"--checkpoint-dir={shlex.quote(str(remote_dir))} "
-        f"--leave-running={leave} "
-        f"{shlex.quote(container_name)} {shlex.quote(checkpoint_name)}"
-    )
-    rc, stdout, stderr = _run(cmd, timeout=120.0)
-    meta = {
-        "checkpoint_name": checkpoint_name,
-        "checkpoint_path": str(remote_dir),
-        "local_path": str(local_dir),
-        "job_id": job_id,
-        "container": container_name,
-        "created_at": time.time(),
-        "success": rc == 0,
-        "checkpoint_class": checkpoint_class,
-        "stderr": (stderr or stdout or "")[:500],
-    }
-    try:
-        (local_dir / "meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
-    except OSError as exc:
-        log.warning("checkpoint meta write failed job=%s: %s", job_id, exc)
-    if rc != 0:
-        log.error(
-            "docker checkpoint failed job=%s container=%s: %s", job_id, container_name, stderr
-        )
-        return None
-    log.info(
-        "CHECKPOINT OK job=%s container=%s name=%s class=%s",
-        job_id,
-        container_name,
-        checkpoint_name,
-        checkpoint_class,
-    )
-    return meta
 
 
 def merge_checkpoint_capabilities(
     host_entry: dict[str, Any],
     probe: dict[str, Any] | None,
 ) -> dict[str, Any]:
-    """Merge probe results into a host heartbeat/register payload."""
+    """Merge probe results into a host heartbeat/register payload.
+
+    The class is always sent, empty included, so a machine that can no longer
+    claim a class stops advertising it.
+    """
     probe = probe or {}
     cls = str(probe.get("checkpoint_class") or "").strip()
-    if cls:
-        host_entry["checkpoint_class"] = cls
+    host_entry["checkpoint_class"] = cls
     caps = dict(host_entry.get("capabilities") or {})
     caps["checkpoint"] = {
         "class": cls,
+        "gpu_checkpoint_ready": bool(probe.get("gpu_checkpoint_ready")),
+        "gpu_checkpoint_proven": bool(probe.get("gpu_checkpoint_proven")),
         "criu_available": bool(probe.get("criu_available")),
         "docker_experimental": bool(probe.get("docker_experimental")),
         "nvidia_driver": probe.get("nvidia_driver"),
@@ -469,10 +396,7 @@ def resume_launch_reason(
     """``"protected"`` when this launch can be set up for Automatic Resume, else why not."""
     if not enabled:
         return "off"
-    probe = probe or {}
-    if probe.get("checkpoint_class") != CHECKPOINT_CLASS_GPU_CRIU or not probe.get(
-        "cuda_checkpoint_available"
-    ):
+    if not (probe or {}).get("gpu_checkpoint_ready"):
         return "no_checkpoint_stack"
     if interactive:
         return "interactive"
@@ -1056,12 +980,15 @@ def restore_job(
     api: Callable[..., tuple[int, Any]] = docker_api,
     clock: Callable[[], float] = time.time,
     root: Path | None = None,
+    driver: Callable[[], str] = nvidia_driver,
 ) -> dict[str, Any]:
     """Restore a paused job into a fresh container with the same name, on the same GPU.
 
     On any failure the fresh container is removed, the stopped source gets its
     name back and the saved image is left in place; the caller then falls
-    through to :func:`cold_restart` and :func:`discard_resume`.
+    through to :func:`cold_restart` and :func:`discard_resume`. A GPU job that
+    comes back is this machine's proof that it can save one
+    (:func:`record_gpu_checkpoint_proof`).
     """
     root = root or resume_root()
     started = clock()
@@ -1160,6 +1087,8 @@ def restore_job(
         after = _inspect(api, container_name)
         if after is None or not (after.get("State") or {}).get("Running"):
             raise ResumeRefused("restore_failed", "the restored container is not running")
+        if int(manifest.get("cuda_processes") or 0):
+            record_gpu_checkpoint_proof(driver(), root=root, clock=clock)
         run(
             ["docker", "update", "--restart", _restart_flag(manifest), container_name],
             timeout=30.0,

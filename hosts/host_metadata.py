@@ -296,12 +296,15 @@ def merge_host_update(existing: dict[str, Any], incoming: dict[str, Any]) -> dic
         "compute_score",
         "registered_at",
         "ssh_user",
-        "checkpoint_class",
         "capabilities",
         "cuda_driver_version",
     ):
         if ex.get(field) and not merged.get(field):
             merged[field] = ex[field]
+    # The agent always sends its checkpoint class, empty when it can claim none;
+    # only a report without one keeps the stored class.
+    if "checkpoint_class" not in merged and ex.get("checkpoint_class"):
+        merged["checkpoint_class"] = ex["checkpoint_class"]
 
     incoming_gpu = normalize_gpu_model(str(merged.get("gpu_model") or ""))
     existing_gpu = normalize_gpu_model(str(ex.get("gpu_model") or ""))
