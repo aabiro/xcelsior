@@ -2397,6 +2397,15 @@ synthetic_gate() {
     fi
 
     log "Post-deploy synthetic gate: customer-facing checks against https://$DOMAIN"
+    # A deploy started by a one-line SSH command never reads the shell profile
+    # that puts nvm's Node on PATH, so npx was missing and the gate could not
+    # start (2026-12-17). Load nvm here when npx is not already on PATH.
+    if ! command -v npx >/dev/null 2>&1 && [[ -s "${NVM_DIR:-$HOME/.nvm}/nvm.sh" ]]; then
+        set +u
+        # shellcheck disable=SC1091
+        source "${NVM_DIR:-$HOME/.nvm}/nvm.sh" >/dev/null 2>&1 || true
+        set -u
+    fi
     if [[ ! -d "$suite/node_modules/@playwright/test" ]]; then
         (cd "$suite" && npm ci --no-audit --no-fund --silent) || warn "Could not install the synthetic suite"
     fi
