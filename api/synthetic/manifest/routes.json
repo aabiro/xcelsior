@@ -1034,7 +1034,7 @@
   },
   {
    "path": "/api/stream",
-   "kind": "public",
+   "kind": "user",
    "module": "health",
    "params": false,
    "excluded": "an event stream that stays open for the whole session"
