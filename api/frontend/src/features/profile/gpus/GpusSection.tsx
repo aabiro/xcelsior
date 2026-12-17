@@ -20,7 +20,7 @@ import { tf, type Translate } from "../text";
 import { stateLabel } from "../pod/copy";
 import { useLivePod } from "../pod/store";
 import { GpuMini } from "./GpuMini";
-import GpuArt from "./GpuArt";
+import GpuCarousel, { stepBetween, type CarouselGpu, type Step } from "./GpuCarousel";
 import { MEDIAN_AT, deltaSign, perfBar } from "./bench";
 import { HostHardware, hostParts } from "./HostHardware";
 import { useBench } from "./useBench";
@@ -70,10 +70,17 @@ function GpusView({ profile, code }: { profile: PublicProfile; code: string }) {
   const uid = `pfgpus${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
   const { pod, failed, reload } = useLivePod(handle);
   const [pick, setPick] = useState<string | null>(null);
+  // Which way the drawing last moved, so the next one floats in from that side.
+  const [navStep, setNavStep] = useState<Step>(1);
 
   const shown = pod ? shownGpus(pod, isOwner) : [];
   const benchId = pick && shown.includes(pick) ? pick : (shown[0] ?? null);
   const gpu = pod && benchId ? pod.gpus[benchId] : null;
+  const choose = (id: string, step?: Step) => {
+    const from = benchId ? shown.indexOf(benchId) : 0;
+    setNavStep(step ?? stepBetween(from, shown.indexOf(id), shown.length));
+    setPick(id);
+  };
   const verifying = gpu?.state === "verify";
   const read = useBench(handle, gpu && !verifying ? gpu.gpu_device_id : null, gpu?.benched_at ?? null);
 
@@ -98,7 +105,7 @@ function GpusView({ profile, code }: { profile: PublicProfile; code: string }) {
                   aria-pressed={on}
                   aria-label={tf(t, "profile.gpus.card_aria", { model: g.model, state: label.toLowerCase() })}
                   data-testid={`gpu-card-${id}`}
-                  onClick={() => setPick(id)}
+                  onClick={() => choose(id)}
                 >
                   <span className="pf-gcard__in">
                     <span className="pf-gcard__top">
@@ -152,7 +159,6 @@ function GpusView({ profile, code }: { profile: PublicProfile; code: string }) {
         <p className="pf-gpus__empty pf-mono">{t(isOwner ? "profile.gpus.empty_owner" : "profile.gpus.empty")}</p>
       ) : (
         <BenchView
-          key={gpu.gpu_device_id}
           gpu={gpu}
           bench={read.bench}
           failed={read.failed}
@@ -160,6 +166,12 @@ function GpusView({ profile, code }: { profile: PublicProfile; code: string }) {
           uid={uid}
           t={t}
           locale={locale}
+          nav={{
+            items: shown.map((id) => ({ key: id, model: pod.gpus[id].model, state: pod.gpus[id].state })),
+            index: Math.max(0, shown.indexOf(gpu.gpu_device_id)),
+            onIndexChange: (next, step) => choose(shown[next], step),
+            enterFrom: navStep,
+          }}
         />
       )}
     </section>
@@ -174,6 +186,7 @@ function BenchView({
   uid,
   t,
   locale,
+  nav,
 }: {
   gpu: PodGpu;
   bench: GpuBench | null;
@@ -182,6 +195,8 @@ function BenchView({
   uid: string;
   t: Translate;
   locale: string;
+  /** The section's GPUs, so the drawing's arrows flip through them as the cards above do. */
+  nav: { items: CarouselGpu[]; index: number; onIndexChange: (next: number, step: Step) => void; enterFrom: Step };
 }) {
   const verifying = gpu.state === "verify";
   const shown = verifying ? null : bench;
@@ -250,7 +265,8 @@ function BenchView({
 
   return (
     <div className="pf-bench" data-testid="bench">
-      <div className="pf-bench__head">
+      {/* Each GPU gets fresh text and figures; the carousel stays mounted so the last drawing can drift out. */}
+      <div key={`head-${gpu.gpu_device_id}`} className="pf-bench__head">
         <h2 className="pf-bench__title">{title}</h2>
         {gpu.verified_at && !verifying ? (
           <span className="pf-bench__seal pf-tipw" tabIndex={0}>
@@ -261,7 +277,7 @@ function BenchView({
           </span>
         ) : null}
       </div>
-      <div className="pf-bench__meta pf-mono">
+      <div key={`meta-${gpu.gpu_device_id}`} className="pf-bench__meta pf-mono">
         <span className={verifying ? "is-checking" : gpu.verified_at ? "is-verified" : undefined} data-testid="bench-line">
           {line}
         </span>
@@ -275,15 +291,19 @@ function BenchView({
 
       <div className="pf-bench__rig">
         <div className="pf-bench__art">
-          <GpuArt
+          <GpuCarousel
             uid={`${uid}-art`}
-            model={gpu.model}
-            state={gpu.state}
-            label={tf(t, gpu.state === "busy" ? "profile.gpus.art_busy" : "profile.gpus.art", { model: gpu.model })}
+            items={nav.items}
+            index={nav.index}
+            onIndexChange={nav.onIndexChange}
+            enterFrom={nav.enterFrom}
+            label={t("profile.gpus.showcase_aria")}
+            artLabel={(g) => tf(t, g.state === "busy" ? "profile.gpus.art_busy" : "profile.gpus.art", { model: g.model })}
+            t={t}
           />
-          <HostHardware parts={parts} t={t} />
+          <HostHardware key={`parts-${gpu.gpu_device_id}`} parts={parts} t={t} />
         </div>
-        <div className="pf-bench__figs">
+        <div key={`figs-${gpu.gpu_device_id}`} className="pf-bench__figs">
           {failedRun ? (
             <div className="pf-bench__fail" data-testid="bench-fail">
               <CircleX size={22} strokeWidth={2} aria-hidden="true" />

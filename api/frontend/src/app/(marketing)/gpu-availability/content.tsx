@@ -6,6 +6,8 @@ import Link from "next/link";
 import { AuthAwareLink } from "@/components/marketing/auth-aware-link";
 import { AlertCircle, ArrowRight, Clock, RefreshCw } from "lucide-react";
 import { SITE_ASSETS, siteIcon } from "@/lib/brand-assets";
+import GpuCarousel, { type CarouselGpu } from "@/features/profile/gpus/GpuCarousel";
+import { tf } from "@/features/profile/text";
 import { useLocale } from "@/lib/locale";
 import {
   curateMarketingGpus,
@@ -267,6 +269,32 @@ export function GPUAvailabilityContent() {
     return priced.reduce((a, b) => (a.price_cad <= b.price_cad ? a : b));
   }, [gpus]);
 
+  // The hero card flips through the live models, each drawn from its model name.
+  // It opens on the cheapest one, which the card showed before it could flip.
+  const [heroPick, setHeroPick] = useState<number | null>(null);
+  const heroStart = bestGpu ? Math.max(0, gpus.indexOf(bestGpu)) : 0;
+  const heroIdx = gpus.length ? (heroPick ?? heroStart) % gpus.length : 0;
+  const heroGpu = gpus[heroIdx] ?? bestGpu;
+  const heroSlides = useMemo<CarouselGpu[]>(
+    () =>
+      gpus.map((g) => {
+        const meta = availabilityMeta(g, t);
+        return {
+          key: g.gpu_model,
+          model: g.gpu_model,
+          state: g.available > 0 ? "idle" : "off",
+          caption: (
+            <span className="site-mono site-gpu-showcase-caption">
+              <span>{g.price_cad > 0 ? `${formatPrice(g.price_cad)}/hr` : t("gpus.on_request")}</span>
+              <span aria-hidden> · </span>
+              <span style={{ color: meta.color }}>{meta.label}</span>
+            </span>
+          ),
+        };
+      }),
+    [gpus, t],
+  );
+
   const activeModel = hoveredModel ?? selectedModel ?? bestGpu?.gpu_model ?? gpus[0]?.gpu_model ?? null;
   const activeGpu = gpus.find((g) => g.gpu_model === activeModel) ?? null;
 
@@ -344,10 +372,10 @@ export function GPUAvailabilityContent() {
                     </span>
                     <div>
                       <div className="site-mono" style={{ color: "var(--text)", fontSize: 13, fontWeight: 600 }}>
-                        {bestGpu ? marketingGpuLabel(bestGpu.gpu_model) : t("gpus.none_listed")}
+                        {heroGpu ? marketingGpuLabel(heroGpu.gpu_model) : t("gpus.none_listed")}
                       </div>
                       <div className="site-mono" style={{ color: "var(--text-4)", fontSize: 11 }}>
-                        {bestGpu ? `${bestGpu.vram_gb} GB VRAM` : "Live inventory"}
+                        {heroGpu ? `${heroGpu.vram_gb} GB VRAM` : "Live inventory"}
                       </div>
                     </div>
                   </div>
@@ -356,6 +384,20 @@ export function GPUAvailabilityContent() {
                     {liveData ? t("gpus.badge_live") : t("gpus.badge_reference")}
                   </span>
                 </div>
+
+                {heroSlides.length ? (
+                  <GpuCarousel
+                    uid="gpus-hero"
+                    className="site-gpu-showcase"
+                    items={heroSlides}
+                    index={heroIdx}
+                    onIndexChange={(next) => setHeroPick(next)}
+                    label={t("gpus.showcase_aria")}
+                    artLabel={(g) => tf(t, "gpus.showcase_art", { model: marketingGpuLabel(g.model) })}
+                    t={t}
+                    dots
+                  />
+                ) : null}
 
                 {telemetryBars.map((bar) => (
                   <div key={bar.label} className="site-meter">

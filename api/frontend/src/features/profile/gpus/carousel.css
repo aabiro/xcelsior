@@ -1,0 +1,184 @@
+/*
+ * The GPU carousel (GpuCarousel.tsx), on the GPUs page and a profile's GPUs
+ * section. Motion runs only under .is-motion, which the component drops when
+ * the visitor asks for reduced motion; the media query below is the backstop.
+ */
+
+.pf-car {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.pf-car__stage {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+}
+
+.pf-car__track {
+  position: relative;
+  display: grid;
+  min-width: 0;
+  overflow: hidden;
+  /* Room for the float, so the card is never clipped at its highest point. */
+  padding: 8px 0;
+}
+
+/* Entering and leaving cards share one cell, so the track never jumps in height. */
+.pf-car__slide {
+  grid-area: 1 / 1;
+  min-width: 0;
+}
+
+.pf-car__slide.is-leaving { pointer-events: none; }
+
+.pf-car__art .pf-gpuart {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.pf-car__arrow {
+  display: inline-grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(10, 15, 27, 0.62);
+  color: #e6ecf6;
+  cursor: pointer;
+  backdrop-filter: blur(6px);
+  transition: transform 0.2s, background 0.2s, border-color 0.2s;
+  z-index: 1;
+}
+
+.pf-car__arrow:hover {
+  background: rgba(36, 48, 74, 0.85);
+  border-color: rgba(255, 255, 255, 0.28);
+}
+
+.pf-car__arrow--prev:hover { transform: translateX(-2px); }
+.pf-car__arrow--next:hover { transform: translateX(2px); }
+
+.pf-car__arrow:focus-visible,
+.pf-car__dot:focus-visible {
+  outline: 2px solid #f0f4fa;
+  outline-offset: 2px;
+}
+
+.pf-car__caption {
+  text-align: center;
+  min-height: 1.4em;
+}
+
+.pf-car__foot {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+}
+
+.pf-car__dots {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+}
+
+.pf-car__dot {
+  width: 7px;
+  height: 7px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.22);
+  cursor: pointer;
+  transition: width 0.3s, background 0.3s;
+}
+
+.pf-car__dot.is-on {
+  width: 20px;
+  background: linear-gradient(90deg, #5ee7ff, #a78bfa);
+}
+
+.pf-car__pos {
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  color: rgba(230, 236, 246, 0.55);
+}
+
+/* ── motion ─────────────────────────────────────────────────────────────── */
+
+/* A card floats in from the side it was flipped towards, overshooting a little. */
+.is-motion .pf-car__slide.is-entering {
+  animation: pf-car-in 0.62s cubic-bezier(0.34, 1.45, 0.64, 1) both;
+}
+.is-motion .pf-car__slide.is-entering[data-step="-1"] { animation-name: pf-car-in-back; }
+
+/* The card it replaces drifts out the other way. */
+.is-motion .pf-car__slide.is-leaving {
+  animation: pf-car-out 0.38s ease-in both;
+}
+.is-motion .pf-car__slide.is-leaving[data-step="-1"] { animation-name: pf-car-out-back; }
+
+/* Once it has landed, the showing card bobs gently. */
+.is-motion .pf-car__float {
+  animation: pf-car-bob 5.5s ease-in-out 0.7s infinite;
+}
+
+.is-motion .pf-car__caption { animation: pf-car-fade 0.45s ease both; }
+
+/* The drawings' fans (gpus.css) spin on this keyframe; the GPUs page does not load profile.css. */
+@keyframes pf-spin { to { transform: rotate(360deg); } }
+
+@keyframes pf-car-in {
+  from { opacity: 0; transform: translateX(14%) translateY(10px) scale(0.94); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes pf-car-in-back {
+  from { opacity: 0; transform: translateX(-14%) translateY(10px) scale(0.94); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes pf-car-out {
+  to { opacity: 0; transform: translateX(-12%) translateY(-6px) scale(0.96); }
+}
+@keyframes pf-car-out-back {
+  to { opacity: 0; transform: translateX(12%) translateY(-6px) scale(0.96); }
+}
+@keyframes pf-car-bob {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-6px); }
+}
+@keyframes pf-car-fade {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pf-car__slide,
+  .pf-car__float,
+  .pf-car__caption { animation: none !important; }
+  .pf-car__slide.is-leaving { display: none; }
+}
+
+@media (max-width: 560px) {
+  .pf-car__arrow { width: 32px; height: 32px; }
+}
+
+/* ── on the GPUs page's hero card ───────────────────────────────────────── */
+
+.site-gpu-showcase { margin: 4px 0 14px; }
+.site-gpu-showcase-caption {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--text-2, #c9d2e3);
+}
