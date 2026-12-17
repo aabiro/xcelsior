@@ -70,7 +70,24 @@ CURL = r"""
 while [ $# -gt 0 ]; do
   case "$1" in -D) h="$2"; shift 2 ;; -o) o="$2"; shift 2 ;; -*) shift ;; *) url="$1"; shift ;; esac
 done
-printf 'worker file %s\n' "$url" > "$o"
+case "$url" in
+  */agent-release.json)
+    # The release manifest names every file already downloaded, as the real
+    # one names every file of the release (it is fetched last).
+    python3 - "$(dirname "$o")" "$o" <<'PY'
+import hashlib, json, os, sys
+stage, out = sys.argv[1], sys.argv[2]
+files = {}
+for d in (stage, os.path.join(stage, "lib")):
+    for name in sorted(os.listdir(d)):
+        path = os.path.join(d, name)
+        if os.path.isfile(path) and path != out:
+            files[name] = hashlib.sha256(open(path, "rb").read()).hexdigest()
+json.dump({"version": "9.9.9", "files": files}, open(out, "w"))
+PY
+    ;;
+  *) printf 'worker file %s\n' "$url" > "$o" ;;
+esac
 printf 'X-Xcelsior-Agent-SHA256: %s\r\nX-Xcelsior-Agent-Signature: c2ln\r\n' \
   "$(sha256sum "$o" | cut -d' ' -f1)" > "$h"
 """
@@ -90,9 +107,11 @@ def test_the_worker_download_is_one_line_with_the_hashes_in_the_log(tmp_path):
     assert "sha256=" not in result.stdout
     assert result.stdout.count("\n") == 1, result.stdout
     log = _log(tmp_path)
-    assert log.count("Downloaded ") == 17
-    assert log.count("sha256=") == 17
-    assert log.count("signature checked") == 17
+    # 17 worker files and the signed release manifest that names them.
+    assert log.count("Downloaded ") == 18
+    assert log.count("sha256=") == 18
+    assert log.count("signature checked") == 18
+    assert "Release 9.9.9: every file is the one its signed manifest names" in log
 
 
 def test_check_nvidia_names_every_gpu(tmp_path):
