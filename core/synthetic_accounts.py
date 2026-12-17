@@ -57,6 +57,29 @@ def is_synthetic_address(email: Any) -> bool:
     return isinstance(email, str) and bool(_ADDRESS_RE.fullmatch(email.strip().lower()))
 
 
+#: The monitor's standing test accounts (api/synthetic/README.md): the audit
+#: account and the tenancy check's second customer. Their addresses have no
+#: mailbox, so any mail to them only bounces. A comma-separated override lets
+#: an operator change the list without a deploy.
+MONITOR_EMAILS_ENV = "XCELSIOR_MONITOR_ACCOUNT_EMAILS"
+DEFAULT_MONITOR_EMAILS = ("site-audit@xcelsior.ca", "site-audit-b@xcelsior.ca")
+
+
+def monitor_account_emails() -> frozenset[str]:
+    """The addresses of the monitor's standing test accounts, lower-cased."""
+    raw = os.environ.get(MONITOR_EMAILS_ENV)
+    items = DEFAULT_MONITOR_EMAILS if raw is None else tuple(raw.split(","))
+    return frozenset(item.strip().lower() for item in items if item.strip())
+
+
+def is_monitor_account(user: Any) -> bool:
+    """Whether an account is the monitor's: a canary sign-up or a standing test account."""
+    if not isinstance(user, dict):
+        return False
+    email = str(user.get("email") or "").strip().lower()
+    return bool(email) and (is_synthetic_address(email) or email in monitor_account_emails())
+
+
 def signup_is_synthetic(request: Any, email: str) -> bool:
     """Whether this sign-up request is the monitor's: the key and a canary address."""
     key = os.environ.get(SIGNUP_KEY_ENV, "").strip()
