@@ -25,6 +25,12 @@ MAX_AGE_BOOST = 20
 # The quote is frozen into the admitted spec; nothing here reads a live price.
 _PAID_SQL = "COALESCE(jsonb_typeof(j.spec->'service_tier_quote')='object',FALSE)"
 PAID_PRIORITY = 1
+# A rental relaunched after its machine failed (billing/host_failures.py) goes
+# to the front of the line: one step above every other priced launch, so it
+# starts before anyone who joined the line after the failure. Its admitted spec
+# names the rental it replaces; only the relaunch path writes that key.
+_RELAUNCH_SQL = "j.spec ? 'relaunch_after_host_failure'"
+RELAUNCH_PRIORITY = PAID_PRIORITY + 1
 # Funding is a placement precondition, checked against the database clock.
 # The least hold that funds a job is one definition, shared with the queue's
 # hold renewal: an hour of the quote, or what is left of a spending limit.
@@ -117,7 +123,8 @@ def claim_sql():
             COALESCE(p.administrative_class,0) AS admin_class,
             COALESCE(p.reservation_entitlement,0) AS entitlement,
             COALESCE(p.weight,1) AS weight,
-            CASE WHEN {_PAID_SQL} THEN {PAID_PRIORITY}
+            CASE WHEN {_PAID_SQL} AND {_RELAUNCH_SQL} THEN {RELAUNCH_PRIORITY}
+                WHEN {_PAID_SQL} THEN {PAID_PRIORITY}
                 ELSE GREATEST(0,LEAST(COALESCE(j.priority,0),979)) END AS base_priority,
             CASE WHEN {_PAID_SQL} THEN 0 ELSE GREATEST(0,LEAST({MAX_AGE_BOOST},floor(EXTRACT(EPOCH FROM
                 (statement_timestamp()-j.queued_at))/{AGE_STEP_SECONDS})))::int END AS age_boost,

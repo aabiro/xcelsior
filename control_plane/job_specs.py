@@ -30,7 +30,7 @@ EXECUTION_FIELDS = frozenset("""name vram_needed_gb num_gpus gpu_model region im
     preferred_host_id hpc_cluster_id placement_preference max_price_per_hour
     scheduler serverless_billing_quote service_tier_quote
     host_exclusive verification_gate_override launch_template_id gpu_share
-    model_cache pinned_gpu_device_id""".split())
+    model_cache pinned_gpu_device_id relaunch_after_host_failure""".split())
 
 
 def canonical_spec_hash(spec: dict[str, Any]) -> str:

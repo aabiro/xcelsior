@@ -170,6 +170,19 @@ def host_pin(job: dict, host: dict, ctx: FilterContext) -> FilterReason | None:
     return None
 
 
+def failed_host(job: dict, host: dict, ctx: FilterContext) -> FilterReason | None:
+    """A rental relaunched after a host failure never goes back to that machine."""
+    relaunch = job.get("relaunch_after_host_failure")
+    failed = relaunch.get("host_id") if isinstance(relaunch, dict) else None
+    if failed and str(host.get("host_id")) == str(failed):
+        return FilterReason(
+            "relaunch_failed_host",
+            "this rental replaces one that failed on this machine",
+            {"failed_host_id": failed},
+        )
+    return None
+
+
 def device_pin(job: dict, host: dict, ctx: FilterContext) -> FilterReason | None:
     """A job launched on one exact GPU runs only on the host that has it."""
     wanted = pinned_gpu_device_id(job)
@@ -407,6 +420,7 @@ def price(job: dict, host: dict, ctx: FilterContext) -> FilterReason | None:
 # so the queue reason lists *every* failed constraint, not just the first.
 HARD_FILTERS: Sequence[Callable[[dict, dict, FilterContext], FilterReason | None]] = (
     host_pin,
+    failed_host,
     device_pin,
     host_admitted,
     host_verified,

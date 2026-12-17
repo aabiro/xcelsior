@@ -2526,6 +2526,11 @@ export interface components {
             max_spend_micros?: number | null;
             /** Max Runtime Minutes */
             max_runtime_minutes?: number | null;
+            /**
+             * Restart Elsewhere On Host Failure
+             * @default false
+             */
+            restart_elsewhere_on_host_failure: boolean;
         };
         /** KindBody */
         KindBody: {

@@ -10,6 +10,7 @@ TASK_SERVICES = {
     "ops_alert_ledger": "reconciler",  # copies Alertmanager into ops_alerts
     "billing_cycle": "billing",
     "billing_control_cycle": "api",  # fenced lifecycle and volume housekeeping
+    "host_failure_remedies": "api",  # failure credits (ledger) and relaunches (launches)
     "stripe_meter_outbox": "billing",
     "provider_settlement_daily": "billing",
     "wise_payout_cycle": "billing",  # transfers for approved payouts; reads state back

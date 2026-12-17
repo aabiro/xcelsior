@@ -932,6 +932,7 @@ def _submit_from_spec(
         trace_id=trace_id,
         job_id=job_id,
         max_spend_micros=spec.get("max_spend_micros") or None,
+        restart_elsewhere_on_host_failure=spec.get("restart_elsewhere_on_host_failure") is True,
         admitted_launch_spec=spec,
     )
 

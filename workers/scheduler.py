@@ -1444,6 +1444,29 @@ def load_jobs():
         return _load_jobs_from_conn(conn)
 
 
+def _relaunch_quote(quote, relaunch, *, price_id, num_gpus, whole_machine):
+    """A relaunch's admitted quote, checked against its immutable Stripe Price.
+
+    Only a relaunch after a host failure brings its own quote (the lower of the
+    rental's original rate and today's, `host_failures.relaunch_quote`), and it
+    must describe exactly the launch being admitted.
+    """
+    from db import pg_connection
+    from rate_quote import validate_persisted_quote
+
+    if not relaunch or not isinstance(quote, dict):
+        raise ValueError("only a relaunch after a host failure brings its own quote")
+    if (
+        quote.get("stripe_price_id") != price_id
+        or quote.get("num_gpus") != num_gpus
+        or quote.get("whole_machine") is not bool(whole_machine)
+    ):
+        raise ValueError("the relaunch quote does not match the relaunch")
+    with pg_connection() as conn:
+        validate_persisted_quote(conn, quote)
+    return dict(quote)
+
+
 def submit_job(
     name,
     vram_needed_gb,
@@ -1509,6 +1532,18 @@ def submit_job(
     # the canonical launch spec, so only set when given: an uncapped job's spec
     # and hash are unchanged.
     max_spend_micros=None,
+    # The renter's launch choice: if the machine fails mid-run, start a new
+    # rental on another machine at once (`billing/host_failures.py`). Part of
+    # the canonical launch spec, so only set when true.
+    restart_elsewhere_on_host_failure=False,
+    # Internal: this launch replaces a rental its machine failed,
+    # ``{"job_id": ..., "host_id": ...}``. It ranks at the front of the line
+    # and is never placed on that host. Only `host_failures` passes it.
+    relaunch_after_host_failure=None,
+    # Internal, with `relaunch_after_host_failure`: the quote admitted for the
+    # relaunch (the lower of the original rate and today's), checked against
+    # its immutable Stripe Price instead of the live catalog.
+    frozen_quote=None,
 ):
     # A caller may supply a deterministic ``job_id`` so a retried submission
     # upserts the same row instead of creating a duplicate — the launch
@@ -1586,6 +1621,7 @@ def submit_job(
             "pricing_mode": pricing_mode,
             "region": region,
             "max_spend_micros": max_spend_micros,
+            "restart_elsewhere_on_host_failure": restart_elsewhere_on_host_failure,
         }
     )
     if admitted_launch_spec is not None and launch_spec != admitted_launch_spec:
@@ -1613,6 +1649,11 @@ def submit_job(
                     else {}
                 ),
                 **({"launch_template_id": launch_template_id} if launch_template_id else {}),
+                **(
+                    {"relaunch_after_host_failure": dict(relaunch_after_host_failure)}
+                    if relaunch_after_host_failure
+                    else {}
+                ),
             },
             allow_nan=False,
         )
@@ -1672,14 +1713,23 @@ def submit_job(
     ):
         if not gpu_model:
             raise GpuModelRequired()
-        service_tier_quote = quote_rate(
-            gpu_model,
-            pricing_mode,
-            num_gpus=max(1, int(num_gpus or 1)),
-            price_id=price_id,
-            min_vram_gb=vram_needed_gb or None,
-            whole_machine=whole_machine,
-        )
+        if frozen_quote is not None:
+            service_tier_quote = _relaunch_quote(
+                frozen_quote,
+                relaunch_after_host_failure,
+                price_id=price_id,
+                num_gpus=max(1, int(num_gpus or 1)),
+                whole_machine=whole_machine,
+            )
+        else:
+            service_tier_quote = quote_rate(
+                gpu_model,
+                pricing_mode,
+                num_gpus=max(1, int(num_gpus or 1)),
+                price_id=price_id,
+                min_vram_gb=vram_needed_gb or None,
+                whole_machine=whole_machine,
+            )
     priority = 1
 
     normalized_region = ""
@@ -1756,6 +1806,11 @@ def submit_job(
         job["verification_gate_override"] = True
     if launch_template_id:
         job["launch_template_id"] = str(launch_template_id)
+    if relaunch_after_host_failure:
+        job["relaunch_after_host_failure"] = {
+            "job_id": str(relaunch_after_host_failure["job_id"]),
+            "host_id": str(relaunch_after_host_failure.get("host_id") or ""),
+        }
 
     if job["job_type"] == "serverless_worker" or serverless_config is not None:
         allowed = {

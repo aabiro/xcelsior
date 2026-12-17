@@ -201,9 +201,15 @@ def post_credit(
     kind: GrantKind,
     description: str,
     idempotency_key: str = "",
+    job_id: str = "",
     now: float | None = None,
 ) -> Posted:
-    """Add credit with no payment behind it: platform-funded or unfunded."""
+    """Add credit with no payment behind it: platform-funded or unfunded.
+
+    ``job_id`` names the rental a credit is for (a failure credit); a credit is
+    never a refund of that job's charges, so it does not change what the job
+    may be refunded (:func:`job_spend_by_kind` reads charges and refunds only).
+    """
     _require_positive(amount_micros)
     if kind not in _GRANT_ACCOUNTS:
         raise LedgerError(f"unknown credit kind {kind!r}")
@@ -216,6 +222,7 @@ def post_credit(
         amount_micros,
         lambda _wallet: postings,
         description=description,
+        job_id=job_id,
         idempotency_key=idempotency_key,
         now=now,
     )

@@ -429,6 +429,11 @@ class JobIn(WholeGPURequest):
     #: The same limit stated as time: converted to ``max_spend_micros`` at the
     #: quoted rate when the launch is priced. Give one or the other, not both.
     max_runtime_minutes: int | None = Field(default=None, ge=1, le=MAX_RUNTIME_MINUTES, strict=True)
+    #: If the machine running this rental fails mid-run, start a new rental of
+    #: the same GPU model at the front of the line on another machine at once,
+    #: instead of offering it for an hour first. It has its own quote, funding
+    #: hold and spending limit, and is never placed on the machine that failed.
+    restart_elsewhere_on_host_failure: bool = False
     #: Platform admins only: allow placement on a host that is not currently
     #: verified while verified-only placement is on (operator testing). Left
     #: out of the published schema: it is an operator control, not API surface.
@@ -1040,6 +1045,7 @@ def api_submit_instance(j: JobIn, request: Request):
                 ),
                 verification_gate_override=verification_gate_override,
                 max_spend_micros=max_spend_micros,
+                restart_elsewhere_on_host_failure=j.restart_elsewhere_on_host_failure,
             )
         except Exception as exc:
             if hold_id:
@@ -1454,6 +1460,12 @@ def _enrich_instance(
         from instance_credentials import present_ssh_status
 
         j["ssh_status"] = present_ssh_status(j["ssh_status"], reveal=reveal_ssh_password)
+    if j.get("host_failure") is not None:
+        # What a host failure did: the credit, and the relaunch offer with its
+        # expiry applied now (billing/host_failures.py).
+        from host_failures import present as present_host_failure
+
+        j["host_failure"] = present_host_failure(j["host_failure"])
     return j
 
 
@@ -1832,6 +1844,59 @@ def api_cancel_instance(job_id: str, request: Request):
     )
 
     return {"ok": True, "job_id": job_id, "status": "cancelled"}
+
+
+@router.post("/instances/{job_id}/relaunch", tags=["Instances"])
+def api_relaunch_instance(job_id: str, request: Request):
+    """Take the front of the line after a host failure: a new rental on another machine.
+
+    Offered for an hour when the machine running ``job_id`` failed mid-run
+    (``instance.host_failure.relaunch``). The new rental has the same launch
+    terms, GPU model, GPU count and shape, its own quote at the lower of the
+    original rate and today's, and its own funding hold and spending limit; it
+    is never placed on the machine that failed. Repeating the call returns the
+    same rental. 404 ``no_relaunch_offer``, 409 ``relaunch_offer_expired`` or
+    ``relaunch_refused``, 402 when the wallet cannot fund it.
+    """
+    from routes.problem import ProblemException
+
+    user = _require_auth(request)
+    _require_scope(user, "instances:write")
+    _require_team_instance_write(user)
+    if _launch_plan_required(user):
+        # A relaunch spends money like a launch, so an agent asks for it the
+        # same way: through a launch plan the user approves.
+        raise ProblemException(
+            status=409,
+            code="launch_plan_required",
+            detail=(
+                "Agent credentials launch instances through an approved launch plan: "
+                "POST /api/v1/launch-plans, have the user approve it, then POST "
+                "/api/v1/launch-plans/{plan_id}/execute."
+            ),
+            extra={"launch_plans": "/api/v1/launch-plans"},
+        )
+    _check_job_access(user, job_id)
+    _enforce_concurrency_limit(user)
+    from host_failures import RelaunchRefused, start_relaunch
+    from routes._deps import _snapshot_principals
+
+    try:
+        result = start_relaunch(
+            job_id, automatic=False, image_principals=_snapshot_principals(user)
+        )
+    except RelaunchRefused as exc:
+        raise ProblemException(status=exc.status, code=exc.code, detail=str(exc)) from exc
+    assert result is not None  # a confirmed relaunch always answers or refuses
+    if not result["replayed"]:
+        append_user_audit_event(
+            "user.instance.relaunched",
+            "job",
+            result["job_id"],
+            user,
+            data={"relaunch_of": job_id},
+        )
+    return {"ok": True, "job_id": result["job_id"], "replayed": result["replayed"]}
 
 
 @router.post("/instance/{job_id}/requeue", tags=["Instances"])

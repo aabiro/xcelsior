@@ -256,6 +256,9 @@ def reserve_and_bind(
     preferred_host_id = spec.get("preferred_host_id")
     if preferred_host_id and str(preferred_host_id) != host_id:
         raise HostNotEligible("job is pinned to another host", host_id=host_id)
+    relaunch = spec.get("relaunch_after_host_failure")
+    if isinstance(relaunch, dict) and str(relaunch.get("host_id") or "") == host_id:
+        raise HostNotEligible("job replaces a rental that failed on this host", host_id=host_id)
 
     from control_plane.scheduler.fairness import lock_team_policy, QuotaExceeded
 

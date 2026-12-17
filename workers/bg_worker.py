@@ -121,6 +121,20 @@ def main():
 
     register_task("billing_control_cycle", _billing_control_cycle, 30)
 
+    # When the machine running a rental fails mid-run: the renter's failure
+    # credit, and the front of the line on another machine, offered or (if they
+    # chose it at launch) started at once. Idempotent per failed attempt.
+    def _host_failure_remedies():
+        from host_failures import remedy_host_failures
+
+        result = remedy_host_failures()
+        if result.get("remedied") or result.get("relaunched") or result.get("errors"):
+            __import__("logging").getLogger("xcelsior.bg_worker").info(
+                "host failure remedies: %s", result
+            )
+
+    register_task("host_failure_remedies", _host_failure_remedies, 30)
+
     # 1a-i. Stripe Billing Meters dual-write drain (observability only).
     def _stripe_meter_outbox():
         from stripe_meters import drain_meter_outbox

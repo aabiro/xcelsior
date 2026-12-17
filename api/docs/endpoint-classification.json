@@ -2706,5 +2706,9 @@
   "POST /api/providers/{provider_id}/wise/bank-recipient": {
     "class": "internal",
     "notes": "Deliberately not a tool. Entering bank details sets where a provider is paid: a human at a first-party session only (_require_destination_editor uses _person_present), and the details go to Wise, never through an agent."
+  },
+  "POST /instances/{job_id}/relaunch": {
+    "class": "gap",
+    "notes": "Takes the front-of-the-line relaunch offered after a host failure. The route refuses agent credentials (an agent's launch goes through an approved launch plan, which has no front-of-the-line form), so no MCP tool calls it."
   }
 }

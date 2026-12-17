@@ -157,6 +157,12 @@ def canonicalize(request: dict[str, Any]) -> dict[str, Any]:
     max_spend = _int(request.get("max_spend_micros"), 0)
     if max_spend > 0:
         spec["max_spend_micros"] = max_spend
+    # What the renter chose for a host failure: a new rental on another machine
+    # at once, instead of an offer to confirm. Bound into the spec so the
+    # approval covers it, and present only when chosen, so every other launch
+    # hashes as it did before the choice existed.
+    if request.get("restart_elsewhere_on_host_failure") is True:
+        spec["restart_elsewhere_on_host_failure"] = True
     return spec
 
 

@@ -15,6 +15,8 @@ def running_instance(
     rate_cad=0.49,
     age_sec=0,
     max_spend_micros=None,
+    restart_elsewhere_on_host_failure=False,
+    image="python:3.11",
 ):
     """A running instance of ``owner``'s, quoted and billed at the published rate ``rate_cad``.
 
@@ -48,7 +50,7 @@ def running_instance(
         "job_id": job_id,
         "status": "queued",
         "owner": owner,
-        "image": "python:3.11",
+        "image": image,
         "name": "al-test",
         "submitted_at": now,
         "interactive": True,
@@ -61,6 +63,9 @@ def running_instance(
     if max_spend_micros:
         # Admitted into the launch spec, as a capped launch plan admits it.
         job_payload["max_spend_micros"] = int(max_spend_micros)
+    if restart_elsewhere_on_host_failure:
+        # The renter's launch choice, admitted into the launch spec.
+        job_payload["restart_elsewhere_on_host_failure"] = True
     with pool.connection() as conn:
         insert_host_row(
             conn,

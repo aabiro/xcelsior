@@ -42,6 +42,10 @@ KNOWN_SAFE = {
     "api/routes/billing.py",
     # f"... {placeholders}" — %s count for IN clause (no identifiers).
     "core/ai_assistant.py",
+    # f"... {billable_end_sql('a')} ..." — the one billing-end expression from
+    # control_plane/attempt_billing.py over the literal alias "a" (it refuses a
+    # non-identifier); every value is a %s parameter.
+    "billing/host_failures.py",
     # Dev-only migration script — reads table names from a hardcoded TABLES list.
     "api/scripts/migrate_sqlite_to_pg.py",
     # Applied migration — every identifier comes from the immutable WALLET_MONEY tuple.

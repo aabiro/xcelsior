@@ -5546,6 +5546,11 @@
               }
             ],
             "title": "Max Runtime Minutes"
+          },
+          "restart_elsewhere_on_host_failure": {
+            "type": "boolean",
+            "title": "Restart Elsewhere On Host Failure",
+            "default": false
           }
         },
         "type": "object",
