@@ -56,6 +56,15 @@ test("the GPU availability page shows the inventory, or says there is none", asy
     const missing = offered.filter((model) => !text.includes(model));
     expectNone(missing, "GPUs the inventory offers that the page does not show");
   } else {
-    expect(text, "no inventory, and the page does not say so").toMatch(/no gpus|none available|no .*available|sold out|check back/i);
+    // With nothing free the page keeps listing the fleet and labels each GPU
+    // "On request" (gpus.on_request in the frontend's en-public.ts; the table
+    // renders it in capitals). With no fleet at all it says there is none.
+    // The fleet hint ("An on-request row has ...") is on the page in every
+    // state, so only a label that starts a line (or a table cell after the
+    // model's line) counts.
+    const onRequest = /^[ \t]*on request\b/im.test(text);
+    const saysNone = /no gpus|none available|no .*available|sold out|check back/i.test(text);
+    expect(onRequest || saysNone, "no inventory, and the page does not say so").toBe(true);
+    expect(text, "no inventory, and the page shows a GPU as available").not.toMatch(/^[ \t]*[1-9]\d* available\b/im);
   }
 });
