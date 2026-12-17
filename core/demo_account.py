@@ -31,7 +31,7 @@
 #     account already holds stops working from a non-whitelisted address
 #     (`_resolve_current_user` in routes/_deps.py), including WebSockets.
 #   The account is recognised by its address, so that address cannot be changed.
-#   Production must set XCELSIOR_DEMO_PASSWORD; never rely on the default.
+#   The account exists only where XCELSIOR_DEMO_PASSWORD is set; there is no default.
 # * Client IP comes from the ASGI server's trusted-proxy processing, never
 #   directly from caller-supplied headers. Restrict FORWARDED_ALLOW_IPS to
 #   actual ingress peers (the default loopback matches our nginx deployment).
@@ -47,7 +47,9 @@ from typing import Any
 
 # ── Credentials (overridable by env, but these are the standing defaults) ──────
 DEMO_EMAIL = os.environ.get("XCELSIOR_DEMO_EMAIL", "demo@xcelsior.ca").strip().lower()
-DEMO_PASSWORD = os.environ.get("XCELSIOR_DEMO_PASSWORD", "<demo-password>")
+# The password has no default: the repository is public, so any default is a
+# published credential. Without XCELSIOR_DEMO_PASSWORD the demo account is off.
+DEMO_PASSWORD = os.environ.get("XCELSIOR_DEMO_PASSWORD", "")
 DEMO_NAME = os.environ.get("XCELSIOR_DEMO_NAME", "Demo Account")
 
 # ── Default whitelist — loopback and the tailnet over IPv6 ─────────────────────
@@ -127,7 +129,9 @@ def demo_refused(principal: Mapping[str, Any] | None, client_ip: str | None) -> 
 
 
 def demo_enabled() -> bool:
-    """Master kill switch. Default on; set XCELSIOR_DEMO_ENABLED=0 to disable."""
+    """Master kill switch: on when a password is set, unless XCELSIOR_DEMO_ENABLED=0."""
+    if not DEMO_PASSWORD:
+        return False
     return os.environ.get("XCELSIOR_DEMO_ENABLED", "1").strip().lower() not in (
         "0",
         "false",

@@ -3,8 +3,8 @@
 // Two modes, because our e2e runs in two very different setups:
 //
 //   1. REAL backend (staging/prod/full local stack) → loginAsDemo(): fetches the
-//      IP-gated demo credentials from the server (falls back to the known
-//      defaults) and POSTs /api/auth/login so the httpOnly session cookie lands
+//      IP-gated demo credentials from the server (or DEMO_PASSWORD) and
+//      POSTs /api/auth/login so the httpOnly session cookie lands
 //      in the browser context. After that, page.goto() is authenticated.
 //
 //   2. FRONTEND-ONLY smoke (the default: standalone Next server with no API, where
@@ -16,7 +16,8 @@
 import type { BrowserContext, Page, Route } from "@playwright/test";
 
 export const DEMO_EMAIL = process.env.DEMO_EMAIL?.trim() || "demo@xcelsior.ca";
-export const DEMO_PASSWORD = process.env.DEMO_PASSWORD?.trim() || "<demo-password>";
+/** The demo password has no default (the repository is public); set DEMO_PASSWORD. */
+export const DEMO_PASSWORD = process.env.DEMO_PASSWORD?.trim() || "";
 
 /** Shape of /api/auth/me's user for the demo admin (used by the mock). */
 export const DEMO_USER = {

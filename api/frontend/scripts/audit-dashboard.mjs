@@ -29,7 +29,8 @@ const DASHBOARD_ROUTES = [
 // the auth gate — the demo login works from the owner's whitelisted networks.
 // Mirrors demo_account.py; override with AUDIT_EMAIL/AUDIT_PASSWORD or .env.audit.
 const DEMO_EMAIL = process.env.DEMO_EMAIL || "demo@xcelsior.ca";
-const DEMO_PASSWORD = process.env.DEMO_PASSWORD || "<demo-password>";
+// No default password: the repository is public. Set DEMO_PASSWORD or AUDIT_PASSWORD.
+const DEMO_PASSWORD = process.env.DEMO_PASSWORD || "";
 
 function loadEnvAudit() {
   const env = {

@@ -22,12 +22,15 @@ from fastapi.testclient import TestClient
 
 from api import app
 from db import UserStore
-from demo_account import DEMO_EMAIL, DEMO_PASSWORD
+import demo_account
+from demo_account import DEMO_EMAIL
 from oauth_service import OAuthGrantError, issue_user_tokens, rotate_refresh_token
 from routes._deps import _hash_password
 
 ALLOWED = "198.51.100.7"
 ELSEWHERE = "203.0.113.9"
+#: The demo password is configuration with no default; each run sets its own.
+DEMO_PASSWORD = secrets.token_urlsafe(18)
 
 
 @pytest.fixture()
@@ -35,6 +38,7 @@ def demo_user(monkeypatch):
     monkeypatch.setenv("XCELSIOR_DEMO_IP_WHITELIST", f"{ALLOWED}/32")
     monkeypatch.delenv("XCELSIOR_DEMO_IP_WHITELIST_EXTRA", raising=False)
     monkeypatch.setenv("XCELSIOR_DEMO_ENABLED", "1")
+    monkeypatch.setattr(demo_account, "DEMO_PASSWORD", DEMO_PASSWORD)
     salt = secrets.token_hex(16)
     password_hash, _ = _hash_password(DEMO_PASSWORD, salt)
     if not UserStore.get_user(DEMO_EMAIL):
@@ -149,3 +153,11 @@ def test_other_accounts_are_untouched_by_the_demo_whitelist(demo_user):
     assert demo_refused({"email": DEMO_EMAIL}, ELSEWHERE)
     assert not demo_refused({"email": DEMO_EMAIL}, ALLOWED)
     assert not demo_refused({"email": "someone@example.com"}, ELSEWHERE)
+
+
+def test_without_a_configured_password_the_demo_account_is_off(monkeypatch):
+    monkeypatch.setattr(demo_account, "DEMO_PASSWORD", "")
+    monkeypatch.setenv("XCELSIOR_DEMO_ENABLED", "1")
+    assert demo_account.demo_enabled() is False
+    response = _client("127.0.0.1").get("/api/auth/demo-credentials")
+    assert response.json() == {"available": False}

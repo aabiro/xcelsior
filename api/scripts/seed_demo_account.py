@@ -105,6 +105,10 @@ def seed() -> int:
     from routes._deps import _hash_password
     from db import UserStore
 
+    if not DEMO_PASSWORD:
+        print("[demo-seed] XCELSIOR_DEMO_PASSWORD is not set; the demo account has no default.")
+        return 2
+
     password_hash, salt = _hash_password(DEMO_PASSWORD)
     existing = UserStore.get_user(DEMO_EMAIL)
 
