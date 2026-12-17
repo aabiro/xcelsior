@@ -182,7 +182,7 @@ _MILESTONES: list[dict] = [
         "icon": "💎",
         "points": 75,
         "target": 1,
-        "unlocks": "Provider earnings + premium tier boost",
+        "unlocks": "Provider earnings",
         "cta": "/dashboard/earnings",
     },
 ]
