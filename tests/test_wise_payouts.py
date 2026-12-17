@@ -1630,3 +1630,27 @@ def test_the_sandbox_check_reads_the_ignored_env_test_and_never_the_sandbox_logi
     subprocess.run(["git", "-C", str(tmp_path), "add", "wise.env"], check=True)
     with pytest.raises(SystemExit, match="inside the repository"):
         check.load_env_file(tracked)
+
+
+def test_the_sandbox_check_says_how_to_get_a_profile_when_the_account_has_none(monkeypatch, capsys):
+    check = _sandbox_check()
+    monkeypatch.setenv("XCELSIOR_WISE_API_TOKEN", "sandbox-token")
+    profiles: list[dict] = []
+    seen: list[str] = []
+
+    def wise_sandbox(request: httpx.Request) -> httpx.Response:
+        seen.append(f"{request.method} {request.url}")
+        return httpx.Response(200, json=profiles)
+
+    # A new sandbox login has no profile: the check names the onboarding step.
+    assert check.list_profiles(httpx.MockTransport(wise_sandbox)) == 2
+    out = capsys.readouterr().out
+    assert "no profile yet" in out and "Complete your account" in out
+
+    # With one, it names the .env.test line to fill and the id to put there.
+    profiles.append({"id": 32067002, "type": "PERSONAL", "fullName": "Sandbox Person"})
+    assert check.list_profiles(httpx.MockTransport(wise_sandbox)) == 2
+    out = capsys.readouterr().out
+    assert "WISE_SANDBOX_PROFILE_ID in .env.test" in out and "32067002  PERSONAL" in out
+    assert seen == ["GET https://api.wise-sandbox.com/v2/profiles"] * 2
+    assert "sandbox-token" not in out

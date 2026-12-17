@@ -118,19 +118,28 @@ def load_env_file(path: Path) -> None:
             os.environ[key] = value
 
 
-def list_profiles() -> int:
+def list_profiles(transport: httpx.BaseTransport | None = None) -> int:
     token = os.environ.get("XCELSIOR_WISE_API_TOKEN", "").strip()
     with httpx.Client(
         base_url=wise._API_BASE["sandbox"],
         headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
         timeout=20,
+        transport=transport,
     ) as http:
         resp = http.get("/v2/profiles")
     if resp.status_code != 200:
         print(f"Wise answered {resp.status_code} to GET /v2/profiles; check the token")
         return 1
-    print("Set XCELSIOR_WISE_PROFILE_ID to one of this token's profiles:")
-    for profile in resp.json():
+    profiles = resp.json()
+    if not profiles:
+        # A new sandbox login has no profile until its onboarding is finished.
+        print(
+            "This sandbox account has no profile yet. Sign in at wise-sandbox.com, finish"
+            " Your account > Personal details > Complete your account, then run this again."
+        )
+        return 2
+    print("Set WISE_SANDBOX_PROFILE_ID in .env.test to one of this token's profiles:")
+    for profile in profiles:
         name = (profile.get("businessName") or profile.get("fullName") or "").strip()
         print(f"  {profile.get('id')}  {profile.get('type')}  {name}")
     return 2
