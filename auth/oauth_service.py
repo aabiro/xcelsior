@@ -2192,7 +2192,9 @@ def _launch_approval_id(owner_id: str, client_id: str) -> str:
     return f"{owner_id}|{client_id}"
 
 
-def remember_launch_approval(owner_id: str, client_id: str, plan_id: str, *, ttl: int) -> None:
+def remember_launch_approval(
+    owner_id: str, client_id: str, plan_id: str, *, ttl: int, protected: bool = False
+) -> bool:
     """Park the launch plan a chat app is about to ask its user to approve.
 
     ChatGPT has no way to show an approval link and wait. What it does do is
@@ -2202,12 +2204,22 @@ def remember_launch_approval(owner_id: str, client_id: str, plan_id: str, *, ttl
     approval comes back to the chat the way the sign-in did.
     """
     if not owner_id or not client_id or not plan_id:
-        return
-    _cache_set_json(
+        return False
+    lifetime = max(1, min(int(ttl), LAUNCH_APPROVAL_MAX_TTL_SEC))
+    # Retried tool calls must not send another sign-in challenge for this
+    # launch, even after a wrong passphrase or a closed window. The original
+    # plan stays available in the customer's dashboard.
+    if protected and not _cache_set_json(
+        "launch_prompted", plan_id, {"at": time.time()}, lifetime, nx=True
+    ):
+        return False
+    # Two concurrent tools cannot replace each other's pending plan.
+    return _cache_set_json(
         "launch_approval",
         _launch_approval_id(owner_id, client_id),
         {"plan_id": plan_id, "at": time.time()},
-        max(60, min(int(ttl), LAUNCH_APPROVAL_MAX_TTL_SEC)),
+        lifetime,
+        nx=True,
     )
 
 

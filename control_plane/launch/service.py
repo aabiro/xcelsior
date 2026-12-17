@@ -246,24 +246,76 @@ def _launch_proof(plan: dict[str, Any], generation: str) -> str:
     binding = (
         str(plan["tenant_id"]),
         str(plan["plan_id"]),
+        str(plan["action_type"]),
         str(plan["canonical_args_hash"]),
         str(plan["quote_id"]),
+        str(plan["pricing_version"]),
+        str(plan["currency"]),
+        _iso(plan["expires_at"]),
         str(plan["estimate_micros"]),
         generation,
     )
     return "launch-passphrase:" + hashlib.sha256("\0".join(binding).encode()).hexdigest()
 
 
-def require_launch_proof(conn, plan: dict[str, Any]) -> None:
+def _launch_revision(plan: dict[str, Any], generation: str) -> str:
+    """Opaque comparison value for the rendered page, never a credential."""
+    proof = _launch_proof(plan, generation)
+    return hashlib.sha256(f"review:{plan['version']}:{proof}".encode()).hexdigest()
+
+
+@dataclass(frozen=True, repr=False)
+class LaunchUnlock:
+    """Internal only. The browser supplies the revision, never the proof."""
+
+    revision: str
+    proof: str
+
+
+def unlock_for_execution(
+    conn, plan: dict[str, Any], principal: Principal, unlock: LaunchUnlock
+) -> dict[str, Any]:
+    """Verify what the customer saw under the same row lock as the spend.
+
+    No approved plan is left for a later agent call on a failed launch. The
+    caller consumes or claims it in this transaction, or rolls it back.
+    """
+    if plan["status"] not in ("quoted", "awaiting_approval"):
+        raise PlanConflict("plan_not_waiting", "This launch was already decided.")
+    if plans_repo.is_expired(plan):
+        raise PlanConflict("plan_expired", "The quote expired. Prepare a new plan.")
+    generation = launch_generation(conn, principal.tenant_id, lock=True)
+    if not generation or _launch_revision(plan, generation) != unlock.revision:
+        raise PlanConflict("launch_changed", "This launch changed. Review the current plan.")
+    return _approve_locked(conn, plan, principal, is_human=True, verified_launch=unlock.proof)
+
+
+def require_launch_proof(conn, plan: dict[str, Any], *, unlock: LaunchUnlock | None = None) -> None:
     """Run before the wallet hold or a batch claim, never on a completed replay."""
     generation = launch_generation(conn, str(plan["tenant_id"]), lock=True)
-    if generation and (
-        plan.get("approval_method") != "human"
+    protected = str(plan.get("approval_session_id") or "").startswith("launch-passphrase:")
+    # A stored approval (including one from a previous release) is never
+    # sufficient. Only the private request that verified this plan may spend.
+    if (protected or generation or unlock is not None) and (
+        not generation
+        or unlock is None
+        or unlock.proof != plan.get("approval_session_id")
+        or plan.get("approval_method") != "human"
         or plan.get("approval_session_id") != _launch_proof(plan, generation)
     ):
         raise PlanConflict(
             "launch_protection_changed",
             "Prepare a new launch plan and unlock it with the current passphrase.",
+        )
+
+
+def _single_rental(spec: dict[str, Any]) -> None:
+    # A replacement after host failure is a separately funded rental. The
+    # initial unlock may never authorize the scheduler to buy that second run.
+    if spec.get("restart_elsewhere_on_host_failure") is True:
+        raise PlanConflict(
+            "separate_launch_required",
+            "Turn off automatic relaunch. Each new rental needs its own unlock.",
         )
 
 
@@ -489,6 +541,8 @@ def quote(
         client_id=principal.client_id,
         tenant_id=principal.tenant_id,
     )
+    if protected:
+        _single_rental(priced.spec)
     decision = protected_decision(decision, protected)
     return {
         "ok": True,
@@ -554,6 +608,8 @@ def preview(
         protected = action_type in LAUNCH_ACTIONS and bool(
             launch_generation(conn, principal.tenant_id, lock=True)
         )
+        if protected:
+            _single_rental(spec)
         decision = protected_decision(decision, protected)
         plan = plans_repo.create_quoted_plan(
             conn,
@@ -639,7 +695,10 @@ def get_owned_plan(
             raise PlanNotFound()
         view = _plan_view(plan)
         if plan["action_type"] in LAUNCH_ACTIONS:
-            view["passphrase_required"] = bool(launch_generation(conn, principal.tenant_id))
+            generation = launch_generation(conn, principal.tenant_id)
+            view["passphrase_required"] = bool(generation)
+            if generation and plan["status"] in ("quoted", "awaiting_approval"):
+                view["launch_revision"] = _launch_revision(plan, generation)
         view.update(
             {
                 "action_type": plan.get("action_type"),
@@ -661,6 +720,13 @@ def get_owned_plan(
                 },
             }
         )
+        if plan.get("action_type") == "create_image_sweep" and plan["status"] == "succeeded":
+            # Completion means the sweep was processed. Report partial or
+            # zero starts without handing out individual members' job data.
+            sweep = (plan.get("idempotent_response") or {}).get("sweep") or {}
+            view["sweep_result"] = {
+                k: sweep[k] for k in ("launched_count", "requested_count") if k in sweep
+            }
         if plan["action_type"] in ("create_instance", "create_image_sweep"):
             # What the person is approving, stated the way the preview stated
             # it: the limit, the rate it was quoted at, and how long it lasts.
@@ -704,7 +770,6 @@ def approve(
     principal: Principal,
     is_human: bool = False,
     expected_version: int | None = None,
-    verified_launch: str | None = None,
 ) -> dict[str, Any]:
     """§14.2 approval. Server-bound; ``confirm:true`` never reaches here.
 
@@ -734,9 +799,7 @@ def approve(
             plans_repo.mark_expired(conn, plan_id)
             deferred_expired = True
         else:
-            updated = _approve_locked(
-                conn, plan, principal, is_human=is_human, verified_launch=verified_launch
-            )
+            updated = _approve_locked(conn, plan, principal, is_human=is_human)
 
     if deferred_expired:
         raise PlanConflict("plan_expired", "the quote has expired; re-preview")
@@ -937,7 +1000,9 @@ def _submit_from_spec(
     )
 
 
-def execute(plan_id: str, *, principal: Principal) -> dict[str, Any]:
+def execute(
+    plan_id: str, *, principal: Principal, unlock: LaunchUnlock | None = None
+) -> dict[str, Any]:
     """§14.3 execute. Exactly-once: repeated execute returns the original job.
 
     The plan is row-locked for the whole operation, so concurrent executes of
@@ -973,6 +1038,9 @@ def execute(plan_id: str, *, principal: Principal) -> dict[str, Any]:
                 "plan": _plan_view(plan),
                 "idempotent": True,
             }
+        if unlock is not None:
+            plan = unlock_for_execution(conn, plan, principal, unlock)
+            status = str(plan["status"])
         if status in ("quoted", "awaiting_approval"):
             raise PlanConflict("plan_not_approved", "plan must be approved before execute")
         if status == "revoked":
@@ -988,8 +1056,10 @@ def execute(plan_id: str, *, principal: Principal) -> dict[str, Any]:
             plans_repo.mark_expired(conn, plan_id)
             deferred_expired = True
         else:
-            require_launch_proof(conn, plan)
+            require_launch_proof(conn, plan, unlock=unlock)
             spec = dict(plan["canonical_args"])
+            if unlock is not None:
+                _single_rental(spec)
             # Integrity: the spec must still hash to what was quoted (§14.3).
             if _spec_hash(spec) != str(plan["canonical_args_hash"]):
                 raise PlanConflict("spec_hash_mismatch", "plan arguments failed integrity check")
@@ -1003,6 +1073,15 @@ def execute(plan_id: str, *, principal: Principal) -> dict[str, Any]:
                 # An immutable Price was superseded. Build a fresh preview
                 # after releasing this transaction; never silently substitute.
                 requote = None
+            if unlock is not None and (
+                requote is None
+                or requote.pricing_version != plan["pricing_version"]
+                or requote.currency != plan["currency"]
+            ):
+                # A protected approval covers exactly the displayed quote.
+                # Raising here rolls the approval back too. Never auto-prepare
+                # a replacement or open another prompt after an unlock.
+                raise PlanConflict("quote_changed", "The rate changed. Prepare a new plan.")
             if requote is None or quoting.price_moved_beyond_tolerance(
                 int(plan["estimate_micros"] or 0),
                 _comparable_requote_micros(plan, spec, requote),
@@ -1056,6 +1135,8 @@ def execute(plan_id: str, *, principal: Principal) -> dict[str, Any]:
                         else quoting.hourly_micros_from_version(plan.get("pricing_version"))
                     )
                     hold_expires_in = spend_cap.hold_seconds(hold_micros, int(hourly or 0))
+                if unlock is not None and plans_repo.is_expired(plan):
+                    raise PlanConflict("plan_expired", "The quote expired. Prepare a new plan.")
                 hold = get_billing_engine().create_wallet_hold(
                     tenant_id,
                     micros_to_cad(hold_micros),

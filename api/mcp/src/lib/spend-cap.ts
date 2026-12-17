@@ -127,6 +127,7 @@ export function describeExpiry(iso: unknown, now: number = Date.now()): Expiry |
 export function approvalRequired(plan: Record<string, unknown>): boolean {
   const state = String(plan.status ?? plan.approval_state ?? "");
   if (APPROVED_STATES.has(state)) return false;
+  if (plan.passphrase_required === true) return true;
   const mode = plan.approval_mode;
   return mode !== "standing_policy" && mode !== "none";
 }
@@ -146,7 +147,12 @@ export interface PlanApproval {
 export function planApproval(plan: Record<string, unknown>): PlanApproval {
   const planId = String(plan.plan_id ?? "");
   const needsApproval = approvalRequired(plan);
-  const approvalUrl = absoluteUrl(plan.approval_url);
+  // A protected prompt can only open this plan at the configured HTTPS site.
+  // Never copy a redirect, query string or foreign URL supplied by a tool.
+  const approvalUrl = plan.passphrase_required === true
+    ? /^https:\/\//i.test(siteUrl) && /^[a-zA-Z0-9_-]+$/.test(planId)
+      ? `${siteUrl}/dashboard/launch-plans/${encodeURIComponent(planId)}` : null
+    : absoluteUrl(plan.approval_url);
   const expiry = describeExpiry(plan.expires_at);
   const parsedExpiry = typeof plan.expires_at === "string" ? Date.parse(plan.expires_at) : NaN;
   const expiresAtMs = Number.isNaN(parsedExpiry) ? null : parsedExpiry;

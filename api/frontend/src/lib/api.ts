@@ -166,6 +166,8 @@ export interface LaunchPlanApprovalView {
     approval_mode: string;
     approval_method?: string | null;
     passphrase_required?: boolean;
+    launch_revision?: string;
+    sweep_result?: { launched_count?: number; requested_count?: number };
     estimate_micros: number;
     expires_at: string;
     version: number;
@@ -185,7 +187,7 @@ export interface LaunchPlanApprovalView {
 
 export function fetchLaunchPlan(planId: string, reviewInput = false): Promise<LaunchPlanApprovalView> {
   const review = reviewInput ? "?review_input=true" : "";
-  return apiFetch(`/api/v1/launch-plans/${encodeURIComponent(planId)}${review}`);
+  return apiFetch(`/api/v1/launch-plans/${encodeURIComponent(planId)}${review}`, { cache: "no-store" });
 }
 
 /**
@@ -280,15 +282,15 @@ export function fetchPipeline(planId: string): Promise<PipelineView> {
 export function approveLaunchPlan(
   planId: string,
   expectedVersion: number,
-  passphrase?: string,
+  unlock?: { passphrase: string; revision: string },
 ): Promise<LaunchPlanApprovalView> {
   return apiFetch(`/api/v1/launch-plans/${encodeURIComponent(planId)}/approve`, {
     method: "POST",
     headers: { "Idempotency-Key": crypto.randomUUID() },
     body: JSON.stringify({
       expected_version: expectedVersion,
-      confirmation: "approve",
-      ...(passphrase ? { launch_passphrase: passphrase } : {}),
+      confirmation: unlock ? "unlock_and_start" : "approve",
+      ...(unlock ? { launch_passphrase: unlock.passphrase, launch_revision: unlock.revision } : {}),
     }),
   });
 }

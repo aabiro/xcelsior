@@ -108,13 +108,16 @@ export default function LaunchPlanApprovalPage() {
   // person who approved here sees the agent pick it up without reloading.
   const liveStatus = data?.plan.status;
   useEffect(() => {
-    if (!planId || !liveStatus) return;
+    if (!planId || !liveStatus || approving || declining) return;
     if (!["quoted", "awaiting_approval", "approved", "executing"].includes(liveStatus)) return;
+    let active = true;
     const timer = setInterval(() => {
-      fetchLaunchPlan(planId, true).then(setData).catch(() => undefined);
+      fetchLaunchPlan(planId, true).then((view) => {
+        if (active) setData((old) => old && old.plan.version > view.plan.version ? old : view);
+      }).catch(() => undefined);
     }, LIVE_REFRESH_MS);
-    return () => clearInterval(timer);
-  }, [planId, liveStatus]);
+    return () => { active = false; clearInterval(timer); };
+  }, [planId, liveStatus, approving, declining]);
 
   // Poll stage state while a pipeline is actually running.
   //
@@ -153,7 +156,7 @@ export default function LaunchPlanApprovalPage() {
   const approve = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const form = event.currentTarget;
-    if (!data) return;
+    if (!data || data.plan.plan_id !== planId || approving || declining) return;
     setApproving(true);
     setError("");
     try {
@@ -162,16 +165,19 @@ export default function LaunchPlanApprovalPage() {
       // it crashed the dashboard after a successful approval.
       if (data.plan.passphrase_required) {
         const phrase = String(new FormData(form).get("passphrase") || "");
-        if (!phrase || data.plan.plan_id !== planId) return;
+        const revision = data.plan.launch_revision;
         form.reset();
-        await approveLaunchPlan(planId, data.plan.version, phrase);
+        if (!phrase || !revision) return;
+        await approveLaunchPlan(planId, data.plan.version, { passphrase: phrase, revision });
       } else {
         await approveLaunchPlan(planId, data.plan.version);
       }
       await refresh();
     } catch (cause) {
       await refresh();
-      if (data.plan.passphrase_required && cause instanceof ApiError && [403, 429].includes(cause.status)) {
+      const code = cause instanceof ApiError ? (cause.body as { code?: string } | null)?.code : null;
+      if (data.plan.passphrase_required && cause instanceof ApiError &&
+          (code === "launch_passphrase_invalid" || code === "launch_passphrase_limited")) {
         setError(t(cause.status === 429 ? "dash.launch_protection.limited" : "dash.launch_protection.invalid"));
       } else {
         setError(cause instanceof Error ? cause.message : "Approval failed.");
@@ -268,6 +274,10 @@ export default function LaunchPlanApprovalPage() {
   const approvable = awaitingApproval && canReview;
   const approved = (plan.status === "approved" && !expired) || plan.status === "executing" || plan.status === "succeeded";
   const started = plan.status === "succeeded";
+  const submitted = plan.passphrase_required && (started || plan.status === "executing") &&
+    (plan.action_type === "create_instance" || plan.action_type === "create_image_sweep");
+  const sweep = plan.sweep_result;
+  const cannotUnlock = plan.passphrase_required && (isPipeline || !plan.launch_revision);
   // Whether the agent read this plan in the last half minute (the API says so
   // on the person's read). Unknown from an older API: the plain line then.
   const agentListening = (data as LaunchPlanApprovalView & { agent_listening?: boolean }).agent_listening;
@@ -276,8 +286,8 @@ export default function LaunchPlanApprovalPage() {
     ? t("dash.launch_plan.status_declined")
     : expired
       ? t("dash.launch_plan.status_expired")
-      : started
-        ? t("dash.launch_plan.status_started")
+      : submitted || started
+        ? t(submitted ? "dash.launch_protection.submitted" : "dash.launch_plan.status_started")
         : approved
           ? t("dash.launch_plan.status_approved")
           : awaitingApproval
@@ -342,10 +352,12 @@ export default function LaunchPlanApprovalPage() {
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
           <div className="min-w-0 w-full">
             <div className="mb-2 flex items-center gap-2 text-sm text-accent-cyan">
-              <ShieldCheck className="h-4 w-4" /> {t("dash.launch_plan.agent_asks")}
+              <ShieldCheck className="h-4 w-4" /> {t(plan.passphrase_required ? "dash.launch_protection.heading" : "dash.launch_plan.agent_asks")}
             </div>
             <h1 className="text-2xl font-semibold sm:text-3xl">
-              {isEviction
+              {plan.passphrase_required && isInstanceLaunch
+                ? [hardware, duration].filter(Boolean).join(" · ")
+                : isEviction
                 ? "Review destructive host eviction"
                 : isPipeline
                   ? "Review pipeline"
@@ -367,7 +379,9 @@ export default function LaunchPlanApprovalPage() {
               </p>
             )}
             <p className="mt-2 text-sm text-text-secondary">
-              {t("dash.launch_plan.intro")}
+              {plan.passphrase_required
+                ? (approvable && !cannotUnlock ? t("dash.launch_protection.review") : null)
+                : t("dash.launch_plan.intro")}
               {isEviction ? " Eviction removes running workloads and requires the dedicated hosts:evict scope." : ""}
             </p>
           </div>
@@ -580,7 +594,7 @@ export default function LaunchPlanApprovalPage() {
         )}
 
         {error && (
-          <p className="mt-4 rounded-lg border border-red-500/30 bg-red-500/5 p-3 text-sm text-red-300">
+          <p role="alert" className="mt-4 rounded-lg border border-red-500/30 bg-red-500/5 p-3 text-sm text-red-300">
             {error}
           </p>
         )}
@@ -592,8 +606,11 @@ export default function LaunchPlanApprovalPage() {
         )}
 
         {approvable && (
-          <form key={plan.plan_id} onSubmit={approve} className="ph-no-capture mt-3 space-y-4" data-ph-no-capture>
-            {plan.passphrase_required && (
+          <form key={plan.launch_revision ?? plan.plan_id} onSubmit={approve} className="ph-no-capture mt-3 space-y-4" data-ph-no-capture>
+            {cannotUnlock && (
+              <p role="status">{t("dash.launch_protection.cannot_start")}</p>
+            )}
+            {plan.passphrase_required && !cannotUnlock && (
               <div className="rounded-xl border border-white/10 bg-white/[0.03] p-4">
                 <label htmlFor="launch-passphrase" className="block text-sm font-semibold">
                   {t("dash.launch_protection.title")}
@@ -607,14 +624,14 @@ export default function LaunchPlanApprovalPage() {
               </div>
             )}
             <div className="flex flex-col gap-3 sm:flex-row">
-              <Button
+              {!cannotUnlock && <Button
                 type="submit"
                 disabled={approving || declining}
                 className="h-12 flex-1 gap-2 text-base font-semibold"
               >
                 {approving ? <Loader2 className="h-5 w-5 animate-spin" /> : <CheckCircle2 className="h-5 w-5" />}
                 {t(plan.passphrase_required ? "dash.launch_protection.unlock" : "dash.launch_plan.approve")}
-              </Button>
+              </Button>}
               <Button
                 variant="outline"
                 type="button"
@@ -636,9 +653,11 @@ export default function LaunchPlanApprovalPage() {
             className="mt-8 rounded-2xl border border-emerald-500/40 bg-emerald-500/10 p-6 text-center sm:p-8"
           >
             <CheckCircle2 className="mx-auto h-14 w-14 text-emerald-400" aria-hidden />
-            <p className="mt-3 text-3xl font-semibold text-emerald-300">{t("dash.launch_plan.approved_title")}</p>
+            <p className="mt-3 text-3xl font-semibold text-emerald-300">{t(submitted ? "dash.launch_protection.submitted" : "dash.launch_plan.approved_title")}</p>
             <p className="mt-2 text-lg" data-testid="plan-approved-next">
-              {t(
+              {sweep?.launched_count != null && sweep.requested_count != null
+                ? t("dash.launch_protection.members", { launched: sweep.launched_count, total: sweep.requested_count })
+                : submitted ? t("dash.launch_protection.progress") : t(
                 agentListening === true
                   ? "dash.launch_plan.approved_body_listening"
                   : agentListening === false
@@ -648,7 +667,7 @@ export default function LaunchPlanApprovalPage() {
             </p>
             {started && plan.job_id && plan.action_type === "create_instance" ? (
               <InstanceStartupSteps jobId={plan.job_id} />
-            ) : (
+            ) : submitted ? null : (
             <p className="mt-4 inline-flex items-center gap-2 text-sm text-text-secondary">
               {started ? (
                 <>

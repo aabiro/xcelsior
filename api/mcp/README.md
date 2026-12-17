@@ -51,16 +51,24 @@ In **Settings → AI Agents → Launch passphrase**, a billing administrator can
 protect that workspace's agent launches. Choose a passphrase once and keep
 it safe. Changing it or turning protection off requires the current one.
 
-For each protected launch, including a sweep or pipeline, check the plan and
-its spending limit on Xcelsior. Enter the saved passphrase and select
-**Unlock and start**. This authorizes only that plan. A spending allowance
-cannot skip this step. No passphrase goes into a chat message or tool call.
+When an agent prepares an instance, training job, budgeted launch or image
+sweep, review the hardware and spending limit on Xcelsior. Enter the saved
+passphrase and select **Unlock and start**. Xcelsior submits that exact plan
+immediately, even if you close the chat. The agent can follow the resulting
+job or sweep with `get_mcp_action_status`. You never need to type “I approved.”
 
-Clients with URL elicitation can open the plan during the call. ChatGPT can
-show it in the Xcelsior sign-in window. In a client with only form prompts,
-choose **Wait here** or **Pause** and open the notification on Xcelsior.
-Neither choice authorizes spending. Clients without prompts receive the plan
-link. Declining or closing a protected prompt leaves the plan unexecuted.
+- If your client offers a private Xcelsior window, use it. ChatGPT can show
+  the plan in its sign-in window. Never send the passphrase to the agent.
+- If the client offers **Wait here** or **Pause**, open the notification on
+  Xcelsior. The choice controls only whether the agent waits. Clients without
+  prompts can show the plan link.
+- **Decline** on Xcelsior cancels that plan. Closing the prompt leaves it
+  pending until it expires. Opening a page or checking status cannot spend.
+
+A standing allowance cannot skip protection. A changed rate, replaced image,
+expired quote or new rental needs a new plan. Automatic replacement rentals
+are unavailable with protection enabled. Pipeline stages cannot run yet, so
+a protected pipeline preview does not request a passphrase.
 
 [Xcelsior MCP overview](https://xcelsior.ca/mcp)
 

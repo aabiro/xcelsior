@@ -6,7 +6,9 @@ import { scopeDenial } from "../auth/denial.js";
 import { TOOL_SCOPES, userHasScope, describeScopeRequirement } from "../auth/scopes.js";
 import { structuredResult } from "../lib/format.js";
 import { notOnThisAccount, readPreviewTarget } from "../lib/preview-target.js";
-import { formatApiError } from "../client/errors.js";
+import { apiProblem, formatApiError } from "../client/errors.js";
+import { answerRefusedStart, signInSchemes } from "../lib/approval-step-up.js";
+import { PLAN_APP_TOOL_META } from "../lib/plan-app.js";
 import { describeSweepPreview, limitInputs, requireLimit } from "../lib/launch-preview.js";
 import { presentPreview, type ToolExtra } from "../lib/approval-prompt.js";
 
@@ -45,6 +47,7 @@ export function registerSweepTools(
   server.registerTool(
     "create_image_sweep",
     {
+      _meta: { ...PLAN_APP_TOOL_META, ...signInSchemes("create_image_sweep") },
       inputSchema: z.object({
         image_id: z.string().min(1).max(64).describe("A ready image_id from list_user_images"),
         count: z.number().int().min(1).max(64).describe("How many instances to launch"),
@@ -113,7 +116,7 @@ export function registerSweepTools(
           );
           return presentPreview(
             describeSweepPreview(plan, { imageId: payload.image_id, count: payload.count }),
-            { server, extra, client },
+            { server, extra, client, user },
           );
         }
         const data = await client.post<Record<string, unknown>>(
@@ -122,7 +125,12 @@ export function registerSweepTools(
         );
         return structuredResult(data, `Sweep launched from approved plan ${plan_id}.`);
       } catch (error) {
-        return structuredResult({ ok: false, error: formatApiError(error) }, "create_image_sweep failed.");
+        const problem = apiProblem(error);
+        if (confirm && plan_id && problem.code === "approval_required") {
+          const prompt = await answerRefusedStart(client, user, plan_id, problem, "create_image_sweep");
+          if (prompt) return prompt;
+        }
+        return structuredResult({ ...problem, ok: false, error: formatApiError(error) }, "create_image_sweep failed.");
       }
     },
   );

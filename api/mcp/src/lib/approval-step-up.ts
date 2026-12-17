@@ -24,6 +24,7 @@ import { buildWwwAuthenticate } from "../auth/challenge.js";
 import { TOOL_SCOPES } from "../auth/scopes.js";
 import type { XcelsiorApiClient } from "../client/api.js";
 import { loadConfig } from "../config.js";
+import { apiProblem } from "../client/errors.js";
 import { structuredResult } from "./format.js";
 import type { ToolResult } from "./launch-preview.js";
 
@@ -78,7 +79,7 @@ export async function answerRefusedStart(
       "preparing a new plan.";
     return structuredResult({ ...problem, plan_id: planId, message }, message);
   }
-  if (code !== "plan_not_approved") return null;
+  if (code !== "plan_not_approved" && !(tool === "create_image_sweep" && code === "approval_required")) return null;
 
   let asked: Record<string, unknown>;
   try {
@@ -86,7 +87,12 @@ export async function answerRefusedStart(
       `/api/v1/launch-plans/${encodeURIComponent(planId)}/approval-challenge`,
       {},
     );
-  } catch {
+  } catch (error) {
+    if (apiProblem(error).code === "launch_prompt_pending") {
+      const message = `Check get_mcp_action_status for plan ${planId}. Use the existing Xcelsior notification. ` +
+        "Do not reopen sign-in, prepare a new plan, or ask for a passphrase in chat.";
+      return structuredResult({ ok: false, code: "launch_prompt_pending", plan_id: planId, message }, message);
+    }
     return null;
   }
   const summary = typeof asked.summary === "string" && asked.summary ? asked.summary : `plan ${planId}`;
@@ -97,8 +103,10 @@ export async function answerRefusedStart(
     error: "insufficient_scope",
     errorDescription: `Approve on Xcelsior: start ${summary}`,
   });
-  const message =
-    `Plan ${planId} needs the user's approval, and ChatGPT is asking them in an Xcelsior ` +
+  const message = asked.passphrase_required === true
+    ? `Unlock ${summary} in the private Xcelsior window. After it closes, read get_mcp_action_status for plan ${planId}. ` +
+      "Xcelsior submits the launch on unlock. Do not request another approval, open a second window or ask for a passphrase in chat."
+    : `Plan ${planId} needs the user's approval, and ChatGPT is asking them in an Xcelsior ` +
     `window: start ${summary}. Once that window has closed, call ${tool} with confirm:true and ` +
     `plan_id ${planId} again. It starts the instance if they approved and says so if they ` +
     "declined. Don't send the approval link or ask the user what they chose.";

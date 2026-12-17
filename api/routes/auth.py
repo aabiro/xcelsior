@@ -1255,14 +1255,21 @@ def _launch_approval_page(
     <input id="launch-secret" type="password" name="launch_passphrase" autocomplete="off"
            required maxlength="{MAX_LAUNCH_PASSPHRASE}" aria-describedby="launch-secret-note"
            data-ph-no-capture>
-    <p id="launch-secret-note">Use the passphrase you set in Settings. It unlocks only this plan. Never send it in chat.</p>"""
+    <p id="launch-secret-note">Enter your saved passphrase only here. Never send it in chat.</p>"""
+    heading = "Unlock this launch" if secret_field else "Start this GPU"
+    title = "Protected launch" if secret_field else "Approve a launch"
+    guidance = (
+        f"Unlocking submits this plan immediately, even if you close {client_name}."
+        if secret_field
+        else f"Nothing runs and nothing is charged unless you approve. You go back to {client_name} either way, and it carries on from what you choose."
+    )
     return _oauth_page(
-        title="Approve a launch",
+        title=title,
         wide=True,
-        content=f"""<div class="eyebrow">Approve a launch</div>
-  <h1>Start this GPU<br>for {client_name}?</h1>
+        content=f"""<div class="eyebrow">{title}</div>
+  <h1>{heading}<br>for {client_name}{"" if secret_field else "?"}</h1>
   <p class="intro" data-testid="launch-summary"><strong>{esc(launch_plan.get("summary"))}</strong>.{stops}</p>
-  <p class="intro">Nothing runs and nothing is charged unless you approve. You go back to {client_name} either way, and it carries on from what you choose.{until_line}</p>
+  <p class="intro">{guidance}{until_line}</p>
   <div class="account">
     <span class="account-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="12" cy="8" r="3.5"/><path d="M5 20v-2a7 7 0 0 1 14 0v2"/></svg></span>
     <span><span class="account-label">Signed in as</span><span class="account-email">{esc(user.get('email'))}</span></span>
@@ -1300,13 +1307,25 @@ def _redirect_with(redirect_uri: str, state: str, **params: str):
 
 
 _LAUNCH_OUTCOMES = {
+    "submitted": ("Launch submitted", "Xcelsior received your launch. Returning you to {name}…"),
     "approved": ("Approved", "Returning you to {name}, which starts it now…"),
     "declined": ("Not started", "Nothing was started or charged. Returning you to {name}…"),
     "locked": (
         "Launch still locked",
         "Nothing started. Open the original plan on Xcelsior to try again. Never send the passphrase to {name}.",
     ),
-    "failed": ("Couldn't record that", "Returning you to {name}, which will say what happened…"),
+    "unfunded": (
+        "Insufficient funds",
+        "Nothing started. Check your wallet and reopen this plan on Xcelsior.",
+    ),
+    "changed": (
+        "Review a new plan",
+        "The launch details changed. Nothing started. Returning you to {name}…",
+    ),
+    "failed": (
+        "Check launch status",
+        "Check this plan in Xcelsior before trying again. Returning you to {name}…",
+    ),
 }
 
 
@@ -1643,6 +1662,9 @@ def oauth_authorize(request: Request):
             "scopes": scopes,
             "resource": resource,
             "launch_plan_id": str(launch_plan["plan_id"]) if launch_plan else "",
+            # Only the server's single-use consent record chooses the plan.
+            "launch_revision": launch_plan.get("launch_revision") if launch_plan else None,
+            "launch_version": launch_plan.get("version") if launch_plan else None,
         }
     )
     return HTMLResponse(
@@ -1805,24 +1827,35 @@ async def oauth_authorize_decision(request: Request):
     if launch_approved is not None:
         from routes.action_plans import decide_launch_plan_in_person
 
-        decided = decide_launch_plan_in_person(
+        # Verification and submission are synchronous. Keep the sign-in
+        # event loop responsive while the server completes this launch.
+        decided = await asyncio.to_thread(
+            decide_launch_plan_in_person,
             request,
             launch_plan_id,
             str(client["client_id"]),
             approved=launch_approved,
+            launch_revision=str(staged.get("launch_revision") or ""),
+            launch_version=staged.get("launch_version"),
             launch_passphrase=str(body.pop("launch_passphrase", "")) if launch_approved else "",
         )
         launch_outcome = (
             ("approved" if launch_approved else "declined") if decided["ok"] else "failed"
         )
+        if decided.get("status") in ("executing", "succeeded"):
+            launch_outcome = "submitted"
         if str(decided.get("code") or "").startswith("launch_passphrase_"):
             launch_outcome = "locked"
+        elif decided.get("code") == "insufficient_funds":
+            launch_outcome = "unfunded"
+        elif decided.get("code") in ("quote_changed", "image_changed", "launch_changed"):
+            launch_outcome = "changed"
         append_user_audit_event(
             "user.launch_plan.decided_in_sign_in",
             "action_plan",
             launch_plan_id,
             user,
-            data={"approved": launch_approved, "outcome": decided},
+            data={"approved": launch_approved and decided["ok"], "outcome": decided},
         )
     return _issue_code_and_redirect(
         request=request,

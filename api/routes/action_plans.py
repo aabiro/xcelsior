@@ -30,6 +30,8 @@ from control_plane.launch.service import (
     MAX_LAUNCH_PASSPHRASE,
     MIN_LAUNCH_PASSPHRASE,
     LaunchPlanError,
+    LaunchUnlock,
+    PlanConflict,
     Principal,
     approve,
     execute,
@@ -372,6 +374,10 @@ def api_get_launch_plan(
     user, principal = _resolve_principal(request)
     human = _is_human(user)
     result = get_owned_plan(plan_id, principal=principal, review_human_input=review_input and human)
+    if result["plan"].get("passphrase_required"):
+        response.headers["Cache-Control"] = "private, no-store"
+        if not human:
+            result["plan"].pop("launch_revision", None)
     if "inference_request" in result["plan"]:
         _require_scope(user, "inference:write")
         _require_team_instance_write(user)
@@ -448,17 +454,64 @@ def api_update_launch_protection(request: Request, body: LaunchProtectionIn, res
     return _protection_view(enabled)
 
 
-def _verify_plan_secret(user: dict, principal: Principal, plan: dict, secret: str) -> str | None:
+def _approve_or_start(
+    user: dict,
+    principal: Principal,
+    plan: dict,
+    *,
+    expected_version: int | None,
+    unlock_requested: bool,
+    revision: str,
+    secret: str,
+) -> dict:
+    """Only an explicit, private unlock can continue straight to spending."""
     from routes._deps import _person_is_present
 
-    if not plan.get("passphrase_required") or plan["status"] not in _WAITING:
-        return None
+    plan_id = str(plan["plan_id"])
+    if not unlock_requested:
+        if plan.get("passphrase_required") and plan["status"] in _WAITING:
+            raise PlanConflict("unlock_required", "Open this plan on Xcelsior to unlock and start.")
+        return approve(
+            plan_id,
+            principal=principal,
+            is_human=_is_human(user),
+            expected_version=expected_version,
+        )
+
     if not _person_is_present(user):
         raise HTTPException(403, "Open this plan in a signed-in Xcelsior session.")
+    _require_scope(user, "instances:write")
     _require_team_instance_write(user)
+    if plan["action_type"] not in ("create_instance", "create_image_sweep"):
+        raise PlanConflict("unsupported_launch", "This kind of plan cannot be started here.")
+    if plan["status"] in ("succeeded", "executing"):
+        return {"ok": True, "idempotent": True}
+    if (
+        not plan.get("passphrase_required")
+        or plan["status"] not in _WAITING
+        or expected_version != plan["version"]
+        or not revision
+        or revision != plan.get("launch_revision")
+    ):
+        raise PlanConflict("launch_changed", "This launch changed. Review the current plan.")
+    if _seconds_left(plan) <= 0:
+        raise PlanConflict("plan_expired", "This quote expired. Prepare a new plan.")
     if not secret or len(secret) > MAX_LAUNCH_PASSPHRASE:
         raise HTTPException(403, "Enter the launch passphrase on Xcelsior.")
-    return verify_launch_passphrase(principal.tenant_id, str(plan["plan_id"]), secret)
+    from abuse_policy import account_suspended
+
+    if account_suspended(user):
+        raise HTTPException(403, "Account is suspended by security policy")
+    unlock = LaunchUnlock(revision, verify_launch_passphrase(principal.tenant_id, plan_id, secret))
+    if plan["action_type"] == "create_image_sweep":
+        from routes.instances import _execute_image_sweep_plan
+
+        result = _execute_image_sweep_plan(plan_id, user, unlock=unlock)
+    else:
+        result = execute(plan_id, principal=principal, unlock=unlock)
+    # Preserve the response contract. The submitted job or sweep is available
+    # through the same plan read, even when the chat has disconnected.
+    return {"ok": True, "idempotent": bool(result.get("idempotent"))}
 
 
 class LaunchPlanApproveIn(BaseModel):
@@ -466,6 +519,7 @@ class LaunchPlanApproveIn(BaseModel):
     launch_passphrase: SkipJsonSchema[SecretStr | None] = Field(
         default=None, repr=False, exclude=True
     )
+    launch_revision: SkipJsonSchema[str | None] = Field(default=None, exclude=True, max_length=64)
     # `confirm` is intent only and never constitutes approval (§14.2); it is
     # accepted for client symmetry and deliberately ignored here.
     confirm: bool = False
@@ -478,6 +532,11 @@ def api_approve_launch_plan(
     plan_id: str, request: Request, body: LaunchPlanApproveIn | None = None
 ):
     """§14.2 approval. A protected launch requires the saved passphrase even within a standing limit."""
+    if body and body.confirmation == "unlock_and_start":
+        # Require an actual session, including when anonymous reads are enabled.
+        from routes._deps import _require_person_present
+
+        _require_person_present(request)
     user, principal = _resolve_principal(request)
     plan_view = get_owned_plan(plan_id, principal=principal)["plan"]
     required_scopes = list(plan_view.get("required_scopes") or ["instances:write"])
@@ -485,17 +544,14 @@ def api_approve_launch_plan(
     if plan_view.get("action_type") == "run_serverless_job":
         _require_team_instance_write(user)
     # LaunchPlanError propagates to the app-level RFC 9457 handler (B2.8).
-    result = approve(
-        plan_id,
-        principal=principal,
-        is_human=_is_human(user),
+    result = _approve_or_start(
+        user,
+        principal,
+        plan_view,
         expected_version=body.expected_version if body else None,
-        verified_launch=_verify_plan_secret(
-            user,
-            principal,
-            plan_view,
-            body.launch_passphrase.get_secret_value() if body and body.launch_passphrase else "",
-        ),
+        unlock_requested=bool(body and body.confirmation == "unlock_and_start"),
+        revision=(body.launch_revision or "") if body else "",
+        secret=body.launch_passphrase.get_secret_value() if body and body.launch_passphrase else "",
     )
     # Same plan shape as the GET. The approval screen renders this response,
     # and the short shape had no canonical_spec, so approval ended on the
@@ -532,7 +588,7 @@ def _seconds_left(plan: dict) -> float:
 
 
 def _cad(micros: int) -> str:
-    text = f"{micros / 1_000_000:.5f}".rstrip("0")
+    text = f"{micros / 1_000_000:.6f}".rstrip("0")
     whole, _, cents = text.partition(".")
     return f"CA${whole}.{cents.ljust(2, '0')}"
 
@@ -544,13 +600,22 @@ def launch_plan_summary(plan: dict) -> str:
     cap = plan.get("spend_cap") or {}
     parts = [what]
     if cap.get("max_spend_micros"):
-        limit = f"at most {_cad(int(cap['max_spend_micros']))}"
+        total = cap.get("total_max_spend_micros") or cap["max_spend_micros"]
+        limit = f"at most {_cad(int(total))}"
+        if cap.get("members", 1) > 1:
+            limit += f" total ({_cad(int(cap['max_spend_micros']))} per instance)"
+        hourly = cap.get("hourly_burn_micros")
+        if hourly:
+            per = " per instance" if cap.get("members", 1) > 1 else ""
+            limit += f" at {_cad(int(hourly))}/hr{per}"
         minutes = cap.get("runway_minutes")
         if isinstance(minutes, (int, float)) and minutes > 0:
             limit += (
                 f", about {round(minutes)} min" if minutes < 90 else f", about {minutes / 60:.1f} h"
             )
         parts.append(limit)
+    elif plan.get("estimate_micros"):
+        parts.append(f"{_cad(int(plan['estimate_micros']))} for the first hour, no spending limit")
     return ", ".join(parts)
 
 
@@ -576,7 +641,7 @@ def api_launch_plan_approval_challenge(plan_id: str, request: Request):
             detail="only an app that signed in with OAuth has a sign-in window to ask in",
         )
     plan = get_owned_plan(plan_id, principal=principal)["plan"]
-    if plan.get("action_type") != "create_instance":
+    if plan.get("action_type") not in ("create_instance", "create_image_sweep"):
         return problem_response(
             status=409,
             code="wrong_action_type",
@@ -594,12 +659,24 @@ def api_launch_plan_approval_challenge(plan_id: str, request: Request):
         )
     from oauth_service import remember_launch_approval
 
-    remember_launch_approval(principal.principal_id, client_id, plan_id, ttl=int(left))
+    if not remember_launch_approval(
+        principal.principal_id,
+        client_id,
+        plan_id,
+        ttl=int(left),
+        protected=bool(plan.get("passphrase_required")),
+    ):
+        return problem_response(
+            status=409,
+            code="launch_prompt_pending",
+            detail="Use the original plan in Xcelsior. Do not open another sign-in window.",
+        )
     return {
         "ok": True,
         "plan_id": plan_id,
         "expires_at": plan.get("expires_at"),
         "summary": launch_plan_summary(plan),
+        "passphrase_required": bool(plan.get("passphrase_required")),
     }
 
 
@@ -632,27 +709,40 @@ def launch_plan_awaiting_person(request: Request, client_id: str) -> dict | None
 
 
 def decide_launch_plan_in_person(
-    request: Request, plan_id: str, client_id: str, *, approved: bool, launch_passphrase: str = ""
+    request: Request,
+    plan_id: str,
+    client_id: str,
+    *,
+    approved: bool,
+    launch_passphrase: str = "",
+    launch_revision: str = "",
+    launch_version: int | None = None,
 ) -> dict:
     """Approve or decline a plan for the person at this request. Never raises.
 
     The sign-in still completes either way, so the chat app gets its
     connection back and its retried tool call says what the person chose.
     """
-    from oauth_service import forget_launch_approval
+    from oauth_service import forget_launch_approval, pending_launch_approval
 
     try:
         user, principal = _resolve_principal(request)
+        if pending_launch_approval(principal.principal_id, client_id) != plan_id:
+            raise PlanConflict("launch_changed", "Open the original plan in Xcelsior.")
         forget_launch_approval(principal.principal_id, client_id)
         plan = get_owned_plan(plan_id, principal=principal)["plan"]
         _require_scope(user, *list(plan.get("required_scopes") or ["instances:write"]))
         if approved:
-            result = approve(
-                plan_id,
-                principal=principal,
-                is_human=_is_human(user),
-                verified_launch=_verify_plan_secret(user, principal, plan, launch_passphrase),
+            _approve_or_start(
+                user,
+                principal,
+                plan,
+                expected_version=launch_version,
+                unlock_requested=bool(launch_revision),
+                revision=launch_revision,
+                secret=launch_passphrase,
             )
+            result = get_owned_plan(plan_id, principal=principal)
         else:
             result = revoke(
                 plan_id, principal=principal, reason="declined in the chat app's sign-in window"
@@ -662,6 +752,9 @@ def decide_launch_plan_in_person(
         return {"ok": False, "code": exc.code, "detail": exc.detail}
     except HTTPException as exc:
         return {"ok": False, "code": "forbidden", "detail": str(exc.detail)}
+    except Exception:  # preserve sign-in without logging request data or retrying a launch
+        log.error("Could not determine launch outcome for plan %s", plan_id)
+        return {"ok": False, "code": "launch_outcome_unknown"}
 
 
 class LaunchPlanExecuteIn(BaseModel):
@@ -809,7 +902,10 @@ def api_create_pipeline(body: PipelineIn, request: Request):
 
     from control_plane.launch.approval_notice import ask_owner
 
-    ask_owner({**plan, "passphrase_required": protected})
+    # Protected pipelines cannot execute stage bodies yet. Do not send a
+    # customer an unlock request for something that cannot start.
+    if not protected:
+        ask_owner(plan)
     plan_id = str(plan["plan_id"])
     return {
         "ok": True,

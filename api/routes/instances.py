@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from pydantic.json_schema import SkipJsonSchema
 from routes._gpu_contract import WholeGPURequest
 from control_plane.launch.spend_cap import MAX_RUNTIME_MINUTES, MAX_SPEND_MICROS
+from control_plane.launch.service import LaunchUnlock
 
 from routes._deps import (
     AUTH_REQUIRED,
@@ -4548,7 +4549,7 @@ def api_create_image_sweep(body: _SweepIn, request: Request):
 
     try:
         with control_plane_transaction() as conn:
-            assert_sweepable(
+            image_digest = assert_sweepable(
                 conn, tenant_id=str(customer_id), image_id=body.image_id, count=body.count
             )
     except SweepRefused as exc:
@@ -4562,12 +4563,15 @@ def api_create_image_sweep(body: _SweepIn, request: Request):
     # or without one the one-hour hold the fund gate takes. Times the members.
     # A plan that under-quotes a bulk spend is an approval for a number nobody
     # agreed to.
-    from rate_quote import RateUnavailable
+    from rate_quote import RateUnavailable, quote_rate
 
     try:
+        price_id = quote_rate(
+            body.gpu_model, num_gpus=body.num_gpus, min_vram_gb=body.vram_needed_gb or None
+        )["stripe_price_id"]
         per_member_cad = float(
             get_billing_engine().estimate_launch_hold_cad(
-                gpu_model=body.gpu_model, num_gpus=body.num_gpus
+                gpu_model=body.gpu_model, num_gpus=body.num_gpus, price_id=price_id
             )
         )
     except RateUnavailable as exc:
@@ -4580,9 +4584,10 @@ def api_create_image_sweep(body: _SweepIn, request: Request):
     estimate_micros = per_member_micros * body.count
 
     canonical = body.model_dump(mode="json")
-    # The limit is bound as money, per member, and only when there is one: the
-    # minutes became micros above, so the approval covers the amount, and an
-    # uncapped sweep hashes exactly as it did before limits existed.
+    # Every member uses the same immutable image and price.
+    canonical["image_digest"] = image_digest
+    canonical["price_id"] = price_id
+    # The per-member limit is bound as money. Minutes became micros above.
     canonical.pop("max_runtime_minutes", None)
     canonical.pop("max_spend_micros", None)
     if member_cap:
@@ -4672,6 +4677,14 @@ def api_execute_image_sweep_plan(plan_id: str, request: Request):
     did not" is the answer an operator needs, and aborting would strand the
     three that started.
     """
+    user = _require_auth(request)
+    _require_scope(user, "instances:write")
+    _require_team_instance_write(user)
+    return _execute_image_sweep_plan(plan_id, user)
+
+
+def _execute_image_sweep_plan(plan_id: str, user: dict, *, unlock: LaunchUnlock | None = None):
+    """The unlock is internal. No execute request can supply a proof."""
     from control_plane.db import control_plane_transaction
     import hashlib
 
@@ -4682,11 +4695,12 @@ def api_execute_image_sweep_plan(plan_id: str, request: Request):
         open_sweep,
     )
     from control_plane.launch import action_plans as plans_repo
-    from control_plane.launch.service import PlanConflict, PlanNotFound, require_launch_proof
-
-    user = _require_auth(request)
-    _require_scope(user, "instances:write")
-    _require_team_instance_write(user)
+    from control_plane.launch.service import (
+        PlanConflict,
+        PlanNotFound,
+        require_launch_proof,
+        unlock_for_execution,
+    )
     from abuse_policy import account_suspended
 
     if account_suspended(user):
@@ -4710,9 +4724,11 @@ def api_execute_image_sweep_plan(plan_id: str, request: Request):
             return {**dict(plan["idempotent_response"]), "idempotent": True}
         if plan["status"] == "executing":
             raise PlanConflict("already_executing", "this sweep plan is already running")
+        if unlock is not None:
+            plan = unlock_for_execution(conn, plan, principal, unlock)
         if plan["status"] != "approved":
             raise PlanConflict("approval_required", "approve the sweep plan before execution")
-        require_launch_proof(conn, plan)
+        require_launch_proof(conn, plan, unlock=unlock)
         canonical = dict(plan["canonical_args"])
         digest = hashlib.sha256(
             json.dumps(canonical, sort_keys=True, separators=(",", ":"), default=str).encode()
@@ -4722,6 +4738,29 @@ def api_execute_image_sweep_plan(plan_id: str, request: Request):
             # approved 3-member sweep could be edited to 64 between approval
             # and execution, and the approval would still read as given.
             raise PlanConflict("argument_hash_mismatch", "the approved sweep plan was altered")
+        image_digest = canonical.pop("image_digest", None)
+        price_id = canonical.get("price_id")
+        body = _SweepIn.model_validate(canonical)
+        protected = unlock is not None
+        if protected:
+            from control_plane.launch.quoting import quote_launch
+            from rate_quote import RateUnavailable
+
+            if not image_digest or not price_id:
+                raise PlanConflict("launch_changed", "Prepare a new plan for this image and price.")
+            try:
+                rate = quote_launch(canonical)
+            except RateUnavailable as exc:
+                raise PlanConflict(
+                    "quote_changed", "Prepare a new sweep at the current rate."
+                ) from exc
+            if (
+                f"sweep-v1:{rate.hourly_burn_micros}" != plan["pricing_version"]
+                or rate.currency != plan["currency"]
+                or (body.max_spend_micros or rate.hourly_burn_micros) * body.count
+                != plan["estimate_micros"]
+            ):
+                raise PlanConflict("quote_changed", "Prepare a new sweep at the current rate.")
         # Claim before this transaction commits. The lock above ends with the
         # transaction, so a check that leaves the plan `approved` lets a second
         # execute start the same sweep. Expiry is part of the claim: a plan
@@ -4730,12 +4769,25 @@ def api_execute_image_sweep_plan(plan_id: str, request: Request):
             plans_repo.mark_expired(conn, plan_id)
             expired = True
         else:
-            expired = False
+            # Pin the image and reserve the member IDs in the claim transaction.
+            # A refusal rolls back the unlock and claim together.
+            try:
+                opened = open_sweep(
+                    conn,
+                    tenant_id=str(customer_id),
+                    owner_id=str(customer_id),
+                    image_id=body.image_id,
+                    count=body.count,
+                )
+            except SweepRefused as exc:
+                status = 404 if exc.code == "image_not_found" else 422
+                raise HTTPException(status, f"{exc.code}: {exc.detail}") from exc
+            if image_digest and opened.image_digest != image_digest:
+                raise PlanConflict("image_changed", "The image changed. Prepare a new sweep.")
 
     if expired:
         raise PlanConflict("plan_expired", "the sweep plan has expired")
 
-    body = _SweepIn.model_validate(canonical)
     # The approved per-member limit, already money (the create route converted
     # any minutes before hashing). None for a sweep a person quoted without one.
     member_cap = body.max_spend_micros
@@ -4749,9 +4801,12 @@ def api_execute_image_sweep_plan(plan_id: str, request: Request):
             gpu_model=body.gpu_model,
             num_gpus=body.num_gpus,
             idempotency_key=f"sweep:{plan_id}:{index}",
+            price_id=price_id,
             # Each member holds its own limit, so the sweep holds count × limit.
             hold_micros=member_cap,
         )
+        if protected and not hold_id:
+            raise HTTPException(402, detail="A protected launch requires a wallet hold.")
         try:
             job = submit_job(
                 f"{body.name}-{index}",
@@ -4759,6 +4814,7 @@ def api_execute_image_sweep_plan(plan_id: str, request: Request):
                 0,
                 num_gpus=body.num_gpus,
                 gpu_model=body.gpu_model,
+                price_id=price_id,
                 # The digest, never the tag. This is the whole reason the sweep
                 # pins one: `image_ref` is mutable and could move between the
                 # first member and the last.
@@ -4788,31 +4844,6 @@ def api_execute_image_sweep_plan(plan_id: str, request: Request):
                 log.warning("sweep: could not link hold %s", hold_id[:8])
         return {"job_id": job["job_id"], "host_id": job.get("host_id") or ""}
 
-    try:
-        # Committed before any member is submitted: the scheduler reads the
-        # member rows to land a sweep on Pod 4 owners' GPUs first.
-        with control_plane_transaction() as conn:
-            opened = open_sweep(
-                conn,
-                tenant_id=str(customer_id),
-                owner_id=str(customer_id),
-                image_id=body.image_id,
-                count=body.count,
-            )
-    except SweepRefused as exc:
-        # Nothing launched. Put the claim back so a corrected request can run;
-        # leaving it executing would make the refusal permanent.
-        with control_plane_transaction() as conn:
-            conn.execute(
-                """
-                UPDATE action_plans
-                   SET status = 'approved', consumed_at = NULL, version = version + 1
-                 WHERE plan_id = %s AND status = 'executing'
-                """,
-                (plan_id,),
-            )
-        status = 404 if exc.code == "image_not_found" else 422
-        raise HTTPException(status, f"{exc.code}: {exc.detail}") from exc
     with control_plane_transaction() as conn:
         sweep = launch_sweep(conn, opened, _launch_one)
 

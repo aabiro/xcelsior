@@ -226,37 +226,98 @@ def test_a_protected_workspace_needs_the_current_passphrase_even_inside_a_spendi
                 approve(pid, principal=principal, is_human=human)
             assert denied.value.code == "launch_passphrase_required"
         proof = check(tenant, pid, secret)
-        with pytest.raises(service.LaunchPlanError):
-            approve(pid, principal=principal, is_human=False, verified_launch=proof)
-        approved = approve(pid, principal=principal, is_human=True, verified_launch=proof)
-        assert approved["plan"]["status"] == "approved"
-        assert "approval_session_id" not in approved["plan"]
+        revision = view["launch_revision"]
+        assert proof != revision and proof not in str(view)
+        unlock = service.LaunchUnlock(revision, proof)
+        # A protected request reaches the existing launch price check in
+        # this call. The catalog row above is not a current versioned quote,
+        # so the exact-rate check must refuse it before funding. A failure
+        # leaves no approval an agent could spend later.
+        with pytest.raises(PlanConflict) as repriced:
+            service.execute(pid, principal=principal, unlock=unlock)
+        assert repriced.value.code == "quote_changed"
+        with pytest.raises(PlanConflict) as pending:
+            service.execute(pid, principal=principal)
+        assert pending.value.code == "plan_not_approved"
         with control_plane_transaction() as conn:
-            stored = action_plans.get_plan_for_update(conn, pid)
-            assert stored and stored["job_id"] is None
-            service.require_launch_proof(conn, stored)
+            waiting = action_plans.get_plan_for_update(conn, pid)
+            assert waiting and waiting["status"] == view["status"]
+            assert waiting["approval_session_id"] is None and waiting["job_id"] is None
+            assert waiting["wallet_hold_id"] is None and waiting["version"] == view["version"]
+        # Verification by itself creates no approval a later call could use.
+        with pytest.raises(service.LaunchPlanError) as parked:
+            approve(pid, principal=principal, is_human=True)
+        assert parked.value.code == "launch_passphrase_required"
         assert stored_credential() == initial
 
         # Same passphrase, fresh verification. Proof from the first launch cannot unlock the next.
         second = prepare()
-        with pytest.raises(service.LaunchPlanError) as reused:
-            approve(second, principal=principal, is_human=True, verified_launch=proof)
-        assert reused.value.code == "launch_passphrase_required"
         second_proof = check(tenant, second, secret)
         assert second_proof != proof
-        result = approve(second, principal=principal, is_human=True, verified_launch=second_proof)
-        assert result["plan"]["status"] == "approved"
+        with pytest.raises(PlanConflict) as switched:
+            service.execute(second, principal=principal, unlock=unlock)
+        assert switched.value.code == "launch_changed"
+        second_view = service.get_owned_plan(second, principal=principal)["plan"]
+        with pytest.raises(service.LaunchPlanError) as crossed:
+            service.execute(
+                second,
+                principal=principal,
+                unlock=service.LaunchUnlock(second_view["launch_revision"], proof),
+            )
+        assert crossed.value.code == "launch_passphrase_required"
+        # Use a real row lock and an isolated rollback to test the successful
+        # transition and its one-use property without a funded job.
+        with control_plane_transaction() as conn:
+            with conn.transaction(force_rollback=True):
+                locked = action_plans.get_plan_for_update(conn, second)
+                assert locked
+                second_unlock = service.LaunchUnlock(second_view["launch_revision"], second_proof)
+                authorized = service.unlock_for_execution(conn, locked, principal, second_unlock)
+                service.require_launch_proof(conn, authorized, unlock=second_unlock)
+                with pytest.raises(PlanConflict) as replay:
+                    service.require_launch_proof(conn, authorized)
+                assert replay.value.code == "launch_protection_changed"
+                with pytest.raises(PlanConflict):
+                    service.require_launch_proof(conn, authorized, unlock=unlock)
+                assert authorized["status"] == "approved"
+                with pytest.raises(PlanConflict) as duplicate:
+                    service.unlock_for_execution(conn, authorized, principal, second_unlock)
+                assert duplicate.value.code == "plan_not_waiting"
+        second_after = service.get_owned_plan(second, principal=principal)["plan"]
+        assert second_after["status"] == second_view["status"]
+        assert "approval_session_id" not in second_after
         assert stored_credential() == initial
 
+        third = prepare()
+        old_page = service.get_owned_plan(third, principal=principal)["plan"]
         assert change(tenant, secret, replacement=rotated)
         active = rotated
+        current_proof = check(tenant, third, rotated)
+        with pytest.raises(PlanConflict) as stale:
+            service.execute(
+                third,
+                principal=principal,
+                unlock=service.LaunchUnlock(old_page["launch_revision"], current_proof),
+            )
+        assert stale.value.code == "launch_changed"
+        revoke(third, principal=principal)
+        with pytest.raises(PlanConflict) as cancelled:
+            service.execute(
+                third,
+                principal=principal,
+                unlock=service.LaunchUnlock(old_page["launch_revision"], current_proof),
+            )
+        assert cancelled.value.code == "plan_not_waiting"
         assert stored_credential() != initial
         with control_plane_transaction() as conn, pytest.raises(PlanConflict) as refused:
-            service.require_launch_proof(conn, stored)
+            service.require_launch_proof(conn, authorized, unlock=second_unlock)
         assert refused.value.code == "launch_protection_changed"
     finally:
         change(tenant, active, replacement=None)
     assert stored_credential() is None
+    with control_plane_transaction() as conn, pytest.raises(PlanConflict) as disabled:
+        service.require_launch_proof(conn, authorized, unlock=second_unlock)
+    assert disabled.value.code == "launch_protection_changed"
 
 
 def test_within_policy_auto_approves(scratch):

@@ -14,9 +14,18 @@
  */
 import type { XcelsiorApiClient } from "../client/api.js";
 import { apiProblem } from "../client/errors.js";
-import { WAIT_IN_TURN_MINUTES, type ToolExtra } from "./approval-prompt.js";
+import type { ToolExtra } from "./approval-prompt.js";
 import { structuredResult } from "./format.js";
 import type { ToolResult } from "./launch-preview.js";
+
+/**
+ * How long, in all, an agent keeps waiting in one turn before it hands the link over.
+ *
+ * Five minutes was too short: signing in on a phone, in the wrong account
+ * first, took the owner five minutes and eight seconds (2026-12-09). The
+ * approval hooks (api/frontend/public/mcp/approval-hook.*) state the same.
+ */
+export const WAIT_IN_TURN_MINUTES = 10;
 
 /** The longest one call waits. Under the 60-second tool timeout some clients default to. */
 export const MAX_WAIT_SECONDS = 50;
@@ -46,23 +55,33 @@ export interface PlanWaitOptions {
 function defaultSleep(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
     if (signal?.aborted) return resolve();
-    const timer = setTimeout(resolve, ms);
-    signal?.addEventListener("abort", () => {
+    const finish = () => {
       clearTimeout(timer);
+      signal?.removeEventListener("abort", finish);
       resolve();
-    }, { once: true });
+    };
+    const timer = setTimeout(finish, ms);
+    signal?.addEventListener("abort", finish, { once: true });
   });
 }
 
-function readPlan(data: Record<string, unknown>): Record<string, unknown> {
+export function readPlan(data: Record<string, unknown>): Record<string, unknown> {
   const plan = data.plan;
   return plan && typeof plan === "object" ? (plan as Record<string, unknown>) : data;
 }
 
+/** Keep browser-only data out of the tool result. The secret filter remains strict. */
+export function agentPlan(plan: Record<string, unknown>): Record<string, unknown> {
+  const { launch_revision: _revision, passphrase_required, ...view } = plan;
+  return typeof passphrase_required === "boolean" ? { ...view, unlock_required: passphrase_required } : view;
+}
+
 /** The status a reader should act on: a waiting plan past its expiry has expired. */
-function effectiveStatus(plan: Record<string, unknown>): string {
+export function effectiveStatus(plan: Record<string, unknown>): string {
   const status = String(plan.status ?? "");
-  if (plan.lapsed === true && (WAITING.has(status) || status === "approved")) return "expired";
+  const expired = plan.lapsed === true ||
+    ((plan.passphrase_required === true || plan.unlock_required === true) && Date.parse(String(plan.expires_at)) <= Date.now());
+  if (expired && (WAITING.has(status) || status === "approved")) return "expired";
   return status;
 }
 
@@ -74,6 +93,9 @@ export function planStatusSentence(plan: Record<string, unknown>, waitedSeconds:
   const link = typeof plan.approval_url === "string" ? plan.approval_url : null;
   switch (status) {
     case "approved":
+      if (plan.passphrase_required === true) {
+        return `Plan ${id} needs a fresh private unlock on Xcelsior. Do not execute it or ask in chat.`;
+      }
       return (
         `Plan ${id} is approved: the user approved it on the page. Execute it now: call ${tool} ` +
         `with confirm:true and plan_id ${id}, then tell the user in one line that it is starting.`
@@ -105,6 +127,16 @@ export function planStatusSentence(plan: Record<string, unknown>, waitedSeconds:
     case "executing":
       return `Plan ${id} is being executed now. Check again in a few seconds for its result.`;
     case "succeeded":
+      if (plan.action_type === "create_image_sweep") {
+        const sweep = plan.sweep_result as Record<string, unknown> | undefined;
+        const count = typeof sweep?.launched_count === "number" && typeof sweep.requested_count === "number"
+          ? ` ${sweep.launched_count} of ${sweep.requested_count} instances submitted.` : "";
+        return `Plan ${id} has already been executed.${count} Check get_image_sweep with sweep_id ${String(plan.job_id)}. Never submit it again.`;
+      }
+      if (plan.passphrase_required === true && plan.job_id) {
+        return `Plan ${id} has already been executed. Job ${String(plan.job_id)} was submitted. ` +
+          "Continue with watch_instance. Do not execute it again or ask for another approval.";
+      }
       return (
         `Plan ${id} has already been executed` +
         `${plan.job_id ? `; it started job ${String(plan.job_id)}` : ""}. Don't execute it again.`
@@ -159,12 +191,16 @@ export async function waitForPlan(
     reads += 1;
     const plan = readPlan(data);
     const elapsed = now() - started;
+    if (plan.passphrase_required === true && plan.plan_id !== planId) {
+      return structuredResult({ ok: false, code: "wrong_plan" }, "Unable to verify this plan. Stop here.");
+    }
     const waiting = WAITING.has(effectiveStatus(plan));
     const stop = !waiting || elapsed + pollMs > budgetMs || extra?.signal?.aborted;
     if (stop) {
       const waited = Math.round(elapsed / 1000);
       const message = planStatusSentence(plan, waited);
-      return structuredResult({ ...data, waited_seconds: waited, message }, message);
+      const view = data === plan ? agentPlan(plan) : { ...data, plan: agentPlan(plan) };
+      return structuredResult({ ...view, waited_seconds: waited, message }, message);
     }
     if (progressToken !== undefined && extra?.sendNotification) {
       await extra.sendNotification({
@@ -172,7 +208,7 @@ export async function waitForPlan(
         params: {
           progressToken,
           progress: reads,
-          message: "Waiting for the user to approve the plan",
+          message: plan.passphrase_required === true ? "Waiting for a private unlock on Xcelsior" : "Waiting for the user to approve the plan",
         },
       }).catch(() => undefined);
     }

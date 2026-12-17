@@ -47,8 +47,6 @@ let mode = "none";
 let nextId = 1;
 const pending = new Map();
 let plan = null;
-let watching = false;
-let sawWaiting = false;
 
 function post(message) { window.parent.postMessage(message, "*"); }
 function request(method, params, timeoutMs) {
@@ -160,7 +158,8 @@ function clock(iso) {
 }
 
 const STATES = {
-  paused: ["off", "Paused", "Nothing started. Resume this plan on Xcelsior when you are ready."],
+  paused: ["off", "Paused", "Your assistant stopped waiting. Check the plan in Xcelsior."],
+  submitted: ["ok", "Submitted", "Xcelsior received this launch. Check its progress here or in your dashboard."],
   waiting: ["wait", "Waiting for you", "Approve or decline on the page. This card tells your assistant the moment you do."],
   approved: ["ok", "Approved", "Approved. Your assistant is starting it now."],
   executing: ["ok", "Starting", "Your assistant is starting it."],
@@ -189,9 +188,11 @@ function showPlan(data) {
   const spec = data.canonical_spec || {};
   const count = Number(spec.num_gpus) || 1;
   const gpu = spec.gpu_model || "GPU";
-  $("title").textContent = count + " × " + gpu;
   const limit = data.spending_limit || {};
-  const facts = [limit.amount ? "At most " + limit.amount : "", minutesPhrase(limit.approx_minutes), limit.hourly_rate || ""];
+  $("title").textContent = data.action_type === "create_image_sweep"
+    ? String(data.members) + " instances from one image" : count + " × " + gpu;
+  const amount = limit.total_amount || limit.amount;
+  const facts = [amount ? "At most " + amount : "", minutesPhrase(limit.approx_minutes), limit.hourly_rate || ""];
   $("facts").textContent = facts.filter(Boolean).join(" · ");
   const until = clock(data.expires_at);
   $("note").textContent = (limit.amount ? "It stops itself at that limit. " : "") + (until ? "The approval works until " + until + "." : "");
@@ -199,9 +200,13 @@ function showPlan(data) {
   // The host can hand over the same result twice; the watch already running
   // keeps going rather than restarting.
   if (plan && plan.id === String(data.plan_id)) return;
-  const locked = data.passphrase_required === true;
+  const locked = data.unlock_required === true;
   plan = { id: String(data.plan_id), url: String(data.approval_url), expiresAt: Date.parse(data.expires_at) || null, locked };
   if (data.launch_paused === true) { setState("paused"); return; }
+  if (locked && ["revoked", "expired", "failed"].includes(data.status)) {
+    setState(data.status === "failed" ? "unreachable" : data.status);
+    return;
+  }
   if (data.approval_required === false) {
     setState("approved", locked ? "Launch unlocked." : "No approval needed: your assistant is starting it.");
     return;
@@ -213,7 +218,8 @@ function showPlan(data) {
     return;
   }
   $("open").textContent = locked ? "Unlock on Xcelsior" : "Open the approval page";
-  setState("waiting", locked ? "Use your saved launch passphrase only on Xcelsior. Your assistant will see the result." : undefined);
+  setState("waiting", locked ? "Unlock this launch on Xcelsior. It will start automatically, even if you close this chat." : undefined);
+  if (locked && data.approval_prompt && data.approval_prompt.action === "accept") $("open").hidden = true;
   watch();
 }
 
@@ -229,14 +235,20 @@ function render(raw) {
   const data = raw && raw.structuredContent ? raw.structuredContent : raw;
   if (!data || typeof data !== "object") return;
   const job = data.job_id || (data.job && data.job.job_id) || (data.terminal_watch && data.terminal_watch.job_id);
-  if (data.preview && data.plan_id && data.approval_url) showPlan(data);
-  else if (typeof job === "string" && job) showStarted(job);
+  if (data.unlock_required && ["succeeded", "executing"].includes(data.status)) {
+    plan = null;
+    $("card").hidden = false;
+    $("title").textContent = data.action_type === "create_image_sweep" ? "Image sweep" : "GPU launch";
+    $("facts").textContent = data.resulting_resource_id || "";
+    $("note").textContent = "";
+    setState("submitted");
+  } else if (data.preview && data.plan_id && data.approval_url) showPlan(data);
+  else if (typeof job === "string" && job) { plan = null; showStarted(job); }
 }
 
 async function watch() {
-  if (watching || !plan) return;
-  watching = true;
   const current = plan;
+  let sawWaiting = false;
   const giveUpAt = Math.min(current.expiresAt ? current.expiresAt + 5000 : Infinity, MOUNTED_AT + 30 * 60000);
   let failures = 0;
   while (plan === current) {
@@ -245,18 +257,34 @@ async function watch() {
     try {
       result = await callTool("get_mcp_action_status", { plan_id: current.id, wait_seconds: 25 });
     } catch (error) {
+      if (plan !== current) break;
       failures += 1;
       if (failures >= 4) { setState("unreachable"); break; }
       await sleep(3000 * failures);
       continue;
     }
     const { status, record } = readStatus(result);
+    if (plan !== current) break;
+    if (record && record.plan_id && record.plan_id !== current.id) { setState("unreachable"); break; }
     if (WAITING.has(status)) { sawWaiting = true; failures = 0; await sleep(1000); continue; }
     if (status === "unknown") {
       failures += 1;
       if (failures >= 4) { setState("unreachable"); break; }
       await sleep(3000);
       continue;
+    }
+    if (current.locked && (status === "executing" || status === "succeeded")) {
+      setState("submitted");
+      if (!told(current.id) && (sawWaiting || decidedRecently(record))) {
+        markTold(current.id);
+        try { await tell("Xcelsior submitted plan " + current.id + ". Read its status and continue without submitting it again."); }
+        catch { /* Progress stays visible on the submitted plan. */ }
+      }
+      break;
+    }
+    if (current.locked && status === "approved") {
+      setState("stale", "Check this launch on Xcelsior. It still needs a private unlock.");
+      break;
     }
     setState(status in STATES ? status : "expired");
     if ((status === "approved" || status === "revoked") && !told(current.id) && (sawWaiting || decidedRecently(record))) {
@@ -268,7 +296,6 @@ async function watch() {
     }
     break;
   }
-  watching = false;
 }
 
 $("open").addEventListener("click", () => { if (plan) openLink(plan.url); });

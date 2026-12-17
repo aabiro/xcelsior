@@ -70,9 +70,25 @@ def _calls(name: str) -> set[str]:
 def test_both_routes_exist_and_parse():
     """Two empty bodies satisfy every 'does not call' assertion below."""
     assert len(_calls("api_create_image_sweep")) > 5, "the creating route parsed nearly empty"
-    assert (
-        len(_calls("api_execute_image_sweep_plan")) > 5
-    ), "the executing route parsed nearly empty"
+    public = _calls("api_execute_image_sweep_plan")
+    assert {
+        "_require_auth",
+        "_require_scope",
+        "_require_team_instance_write",
+        "_execute_image_sweep_plan",
+    } <= public
+    assert "unlock" not in _source("api_execute_image_sweep_plan")
+    assert len(_calls("_execute_image_sweep_plan")) > 5, "the shared executor parsed nearly empty"
+
+
+def test_approval_binds_the_snapshot_before_any_member_is_funded():
+    assert 'canonical["image_digest"] = image_digest' in _source("api_create_image_sweep")
+    assert 'canonical["price_id"] = price_id' in _source("api_create_image_sweep")
+    body = _source("_execute_image_sweep_plan")
+    assert body.index("unlock_for_execution(conn") < body.index("claim_approved_plan(conn")
+    assert body.index("opened.image_digest != image_digest") < body.index("_wallet_preflight(")
+    assert body.count("price_id=price_id") == 2  # the hold and the submit
+    assert body.index("if protected and not hold_id") < body.index("job = submit_job(")
 
 
 # ── The creating route must not be able to launch ─────────────────────
@@ -124,7 +140,7 @@ def test_the_estimate_is_per_member_times_the_count():
 
 
 def test_execution_refuses_a_plan_that_is_not_approved():
-    body = _source("api_execute_image_sweep_plan")
+    body = _source("_execute_image_sweep_plan")
     assert (
         'plan["status"] != "approved"' in body
     ), "the execute route no longer checks that the plan was approved"
@@ -133,7 +149,7 @@ def test_execution_refuses_a_plan_that_is_not_approved():
 
 def test_execution_refuses_a_plan_belonging_to_another_tenant():
     """Not-found rather than forbidden: no existence oracle for plan ids."""
-    body = _source("api_execute_image_sweep_plan")
+    body = _source("_execute_image_sweep_plan")
     assert (
         'str(plan["tenant_id"]) != principal.tenant_id' in body
     ), "the execute route no longer checks plan ownership"
@@ -145,7 +161,7 @@ def test_execution_refuses_a_plan_belonging_to_another_tenant():
 
 def test_execution_refuses_a_plan_whose_arguments_changed():
     """The check that makes the approved `count` mean anything."""
-    body = _source("api_execute_image_sweep_plan")
+    body = _source("_execute_image_sweep_plan")
     assert "argument_hash_mismatch" in body, (
         "an approved sweep plan could be edited between approval and execution "
         "— including its member count — and still execute"
@@ -154,7 +170,7 @@ def test_execution_refuses_a_plan_whose_arguments_changed():
 
 def test_execution_refuses_a_plan_for_a_different_action():
     """An approved plan is approval for *that* action, not for any spend."""
-    body = _source("api_execute_image_sweep_plan")
+    body = _source("_execute_image_sweep_plan")
     assert (
         'plan["action_type"] != "create_image_sweep"' in body
     ), "an approved plan for some other action could be spent on a sweep"
@@ -162,7 +178,7 @@ def test_execution_refuses_a_plan_for_a_different_action():
 
 def test_a_replayed_execution_returns_the_same_sweep():
     """One approval, one sweep. A retry must not launch a second set of members."""
-    body = _source("api_execute_image_sweep_plan")
+    body = _source("_execute_image_sweep_plan")
     assert body.count('"succeeded"') >= 2, (
         "the executed-plan short circuit is checked in fewer than two places; "
         "it is needed before launching *and* after, because two callers can "

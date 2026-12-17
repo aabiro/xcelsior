@@ -1,28 +1,8 @@
 /**
- * Putting an approval link in front of the user, in their chat client.
- *
- * A prepared plan waits for a person to approve it on the dashboard. Until now
- * the only way the link reached that person was the agent repeating it, and an
- * agent that summarized the result could drop it. A client that declared
- * URL-mode elicitation (Codex does) can show the link itself: the server sends
- * `elicitation/create` with `mode: "url"`, the client asks the user whether to
- * open it, and answers accept, decline or cancel.
- *
- * Two rules make this safe:
- *
- * - **"accept" is not an approval.** It means the user agreed to open the page.
- *   The approval happens on the page, or does not. So after an accept the plan
- *   is read once more and its real status is reported; nothing here ever
- *   treats the prompt's answer as consent.
- * - **It never holds a tool call open for long.** The request carries a
- *   bounded timeout (and never outlives the plan's expiry), and is cancelled
- *   with the tool call. Declined, cancelled, timed out, failed, or a client
- *   without the capability: the tool returns the same text result it always
- *   did, which carries the link.
- *
- * Hosted clients with URL or form mode keep their session for the reply.
- * Form-only clients can choose whether to wait for a protected launch.
- * Only the signed-in Xcelsior page can receive a passphrase or approve a plan.
+ * A client may open one private approval page or decide whether to wait.
+ * Only Xcelsior can verify the saved credential and submit a protected plan.
+ * Watch that plan for a bounded time and notify the requesting session.
+ * Decline, timeout and cancellation never trigger another prompt.
  */
 import { randomUUID } from "node:crypto";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -39,6 +19,8 @@ import type { AuthUser } from "../auth/bearer.js";
 import type { XcelsiorApiClient } from "../client/api.js";
 import { approvesInSignInWindow, startToBeAsked } from "./approval-step-up.js";
 import { structuredResult } from "./format.js";
+import { agentPlan, effectiveStatus, readPlan, waitForPlan, MAX_WAIT_SECONDS, WAIT_IN_TURN_MINUTES } from "./plan-wait.js";
+export { WAIT_IN_TURN_MINUTES } from "./plan-wait.js";
 import type { PreparedPreview, ToolResult } from "./launch-preview.js";
 import { isApprovedState, type PlanApproval } from "./spend-cap.js";
 
@@ -80,6 +62,8 @@ export interface ApprovalPromptOutcome {
   action: "accept" | "decline" | "cancel" | "timeout" | "error";
   /** After an accept: the plan's status as read again, or null when unreadable. */
   plan_status?: string | null;
+  /** Only a server-confirmed submission carries a resource ID. */
+  resource_id?: string;
   /** After an accept: whether that status is approved. Never inferred from the prompt. */
   approved?: boolean;
   /** How long the client took to answer, when it answered. */
@@ -91,6 +75,9 @@ export interface ApprovalPromptOutcome {
 /** The slice of the low-level server this needs. */
 interface ElicitingServer {
   getClientCapabilities?: () => { elicitation?: { url?: unknown; form?: unknown } } | undefined;
+  createElicitationCompletionNotifier?: (
+    id: string, options?: { relatedRequestId?: string | number },
+  ) => () => Promise<void>;
   elicitInput?: (
     params: ElicitRequestURLParams | ElicitRequestFormParams,
     options?: { timeout?: number; signal?: AbortSignal; relatedRequestId?: string | number },
@@ -163,10 +150,33 @@ export async function promptForApproval(
       : code === ErrorCode.RequestTimeout ? "timeout" : "error" };
   }
   const answeredIn = Math.max(0, Math.round(clock() - sentAt));
-  if (mode === "form") {
-    // Discard all form content. A selection cannot unlock or execute anything.
-    const wait = answer.action === "accept" && answer.content?.next === "Wait here";
-    return { mode, action: wait ? "accept" : "cancel", answered_in_ms: answeredIn, approved: false };
+  if (mode === "form" && (answer.action !== "accept" || answer.content?.next !== "Wait here")) {
+    return { mode, action: "cancel", answered_in_ms: answeredIn, approved: false };
+  }
+  if (protectedLaunch && answer.action === "accept") {
+    // Accepting a URL or choosing Wait only starts a bounded, read-only watch.
+    // No proof, credential, execute call or background timer lives in MCP.
+    const seconds = Math.min(MAX_WAIT_SECONDS, Math.max(0, (timeout - answeredIn) / 1000));
+    if (context.extra?.signal?.aborted) return { mode, action: "cancel" };
+    const result = await waitForPlan(context.client, approval.planId, seconds, context.extra);
+    const plan = readPlan(result.structuredContent);
+    const status = plan.plan_id === approval.planId ? effectiveStatus(plan) : null;
+    if (context.extra?.signal?.aborted) return { mode, action: "cancel" };
+    if (params.mode === "url" && status && ["succeeded", "executing", "revoked", "expired", "failed"].includes(status)) {
+      // The SDK sends this only on the connection that made the request.
+      // Losing that connection never retries or changes a launch.
+      try {
+        const notify = target.createElicitationCompletionNotifier?.(params.elicitationId, {
+          relatedRequestId: context.extra?.requestId,
+        });
+        await notify?.();
+      } catch { /* The plan remains the authoritative record. */ }
+    }
+    return {
+      mode, action: "accept", answered_in_ms: answeredIn, plan_status: status,
+      approved: isApprovedState(status),
+      ...(status === "succeeded" && typeof plan.job_id === "string" ? { resource_id: plan.job_id } : {}),
+    };
   }
   if (answer.action !== "accept") {
     const automatic = answeredIn < (context.automaticAnswerMs ?? AUTOMATIC_ANSWER_MS);
@@ -201,15 +211,6 @@ export async function promptForApproval(
  * whose prompt reached the user, or that the user declined.
  */
 export const OPEN_MARKER = "Approval page to open:";
-
-/**
- * How long, in all, an agent keeps waiting in one turn before it hands the link over.
- *
- * Five minutes was too short: signing in on a phone, in the wrong account
- * first, took the owner five minutes and eight seconds (2026-12-09). The
- * approval hooks (api/frontend/public/mcp/approval-hook.*) state the same.
- */
-export const WAIT_IN_TURN_MINUTES = 10;
 
 /** `user_message, which has the approval link` or the bare link. */
 function theLink(preview: PreparedPreview): string {
@@ -308,32 +309,39 @@ function protectedResult(
   prompt: string,
 ): ToolResult {
   const { planId, approvalUrl } = preview.approval;
-  const guard = "Never ask for a verbal confirmation or a passphrase in chat.";
-  const paused = outcome?.action === "decline" || outcome?.action === "cancel" ||
-    outcome?.action === "timeout" || ["revoked", "expired", "failed"].includes(outcome?.plan_status ?? "");
+  const status = outcome?.plan_status;
+  const submitted = status === "succeeded" || status === "executing";
+  const terminal = status === "expired" || status === "revoked" || status === "failed";
+  const paused = outcome?.action === "decline" || outcome?.action === "cancel" || outcome?.action === "timeout";
   const needsLink = !outcome || outcome.action === "error";
-  const userMessage = outcome?.approved ? "Launch unlocked." : paused
-    ? "Launch paused. Nothing started."
-    : needsLink && approvalUrl ? `${prompt}\n\n[Unlock on Xcelsior](${approvalUrl})` : prompt;
-  const step = outcome?.approved
-    ? outcome.plan_status === "approved"
-      ? `The plan is approved. ${executeStep(preview)} now.`
-      : "Execution already began. Read the plan status and do not submit it again."
-    : paused
-      ? "Stop here. Leave this plan unexecuted and do not prompt again."
-      : needsLink
-        ? endTurnWithLink({ ...preview, result: { ...preview.result, user_message: userMessage } },
-            "Show the owner the plan once, unless the approval hook already opened it.")
-        : `Wait with get_mcp_action_status for plan ${planId} (wait_seconds 50) for up to ${WAIT_IN_TURN_MINUTES} minutes. ` +
-          `Only if approved, ${executeStep(preview)}. Stop on decline or expiry. Do not reopen the prompt.`;
+  const guard = "Never request a passphrase or verbal approval in chat. Do not submit another launch or reopen a prompt.";
+  const watch = `Read get_mcp_action_status with plan_id ${planId} and wait_seconds ${MAX_WAIT_SECONDS}. ` +
+    `While it is waiting, keep checking for up to ${WAIT_IN_TURN_MINUTES} minutes. Xcelsior submits this plan on unlock.`;
+  let userMessage = prompt;
+  let step = watch;
+  if (submitted) {
+    userMessage = "Xcelsior received your launch.";
+    step = `Read get_mcp_action_status for plan ${planId} and continue with the returned resource. Do not execute it again.`;
+  } else if (terminal) {
+    userMessage = status === "revoked" ? "Launch declined." : status === "expired" ? "Launch expired." : "Launch failed.";
+    step = "Report this result and stop.";
+  } else if (paused) {
+    userMessage = "The agent stopped waiting. You can check this plan in Xcelsior.";
+    step = "Stop here. The prompt did not authorize a launch.";
+  } else if (needsLink) {
+    userMessage = approvalUrl ? `${prompt}\n\n[Unlock on Xcelsior](${approvalUrl})` : prompt;
+    step = "Show user_message once. The launch continues on Xcelsior even if the chat ends.";
+  }
   const next = `${guard} ${step}`;
   const message = `${userMessage}\n${next}`;
   return structuredResult({
-    ...preview.result,
-    approval_required: !outcome?.approved,
+    ...agentPlan(preview.result),
+    approval_required: !submitted && !terminal,
     ...(outcome ? { approval_prompt: outcome } : {}),
+    ...(status ? { status, approval_state: status } : {}),
+    ...(submitted ? { preview: false, resulting_resource_id: outcome?.resource_id } : {}),
     ...(paused ? { launch_paused: true } : {}),
-    ...(needsLink && approvalUrl ? { open_approval_url: approvalUrl } : {}),
+    next_action: submitted ? "check_status" : paused || terminal ? "stop" : "wait_for_unlock",
     user_message: userMessage, next_step: next, message,
   }, message);
 }
@@ -346,17 +354,23 @@ export async function presentPreview(
   preview: PreparedPreview,
   context: ApprovalContext,
 ): Promise<ToolResult> {
+  const protectedLaunch = preview.result.passphrase_required === true && preview.approval.needsApproval;
+  if (protectedLaunch && !preview.executeWith) {
+    const message = "This plan cannot start automatically. No unlock was requested. Do not ask for a passphrase or submit it.";
+    return structuredResult({ ok: false, code: "launch_unavailable", plan_id: preview.approval.planId, message }, message);
+  }
   // ChatGPT: no link to send and wait on. Starting the plan opens its sign-in
   // window, which asks the user and hands back (approval-step-up.ts).
   if (
     preview.approval.needsApproval &&
     preview.executeWith &&
-    approvesInSignInWindow(context.user)
+    approvesInSignInWindow(context.user) &&
+    !clientCanOpenUrls(context.server)
   ) {
-    const step = startToBeAsked(preview.approval.planId, executeStep(preview)) +
-      (preview.result.passphrase_required === true
-        ? " The owner unlocks this plan in the Xcelsior window. Never request a passphrase or another yes in chat."
-        : "");
+    const step = protectedLaunch
+      ? `To open one private Xcelsior window, ${executeStep(preview)} once. Xcelsior submits only this plan on unlock. ` +
+        `Then read get_mcp_action_status with plan_id ${preview.approval.planId}. Never request a passphrase or verbal approval in chat.`
+      : startToBeAsked(preview.approval.planId, executeStep(preview));
     const { user_message: _sent, ...rest } = preview.result;
     const message = [
       ...(preview.result.passphrase_required === true
@@ -364,11 +378,14 @@ export async function presentPreview(
         : String(preview.result.message).split("\n").filter((line) => !line.startsWith("Tell the user with user_message"))),
       step,
     ].join("\n");
-    return structuredResult({ ...rest, approval_in_sign_in: true, next_step: step, message }, message);
+    return structuredResult({
+      ...agentPlan(rest), approval_in_sign_in: true,
+      ...(protectedLaunch ? { next_action: "open_private_unlock" } : {}),
+      next_step: step, message,
+    }, message);
   }
-  const protectedLaunch = preview.result.passphrase_required === true && preview.approval.needsApproval;
   const prompt = protectedLaunch
-    ? `${preview.prompt} Use your saved launch passphrase only on Xcelsior. Never send it in chat.`
+    ? `${preview.prompt} Unlock just this launch with your saved passphrase on Xcelsior. It starts automatically. Never send the passphrase in chat.`
     : preview.prompt;
   const outcome = await promptForApproval(context, preview.approval, prompt, protectedLaunch);
   if (protectedLaunch) return protectedResult(preview, outcome, prompt);

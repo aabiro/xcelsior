@@ -353,7 +353,7 @@ export function describeLaunchPreview(
     },
     approval,
     prompt: launchPrompt(approval, cap, request, plan.passphrase_required === true),
-    ...(userMessage ? { executeWith: tool } : {}),
+    ...(userMessage || plan.passphrase_required === true ? { executeWith: tool } : {}),
   };
 }
 
@@ -412,7 +412,9 @@ export function describeSweepPreview(
 
   const message = lines.join("\n");
   const prompt =
-    `Approve image sweep plan ${id} in Xcelsior: ${count} instances.` +
+    (plan.passphrase_required === true
+      ? `Locked image sweep of ${count} instances${image}.`
+      : `Approve image sweep plan ${id} in Xcelsior: ${count} instances.`) +
     (cap.limitMicros !== null
       ? ` Spending limit: ${limitPhrase(cap)} per instance` +
         `${total !== null ? `, up to ${formatCad(total)} in all` : ""}. Each instance stops ` +
@@ -424,6 +426,7 @@ export function describeSweepPreview(
     result: {
       ...plan,
       preview: true,
+      action_type: "create_image_sweep",
       approval_required: approval.needsApproval,
       approval_url: approval.approvalUrl,
       spending_limit: perInstance === null
@@ -439,6 +442,7 @@ export function describeSweepPreview(
     },
     approval,
     prompt,
+    ...(plan.passphrase_required === true ? { executeWith: "create_image_sweep" } : {}),
   };
 }
 

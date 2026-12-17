@@ -130,7 +130,8 @@ _AUTH_CALLS = (
     # first-party session. No credential is 401; a machine credential is 403.
     "_require_person_present",
     "_protection_owner",
-    "_verify_plan_secret",
+    "_approve_or_start",
+    "_execute_image_sweep_plan",
     # Worker routes: a customer credential cannot act as a host, and a host
     # credential can write only a job it is running.
     "_reject_unbound_customer",
@@ -209,6 +210,16 @@ def _called_names(node) -> list[str]:
         if not isinstance(sub, ast.Call):
             continue
         target = sub.func
+        # Async sign-in sends synchronous authorization work off the event
+        # loop. The first argument is still the function enforcing the guard.
+        if (
+            isinstance(target, ast.Attribute)
+            and target.attr == "to_thread"
+            and isinstance(target.value, ast.Name)
+            and target.value.id == "asyncio"
+            and sub.args
+        ):
+            target = sub.args[0]
         name = getattr(target, "id", None) or getattr(target, "attr", None)
         if name and name not in seen:
             seen.add(name)
