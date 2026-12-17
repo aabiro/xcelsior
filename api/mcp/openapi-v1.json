@@ -4834,6 +4834,20 @@
         "type": "object",
         "title": "FindingWriteOff"
       },
+      "FloorIn": {
+        "properties": {
+          "price_floor_micros": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "Price Floor Micros"
+          }
+        },
+        "type": "object",
+        "required": [
+          "price_floor_micros"
+        ],
+        "title": "FloorIn"
+      },
       "GPUOfferCreate": {
         "properties": {
           "host_id": {
@@ -4893,6 +4907,41 @@
           "source_ref"
         ],
         "title": "GitHubResolveRequest"
+      },
+      "GpuTypeIn": {
+        "properties": {
+          "gpu_model": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Gpu Model"
+          },
+          "vram_gb": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "Vram Gb"
+          },
+          "form_factor": {
+            "type": "string",
+            "enum": [
+              "PCIe",
+              "SXM",
+              "OAM"
+            ],
+            "title": "Form Factor"
+          },
+          "high_frequency": {
+            "type": "boolean",
+            "title": "High Frequency",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "gpu_model",
+          "vram_gb",
+          "form_factor"
+        ],
+        "title": "GpuTypeIn"
       },
       "HTTPValidationError": {
         "properties": {
@@ -6674,6 +6723,57 @@
         ],
         "title": "OpsAlertTriage"
       },
+      "OverrideIn": {
+        "properties": {
+          "gpu_type_id": {
+            "type": "integer",
+            "title": "Gpu Type Id"
+          },
+          "tier": {
+            "type": "string",
+            "title": "Tier"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "pin",
+              "topup"
+            ],
+            "title": "Kind"
+          },
+          "amount_micros": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "Amount Micros"
+          },
+          "starts_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Starts At"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Expires At"
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "gpu_type_id",
+          "tier",
+          "kind",
+          "amount_micros",
+          "starts_at",
+          "expires_at",
+          "reason"
+        ],
+        "title": "OverrideIn"
+      },
       "PartnerFactsBody": {
         "properties": {
           "facts": {
@@ -7792,6 +7892,38 @@
         ],
         "title": "ReceiptSharePayload"
       },
+      "ReferenceIn": {
+        "properties": {
+          "provider": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Provider"
+          },
+          "price_micros": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "Price Micros"
+          },
+          "observed_on": {
+            "type": "string",
+            "format": "date",
+            "title": "Observed On"
+          },
+          "source_url": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Source Url"
+          }
+        },
+        "type": "object",
+        "required": [
+          "provider",
+          "price_micros",
+          "observed_on",
+          "source_url"
+        ],
+        "title": "ReferenceIn"
+      },
       "RefundRequest": {
         "properties": {
           "job_id": {
@@ -7935,6 +8067,25 @@
           "reply"
         ],
         "title": "ReplyBody"
+      },
+      "RepublishIn": {
+        "properties": {
+          "book_version": {
+            "type": "integer",
+            "title": "Book Version"
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "book_version",
+          "reason"
+        ],
+        "title": "RepublishIn"
       },
       "ResendVerificationRequest": {
         "properties": {

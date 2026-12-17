@@ -1,8 +1,8 @@
 # Untested endpoints — coverage-gap worklist
 
-_Regenerated 2026-12-16 by `scripts/regenerate_untested_endpoints.py`: a route/CLI command counts as covered when **either** its path (prefix before `{…}`) **or** its handler function name appears anywhere under `tests/`._ CLI commands require a `test_cmd_*` smoke test in `tests/test_cli*.py`._
+_Regenerated 2026-12-17 by `scripts/regenerate_untested_endpoints.py`: a route/CLI command counts as covered when **either** its path (prefix before `{…}`) **or** its handler function name appears anywhere under `tests/`._ CLI commands require a `test_cmd_*` smoke test in `tests/test_cli*.py`._
 
-**10 of 643 routes (1%)** and **0 of 45 CLI commands** (0%) have no test signal.
+**10 of 651 routes (1%)** and **0 of 45 CLI commands** (0%) have no test signal.
 
 Workflow per item: write a `TestClient` (or CLI) test → if it works, tick the box; if it 500s/throws, fix-or-delete then tick. Caveat: a few may be exercised transitively; confirm with the test.
 
@@ -530,6 +530,16 @@ Workflow per item: write a `TestClient` (or CLI) test → if it works, tick the 
 - [x] `PUT /api/profiles/{handle}/gpus/{gpu_id}/notify` — `api_profile_notify_when_free`
 - [x] `DELETE /api/profiles/{handle}/gpus/{gpu_id}/notify` — `api_profile_cancel_notify`
 - [x] `GET /api/profiles/{handle}/pod` — `api_profile_pod`
+
+### `routes/price_book.py` (0 untested)
+- [x] `GET /api/admin/price-book` — `api_admin_price_book`
+- [x] `POST /api/admin/price-book/gpu-types` — `api_admin_add_gpu_type`
+- [x] `POST /api/admin/price-book/gpu-types/{gpu_type_id}/floor` — `api_admin_set_floor`
+- [x] `GET /api/admin/price-book/gpu-types/{gpu_type_id}/history` — `api_admin_price_history`
+- [x] `POST /api/admin/price-book/gpu-types/{gpu_type_id}/market-references` — `api_admin_add_market_reference`
+- [x] `POST /api/admin/price-book/overrides` — `api_admin_add_override`
+- [x] `POST /api/admin/price-book/overrides/{override_id}/remove` — `api_admin_remove_override`
+- [x] `POST /api/admin/price-book/republish` — `api_admin_republish`
 
 ### `routes/privacy.py` (0 untested)
 - [x] `POST /api/privacy/config` — `api_save_privacy_config`  ✓ test_privacy_endpoints_coverage.py

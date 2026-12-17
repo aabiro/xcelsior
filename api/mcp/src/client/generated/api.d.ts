@@ -2240,6 +2240,11 @@ export interface components {
              */
             note: string;
         };
+        /** FloorIn */
+        FloorIn: {
+            /** Price Floor Micros */
+            price_floor_micros: number;
+        };
         /** GPUOfferCreate */
         GPUOfferCreate: {
             /** Host Id */
@@ -2271,6 +2276,23 @@ export interface components {
              * @default main
              */
             source_ref_branch: string;
+        };
+        /** GpuTypeIn */
+        GpuTypeIn: {
+            /** Gpu Model */
+            gpu_model: string;
+            /** Vram Gb */
+            vram_gb: number;
+            /**
+             * Form Factor
+             * @enum {string}
+             */
+            form_factor: "PCIe" | "SXM" | "OAM";
+            /**
+             * High Frequency
+             * @default false
+             */
+            high_frequency: boolean;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -2997,6 +3019,32 @@ export interface components {
              */
             note: string;
         };
+        /** OverrideIn */
+        OverrideIn: {
+            /** Gpu Type Id */
+            gpu_type_id: number;
+            /** Tier */
+            tier: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "pin" | "topup";
+            /** Amount Micros */
+            amount_micros: number;
+            /**
+             * Starts At
+             * Format: date-time
+             */
+            starts_at: string;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /** Reason */
+            reason: string;
+        };
         /** PartnerFactsBody */
         PartnerFactsBody: {
             /** Facts */
@@ -3482,6 +3530,20 @@ export interface components {
             /** Shared */
             shared: boolean;
         };
+        /** ReferenceIn */
+        ReferenceIn: {
+            /** Provider */
+            provider: string;
+            /** Price Micros */
+            price_micros: number;
+            /**
+             * Observed On
+             * Format: date
+             */
+            observed_on: string;
+            /** Source Url */
+            source_url: string;
+        };
         /** RefundRequest */
         RefundRequest: {
             /** Job Id */
@@ -3550,6 +3612,13 @@ export interface components {
         ReplyBody: {
             /** Reply */
             reply: string;
+        };
+        /** RepublishIn */
+        RepublishIn: {
+            /** Book Version */
+            book_version: number;
+            /** Reason */
+            reason: string;
         };
         /** ResendVerificationRequest */
         ResendVerificationRequest: {

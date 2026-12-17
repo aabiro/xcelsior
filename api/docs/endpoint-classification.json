@@ -2710,5 +2710,37 @@
   "POST /instances/{job_id}/relaunch": {
     "class": "gap",
     "notes": "Takes the front-of-the-line relaunch offered after a host failure. The route refuses agent credentials (an agent's launch goes through an approved launch plan, which has no front-of-the-line form), so no MCP tool calls it."
+  },
+  "GET /api/admin/price-book": {
+    "class": "internal",
+    "notes": "platform admin console: an operator manages the daily price book (floors, market references, pins, top-ups, rollback); routes/_deps.py _require_admin, and nothing reads the book for a launch or a bill yet, so no agent tool offers it"
+  },
+  "POST /api/admin/price-book/gpu-types": {
+    "class": "internal",
+    "notes": "platform admin console: an operator manages the daily price book (floors, market references, pins, top-ups, rollback); routes/_deps.py _require_admin, and nothing reads the book for a launch or a bill yet, so no agent tool offers it"
+  },
+  "POST /api/admin/price-book/gpu-types/{gpu_type_id}/floor": {
+    "class": "internal",
+    "notes": "platform admin console: an operator manages the daily price book (floors, market references, pins, top-ups, rollback); routes/_deps.py _require_admin, and nothing reads the book for a launch or a bill yet, so no agent tool offers it"
+  },
+  "GET /api/admin/price-book/gpu-types/{gpu_type_id}/history": {
+    "class": "internal",
+    "notes": "platform admin console: an operator manages the daily price book (floors, market references, pins, top-ups, rollback); routes/_deps.py _require_admin, and nothing reads the book for a launch or a bill yet, so no agent tool offers it"
+  },
+  "POST /api/admin/price-book/gpu-types/{gpu_type_id}/market-references": {
+    "class": "internal",
+    "notes": "platform admin console: an operator manages the daily price book (floors, market references, pins, top-ups, rollback); routes/_deps.py _require_admin, and nothing reads the book for a launch or a bill yet, so no agent tool offers it"
+  },
+  "POST /api/admin/price-book/overrides": {
+    "class": "internal",
+    "notes": "platform admin console: an operator manages the daily price book (floors, market references, pins, top-ups, rollback); routes/_deps.py _require_admin, and nothing reads the book for a launch or a bill yet, so no agent tool offers it"
+  },
+  "POST /api/admin/price-book/overrides/{override_id}/remove": {
+    "class": "internal",
+    "notes": "platform admin console: an operator manages the daily price book (floors, market references, pins, top-ups, rollback); routes/_deps.py _require_admin, and nothing reads the book for a launch or a bill yet, so no agent tool offers it"
+  },
+  "POST /api/admin/price-book/republish": {
+    "class": "internal",
+    "notes": "platform admin console: an operator manages the daily price book (floors, market references, pins, top-ups, rollback); routes/_deps.py _require_admin, and nothing reads the book for a launch or a bill yet, so no agent tool offers it"
   }
 }

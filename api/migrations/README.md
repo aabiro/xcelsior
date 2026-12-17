@@ -98,7 +98,17 @@ since spent on other content. The companion anticipated this and instructs
 the implementer to inspect the real head and renumber (§14, §22.10). This
 table is that renumbering, recorded once so no future work guesses.
 
-**Repository head: `211_drop_unused_host_payload_index.py`.**
+**Repository head: `212_a_daily_price_book_that_nothing_reads_yet.py`.**
+
+212 adds the daily price book: `pricing_configs` (the engine's settings as
+integer columns, version 1 the rules' starting values), `gpu_types` (seeded
+from the imported catalog's variants, without floors), `market_references`,
+`price_overrides`, `price_books`, `price_rows` and the `live_price_book`
+pointer. Configs, references, books and rows refuse `UPDATE`, `DELETE` and
+`TRUNCATE`; an override can only be removed, once. New tables only, through
+`lock_safe`; downgrade drops them only while no book has been published. Nothing
+reads the book for a launch or a bill yet. The runtime floor moves to 212: the
+background worker's `price_book_publish` task reads and writes these tables.
 
 211 drops `idx_hosts_payload_gin`, a GIN index over `hosts.payload` that no
 query used and that every heartbeat paid for: it had grown to 251 MB on a

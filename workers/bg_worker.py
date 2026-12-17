@@ -164,6 +164,16 @@ def main():
 
     register_task("provider_settlement_daily", _provider_settlement_daily, 86_400)
 
+    # 1a-i2b. The daily price book: publishes the day's slot once its publish
+    # time has passed (a slot has one book), and alerts when the live book is
+    # stale. Nothing reads the book for launches or bills yet.
+    def _price_book_publish():
+        from price_book import publish_due
+
+        publish_due()  # logs each book it publishes
+
+    register_task("price_book_publish", _price_book_publish, 300)
+
     # 1a-i3. Wise payout rail. The cycle applies recorded webhook deliveries,
     # polls open transfers and creates transfers for payouts an admin has
     # approved; it does nothing until Wise is configured, and sends nothing

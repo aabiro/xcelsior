@@ -121,6 +121,12 @@ KNOWN_SAFE = {
     #   174: key names from the module-level COPIES tuple and fixed column
     #        expressions; no runtime value reaches the UPDATE
     "api/migrations/versions/174_job_payload_copies_contract.py",
+    #   212: table names from the module-level HISTORY_TABLES tuple in the
+    #        append-only triggers; no runtime value reaches the DDL
+    "api/migrations/versions/212_a_daily_price_book_that_nothing_reads_yet.py",
+    # f"SELECT {_ROW_COLUMNS} ..." / {_SETTINGS_COLUMNS} — column lists that are
+    # module-level string literals; every value is a %s parameter.
+    "billing/price_book.py",
 }
 
 # SQL keywords must be UPPERCASE — this is the codebase convention for all real

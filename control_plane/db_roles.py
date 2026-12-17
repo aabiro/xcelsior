@@ -258,6 +258,15 @@ BILLING_TABLES = frozenset(
         "stripe_meter_event_outbox",
         "stripe_compute_prices",
         "storage_billing_rates",
+        # The daily price book (212). Written only by billing/price_book.py;
+        # configs, references, books and rows are append-only.
+        "pricing_configs",
+        "gpu_types",
+        "market_references",
+        "price_overrides",
+        "price_books",
+        "price_rows",
+        "live_price_book",
         # Wise payout rail (159): where a provider is paid, one row per
         # transfer, and the webhook delivery log. Same writer as payout_splits.
         "provider_wise_recipients",
@@ -403,7 +412,16 @@ RUNTIME_NON_DELETABLE_TABLES = frozenset({"host_observation_sessions"})
 # (migration 202); a payment notice is a record of an event and is kept as
 # written.
 RUNTIME_APPEND_ONLY_TABLES = frozenset(
-    {"ledger_transactions", "ledger_postings", "payment_notices"}
+    {
+        "ledger_transactions",
+        "ledger_postings",
+        "payment_notices",
+        # The price history (212): every past rate stays as it was published.
+        "pricing_configs",
+        "market_references",
+        "price_books",
+        "price_rows",
+    }
 )
 
 
