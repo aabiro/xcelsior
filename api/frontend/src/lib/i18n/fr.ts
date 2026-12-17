@@ -177,7 +177,7 @@ const fr: Record<string, string> = {
   "pricing.tier_ondemand_desc": "Payez à l'utilisation. Sans engagement.",
   "pricing.tier_ondemand_from": "À partir de {price}",
   "pricing.tier_ondemand_unit": "/h",
-  "pricing.tier_ondemand_i1": "Aucun montant minimum",
+  "pricing.tier_ondemand_i1": "Aucune utilisation minimale",
   "pricing.tier_ondemand_i2": "Annulez à tout moment",
   "pricing.tier_ondemand_i3": "Tous les modèles GPU",
   "pricing.tier_ondemand_i4": "Aucun hôte ni autre client ne peut vous le retirer",

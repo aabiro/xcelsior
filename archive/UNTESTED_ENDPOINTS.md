@@ -247,7 +247,7 @@ Workflow per item: write a `TestClient` (or CLI) test → if it works, tick the 
 - [x] `POST /api/v2/billing/auto-topup-plans` — `api_billing_auto_topup_plan`
 - [x] `POST /api/v2/billing/auto-topup-plans/{plan_id}/execute` — `api_billing_execute_auto_topup_plan`
 - [x] `GET /api/v2/billing/pending-verification` — `api_billing_pending_verification`
-- [x] `POST /api/v2/billing/top-up` — `api_billing_manual_topup`
+- [x] `POST /api/v2/billing/top-up` — `api_billing_manual_topup`  ✓ test_billing_endpoints_coverage.py
 
 ### `routes/chat.py` (0 untested)
 - [x] `POST /api/ai/analytics` — `api_ai_analytics_chat`  ✓ test_chat_endpoints_coverage.py

@@ -46,7 +46,7 @@ export function topupAmountProblem(raw: string, min = MIN_TOPUP_CAD, max = MAX_T
   if (!text) return null;
   const n = Number(text);
   if (!Number.isFinite(n)) return "Enter an amount in dollars, like 25.";
-  if (n < min) return `The smallest payment we can take is $${money(min)}.`;
+  if (n < min) return `The minimum top-up is $${money(min)}.`;
   if (n > max) return `The most you can add at once is $${money(max)}.`;
   return null;
 }

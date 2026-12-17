@@ -24,7 +24,7 @@ LN_ENABLED = os.environ.get("XCELSIOR_LN_ENABLED", "false").lower() == "true"
 LN_CLNREST_URL = os.environ.get("XCELSIOR_LN_CLNREST_URL", "https://127.0.0.1:3010")
 LN_RUNE = os.environ.get("XCELSIOR_LN_RUNE", "")
 LN_INVOICE_EXPIRY = int(os.environ.get("XCELSIOR_LN_INVOICE_EXPIRY", "600"))  # 10 min
-LN_MIN_CAD = float(os.environ.get("XCELSIOR_LN_MIN_CAD", "1"))
+LN_MIN_CAD = float(os.environ.get("XCELSIOR_LN_MIN_CAD", "5"))
 LN_MAX_CAD = float(os.environ.get("XCELSIOR_LN_MAX_CAD", "1000"))
 
 # Idempotency namespace for wallet credits. One deposit credits a wallet

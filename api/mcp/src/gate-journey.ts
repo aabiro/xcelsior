@@ -117,7 +117,8 @@ try {
   record("P1: saved card present", true, `${methods.length} payment method(s) on file`);
 
   const topUp = parse(
-    await client.callTool({ name: "top_up_wallet", arguments: { amount_cad: 1 } }),
+    // The minimum top-up the server takes (api/routes/billing.py `_MIN_TOPUP_CAD`).
+    await client.callTool({ name: "top_up_wallet", arguments: { amount_cad: 5 } }),
   );
   // An SCA challenge is a legitimate outcome, and is NOT a pass: gate P1 says
   // the top-up completes with no browser. Naming it separately keeps a 3DS card

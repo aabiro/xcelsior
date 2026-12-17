@@ -3266,6 +3266,13 @@ IF EVERYTHING LOOKS RIGHT:
 - Don't repeat all the billing info unless they ask — be brief and forward-moving here."""
 
 
+def _min_topup_cad() -> float:
+    """The minimum top-up the billing routes enforce, read so the answer cannot drift from it."""
+    from routes.billing import _MIN_TOPUP_CAD
+
+    return float(_MIN_TOPUP_CAD)
+
+
 def _prompt_wallet_check(kv: dict) -> str:
     gpu = kv.get("picked_gpu", "unknown")
     balance = kv.get("balance", "")
@@ -3303,7 +3310,7 @@ xcelsior wallet add-funds
 **Option 6: Promo code**
 {_BASE_DOMAIN}/billing → "Apply Promo Code"
 
-No minimum spend: a card top-up can be as small as $0.50, the least the card processor takes. Funds never expire. Non-refundable platform credit.
+The minimum top-up is ${_min_topup_cad():.2f}, on every payment method. Funds never expire. Non-refundable platform credit.
 
 HOW MUCH SHOULD THEY ADD?
 - Rule of thumb: fund at least 2× the expected run cost

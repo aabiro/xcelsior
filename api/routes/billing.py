@@ -48,10 +48,11 @@ router = APIRouter()
 
 # Billing constants
 _FREE_CREDIT_AMOUNT = 5.0  # CAD
-# The one floor on a top-up is the smallest card payment Stripe takes in CAD.
-# Xcelsior publishes "No minimum spend", so it sets no floor of its own: a
-# $5 minimum contradicted that (owner, 2026-12-09).
-_MIN_TOPUP_CAD = 0.5
+# The smallest top-up Xcelsior takes, on every payment route: card, PayPal,
+# Bitcoin, Lightning, a saved card charged now and automatic top-up (owner,
+# 2026-12-15, replacing the card processor's $0.50 floor). At $5 the card fee
+# is about 9% of the payment; below it the fixed part of the fee dominates.
+_MIN_TOPUP_CAD = 5
 _MAX_TOPUP_CAD = 10000.0
 try:
     import bitcoin as _btc_mod
@@ -86,9 +87,7 @@ def _validate_topup_amount(amount_cad: float, user: dict) -> None:
     if amount_cad > _MAX_TOPUP_CAD:
         raise HTTPException(400, f"Amount cannot exceed ${_MAX_TOPUP_CAD:,.0f} {CURRENCY}")
     if not _is_platform_admin(user) and amount_cad < _MIN_TOPUP_CAD:
-        raise HTTPException(
-            400, f"The smallest payment we can take is ${_MIN_TOPUP_CAD:.2f} {CURRENCY}"
-        )
+        raise HTTPException(400, f"The minimum top-up is ${_MIN_TOPUP_CAD:.2f} {CURRENCY}")
 
 
 @router.get("/api/billing/wallet/{customer_id}", tags=["Billing"])
@@ -2473,6 +2472,8 @@ def api_billing_manual_topup(body: ManualTopupRequest, request: Request):
     if not user:
         raise HTTPException(401, "Not authenticated")
     _require_scope(user, "billing:topup")
+    # Before the preview too, so a preview never shows a charge the server refuses.
+    _validate_topup_amount(body.amount_cad, user)
 
     be = get_billing_engine()
     customer_id = _analytics_customer_scope(user)

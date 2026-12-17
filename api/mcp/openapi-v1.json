@@ -3730,7 +3730,7 @@
           "amount_cad": {
             "type": "number",
             "maximum": 10000.0,
-            "minimum": 0.5,
+            "minimum": 5,
             "title": "Amount Cad",
             "default": 25.0
           },

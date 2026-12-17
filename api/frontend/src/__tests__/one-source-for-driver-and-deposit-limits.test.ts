@@ -25,7 +25,7 @@ describe("the NVIDIA driver floor is written once", () => {
 });
 
 describe("deposit limits match the server", () => {
-  it("uses the card floor for Bitcoin, which the billing route already enforces", () => {
+  it("uses the top-up minimum for Bitcoin, which the billing route already enforces", () => {
     const route = read("api/routes/billing.py");
     const modal = read("api/frontend/src/components/billing/crypto-deposit-modal.tsx");
     expect(route).toMatch(new RegExp(`^_MIN_TOPUP_CAD = ${MIN_TOPUP_CAD}$`, "m"));

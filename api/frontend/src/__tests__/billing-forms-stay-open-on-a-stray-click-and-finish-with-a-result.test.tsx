@@ -49,27 +49,27 @@ beforeEach(() => {
 });
 
 describe("the amount says what is wrong as soon as it is typed", () => {
-  it("names the card processor's floor, the maximum and a non-number, and is quiet when fine or empty", () => {
-    expect(topupAmountProblem("0.25")).toBe("The smallest payment we can take is $0.50.");
-    expect(topupAmountProblem("3")).toBeNull();
+  it("names the minimum top-up, the maximum and a non-number, and is quiet when fine or empty", () => {
+    expect(topupAmountProblem("4.99")).toBe("The minimum top-up is $5.00.");
+    expect(topupAmountProblem("5")).toBeNull();
     expect(topupAmountProblem("10001")).toBe("The most you can add at once is $10,000.00.");
     expect(topupAmountProblem("abc")).toBe("Enter an amount in dollars, like 25.");
     expect(topupAmountProblem("25")).toBeNull();
     expect(topupAmountProblem("  ")).toBeNull();
-    // No minimum spend: the only floor is the least Stripe charges in CAD.
-    expect(MIN_TOPUP_CAD).toBe(0.5);
+    // The owner set a $5.00 minimum top-up on 2026-12-15.
+    expect(MIN_TOPUP_CAD).toBe(5);
   });
 
-  it("shows the floor under the box at once and never offers to continue for $0.00", () => {
+  it("shows the minimum under the box at once and never offers to continue for $0.00", () => {
     render(<DepositModal customerId="cust-1" onClose={() => {}} onSuccess={() => {}} />);
-    fireEvent.change(screen.getByLabelText("Custom amount (CAD)"), { target: { value: "0.25" } });
-    expect(screen.getByTestId("amount-problem")).toHaveTextContent("The smallest payment we can take is $0.50.");
+    fireEvent.change(screen.getByLabelText("Custom amount (CAD)"), { target: { value: "3" } });
+    expect(screen.getByTestId("amount-problem")).toHaveTextContent("The minimum top-up is $5.00.");
     expect(screen.getByLabelText("Custom amount (CAD)")).toHaveAttribute("aria-invalid", "true");
     expect(screen.getByRole("button", { name: "Continue" })).toBeInTheDocument();
     expect(screen.queryByText(/\$0\.00/)).toBeNull();
-    fireEvent.change(screen.getByLabelText("Custom amount (CAD)"), { target: { value: "3" } });
+    fireEvent.change(screen.getByLabelText("Custom amount (CAD)"), { target: { value: "7" } });
     expect(screen.queryByTestId("amount-problem")).toBeNull();
-    expect(screen.getByRole("button", { name: "Continue, $3.00" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Continue, $7.00" })).toBeInTheDocument();
   });
 });
 

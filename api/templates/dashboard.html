@@ -2768,7 +2768,7 @@ function setDepositAmount(amt) {
 
 async function processDeposit() {
   const amount = parseFloat(document.getElementById('deposit-amount').value);
-  if (!amount || amount < 1) { showToast('Minimum deposit is $1', 'error'); return; }
+  if (!amount || amount < 5) { showToast('The minimum top-up is $5.00', 'error'); return; }
   try {
     const customerId = document.getElementById('set-customer-id')?.value || 'dev';
     const r = await fetch(`${API}/api/billing/wallet/${customerId}/deposit`, {

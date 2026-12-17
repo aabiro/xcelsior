@@ -166,7 +166,7 @@ const en_public: Record<string, string> = {
   "pricing.tier_ondemand_desc": "Pay as you go. No commitments.",
   "pricing.tier_ondemand_from": "From {price}",
   "pricing.tier_ondemand_unit": "/hr",
-  "pricing.tier_ondemand_i1": "No minimum spend",
+  "pricing.tier_ondemand_i1": "No minimum usage",
   "pricing.tier_ondemand_i2": "Cancel anytime",
   "pricing.tier_ondemand_i3": "All GPU models",
   "pricing.tier_ondemand_i4": "No host or other customer can take it away",
