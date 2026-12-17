@@ -174,6 +174,7 @@ class FakeWise:
         self.skew_amount = False
         self.balance = "10000.00"
         self.requirement_requests: list[dict] = []
+        self.created_languages: list[str | None] = []
         self.created_bodies: list[dict] = []
         self._next = 50000000
 
@@ -259,8 +260,24 @@ class FakeWise:
         if method == "GET" and path == f"/v4/profiles/{PROFILE}/balances":
             return httpx.Response(
                 200,
-                json=[{"currency": "CAD", "amount": {"value": self.balance, "currency": "CAD"}}],
+                json=[
+                    {
+                        "id": 7001,
+                        "currency": "CAD",
+                        "amount": {"value": self.balance, "currency": "CAD"},
+                    }
+                ],
             )
+        if method == "POST" and path == "/v1/simulation/balance/topup":
+            assert body["profileId"] == PROFILE and body["balanceId"] == 7001
+            return httpx.Response(200, json={"state": "COMPLETED"})
+        if method == "GET" and path.startswith("/v1/simulation/transfers/"):
+            _, _, _, _, tid, state = path.split("/")
+            self.transfers[int(tid)]["status"] = state
+            return httpx.Response(200, json=self.transfers[int(tid)])
+        if method == "DELETE" and path.startswith("/v1/accounts/"):
+            self.recipients[int(path.rsplit("/", 1)[1])]["active"] = False
+            return httpx.Response(200, json={})
         if method == "POST" and path.endswith("/payments"):
             tid = int(path.split("/")[5])
             self.transfers[tid]["status"] = "processing"
@@ -271,6 +288,7 @@ class FakeWise:
                     "method": method,
                     "params": dict(request.url.params),
                     "minor": request.headers.get("accept-minor-version"),
+                    "language": request.headers.get("accept-language"),
                     "body": body,
                 }
             )
@@ -278,7 +296,9 @@ class FakeWise:
             return httpx.Response(200, json=_eur_requirements(with_state=country == "US"))
         if method == "POST" and path == "/v1/accounts" and body.get("type") != "email":
             self.created_bodies.append(body)
-            if not (body.get("details") or {}).get("IBAN"):
+            self.created_languages.append(request.headers.get("accept-language"))
+            # A missing IBAN, or the one the sandbox check sends with a wrong checksum.
+            if (body.get("details") or {}).get("IBAN") in (None, "", "DE89370400440532013001"):
                 return httpx.Response(
                     422,
                     json={
@@ -1298,6 +1318,31 @@ def test_a_field_that_changes_the_form_is_sent_back_nested(wise_env):
     assert "address.state" in keys
 
 
+def test_wise_is_asked_in_the_readers_language_and_nothing_else_reaches_the_header(
+    wise_env, provider
+):
+    fake, client = wise_env
+    wise.bank_requirements(currency="EUR", language="fr", client=client)
+    assert fake.requirement_requests[-1]["language"] == "fr"
+    wise.bank_requirements(currency="EUR", client=client)
+    assert fake.requirement_requests[-1]["language"] is None
+    # Only the dashboard's languages are passed on; anything else is Wise's default.
+    wise.bank_requirements(currency="EUR", language="de, fr;q=0.1", client=client)
+    assert fake.requirement_requests[-1]["language"] is None
+
+    wise.set_bank_recipient(
+        provider_id=provider["provider_id"],
+        currency="EUR",
+        recipient_type="iban",
+        holder_name="Pat Provider",
+        details={"legalType": "PRIVATE", "IBAN": "DE89370400440532013000"},
+        actor="user:u-1",
+        language="fr",
+        client=client,
+    )
+    assert fake.created_languages == ["fr"]
+
+
 def test_bank_details_go_to_wise_and_only_the_recipient_is_kept(wise_env, provider):
     fake, client = wise_env
     iban = "DE89370400440532013000"
@@ -1473,14 +1518,16 @@ def test_the_bank_routes_return_wises_field_errors_and_audit_only_the_masked_hin
     monkeypatch.setattr(routes_wise, "_notify_destination_change", lambda *a: notices.append(a))
     pid = provider["provider_id"]
 
-    form = routes_wise.api_provider_wise_bank_requirements(pid, object(), currency="EUR")
+    form = routes_wise.api_provider_wise_bank_requirements(pid, object(), currency="EUR", lang="fr")
     assert form["ok"] and [t["type"] for t in form["types"]] == ["iban"]
+    assert fake.requirement_requests[-1]["language"] == "fr"
 
     body = routes_wise.WiseBankRecipientRequest(
         currency="EUR",
         type="iban",
         account_holder_name="Pat Provider",
         details={"legalType": "PRIVATE"},
+        lang="fr",
     )
     with pytest.raises(HTTPException) as refused:
         routes_wise.api_provider_wise_set_bank_recipient(pid, body, object())
@@ -1492,6 +1539,7 @@ def test_the_bank_routes_return_wises_field_errors_and_audit_only_the_masked_hin
     body.details = {"legalType": "PRIVATE", "IBAN": iban}
     result = routes_wise.api_provider_wise_set_bank_recipient(pid, body, object())
     assert result["ok"] and result["changed"]
+    assert fake.created_languages == ["fr", "fr"]
     ((args, kwargs),) = audits
     assert args[0] == "provider.wise.destination_set"
     assert kwargs["data"]["method"] == "bank_details"
@@ -1505,3 +1553,41 @@ def test_the_bank_routes_return_wises_field_errors_and_audit_only_the_masked_hin
     with pytest.raises(HTTPException) as machine:
         routes_wise.api_provider_wise_set_bank_recipient(pid, body, object())
     assert machine.value.status_code == 403 and len(fake.calls) == calls_before
+
+
+def _sandbox_check():
+    import importlib.util
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parents[1] / "api" / "scripts" / "wise_sandbox_check.py"
+    spec = importlib.util.spec_from_file_location("wise_sandbox_check", path)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_the_sandbox_check_walks_one_payout_through_wise_and_never_runs_on_production(
+    wise_env, monkeypatch, capsys
+):
+    fake, _client = wise_env
+    check = _sandbox_check()
+    real_client = wise.WiseClient
+    monkeypatch.setattr(wise, "WiseClient", lambda: real_client(transport=fake.transport()))
+
+    assert check.main([]) == 0, capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "bad IBAN refused: 422, fields ['IBAN']" in out
+    assert "simulated outgoing_payment_sent: Wise reports it" in out
+    assert "every step passed" in out
+    assert [r["active"] for r in fake.recipients.values()] == [False]
+    assert "test-wise-token" not in out
+
+    monkeypatch.setenv("XCELSIOR_WISE_ENV", "production")
+    calls = len(fake.calls)
+    assert check.main([]) == 1
+    assert "Refusing" in capsys.readouterr().out and len(fake.calls) == calls
+
+    # A token file inside the repository could be committed; it is refused unread.
+    with pytest.raises(SystemExit, match="inside the repository"):
+        check.load_env_file(check.ROOT / ".env.example")

@@ -68,7 +68,7 @@ If payment approvals are configured on the Wise account, transfers created by AP
 
 Providers enter their own bank details on the earnings page (`XCELSIOR_WISE_BANK_DETAILS`, on by default):
 
-1. The provider picks the currency they receive. The form's fields are Wise's account requirements for that currency (`GET /api/providers/{id}/wise/bank-requirements`, which asks Wise `GET /v1/account-requirements` for the largest payout). A field Wise marks as changing the form, such as person or business, or the country, asks Wise again (`POST` to the same route).
+1. The provider picks the currency they receive. The form's fields are Wise's account requirements for that currency (`GET /api/providers/{id}/wise/bank-requirements`, which asks Wise `GET /v1/account-requirements` for the largest payout). A field Wise marks as changing the form, such as person or business, or the country, asks Wise again (`POST` to the same route). The form's own words are in the dashboard's language (English or French); field names, choices and Wise's error messages are Wise's, asked for in that language with `Accept-Language`. Wise documents the header for other endpoints, not this one, and answers in English where it does not apply it.
 2. On save (`POST /api/providers/{id}/wise/bank-recipient`), the details go to Wise as a new recipient on the business profile. Wise validates them; a refusal comes back to the field Wise names. Xcelsior stores only the recipient id Wise returns, read back with its hash, and Wise's masked summary ("EUR account ending in 3000"). The bank details are not stored or logged.
 3. The provider is emailed at their address on file, the change is in the audit log (`provider.wise.destination_set`, method `bank_details`), and the cool-off starts. A payout not yet approved is put back in the queue; once one is approved the destination cannot change until it is paid or released.
 
@@ -103,9 +103,20 @@ To stop everything: set `XCELSIOR_WISE_PAYOUTS_ENABLED=0` and restart. Nothing i
 
 `XCELSIOR_WISE_ENV=sandbox` uses `api.wise-sandbox.com` and the sandbox signing key. Wise notes the sandbox is most stable for GBP, USD and EUR; CAD may misbehave. Transfer states are advanced with `GET /v1/simulation/transfers/{id}/{processing|funds_converted|outgoing_payment_sent|bounced_back|funds_refunded}`.
 
+`api/scripts/wise_sandbox_check.py` makes the rail's own Wise calls against the sandbox, in a payout's order: the bank form for EUR, GBP and USD in English and French, a refused IBAN, a recipient read back with its hash, a quote, a transfer, a simulated balance top-up, funding from the balance, the simulated states up to `outgoing_payment_sent`, and the recipient deactivated. It refuses any environment but the sandbox and never touches the database.
+
+1. Sign up at `wise-sandbox.com` (a business profile with a Canadian address, like production; the sandbox's two-factor code is `111111`).
+2. Create a personal API token in the sandbox's settings, under API tokens, with full access.
+3. Put it in a file outside the repository, for example `~/.config/xcelsior/wise-sandbox.env`:
+
+   ```
+   XCELSIOR_WISE_ENV=sandbox
+   XCELSIOR_WISE_API_TOKEN=<the sandbox token>
+   ```
+
+4. Run `.venv/bin/python api/scripts/wise_sandbox_check.py --env-file ~/.config/xcelsior/wise-sandbox.env`. Without a profile id it lists the token's profiles; add the business one as `XCELSIOR_WISE_PROFILE_ID=` and run it again.
+
 ## Not built
 
-- A dashboard screen. The routes exist; the provider and admin pages do not call them yet.
-- Bank-detail entry by the provider (Wise's dynamic account-requirements form).
 - Payouts in a source currency other than CAD: settlement itself requires CAD.
 - Admin batch approval or recipient linking as MCP tools: `get_wise_status` and `request_provider_payout(method="wise")` are on the MCP surface. The latter previews a withdrawal by default; the withdrawal itself, destination changes and batch approvals require a human session (`_person_present`), so an agent's `confirm:true` is refused.

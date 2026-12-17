@@ -13,6 +13,7 @@ import { money } from "@/components/providers/balance-card";
 import * as api from "@/lib/api";
 import { errorMessage } from "@/lib/api-errors";
 import { CURRENCY } from "@/lib/currency";
+import { useLocale } from "@/lib/locale";
 
 /**
  * The Wise payout rail for a platform admin: what is switched on, how much the
@@ -25,25 +26,25 @@ import { CURRENCY } from "@/lib/currency";
  * runbook section "Wise payouts".
  */
 
-const STATUS_TEXT: Record<string, string> = {
-  pending_approval: "Waiting for approval",
-  approved: "Approved: transfer is created on the next pass",
-  creating: "Creating the transfer at Wise",
-  unknown: "Wise did not answer: checking before retrying",
-  awaiting_funding: "Transfer created: waiting for funds",
-  funded: "Funded: Wise is sending it",
-  sent: "Sent",
-  needs_review: "Needs a person",
-  rejected: "Rejected",
-  released: "Released back to the queue",
+const STATUS_KEYS: Record<string, string> = {
+  pending_approval: "dash.wise_admin.status_pending_approval",
+  approved: "dash.wise_admin.status_approved",
+  creating: "dash.wise_admin.status_creating",
+  unknown: "dash.wise_admin.status_unknown",
+  awaiting_funding: "dash.wise_admin.status_awaiting_funding",
+  funded: "dash.wise_admin.status_funded",
+  sent: "dash.wise_admin.status_sent",
+  needs_review: "dash.wise_admin.status_needs_review",
+  rejected: "dash.wise_admin.status_rejected",
+  released: "dash.wise_admin.status_released",
 };
 
-const FILTERS: { value: string; label: string }[] = [
-  { value: "", label: "All payouts" },
-  { value: "pending_approval", label: "Waiting for approval" },
-  { value: "awaiting_funding", label: "Waiting for funds" },
-  { value: "needs_review", label: "Needs a person" },
-  { value: "sent", label: "Sent" },
+const FILTERS: { value: string; labelKey: string }[] = [
+  { value: "", labelKey: "dash.wise_admin.filter_all" },
+  { value: "pending_approval", labelKey: "dash.wise_admin.status_pending_approval" },
+  { value: "awaiting_funding", labelKey: "dash.wise_admin.filter_awaiting_funding" },
+  { value: "needs_review", labelKey: "dash.wise_admin.status_needs_review" },
+  { value: "sent", labelKey: "dash.wise_admin.status_sent" },
 ];
 
 const SYNCABLE = new Set(["creating", "unknown", "awaiting_funding", "funded", "needs_review"]);
@@ -58,7 +59,7 @@ function when(value: string | null | undefined): string {
   return Number.isNaN(date.getTime()) ? "" : date.toLocaleString();
 }
 
-function Switch({ label, on, onText = "On", offText = "Off" }: { label: string; on: boolean; onText?: string; offText?: string }) {
+function Switch({ label, on, onText, offText }: { label: string; on: boolean; onText: string; offText: string }) {
   return (
     <div className="flex items-center justify-between gap-2 rounded-md border border-border/50 px-2.5 py-1.5 text-xs">
       <span className="text-text-secondary">{label}</span>
@@ -73,6 +74,7 @@ type Pending =
   | null;
 
 export function WisePayoutsAdminCard() {
+  const { t, displayLocale } = useLocale();
   const [status, setStatus] = useState<api.WiseRailStatus | null>(null);
   const [payouts, setPayouts] = useState<api.WisePayout[]>([]);
   const [filter, setFilter] = useState("");
@@ -90,7 +92,8 @@ export function WisePayoutsAdminCard() {
       setPayouts(p.payouts);
       setLoadError(null);
     } catch (err) {
-      setLoadError(errorMessage(err, "Wise payouts could not be loaded."));
+      // "" stands for the translated fallback, so a language switch does not reload.
+      setLoadError(errorMessage(err, ""));
     } finally {
       setLoading(false);
     }
@@ -100,6 +103,9 @@ export function WisePayoutsAdminCard() {
     void load();
   }, [load]);
 
+  const plural = (count: number, one: string, other: string) =>
+    t(new Intl.PluralRules(displayLocale).select(count) === "one" ? one : other, { count });
+
   const act = async (key: string, run: () => Promise<unknown>, done: string | ((result: unknown) => string)) => {
     setBusy(key);
     try {
@@ -107,7 +113,7 @@ export function WisePayoutsAdminCard() {
       toast.success(typeof done === "function" ? done(result) : done);
       await load();
     } catch (err) {
-      toast.error(errorMessage(err, "That did not work."));
+      toast.error(errorMessage(err, t("dash.wise_admin.action_failed")));
     } finally {
       setBusy(null);
     }
@@ -119,12 +125,16 @@ export function WisePayoutsAdminCard() {
     if (!next) return;
     const { payout } = next;
     if (next.kind === "approve") {
-      void act(`approve-${payout.id}`, () => api.approveAdminWisePayout(payout.id), `Payout #${payout.id} approved.`);
+      void act(
+        `approve-${payout.id}`,
+        () => api.approveAdminWisePayout(payout.id),
+        t("dash.wise_admin.approved", { id: payout.id }),
+      );
     } else {
       void act(
         `release-${payout.id}`,
         () => api.releaseAdminWisePayout(payout.id, payout.wise_transfer_id == null),
-        `Payout #${payout.id} released; its earnings are queued again.`,
+        t("dash.wise_admin.released", { id: payout.id }),
       );
     }
   };
@@ -134,7 +144,7 @@ export function WisePayoutsAdminCard() {
     const provider = linkProvider.trim();
     const recipient = Number(linkRecipient.trim());
     if (!provider || !Number.isInteger(recipient) || recipient <= 0) {
-      toast.error("Enter the provider id and the Wise recipient id (a whole number).");
+      toast.error(t("dash.wise_admin.link_invalid"));
       return;
     }
     void act(
@@ -142,15 +152,31 @@ export function WisePayoutsAdminCard() {
       () => api.linkAdminWiseRecipient(provider, recipient),
       (result) => {
         const r = (result as { recipient?: api.ProviderWiseRecipient; changed?: boolean }) ?? {};
-        return r.changed === false
-          ? "That recipient was already the destination; nothing changed."
-          : `Linked ${r.recipient?.display_hint ?? "the recipient"}. The provider was emailed and the cool-off started.`;
+        if (r.changed === false) return t("dash.wise_admin.link_unchanged");
+        return r.recipient?.display_hint
+          ? t("dash.wise_admin.linked", { recipient: r.recipient.display_hint })
+          : t("dash.wise_admin.linked_plain");
       },
     );
   };
 
   const shortfall = status?.top_up_needed_cad ?? 0;
   const shortfallIfApproved = status?.top_up_needed_if_all_approved_cad ?? 0;
+  const on = t("dash.wise_admin.on");
+  const off = t("dash.wise_admin.off");
+
+  const describe = (p: Exclude<Pending, null>): string => {
+    const { payout } = p;
+    if (p.kind === "approve") {
+      const vars = { amount: money(payout.amount_micros), provider: payout.provider_id, currency: payout.target_currency };
+      return status?.auto_fund
+        ? t("dash.wise_admin.approve_desc_auto", vars)
+        : t("dash.wise_admin.approve_desc_manual", vars);
+    }
+    return payout.wise_transfer_id == null
+      ? t("dash.wise_admin.release_desc_no_transfer", { reference: `XCL-${payout.id}` })
+      : t("dash.wise_admin.release_desc_transfer", { transfer: payout.wise_transfer_id });
+  };
 
   return (
     <Card data-testid="wise-payouts-admin">
@@ -158,60 +184,72 @@ export function WisePayoutsAdminCard() {
         <div>
           <CardTitle className="flex items-center gap-2.5">
             <WiseLogo />
-            <span className="text-sm font-normal text-text-secondary">Payouts</span>
+            <span className="text-sm font-normal text-text-secondary">{t("dash.wise_admin.title")}</span>
             {status && (
               <Badge className="border-current/20 bg-current/5 text-[10px] text-text-secondary">{status.environment}</Badge>
             )}
           </CardTitle>
-          <CardDescription className="mt-1">
-            Earnings queued for Wise become one payout per provider. Each payout waits for your approval,
-            then Wise sends it from the {CURRENCY} balance.
-          </CardDescription>
+          <CardDescription className="mt-1">{t("dash.wise_admin.desc", { currency: CURRENCY })}</CardDescription>
         </div>
-        <Button variant="ghost" size="sm" aria-label="Refresh Wise payouts" onClick={() => void load()} disabled={busy !== null}>
+        <Button
+          variant="ghost"
+          size="sm"
+          aria-label={t("dash.wise_admin.refresh")}
+          onClick={() => void load()}
+          disabled={busy !== null}
+        >
           <RefreshCw className="h-4 w-4" />
         </Button>
       </CardHeader>
       <CardContent className="space-y-5">
         {loading ? (
           <p className="flex items-center gap-2 text-sm text-text-muted">
-            <Loader2 className="h-4 w-4 animate-spin" /> Loading…
+            <Loader2 className="h-4 w-4 animate-spin" /> {t("common.loading")}
           </p>
-        ) : loadError || !status ? (
-          <p className="text-sm text-accent-red">{loadError ?? "Wise payouts could not be loaded."}</p>
+        ) : loadError !== null || !status ? (
+          <p className="text-sm text-accent-red">{loadError || t("dash.wise_admin.load_error")}</p>
         ) : !status.configured ? (
           <p className="text-sm text-text-secondary" data-testid="wise-not-configured">
-            Wise is not configured on this server. Set the Wise API token and profile id in the server
-            environment, as the runbook&apos;s Wise section describes.
+            {t("dash.wise_admin.not_configured")}
           </p>
         ) : (
           <>
-            <section className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4" aria-label="Wise settings">
-              <Switch label="Payouts" on={status.enabled} />
-              <Switch label="Funding" on={status.auto_fund} onText="From balance" offText="Manual" />
-              <Switch label="Bank details by providers" on={Boolean(status.bank_details)} />
-              <Switch label="Email destinations" on={status.email_recipients} />
+            <section className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4" aria-label={t("dash.wise_admin.settings")}>
+              <Switch label={t("dash.wise_admin.title")} on={status.enabled} onText={on} offText={off} />
+              <Switch
+                label={t("dash.wise_admin.funding")}
+                on={status.auto_fund}
+                onText={t("dash.wise_admin.funding_auto")}
+                offText={t("dash.wise_admin.funding_manual")}
+              />
+              <Switch label={t("dash.wise_admin.bank_details")} on={Boolean(status.bank_details)} onText={on} offText={off} />
+              <Switch label={t("dash.wise_admin.email_destinations")} on={status.email_recipients} onText={on} offText={off} />
             </section>
             <p className="text-xs text-text-muted">
-              Minimum {dollars(status.min_payout_cad)} · at most {dollars(status.max_payout_cad)} a payout and{" "}
-              {dollars(status.daily_cap_cad)} a day · new destinations wait {status.cooloff_hours} h · pays out in{" "}
-              {status.target_currencies.join(", ")}. Changed in the server environment.
+              {t("dash.wise_admin.limits", {
+                min: dollars(status.min_payout_cad),
+                max: dollars(status.max_payout_cad),
+                daily: dollars(status.daily_cap_cad),
+                hours: status.cooloff_hours,
+                currencies: status.target_currencies.join(", "),
+              })}
             </p>
 
             <section className="space-y-2" data-testid="wise-funding">
-              <h3 className="text-sm font-semibold">Wise balance</h3>
+              <h3 className="text-sm font-semibold">{t("dash.wise_admin.balance_title")}</h3>
               {status.balance_error ? (
                 <p className="flex items-center gap-2 text-xs text-accent-red">
-                  <AlertTriangle className="h-3.5 w-3.5" /> The balance could not be read ({status.balance_error}).
+                  <AlertTriangle className="h-3.5 w-3.5" />{" "}
+                  {t("dash.wise_admin.balance_error", { error: status.balance_error })}
                 </p>
               ) : (
                 <div className="grid gap-2 sm:grid-cols-3">
                   <div className="rounded-lg border border-border/60 px-3 py-2">
-                    <p className="text-xs text-text-muted">In the {CURRENCY} balance</p>
+                    <p className="text-xs text-text-muted">{t("dash.wise_admin.in_balance", { currency: CURRENCY })}</p>
                     <p className="font-mono text-sm">{dollars(status.balance_cad)}</p>
                   </div>
                   <div className="rounded-lg border border-border/60 px-3 py-2">
-                    <p className="text-xs text-text-muted">Approved, not yet paid</p>
+                    <p className="text-xs text-text-muted">{t("dash.wise_admin.committed")}</p>
                     <p className="font-mono text-sm">{dollars(status.committed_cad)}</p>
                   </div>
                   <div
@@ -222,17 +260,17 @@ export function WisePayoutsAdminCard() {
                     }
                     data-testid="wise-top-up"
                   >
-                    <p className="text-xs text-text-muted">Add to the balance</p>
+                    <p className="text-xs text-text-muted">{t("dash.wise_admin.add_to_balance")}</p>
                     {shortfall > 0 ? (
                       <p className="font-mono text-sm font-semibold text-accent-red">{dollars(shortfall)}</p>
                     ) : (
                       <p className="flex items-center gap-1 text-sm text-emerald">
-                        <CheckCircle className="h-3.5 w-3.5" /> Nothing
+                        <CheckCircle className="h-3.5 w-3.5" /> {t("dash.wise_admin.nothing")}
                       </p>
                     )}
                     {shortfallIfApproved > shortfall && (
                       <p className="text-[11px] text-text-muted">
-                        {dollars(shortfallIfApproved)} if everything waiting is approved
+                        {t("dash.wise_admin.if_all_approved", { amount: dollars(shortfallIfApproved) })}
                       </p>
                     )}
                   </div>
@@ -242,17 +280,17 @@ export function WisePayoutsAdminCard() {
 
             <section className="space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-sm font-semibold">Payouts</h3>
+                <h3 className="text-sm font-semibold">{t("dash.wise_admin.title")}</h3>
                 <div className="flex flex-wrap items-center gap-2">
                   <select
-                    aria-label="Show payouts"
+                    aria-label={t("dash.wise_admin.show")}
                     className="h-8 rounded-md border border-border bg-background px-2 text-xs text-text-primary"
                     value={filter}
                     onChange={(e) => setFilter(e.target.value)}
                   >
                     {FILTERS.map((f) => (
                       <option key={f.value} value={f.value}>
-                        {f.label}
+                        {t(f.labelKey)}
                       </option>
                     ))}
                   </select>
@@ -268,18 +306,24 @@ export function WisePayoutsAdminCard() {
                           const r = result as { created?: number[]; skipped?: Record<string, string> };
                           const made = r.created?.length ?? 0;
                           const skipped = Object.keys(r.skipped ?? {}).length;
-                          return `${made} payout${made === 1 ? "" : "s"} made for approval${skipped ? `, ${skipped} provider${skipped === 1 ? "" : "s"} skipped` : ""}.`;
+                          const madeText = plural(made, "dash.wise_admin.batch_made_one", "dash.wise_admin.batch_made_other");
+                          const skippedText = skipped
+                            ? plural(skipped, "dash.wise_admin.batch_skipped_one", "dash.wise_admin.batch_skipped_other")
+                            : "";
+                          return `${madeText}${skippedText}.`;
                         },
                       )
                     }
                   >
                     {busy === "batch" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Layers className="h-3.5 w-3.5" />}
-                    Batch queued earnings now
+                    {t("dash.wise_admin.batch")}
                   </Button>
                 </div>
               </div>
               {payouts.length === 0 ? (
-                <p className="text-xs text-text-muted">No payouts{filter ? " in this state" : " yet"}.</p>
+                <p className="text-xs text-text-muted">
+                  {filter ? t("dash.wise_admin.none_in_state") : t("dash.wise_admin.none_yet")}
+                </p>
               ) : (
                 payouts.map((p) => (
                   <div
@@ -290,15 +334,21 @@ export function WisePayoutsAdminCard() {
                     <div className="min-w-0 flex-1 text-sm">
                       <p>
                         <span className="text-text-muted">#{p.id}</span>{" "}
-                        <span className="font-mono">{money(p.amount_micros)}</span> to{" "}
-                        <span className="font-mono text-xs">{p.provider_id}</span> in {p.target_currency}
-                        {p.split_count ? <span className="text-text-muted"> · {p.split_count} earnings</span> : null}
+                        <span className="font-mono">{money(p.amount_micros)}</span> {t("dash.wise_admin.row_to")}{" "}
+                        <span className="font-mono text-xs">{p.provider_id}</span>{" "}
+                        {t("dash.wise_admin.row_in", { currency: p.target_currency })}
+                        {p.split_count ? (
+                          <span className="text-text-muted">
+                            {" · "}
+                            {t("dash.wise_admin.row_earnings", { count: p.split_count })}
+                          </span>
+                        ) : null}
                       </p>
                       <p className="text-xs text-text-muted">
-                        {STATUS_TEXT[p.status] ?? p.status}
+                        {STATUS_KEYS[p.status] ? t(STATUS_KEYS[p.status]) : p.status}
                         {p.wise_state ? ` · Wise: ${p.wise_state.replaceAll("_", " ")}` : ""}
-                        {p.fee_micros != null ? ` · fee ${money(p.fee_micros)}` : ""}
-                        {p.approved_by ? ` · approved by ${p.approved_by}` : ""}
+                        {p.fee_micros != null ? ` · ${t("dash.wise_admin.row_fee", { fee: money(p.fee_micros) })}` : ""}
+                        {p.approved_by ? ` · ${t("dash.wise_admin.row_approved_by", { who: p.approved_by })}` : ""}
                         {` · ${when(p.sent_at ?? p.created_at)}`}
                       </p>
                       {p.error && <p className="text-xs text-accent-red">{p.error}</p>}
@@ -307,7 +357,7 @@ export function WisePayoutsAdminCard() {
                       {p.status === "pending_approval" && (
                         <>
                           <Button size="sm" disabled={busy !== null} onClick={() => setPending({ kind: "approve", payout: p })}>
-                            Approve
+                            {t("dash.wise_admin.approve")}
                           </Button>
                           <Button
                             size="sm"
@@ -316,18 +366,19 @@ export function WisePayoutsAdminCard() {
                             onClick={() =>
                               act(
                                 `reject-${p.id}`,
+                                // Stored with the payout for the audit trail, so it stays in one language.
                                 () => api.rejectAdminWisePayout(p.id, "Not approved after review"),
-                                `Payout #${p.id} rejected; its earnings are queued again.`,
+                                t("dash.wise_admin.rejected", { id: p.id }),
                               )
                             }
                           >
-                            Reject
+                            {t("dash.wise_admin.reject")}
                           </Button>
                         </>
                       )}
                       {p.status === "needs_review" && (
                         <Button size="sm" variant="outline" disabled={busy !== null} onClick={() => setPending({ kind: "release", payout: p })}>
-                          Release
+                          {t("dash.wise_admin.release")}
                         </Button>
                       )}
                       {p.wise_transfer_id != null && SYNCABLE.has(p.status) && (
@@ -335,10 +386,12 @@ export function WisePayoutsAdminCard() {
                           size="sm"
                           variant="ghost"
                           disabled={busy !== null}
-                          onClick={() => act(`sync-${p.id}`, () => api.syncAdminWisePayout(p.id), `Payout #${p.id} checked with Wise.`)}
+                          onClick={() =>
+                            act(`sync-${p.id}`, () => api.syncAdminWisePayout(p.id), t("dash.wise_admin.checked", { id: p.id }))
+                          }
                         >
                           {busy === `sync-${p.id}` ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
-                          Check Wise
+                          {t("dash.wise_admin.check")}
                         </Button>
                       )}
                     </div>
@@ -348,22 +401,19 @@ export function WisePayoutsAdminCard() {
             </section>
 
             <form className="space-y-2" onSubmit={link} data-testid="wise-link-recipient">
-              <h3 className="text-sm font-semibold">Link a recipient for a provider</h3>
-              <p className="text-xs text-text-muted">
-                For a provider support sets up: the recipient must already exist in the Wise account.
-                Linking starts the cool-off and emails the provider.
-              </p>
+              <h3 className="text-sm font-semibold">{t("dash.wise_admin.link_title")}</h3>
+              <p className="text-xs text-text-muted">{t("dash.wise_admin.link_help")}</p>
               <div className="flex flex-wrap gap-2">
                 <Input
-                  aria-label="Provider id"
-                  placeholder="Provider id"
+                  aria-label={t("dash.wise_admin.provider_id")}
+                  placeholder={t("dash.wise_admin.provider_id")}
                   className="max-w-xs"
                   value={linkProvider}
                   onChange={(e) => setLinkProvider(e.target.value)}
                 />
                 <Input
-                  aria-label="Wise recipient id"
-                  placeholder="Wise recipient id"
+                  aria-label={t("dash.wise_admin.recipient_id")}
+                  placeholder={t("dash.wise_admin.recipient_id")}
                   inputMode="numeric"
                   className="max-w-[12rem]"
                   value={linkRecipient}
@@ -371,7 +421,7 @@ export function WisePayoutsAdminCard() {
                 />
                 <Button type="submit" size="sm" variant="outline" disabled={busy !== null}>
                   {busy === "link" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Link2 className="h-3.5 w-3.5" />}
-                  Link
+                  {t("dash.wise_admin.link")}
                 </Button>
               </div>
             </form>
@@ -382,19 +432,11 @@ export function WisePayoutsAdminCard() {
           open={pending !== null}
           title={
             pending?.kind === "approve"
-              ? `Approve payout #${pending.payout.id}?`
-              : `Release payout #${pending?.payout.id ?? ""}?`
+              ? t("dash.wise_admin.approve_title", { id: pending.payout.id })
+              : t("dash.wise_admin.release_title", { id: pending?.payout.id ?? "" })
           }
-          description={
-            !pending
-              ? ""
-              : pending.kind === "approve"
-                ? `${money(pending.payout.amount_micros)} to ${pending.payout.provider_id} in ${pending.payout.target_currency}. Wise creates the transfer on the next pass${status?.auto_fund ? " and pays it from the balance" : "; you fund it in Wise"}.`
-                : pending.payout.wise_transfer_id == null
-                  ? `This payout has no transfer on record. Release it only if you looked in Wise and found no transfer with the reference XCL-${pending.payout.id}. Its earnings go back in the queue.`
-                  : `Wise is asked again first; the release is refused unless Wise says transfer ${pending.payout.wise_transfer_id} was cancelled or refunded. Its earnings go back in the queue.`
-          }
-          confirmLabel={pending?.kind === "approve" ? "Approve payout" : "Release payout"}
+          description={pending ? describe(pending) : ""}
+          confirmLabel={pending?.kind === "approve" ? t("dash.wise_admin.approve_confirm") : t("dash.wise_admin.release_confirm")}
           variant={pending?.kind === "release" ? "danger" : "default"}
           onConfirm={confirmPending}
           onCancel={() => setPending(null)}

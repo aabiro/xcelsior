@@ -14,6 +14,7 @@ No route here takes an amount. See ``billing/wise_payouts.py``.
 """
 
 import logging
+from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
@@ -156,11 +157,16 @@ def api_provider_wise_set_recipient(
     return {"ok": True, "recipient": recipient, "changed": result["changed"]}
 
 
+#: Wise is asked for its field names and messages in the reader's language.
+DashboardLanguage = Literal["en", "fr"]
+
+
 class WiseBankRequirementsRequest(BaseModel):
     currency: str = Field(min_length=3, max_length=3)
     type: str | None = Field(default=None, max_length=40)
     account_holder_name: str | None = Field(default=None, max_length=140)
     details: dict[str, str] = Field(default_factory=dict)
+    lang: DashboardLanguage | None = None
 
 
 class WiseBankRecipientRequest(BaseModel):
@@ -168,6 +174,7 @@ class WiseBankRecipientRequest(BaseModel):
     type: str = Field(min_length=2, max_length=40)
     account_holder_name: str = Field(min_length=2, max_length=140)
     details: dict[str, str]
+    lang: DashboardLanguage | None = None
 
 
 def _require_destination_editor(request: Request, provider_id: str) -> dict:
@@ -186,12 +193,13 @@ def api_provider_wise_bank_requirements(
     provider_id: str,
     request: Request,
     currency: str = Query(min_length=3, max_length=3),
+    lang: DashboardLanguage | None = Query(default=None),
 ):
     """The bank-detail fields Wise needs for this payout currency."""
     _require_destination_editor(request, provider_id)
     _check_billing_payment_rate_limit(provider_id, "wise-bank-requirements")
     try:
-        return {"ok": True, **wise.bank_requirements(currency=currency)}
+        return {"ok": True, **wise.bank_requirements(currency=currency, language=lang)}
     except wise.WiseError as exc:
         _raise(exc)
 
@@ -211,6 +219,7 @@ def api_provider_wise_bank_requirements_refresh(
                 recipient_type=body.type,
                 holder_name=body.account_holder_name,
                 details=body.details,
+                language=body.lang,
             ),
         }
     except wise.WiseError as exc:
@@ -232,6 +241,7 @@ def api_provider_wise_set_bank_recipient(
             holder_name=body.account_holder_name,
             details=body.details,
             actor=f"user:{_actor(user)}",
+            language=body.lang,
         )
     except wise.WiseError as exc:
         _raise(exc)

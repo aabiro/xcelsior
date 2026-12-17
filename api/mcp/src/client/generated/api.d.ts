@@ -4342,6 +4342,8 @@ export interface components {
             details: {
                 [key: string]: string;
             };
+            /** Lang */
+            lang?: ("en" | "fr") | null;
         };
         /** WiseBankRequirementsRequest */
         WiseBankRequirementsRequest: {
@@ -4355,6 +4357,8 @@ export interface components {
             details?: {
                 [key: string]: string;
             };
+            /** Lang */
+            lang?: ("en" | "fr") | null;
         };
         /** WiseEmailRecipientRequest */
         WiseEmailRecipientRequest: {

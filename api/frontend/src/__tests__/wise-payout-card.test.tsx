@@ -21,8 +21,21 @@ const apiMocks = vi.hoisted(() => {
 
 vi.mock("@/lib/api", () => apiMocks);
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() } }));
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }),
+  usePathname: () => "/dashboard/earnings",
+}));
 
 import { WisePayoutCard } from "@/components/providers/wise-payout-card";
+import { LocaleProvider } from "@/lib/locale";
+
+function renderCard() {
+  return render(
+    <LocaleProvider>
+      <WisePayoutCard providerId="prov-1" />
+    </LocaleProvider>,
+  );
+}
 
 function status(overrides: Partial<ProviderWiseStatus> = {}): { ok: true; wise: ProviderWiseStatus } {
   return {
@@ -113,11 +126,14 @@ function eurTypes(withState = false): WiseRequirementType[] {
 }
 
 describe("WisePayoutCard", () => {
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => {
+    vi.clearAllMocks();
+    window.localStorage.clear();
+  });
 
   it("shows the Wise mark, the queue and that support sets the destination", async () => {
     apiMocks.fetchWiseProvider.mockResolvedValue(status({ enabled: false }));
-    render(<WisePayoutCard providerId="prov-1" />);
+    renderCard();
 
     expect(await screen.findByTestId("wise-support-setup")).toBeInTheDocument();
     expect(screen.getByLabelText("Wise")).toBeInTheDocument();
@@ -141,7 +157,7 @@ describe("WisePayoutCard", () => {
         },
       }),
     );
-    render(<WisePayoutCard providerId="prov-1" />);
+    renderCard();
 
     expect(await screen.findByTestId("wise-destination")).toHaveTextContent("CAD account ending in 4242");
     expect(screen.getByText(/payouts to it start after/)).toBeInTheDocument();
@@ -155,7 +171,7 @@ describe("WisePayoutCard", () => {
         detail: { code: "bad_name", message: "Enter the account holder's full name" },
       }),
     );
-    render(<WisePayoutCard providerId="prov-1" />);
+    renderCard();
 
     await screen.findByTestId("wise-email-form");
     expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["CAD", "EUR", "GBP", "USD"]);
@@ -177,7 +193,7 @@ describe("WisePayoutCard", () => {
 
   it("says so when the status cannot be loaded", async () => {
     apiMocks.fetchWiseProvider.mockRejectedValue(new Error("Network down"));
-    render(<WisePayoutCard providerId="prov-1" />);
+    renderCard();
     expect(await screen.findByText("Network down")).toBeInTheDocument();
   });
 
@@ -185,12 +201,12 @@ describe("WisePayoutCard", () => {
     apiMocks.fetchWiseProvider.mockResolvedValue(status({ bank_details: true, currencies: ["CAD", "EUR"] }));
     apiMocks.fetchWiseBankRequirements.mockResolvedValue({ ok: true, currency: "EUR", types: eurTypes() });
     apiMocks.refreshWiseBankRequirements.mockResolvedValue({ ok: true, currency: "EUR", types: eurTypes(true) });
-    render(<WisePayoutCard providerId="prov-1" />);
+    renderCard();
 
     await screen.findByTestId("wise-bank-form");
     fireEvent.change(screen.getByLabelText("Currency you receive"), { target: { value: "EUR" } });
     await screen.findByLabelText("IBAN");
-    expect(apiMocks.fetchWiseBankRequirements).toHaveBeenLastCalledWith("prov-1", "EUR");
+    expect(apiMocks.fetchWiseBankRequirements).toHaveBeenLastCalledWith("prov-1", "EUR", "en");
     expect(screen.queryByLabelText("State")).not.toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText("Account holder's full name"), { target: { value: "Pat Provider" } });
@@ -204,6 +220,7 @@ describe("WisePayoutCard", () => {
         type: "iban",
         account_holder_name: "Pat Provider",
         details: { legalType: "PRIVATE", "address.country": "US" },
+        lang: "en",
       }),
     );
     expect(await screen.findByLabelText("State")).toBeInTheDocument();
@@ -222,7 +239,7 @@ describe("WisePayoutCard", () => {
         },
       }),
     );
-    render(<WisePayoutCard providerId="prov-1" />);
+    renderCard();
 
     await screen.findByLabelText("IBAN");
     fireEvent.change(screen.getByLabelText("Account holder's full name"), { target: { value: "Pat Provider" } });
@@ -231,7 +248,7 @@ describe("WisePayoutCard", () => {
 
     // The format and the unanswered required fields are caught here, before Wise is called.
     expect(await screen.findByText("IBAN is not in the expected format")).toBeInTheDocument();
-    expect(screen.getByText("Enter recipient type")).toBeInTheDocument();
+    expect(screen.getByText("Recipient type is required")).toBeInTheDocument();
     expect(apiMocks.setWiseBankRecipient).not.toHaveBeenCalled();
 
     fireEvent.change(screen.getByLabelText("IBAN"), { target: { value: "DE89370400440532013000" } });
@@ -247,6 +264,7 @@ describe("WisePayoutCard", () => {
         type: "iban",
         account_holder_name: "Pat Provider",
         details: { legalType: "PRIVATE", IBAN: "DE89370400440532013000", "address.country": "DE" },
+        lang: "en",
       }),
     );
     expect(await screen.findByText("Please specify a valid IBAN.")).toBeInTheDocument();
@@ -269,7 +287,7 @@ describe("WisePayoutCard", () => {
       }),
     );
     apiMocks.fetchWiseBankRequirements.mockResolvedValue({ ok: true, currency: "CAD", types: eurTypes() });
-    render(<WisePayoutCard providerId="prov-1" />);
+    renderCard();
 
     fireEvent.click(await screen.findByRole("button", { name: /Change bank account/ }));
     expect(await screen.findByText(/A new bank account replaces EUR account ending in 3000/)).toBeInTheDocument();
@@ -323,7 +341,7 @@ describe("WisePayoutCard", () => {
     apiMocks.fetchWiseProvider.mockResolvedValue(status({ bank_details: true, currencies: ["GBP"] }));
     apiMocks.fetchWiseBankRequirements.mockResolvedValue({ ok: true, currency: "GBP", types: gbp });
     apiMocks.setWiseBankRecipient.mockResolvedValue({ ok: true, changed: true, recipient: {} });
-    render(<WisePayoutCard providerId="prov-1" />);
+    renderCard();
 
     await screen.findByLabelText("Full Name");
     // One name box, Wise's, not a second one of our own.
@@ -344,7 +362,44 @@ describe("WisePayoutCard", () => {
         type: "sort_code",
         account_holder_name: "Pat Provider",
         details: { legalType: "BUSINESS", sortCode: "40-30-20" },
+        lang: "en",
       }),
     );
+  });
+
+  it("reads in French, and asks Wise for its field names in French", async () => {
+    window.localStorage.setItem("xcelsior-locale", "fr");
+    apiMocks.fetchWiseProvider.mockResolvedValue(status({ enabled: false }));
+    const { unmount } = renderCard();
+
+    expect(await screen.findByText(/destinations Wise sont configurées par le soutien Xcelsior/)).toBeInTheDocument();
+    expect(screen.getByTestId("wise-support-setup")).toHaveTextContent("support@xcelsior.ca");
+    expect(screen.getByTestId("wise-queued")).toHaveTextContent("En file d'attente pour Wise : $20.48 CAD pour 4 tâches");
+    expect(screen.getByText(/virements Wise sont suspendus/)).toBeInTheDocument();
+    unmount();
+
+    apiMocks.fetchWiseProvider.mockResolvedValue(status({ bank_details: true, currencies: ["EUR"] }));
+    apiMocks.fetchWiseBankRequirements.mockResolvedValue({
+      ok: true,
+      currency: "EUR",
+      types: [{ ...eurTypes()[0], fields: eurTypes()[0].fields.slice(1) }],
+    });
+    renderCard();
+
+    // Wise's form had no person-or-business question here, so ours is asked, in French.
+    const legal = await screen.findByLabelText("Type de destinataire");
+    expect(within(legal).getAllByRole("option").map((o) => o.textContent)).toEqual([
+      "Choisir…",
+      "Particulier",
+      "Entreprise",
+    ]);
+    expect(apiMocks.fetchWiseBankRequirements).toHaveBeenLastCalledWith("prov-1", "EUR", "fr");
+    fireEvent.change(screen.getByLabelText("Nom complet du titulaire du compte"), { target: { value: "Pat" } });
+    fireEvent.change(screen.getByLabelText("IBAN"), { target: { value: "pas un iban" } });
+    fireEvent.click(screen.getByRole("button", { name: "Enregistrer le compte bancaire" }));
+    expect(await screen.findByText("IBAN : format inattendu")).toBeInTheDocument();
+    expect(screen.getByText("Type de destinataire : champ obligatoire")).toBeInTheDocument();
+    expect(screen.getByTestId("wise-bank-error")).toHaveTextContent("Vérifiez les champs en surbrillance.");
+    expect(apiMocks.setWiseBankRecipient).not.toHaveBeenCalled();
   });
 });

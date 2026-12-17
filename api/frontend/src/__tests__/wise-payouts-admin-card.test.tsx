@@ -24,8 +24,21 @@ const apiMocks = vi.hoisted(() => {
 vi.mock("@/lib/api", () => apiMocks);
 const toastMocks = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), info: vi.fn() }));
 vi.mock("sonner", () => ({ toast: toastMocks }));
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }),
+  usePathname: () => "/dashboard/admin/revenue",
+}));
 
 import { WisePayoutsAdminCard } from "@/components/admin/wise-payouts-admin-card";
+import { LocaleProvider } from "@/lib/locale";
+
+function renderCard() {
+  return render(
+    <LocaleProvider>
+      <WisePayoutsAdminCard />
+    </LocaleProvider>,
+  );
+}
 
 function rail(overrides: Partial<WiseRailStatus> = {}): WiseRailStatus {
   return {
@@ -77,12 +90,13 @@ function payout(overrides: Partial<WisePayout> = {}): WisePayout {
 describe("WisePayoutsAdminCard", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    window.localStorage.clear();
     apiMocks.fetchAdminWiseStatus.mockResolvedValue({ ok: true, wise: rail() });
     apiMocks.fetchAdminWisePayouts.mockResolvedValue({ ok: true, payouts: [payout()] });
   });
 
   it("shows the switches and how much to add to the Wise balance", async () => {
-    render(<WisePayoutsAdminCard />);
+    renderCard();
 
     expect(await screen.findByTestId("wise-top-up")).toHaveTextContent("$50.00");
     expect(screen.getByTestId("wise-top-up")).toHaveTextContent("$140.00 if everything waiting is approved");
@@ -93,14 +107,14 @@ describe("WisePayoutsAdminCard", () => {
 
   it("says Wise is not configured instead of showing an empty rail", async () => {
     apiMocks.fetchAdminWiseStatus.mockResolvedValue({ ok: true, wise: rail({ configured: false }) });
-    render(<WisePayoutsAdminCard />);
+    renderCard();
     expect(await screen.findByTestId("wise-not-configured")).toBeInTheDocument();
     expect(screen.queryByText("Approve")).not.toBeInTheDocument();
   });
 
   it("approves a payout only after the admin confirms the amount and destination", async () => {
     apiMocks.approveAdminWisePayout.mockResolvedValue({ ok: true, payout: payout({ status: "approved" }) });
-    render(<WisePayoutsAdminCard />);
+    renderCard();
 
     const row = await screen.findByTestId("wise-payout-7");
     fireEvent.click(within(row).getByRole("button", { name: "Approve" }));
@@ -117,7 +131,7 @@ describe("WisePayoutsAdminCard", () => {
       payouts: [payout({ status: "needs_review", error: "Wise did not answer" })],
     });
     apiMocks.releaseAdminWisePayout.mockResolvedValue({ ok: true, payout: payout({ status: "released" }) });
-    render(<WisePayoutsAdminCard />);
+    renderCard();
 
     fireEvent.click(await screen.findByRole("button", { name: "Release" }));
     expect(screen.getByText(/found no transfer with the reference XCL-7/)).toBeInTheDocument();
@@ -133,7 +147,7 @@ describe("WisePayoutsAdminCard", () => {
     apiMocks.syncAdminWisePayout.mockRejectedValue(
       new apiMocks.ApiError(502, "[object Object]", { detail: { code: "wise_unknown_outcome", message: "Wise did not answer" } }),
     );
-    render(<WisePayoutsAdminCard />);
+    renderCard();
 
     expect(await screen.findByText(/Wise: incoming payment waiting/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
@@ -148,7 +162,7 @@ describe("WisePayoutsAdminCard", () => {
       changed: true,
       recipient: { display_hint: "EUR account ending in 3000" },
     });
-    render(<WisePayoutsAdminCard />);
+    renderCard();
 
     const form = await screen.findByTestId("wise-link-recipient");
     fireEvent.change(within(form).getByLabelText("Provider id"), { target: { value: " prov-2 " } });
@@ -163,6 +177,33 @@ describe("WisePayoutsAdminCard", () => {
       expect(toastMocks.success).toHaveBeenCalledWith(
         "Linked EUR account ending in 3000. The provider was emailed and the cool-off started.",
       ),
+    );
+  });
+
+  it("reads in French, payout states and the approval question included", async () => {
+    window.localStorage.setItem("xcelsior-locale", "fr");
+    apiMocks.approveAdminWisePayout.mockResolvedValue({ ok: true, payout: payout({ status: "approved" }) });
+    apiMocks.batchAdminWisePayouts.mockResolvedValue({ ok: true, created: [], skipped: { "prov-9": "below_minimum" } });
+    renderCard();
+
+    expect(await screen.findByText("À ajouter au solde")).toBeInTheDocument();
+    expect(screen.getByTestId("wise-top-up")).toHaveTextContent("$140.00 si tout ce qui attend est approuvé");
+    const settings = screen.getByRole("region", { name: "Réglages Wise" });
+    expect(within(settings).getByText("Manuel")).toBeInTheDocument();
+    expect(screen.getByText(/une nouvelle destination attend 72 h/)).toBeInTheDocument();
+    const row = screen.getByTestId("wise-payout-7");
+    expect(row).toHaveTextContent("En attente d'approbation");
+    expect(row).toHaveTextContent("3 revenus");
+
+    fireEvent.click(within(row).getByRole("button", { name: "Approuver" }));
+    expect(screen.getByText(/\$90\.00 pour prov-1 en EUR\. Wise crée le virement au prochain passage ; vous le financez dans Wise\./)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Approuver le versement" }));
+    await waitFor(() => expect(toastMocks.success).toHaveBeenCalledWith("Versement n° 7 approuvé."));
+
+    // French counts zero as singular.
+    fireEvent.click(screen.getByRole("button", { name: /Regrouper maintenant/ }));
+    await waitFor(() =>
+      expect(toastMocks.success).toHaveBeenCalledWith("0 versement créé pour approbation, 1 fournisseur ignoré."),
     );
   });
 });

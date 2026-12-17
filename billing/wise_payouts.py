@@ -432,7 +432,12 @@ class WiseClient:
         return self._call("GET", f"/v2/accounts/{int(recipient_id)}")
 
     def account_requirements(
-        self, *, target_currency: str, source_amount: str, recipient: dict | None = None
+        self,
+        *,
+        target_currency: str,
+        source_amount: str,
+        recipient: dict | None = None,
+        language: str | None = None,
     ) -> Any:
         """The fields Wise needs for a bank recipient on this route.
 
@@ -443,7 +448,7 @@ class WiseClient:
         """
 
         params = {"source": CURRENCY, "target": target_currency, "sourceAmount": source_amount}
-        headers = {"Accept-Minor-Version": "1"}
+        headers = {"Accept-Minor-Version": "1", **_language_headers(language)}
         if recipient is None:
             return self._call("GET", "/v1/account-requirements", params=params, headers=headers)
         return self._call(
@@ -451,11 +456,18 @@ class WiseClient:
         )
 
     def create_bank_recipient(
-        self, *, currency: str, recipient_type: str, holder_name: str, details: dict
+        self,
+        *,
+        currency: str,
+        recipient_type: str,
+        holder_name: str,
+        details: dict,
+        language: str | None = None,
     ) -> dict:
         return self._call(
             "POST",
             "/v1/accounts",
+            headers=_language_headers(language) or None,
             json_body={
                 "profile": self._profile,
                 "currency": currency,
@@ -942,6 +954,15 @@ _DETAIL_KEY_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,39}(?:\.[A-Za-z][A-Za-z0-9
 _MAX_DETAIL_FIELDS = 40
 _MAX_DETAIL_VALUE = 200
 
+#: The dashboard's languages. Wise answers ``Accept-Language`` in these (its
+#: "Language support" guide) and falls back to British English for any it
+#: lacks, so the header can only change the words, never the fields.
+_LANGUAGES = frozenset({"en", "fr"})
+
+
+def _language_headers(language: str | None) -> dict[str, str]:
+    return {"Accept-Language": language} if language in _LANGUAGES else {}
+
 
 def bank_details_enabled() -> bool:
     """Provider self-service by bank details. On unless switched off.
@@ -1109,6 +1130,7 @@ def bank_requirements(
     recipient_type: str | None = None,
     holder_name: str | None = None,
     details: dict | None = None,
+    language: str | None = None,
     client: WiseClient | None = None,
 ) -> dict:
     """The bank-detail form for one payout currency, as Wise defines it today.
@@ -1138,6 +1160,7 @@ def bank_requirements(
             target_currency=currency,
             source_amount=micros_to_amount(max_payout_micros()),
             recipient=body,
+            language=language,
         )
     except WiseAPIError as exc:
         if 400 <= exc.http_status < 500 and exc.field_errors:
@@ -1157,6 +1180,7 @@ def set_bank_recipient(
     holder_name: str,
     details: dict,
     actor: str,
+    language: str | None = None,
     client: WiseClient | None = None,
 ) -> dict:
     """Provider path: create a bank recipient at Wise and make it the destination.
@@ -1194,6 +1218,7 @@ def set_bank_recipient(
                 recipient_type=recipient_type,
                 holder_name=holder_name,
                 details=nested,
+                language=language,
             )
         except WiseAPIError as exc:
             if 400 <= exc.http_status < 500:

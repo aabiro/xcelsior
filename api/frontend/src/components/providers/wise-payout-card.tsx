@@ -13,6 +13,7 @@ import { WiseBankDetailsForm } from "@/components/providers/wise-bank-details-fo
 import * as api from "@/lib/api";
 import { errorMessage } from "@/lib/api-errors";
 import { CURRENCY } from "@/lib/currency";
+import { useLocale } from "@/lib/locale";
 
 /**
  * Wise bank-transfer payouts on the earnings page.
@@ -28,6 +29,20 @@ import { CURRENCY } from "@/lib/currency";
 
 const SUPPORT_EMAIL = "support@xcelsior.ca";
 
+/** What a provider reads for each payout state (`wise_payouts.status`). */
+const PAYOUT_STATUS_KEYS: Record<string, string> = {
+  pending_approval: "dash.wise.payout_pending_approval",
+  approved: "dash.wise.payout_approved",
+  creating: "dash.wise.payout_creating",
+  unknown: "dash.wise.payout_unknown",
+  awaiting_funding: "dash.wise.payout_awaiting_funding",
+  funded: "dash.wise.payout_funded",
+  sent: "dash.wise.payout_sent",
+  needs_review: "dash.wise.payout_needs_review",
+  rejected: "dash.wise.payout_rejected",
+  released: "dash.wise.payout_released",
+};
+
 function cad(value: number): string {
   return `$${value.toFixed(2)}`;
 }
@@ -39,6 +54,7 @@ function when(value: string | null | undefined): string {
 }
 
 export function WisePayoutCard({ providerId }: { providerId: string }) {
+  const { t, displayLocale } = useLocale();
   const [status, setStatus] = useState<api.ProviderWiseStatus | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -60,7 +76,8 @@ export function WisePayoutCard({ providerId }: { providerId: string }) {
       const offered = res.wise.currencies ?? [];
       if (offered.length && !offered.includes(CURRENCY)) setCurrency(offered[0]);
     } catch (err) {
-      setLoadError(errorMessage(err, "Wise payout status could not be loaded."));
+      // "" stands for the translated fallback, so a language switch does not reload.
+      setLoadError(errorMessage(err, ""));
     } finally {
       setLoading(false);
     }
@@ -80,11 +97,11 @@ export function WisePayoutCard({ providerId }: { providerId: string }) {
         currency,
         account_holder_name: holder.trim(),
       });
-      toast.success("Wise destination saved. We emailed you to confirm the change.");
+      toast.success(t("dash.wise.email_saved"));
       setEmail("");
       await load();
     } catch (err) {
-      setFormError(errorMessage(err, "The Wise destination could not be saved."));
+      setFormError(errorMessage(err, t("dash.wise.email_save_error")));
     } finally {
       setSaving(false);
     }
@@ -95,10 +112,10 @@ export function WisePayoutCard({ providerId }: { providerId: string }) {
     setDisconnecting(true);
     try {
       await api.disconnectWiseProvider(providerId);
-      toast.success("Wise payouts stopped. Queued earnings stay queued.");
+      toast.success(t("dash.wise.stopped"));
       await load();
     } catch (err) {
-      toast.error(errorMessage(err, "Wise payouts could not be stopped."));
+      toast.error(errorMessage(err, t("dash.wise.stop_error")));
     } finally {
       setDisconnecting(false);
     }
@@ -119,6 +136,24 @@ export function WisePayoutCard({ providerId }: { providerId: string }) {
     />
   ) : null;
 
+  const [supportBefore, supportAfter = ""] = t("dash.wise.support_setup").split("{email}");
+  const [queuedBefore, queuedAfter = ""] = status
+    ? t("dash.wise.queued", {
+        jobs: t(
+          new Intl.PluralRules(displayLocale).select(status.queued_jobs) === "one"
+            ? "dash.wise.jobs_one"
+            : "dash.wise.jobs_other",
+          { count: status.queued_jobs },
+        ),
+      }).split("{amount}")
+    : [""];
+  const latest = status?.latest_payout ?? null;
+  const latestStatus = latest
+    ? PAYOUT_STATUS_KEYS[latest.status]
+      ? t(PAYOUT_STATUS_KEYS[latest.status])
+      : latest.status.replaceAll("_", " ")
+    : "";
+
   return (
     <Card
       data-testid="wise-payout-card"
@@ -127,34 +162,33 @@ export function WisePayoutCard({ providerId }: { providerId: string }) {
       <CardHeader className="pb-2">
         <CardTitle className="text-base flex items-center gap-2.5">
           <WiseLogo className="text-base" />
-          <span className="text-text-secondary font-normal text-sm">Bank transfer</span>
+          <span className="text-text-secondary font-normal text-sm">{t("dash.wise.subtitle")}</span>
         </CardTitle>
         <CardDescription className="mt-1">
-          Earnings queued for Wise go to your bank in one transfer once they reach the minimum
-          {status ? ` (${cad(status.minimum_payout_cad)} ${CURRENCY})` : ""}.
+          {status
+            ? t("dash.wise.desc_min", { amount: `${cad(status.minimum_payout_cad)} ${CURRENCY}` })
+            : t("dash.wise.desc")}
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-3">
         {loading ? (
           <p className="flex items-center gap-2 text-xs text-text-muted">
-            <Loader2 className="h-3.5 w-3.5 animate-spin" /> Checking Wise…
+            <Loader2 className="h-3.5 w-3.5 animate-spin" /> {t("dash.wise.checking")}
           </p>
-        ) : loadError || !status ? (
-          <p className="text-xs text-accent-red">{loadError ?? "Wise payout status could not be loaded."}</p>
+        ) : loadError !== null || !status ? (
+          <p className="text-xs text-accent-red">{loadError || t("dash.wise.load_error")}</p>
         ) : (
           <>
             {!status.enabled && (
               <p className="rounded-lg border border-border/60 bg-surface/40 px-3 py-2 text-xs text-text-secondary">
-                Wise transfers are paused on the platform right now. Earnings you queue stay queued
-                and are sent when transfers resume.
+                {t("dash.wise.paused")}
               </p>
             )}
 
             {recipient && changing && status.bank_details ? (
               <div className="space-y-2">
                 <p className="text-xs text-text-secondary">
-                  A new bank account replaces {recipient.display_hint}. It waits a few days before its
-                  first payout, and a payout not yet approved is put back in the queue.
+                  {t("dash.wise.change_intro", { account: recipient.display_hint })}
                 </p>
                 {bankForm}
               </div>
@@ -179,8 +213,8 @@ export function WisePayoutCard({ providerId }: { providerId: string }) {
                     </div>
                     <p className="mt-0.5 text-xs text-text-secondary">
                       {recipient.payable
-                        ? "Ready: Wise payouts go to this destination."
-                        : `New destination: payouts to it start after ${when(recipient.payouts_enabled_after)}.`}
+                        ? t("dash.wise.ready")
+                        : t("dash.wise.new_destination", { date: when(recipient.payouts_enabled_after) })}
                     </p>
                     <div className="mt-2 flex flex-wrap gap-1">
                       {status.bank_details && (
@@ -191,7 +225,7 @@ export function WisePayoutCard({ providerId }: { providerId: string }) {
                           onClick={() => setChanging(true)}
                           disabled={disconnecting}
                         >
-                          <Landmark className="h-3 w-3" /> Change bank account
+                          <Landmark className="h-3 w-3" /> {t("dash.wise.change_bank")}
                         </Button>
                       )}
                       <Button
@@ -202,9 +236,9 @@ export function WisePayoutCard({ providerId }: { providerId: string }) {
                         disabled={disconnecting}
                       >
                         {disconnecting ? (
-                          <><Loader2 className="h-3 w-3 animate-spin" /> Stopping…</>
+                          <><Loader2 className="h-3 w-3 animate-spin" /> {t("dash.wise.stopping")}</>
                         ) : (
-                          <><Unlink className="h-3 w-3" /> Stop Wise payouts</>
+                          <><Unlink className="h-3 w-3" /> {t("dash.wise.stop")}</>
                         )}
                       </Button>
                     </div>
@@ -212,9 +246,9 @@ export function WisePayoutCard({ providerId }: { providerId: string }) {
                 </div>
                 <ConfirmDialog
                   open={confirmDisconnect}
-                  title="Stop Wise payouts?"
-                  description="Nothing more is sent to this destination. Earnings already queued for Wise stay queued until you set a destination again."
-                  confirmLabel="Stop Wise payouts"
+                  title={t("dash.wise.stop_title")}
+                  description={t("dash.wise.stop_desc")}
+                  confirmLabel={t("dash.wise.stop")}
                   variant="danger"
                   onConfirm={handleDisconnect}
                   onCancel={() => setConfirmDisconnect(false)}
@@ -224,29 +258,26 @@ export function WisePayoutCard({ providerId }: { providerId: string }) {
               bankForm
             ) : status.self_service ? (
               <form className="space-y-2" onSubmit={handleSave} data-testid="wise-email-form">
-                <p className="text-xs text-text-secondary">
-                  Enter the email address of your Wise account. New destinations wait a few days
-                  before the first payout, and we email you about every change.
-                </p>
+                <p className="text-xs text-text-secondary">{t("dash.wise.email_intro")}</p>
                 <Input
                   type="email"
                   required
                   autoComplete="email"
-                  placeholder="Wise account email"
-                  aria-label="Wise account email"
+                  placeholder={t("dash.wise.email_label")}
+                  aria-label={t("dash.wise.email_label")}
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                 />
                 <Input
                   required
                   autoComplete="name"
-                  placeholder="Account holder's full name"
-                  aria-label="Account holder's full name"
+                  placeholder={t("dash.wise.holder_label")}
+                  aria-label={t("dash.wise.holder_label")}
                   value={holder}
                   onChange={(e) => setHolder(e.target.value)}
                 />
                 <select
-                  aria-label="Payout currency"
+                  aria-label={t("dash.wise.currency_label")}
                   className="h-9 w-full rounded-md border border-border bg-background px-3 text-sm text-text-primary"
                   value={currency}
                   onChange={(e) => setCurrency(e.target.value)}
@@ -260,27 +291,35 @@ export function WisePayoutCard({ providerId }: { providerId: string }) {
                 {formError && <p className="text-xs text-accent-red">{formError}</p>}
                 <Button type="submit" size="sm" className="w-full" disabled={saving}>
                   {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
-                  Save Wise destination
+                  {t("dash.wise.save_email")}
                 </Button>
               </form>
             ) : (
               <p className="text-xs text-text-secondary" data-testid="wise-support-setup">
-                Wise destinations are set up by Xcelsior support for now. Email{" "}
-                <span className="font-medium text-text-primary">{SUPPORT_EMAIL}</span> from your
-                account email to be paid by Wise.
+                {supportBefore}
+                <span className="font-medium text-text-primary">{SUPPORT_EMAIL}</span>
+                {supportAfter}
               </p>
             )}
 
             <div className="rounded-lg border border-border/50 bg-background/40 px-3 py-2.5 text-xs text-text-secondary">
               <p data-testid="wise-queued">
-                Queued for Wise: <span className="font-semibold text-text-primary">{cad(status.queued_cad)} {CURRENCY}</span>
-                {" "}from {status.queued_jobs} {status.queued_jobs === 1 ? "job" : "jobs"}
+                {queuedBefore}
+                <span className="font-semibold text-text-primary">{cad(status.queued_cad)} {CURRENCY}</span>
+                {queuedAfter}
               </p>
-              {status.latest_payout && (
+              {latest && (
                 <p className="mt-1">
-                  Last payout: {cad(status.latest_payout.amount_micros / 1_000_000)} {CURRENCY},{" "}
-                  {status.latest_payout.status.replaceAll("_", " ")}
-                  {status.latest_payout.sent_at ? `, sent ${when(status.latest_payout.sent_at)}` : ""}
+                  {latest.sent_at
+                    ? t("dash.wise.last_payout_sent", {
+                        amount: `${cad(latest.amount_micros / 1_000_000)} ${CURRENCY}`,
+                        status: latestStatus,
+                        date: when(latest.sent_at),
+                      })
+                    : t("dash.wise.last_payout", {
+                        amount: `${cad(latest.amount_micros / 1_000_000)} ${CURRENCY}`,
+                        status: latestStatus,
+                      })}
                 </p>
               )}
             </div>

@@ -1789,15 +1789,18 @@ export interface WiseFieldError {
   message: string;
 }
 
-export async function fetchWiseBankRequirements(providerId: string, currency: string) {
+/** `lang` asks Wise for its field names in that language ("en" or "fr"); Wise answers in English otherwise. */
+export async function fetchWiseBankRequirements(providerId: string, currency: string, lang?: string) {
+  const query = new URLSearchParams({ currency });
+  if (lang) query.set("lang", lang);
   return apiFetch<{ ok: boolean } & WiseBankRequirements>(
-    `/api/providers/${encodeURIComponent(providerId)}/wise/bank-requirements?currency=${encodeURIComponent(currency)}`,
+    `/api/providers/${encodeURIComponent(providerId)}/wise/bank-requirements?${query.toString()}`,
   );
 }
 
 export async function refreshWiseBankRequirements(
   providerId: string,
-  body: { currency: string; type: string; account_holder_name?: string; details: Record<string, string> },
+  body: { currency: string; type: string; account_holder_name?: string; details: Record<string, string>; lang?: string },
 ) {
   return apiFetch<{ ok: boolean } & WiseBankRequirements>(
     `/api/providers/${encodeURIComponent(providerId)}/wise/bank-requirements`,
@@ -1807,7 +1810,7 @@ export async function refreshWiseBankRequirements(
 
 export async function setWiseBankRecipient(
   providerId: string,
-  body: { currency: string; type: string; account_holder_name: string; details: Record<string, string> },
+  body: { currency: string; type: string; account_holder_name: string; details: Record<string, string>; lang?: string },
 ) {
   return apiFetch<{ ok: boolean; recipient: ProviderWiseRecipient; changed: boolean }>(
     `/api/providers/${encodeURIComponent(providerId)}/wise/bank-recipient`,
