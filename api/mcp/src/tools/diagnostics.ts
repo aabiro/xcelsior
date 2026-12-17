@@ -170,7 +170,7 @@ export function registerDiagnosticTools(server: McpServer, client: XcelsiorApiCl
           (blockers.length
             ? "Would not withdraw now: " + blockers.join(" ")
             : `Would withdraw the whole balance, $${String(balance.available_cad ?? 0)}, to ${method}.`) +
-          " A first withdrawal is held for a few days and one far above earlier ones waits for an " +
+          " A first withdrawal waits 7 days and one far above earlier ones waits for an " +
           "admin's review; the API decides both. Nothing has changed. Withdrawing needs the provider " +
           "signed in to the dashboard: send them to the earnings page, or call again with confirm:true " +
           "and report what the API says.",

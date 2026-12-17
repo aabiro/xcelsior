@@ -586,7 +586,7 @@ const DESCRIPTIONS: Record<ToolName, string> = {
     "it (a method that is not ready, a withdrawal already on its way, a balance under the minimum), " +
     "and changes nothing. Calling it costs nothing: the amount is the balance the API computed, not " +
     "supplied by you, and the destination is the provider's own account. With confirm:true it creates " +
-    "a withdrawal request, and the API decides: it holds a first withdrawal for a few days, sends one " +
+    "a withdrawal request, and the API decides: it holds a first withdrawal for 7 days, sends one " +
     "far above earlier withdrawals to an admin for review, and requires the provider signed in to " +
     "the dashboard, so an agent credential is refused and the answer says to use the earnings page. " +
     "Safe to repeat: a provider has one withdrawal on its way at a time, and a repeat is refused " +
