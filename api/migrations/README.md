@@ -98,7 +98,14 @@ since spent on other content. The companion anticipated this and instructs
 the implementer to inspect the real head and renumber (§14, §22.10). This
 table is that renumbering, recorded once so no future work guesses.
 
-**Repository head: `210_no_sample_storefront_tables_and_no_placement_premium.py`.**
+**Repository head: `211_drop_unused_host_payload_index.py`.**
+
+211 drops `idx_hosts_payload_gin`, a GIN index over `hosts.payload` that no
+query used and that every heartbeat paid for: it had grown to 251 MB on a
+two-row table and kept most host updates from being HOT. It adds a partial
+index on delivered `projection_deliveries` receipts by `delivered_at`, which
+the retention delete reads in order. Both run `CONCURRENTLY` outside the
+migration's transaction. Indexes only; the runtime floor stays 209.
 
 210 drops what only the deleted Stripe Connect sample and the placement premium
 used. `connect_accounts` and `connect_products` (139) held the sample

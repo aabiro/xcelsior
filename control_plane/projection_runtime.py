@@ -116,11 +116,7 @@ def _redact_payload(value: Any) -> Any:
     if isinstance(value, dict):
         redacted: dict[str, Any] = {}
         named_secret = any(
-            key in value
-            and any(
-                part in str(value[key]).lower()
-                for part in _FORBIDDEN_KEY_PARTS
-            )
+            key in value and any(part in str(value[key]).lower() for part in _FORBIDDEN_KEY_PARTS)
             for key in ("key", "name", "variable")
         )
         for raw_key, item in value.items():
@@ -332,10 +328,7 @@ def deliver_audit_log_task() -> int:
     delivered = 0
     # PID alone is not unique across containers (each replica is commonly PID
     # 1), so it cannot safely fence a stale claim from another replica.
-    owner = (
-        f"audit-log-{socket.gethostname()}-{os.getpid()}-"
-        f"{uuid.uuid4().hex[:12]}"
-    )
+    owner = f"audit-log-{socket.gethostname()}-{os.getpid()}-" f"{uuid.uuid4().hex[:12]}"
     for _ in range(max_batches):
         count = deliver_pending(
             pool,
@@ -367,12 +360,27 @@ def projection_retention_task() -> int:
         1_000,
         maximum=100_000,
     )
-    with _get_pg_pool().connection() as conn:
-        if not projection_schema_ready(conn):
-            conn.rollback()
-            return 0
-        pruned = prune_delivered(conn, retention_days=days, limit=batch)
-        conn.commit()
+    # One batch per run fell behind: about 16,000 receipts are written a day,
+    # and a daily run of one batch deleted 1,000. Each run now deletes batch
+    # after batch, each in its own short transaction, until a batch comes back
+    # short (caught up) or the run has spent its batches.
+    max_batches = _positive_int(
+        "XCELSIOR_PROJECTION_RETENTION_MAX_BATCHES",
+        50,
+        maximum=1_000,
+    )
+    pool = _get_pg_pool()
+    pruned = 0
+    for _ in range(max_batches):
+        with pool.connection() as conn:
+            if not projection_schema_ready(conn):
+                conn.rollback()
+                break
+            deleted = prune_delivered(conn, retention_days=days, limit=batch)
+            conn.commit()
+        pruned += deleted
+        if deleted < batch:
+            break
     if pruned:
         log.info("projection retention pruned %d delivered receipt(s)", pruned)
     return pruned

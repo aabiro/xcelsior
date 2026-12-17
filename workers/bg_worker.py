@@ -313,7 +313,8 @@ def main():
 
         projection_retention_task()
 
-    register_task("projection_delivery_retention", _projection_retention, 86_400)
+    # Hourly, so a day's receipts never outrun the deletes.
+    register_task("projection_delivery_retention", _projection_retention, 3_600)
 
     # 1b. Expire past-due wallet launch holds (frees available balance)
     def _wallet_hold_expiry():
