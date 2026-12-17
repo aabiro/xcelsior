@@ -47,10 +47,10 @@ function cad(value: number): string {
   return `$${value.toFixed(2)}`;
 }
 
-function when(value: string | null | undefined): string {
+function when(value: string | null | undefined, locale: string): string {
   if (!value) return "";
   const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? "" : date.toLocaleString();
+  return Number.isNaN(date.getTime()) ? "" : date.toLocaleString(locale === "fr" ? "fr-CA" : "en-CA");
 }
 
 export function WisePayoutCard({ providerId }: { providerId: string }) {
@@ -214,7 +214,7 @@ export function WisePayoutCard({ providerId }: { providerId: string }) {
                     <p className="mt-0.5 text-xs text-text-secondary">
                       {recipient.payable
                         ? t("dash.wise.ready")
-                        : t("dash.wise.new_destination", { date: when(recipient.payouts_enabled_after) })}
+                        : t("dash.wise.new_destination", { date: when(recipient.payouts_enabled_after, displayLocale) })}
                     </p>
                     <div className="mt-2 flex flex-wrap gap-1">
                       {status.bank_details && (
@@ -249,6 +249,7 @@ export function WisePayoutCard({ providerId }: { providerId: string }) {
                   title={t("dash.wise.stop_title")}
                   description={t("dash.wise.stop_desc")}
                   confirmLabel={t("dash.wise.stop")}
+                  cancelLabel={t("common.cancel")}
                   variant="danger"
                   onConfirm={handleDisconnect}
                   onCancel={() => setConfirmDisconnect(false)}
@@ -314,7 +315,7 @@ export function WisePayoutCard({ providerId }: { providerId: string }) {
                     ? t("dash.wise.last_payout_sent", {
                         amount: `${cad(latest.amount_micros / 1_000_000)} ${CURRENCY}`,
                         status: latestStatus,
-                        date: when(latest.sent_at),
+                        date: when(latest.sent_at, displayLocale),
                       })
                     : t("dash.wise.last_payout", {
                         amount: `${cad(latest.amount_micros / 1_000_000)} ${CURRENCY}`,

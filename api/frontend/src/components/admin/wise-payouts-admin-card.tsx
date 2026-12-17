@@ -53,10 +53,10 @@ function dollars(value: number | undefined): string {
   return value == null ? "" : money(Math.round(value * 1_000_000));
 }
 
-function when(value: string | null | undefined): string {
+function when(value: string | null | undefined, locale: string): string {
   if (!value) return "";
   const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? "" : date.toLocaleString();
+  return Number.isNaN(date.getTime()) ? "" : date.toLocaleString(locale === "fr" ? "fr-CA" : "en-CA");
 }
 
 function Switch({ label, on, onText, offText }: { label: string; on: boolean; onText: string; offText: string }) {
@@ -349,7 +349,7 @@ export function WisePayoutsAdminCard() {
                         {p.wise_state ? ` · Wise: ${p.wise_state.replaceAll("_", " ")}` : ""}
                         {p.fee_micros != null ? ` · ${t("dash.wise_admin.row_fee", { fee: money(p.fee_micros) })}` : ""}
                         {p.approved_by ? ` · ${t("dash.wise_admin.row_approved_by", { who: p.approved_by })}` : ""}
-                        {` · ${when(p.sent_at ?? p.created_at)}`}
+                        {` · ${when(p.sent_at ?? p.created_at, displayLocale)}`}
                       </p>
                       {p.error && <p className="text-xs text-accent-red">{p.error}</p>}
                     </div>
@@ -437,6 +437,7 @@ export function WisePayoutsAdminCard() {
           }
           description={pending ? describe(pending) : ""}
           confirmLabel={pending?.kind === "approve" ? t("dash.wise_admin.approve_confirm") : t("dash.wise_admin.release_confirm")}
+          cancelLabel={t("common.cancel")}
           variant={pending?.kind === "release" ? "danger" : "default"}
           onConfirm={confirmPending}
           onCancel={() => setPending(null)}
