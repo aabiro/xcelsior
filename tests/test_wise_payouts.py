@@ -1647,10 +1647,18 @@ def test_the_sandbox_check_says_how_to_get_a_profile_when_the_account_has_none(m
     out = capsys.readouterr().out
     assert "no profile yet" in out and "Complete your account" in out
 
-    # With one, it names the .env.test line to fill and the id to put there.
+    # With one, it names the .env.test line to fill and the id to put there, and
+    # says production pays from a business profile, which this account lacks.
     profiles.append({"id": 32067002, "type": "PERSONAL", "fullName": "Sandbox Person"})
     assert check.list_profiles(httpx.MockTransport(wise_sandbox)) == 2
     out = capsys.readouterr().out
     assert "WISE_SANDBOX_PROFILE_ID in .env.test" in out and "32067002  PERSONAL" in out
-    assert seen == ["GET https://api.wise-sandbox.com/v2/profiles"] * 2
+    assert "None is a business profile" in out and "WISE_PAYOUTS_RUNBOOK.md" in out
+
+    # Once the business profile exists, it is listed and the warning is gone.
+    profiles.append({"id": 32067083, "type": "BUSINESS", "businessName": "Sandbox Corp"})
+    assert check.list_profiles(httpx.MockTransport(wise_sandbox)) == 2
+    out = capsys.readouterr().out
+    assert "32067083  BUSINESS  Sandbox Corp" in out and "None is a business" not in out
+    assert seen == ["GET https://api.wise-sandbox.com/v2/profiles"] * 3
     assert "sandbox-token" not in out

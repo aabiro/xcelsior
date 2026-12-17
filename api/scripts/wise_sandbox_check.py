@@ -142,6 +142,12 @@ def list_profiles(transport: httpx.BaseTransport | None = None) -> int:
     for profile in profiles:
         name = (profile.get("businessName") or profile.get("fullName") or "").strip()
         print(f"  {profile.get('id')}  {profile.get('type')}  {name}")
+    if not any(str(p.get("type", "")).upper() == "BUSINESS" for p in profiles):
+        # Production pays from a business profile; the sandbox's own form for one fails.
+        print(
+            "None is a business profile, which is what production pays from. Create one as"
+            " step 4 of the Sandbox section in api/docs/WISE_PAYOUTS_RUNBOOK.md says."
+        )
     return 2
 
 

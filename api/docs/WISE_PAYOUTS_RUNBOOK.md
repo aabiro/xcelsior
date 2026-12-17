@@ -105,10 +105,23 @@ To stop everything: set `XCELSIOR_WISE_PAYOUTS_ENABLED=0` and restart. Nothing i
 
 `api/scripts/wise_sandbox_check.py` makes the rail's own Wise calls against the sandbox, in a payout's order: the bank form for EUR, GBP and USD in English and French, a refused IBAN, a recipient read back with its hash, a quote, a transfer, a simulated balance top-up, funding from the balance, the simulated states up to `outgoing_payment_sent`, and the recipient deactivated. It refuses any environment but the sandbox and never touches the database.
 
-1. Sign up at `wise-sandbox.com` (a business profile with a Canadian address, like production; the sandbox's two-factor code is `111111`).
+1. Sign up at `wise-sandbox.com` (the sandbox's two-factor code is `111111`) and finish Your account > Personal details > Complete your account with a Canadian address. Every Wise developer shares the sandbox, so use an unusual made-up name: a common one is refused as an existing account.
 2. Create a personal API token in the sandbox's settings, under API tokens, with full access.
 3. Put it in the ignored `.env.test` as `WISE_SANDBOX_API_TOKEN=`. The app never reads the `WISE_SANDBOX_*` names, because the test suite loads `.env.test` and must not reach Wise; the check maps them to `XCELSIOR_WISE_*` and forces the sandbox. A file outside the repository holding `XCELSIOR_WISE_ENV=sandbox` and `XCELSIOR_WISE_API_TOKEN=` also works. A file git would commit is refused.
-4. Run `.venv/bin/python api/scripts/wise_sandbox_check.py --env-file .env.test`. Without a profile id it lists the token's profiles; add the business one as `WISE_SANDBOX_PROFILE_ID=` and run it again.
+4. Production pays from a business profile with a Canadian address, so the sandbox needs one too. Canada needs no strong customer authentication, which is what lets the token fund a transfer from the balance. The sandbox's business sign-up form answered 500 on every save (December 2026), and the newer `POST /v3/profiles/business-profile` answers 409 "already exists" once the login has a personal profile. `POST /v2/profiles/business-profile` works, with the signed-in person as the representative. Change the name and the registration number to made-up ones of your own:
+
+   ```bash
+   curl -sS https://api.wise-sandbox.com/v2/profiles/business-profile \
+     -H "Authorization: Bearer $(sed -n 's/^WISE_SANDBOX_API_TOKEN=//p' .env.test)" \
+     -H "Content-Type: application/json" -H "X-idempotence-uuid: $(python3 -c 'import uuid; print(uuid.uuid4())')" \
+     -d '{"businessName": "Example Payout Sandbox Inc", "registrationNumber": "2000000001",
+          "companyType": "FOR_PROFIT_CORPORATION", "companyRole": "OWNER",
+          "businessFreeFormDescription": "GPU compute marketplace (sandbox test profile)",
+          "industryCategories": ["SOFTWARE_DEVELOPMENT_PUBLISHING"], "webpage": "https://example.com",
+          "address": {"addressFirstLine": "100 Test Street", "city": "Toronto", "postCode": "M5V 1A1",
+                      "stateCode": "ON", "countryIso2Code": "ca", "countryIso3Code": "can"}}'
+   ```
+5. Run `.venv/bin/python api/scripts/wise_sandbox_check.py --env-file .env.test`. Without a profile id it lists the token's profiles; add the business one as `WISE_SANDBOX_PROFILE_ID=` and run it again.
 
 ## Not built
 
