@@ -39,6 +39,12 @@ vi.mock("@/lib/api", () => ({
   setProviderPayoutMinimum: mocks.setProviderPayoutMinimum,
 }));
 
+// The revenue page also holds the Wise payouts card, which has its own test;
+// these figures do not depend on it.
+vi.mock("@/components/admin/wise-payouts-admin-card", () => ({
+  WisePayoutsAdminCard: () => null,
+}));
+
 vi.mock("@/hooks/useEventStream", () => ({
   useEventStream: () => ({ status: "disconnected" }),
 }));
