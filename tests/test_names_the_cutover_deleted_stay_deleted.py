@@ -220,6 +220,7 @@ DELETED: dict[str, tuple[str, ...]] = {
         "ATTESTED_PREMIUM_MULTIPLIER",
         "premium_rate_multiplier",
     ),
+    "host failure requeue": ("test_dead_host_jobs_requeued",),
 }
 
 

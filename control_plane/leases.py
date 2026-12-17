@@ -457,14 +457,17 @@ def expire_stale_leases(
     In both cases, atomically: lease → expired, attempt → terminal, job
     authority cleared and desired stop/terminal state preserved, outbox event
     appended. A never-claimed offer also releases its allocations and requeues
-    at once. A renewal timeout keeps the allocations and holds a requeue
+    at once. A renewal timeout keeps the allocations until
+    :func:`release_stopped_attempts` finds stop evidence. A run that had
+    started ends as a host failure (job ``failed``, reason the failure code)
+    and is never requeued; ``host_failures`` credits the renter and offers, or
+    starts, a new rental on another machine. Work that was desired running but
+    had not started yet is requeued with a durable reason, held
     (``next_schedule_at = infinity``, reason ``awaiting_stop_evidence``) until
-    :func:`release_stopped_attempts` finds stop evidence. Work still desired
-    running is requeued with a durable reason, except serverless workers:
-    their scheduler job closes and endpoint reconciliation provisions a fresh
-    worker/job identity for queued requests. A normal job retry
-    then mints a *new* attempt with a higher fence via the normal
-    scheduler path.
+    the stop is proven, except serverless workers: their scheduler job closes
+    and endpoint reconciliation provisions a fresh worker/job identity for
+    queued requests. A requeued job's retry mints a *new* attempt with a
+    higher fence via the normal scheduler path.
     """
     # The general sweep isolates each lease: a row that fails (a billing
     # period still settling, a contended lock) rolls back alone and backs off
@@ -519,13 +522,14 @@ def end_attempt_as_host_failure(
     """End a running attempt now, the way a host that stopped answering ends it.
 
     For a host that is still answering but whose run must end as its failure
-    (Automatic Resume's pause limit). Its lease expires at this moment, so the
-    run bills to here (``attempt_billing.billable_end_sql``), and then
-    everything :func:`expire_stale_leases` does follows: the attempt is
-    ``lost`` with ``failure_code``, its checkpoint key is erased, its devices
-    stay held until the stop is proven, and work still desired running is
-    requeued after that. None when the attempt holds no active lease. The
-    caller holds the job lock and the billing period lock.
+    (Automatic Resume's pause limit, or a restore that failed). Its lease
+    expires at this moment, and the run bills only to its last renewal
+    (``attempt_billing.billable_end_sql``); then everything
+    :func:`expire_stale_leases` does follows: the attempt is ``lost`` with
+    ``failure_code``, its checkpoint key is erased, its devices stay held until
+    the stop is proven, and the job ends as a host failure. None when the
+    attempt holds no active lease. The caller holds the job lock and the
+    billing period lock.
     """
     conn.execute(
         """UPDATE placement_leases SET expires_at = LEAST(expires_at, clock_timestamp())
@@ -548,6 +552,15 @@ def end_attempt_as_host_failure(
     if row is None:
         return None
     return _expire_lease_row(conn, row, lock_nowait=False, failure_code=failure_code)
+
+
+def _attempt_started(conn: Connection, attempt_id: str) -> bool:
+    """Did the attempt report its container running (and so begin billing)?"""
+    row = conn.execute(
+        "SELECT started_at IS NOT NULL AS started FROM job_attempts WHERE attempt_id = %s",
+        (attempt_id,),
+    ).fetchone()
+    return bool(row is not None and _get(row, "started", 0))
 
 
 def _expire_lease_row(
@@ -631,6 +644,19 @@ def _expire_lease_row(
     # Close it permanently; endpoint reconciliation creates fresh worker
     # and scheduler-job IDs instead of lending this identity to a retry.
     if serverless and job_status == "queued":
+        job_status = "failed"
+    # A run that started and lost its host ends there, as a host failure: it is
+    # never put back in the queue to start again from the beginning on another
+    # machine. The renter is offered a new rental instead, or gets one at once
+    # if they chose that at launch (``host_failures``). Work that never started
+    # has lost nothing and keeps its place in the queue, and a restart the
+    # renter asked for is placed again as they asked.
+    if (
+        was == "active"
+        and job_status == "queued"
+        and desired != "stopped"
+        and _attempt_started(conn, attempt_id)
+    ):
         job_status = "failed"
 
     conn.execute(

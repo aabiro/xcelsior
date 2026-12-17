@@ -45,7 +45,9 @@ def test_lease_repair_defaults_to_report_only(placed, monkeypatch, policy):
 
 @pytest.mark.parametrize(
     "intent,expected",
-    [(None, "queued"), ("stop", "stopped"), ("restart", "queued"), ("cancel", "cancelled")],
+    # A run whose host stopped renewing ends as a host failure and is not put
+    # back in the queue; a restart the renter asked for still is.
+    [(None, "failed"), ("stop", "stopped"), ("restart", "queued"), ("cancel", "cancelled")],
 )
 def test_enforced_expiry_preserves_intent_and_is_atomic_and_idempotent(
     placed, monkeypatch, intent, expected

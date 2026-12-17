@@ -15,11 +15,21 @@ log = logging.getLogger("xcelsior")
 def billable_end_sql(attempt: str = "a") -> str:
     """Epoch seconds a terminal attempt bills to, as SQL over attempt alias ``attempt``.
 
-    A lost or fenced attempt's ``ended_at`` is when a sweep noticed, at least
-    the grace period after its lease expired. The host held authority only
-    until that expiry, so periodic billing, the final slice, the meter and
-    serverless execution all stop there. Every other status bills to
-    ``ended_at``. NULL while the attempt has not ended.
+    A lost or fenced attempt ended as its host's failure: the host stopped
+    renewing its lease, or the run ended as the host's failure while it still
+    answered (``leases.end_attempt_as_host_failure``). The definitive billing
+    rules (What can go wrong, point 4): billing stops at the last heartbeat
+    the platform received, by the platform's clock. For a host that went
+    silent (``lease_renewal_timeout``) that heartbeat is its last lease
+    renewal (``placement_leases.last_renewed_at``, stamped by the database
+    when the renewal arrived), never the expiry the renewal granted and never
+    the moment a sweep noticed. A host that still answered was last heard at
+    ``ended_at``, when its report arrived; any other lost or fenced attempt
+    stops no later than its lease expiry. Periodic billing, the final slice,
+    the meter and serverless execution all stop there. Every other status
+    bills to ``ended_at``, which is when the platform received the report that
+    ended it. Automatic Resume pauses inside the window are never billed
+    (``billable_attempt_seconds``). NULL while the attempt has not ended.
     """
     if not attempt.isidentifier():
         raise ValueError("attempt alias must be an SQL identifier")
@@ -27,7 +37,10 @@ def billable_end_sql(attempt: str = "a") -> str:
     return f"""EXTRACT(EPOCH FROM CASE
         WHEN {a}.ended_at IS NOT NULL AND {a}.status IN ('lost','fenced') THEN
             GREATEST({a}.started_at, LEAST({a}.ended_at, COALESCE((
-                SELECT max(pl.expires_at) FROM placement_leases pl
+                SELECT CASE WHEN {a}.failure_code = 'lease_renewal_timeout'
+                            THEN LEAST(max(pl.last_renewed_at), max(pl.expires_at))
+                            ELSE max(pl.expires_at) END
+                  FROM placement_leases pl
                  WHERE pl.attempt_id={a}.attempt_id AND pl.job_id={a}.job_id
                    AND pl.host_id={a}.host_id AND pl.fencing_token={a}.fencing_token
             ), {a}.ended_at)))
@@ -412,9 +425,23 @@ def sync_attempt_billing(
 
 
 def pinned_period_rate(
-    conn, job_id: str, owner: str, host_id: str, *, terminal_attempt_id=None
+    conn,
+    job_id: str,
+    owner: str,
+    host_id: str,
+    *,
+    terminal_attempt_id=None,
+    live_estimate: bool = False,
 ) -> tuple[float, str, float, float]:
-    """Qualify the exact native attempt and bound billing to its server times."""
+    """Qualify the exact native attempt and bound billing to its server times.
+
+    A running attempt is billed only through its last lease renewal, the last
+    heartbeat the platform received (see :func:`billable_end_sql`): if its host
+    then fails, nothing already charged lies past where the final bill stops.
+    ``live_estimate`` bounds a running attempt by its lease expiry instead, for
+    an estimate of spend that does not wait for the next renewal (the spending
+    limit's stop check); it never bounds a charge.
+    """
     from billing import resolve_compute_rate_cad
 
     with conn.cursor(row_factory=dict_row) as cur:
@@ -425,6 +452,7 @@ def pinned_period_rate(
                 EXTRACT(EPOCH FROM a.started_at)::float8 AS started_at,
                 {billable_end_sql("a")} AS ended_at,
                 EXTRACT(EPOCH FROM l.expires_at)::float8 AS lease_end,
+                EXTRACT(EPOCH FROM l.last_renewed_at)::float8 AS lease_renewed,
                 l.status AS lease_status,l.fencing_token AS lease_fence,a.fencing_token,
                 EXTRACT(EPOCH FROM clock_timestamp())::float8 AS checked_at
               FROM jobs j JOIN job_attempts a ON a.job_id=j.job_id
@@ -468,5 +496,7 @@ def pinned_period_rate(
         ):
             raise ValueError("periodic billing requires its current claimed native lease")
         end_cap = min(row["checked_at"], row["lease_end"])
+        if not live_estimate and row["lease_renewed"] is not None:
+            end_cap = min(end_cap, row["lease_renewed"])
     rate, mode = resolve_compute_rate_cad(inputs)
     return rate, mode, float(started), float(end_cap)

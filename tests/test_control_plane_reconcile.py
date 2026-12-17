@@ -557,7 +557,9 @@ class TestReconcileActions:
                 ).fetchone()
             )
         assert att_status == "lost"
-        assert job_status == "queued"
+        # The run had started, so losing its container ends it as a host
+        # failure; it is not requeued to start again elsewhere.
+        assert job_status == "failed"
         assert active_allocs == 1
         run_transaction(
             lambda c: ingest_observation(

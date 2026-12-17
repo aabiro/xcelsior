@@ -456,8 +456,14 @@ class TestHappyPathLifecycle:
 class TestHostOfflineFailover:
     """Host offline → failover → job reassigned to healthy host."""
 
-    def test_dead_host_jobs_requeued(self):
-        """Mark host dead directly, verify running jobs get requeued."""
+    def test_a_dead_hosts_running_job_ends_as_a_host_failure_and_is_not_requeued(self):
+        """A run whose machine dies ends there; it never starts again on another machine.
+
+        This test used to assert the old rule, that the lost job went back in
+        the queue and started from the beginning on fo-h2. The definitive
+        billing rules (What can go wrong, point 4) end it as a host failure,
+        and the renter is offered a new rental instead (billing/host_failures).
+        """
         _reset_state()
         _register_host("fo-h1", vram=24, ip="10.0.0.91")
         _register_host("fo-h2", vram=24, ip="10.0.0.92")
@@ -494,27 +500,29 @@ class TestHostOfflineFailover:
             )
             expired = expire_stale_leases(conn, current_job_id=job_id)
             assert len(expired) == 1
-            # Expiry alone holds the requeue until the old attempt is proven
-            # stopped, so a silent host cannot double-run it. Disabling the dead
-            # host is that proof.
+            # The old attempt's GPU stays held until it is proven stopped, so a
+            # silent host cannot double-run it. Disabling the dead host is that
+            # proof; it releases the GPU and requeues nothing.
             conn.execute(
                 "UPDATE hosts SET administrative_state='disabled' WHERE host_id=%s",
                 (chosen_host,),
             )
             from control_plane.leases import release_stopped_attempts
 
-            assert len(release_stopped_attempts(conn)) == 1
-        assert _get_instance(job_id)["status"] == "queued"
+            settled = release_stopped_attempts(conn)
+            assert len(settled) == 1 and settled[0]["requeued"] is False
+            reason = conn.execute(
+                "SELECT reason_code FROM jobs WHERE job_id=%s", (job_id,)
+            ).fetchone()[0]
+        assert reason == "lease_renewal_timeout"
+        assert _get_instance(job_id)["status"] == "failed"
 
-        # The first attempt's funding hold ended with it. Billing re-funds a
-        # requeued paid job (auto_billing_cycle) before it can place again.
         from rate_quote import refresh_pending_funding
 
         refresh_pending_funding()
-        # Re-process queue — should go to fo-h2
         _process_queue()
         inst = _get_instance(job_id)
-        assert inst["status"] in ("assigned", "running")
+        assert inst["status"] == "failed" and inst.get("host_id") != "fo-h2"
 
     def test_failover_endpoint(self):
         """POST /failover triggers full cycle (with mocked ping)."""

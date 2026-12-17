@@ -247,6 +247,11 @@ def test_snapshot_and_wallet_cycle_keep_exact_price_after_catalog_retirement(pai
             "UPDATE job_attempts SET started_at=clock_timestamp()-make_interval(secs=>%s) WHERE attempt_id=%s",
             (61, reservation.attempt_id),
         )
+        # The host has just renewed its lease: a charge runs to the last renewal.
+        conn.execute(
+            "UPDATE placement_leases SET last_renewed_at=clock_timestamp() WHERE attempt_id=%s",
+            (reservation.attempt_id,),
+        )
         conn.row_factory = dict_row
         snapshot = conn.execute(
             "SELECT placement_explanation->'billing_snapshot' AS s FROM job_attempts WHERE attempt_id=%s",

@@ -354,6 +354,10 @@ def settle_attempt_meter(conn, attempt_id: str, meter_id: str) -> UsageMeter | N
         if any(v is None or not math.isfinite(float(v)) for v in values):
             return None
         started, ended, rate = map(float, values)
+        if row["attempt_status"] in ("lost", "fenced") and 0 < ended < started:
+            # The host's last heartbeat came before this meter opened: nothing
+            # it ran is billable, which is a zero-length meter, not bad evidence.
+            ended = started
         if started <= 0 or not started <= ended <= row["checked_at"] or rate < 0:
             return None
         from control_plane.attempt_billing import sync_serverless_meter
@@ -4666,7 +4670,11 @@ class BillingEngine:
         job_id = str(job_row["job_id"])
         now = time.time() if now is None else float(now)
         rate_per_hour, _mode, attempt_started, end_cap = pinned_period_rate(
-            conn, job_id, str(job_row.get("owner") or ""), str(job_row.get("host_id") or "")
+            conn,
+            job_id,
+            str(job_row.get("owner") or ""),
+            str(job_row.get("host_id") or ""),
+            live_estimate=True,
         )
         _snapshot, owed_current, hourly_micros = self._gpu_attempt_owed(
             conn, job_row, rate_per_hour, attempt_started, min(now, end_cap)

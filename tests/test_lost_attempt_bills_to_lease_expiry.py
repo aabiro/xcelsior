@@ -7,7 +7,10 @@ slice, the meter and serverless execution all billed to that `ended_at`. The
 customer paid for time after the host went silent.
 
 For `lost` and `fenced` attempts every billing bound is now
-`min(ended_at, lease expires_at)`.
+`min(ended_at, lease expires_at)`, and since the host-failure rule (December
+16, 2026) also no later than the lease's last renewal, the last heartbeat the
+platform received: see
+test_a_host_failure_ends_the_run_credits_the_renter_and_offers_the_front_of_the_line.py.
 """
 
 from __future__ import annotations

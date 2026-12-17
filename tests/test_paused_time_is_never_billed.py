@@ -237,7 +237,8 @@ def test_a_run_paused_past_the_limit_ends_as_a_host_failure_and_the_pause_is_not
     """The 51st pause is not billed: the run ends as its host's failure, at that moment.
 
     It ends the way a run whose host stopped answering ends: the lease expires
-    now, the attempt is ``lost``, billing stops there, and the worker is
+    now, the attempt is ``lost``, billing stops at its last renewal, the job
+    ends ``failed`` instead of going back in the queue, and the worker is
     answered as a fenced worker so it stops the container. The renter's log
     says what happened.
     """
@@ -313,7 +314,7 @@ def test_a_run_paused_past_the_limit_ends_as_a_host_failure_and_the_pause_is_not
     assert heard_from - 1 <= float(lease_end[0]) <= heard_until + 1
     assert lease_end[1] == "expired"
     assert float(ended) >= float(lease_end[0]), "billing stops where the lease ended"
-    assert active is None and job_status == "queued"
+    assert active is None and job_status == "failed", "a host failure is never requeued"
     assert PAUSE_LIMIT_LOG_LINE[1] in lines
 
 
@@ -401,6 +402,6 @@ def test_a_run_its_machine_could_not_continue_ends_as_a_host_failure_billed_to_t
     assert billable_attempt_seconds(windows, started, billed_to) == pytest.approx(
         paused_at - started, abs=0.01
     ), "nothing from the pause on is billed"
-    assert active is None and job_status == "queued"
+    assert active is None and job_status == "failed", "a host failure is never requeued"
     assert stored["state"] == "restore_failed" and stored["pause_windows"] == windows
     assert RENTER_LOG_LINES["restore_failed"][1] in lines
