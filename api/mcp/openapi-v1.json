@@ -272,6 +272,64 @@
         }
       }
     },
+    "/api/v1/launch-protection": {
+      "get": {
+        "tags": [
+          "Launch plans"
+        ],
+        "summary": "Api Launch Protection",
+        "description": "Whether launches need the passphrase. A person signed in with billing access only; agent tokens are refused.",
+        "operationId": "api_launch_protection_api_v1_launch_protection_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Launch plans"
+        ],
+        "summary": "Api Update Launch Protection",
+        "description": "The old passphrase is required to rotate or switch protection off.",
+        "operationId": "api_update_launch_protection_api_v1_launch_protection_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LaunchProtectionIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/launch-plans/{plan_id}/approve": {
       "post": {
         "tags": [
@@ -5632,6 +5690,45 @@
         },
         "type": "object",
         "title": "LaunchPlanRevokeIn"
+      },
+      "LaunchProtectionIn": {
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled"
+          },
+          "current_passphrase": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "password",
+                "writeOnly": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Passphrase"
+          },
+          "new_passphrase": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "password",
+                "writeOnly": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "New Passphrase"
+          }
+        },
+        "type": "object",
+        "required": [
+          "enabled"
+        ],
+        "title": "LaunchProtectionIn"
       },
       "LeaseAuthorityRequest": {
         "properties": {

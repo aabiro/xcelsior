@@ -421,9 +421,9 @@ def _protection_view(enabled: bool) -> dict:
     }
 
 
-@router.get("/api/v1/launch-protection", include_in_schema=False)
+@router.get("/api/v1/launch-protection")
 def api_launch_protection(request: Request, response: Response):
-    """Account settings are visible only in a first-party billing session."""
+    """Whether launches need the passphrase. A person signed in with billing access only; agent tokens are refused."""
     from control_plane.db import control_plane_transaction
 
     tenant_id = _protection_owner(request)
@@ -438,7 +438,7 @@ class LaunchProtectionIn(BaseModel):
     new_passphrase: SecretStr | None = Field(default=None, repr=False, exclude=True)
 
 
-@router.put("/api/v1/launch-protection", include_in_schema=False)
+@router.put("/api/v1/launch-protection")
 def api_update_launch_protection(request: Request, body: LaunchProtectionIn, response: Response):
     """The old passphrase is required to rotate or switch protection off."""
     from routes._deps import _check_auth_rate_limit

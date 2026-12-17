@@ -143,6 +143,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/launch-protection": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Api Launch Protection
+         * @description Whether launches need the passphrase. A person signed in with billing access only; agent tokens are refused.
+         */
+        get: operations["api_launch_protection_api_v1_launch_protection_get"];
+        /**
+         * Api Update Launch Protection
+         * @description The old passphrase is required to rotate or switch protection off.
+         */
+        put: operations["api_update_launch_protection_api_v1_launch_protection_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/launch-plans/{plan_id}/approve": {
         parameters: {
             query?: never;
@@ -2568,6 +2592,15 @@ export interface components {
              */
             reason: string;
         };
+        /** LaunchProtectionIn */
+        LaunchProtectionIn: {
+            /** Enabled */
+            enabled: boolean;
+            /** Current Passphrase */
+            current_passphrase?: string | null;
+            /** New Passphrase */
+            new_passphrase?: string | null;
+        };
         /** LeaseAuthorityRequest */
         LeaseAuthorityRequest: {
             /** Lease Id */
@@ -4835,6 +4868,59 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    api_launch_protection_api_v1_launch_protection_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    api_update_launch_protection_api_v1_launch_protection_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LaunchProtectionIn"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
