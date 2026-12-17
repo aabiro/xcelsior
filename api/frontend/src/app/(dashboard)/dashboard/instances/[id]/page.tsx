@@ -32,6 +32,7 @@ import type {
 import { ArtifactRetentionCard } from "@/components/instances/artifact-retention-card";
 import { DesiredObservedBadge, type ObservationStatus } from "@/components/instances/desired-observed-badge";
 import { ResumeProtection } from "@/components/instances/resume-protection";
+import { HostFailureCard } from "@/components/instances/host-failure-card";
 import { CostMeterCard } from "@/components/instances/cost-meter-card";
 import { useSteadyValue } from "@/hooks/useSteadyValue";
 import { SpendCapCard } from "@/components/instances/spend-cap-card";
@@ -923,6 +924,7 @@ export default function InstanceDetailPage() {
       </Card>
 
       {(isRunning || isTransitional) && <ResumeProtection instance={instance} />}
+      {instance.host_failure && <HostFailureCard instance={instance} />}
 
       {/* Attached Volumes */}
       {instance.attached_volumes && instance.attached_volumes.length > 0 && (

@@ -308,6 +308,10 @@
           "type": "boolean",
           "optional": true
         },
+        "restart_elsewhere_on_host_failure": {
+          "type": "boolean",
+          "optional": true
+        },
         "max_minutes": {
           "type": "number",
           "optional": true

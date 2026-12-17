@@ -872,6 +872,8 @@ export interface LaunchInstanceParams {
   ssh_port?: number;
   volume_ids?: string[];
   encrypted_workspace?: boolean;
+  /** If the machine fails mid-run, start a new rental of the same GPU on another machine at once. */
+  restart_elsewhere_on_host_failure?: boolean;
   template_image_id?: string;
   /** The quick-start template the form started from; the server checks it names `image`. */
   launch_template_id?: string;
@@ -2202,6 +2204,14 @@ export async function fetchInstanceLogs(instanceId: string, limit = 100) {
 
 export function createInstanceLogStream(instanceId: string): EventSource {
   return new EventSource(`/instances/${encodeURIComponent(instanceId)}/logs/stream`, { withCredentials: true });
+}
+
+/** Take the front of the line after a host failure: a new rental on another machine. */
+export async function relaunchInstance(instanceId: string) {
+  return apiFetch<{ ok: boolean; job_id: string; replayed: boolean }>(
+    `/instances/${encodeURIComponent(instanceId)}/relaunch`,
+    { method: "POST" },
+  );
 }
 
 export async function requeueInstance(instanceId: string) {
@@ -4503,6 +4513,8 @@ export interface Instance {
     /** On a protected run: minutes the machine has to come back before the run ends as a host failure. */
     restart_window_minutes?: number;
   };
+  /** Set when the machine running this rental failed mid-run (billing/host_failures.py). */
+  host_failure?: HostFailure | null;
   volume_ids?: string[];
   // Queue diagnostics
   queue_reason?: string;
@@ -4518,6 +4530,31 @@ export interface Instance {
     source_template_id?: string;
     [key: string]: unknown;
   };
+}
+
+/** What a host failure did to a rental: the credit, and the front of the line on another machine. */
+export interface HostFailure {
+  cause: "stopped_responding" | "restart_limit" | "restore_failed" | "host_fault";
+  /** The failure credit added to the balance (platform credit, usage only), in micros. */
+  credit_micros: number;
+  /** "limit_reached" when the account had its most failure credits for the window. */
+  credit_withheld?: "limit_reached" | null;
+  credit_limit?: number;
+  credit_window_days?: number;
+  gpu_model?: string;
+  num_gpus?: number;
+  relaunch: {
+    state: "offered" | "starting" | "started" | "expired";
+    /** True when the renter chose at launch to start a new rental on another machine at once. */
+    automatic: boolean;
+    /** Epoch seconds the offer to relaunch ends. */
+    expires_at: number;
+    /** The new rental, once created. */
+    job_id?: string | null;
+    error?: string | null;
+  };
+  /** The same facts in one English paragraph, as the instance log states them. */
+  message: string;
 }
 
 /** @deprecated Use Instance instead */

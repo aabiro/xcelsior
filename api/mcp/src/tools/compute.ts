@@ -147,6 +147,14 @@ export function registerComputeTools(
             "is refused, so the user is never charged a rate they did not see.",
         ),
         interactive: z.boolean().default(true),
+        restart_elsewhere_on_host_failure: z.boolean().optional().describe(
+          "If the machine running this instance fails mid-run, start a new rental of the same GPU " +
+            "model at once, at the front of the line on another machine. It is a new rental with its " +
+            "own quote, funding hold and spending limit. Without it, the user is offered that " +
+            "relaunch and it starts only when they confirm. Either way the failed run is not billed " +
+            "after the machine stopped running it, and the user gets a failure credit within the " +
+            "account's limit.",
+        ),
         // Required on the preview, enforced in the handler rather than here:
         // the execute call carries only plan_id, and the limit is already
         // bound into the approved plan.
@@ -199,7 +207,12 @@ export function registerComputeTools(
             { ...spec, image, ...limit.fields },
             { idempotencyKey: idempotency_key, retry: idempotency_key ? "idempotent" : "none" },
           );
-          const request = { gpuModel: spec.gpu_model, numGpus: spec.num_gpus, image };
+          const request = {
+            gpuModel: spec.gpu_model,
+            numGpus: spec.num_gpus,
+            image,
+            restartElsewhereOnHostFailure: spec.restart_elsewhere_on_host_failure === true,
+          };
           return presentPreview(describeLaunchPreview(plan, "create_instance", request), { server, extra, client, user });
         } catch (e) {
           return structuredResult({ preview: true, ...apiProblem(e) });

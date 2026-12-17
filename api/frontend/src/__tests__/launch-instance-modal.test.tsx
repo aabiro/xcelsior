@@ -244,4 +244,23 @@ describe("LaunchInstanceModal", () => {
     expect(await screen.findByText("Canada, Ontario")).toBeInTheDocument();
     expect(screen.queryByText("ca-on")).toBeNull();
   });
+  it("sends the restart-elsewhere choice only when the renter ticks it", async () => {
+    for (const tick of [false, true]) {
+      apiMocks.launchInstance.mockClear();
+      const { unmount } = render(<LaunchInstanceModal open onClose={() => {}} initialGpuModel="RTX 4090" />);
+      const choice = await screen.findByRole("checkbox", { name: /dash\.launch\.restart_elsewhere_label/ });
+      expect(choice).not.toBeChecked();
+      if (tick) fireEvent.click(choice);
+      await waitFor(() => {
+        expect(screen.getByRole("button", { name: /^continue$/i })).not.toBeDisabled();
+      }, { timeout: 5000 });
+      fireEvent.click(screen.getByRole("button", { name: /^continue$/i }));
+      fireEvent.click(screen.getByRole("button", { name: /launch instance/i }));
+      await waitFor(() => expect(apiMocks.launchInstance).toHaveBeenCalledTimes(1));
+      const payload = apiMocks.launchInstance.mock.calls[0][0];
+      if (tick) expect(payload.restart_elsewhere_on_host_failure).toBe(true);
+      else expect(payload).not.toHaveProperty("restart_elsewhere_on_host_failure", true);
+      unmount();
+    }
+  }, 20000);
 });

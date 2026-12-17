@@ -133,6 +133,7 @@ export function LaunchInstanceModal({
 
   // Encrypted workspace
   const [encryptedWorkspace, setEncryptedWorkspace] = useState(false);
+  const [restartElsewhere, setRestartElsewhere] = useState(false);
 
   // Fetched data
   const [availableGpus, setAvailableGpus] = useState<GpuAvailability[]>([]);
@@ -402,6 +403,7 @@ export function LaunchInstanceModal({
         gpu_model: estimatedGpu,
         volume_ids: selectedVolumeIds.length > 0 ? selectedVolumeIds : undefined,
         encrypted_workspace: encryptedWorkspace || undefined,
+        restart_elsewhere_on_host_failure: restartElsewhere || undefined,
         template_image_id: templateImageId || undefined,
         // Only when the image is still the template's own: the server refuses
         // a template id that does not name the image being launched.
@@ -824,6 +826,21 @@ export function LaunchInstanceModal({
                     )} />
                   </div>
                 </button>
+
+                {/* What happens if the machine fails mid-run */}
+                <label className="flex items-start gap-3 rounded-lg border border-border/60 p-3 text-xs">
+                  <input
+                    type="checkbox"
+                    className="mt-0.5"
+                    checked={restartElsewhere}
+                    onChange={(event) => setRestartElsewhere(event.target.checked)}
+                  />
+                  <RefreshCw className="h-4 w-4 shrink-0 text-text-muted" aria-hidden />
+                  <span>
+                    <span className="font-medium">{t("dash.launch.restart_elsewhere_label")}</span>
+                    <span className="mt-1 block text-text-muted">{t("dash.launch.restart_elsewhere_hint")}</span>
+                  </span>
+                </label>
 
                 {priceSummary}
 

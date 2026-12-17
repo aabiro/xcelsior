@@ -53,6 +53,23 @@ export interface LaunchRequest {
   gpuModel?: unknown;
   numGpus?: unknown;
   image?: unknown;
+  /** The launch's choice for a host failure (`restart_elsewhere_on_host_failure`). */
+  restartElsewhereOnHostFailure?: boolean;
+}
+
+/**
+ * What the plan does if its machine fails mid-run, as the preview states it.
+ * The server binds the choice into the plan's canonical spec, so the approval
+ * covers it.
+ */
+export function hostFailurePhrase(request: LaunchRequest): string {
+  return request.restartElsewhereOnHostFailure
+    ? "If the machine fails mid-run: the run ends as a host failure, a new rental of the same GPU " +
+        "starts at once at the front of the line on another machine (with its own quote, funding " +
+        "hold and spending limit), and a failure credit is added within the account's limit."
+    : "If the machine fails mid-run: the run ends as a host failure, a failure credit is added " +
+        "within the account's limit, and the user is offered a new rental at the front of the line on another machine, which starts " +
+        "only when they confirm it.";
 }
 
 /** The image every catalog worker has pulled: Ubuntu 22.04 with CUDA 12.4. */
@@ -294,6 +311,7 @@ export function describeLaunchPreview(
         "it has one.",
     );
   }
+  if (tool === "create_instance") lines.push(hostFailurePhrase(request));
   lines.push(...approval.lines);
 
   const userMessage = launchUserMessage(approval, cap, request);
@@ -327,6 +345,9 @@ export function describeLaunchPreview(
       approval_required: approval.needsApproval,
       approval_url: approval.approvalUrl,
       spending_limit: spendingLimit(cap),
+      ...(tool === "create_instance"
+        ? { restart_elsewhere_on_host_failure: request.restartElsewhereOnHostFailure === true }
+        : {}),
       ...(userMessage ? { user_message: userMessage } : {}),
       message,
     },
