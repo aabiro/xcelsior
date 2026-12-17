@@ -10,7 +10,15 @@ log = logging.getLogger("xcelsior.scheduled_tasks")
 _registry: Dict[str, Callable] = {}
 _task_services: Dict[str, str] = {}
 
-def register_task(task_name: str, func: Callable, default_interval_sec: int, enabled: bool = True, *, service: str | None = None):
+
+def register_task(
+    task_name: str,
+    func: Callable,
+    default_interval_sec: int,
+    enabled: bool = True,
+    *,
+    service: str | None = None,
+):
     """Register a scheduled task for durable periodic execution."""
     if service is not None:
         # Validate before creating or updating the durable schedule.
@@ -31,10 +39,18 @@ def register_task(task_name: str, func: Callable, default_interval_sec: int, ena
             VALUES (%s, %s, %s, clock_timestamp())
             ON CONFLICT (task_name) DO UPDATE
             SET interval_seconds = EXCLUDED.interval_seconds,
-                enabled = EXCLUDED.enabled
+                enabled = EXCLUDED.enabled,
+                -- A shortened interval takes effect now: the next run is no
+                -- later than one new interval away. When the receipt retention
+                -- went from daily to hourly, its next run stayed a day out.
+                next_run_at = LEAST(
+                    scheduled_tasks.next_run_at,
+                    clock_timestamp() + make_interval(secs => EXCLUDED.interval_seconds)
+                )
             """,
-            (task_name, enabled, default_interval_sec)
+            (task_name, enabled, default_interval_sec),
         )
+
 
 def claim_and_run_tasks(worker_id: str, limit: int = 10) -> int:
     """Claim and execute due tasks."""
@@ -62,7 +78,7 @@ def claim_and_run_tasks(worker_id: str, limit: int = 10) -> int:
             )
             RETURNING task_name, interval_seconds, payload
             """,
-            (worker_id, list(_registry), limit)
+            (worker_id, list(_registry), limit),
         ).fetchall()
 
         claimed_tasks = [dict(r) for r in rows]
@@ -86,7 +102,7 @@ def claim_and_run_tasks(worker_id: str, limit: int = 10) -> int:
                         next_run_at = clock_timestamp() + make_interval(secs => %s)
                     WHERE task_name = %s
                     """,
-                    (interval, task_name)
+                    (interval, task_name),
                 )
             continue
 
@@ -111,7 +127,7 @@ def claim_and_run_tasks(worker_id: str, limit: int = 10) -> int:
                         next_run_at = clock_timestamp() + make_interval(secs => %s)
                     WHERE task_name = %s
                     """,
-                    (interval, task_name)
+                    (interval, task_name),
                 )
             executed_count += 1
         except Exception as e:
@@ -128,7 +144,7 @@ def claim_and_run_tasks(worker_id: str, limit: int = 10) -> int:
                         next_run_at = clock_timestamp() + interval '60 seconds'
                     WHERE task_name = %s
                     """,
-                    (str(e), task_name)
+                    (str(e), task_name),
                 )
 
     return executed_count
