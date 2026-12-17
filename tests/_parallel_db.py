@@ -21,8 +21,11 @@ no test may assume the list of databases holds still.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import sys
+from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 #: Set in a worker once its database is in place. A process the worker starts
@@ -134,15 +137,43 @@ def template_dsn(run_dsn: str) -> str:
     return with_database(run_dsn, f"{database_of(run_dsn)}_template")
 
 
+def migration_fingerprint(root: str | os.PathLike) -> dict[str, str]:
+    """Each migration file's name and a hash of its contents."""
+    versions = Path(root) / "api" / "migrations" / "versions"
+    return {
+        path.name: hashlib.sha256(path.read_bytes()).hexdigest()[:16]
+        for path in sorted(versions.glob("*.py"))
+    }
+
+
+def template_is_stale(stored: dict[str, str] | None, current: dict[str, str]) -> bool:
+    """Whether a template built from the ``stored`` migrations can't be brought to head.
+
+    Alembic trusts a database's revision number. When a migration the template
+    already ran changes or disappears (a history rewrite renumbered the chain,
+    a branch switch), ``upgrade head`` runs only the numbers after it and
+    reports success over the wrong schema: on 2026-12-17 the template said 211
+    yet held the five tables migration 204 drops. Only added files can be
+    applied on top. A template with no record predates this check.
+    """
+    if stored is None:
+        return True
+    return any(current.get(name) != digest for name, digest in stored.items())
+
+
 def prepare_template(run_dsn: str, *, migrate: bool = True) -> str:
     """Create the template if it is missing, bring it to head, and return its DSN.
 
     The template is disposable: one that cannot be migrated (a branch switch
-    left it at a revision this checkout does not have) is rebuilt from empty.
+    left it at a revision this checkout does not have), or whose applied
+    migrations have since changed (``template_is_stale``), is rebuilt from
+    empty. A template named by ``XCELSIOR_TEST_TEMPLATE_DSN`` belongs to whoever
+    built it (hosted CI's bootstrap), so it is only migrated, never rebuilt.
     """
     import subprocess
 
     dsn = template_dsn(run_dsn)
+    owned = not os.environ.get(TEMPLATE_DSN_ENV)
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     env = {**os.environ, "XCELSIOR_POSTGRES_DSN": dsn, "XCELSIOR_SKIP_DOTENV": "1"}
     env.pop("XCELSIOR_POSTGRES_DSN_MIGRATOR", None)
@@ -157,19 +188,54 @@ def prepare_template(run_dsn: str, *, migrate: bool = True) -> str:
             text=True,
         )
 
-    created = _ensure_database(with_database(dsn, "postgres"), database_of(dsn))
+    maintenance, name = with_database(dsn, "postgres"), database_of(dsn)
+    current = migration_fingerprint(root)
+    created = _ensure_database(maintenance, name)
+    if owned and not created and template_is_stale(_stored_fingerprint(maintenance, name), current):
+        _recreate_database(maintenance, name)
+        created = True
     if not migrate and not created:
         return dsn
     result = upgrade()
     if result.returncode != 0 and not created:
-        _recreate_database(with_database(dsn, "postgres"), database_of(dsn))
+        _recreate_database(maintenance, name)
         result = upgrade()
     if result.returncode != 0:
         raise RuntimeError(
-            f"could not migrate the test template {database_of(dsn)} to head:\n"
+            f"could not migrate the test template {name} to head:\n"
             + (result.stdout + result.stderr)[-4000:]
         )
+    if owned:
+        _store_fingerprint(maintenance, name, current)
     return dsn
+
+
+def _stored_fingerprint(maintenance_dsn: str, name: str) -> dict[str, str] | None:
+    """The migrations the template was last brought to head with, kept as its comment."""
+    import psycopg
+
+    with psycopg.connect(maintenance_dsn, autocommit=True, connect_timeout=5) as conn:
+        row = conn.execute(
+            "SELECT shobj_description(oid, 'pg_database') FROM pg_database WHERE datname = %s",
+            (name,),
+        ).fetchone()
+    try:
+        stored = json.loads(row[0]) if row and row[0] else None
+    except ValueError:
+        return None
+    return stored if isinstance(stored, dict) else None
+
+
+def _store_fingerprint(maintenance_dsn: str, name: str, fingerprint: dict[str, str]) -> None:
+    import psycopg
+    from psycopg import sql
+
+    with psycopg.connect(maintenance_dsn, autocommit=True, connect_timeout=5) as conn:
+        conn.execute(
+            sql.SQL("COMMENT ON DATABASE {} IS {}").format(
+                sql.Identifier(name), sql.Literal(json.dumps(fingerprint, sort_keys=True))
+            )
+        )
 
 
 def _ensure_database(maintenance_dsn: str, name: str) -> bool:
