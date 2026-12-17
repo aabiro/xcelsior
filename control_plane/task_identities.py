@@ -12,6 +12,7 @@ TASK_SERVICES = {
     "billing_control_cycle": "api",  # fenced lifecycle and volume housekeeping
     "host_failure_remedies": "api",  # failure credits (ledger) and relaunches (launches)
     "stripe_meter_outbox": "billing",
+    "stripe_meter_outbox_retention": "billing",  # deletes skipped and sent outbox rows
     "provider_settlement_daily": "billing",
     "wise_payout_cycle": "billing",  # transfers for approved payouts; reads state back
     "wise_payout_batch": "billing",  # queued Wise settlements into pending payouts

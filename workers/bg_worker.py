@@ -143,6 +143,15 @@ def main():
 
     register_task("stripe_meter_outbox", _stripe_meter_outbox, 30)
 
+    # 1a-i1. The meter outbox forgets skipped rows after 90 days and sent rows
+    # after 400; pending rows stay until they are sent or skipped.
+    def _stripe_meter_outbox_retention():
+        from stripe_meters import prune_meter_outbox
+
+        prune_meter_outbox()
+
+    register_task("stripe_meter_outbox_retention", _stripe_meter_outbox_retention, 86_400)
+
     # 1a-i2. Daily provider settlement (queued Transfers when float available).
     # Interval 86400s; also safe to trigger manually via payout API (instant path).
     def _provider_settlement_daily():

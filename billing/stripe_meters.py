@@ -52,6 +52,16 @@ BUNDLE_SECONDS = 3600
 #: after this long and leaves the rest for its next run.
 DRAIN_BUDGET_SEC = 10.0
 
+#: A row Stripe never received (``skipped``: too old for its backdating window,
+#: an unknown meter, a zero quantity) is kept this long after it was skipped.
+SKIPPED_RETENTION_DAYS = 90
+#: A row Stripe accepted is kept this long after it was sent, a full year of
+#: Stripe invoices and disputes. The ledger, not this table, is the money record.
+SENT_RETENTION_DAYS = 400
+#: Rows deleted per transaction, and transactions per retention run.
+RETENTION_BATCH = 5_000
+RETENTION_MAX_BATCHES = 50
+
 # Optional test hook: when set, enqueue/drain use this instead of Postgres.
 _OUTBOX_BACKEND: Callable[..., Any] | None = None
 
@@ -394,3 +404,63 @@ def _mark(rows: list[dict], *, status: str, err: str, tried: bool) -> None:
             """,
             (status, int(tried), err, now, status, now, [r["event_id"] for r in rows]),
         )
+
+
+_PRUNE_SKIPPED_SQL = """
+    DELETE FROM stripe_meter_event_outbox
+     WHERE event_id IN (
+        SELECT event_id FROM stripe_meter_event_outbox
+         WHERE status = 'skipped' AND updated_at < %s
+         ORDER BY updated_at
+         LIMIT %s)
+"""
+_PRUNE_SENT_SQL = """
+    DELETE FROM stripe_meter_event_outbox
+     WHERE event_id IN (
+        SELECT event_id FROM stripe_meter_event_outbox
+         WHERE status = 'sent' AND COALESCE(sent_at, updated_at) < %s
+         ORDER BY COALESCE(sent_at, updated_at)
+         LIMIT %s)
+"""
+
+
+def prune_meter_outbox(
+    *,
+    now: float | None = None,
+    batch: int = RETENTION_BATCH,
+    max_batches: int = RETENTION_MAX_BATCHES,
+) -> int:
+    """Delete skipped rows 90 days after the skip and sent rows 400 days after the send.
+
+    A pending row, however old, is never deleted: it is a send still owed, or
+    evidence of one that kept failing. Each batch is its own short transaction,
+    and a run stops when a batch comes back short or it has spent its batches.
+    Returns how many rows it deleted.
+    """
+    if _OUTBOX_BACKEND is not None:
+        return 0
+
+    from db import _get_pg_pool
+
+    now = time.time() if now is None else float(now)
+    # Skipped rows are stamped when they are skipped (``updated_at``) and never
+    # touched again; sent rows carry the moment Stripe accepted them.
+    rules = (
+        (_PRUNE_SKIPPED_SQL, now - SKIPPED_RETENTION_DAYS * 86400),
+        (_PRUNE_SENT_SQL, now - SENT_RETENTION_DAYS * 86400),
+    )
+    pool = _get_pg_pool()
+    pruned = 0
+    batches = 0
+    for statement, cutoff in rules:
+        while batches < max_batches:
+            batches += 1
+            with pool.connection() as conn:
+                deleted = max(int(conn.execute(statement, (cutoff, batch)).rowcount or 0), 0)
+                conn.commit()
+            pruned += deleted
+            if deleted < batch:
+                break
+    if pruned:
+        log.info("meter outbox retention deleted %d row(s)", pruned)
+    return pruned
