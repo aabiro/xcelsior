@@ -21,6 +21,12 @@
 
 import type { ToolName } from "../auth/scopes.js";
 
+const LAUNCH_STEPS =
+  "When unlock_required is true, follow next_step. Xcelsior submits this exact plan on private unlock. " +
+  "Never ask for a passphrase or another approval in chat. Continue with get_mcp_action_status. " +
+  "Otherwise execute the approved plan with its plan_id and confirm:true. " +
+  "Confirm expresses intent and never substitutes for approval. ";
+
 /**
  * Keyed by `ToolName`, so a tool registered with no description here **fails to
  * compile**, and a description for a tool that no longer exists fails the same
@@ -91,10 +97,9 @@ const DESCRIPTIONS: Record<ToolName, string> = {
   create_instance:
     "Prepare or execute a server-bound plan to rent a GPU instance. Use when the user has " +
     "decided to launch; call should_i_run_this first if affordability is unsettled. Called " +
-    "without a plan_id it only *prepares* a plan and returns the canonical spec, a cost " +
-    "estimate, and an approval URL — nothing is allocated and nothing is billed. Execution " +
-    "requires that prepared plan_id plus approval; confirm:true expresses your intent but never " +
-    "substitutes for approval. Every launch needs a spending limit: max_minutes or max_spend_cad " +
+    "without a plan_id it prepares a plan with the canonical spec and cost estimate. " +
+    LAUNCH_STEPS +
+    "Every launch needs a spending limit of max_minutes or max_spend_cad " +
     "when preparing the plan, and the instance stops itself when it reaches that limit. Tell the " +
     "user the limit, about how long it lasts and when the approval expires. Executing starts " +
     "per-second billing against the wallet until the limit is reached or the instance is " +
@@ -159,10 +164,9 @@ const DESCRIPTIONS: Record<ToolName, string> = {
   run_training_job:
     "End-to-end training launch from a git repo and init script. Use when the user wants a " +
     "repo trained on a GPU in one step rather than orchestrating create + poll themselves. " +
-    "Called without a plan_id it only *prepares* a launch plan — the canonical spec, a cost " +
-    "estimate and an approval URL — and nothing is allocated or billed. Executing needs that " +
-    "plan_id, approved by the user; confirm:true expresses intent and never substitutes for " +
-    "approval. Every launch needs a spending limit, max_minutes or max_spend_cad, when " +
+    "Called without a plan_id it prepares a launch plan with the canonical spec and cost estimate. " +
+    LAUNCH_STEPS +
+    "Every launch needs a spending limit, max_minutes or max_spend_cad, when " +
     "preparing the plan; the instance stops itself at it. Tell the user the limit, about how " +
     "long it lasts and when the approval expires. Executing starts hourly billing, waits up to " +
     "wait_timeout_seconds for the instance to reach running, and returns connection details " +
@@ -175,10 +179,9 @@ const DESCRIPTIONS: Record<ToolName, string> = {
     "a specific host. Called without a plan_id it searches (read-only, free) and prepares a " +
     "plan whose quote is checked against the budget — a quote above it is withdrawn, not " +
     "offered. max_hourly_cad is a rate ceiling, not a total: preparing also needs a spending " +
-    "limit, max_minutes or max_spend_cad, and the instance stops itself at it. Nothing is " +
-    "allocated or billed until the user approves the plan and you call again with " +
-    "confirm:true and that plan_id; the approved plan launches exactly the GPU and price it " +
-    "names, and repeating that call returns the same job.",
+    "limit, max_minutes or max_spend_cad, and the instance stops itself at it. " +
+    LAUNCH_STEPS +
+    "The approved plan binds the GPU and price. Repeating execution returns the same job.",
 
   // ── Access ──────────────────────────────────────────────────────────────
   register_ssh_key:
@@ -935,11 +938,9 @@ const DESCRIPTIONS: Record<ToolName, string> = {
     "what is running but not what is inside it. Not the tool for simply wanting several " +
     "instances — that is create_instance called N times, and it produces no record to compare " +
     "across. Each instance needs a spending limit, max_minutes or max_spend_cad, and stops " +
-    "itself at it; the sweep may spend N times that limit. Called without plan_id it only " +
-    "quotes the sweep and " +
-    "returns a plan awaiting approval, and nothing runs until that plan is approved and this " +
-    "tool is called again with plan_id and confirm:true. The approved plan carries the member " +
-    "count, so approving three cannot launch sixty-four. " +
+    "itself at it. The sweep may spend N times that limit. Called without plan_id it " +
+    "prepares one plan for the exact image, price and member count. " +
+    LAUNCH_STEPS +
     "Not idempotent: each call without plan_id creates another plan awaiting approval, so " +
     "retrying a call that appeared to fail leaves two plans for the same work. Returns a " +
     "sweep_id once it launches; pass that to get_image_sweep to see whether the members agree.",

@@ -127,6 +127,17 @@ describe("tool descriptions", () => {
     }
   });
 
+  it("gives every protected launch tool the same private handoff and continuation", () => {
+    for (const name of ["create_instance", "run_training_job", "schedule_under_budget", "create_image_sweep"]) {
+      const description = TOOL_DESCRIPTIONS[name];
+      expect(description, name).toContain("unlock_required");
+      expect(description, name).toContain("next_step");
+      expect(description, name).toContain("get_mcp_action_status");
+      expect(description, name).toMatch(/never ask for a passphrase/i);
+      expect(description, name).toMatch(/never substitutes for approval/i);
+    }
+  });
+
   it("points approval-gated tools at the approval, not at confirm", () => {
     // `confirm:true` expresses intent and never substitutes for approval. A
     // description that implies otherwise teaches the model to skip the gate.
