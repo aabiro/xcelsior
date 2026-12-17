@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import userEvent from "@testing-library/user-event";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import type { GpuBench, Pod, PodGpu, PublicProfile } from "@/lib/profile-api";
 
@@ -167,6 +168,40 @@ describe("the selected card's bench", () => {
     expect(await within(view).findByTestId("bench-system")).toHaveTextContent(
       "Ryzen 9 5950X · 16 cores / 32 threads · 128 GB RAM · 2 TB · 1.2 TB free",
     );
+  });
+
+  it("shows measured parts on hover, focus and tap, and never fills missing parts from a different GPU", async () => {
+    const user = userEvent.setup();
+    api.pod.mockResolvedValue(makePod(["a", "b", null, null], [gpu("a"), gpu("b")]));
+    const first = bench();
+    api.bench.mockResolvedValueOnce(first).mockResolvedValueOnce(bench({
+      gpu_device_id: "b",
+      system: { ...first.system, cpu: "Other processor", ram_gb: null, disk_free_gb: 0 },
+    }));
+    render(<GpusSection profile={profile()} />);
+    const cpu = await screen.findByRole("button", { name: "CPU" });
+    expect(cpu.querySelector("img")).toHaveAttribute("src", "/profile/hardware/ryzen-9-5950x.svg");
+    const parts = within(screen.getByRole("group", { name: "Host hardware" }));
+    await user.hover(cpu);
+    expect(parts.getByRole("tooltip")).toHaveTextContent("Ryzen 9 5950X");
+    await user.unhover(cpu);
+    expect(parts.queryByRole("tooltip")).toBeNull();
+    await user.click(cpu);
+    await user.unhover(cpu);
+    expect(cpu).toHaveAttribute("aria-expanded", "true");
+    await user.keyboard("{Escape}");
+    expect(parts.queryByRole("tooltip")).toBeNull();
+    await user.tab();
+    expect(parts.getByRole("tooltip")).toHaveTextContent("128 GB RAM");
+    await user.click(document.body);
+    expect(parts.queryByRole("tooltip")).toBeNull();
+    await user.click(screen.getByTestId("gpu-card-b"));
+    const second = await screen.findByRole("button", { name: "CPU" });
+    expect(second.querySelector("img")).toHaveAttribute("src", "/profile/hardware/cpu-generic.svg");
+    expect(screen.queryByRole("button", { name: "RAM" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Storage" }));
+    expect(within(screen.getByRole("group", { name: "Host hardware" })).getByRole("tooltip")).toHaveTextContent("0 GB free");
+    expect(api.bench).toHaveBeenCalledTimes(2);
   });
 
   it("says how many cards were under load when the bench ran", async () => {

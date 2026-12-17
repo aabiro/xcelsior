@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="144" height="92" viewBox="0 0 144 92">
+<title>GPU</title>
+<defs>
+ <linearGradient id="metal" x2="0.6" y2="1"><stop offset="0" stop-color="#fcfcff"/><stop offset="0.25" stop-color="#818d9f"/><stop offset="0.5" stop-color="#c1d0e0"/><stop offset="0.75" stop-color="#405063"/><stop offset="1" stop-color="#1b2330"/></linearGradient>
+ <linearGradient id="blackmetal" x2="0.05" y2="1"><stop offset="0" stop-color="#455061"/><stop offset="0.25" stop-color="#1f2632"/><stop offset="0.5" stop-color="#090e18"/><stop offset="0.75" stop-color="#202633"/><stop offset="1" stop-color="#080f17"/></linearGradient>
+ <linearGradient id="brass" x2="0.95" y2="1"><stop offset="0" stop-color="#fff2bf"/><stop offset="0.25" stop-color="#c29949"/><stop offset="0.5" stop-color="#ebbf5c"/><stop offset="0.75" stop-color="#8c5c24"/><stop offset="1" stop-color="#efce80"/></linearGradient>
+ <linearGradient id="core" x2="1" y2="1"><stop offset="0" stop-color="#388099"/><stop offset="0.25" stop-color="#1c3e60"/><stop offset="0.5" stop-color="#112233"/><stop offset="0.75" stop-color="#0e1422"/><stop offset="1" stop-color="#261e39"/></linearGradient>
+ <linearGradient id="substrate" x2="0.6" y2="1"><stop offset="0" stop-color="#185249"/><stop offset="0.3333333333333333" stop-color="#162732"/><stop offset="0.6666666666666666" stop-color="#0a3733"/><stop offset="1" stop-color="#123832"/></linearGradient>
+ <linearGradient id="rotorMetal" x2="0.6" y2="1"><stop offset="0" stop-color="#8f9cb4"/><stop offset="0.3333333333333333" stop-color="#3b4658"/><stop offset="0.6666666666666666" stop-color="#1b2432"/><stop offset="1" stop-color="#0d1018"/></linearGradient>
+ <pattern id="goldenPins" patternUnits="userSpaceOnUse" width="3.25" height="6"><rect width="2" height="6" fill="url(#brass)"/></pattern>
+ <pattern id="tinyCaps" patternUnits="userSpaceOnUse" width="6" height="6"><rect width="3.7" height="4.6" fill="#c69d61"/><rect width="3.7" height="1" fill="#e6dfc0"/><rect y="3.7" width="3.7" height="1" fill="#cabaa8"/></pattern>
+ <g id="bolt"><circle r="4" fill="#020406"/><circle r="3" fill="url(#metal)"/><path stroke="#050a10" stroke-width="1.4" d="M-1.3 -1.3 1.3 1.3M1.3 -1.3-1.3 1.3"/></g>
+ <g id="blade">
+  <g transform="rotate(0)"><path d="M-4-8Q-1-15-11-23Q-3-28 7-25Q11-19 5-6Z" fill="url(#rotorMetal)" stroke="#060914" stroke-width="1.4"/></g><g transform="rotate(40)"><path d="M-4-8Q-1-15-11-23Q-3-28 7-25Q11-19 5-6Z" fill="url(#rotorMetal)" stroke="#060914" stroke-width="1.4"/></g><g transform="rotate(80)"><path d="M-4-8Q-1-15-11-23Q-3-28 7-25Q11-19 5-6Z" fill="url(#rotorMetal)" stroke="#060914" stroke-width="1.4"/></g><g transform="rotate(120)"><path d="M-4-8Q-1-15-11-23Q-3-28 7-25Q11-19 5-6Z" fill="url(#rotorMetal)" stroke="#060914" stroke-width="1.4"/></g><g transform="rotate(160)"><path d="M-4-8Q-1-15-11-23Q-3-28 7-25Q11-19 5-6Z" fill="url(#rotorMetal)" stroke="#060914" stroke-width="1.4"/></g><g transform="rotate(200)"><path d="M-4-8Q-1-15-11-23Q-3-28 7-25Q11-19 5-6Z" fill="url(#rotorMetal)" stroke="#060914" stroke-width="1.4"/></g><g transform="rotate(240)"><path d="M-4-8Q-1-15-11-23Q-3-28 7-25Q11-19 5-6Z" fill="url(#rotorMetal)" stroke="#060914" stroke-width="1.4"/></g><g transform="rotate(280)"><path d="M-4-8Q-1-15-11-23Q-3-28 7-25Q11-19 5-6Z" fill="url(#rotorMetal)" stroke="#060914" stroke-width="1.4"/></g><g transform="rotate(320)"><path d="M-4-8Q-1-15-11-23Q-3-28 7-25Q11-19 5-6Z" fill="url(#rotorMetal)" stroke="#060914" stroke-width="1.4"/></g>
+  <circle r="9" fill="url(#blackmetal)" stroke="#586479"/>
+ </g>
+ <g id="module">
+ <path fill="#050811" stroke="#1b2735" d="M1 6 7 1H137L143 6V85L136 91H7L1 85Z"/>
+ <rect x="6" y="5" width="132" height="80" rx="5" fill="url(#substrate)" stroke="#477771"/>
+ <path d="M16 6v4l16 14v24L16 72v4" fill="none" stroke="#a4b87a" opacity=".45" stroke-width=".65"/><path d="M19 6v6l16 14v24L19 73v4" fill="none" stroke="#a4b87a" opacity=".45" stroke-width=".65"/><path d="M22 6v8l16 14v24L22 74v4" fill="none" stroke="#a4b87a" opacity=".45" stroke-width=".65"/><path d="M25 6v10l16 14v24L25 75v4" fill="none" stroke="#a4b87a" opacity=".45" stroke-width=".65"/><path d="M28 6v12l16 14v24L28 76v4" fill="none" stroke="#a4b87a" opacity=".45" stroke-width=".65"/><path d="M31 6v14l16 14v24L31 77v4" fill="none" stroke="#a4b87a" opacity=".45" stroke-width=".65"/><path d="M34 6v16l16 14v24L34 78v4" fill="none" stroke="#a4b87a" opacity=".45" stroke-width=".65"/><path d="M37 6v18l16 14v24L37 79v4" fill="none" stroke="#a4b87a" opacity=".45" stroke-width=".65"/><path d="M40 6v20l16 14v24L40 80v4" fill="none" stroke="#a4b87a" opacity=".45" stroke-width=".65"/>
+ <rect x="11" y="18" width="15" height="54" fill="url(#tinyCaps)"/>
+ <rect x="11" y="20" width="14" height="12" rx="1" fill="#060b12" stroke="#152332"/><path d="M12 21h12" stroke="#849198"/><rect x="11" y="38" width="14" height="12" rx="1" fill="#060b12" stroke="#152332"/><path d="M12 39h12" stroke="#849198"/><rect x="11" y="56" width="14" height="12" rx="1" fill="#060b12" stroke="#152332"/><path d="M12 57h12" stroke="#849198"/><rect x="118" y="18" width="15" height="54" fill="url(#tinyCaps)"/>
+ <rect x="118" y="20" width="14" height="12" rx="1" fill="#060b12" stroke="#152332"/><path d="M119 21h12" stroke="#849198"/><rect x="118" y="38" width="14" height="12" rx="1" fill="#060b12" stroke="#152332"/><path d="M119 39h12" stroke="#849198"/><rect x="118" y="56" width="14" height="12" rx="1" fill="#060b12" stroke="#152332"/><path d="M119 57h12" stroke="#849198"/>
+ <rect x="28" y="4" width="88" height="79" rx="6" fill="url(#blackmetal)" stroke="#8d9baa"/>
+ <rect x="30" y="6" width="84" height="75" rx="5" fill="url(#brass)" stroke="#ffe8ab"/>
+ <rect x="36" y="11" width="72" height="65" rx="3" stroke="#664a23" stroke-width="1.5" fill="url(#metal)"/>
+ <rect x="39" y="14" width="66" height="59" rx="3" fill="#0b121d"/>
+ <rect x="53" y="17" width="38" height="52" rx="1" fill="url(#core)" stroke="#a69d83"/>
+ <rect x="41" y="17" width="10" height="16" rx="1" fill="url(#blackmetal)" stroke="#788797" stroke-width=".6"/><rect x="41" y="35" width="10" height="16" rx="1" fill="url(#blackmetal)" stroke="#788797" stroke-width=".6"/><rect x="41" y="53" width="10" height="16" rx="1" fill="url(#blackmetal)" stroke="#788797" stroke-width=".6"/><rect x="93" y="17" width="10" height="16" rx="1" fill="url(#blackmetal)" stroke="#788797" stroke-width=".6"/><rect x="93" y="35" width="10" height="16" rx="1" fill="url(#blackmetal)" stroke="#788797" stroke-width=".6"/><rect x="93" y="53" width="10" height="16" rx="1" fill="url(#blackmetal)" stroke="#788797" stroke-width=".6"/>
+ <path fill="#b5dbf8" opacity=".12" d="M54 18H90L54 49Z"/>
+ <text x="72" y="47" fill="#f3ede1" font-family="Arial,sans-serif" font-size="11" font-weight="700" text-anchor="middle">X</text>
+ <path d="M59 55H84" stroke="currentColor" stroke-width="2"/>
+ <rect x="17" y="84" width="110" height="6" fill="url(#goldenPins)"/>
+ <use href="#bolt" x="11" y="11"/><use href="#bolt" x="11" y="78"/><use href="#bolt" x="133" y="11"/><use href="#bolt" x="133" y="78"/>
+ <use href="#bolt" x="34" y="10"/><use href="#bolt" x="34" y="77"/><use href="#bolt" x="110" y="10"/><use href="#bolt" x="110" y="77"/>
+ </g>
+ </defs>
+<use href="#module"/></svg>

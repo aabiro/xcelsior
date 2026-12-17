@@ -138,12 +138,6 @@
   color: var(--pf-hw-accent, #7ff0ff);
 }
 
-.pf-gcard__art {
-  display: block;
-}
-
-.pf-gcard__art .pf-art-body { fill: var(--pf-hw-art-body, #0c1424); }
-
 .pf-gcard__b {
   display: flex;
   flex-direction: column;

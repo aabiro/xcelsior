@@ -19,8 +19,10 @@ import SectionLabel from "../SectionLabel";
 import { tf, type Translate } from "../text";
 import { stateLabel } from "../pod/copy";
 import { useLivePod } from "../pod/store";
+import { GpuMini } from "./GpuMini";
 import GpuArt from "./GpuArt";
-import { MEDIAN_AT, deltaSign, driveSize, perfBar } from "./bench";
+import { MEDIAN_AT, deltaSign, perfBar } from "./bench";
+import { HostHardware, hostParts } from "./HostHardware";
 import { useBench } from "./useBench";
 import "../pod/pod.css";
 import "./gpus.css";
@@ -83,7 +85,7 @@ function GpusView({ profile, code }: { profile: PublicProfile; code: string }) {
 
       <div className="pf-gpus__cards" data-tour="gpus">
         {pod
-          ? shown.map((id, gi) => {
+          ? shown.map((id) => {
               const g = pod.gpus[id];
               const bay = pod.bays.indexOf(id);
               const on = id === benchId;
@@ -110,34 +112,7 @@ function GpusView({ profile, code }: { profile: PublicProfile; code: string }) {
                         <Seal uid={`${uid}-${id}`} label={t("profile.gpus.verified_seal")} />
                       ) : null}
                     </span>
-                    <svg viewBox="0 0 150 60" width="100%" aria-hidden="true" className="pf-gcard__art">
-                      <defs>
-                        <linearGradient id={`${uid}-art${gi}-ring`} x1="0" y1="0" x2="1" y2="1">
-                          <stop offset="0" stopColor="#7ff0ff" />
-                          <stop offset="1" stopColor="#9b6dff" />
-                        </linearGradient>
-                        <linearGradient id={`${uid}-art${gi}-edge`} x1="0" y1="0" x2="1" y2="0">
-                          <stop offset="0" stopColor="#38dbff" />
-                          <stop offset="0.55" stopColor="#9b6dff" />
-                          <stop offset="1" stopColor="#ff8f8f" />
-                        </linearGradient>
-                        <linearGradient id={`${uid}-art${gi}-gold`} x1="0" y1="0" x2="0" y2="1">
-                          <stop offset="0" stopColor="#fde68a" />
-                          <stop offset="1" stopColor="#c99a35" />
-                        </linearGradient>
-                      </defs>
-                      <rect className="pf-art-body" x="2" y="4" width="146" height="50" rx="9" fill="#0c1424" stroke={`url(#${uid}-art${gi}-ring)`} strokeWidth="1.6" />
-                      <rect x="20" y="4" width="110" height="2" rx="1" fill={`url(#${uid}-art${gi}-edge)`} />
-                      <g className="pf-art-fan" fill="#04070d" stroke={`url(#${uid}-art${gi}-ring)`} strokeWidth="1.4">
-                        <circle cx="40" cy="29" r="18" />
-                        <circle cx="110" cy="29" r="18" />
-                      </g>
-                      <g fill="#7ff0ff">
-                        <circle cx="40" cy="29" r="3.5" />
-                        <circle cx="110" cy="29" r="3.5" />
-                      </g>
-                      <rect x="40" y="55" width="62" height="4" rx="1" fill={`url(#${uid}-art${gi}-gold)`} />
-                    </svg>
+                    <GpuMini gpu={g} />
                     <span className="pf-gcard__b">
                       <span className="pf-gcard__model">{g.model}</span>
                       <span className="pf-gcard__sub pf-mono">{tf(t, "profile.pod.gpu_sub", { vram: g.vram_gb, host: g.host_name })}</span>
@@ -215,29 +190,7 @@ function BenchView({
   const failedRun = benched && shown?.verdict === "fail";
   const dash = "—";
   const title = shown?.title || gpu.model;
-  const sys = shown?.system;
-  const cores = sys?.cpu_cores ?? null;
-  const threads = sys?.cpu_threads ?? null;
-  const cpuSize =
-    cores !== null && threads !== null
-      ? tf(t, "profile.gpus.cores_threads", { c: num(cores, locale, 0), t: num(threads, locale, 0) })
-      : cores !== null
-        ? tf(t, "profile.gpus.cores", { c: num(cores, locale, 0) })
-        : threads !== null
-          ? tf(t, "profile.gpus.threads", { t: num(threads, locale, 0) })
-          : null;
-  const free = driveSize(sys?.disk_free_gb);
-  const system = sys
-    ? [
-        sys.pcie,
-        sys.cpu,
-        cpuSize,
-        sys.ram_gb !== null ? tf(t, "profile.gpus.ram", { n: num(sys.ram_gb, locale, 0) }) : null,
-        sys.disk,
-        free ? tf(t, `profile.gpus.disk_free_${free.unit}`, { n: num(free.n, locale, 1) }) : null,
-        sys.network,
-      ].filter((x): x is string => !!x)
-    : [];
+  const parts = hostParts(shown?.system, t, locale);
   const loadedWith = benched && shown?.concurrent_gpus ? shown.concurrent_gpus : null;
 
   const specs: { key: string; value: string; unit: string }[] = [
@@ -317,7 +270,7 @@ function BenchView({
             {tf(t, loadedWith === 1 ? "profile.gpus.loaded_one" : "profile.gpus.loaded", { n: loadedWith })}
           </span>
         ) : null}
-        {system.length ? <span data-testid="bench-system">{system.join(" · ")}</span> : null}
+        {parts.length ? <span data-testid="bench-system">{parts.map((part) => part.detail).join(" · ")}</span> : null}
       </div>
 
       <div className="pf-bench__rig">
@@ -328,6 +281,7 @@ function BenchView({
             state={gpu.state}
             label={tf(t, gpu.state === "busy" ? "profile.gpus.art_busy" : "profile.gpus.art", { model: gpu.model })}
           />
+          <HostHardware parts={parts} t={t} />
         </div>
         <div className="pf-bench__figs">
           {failedRun ? (
