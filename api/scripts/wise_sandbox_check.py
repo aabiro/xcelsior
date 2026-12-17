@@ -329,7 +329,9 @@ def main(argv: list[str] | None = None) -> int:
         print("Refusing: XCELSIOR_WISE_ENV is not sandbox. This check creates transfers.")
         return 1
     if not os.environ.get("XCELSIOR_WISE_API_TOKEN", "").strip():
-        print("No XCELSIOR_WISE_API_TOKEN: create a sandbox token and pass --env-file.")
+        print(
+            "No sandbox token: set WISE_SANDBOX_API_TOKEN in .env.test and pass --env-file .env.test."
+        )
         return 1
     if not os.environ.get("XCELSIOR_WISE_PROFILE_ID", "").strip().isdigit():
         return list_profiles()
