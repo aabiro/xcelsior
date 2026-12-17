@@ -46,6 +46,7 @@ sys.path.insert(0, str(ROOT / "billing"))
 import httpx  # noqa: E402
 
 import wise_payouts as wise  # noqa: E402
+from money import CURRENCY  # noqa: E402
 
 #: Wise's documented example IBAN, valid by checksum.
 SANDBOX_IBAN = "DE89370400440532013000"
@@ -248,7 +249,7 @@ def create_recipient(report: Report, client: wise.WiseClient) -> int | None:
 def cad_balance(client: wise.WiseClient) -> dict | None:
     for balance in client.balances():
         amount = balance.get("amount") or {}
-        if str(amount.get("currency") or balance.get("currency")).upper() == "CAD":
+        if str(amount.get("currency") or balance.get("currency")).upper() == CURRENCY:
             return balance
     return None
 
@@ -256,7 +257,7 @@ def cad_balance(client: wise.WiseClient) -> dict | None:
 def pay(report: Report, client: wise.WiseClient, recipient_id: int) -> None:
     try:
         quote = client.create_quote(
-            source_currency="CAD",
+            source_currency=CURRENCY,
             target_currency="EUR",
             source_amount=TRANSFER_CAD,
             recipient_id=recipient_id,
@@ -265,7 +266,9 @@ def pay(report: Report, client: wise.WiseClient, recipient_id: int) -> None:
             (o for o in quote.get("paymentOptions", []) if o.get("payIn") == "BALANCE"), {}
         )
         fee = (option.get("fee") or {}).get("total")
-        report.ok("quote", f"{TRANSFER_CAD} CAD -> {option.get('targetAmount')} EUR, fee {fee}")
+        report.ok(
+            "quote", f"{TRANSFER_CAD} {CURRENCY} -> {option.get('targetAmount')} EUR, fee {fee}"
+        )
         transfer = client.create_transfer(
             recipient_id=recipient_id,
             quote_id=quote["id"],
@@ -284,21 +287,21 @@ def pay(report: Report, client: wise.WiseClient, recipient_id: int) -> None:
             balance = client._call(
                 "POST",
                 f"/v4/profiles/{client.profile}/balances",
-                json_body={"currency": "CAD", "type": "STANDARD"},
+                json_body={"currency": CURRENCY, "type": "STANDARD"},
                 headers={"X-idempotence-uuid": str(uuid.uuid4())},
             )
-            report.note("balance", "opened a CAD balance in the sandbox")
+            report.note("balance", f"opened a {CURRENCY} balance in the sandbox")
         client._call(
             "POST",
             "/v1/simulation/balance/topup",
             json_body={
                 "profileId": client.profile,
                 "balanceId": balance["id"],
-                "currency": "CAD",
+                "currency": CURRENCY,
                 "amount": TOP_UP_CAD,
             },
         )
-        report.ok("balance", f"simulated top-up of {TOP_UP_CAD} CAD")
+        report.ok("balance", f"simulated top-up of {TOP_UP_CAD} {CURRENCY}")
     except (wise.WiseError, KeyError, TypeError) as exc:
         report.fail("balance", str(exc))
 
