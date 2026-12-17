@@ -1,4 +1,4 @@
-# Xcelsior API v3.0.0
+# Xcelsior API v3.0.1
 # FastAPI orchestrator. Middleware, lifespan, background tasks, router mounting.
 
 import asyncio
