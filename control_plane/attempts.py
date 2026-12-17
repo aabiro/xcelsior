@@ -396,6 +396,9 @@ def report_attempt_status(
             # Only a human-approved host eviction stops a job the renter did not
             # stop. Its executing canonical snapshot binds this exact authority;
             # user stop/cancel/restart intent above always takes precedence.
+            # An evicted rental ends as a host failure: it is never moved, and
+            # host_failures credits the renter and offers the front of the line
+            # (or starts it, if the renter chose that at launch).
             victim = conn.execute(
                 """SELECT plan_id FROM action_plans
                     WHERE action_type='evict_host_workloads' AND status='executing'
@@ -421,7 +424,7 @@ def report_attempt_status(
                 job_status = (
                     "terminated"
                     if _get(intent_row, "job_type", 2) == "serverless_worker"
-                    else "queued"
+                    else "failed"
                 )
     if terminal:
         conn.execute(

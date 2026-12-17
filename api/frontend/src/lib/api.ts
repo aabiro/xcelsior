@@ -4534,7 +4534,7 @@ export interface Instance {
 
 /** What a host failure did to a rental: the credit, and the front of the line on another machine. */
 export interface HostFailure {
-  cause: "stopped_responding" | "restart_limit" | "restore_failed" | "host_fault";
+  cause: "stopped_responding" | "restart_limit" | "restore_failed" | "host_fault" | "evicted";
   /** The failure credit added to the balance (platform credit, usage only), in micros. */
   credit_micros: number;
   /** "limit_reached" when the account had its most failure credits for the window. */

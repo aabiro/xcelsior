@@ -1887,7 +1887,10 @@ def api_relaunch_instance(job_id: str, request: Request):
         )
     except RelaunchRefused as exc:
         raise ProblemException(status=exc.status, code=exc.code, detail=str(exc)) from exc
-    assert result is not None  # a confirmed relaunch always answers or refuses
+    if result is None:  # only an automatic relaunch can decline; a confirmed one answers
+        raise ProblemException(
+            status=404, code="no_relaunch_offer", detail="This instance has no relaunch offer."
+        )
     if not result["replayed"]:
         append_user_audit_event(
             "user.instance.relaunched",

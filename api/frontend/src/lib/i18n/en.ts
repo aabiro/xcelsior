@@ -1247,6 +1247,7 @@ const en: Record<string, string> = {
   "dash.instances.host_failure_restart_limit": "The machine running this job restarted more often than Automatic Resume allows, so the run ended as a host failure.",
   "dash.instances.host_failure_restore_failed": "The machine running this job could not continue it after a restart, so the run ended as a host failure.",
   "dash.instances.host_failure_host_fault": "The machine running this job reported a fault of its own, so the run ended as a host failure.",
+  "dash.instances.host_failure_evicted": "The machine running this job was taken out of service, so the run ended as a host failure.",
   "dash.instances.host_failure_not_billed": "You were not billed for any time after the machine stopped running it.",
   "dash.instances.host_failure_credit": "A credit of {amount} was added to your balance for future usage.",
   "dash.instances.host_failure_credit_limit": "No credit was added this time: an account gets at most {limit} failure credits in {days} days.",

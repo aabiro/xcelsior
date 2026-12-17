@@ -206,6 +206,58 @@ def test_a_run_whose_host_failed_is_not_requeued_without_the_opt_in(owner, activ
             _cleanup_relaunch(job_id)
 
 
+def test_a_rental_an_operator_evicts_ends_as_a_host_failure_and_is_not_moved(owner):
+    from psycopg.types.json import Jsonb
+
+    from control_plane.attempts import report_attempt_status
+    from host_failures import OFFERED, remedy_host_failures
+
+    with running_instance(owner=owner, rate_cad=RATE_CAD, image=IMAGE, age_sec=3600) as native:
+        job_id, plan_id = native["job_id"], str(uuid.uuid4())
+        victim = {"job_id": job_id, **native["authority"]}
+        try:
+            with _get_pg_pool().connection() as conn:
+                conn.execute(
+                    """INSERT INTO action_plans(plan_id,action_type,principal_id,tenant_id,
+                       canonical_args,canonical_args_hash,approval_mode,status,expires_at,
+                       approved_at,consumed_at)
+                       VALUES(%s,'evict_host_workloads','operator','tenant',%s,'hash',
+                              'human','executing',now()+interval '1 hour',now(),now())""",
+                    (
+                        plan_id,
+                        Jsonb(
+                            {
+                                "host_id": native["host_id"],
+                                "policy": "host-eviction/v1",
+                                "victims": [victim],
+                            }
+                        ),
+                    ),
+                )
+            run_transaction(
+                lambda conn: report_attempt_status(
+                    conn,
+                    job_id=job_id,
+                    host_id=native["host_id"],
+                    status="stopped",
+                    **native["authority"],
+                )
+            )
+            job = _job(job_id)
+            assert (job["status"], job["reason_code"]) == ("failed", "evicted")
+
+            remedy_host_failures()
+            record = _job(job_id)["payload"]["host_failure"]
+            assert record["cause"] == "evicted"
+            assert record["credit_micros"] == HOUR_MICROS
+            assert record["relaunch"]["state"] == OFFERED
+            assert "taken out of service" in record["message"]
+        finally:
+            with _get_pg_pool().connection() as conn:
+                conn.execute("DELETE FROM action_plans WHERE plan_id=%s", (plan_id,))
+            _cleanup_relaunch(job_id)
+
+
 def test_an_opted_in_relaunch_goes_to_the_front_same_gpu_model_never_the_failed_host(
     owner, active_scheduler
 ):
@@ -502,6 +554,8 @@ def test_a_renters_own_crash_is_not_a_host_failure(owner):
     assert host_failure_cause("lost", "lease_renewal_timeout") == "stopped_responding"
     assert host_failure_cause("lost", "automatic_resume_pause_limit") == "restart_limit"
     assert host_failure_cause("lost", "automatic_resume_restore_failed") == "restore_failed"
+    assert host_failure_cause("cancelled", None, None, "evicted") == "evicted"
+    assert host_failure_cause("cancelled", None) is None
 
     with running_instance(owner=owner, rate_cad=RATE_CAD, image=IMAGE, age_sec=3600) as native:
         job_id = native["job_id"]

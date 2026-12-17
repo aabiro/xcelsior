@@ -498,6 +498,7 @@ const fr_dashboard: Record<string, string> = {
   "dash.instances.host_failure_restart_limit": "La machine qui exécutait cette tâche a redémarré plus souvent que la reprise automatique ne le permet ; l'exécution a donc pris fin comme une panne de l'hôte.",
   "dash.instances.host_failure_restore_failed": "La machine qui exécutait cette tâche n'a pas pu la poursuivre après un redémarrage ; l'exécution a donc pris fin comme une panne de l'hôte.",
   "dash.instances.host_failure_host_fault": "La machine qui exécutait cette tâche a signalé une panne de son côté ; l'exécution a donc pris fin comme une panne de l'hôte.",
+  "dash.instances.host_failure_evicted": "La machine qui exécutait cette tâche a été retirée du service ; l'exécution a donc pris fin comme une panne de l'hôte.",
   "dash.instances.host_failure_not_billed": "Le temps écoulé après l'arrêt de l'exécution par la machine ne vous a pas été facturé.",
   "dash.instances.host_failure_credit": "Un crédit de {amount} a été ajouté à votre solde pour votre utilisation future.",
   "dash.instances.host_failure_credit_limit": "Aucun crédit n'a été ajouté cette fois : un compte reçoit au plus {limit} crédits de panne en {days} jours.",

@@ -2,10 +2,12 @@
 
 The definitive billing rules, What can go wrong, point 4. A rental ends as a
 host failure when its machine stops responding (its lease stops renewing), when
-the machine reports a fault of its own (``failure_fault.HOST_FAULT_CODES``), or
+the machine reports a fault of its own (``failure_fault.HOST_FAULT_CODES``),
 when Automatic Resume cannot keep the run on its machine (the pause limit, or a
-restore that failed). The renter's own program crashing is never one: it is
-classified ``customer`` and nothing here happens.
+restore that failed), or when an operator takes the machine out of service
+(a human-approved host eviction, ``jobs.reason_code = 'evicted'``). The
+renter's own program crashing is never one: it is classified ``customer`` and
+nothing here happens.
 
 What a host failure does, and where:
 
@@ -63,6 +65,7 @@ CAUSE_STOPPED_RESPONDING = "stopped_responding"
 CAUSE_RESTART_LIMIT = "restart_limit"
 CAUSE_RESTORE_FAILED = "restore_failed"
 CAUSE_HOST_FAULT = "host_fault"
+CAUSE_EVICTED = "evicted"
 
 #: Relaunch states kept on ``payload.host_failure.relaunch``.
 OFFERED = "offered"
@@ -106,16 +109,22 @@ def _lost_cause(failure_code: str) -> str | None:
     }.get(failure_code)
 
 
-def host_failure_cause(status: Any, failure_code: Any, detail: Any = None) -> str | None:
+def host_failure_cause(
+    status: Any, failure_code: Any, detail: Any = None, reason_code: Any = None
+) -> str | None:
     """Why an ended attempt was its host's failure, or None when it was not one.
 
     ``lost`` (and ``fenced``) attempts are host failures when their lease
     stopped renewing or Automatic Resume ended them; a ``failed`` attempt is one
-    when ``failure_fault.classify_failure`` puts it on the host. A renter's
-    crash (``container_exited`` and the other customer codes), a stop, a
-    completed run and a control-plane condition are not.
+    when ``failure_fault.classify_failure`` puts it on the host. An attempt an
+    approved host eviction stopped (its job's ``reason_code`` is ``evicted``;
+    the attempt is stored ``cancelled`` or ``failed``) is one however it ended. A renter's crash (``container_exited`` and the
+    other customer codes), a stop, a completed run and a control-plane
+    condition are not.
     """
     code = str(failure_code or "")
+    if reason_code == "evicted" and status in ("cancelled", "failed", "lost", "fenced"):
+        return CAUSE_EVICTED
     if status in ("lost", "fenced"):
         return _lost_cause(code)
     if status == "failed":
@@ -147,6 +156,10 @@ RENTER_SENTENCES = {
         "The machine running this job reported a fault of its own, so the run ended as a "
         "host failure."
     ),
+    CAUSE_EVICTED: (
+        "The machine running this job was taken out of service, so the run ended as a "
+        "host failure."
+    ),
     "not_billed": "You were not billed for any time after the machine stopped running it.",
     "credit": "A credit of {amount} was added to your balance for future usage.",
     "credit_limit": (
@@ -170,6 +183,7 @@ _CAUSE_SENTENCES = {
         CAUSE_RESTART_LIMIT,
         CAUSE_RESTORE_FAILED,
         CAUSE_HOST_FAULT,
+        CAUSE_EVICTED,
     )
 }
 
@@ -259,9 +273,10 @@ def _candidates(conn, limit: int) -> list[dict[str, Any]]:
     with conn.cursor(row_factory=dict_row) as cur:
         return cur.execute(
             """SELECT a.attempt_id::text AS attempt_id, a.job_id, a.status, a.failure_code,
-                      a.failure_details
+                      a.failure_details, j.reason_code
                  FROM job_attempts a JOIN jobs j ON j.job_id = a.job_id
-                WHERE a.status IN ('lost', 'fenced', 'failed')
+                WHERE (a.status IN ('lost', 'fenced', 'failed')
+                       OR (a.status = 'cancelled' AND j.reason_code = 'evicted'))
                   AND a.started_at IS NOT NULL
                   AND a.ended_at > clock_timestamp() - make_interval(days => %s)
                   AND jsonb_typeof(j.spec->'service_tier_quote') = 'object'
@@ -287,7 +302,12 @@ def remedy_host_failures(*, limit: int = 50) -> dict[str, Any]:
     remedied: list[str] = []
     errors = 0
     for row in rows:
-        if host_failure_cause(row["status"], row["failure_code"], row["failure_details"]) is None:
+        if (
+            host_failure_cause(
+                row["status"], row["failure_code"], row["failure_details"], row["reason_code"]
+            )
+            is None
+        ):
             continue
         try:
             record = remedy_attempt(str(row["attempt_id"]))
@@ -368,7 +388,7 @@ def remedy_attempt(attempt_id: str, *, now: float | None = None) -> dict[str, An
             if attempt is None:
                 return None
             job = cur.execute(
-                "SELECT job_id, status, active_attempt_id, spec, payload FROM jobs "
+                "SELECT job_id, status, reason_code, active_attempt_id, spec, payload FROM jobs "
                 "WHERE job_id = %s FOR UPDATE",
                 (attempt["job_id"],),
             ).fetchone()
@@ -378,7 +398,10 @@ def remedy_attempt(attempt_id: str, *, now: float | None = None) -> dict[str, An
         if isinstance(existing, dict) and existing.get("attempt_id") == attempt_id:
             return None
         cause = host_failure_cause(
-            attempt["status"], attempt["failure_code"], attempt["failure_details"]
+            attempt["status"],
+            attempt["failure_code"],
+            attempt["failure_details"],
+            job["reason_code"],
         )
         spec = job["spec"] or {}
         quote = spec.get("service_tier_quote")
