@@ -334,7 +334,8 @@ def _pending_automatic_relaunches(limit: int) -> list[str]:
     from control_plane.db import control_plane_transaction
 
     with control_plane_transaction() as conn:
-        rows = conn.execute(
+        # The pool's row factory decides tuple or dict at run time.
+        rows: list[Any] = conn.execute(
             """SELECT job_id FROM jobs
                 WHERE payload->'host_failure'->'relaunch'->>'state' = %s
                 ORDER BY updated_at LIMIT %s""",
@@ -494,7 +495,8 @@ def _job_of(attempt_id: str) -> str:
     from control_plane.db import control_plane_transaction
 
     with control_plane_transaction() as conn:
-        row = conn.execute(
+        # The pool's row factory decides tuple or dict at run time.
+        row: Any = conn.execute(
             "SELECT job_id FROM job_attempts WHERE attempt_id = %s", (attempt_id,)
         ).fetchone()
     if row is None:

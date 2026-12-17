@@ -47,8 +47,13 @@ TRACKED_RULES: dict[str, tuple[str, ...]] = {
 
 
 def main() -> int:
+    # Analyse against this interpreter's packages. Without --pythonpath pyright
+    # takes the first `python` on PATH: `uv run` puts the project's there, but
+    # `.venv/bin/python api/scripts/pyright_gate.py` left the system Python
+    # first, which has no psycopg, so every connection was Any and this gate
+    # passed locally on findings hosted CI failed on.
     proc = subprocess.run(
-        [sys.executable, "-m", "pyright", "--outputjson"],
+        [sys.executable, "-m", "pyright", "--outputjson", "--pythonpath", sys.executable],
         capture_output=True,
         text=True,
     )
