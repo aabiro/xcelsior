@@ -1,6 +1,6 @@
 {
   "name": "@xcelsior-gpu/mcp",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "mcpName": "ca.xcelsior/gpu-cloud",
   "description": "Stdio MCP server for the Xcelsior GPU platform — use with npx @xcelsior-gpu/mcp",
   "homepage": "https://docs.xcelsior.ca",
