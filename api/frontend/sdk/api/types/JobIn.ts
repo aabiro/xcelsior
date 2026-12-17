@@ -31,6 +31,7 @@ export interface JobIn {
     launch_template_id?: (string | null) | undefined;
     max_spend_micros?: (number | null) | undefined;
     max_runtime_minutes?: (number | null) | undefined;
+    restart_elsewhere_on_host_failure?: boolean | undefined;
 }
 
 export namespace JobIn {

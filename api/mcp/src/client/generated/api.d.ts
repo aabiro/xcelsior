@@ -154,7 +154,7 @@ export interface paths {
         put?: never;
         /**
          * Api Approve Launch Plan
-         * @description §14.2 approval. Standing policy self-approves inside limits; else a human.
+         * @description §14.2 approval. A protected launch requires the saved passphrase even within a standing limit.
          */
         post: operations["api_approve_launch_plan_api_v1_launch_plans__plan_id__approve_post"];
         delete?: never;

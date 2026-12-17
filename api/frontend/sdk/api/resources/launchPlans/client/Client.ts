@@ -255,7 +255,7 @@ export class LaunchPlansClient {
     }
 
     /**
-     * §14.2 approval. Standing policy self-approves inside limits; else a human.
+     * §14.2 approval. A protected launch requires the saved passphrase even within a standing limit.
      *
      * @param {XcelsiorApi.ApproveLaunchPlansRequest} request
      * @param {LaunchPlansClient.RequestOptions} requestOptions - Request-specific configuration.

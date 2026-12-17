@@ -1232,6 +1232,12 @@
    "params": true
   },
   {
+   "path": "/api/v1/launch-protection",
+   "kind": "user",
+   "module": "action_plans",
+   "params": false
+  },
+  {
    "path": "/api/v1/mcp/activation-funnel",
    "kind": "user",
    "module": "control_plane_v1",
