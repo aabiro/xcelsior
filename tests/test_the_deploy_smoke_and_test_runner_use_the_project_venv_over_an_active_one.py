@@ -38,7 +38,8 @@ def _run(tmp_path: Path, script: str, *args: str) -> list[str]:
     repo = tmp_path / "repo"
     (repo / Path(script).parent).mkdir(parents=True, exist_ok=True)
     shutil.copy(ROOT / script, repo / script)
-    (repo / ".env.test").write_text("")
+    # The smoke copies a template of the database this names (it never connects here).
+    (repo / ".env.test").write_text("XCELSIOR_POSTGRES_DSN=postgresql://test@localhost/smoke\n")
     (repo / "tests").mkdir()
     (repo / "tests" / "test_one.py").write_text("")
     _venv(repo / ".venv", "project", 0)

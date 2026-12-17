@@ -44,6 +44,16 @@ def test_every_test_it_runs_exists():
             assert re.search(rf"^\s*(class|def) {re.escape(name)}\b", source, re.M), target
 
 
+def test_its_tests_run_on_copies_of_a_template_at_head_not_on_a_stale_database():
+    # Straight against the database .env.test names, the smoke ran on whatever
+    # schema that database last had (201 under a 210 release on 2026-12-16).
+    template = TEXT.index("python -m tests._parallel_db template")
+    run = TEXT.index('python -m pytest "${PYTEST_TARGETS[@]}"')
+    assert template < run
+    assert "export XCELSIOR_TEST_TEMPLATE_DSN" in TEXT[template:run]
+    assert re.search(r'python -m pytest "\$\{PYTEST_TARGETS\[@\]\}" -n ', TEXT)
+
+
 def test_it_runs_on_the_project_interpreter_and_import_path():
     assert "source .venv/bin/activate" in TEXT
     assert "export PYTHONPATH=" in TEXT

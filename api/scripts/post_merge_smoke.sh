@@ -62,8 +62,24 @@ PYTEST_TARGETS+=(
   tests/test_worker_agent_allowlist.py
 )
 
+# The tests run on parallel workers, each on its own copy of a template brought
+# to head, the way run-tests.sh runs them. Run straight against the database
+# .env.test names, the smoke used whatever schema that database last had: on
+# 2026-12-16 it was at 201 while the release was at 210, and 23 tests failed
+# after a good deploy, so the synthetic gate never ran.
+TEST_DSN="${XCELSIOR_POSTGRES_DSN:-$(sed -n 's/^XCELSIOR_POSTGRES_DSN=//p' .env.test | tail -n 1)}"
+TEST_DSN="${TEST_DSN%\"}"
+TEST_DSN="${TEST_DSN#\"}"
+if [[ -z "$TEST_DSN" ]]; then
+  echo "✗ .env.test names no test database (XCELSIOR_POSTGRES_DSN)." >&2
+  exit 1
+fi
+echo "▸ Bringing the smoke's template database to head…"
+XCELSIOR_TEST_TEMPLATE_DSN="$(python -m tests._parallel_db template "$TEST_DSN")"
+export XCELSIOR_TEST_TEMPLATE_DSN
+
 echo "▸ Post-merge smoke (pytest)…"
-python -m pytest "${PYTEST_TARGETS[@]}" -q --tb=line "$@"
+python -m pytest "${PYTEST_TARGETS[@]}" -n "${XCELSIOR_SMOKE_WORKERS:-4}" -q --tb=line "$@"
 
 if [[ -x ./run-tests.sh ]]; then
   echo "▸ Serverless regression suite…"
