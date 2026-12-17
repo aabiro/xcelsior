@@ -1591,3 +1591,42 @@ def test_the_sandbox_check_walks_one_payout_through_wise_and_never_runs_on_produ
     # A token file inside the repository could be committed; it is refused unread.
     with pytest.raises(SystemExit, match="inside the repository"):
         check.load_env_file(check.ROOT / ".env.example")
+
+
+def test_the_sandbox_check_reads_the_ignored_env_test_and_never_the_sandbox_login(
+    monkeypatch, tmp_path
+):
+    import subprocess
+
+    check = _sandbox_check()
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    (tmp_path / ".gitignore").write_text(".env.*\n")
+    monkeypatch.setattr(check, "ROOT", tmp_path)
+    # The script writes the process environment; give it a copy this test owns.
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("XCELSIOR_WISE_", "WISE_"))}
+    monkeypatch.setattr(os, "environ", env)
+    env_test = tmp_path / ".env.test"
+    env_test.write_text(
+        "DATABASE_URL=postgresql://unused\n"
+        "WISE_SANDBOX_LOGIN_EMAIL=sandbox@example.test\n"
+        "WISE_SANDBOX_LOGIN_PASSWORD=not-a-real-password\n"
+        "WISE_SANDBOX_API_TOKEN=sandbox-token\n"
+        "WISE_SANDBOX_PROFILE_ID=42\n"
+    )
+
+    check.load_env_file(env_test)
+
+    # The app's names are set from the sandbox lines, and they imply the sandbox.
+    assert env["XCELSIOR_WISE_ENV"] == "sandbox"
+    assert env["XCELSIOR_WISE_API_TOKEN"] == "sandbox-token"
+    assert env["XCELSIOR_WISE_PROFILE_ID"] == "42"
+    # The browser login and the rest of the test configuration stay in the file.
+    assert "WISE_SANDBOX_LOGIN_PASSWORD" not in env
+    assert env.get("DATABASE_URL") != "postgresql://unused"
+
+    # The same file, once tracked, could be committed: refused.
+    tracked = tmp_path / "wise.env"
+    tracked.write_text("WISE_SANDBOX_API_TOKEN=sandbox-token\n")
+    subprocess.run(["git", "-C", str(tmp_path), "add", "wise.env"], check=True)
+    with pytest.raises(SystemExit, match="inside the repository"):
+        check.load_env_file(tracked)

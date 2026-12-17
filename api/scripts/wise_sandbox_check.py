@@ -17,13 +17,16 @@ payout makes them:
 8. the recipient deactivated again
 
 It refuses to run unless ``XCELSIOR_WISE_ENV`` is ``sandbox``. The token is
-read from the environment or from ``--env-file`` (a file outside this
-repository) and is never printed. Sandbox money is not real; nothing here
-touches the database.
+read from the environment or from ``--env-file`` and is never printed. A file
+inside this repository is read only when git ignores it, as it does
+``.env.test``. Sandbox money is not real; nothing here touches the database.
 
-    .venv/bin/python api/scripts/wise_sandbox_check.py --env-file ~/.config/xcelsior/wise-sandbox.env
+    .venv/bin/python api/scripts/wise_sandbox_check.py --env-file .env.test
 
-The file holds three lines: ``XCELSIOR_WISE_ENV=sandbox``,
+``.env.test`` holds the sandbox account as ``WISE_SANDBOX_API_TOKEN`` and
+``WISE_SANDBOX_PROFILE_ID``: names the app never reads, because the test suite
+loads that file and must not reach Wise. Those two imply the sandbox. A file
+outside the repository may instead hold ``XCELSIOR_WISE_ENV=sandbox``,
 ``XCELSIOR_WISE_API_TOKEN=…`` and ``XCELSIOR_WISE_PROFILE_ID=…``. Without a
 profile id the script lists the token's profiles and stops.
 """
@@ -32,6 +35,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import subprocess
 import sys
 import uuid
 from pathlib import Path
@@ -75,14 +79,43 @@ class Report:
         print(f"FAIL  {step}: {said}")
 
 
+#: The sandbox account in ``.env.test``, under names the app never reads.
+SANDBOX_KEYS = {
+    "WISE_SANDBOX_API_TOKEN": "XCELSIOR_WISE_API_TOKEN",
+    "WISE_SANDBOX_PROFILE_ID": "XCELSIOR_WISE_PROFILE_ID",
+}
+
+
+def git_ignores(path: Path) -> bool:
+    """True when git ignores ``path`` and does not track it, so it cannot be committed."""
+    relative = str(path.relative_to(ROOT))
+    git = ["git", "-C", str(ROOT)]
+    tracked = subprocess.run(
+        [*git, "ls-files", "--error-unmatch", "--", relative], capture_output=True
+    )
+    ignored = subprocess.run([*git, "check-ignore", "-q", "--", relative], capture_output=True)
+    return tracked.returncode != 0 and ignored.returncode == 0
+
+
 def load_env_file(path: Path) -> None:
     resolved = path.expanduser().resolve()
-    if resolved.is_relative_to(ROOT):
-        raise SystemExit(f"{path} is inside the repository; keep the sandbox token outside it")
+    if resolved.is_relative_to(ROOT) and not git_ignores(resolved):
+        raise SystemExit(
+            f"{path} is inside the repository and git would commit it; "
+            "keep the sandbox token in an ignored file such as .env.test"
+        )
+    values = {}
     for line in resolved.read_text().splitlines():
         key, sep, value = line.strip().partition("=")
-        if sep and key.startswith("XCELSIOR_WISE_"):
-            os.environ[key] = value.strip().strip('"').strip("'")
+        if sep:
+            values[key] = value.strip().strip('"').strip("'")
+    sandbox = {SANDBOX_KEYS[k]: v for k, v in values.items() if k in SANDBOX_KEYS and v}
+    if sandbox:
+        os.environ.update(sandbox, XCELSIOR_WISE_ENV="sandbox")
+        return
+    for key, value in values.items():
+        if key.startswith("XCELSIOR_WISE_"):
+            os.environ[key] = value
 
 
 def list_profiles() -> int:
@@ -285,7 +318,9 @@ def pay(report: Report, client: wise.WiseClient, recipient_id: int) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("--env-file", type=Path, help="KEY=VALUE file outside the repository")
+    parser.add_argument(
+        "--env-file", type=Path, help="KEY=VALUE file: .env.test, or one outside the repository"
+    )
     args = parser.parse_args(argv)
     if args.env_file:
         load_env_file(args.env_file)
