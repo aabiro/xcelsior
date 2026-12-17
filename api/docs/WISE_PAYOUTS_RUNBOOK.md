@@ -107,14 +107,8 @@ To stop everything: set `XCELSIOR_WISE_PAYOUTS_ENABLED=0` and restart. Nothing i
 
 1. Sign up at `wise-sandbox.com` (a business profile with a Canadian address, like production; the sandbox's two-factor code is `111111`).
 2. Create a personal API token in the sandbox's settings, under API tokens, with full access.
-3. Put it in a file outside the repository, for example `~/.config/xcelsior/wise-sandbox.env`:
-
-   ```
-   XCELSIOR_WISE_ENV=sandbox
-   XCELSIOR_WISE_API_TOKEN=<the sandbox token>
-   ```
-
-4. Run `.venv/bin/python api/scripts/wise_sandbox_check.py --env-file ~/.config/xcelsior/wise-sandbox.env`. Without a profile id it lists the token's profiles; add the business one as `XCELSIOR_WISE_PROFILE_ID=` and run it again.
+3. Put it in the ignored `.env.test` as `WISE_SANDBOX_API_TOKEN=`. The app never reads the `WISE_SANDBOX_*` names, because the test suite loads `.env.test` and must not reach Wise; the check maps them to `XCELSIOR_WISE_*` and forces the sandbox. A file outside the repository holding `XCELSIOR_WISE_ENV=sandbox` and `XCELSIOR_WISE_API_TOKEN=` also works. A file git would commit is refused.
+4. Run `.venv/bin/python api/scripts/wise_sandbox_check.py --env-file .env.test`. Without a profile id it lists the token's profiles; add the business one as `WISE_SANDBOX_PROFILE_ID=` and run it again.
 
 ## Not built
 
