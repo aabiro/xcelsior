@@ -155,8 +155,6 @@ const nextConfig: NextConfig = {
       { source: "/marketplace", destination: `${BACKEND}/marketplace` },
       { source: "/marketplace/:path*", destination: `${BACKEND}/marketplace/:path*` },
       { source: "/billing", destination: `${BACKEND}/billing` },
-      { source: "/spot-prices", destination: `${BACKEND}/spot-prices` },
-      { source: "/spot/:path*", destination: `${BACKEND}/spot/:path*` },
       { source: "/compute-score/:path*", destination: `${BACKEND}/compute-score/:path*` },
       { source: "/compute-scores", destination: `${BACKEND}/compute-scores` },
       { source: "/healthz", destination: `${BACKEND}/healthz` },
