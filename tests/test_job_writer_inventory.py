@@ -45,6 +45,12 @@ _JOB_WRITER_ALLOWLIST: dict[str, str] = {
         "by cron through docker exec, not a network surface; it queues "
         "ownerless xcl-local jobs, which are never charged"
     ),
+    "billing/host_failures.py": (
+        "records the host-failure outcome (payload.host_failure: credit and "
+        "relaunch state) on a job that has already ended; it creates no job "
+        "itself, and the relaunch it offers is created by scheduler.submit_job "
+        "with its own quote, funding hold and spending limit, like any launch"
+    ),
     "api/scripts/seed_reviewer_account.py": (
         "one-shot operator script that plants sample instances on the connector "
         "reviewer's own tenant — not a network surface, and deliberately does "

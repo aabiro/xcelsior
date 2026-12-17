@@ -161,7 +161,7 @@ def test_exact_native_targets_pending_until_terminal_release_and_restart_sweep(f
         assert conn.execute(
             "SELECT status,host_id,active_attempt_id,lifecycle_intent FROM jobs WHERE job_id=%s",
             (active[0].job_id,),
-        ).fetchone() == ("queued", None, None, None)
+        ).fetchone() == ("failed", host, None, None), "an evicted rental ends; it is never moved"
         assert conn.execute(
             "SELECT job_id,resulting_resource_id FROM action_plans WHERE plan_id=%s",
             (plan["plan_id"],),

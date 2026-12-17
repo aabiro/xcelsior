@@ -740,6 +740,14 @@ class TestCompleteWorkerCutover:
                     "UPDATE job_attempts SET started_at=clock_timestamp()-interval '1 hour' WHERE attempt_id=%s",
                     (refs["attempt_id"],),
                 )
+                # A running attempt is charged through its last lease renewal:
+                # the host renewed exactly an hour after the run started.
+                conn.execute(
+                    "UPDATE placement_leases SET last_renewed_at=("
+                    "SELECT started_at + interval '1 hour' FROM job_attempts WHERE attempt_id=%s"
+                    ") WHERE job_id=%s AND status='active'",
+                    (refs["attempt_id"], jid),
+                )
                 result = engine._bill_gpu_period(
                     conn,
                     {"job_id": jid, "host_id": hid, "owner": owner},
