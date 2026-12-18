@@ -29,7 +29,11 @@ from control_plane.launch import approval_notice
 # Import the functions from the submodule path directly: the package __init__
 # re-exports a `canonicalize` *function*, which shadows the same-named
 # submodule for attribute access — `from ...canonicalize import` sidesteps it.
-from control_plane.launch.canonicalize import canonicalize, spec_hash as _spec_hash
+from control_plane.launch.canonicalize import (
+    CANON_SPEC_VERSION,
+    canonicalize,
+    spec_hash as _spec_hash,
+)
 from control_plane.launch.validation import validate_canonical_spec
 from control_plane.scheduler.filters import FilterContext, aggregate_reason, filter_hosts
 from control_plane.scheduler.snapshot import take_snapshot
@@ -344,8 +348,9 @@ def simulate_placement(spec: dict[str, Any]) -> dict[str, Any]:
         "gpu_model": spec.get("gpu_model"),
         "num_gpus": spec.get("num_gpus"),
         "vram_needed_gb": spec.get("vram_needed_gb"),
+        "service_tier_quote": spec.get("service_tier_quote"),
         "region": spec.get("region"),
-        "price_id": spec.get("price_id"),
+        "max_rate_micros": spec.get("max_rate_micros"),
         "host_exclusive": bool(spec.get("whole_machine")),
     }
     ctx = FilterContext(stale_host_ids=snapshot.stale_host_ids)
@@ -412,6 +417,7 @@ def _price_request(
     as-is when the spec cannot be priced.
     """
     # 1–2. validate + canonicalize.
+    requested_vram_gb = request.get("vram_needed_gb")
     spec = canonicalize(request)
     problems = validate_canonical_spec(spec)
     if problems:
@@ -421,7 +427,7 @@ def _price_request(
             "plan_id": None,
         }
 
-    from rate_quote import GPU_MODEL_REQUIRED, quote_rate, RateUnavailable
+    from rate_quote import GPU_MODEL_REQUIRED, RateAboveMax, quote_rate, RateUnavailable
 
     if not spec.get("gpu_model"):
         return None, {
@@ -440,21 +446,98 @@ def _price_request(
             spec["gpu_model"],
             spec["pricing_mode"],
             num_gpus=spec["num_gpus"],
-            price_id=spec.get("price_id") or None,
-            min_vram_gb=spec.get("vram_needed_gb") or None,
+            max_rate_micros=spec.get("max_rate_micros") or None,
+            # Interactive canonicalization clears VRAM for the reservation,
+            # but it must still identify the requested GPU variant.
+            min_vram_gb=requested_vram_gb or spec.get("vram_needed_gb") or None,
             whole_machine=bool(spec.get("whole_machine")),
+            # A request that already names its type — a replacement preview
+            # built from a saved spec, whose VRAM was cleared when it was
+            # first canonicalized — keeps that type, not the default variant.
+            gpu_type_id=spec.get("gpu_type_id") or None,
         )
+    except RateAboveMax as exc:
+        # Today's rate rose above the rate shown: say the new one so it can be confirmed.
+        return None, {
+            "ok": False,
+            "problems": [
+                {
+                    "code": "rate_above_max",
+                    "field": "max_rate_micros",
+                    "detail": str(exc),
+                    "rate_micros": exc.rate_micros,
+                }
+            ],
+            "plan_id": None,
+        }
     except (ValueError, RateUnavailable) as exc:
         return None, {
             "ok": False,
             "problems": [{"code": "rate_unavailable", "field": "gpu_model", "detail": str(exc)}],
             "plan_id": None,
         }
-    # The plan binds the exact Price it was quoted, so execute refuses a moved rate.
-    spec["price_id"] = rate_quote["stripe_price_id"]
+    # The plan binds the rate it was quoted, so execute refuses a rate that rose.
+    spec["max_rate_micros"] = rate_quote["unit_amount_micros"]
+    spec["gpu_type_id"] = rate_quote["gpu_type_id"]
 
     # 4–5. versioned quote + expected burn / worst-case authorized amount.
-    quote_ = quoting.quote_launch(spec, runway_hours=runway_hours)
+    try:
+        quote_ = quoting.quote_launch(spec, runway_hours=runway_hours)
+    except RateAboveMax as exc:
+        return None, {
+            "ok": False,
+            "problems": [
+                {
+                    "code": "rate_above_max",
+                    "field": "max_rate_micros",
+                    "detail": str(exc),
+                    "rate_micros": exc.rate_micros,
+                }
+            ],
+            "plan_id": None,
+        }
+    except (ValueError, RateUnavailable) as exc:
+        return None, {
+            "ok": False,
+            "problems": [{"code": "rate_unavailable", "field": "gpu_model", "detail": str(exc)}],
+            "plan_id": None,
+        }
+    if quote_.hourly_burn_micros < rate_quote["total_rate_micros"]:
+        # The book fell between the binding read and this quote: the quote
+        # displays the lower rate, so bind the ceiling to the rate actually
+        # displayed. Left at the earlier read, the ceiling would let a
+        # later rate charge more than the price shown (an increase never
+        # reaches here — the quote above refuses it against the ceiling).
+        try:
+            current = quote_rate(
+                spec["gpu_model"],
+                spec["pricing_mode"],
+                num_gpus=spec["num_gpus"],
+                max_rate_micros=spec["max_rate_micros"],
+                gpu_type_id=spec["gpu_type_id"],
+            )
+        except RateAboveMax as exc:
+            return None, {
+                "ok": False,
+                "problems": [
+                    {
+                        "code": "rate_above_max",
+                        "field": "max_rate_micros",
+                        "detail": str(exc),
+                        "rate_micros": exc.rate_micros,
+                    }
+                ],
+                "plan_id": None,
+            }
+        except (ValueError, RateUnavailable) as exc:
+            return None, {
+                "ok": False,
+                "problems": [
+                    {"code": "rate_unavailable", "field": "gpu_model", "detail": str(exc)}
+                ],
+                "plan_id": None,
+            }
+        spec["max_rate_micros"] = current["unit_amount_micros"]
     # A limit stated as time becomes money at the quoted rate *before* the spec
     # is hashed, so the approval binds the amount, not the minutes.
     minutes = request.get("max_runtime_minutes")
@@ -498,7 +581,7 @@ def _price_request(
             spec=spec,
             spec_hash=_spec_hash(spec),
             quote=quote_,
-            availability=simulate_placement(spec),
+            availability=simulate_placement({**spec, "service_tier_quote": rate_quote}),
         ),
         None,
     )
@@ -966,7 +1049,7 @@ def _submit_from_spec(
         spec.get("name"),
         float(spec.get("vram_needed_gb") or 0),
         int(spec.get("priority") or 0),
-        price_id=spec.get("price_id") or None,
+        max_rate_micros=spec.get("max_rate_micros") or None,
         whole_machine=bool(spec.get("whole_machine")),
         # Passed **beside** the spec, never folded into it: the spec feeds
         # `canonicalize`/`spec_hash`, and a preference inside it would make two
@@ -975,6 +1058,7 @@ def _submit_from_spec(
         placement_preference=placement_preference,
         num_gpus=int(spec.get("num_gpus") or 1),
         gpu_model=spec.get("gpu_model") or None,
+        gpu_type_id=spec.get("gpu_type_id") or None,
         nfs_server=spec.get("nfs_server") or None,
         nfs_path=spec.get("nfs_path") or None,
         nfs_mount_point=spec.get("nfs_mount_point") or None,
@@ -1058,6 +1142,15 @@ def execute(
         else:
             require_launch_proof(conn, plan, unlock=unlock)
             spec = dict(plan["canonical_args"])
+            if spec.get("spec_version") != CANON_SPEC_VERSION:
+                # A plan quoted before a canonical-format change would
+                # rebuild under today's version at submit and fail there as
+                # a different spec. Name the real problem here instead: the
+                # plan is outdated, and a fresh preview is the remedy.
+                raise PlanConflict(
+                    "plan_outdated",
+                    "this plan was quoted under an older launch format; prepare a fresh preview",
+                )
             if unlock is not None:
                 _single_rental(spec)
             # Integrity: the spec must still hash to what was quoted (§14.3).
@@ -1089,7 +1182,7 @@ def execute(
             ):
                 # Do not consume, do not charge; a replacement plan is built
                 # after this transaction releases the lock (avoids nesting txns).
-                replacement_spec = {**spec, "price_id": ""}
+                replacement_spec = {**spec, "max_rate_micros": None}
             else:
                 tenant_id = str(plan["tenant_id"])
                 job_id = _deterministic_job_id(plan_id)

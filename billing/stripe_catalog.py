@@ -1,9 +1,13 @@
-"""Stripe catalog helpers — SKU resolution and invoice line-item metadata.
+"""Stripe catalog helpers — the platform Products that invoice lines name.
 
-Products exist in Stripe for reconciliation and future Stripe Invoice sync.
-Customers never pick from a product list. Usage is wallet-debited continuously;
-itemized lines appear on generated invoices (on request or monthly).
-Top-up is the only customer-facing checkout (Payment Element / wallet deposit).
+Stripe holds the wallet credits Product, the platform service Products
+(serverless, storage) and the usage meters, for reconciliation and future
+Stripe Invoice sync. It holds no compute rate and no GPU Product: every rate is
+the daily price book's (decision D3 of the definitive billing rules), and a GPU
+line is described by the invoice itself. Customers never pick from a product
+list. Usage is wallet-debited continuously; itemized lines appear on generated
+invoices (on request or monthly). Top-up is the only customer-facing checkout
+(Payment Element / wallet deposit).
 """
 
 from __future__ import annotations
@@ -11,7 +15,6 @@ from __future__ import annotations
 import json
 import logging
 import os
-import re
 from pathlib import Path
 from typing import Any
 from money import CURRENCY_LOWER
@@ -24,44 +27,13 @@ _MANIFEST_PATH = _ROOT / "stripe_catalog.json"
 #: Names a catalog file to read instead of billing/stripe_catalog.json, the
 #: gitignored export of live Stripe configuration. Hosted CI has no export, so
 #: it sets this to tests/fixtures/stripe_catalog.synthetic.json (written by
-#: api/scripts/make_synthetic_stripe_catalog.py). Deploy's catalog import
-#: (run_db_migrations.py) does not read it.
+#: api/scripts/make_synthetic_stripe_catalog.py).
 CATALOG_PATH_ENV = "XCELSIOR_STRIPE_CATALOG"
 
 _PLATFORM_SKUS = {
     "serverless": "xcelsior-serverless-inference",
     "storage": "xcelsior-persistent-storage",
 }
-
-
-def _slug(*parts: str) -> str:
-    raw = ":".join(parts)
-    return re.sub(r"[^a-z0-9:]+", "-", raw.lower().replace(" ", "-"))
-
-
-def price_lookup_key(
-    gpu_model: str,
-    vram_gb: int,
-    form_factor: str,
-    high_frequency: bool,
-    tier: str,
-    mode: str,
-) -> str:
-    return _slug(
-        "xc",
-        gpu_model,
-        str(vram_gb),
-        form_factor,
-        "hf1" if high_frequency else "hf0",
-        tier,
-        mode,
-    )
-
-
-def variant_sku(gpu_model: str, vram_gb: int, form_factor: str, high_frequency: bool) -> str:
-    return _slug(
-        "xcelsior", gpu_model, str(vram_gb), form_factor, "hf1" if high_frequency else "hf0"
-    )
 
 
 def catalog_path() -> Path:
@@ -87,25 +59,6 @@ def load_manifest() -> dict[str, Any]:
         return {}
 
 
-def resolve_product_id(
-    gpu_model: str,
-    *,
-    vram_gb: int = 0,
-    form_factor: str = "PCIe",
-    high_frequency: bool = False,
-    manifest: dict | None = None,
-) -> str | None:
-    data = manifest if manifest is not None else load_manifest()
-    sku = variant_sku(gpu_model, vram_gb, form_factor, high_frequency)
-    for variant in data.get("gpu_variants", []):
-        if variant.get("sku") == sku:
-            return variant.get("product_id")
-    for variant in data.get("gpu_variants", []):
-        if variant.get("gpu_model") == gpu_model:
-            return variant.get("product_id")
-    return None
-
-
 def resolve_platform_product_id(line_type: str, manifest: dict | None = None) -> str | None:
     data = manifest if manifest is not None else load_manifest()
     sku = _PLATFORM_SKUS.get(line_type)
@@ -125,19 +78,13 @@ def enrich_invoice_lines_with_catalog(
     *,
     manifest: dict | None = None,
 ) -> None:
-    """Attach stripe_product_id to invoice line dicts in-place."""
+    """Attach its platform Product's stripe_product_id to each storage and serverless line.
+
+    A GPU compute line has no Stripe Product and is left as it is.
+    """
     data = manifest if manifest is not None else load_manifest()
     for li in line_items:
-        line_type = li.get("line_type") or "compute"
-        if line_type == "storage":
-            pid = resolve_platform_product_id("storage", data)
-        elif line_type == "serverless":
-            pid = resolve_platform_product_id("serverless", data) or resolve_product_id(
-                li.get("gpu_model") or "",
-                manifest=data,
-            )
-        else:
-            pid = resolve_product_id(li.get("gpu_model") or "", manifest=data)
+        pid = resolve_platform_product_id(li.get("line_type") or "compute", data)
         if pid:
             li["stripe_product_id"] = pid
 
@@ -157,10 +104,7 @@ def build_invoice_line_items(
         line_type = li.get("line_type") or "compute"
         product_id = li.get("stripe_product_id")
         if not product_id:
-            if line_type in ("storage", "serverless"):
-                product_id = resolve_platform_product_id(line_type, data)
-            elif li.get("gpu_model"):
-                product_id = resolve_product_id(str(li.get("gpu_model")), manifest=data)
+            product_id = resolve_platform_product_id(line_type, data)
         if product_id:
             out.append(
                 {

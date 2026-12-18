@@ -1,8 +1,6 @@
 """Host metadata normalization for dashboard + worker heartbeats."""
 
-import json
 import os
-from decimal import Decimal
 
 import pytest
 
@@ -19,47 +17,29 @@ from host_metadata import (
     normalize_region,
     platform_rate_cad,
 )
-from stripe_catalog import catalog_path
-
-# The Stripe catalog snapshot the session imports (the live export, or the
-# synthetic one in hosted CI); models and rates come from it.
-_CATALOG = json.loads(catalog_path().read_text())["service_tier_catalog"]["prices"]
+from tests._rate_card import MODELS, RATE_CARD, standard_rate
 
 
-def _standard_rate(model: str, mode: str = "on_demand") -> float:
-    rows = [
-        r
-        for r in _CATALOG
-        if r["variant"]["gpu_model"] == model and r["tier"] == "standard" and r["mode"] == mode
-    ]
-    row = min(
-        rows,
-        key=lambda r: (
-            r["variant"]["vram_gb"],
-            r["variant"]["high_frequency"],
-            r["variant"]["form_factor"],
-        ),
-    )
-    return float(Decimal(row["price"]["unit_amount_decimal"]) / 100)
+def _standard_rate(model: str) -> float:
+    """The Standard CAD rate of the variant a quote picks, in the session's book."""
+    return standard_rate(model)[0] / 1_000_000
 
 
-def test_canonical_models_are_the_stripe_catalog_models():
-    assert CANONICAL_GPU_MODELS == {r["variant"]["gpu_model"] for r in _CATALOG}
+def test_canonical_models_are_the_models_the_session_book_prices():
+    assert CANONICAL_GPU_MODELS == set(MODELS)
     assert len(CANONICAL_GPU_MODELS) == 55
 
 
-def test_default_vram_is_the_smallest_catalog_variant():
+def test_default_vram_is_the_smallest_variant_the_book_prices():
     for model in CANONICAL_GPU_MODELS:
-        smallest = min(
-            r["variant"]["vram_gb"] for r in _CATALOG if r["variant"]["gpu_model"] == model
-        )
+        smallest = min(row[1] for row in RATE_CARD if row[0] == model)
         assert default_vram_gb(model) == smallest, model
     assert default_vram_gb("A100") == 40
     assert default_vram_gb("NVIDIA GeForce RTX 3060") == 12
     assert default_vram_gb("not a gpu") == 0
 
 
-def test_platform_rate_is_the_standard_stripe_price():
+def test_platform_rate_is_the_standard_rate_in_the_live_book():
     assert platform_rate_cad("RTX 3060") == pytest.approx(_standard_rate("RTX 3060"))
     assert platform_rate_cad("NVIDIA GeForce RTX 4090") == pytest.approx(_standard_rate("RTX 4090"))
     # No static fallback table: an unpriced GPU has no platform rate.

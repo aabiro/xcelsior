@@ -42,6 +42,36 @@ def _read_job(conn, job_id: str) -> dict[str, Any] | None:
         return cur.execute(_JOB_SQL, (job_id,)).fetchone()
 
 
+def _frozen_hourly_micros(conn, job: dict[str, Any]) -> int:
+    """The hourly rate the instance's current run actually pays, in micros.
+
+    From the active attempt's frozen snapshot; before the first run, from
+    the rate bound into the stored launch spec. Never today's book: an
+    extension buys time at the rate the run is billed, and converting at
+    today's rate would either raise an uncaught refusal (the book rose
+    above the launch ceiling) or buy less time than the minutes asked for
+    (the book fell, while the attempt still pays its frozen rate).
+    """
+    attempt_id = job.get("active_attempt_id")
+    if attempt_id:
+        row = conn.execute(
+            """SELECT customer_rate_micros, billed_gpu_count
+                 FROM job_attempts WHERE attempt_id = %s""",
+            (attempt_id,),
+        ).fetchone()
+        if row:
+            rate = row["customer_rate_micros"] if isinstance(row, dict) else row[0]
+            count = row["billed_gpu_count"] if isinstance(row, dict) else row[1]
+            if rate and count:
+                return int(rate) * int(count)
+    spec = job.get("spec") or {}
+    launch = spec.get("launch_spec")
+    launch = launch if isinstance(launch, dict) else {}
+    unit = launch.get("max_rate_micros") or spec.get("max_rate_micros")
+    count = int(launch.get("num_gpus") or spec.get("num_gpus") or 1)
+    return int(unit or 0) * count
+
+
 def _last_charged_rate_micros(conn, job_id: str) -> int:
     from money import cad_to_micros
 
@@ -147,8 +177,11 @@ def preview_extension(
 
     if (add_micros is None) == (add_minutes is None):
         raise PlanConflict("extension_amount_required", "give add_micros or add_minutes")
+    frozen_hourly = 0
     with control_plane_transaction() as conn:
         job = _read_job(conn, job_id)
+        if job is not None and add_minutes is not None:
+            frozen_hourly = _frozen_hourly_micros(conn, job)
     if job is None or str(job.get("owner") or "") != principal.tenant_id:
         raise PlanNotFound("instance not found")
     if not spend_cap.launch_cap_of(job.get("spec")):
@@ -159,7 +192,7 @@ def preview_extension(
     launch_spec = dict((job.get("spec") or {}).get("launch_spec") or {})
     hourly = 0
     if add_minutes is not None:
-        hourly = quoting.quote_launch(launch_spec).hourly_burn_micros
+        hourly = frozen_hourly
         add_micros = spend_cap.cap_from_minutes(hourly, int(add_minutes))
     add = int(add_micros or 0)
     if not 1 <= add <= spend_cap.MAX_SPEND_MICROS:

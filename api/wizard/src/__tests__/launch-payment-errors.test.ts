@@ -118,7 +118,7 @@ function servePricing(variants: Record<number, number>, standard: number) {
             const vram = url.searchParams.get("vram_gb");
             const rate = vram === null ? standard : variants[Number(vram)];
             if (rate === undefined) {
-                res.writeHead(503).end(JSON.stringify(envelope("No Stripe Price for this GPU variant")));
+                res.writeHead(503).end(JSON.stringify(envelope("Today's price book has no rate for this GPU")));
                 return;
             }
             res.writeHead(200).end(JSON.stringify({
@@ -163,7 +163,7 @@ describe("getPlatformRate", () => {
     it("fails with the server's reason when the model has no price at all", async () => {
         const { baseUrl, close } = await servePricing({}, undefined as unknown as number);
         try {
-            await expect(getPlatformRate(baseUrl, "Mystery GPU", 16)).rejects.toThrow("No Stripe Price for this GPU variant");
+            await expect(getPlatformRate(baseUrl, "Mystery GPU", 16)).rejects.toThrow("Today's price book has no rate for this GPU");
         } finally {
             close();
         }

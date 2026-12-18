@@ -183,8 +183,8 @@ def delete_users_but_host_owners(conn) -> None:
     )
 
 
-#: A GPU the imported Stripe catalog prices (conftest imports it once per
-#: session). Every customer submission quotes and funds a Stripe Price, so a
+#: A GPU the session's live price book prices (conftest publishes it once per
+#: session). Every customer submission is quoted from the book and funded, so a
 #: test that submits for an owner names a priced GPU and funds that owner.
 PRICED_GPU = "RTX 4090"
 
@@ -197,58 +197,129 @@ def fund_test_owner(owner: str, amount_cad: float = 50.0) -> str:
     return owner
 
 
+#: Test rates are pinned from long before to long after any slot a test publishes.
+_TEST_PIN_FROM = (2000, 1, 1)
+_TEST_PIN_UNTIL = (3000, 1, 1)
+
+
+def publish_test_rates(variants) -> int:
+    """Publish a live book that prices each variant at its rate; returns the book version.
+
+    ``variants`` are ``(gpu_model, vram_gb, form_factor, high_frequency,
+    rate_micros)``. Through the price book's own admin calls and publish, as an
+    operator prices a GPU type: each gets a one-cent floor, a market reference
+    at its rate from the day before the slot, and a pin at its rate on every
+    tier (replacing any pin it had); then a book is published at a far-future
+    slot no other book holds. Every other GPU type keeps the rows it had
+    (fail static carries them over). Tests never write book rows directly.
+    """
+    import uuid
+    from datetime import date, datetime, time, timedelta, timezone
+
+    import price_book
+    from db import pg_transaction
+
+    pin_from = datetime(*_TEST_PIN_FROM, tzinfo=timezone.utc)
+    pin_until = datetime(*_TEST_PIN_UNTIL, tzinfo=timezone.utc)
+    with pg_transaction() as conn:
+        settings = price_book.current_settings(conn)
+    for _attempt in range(20):
+        day = date(2100, 1, 1) + timedelta(days=uuid.uuid4().int % 300_000)
+        slot = price_book.slot_on_or_before(
+            datetime.combine(day, time(23, 0), timezone.utc), settings
+        )
+        with pg_transaction() as conn:
+            taken = conn.execute("SELECT 1 FROM price_books WHERE slot_at = %s", (slot,)).fetchone()
+        if not taken:
+            break
+    else:  # pragma: no cover - 300,000 days to choose from
+        raise RuntimeError("no free publish slot for the test book")
+
+    priced: dict[int, int] = {}
+    for gpu_model, vram_gb, form_factor, high_frequency, rate_micros in variants:
+        gpu_type_id = price_book.add_gpu_type(
+            gpu_model, int(vram_gb), form_factor, high_frequency=bool(high_frequency), by="test"
+        )
+        price_book.set_price_floor(gpu_type_id, price_book.MICROS_PER_CENT, by="test")
+        price_book.record_market_reference(
+            gpu_type_id,
+            provider="test",
+            price_micros=int(rate_micros),
+            observed_on=slot.date() - timedelta(days=1),
+            source_url="https://example.com/test-rates",
+            by="test",
+        )
+        with pg_transaction() as conn:
+            pins = conn.execute(
+                "SELECT override_id FROM price_overrides "
+                "WHERE gpu_type_id = %s AND kind = 'pin' AND removed_at IS NULL",
+                (gpu_type_id,),
+            ).fetchall()
+        for (override_id,) in pins:
+            price_book.remove_override(int(override_id), by="test")
+        for tier in price_book.TIERS:
+            price_book.add_override(
+                gpu_type_id,
+                tier,
+                "pin",
+                int(rate_micros),
+                starts_at=pin_from,
+                expires_at=pin_until,
+                reason="test rate",
+                by="test",
+            )
+        priced[gpu_type_id] = int(rate_micros)
+
+    published = price_book.publish_slot(slot, published_by="test")
+    assert published["published"], published
+    version = int(published["book_version"])
+    with pg_transaction() as conn:
+        rows = dict(
+            conn.execute(
+                "SELECT gpu_type_id, list_rate_micros FROM price_rows "
+                "WHERE book_version = %s AND tier = 'standard' AND gpu_type_id = ANY(%s)",
+                (version, list(priced)),
+            ).fetchall()
+        )
+    assert rows == priced, f"the test book did not price every variant: {published}"
+    return version
+
+
 def price_test_gpu(
     gpu_model: str,
     *,
     vram_gb: int = 24,
-    modes: tuple[str, ...] = ("on_demand",),
     rate_cad: float = 0.49,
+    form_factor: str = "PCIe",
+    high_frequency: bool = False,
 ) -> str:
-    """Import Standard Stripe Prices for a test-only GPU model; returns the model.
+    """Price a test-only GPU type in the live book at ``rate_cad`` per GPU-hour; returns the model.
 
     Tests that isolate their claims behind a unique model name still need a
-    priced variant, because every customer submission quotes one. Imported
-    through the deploy importer, exactly as ``paid_fleet`` does, never derived.
-    ``rate_cad`` is the published rate per GPU-hour.
+    priced GPU type, because every customer submission quotes one. Published
+    through the price book (:func:`publish_test_rates`), never written or
+    derived.
     """
-    import importlib.util
-    import uuid
     from decimal import Decimal
-    from pathlib import Path
 
-    from db import _get_pg_pool
+    from host_metadata import normalize_gpu_model
 
-    cents = format((Decimal(str(rate_cad)) * 100).normalize(), "f")
-    marker = uuid.uuid4().hex[:12]
-    prices = [
-        {
-            "variant": {
-                "gpu_model": gpu_model,
-                "vram_gb": vram_gb,
-                "form_factor": "pcie",
-                "high_frequency": False,
-            },
-            "mode": mode,
-            "tier": "standard",
-            "price": {
-                "id": f"price_test_{marker}_{mode}",
-                "product": f"prod_test_{marker}",
-                "currency": "cad",
-                "billing_scheme": "per_unit",
-                "unit_amount_decimal": cents,
-                "livemode": False,
-                "lookup_key": f"test:{marker}:standard:{mode}",
-            },
-        }
-        for mode in modes
-    ]
-    script = Path(__file__).resolve().parents[1] / "api/scripts/import_compute_catalog.py"
-    spec = importlib.util.spec_from_file_location("test_gpu_price_import", script)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    with _get_pg_pool().connection() as conn:
-        module.import_catalog(conn, {"catalog_version": f"test:{marker}", "prices": prices})
-    return gpu_model
+    model = normalize_gpu_model(gpu_model)
+    micros = int(Decimal(str(rate_cad)) * 1_000_000)
+    publish_test_rates([(model, vram_gb, form_factor, high_frequency, micros)])
+    return model
+
+
+def retire_test_gpu(gpu_model: str) -> None:
+    """Take a test GPU model's types out of the next book (books themselves never change)."""
+    from db import pg_transaction
+    from host_metadata import normalize_gpu_model
+
+    with pg_transaction() as conn:
+        conn.execute(
+            "UPDATE gpu_types SET active = FALSE WHERE gpu_model = %s",
+            (normalize_gpu_model(gpu_model),),
+        )
 
 
 def quote_test_launch(
@@ -264,15 +335,15 @@ def quote_test_launch(
 
     A billable job is billed only from its own frozen quote, so a test job that
     is placed and billed carries one, made the way a launch makes it: the
-    model's Standard Price imported through the deploy importer
-    (:func:`price_test_gpu`), then quoted by ``rate_quote.quote_rate``. With
+    model's rate published in the live book (:func:`price_test_gpu`), then
+    quoted by ``rate_quote.quote_rate``. With
     ``owner`` and ``job_id`` the launch also gets the one-hour funding hold
     placement requires (:func:`hold_test_launch`).
     """
     from host_metadata import normalize_gpu_model
     from rate_quote import quote_rate
 
-    # The catalog names a model as every reader normalises it.
+    # The book names a model as every reader normalises it.
     gpu_model = normalize_gpu_model(gpu_model)
     price_test_gpu(gpu_model, vram_gb=vram_gb, rate_cad=rate_cad)
     quote = quote_rate(gpu_model, "on_demand", num_gpus=num_gpus)
@@ -312,6 +383,78 @@ def hold_test_launch(owner: str, job_id: str, quote: dict) -> None:
                 now,
             ),
         )
+
+
+def rate_test_attempt(conn, attempt_id: str) -> None:
+    """Write a test attempt's rates as placement writes them.
+
+    Billing reads only an attempt's write-once rate columns (migration 213),
+    which ``reserve_and_bind`` fills from ``snapshot_rates`` when it places
+    the job. A test that inserts its attempt row directly calls this once
+    with the attempt's job already holding its frozen quote, so the attempt
+    is billed exactly as a placed one would be.
+    """
+    from control_plane.attempt_billing import RATE_SNAPSHOT_COLUMNS, snapshot_rates
+
+    found = conn.execute(
+        "SELECT j.spec, j.payload FROM job_attempts a JOIN jobs j ON j.job_id = a.job_id "
+        "WHERE a.attempt_id = %s",
+        (attempt_id,),
+    ).fetchone()
+    if found is None:
+        raise LookupError(f"no attempt {attempt_id}")
+    spec, payload = (found["spec"], found["payload"]) if isinstance(found, dict) else found
+    spec = spec or payload or {}
+    rates = snapshot_rates(conn, {}, spec)
+    conn.execute(
+        "UPDATE job_attempts SET billed_gpu_count = %s, max_rate_micros = %s, "
+        "customer_rate_micros = %s, list_rate_micros = %s, host_rate_micros = %s, "
+        "payout_topup_micros = %s, take_rate_bp = %s, price_book_version = %s "
+        "WHERE attempt_id = %s",
+        (*(rates[column] for column in RATE_SNAPSHOT_COLUMNS), attempt_id),
+    )
+
+
+def placed_test_attempt(job: dict, host_id: str, *, status: str = "succeeded") -> str:
+    """A job row and one placed attempt with its rates, for a test that meters it.
+
+    ``job`` is the dict a test hands ``meter_job``: its ``job_id``, ``owner``
+    and frozen quote (``service_tier_quote`` or ``serverless_billing_quote``,
+    and ``num_gpus``). Every meter belongs to an attempt and bills that
+    attempt's own rates, so the job is written with its quote, the attempt
+    with the rates placement writes (:func:`rate_test_attempt`). Returns the
+    attempt id.
+    """
+    import json
+    import time
+    import uuid
+
+    from db import _get_pg_pool
+
+    payload = {
+        key: job[key]
+        for key in ("owner", "service_tier_quote", "serverless_billing_quote", "num_gpus")
+        if job.get(key) is not None
+    }
+    attempt_id = str(uuid.uuid4())
+    with _get_pg_pool().connection() as conn:
+        conn.execute(
+            """INSERT INTO jobs (job_id, status, priority, submitted_at, payload, desired_state, phase)
+               VALUES (%s, 'completed', 0, %s, %s, 'running', 'succeeded')
+               ON CONFLICT (job_id) DO NOTHING""",
+            (job["job_id"], time.time(), json.dumps(payload)),
+        )
+        conn.execute(
+            """INSERT INTO job_attempts (attempt_id, job_id, attempt_number, status, host_id,
+                   fencing_token, job_generation)
+               VALUES (%s, %s,
+                       (SELECT COALESCE(MAX(attempt_number), 0) + 1 FROM job_attempts
+                         WHERE job_id = %s),
+                       %s, %s, nextval('placement_fencing_token_seq'), 1)""",
+            (attempt_id, job["job_id"], job["job_id"], status, host_id),
+        )
+        rate_test_attempt(conn, attempt_id)
+    return attempt_id
 
 
 _SHARED_QUOTES: dict[float, dict] = {}

@@ -1,16 +1,15 @@
-"""GPU rates read from the imported Stripe compute catalog.
+"""GPU rates read from the live price book.
 
-Every amount here is a Stripe Price that
-``api/scripts/import_compute_catalog.py::import_catalog`` wrote into
-``gpu_pricing`` from ``billing/stripe_catalog.json`` (deploy runs it through
-``run_db_migrations.py --import-compute-catalog``; the test session imports the
-same snapshot). Nothing in this module derives a price from a multiplier or a
-static table: a GPU, variant or mode without an imported Price has no rate.
+Every amount here is a GPU type's Standard rate in the live book
+(``billing/price_book.py``), read through ``rate_quote.gpu_rate`` and
+``rate_quote.live_rates``, the readers a launch quote uses. Nothing in this
+module derives a price from a multiplier or a static table: a GPU or variant
+the live book does not price has no rate.
 
 Free-text names resolve to one variant the same way a launch quote does
-(``rate_quote.gpu_rate``): the requested VRAM and form factor when
-given, otherwise the smallest VRAM, then the standard-frequency pairing, then
-form factor.
+(``rate_quote.gpu_rate``): the requested VRAM and form factor when given,
+otherwise the smallest VRAM, then the standard-frequency pairing, then form
+factor.
 """
 
 from __future__ import annotations
@@ -29,10 +28,6 @@ PRICING_MODES = LAUNCH_PRICING_MODES
 
 _VRAM_RE = re.compile(r"\b(\d{1,3})\s*GB\b", re.IGNORECASE)
 _FORM_FACTOR_RE = re.compile(r"\b(SXM\d?|PCIe|OAM)\b", re.IGNORECASE)
-
-_MODE_FIELDS = {
-    "on_demand": "base_rate_cad",
-}
 
 
 def parse_gpu_name(raw: str) -> tuple[str, int | None, str | None]:
@@ -56,55 +51,31 @@ def parse_gpu_name(raw: str) -> tuple[str, int | None, str | None]:
     return model, (int(vram.group(1)) if vram else None), form_factor
 
 
-def _variant_price(
-    gpu_model: str,
-    pricing_mode: str,
-    *,
-    vram_gb: int | None,
-    form_factor: str | None,
-) -> dict[str, Any] | None:
-    """The imported Price row for one model and mode, on the quoted variant."""
-    from db import pg_connection
-    from psycopg.rows import dict_row
-    from rate_quote import RATE_TIER
-
-    with pg_connection() as conn, conn.cursor(row_factory=dict_row) as cur:
-        # Same variant order as rate_quote.gpu_rate.
-        return cur.execute(
-            """SELECT gpu_model, vram_gb, form_factor, high_frequency,
-                      base_rate_micros, stripe_price_id
-                 FROM gpu_pricing
-                WHERE gpu_model=%s AND tier=%s AND pricing_mode=%s AND active
-                  AND stripe_price_id IS NOT NULL
-                  AND (%s::integer IS NULL OR vram_gb=%s)
-                  AND (%s::text IS NULL OR form_factor=%s)
-                ORDER BY vram_gb, high_frequency, form_factor
-                LIMIT 1""",
-            (gpu_model, RATE_TIER, pricing_mode, vram_gb, vram_gb, form_factor, form_factor),
-        ).fetchone()
-
-
 def get_rate(
     gpu_model: str,
     pricing_mode: str = "on_demand",
     *,
     vram_gb: int | None = None,
 ) -> float:
-    """Imported Stripe rate per GPU-hour in CAD, or 0.0 when the catalog has none."""
+    """Today's rate per GPU-hour in CAD, or 0.0 when the live book has none."""
+    from rate_quote import RateUnavailable, gpu_rate
+
     model, parsed_vram, form_factor = parse_gpu_name(gpu_model)
     if not model:
         return 0.0
     try:
-        row = _variant_price(
+        rate = gpu_rate(
             model,
             pricing_mode,
             vram_gb=vram_gb if vram_gb is not None else parsed_vram,
             form_factor=form_factor,
         )
-    except Exception as exc:
-        log.warning("gpu_pricing lookup failed for %s/%s: %s", model, pricing_mode, exc)
+    except RateUnavailable:
         return 0.0
-    return micros_to_cad(row["base_rate_micros"]) if row else 0.0
+    except Exception as exc:
+        log.warning("price book lookup failed for %s/%s: %s", model, pricing_mode, exc)
+        return 0.0
+    return micros_to_cad(rate["unit_amount_micros"])
 
 
 def quote_gpu(
@@ -115,20 +86,15 @@ def quote_gpu(
 ) -> dict[str, Any]:
     """The launch quote (``rate_quote.quote_rate``) for a free-text GPU name.
 
-    Raises ``RateUnavailable`` when no Stripe Price covers the GPU, the
+    Raises ``RateUnavailable`` when the live book does not price the GPU, the
     requested VRAM or form factor, or the mode.
     """
-    from rate_quote import RateUnavailable, quote_rate
+    from rate_quote import quote_rate
 
     model, vram_gb, form_factor = parse_gpu_name(gpu_name)
-    price_id = None
-    if form_factor:
-        # quote_rate selects a variant by VRAM; pin the form factor by its Price.
-        row = _variant_price(model, pricing_mode, vram_gb=vram_gb, form_factor=form_factor)
-        if row is None:
-            raise RateUnavailable("Stripe compute pricing is unavailable for this GPU")
-        price_id = row["stripe_price_id"]
-    return quote_rate(model, pricing_mode, num_gpus=num_gpus, vram_gb=vram_gb, price_id=price_id)
+    return quote_rate(
+        model, pricing_mode, num_gpus=num_gpus, vram_gb=vram_gb, form_factor=form_factor
+    )
 
 
 def estimate_job_cost(
@@ -138,12 +104,12 @@ def estimate_job_cost(
     pricing_mode: str = "on_demand",
     num_gpus: int = 1,
 ) -> dict[str, Any]:
-    """What ``duration_hours`` of a GPU costs at its published Stripe Price.
+    """What ``duration_hours`` of a GPU costs at today's rate.
 
     The rate is the quote a launch is charged (``quote_gpu``) and the total uses
     the metering rounding (``usage_charge_micros``), so an estimate and the
     eventual usage charge agree. Raises ``RateUnavailable`` for a GPU or mode
-    without a Price; there is no stand-in rate.
+    the live book does not price; there is no stand-in rate.
     """
     from rate_quote import usage_charge_micros
 
@@ -156,7 +122,7 @@ def estimate_job_cost(
         "pricing_mode": pricing_mode,
         "num_gpus": num_gpus,
         "duration_hours": duration_hours,
-        "stripe_price_id": quote["stripe_price_id"],
+        "price_book_version": quote["price_book_version"],
         "rate_per_gpu_cad": micros_to_cad(quote["unit_amount_micros"]),
         "rate_cad_per_hour": micros_to_cad(quote["total_rate_micros"]),
         "gross_cost_cad": micros_to_cad(cost_micros),
@@ -169,52 +135,34 @@ def _cad(micros: int | None) -> float | None:
 
 
 def build_gpu_pricing_reference() -> dict[str, dict[str, Any]]:
-    """Per-GPU Stripe rates for each model's default variant, cheapest first.
+    """Per-GPU rates for each model's default variant in the live book, cheapest first.
 
-    The published rate of every pricing mode. Empty when the catalog is not
-    imported or unreadable.
+    Empty when no book is live or it is unreadable.
     """
-    from db import pg_connection
-    from psycopg.rows import dict_row
-    from rate_quote import RATE_TIER
+    from rate_quote import live_rates
 
     try:
-        with pg_connection() as conn, conn.cursor(row_factory=dict_row) as cur:
-            # Variant order matches rate_quote.gpu_rate.
-            rows = cur.execute(
-                """SELECT gpu_model, vram_gb, form_factor, high_frequency,
-                          pricing_mode, base_rate_micros
-                     FROM gpu_pricing
-                    WHERE active AND stripe_price_id IS NOT NULL AND tier=%s
-                    ORDER BY gpu_model, vram_gb, high_frequency, form_factor""",
-                (RATE_TIER,),
-            ).fetchall()
+        rates = live_rates()
     except Exception as exc:
-        log.warning("gpu_pricing reference query failed: %s", exc)
+        log.warning("price book reference query failed: %s", exc)
         return {}
-
-    variants: dict[str, tuple] = {}
-    micros: dict[str, dict[str, int]] = {}
-    for row in rows:
-        model = str(row["gpu_model"])
-        variant = (row["vram_gb"], row["form_factor"], row["high_frequency"])
-        if variants.setdefault(model, variant) != variant:
-            continue
-        micros.setdefault(model, {})[row["pricing_mode"]] = int(row["base_rate_micros"])
-
-    pricing: dict[str, dict[str, Any]] = {}
-    for model, rates in micros.items():
-        if "on_demand" not in rates:
-            continue
-        vram_gb, form_factor, high_frequency = variants[model]
-        entry: dict[str, Any] = {
-            "vram_gb": vram_gb,
-            "form_factor": form_factor,
-            "high_frequency": high_frequency,
+    # The default variant of a model is the one a launch naming only the model
+    # gets (rate_quote.gpu_rate's order), not the cheapest.
+    chosen: dict[str, dict[str, Any]] = {}
+    for rate in sorted(
+        rates,
+        key=lambda r: (r["gpu_model"], r["vram_gb"], r["high_frequency"], r["form_factor"]),
+    ):
+        chosen.setdefault(str(rate["gpu_model"]), rate)
+    pricing = {
+        model: {
+            "vram_gb": rate["vram_gb"],
+            "form_factor": rate["form_factor"],
+            "high_frequency": rate["high_frequency"],
+            "base_rate_cad": _cad(rate["unit_amount_micros"]),
         }
-        for mode, field in _MODE_FIELDS.items():
-            entry[field] = _cad(rates.get(mode))
-        pricing[model] = entry
+        for model, rate in chosen.items()
+    }
     return dict(sorted(pricing.items(), key=lambda kv: (kv[1]["base_rate_cad"], kv[0])))
 
 

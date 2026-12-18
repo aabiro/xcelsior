@@ -26,7 +26,8 @@ from money import cad_to_micros, CURRENCY
 # Bump when the quoting *method* changes (not when a rate changes). The
 # per-quote ``pricing_version`` below also encodes the rate, so a rate move
 # is detectable without bumping this.
-PRICING_CATALOG_VERSION = "v2"
+# v3: rates come from the live price book, bound by the rate shown.
+PRICING_CATALOG_VERSION = "v3"
 
 # Default worst-case runway a preview reserves when the caller does not
 # specify one: one hour of burn (matches the Track A launch-hold estimate).
@@ -62,7 +63,9 @@ def _hourly_burn_cad(spec: dict[str, Any], host: dict[str, Any] | None) -> float
         pricing_mode=str(spec.get("pricing_mode") or "on_demand"),
         gpu_model=str(spec.get("gpu_model") or (host or {}).get("gpu_model") or "") or None,
         num_gpus=int(spec.get("num_gpus") or 1),
-        price_id=spec.get("price_id") or None,
+        max_rate_micros=spec.get("max_rate_micros") or None,
+        gpu_type_id=spec.get("gpu_type_id") or None,
+        min_vram_gb=spec.get("vram_needed_gb") or None,
     )
 
 
@@ -88,7 +91,7 @@ def quote_launch(
     # Version is deterministic in the inputs: same rate -> same version, so a
     # replayed quote is byte-stable and a moved rate is visibly different.
     pricing_version = (
-        f"{PRICING_CATALOG_VERSION}:{hourly_micros}:{currency}:{spec.get('price_id') or ''}"
+        f"{PRICING_CATALOG_VERSION}:{hourly_micros}:{currency}:{spec.get('max_rate_micros') or ''}"
     )
     return Quote(
         quote_id=f"q_{uuid.uuid4().hex}",

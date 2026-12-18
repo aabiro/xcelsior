@@ -659,49 +659,27 @@ def test_host_owner_account():
 
 
 @pytest.fixture(scope="session", autouse=True)
-def stripe_compute_catalog():
-    """Import the versioned Price snapshot for launch integration tests.
+def live_price_book():
+    """Publish a live price book that prices every GPU on the test rate card.
 
-    Offline, exactly as deployment imports it after Alembic
-    (`run_db_migrations.py --import-compute-catalog`): every customer launch
-    quotes a Stripe Price, so a database without the catalog refuses them all.
-    Tests never derive prices from a multiplier or contact Stripe to establish
-    fixtures. Skipped when there is no database, like the other DB fixtures.
-
-    The catalog is billing/stripe_catalog.json, the gitignored live export, or
-    the file $XCELSIOR_STRIPE_CATALOG names: hosted CI, which has no export,
-    points it at tests/fixtures/stripe_catalog.synthetic.json.
+    Every customer launch is quoted its GPU type's rate in the live book, so a
+    database without one refuses them all. The book is published through the
+    price book's own admin calls and publish (``tests._db_helpers.
+    publish_test_rates``), each GPU type pinned at its rate on the test rate
+    card (``tests/_rate_card.py``, invented rates); tests never derive a price
+    from a multiplier or write book rows. Skipped when there is no database,
+    like the other DB fixtures.
     """
-    import importlib.util
-    import json
-
-    from stripe_catalog import CATALOG_PATH_ENV, catalog_path
-    from tests._db_helpers import postgres_is_reachable
+    from tests._db_helpers import postgres_is_reachable, publish_test_rates
+    from tests._rate_card import RATE_CARD
 
     if (os.environ.get("XCELSIOR_DB_BACKEND") or "").lower() not in ("postgres", "dual"):
         return
     # An explicit opt-out, never a fallback: CI's control-plane job runs only
     # gates that price nothing (migration chain, backfills, placement
-    # concurrency). Its bootstrap skips the import the same way
-    # (BOOTSTRAP_SKIP_CATALOG). A missing catalog anywhere else still fails here.
-    if os.environ.get("XCELSIOR_TEST_SKIP_STRIPE_CATALOG") == "1":
+    # concurrency).
+    if os.environ.get("XCELSIOR_TEST_SKIP_PRICE_BOOK") == "1":
         return
     if not postgres_is_reachable():
         return
-    from db import _get_pg_pool
-
-    path = catalog_path()
-    if not path.exists():
-        pytest.fail(
-            f"No Stripe catalog at {path}. Local runs read billing/stripe_catalog.json, "
-            f"the gitignored live export; without one, set {CATALOG_PATH_ENV}="
-            "tests/fixtures/stripe_catalog.synthetic.json, as hosted CI does.",
-            pytrace=False,
-        )
-    script = Path(PROJECT_ROOT) / "api/scripts/import_compute_catalog.py"
-    spec = importlib.util.spec_from_file_location("compute_catalog_test_import", script)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    manifest = json.loads(path.read_text())
-    with _get_pg_pool().connection() as conn:
-        module.import_catalog(conn, manifest["service_tier_catalog"])
+    publish_test_rates(RATE_CARD)

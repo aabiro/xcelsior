@@ -78,14 +78,18 @@ def test_status_patch_is_retired_even_with_current_authority(job, attributed):
     job_id, host_id = job
     attempt_id = str(uuid.uuid4())
     with _get_pg_pool().connection() as conn:
-        conn.execute(
+        # A fencing token is unique across every attempt, so take one from its
+        # sequence: a literal collides with any attempt another test left behind.
+        fence = conn.execute(
             "INSERT INTO job_attempts(attempt_id,job_id,attempt_number,status,host_id,"
-            "fencing_token,job_generation) VALUES(%s,%s,1,'running',%s,1,1)",
+            "fencing_token,job_generation) "
+            "VALUES(%s,%s,1,'running',%s,nextval('placement_fencing_token_seq'),1) "
+            "RETURNING fencing_token",
             (attempt_id, job_id, host_id),
-        )
+        ).fetchone()[0]
         conn.execute("UPDATE jobs SET active_attempt_id=%s WHERE job_id=%s", (attempt_id, job_id))
     before = counts("status_patch")
-    authority = {"attempt_id": attempt_id, "fencing_token": 1} if attributed else {}
+    authority = {"attempt_id": attempt_id, "fencing_token": fence} if attributed else {}
     assert patch(job, **authority).status_code == 410
     assert_refused("status_patch", before)
 

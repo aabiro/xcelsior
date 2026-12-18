@@ -161,6 +161,7 @@ def settlement_authority(request):
     with _pool().connection() as conn:
         conn.execute("DELETE FROM payout_splits WHERE job_id = %s", (job_id,))
         conn.execute("DELETE FROM usage_meters WHERE meter_id = %s", (meter_id,))
+        conn.execute("DELETE FROM job_attempts WHERE job_id = %s", (job_id,))
         conn.execute("DELETE FROM jobs WHERE job_id = %s", (job_id,))
         conn.execute("DELETE FROM hosts WHERE host_id = %s", (host_id,))
         conn.execute(
@@ -204,6 +205,46 @@ def test_prepare_derives_money_owner_currency_and_tax_from_postgres(
     assert row["provider_share_micros"] + row["platform_share_micros"] == row["total_micros"]
     assert row["tax_rate_bps"] == 1300
     assert row["settlement_key"] == f"provider-job:{authority['job_id']}"
+
+
+def test_prepare_uses_the_attempts_frozen_host_rate(settlement_authority):
+    a = settlement_authority
+    with _pool().connection() as conn:
+        conn.row_factory = dict_row
+        attempt_id = str(uuid.uuid4())
+        conn.execute(
+            """
+            INSERT INTO job_attempts (
+                attempt_id, job_id, attempt_number, status, host_id,
+                fencing_token, failure_code, failure_details,
+                billed_gpu_count, max_rate_micros, customer_rate_micros,
+                list_rate_micros, host_rate_micros, payout_topup_micros,
+                take_rate_bp)
+            VALUES (%s, %s, 1, 'succeeded', %s, %s, '', '{}'::jsonb,
+                    1, 10000000, 10000000, 120000000, 96000000, 0, 2000)
+            """,
+            (
+                attempt_id,
+                a["job_id"],
+                a["host_id"],
+                uuid.uuid4().int % 2**62,
+            ),
+        )
+        conn.execute(
+            "UPDATE usage_meters SET attempt_id=%s WHERE meter_id=%s",
+            (attempt_id, a["meter_id"]),
+        )
+        row = prepare_settlement(
+            conn,
+            job_id=a["job_id"],
+            provider_id=a["provider_id"],
+            rail="stripe",
+        )
+        conn.commit()
+    assert row["source_total_micros"] == a["source_micros"]
+    assert row["provider_share_micros"] == 1_600_000
+    assert row["platform_subsidy_micros"] == 0
+    assert row["attempt_id"] == attempt_id
 
 
 @pytest.mark.parametrize("completion", [None, 0])

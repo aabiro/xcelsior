@@ -13,15 +13,18 @@ def running_instance(
     auto_launch=("jupyter", "vscode"),
     owner="alice",
     rate_cad=0.49,
+    placement_rate_cad=None,
     age_sec=0,
     max_spend_micros=None,
     restart_elsewhere_on_host_failure=False,
     image="python:3.11",
 ):
-    """A running instance of ``owner``'s, quoted and billed at the published rate ``rate_cad``.
+    """A running instance quoted at ``rate_cad`` and optionally placed at a changed rate.
 
     The instance's GPU model is unique to it, priced at ``rate_cad`` per
-    GPU-hour, and the launch is funded, as every billable launch is.
+    GPU-hour, and the launch is funded, as every billable launch is. When
+    ``placement_rate_cad`` is given, the live rate changes after the quote and
+    before placement.
     """
     from psycopg.types.json import Jsonb
     from db import _get_pg_pool
@@ -37,6 +40,10 @@ def running_instance(
     host_id = f"host-al-{uuid.uuid4().hex[:8]}"
     model = f"Rate GPU {job_id}"
     quote = quote_test_launch(model, rate_cad=rate_cad, owner=owner, job_id=job_id)
+    if placement_rate_cad is not None:
+        from tests._db_helpers import price_test_gpu
+
+        price_test_gpu(model, rate_cad=placement_rate_cad)
     now = time.time()
     host_payload = {
         "host_id": host_id,

@@ -30,7 +30,7 @@ from fastapi.testclient import TestClient
 from api import app
 from billing import get_billing_engine
 
-from tests._db_helpers import quote_test_launch
+from tests._db_helpers import placed_test_attempt, quote_test_launch
 from tests._ledger import charge, fund
 
 client = TestClient(app)
@@ -67,16 +67,15 @@ def _metered_job(owner: str, hours: float = 1.0, rate: float = 4.0, job_id: str 
     job_id = job_id or f"j-nopay-{uuid.uuid4().hex[:10]}"
     now = time.time()
     quote = quote_test_launch(f"Credit GPU {uuid.uuid4().hex[:10]}", rate_cad=rate)
-    get_billing_engine().meter_job(
-        {
-            "job_id": job_id,
-            "owner": owner,
-            "started_at": now - hours * 3600,
-            "completed_at": now,
-            "service_tier_quote": quote,
-        },
-        {"host_id": f"h-{job_id}", "gpu_model": quote["gpu_model"]},
-    )
+    job = {
+        "job_id": job_id,
+        "owner": owner,
+        "started_at": now - hours * 3600,
+        "completed_at": now,
+        "service_tier_quote": quote,
+    }
+    placed_test_attempt(job, f"h-{job_id}")
+    get_billing_engine().meter_job(job, {"host_id": f"h-{job_id}", "gpu_model": quote["gpu_model"]})
     return job_id
 
 

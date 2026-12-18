@@ -33,7 +33,7 @@ curl -X POST https://xcelsior.ca/instance \
 | `vram_needed_gb` | float | Required GPU VRAM in GB |
 | `num_gpus` | int | How many GPUs, 1 by default. Billed at the GPU model's published rate per GPU |
 | `whole_machine` | bool | Rent every GPU on one machine. `num_gpus` must equal that machine's GPU count; the price is the same rate times its GPU count |
-| `price_id` | string | Optional. The `stripe_price_id` of the rate you were shown (`GET /api/pricing/launch-rate`). If the rate has changed, the launch is refused instead of charging a rate you did not see |
+| `max_rate_micros` | integer | Optional. The rate per GPU-hour you were shown, in micros (`unit_amount_micros` from `GET /api/pricing/launch-rate`), or the most you will pay. If today's rate is higher, the launch is refused with `409 rate_above_max` and the new rate to confirm; at or under it, it launches at today's rate |
 | `pricing_mode` | string | `on_demand`, the default and the one mode sold |
 | `max_runtime_minutes` / `max_spend_micros` | int | Optional spending limit, as time or money (give one); the instance stops before it is reached |
 

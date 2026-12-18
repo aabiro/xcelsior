@@ -1,4 +1,8 @@
-"""Tests for stripe_catalog invoice line enrichment."""
+"""Invoice lines name their platform Product; a GPU compute line names none.
+
+Stripe holds no compute rate and no GPU Product (decision D3 of the definitive
+billing rules), so a compute line is described inline on the invoice.
+"""
 
 from __future__ import annotations
 
@@ -47,9 +51,9 @@ def test_enrich_invoice_lines_gpu_serverless_storage(manifest: dict):
         },
     ]
     enrich_invoice_lines_with_catalog(lines, manifest=manifest)
-    assert lines[0].get("stripe_product_id")
-    assert lines[1].get("stripe_product_id")
-    assert lines[2].get("stripe_product_id")
+    assert "stripe_product_id" not in lines[0]
+    assert lines[1]["stripe_product_id"] == resolve_platform_product_id("serverless", manifest)
+    assert lines[2]["stripe_product_id"] == resolve_platform_product_id("storage", manifest)
 
 
 def test_build_invoice_line_items_maps_all_types(manifest: dict):
@@ -80,4 +84,8 @@ def test_build_invoice_line_items_maps_all_types(manifest: dict):
         pd = item["price_data"]
         assert pd["currency"] == "cad"
         assert pd["unit_amount"] >= 1
-        assert "product" in pd
+    compute, serverless, storage = (item["price_data"] for item in items)
+    assert "product" not in compute
+    assert compute["product_data"]["name"] == "RTX 4090 — On-Demand"
+    assert serverless["product"] == resolve_platform_product_id("serverless", manifest)
+    assert storage["product"] == resolve_platform_product_id("storage", manifest)

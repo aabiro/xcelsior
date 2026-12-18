@@ -5,9 +5,9 @@
   "inputs": {
     "fern/fern.config.json": "e4f17354656a5931b481dc34ad4c9a71e6f067fe1545847ed481cfa583affdc4",
     "fern/generators.yml": "c7085904817dc9460ba74f181073f3406b39d93419f2deb88e12b6764684294c",
-    "fern/openapi.json": "ef2c65c26abcdc0d5b7cd1f5e82d3597fa370eee1c236be98bf2e7393d4c8e1f",
+    "fern/openapi.json": "5bdd99a6946d76313176df1024cfeaf625ca4354fe44ccc39aeddf788e79edfe",
     "fern/openapi-overrides.yml": "576ae0f4cbf5ae5dce380bb8790016f887f1d53fa2f2510105fdd3d7a4a79544"
   },
   "files": 196,
-  "output_sha256": "81cdb88e99f690c9a2e36cd223a13e58e96c3cbf102908554f66c7bb1c077788"
+  "output_sha256": "029e26db0bad39e182b79f97ad167f00aff601f5e3f387cb0c858b32a2e18cf3"
 }

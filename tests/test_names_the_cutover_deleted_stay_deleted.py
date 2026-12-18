@@ -6,8 +6,9 @@ below is the names one deletion removed. A tracked file that names one again
 fails the build, so a revert, a stale branch or a copied snippet cannot bring
 the old behaviour back quietly.
 
-Migrations keep their history (they created the old tables and dropped them),
-and changelogs record what shipped, so neither is searched.
+Migrations keep their history (they created the old tables and dropped them,
+and their README records each one), and changelogs record what shipped, so
+none of them is searched.
 """
 
 from __future__ import annotations
@@ -22,9 +23,12 @@ ROOT = Path(__file__).resolve().parents[1]
 #: Not searched: history that has to keep the old names.
 EXEMPT = (
     ":!api/migrations/versions/**",
+    ":!api/migrations/README.md",
     ":!CHANGELOG.md",
     ":!**/CHANGELOG.md",
     ":!tests/test_names_the_cutover_deleted_stay_deleted.py",
+    # Proves 214 drops the compute catalog tables and its downgrade restores them.
+    ":!tests/test_stripe_holds_no_compute_rate.py",
 )
 
 #: One list per deletion. Each holds identifiers that cannot appear innocently.
@@ -221,7 +225,33 @@ DELETED: dict[str, tuple[str, ...]] = {
         "premium_rate_multiplier",
     ),
     "host failure requeue": ("test_dead_host_jobs_requeued",),
+    "Stripe compute catalog (Phases 3 and 4)": (
+        "stripe_compute_prices",
+        "stripe_compute_price_immutable",
+        '"gpu_pricing"',
+        "FROM gpu_pricing",
+        "INTO gpu_pricing",
+        "UPDATE gpu_pricing",
+        "JOIN gpu_pricing",
+        "stripe_amount_micros",
+        "--import-compute-catalog",
+        "import_compute_catalog",
+        "CATALOG_MIN_REVISION",
+        "BOOTSTRAP_SKIP_CATALOG",
+        "XCELSIOR_TEST_SKIP_STRIPE_CATALOG",
+        "price_lookup_key",
+        "variant_sku",
+        "resolve_product_id",
+        "_seed_gpu_catalog",
+        "RateCardMissing",
+        "load_rate_card",
+        "export_gpu_hardware_catalog",
+    ),
 }
+
+# These identifiers remain only as billing-domain classifications and their
+# focused test until the staged 213-to-214 deploy has retired the old release.
+TRANSITIONAL_CLASSIFICATIONS = {"stripe_compute_prices", '"gpu_pricing"'}
 
 
 def _tracked_lines_naming(name: str) -> list[str]:
@@ -241,6 +271,21 @@ def _tracked_lines_naming(name: str) -> list[str]:
 )
 def test_a_deleted_name_is_named_nowhere(scope: str, name: str) -> None:
     lines = _tracked_lines_naming(name)
+    if scope == "Stripe compute catalog (Phases 3 and 4)" and name in TRANSITIONAL_CLASSIFICATIONS:
+        transitional = [
+            line
+            for line in lines
+            if line.startswith(("control_plane/db_roles.py:", "tests/test_db_service_roles.py:"))
+        ]
+        assert any(
+            line.startswith("control_plane/db_roles.py:") for line in transitional
+        ), f"missing staged billing-domain classification for {name!r}"
+        assert (
+            lines == transitional
+        ), f"{scope}: {name!r} appears outside its transitional classification:\n" + "\n".join(
+            lines[:20]
+        )
+        return
     assert not lines, f"{scope}: {name!r} was deleted by the cutover but is back:\n" + "\n".join(
         lines[:20]
     )

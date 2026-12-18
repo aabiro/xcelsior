@@ -55,30 +55,23 @@ class InferenceRequest(BaseModel):
 
 
 def _submit_priced_inference(*, model: str, owner: str, gpu_model: str = "any"):
-    """Resolve an automatic request to a real Stripe SKU before admission."""
-    from db import pg_connection
-    from rate_quote import RATE_TIER, FundingRequired, RateUnavailable, SchedulingUnavailable
+    """Resolve an automatic request to today's cheapest priced GPU before admission."""
+    from rate_quote import FundingRequired, RateUnavailable, SchedulingUnavailable, live_rates
 
-    price_id = None
+    max_rate_micros = gpu_type_id = None
     if gpu_model.strip().lower() in ("", "any"):
-        with pg_connection() as conn:
-            row = conn.execute(
-                """SELECT p.gpu_model,p.stripe_price_id FROM gpu_pricing p
-                   JOIN stripe_compute_prices s ON s.stripe_price_id=p.stripe_price_id
-                   WHERE p.active AND s.active AND p.tier=%s
-                     AND p.pricing_mode='on_demand' AND p.vram_gb>=2
-                   ORDER BY s.unit_amount_micros,p.vram_gb,p.gpu_model LIMIT 1""",
-                (RATE_TIER,),
-            ).fetchone()
-        if row is None:
-            raise HTTPException(503, "No Stripe-priced inference GPU is available")
-        gpu_model, price_id = row[0], row[1]
+        cheapest = next((rate for rate in live_rates() if rate["vram_gb"] >= 2), None)
+        if cheapest is None:
+            raise HTTPException(503, "No priced inference GPU is available today")
+        gpu_model, max_rate_micros = cheapest["gpu_model"], cheapest["unit_amount_micros"]
+        gpu_type_id = cheapest["gpu_type_id"]
     try:
         return submit_job(
             name=f"inference:{model.replace('/', '--')}",
             vram_needed_gb=2,
             gpu_model=gpu_model,
-            price_id=price_id,
+            max_rate_micros=max_rate_micros,
+            gpu_type_id=gpu_type_id,
             image=f"xcelsior/inference:{model.replace('/', '--')}",
             owner=owner,
         )

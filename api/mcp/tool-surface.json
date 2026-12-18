@@ -300,8 +300,8 @@
           "type": "boolean",
           "optional": true
         },
-        "price_id": {
-          "type": "string",
+        "max_rate_micros": {
+          "type": "number",
           "optional": true
         },
         "interactive": {

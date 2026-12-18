@@ -6,7 +6,7 @@ export interface JobIn {
     name: string;
     vram_needed_gb?: number | undefined;
     priority?: number | undefined;
-    price_id?: (string | null) | undefined;
+    max_rate_micros?: (number | null) | undefined;
     whole_machine?: boolean | undefined;
     num_gpus?: number | undefined;
     host_id?: (string | null) | undefined;

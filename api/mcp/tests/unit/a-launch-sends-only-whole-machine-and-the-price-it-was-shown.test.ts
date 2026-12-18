@@ -29,15 +29,24 @@ function harness() {
 
 const body = (calls: unknown[]) => (calls[0] as { body: Record<string, unknown> }).body;
 
-describe("a launch is priced at the GPU's one published rate", () => {
+describe("a launch is priced at its GPU type's rate today", () => {
   it("there is no tier tool to call", () => {
     expect(harness().tools.has("list_tiers")).toBe(false);
   });
 
-  it("forwards whole_machine and the price the user was shown into the preview", async () => {
+  it("forwards whole_machine and the rate the user was shown into the preview", async () => {
     const h = harness();
-    await h.call("create_instance", { name: "whole", gpu_model: "RTX 4090", num_gpus: 4, max_minutes: 30, whole_machine: true, price_id: "price_standard" });
-    expect(h.calls).toEqual([expect.objectContaining({ path: "/api/v1/launch-plans", body: expect.objectContaining({ whole_machine: true, price_id: "price_standard", num_gpus: 4 }) })]);
+    await h.call("create_instance", { name: "whole", gpu_model: "RTX 4090", num_gpus: 4, max_minutes: 30, whole_machine: true, max_rate_micros: 550_000 });
+    expect(h.calls).toEqual([expect.objectContaining({ path: "/api/v1/launch-plans", body: expect.objectContaining({ whole_machine: true, max_rate_micros: 550_000, num_gpus: 4 }) })]);
+    expect(body(h.calls)).not.toHaveProperty("price_id");
+  });
+
+  it("refuses a rate that is not a positive whole number of micros", async () => {
+    const h = harness();
+    for (const max_rate_micros of [0, -1, 1.5, "550000"]) {
+      await expect(h.call("create_instance", { name: "bad", gpu_model: "RTX 4090", max_minutes: 30, max_rate_micros })).rejects.toThrow();
+    }
+    expect(h.calls).toEqual([]);
   });
 
   it("sends no service tier, exclusivity add-on or queue bid, even when asked", async () => {

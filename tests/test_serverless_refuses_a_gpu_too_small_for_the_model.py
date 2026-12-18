@@ -122,17 +122,15 @@ def test_a_gpu_missing_from_the_catalog_is_left_to_placement(catalog):
     ServerlessService.check_gpu_fits(_spec("Some Future GPU"))
 
 
-def test_the_catalog_lookup_reads_gpu_pricing():
-    """The real lookup answers from the table the price list comes from."""
-    from db import _get_pg_pool
+def test_the_catalog_lookup_reads_the_live_price_book():
+    """The real lookup answers from the book the price list comes from."""
+    from rate_quote import live_rates
 
-    with _get_pg_pool().connection() as conn:
-        row = conn.execute(
-            "SELECT gpu_model, MAX(vram_gb) FROM gpu_pricing GROUP BY 1 LIMIT 1"
-        ).fetchone()
-    if not row:
-        pytest.skip("gpu_pricing is empty in this database")
-    gpu, vram = list(row.values()) if isinstance(row, dict) else row
+    rates = live_rates()
+    if not rates:
+        pytest.skip("no price book is live in this database")
+    gpu = rates[0]["gpu_model"]
+    vram = max(rate["vram_gb"] for rate in rates if rate["gpu_model"] == gpu)
     assert service_mod._catalog_vram_gb(gpu) == float(vram)
 
 

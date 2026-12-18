@@ -98,7 +98,35 @@ since spent on other content. The companion anticipated this and instructs
 the implementer to inspect the real head and renumber (§14, §22.10). This
 table is that renumbering, recorded once so no future work guesses.
 
-**Repository head: `212_a_daily_price_book_that_nothing_reads_yet.py`.**
+**Repository head: `214_stripe_holds_no_compute_rate.py`.**
+
+214 drops the two tables the Stripe compute catalog import filled:
+`gpu_pricing`, the rate every launch used to be quoted from, and
+`stripe_compute_prices` (147), the immutable copies of the Stripe Prices it
+pointed at, with their `stripe_compute_price_immutable` trigger function.
+Decision D3 of the definitive billing rules makes the daily price book the only
+rate source; Stripe takes payments and quantity-only meters. Every launch is
+quoted from the live book and a rental keeps its rates in its own columns
+(213), so nothing reads either table, and the import that wrote them is
+deleted. It is a contract step: the release before it quotes launches from
+`gpu_pricing`, so it ships in two deploys, the first holding the schema at 213
+(`XCELSIOR_DEPLOY_MIGRATION_TARGET=213`), the second running 214. Downgrade
+re-creates both tables empty in their last shape, with the trigger; the
+imported rows are not restored. The runtime floor stays 213.
+
+213 gives each rental its rates as typed columns on `job_attempts`, written
+once when it is placed: `billed_gpu_count`, `max_rate_micros` (the rate the
+customer was shown), `customer_rate_micros` (what they pay), `list_rate_micros`,
+`host_rate_micros` with the `take_rate_bp` it was worked out from, the
+platform-paid `payout_topup_micros`, and `price_book_version`. `ck_job_attempts_rate_snapshot` keeps them consistent
+(the customer rate is never above the rate shown nor the list rate), the price
+book version references `price_books`, and the trigger
+`job_attempt_rates_written_once` refuses any change to a column that has a
+value. Billing, metering and settlement read only these columns. Attempts
+placed earlier get their customer columns from their own frozen quote, and
+their host columns stay empty. The columns are added through `lock_safe`, the
+constraints added `NOT VALID` and validated in a separate unit. Downgrade drops
+the trigger, the constraints and the columns. The runtime floor moves to 213.
 
 212 adds the daily price book: `pricing_configs` (the engine's settings as
 integer columns, version 1 the rules' starting values), `gpu_types` (seeded

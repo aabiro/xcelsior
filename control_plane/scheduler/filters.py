@@ -18,7 +18,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-FILTER_POLICY_VERSION = "filters/v10"
+FILTER_POLICY_VERSION = "filters/v11"
 
 # Only these device rows can carry placement: a physical NVML identity (the
 # same shape the lease claim requires before it grants a device) in a
@@ -142,9 +142,27 @@ def gpu_model_matches(wanted: Any, model: Any) -> bool:
     return not requested or requested in _norm(model)
 
 
+def device_matches_rate_quote(device: dict, quote: dict) -> bool:
+    """Match the model and physical VRAM recorded on a paid launch's quote."""
+    from host_metadata import normalize_gpu_model
+
+    model = quote.get("gpu_model")
+    vram_gb = quote.get("vram_gb")
+    if not isinstance(model, str) or type(vram_gb) is not int or vram_gb <= 0:
+        return False
+    if normalize_gpu_model(device.get("model") or "") != normalize_gpu_model(model):
+        return False
+    expected_mb = vram_gb * 1024
+    total_mb = _f(device.get("total_vram_mb"))
+    return expected_mb * 0.95 <= total_mb <= expected_mb * 1.05
+
+
 def device_fits(job: dict, device: dict) -> bool:
     """Does one physical device satisfy the job's per-GPU model and VRAM needs?"""
     needed_mb = int(_f(job.get("vram_needed_gb")) * 1024)
+    quote = job.get("service_tier_quote")
+    if quote and (not isinstance(quote, dict) or not device_matches_rate_quote(device, quote)):
+        return False
     return gpu_model_matches(job.get("gpu_model"), device.get("model")) and (
         needed_mb <= 0 or int(_f(device.get("allocatable_vram_mb"))) >= needed_mb
     )
@@ -320,7 +338,7 @@ def paid_isolation(job: dict, host: dict, ctx: FilterContext) -> FilterReason | 
     Reservation repeats these checks under the host lock.
     """
     caps = host.get("capabilities") or {}
-    paid = job.get("service_tier_quote") or job.get("price_id")
+    paid = job.get("service_tier_quote") or job.get("max_rate_micros")
     if paid and caps.get("gpu_uuid_binding") is not True:
         return FilterReason(
             "gpu_binding_unqualified", "Worker must enforce the allocated GPU UUIDs", {}

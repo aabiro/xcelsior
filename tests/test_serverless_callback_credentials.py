@@ -240,7 +240,9 @@ def test_sdk_does_not_fall_back_to_a_host_or_platform_token(monkeypatch):
         ("208", False),
         ("209", False),
         ("211", False),
-        ("212", True),
+        ("212", False),
+        ("213", True),
+        ("214", True),
     ],
 )
 def test_runtime_requires_the_current_native_history_floor(revision, compatible, monkeypatch):

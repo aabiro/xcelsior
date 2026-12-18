@@ -35,9 +35,12 @@ def legacy_job():
 def test_enqueue_refuses_fenced_history(legacy_job, command):
     job_id, host_id, cname = legacy_job
     with _get_pg_pool().connection() as conn:
+        # A fencing token is unique across every attempt, so take one from its
+        # sequence: a literal collides with any attempt another test left behind.
         conn.execute(
             "INSERT INTO job_attempts(attempt_id,job_id,attempt_number,status,host_id,"
-            "fencing_token,job_generation) VALUES(%s,%s,1,'cancelled',%s,1,1)",
+            "fencing_token,job_generation) "
+            "VALUES(%s,%s,1,'cancelled',%s,nextval('placement_fencing_token_seq'),1)",
             (str(uuid.uuid4()), job_id, host_id),
         )
     with pytest.raises(HTTPException) as exc:

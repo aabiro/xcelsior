@@ -398,7 +398,7 @@ export function LaunchInstanceModal({
         image: resolvedImage,
         vram_needed_gb: resolvedVramGb,
         num_gpus: Number(numGpus),
-        price_id: currentRate.stripe_price_id,
+        max_rate_micros: currentRate.unit_amount_micros,
         whole_machine: wholeMachine || undefined,
         gpu_model: estimatedGpu,
         volume_ids: selectedVolumeIds.length > 0 ? selectedVolumeIds : undefined,
@@ -454,6 +454,7 @@ export function LaunchInstanceModal({
               : new Error(String(err));
         posthog.captureException(captured);
       }
+      if (info.rateChanged) reloadRatePricing();
       if (info.action) {
         setLaunchError(info);
       } else {

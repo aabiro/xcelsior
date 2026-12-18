@@ -10,6 +10,42 @@ import uuid
 
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
+#: Run inside the stack's API container, which ships no tests/: price RTX 4090
+#: (an invented rate) through the price book's admin calls, as
+#: tests._db_helpers.publish_test_rates does, and publish the current slot.
+_PUBLISH_RTX_4090 = """
+from datetime import datetime, timedelta, timezone
+
+import price_book
+from db import pg_transaction
+
+with pg_transaction() as conn:
+    settings = price_book.current_settings(conn)
+slot = price_book.slot_on_or_before(datetime.now(timezone.utc), settings)
+gpu = price_book.add_gpu_type("RTX 4090", 24, "PCIe", by="compose-smoke")
+price_book.set_price_floor(gpu, price_book.MICROS_PER_CENT, by="compose-smoke")
+price_book.record_market_reference(
+    gpu,
+    provider="compose-smoke",
+    price_micros=490000,
+    observed_on=slot.date() - timedelta(days=1),
+    source_url="https://example.com/compose-smoke",
+    by="compose-smoke",
+)
+for tier in price_book.TIERS:
+    price_book.add_override(
+        gpu,
+        tier,
+        "pin",
+        490000,
+        starts_at=slot - timedelta(days=1),
+        expires_at=slot + timedelta(days=1),
+        reason="compose smoke rate",
+        by="compose-smoke",
+    )
+assert price_book.publish_slot(slot, published_by="compose-smoke")["published"]
+"""
+
 
 def run_compose_smoke(root: Path, scratch: Path, dsn: str) -> None:
     config = conninfo_to_dict(dsn)
@@ -90,6 +126,16 @@ def run_compose_smoke(root: Path, scratch: Path, dsn: str) -> None:
     # A fresh process environment also prevents COMPOSE_FILE/DOCKER_HOST and
     # interpolation from redirecting this smoke test to a deployment stack.
     child_env = {k: os.environ[k] for k in ("PATH", "HOME", "LANG") if k in os.environ}
+    # A Docker client config with no login: the build pulls only public images,
+    # and the operator's credential store is never read (a desktop one needs a
+    # session bus this environment does not carry, and fails the build). A
+    # config with no credential settings at all makes the CLI pick the
+    # platform's store itself; naming an empty helper for one registry stops
+    # that, and every registry then reads this file, which holds nothing.
+    docker_config = scratch / "docker-config"
+    docker_config.mkdir(mode=0o700)
+    (docker_config / "config.json").write_text(json.dumps({"credHelpers": {"docker.io": ""}}))
+    child_env["DOCKER_CONFIG"] = str(docker_config)
     base = ["docker", "compose", "--project-name", project, "-f", str(compose_file)]
 
     def command(*args, check=True, timeout=60):
@@ -124,20 +170,17 @@ def run_compose_smoke(root: Path, scratch: Path, dsn: str) -> None:
         else:
             raise AssertionError(command(*base, "logs", check=False).stdout[-6000:])
         assert json.loads(result.stdout)["ok"]
-        # Every customer launch quotes a Stripe Price. A deploy imports the
-        # versioned snapshot right after Alembic; this image does the same,
-        # offline, from the manifest it ships.
+        # Every customer launch is priced from the live price book, so this
+        # stack prices the GPU it launches the way an admin does: a GPU type,
+        # a floor, a market reference (an invented rate) and a publish.
         command(
             *base,
             "exec",
             "-T",
             "api",
             "python",
-            "api/scripts/import_compute_catalog.py",
-            "--catalog",
-            "billing/stripe_catalog.json",
-            "--import-dsn-env",
-            "XCELSIOR_POSTGRES_DSN",
+            "-c",
+            _PUBLISH_RTX_4090,
         )
         command(
             *base,

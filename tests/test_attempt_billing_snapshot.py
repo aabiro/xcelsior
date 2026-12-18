@@ -4,8 +4,8 @@ import uuid
 
 import pytest
 
-from control_plane.attempt_billing import capture_billing_snapshot
-from rate_quote import UnquotedJob
+from control_plane.attempt_billing import capture_billing_snapshot, snapshot_rates
+from rate_quote import UnquotedJob, frozen_rate_micros, validate_quote
 from tests._db_helpers import quote_test_launch
 
 
@@ -64,3 +64,64 @@ def test_snapshot_rejects_owner_mismatch_and_price_above_approval():
 
 def test_unowned_historical_proof_does_not_manufacture_a_payer():
     assert capture_billing_snapshot({}, None, {"cost_per_hour": 1}) is None
+
+
+def test_already_admitted_v1_launch_billing_and_placement_are_preserved():
+    quote = {
+        "policy_version": "rate-quote-v1",
+        "currency": "CAD",
+        "stripe_price_id": "price_test",
+        "stripe_product_id": "prod_test",
+        "lookup_key": "a100-80gb-sxm-on-demand",
+        "gpu_model": "A100",
+        "mode": "on_demand",
+        "vram_gb": 80,
+        "form_factor": "SXM",
+        "high_frequency": True,
+        "catalog_version": "rate-quote-v1:test",
+        "rate_per_gpu_cad": 1.75,
+        "total_per_hour_cad": 3.5,
+        "num_gpus": 2,
+        "unit_amount_micros": 1_750_000,
+        "total_rate_micros": 3_500_000,
+        "whole_machine": False,
+    }
+    spec = {"owner": "owner", "num_gpus": 2, "service_tier_quote": quote}
+    assert frozen_rate_micros(spec) == (1_750_000, 3_500_000)
+    assert validate_quote(quote) == 3_500_000
+    snapshot = capture_billing_snapshot(
+        spec,
+        "owner",
+        {
+            "host_id": "host",
+            "gpu_model": "A100",
+        },
+    )
+    assert snapshot["service_tier_quote"] == quote
+    assert snapshot_rates(None, snapshot, spec) == {
+        "billed_gpu_count": 2,
+        "max_rate_micros": 1_750_000,
+        "customer_rate_micros": 1_750_000,
+        "list_rate_micros": 1_750_000,
+        "host_rate_micros": None,
+        "payout_topup_micros": None,
+        "take_rate_bp": None,
+        "price_book_version": None,
+    }
+    with pytest.raises(ValueError, match="Host GPU"):
+        capture_billing_snapshot(spec, "owner", {"host_id": "host", "gpu_model": "H100"})
+
+
+def test_v1_quote_still_requires_its_stripe_price_identity():
+    quote = {
+        "policy_version": "rate-quote-v1",
+        "currency": "CAD",
+        "stripe_price_id": "not-a-stripe-price",
+        "gpu_model": "A100",
+        "num_gpus": 1,
+        "unit_amount_micros": 1_750_000,
+        "total_rate_micros": 1_750_000,
+        "whole_machine": False,
+    }
+    with pytest.raises(ValueError, match="Stripe Price"):
+        validate_quote(quote)

@@ -22,7 +22,7 @@ from billing import (
     get_tax_rate_for_province,
 )
 from rate_quote import UnquotedJob
-from tests._db_helpers import quote_test_launch
+from tests._db_helpers import placed_test_attempt, quote_test_launch
 from tests._ledger import charge, fund, unique_customer
 
 
@@ -215,6 +215,7 @@ class TestMetering:
             "service_tier_quote": _quote(0.5),
         }
         host = {"host_id": "h1", "gpu_model": "RTX 4090", "cost_per_hour": 9.0, "country": "CA"}
+        placed_test_attempt(job, host["host_id"])
         meter = eng.meter_job(job, host)
         assert isinstance(meter, UsageMeter)
         assert meter.job_id == job_id
@@ -255,6 +256,7 @@ class TestMetering:
             "service_tier_quote": _quote(),
         }
         host = {"host_id": "h-ca", "gpu_model": "A100", "country": "CA"}
+        placed_test_attempt(job, host["host_id"])
         meter = eng.meter_job(job, host)
         assert not hasattr(meter, "is_canadian_compute")  # noqa: E501 - name under test
 
@@ -322,6 +324,7 @@ class TestRefunds:
             "service_tier_quote": _quote(1.0),
         }
         host = {"host_id": "h1", "gpu_model": "A100"}
+        placed_test_attempt(job, host["host_id"])
         eng.meter_job(job, host)
         # A refund returns what the job was charged, so charge it first.
         with eng._conn() as conn:
@@ -351,6 +354,7 @@ class TestRefunds:
             "service_tier_quote": _quote(1.0),
         }
         host = {"host_id": "h1", "gpu_model": "A100"}
+        placed_test_attempt(job, host["host_id"])
         eng.meter_job(job, host)
         result = eng.process_refund(job_id, exit_code=137)
         assert result["refund"] is False

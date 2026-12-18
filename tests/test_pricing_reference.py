@@ -1,14 +1,10 @@
-"""GPU rates come only from the imported Stripe catalog (``gpu_pricing``).
+"""GPU rates come only from the live price book.
 
-Expected values are read from ``billing/stripe_catalog.json``, the snapshot the
-session fixture imports exactly as deploy does, never restated here (hosted CI
-reads and imports the synthetic catalog ``$XCELSIOR_STRIPE_CATALOG`` names).
+Expected values are read from the rates the session fixture publishes the test
+book at (``tests/_rate_card.py``), never restated here.
 """
 
 from __future__ import annotations
-
-import json
-from decimal import Decimal
 
 import pytest
 
@@ -21,33 +17,14 @@ from pricing_reference import (
     parse_gpu_name,
 )
 from rate_quote import RateUnavailable
-from stripe_catalog import catalog_path
-
-_CATALOG = json.loads(catalog_path().read_text())["service_tier_catalog"]["prices"]
-_CATALOG_MODELS = sorted({row["variant"]["gpu_model"] for row in _CATALOG})
+from tests._rate_card import MODELS, standard_rate
 
 
-def _catalog_price(model, mode="on_demand", *, vram_gb=None, form_factor=None):
-    """(CAD rate, Stripe Price id) on the variant a quote picks."""
-    rows = [
-        row
-        for row in _CATALOG
-        if row["variant"]["gpu_model"] == model
-        and row["tier"] == "standard"
-        and row["mode"] == mode
-        and (vram_gb is None or row["variant"]["vram_gb"] == vram_gb)
-        and (form_factor is None or row["variant"]["form_factor"] == form_factor)
-    ]
-    row = min(
-        rows,
-        key=lambda r: (
-            r["variant"]["vram_gb"],
-            r["variant"]["high_frequency"],
-            r["variant"]["form_factor"],
-        ),
-    )
-    price = row["price"]
-    return float(Decimal(price["unit_amount_decimal"]) / 100), price["id"]
+def _book_price(model, mode="on_demand", *, vram_gb=None, form_factor=None):
+    """(CAD rate, variant) on the variant a quote picks; only On-Demand is sold."""
+    assert mode == "on_demand", mode
+    micros, variant = standard_rate(model, vram_gb=vram_gb, form_factor=form_factor)
+    return micros / 1_000_000, variant
 
 
 def test_parse_gpu_name_splits_model_vram_and_form_factor():
@@ -61,14 +38,14 @@ def test_parse_gpu_name_splits_model_vram_and_form_factor():
     assert parse_gpu_name("H100 NVL") == ("H100 NVL", None, None)
 
 
-def test_reference_covers_every_catalog_model_at_its_stripe_prices():
+def test_reference_covers_every_rate_card_model_at_its_rate_today():
     pricing = build_gpu_pricing_reference()
-    for model in _CATALOG_MODELS:
+    for model in MODELS:
         entry = pricing[model]
-        on_demand, _ = _catalog_price(model)
+        on_demand, _ = _book_price(model)
         assert entry["base_rate_cad"] == pytest.approx(on_demand), model
         for mode in PRICING_MODES[1:]:
-            assert entry[f"{mode}_cad"] == pytest.approx(_catalog_price(model, mode=mode)[0]), (
+            assert entry[f"{mode}_cad"] == pytest.approx(_book_price(model, mode=mode)[0]), (
                 model,
                 mode,
             )
@@ -96,8 +73,8 @@ def test_reference_list_shape():
         assert row[f"{mode}_cad"] == pricing["RTX 4090"][f"{mode}_cad"]
 
 
-def test_get_rate_resolves_names_to_catalog_variants():
-    expect = lambda *a, **k: pytest.approx(_catalog_price(*a, **k)[0])  # noqa: E731
+def test_get_rate_resolves_names_to_book_variants():
+    expect = lambda *a, **k: pytest.approx(_book_price(*a, **k)[0])  # noqa: E731
     assert get_rate("NVIDIA GeForce RTX 3060") == expect("RTX 3060")
     assert get_rate("rtx 4090") == expect("RTX 4090")
     assert get_rate("A100 40GB") == expect("A100", vram_gb=40)
@@ -108,7 +85,7 @@ def test_get_rate_resolves_names_to_catalog_variants():
     assert get_rate("L40") == expect("L40")
     assert get_rate("L40") != get_rate("L40S")
     assert get_rate("RTX 4090", "reserved_1mo") == 0.0  # no Reserved term is sold
-    # Orderings the old static table asserted, now held by the Stripe Prices.
+    # Orderings the old static table asserted, now held by the book's rates.
     assert get_rate("A100 80GB") > get_rate("A100 40GB")
     assert get_rate("H200") > get_rate("H100")
     # Xcelsior sells no spot rate, so none is published.
@@ -122,10 +99,19 @@ def test_unpriced_gpu_has_no_rate():
     assert get_rate("RTX 4090 SXM") == 0.0  # no such variant
 
 
+def _live_book_version() -> int:
+    from db import pg_connection
+
+    with pg_connection() as conn:
+        return conn.execute("SELECT book_version FROM live_price_book").fetchone()[0]
+
+
 def test_estimate_job_cost_is_the_launch_quote():
-    rate, price_id = _catalog_price("RTX 4090")
+    rate, variant = _book_price("RTX 4090")
     estimate = estimate_job_cost("RTX 4090", 2.5, num_gpus=2)
-    assert estimate["stripe_price_id"] == price_id
+    assert estimate["price_book_version"] == _live_book_version()
+    assert estimate["vram_gb"] == variant["vram_gb"]
+    assert "stripe_price_id" not in estimate
     assert estimate["rate_per_gpu_cad"] == pytest.approx(rate)
     assert estimate["rate_cad_per_hour"] == pytest.approx(rate * 2)
     assert estimate["gross_cost_cad"] == pytest.approx(rate * 2 * 2.5)
@@ -135,9 +121,9 @@ def test_estimate_job_cost_is_the_launch_quote():
     with pytest.raises(RateUnavailable):
         estimate_job_cost("RTX 4090", 1, pricing_mode="spot")
 
-    sxm_rate, sxm_id = _catalog_price("H100", form_factor="SXM")
+    sxm_rate, sxm_variant = _book_price("H100", form_factor="SXM")
     sxm = estimate_job_cost("H100 SXM", 1)
-    assert (sxm["stripe_price_id"], sxm["form_factor"]) == (sxm_id, "SXM")
+    assert (sxm["vram_gb"], sxm["form_factor"]) == (sxm_variant["vram_gb"], "SXM")
     assert sxm["gross_cost_cad"] == pytest.approx(sxm_rate)
 
 

@@ -17,6 +17,11 @@ def _make(**overrides):
     return JobIn(**base)
 
 
+def test_legacy_stripe_price_id_is_rejected():
+    with pytest.raises(ValidationError, match="max_rate_micros"):
+        _make(price_id="price_retired")
+
+
 # ---------- init_script -----------------------------------------------------
 
 

@@ -5,15 +5,20 @@ a creator platform pays out (owner's decision, 2026-12-08). Before this, a
 provider was paid one job at a time and only when something called the
 per-job payout route; nothing did, so no provider was ever paid.
 
-**Accrual.** :func:`accrue_earnings` writes each job's exact split to
-``payout_splits`` on the rail ``balance`` once its usage is final and billed,
+**Accrual.** :func:`accrue_earnings` writes each attempt's exact host earning
+to ``payout_splits`` on the rail ``balance`` once its usage is final and billed,
 from the same evidence as the per-job settlement
-(``provider_settlement.reconciled_charge``). A job that keeps billing after its
-first accrual (an instance stopped, then started again) accrues the
-difference, so a stopped instance pays for the time it ran. A failed job pays
-the provider when the failure was the customer's (their image, their code).
-When it was the host's, or it is unclear, the share is written as
-``manual_review``: held, not withdrawable, until an admin pays or forfeits it.
+(``provider_settlement.reconciled_charge``). New attempts use their frozen
+host rate, GPU-seconds, and book top-up; older attempts without those terms
+retain the historical split of their exact customer charge at the configured
+take rate. A platform subsidy is explicit when the frozen host earning exceeds
+the customer charge. Relaunches are attributed through each meter's attempt
+host, never through the job's latest host. Incremental accrual uses each
+attempt's prior source and earnings, so a stopped instance pays for the time
+it ran without paying it twice. A failed job pays the provider when the failure
+was the customer's (their image, their code). When it was the host's, or it is
+unclear, the share is written as ``manual_review``: held, not withdrawable,
+until an admin pays or forfeits it.
 
 Who paid decides what accrues (owner's decisions, 2026-12-08):
 
@@ -65,7 +70,7 @@ import logging
 import os
 import uuid
 from contextlib import contextmanager
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import Any, Callable
 
 from money import CURRENCY, CURRENCY_LOWER, MICROS_PER_CAD, micros_to_cad
@@ -74,6 +79,9 @@ from provider_settlement import (
     SettlementError,
     SettlementNotEligible,
     _half_up_div,
+    payout_attempts,
+    payout_split_from_earnings,
+    platform_cut_bps,
     rail_idempotency_key,
     reconciled_charge,
     settlement_key,
@@ -195,6 +203,41 @@ def _failure_fault(conn, job: dict) -> str:
     payload: dict = raw_payload if isinstance(raw_payload, dict) else {}
     error = payload.get("error_message") or payload.get("failure_reason") or ""
     return classify_failure(payload.get("failure_code"), {"error": str(error)})
+
+
+def _attempt_faults(conn, job_id: str) -> dict[str, str]:
+    """Each attempt's own fault, keyed by attempt id.
+
+    The job's classification in :func:`_failure_fault` comes from its last
+    failed or lost attempt. An earlier attempt that completed, or failed
+    for a different reason, must not inherit it: only attempts that
+    themselves failed or were lost carry a fault, judged from their own
+    failure code and details.
+    """
+
+    from failure_fault import classify_failure
+
+    rows = conn.execute(
+        """
+        SELECT attempt_id::text AS attempt_id, status, failure_code, failure_details
+          FROM job_attempts
+         WHERE job_id = %s
+        """,
+        (job_id,),
+    ).fetchall()
+    faults: dict[str, str] = {}
+    for row in rows:
+        attempt_id = str(row.get("attempt_id") or "")
+        if not attempt_id:
+            continue
+        if str(row.get("status") or "").lower() in ("failed", "lost"):
+            details = row.get("failure_details")
+            faults[attempt_id] = classify_failure(
+                row.get("failure_code"), details if isinstance(details, dict) else {}
+            )
+        else:
+            faults[attempt_id] = "none"
+    return faults
 
 
 def _owner_user_id(conn, provider_id: str) -> str | None:
@@ -360,7 +403,7 @@ def refuse_unpayable(conn, *, customer_id: str, provider_id: str, job_id: str) -
 
 
 def _accrue_job(conn, job_id: str) -> str:
-    """Accrue one job's unpaid charge to its provider's balance.
+    """Accrue each attempt's unpaid charge and frozen host earning.
 
     Returns what happened: ``accrued``, ``held`` (written as manual_review),
     ``not_revenue`` (written as superseded), ``nothing`` (already accrued), or
@@ -389,83 +432,217 @@ def _accrue_job(conn, job_id: str) -> str:
     phase = str(job.get("job_phase") or "").lower()
     if status in PAID_JOB_STATUSES or phase in PAID_JOB_PHASES:
         fault = "none"
+        attempt_faults: dict[str, str] = {}
     elif status == "failed":
         fault = _failure_fault(conn, job)
+        attempt_faults = _attempt_faults(conn, job_id)
     else:
         return "not_final"
     if str(job.get("default_currency") or "").upper() != CURRENCY:
         return "unsupported_currency"
 
     try:
-        customer_id, charged = reconciled_charge(conn, job_id=job_id, auth=job)
+        customer_id, charged = reconciled_charge(
+            conn, job_id=job_id, auth=job, allow_attempt_hosts=True
+        )
+        attempts = payout_attempts(conn, job_id=job_id, job_host_id=str(job.get("host_id") or ""))
     except SettlementError as exc:
         return exc.reason
+    if not attempts or sum(row["source_micros"] for row in attempts) != charged:
+        return "attempt_charge_mismatch"
 
-    existing = conn.execute(
-        """
-        SELECT COUNT(*)::integer AS n, COALESCE(SUM(source_total_micros), 0)::bigint AS settled
-          FROM payout_splits
-         WHERE job_id = %s AND settlement_key IS NOT NULL
-        """,
-        (job_id,),
-    ).fetchone()
-    count, settled = int(existing["n"]), int(existing["settled"])
-    delta = charged - settled
-    if delta <= 0:
-        return "nothing"
-    if _half_up_div(delta, MICROS_PER_CENT) <= 0:
-        return "below_minimum_unit"
+    current_cut = platform_cut_bps()
+    grouped: dict[str, list[dict]] = {}
+    for attempt in attempts:
+        if not attempt["provider_id"]:
+            return "no_provider"
+        grouped.setdefault(attempt["provider_id"], []).append(attempt)
 
-    provider_id = str(job["provider_id"])
-    tax_bps, _ = tax_rate_bps_for_province(str(job.get("province") or ""))
-    values = split_source_micros(delta, tax_bps=tax_bps).to_dict()
-    status, error, result = payout_decision(
-        conn,
-        customer_id=customer_id,
-        provider_id=provider_id,
-        job_id=job_id,
-        fault=fault,
-    )
-    suffix = "" if count == 0 else f":{count + 1}"
-    inserted = conn.execute(
-        """
-        INSERT INTO payout_splits (
-            job_id, provider_id, customer_id, tenant_id, currency,
-            source_total_micros, total_micros, provider_share_micros,
-            platform_share_micros, gst_hst_micros, rounding_adjustment_micros,
-            platform_cut_bps, tax_rate_bps,
-            stripe_transfer_id, paypal_capture_id, paypal_order_id,
-            payment_rail, settlement_status, settlement_error,
-            settlement_key, rail_idempotency_key,
-            attempt_count, created_at, updated_at, legacy_imported
-        )
-        VALUES (
-            %(job_id)s, %(provider_id)s, %(customer_id)s, %(customer_id)s, %(currency)s,
-            %(source_total_micros)s, %(total_micros)s, %(provider_share_micros)s,
-            %(platform_share_micros)s, %(gst_hst_micros)s, %(rounding_adjustment_micros)s,
-            %(platform_cut_bps)s, %(tax_rate_bps)s,
-            '', '', '', 'balance', %(status)s, %(error)s,
-            %(settlement_key)s, %(rail_key)s,
-            0, clock_timestamp(), clock_timestamp(), FALSE
-        )
-        ON CONFLICT (settlement_key) WHERE settlement_key IS NOT NULL DO NOTHING
-        RETURNING id
-        """,
-        {
-            **values,
-            "job_id": job_id,
-            "provider_id": provider_id,
-            "customer_id": customer_id,
-            "currency": CURRENCY,
-            "status": status,
-            "error": error,
-            "settlement_key": settlement_key(job_id) + suffix,
-            "rail_key": rail_idempotency_key(job_id) + suffix,
-        },
-    ).fetchone()
-    if inserted is None:
+    results: list[str] = []
+    for provider_id, provider_attempts in grouped.items():
+        if any(row["default_currency"].upper() != CURRENCY for row in provider_attempts):
+            return "unsupported_currency"
+        tax_bps, _ = tax_rate_bps_for_province(provider_attempts[0]["province"])
+        prior_by_attempt: dict[str | None, dict] = {}
+        for attempt in provider_attempts:
+            row = conn.execute(
+                """
+                SELECT COUNT(*)::integer AS n,
+                       COALESCE(SUM(source_total_micros), 0)::bigint AS source,
+                       COALESCE(SUM(provider_share_micros), 0)::bigint AS earning
+                  FROM payout_splits
+                 WHERE job_id = %s AND provider_id = %s
+                   AND attempt_id IS NOT DISTINCT FROM %s::uuid
+                   AND settlement_key IS NOT NULL
+                """,
+                (job_id, provider_id, attempt["attempt_id"]),
+            ).fetchone()
+            prior_by_attempt[attempt["attempt_id"]] = {
+                "count": int(row["n"]),
+                "source": int(row["source"]),
+                "earning": int(row["earning"]),
+            }
+
+        # Rows written before the attempt-attribution cutover have no attempt
+        # id. When the provider also has a legacy meter group (attempt_id
+        # None), those rows are that group's prior accrual, already counted
+        # in prior_by_attempt. When it does not, the rows belong to the
+        # attempts in the order they ran: fill each attempt's unaccrued
+        # source in order and split the legacy earning in the same
+        # proportions, so a resumed rental's earlier accrual reconciles
+        # against its attempts instead of blocking every later earning.
+        legacy = conn.execute(
+            """
+            SELECT COUNT(*)::integer AS n,
+                   COALESCE(SUM(source_total_micros), 0)::bigint AS source,
+                   COALESCE(SUM(provider_share_micros), 0)::bigint AS earning
+              FROM payout_splits
+             WHERE job_id = %s AND provider_id = %s
+               AND attempt_id IS NULL AND settlement_key IS NOT NULL
+            """,
+            (job_id, provider_id),
+        ).fetchone()
+        legacy_count = int(legacy["n"])
+        legacy_shares: dict[str, dict] = {}
+        if legacy_count and not any(row["attempt_id"] is None for row in provider_attempts):
+            legacy_total_source = int(legacy["source"])
+            remaining_source = legacy_total_source
+            remaining_earning = int(legacy["earning"])
+            for attempt in provider_attempts:
+                if remaining_source <= 0:
+                    break
+                capacity = (
+                    int(attempt["source_micros"])
+                    - prior_by_attempt[attempt["attempt_id"]]["source"]
+                )
+                share = min(remaining_source, max(capacity, 0))
+                if share <= 0:
+                    continue
+                if share == remaining_source:
+                    earning_share = remaining_earning
+                elif legacy_total_source > 0:
+                    earning_share = int(legacy["earning"]) * share // legacy_total_source
+                else:
+                    earning_share = 0
+                legacy_shares[attempt["attempt_id"]] = {
+                    "source": share,
+                    "earning": earning_share,
+                    "count": 0,
+                }
+                remaining_source -= share
+                remaining_earning -= earning_share
+            if remaining_source > 0:
+                return "historical_attempt_attribution_ambiguous"
+            if legacy_shares:
+                next(iter(legacy_shares.values()))["count"] = legacy_count
+
+        for attempt in provider_attempts:
+            attempt_id = attempt["attempt_id"]
+            previous = prior_by_attempt[attempt_id]
+            old_source = previous["source"]
+            old_earning = previous["earning"]
+            if attempt_id is not None and attempt_id in legacy_shares:
+                share = legacy_shares[attempt_id]
+                old_source += share["source"]
+                old_earning += share["earning"]
+                previous["count"] += share["count"]
+            source_total = int(attempt["source_micros"])
+            if source_total < old_source:
+                return "attempt_charge_mismatch"
+            source_delta = source_total - old_source
+            if attempt["payout_exact_micros"] is None:
+                # Historical terms have no frozen host rate. Preserve prior
+                # splits and apply today's cut only to newly charged usage.
+                cut = current_cut
+                if source_delta > 0:
+                    try:
+                        payout_delta = split_source_micros(
+                            source_delta, cut_bps=cut
+                        ).provider_share_micros
+                    except ValueError:
+                        payout_delta = 0
+                else:
+                    payout_delta = 0
+            else:
+                payout_target = (
+                    int(
+                        (attempt["payout_exact_micros"] / Decimal(MICROS_PER_CENT)).quantize(
+                            Decimal("1"), rounding=ROUND_HALF_UP
+                        )
+                    )
+                    * MICROS_PER_CENT
+                )
+                payout_delta = payout_target - old_earning
+                cut = int(attempt["take_rate_bp"])
+            if payout_delta < 0:
+                return "attempt_earning_below_accrued"
+            if source_delta <= 0 and payout_delta <= 0:
+                continue
+            if _half_up_div(payout_delta, MICROS_PER_CENT) <= 0:
+                # Do not mark the source settled before the host's cent has
+                # accrued; a later sweep includes this usage in its target.
+                continue
+
+            values = payout_split_from_earnings(
+                source_delta,
+                payout_delta,
+                cut_bps=cut,
+                tax_bps=tax_bps,
+            ).to_dict()
+            status, error, result = payout_decision(
+                conn,
+                customer_id=customer_id,
+                provider_id=provider_id,
+                job_id=job_id,
+                fault=(attempt_faults.get(attempt_id, fault) if attempt_id is not None else fault),
+            )
+            suffix = "" if previous["count"] == 0 else f":{previous['count'] + 1}"
+            attempt_suffix = f":attempt:{attempt_id}" if attempt_id is not None else ""
+            inserted = conn.execute(
+                """
+                INSERT INTO payout_splits (
+                    job_id, attempt_id, provider_id, customer_id, tenant_id, currency,
+                    source_total_micros, total_micros, provider_share_micros,
+                    platform_share_micros, gst_hst_micros, rounding_adjustment_micros,
+                    platform_subsidy_micros, platform_cut_bps, tax_rate_bps,
+                    stripe_transfer_id, paypal_capture_id, paypal_order_id,
+                    payment_rail, settlement_status, settlement_error,
+                    settlement_key, rail_idempotency_key,
+                    attempt_count, created_at, updated_at, legacy_imported
+                )
+                VALUES (
+                    %(job_id)s, %(attempt_id)s, %(provider_id)s, %(customer_id)s,
+                    %(customer_id)s, %(currency)s,
+                    %(source_total_micros)s, %(total_micros)s, %(provider_share_micros)s,
+                    %(platform_share_micros)s, %(gst_hst_micros)s, %(rounding_adjustment_micros)s,
+                    %(platform_subsidy_micros)s, %(platform_cut_bps)s, %(tax_rate_bps)s,
+                    '', '', '', 'balance', %(status)s, %(error)s,
+                    %(settlement_key)s, %(rail_key)s,
+                    0, clock_timestamp(), clock_timestamp(), FALSE
+                )
+                ON CONFLICT (settlement_key) WHERE settlement_key IS NOT NULL DO NOTHING
+                RETURNING id
+                """,
+                {
+                    **values,
+                    "job_id": job_id,
+                    "attempt_id": attempt_id,
+                    "provider_id": provider_id,
+                    "customer_id": customer_id,
+                    "currency": CURRENCY,
+                    "status": status,
+                    "error": error,
+                    "settlement_key": settlement_key(job_id) + attempt_suffix + suffix,
+                    "rail_key": rail_idempotency_key(job_id) + attempt_suffix + suffix,
+                },
+            ).fetchone()
+            if inserted is not None:
+                results.append(result)
+    if not results:
         return "nothing"
-    return result
+    if "accrued" in results:
+        return "accrued"
+    return results[0]
 
 
 def accrue_earnings(*, limit: int = 200, job_id: str | None = None) -> dict:
@@ -494,7 +671,17 @@ def accrue_earnings(*, limit: int = 200, job_id: str | None = None) -> dict:
                    ) s ON s.job_id = j.job_id
              WHERE (j.status = ANY(%(statuses)s) OR j.phase = ANY(%(phases)s)
                     OR j.status = 'failed')
-               AND w.charged - COALESCE(s.settled, 0) >= %(half_cent)s
+               AND (w.charged - COALESCE(s.settled, 0) >= %(half_cent)s
+                    OR (w.charged - COALESCE(s.settled, 0) > 0
+                        AND EXISTS (
+                            SELECT 1 FROM job_attempts a
+                             WHERE a.job_id = j.job_id
+                               AND a.host_rate_micros IS NOT NULL
+                               AND a.customer_rate_micros IS NOT NULL
+                               AND a.host_rate_micros
+                                   + COALESCE(a.payout_topup_micros, 0)
+                                   > a.customer_rate_micros
+                        )))
              ORDER BY j.job_id
              LIMIT %(limit)s
             """,
@@ -1284,11 +1471,14 @@ def withdrawal_statement(withdrawal_id: int, *, provider_id: str | None = None) 
         provider = _provider(conn, str(withdrawal["provider_id"]))
         lines = conn.execute(
             """
-            SELECT ps.job_id, ps.created_at, ps.total_micros, ps.platform_share_micros,
+            SELECT ps.job_id, ps.created_at, ps.source_total_micros, ps.total_micros,
+                   ps.platform_subsidy_micros, ps.platform_share_micros,
                    ps.provider_share_micros, ps.platform_cut_bps, ps.settlement_status,
-                   j.host_id, COALESCE(j.payload->>'name', j.spec->>'name', '') AS job_name
+                   COALESCE(a.host_id, j.host_id) AS host_id,
+                   COALESCE(j.payload->>'name', j.spec->>'name', '') AS job_name
               FROM payout_splits ps
               LEFT JOIN jobs j ON j.job_id = ps.job_id
+              LEFT JOIN job_attempts a ON a.attempt_id = ps.attempt_id
              WHERE ps.withdrawal_id = %s
              ORDER BY ps.created_at, ps.id
             """,
@@ -1321,7 +1511,8 @@ def withdrawal_statement(withdrawal_id: int, *, provider_id: str | None = None) 
             "job_name": row["job_name"],
             "host_id": row["host_id"],
             "earned_at": row["created_at"],
-            "charged_micros": int(row["total_micros"]),
+            "charged_micros": int(row["source_total_micros"]),
+            "platform_subsidy_micros": int(row["platform_subsidy_micros"]),
             "platform_fee_micros": int(row["platform_share_micros"]),
             "platform_fee_pct": int(row["platform_cut_bps"]) / 100,
             "earnings_micros": int(row["provider_share_micros"]),
@@ -1353,6 +1544,7 @@ def withdrawal_statement(withdrawal_id: int, *, provider_id: str | None = None) 
         ],
         "totals": {
             "charged_micros": sum(j["charged_micros"] for j in jobs),
+            "platform_subsidy_micros": sum(j["platform_subsidy_micros"] for j in jobs),
             "platform_fee_micros": sum(j["platform_fee_micros"] for j in jobs),
             "earnings_micros": int(withdrawal["earnings_micros"]),
             "deductions_micros": int(withdrawal["adjustments_micros"]),
@@ -1369,7 +1561,8 @@ def balance_earnings(provider_id: str, *, limit: int = 50) -> list[dict]:
     with _conn() as conn:
         rows = conn.execute(
             """
-            SELECT ps.job_id, ps.created_at, ps.total_micros, ps.platform_share_micros,
+            SELECT ps.job_id, ps.created_at, ps.source_total_micros,
+                   ps.platform_subsidy_micros, ps.total_micros, ps.platform_share_micros,
                    ps.provider_share_micros, ps.settlement_status, ps.settlement_error
               FROM payout_splits ps
              WHERE ps.provider_id = %s AND ps.payment_rail = 'balance'
@@ -1384,7 +1577,8 @@ def balance_earnings(provider_id: str, *, limit: int = 50) -> list[dict]:
         {
             "job_id": row["job_id"],
             "earned_at": row["created_at"],
-            "charged_micros": int(row["total_micros"]),
+            "charged_micros": int(row["source_total_micros"]),
+            "platform_subsidy_micros": int(row["platform_subsidy_micros"]),
             "platform_fee_micros": int(row["platform_share_micros"]),
             "earnings_micros": int(row["provider_share_micros"]),
             "held": row["settlement_status"] == "manual_review",
@@ -1432,7 +1626,8 @@ def list_held_earnings(*, limit: int = 100) -> list[dict]:
     with _conn() as conn:
         rows = conn.execute(
             """
-            SELECT job_id, provider_id, customer_id, provider_share_micros, total_micros,
+            SELECT job_id, provider_id, customer_id, provider_share_micros,
+                   source_total_micros, platform_subsidy_micros,
                    settlement_error, created_at
               FROM payout_splits
              WHERE payment_rail = 'balance' AND settlement_status = 'manual_review'
@@ -1447,7 +1642,8 @@ def list_held_earnings(*, limit: int = 100) -> list[dict]:
             "provider_id": row["provider_id"],
             "customer_id": row["customer_id"],
             "earnings_micros": int(row["provider_share_micros"]),
-            "charged_micros": int(row["total_micros"]),
+            "charged_micros": int(row["source_total_micros"]),
+            "platform_subsidy_micros": int(row["platform_subsidy_micros"]),
             "fault": str(row["settlement_error"] or "").split(":", 1)[-1] or "unknown",
             "created_at": row["created_at"],
         }

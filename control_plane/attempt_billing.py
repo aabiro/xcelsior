@@ -294,7 +294,7 @@ def capture_billing_snapshot(payload: dict, owner_id: str | None, host: dict) ->
             if normalize_gpu_model(rate_quote.get("gpu_model")) != normalize_gpu_model(
                 host.get("gpu_model", "")
             ):
-                raise ValueError("Host GPU differs from the approved Stripe Price")
+                raise ValueError("Host GPU differs from the approved rate quote")
     _require_within_ceiling(payload, per_gpu)
     frozen = {
         key: value
@@ -309,6 +309,147 @@ def capture_billing_snapshot(payload: dict, owner_id: str | None, host: dict) ->
         "service_tier_quote": dict(rate_quote) if rate_quote else None,
         "host": frozen,
     }
+
+
+#: The write-once rate columns of ``job_attempts`` (migration 213). An INSERT
+#: names them in this order; :func:`snapshot_rates` returns one value for each.
+RATE_SNAPSHOT_COLUMNS = (
+    "billed_gpu_count",
+    "max_rate_micros",
+    "customer_rate_micros",
+    "list_rate_micros",
+    "host_rate_micros",
+    "payout_topup_micros",
+    "take_rate_bp",
+    "price_book_version",
+)
+
+
+def host_rate_micros(list_rate_micros: int, take_rate_bp: int) -> int:
+    """The host's rate per GPU-hour: the list rate less the take rate, rounded down."""
+    if type(list_rate_micros) is not int or type(take_rate_bp) is not int:
+        raise ValueError("a host rate needs an integer list rate and take rate")
+    if list_rate_micros <= 0 or not 0 <= take_rate_bp < 10_000:
+        raise ValueError("a host rate needs a positive list rate and a take rate under 100%")
+    return list_rate_micros * (10_000 - take_rate_bp) // 10_000
+
+
+def snapshot_rates(conn, billing_snapshot: dict | None, payload: dict) -> dict[str, int | None]:
+    """The :data:`RATE_SNAPSHOT_COLUMNS` of an attempt being placed, read in ``conn``.
+
+    The definitive billing rules, "Data model and billing rules" 2 and 3: the
+    rates are written once, in the transaction that places the rental, at the
+    lower of the rate the customer was quoted and that moment's rate in the
+    live book. The list rate is the book's rate before any deal; the host rate
+    is it less the take rate in force now, rounded down, and the book's payout
+    top-up for that row goes with it. A launch whose GPU type has no rate in
+    the live book cannot be placed (``ValueError``).
+
+    A serverless worker is billed the rate its endpoint admitted per GPU, which
+    is not read from the book. An attempt with no billable owner has no rates.
+    """
+    if billing_snapshot is None:
+        return dict.fromkeys(RATE_SNAPSHOT_COLUMNS)
+    from provider_settlement import platform_cut_bps
+    from rate_quote import frozen_rate_micros, validate_quote
+
+    quote = payload.get("service_tier_quote")
+    if not quote:
+        shown, total = frozen_rate_micros(payload)
+        take = platform_cut_bps()
+        return {
+            "billed_gpu_count": total // shown,
+            "max_rate_micros": shown,
+            "customer_rate_micros": shown,
+            "list_rate_micros": shown,
+            "host_rate_micros": host_rate_micros(shown, take),
+            "payout_topup_micros": 0,
+            "take_rate_bp": take,
+            "price_book_version": None,
+        }
+    validate_quote(quote)
+    if quote.get("policy_version") == "rate-quote-v1":
+        unit = int(quote["unit_amount_micros"])
+        count = int(quote["num_gpus"])
+        return {
+            "billed_gpu_count": count,
+            "max_rate_micros": unit,
+            "customer_rate_micros": unit,
+            "list_rate_micros": unit,
+            "host_rate_micros": None,
+            "payout_topup_micros": None,
+            "take_rate_bp": None,
+            "price_book_version": None,
+        }
+    take = platform_cut_bps()
+    today = conn.execute(
+        """SELECT r.list_rate_micros, r.payout_topup_micros, l.book_version
+             FROM live_price_book l
+             JOIN price_rows r ON r.book_version = l.book_version
+            WHERE r.gpu_type_id = %s AND r.tier = %s""",
+        (quote["gpu_type_id"], quote["tier"]),
+    ).fetchone()
+    if today is None:
+        raise ValueError("today's price book has no rate for this launch's GPU type")
+    listed, topup, book = (
+        (today["list_rate_micros"], today["payout_topup_micros"], today["book_version"])
+        if isinstance(today, dict)
+        else today
+    )
+    return {
+        "billed_gpu_count": int(quote["num_gpus"]),
+        "max_rate_micros": int(quote["max_rate_micros"]),
+        "customer_rate_micros": min(int(quote["unit_amount_micros"]), int(listed)),
+        "list_rate_micros": int(listed),
+        "host_rate_micros": host_rate_micros(int(listed), take),
+        "payout_topup_micros": int(topup),
+        "take_rate_bp": take,
+        "price_book_version": int(book),
+    }
+
+
+def attempt_hourly_micros(customer_rate_micros: Any, billed_gpu_count: Any) -> int:
+    """What one attempt is billed per hour: its own customer rate times its GPU count.
+
+    The one rate billing reads (the definitive billing rules, "Data model and
+    billing rules" 1): the attempt's write-once snapshot columns, never a
+    quote, a catalog or the price book. An attempt without them is refused
+    (``rate_quote.UnquotedJob``), never billed at a guess.
+    """
+    from rate_quote import UnquotedJob
+
+    if (
+        type(customer_rate_micros) is not int
+        or type(billed_gpu_count) is not int
+        or customer_rate_micros <= 0
+        or billed_gpu_count < 1
+    ):
+        raise UnquotedJob("the attempt has no rate snapshot, so nothing may bill it")
+    return customer_rate_micros * billed_gpu_count
+
+
+def attempt_rate_snapshot(conn, attempt_id: str | None) -> tuple[int, int]:
+    """``(hourly_micros, billed_gpu_count)`` read from the attempt's own row.
+
+    Every meter, slice and settlement reads the rate this way, in its own
+    transaction: the write-once columns migration 213 added, never a quote, a
+    catalog or a value handed in by the caller. A job with no attempt, or an
+    attempt without a snapshot, raises ``rate_quote.UnquotedJob``.
+    """
+    from rate_quote import UnquotedJob
+
+    if not attempt_id:
+        raise UnquotedJob("a meter needs the attempt that holds its rates")
+    row = conn.execute(
+        "SELECT customer_rate_micros, billed_gpu_count FROM job_attempts WHERE attempt_id = %s",
+        (attempt_id,),
+    ).fetchone()
+    if row is None:
+        raise UnquotedJob(f"attempt {attempt_id} does not exist, so nothing may bill it")
+    rate, count = (
+        (row["customer_rate_micros"], row["billed_gpu_count"]) if isinstance(row, dict) else row
+    )
+    return attempt_hourly_micros(rate, count), count
 
 
 def sync_attempt_billing(
@@ -329,6 +470,7 @@ def sync_attempt_billing(
     its own hold and clock.
     """
     from billing import get_billing_engine, settle_attempt_meter
+    from rate_quote import UnquotedJob
 
     with conn.cursor(row_factory=dict_row) as cur:
         attempt = cur.execute(
@@ -417,7 +559,12 @@ def sync_attempt_billing(
                 "num_gpus": quote["num_gpus"],
                 "service_tier_quote": quote.get("service_tier_quote"),
             }
-            meter = get_billing_engine().meter_job(job, frozen_host, conn=conn, active=True)
+            try:
+                meter = get_billing_engine().meter_job(job, frozen_host, conn=conn, active=True)
+            except UnquotedJob as exc:
+                # Placed without a rate snapshot: never metered, never billed.
+                log.error("Metering refused for attempt %s: %s", attempt_id, exc)
+                return
             meter_id = meter.meter_id
         if meter_id and attempt["ended"] is not None:
             if settle_attempt_meter(conn, attempt_id, meter_id) is None:
@@ -432,8 +579,11 @@ def pinned_period_rate(
     *,
     terminal_attempt_id=None,
     live_estimate: bool = False,
-) -> tuple[float, str, float, float]:
+) -> tuple[int, str, float, float]:
     """Qualify the exact native attempt and bound billing to its server times.
+
+    Returns ``(hourly_micros, pricing_mode, started_at, end_cap)``. The hourly
+    rate is the attempt's own snapshot (:func:`attempt_hourly_micros`).
 
     A running attempt is billed only through its last lease renewal, the last
     heartbeat the platform received (see :func:`billable_end_sql`): if its host
@@ -442,13 +592,11 @@ def pinned_period_rate(
     an estimate of spend that does not wait for the next renewal (the spending
     limit's stop check); it never bounds a charge.
     """
-    from billing import resolve_compute_rate_cad
-
     with conn.cursor(row_factory=dict_row) as cur:
         row = cur.execute(
             f"""SELECT j.active_attempt_id,j.spec,j.spec_hash,j.generation,
                 a.attempt_id,a.spec_hash AS attempt_hash,a.job_generation,a.host_id,
-                a.placement_explanation,a.status,
+                a.placement_explanation,a.status,a.customer_rate_micros,a.billed_gpu_count,
                 EXTRACT(EPOCH FROM a.started_at)::float8 AS started_at,
                 {billable_end_sql("a")} AS ended_at,
                 EXTRACT(EPOCH FROM l.expires_at)::float8 AS lease_end,
@@ -498,5 +646,5 @@ def pinned_period_rate(
         end_cap = min(row["checked_at"], row["lease_end"])
         if not live_estimate and row["lease_renewed"] is not None:
             end_cap = min(end_cap, row["lease_renewed"])
-    rate, mode = resolve_compute_rate_cad(inputs)
-    return rate, mode, float(started), float(end_cap)
+    hourly = attempt_hourly_micros(row["customer_rate_micros"], row["billed_gpu_count"])
+    return hourly, inputs["pricing_mode"], float(started), float(end_cap)

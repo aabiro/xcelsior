@@ -51,7 +51,9 @@ def _customer(cleanup) -> str:
 
 def _quote(*_a, **_k):
     return {
-        "stripe_price_id": "price_test",
+        "unit_amount_micros": 200_000,
+        "total_rate_micros": 200_000,
+        "gpu_type_id": 1,
         "total_per_hour_cad": 0.20,
         "whole_machine": False,
     }

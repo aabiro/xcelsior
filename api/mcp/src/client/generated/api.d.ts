@@ -2504,8 +2504,8 @@ export interface components {
              * @default 0
              */
             priority: number;
-            /** Price Id */
-            price_id?: string | null;
+            /** Max Rate Micros */
+            max_rate_micros?: number | null;
             /**
              * Whole Machine
              * @default false

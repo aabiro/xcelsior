@@ -162,12 +162,12 @@ def _require_paid_scope(
 
 def _device_matches_quote(row: Any, quote: dict[str, Any]) -> bool:
     """A paid quote binds the priced GPU variant, not merely a model substring."""
-    from host_metadata import normalize_gpu_model
+    from control_plane.scheduler.filters import device_matches_rate_quote
 
-    if normalize_gpu_model(_one(row, "model", 5)) != normalize_gpu_model(quote["gpu_model"]):
-        return False
-    expected_mb = int(quote["vram_gb"]) * 1024
-    return expected_mb * 0.95 <= int(_one(row, "total_vram_mb", 6) or 0) <= expected_mb * 1.05
+    return device_matches_rate_quote(
+        {"model": _one(row, "model", 5), "total_vram_mb": _one(row, "total_vram_mb", 6)},
+        quote,
+    )
 
 
 def reserve_and_bind(
@@ -549,13 +549,18 @@ def reserve_and_bind(
     )
 
     # ── Step 7/9: attempt row (unique active-attempt index backstops) ─
-    from control_plane.attempt_billing import capture_billing_snapshot
+    from control_plane.attempt_billing import (
+        RATE_SNAPSHOT_COLUMNS,
+        capture_billing_snapshot,
+        snapshot_rates,
+    )
 
     host_payload = {**(_one(host, "payload", 3) or {}), "host_id": host_id}
     try:
         billing_snapshot = capture_billing_snapshot(
             dict(spec), _one(job, "owner_id", 10), host_payload
         )
+        rates = snapshot_rates(conn, billing_snapshot, dict(spec))
     except (ValueError, TypeError, OverflowError) as exc:
         raise HostNotEligible("billable placement evidence is invalid", reason=str(exc)) from exc
     explanation = {**(placement_explanation or {})}
@@ -580,8 +585,12 @@ def reserve_and_bind(
             INSERT INTO job_attempts
                 (job_id, attempt_number, status, host_id, fencing_token,
                  job_generation, spec_hash, policy_version, placement_score,
-                 placement_explanation, created_by, trace_id, host_exclusive)
-            VALUES (%s, %s, 'reserved', %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                 placement_explanation, created_by, trace_id, host_exclusive,
+                 billed_gpu_count, max_rate_micros, customer_rate_micros,
+                 list_rate_micros, host_rate_micros, payout_topup_micros, take_rate_bp,
+                 price_book_version)
+            VALUES (%s, %s, 'reserved', %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                    %s, %s, %s, %s, %s, %s, %s, %s)
             RETURNING attempt_id
             """,
         (
@@ -597,6 +606,8 @@ def reserve_and_bind(
             f"scheduler:{replica_id}",
             trace_id,
             host_exclusive,
+            # The write-once rate snapshot, in RATE_SNAPSHOT_COLUMNS order.
+            *(rates[column] for column in RATE_SNAPSHOT_COLUMNS),
         ),
     ).fetchone()
     attempt_id = str(_require(attempt_id_row)[0])

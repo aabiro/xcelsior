@@ -1161,16 +1161,16 @@ _SOLD_RATE_FIELDS = ("vram_gb", "form_factor", "high_frequency", "base_rate_cad"
 
 
 def _tool_get_pricing(_args: dict, _user: dict) -> dict:
-    """The published on-demand rate per GPU model."""
+    """Today's on-demand rate per GPU model, from the live price book."""
     from pricing_reference import build_gpu_pricing_reference
 
     pricing = build_gpu_pricing_reference()
     if not pricing:
-        return {"error": "Stripe compute pricing is unavailable right now."}
+        return {"error": "Today's GPU rates are unavailable right now."}
     return {
         "currency": CURRENCY,
-        # Per model's default variant: the published on-demand Stripe Price per
-        # GPU-hour (base_rate_cad), the same on every host.
+        # Per model's default variant: today's on-demand rate per GPU-hour
+        # (base_rate_cad) in the live price book, the same on every host.
         "reference_pricing": {
             model: {k: entry[k] for k in _SOLD_RATE_FIELDS if k in entry}
             for model, entry in pricing.items()
@@ -1309,7 +1309,7 @@ def _aggregate_offers(live_offers: list) -> dict:
 def _build_gpu_recommendations(
     profile: dict, available_models: dict, budget: float | None
 ) -> list[dict]:
-    """Rank GPUs by their Standard on-demand Stripe Price, with live availability.
+    """Rank GPUs by today's Standard on-demand rate, with live availability.
 
     Each model is its default priced variant (smallest VRAM), the one a launch
     quote picks; ``min_vram`` is per GPU, so a smaller card never qualifies by
@@ -1368,10 +1368,10 @@ def _tool_recommend_gpu(args: dict, _user: dict) -> dict:  # noqa: C901
 
 
 def _tool_estimate_cost(args: dict, _user: dict) -> dict:
-    """Cost of a GPU job at its published on-demand Stripe Price.
+    """Cost of a GPU job at today's on-demand rate.
 
     The quote is what a launch would be charged, so the estimate and the
-    eventual charge come from the same Stripe Price.
+    eventual charge come from the same book row.
     """
     from pricing_reference import estimate_job_cost
     from rate_quote import RateUnavailable
@@ -1401,7 +1401,7 @@ def _tool_estimate_cost(args: dict, _user: dict) -> dict:
     on_demand = estimates.get("on_demand")
     if on_demand is None:
         return {
-            "error": f"Unknown GPU model: {gpu_model} has no Stripe Price. "
+            "error": f"Unknown GPU model: {gpu_model} has no rate today. "
             "Try 'RTX 4090', 'A100 80GB', 'H100', etc."
         }
 
@@ -1415,7 +1415,7 @@ def _tool_estimate_cost(args: dict, _user: dict) -> dict:
         "currency": CURRENCY,
         "base_rate_cad_per_gpu_hr": on_demand["rate_per_gpu_cad"],
         "rates_cad_per_gpu_hr": {mode: e["rate_per_gpu_cad"] for mode, e in estimates.items()},
-        "stripe_price_ids": {mode: e["stripe_price_id"] for mode, e in estimates.items()},
+        "price_book_version": on_demand["price_book_version"],
         **{f"{mode}_cad": e["gross_cost_cad"] for mode, e in estimates.items()},
         "pricing_mode": selected,
     }
@@ -2608,7 +2608,7 @@ XCU SCORE REFERENCE TABLE (FP16 TFLOPS):
 | H100 SXM | 800 | 800 |
 
 XCU is the raw FP16 TFLOPS score — higher = more earnings, higher search ranking on marketplace.
-Rates come only from `get_pricing` / `estimate_cost` (the platform's Stripe prices); never quote a rate from memory.
+Rates come only from `get_pricing` / `estimate_cost` (today's price book); never quote a rate from memory.
 
 WHEN BENCHMARK PASSED:
 - Tell them their exact score and what it means in earnings.

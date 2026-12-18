@@ -50,8 +50,8 @@ describe("LaunchInstanceModal", () => {
   function rate(gpu_model: string, mode: string, unit_amount_micros: number, whole_machines: { host_id: string; num_gpus: number; region: string; available: boolean }[] = []) {
     return {
       ok: true, currency: "CAD", gpu_model, mode, vram_gb: gpu_model === "RTX 3060" ? 12 : 24,
-      form_factor: "PCIe", high_frequency: false, stripe_price_id: `price_${gpu_model.replace(/ /g, "_")}_${mode}`,
-      unit_amount_micros, rate_per_gpu_cad: unit_amount_micros / 1_000_000, catalog_version: "test",
+      form_factor: "PCIe", high_frequency: false, gpu_type_id: 7, tier: "standard", price_book_version: 3,
+      unit_amount_micros, rate_per_gpu_cad: unit_amount_micros / 1_000_000,
       whole_machines,
     };
   }
@@ -73,7 +73,7 @@ describe("LaunchInstanceModal", () => {
   });
 
   it(
-    "launches on demand at the GPU's published rate and pins the Price it showed",
+    "launches on demand at the GPU's rate today and sends the rate it showed as the most it pays",
     async () => {
       render(<LaunchInstanceModal open onClose={() => {}} initialGpuModel="RTX 4090" />);
 
@@ -104,14 +104,14 @@ describe("LaunchInstanceModal", () => {
 
       await waitFor(() => {
         expect(apiMocks.launchInstance).toHaveBeenCalledWith(
-          expect.objectContaining({ price_id: "price_RTX_4090_on_demand" }),
+          expect.objectContaining({ max_rate_micros: 550_000 }),
         );
       });
 
       const payload = apiMocks.launchInstance.mock.calls[0][0];
       expect(payload.pricing_mode).toBeUndefined();
       expect(payload.whole_machine).toBeUndefined();
-      for (const gone of ["tier", "service_tier_price_id", "gpu_exclusive_price_id", "queue_bid_units", "queue_bid_price_id", "exclusive_gpu", "max_bid", "priority"]) {
+      for (const gone of ["tier", "price_id", "service_tier_price_id", "gpu_exclusive_price_id", "queue_bid_units", "queue_bid_price_id", "exclusive_gpu", "max_bid", "priority"]) {
         expect(payload).not.toHaveProperty(gone);
       }
       expect(apiMocks.fetchLaunchRate.mock.calls.every((call) => call[1] === "on_demand")).toBe(true);
@@ -140,7 +140,7 @@ describe("LaunchInstanceModal", () => {
     expect(screen.getByTestId("launch-total")).toHaveTextContent("$1.13/hr");
     fireEvent.click(screen.getByRole("button", { name: /launch instance/i }));
     await waitFor(() => expect(apiMocks.launchInstance).toHaveBeenCalledWith(expect.objectContaining({
-      num_gpus: 2, volume_ids: ["vol-models"], price_id: "price_RTX_4090_on_demand",
+      num_gpus: 2, volume_ids: ["vol-models"], max_rate_micros: 550_000,
     })));
   });
 
@@ -178,8 +178,23 @@ describe("LaunchInstanceModal", () => {
     expect(screen.getByText("Whole machine")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /launch instance/i }));
     await waitFor(() => expect(apiMocks.launchInstance).toHaveBeenCalledWith(expect.objectContaining({
-      whole_machine: true, num_gpus: 2, price_id: "price_RTX_4090_on_demand",
+      whole_machine: true, num_gpus: 2, max_rate_micros: 550_000,
     })));
+  });
+
+  it("reloads the rate when it rose after it was shown, so launching again confirms the new one", async () => {
+    apiMocks.launchInstance.mockRejectedValueOnce(new Error("Today's rate is $0.60/hr per GPU"));
+    apiMocks.classifyLaunchError.mockImplementation((err: Error) => ({
+      message: err.message, status: 409, handled: true, rateChanged: true,
+    }));
+    render(<LaunchInstanceModal open onClose={() => {}} />);
+    await waitFor(() => expect(screen.getByTestId("launch-total")).toHaveTextContent("$0.55/hr"));
+    apiMocks.fetchLaunchRate.mockImplementation(async (gpu_model: string, mode: string) => rate(gpu_model, mode, 600_000));
+    const quoteCount = apiMocks.fetchLaunchRate.mock.calls.length;
+    fireEvent.click(screen.getByRole("button", { name: /^continue$/i }));
+    fireEvent.click(screen.getByRole("button", { name: /launch instance/i }));
+    await waitFor(() => expect(apiMocks.fetchLaunchRate.mock.calls.length).toBeGreaterThan(quoteCount));
+    await waitFor(() => expect(screen.getByTestId("launch-total")).toHaveTextContent("$0.60/hr"));
   });
 
   it("refuses to launch when the GPU's rate could not be loaded", async () => {

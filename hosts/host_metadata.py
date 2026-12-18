@@ -8,9 +8,9 @@ import re
 from pathlib import Path
 from typing import Any
 
-# Hardware identity is public source data. Stripe account IDs and prices stay
-# in the private deployment manifest and are not needed to import API routes.
-# Regenerate with api/scripts/export_gpu_hardware_catalog.py when models change.
+# Hardware identity is public source data: each GPU model and its smallest
+# VRAM. Rates are the price book's, so none are here. Add a model here (and to
+# the worker agent's nvidia-smi name map) when the book gets a new GPU type.
 _DEFAULT_VRAM_BY_MODEL: dict[str, int] = json.loads(
     Path(__file__).with_name("gpu_catalog.json").read_text()
 )
@@ -79,7 +79,7 @@ def default_vram_gb(gpu_model: str) -> float:
 
 
 def platform_rate_cad(gpu_model: str, *, pricing_mode: str = "on_demand") -> float:
-    """The Standard Stripe rate for a GPU model's default variant, 0.0 when unpriced."""
+    """Today's Standard rate in the live book for a GPU model's default variant, 0.0 when unpriced."""
     model = normalize_gpu_model(gpu_model)
     if not model:
         return 0.0

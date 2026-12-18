@@ -41,7 +41,6 @@ from stripe_catalog import (
     build_invoice_line_items,
     enrich_invoice_lines_with_catalog,
     resolve_platform_product_id,
-    resolve_product_id,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -129,50 +128,9 @@ class _RecordingList(list):
         return self._reads.wrap(item, self._path)
 
 
-class _Cursor:
-    def __enter__(self) -> _Cursor:
-        return self
-
-    def __exit__(self, *_exc: object) -> None:
-        return None
-
-    def execute(self, *_args: object, **_kwargs: object) -> _Cursor:
-        return self
-
-    def fetchone(self) -> None:
-        return None
-
-
-class _Connection:
-    """Enough of psycopg for ``import_catalog`` to run without a database."""
-
-    def cursor(self, **_kwargs: object) -> _Cursor:
-        return _Cursor()
-
-
 def _keys_the_readers_read(catalog: dict[str, Any]) -> set[str]:
-    sync = _load("import_compute_catalog")
-    export = _load("export_gpu_hardware_catalog")
-    seed = _load("seed_stripe_products")
     reads = _Reads()
-
-    def recorded() -> Any:
-        return reads.wrap(copy.deepcopy(catalog), "")
-
-    # The deploy importer, which the bootstrap and the session fixture run.
-    sync.import_catalog(_Connection(), recorded()["service_tier_catalog"])
-    sync.publish_catalog(recorded(), recorded()["service_tier_catalog"])
-    export.hardware_catalog(recorded())
-    seed._group_variants(recorded())
-    manifest = recorded()
-    for variant in catalog["gpu_variants"]:
-        resolve_product_id(
-            variant["gpu_model"],
-            vram_gb=variant["vram_gb"],
-            form_factor=variant["form_factor"],
-            high_frequency=variant["high_frequency"],
-            manifest=manifest,
-        )
+    manifest = reads.wrap(copy.deepcopy(catalog), "")
     for line_type in ("serverless", "storage", "wallet_deposit"):
         resolve_platform_product_id(line_type, manifest)
     lines = [
@@ -260,7 +218,12 @@ def _unread(paths: set[str]) -> set[str]:
 
 def test_the_synthetic_catalog_has_every_key_path_the_live_export_has():
     absent = generator.key_paths(_live_export()) - generator.key_paths(SYNTHETIC)
-    stale = _unread(absent)
+    # The compute sections an export taken before Stripe stopped holding rates
+    # still carries; the seed script drops them the next time it writes.
+    dropped = _load("seed_stripe_products").COMPUTE_KEYS
+    stale = _unread(absent) | {
+        path for path in absent if path.split(".")[0].removesuffix("[]") in dropped
+    }
     if stale:
         warnings.warn(
             "The live Stripe export is stale: it has keys no code reads any more, "
@@ -286,13 +249,6 @@ def test_the_committed_fixture_is_what_the_generator_writes():
     assert result.returncode == 0, result.stderr
 
 
-def test_the_synthetic_catalog_has_the_public_hardware_list():
-    export = _load("export_gpu_hardware_catalog")
-    assert export.hardware_catalog(SYNTHETIC) == json.loads(
-        (ROOT / "hosts/gpu_catalog.json").read_text()
-    )
-
-
 # ── Nothing live ──────────────────────────────────────────────────────────────
 
 _ID_KEYS = {"id", "product", "product_id", "price_id", "meter"}
@@ -314,14 +270,14 @@ def _ids(value: Any) -> set[str]:
 
 def test_every_synthetic_id_says_it_is_synthetic():
     ids = _ids(SYNTHETIC)
-    assert len(ids) > 100
+    assert len(ids) > 10
     assert sorted(i for i in ids if not _SYNTHETIC_ID.match(i)) == []
 
 
-def test_every_synthetic_price_is_test_mode():
+def test_the_synthetic_catalog_says_so_and_holds_no_compute_rate():
     assert SYNTHETIC["stripe_mode"] == "synthetic"
-    rows = SYNTHETIC["service_tier_catalog"]["prices"]
-    assert {row["price"]["livemode"] for row in rows} == {False}
+    assert '"livemode": true' not in json.dumps(SYNTHETIC)
+    assert not set(_load("seed_stripe_products").COMPUTE_KEYS) & set(SYNTHETIC)
 
 
 def test_the_synthetic_catalog_shares_no_id_with_the_live_export():

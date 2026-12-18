@@ -32,10 +32,8 @@ from tests.test_mcp_connector_flow import (  # noqa: F401 - _clean_state is an a
 SCOPES = "instances:read instances:write instances:operate offline_access"
 
 #: The launch's spending limit. A limit must cover five minutes at the quoted
-#: rate, and the rate is the imported catalog's: CA$0.05 covered five minutes of
-#: an RTX 4090 at the live price and not at the synthetic catalog's, so the test
-#: failed wherever that catalog is imported (hosted CI, and local runs without
-#: the live export). CA$1.00 covers five minutes at either, many times over.
+#: rate, the session book's (``tests/_rate_card.py``); CA$1.00 covers five
+#: minutes of an RTX 4090 there many times over.
 SPEND_LIMIT_MICROS = 1_000_000
 
 

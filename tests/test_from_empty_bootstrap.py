@@ -44,7 +44,7 @@ REQUIRED_AT_HEAD = (
     "volume_checkpoint_reads",
     "launch_passphrases",
 )
-EXPECTED_HEAD = "212"
+EXPECTED_HEAD = "214"
 
 
 def _admin_dsn() -> str | None:
@@ -173,8 +173,6 @@ def _run_bootstrap(db_dsn: str) -> subprocess.CompletedProcess[str]:
     env["XCELSIOR_POSTGRES_DSN"] = db_dsn
     env["XCELSIOR_PG_DSN"] = db_dsn
     env["DATABASE_URL"] = db_dsn
-    # Schema authority only; the catalog import is separate from the dump gap.
-    env["BOOTSTRAP_SKIP_CATALOG"] = "1"
     parsed = urlparse(db_dsn.replace("postgresql+psycopg://", "postgresql://", 1))
     if parsed.password:
         env["PGPASSWORD"] = parsed.password

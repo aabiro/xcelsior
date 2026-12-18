@@ -60,7 +60,7 @@ def test_migration_061_owns_residual_ensure_objects():
 def test_ensure_pg_tables_source_is_seed_only():
     """Shipped ensure must not contain CREATE/ALTER for control-plane tables."""
     src = inspect.getsource(_ensure_pg_tables)
-    # Prices have one writer, the Stripe catalog import; startup seeds nothing.
+    # Rates have one writer, the price book's publish; startup seeds nothing.
     assert "_seed_gpu_pricing" not in src
     assert "INSERT" not in src.upper()
     # Must refuse unmigrated DBs rather than invent schema.
@@ -119,7 +119,6 @@ def test_residual_tables_exist_via_alembic_not_ensure():
         "oauth_clients",
         "oauth_refresh_tokens",
         "team_invites",
-        "gpu_pricing",
         "user_avatars",
         "business_logos",
     )

@@ -83,11 +83,11 @@ def test_both_routes_exist_and_parse():
 
 def test_approval_binds_the_snapshot_before_any_member_is_funded():
     assert 'canonical["image_digest"] = image_digest' in _source("api_create_image_sweep")
-    assert 'canonical["price_id"] = price_id' in _source("api_create_image_sweep")
+    assert 'canonical["max_rate_micros"] = max_rate_micros' in _source("api_create_image_sweep")
     body = _source("_execute_image_sweep_plan")
     assert body.index("unlock_for_execution(conn") < body.index("claim_approved_plan(conn")
     assert body.index("opened.image_digest != image_digest") < body.index("_wallet_preflight(")
-    assert body.count("price_id=price_id") == 2  # the hold and the submit
+    assert body.count("max_rate_micros=max_rate_micros") == 2  # the hold and the submit
     assert body.index("if protected and not hold_id") < body.index("job = submit_job(")
 
 
