@@ -22,6 +22,7 @@ import {
   fetchStartQuote, rateNotAccepted, type StartQuote,
 } from "@/lib/api";
 import { formatHourlyRate } from "@/lib/hourly-rate";
+import { diskStartRefusal, lifecycleDescription, storedDiskLine } from "@/lib/stored-disk";
 // Aliased: the API response type and the component that renders it share a
 // name, and importing both unaliased shadows one silently.
 import type {
@@ -188,19 +189,19 @@ const CONFIRM_CONFIGS: Record<NonNullable<ConfirmAction>, {
 }> = {
   stop: {
     title: "Stop instance?",
-    description: "The container will be gracefully stopped. Your data and volumes are preserved. Storage billing continues. You can start it again at any time.",
+    description: "",
     confirmLabel: "Stop",
     variant: "default",
   },
   start: {
     title: "Start instance?",
-    description: "The container will be restored from its stopped state. Compute billing resumes immediately.",
+    description: "",
     confirmLabel: "Start",
     variant: "default",
   },
   restart: {
     title: "Restart instance?",
-    description: "The container will be stopped and immediately restarted. All data is preserved.",
+    description: "",
     confirmLabel: "Restart",
     variant: "default",
   },
@@ -455,6 +456,11 @@ export default function InstanceDetailPage() {
         return;
       }
       const msg = err instanceof Error ? err.message : `${action} failed`;
+      const diskRefusal = diskStartRefusal(msg);
+      if (diskRefusal) {
+        toast.error(t(diskRefusal));
+        return;
+      }
       toast.error(/team viewers cannot/i.test(msg) ? "Viewer access is read-only" : msg);
     } finally {
       setActionPending(false);
@@ -744,9 +750,11 @@ export default function InstanceDetailPage() {
           <div className="mt-3 flex items-center gap-2">
             <StatusBadge status={status} />
             <span className="text-xs text-text-muted">
-              {isStopped ? "Instance is stopped. Storage billing continues." : ""}
+              {isStopped
+                ? storedDiskLine(instance.stored_disk, Boolean(instance.stop_keeps_disk), t, locale)
+                : ""}
               {status === "stopping" ? "Gracefully stopping container…" : ""}
-              {status === "restarting" ? "Restarting container, data preserved…" : ""}
+              {status === "restarting" ? "Restarting in a fresh container…" : ""}
             </span>
           </div>
         )}
@@ -1338,11 +1346,24 @@ export default function InstanceDetailPage() {
         <ConfirmDialog
           open
           title={CONFIRM_CONFIGS[confirmAction].title}
-          description={
-            startQuote && isStopped && (confirmAction === "start" || confirmAction === "restart")
-              ? `${CONFIRM_CONFIGS[confirmAction].description} ${startRateLine(startQuote)}`
-              : CONFIRM_CONFIGS[confirmAction].description
-          }
+          description={(() => {
+            // Stop, start and restart say what happens to the container's disk.
+            const base =
+              confirmAction === "stop" || confirmAction === "start" || confirmAction === "restart"
+                ? lifecycleDescription(
+                    confirmAction,
+                    {
+                      stopped: isStopped,
+                      keepsDisk: Boolean(instance?.stop_keeps_disk),
+                      disk: instance?.stored_disk,
+                    },
+                    t,
+                  )
+                : CONFIRM_CONFIGS[confirmAction].description;
+            return startQuote && isStopped && (confirmAction === "start" || confirmAction === "restart")
+              ? `${base} ${startRateLine(startQuote)}`
+              : base;
+          })()}
           confirmLabel={CONFIRM_CONFIGS[confirmAction].confirmLabel}
           cancelLabel={t("common.cancel")}
           variant={CONFIRM_CONFIGS[confirmAction].variant}

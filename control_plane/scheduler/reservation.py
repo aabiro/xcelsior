@@ -305,6 +305,7 @@ def reserve_and_bind(
     # readiness or price cannot authorize a start from an obsolete score.
     from control_plane.scheduler.filters import (
         FilterContext,
+        disk_restore,
         egress_isolation,
         host_ready,
         price,
@@ -330,8 +331,14 @@ def reserve_and_bind(
     from rate_quote import price_hosts_at_listed_rate
 
     [locked_host] = price_hosts_at_listed_rate([locked_host])
-    for check in (host_ready, region, egress_isolation, price):
-        reason = check(spec, locked_host, FilterContext())
+    # An instance holding a stored disk starts from it, so only on a host whose
+    # agent restores one; the snapshot does not know which jobs hold a disk.
+    holds_disk = conn.execute(
+        "SELECT 1 FROM instance_disks WHERE job_id = %s AND deleted_at IS NULL", (job_id,)
+    ).fetchone()
+    checked = {**spec, "holds_stored_disk": holds_disk is not None}
+    for check in (host_ready, region, egress_isolation, price, disk_restore):
+        reason = check(checked, locked_host, FilterContext())
         if reason is not None:
             raise HostNotEligible(
                 reason.message, filter_reason=reason.code, filter_details=reason.details

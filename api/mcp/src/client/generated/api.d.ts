@@ -2170,6 +2170,27 @@ export interface components {
             /** User Code */
             user_code: string;
         };
+        /**
+         * DiskStoreRequest
+         * @description The host's stopped run of an instance, and what happened to its disk.
+         */
+        DiskStoreRequest: {
+            /** Job Id */
+            job_id: string;
+            /** Attempt Id */
+            attempt_id: string;
+            /** Host Id */
+            host_id: string;
+            /** Fencing Token */
+            fencing_token: number;
+            /** Digest */
+            digest?: string | null;
+            /**
+             * Detail
+             * @default
+             */
+            detail: string;
+        };
         /** DownloadRequest */
         DownloadRequest: {
             /** Job Id */

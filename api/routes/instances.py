@@ -1501,7 +1501,15 @@ def api_list_instances(request: Request, status: str | None = None):
 
 @router.get("/instance/{job_id}", tags=["Instances"])
 def api_get_instance(job_id: str, request: Request):
-    """Get a specific instance by ID, enriched with connection info."""
+    """Get a specific instance by ID, enriched with connection info.
+
+    ``stop_keeps_disk`` says whether a stop stores the instance's disk (the
+    platform runs a disk registry). A stopped instance carries
+    ``stored_disk``: null when it holds none, ``{"state": "storing"}`` while
+    its disk is being stored (a start waits), or the stored disk's size, what
+    it is billed per GB-month and per month now, and until when the stop's
+    rate holds.
+    """
     user = _require_auth(request)
     _check_job_access(user, job_id)
     j = get_job(job_id)
@@ -1510,6 +1518,14 @@ def api_get_instance(job_id: str, request: Request):
     hosts = list_hosts()
     host_map = {h["host_id"]: h for h in hosts}
     _enrich_instance(j, host_map, reveal_ssh_password=True)
+    from control_plane.disk_store import disk_view, stop_keeps_disk
+
+    j["stop_keeps_disk"] = stop_keeps_disk()
+    if j.get("status") == "stopped":
+        from db import _get_pg_pool
+
+        with _get_pg_pool().connection() as conn:
+            j["stored_disk"] = disk_view(conn, job_id)
     return {"instance": j}
 
 
@@ -2116,8 +2132,13 @@ def api_stop_instance(job_id: str, request: Request):
     """Gracefully stop a running instance.
 
     Requests a fenced worker stop. The response reports stopping until
-    worker settlement. Persistent volume billing continues while allocated;
-    start creates a fresh attempt from the admitted workload.
+    worker settlement. The GPU is given back. When the platform stores disks
+    (``stop_keeps_disk`` on the instance), the container's disk is stored
+    off the host and billed from the balance per GB-month, at the rate of
+    the day it stopped for 7 days, then at that day's rate; Start creates a
+    new run from it on any matching host. Persistent volume billing
+    continues while allocated. At zero balance the disk and volumes are kept
+    7 days, then deleted unless the balance is topped up.
     """
     user, job = _authorize_instance_mutation(request, job_id, "stop")
     _check_not_locked(job)
@@ -2214,9 +2235,16 @@ def api_instance_start_quote(job_id: str, request: Request):
 def api_start_instance(job_id: str, request: Request, body: StartRateAcceptance | None = None):
     """Start a stopped instance.
 
-    Queues a fresh attempt from the admitted workload. Persistent volumes
-    are preserved; ephemeral container files are not restored. Requires
-    available wallet funds. Compute billing starts when the worker runs.
+    Queues a new run on any matching host. When the platform stores disks
+    (``stop_keeps_disk`` on the instance), the run starts from the disk stored
+    when the instance stopped, so files written in the container are kept;
+    an instance with no stored disk starts from the admitted workload. While
+    the stopped disk is still being stored the start is refused with 409
+    ``disk_being_stored``, and while no disk registry is configured to restore
+    a stored disk from, with 409 ``disk_registry_unavailable``. A start that
+    cannot begin on its host leaves the instance stopped with its disk. Persistent volumes are preserved.
+    Requires available wallet funds. Compute billing starts when the worker
+    runs.
 
     Within 7 days of its last run's end the instance keeps that run's rate.
     After that it starts at today's rate (``GET .../start-quote``), and the
@@ -2273,6 +2301,8 @@ def api_start_instance(job_id: str, request: Request, body: StartRateAcceptance 
                     "spend_cap_reached",
                     "no_quote_to_bill",
                     "rate_unavailable",
+                    "disk_being_stored",
+                    "disk_registry_unavailable",
                 )
                 else 400 if detail in ("not_stopped", "not_fenced_history") else 500
             )
@@ -2294,10 +2324,13 @@ def api_start_instance(job_id: str, request: Request, body: StartRateAcceptance 
 def api_restart_instance(job_id: str, request: Request, body: StartRateAcceptance | None = None):
     """Settle the current attempt and queue a fresh container.
 
-    Persistent volumes are preserved. Ephemeral files are recreated from
-    the admitted workload. Requires available wallet funds. A running
-    instance restarts at its own rate; a stopped one follows the 7-day rate
-    lock as ``POST .../start`` does.
+    Persistent volumes are preserved. A running instance restarts in a fresh
+    container from the admitted workload: files written in the container are
+    not kept, and a disk it held from an earlier stop is let go. A stopped
+    instance starts as ``POST .../start`` does, from the disk stored when it
+    stopped. Requires available wallet funds. A running instance restarts at
+    its own rate; a stopped one follows the 7-day rate lock as
+    ``POST .../start`` does.
     """
     user, job = _authorize_instance_mutation(request, job_id, "restart")
     _check_not_locked(job)
@@ -2349,6 +2382,8 @@ def api_restart_instance(job_id: str, request: Request, body: StartRateAcceptanc
                     "spend_cap_reached",
                     "no_quote_to_bill",
                     "rate_unavailable",
+                    "disk_being_stored",
+                    "disk_registry_unavailable",
                 )
                 else 400 if detail in ("not_restartable", "not_stopped") else 500
             )

@@ -254,6 +254,13 @@ def api_v2_lease_claim(req: LeaseAuthorityRequest, request: Request, response: R
             ):
                 raise LeaseClaimRejected("callback_credential_missing")
             environment = claimed_environment(c, grant)
+            if token is None:
+                # The disk a stopped run stored, to start this run from.
+                from control_plane.disk_store import restore_grant
+
+                restore = restore_grant(c, job_id=req.job_id, host_id=req.host_id)
+                if restore is not None:
+                    environment = {**environment, "restore_disk": restore}
             return grant, token, environment
 
         grant, callback_token, environment = run_transaction(
@@ -444,8 +451,9 @@ def api_v2_attempt_status(req: AttemptStatusRequest, request: Request):
             "job.status_update",
             {"job.id": req.job_id, "attempt.id": req.attempt_id, "job.status": req.status},
         ):
-            result = run_transaction(
-                lambda c: report_attempt_status(
+
+            def report(c):
+                reported = report_attempt_status(
                     c,
                     job_id=req.job_id,
                     attempt_id=req.attempt_id,
@@ -459,9 +467,22 @@ def api_v2_attempt_status(req: AttemptStatusRequest, request: Request):
                         if req.runtime_metadata
                         else None
                     ),
-                ),
-                what="v2_attempt_status",
-            )
+                )
+                if req.status == "stopped" and reported.changed:
+                    # In the same transaction, so no start sees the instance
+                    # stopped without seeing what became of its disk.
+                    from control_plane.disk_store import after_stopped_report
+
+                    after_stopped_report(
+                        c,
+                        job_id=req.job_id,
+                        attempt_id=req.attempt_id,
+                        host_id=req.host_id,
+                        storing=(req.detail or {}).get("disk") == "storing",
+                    )
+                return reported
+
+            result = run_transaction(report, what="v2_attempt_status")
     except LeaseError as exc:  # FencingViolation
         raise _lease_conflict(exc)
     except AttemptStatusRejected as exc:
@@ -650,3 +671,120 @@ def api_v2_token_rotate(request: Request):
         "token_prefix": issued.prefix,
         "expires_at": issued.expires_at.isoformat(),
     }
+
+
+# ── A stopped run's disk (control_plane/disk_store.py) ───────────────
+
+
+class DiskStoreRequest(BaseModel):
+    """The host's stopped run of an instance, and what happened to its disk."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    job_id: str = Field(min_length=1, max_length=128)
+    attempt_id: str = Field(min_length=1, max_length=64)
+    host_id: str = Field(min_length=1, max_length=128)
+    fencing_token: int = Field(ge=1)
+    digest: str | None = Field(default=None, pattern=r"^sha256:[0-9a-f]{64}$")
+    detail: str = Field(default="", max_length=500)
+
+
+def _disk_refused(exc) -> HTTPException:
+    status = 503 if exc.code == "disk_registry_off" else 409
+    return HTTPException(
+        status_code=status, detail={"error": {"code": exc.code, "message": str(exc)}}
+    )
+
+
+@router.post("/agent/v2/disks/grant", tags=["AgentV2"])
+def api_v2_disk_grant(req: DiskStoreRequest, request: Request, response: Response):
+    """A token to push the disk of this host's stopped run to the disk registry."""
+    from control_plane.disk_store import DiskStoreRefused, push_grant
+
+    _require_agent_auth(request, host_id=req.host_id)
+    try:
+        grant = run_transaction(
+            lambda c: push_grant(
+                c,
+                job_id=req.job_id,
+                attempt_id=req.attempt_id,
+                fencing_token=req.fencing_token,
+                host_id=req.host_id,
+            ),
+            what="v2_disk_grant",
+        )
+    except DiskStoreRefused as exc:
+        raise _disk_refused(exc)
+    response.headers["Cache-Control"] = "no-store"
+    return {"ok": True, **grant}
+
+
+@router.post("/agent/v2/disks/stored", tags=["AgentV2"])
+def api_v2_disk_stored(req: DiskStoreRequest, request: Request):
+    """The host pushed its stopped run's disk; the registry's manifest says what is held."""
+    from control_plane.disk_store import (
+        DiskStoreRefused,
+        discard_unrecorded,
+        read_manifest,
+        record_push,
+        registry,
+        repository,
+    )
+
+    _require_agent_auth(request, host_id=req.host_id)
+    reg = registry()
+    if reg is None or not req.digest:
+        raise _disk_refused(
+            DiskStoreRefused(
+                "disk_registry_off" if reg is None else "digest_invalid",
+                "no disk registry is configured" if reg is None else "a digest is required",
+            )
+        )
+    try:
+        size = read_manifest(reg, repository(req.job_id), req.digest)
+    except DiskStoreRefused as exc:
+        raise _disk_refused(exc)
+    digest = req.digest
+    try:
+        disk = run_transaction(
+            lambda c: record_push(
+                c,
+                job_id=req.job_id,
+                attempt_id=req.attempt_id,
+                fencing_token=req.fencing_token,
+                host_id=req.host_id,
+                digest=digest,
+                size_bytes=size,
+            ),
+            what="v2_disk_stored",
+        )
+    except DiskStoreRefused as exc:
+        if exc.code in ("run_not_stopped", "run_not_latest", "disk_refused"):
+            # The run was this host's, and nothing holds what it pushed: remove
+            # it, so no image outlives its record.
+            discard_unrecorded(reg, req.job_id, digest)
+        raise _disk_refused(exc)
+    return {"ok": True, "disk_id": disk.disk_id, "size_bytes": disk.size_bytes}
+
+
+@router.post("/agent/v2/disks/failed", tags=["AgentV2"])
+def api_v2_disk_failed(req: DiskStoreRequest, request: Request):
+    """The host could not store its stopped run's disk and keeps the container."""
+    from control_plane.disk_store import DiskStoreRefused, record_failure
+
+    _require_agent_auth(request, host_id=req.host_id)
+    try:
+        run_transaction(
+            lambda c: record_failure(
+                c,
+                job_id=req.job_id,
+                attempt_id=req.attempt_id,
+                fencing_token=req.fencing_token,
+                host_id=req.host_id,
+                detail=req.detail,
+            ),
+            what="v2_disk_failed",
+        )
+    except DiskStoreRefused as exc:
+        raise _disk_refused(exc)
+    return {"ok": True}

@@ -182,6 +182,9 @@ CONTROL_TABLES = frozenset(
         # A stopped instance's disk, stored off the host as an image (217). The
         # API records it when the host reports the push; billing reads it.
         "instance_disks",
+        # A stopped run's disk on its way to the registry (219): the host's
+        # stopped report opens it, its stored or failed report closes it.
+        "disk_stores",
         "volume_object_checkpoints",
         "volume_checkpoint_reads",
         # Artifact→volume promotion (P3). Claimed here rather than with the

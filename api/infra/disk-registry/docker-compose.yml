@@ -1,0 +1,46 @@
+# The disk registry and the Garage S3 store behind it (README.md).
+#
+#   cp .env.example .env   # then fill it in; it holds secrets, keep it 0600
+#   docker compose up -d
+#
+# Neither service is published beyond loopback. TLS and the public name are
+# the reverse proxy's (nginx-disk-registry.conf.template). To keep the disks in
+# another S3 store instead, set DISK_REGISTRY_S3_ENDPOINT and _REGION and start
+# only the registry: docker compose up -d registry
+name: xcelsior-disk-registry
+
+services:
+  garage:
+    image: dxflrs/garage:v2.6.0
+    restart: unless-stopped
+    environment:
+      GARAGE_RPC_SECRET: ${GARAGE_RPC_SECRET:?set GARAGE_RPC_SECRET in .env}
+      GARAGE_ADMIN_TOKEN: ${GARAGE_ADMIN_TOKEN:?set GARAGE_ADMIN_TOKEN in .env}
+      GARAGE_METRICS_TOKEN: ${GARAGE_METRICS_TOKEN:?set GARAGE_METRICS_TOKEN in .env}
+    volumes:
+      - ./garage.toml:/etc/garage.toml:ro
+      - ${GARAGE_META_DIR:?set GARAGE_META_DIR in .env}:/var/lib/garage/meta
+      - ${GARAGE_DATA_DIR:?set GARAGE_DATA_DIR in .env}:/var/lib/garage/data
+    ports:
+      # S3 on loopback, for the off-site copy and for checks; the admin API
+      # (3903) stays inside the compose network.
+      - "${GARAGE_S3_BIND:-127.0.0.1:3900}:3900"
+
+  registry:
+    image: registry:3.0.0
+    restart: unless-stopped
+    environment:
+      REGISTRY_STORAGE_S3_REGIONENDPOINT: ${DISK_REGISTRY_S3_ENDPOINT:-http://garage:3900}
+      REGISTRY_STORAGE_S3_REGION: ${DISK_REGISTRY_S3_REGION:-garage}
+      REGISTRY_STORAGE_S3_BUCKET: ${DISK_REGISTRY_S3_BUCKET:-xcelsior-disks}
+      REGISTRY_STORAGE_S3_ACCESSKEY: ${DISK_REGISTRY_S3_ACCESS_KEY:?set DISK_REGISTRY_S3_ACCESS_KEY in .env}
+      REGISTRY_STORAGE_S3_SECRETKEY: ${DISK_REGISTRY_S3_SECRET_KEY:?set DISK_REGISTRY_S3_SECRET_KEY in .env}
+      REGISTRY_AUTH_TOKEN_REALM: ${DISK_REGISTRY_TOKEN_REALM:-https://api.invalid/disk-registry-tokens-are-granted-by-the-api}
+      # garbage-collect.sh sets this to true while it frees space: restores
+      # keep working, a push waits and the agent retries it.
+      REGISTRY_STORAGE_MAINTENANCE_READONLY: '{"enabled": ${DISK_REGISTRY_READONLY:-false}}'
+    volumes:
+      - ./config.yml:/etc/distribution/config.yml:ro
+      - ${DISK_REGISTRY_TOKEN_CERT:?set DISK_REGISTRY_TOKEN_CERT in .env}:/etc/distribution/token.crt:ro
+    ports:
+      - "${DISK_REGISTRY_BIND:-127.0.0.1:5000}:5000"

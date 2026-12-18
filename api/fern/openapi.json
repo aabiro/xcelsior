@@ -3113,7 +3113,7 @@
           "Instances"
         ],
         "summary": "Get Instance",
-        "description": "Get a specific instance by ID, enriched with connection info.",
+        "description": "Get a specific instance by ID, enriched with connection info.\n\n``stop_keeps_disk`` says whether a stop stores the instance's disk (the\nplatform runs a disk registry). A stopped instance carries\n``stored_disk``: null when it holds none, ``{\"state\": \"storing\"}`` while\nits disk is being stored (a start waits), or the stored disk's size, what\nit is billed per GB-month and per month now, and until when the stop's\nrate holds.",
         "operationId": "api_get_instance_instance__job_id__get",
         "parameters": [
           {

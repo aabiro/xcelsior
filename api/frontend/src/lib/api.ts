@@ -4506,6 +4506,21 @@ export interface Host {
   gpu_count?: number;
 }
 
+/** A stopped instance's disk, as `GET /instance/{id}` shows it (`control_plane/disk_store.py`). */
+export type StoredDisk =
+  | { state: "storing" }
+  | {
+      state: "stored";
+      size_bytes: number;
+      /** What it is billed now: the stop's rate until `lock_until`, then the day's. */
+      rate_micros_per_gb_month: number | null;
+      monthly_micros: number | null;
+      locked: boolean;
+      lock_until: string;
+      /** The last stop's disk could not be stored; it starts from the one before. */
+      last_store_failed: boolean;
+    };
+
 export interface Instance {
   job_id: string;
   id?: string;
@@ -4597,6 +4612,10 @@ export interface Instance {
   };
   /** Set when the machine running this rental failed mid-run (billing/host_failures.py). */
   host_failure?: HostFailure | null;
+  /** Whether a stop stores the container's disk (the platform runs a disk registry). */
+  stop_keeps_disk?: boolean;
+  /** A stopped instance's disk: being stored, stored (with what it costs now), or none. */
+  stored_disk?: StoredDisk | null;
   volume_ids?: string[];
   // Queue diagnostics
   queue_reason?: string;
@@ -4653,6 +4672,8 @@ export interface Wallet {
   low_balance?: boolean;
   low_balance_threshold_cad?: number;
   hard_stop?: boolean;
+  /** At zero balance: when the hold began and when stopped disks and volumes are deleted (Unix seconds). */
+  disk_hold?: { zero_since: number; deletes_at: number } | null;
 }
 
 /**

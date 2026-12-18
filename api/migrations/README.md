@@ -98,7 +98,14 @@ since spent on other content. The companion anticipated this and instructs
 the implementer to inspect the real head and renumber (§14, §22.10). This
 table is that renumbering, recorded once so no future work guesses.
 
-**Repository head: `218_at_zero_balance_disks_are_held_seven_days_then_deleted.py`.**
+**Repository head: `219_a_stopped_disk_is_pushed_to_the_disk_registry.py`.**
+
+219 adds `disk_stores`: one row per stopped run whose host said, in its
+`stopped` report's transaction, that it is pushing the disk to the disk
+registry. A start of the instance waits while it is in progress (up to 6
+hours), so a run is never placed without the disk; `outcome` says whether the
+disk was stored or the host kept the stopped container. The runtime floor
+moves to 219. Downgrade drops the table.
 
 218 adds the zero-balance disk hold (G6 of the definitive billing rules):
 `wallets.zero_since`, when the balance reached zero, kept by a trigger (set

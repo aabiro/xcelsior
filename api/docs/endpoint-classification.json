@@ -1487,6 +1487,18 @@
     "class": "redundant",
     "notes": "Alias of POST /agent/degraded — the same function object mounted under the fenced /agent/v2 prefix, which will supersede the v1 path once the worker has migrated. Counted once, on the v1 row (classed 'internal'): the tool surface asks whether a *capability* is exposed, and inheriting the label here would double-count it — for the three v1 rows classed 'gap' that would invent three missing tools that do not exist."
   },
+  "POST /agent/v2/disks/failed": {
+    "class": "internal",
+    "notes": "worker-agent v2 callbacks: a stopped disk's registry grant, its pushed digest, or the push that failed; not a user surface"
+  },
+  "POST /agent/v2/disks/grant": {
+    "class": "internal",
+    "notes": "worker-agent v2 callbacks: a stopped disk's registry grant, its pushed digest, or the push that failed; not a user surface"
+  },
+  "POST /agent/v2/disks/stored": {
+    "class": "internal",
+    "notes": "worker-agent v2 callbacks: a stopped disk's registry grant, its pushed digest, or the push that failed; not a user surface"
+  },
   "POST /agent/v2/image-sweeps/{sweep_id}/members/{member_index}/fingerprint": {
     "class": "redundant",
     "notes": "Alias of POST /api/v1/image-sweeps/{sweep_id}/members/{member_index}/fingerprint — the same function object mounted under the fenced /agent/v2 prefix, which will supersede the v1 path once the worker has migrated. Counted once, on the v1 row (classed 'internal'): the tool surface asks whether a *capability* is exposed, and inheriting the label here would double-count it — for the three v1 rows classed 'gap' that would invent three missing tools that do not exist."

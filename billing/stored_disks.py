@@ -12,7 +12,9 @@ storage for stopped instances, draws from that balance") and the owner's Phase
   GPU rate), and from then on at the live book's rate.
 - One disk is held per instance. A disk is billed from when it was stored until
   the next run of its instance starts, or until it stops being held (replaced
-  by a later stop's disk, or the instance is terminated).
+  by a later stop's disk, or the instance is terminated). A run that stops
+  without a newer disk carries the held one forward as its own
+  (:func:`carry_forward`), so a held disk is never left unbilled.
 - Nothing is charged while the balance is at zero (``zero_balance_hold``): a
   slice of a wallet whose zero-balance clock runs, or with nothing in it, is
   recorded as waived and never charged later. A slice of a wallet suspended
@@ -249,6 +251,70 @@ def held_disk(conn, job_id: str) -> StoredDisk | None:
                       size_bytes, stopped_at, locked_rate_micros, lock_until
                  FROM instance_disks WHERE job_id = %s AND deleted_at IS NULL""",
             (job_id,),
+        ).fetchone()
+    return None if row is None else StoredDisk(**row)
+
+
+def _run_started(conn, job_id: str, attempt_number: int) -> bool:
+    row = conn.execute(
+        "SELECT started_at FROM job_attempts WHERE job_id = %s AND attempt_number = %s",
+        (job_id, attempt_number),
+    ).fetchone()
+    return row is not None and _one(row, "started_at") is not None
+
+
+def carry_forward(conn, *, job_id: str, attempt_number: int) -> StoredDisk | None:
+    """Run ``attempt_number`` stopped without storing a newer disk: the held disk is its disk now.
+
+    In the caller's transaction. A run that started went on from the held disk
+    (placement sends a run of an instance holding a disk only to a host that
+    restores it), so when its own disk could not be stored (the push failed,
+    the container was gone, the store never finished), the held disk is still
+    the newest copy of the instance there is. It becomes that stop's disk:
+    held, locked from that stop at today's storage rate, and billed from now,
+    so the next run starts from it and no held disk goes unbilled. A run that
+    never started leaves the held disk as it was.
+    """
+    held = held_disk(conn, job_id)
+    if held is None or held.after_attempt_number >= attempt_number:
+        return held
+    if not _run_started(conn, job_id, attempt_number):
+        return held
+    return record_stored_disk(
+        conn,
+        job_id=job_id,
+        attempt_number=attempt_number,
+        image_ref=held.image_ref,
+        digest=held.digest,
+        size_bytes=held.size_bytes,
+    )
+
+
+def keeps_instance_stopped(conn, *, job_id: str, attempt_id: str) -> bool:
+    """A failed run of ``job_id`` that never started, while the instance holds a disk.
+
+    Such a run (refused on its host, or its disk could not be restored there)
+    does not end the instance: it goes back to stopped with its disk, which
+    ending it would delete (``jobs_end_their_stored_disk``).
+    """
+    row = conn.execute(
+        """SELECT 1 FROM job_attempts a
+            WHERE a.job_id = %s AND a.attempt_id = %s AND a.started_at IS NULL
+              AND EXISTS (SELECT 1 FROM instance_disks d
+                           WHERE d.job_id = a.job_id AND d.deleted_at IS NULL)""",
+        (job_id, attempt_id),
+    ).fetchone()
+    return row is not None
+
+
+def stored_disk(conn, disk_id: str) -> StoredDisk | None:
+    """One stored disk, held or not."""
+    with conn.cursor(row_factory=dict_row) as cur:
+        row = cur.execute(
+            """SELECT disk_id, job_id, owner_id, after_attempt_number, image_ref, digest,
+                      size_bytes, stopped_at, locked_rate_micros, lock_until
+                 FROM instance_disks WHERE disk_id = %s""",
+            (disk_id,),
         ).fetchone()
     return None if row is None else StoredDisk(**row)
 

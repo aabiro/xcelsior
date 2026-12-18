@@ -1,0 +1,53 @@
+# The disk registry (distribution 3): stopped instances' disks, stored in S3.
+#
+# Every request carries a token the Xcelsior API signed for one instance's
+# repository (control_plane/disk_store.py); the registry checks it against
+# token.crt and allows nothing else. The compose file sets the S3 endpoint,
+# keys and bucket, and the token realm, from .env.
+version: 0.1
+log:
+  level: info
+  formatter: json
+  fields:
+    service: xcelsior-disk-registry
+storage:
+  s3:
+    region: garage
+    regionendpoint: http://garage:3900
+    forcepathstyle: true
+    bucket: xcelsior-disks
+    rootdirectory: /registry
+    # 100 MB parts: a disk layer is often many GB.
+    chunksize: 104857600
+  # The API deletes a disk's manifest once nothing holds it (purge_released);
+  # garbage-collect.sh then frees its blobs.
+  delete:
+    enabled: true
+  # Hosts reach the registry, never the S3 store behind it.
+  redirect:
+    disable: true
+  cache:
+    blobdescriptor: inmemory
+  maintenance:
+    uploadpurging:
+      enabled: true
+      # Longer than the slowest push the agent waits for (5 hours).
+      age: 168h
+      interval: 24h
+      dryrun: false
+http:
+  addr: :5000
+  headers:
+    X-Content-Type-Options: [nosniff]
+auth:
+  token:
+    # Hosts never call the realm: each push and pull already carries its token.
+    realm: https://api.invalid/disk-registry-tokens-are-granted-by-the-api
+    service: xcelsior-disks
+    issuer: xcelsior-api
+    rootcertbundle: /etc/distribution/token.crt
+health:
+  storagedriver:
+    enabled: true
+    interval: 30s
+    threshold: 3

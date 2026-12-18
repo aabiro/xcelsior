@@ -172,7 +172,8 @@ from psycopg import Connection
 # which the billing cycle, every stop and every terminate read.
 # 218 adds `wallets.zero_since` and `zero_balance_hold_steps`, which storage
 # billing and the zero-balance hold sweep read.
-REQUIRED_MIN_REVISION = "218"
+# 219 adds `disk_stores`, which every stopped report and every start read.
+REQUIRED_MIN_REVISION = "219"
 REQUIRED_MAX_REVISION: str | None = None
 
 

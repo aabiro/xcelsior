@@ -396,6 +396,24 @@ def egress_isolation(job: dict, host: dict, ctx: FilterContext) -> FilterReason 
     )
 
 
+def disk_restore(job: dict, host: dict, ctx: FilterContext) -> FilterReason | None:
+    """A run of an instance holding a stored disk goes only to a host that restores it.
+
+    ``holds_stored_disk`` is read under the job lock by ``reserve_and_bind``,
+    which checks this there; an agent before 2.6.3 would start the run from
+    the image and leave the disk unused (``control_plane/disk_store.py``).
+    """
+    if job.get("holds_stored_disk") is not True:
+        return None
+    caps = host.get("capabilities")
+    if isinstance(caps, dict) and caps.get("disk_restore") is True:
+        return None
+    return FilterReason(
+        "disk_restore_unavailable",
+        "host cannot restore this instance's stored disk",
+    )
+
+
 def price(job: dict, host: dict, ctx: FilterContext) -> FilterReason | None:
     raw_maximum = job.get("max_price_per_hour")
     max_price = 0.0 if raw_maximum is None else _f(raw_maximum, -1.0)

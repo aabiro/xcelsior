@@ -102,6 +102,28 @@ def _bill(now: float) -> int:
 
 
 @pytest.fixture
+def disk_registry(tmp_path, monkeypatch):
+    """A configured disk registry: an instance holding a disk starts only with one.
+
+    With none, the start is refused (``disk_store.start_refusal``) rather than
+    starting from the image while the disk stays held and billed.
+    """
+    import importlib.util
+    from pathlib import Path
+
+    script = (
+        Path(__file__).resolve().parent.parent / "api" / "scripts" / "disk_registry_token_keys.py"
+    )
+    spec = importlib.util.spec_from_file_location("disk_registry_token_keys", script)
+    keys = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(keys)
+    key_path, cert_path = keys.make(tmp_path / "keys")
+    monkeypatch.setenv("XCELSIOR_DISK_REGISTRY", "disks.xcelsior.test")
+    monkeypatch.setenv("XCELSIOR_DISK_REGISTRY_TOKEN_KEY_FILE", str(key_path))
+    monkeypatch.setenv("XCELSIOR_DISK_REGISTRY_TOKEN_CERT_FILE", str(cert_path))
+
+
+@pytest.fixture
 def disk_cycles():
     """Disk ids whose billing cycles the test leaves behind (their jobs cascade)."""
     ids: list[str] = []
@@ -284,7 +306,7 @@ def test_a_wallet_suspended_for_its_balance_is_at_zero_and_one_held_by_an_operat
 
 
 def test_a_disk_is_billed_until_the_next_run_starts_and_a_later_stop_replaces_it(
-    paid_fleet, disk_cycles  # noqa: F811
+    paid_fleet, disk_cycles, disk_registry  # noqa: F811
 ):
     job_id, first = _first_run(paid_fleet)
     _stop(first)

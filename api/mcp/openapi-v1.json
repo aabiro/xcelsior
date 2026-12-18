@@ -4677,6 +4677,61 @@
         ],
         "title": "DeviceVerifyRequest"
       },
+      "DiskStoreRequest": {
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Job Id"
+          },
+          "attempt_id": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Attempt Id"
+          },
+          "host_id": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Host Id"
+          },
+          "fencing_token": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Fencing Token"
+          },
+          "digest": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Digest"
+          },
+          "detail": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Detail",
+            "default": ""
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "job_id",
+          "attempt_id",
+          "host_id",
+          "fencing_token"
+        ],
+        "title": "DiskStoreRequest",
+        "description": "The host's stopped run of an instance, and what happened to its disk."
+      },
       "DownloadRequest": {
         "properties": {
           "job_id": {
