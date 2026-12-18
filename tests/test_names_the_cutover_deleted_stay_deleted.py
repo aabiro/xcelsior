@@ -235,6 +235,7 @@ DELETED: dict[str, tuple[str, ...]] = {
         "JOIN gpu_pricing",
         "stripe_amount_micros",
         "--import-compute-catalog",
+        "import_compute_catalog",
         "CATALOG_MIN_REVISION",
         "BOOTSTRAP_SKIP_CATALOG",
         "XCELSIOR_TEST_SKIP_STRIPE_CATALOG",

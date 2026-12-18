@@ -474,7 +474,7 @@ def _install_signal_handlers():
 
 # Explicit 1:1 map from raw ``nvidia-smi --query-gpu=name`` output to the
 # canonical short title used everywhere else in the platform (the GPU models
-# of the Stripe compute catalog, billing/stripe_catalog.json). This map
+# of the public hardware list, hosts/gpu_catalog.json). This map
 # is the ONLY place raw vendor names are translated — no fuzzy matching,
 # no regex normalizer. Unknown names cause the host to quarantine.
 _NVIDIA_SMI_NAME_MAP: dict[str, str] = {
@@ -558,8 +558,8 @@ def _canonicalize_gpu_model(raw_name: str) -> str:
     Returns the canonical short title (e.g. ``RTX 4090``) if known, or
     the raw name as a last-resort fallback so the scheduler can still
     see the host. Unknown names should be added to
-    ``_NVIDIA_SMI_NAME_MAP`` and the GPU given its published rate in the compute
-    catalog (``api/scripts/import_compute_catalog.py``).
+    ``_NVIDIA_SMI_NAME_MAP`` and the hardware list (``hosts/gpu_catalog.json``),
+    and the GPU type priced in the daily price book.
     """
     name = (raw_name or "").strip()
     if not name:
