@@ -46,6 +46,11 @@ KNOWN_SAFE = {
     # control_plane/attempt_billing.py over the literal alias "a" (it refuses a
     # non-identifier); every value is a %s parameter.
     "billing/host_failures.py",
+    # f"... {job}.spec ..." - funding_floor_sql's jobs alias: the function
+    # itself refuses anything outside {"j", "paid"} before building the
+    # string, so the interpolated identifier can only ever be one of two
+    # literals written in the same function; every value is a %s parameter.
+    "control_plane/launch/spend_cap.py",
     # Dev-only migration script — reads table names from a hardcoded TABLES list.
     "api/scripts/migrate_sqlite_to_pg.py",
     # Applied migration — every identifier comes from the immutable WALLET_MONEY tuple.
