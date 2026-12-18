@@ -126,6 +126,16 @@ def run_compose_smoke(root: Path, scratch: Path, dsn: str) -> None:
     # A fresh process environment also prevents COMPOSE_FILE/DOCKER_HOST and
     # interpolation from redirecting this smoke test to a deployment stack.
     child_env = {k: os.environ[k] for k in ("PATH", "HOME", "LANG") if k in os.environ}
+    # A Docker client config with no login: the build pulls only public images,
+    # and the operator's credential store is never read (a desktop one needs a
+    # session bus this environment does not carry, and fails the build). A
+    # config with no credential settings at all makes the CLI pick the
+    # platform's store itself; naming an empty helper for one registry stops
+    # that, and every registry then reads this file, which holds nothing.
+    docker_config = scratch / "docker-config"
+    docker_config.mkdir(mode=0o700)
+    (docker_config / "config.json").write_text(json.dumps({"credHelpers": {"docker.io": ""}}))
+    child_env["DOCKER_CONFIG"] = str(docker_config)
     base = ["docker", "compose", "--project-name", project, "-f", str(compose_file)]
 
     def command(*args, check=True, timeout=60):
