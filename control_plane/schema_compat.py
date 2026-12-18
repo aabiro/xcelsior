@@ -170,7 +170,9 @@ from psycopg import Connection
 # start and every placement of a later run read (the 7-day rate lock).
 # 217 adds `pricing_configs.disk_storage_rate_micros` and `instance_disks`,
 # which the billing cycle, every stop and every terminate read.
-REQUIRED_MIN_REVISION = "217"
+# 218 adds `wallets.zero_since` and `zero_balance_hold_steps`, which storage
+# billing and the zero-balance hold sweep read.
+REQUIRED_MIN_REVISION = "218"
 REQUIRED_MAX_REVISION: str | None = None
 
 

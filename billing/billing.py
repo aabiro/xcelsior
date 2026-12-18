@@ -1271,6 +1271,10 @@ class BillingEngine:
             row["low_balance_threshold_cad"] = warn_at
             row["low_balance"] = row["available_cad"] <= warn_at
             row["hard_stop"] = row["available_cad"] <= 0 or (row.get("status") == "suspended")
+            # At zero, when the hold on its disks started and when they are deleted.
+            from zero_balance_hold import hold_view
+
+            row["disk_hold"] = hold_view(row)
             return row
 
     def _active_holds_total(
@@ -4020,16 +4024,23 @@ class BillingEngine:
         # ── Bill active volumes (real-time storage charges) ──────────
         volume_billed = 0
         try:
-            # Fetch suspended wallets to skip their volumes
+            # An owner at zero (zero_balance_hold.AT_ZERO_SQL) is charged nothing
+            # for its volumes, then or later: the slice is recorded as waived.
+            # An owner suspended for another reason waits and is charged later.
+            from zero_balance_hold import AT_ZERO_SQL
+
             suspended_owners: set[str] = set()
+            zero_owners: set[str] = set()
             _skip_volume_billing = False
             try:
                 with pool.connection() as conn:
                     conn.row_factory = dict_row
                     rows = conn.execute(
-                        "SELECT DISTINCT customer_id FROM wallets WHERE status = 'suspended'"
+                        f"""SELECT w.customer_id, {AT_ZERO_SQL} AS at_zero FROM wallets w
+                             WHERE w.status = 'suspended' OR {AT_ZERO_SQL}"""
                     ).fetchall()
-                    suspended_owners = {r["customer_id"] for r in rows}
+                    zero_owners = {r["customer_id"] for r in rows if r["at_zero"]}
+                    suspended_owners = {r["customer_id"] for r in rows if not r["at_zero"]}
             except Exception as e:
                 # Fail-closed: if we can't check suspended wallets, skip all volume
                 # billing this cycle rather than accidentally charging suspended users.
@@ -4055,7 +4066,7 @@ class BillingEngine:
                     if size_gb <= 0:
                         continue
                     if vol_owner in suspended_owners:
-                        log.debug("Skipping volume billing for %s: wallet suspended", vid)
+                        log.debug("Volume billing for %s waits: wallet suspended", vid)
                         continue
 
                     # Financial advisory lock serializes the paid cursor without
@@ -4077,7 +4088,9 @@ class BillingEngine:
 
                         last_vc = conn.execute(
                             """SELECT period_end FROM billing_cycles
-                               WHERE job_id=%s AND resource_type='volume' AND status='charged' ORDER BY period_end DESC LIMIT 1""",
+                               WHERE job_id=%s AND resource_type='volume'
+                                 AND status IN ('charged', 'waived')
+                               ORDER BY period_end DESC LIMIT 1""",
                             (vid,),
                         ).fetchone()
 
@@ -4109,17 +4122,20 @@ class BillingEngine:
                         if vamount_micros <= 0:
                             continue
 
-                        # Charge the wallet
-                        vcharge = self.charge(
-                            vol_owner,
-                            vamount,
-                            job_id=vid,
-                            description=f"Volume storage: {vol.get('name', vid)} ({size_gb} GB, {vduration_sec/60:.1f}min)",
-                            conn=conn,
-                        )
+                        if vol_owner in zero_owners:
+                            vcharge = {"charged": False, "reason": "at_zero"}
+                            vstatus, vamount_micros = "waived", 0
+                        else:
+                            vcharge = self.charge(
+                                vol_owner,
+                                vamount,
+                                job_id=vid,
+                                description=f"Volume storage: {vol.get('name', vid)} ({size_gb} GB, {vduration_sec/60:.1f}min)",
+                                conn=conn,
+                            )
+                            vstatus = "charged" if vcharge.get("charged") else "failed"
 
                         vcycle_id = f"VC-{int(now)}-{os.urandom(8).hex()}"
-                        vstatus = "charged" if vcharge.get("charged") else "failed"
                         if vcharge.get("charged"):
                             from stripe_meters import enqueue_metered_usage
 

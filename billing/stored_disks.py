@@ -13,9 +13,10 @@ storage for stopped instances, draws from that balance") and the owner's Phase
 - One disk is held per instance. A disk is billed from when it was stored until
   the next run of its instance starts, or until it stops being held (replaced
   by a later stop's disk, or the instance is terminated).
-- Nothing is charged while the balance is at zero: a slice of a wallet
-  suspended for its balance, or with nothing in it, is recorded as waived and
-  never charged later. A slice of a wallet suspended for another reason waits.
+- Nothing is charged while the balance is at zero (``zero_balance_hold``): a
+  slice of a wallet whose zero-balance clock runs, or with nothing in it, is
+  recorded as waived and never charged later. A slice of a wallet suspended
+  for another reason waits.
 
 A slice is charged once per billing tick, at least a minute of storage, on the
 same one-micro grid as volumes: rate x GB x seconds / (730 x 3600), rounded once.
@@ -317,16 +318,16 @@ def next_slice(
 
 
 def _wallet_state(conn, owner: str) -> str:
-    """``charge``, ``waive`` (at zero) or ``wait`` (suspended for another reason)."""
+    """``charge``, ``waive`` (at zero, ``zero_balance_hold.at_zero``) or ``wait`` (held otherwise)."""
+    from zero_balance_hold import at_zero
+
     row = conn.execute(
-        "SELECT status, suspension_reason, balance_micros FROM wallets WHERE customer_id = %s",
+        "SELECT status, zero_since, balance_micros FROM wallets WHERE customer_id = %s",
         (owner,),
     ).fetchone()
-    if row is None or int(row["balance_micros"] or 0) <= 0:
+    if at_zero(row):
         return "waive"
-    if row["status"] == "suspended":
-        return "waive" if row["suspension_reason"] in (None, "low_balance") else "wait"
-    return "charge"
+    return "wait" if row["status"] == "suspended" else "charge"
 
 
 def _record_cycle(conn, disk: dict, part: Slice, *, rate: int, status: str, amount: int, now, book):

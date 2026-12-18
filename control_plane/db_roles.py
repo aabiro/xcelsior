@@ -272,6 +272,9 @@ BILLING_TABLES = frozenset(
         # The rate a customer accepted to start an instance after its 7-day
         # rate lock (216). Written by control_plane/rate_lock.py.
         "restart_quotes",
+        # Each step of a zero-balance disk hold, done once (218): the emails at
+        # zero and on day 5 and the deletion after day 7.
+        "zero_balance_hold_steps",
         # Wise payout rail (159): where a provider is paid, one row per
         # transfer, and the webhook delivery log. Same writer as payout_splits.
         "provider_wise_recipients",

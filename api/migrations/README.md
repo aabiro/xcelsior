@@ -98,7 +98,16 @@ since spent on other content. The companion anticipated this and instructs
 the implementer to inspect the real head and renumber (§14, §22.10). This
 table is that renumbering, recorded once so no future work guesses.
 
-**Repository head: `217_a_stopped_instances_disk_is_stored_and_billed.py`.**
+**Repository head: `218_at_zero_balance_disks_are_held_seven_days_then_deleted.py`.**
+
+218 adds the zero-balance disk hold (G6 of the definitive billing rules):
+`wallets.zero_since`, when the balance reached zero, kept by a trigger (set
+when the wallet is suspended for its balance, cleared by a top-up or any other
+change of status), and `zero_balance_hold_steps`, each step of one hold done
+once (the email at zero, the email on day 5, the deletion at the end of day 7).
+A wallet already at zero when 218 runs starts its 7 days then, so nothing is
+deleted without both emails. The runtime floor moves to 218. Downgrade drops
+the table, the trigger and the column.
 
 217 adds stopped-disk storage (Phase 5 of the definitive build plan):
 `pricing_configs.disk_storage_rate_micros`, what a stored disk costs per
