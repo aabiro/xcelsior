@@ -82,13 +82,15 @@ def _value(row: Any, key: str, index: int) -> Any:
 
 def last_run(conn, job_id: str) -> dict[str, Any] | None:
     """The latest billed run of ``job_id``: its number, end and rate columns; None if none."""
+    from psycopg import sql
+
     columns = _rate_columns()
     row = conn.execute(
-        f"""SELECT attempt_number, ended_at, {", ".join(columns)}
-              FROM job_attempts
-             WHERE job_id = %s AND customer_rate_micros IS NOT NULL
-             ORDER BY attempt_number DESC
-             LIMIT 1""",
+        sql.SQL("""SELECT attempt_number, ended_at, {columns}
+                 FROM job_attempts
+                WHERE job_id = %s AND customer_rate_micros IS NOT NULL
+                ORDER BY attempt_number DESC
+                LIMIT 1""").format(columns=sql.SQL(", ").join(sql.Identifier(c) for c in columns)),
         (job_id,),
     ).fetchone()
     if row is None:

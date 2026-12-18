@@ -198,15 +198,15 @@ def day5_email(name: str | None, stored: Held, zero_since: float, root: str) -> 
 def _claim(cur, owner: str, zero_since: float, step: str) -> bool:
     """Take ``step`` of this hold; False when another sweep has it or it is not due."""
     row = cur.execute(
-        f"""INSERT INTO zero_balance_hold_steps (customer_id, zero_since, step, status)
+        """INSERT INTO zero_balance_hold_steps (customer_id, zero_since, step, status)
             VALUES (%s, %s, %s, 'working')
             ON CONFLICT (customer_id, zero_since, step) DO UPDATE
                SET status = 'working', attempts = zero_balance_hold_steps.attempts + 1,
                    updated_at = clock_timestamp()
              WHERE zero_balance_hold_steps.status = 'failed'
-               AND zero_balance_hold_steps.attempts < {MAX_ATTEMPTS}
+               AND zero_balance_hold_steps.attempts < %s
             RETURNING step""",
-        (owner, zero_since, step),
+        (owner, zero_since, step, MAX_ATTEMPTS),
     ).fetchone()
     return row is not None
 
