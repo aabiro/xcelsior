@@ -91,6 +91,14 @@ export XCELSIOR_REGISTRY_URL="${XCELSIOR_REGISTRY_URL:-registry.rehearsal.test/x
 # The same package path run-dev.sh and the image use: modules live in these
 # directories, not in an installed package.
 export PYTHONPATH="$ROOT/archive:$ROOT/billing:$ROOT/workers:$ROOT/auth:$ROOT/hosts:$ROOT/privacy:$ROOT/api:$ROOT/core:$ROOT"
+# Every launch is priced from the live price book, so publish the test rate
+# card's book (invented rates) first, as the CI job does. It goes in at a
+# far-future slot of the pytest database, as the suite's own books do.
+uv run --frozen python api/scripts/mcp_e2e_fixture.py publish-test-book >"$LOG_DIR/publish-test-book.log" 2>&1 || {
+  echo "publishing the test price book failed:" >&2
+  cat "$LOG_DIR/publish-test-book.log" >&2
+  exit 1
+}
 uv run --frozen uvicorn api:app --host 127.0.0.1 --port "$API_PORT" >"$LOG_DIR/api.log" 2>&1 &
 API_PID=$!
 for _ in $(seq 1 120); do
