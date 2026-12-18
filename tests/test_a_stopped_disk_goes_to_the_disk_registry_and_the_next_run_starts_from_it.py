@@ -560,6 +560,20 @@ def test_a_store_still_being_pushed_renews_its_wait(paid_fleet, registry):  # no
     assert _store_row(job_id)[1:3] == (False, None), "the store is still unfinished"
 
 
+def test_a_manifest_repeating_one_blob_bills_it_once(paid_fleet, registry):  # noqa: F811
+    job_id, args = _stopped_storing(paid_fleet)
+    repo = disk_store.run_repository(job_id, 1)
+    digest, _size = registry.push(repo, layers=[1000], config=100)
+    body = json.loads(registry.manifests[(repo, digest)])
+    body["layers"] = [body["layers"][0]] * 3
+    raw = json.dumps(body).encode()
+    repeated = "sha256:" + hashlib.sha256(raw).hexdigest()
+    registry.manifests[(repo, repeated)] = raw
+    stored = _disks("stored", args, digest=repeated)
+    assert stored.status_code == 200, stored.text
+    assert stored.json()["size_bytes"] == 1100, "a blob named three times is held once"
+
+
 def test_a_digest_the_registry_does_not_hold_is_never_recorded(paid_fleet, registry):  # noqa: F811
     job_id, args = _stopped_storing(paid_fleet)
     unknown = _disks("stored", args, digest="sha256:" + "0" * 64)

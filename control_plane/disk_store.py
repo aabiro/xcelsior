@@ -80,6 +80,9 @@ MANIFEST_TYPES = (
     "application/vnd.docker.distribution.manifest.v2+json",
 )
 DIGEST = re.compile(r"^sha256:[0-9a-f]{64}$")
+#: The most blobs (config + layers) a disk image may name. Far above any real
+#: image, and a bound on the registry reads one stored report can cause.
+MAX_DISK_BLOBS = 256
 
 
 class DiskStoreRefused(Exception):
@@ -473,7 +476,13 @@ def read_manifest(reg: Registry, repo: str, digest: str, *, client=None) -> int:
     ]
     if any(not DIGEST.match(str(item or "")) for item in blob_digests):
         raise DiskStoreRefused("not_an_image", "a disk is a single image")
-    size = sum(_blob_size(http, reg, repo, str(item), token) for item in blob_digests)
+    # Each blob is held once in the registry however many times the manifest
+    # names it, so it is sized (and billed) once; and the count is capped, so
+    # one report cannot keep an API worker reading sizes indefinitely.
+    unique = list(dict.fromkeys(str(item) for item in blob_digests))
+    if len(unique) > MAX_DISK_BLOBS:
+        raise DiskStoreRefused("too_many_layers", "a disk image names too many blobs")
+    size = sum(_blob_size(http, reg, repo, item, token) for item in unique)
     if size <= 0:
         raise DiskStoreRefused("empty_disk", "the disk image is empty")
     return size
