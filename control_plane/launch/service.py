@@ -29,7 +29,11 @@ from control_plane.launch import approval_notice
 # Import the functions from the submodule path directly: the package __init__
 # re-exports a `canonicalize` *function*, which shadows the same-named
 # submodule for attribute access — `from ...canonicalize import` sidesteps it.
-from control_plane.launch.canonicalize import canonicalize, spec_hash as _spec_hash
+from control_plane.launch.canonicalize import (
+    CANON_SPEC_VERSION,
+    canonicalize,
+    spec_hash as _spec_hash,
+)
 from control_plane.launch.validation import validate_canonical_spec
 from control_plane.scheduler.filters import FilterContext, aggregate_reason, filter_hosts
 from control_plane.scheduler.snapshot import take_snapshot
@@ -447,6 +451,10 @@ def _price_request(
             # but it must still identify the requested GPU variant.
             min_vram_gb=requested_vram_gb or spec.get("vram_needed_gb") or None,
             whole_machine=bool(spec.get("whole_machine")),
+            # A request that already names its type — a replacement preview
+            # built from a saved spec, whose VRAM was cleared when it was
+            # first canonicalized — keeps that type, not the default variant.
+            gpu_type_id=spec.get("gpu_type_id") or None,
         )
     except RateAboveMax as exc:
         # Today's rate rose above the rate shown: say the new one so it can be confirmed.
@@ -473,8 +481,14 @@ def _price_request(
     spec["gpu_type_id"] = rate_quote["gpu_type_id"]
 
     # 4–5. versioned quote + expected burn / worst-case authorized amount.
+    # The burn is pinned to the rate just read: re-reading the book here
+    # could see a newer one and display a lower rate than the ceiling the
+    # spec binds above, and a later rate under that ceiling would then
+    # charge more than the price shown.
     try:
-        quote_ = quoting.quote_launch(spec, runway_hours=runway_hours)
+        quote_ = quoting.quote_launch(
+            spec, runway_hours=runway_hours, hourly_micros=rate_quote["total_rate_micros"]
+        )
     except RateAboveMax as exc:
         return None, {
             "ok": False,
@@ -1098,6 +1112,15 @@ def execute(
         else:
             require_launch_proof(conn, plan, unlock=unlock)
             spec = dict(plan["canonical_args"])
+            if spec.get("spec_version") != CANON_SPEC_VERSION:
+                # A plan quoted before a canonical-format change would
+                # rebuild under today's version at submit and fail there as
+                # a different spec. Name the real problem here instead: the
+                # plan is outdated, and a fresh preview is the remedy.
+                raise PlanConflict(
+                    "plan_outdated",
+                    "this plan was quoted under an older launch format; prepare a fresh preview",
+                )
             if unlock is not None:
                 _single_rental(spec)
             # Integrity: the spec must still hash to what was quoted (§14.3).

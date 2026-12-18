@@ -238,6 +238,34 @@ def api_evaluate_placement(body: PlacementEvaluationIn, request: Request):
     }
 
 
+def _plan_refusal_response(result: dict):
+    """The HTTP shape of a preview/quote refusal.
+
+    A rate that rose above the rate shown is a conflict the caller resolves
+    by confirming the new rate, not a malformed spec: it answers 409
+    ``rate_above_max`` with the new rate attached, as documented. Every
+    other problem is a validation failure: 422 ``invalid_spec``.
+    """
+    problems = result.get("problems") or []
+    for problem in problems:
+        if isinstance(problem, dict) and problem.get("code") == "rate_above_max":
+            return problem_response(
+                status=409,
+                code="rate_above_max",
+                detail=(
+                    "today's rate is above the rate shown; " "confirm the new rate to continue"
+                ),
+                errors=problems,
+                extra={"rate_micros": problem.get("rate_micros")},
+            )
+    return problem_response(
+        status=422,
+        code="invalid_spec",
+        detail="the launch spec failed validation",
+        errors=problems,
+    )
+
+
 @router.post("/api/v1/launch-plans")
 def api_create_launch_plan(j: JobIn, request: Request):
     """§14.1 preview. Creates an action plan; no attempt/allocation/lease/hold/job.
@@ -276,12 +304,7 @@ def api_create_launch_plan(j: JobIn, request: Request):
     if not result.get("ok"):
         # Structurally invalid spec — surface every problem at once as RFC 9457
         # field errors, and persist no plan.
-        return problem_response(
-            status=422,
-            code="invalid_spec",
-            detail="the launch spec failed validation",
-            errors=result.get("problems"),
-        )
+        return _plan_refusal_response(result)
     return result
 
 
@@ -301,12 +324,7 @@ def api_quote_launch_plan(j: JobIn, request: Request):
     _require_scope(user, "instances:read")
     result = quote(j.model_dump(), principal=principal)
     if not result.get("ok"):
-        return problem_response(
-            status=422,
-            code="invalid_spec",
-            detail="the launch spec failed validation",
-            errors=result.get("problems"),
-        )
+        return _plan_refusal_response(result)
     return result
 
 

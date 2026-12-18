@@ -289,12 +289,7 @@ def payout_attempts(conn, *, job_id: str, job_host_id: str) -> list[dict]:
 
         seconds = Decimal(str(row.get("gpu_seconds") or 0))
         duration = Decimal(str(row.get("duration_seconds") or 0))
-        if (
-            not seconds.is_finite()
-            or seconds < 0
-            or not duration.is_finite()
-            or duration < 0
-        ):
+        if not seconds.is_finite() or seconds < 0 or not duration.is_finite() or duration < 0:
             raise SettlementNotEligible(
                 "invalid_attempt_duration",
                 "The attempt meter has no valid billable GPU duration",
@@ -302,21 +297,21 @@ def payout_attempts(conn, *, job_id: str, job_host_id: str) -> list[dict]:
         exact_payout = None
         if frozen:
             billable_gpu_seconds = duration * int(count)
-            tolerance = Decimal("0.02") * int(row.get("meter_rows") or 1)
-            if (
-                int(row.get("source_micros") or 0) > 0
-                and (duration <= 0 or seconds <= 0)
-            ) or abs(seconds - billable_gpu_seconds) > tolerance:
+            # Each meter row stores duration and GPU-seconds rounded to two
+            # decimals independently, so the summed GPU-seconds can drift
+            # from duration x count by up to half a hundredth per stored
+            # value: the duration's rounding grows by the GPU count, and
+            # the GPU-seconds carry their own rounding, per meter row.
+            tolerance = Decimal("0.005") * (int(count or 0) + 1) * int(row.get("meter_rows") or 1)
+            if (int(row.get("source_micros") or 0) > 0 and (duration <= 0 or seconds <= 0)) or abs(
+                seconds - billable_gpu_seconds
+            ) > tolerance:
                 raise SettlementNotEligible(
                     "invalid_attempt_duration",
                     "The attempt's billable duration and GPU-seconds do not reconcile",
                 )
             exact_payout = (
-                (
-                    Decimal(int(host_rate) + int(topup))
-                    * billable_gpu_seconds
-                    / Decimal(3600)
-                )
+                Decimal(int(host_rate) + int(topup)) * billable_gpu_seconds / Decimal(3600)
             )
         result.append(
             {
@@ -375,9 +370,7 @@ def payout_split_from_earnings(
         platform_share_micros=platform_share,
         gst_hst_micros=tax_cents * MICROS_PER_CENT,
         rounding_adjustment_micros=total - source - subsidy,
-        platform_cut_bps=(
-            _half_up_div(platform_share * 10_000, total) if total else cut
-        ),
+        platform_cut_bps=(_half_up_div(platform_share * 10_000, total) if total else cut),
         tax_rate_bps=tax,
         platform_subsidy_micros=subsidy,
     )
@@ -439,9 +432,22 @@ def get_settlement(
     rail: str | None = None,
     expected_customer_id: str | None = None,
 ) -> dict | None:
+    # Attempt-attributed balance accruals key their splits
+    # ``provider-job:<id>:attempt:<attempt>``; a per-job settlement must see
+    # them, or it would pay usage the balance already holds. The exact key
+    # sorts first, so an existing per-job row wins over an accrual row.
     row = conn.execute(
-        "SELECT * FROM payout_splits WHERE settlement_key = %s",
-        (settlement_key(job_id),),
+        """
+        SELECT * FROM payout_splits
+         WHERE settlement_key = %s OR starts_with(settlement_key, %s)
+         ORDER BY settlement_key = %s DESC
+         LIMIT 1
+        """,
+        (
+            settlement_key(job_id),
+            settlement_key(job_id) + ":attempt:",
+            settlement_key(job_id),
+        ),
     ).fetchone()
     if row is None:
         return None
@@ -581,9 +587,9 @@ def reconciled_charge(
                     "meter_host_mismatch",
                     "Terminal meter host does not match its exact attempt",
                 )
-    elif int(meter.get("host_count") or 0) != 1 or str(
-        meter.get("meter_host_id") or ""
-    ) != str(auth.get("host_id") or ""):
+    elif int(meter.get("host_count") or 0) != 1 or str(meter.get("meter_host_id") or "") != str(
+        auth.get("host_id") or ""
+    ):
         raise SettlementNotEligible(
             "meter_host_mismatch",
             "Terminal meter host ownership is ambiguous",
@@ -694,13 +700,6 @@ def prepare_settlement(
         conn, job_id=job_id, auth=auth, expected_customer_id=expected_customer_id
     )
 
-    if _half_up_div(charged_micros, MICROS_PER_CENT) <= 0:
-        # split_source_micros raises ValueError for this, which reached the
-        # payout route as a 500 (2026-12-08, a $0.0008 launch-canary job).
-        raise SettlementNotEligible(
-            "below_minimum_unit",
-            "The job's charge is under one cent, which no payout rail can pay",
-        )
     attempts = payout_attempts(conn, job_id=job_id, job_host_id=str(auth.get("host_id") or ""))
     if len(attempts) != 1 or attempts[0]["provider_id"] != provider_id:
         raise SettlementNotEligible(
@@ -715,15 +714,36 @@ def prepare_settlement(
     attempt = attempts[0]
     tax_bps, _description = tax_rate_bps_for_province(attempt["province"])
     if attempt["payout_exact_micros"] is None:
+        if _half_up_div(charged_micros, MICROS_PER_CENT) <= 0:
+            # split_source_micros raises ValueError for this, which reached
+            # the payout route as a 500 (2026-12-08, a $0.0008 launch-canary
+            # job). A historical attempt pays only out of its charge, so a
+            # sub-cent charge leaves nothing payable on this path either.
+            raise SettlementNotEligible(
+                "below_minimum_unit",
+                "The job's charge is under one cent, which no payout rail can pay",
+            )
         cut = platform_cut_bps() if cut_bps is None else int(cut_bps)
         earning = split_source_micros(charged_micros, cut_bps=cut).provider_share_micros
     else:
         cut = int(attempt["take_rate_bp"])
-        earning = int(
-            (attempt["payout_exact_micros"] / Decimal(MICROS_PER_CENT)).quantize(
-                Decimal("1"), rounding=ROUND_HALF_UP
+        earning = (
+            int(
+                (attempt["payout_exact_micros"] / Decimal(MICROS_PER_CENT)).quantize(
+                    Decimal("1"), rounding=ROUND_HALF_UP
+                )
             )
-        ) * MICROS_PER_CENT
+            * MICROS_PER_CENT
+        )
+    if _half_up_div(earning, MICROS_PER_CENT) <= 0:
+        # The payable minimum is the host's earning, not the customer's
+        # charge: a platform-subsidised rental can charge under a cent
+        # while its host is owed dollars, and a charge with no earning
+        # behind it pays nothing.
+        raise SettlementNotEligible(
+            "below_minimum_unit",
+            "The host's earning is under one cent, which no payout rail can pay",
+        )
     exact = payout_split_from_earnings(
         charged_micros,
         earning,

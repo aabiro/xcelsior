@@ -303,7 +303,17 @@ def _payout_terms(conn) -> None:
         text("ALTER TABLE payout_splits DROP CONSTRAINT IF EXISTS ck_payout_splits_exact_money")
     )
     conn.execute(text(PAYOUT_MONEY_CHECK))
+
+
+def _validate_payout_terms(conn) -> None:
+    # Separate unit, as the job_attempts checks above: VALIDATE CONSTRAINT
+    # holds only SHARE UPDATE EXCLUSIVE, so payout reads and writes continue
+    # while it scans, instead of waiting behind the ACCESS EXCLUSIVE lock
+    # the constraint swap needed until it committed.
     conn.execute(text("ALTER TABLE payout_splits VALIDATE CONSTRAINT ck_payout_splits_exact_money"))
+
+
+def _index_payout_terms(conn) -> None:
     conn.execute(
         text(
             "CREATE INDEX IF NOT EXISTS idx_payout_splits_attempt "
@@ -327,8 +337,7 @@ def _drop_payout_terms(conn) -> None:
     conn.execute(
         text("ALTER TABLE payout_splits DROP CONSTRAINT IF EXISTS ck_payout_splits_exact_money")
     )
-    conn.execute(
-        text("""
+    conn.execute(text("""
             ALTER TABLE payout_splits
               ADD CONSTRAINT ck_payout_splits_exact_money
               CHECK (
@@ -340,8 +349,7 @@ def _drop_payout_terms(conn) -> None:
                   AND source_total_micros + rounding_adjustment_micros = total_micros
                   AND provider_share_micros + platform_share_micros = total_micros
               ) NOT VALID
-        """)
-    )
+        """))
     conn.execute(text("ALTER TABLE payout_splits DROP COLUMN IF EXISTS attempt_id"))
     conn.execute(text("ALTER TABLE payout_splits DROP COLUMN IF EXISTS platform_subsidy_micros"))
 
@@ -372,7 +380,11 @@ def upgrade() -> None:
         tables=("job_attempts",),
     )
     apply_in_own_transactions(
-        [("attempt-attributed provider earnings", _payout_terms)],
+        [
+            ("attempt-attributed provider earnings", _payout_terms),
+            ("attempt-attributed provider earnings check validated", _validate_payout_terms),
+            ("attempt-attributed provider earnings index", _index_payout_terms),
+        ],
         tables=("payout_splits",),
     )
 

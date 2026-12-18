@@ -759,6 +759,7 @@ class BillingEngine:
                     COALESCE(m.pricing_mode, 'on_demand') AS pricing_mode,
                     COALESCE(a.customer_rate_micros, 0) AS rate_per_gpu_micros,
                     SUM(CASE WHEN a.customer_rate_micros IS NOT NULL
+                                  OR m.pricing_snapshot ? 'stripe_price_id'
                              THEN m.gpu_seconds ELSE m.duration_sec END) / 3600.0 AS gpu_hours,
                     SUM(m.total_cost_micros) AS subtotal_micros,
                     MAX(m.province) AS province

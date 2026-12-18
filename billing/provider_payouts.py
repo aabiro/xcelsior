@@ -205,6 +205,41 @@ def _failure_fault(conn, job: dict) -> str:
     return classify_failure(payload.get("failure_code"), {"error": str(error)})
 
 
+def _attempt_faults(conn, job_id: str) -> dict[str, str]:
+    """Each attempt's own fault, keyed by attempt id.
+
+    The job's classification in :func:`_failure_fault` comes from its last
+    failed or lost attempt. An earlier attempt that completed, or failed
+    for a different reason, must not inherit it: only attempts that
+    themselves failed or were lost carry a fault, judged from their own
+    failure code and details.
+    """
+
+    from failure_fault import classify_failure
+
+    rows = conn.execute(
+        """
+        SELECT attempt_id::text AS attempt_id, status, failure_code, failure_details
+          FROM job_attempts
+         WHERE job_id = %s
+        """,
+        (job_id,),
+    ).fetchall()
+    faults: dict[str, str] = {}
+    for row in rows:
+        attempt_id = str(row.get("attempt_id") or "")
+        if not attempt_id:
+            continue
+        if str(row.get("status") or "").lower() in ("failed", "lost"):
+            details = row.get("failure_details")
+            faults[attempt_id] = classify_failure(
+                row.get("failure_code"), details if isinstance(details, dict) else {}
+            )
+        else:
+            faults[attempt_id] = "none"
+    return faults
+
+
 def _owner_user_id(conn, provider_id: str) -> str | None:
     """The account on the ladder for a payout account: the owner of its hosts.
 
@@ -397,8 +432,10 @@ def _accrue_job(conn, job_id: str) -> str:
     phase = str(job.get("job_phase") or "").lower()
     if status in PAID_JOB_STATUSES or phase in PAID_JOB_PHASES:
         fault = "none"
+        attempt_faults: dict[str, str] = {}
     elif status == "failed":
         fault = _failure_fault(conn, job)
+        attempt_faults = _attempt_faults(conn, job_id)
     else:
         return "not_final"
     if str(job.get("default_currency") or "").upper() != CURRENCY:
@@ -447,8 +484,13 @@ def _accrue_job(conn, job_id: str) -> str:
             }
 
         # Rows written before the attempt-attribution cutover have no attempt
-        # id. They can be carried forward only when a provider has one meter
-        # group; otherwise their source cannot be assigned without guessing.
+        # id. When the provider also has a legacy meter group (attempt_id
+        # None), those rows are that group's prior accrual, already counted
+        # in prior_by_attempt. When it does not, the rows belong to the
+        # attempts in the order they ran: fill each attempt's unaccrued
+        # source in order and split the legacy earning in the same
+        # proportions, so a resumed rental's earlier accrual reconciles
+        # against its attempts instead of blocking every later earning.
         legacy = conn.execute(
             """
             SELECT COUNT(*)::integer AS n,
@@ -461,18 +503,49 @@ def _accrue_job(conn, job_id: str) -> str:
             (job_id, provider_id),
         ).fetchone()
         legacy_count = int(legacy["n"])
-        if legacy_count and len(provider_attempts) != 1:
-            return "historical_attempt_attribution_ambiguous"
+        legacy_shares: dict[str, dict] = {}
+        if legacy_count and not any(row["attempt_id"] is None for row in provider_attempts):
+            legacy_total_source = int(legacy["source"])
+            remaining_source = legacy_total_source
+            remaining_earning = int(legacy["earning"])
+            for attempt in provider_attempts:
+                if remaining_source <= 0:
+                    break
+                capacity = (
+                    int(attempt["source_micros"])
+                    - prior_by_attempt[attempt["attempt_id"]]["source"]
+                )
+                share = min(remaining_source, max(capacity, 0))
+                if share <= 0:
+                    continue
+                if share == remaining_source:
+                    earning_share = remaining_earning
+                elif legacy_total_source > 0:
+                    earning_share = int(legacy["earning"]) * share // legacy_total_source
+                else:
+                    earning_share = 0
+                legacy_shares[attempt["attempt_id"]] = {
+                    "source": share,
+                    "earning": earning_share,
+                    "count": 0,
+                }
+                remaining_source -= share
+                remaining_earning -= earning_share
+            if remaining_source > 0:
+                return "historical_attempt_attribution_ambiguous"
+            if legacy_shares:
+                next(iter(legacy_shares.values()))["count"] = legacy_count
 
         for attempt in provider_attempts:
             attempt_id = attempt["attempt_id"]
             previous = prior_by_attempt[attempt_id]
             old_source = previous["source"]
             old_earning = previous["earning"]
-            if legacy_count and attempt_id is not None:
-                old_source += int(legacy["source"])
-                old_earning += int(legacy["earning"])
-                previous["count"] += legacy_count
+            if attempt_id is not None and attempt_id in legacy_shares:
+                share = legacy_shares[attempt_id]
+                old_source += share["source"]
+                old_earning += share["earning"]
+                previous["count"] += share["count"]
             source_total = int(attempt["source_micros"])
             if source_total < old_source:
                 return "attempt_charge_mismatch"
@@ -491,11 +564,14 @@ def _accrue_job(conn, job_id: str) -> str:
                 else:
                     payout_delta = 0
             else:
-                payout_target = int(
-                    (attempt["payout_exact_micros"] / Decimal(MICROS_PER_CENT)).quantize(
-                        Decimal("1"), rounding=ROUND_HALF_UP
+                payout_target = (
+                    int(
+                        (attempt["payout_exact_micros"] / Decimal(MICROS_PER_CENT)).quantize(
+                            Decimal("1"), rounding=ROUND_HALF_UP
+                        )
                     )
-                ) * MICROS_PER_CENT
+                    * MICROS_PER_CENT
+                )
                 payout_delta = payout_target - old_earning
                 cut = int(attempt["take_rate_bp"])
             if payout_delta < 0:
@@ -518,7 +594,7 @@ def _accrue_job(conn, job_id: str) -> str:
                 customer_id=customer_id,
                 provider_id=provider_id,
                 job_id=job_id,
-                fault=fault,
+                fault=(attempt_faults.get(attempt_id, fault) if attempt_id is not None else fault),
             )
             suffix = "" if previous["count"] == 0 else f":{previous['count'] + 1}"
             attempt_suffix = f":attempt:{attempt_id}" if attempt_id is not None else ""
@@ -595,7 +671,17 @@ def accrue_earnings(*, limit: int = 200, job_id: str | None = None) -> dict:
                    ) s ON s.job_id = j.job_id
              WHERE (j.status = ANY(%(statuses)s) OR j.phase = ANY(%(phases)s)
                     OR j.status = 'failed')
-               AND w.charged - COALESCE(s.settled, 0) >= %(half_cent)s
+               AND (w.charged - COALESCE(s.settled, 0) >= %(half_cent)s
+                    OR (w.charged - COALESCE(s.settled, 0) > 0
+                        AND EXISTS (
+                            SELECT 1 FROM job_attempts a
+                             WHERE a.job_id = j.job_id
+                               AND a.host_rate_micros IS NOT NULL
+                               AND a.customer_rate_micros IS NOT NULL
+                               AND a.host_rate_micros
+                                   + COALESCE(a.payout_topup_micros, 0)
+                                   > a.customer_rate_micros
+                        )))
              ORDER BY j.job_id
              LIMIT %(limit)s
             """,

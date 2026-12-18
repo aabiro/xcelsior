@@ -611,25 +611,54 @@ def relaunch_job_id(failed_job_id: str, attempt_id: str) -> str:
 
 
 def relaunch_quote(
-    original: dict[str, Any], *, max_rate_micros: int | None = None
+    original: dict[str, Any],
+    *,
+    max_rate_micros: int | None = None,
+    gpu_type_id: int | None = None,
+    min_vram_gb: float | None = None,
 ) -> dict[str, Any]:
     """The quote a relaunch is admitted at, capped by its failed attempt's rate.
 
     The same GPU model, variant, GPU count and shape as the rental that failed,
     quoted from today's book. The relaunch keeps the lowest of the original,
     actual failed-attempt and today's rates, so placement can only lower it.
+
+    The variant is the original's: a book quote names its GPU type, and the
+    launch spec's type (``gpu_type_id``) covers a quote that predates type
+    binding. Without either, a legacy quote is resolved by the launch's
+    VRAM requirement (``min_vram_gb``), never by silently falling back to
+    the model's default variant — a high-frequency rental must not come
+    back as the standard-frequency one.
     """
     from money import micros_to_cad
     from rate_quote import quote_rate
 
-    today = quote_rate(
-        str(original["gpu_model"]),
-        str(original.get("mode") or "on_demand"),
-        num_gpus=int(original["num_gpus"]),
-        vram_gb=original.get("vram_gb"),
-        form_factor=original.get("form_factor"),
-        whole_machine=bool(original.get("whole_machine")),
-    )
+    type_id = original.get("gpu_type_id") or gpu_type_id
+    if type_id is not None:
+        today = quote_rate(
+            str(original["gpu_model"]),
+            str(original.get("mode") or "on_demand"),
+            num_gpus=int(original["num_gpus"]),
+            gpu_type_id=int(type_id),
+            whole_machine=bool(original.get("whole_machine")),
+        )
+    elif original.get("vram_gb") is not None or original.get("form_factor"):
+        today = quote_rate(
+            str(original["gpu_model"]),
+            str(original.get("mode") or "on_demand"),
+            num_gpus=int(original["num_gpus"]),
+            vram_gb=original.get("vram_gb"),
+            form_factor=original.get("form_factor"),
+            whole_machine=bool(original.get("whole_machine")),
+        )
+    else:
+        today = quote_rate(
+            str(original["gpu_model"]),
+            str(original.get("mode") or "on_demand"),
+            num_gpus=int(original["num_gpus"]),
+            min_vram_gb=min_vram_gb,
+            whole_machine=bool(original.get("whole_machine")),
+        )
     ceilings = [int(original["unit_amount_micros"]), int(today["unit_amount_micros"])]
     if max_rate_micros is not None:
         ceilings.append(int(max_rate_micros))
@@ -795,7 +824,12 @@ def _submit_relaunch(
     launch = spec.get("launch_spec") or {}
     admission = spec.get("admission_request") or {}
     owner = str(spec.get("owner_id") or spec.get("owner") or admission.get("owner") or "")
-    quote = relaunch_quote(spec["service_tier_quote"], max_rate_micros=max_rate_micros)
+    quote = relaunch_quote(
+        spec["service_tier_quote"],
+        max_rate_micros=max_rate_micros,
+        gpu_type_id=launch.get("gpu_type_id"),
+        min_vram_gb=float(launch.get("vram_needed_gb") or 0) or None,
+    )
     return submit_job(
         launch.get("name"),
         float(launch.get("vram_needed_gb") or 0),
