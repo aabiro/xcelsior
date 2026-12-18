@@ -5269,6 +5269,9 @@
           }
         },
         "type": "object",
+        "required": [
+          "payout_floor_micros"
+        ],
         "title": "HostPayoutFloorUpdate"
       },
       "IncorporationUploadRequest": {

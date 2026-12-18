@@ -265,10 +265,34 @@ def read_fleet(
 
     hosts = price_hosts_at_listed_rate(hosts)
     # A host is offered only while today's payout meets its private floor. The
-    # snapshot carries the answer, never the floor itself.
+    # snapshot carries the answer, never the floor itself. The floor is
+    # evaluated per physical GPU type: a mixed host's aggregate model label
+    # ("RTX 3060, RTX 4090") names no book row, so pricing the label would
+    # hide the whole host. The per-type answers ride along so device-level
+    # filtering can leave out just the types under the floor.
     payout = payout_lookup(conn)
     for host in hosts:
-        host["payout_floor_met"] = payout_floor_met(host, floors.get(host["host_id"]), payout)
+        floor = floors.get(host["host_id"])
+        if floor is None:
+            host["payout_floor_met"] = True
+            continue
+        types = {
+            (
+                str(d.get("model") or ""),
+                round(int(d.get("total_vram_mb") or d.get("allocatable_vram_mb") or 0) / 1024)
+                or None,
+            )
+            for d in host.get("gpu_devices") or []
+        }
+        if not types:
+            host["payout_floor_met"] = payout_floor_met(host, floor, payout)
+            continue
+        met_by_type = {
+            model: payout_floor_met({"gpu_model": model, "total_vram_gb": vram}, floor, payout)
+            for model, vram in sorted(types)
+        }
+        host["payout_floor_met_by_type"] = met_by_type
+        host["payout_floor_met"] = any(met_by_type.values())
     return SchedulerSnapshot(
         taken_at=taken_at,
         jobs=[],

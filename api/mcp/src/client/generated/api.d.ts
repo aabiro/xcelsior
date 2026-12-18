@@ -2414,7 +2414,7 @@ export interface components {
         /** HostPayoutFloorUpdate */
         HostPayoutFloorUpdate: {
             /** Payout Floor Micros */
-            payout_floor_micros?: number | null;
+            payout_floor_micros: number | null;
         };
         /** IncorporationUploadRequest */
         IncorporationUploadRequest: {

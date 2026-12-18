@@ -457,6 +457,20 @@ def payout_floor(job: dict, host: dict, ctx: FilterContext) -> FilterReason | No
     # snapshot was read (``snapshot.read_fleet``); placement checks it again
     # against the rental's own payout under the host lock. The reason names no
     # amount: a renter may read it, and a floor is private.
+    by_type = host.get("payout_floor_met_by_type")
+    if isinstance(by_type, dict) and by_type:
+        # Per physical GPU type: only the types this job could run on count,
+        # so one type under its floor does not hide the host's other GPUs.
+        matched = [
+            met for model, met in by_type.items() if gpu_model_matches(job.get("gpu_model"), model)
+        ]
+        if matched:
+            if any(matched):
+                return None
+            return FilterReason(
+                "host_payout_floor",
+                "host does not take this GPU at today's rate",
+            )
     if host.get("payout_floor_met") is False:
         return FilterReason(
             "host_payout_floor",
