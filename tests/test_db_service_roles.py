@@ -94,6 +94,12 @@ def test_domains_are_disjoint():
             seen[table] = domain
 
 
+def test_staged_cutover_catalog_tables_remain_classified_until_migration_214():
+    """Revision 213 still provisions grants while the old catalog tables exist."""
+    assert db_roles.domain_of("public.gpu_pricing") == "billing"
+    assert db_roles.domain_of("public.stripe_compute_prices") == "billing"
+
+
 def test_exactly_one_role_holds_ddl_authority():
     """Companion §4.4 rule 1: Alembic (the migrator role) owns all DDL."""
     ddl_roles = [k for k, r in db_roles.SERVICE_ROLES.items() if r.ddl]

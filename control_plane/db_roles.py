@@ -278,6 +278,13 @@ BILLING_TABLES = frozenset(
         # Each step of a zero-balance disk hold, done once (218): the emails at
         # zero and on day 5 and the deletion after day 7.
         "zero_balance_hold_steps",
+        # Every interval a wallet spent at zero (218), recorded by the wallet
+        # trigger; the storage meters split their slices on them.
+        "wallet_zero_periods",
+        # Kept classified while the old release serves during the staged 213
+        # deploy; migration 214 drops both legacy Stripe catalog tables.
+        "gpu_pricing",
+        "stripe_compute_prices",
         # Wise payout rail (159): where a provider is paid, one row per
         # transfer, and the webhook delivery log. Same writer as payout_splits.
         "provider_wise_recipients",

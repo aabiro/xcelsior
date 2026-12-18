@@ -30,6 +30,17 @@ take rate and top-up. ``fk_job_attempts_price_book`` names a published book.
 **``job_attempt_rates_written_once``** refuses any change to a column that has
 a value; a column may only go from empty to its value, once.
 
+``payout_splits`` also records attempt attribution and a separately accounted
+platform subsidy. A frozen host earning may exceed the renter's charge when
+the rental starts below list price, so the existing non-negative exact-money
+constraint includes the subsidy rather than capping the host share or hiding
+it in rounding. These payout columns ship at 213 because this release runs
+against schema 213 during the staged cutover.
+
+The old scheduler remains live while revision 213 is applied. A before-insert
+bridge copies the same legacy launch or serverless quote for attempts that
+scheduler creates after the backfill and before the new scheduler starts.
+
 Attempts placed before this revision get their customer columns from their own
 frozen quote: a launch's from its placement explanation, a serverless worker's
 from its job's admitted quote. Their host columns and book stay empty: the take
@@ -58,8 +69,9 @@ depends_on = None
 
 #: The snapshot columns. ``control_plane/attempt_billing.py`` names the same
 #: columns and ``tests/test_a_rental_keeps_the_rates_it_started_at.py`` fails if
-#: they differ.
-COLUMNS = (
+#: they differ. (Not named ``COLUMNS``: that name is reserved, by the retired-
+#: columns scan, for lists of columns a migration drops.)
+SNAPSHOT_COLUMNS = (
     ("billed_gpu_count", "integer"),
     ("max_rate_micros", "bigint"),
     ("customer_rate_micros", "bigint"),
@@ -71,7 +83,7 @@ COLUMNS = (
 )
 
 ADD_COLUMNS = "ALTER TABLE job_attempts " + ", ".join(
-    f"ADD COLUMN IF NOT EXISTS {name} {kind}" for name, kind in COLUMNS
+    f"ADD COLUMN IF NOT EXISTS {name} {kind}" for name, kind in SNAPSHOT_COLUMNS
 )
 
 CHECK = """
@@ -101,7 +113,8 @@ ALTER TABLE job_attempts ADD CONSTRAINT fk_job_attempts_price_book
 """
 
 _CHANGED = "\n       OR ".join(
-    f"(OLD.{name} IS NOT NULL AND NEW.{name} IS DISTINCT FROM OLD.{name})" for name, _ in COLUMNS
+    f"(OLD.{name} IS NOT NULL AND NEW.{name} IS DISTINCT FROM OLD.{name})"
+    for name, _ in SNAPSHOT_COLUMNS
 )
 
 FUNCTION = f"""
@@ -121,8 +134,85 @@ END $$
 
 TRIGGER = f"""
 CREATE TRIGGER job_attempt_rates_written_once
-    BEFORE UPDATE OF {", ".join(name for name, _ in COLUMNS)}
+    BEFORE UPDATE OF {", ".join(name for name, _ in SNAPSHOT_COLUMNS)}
     ON job_attempts FOR EACH ROW EXECUTE FUNCTION job_attempt_rates_written_once()
+"""
+
+PAYOUT_MONEY_CHECK = """
+ALTER TABLE payout_splits
+    ADD CONSTRAINT ck_payout_splits_exact_money CHECK (
+        source_total_micros >= 0
+        AND total_micros >= 0
+        AND provider_share_micros >= 0
+        AND platform_share_micros >= 0
+        AND gst_hst_micros >= 0
+        AND platform_subsidy_micros >= 0
+        AND source_total_micros + platform_subsidy_micros + rounding_adjustment_micros
+            = total_micros
+        AND provider_share_micros + platform_share_micros = total_micros
+    ) NOT VALID
+"""
+
+# Until the old scheduler is restarted, its INSERT does not name these columns.
+# Copy the frozen legacy quote on INSERT so attempts created after the backfill
+# are billable by the new readers as soon as they are activated.
+LEGACY_INSERT_FUNCTION = """
+CREATE OR REPLACE FUNCTION job_attempt_rates_legacy_insert() RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = pg_catalog
+AS $$
+DECLARE
+    rate_quote jsonb;
+    gpu_count numeric;
+    rate numeric;
+BEGIN
+    IF NEW.customer_rate_micros IS NOT NULL
+       OR jsonb_typeof(NEW.placement_explanation->'billing_snapshot')
+              IS DISTINCT FROM 'object'
+    THEN
+        RETURN NEW;
+    END IF;
+
+    rate_quote := NEW.placement_explanation->'billing_snapshot'->'service_tier_quote';
+    IF jsonb_typeof(rate_quote) = 'object'
+       AND jsonb_typeof(rate_quote->'num_gpus') = 'number'
+       AND jsonb_typeof(rate_quote->'unit_amount_micros') = 'number'
+    THEN
+        gpu_count := (rate_quote->>'num_gpus')::numeric;
+        rate := (rate_quote->>'unit_amount_micros')::numeric;
+    ELSE
+        SELECT j.spec->'serverless_billing_quote'
+          INTO rate_quote
+          FROM public.jobs j
+         WHERE j.job_id = NEW.job_id;
+        IF jsonb_typeof(rate_quote) = 'object'
+           AND jsonb_typeof(rate_quote->'gpu_count') = 'number'
+           AND jsonb_typeof(rate_quote->'rate_per_gpu_micros') = 'number'
+        THEN
+            gpu_count := (rate_quote->>'gpu_count')::numeric;
+            rate := (rate_quote->>'rate_per_gpu_micros')::numeric;
+        END IF;
+    END IF;
+
+    IF gpu_count IS NULL OR rate IS NULL
+       OR gpu_count < 1 OR gpu_count > 2147483647 OR gpu_count <> trunc(gpu_count)
+       OR rate < 1 OR rate > 9223372036854775807 OR rate <> trunc(rate)
+    THEN
+        RETURN NEW;
+    END IF;
+
+    NEW.billed_gpu_count := gpu_count::integer;
+    NEW.max_rate_micros := rate::bigint;
+    NEW.customer_rate_micros := rate::bigint;
+    NEW.list_rate_micros := rate::bigint;
+    RETURN NEW;
+END $$
+"""
+
+LEGACY_INSERT_TRIGGER = """
+CREATE TRIGGER job_attempt_rates_legacy_insert
+    BEFORE INSERT ON job_attempts FOR EACH ROW
+    EXECUTE FUNCTION job_attempt_rates_legacy_insert()
 """
 
 _WHOLE = "({value})::numeric = trunc(({value})::numeric)"
@@ -144,7 +234,9 @@ UPDATE job_attempts a
    AND jsonb_typeof(q.quote->'num_gpus') = 'number'
    AND jsonb_typeof(q.quote->'unit_amount_micros') = 'number'
    AND (q.quote->>'num_gpus')::numeric >= 1
+   AND (q.quote->>'num_gpus')::numeric <= 2147483647
    AND (q.quote->>'unit_amount_micros')::numeric > 0
+   AND (q.quote->>'unit_amount_micros')::numeric <= 9223372036854775807
    AND {_WHOLE.format(value="q.quote->>'num_gpus'")}
    AND {_WHOLE.format(value="q.quote->>'unit_amount_micros'")}
 """
@@ -166,7 +258,9 @@ UPDATE job_attempts a
    AND jsonb_typeof(q.quote->'gpu_count') = 'number'
    AND jsonb_typeof(q.quote->'rate_per_gpu_micros') = 'number'
    AND (q.quote->>'gpu_count')::numeric >= 1
+   AND (q.quote->>'gpu_count')::numeric <= 2147483647
    AND (q.quote->>'rate_per_gpu_micros')::numeric > 0
+   AND (q.quote->>'rate_per_gpu_micros')::numeric <= 9223372036854775807
    AND {_WHOLE.format(value="q.quote->>'gpu_count'")}
    AND {_WHOLE.format(value="q.quote->>'rate_per_gpu_micros'")}
 """
@@ -199,10 +293,81 @@ def _constrain(conn) -> None:
     conn.execute(text(TRIGGER))
 
 
+def _payout_terms(conn) -> None:
+    conn.execute(
+        text(
+            "ALTER TABLE payout_splits "
+            "ADD COLUMN IF NOT EXISTS platform_subsidy_micros BIGINT NOT NULL DEFAULT 0"
+        )
+    )
+    conn.execute(text("ALTER TABLE payout_splits ADD COLUMN IF NOT EXISTS attempt_id UUID"))
+    conn.execute(
+        text("ALTER TABLE payout_splits DROP CONSTRAINT IF EXISTS ck_payout_splits_exact_money")
+    )
+    conn.execute(text(PAYOUT_MONEY_CHECK))
+
+
+def _validate_payout_terms(conn) -> None:
+    # Separate unit, as the job_attempts checks above: VALIDATE CONSTRAINT
+    # holds only SHARE UPDATE EXCLUSIVE, so payout reads and writes continue
+    # while it scans, instead of waiting behind the ACCESS EXCLUSIVE lock
+    # the constraint swap needed until it committed.
+    conn.execute(text("ALTER TABLE payout_splits VALIDATE CONSTRAINT ck_payout_splits_exact_money"))
+
+
+def _index_payout_terms(conn) -> None:
+    conn.execute(
+        text(
+            "CREATE INDEX IF NOT EXISTS idx_payout_splits_attempt "
+            "ON payout_splits (job_id, attempt_id) WHERE attempt_id IS NOT NULL"
+        )
+    )
+
+
+def _drop_payout_terms(conn) -> None:
+    used = conn.execute(
+        text(
+            "SELECT EXISTS (SELECT 1 FROM payout_splits "
+            "WHERE platform_subsidy_micros <> 0 OR attempt_id IS NOT NULL)"
+        )
+    ).scalar()
+    if used:
+        raise RuntimeError(
+            "cannot drop provider payout subsidies or attempt attribution after earnings accrue"
+        )
+    conn.execute(text("DROP INDEX IF EXISTS idx_payout_splits_attempt"))
+    conn.execute(
+        text("ALTER TABLE payout_splits DROP CONSTRAINT IF EXISTS ck_payout_splits_exact_money")
+    )
+    conn.execute(text("""
+            ALTER TABLE payout_splits
+              ADD CONSTRAINT ck_payout_splits_exact_money
+              CHECK (
+                  source_total_micros >= 0
+                  AND total_micros >= 0
+                  AND provider_share_micros >= 0
+                  AND platform_share_micros >= 0
+                  AND gst_hst_micros >= 0
+                  AND source_total_micros + rounding_adjustment_micros = total_micros
+                  AND provider_share_micros + platform_share_micros = total_micros
+              ) NOT VALID
+        """))
+    conn.execute(text("ALTER TABLE payout_splits DROP COLUMN IF EXISTS attempt_id"))
+    conn.execute(text("ALTER TABLE payout_splits DROP COLUMN IF EXISTS platform_subsidy_micros"))
+
+
 def upgrade() -> None:
     apply_in_own_transactions(
         [
-            ("rate snapshot columns", _run(ADD_COLUMNS)),
+            (
+                "rate snapshot columns and old scheduler insert bridge",
+                _run(
+                    ADD_COLUMNS,
+                    LEGACY_INSERT_FUNCTION,
+                    "DROP TRIGGER IF EXISTS job_attempt_rates_legacy_insert ON job_attempts",
+                    LEGACY_INSERT_TRIGGER,
+                ),
+            ),
             ("rates from each earlier launch's own quote", _run(BACKFILL_LAUNCHES)),
             ("rates from each earlier serverless worker's quote", _run(BACKFILL_SERVERLESS)),
             ("rate snapshot checks and write-once trigger", _constrain),
@@ -216,21 +381,35 @@ def upgrade() -> None:
         ],
         tables=("job_attempts",),
     )
+    apply_in_own_transactions(
+        [
+            ("attempt-attributed provider earnings", _payout_terms),
+            ("attempt-attributed provider earnings check validated", _validate_payout_terms),
+            ("attempt-attributed provider earnings index", _index_payout_terms),
+        ],
+        tables=("payout_splits",),
+    )
 
 
 def downgrade() -> None:
+    apply_in_own_transactions(
+        [("provider payout terms are unused", _drop_payout_terms)],
+        tables=("payout_splits",),
+    )
     apply_in_own_transactions(
         [
             (
                 "rate snapshot columns",
                 _run(
                     "DROP TRIGGER IF EXISTS job_attempt_rates_written_once ON job_attempts",
+                    "DROP TRIGGER IF EXISTS job_attempt_rates_legacy_insert ON job_attempts",
                     "DROP FUNCTION IF EXISTS job_attempt_rates_written_once()",
+                    "DROP FUNCTION IF EXISTS job_attempt_rates_legacy_insert()",
                     "ALTER TABLE job_attempts "
                     "DROP CONSTRAINT IF EXISTS fk_job_attempts_price_book, "
                     "DROP CONSTRAINT IF EXISTS ck_job_attempts_rate_snapshot",
                     "ALTER TABLE job_attempts "
-                    + ", ".join(f"DROP COLUMN IF EXISTS {name}" for name, _ in COLUMNS),
+                    + ", ".join(f"DROP COLUMN IF EXISTS {name}" for name, _ in SNAPSHOT_COLUMNS),
                 ),
             )
         ],

@@ -94,11 +94,12 @@ def require_execution_quote(conn, worker: dict, endpoint: dict) -> dict | None:
     A lost or fenced attempt executes only until its lease expired, not until
     the later sweep that recorded ``ended_at``.
     """
-    from control_plane.attempt_billing import billable_end_sql
+    from control_plane.attempt_billing import attempt_hourly_micros, billable_end_sql
 
     row = conn.execute(
         f"""SELECT j.spec,j.spec_hash,a.spec_hash AS attempt_hash,
                   a.job_generation,j.generation,w.allocated_at,
+                  a.customer_rate_micros,a.billed_gpu_count,
                   COALESCE({billable_end_sql("a")},
                            EXTRACT(EPOCH FROM LEAST(clock_timestamp(),l.expires_at))::float8)
                       AS execution_end
@@ -144,10 +145,17 @@ def require_execution_quote(conn, worker: dict, endpoint: dict) -> dict | None:
         or quote["rate_per_gpu_micros"] <= 0
     ):
         raise ValueError("serverless billing requires its exact admitted customer quote")
+    snapshot_rate = row["customer_rate_micros"]
+    snapshot_count = row["billed_gpu_count"]
+    attempt_hourly_micros(snapshot_rate, snapshot_count)
+    if snapshot_count != quote["gpu_count"] or snapshot_rate > quote["rate_per_gpu_micros"]:
+        raise ValueError("serverless billing snapshot differs from its admitted quote")
     # Allocation includes startup time, but must agree with native reservation
     # and start evidence. Runtime bounds are separate from the immutable price.
     return {
         **quote,
+        "rate_per_gpu_micros": snapshot_rate,
+        "gpu_count": snapshot_count,
         "execution_start": float(row["allocated_at"]),
         "execution_end_cap": float(row["execution_end"]),
     }

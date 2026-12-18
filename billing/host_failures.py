@@ -381,6 +381,7 @@ def remedy_attempt(attempt_id: str, *, now: float | None = None) -> dict[str, An
                 f"""SELECT a.attempt_id::text AS attempt_id, a.job_id, a.host_id, a.status,
                            a.failure_code, a.failure_details, a.pause_windows,
                            a.suspend_windows,
+                           a.customer_rate_micros, a.billed_gpu_count,
                            EXTRACT(EPOCH FROM a.started_at)::float8 AS started,
                            {billable_end_sql("a")} AS billable_end
                       FROM job_attempts a WHERE a.attempt_id = %s""",
@@ -411,7 +412,12 @@ def remedy_attempt(attempt_id: str, *, now: float | None = None) -> dict[str, An
             return None
         from rate_quote import validate_quote
 
-        total_rate = validate_quote(quote)
+        validate_quote(quote)
+        from control_plane.attempt_billing import attempt_hourly_micros
+
+        total_rate = attempt_hourly_micros(
+            attempt["customer_rate_micros"], attempt["billed_gpu_count"]
+        )
         cost_so_far = _attempt_cost_micros(conn, attempt, total_rate) + _earlier_meters_micros(
             conn, str(job["job_id"]), attempt_id
         )
@@ -604,26 +610,59 @@ def relaunch_job_id(failed_job_id: str, attempt_id: str) -> str:
     return hashlib.sha256(f"relaunch:{failed_job_id}:{attempt_id}".encode()).hexdigest()[:12]
 
 
-def relaunch_quote(original: dict[str, Any]) -> dict[str, Any]:
-    """The quote a relaunch is admitted at: the lower of the original rate and today's.
+def relaunch_quote(
+    original: dict[str, Any],
+    *,
+    max_rate_micros: int | None = None,
+    gpu_type_id: int | None = None,
+    min_vram_gb: float | None = None,
+) -> dict[str, Any]:
+    """The quote a relaunch is admitted at, capped by its failed attempt's rate.
 
     The same GPU model, variant, GPU count and shape as the rental that failed,
-    quoted from today's book. If the original rate was lower, the relaunch keeps
-    it: today's quote at the original rate, which is also the most it agrees to
-    pay, so placement can only lower it.
+    quoted from today's book. The relaunch keeps the lowest of the original,
+    actual failed-attempt and today's rates, so placement can only lower it.
+
+    The variant is the original's: a book quote names its GPU type, and the
+    launch spec's type (``gpu_type_id``) covers a quote that predates type
+    binding. Without either, a legacy quote is resolved by the launch's
+    VRAM requirement (``min_vram_gb``), never by silently falling back to
+    the model's default variant — a high-frequency rental must not come
+    back as the standard-frequency one.
     """
     from money import micros_to_cad
     from rate_quote import quote_rate
 
-    today = quote_rate(
-        str(original["gpu_model"]),
-        str(original.get("mode") or "on_demand"),
-        num_gpus=int(original["num_gpus"]),
-        vram_gb=original.get("vram_gb"),
-        form_factor=original.get("form_factor"),
-        whole_machine=bool(original.get("whole_machine")),
-    )
-    unit = min(int(original["unit_amount_micros"]), int(today["unit_amount_micros"]))
+    type_id = original.get("gpu_type_id") or gpu_type_id
+    if type_id is not None:
+        today = quote_rate(
+            str(original["gpu_model"]),
+            str(original.get("mode") or "on_demand"),
+            num_gpus=int(original["num_gpus"]),
+            gpu_type_id=int(type_id),
+            whole_machine=bool(original.get("whole_machine")),
+        )
+    elif original.get("vram_gb") is not None or original.get("form_factor"):
+        today = quote_rate(
+            str(original["gpu_model"]),
+            str(original.get("mode") or "on_demand"),
+            num_gpus=int(original["num_gpus"]),
+            vram_gb=original.get("vram_gb"),
+            form_factor=original.get("form_factor"),
+            whole_machine=bool(original.get("whole_machine")),
+        )
+    else:
+        today = quote_rate(
+            str(original["gpu_model"]),
+            str(original.get("mode") or "on_demand"),
+            num_gpus=int(original["num_gpus"]),
+            min_vram_gb=min_vram_gb,
+            whole_machine=bool(original.get("whole_machine")),
+        )
+    ceilings = [int(original["unit_amount_micros"]), int(today["unit_amount_micros"])]
+    if max_rate_micros is not None:
+        ceilings.append(int(max_rate_micros))
+    unit = min(ceilings)
     total = unit * int(today["num_gpus"])
     return {
         **today,
@@ -691,11 +730,17 @@ def start_relaunch(
             spec = job["spec"] or {}
             new_job_id = relaunch_job_id(failed_job_id, str(record["attempt_id"]))
             try:
+                from control_plane.attempt_billing import attempt_rate_snapshot
+
+                hourly_rate, billed_gpu_count = attempt_rate_snapshot(
+                    conn, str(record["attempt_id"])
+                )
                 _submit_relaunch(
                     spec,
                     job_id=new_job_id,
                     failed_job_id=failed_job_id,
                     failed_host_id=str(record.get("host_id") or ""),
+                    max_rate_micros=hourly_rate // billed_gpu_count,
                     image_principals=image_principals,
                 )
             except (
@@ -763,6 +808,7 @@ def _submit_relaunch(
     job_id: str,
     failed_job_id: str,
     failed_host_id: str,
+    max_rate_micros: int | None = None,
     image_principals: list[str] | None,
 ):
     """The failed rental's own launch terms, through the one job-creation authority.
@@ -770,14 +816,20 @@ def _submit_relaunch(
     Everything the renter approved is kept: image, command, GPU model and
     count, shape, storage, spending limit and the restart choice. Not kept:
     a pin to the failed machine or one of its GPUs, and the price, which is
-    the lower of the original and today's (:func:`relaunch_quote`).
+    capped by the original, failed-attempt and today's rates
+    (:func:`relaunch_quote`).
     """
     from scheduler import submit_job
 
     launch = spec.get("launch_spec") or {}
     admission = spec.get("admission_request") or {}
     owner = str(spec.get("owner_id") or spec.get("owner") or admission.get("owner") or "")
-    quote = relaunch_quote(spec["service_tier_quote"])
+    quote = relaunch_quote(
+        spec["service_tier_quote"],
+        max_rate_micros=max_rate_micros,
+        gpu_type_id=launch.get("gpu_type_id"),
+        min_vram_gb=float(launch.get("vram_needed_gb") or 0) or None,
+    )
     return submit_job(
         launch.get("name"),
         float(launch.get("vram_needed_gb") or 0),
