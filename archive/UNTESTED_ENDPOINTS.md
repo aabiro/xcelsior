@@ -2,7 +2,7 @@
 
 _Regenerated 2026-12-18 by `scripts/regenerate_untested_endpoints.py`: a route/CLI command counts as covered when **either** its path (prefix before `{…}`) **or** its handler function name appears anywhere under `tests/`._ CLI commands require a `test_cmd_*` smoke test in `tests/test_cli*.py`._
 
-**10 of 657 routes (1%)** and **0 of 45 CLI commands** (0%) have no test signal.
+**10 of 658 routes (1%)** and **0 of 45 CLI commands** (0%) have no test signal.
 
 Workflow per item: write a `TestClient` (or CLI) test → if it works, tick the box; if it 500s/throws, fix-or-delete then tick. Caveat: a few may be exercised transitively; confirm with the test.
 
@@ -103,6 +103,7 @@ Workflow per item: write a `TestClient` (or CLI) test → if it works, tick the 
 - [x] `POST /agent/v2/commands/{command_id}/nack` — `api_v2_command_nack`
 - [x] `POST /agent/v2/disks/failed` — `api_v2_disk_failed`
 - [x] `POST /agent/v2/disks/grant` — `api_v2_disk_grant`
+- [x] `POST /agent/v2/disks/progress` — `api_v2_disk_progress`
 - [x] `POST /agent/v2/disks/stored` — `api_v2_disk_stored`
 - [x] `POST /agent/v2/leases/claim` — `api_v2_lease_claim`
 - [x] `POST /agent/v2/leases/release` — `api_v2_lease_release`
