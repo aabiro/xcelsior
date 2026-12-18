@@ -1652,6 +1652,12 @@
    "params": true
   },
   {
+   "path": "/instances/{job_id}/start-quote",
+   "kind": "user",
+   "module": "instances",
+   "params": true
+  },
+  {
    "path": "/internal/route/{slug}/{port}",
    "kind": "public",
    "module": "instances",

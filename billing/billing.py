@@ -1467,6 +1467,25 @@ class BillingEngine:
             ).fetchone()
         return int((row["held"] if isinstance(row, dict) else row[0]) or 0) if row else 0
 
+    def start_slice_cad(self, conn, job: dict) -> float:
+        """One billing slice of the run a start would place, for the start gate.
+
+        A later run of an instance is priced by the rate lock
+        (:func:`control_plane.rate_lock.start_quote`): the last run's rate within
+        7 days of its end, today's rate after. A first run is priced from its
+        own quote (:meth:`resume_slice_cad`). Raises
+        ``control_plane.rate_lock.RateUnavailable`` when today's book has no rate.
+        """
+        from control_plane.rate_lock import start_quote
+
+        raw_spec = job.get("spec")
+        quote = start_quote(
+            conn, str(job["job_id"]), raw_spec if isinstance(raw_spec, dict) else None
+        )
+        if quote is None:
+            return self.resume_slice_cad(job)
+        return round(micros_to_cad(quote.hourly_micros) * PERIODIC_BILLING_INTERVAL_SEC / 3600, 6)
+
     def resume_slice_cad(self, job: dict) -> float:
         """One periodic billing slice of an admitted workload, for the start gate.
 
@@ -2613,8 +2632,19 @@ class BillingEngine:
             return {"cap_micros": cap, "spent_micros": spent}
         return None
 
-    def start_instance(self, job_id: str) -> dict:
-        """Queue an admitted stopped workload for a fresh placement attempt."""
+    def start_instance(
+        self,
+        job_id: str,
+        *,
+        accept_rate_micros: int | None = None,
+        accepted_by: str | None = None,
+    ) -> dict:
+        """Queue an admitted stopped workload for a fresh placement attempt.
+
+        After the 7-day rate lock, ``accept_rate_micros`` must accept today's
+        rate per GPU-hour; otherwise the start is refused with
+        ``rate_not_accepted`` and today's quote.
+        """
         from db import _get_pg_pool
         from psycopg.rows import dict_row
 
@@ -2650,12 +2680,15 @@ class BillingEngine:
             if at_cap:
                 return {"started": False, "reason": "spend_cap_reached", "job_id": job_id, **at_cap}
 
+            from control_plane.rate_lock import RateUnavailable
             from rate_quote import UnquotedJob
 
             try:
-                required_cad = self.resume_slice_cad(job)
+                required_cad = self.start_slice_cad(conn, job)
             except UnquotedJob:
                 return {"started": False, "reason": "no_quote_to_bill", "job_id": job_id}
+            except RateUnavailable:
+                return {"started": False, "reason": "rate_unavailable", "job_id": job_id}
             owner = job.get("owner") or ""
             fund = self.wallet_has_available_funds(
                 owner,
@@ -2684,6 +2717,8 @@ class BillingEngine:
                     job_id=job_id,
                     created_by="billing_start",
                     intent="resume",
+                    accept_rate_micros=accept_rate_micros,
+                    accepted_by=accepted_by,
                 )
                 if not resumed.ok:
                     return {
@@ -2691,6 +2726,7 @@ class BillingEngine:
                         "reason": resumed.reason or "fenced_resume_failed",
                         "job_id": job_id,
                         "status": resumed.status or None,
+                        "quote": resumed.quote,
                     }
                 log.info("START fenced resume → queued job=%s", job_id)
                 return {
@@ -2702,8 +2738,18 @@ class BillingEngine:
 
         return {"started": False, "reason": "native_attempt_required", "job_id": job_id}
 
-    def restart_instance(self, job_id: str) -> dict:
-        """Settle the current attempt, then queue a fresh fenced attempt."""
+    def restart_instance(
+        self,
+        job_id: str,
+        *,
+        accept_rate_micros: int | None = None,
+        accepted_by: str | None = None,
+    ) -> dict:
+        """Settle the current attempt, then queue a fresh fenced attempt.
+
+        A running instance restarts at its own rates. A stopped one follows the
+        rate lock as :meth:`start_instance` does.
+        """
         from db import _get_pg_pool
         from psycopg.rows import dict_row
 
@@ -2744,12 +2790,15 @@ class BillingEngine:
                     **at_cap,
                 }
 
+            from control_plane.rate_lock import RateUnavailable
             from rate_quote import UnquotedJob
 
             try:
-                required_cad = self.resume_slice_cad(job)
+                required_cad = self.start_slice_cad(conn, job)
             except UnquotedJob:
                 return {"restarted": False, "reason": "no_quote_to_bill", "job_id": job_id}
+            except RateUnavailable:
+                return {"restarted": False, "reason": "rate_unavailable", "job_id": job_id}
             owner = job.get("owner") or ""
             fund = self.wallet_has_available_funds(
                 owner,
@@ -2812,6 +2861,8 @@ class BillingEngine:
                     job_id=job_id,
                     created_by="billing_restart",
                     intent="restart",
+                    accept_rate_micros=accept_rate_micros,
+                    accepted_by=accepted_by,
                 )
                 if not resumed.ok:
                     return {
@@ -2819,6 +2870,7 @@ class BillingEngine:
                         "reason": resumed.reason or "fenced_restart_failed",
                         "job_id": job_id,
                         "status": resumed.status or None,
+                        "quote": resumed.quote,
                     }
                 log.info("RESTART fenced resume → queued job=%s", job_id)
                 return {

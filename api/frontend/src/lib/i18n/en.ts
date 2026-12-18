@@ -1169,6 +1169,10 @@ const en: Record<string, string> = {
   "dash.hosts.no_telemetry": "No telemetry data available for this host.",
 
   /* ── Dashboard, Instances ──────────────────────────────────────────── */
+  "dash.instances.start_rate_locked": "It starts at {rate}, the rate of its last run, kept until {date}.",
+  "dash.instances.start_rate_today": "Its 7-day rate lock ended on {date}, so it starts at today's rate: {rate}.",
+  "dash.instances.start_rate_changed": "Today's rate changed since you opened this. Check the new rate and start again.",
+  "dash.instances.start_rate_open_instance": "This instance's 7-day rate lock has ended. Open it to see today's rate and start it.",
   "dash.instances.title": "Instances",
   "dash.instances.submit": "Launch Instance",
   "dash.instances.search": "Search instances...",

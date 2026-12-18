@@ -4129,6 +4129,14 @@ export interface components {
              */
             public_key: string;
         };
+        /**
+         * StartRateAcceptance
+         * @description The rate per GPU-hour a customer accepts to start an instance after its rate lock.
+         */
+        StartRateAcceptance: {
+            /** Accept Rate Micros */
+            accept_rate_micros?: number | null;
+        };
         /** StatusUpdate */
         StatusUpdate: {
             /** Status */

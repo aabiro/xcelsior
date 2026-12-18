@@ -266,6 +266,9 @@ BILLING_TABLES = frozenset(
         "price_books",
         "price_rows",
         "live_price_book",
+        # The rate a customer accepted to start an instance after its 7-day
+        # rate lock (216). Written by control_plane/rate_lock.py.
+        "restart_quotes",
         # Wise payout rail (159): where a provider is paid, one row per
         # transfer, and the webhook delivery log. Same writer as payout_splits.
         "provider_wise_recipients",

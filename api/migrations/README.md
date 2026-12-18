@@ -98,7 +98,16 @@ since spent on other content. The companion anticipated this and instructs
 the implementer to inspect the real head and renumber (§14, §22.10). This
 table is that renumbering, recorded once so no future work guesses.
 
-**Repository head: `215_a_host_sets_a_private_payout_floor.py`.**
+**Repository head: `216_a_stopped_instance_keeps_its_rate_for_seven_days.py`.**
+
+216 adds the stopped-instance rate lock (Phase 5 of the definitive build plan):
+`pricing_configs.stopped_lock_s` (604800, 7 days, for every config version)
+and `restart_quotes`, the rate a customer accepted to start an instance whose
+lock had ended, one row per run it follows. A new run of an instance keeps the
+rates of the run before it while the lock holds; after it a start takes that
+day's rate, accepted first, and the run is written at the lower of that and the
+book's rate when it is placed. The runtime floor moves to 216. It ships with
+215, in the deploy that runs to head. Downgrade drops the table and the column.
 
 215 adds `hosts.payout_floor_micros`: a host's private payout floor, the
 lowest payout per GPU-hour it accepts, NULL for none and otherwise a positive

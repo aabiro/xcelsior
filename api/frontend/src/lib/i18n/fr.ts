@@ -1166,6 +1166,10 @@ const fr: Record<string, string> = {
   "dash.hosts.no_telemetry": "Aucune donnée de télémétrie pour cet hôte.",
 
   /* ── Tableau de bord, Instances ────────────────────────────────────── */
+  "dash.instances.start_rate_locked": "Elle démarre à {rate}, le tarif de sa dernière exécution, conservé jusqu'au {date}.",
+  "dash.instances.start_rate_today": "Son tarif garanti de 7 jours a pris fin le {date} : elle démarre au tarif du jour, {rate}.",
+  "dash.instances.start_rate_changed": "Le tarif du jour a changé depuis l'ouverture de cette fenêtre. Vérifiez le nouveau tarif et redémarrez.",
+  "dash.instances.start_rate_open_instance": "Le tarif garanti de 7 jours de cette instance a pris fin. Ouvrez-la pour voir le tarif du jour et la démarrer.",
   "dash.instances.title": "Instances",
   "dash.instances.submit": "Lancer une instance",
   "dash.instances.search": "Rechercher des instances...",

@@ -550,18 +550,18 @@ def reserve_and_bind(
     )
 
     # ── Step 7/9: attempt row (unique active-attempt index backstops) ─
-    from control_plane.attempt_billing import (
-        RATE_SNAPSHOT_COLUMNS,
-        capture_billing_snapshot,
-        snapshot_rates,
-    )
+    from control_plane.attempt_billing import RATE_SNAPSHOT_COLUMNS, capture_billing_snapshot
+    from control_plane.rate_lock import run_rates
 
     host_payload = {**(_one(host, "payload", 3) or {}), "host_id": host_id}
     try:
         billing_snapshot = capture_billing_snapshot(
             dict(spec), _one(job, "owner_id", 10), host_payload
         )
-        rates = snapshot_rates(conn, billing_snapshot, dict(spec))
+        # A first run is priced from its quote and today's book; a later run of
+        # the same instance keeps the rates of the run before it, unless its
+        # customer accepted today's rate to start it after the 7-day lock.
+        rates = run_rates(conn, job_id, billing_snapshot, dict(spec))
     except (ValueError, TypeError, OverflowError) as exc:
         raise HostNotEligible("billable placement evidence is invalid", reason=str(exc)) from exc
     # The host's private floor, read under the host lock, against the payout

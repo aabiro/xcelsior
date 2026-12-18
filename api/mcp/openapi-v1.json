@@ -9199,6 +9199,25 @@
         "title": "SshKeyIn",
         "description": "An SSH public key to register.\n\nBoth fields default to empty so the handler, not the schema, reports what\nis wrong with them: an empty key is a 400 naming the field, exactly as it\nwas before this model existed, and a client that relied on that keeps it."
       },
+      "StartRateAcceptance": {
+        "properties": {
+          "accept_rate_micros": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Accept Rate Micros"
+          }
+        },
+        "type": "object",
+        "title": "StartRateAcceptance",
+        "description": "The rate per GPU-hour a customer accepts to start an instance after its rate lock."
+      },
       "StatusUpdate": {
         "properties": {
           "status": {

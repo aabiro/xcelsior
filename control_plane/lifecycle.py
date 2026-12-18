@@ -74,6 +74,9 @@ class FreshAttemptResult:
     status: str
     reason: str | None = None
     intent: str = "resume"
+    #: The start quote, when the start was refused because the 7-day rate
+    #: lock had ended and today's rate was not accepted (``rate_not_accepted``).
+    quote: dict[str, Any] | None = None
 
 
 def _mark_stopping_with_intent(
@@ -502,6 +505,8 @@ def request_fresh_attempt_resume(
     job_id: str,
     created_by: str,
     intent: LifecycleIntent = "resume",
+    accept_rate_micros: int | None = None,
+    accepted_by: str | None = None,
 ) -> FreshAttemptResult:
     """Re-admit a stopped fenced-history job for a **new** placement attempt.
 
@@ -509,6 +514,12 @@ def request_fresh_attempt_resume(
     Sets ``status=queued, phase=pending, desired_state=running``,
     clears host assignment and schedule-claim residue, records
     ``lifecycle_intent``. Scheduler claim/reserve creates the next attempt.
+
+    The rate lock (:mod:`control_plane.rate_lock`) is decided here, in the
+    same transaction: within 7 days of the last run's end the next run keeps
+    its rates; after that the start must accept today's rate
+    (``accept_rate_micros``), or it is refused with ``rate_not_accepted`` and
+    today's quote.
     """
     if intent not in ("resume", "restart"):
         return FreshAttemptResult(
@@ -605,6 +616,31 @@ def request_fresh_attempt_resume(
                 status=status,
                 reason="not_fenced_history",
                 intent=intent,
+            )
+
+        from control_plane.rate_lock import RateNotAccepted, RateUnavailable, accept_start
+
+        spec = _get(job, "spec", 7)
+        try:
+            accept_start(
+                conn,
+                job_id,
+                spec if isinstance(spec, dict) else None,
+                accept_rate_micros,
+                by=accepted_by or created_by,
+            )
+        except RateNotAccepted as refused:
+            return FreshAttemptResult(
+                ok=False,
+                job_id=job_id,
+                status=status,
+                reason="rate_not_accepted",
+                intent=intent,
+                quote=refused.quote.view(),
+            )
+        except RateUnavailable:
+            return FreshAttemptResult(
+                ok=False, job_id=job_id, status=status, reason="rate_unavailable", intent=intent
             )
 
         # Re-admit without sticky lifecycle_intent — a residual

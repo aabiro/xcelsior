@@ -961,12 +961,52 @@ export async function stopInstance(instanceId: string) {
   return apiFetch(`/instances/${encodeURIComponent(instanceId)}/stop`, { method: "POST" });
 }
 
-export async function startInstance(instanceId: string) {
-  return apiFetch(`/instances/${encodeURIComponent(instanceId)}/start`, { method: "POST" });
+/** What starting a stopped instance costs per GPU-hour, before it starts.
+ *  Within 7 days of its last run's end it keeps that run's rate (`locked`);
+ *  after that it starts at today's rate, which the start must accept. */
+export interface StartQuote {
+  job_id: string;
+  locked: boolean;
+  lock_ends_at: string;
+  rate_micros_per_gpu_hour: number;
+  gpu_count: number;
+  hourly_micros: number;
+  book_version: number | null;
+  requires_acceptance: boolean;
 }
 
-export async function restartInstance(instanceId: string) {
-  return apiFetch(`/instances/${encodeURIComponent(instanceId)}/restart`, { method: "POST" });
+export async function fetchStartQuote(instanceId: string): Promise<StartQuote | null> {
+  const res = await apiFetch<{ quote: StartQuote | null }>(
+    `/instances/${encodeURIComponent(instanceId)}/start-quote`,
+  );
+  return res.quote;
+}
+
+/** The 409 a start gets when its rate lock ended and today's rate was not accepted. */
+export function rateNotAccepted(err: unknown): StartQuote | null {
+  if (!(err instanceof ApiError) || err.status !== 409) return null;
+  const body = err.body as { error?: { code?: string; quote?: StartQuote } } | undefined;
+  return body?.error?.code === "rate_not_accepted" ? body.error.quote ?? null : null;
+}
+
+function acceptance(acceptRateMicros?: number): RequestInit {
+  return acceptRateMicros
+    ? { body: JSON.stringify({ accept_rate_micros: acceptRateMicros }) }
+    : {};
+}
+
+export async function startInstance(instanceId: string, acceptRateMicros?: number) {
+  return apiFetch(`/instances/${encodeURIComponent(instanceId)}/start`, {
+    method: "POST",
+    ...acceptance(acceptRateMicros),
+  });
+}
+
+export async function restartInstance(instanceId: string, acceptRateMicros?: number) {
+  return apiFetch(`/instances/${encodeURIComponent(instanceId)}/restart`, {
+    method: "POST",
+    ...acceptance(acceptRateMicros),
+  });
 }
 
 export async function terminateInstance(instanceId: string) {

@@ -1243,6 +1243,10 @@
     "class": "redundant",
     "notes": "the same logs get_instance_logs already reaches, delivered as a plain-text file for a browser. Same capability, different delivery — the shape ruled redundant for the OpenAI shims in 1cabc0e"
   },
+  "GET /instances/{job_id}/start-quote": {
+    "class": "gap",
+    "notes": "What starting a stopped instance costs per GPU-hour: its last run's rate within 7 days of the stop, today's rate after, which the start must accept. No MCP tool starts instances."
+  },
   "GET /instances/{job_id}/logs/stream": {
     "class": "gap",
     "notes": "a live tail rather than a snapshot, which is a different capability from the one get_instance_logs provides. Same reasoning as the serverless stream route"

@@ -2,7 +2,7 @@
 
 _Regenerated 2026-12-18 by `scripts/regenerate_untested_endpoints.py`: a route/CLI command counts as covered when **either** its path (prefix before `{…}`) **or** its handler function name appears anywhere under `tests/`._ CLI commands require a `test_cmd_*` smoke test in `tests/test_cli*.py`._
 
-**10 of 653 routes (1%)** and **0 of 45 CLI commands** (0%) have no test signal.
+**10 of 654 routes (1%)** and **0 of 45 CLI commands** (0%) have no test signal.
 
 Workflow per item: write a `TestClient` (or CLI) test → if it works, tick the box; if it 500s/throws, fix-or-delete then tick. Caveat: a few may be exercised transitively; confirm with the test.
 
@@ -437,6 +437,7 @@ Workflow per item: write a `TestClient` (or CLI) test → if it works, tick the 
 - [x] `POST /instances/{job_id}/restart` — `api_restart_instance`  ✓ test_instances_endpoints_coverage.py
 - [x] `POST /instances/{job_id}/snapshot` — `api_snapshot_instance`  ✓ test_instances_endpoints_coverage.py
 - [x] `POST /instances/{job_id}/start` — `api_start_instance`  ✓ test_instances_endpoints_coverage.py
+- [x] `GET /instances/{job_id}/start-quote` — `api_instance_start_quote`  ✓ test_instances_endpoints_coverage.py
 - [x] `POST /instances/{job_id}/stop` — `api_stop_instance`  ✓ test_instances_endpoints_coverage.py
 - [x] `POST /instances/{job_id}/terminate` — `api_terminate_instance`  ✓ test_instances_endpoints_coverage.py
 - [x] `POST /instances/{job_id}/unlock` — `api_unlock_instance`  ✓ test_instances_endpoints_coverage.py
