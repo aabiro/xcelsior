@@ -240,6 +240,7 @@ class World:
         failure: str | None = None,
         gpus: int = 1,
         charge: str | None = None,
+        rate_micros: int | None = None,
     ) -> str:
         """One renter job on ``host_id`` that ran ``seconds`` from ``start``.
 
@@ -247,10 +248,21 @@ class World:
         records it against the host, as ``failure_fault`` does.
         ``charge``: ``"paid"`` or ``"free"``: a charge on the job, after a card
         deposit or spending unfunded credit (an admin or test grant).
+        ``rate_micros``: the rate per GPU-hour the attempt was placed at. It
+        defaults to the rate the job's $1 charge is for, so the run's meter,
+        charge and frozen rates agree; the host rate is that less the take
+        rate in force, rounded down, as a placement freezes it.
         """
+        from control_plane.attempt_billing import host_rate_micros
+        from provider_settlement import platform_cut_bps
+
         job_id = self._id("job")
         end = start + seconds
         attempt = str(uuid.uuid4())
+        if rate_micros is None:
+            gpu_seconds = max(float(seconds) * gpus, 1.0)
+            rate_micros = max(1, round(CHARGE_MICROS * 3600 / gpu_seconds))
+        take = platform_cut_bps()
         job_status = "completed" if status == "succeeded" else "failed"
         self.sql(
             """INSERT INTO jobs (job_id, status, priority, submitted_at, host_id, payload,
@@ -269,9 +281,11 @@ class World:
         )
         self.sql(
             """INSERT INTO job_attempts (attempt_id, job_id, attempt_number, status, host_id,
-                   fencing_token, failure_code, failure_details, started_at, ended_at)
+                   fencing_token, failure_code, failure_details, started_at, ended_at,
+                   billed_gpu_count, max_rate_micros, customer_rate_micros, list_rate_micros,
+                   host_rate_micros, payout_topup_micros, take_rate_bp)
                VALUES (%s, %s, 1, %s, %s, %s, %s, %s::jsonb, to_timestamp(%s),
-                       to_timestamp(%s))""",
+                       to_timestamp(%s), %s, %s, %s, %s, %s, 0, %s)""",
             (
                 attempt,
                 job_id,
@@ -282,6 +296,12 @@ class World:
                 json.dumps({"error": failure} if failure else {}),
                 start,
                 end,
+                gpus,
+                rate_micros,
+                rate_micros,
+                rate_micros,
+                host_rate_micros(rate_micros, take),
+                take,
             ),
         )
         self.sql(

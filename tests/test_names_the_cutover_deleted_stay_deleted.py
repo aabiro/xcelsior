@@ -247,6 +247,25 @@ DELETED: dict[str, tuple[str, ...]] = {
         "load_rate_card",
         "export_gpu_hardware_catalog",
     ),
+    "per-job settlement and payout_splits as the balance (Phase 6)": (
+        "prepare_settlement",
+        "claim_settlements",
+        "mark_settlement_paid",
+        "mark_awaiting_paypal_capture",
+        "mark_settlement_retry",
+        "SettlementConflict",
+        "split_source_micros",
+        "refuse_unpayable",
+        "split_payout(",
+        "settle_queued_payouts",
+        "_process_stripe_claim",
+        "_stripe_create_transfer",
+        "provider_settlement_daily",
+        "create_marketplace_order",
+        "capture_marketplace_order",
+        "marketplace_purchase_unit",
+        "seller_payee",
+    ),
 }
 
 # These identifiers remain only as billing-domain classifications and their

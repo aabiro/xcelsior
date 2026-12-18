@@ -1,7 +1,11 @@
-"""Exact, PostgreSQL-authoritative provider settlement primitives.
+"""The evidence a host's earning is accrued from, and the split it is written as.
 
-The public payout APIs identify a job and a rail; they never supply money.
-Eligibility is reconstructed under a job row lock from:
+The balance accrual (``billing/provider_payouts.py``) is the only caller: a
+host's money reaches its balance from there and leaves by withdrawal, kept in
+the platform ledger (``billing/platform_ledger.py``). The per-job settlement
+that once paid one job at a time on Stripe, PayPal or Wise is deleted (Phase 6).
+No caller supplies money; the earning is reconstructed under a job row lock
+from:
 
 * ``ledger_transactions.amount_micros`` — exact amount actually charged;
 * ``usage_meters.total_cost_micros`` — terminal usage evidence (for a
@@ -13,27 +17,22 @@ Eligibility is reconstructed under a job row lock from:
   payout top-up, and billable GPU-seconds for each provider earning; and
 * ``provider_accounts`` — payout currency and tax province.
 
-The resulting row in ``payout_splits`` is the single cross-rail authority for
-the job.  External calls happen only after a durable leased claim is committed.
+The earning is the attempt's frozen host rate and top-up times its billable
+GPU-seconds (:func:`payout_attempts`), rounded down to the cent by the accrual;
+:func:`payout_split_from_earnings` writes it against what the renter paid.
 """
 
 from __future__ import annotations
 
 import os
 import re
-import time
-import uuid
 from dataclasses import asdict, dataclass
 from decimal import ROUND_HALF_UP, Decimal
-from typing import Any, Iterable
+from typing import Any
 
-from money import CURRENCY, MICROS_PER_CAD, micros_to_cad
+from money import MICROS_PER_CAD, micros_to_cad
 
 MICROS_PER_CENT = MICROS_PER_CAD // 100
-_ALLOWED_RAILS = {"stripe", "paypal", "wise"}
-_CLAIMABLE_RAILS = {"stripe", "paypal"}
-_ELIGIBLE_JOB_STATUSES = {"completed", "terminated"}
-_ELIGIBLE_JOB_PHASES = {"succeeded"}
 
 
 class SettlementError(RuntimeError):
@@ -51,11 +50,6 @@ class SettlementNotFound(SettlementError):
 
 
 class SettlementNotEligible(SettlementError):
-    def __init__(self, reason: str, message: str):
-        super().__init__(reason, message, status_code=409)
-
-
-class SettlementConflict(SettlementError):
     def __init__(self, reason: str, message: str):
         super().__init__(reason, message, status_code=409)
 
@@ -150,63 +144,14 @@ def tax_rate_bps_for_province(province: str) -> tuple[int, str]:
     return bps, str(description or "")
 
 
-def split_source_micros(
-    source_total_micros: int,
-    *,
-    cut_bps: int | None = None,
-    tax_bps: int = 0,
-) -> ExactSettlementSplit:
-    """Create a deterministic, zero-residual settlement split at one cut.
-
-    The cut is the take rate (:func:`platform_cut_bps`) unless ``cut_bps`` names
-    one, and the split stores it, so a later change of the rate never rewrites
-    a split already written. Stripe and PayPal settle CAD in cents. The paid
-    source stays preserved in micro-CAD, while the rail total is rounded
-    half-up once to a cent. The explicit adjustment makes that boundary
-    auditable. Platform commission is rounded once to cents and the provider
-    receives the exact residual, so:
-
-    ``provider_share_micros + platform_share_micros == total_micros``.
-    """
-
-    source = int(source_total_micros)
-    if source <= 0:
-        raise ValueError("source_total_micros must be positive")
-    cut = platform_cut_bps() if cut_bps is None else int(cut_bps)
-    tax = int(tax_bps)
-    if not 0 <= cut <= 10_000:
-        raise ValueError("cut_bps must be between 0 and 10000")
-    if not 0 <= tax <= 10_000:
-        raise ValueError("tax_bps must be between 0 and 10000")
-
-    total_cents = _half_up_div(source, MICROS_PER_CENT)
-    if total_cents <= 0:
-        raise ValueError("source amount is below the minimum payable rail unit")
-    platform_cents = _half_up_div(total_cents * cut, 10_000)
-    provider_cents = total_cents - platform_cents
-    tax_cents = _half_up_div(total_cents * tax, 10_000)
-
-    total = total_cents * MICROS_PER_CENT
-    return ExactSettlementSplit(
-        source_total_micros=source,
-        total_micros=total,
-        provider_share_micros=provider_cents * MICROS_PER_CENT,
-        platform_share_micros=platform_cents * MICROS_PER_CENT,
-        gst_hst_micros=tax_cents * MICROS_PER_CENT,
-        rounding_adjustment_micros=total - source,
-        platform_cut_bps=cut,
-        tax_rate_bps=tax,
-    )
-
-
 def payout_attempts(conn, *, job_id: str, job_host_id: str) -> list[dict]:
     """Return each terminal meter's source, provider and frozen payout terms.
 
     A legacy meter without an attempt id is only attributable to the job's
     recorded host. An attempt-bound meter must match its attempt's host. This
     keeps relaunches on different hosts from being paid to the job's latest
-    host. Historical attempts have no frozen host rate; callers use the
-    explicit legacy charge-split fallback for those rows.
+    host. An attempt from before rates were frozen has no host rate
+    (``payout_exact_micros`` is None); the accrual earns nothing new on it.
     """
 
     rows = conn.execute(
@@ -355,9 +300,9 @@ def payout_split_from_earnings(
     if not 0 <= cut <= 10_000 or not 0 <= tax <= 10_000:
         raise ValueError("cut_bps and tax_bps must be between 0 and 10000")
     customer_cents = _half_up_div(source, MICROS_PER_CENT)
+    # The accrual passes whole cents (rounded down); a zero earning splits a
+    # run's last charge that did not reach another cent for the host.
     earning_cents = _half_up_div(earning, MICROS_PER_CENT)
-    if earning_cents <= 0:
-        raise ValueError("provider payout is below the minimum payable rail unit")
     total_cents = max(customer_cents, earning_cents)
     total = total_cents * MICROS_PER_CENT
     provider_share = earning_cents * MICROS_PER_CENT
@@ -396,77 +341,6 @@ def _as_dict(row: Any) -> dict:
         raise TypeError("settlement queries require dict-like rows") from None
 
 
-def _validate_existing(
-    row: dict,
-    *,
-    provider_id: str,
-    rail: str,
-    expected_customer_id: str | None,
-) -> dict:
-    if str(row.get("provider_id") or "") != provider_id:
-        raise SettlementConflict(
-            "provider_mismatch",
-            "The job is already bound to a different provider settlement",
-        )
-    if str(row.get("payment_rail") or "") == "balance" and rail != "balance":
-        raise SettlementConflict(
-            "earnings_in_balance",
-            "This job's earnings are in the provider's balance: withdraw them "
-            "from the earnings page",
-        )
-    if str(row.get("payment_rail") or "") != rail:
-        raise SettlementConflict(
-            "rail_already_selected",
-            f"The job is already bound to the {row.get('payment_rail')} payout rail",
-        )
-    customer_id = str(row.get("customer_id") or "")
-    if expected_customer_id and customer_id != expected_customer_id:
-        raise SettlementNotFound("No eligible settlement exists for this customer")
-    return row
-
-
-def get_settlement(
-    conn,
-    *,
-    job_id: str,
-    provider_id: str | None = None,
-    rail: str | None = None,
-    expected_customer_id: str | None = None,
-) -> dict | None:
-    # Attempt-attributed balance accruals key their splits
-    # ``provider-job:<id>:attempt:<attempt>``; a per-job settlement must see
-    # them, or it would pay usage the balance already holds. The exact key
-    # sorts first, so an existing per-job row wins over an accrual row.
-    row = conn.execute(
-        """
-        SELECT * FROM payout_splits
-         WHERE settlement_key = %s OR starts_with(settlement_key, %s)
-         ORDER BY settlement_key = %s DESC
-         LIMIT 1
-        """,
-        (
-            settlement_key(job_id),
-            settlement_key(job_id) + ":attempt:",
-            settlement_key(job_id),
-        ),
-    ).fetchone()
-    if row is None:
-        return None
-    result = _as_dict(row)
-    if result.get("attempt_id") is not None:
-        # The column is a uuid; every other reader of a split names the
-        # attempt as text, as payout_attempts does.
-        result["attempt_id"] = str(result["attempt_id"])
-    if provider_id is not None and rail is not None:
-        return _validate_existing(
-            result,
-            provider_id=provider_id,
-            rail=rail,
-            expected_customer_id=expected_customer_id,
-        )
-    return result
-
-
 def reconciled_charge(
     conn,
     *,
@@ -480,8 +354,8 @@ def reconciled_charge(
     Raises ``SettlementNotEligible`` unless the wallet charges, the terminal
     usage meters and the job's ownership all agree. ``auth`` is the job row
     locked by the caller, with ``job_type``, ``job_owner`` and ``host_id``.
-    Shared by the per-job settlement and the balance accrual
-    (``billing/provider_payouts.py``), so both pay on the same evidence.
+    The balance accrual (``billing/provider_payouts.py``) pays on nothing
+    less.
     """
 
     if auth.get("job_type") == "serverless_worker":
@@ -614,412 +488,6 @@ def reconciled_charge(
         )
 
     return customer_id, charged_micros
-
-
-def prepare_settlement(
-    conn,
-    *,
-    job_id: str,
-    provider_id: str,
-    rail: str,
-    expected_customer_id: str | None = None,
-    cut_bps: int | None = None,
-) -> dict:
-    """Create or return one exact cross-rail settlement under a job lock.
-
-    Internal only: no provider route reaches it (``POST
-    /api/providers/{id}/payout`` answers 410, and provider money leaves through
-    the balance and its withdrawals, ``billing/provider_payouts.py``). It pays
-    only what the balance accrual would pay: a job the accrual holds (the
-    provider's own) or refuses (credit no payment stood behind, Xcelsior's own
-    work) raises ``SettlementNotEligible`` with the accrual's reason, through
-    the same decision (``provider_payouts.payout_decision``).
-
-    A single attempt is represented by one settlement row. Its provider share
-    comes from the attempt's frozen host rate and top-up; an old attempt with
-    no host snapshot uses the historical customer-charge split. Jobs with
-    multiple attempt/provider rows accrue through the provider balance path,
-    which can represent each provider independently.
-    """
-
-    job_id = str(job_id or "").strip()
-    provider_id = str(provider_id or "").strip()
-    rail = str(rail or "").strip().lower()
-    if not job_id or not provider_id:
-        raise SettlementNotEligible("invalid_identity", "job_id and provider_id are required")
-    if rail not in _ALLOWED_RAILS:
-        raise SettlementNotEligible(
-            "unsupported_rail", "payment rail must be stripe, paypal or wise"
-        )
-
-    authority = conn.execute(
-        """
-        SELECT j.job_id, j.status AS job_status, j.phase AS job_phase,
-               j.host_id, j.owner_id, j.spec->>'job_type' AS job_type,
-               NULLIF(j.owner_id, '') AS job_owner,
-               h.provider_id AS host_provider_id,
-               pa.default_currency, pa.province
-          FROM jobs j
-          JOIN hosts h ON h.host_id = j.host_id
-          JOIN provider_accounts pa ON pa.provider_id = h.provider_id
-         WHERE j.job_id = %s
-         FOR UPDATE OF j
-        """,
-        (job_id,),
-    ).fetchone()
-    if authority is None:
-        raise SettlementNotFound("Job, host, or provider settlement authority was not found")
-    auth = _as_dict(authority)
-
-    existing = get_settlement(
-        conn,
-        job_id=job_id,
-        provider_id=provider_id,
-        rail=rail,
-        expected_customer_id=expected_customer_id,
-    )
-    if existing is not None:
-        return existing
-
-    authoritative_provider = str(auth.get("host_provider_id") or "")
-    if authoritative_provider != provider_id:
-        # Return not-found rather than revealing another provider's earning.
-        raise SettlementNotFound("No eligible settlement exists for this provider")
-
-    status = str(auth.get("job_status") or "").lower()
-    phase = str(auth.get("job_phase") or "").lower()
-    if status not in _ELIGIBLE_JOB_STATUSES and phase not in _ELIGIBLE_JOB_PHASES:
-        raise SettlementNotEligible(
-            "job_not_terminal",
-            "Provider settlement is available only after authoritative terminal completion",
-        )
-
-    currency = str(auth.get("default_currency") or "").upper()
-    if currency != CURRENCY:
-        raise SettlementNotEligible(
-            "unsupported_currency",
-            "Provider settlement currently requires a PostgreSQL currency of CAD",
-        )
-
-    customer_id, charged_micros = reconciled_charge(
-        conn, job_id=job_id, auth=auth, expected_customer_id=expected_customer_id
-    )
-
-    attempts = payout_attempts(conn, job_id=job_id, job_host_id=str(auth.get("host_id") or ""))
-    if len(attempts) != 1 or attempts[0]["provider_id"] != provider_id:
-        raise SettlementNotEligible(
-            "multiple_provider_attempts",
-            "This settlement rail cannot combine multiple attempts or providers; "
-            "use provider balance accrual",
-        )
-    # Imported here: provider_payouts imports this module.
-    from provider_payouts import refuse_unpayable
-
-    refuse_unpayable(conn, customer_id=customer_id, provider_id=provider_id, job_id=job_id)
-    attempt = attempts[0]
-    tax_bps, _description = tax_rate_bps_for_province(attempt["province"])
-    if attempt["payout_exact_micros"] is None:
-        if _half_up_div(charged_micros, MICROS_PER_CENT) <= 0:
-            # split_source_micros raises ValueError for this, which reached
-            # the payout route as a 500 (2026-12-08, a $0.0008 launch-canary
-            # job). A historical attempt pays only out of its charge, so a
-            # sub-cent charge leaves nothing payable on this path either.
-            raise SettlementNotEligible(
-                "below_minimum_unit",
-                "The job's charge is under one cent, which no payout rail can pay",
-            )
-        cut = platform_cut_bps() if cut_bps is None else int(cut_bps)
-        earning = split_source_micros(charged_micros, cut_bps=cut).provider_share_micros
-    else:
-        cut = int(attempt["take_rate_bp"])
-        earning = (
-            int(
-                (attempt["payout_exact_micros"] / Decimal(MICROS_PER_CENT)).quantize(
-                    Decimal("1"), rounding=ROUND_HALF_UP
-                )
-            )
-            * MICROS_PER_CENT
-        )
-    if _half_up_div(earning, MICROS_PER_CENT) <= 0:
-        # The payable minimum is the host's earning, not the customer's
-        # charge: a platform-subsidised rental can charge under a cent
-        # while its host is owed dollars, and a charge with no earning
-        # behind it pays nothing.
-        raise SettlementNotEligible(
-            "below_minimum_unit",
-            "The host's earning is under one cent, which no payout rail can pay",
-        )
-    exact = payout_split_from_earnings(
-        charged_micros,
-        earning,
-        cut_bps=cut,
-        tax_bps=tax_bps,
-    )
-    values = exact.to_dict()
-    now = time.time()
-    conn.execute(
-        """
-        INSERT INTO payout_splits (
-            job_id, provider_id, customer_id, tenant_id, currency,
-            attempt_id,
-            source_total_micros, total_micros, provider_share_micros,
-            platform_share_micros, gst_hst_micros, rounding_adjustment_micros,
-            platform_subsidy_micros, platform_cut_bps, tax_rate_bps,
-            stripe_transfer_id, paypal_capture_id, paypal_order_id,
-            payment_rail, settlement_status, settlement_error,
-            settlement_key, rail_idempotency_key,
-            attempt_count, created_at, updated_at, legacy_imported
-        )
-        VALUES (
-            %(job_id)s, %(provider_id)s, %(customer_id)s,
-            %(customer_id)s, %(currency)s,
-            %(attempt_id)s,
-            %(source_total_micros)s, %(total_micros)s,
-            %(provider_share_micros)s, %(platform_share_micros)s,
-            %(gst_hst_micros)s, %(rounding_adjustment_micros)s,
-            %(platform_subsidy_micros)s, %(platform_cut_bps)s, %(tax_rate_bps)s,
-            '', '', '', %(payment_rail)s, 'queued', '',
-            %(settlement_key)s, %(rail_idempotency_key)s,
-            0, clock_timestamp(), clock_timestamp(), FALSE
-        )
-        ON CONFLICT (settlement_key) WHERE settlement_key IS NOT NULL DO NOTHING
-        """,
-        {
-            "job_id": job_id,
-            "provider_id": provider_id,
-            "customer_id": customer_id,
-            "currency": currency,
-            "attempt_id": attempt["attempt_id"],
-            "total_cad": micros_to_cad(values["total_micros"]),
-            "provider_share_cad": micros_to_cad(values["provider_share_micros"]),
-            "platform_share_cad": micros_to_cad(values["platform_share_micros"]),
-            "gst_hst_cad": micros_to_cad(values["gst_hst_micros"]),
-            **values,
-            "payment_rail": rail,
-            "settlement_key": settlement_key(job_id),
-            "rail_idempotency_key": rail_idempotency_key(job_id),
-            "created_at": now,
-        },
-    )
-    created = get_settlement(
-        conn,
-        job_id=job_id,
-        provider_id=provider_id,
-        rail=rail,
-        expected_customer_id=expected_customer_id,
-    )
-    if created is None:
-        raise SettlementConflict(
-            "settlement_create_race",
-            "The provider settlement could not be read after creation",
-        )
-    return created
-
-
-def claim_settlements(
-    conn,
-    *,
-    rail: str,
-    owner: str,
-    limit: int = 100,
-    lease_seconds: int = 300,
-    job_id: str | None = None,
-    allowed_statuses: Iterable[str] = ("pending", "queued", "failed"),
-) -> list[dict]:
-    """Atomically claim settlement rows with ``FOR UPDATE SKIP LOCKED``.
-
-    Wise rows are never claimed one at a time: they are added up into one
-    transfer per provider by ``wise_payouts.batch_queued_settlements``, which
-    takes its own row locks. A per-job claim of a Wise row would let a lease
-    expire under a transfer that is already on its way.
-    """
-
-    rail = str(rail).lower()
-    if rail not in _CLAIMABLE_RAILS:
-        raise ValueError("unsupported settlement rail")
-    safe_limit = max(1, min(int(limit), 500))
-    safe_lease = max(30, min(int(lease_seconds), 3600))
-    statuses = [str(value) for value in allowed_statuses]
-    if not statuses:
-        return []
-    token = str(uuid.uuid4())
-    rows = conn.execute(
-        """
-        WITH candidates AS (
-            SELECT id
-              FROM payout_splits
-             WHERE settlement_key IS NOT NULL
-               AND payment_rail = %(rail)s
-               AND (
-                   settlement_status = ANY(%(statuses)s)
-                   OR (
-                       settlement_status = 'processing'
-                       AND (
-                           claim_expires_at IS NULL
-                           OR claim_expires_at < clock_timestamp()
-                       )
-                   )
-               )
-               AND (%(job_id)s::text IS NULL OR job_id = %(job_id)s::text)
-               AND (next_attempt_at IS NULL OR next_attempt_at <= clock_timestamp())
-               AND (claim_expires_at IS NULL OR claim_expires_at < clock_timestamp())
-               AND CASE
-                       WHEN payment_rail = 'stripe'
-                           THEN COALESCE(stripe_transfer_id, '') = ''
-                       ELSE COALESCE(paypal_capture_id, '') = ''
-                   END
-             ORDER BY created_at ASC, id ASC
-             FOR UPDATE SKIP LOCKED
-             LIMIT %(limit)s
-        )
-        UPDATE payout_splits ps
-           SET settlement_status = 'processing',
-               claim_owner = %(owner)s,
-               claim_token = %(token)s,
-               claim_expires_at =
-                   clock_timestamp() + make_interval(secs => %(lease_seconds)s),
-               attempt_count = attempt_count + 1,
-               updated_at = clock_timestamp()
-          FROM candidates
-         WHERE ps.id = candidates.id
-        RETURNING ps.*
-        """,
-        {
-            "rail": rail,
-            "statuses": statuses,
-            "job_id": job_id,
-            "limit": safe_limit,
-            "owner": str(owner),
-            "token": token,
-            "lease_seconds": safe_lease,
-        },
-    ).fetchall()
-    return [_as_dict(row) for row in rows]
-
-
-def mark_settlement_paid(
-    conn,
-    *,
-    settlement_id: int,
-    claim_token: str,
-    stripe_transfer_id: str = "",
-    paypal_capture_id: str = "",
-) -> dict:
-    """Fence completion on the durable claim token."""
-
-    row = conn.execute(
-        """
-        UPDATE payout_splits
-           SET settlement_status = 'paid',
-               settlement_error = '',
-               stripe_transfer_id = CASE
-                   WHEN %(stripe_transfer_id)s <> '' THEN %(stripe_transfer_id)s
-                   ELSE stripe_transfer_id
-               END,
-               paypal_capture_id = CASE
-                   WHEN %(paypal_capture_id)s <> '' THEN %(paypal_capture_id)s
-                   ELSE paypal_capture_id
-               END,
-               settled_at = clock_timestamp(),
-               claim_owner = NULL,
-               claim_token = NULL,
-               claim_expires_at = NULL,
-               next_attempt_at = NULL,
-               updated_at = clock_timestamp()
-         WHERE id = %(settlement_id)s
-           AND claim_token = %(claim_token)s
-           AND settlement_status = 'processing'
-        RETURNING *
-        """,
-        {
-            "settlement_id": int(settlement_id),
-            "claim_token": claim_token,
-            "stripe_transfer_id": stripe_transfer_id,
-            "paypal_capture_id": paypal_capture_id,
-        },
-    ).fetchone()
-    if row is None:
-        raise SettlementConflict(
-            "claim_lost",
-            "Settlement claim expired or was replaced before completion",
-        )
-    return _as_dict(row)
-
-
-def mark_awaiting_paypal_capture(
-    conn,
-    *,
-    settlement_id: int,
-    claim_token: str,
-    paypal_order_id: str,
-) -> dict:
-    row = conn.execute(
-        """
-        UPDATE payout_splits
-           SET settlement_status = 'awaiting_capture',
-               settlement_error = '',
-               paypal_order_id = %(paypal_order_id)s,
-               claim_owner = NULL,
-               claim_token = NULL,
-               claim_expires_at = NULL,
-               next_attempt_at = NULL,
-               updated_at = clock_timestamp()
-         WHERE id = %(settlement_id)s
-           AND claim_token = %(claim_token)s
-           AND settlement_status = 'processing'
-        RETURNING *
-        """,
-        {
-            "settlement_id": int(settlement_id),
-            "claim_token": claim_token,
-            "paypal_order_id": paypal_order_id,
-        },
-    ).fetchone()
-    if row is None:
-        raise SettlementConflict(
-            "claim_lost",
-            "Settlement claim expired or was replaced before PayPal order persistence",
-        )
-    return _as_dict(row)
-
-
-def mark_settlement_retry(
-    conn,
-    *,
-    settlement_id: int,
-    claim_token: str,
-    error: str,
-    retry_status: str = "queued",
-) -> bool:
-    if retry_status not in {"queued", "failed", "awaiting_capture", "manual_review"}:
-        raise ValueError("unsupported retry status")
-    row = conn.execute(
-        """
-        UPDATE payout_splits
-           SET settlement_status = %(retry_status)s,
-               settlement_error = %(error)s,
-               next_attempt_at =
-                   clock_timestamp()
-                   + make_interval(
-                       secs => LEAST(3600, GREATEST(30, 30 * attempt_count))
-                     ),
-               claim_owner = NULL,
-               claim_token = NULL,
-               claim_expires_at = NULL,
-               updated_at = clock_timestamp()
-         WHERE id = %(settlement_id)s
-           AND claim_token = %(claim_token)s
-           AND settlement_status = 'processing'
-        RETURNING id
-        """,
-        {
-            "settlement_id": int(settlement_id),
-            "claim_token": claim_token,
-            "error": str(error)[:500],
-            "retry_status": retry_status,
-        },
-    ).fetchone()
-    return row is not None
 
 
 def settlement_response(row: dict) -> dict:

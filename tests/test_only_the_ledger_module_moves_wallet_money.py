@@ -121,3 +121,15 @@ def test_no_code_sets_the_generated_balance():
 
 def test_only_the_notice_module_writes_payment_notices():
     assert _writers(r"INSERT\s+INTO\s+payment_notices\b") == {"billing/payment_notices.py"}
+
+
+def test_only_the_platform_ledger_module_writes_host_money():
+    """Migration 220 gives a host's money the same rule: one writer of its
+    postings and of the balances they move."""
+
+    assert _writers(r"INSERT\s+INTO\s+platform_ledger_(transactions|postings)\b") == {
+        "billing/platform_ledger.py"
+    }
+    assert _writers(r"(INSERT\s+INTO|UPDATE)\s+provider_balances\b") == {
+        "billing/platform_ledger.py"
+    }

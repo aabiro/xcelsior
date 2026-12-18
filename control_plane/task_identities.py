@@ -13,7 +13,9 @@ TASK_SERVICES = {
     "host_failure_remedies": "api",  # failure credits (ledger) and relaunches (launches)
     "stripe_meter_outbox": "billing",
     "stripe_meter_outbox_retention": "billing",  # deletes skipped and sent outbox rows
-    "provider_settlement_daily": "billing",
+    # Reads succeeded Stripe top-ups and asks Stripe what it kept; writes the
+    # platform ledger's card fees.
+    "card_fee_sweep": "billing",
     # Reads the fleet and writes the price book; its alerts go to ops_alerts,
     # which the billing role cannot write.
     "price_book_publish": "api",
@@ -28,6 +30,9 @@ TASK_SERVICES = {
     "billing_meter_reconcile": "api",  # enforcing repair can write meters
     # Reads wallets and the ledger; writes reconciliation_findings only.
     "wallet_balance_reconcile": "reconciler",
+    # Reads provider_balances, the platform ledger and the payout rows; writes
+    # reconciliation_findings only.
+    "provider_balance_reconcile": "reconciler",
     "job_reconciliation_recovery": "reconciler",
     "audit_checkpoint": "projector",
     "projection_fanout_prepare": "projector",

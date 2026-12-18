@@ -225,6 +225,43 @@ the cap left it out of a sweep.
 
 Gate: `tests/test_a_wallet_balance_is_its_ledger_sum.py`.
 
+## Host balances against the platform ledger
+
+Since migration 220 a host's money is a double-entry ledger too:
+`platform_ledger_transactions` and `platform_ledger_postings`, written only by
+`billing/platform_ledger.py`, with `provider_balances` holding each host's
+available, held and withdrawing balances, changed in the same transaction as
+the postings that move them. The database refuses a transaction whose lines do
+not sum to zero or whose host lines are not its amount, and any `UPDATE`,
+`DELETE` or `TRUNCATE` of either ledger table.
+
+The `provider_balance_reconcile` maintenance task checks two things every 3600
+seconds under the reconciler identity, report-only like the wallet sweep:
+
+* `provider_balances_not_ledger_postings`: a host's cached balances are not the
+  sum of its postings to each host account (a balance set by hand).
+* `provider_ledger_not_payout_rows`: a host's ledger balances are not what its
+  payout rows say: its queued balance rows and deductions no withdrawal took,
+  its rows held for review, and its open withdrawals (a row changed without a
+  posting, or a posting with no row change).
+
+Each disagreeing host gets one open finding of that type (severity `error`)
+with the three balances on each side. While the second disagrees,
+`provider_payouts.request_withdrawal` refuses the host's withdrawals with
+`balance_not_reconciled` (409). A finding resolves on the first sweep where the
+two agree again; nothing is repaired, because only a person can tell which side
+is wrong. `XCELSIOR_PROVIDER_BALANCE_RECONCILE_LIMIT` (default 500) caps how many
+hosts one sweep records, as the wallet sweep's limit does.
+
+The `card_fee_sweep` task (hourly, billing identity) posts what Stripe kept of
+each card top-up the customer ledger credited as a deposit, read from the
+charge's balance transaction: `card_fees` against `payments_clearing`, keyed by
+the payment intent so a fee posts once. A fee Stripe has not settled is asked
+for again for 35 days; one in another currency is logged and left for a person.
+
+Gates: `tests/test_host_money_is_kept_in_the_platform_ledger.py` and
+`tests/test_migration_220_carries_host_money_into_the_ledger.py`.
+
 ## Acceptance and remaining work
 
 The PostgreSQL gates are `tests/test_job_reconcile_queue.py`,

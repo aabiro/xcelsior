@@ -152,17 +152,17 @@ def main():
 
     register_task("stripe_meter_outbox_retention", _stripe_meter_outbox_retention, 86_400)
 
-    # 1a-i2. Daily provider settlement (queued Transfers when float available).
-    # Interval 86400s; also safe to trigger manually via payout API (instant path).
-    def _provider_settlement_daily():
-        from stripe_connect import get_stripe_manager
+    # 1a-i2. What Stripe kept of each card top-up, into the platform ledger
+    # (billing/card_fees.py). Hourly: a fee is known once the charge's balance
+    # transaction exists, minutes after the top-up.
+    def _card_fee_sweep():
+        import card_fees
 
-        result = get_stripe_manager().settle_queued_payouts(limit=200)
-        log = __import__("logging").getLogger("xcelsior.bg_worker")
-        if result.get("settled") or result.get("failed"):
-            log.info("provider settlement daily: %s", result)
+        result = card_fees.sweep_card_fees()
+        if result.get("posted") or result.get("failed"):
+            __import__("logging").getLogger("xcelsior.bg_worker").info("card fee sweep: %s", result)
 
-    register_task("provider_settlement_daily", _provider_settlement_daily, 86_400)
+    register_task("card_fee_sweep", _card_fee_sweep, 3600)
 
     # 1a-i2b. The daily price book: publishes the day's slot once its publish
     # time has passed (a slot has one book), and alerts when the live book is
@@ -266,6 +266,15 @@ def main():
         reconcile_wallet_balances_task()
 
     register_task("wallet_balance_reconcile", _wallet_balance_reconcile, 3600)
+
+    # 1a-ii-c. A host's balances are the sum of its platform ledger postings,
+    # and agree with the rows they are for. Report-only, as above.
+    def _provider_balance_reconcile():
+        from control_plane.provider_balance_reconcile import reconcile_provider_balances_task
+
+        reconcile_provider_balances_task()
+
+    register_task("provider_balance_reconcile", _provider_balance_reconcile, 3600)
 
     # Bounded anti-entropy scan: recover requests missed before trigger cutover
     # or lost to operator cleanup; active jobs then retain periodic requests.

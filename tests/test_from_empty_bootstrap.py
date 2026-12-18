@@ -44,7 +44,7 @@ REQUIRED_AT_HEAD = (
     "volume_checkpoint_reads",
     "launch_passphrases",
 )
-EXPECTED_HEAD = "219"
+EXPECTED_HEAD = "220"
 
 
 def _admin_dsn() -> str | None:

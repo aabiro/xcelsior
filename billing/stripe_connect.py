@@ -16,13 +16,12 @@ import os
 import time
 import logging
 import threading
-import uuid
 from contextlib import contextmanager
 from dataclasses import dataclass, field, asdict
 from enum import Enum
 from typing import Any, Optional, cast
 
-from money import cad_to_micros, cad_to_minor, CURRENCY, CURRENCY_LOWER
+from money import cad_to_micros, cad_to_minor, micros_to_cad, CURRENCY, CURRENCY_LOWER
 from stripe_key_policy import stripe_mode, usable_stripe_secret_key
 from seller_identity import (
     SellerProfileRequired,
@@ -30,15 +29,7 @@ from seller_identity import (
     present_provider,
     seller_profile_complete,
 )
-from provider_settlement import (
-    SettlementConflict,
-    claim_settlements,
-    get_settlement,
-    mark_settlement_paid,
-    mark_settlement_retry,
-    prepare_settlement,
-    settlement_response,
-)
+from provider_settlement import MICROS_PER_CENT, settlement_response
 
 log = logging.getLogger("xcelsior.stripe")
 
@@ -275,33 +266,6 @@ def evaluate_settlement(
         "need_cents": need,
         "available_cents": available_cad_cents,
     }
-
-
-def _stripe_create_transfer(
-    *,
-    amount_cents: int,
-    destination: str,
-    job_id: str,
-    provider_id: str,
-    settlement: str,
-    idempotency_key: str,
-    stripe_mod=None,
-):
-    """Create a Transfer with idempotency key (request option, not body field)."""
-    client = stripe_mod if stripe_mod is not None else stripe
-    if client is None:
-        raise RuntimeError("Stripe SDK unavailable — cannot create Transfer")
-    kwargs = {
-        "amount": amount_cents,
-        "currency": CURRENCY_LOWER,
-        "destination": destination,
-        "metadata": {
-            "job_id": job_id,
-            "provider_id": provider_id,
-            "settlement": settlement,
-        },
-    }
-    return client.Transfer.create(**kwargs, idempotency_key=idempotency_key)
 
 
 class AccountSessionError(Exception):
@@ -1279,123 +1243,6 @@ class StripeConnectManager:
             "test_mode": test_mode,
         }
 
-    # ── Payout Splitting ──────────────────────────────────────────────
-
-    def _process_stripe_claim(
-        self,
-        claimed: dict,
-        *,
-        stripe_mod=None,
-        settlement_label: str,
-    ) -> dict:
-        """Perform one external transfer outside the claim transaction."""
-
-        client = stripe_mod if stripe_mod is not None else stripe
-        provider_id = str(claimed["provider_id"])
-        job_id = str(claimed["job_id"])
-        provider = self.get_provider(provider_id)
-        decision = evaluate_settlement(
-            provider=provider,
-            provider_share_micros=int(claimed["provider_share_micros"]),
-            stripe_mod=client,
-        )
-        if decision["status"] != "paid_eligible" or provider is None:
-            reason = str(decision.get("error") or "not_eligible")
-            with self._conn() as conn:
-                mark_settlement_retry(
-                    conn,
-                    settlement_id=int(claimed["id"]),
-                    claim_token=str(claimed["claim_token"]),
-                    error=reason,
-                )
-                current = get_settlement(conn, job_id=job_id)
-            log.warning(
-                "Payout queued job=%s provider=%s reason=%s need=%s available=%s",
-                job_id,
-                provider_id,
-                reason,
-                decision.get("need_cents"),
-                decision.get("available_cents"),
-            )
-            return settlement_response(current or claimed)
-
-        try:
-            transfer = _stripe_create_transfer(
-                amount_cents=int(decision["need_cents"]),
-                destination=str(provider["stripe_account_id"]),
-                job_id=job_id,
-                provider_id=provider_id,
-                settlement=settlement_label,
-                idempotency_key=str(claimed["rail_idempotency_key"]),
-                stripe_mod=client,
-            )
-            transfer_id = getattr(transfer, "id", None) or (
-                transfer.get("id", "") if isinstance(transfer, dict) else ""
-            )
-            if not transfer_id:
-                raise RuntimeError("Stripe transfer returned no identifier")
-        except Exception as exc:
-            with self._conn() as conn:
-                mark_settlement_retry(
-                    conn,
-                    settlement_id=int(claimed["id"]),
-                    claim_token=str(claimed["claim_token"]),
-                    error=str(exc),
-                )
-                current = get_settlement(conn, job_id=job_id)
-            log.error("Stripe Transfer failed for job %s: %s", job_id, exc)
-            return settlement_response(current or claimed)
-
-        with self._conn() as conn:
-            paid = mark_settlement_paid(
-                conn,
-                settlement_id=int(claimed["id"]),
-                claim_token=str(claimed["claim_token"]),
-                stripe_transfer_id=str(transfer_id),
-            )
-        return settlement_response(paid)
-
-    def split_payout(self, job_id: str, provider_id: str) -> dict:
-        """Settle a job from PostgreSQL authority; the caller supplies no money."""
-
-        if not (STRIPE_ENABLED and stripe):
-            raise RuntimeError(
-                "Stripe is not configured. Set XCELSIOR_STRIPE_SECRET_KEY "
-                "in .env to enable provider payouts."
-            )
-        with self._conn() as conn:
-            prepared = prepare_settlement(
-                conn,
-                job_id=job_id,
-                provider_id=provider_id,
-                rail="stripe",
-            )
-        if prepared.get("settlement_status") == "paid":
-            return settlement_response(prepared)
-
-        owner = f"stripe-instant:{uuid.uuid4()}"
-        with self._conn() as conn:
-            claimed = claim_settlements(
-                conn,
-                rail="stripe",
-                owner=owner,
-                limit=1,
-                job_id=job_id,
-            )
-            current = get_settlement(conn, job_id=job_id)
-        if not claimed:
-            if current is None:
-                raise SettlementConflict(
-                    "settlement_missing",
-                    "Prepared settlement disappeared before it could be claimed",
-                )
-            return settlement_response(current)
-        return self._process_stripe_claim(
-            claimed[0],
-            stripe_mod=stripe,
-            settlement_label="instant",
-        )
-
     def forget_unreachable_account(self, provider_id: str) -> None:
         """Drop a connected-account id Stripe no longer has.
 
@@ -1469,42 +1316,6 @@ class StripeConnectManager:
             "expires_at": getattr(session, "expires_at", None),
         }
 
-    def settle_queued_payouts(self, *, limit: int = 100, stripe_mod=None) -> dict:
-        """Daily settlement: attempt Transfers for queued payout_splits.
-
-        Safe to run repeatedly; skips rows already paid. Does not create new
-        commercial charges — only moves already-earned platform float.
-        """
-        client = stripe_mod if stripe_mod is not None else stripe
-        if not (STRIPE_ENABLED and client):
-            return {"settled": 0, "failed": 0, "skipped": 0, "reason": "stripe_disabled"}
-        settled = failed = skipped = 0
-        owner = f"stripe-daily:{uuid.uuid4()}"
-        with self._conn() as conn:
-            rows = claim_settlements(
-                conn,
-                rail="stripe",
-                owner=owner,
-                limit=limit,
-            )
-        for row in rows:
-            try:
-                result = self._process_stripe_claim(
-                    row,
-                    stripe_mod=client,
-                    settlement_label="daily",
-                )
-                if result.get("settlement_status") == "paid":
-                    settled += 1
-                elif result.get("settlement_error"):
-                    failed += 1
-                else:
-                    skipped += 1
-            except Exception as exc:
-                failed += 1
-                log.error("Daily settlement failed job=%s: %s", row.get("job_id"), exc)
-        return {"settled": settled, "failed": failed, "skipped": skipped}
-
     def get_provider_payouts(self, provider_id: str, limit: int = 50) -> list[dict]:
         """A provider's per-job earnings, newest first, in the public shape.
 
@@ -1521,32 +1332,39 @@ class StripeConnectManager:
             return [settlement_response(dict(r)) for r in rows]
 
     def get_provider_earnings(self, provider_id: str) -> dict:
-        """Get aggregate earnings for a provider."""
+        """What a provider has earned, from the platform ledger, and the jobs it came from.
+
+        A row written ``superseded`` (forfeited, not revenue, or a run that
+        earned under a cent) earned nothing and is not counted. It once was:
+        a host whose 48 forfeited test rows were summed with its one paid cent
+        was shown as having earned $57.54.
+        """
+        import platform_ledger
+
         with self._conn() as conn:
+            earned = platform_ledger.totals(conn, provider_id)["earned"]
             row = conn.execute(
                 """SELECT
-                    COUNT(*) as total_jobs,
-                    COALESCE(SUM(ps.provider_share_micros) / 1000000.0, 0) as total_earned_cad,
-                    COALESCE(SUM(ps.platform_share_micros) / 1000000.0, 0) as total_platform_cad,
-                    COALESCE(SUM(ps.gst_hst_micros) / 1000000.0, 0) as total_tax_cad,
-                    COALESCE(SUM(CASE WHEN COALESCE(j.pricing_mode, 'on_demand') = 'on_demand'
-                        THEN ps.provider_share_micros / 1000000.0 ELSE 0 END), 0) as on_demand_earned_cad
+                    COUNT(DISTINCT ps.job_id) FILTER (
+                        WHERE ps.provider_share_micros > 0) AS total_jobs,
+                    COALESCE(SUM(ps.platform_share_micros), 0)::bigint AS platform,
+                    COALESCE(SUM(ps.gst_hst_micros), 0)::bigint AS tax,
+                    COALESCE(SUM(ps.provider_share_micros) FILTER (
+                        WHERE COALESCE(j.pricing_mode, 'on_demand') = 'on_demand'), 0
+                    )::bigint AS on_demand
                    FROM payout_splits ps
                    LEFT JOIN jobs j ON j.job_id = ps.job_id
-                   WHERE ps.provider_id=%s""",
+                  WHERE ps.provider_id = %s AND ps.settlement_status <> 'superseded'""",
                 (provider_id,),
             ).fetchone()
-            return (
-                dict(row)
-                if row
-                else {
-                    "total_jobs": 0,
-                    "total_earned_cad": 0,
-                    "total_platform_cad": 0,
-                    "total_tax_cad": 0,
-                    "on_demand_earned_cad": 0,
-                }
-            )
+        row = dict(row or {})
+        return {
+            "total_jobs": int(row.get("total_jobs") or 0),
+            "total_earned_cad": micros_to_cad(earned),
+            "total_platform_cad": micros_to_cad(int(row.get("platform") or 0)),
+            "total_tax_cad": micros_to_cad(int(row.get("tax") or 0)),
+            "on_demand_earned_cad": micros_to_cad(int(row.get("on_demand") or 0)),
+        }
 
     # ── Webhook Handling (Inbox Pattern) ─────────────────────────────
 
@@ -2151,42 +1969,83 @@ class StripeConnectManager:
         log.info("Transfer created: %s for job %s", transfer_id, job_id)
 
     def _handle_transfer_reversed(self, data: dict):
-        transfer_id = data["id"]
-        meta = data.get("metadata", {})
-        log.warning(
-            "Transfer REVERSED: %s job=%s provider=%s amount=%s cents",
-            transfer_id,
-            meta.get("job_id", ""),
-            meta.get("provider_id", ""),
-            data.get("amount_reversed", 0),
-        )
+        """A withdrawal the platform took back: what it paid for waits for an admin.
+
+        Only the platform reverses a transfer: an operator, in the Stripe
+        dashboard, taking a withdrawal back. Putting the money straight back on
+        the host's balance would pay it out again on the next withdrawal, so
+        each job the withdrawal paid for is held for an admin to pay back or
+        forfeit (``provider_payouts.resolve_held_earning``), a deduction it
+        netted is owed again, and the platform ledger records the money coming
+        back (``platform_ledger.post_withdrawal_reversed``). A redelivery
+        changes nothing. A partial reversal is left for a person: which jobs it
+        took back cannot be read from the amount.
+        """
+        import platform_ledger
+
+        transfer_id = str(data.get("id") or "")
+        reversed_micros = int(data.get("amount_reversed") or 0) * MICROS_PER_CENT
+        log.warning("Transfer reversed: %s, %s micros", transfer_id, reversed_micros)
         if not transfer_id:
             return
-        # Only the platform reverses a transfer: an operator, in the Stripe
-        # dashboard, taking a payout back. Putting the share straight back on
-        # the host's balance would pay that money out again on the next
-        # withdrawal. The share is kept, not zeroed, and held for an admin to
-        # pay back or forfeit (provider_payouts.resolve_held_earning). A
-        # redelivery matches nothing, because the row is no longer paid.
         with self._conn() as conn:
-            returned = conn.execute(
+            withdrawal = conn.execute(
+                "SELECT * FROM provider_withdrawals WHERE stripe_transfer_id = %s FOR UPDATE",
+                (transfer_id,),
+            ).fetchone()
+            if withdrawal is None or withdrawal["status"] != "paid":
+                log.error(
+                    "Transfer %s was reversed, but it paid no withdrawal; nothing changed",
+                    transfer_id,
+                )
+                return
+            withdrawal = dict(withdrawal)
+            wid = int(withdrawal["id"])
+            if reversed_micros != int(withdrawal["amount_micros"]):
+                log.error(
+                    "Transfer %s for withdrawal %s was partly reversed (%s of %s micros); "
+                    "nothing changed, a person decides what the host owes",
+                    transfer_id,
+                    wid,
+                    reversed_micros,
+                    withdrawal["amount_micros"],
+                )
+                return
+            if platform_ledger.post_withdrawal_reversed(conn, withdrawal).dedup:
+                return
+            held = conn.execute(
                 """UPDATE payout_splits
                       SET settlement_status = 'manual_review',
                           withdrawal_id = NULL,
-                          stripe_transfer_id = NULL,
                           settlement_error = 'stripe_transfer_reversed',
                           updated_at = clock_timestamp()
-                    WHERE stripe_transfer_id = %s
+                    WHERE withdrawal_id = %s AND payment_rail = 'balance'
                       AND settlement_status = 'paid'
-                    RETURNING id, provider_id, provider_share_micros""",
-                (transfer_id,),
+                    RETURNING provider_share_micros""",
+                (wid,),
             ).fetchall()
-        if returned:
-            log.warning(
-                "Transfer %s reversed: %d split(s) held for an admin",
-                transfer_id,
-                len(returned),
+            conn.execute(
+                "UPDATE provider_balance_adjustments SET withdrawal_id = NULL "
+                "WHERE withdrawal_id = %s",
+                (wid,),
             )
+            if sum(int(row["provider_share_micros"]) for row in held) != int(
+                withdrawal["earnings_micros"]
+            ):
+                raise RuntimeError(
+                    f"withdrawal {wid}'s rows no longer add up to the earnings it paid"
+                )
+            conn.execute(
+                "UPDATE provider_withdrawals SET error = 'stripe_transfer_reversed', "
+                "updated_at = clock_timestamp() WHERE id = %s",
+                (wid,),
+            )
+        log.warning(
+            "Transfer %s reversed: withdrawal %s's %d job(s) held for an admin",
+            transfer_id,
+            wid,
+            len(held),
+        )
 
     def _handle_payout_paid(self, data: dict):
         log.info("Payout paid: %s", data.get("id", ""))

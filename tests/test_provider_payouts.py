@@ -22,7 +22,6 @@ from psycopg.rows import dict_row
 
 import double_entry
 import provider_payouts as payouts
-from provider_settlement import SettlementConflict, prepare_settlement
 from tests._db_helpers import insert_host_row
 from tests._ledger import fund, open_wallet
 
@@ -46,6 +45,24 @@ def _require_180() -> None:
         pytest.skip("migration 180 is not installed on the test database")
 
 
+def _rates_for(cents: int, gpu_seconds: float) -> dict[str, int]:
+    """Frozen rates for one GPU charged ``cents`` over ``gpu_seconds``, at today's take rate."""
+    from control_plane.attempt_billing import host_rate_micros
+    from provider_settlement import platform_cut_bps
+
+    rate = max(1, round(cents * 10_000 * 3600 / max(gpu_seconds, 1)))
+    take = platform_cut_bps()
+    return {
+        "billed_gpu_count": 1,
+        "max_rate_micros": rate,
+        "customer_rate_micros": rate,
+        "list_rate_micros": rate,
+        "host_rate_micros": host_rate_micros(rate, take),
+        "payout_topup_micros": 0,
+        "take_rate_bp": take,
+    }
+
+
 class Seeder:
     """Hosts, jobs, charges and meters for one provider, removed afterwards."""
 
@@ -55,6 +72,7 @@ class Seeder:
         self.host_id = f"host-pay-{tag}"
         self.count = 0
         self.users: dict[str, dict | None] = {}
+        self.attempts: dict[str, str | None] = {}
 
     def job(
         self,
@@ -68,7 +86,13 @@ class Seeder:
         attempt_rates: dict[str, int] | None = None,
         gpu_seconds: float = 60,
         paid: bool = True,
+        legacy: bool = False,
     ) -> str:
+        """A finished job charged ``cents``, on an attempt placed at the rate it was charged.
+
+        ``legacy``: a job from before rates were frozen (213): no attempt, a
+        meter without an attempt id.
+        """
         self.count += 1
         job_id = f"job-pay-{self.tag}-{self.count}"
         customer_id = customer or f"customer-pay-{self.tag}"
@@ -97,10 +121,19 @@ class Seeder:
                 ),
             )
             attempt_id = None
-            if attempt is not None or attempt_rates is not None:
-                attempt_status, code, details = attempt or ("succeeded", "", {})
+            if not legacy:
+                # A failed job's attempt failed the way the job did; a job
+                # that only has the scheduler's reason carries it.
+                attempt_status, code, details = attempt or (
+                    ("failed", failure_code or "", {"error": payload.get("error_message", "")})
+                    if status == "failed"
+                    else ("succeeded", "", {})
+                )
                 attempt_id = str(uuid.uuid4())
-                rates = attempt_rates or {}
+                # Placed at the rate this charge is for, the host's frozen rate
+                # that less the take rate in force: a renter paying for the
+                # run's GPU-seconds, as a placement freezes it.
+                rates = attempt_rates or _rates_for(cents, gpu_seconds)
                 conn.execute(
                     """
                     INSERT INTO job_attempts (
@@ -130,6 +163,7 @@ class Seeder:
                     ),
                 )
             conn.commit()
+        self.attempts[job_id] = attempt_id
         self.charge(
             job_id,
             cents,
@@ -150,8 +184,14 @@ class Seeder:
         attempt_id: str | None = None,
         gpu_seconds: float = 60,
         host_id: str | None = None,
+        new_run: bool = False,
     ) -> None:
         """One more charge on the job, with the closed meter that matches it.
+
+        On the job's attempt the charge is more of the same run: its meter
+        grows by ``gpu_seconds`` and the charge. ``new_run``: the instance
+        started again, so the charge is a new attempt's, placed at the rate it
+        was charged.
 
         ``paid``: the customer first tops up the same amount by card (a
         Stripe deposit). Otherwise the charge spends the credit the wallet
@@ -160,6 +200,10 @@ class Seeder:
         """
 
         customer_id = customer_id or f"customer-pay-{self.tag}"
+        if new_run:
+            attempt_id = self._new_attempt(job_id, cents, gpu_seconds)
+        elif attempt_id is None:
+            attempt_id = self.attempts.get(job_id)
         micros = cents * 10_000
         now = time.time()
         n = uuid.uuid4().hex[:8]
@@ -183,28 +227,78 @@ class Seeder:
                 job_id=job_id,
                 now=now - 1,
             )
-            conn.execute(
+            grown = conn.execute(
                 """
+                UPDATE usage_meters
+                   SET duration_sec = duration_sec + %s, gpu_seconds = gpu_seconds + %s,
+                       total_cost_micros = total_cost_micros + %s, completed_at = %s
+                 WHERE attempt_id = %s
+                RETURNING meter_id
+                """,
+                (gpu_seconds, gpu_seconds, micros, now, attempt_id),
+            ).fetchone()
+            if grown is None:
+                conn.execute(
+                    """
                 INSERT INTO usage_meters (
                     meter_id, job_id, host_id, owner, started_at, completed_at,
                     duration_sec, gpu_seconds, total_cost_micros, created_at, attempt_id)
                 VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 """,
+                    (
+                        f"meter-pay-{self.tag}-{n}",
+                        job_id,
+                        host_id or self.host_id,
+                        customer_id,
+                        now - gpu_seconds,
+                        now,
+                        gpu_seconds,
+                        gpu_seconds,
+                        micros,
+                        now,
+                        attempt_id,
+                    ),
+                )
+            conn.commit()
+
+    def _new_attempt(self, job_id: str, cents: int, gpu_seconds: float) -> str:
+        attempt_id = str(uuid.uuid4())
+        rates = _rates_for(cents, gpu_seconds)
+        with _pool().connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO job_attempts (
+                    attempt_id, job_id, attempt_number, status, host_id, fencing_token,
+                    billed_gpu_count, max_rate_micros, customer_rate_micros,
+                    list_rate_micros, host_rate_micros, payout_topup_micros, take_rate_bp)
+                VALUES (%s, %s,
+                        (SELECT COALESCE(MAX(attempt_number), 0) + 1 FROM job_attempts
+                          WHERE job_id = %s),
+                        'succeeded', %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                """,
                 (
-                    f"meter-pay-{self.tag}-{n}",
-                    job_id,
-                    host_id or self.host_id,
-                    customer_id,
-                    now - gpu_seconds,
-                    now,
-                    gpu_seconds,
-                    gpu_seconds,
-                    micros,
-                    now,
                     attempt_id,
+                    job_id,
+                    job_id,
+                    self.host_id,
+                    uuid.uuid4().int % 2**62,
+                    *(
+                        rates[k]
+                        for k in (
+                            "billed_gpu_count",
+                            "max_rate_micros",
+                            "customer_rate_micros",
+                            "list_rate_micros",
+                            "host_rate_micros",
+                            "payout_topup_micros",
+                            "take_rate_bp",
+                        )
+                    ),
                 ),
             )
             conn.commit()
+        self.attempts[job_id] = attempt_id
+        return attempt_id
 
 
 @pytest.fixture
@@ -601,18 +695,23 @@ def test_relaunch_attempts_accrue_to_their_own_providers(provider):
 def test_a_stopped_instance_pays_for_the_time_it_ran_and_again_after_a_restart(provider):
     job = provider.job(2_000, status="stopped", phase="stopped")
     assert _accrue(provider) == {"accrued": 1}
-    provider.charge(job, 1_000)  # started again, billed again, stopped again
+    first_run = provider.attempts[job]
+    provider.charge(job, 1_000, new_run=True)  # started again, billed again, stopped again
     assert _accrue(provider) == {"accrued": 1}
     rows = _splits(provider.provider_id)
-    assert [r["settlement_key"] for r in rows] == [f"provider-job:{job}", f"provider-job:{job}:2"]
+    assert [r["settlement_key"] for r in rows] == [
+        f"provider-job:{job}:attempt:{first_run}",
+        f"provider-job:{job}:attempt:{provider.attempts[job]}",
+    ]
     assert [r["source_total_micros"] for r in rows] == [20_000_000, 10_000_000]
+    assert [r["provider_share_micros"] for r in rows] == [17_000_000, 8_500_000]
     assert _accrue(provider) == {}
 
 
-def test_historical_incremental_earnings_use_the_new_cut_only_on_new_charges(provider, monkeypatch):
+def test_a_run_billed_again_earns_its_new_usage_at_the_rate_it_was_placed_at(provider, monkeypatch):
     job = provider.job(1_000)
     assert _accrue(provider) == {"accrued": 1}
-    monkeypatch.setenv("XCELSIOR_PLATFORM_CUT", "0.25")
+    monkeypatch.setenv("XCELSIOR_PLATFORM_CUT", "0.25")  # changes no run already placed
     provider.charge(job, 1_000)
     assert _accrue(provider) == {"accrued": 1}
     rows = _rows(
@@ -622,7 +721,7 @@ def test_historical_incremental_earnings_use_the_new_cut_only_on_new_charges(pro
     )
     assert rows == [
         {"source_total_micros": 10_000_000, "provider_share_micros": 8_500_000},
-        {"source_total_micros": 10_000_000, "provider_share_micros": 7_500_000},
+        {"source_total_micros": 10_000_000, "provider_share_micros": 8_500_000},
     ]
 
 
@@ -870,16 +969,6 @@ def test_a_failed_lookup_of_the_customer_pays_nothing_until_it_answers(provider,
     assert _splits(provider.provider_id) == []
 
 
-def test_a_balance_job_cannot_also_be_paid_per_job(provider):
-    job = provider.job(1_000)
-    _accrue(provider)
-    with _pool().connection() as conn:
-        conn.row_factory = dict_row
-        with pytest.raises(SettlementConflict) as caught:
-            prepare_settlement(conn, job_id=job, provider_id=provider.provider_id, rail="stripe")
-    assert caught.value.reason == "earnings_in_balance"
-
-
 def test_a_balance_row_cannot_be_pending_without_a_withdrawal(provider):
     provider.job(1_000)
     _accrue(provider)
@@ -1081,7 +1170,7 @@ def test_a_wise_withdrawal_rides_the_wise_batch_and_is_paid_when_wise_pays(provi
 
 def test_automatic_withdrawals_run_on_mondays_once_a_week(provider, stripe_fake):
     """An operator-tier provider (no tier recorded) is paid on Mondays; other
-    tiers' days are in tests/test_tier_split_payout_cadence_follows_the_tier.py."""
+    levels' days are in tests/test_the_ladder_sets_only_how_often_a_host_is_paid.py."""
     _no_hold(provider.provider_id)
     provider.job(10_000)
     _accrue(provider)

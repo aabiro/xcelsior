@@ -24,7 +24,7 @@ from cryptography.hazmat.primitives.asymmetric import padding, rsa
 from psycopg.rows import dict_row
 
 import wise_payouts as wise
-from provider_settlement import claim_settlements, prepare_settlement
+from provider_settlement import rail_idempotency_key, settlement_key
 import double_entry
 from tests._db_helpers import insert_host_row
 from tests._ledger import fund
@@ -413,9 +413,67 @@ def _make_job(provider_id: str, suffix: str, source_micros: int) -> str:
     return job_id
 
 
+def _withdrawn_to_wise(job_id: str, provider_id: str, source_micros: int) -> None:
+    """A run's earning (85% of its charge) in the provider's open Wise withdrawal.
+
+    The only way a row reaches the Wise rail: the balance accrual wrote it, and
+    a released Wise withdrawal moved it onto Wise's queue
+    (``provider_payouts._hand_to_wise``). The withdrawal grows by the share.
+    """
+    share = source_micros * 85 // 100
+    with _pool().connection() as conn:
+        conn.row_factory = dict_row
+        withdrawal = conn.execute(
+            """
+            INSERT INTO provider_withdrawals (
+                tenant_id, provider_id, rail, currency, amount_micros, earnings_micros,
+                adjustments_micros, split_count, status, requested_by, idempotency_key,
+                created_at, updated_at)
+            VALUES (%s, %s, 'wise', 'CAD', %s, %s, 0, 1, 'processing', 'test',
+                    %s, clock_timestamp(), clock_timestamp())
+            ON CONFLICT (provider_id)
+               WHERE status IN ('held', 'review', 'processing')
+            DO UPDATE SET amount_micros = provider_withdrawals.amount_micros + EXCLUDED.amount_micros,
+                          earnings_micros = provider_withdrawals.earnings_micros
+                                            + EXCLUDED.earnings_micros,
+                          split_count = provider_withdrawals.split_count + 1
+            RETURNING id
+            """,
+            (provider_id, provider_id, share, share, f"withdrawal:test:{uuid.uuid4()}"),
+        ).fetchone()
+        conn.execute(
+            """
+            INSERT INTO payout_splits (
+                job_id, provider_id, customer_id, tenant_id, currency,
+                source_total_micros, total_micros, provider_share_micros,
+                platform_share_micros, gst_hst_micros, rounding_adjustment_micros,
+                platform_cut_bps, tax_rate_bps, payment_rail, settlement_status,
+                settlement_key, rail_idempotency_key, withdrawal_id,
+                attempt_count, created_at, updated_at, legacy_imported)
+            VALUES (%s, %s, %s, %s, 'CAD', %s, %s, %s, %s, %s, 0, 1500, 1300, 'wise', 'queued',
+                    %s, %s, %s, 0, clock_timestamp(), clock_timestamp(), FALSE)
+            """,
+            (
+                job_id,
+                provider_id,
+                f"customer-wise-{job_id.removeprefix('job-wise-')}",
+                f"customer-wise-{job_id.removeprefix('job-wise-')}",
+                source_micros,
+                source_micros,
+                share,
+                source_micros - share,
+                source_micros * 13 // 100,
+                settlement_key(job_id),
+                rail_idempotency_key(job_id),
+                int(withdrawal["id"]),
+            ),
+        )
+        conn.commit()
+
+
 @pytest.fixture
 def provider():
-    """A provider with two settled jobs queued on the Wise rail: $85.00 + $17.00."""
+    """A provider whose Wise withdrawal holds two runs' earnings: $85.00 + $17.00."""
 
     _require_159()
     tag = uuid.uuid4().hex[:10]
@@ -435,17 +493,13 @@ def provider():
         _make_job(provider_id, f"{tag}-a", 100_000_000),
         _make_job(provider_id, f"{tag}-b", 20_000_000),
     ]
-    for job_id in jobs:
-        with _pool().connection() as conn:
-            conn.row_factory = dict_row
-            prepare_settlement(
-                conn, job_id=job_id, provider_id=provider_id, rail="wise", cut_bps=1500
-            )
-            conn.commit()
+    for job_id, source in zip(jobs, (100_000_000, 20_000_000)):
+        _withdrawn_to_wise(job_id, provider_id, source)
     yield {"provider_id": provider_id, "jobs": jobs, "tag": tag}
 
     with _pool().connection() as conn:
         conn.execute("DELETE FROM payout_splits WHERE provider_id = %s", (provider_id,))
+        conn.execute("DELETE FROM provider_withdrawals WHERE provider_id = %s", (provider_id,))
         conn.execute("DELETE FROM wise_payouts WHERE provider_id = %s", (provider_id,))
         conn.execute("DELETE FROM provider_wise_recipients WHERE provider_id = %s", (provider_id,))
         conn.execute("DELETE FROM usage_meters WHERE meter_id LIKE %s", (f"meter-wise-{tag}-%",))
@@ -689,23 +743,14 @@ def test_batch_adds_up_the_ledger_and_takes_rows_out_of_reach(wise_env, provider
     assert fake.calls.count(("POST", "/v1/transfers")) == 0
 
 
-def test_wise_rows_cannot_be_claimed_by_the_per_job_claimers(wise_env, provider):
-    with _pool().connection() as conn:
-        conn.row_factory = dict_row
-        with pytest.raises(ValueError):
-            claim_settlements(conn, rail="wise", owner="x")
-        for rail in ("stripe", "paypal"):
-            assert claim_settlements(conn, rail=rail, owner="x", job_id=provider["jobs"][0]) == []
-        conn.rollback()
-
-
-def test_below_the_minimum_stays_queued(wise_env, provider, monkeypatch):
+def test_a_withdrawal_below_the_wise_minimum_is_still_paid(wise_env, provider, monkeypatch):
+    """Every Wise row is a withdrawal's, and the withdrawal already met the balance's minimum."""
     fake, client = wise_env
     monkeypatch.setenv("XCELSIOR_WISE_MIN_PAYOUT_CAD", "500")
     _linked(provider, fake, client)
     _end_cooloff(provider["provider_id"])
     result = wise.batch_queued_settlements(provider_id=provider["provider_id"])
-    assert result["skipped"] == {provider["provider_id"]: "below_minimum"}
+    assert len(result["created"]) == 1 and not result.get("skipped")
 
 
 def test_the_per_payout_cap_bounds_a_batch(wise_env, provider, monkeypatch):
@@ -726,11 +771,8 @@ def test_a_share_larger_than_the_cap_is_skipped_and_a_smaller_share_is_paid(wise
     fake, client = wise_env
     tag = provider["tag"]
     big = _make_job(provider["provider_id"], f"{tag}-big", 3_000_000_000)
+    _withdrawn_to_wise(big, provider["provider_id"], 3_000_000_000)
     with _pool().connection() as conn:
-        conn.row_factory = dict_row
-        prepare_settlement(
-            conn, job_id=big, provider_id=provider["provider_id"], rail="wise", cut_bps=1500
-        )
         conn.execute(
             "UPDATE payout_splits SET created_at = clock_timestamp() - interval '2 days' "
             "WHERE job_id = %s",
