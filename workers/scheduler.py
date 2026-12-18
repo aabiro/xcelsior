@@ -1625,6 +1625,7 @@ def submit_job(
             "template_image_id": source_template_id,
             "pricing_mode": pricing_mode,
             "region": region,
+            "gpu_type_id": gpu_type_id,
             "max_spend_micros": max_spend_micros,
             "restart_elsewhere_on_host_failure": restart_elsewhere_on_host_failure,
         }

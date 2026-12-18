@@ -162,12 +162,12 @@ def _require_paid_scope(
 
 def _device_matches_quote(row: Any, quote: dict[str, Any]) -> bool:
     """A paid quote binds the priced GPU variant, not merely a model substring."""
-    from host_metadata import normalize_gpu_model
+    from control_plane.scheduler.filters import device_matches_rate_quote
 
-    if normalize_gpu_model(_one(row, "model", 5)) != normalize_gpu_model(quote["gpu_model"]):
-        return False
-    expected_mb = int(quote["vram_gb"]) * 1024
-    return expected_mb * 0.95 <= int(_one(row, "total_vram_mb", 6) or 0) <= expected_mb * 1.05
+    return device_matches_rate_quote(
+        {"model": _one(row, "model", 5), "total_vram_mb": _one(row, "total_vram_mb", 6)},
+        quote,
+    )
 
 
 def reserve_and_bind(

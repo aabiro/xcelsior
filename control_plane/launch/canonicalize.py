@@ -28,9 +28,8 @@ from control_plane.job_specs import canonical_spec_hash
 # Bump when the canonical field set or normalization changes in a way that
 # alters the hash. Stored on the action plan so a spec quoted under one
 # version is never executed as though it were another.
-# v3: the launch carries ``max_rate_micros`` (the rate it was shown) instead of
-# a Stripe ``price_id``.
-CANON_SPEC_VERSION = "v3"
+# v4: the launch carries the exact GPU type resolved by its variant quote.
+CANON_SPEC_VERSION = "v4"
 
 # Auto-launch services and the container ports they require (mirrors the
 # JobIn model so /instance and /api/v1/launch-plans agree — B2.6).
@@ -168,6 +167,9 @@ def canonicalize(request: dict[str, Any]) -> dict[str, Any]:
         "exposed_ports": exposed_ports,
         "template_image_id": _s(request.get("template_image_id")),
     }
+    gpu_type_id = request.get("gpu_type_id")
+    if type(gpu_type_id) is int and gpu_type_id > 0:
+        spec["gpu_type_id"] = gpu_type_id
     # The spending limit is bound into the spec so the approval covers it. It
     # is present only when set: an uncapped launch hashes exactly as it did
     # before limits existed, so no admitted job or approved plan changes hash.

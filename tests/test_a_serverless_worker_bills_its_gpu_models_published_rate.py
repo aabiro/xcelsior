@@ -19,8 +19,9 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from billing import get_billing_engine
+from control_plane.job_specs import canonical_spec_hash, validate_execution_spec
 from db import _get_pg_pool
-from rate_quote import usage_charge_micros
+from rate_quote import UnquotedJob, usage_charge_micros
 from serverless.billing_authority import capture_quote
 from serverless.metering import charge_serverless_execution, gpu_rate_micros, pricing_for_endpoint
 from serverless.repo import EndpointCreate, ServerlessRepo
@@ -30,6 +31,101 @@ from tests.fixtures.native_serverless import running_serverless
 
 #: The rate paid_fleet publishes for its GPU model, in micros per GPU-hour.
 PUBLISHED = 490_000
+
+
+def _execution_quote_row(*, customer_rate_micros, billed_gpu_count):
+    owner_id = "serverless-owner"
+    endpoint_id = "serverless-endpoint"
+    worker_id = "serverless-worker"
+    launch_spec = {}
+    quote = {
+        "version": "serverless-billing/v1",
+        "owner_id": owner_id,
+        "endpoint_id": endpoint_id,
+        "gpu_count": 2,
+        "rate_per_gpu_micros": PUBLISHED,
+    }
+    spec = {
+        "execution_spec_version": "v1",
+        "launch_spec": launch_spec,
+        "launch_spec_hash": canonical_spec_hash(launch_spec),
+        "owner_id": owner_id,
+        "job_type": "serverless_worker",
+        "serverless_worker_id": worker_id,
+        "serverless_endpoint_id": endpoint_id,
+        "num_gpus": 2,
+        "serverless_billing_quote": quote,
+    }
+    spec_hash = canonical_spec_hash(spec)
+    validate_execution_spec(spec, spec_hash, require_admission=True)
+    return {
+        "spec": spec,
+        "spec_hash": spec_hash,
+        "attempt_hash": spec_hash,
+        "job_generation": 1,
+        "generation": 1,
+        "allocated_at": 100.0,
+        "execution_end": 200.0,
+        "customer_rate_micros": customer_rate_micros,
+        "billed_gpu_count": billed_gpu_count,
+    }
+
+
+class _ExecutionQuoteConnection:
+    def __init__(self, row):
+        self.row = row
+
+    def execute(self, _query, _params):
+        return self
+
+    def fetchone(self):
+        return self.row
+
+
+@pytest.mark.parametrize(
+    ("customer_rate_micros", "billed_gpu_count"),
+    [(None, 2), (PUBLISHED, None), (None, None)],
+)
+def test_serverless_execution_requires_a_complete_attempt_rate_snapshot(
+    customer_rate_micros, billed_gpu_count
+):
+    from serverless.billing_authority import require_execution_quote
+
+    row = _execution_quote_row(
+        customer_rate_micros=customer_rate_micros,
+        billed_gpu_count=billed_gpu_count,
+    )
+    with pytest.raises(UnquotedJob):
+        require_execution_quote(
+            _ExecutionQuoteConnection(row),
+            {"worker_id": "serverless-worker", "gpu_count": 2},
+            {"endpoint_id": "serverless-endpoint", "owner_id": "serverless-owner"},
+        )
+
+
+def test_serverless_execution_bills_the_attempt_snapshot_not_its_json_quote():
+    from serverless.billing_authority import require_execution_quote
+
+    row = _execution_quote_row(customer_rate_micros=450_000, billed_gpu_count=2)
+    quote = require_execution_quote(
+        _ExecutionQuoteConnection(row),
+        {"worker_id": "serverless-worker", "gpu_count": 2},
+        {"endpoint_id": "serverless-endpoint", "owner_id": "serverless-owner"},
+    )
+    assert quote["rate_per_gpu_micros"] == 450_000
+    assert quote["gpu_count"] == 2
+
+
+def test_serverless_execution_still_checks_the_workers_admitted_gpu_count():
+    from serverless.billing_authority import require_execution_quote
+
+    row = _execution_quote_row(customer_rate_micros=450_000, billed_gpu_count=2)
+    with pytest.raises(ValueError, match="exact admitted customer quote"):
+        require_execution_quote(
+            _ExecutionQuoteConnection(row),
+            {"worker_id": "serverless-worker", "gpu_count": 1},
+            {"endpoint_id": "serverless-endpoint", "owner_id": "serverless-owner"},
+        )
 
 
 @pytest.fixture

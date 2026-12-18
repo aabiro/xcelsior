@@ -363,6 +363,22 @@ def quote_rate(
 
 def validate_quote(snapshot: dict[str, Any]) -> int:
     """Validate a server-written quote and return its exact hourly ledger rate."""
+    policy = snapshot.get("policy_version")
+    if policy == "rate-quote-v1":
+        if snapshot.get("currency") != CURRENCY:
+            raise ValueError("Invalid historical rate quote currency")
+        if not str(snapshot.get("stripe_price_id", "")).startswith("price_"):
+            raise ValueError("A historical rate quote requires its Stripe Price identity")
+        count = snapshot.get("num_gpus")
+        unit = snapshot.get("unit_amount_micros")
+        total = snapshot.get("total_rate_micros")
+        if any(type(value) is not int for value in (count, unit, total)):
+            raise ValueError("Historical rate quote money and GPU counts must be integers")
+        if count < 1 or unit <= 0 or total != unit * count:
+            raise ValueError("Historical rate quote total does not match its rate times its GPU count")
+        if type(snapshot.get("whole_machine")) is not bool:
+            raise ValueError("A historical rate quote must say whether it rents the whole machine")
+        return total
     if snapshot.get("policy_version") != POLICY_VERSION or snapshot.get("currency") != CURRENCY:
         raise ValueError("Invalid rate quote policy or currency")
     if snapshot.get("tier") != RATE_TIER:
@@ -404,6 +420,8 @@ def validate_persisted_quote(conn, snapshot: dict[str, Any]) -> int:
     it (a relaunch keeps the lower original rate) but never higher.
     """
     total = validate_quote(snapshot)
+    if snapshot.get("policy_version") == "rate-quote-v1":
+        return total
     row = conn.execute(
         "SELECT list_rate_micros FROM price_rows "
         "WHERE book_version = %s AND gpu_type_id = %s AND tier = %s",

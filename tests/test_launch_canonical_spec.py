@@ -89,6 +89,19 @@ class TestCanonicalStability:
         spec = canonicalize(_base_request())
         assert canonicalize(spec) == spec
 
+    def test_interactive_variant_binding_is_canonical_and_resolves_before_vram_clear(self):
+        spec = canonicalize(
+            dict(
+                _base_request(),
+                interactive=True,
+                vram_needed_gb=80,
+                gpu_type_id=123,
+            )
+        )
+        assert spec["vram_needed_gb"] == 0.0
+        assert spec["gpu_type_id"] == 123
+        assert canonicalize(spec) == spec
+
     def test_auto_launch_injects_its_port(self):
         spec = canonicalize(dict(_base_request(), auto_launch=["jupyter"], exposed_ports=[]))
         assert 8888 in spec["exposed_ports"]
@@ -160,6 +173,44 @@ class TestNoHashDrift:
         spec = canonicalize({"name": "x", "gpu_model": gpu, "num_gpus": n, "vram_needed_gb": vram})
         h = spec_hash(spec)
         assert h == canonical_spec_hash(spec) == compute_spec_hash(spec)
+
+
+def test_launch_preview_handles_second_lookup_rate_change(monkeypatch):
+    import rate_quote as rate_quote_module
+    from control_plane.launch import service
+    from rate_quote import RateAboveMax
+
+    seen = {}
+
+    def fake_quote_rate(model, mode, **kwargs):
+        seen.update(kwargs)
+        return {
+            "unit_amount_micros": 490000,
+            "gpu_type_id": 123,
+        }
+
+    monkeypatch.setattr(rate_quote_module, "quote_rate", fake_quote_rate)
+
+    def fake_quote_launch(spec, **kwargs):
+        raise RateAboveMax(550000, 490000)
+
+    monkeypatch.setattr(service.quoting, "quote_launch", fake_quote_launch)
+
+    priced, refusal = service._price_request(
+        {
+            "name": "variant",
+            "gpu_model": "A100",
+            "interactive": True,
+            "vram_needed_gb": 80,
+            "num_gpus": 1,
+        },
+        runway_hours=1,
+    )
+
+    assert priced is None
+    assert seen["min_vram_gb"] == 80
+    assert refusal["problems"][0]["code"] == "rate_above_max"
+    assert refusal["problems"][0]["rate_micros"] == 550000
 
 
 # ── Validation ───────────────────────────────────────────────────────

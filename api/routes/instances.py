@@ -406,6 +406,16 @@ class JobIn(WholeGPURequest):
     ssh_port: int = Field(default=22, ge=1, le=65535)
     #: An instance is rented on demand. Any other mode is refused with a 422.
     pricing_mode: Literal["on_demand"] = "on_demand"
+    @model_validator(mode="before")
+    @classmethod
+    def reject_legacy_price_id(cls, values):
+        if isinstance(values, dict) and "price_id" in values:
+            raise ValueError(
+                "price_id is no longer supported; use max_rate_micros to set "
+                "the maximum rate per GPU-hour"
+            )
+        return values
+
     #: P5. Which host may run this, as distinct from what to run. Kept off the
     #: spec that feeds `spec_hash` — see PlacementPreferenceBody.
     placement_preference: PlacementPreferenceBody | None = None
@@ -974,19 +984,26 @@ def api_submit_instance(j: JobIn, request: Request):
         except ValueError as exc:
             raise HTTPException(422, detail=str(exc)) from exc
 
-        max_spend_micros = _direct_launch_spend_cap(j, host=target_host, quote=rate_quote)
-        hold_id = _wallet_preflight(
-            customer_id,
-            pricing_mode=j.pricing_mode,
-            gpu_model=j.gpu_model or (target_host.get("gpu_model") if target_host else None),
-            num_gpus=j.num_gpus,
-            host=target_host,
-            # Per-submit attempt key — concurrent same-name launches each hold.
-            idempotency_key=f"launch:{customer_id}:{uuid.uuid4().hex}",
-            max_rate_micros=rate_quote["unit_amount_micros"],
-            gpu_type_id=rate_quote["gpu_type_id"],
-            hold_micros=max_spend_micros,
-        )
+        try:
+            max_spend_micros = _direct_launch_spend_cap(j, host=target_host, quote=rate_quote)
+            hold_id = _wallet_preflight(
+                customer_id,
+                pricing_mode=j.pricing_mode,
+                gpu_model=j.gpu_model or (target_host.get("gpu_model") if target_host else None),
+                num_gpus=j.num_gpus,
+                host=target_host,
+                # Per-submit attempt key — concurrent same-name launches each hold.
+                idempotency_key=f"launch:{customer_id}:{uuid.uuid4().hex}",
+                max_rate_micros=rate_quote["unit_amount_micros"],
+                gpu_type_id=rate_quote["gpu_type_id"],
+                hold_micros=max_spend_micros,
+            )
+        except RateAboveMax as exc:
+            raise HTTPException(409, detail=exc.as_error()) from exc
+        except RateUnavailable as exc:
+            raise HTTPException(409, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(422, detail=str(exc)) from exc
 
         try:
             # ── Concurrent instance cap (personal or shared team pool) ──

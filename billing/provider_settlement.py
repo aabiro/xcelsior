@@ -9,6 +9,8 @@ Eligibility is reconstructed under a job row lock from:
   ``control_plane.attempt_billing.sync_serverless_meter``);
 * for a serverless worker, the biller's record that its last slice is settled;
 * ``jobs`` / ``hosts`` — terminal state and normalized provider ownership; and
+* ``job_attempts`` / ``usage_meters`` — the exact host, frozen host rate,
+  payout top-up, and billable GPU-seconds for each provider earning; and
 * ``provider_accounts`` — payout currency and tax province.
 
 The resulting row in ``payout_splits`` is the single cross-rail authority for
@@ -70,6 +72,7 @@ class ExactSettlementSplit:
     rounding_adjustment_micros: int
     platform_cut_bps: int
     tax_rate_bps: int
+    platform_subsidy_micros: int = 0
 
     def to_dict(self) -> dict[str, int]:
         return asdict(self)
@@ -196,6 +199,190 @@ def split_source_micros(
     )
 
 
+def payout_attempts(conn, *, job_id: str, job_host_id: str) -> list[dict]:
+    """Return each terminal meter's source, provider and frozen payout terms.
+
+    A legacy meter without an attempt id is only attributable to the job's
+    recorded host. An attempt-bound meter must match its attempt's host. This
+    keeps relaunches on different hosts from being paid to the job's latest
+    host. Historical attempts have no frozen host rate; callers use the
+    explicit legacy charge-split fallback for those rows.
+    """
+
+    rows = conn.execute(
+        """
+        SELECT m.attempt_id, m.host_id, h.provider_id,
+               pa.default_currency, pa.province,
+               COALESCE(SUM(m.total_cost_micros), 0)::bigint AS source_micros,
+               COALESCE(SUM(m.gpu_seconds), 0)::float8 AS gpu_seconds,
+               COALESCE(SUM(m.duration_sec), 0)::float8 AS duration_seconds,
+               COUNT(*)::integer AS meter_rows,
+               COUNT(*) FILTER (
+                   WHERE m.completed_at IS NULL OR m.completed_at = 0
+               )::integer AS open_meters,
+               a.attempt_id AS matched_attempt_id,
+               a.host_id AS attempt_host_id,
+               a.billed_gpu_count, a.customer_rate_micros, a.list_rate_micros,
+               a.host_rate_micros, a.payout_topup_micros, a.take_rate_bp
+          FROM usage_meters m
+          JOIN hosts h ON h.host_id = m.host_id
+          JOIN provider_accounts pa ON pa.provider_id = h.provider_id
+          LEFT JOIN job_attempts a
+            ON a.attempt_id::text = m.attempt_id AND a.job_id = m.job_id
+         WHERE m.job_id = %s
+         GROUP BY m.attempt_id, m.host_id, h.provider_id, pa.default_currency, pa.province,
+                  a.attempt_id, a.host_id,
+                  a.billed_gpu_count, a.customer_rate_micros, a.list_rate_micros,
+                  a.host_rate_micros, a.payout_topup_micros, a.take_rate_bp
+         ORDER BY MIN(m.started_at), m.attempt_id, m.host_id
+        """,
+        (job_id,),
+    ).fetchall()
+    result = []
+    for raw in rows:
+        row = _as_dict(raw)
+        attempt_id = row.get("attempt_id")
+        host_id = str(row.get("host_id") or "")
+        if attempt_id is not None:
+            if (
+                row.get("matched_attempt_id") is None
+                or str(row.get("attempt_host_id") or "") != host_id
+            ):
+                raise SettlementNotEligible(
+                    "attempt_meter_mismatch",
+                    "Attempt usage does not match the host recorded by that attempt",
+                )
+        elif host_id != str(job_host_id or ""):
+            raise SettlementNotEligible(
+                "attempt_meter_mismatch",
+                "Historical usage without an attempt id does not match the job's recorded host",
+            )
+        if int(row.get("open_meters") or 0):
+            raise SettlementNotEligible(
+                "open_usage_meter",
+                "All attempt usage must be terminal before provider settlement",
+            )
+
+        host_rate = row.get("host_rate_micros")
+        take = row.get("take_rate_bp")
+        topup = row.get("payout_topup_micros")
+        count = row.get("billed_gpu_count")
+        frozen = host_rate is not None
+        if frozen and (
+            take is None
+            or topup is None
+            or count is None
+            or int(count) < 1
+            or int(host_rate) < 0
+            or int(topup) < 0
+            or not 0 <= int(take) < 10_000
+        ):
+            raise SettlementNotEligible(
+                "invalid_attempt_payout_terms",
+                "The attempt's frozen provider payout terms are incomplete",
+            )
+        if not frozen and any(value is not None for value in (take, topup)):
+            raise SettlementNotEligible(
+                "invalid_attempt_payout_terms",
+                "The attempt's provider payout terms are incomplete",
+            )
+
+        seconds = Decimal(str(row.get("gpu_seconds") or 0))
+        duration = Decimal(str(row.get("duration_seconds") or 0))
+        if (
+            not seconds.is_finite()
+            or seconds < 0
+            or not duration.is_finite()
+            or duration < 0
+        ):
+            raise SettlementNotEligible(
+                "invalid_attempt_duration",
+                "The attempt meter has no valid billable GPU duration",
+            )
+        exact_payout = None
+        if frozen:
+            billable_gpu_seconds = duration * int(count)
+            tolerance = Decimal("0.02") * int(row.get("meter_rows") or 1)
+            if (
+                int(row.get("source_micros") or 0) > 0
+                and (duration <= 0 or seconds <= 0)
+            ) or abs(seconds - billable_gpu_seconds) > tolerance:
+                raise SettlementNotEligible(
+                    "invalid_attempt_duration",
+                    "The attempt's billable duration and GPU-seconds do not reconcile",
+                )
+            exact_payout = (
+                (
+                    Decimal(int(host_rate) + int(topup))
+                    * billable_gpu_seconds
+                    / Decimal(3600)
+                )
+            )
+        result.append(
+            {
+                "attempt_id": str(attempt_id) if attempt_id is not None else None,
+                "host_id": host_id,
+                "provider_id": str(row.get("provider_id") or ""),
+                "default_currency": str(row.get("default_currency") or ""),
+                "province": str(row.get("province") or ""),
+                "source_micros": int(row.get("source_micros") or 0),
+                "gpu_seconds": seconds,
+                "host_rate_micros": int(host_rate) if frozen else None,
+                "payout_topup_micros": int(topup) if frozen else None,
+                "take_rate_bp": int(take) if frozen else None,
+                "payout_exact_micros": exact_payout,
+            }
+        )
+    return result
+
+
+def payout_split_from_earnings(
+    source_total_micros: int,
+    provider_earning_micros: int,
+    *,
+    cut_bps: int,
+    tax_bps: int,
+) -> ExactSettlementSplit:
+    """Split customer proceeds and a platform-funded host shortfall safely.
+
+    The provider's frozen earning can exceed the renter's charge. In that case
+    the platform subsidy is explicit; it is not hidden in the rounding field
+    or used to cap the host's payout.
+    """
+
+    source = int(source_total_micros)
+    earning = int(provider_earning_micros)
+    cut = int(cut_bps)
+    tax = int(tax_bps)
+    if source < 0 or earning < 0:
+        raise ValueError("provider payout needs non-negative proceeds and earning")
+    if not 0 <= cut <= 10_000 or not 0 <= tax <= 10_000:
+        raise ValueError("cut_bps and tax_bps must be between 0 and 10000")
+    customer_cents = _half_up_div(source, MICROS_PER_CENT)
+    earning_cents = _half_up_div(earning, MICROS_PER_CENT)
+    if earning_cents <= 0:
+        raise ValueError("provider payout is below the minimum payable rail unit")
+    total_cents = max(customer_cents, earning_cents)
+    total = total_cents * MICROS_PER_CENT
+    provider_share = earning_cents * MICROS_PER_CENT
+    subsidy = max(0, provider_share - customer_cents * MICROS_PER_CENT)
+    platform_share = total - provider_share
+    tax_cents = _half_up_div(customer_cents * tax, 10_000)
+    return ExactSettlementSplit(
+        source_total_micros=source,
+        total_micros=total,
+        provider_share_micros=provider_share,
+        platform_share_micros=platform_share,
+        gst_hst_micros=tax_cents * MICROS_PER_CENT,
+        rounding_adjustment_micros=total - source - subsidy,
+        platform_cut_bps=(
+            _half_up_div(platform_share * 10_000, total) if total else cut
+        ),
+        tax_rate_bps=tax,
+        platform_subsidy_micros=subsidy,
+    )
+
+
 def settlement_key(job_id: str) -> str:
     return f"provider-job:{job_id}"
 
@@ -275,6 +462,7 @@ def reconciled_charge(
     job_id: str,
     auth: dict,
     expected_customer_id: str | None = None,
+    allow_attempt_hosts: bool = False,
 ) -> tuple[str, int]:
     """The job's one paying customer and the exact amount charged.
 
@@ -367,9 +555,35 @@ def reconciled_charge(
             "no_terminal_meter",
             "The job has no positive exact terminal usage meter",
         )
-    if int(meter.get("host_count") or 0) != 1 or str(meter.get("meter_host_id") or "") != str(
-        auth.get("host_id") or ""
-    ):
+    if allow_attempt_hosts:
+        # A relaunch may legitimately run on another provider's host. Every
+        # meter must still be tied to the exact attempt and host that produced
+        # it; only legacy meters without attempt ids use jobs.host_id.
+        if int(meter.get("meter_count") or 0):
+            mismatches = conn.execute(
+                """
+                SELECT COUNT(*)::integer AS n
+                  FROM usage_meters m
+                  LEFT JOIN job_attempts a
+                    ON a.attempt_id::text = m.attempt_id AND a.job_id = m.job_id
+                 WHERE m.job_id = %s
+                   AND (
+                       (m.attempt_id IS NOT NULL AND
+                           (a.attempt_id IS NULL OR a.host_id IS DISTINCT FROM m.host_id))
+                       OR
+                       (m.attempt_id IS NULL AND m.host_id IS DISTINCT FROM %s)
+                   )
+                """,
+                (job_id, auth.get("host_id")),
+            ).fetchone()
+            if int(_as_dict(mismatches).get("n") or 0):
+                raise SettlementNotEligible(
+                    "meter_host_mismatch",
+                    "Terminal meter host does not match its exact attempt",
+                )
+    elif int(meter.get("host_count") or 0) != 1 or str(
+        meter.get("meter_host_id") or ""
+    ) != str(auth.get("host_id") or ""):
         raise SettlementNotEligible(
             "meter_host_mismatch",
             "Terminal meter host ownership is ambiguous",
@@ -410,9 +624,11 @@ def prepare_settlement(
     work) raises ``SettlementNotEligible`` with the accrual's reason, through
     the same decision (``provider_payouts.payout_decision``).
 
-    Without ``cut_bps`` the job is split at the take rate
-    (:func:`platform_cut_bps`), as the accrual splits it: the same for every
-    host at every ladder tier.
+    A single attempt is represented by one settlement row. Its provider share
+    comes from the attempt's frozen host rate and top-up; an old attempt with
+    no host snapshot uses the historical customer-charge split. Jobs with
+    multiple attempt/provider rows accrue through the provider balance path,
+    which can represent each provider independently.
     """
 
     job_id = str(job_id or "").strip()
@@ -485,21 +701,45 @@ def prepare_settlement(
             "below_minimum_unit",
             "The job's charge is under one cent, which no payout rail can pay",
         )
+    attempts = payout_attempts(conn, job_id=job_id, job_host_id=str(auth.get("host_id") or ""))
+    if len(attempts) != 1 or attempts[0]["provider_id"] != provider_id:
+        raise SettlementNotEligible(
+            "multiple_provider_attempts",
+            "This settlement rail cannot combine multiple attempts or providers; "
+            "use provider balance accrual",
+        )
     # Imported here: provider_payouts imports this module.
     from provider_payouts import refuse_unpayable
 
     refuse_unpayable(conn, customer_id=customer_id, provider_id=provider_id, job_id=job_id)
-    tax_bps, _description = tax_rate_bps_for_province(str(auth.get("province") or ""))
-    exact = split_source_micros(charged_micros, cut_bps=cut_bps, tax_bps=tax_bps)
+    attempt = attempts[0]
+    tax_bps, _description = tax_rate_bps_for_province(attempt["province"])
+    if attempt["payout_exact_micros"] is None:
+        cut = platform_cut_bps() if cut_bps is None else int(cut_bps)
+        earning = split_source_micros(charged_micros, cut_bps=cut).provider_share_micros
+    else:
+        cut = int(attempt["take_rate_bp"])
+        earning = int(
+            (attempt["payout_exact_micros"] / Decimal(MICROS_PER_CENT)).quantize(
+                Decimal("1"), rounding=ROUND_HALF_UP
+            )
+        ) * MICROS_PER_CENT
+    exact = payout_split_from_earnings(
+        charged_micros,
+        earning,
+        cut_bps=cut,
+        tax_bps=tax_bps,
+    )
     values = exact.to_dict()
     now = time.time()
     conn.execute(
         """
         INSERT INTO payout_splits (
             job_id, provider_id, customer_id, tenant_id, currency,
+            attempt_id,
             source_total_micros, total_micros, provider_share_micros,
             platform_share_micros, gst_hst_micros, rounding_adjustment_micros,
-            platform_cut_bps, tax_rate_bps,
+            platform_subsidy_micros, platform_cut_bps, tax_rate_bps,
             stripe_transfer_id, paypal_capture_id, paypal_order_id,
             payment_rail, settlement_status, settlement_error,
             settlement_key, rail_idempotency_key,
@@ -508,10 +748,11 @@ def prepare_settlement(
         VALUES (
             %(job_id)s, %(provider_id)s, %(customer_id)s,
             %(customer_id)s, %(currency)s,
+            %(attempt_id)s,
             %(source_total_micros)s, %(total_micros)s,
             %(provider_share_micros)s, %(platform_share_micros)s,
             %(gst_hst_micros)s, %(rounding_adjustment_micros)s,
-            %(platform_cut_bps)s, %(tax_rate_bps)s,
+            %(platform_subsidy_micros)s, %(platform_cut_bps)s, %(tax_rate_bps)s,
             '', '', '', %(payment_rail)s, 'queued', '',
             %(settlement_key)s, %(rail_idempotency_key)s,
             0, clock_timestamp(), clock_timestamp(), FALSE
@@ -523,6 +764,7 @@ def prepare_settlement(
             "provider_id": provider_id,
             "customer_id": customer_id,
             "currency": currency,
+            "attempt_id": attempt["attempt_id"],
             "total_cad": micros_to_cad(values["total_micros"]),
             "provider_share_cad": micros_to_cad(values["provider_share_micros"]),
             "platform_share_cad": micros_to_cad(values["platform_share_micros"]),

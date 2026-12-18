@@ -292,6 +292,16 @@ LAUNCH_QUOTE = {
     "policy_version": "rate-quote-v1",
     "currency": "CAD",
     "stripe_price_id": "price_test",
+    "stripe_product_id": "prod_test",
+    "lookup_key": "a100-80gb-sxm-on-demand",
+    "gpu_model": "A100",
+    "mode": "on_demand",
+    "vram_gb": 80,
+    "form_factor": "SXM",
+    "high_frequency": True,
+    "catalog_version": "rate-quote-v1:test",
+    "rate_per_gpu_cad": 1.75,
+    "total_per_hour_cad": 3.5,
     "num_gpus": 2,
     "unit_amount_micros": 1_750_000,
     "total_rate_micros": 3_500_000,
@@ -353,13 +363,113 @@ def test_earlier_rentals_take_their_rates_from_their_own_quote_and_the_columns_g
             None,
             {"billing_snapshot": {"service_tier_quote": {**LAUNCH_QUOTE, "num_gpus": 1.5}}},
         )
+        overflow = []
+        for field, value in (("num_gpus", 2**31), ("unit_amount_micros", 2**63)):
+            quote = {**LAUNCH_QUOTE, field: value}
+            overflow.append(
+                _job(
+                    conn,
+                    f"launch-overflow-{field}",
+                    None,
+                    {"billing_snapshot": {"service_tier_quote": quote}},
+                )
+            )
+        for field, value in (("gpu_count", 2**31), ("rate_per_gpu_micros", 2**63)):
+            quote = {**SERVERLESS_QUOTE, field: value}
+            overflow.append(
+                _job(
+                    conn,
+                    f"serverless-overflow-{field}",
+                    {"serverless_billing_quote": quote},
+                    {"billing_snapshot": {"owner": "o"}},
+                )
+            )
+        limit_launch = _job(
+            conn,
+            "launch-at-limits",
+            None,
+            {
+                "billing_snapshot": {
+                    "service_tier_quote": {
+                        **LAUNCH_QUOTE,
+                        "num_gpus": 2**31 - 1,
+                        "unit_amount_micros": 2**63 - 1,
+                    }
+                }
+            },
+        )
+        limit_serverless = _job(
+            conn,
+            "serverless-at-limits",
+            {
+                "serverless_billing_quote": {
+                    "gpu_count": 2**31 - 1,
+                    "rate_per_gpu_micros": 2**63 - 1,
+                }
+            },
+            {"billing_snapshot": {"owner": "o"}},
+        )
 
     _alembic(empty_db, "upgrade", "213")
     with psycopg.connect(empty_db, autocommit=True) as conn:
-        assert _rates(conn, launch) == (2, 1_750_000, 1_750_000, 1_750_000, None, None, None, None)
-        assert _rates(conn, serverless) == (1, 900_000, 900_000, 900_000, None, None, None, None)
+        launch_rates = _rates(conn, launch)
+        serverless_rates = _rates(conn, serverless)
+        assert launch_rates == (2, 1_750_000, 1_750_000, 1_750_000, None, None, None, None)
+        assert serverless_rates == (1, 900_000, 900_000, 900_000, None, None, None, None)
+        assert attempt_hourly_micros(launch_rates[2], launch_rates[0]) == 3_500_000
+        assert attempt_hourly_micros(serverless_rates[2], serverless_rates[0]) == 900_000
         assert _rates(conn, unowned) == (None,) * len(RATE_SNAPSHOT_COLUMNS)
         assert _rates(conn, fractional) == (None,) * len(RATE_SNAPSHOT_COLUMNS)
+        for attempt_id in overflow:
+            assert _rates(conn, attempt_id) == (None,) * len(RATE_SNAPSHOT_COLUMNS)
+        maximum_rates = (2**31 - 1, *(2**63 - 1 for _ in range(3)), None, None, None, None)
+        assert _rates(conn, limit_launch) == maximum_rates
+        assert _rates(conn, limit_serverless) == maximum_rates
+
+        # The old scheduler is still live during the staged 213 deploy. Its
+        # INSERT omits the typed columns, so the migration trigger must bridge
+        # its frozen launch and serverless quotes until that scheduler restarts.
+        legacy_launch = _job(
+            conn,
+            "legacy-launch-after-213",
+            {"service_tier_quote": LAUNCH_QUOTE},
+            {"billing_snapshot": {"owner": "o", "service_tier_quote": LAUNCH_QUOTE}},
+        )
+        legacy_serverless = _job(
+            conn,
+            "legacy-serverless-after-213",
+            {"serverless_billing_quote": SERVERLESS_QUOTE},
+            {"billing_snapshot": {"owner": "o", "num_gpus": 1}},
+        )
+        assert _rates(conn, legacy_launch) == (
+            2,
+            1_750_000,
+            1_750_000,
+            1_750_000,
+            None,
+            None,
+            None,
+            None,
+        )
+        assert _rates(conn, legacy_serverless) == (
+            1,
+            900_000,
+            900_000,
+            900_000,
+            None,
+            None,
+            None,
+            None,
+        )
+
+        # Runtime grants still converge at revision 213, before migration 214
+        # drops the legacy catalog and its sequence.
+        from control_plane.db_roles import SERVICE_ROLES
+        from scripts.provision_db_roles import sequence_grants
+
+        grants = sequence_grants(conn, SERVICE_ROLES["migrator"])
+        assert any("gpu_pricing_id_seq" in grant for grant in grants)
+
         with pytest.raises(psycopg.errors.CheckViolation, match="rates are written once"):
             conn.execute(
                 "UPDATE job_attempts SET customer_rate_micros = 1 WHERE attempt_id = %s",

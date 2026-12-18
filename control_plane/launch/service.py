@@ -344,6 +344,7 @@ def simulate_placement(spec: dict[str, Any]) -> dict[str, Any]:
         "gpu_model": spec.get("gpu_model"),
         "num_gpus": spec.get("num_gpus"),
         "vram_needed_gb": spec.get("vram_needed_gb"),
+        "service_tier_quote": spec.get("service_tier_quote"),
         "region": spec.get("region"),
         "max_rate_micros": spec.get("max_rate_micros"),
         "host_exclusive": bool(spec.get("whole_machine")),
@@ -412,6 +413,7 @@ def _price_request(
     as-is when the spec cannot be priced.
     """
     # 1–2. validate + canonicalize.
+    requested_vram_gb = request.get("vram_needed_gb")
     spec = canonicalize(request)
     problems = validate_canonical_spec(spec)
     if problems:
@@ -441,7 +443,9 @@ def _price_request(
             spec["pricing_mode"],
             num_gpus=spec["num_gpus"],
             max_rate_micros=spec.get("max_rate_micros") or None,
-            min_vram_gb=spec.get("vram_needed_gb") or None,
+            # Interactive canonicalization clears VRAM for the reservation,
+            # but it must still identify the requested GPU variant.
+            min_vram_gb=requested_vram_gb or spec.get("vram_needed_gb") or None,
             whole_machine=bool(spec.get("whole_machine")),
         )
     except RateAboveMax as exc:
@@ -466,9 +470,30 @@ def _price_request(
         }
     # The plan binds the rate it was quoted, so execute refuses a rate that rose.
     spec["max_rate_micros"] = rate_quote["unit_amount_micros"]
+    spec["gpu_type_id"] = rate_quote["gpu_type_id"]
 
     # 4–5. versioned quote + expected burn / worst-case authorized amount.
-    quote_ = quoting.quote_launch(spec, runway_hours=runway_hours)
+    try:
+        quote_ = quoting.quote_launch(spec, runway_hours=runway_hours)
+    except RateAboveMax as exc:
+        return None, {
+            "ok": False,
+            "problems": [
+                {
+                    "code": "rate_above_max",
+                    "field": "max_rate_micros",
+                    "detail": str(exc),
+                    "rate_micros": exc.rate_micros,
+                }
+            ],
+            "plan_id": None,
+        }
+    except (ValueError, RateUnavailable) as exc:
+        return None, {
+            "ok": False,
+            "problems": [{"code": "rate_unavailable", "field": "gpu_model", "detail": str(exc)}],
+            "plan_id": None,
+        }
     # A limit stated as time becomes money at the quoted rate *before* the spec
     # is hashed, so the approval binds the amount, not the minutes.
     minutes = request.get("max_runtime_minutes")
@@ -512,7 +537,7 @@ def _price_request(
             spec=spec,
             spec_hash=_spec_hash(spec),
             quote=quote_,
-            availability=simulate_placement(spec),
+            availability=simulate_placement({**spec, "service_tier_quote": rate_quote}),
         ),
         None,
     )
@@ -989,6 +1014,7 @@ def _submit_from_spec(
         placement_preference=placement_preference,
         num_gpus=int(spec.get("num_gpus") or 1),
         gpu_model=spec.get("gpu_model") or None,
+        gpu_type_id=spec.get("gpu_type_id") or None,
         nfs_server=spec.get("nfs_server") or None,
         nfs_path=spec.get("nfs_path") or None,
         nfs_mount_point=spec.get("nfs_mount_point") or None,
