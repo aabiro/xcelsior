@@ -383,7 +383,10 @@ def _gpu_view(
         verifying=freshness in ("unverified", "verifying"),
         paused=bool(device.get("paused")),
         host_using=host_using,
-        held=verification["held"] or freshness != "verified" or unschedulable,
+        held=verification["held"]
+        or freshness != "verified"
+        or unschedulable
+        or bool(device.get("under_floor")),
     )
     model = str(device.get("model") or "")
     vram_gb = round(int(device.get("total_vram_mb") or 0) / 1024)
@@ -451,6 +454,14 @@ def _load(cur: Any, owner: dict, *, now: float | None = None) -> dict:
     current = now if now is not None else time.time()
     host_ids = host_ids_owned_by(cur, owner)
     devices = _devices(cur, host_ids)
+    # A host whose private payout floor is above today's payout is not offered:
+    # its free GPUs read as held. Only that answer is kept, never the floor.
+    if host_ids:
+        from rate_quote import hosts_under_their_floor
+
+        under = hosts_under_their_floor()
+        for device in devices:
+            device["under_floor"] = str(device["host_id"]) in under
     present = {d["gpu_device_id"] for d in devices}
     rack = {gpu: bay for gpu, bay in _rack(cur, str(owner["user_id"])).items() if gpu in present}
     return {

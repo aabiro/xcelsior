@@ -133,8 +133,15 @@ class MarketplaceEngine:
         Offers carry no price: a caller that shows or sorts by one reads the
         GPU model's published rate (``rate_quote.listed_rate_lookup``).
         """
+        from rate_quote import hosts_under_their_floor
+
         conditions = ["available = true", LIVE_OFFER_HOST_SQL]
-        params = []
+        params: list[Any] = []
+        # A host whose private payout floor is above today's payout is not offered.
+        hidden = sorted(hosts_under_their_floor())
+        if hidden:
+            conditions.append("NOT (host_id = ANY(%s))")
+            params.append(hidden)
 
         if gpu_model:
             conditions.append("gpu_model ILIKE %s")

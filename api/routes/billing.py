@@ -1706,6 +1706,7 @@ def api_launch_rate(gpu_model: str, mode: str = "on_demand", vram_gb: int | None
         and host.get("availability_state") == "ready"
         and host["host_id"] not in fleet.stale_host_ids
         and (host.get("capabilities") or {}).get("dedicated_host") is True
+        and host.get("payout_floor_met") is not False
     ]
     return result
 

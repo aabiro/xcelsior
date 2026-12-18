@@ -312,6 +312,17 @@ def slot_on_or_before(now: datetime, settings: Settings) -> datetime:
     raise AssertionError("a publish time within the last two local days is always found")
 
 
+def next_slot_after(now: datetime, settings: Settings) -> datetime:
+    """The UTC instant of the first daily publish time after ``now``: the next rate update."""
+    zone = ZoneInfo(settings.publish_time_zone)
+    local_day = now.astimezone(zone).date()
+    for day in (local_day, local_day + timedelta(days=1)):
+        slot = datetime.combine(day, settings.publish_local_time, zone).astimezone(timezone.utc)
+        if slot > now:
+            return slot
+    raise AssertionError("a publish time within the next two local days is always found")
+
+
 def busy_bp_from_intervals(
     window_start: datetime,
     window_end: datetime,

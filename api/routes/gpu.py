@@ -72,7 +72,13 @@ def api_gpu_available(request: Request, region: str | None = None):
             # Ready means placement would take it: with verified-only placement
             # on, a host whose verification is not current counts as online
             # but its GPUs as unavailable, never as free.
-            ready = host_ready({}, host, ctx) is None and host_verified({}, host, ctx) is None
+            # A host whose private payout floor is above today's payout is not
+            # offered, so its GPUs count as unavailable, never as free.
+            ready = (
+                host_ready({}, host, ctx) is None
+                and host_verified({}, host, ctx) is None
+                and host.get("payout_floor_met") is not False
+            )
             online = str(host["host_id"]) not in fleet.stale_host_ids and str(
                 host.get("status") or ""
             ).lower() in ("active", "ready")

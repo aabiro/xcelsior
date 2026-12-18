@@ -1712,6 +1712,109 @@ def api_update_host_availability(host_id: str, body: HostAvailabilityUpdate, req
     return {"ok": True, "host": _with_rates([updated])[0]}
 
 
+#: The highest floor a host may set, per GPU-hour: $1,000.00. A floor is in
+#: whole cents, like every rate the price book publishes.
+PAYOUT_FLOOR_MAX_MICROS = 1_000_000_000
+
+
+class HostPayoutFloorUpdate(BaseModel):
+    #: The lowest payout per GPU-hour the host accepts, or null for none.
+    payout_floor_micros: int | None = Field(default=None, gt=0, le=PAYOUT_FLOOR_MAX_MICROS)
+
+    @field_validator("payout_floor_micros")
+    @classmethod
+    def _whole_cents(cls, value: int | None) -> int | None:
+        if value is not None and value % 10_000:
+            raise ValueError("a payout floor is a whole number of cents")
+        return value
+
+
+def _payout_floor_view(host_id: str) -> dict:
+    """The owner's view of one host's floor: the floor, today's payout and whether it lists."""
+    from datetime import datetime, timezone
+
+    from db import pg_connection
+    from price_book import current_settings, next_slot_after
+    from rate_quote import payout_floor_met, payout_lookup
+
+    with pg_connection() as conn:
+        row = conn.execute(
+            """SELECT payout_floor_micros, payload->>'gpu_model',
+                      COALESCE(payload->>'total_vram_gb', payload->>'vram_gb')
+                 FROM hosts WHERE host_id = %s""",
+            (host_id,),
+        ).fetchone()
+        if row is None:
+            raise HTTPException(404, "Host not found")
+        floor, model, vram = row.values() if isinstance(row, dict) else row
+        host = {"gpu_model": model, "total_vram_gb": vram}
+        lookup = payout_lookup(conn)
+        try:
+            vram_gb = round(float(vram or 0)) or None
+        except (TypeError, ValueError):
+            vram_gb = None
+        payout = lookup(str(model or ""), vram_gb) if model else None
+        offered = payout_floor_met(host, None if floor is None else int(floor), lookup)
+        settings = current_settings(conn)
+    return {
+        "ok": True,
+        "host_id": host_id,
+        "payout_floor_micros": None if floor is None else int(floor),
+        "payout_micros_per_gpu_hour": payout,
+        "offered": offered and payout is not None,
+        "next_publish_at": next_slot_after(datetime.now(timezone.utc), settings).isoformat(),
+    }
+
+
+@router.get("/api/hosts/{host_id}/payout-floor", tags=["Hosts"])
+def api_get_host_payout_floor(host_id: str, request: Request):
+    """The host's private payout floor, today's payout and whether the host is offered.
+
+    Only the host's owner (or an admin) reads it: a floor is never shown to a
+    renter.
+    """
+    user = _require_auth(request)
+    _require_scope(user, "hosts:read")
+    resolved, _hosts = _resolve_host_id(host_id)
+    if not resolved:
+        raise HTTPException(404, "Host not found")
+    _require_host_operator(user, resolved)
+    return _payout_floor_view(resolved)
+
+
+@router.put("/api/hosts/{host_id}/payout-floor", tags=["Hosts"])
+def api_set_host_payout_floor(host_id: str, body: HostPayoutFloorUpdate, request: Request):
+    """Set or clear the lowest payout per GPU-hour this host accepts.
+
+    The host is offered and matched only while today's payout (the rate less
+    the take rate, plus the book's payout top-up) is at or above the floor. It
+    applies to new rentals only: a running rental keeps the payout it was
+    placed at.
+    """
+    user = _require_user_grant(request)
+    _require_scope(user, "hosts:write")
+    resolved, _hosts = _resolve_host_id(host_id)
+    if not resolved:
+        raise HTTPException(404, "Host not found")
+    _require_host_operator(user, resolved)
+    from db import pg_transaction
+
+    with pg_transaction() as conn:
+        updated = conn.execute(
+            "UPDATE hosts SET payout_floor_micros = %s WHERE host_id = %s",
+            (body.payout_floor_micros, resolved),
+        ).rowcount
+    if not updated:
+        raise HTTPException(404, "Host not found")
+    logging.getLogger(__name__).info(
+        "host %s payout floor %s by %s",
+        resolved,
+        "set" if body.payout_floor_micros is not None else "cleared",
+        user.get("user_id") or user.get("email") or "unknown",
+    )
+    return _payout_floor_view(resolved)
+
+
 # The five routes below are product API (console and administrators), but they
 # were registered only under ``/host/``, which ``AgentIngressMiddleware`` treats
 # as worker protocol. With the public ingress in ``deny`` (production since the

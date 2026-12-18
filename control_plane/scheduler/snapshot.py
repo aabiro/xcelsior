@@ -220,13 +220,15 @@ def read_fleet(
                region, country, province, capabilities,
                (last_observed_at IS NULL
                 OR last_observed_at < statement_timestamp()
-                                      - make_interval(secs => %s)) AS observation_stale
+                                      - make_interval(secs => %s)) AS observation_stale,
+               payout_floor_micros
           FROM hosts
         """,
         (host_freshness_timeout_sec,),
     ).fetchall()
     hosts: list[dict[str, Any]] = []
     stale: set[str] = set()
+    floors: dict[str, int] = {}
     for row in host_rows:
         host = _decode(_get(row, "payload", 2))
         host_id = str(_get(row, "host_id", 0))
@@ -253,12 +255,20 @@ def read_fleet(
 
         if bool(_get(row, "observation_stale", 10)):
             stale.add(host_id)
+        floor = _get(row, "payout_floor_micros", 11)
+        if floor is not None:
+            floors[host_id] = int(floor)
         hosts.append(host)
 
     # Rank and cap on what a renter is billed on each host, not its asking price.
-    from rate_quote import price_hosts_at_listed_rate
+    from rate_quote import payout_floor_met, payout_lookup, price_hosts_at_listed_rate
 
     hosts = price_hosts_at_listed_rate(hosts)
+    # A host is offered only while today's payout meets its private floor. The
+    # snapshot carries the answer, never the floor itself.
+    payout = payout_lookup(conn)
+    for host in hosts:
+        host["payout_floor_met"] = payout_floor_met(host, floors.get(host["host_id"]), payout)
     return SchedulerSnapshot(
         taken_at=taken_at,
         jobs=[],

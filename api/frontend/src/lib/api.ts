@@ -815,6 +815,30 @@ export async function updateHostAvailability(hostId: string, acceptingJobs: bool
   });
 }
 
+/** A host's private payout floor, as only its owner reads it (`GET /api/hosts/{id}/payout-floor`). */
+export interface HostPayoutFloor {
+  ok: boolean;
+  host_id: string;
+  /** The lowest payout per GPU-hour the host accepts, in micros; null for none. */
+  payout_floor_micros: number | null;
+  /** Today's payout per GPU-hour: the rate less the take rate, plus any top-up. */
+  payout_micros_per_gpu_hour: number | null;
+  /** Whether renters are offered the host today. */
+  offered: boolean;
+  /** When the next price book publishes, ISO 8601. */
+  next_publish_at: string;
+}
+
+export async function fetchHostPayoutFloor(hostId: string) {
+  return apiFetch<HostPayoutFloor>(`/api/hosts/${encodeURIComponent(hostId)}/payout-floor`);
+}
+
+export async function setHostPayoutFloor(hostId: string, payoutFloorMicros: number | null) {
+  return apiFetch<HostPayoutFloor>(`/api/hosts/${encodeURIComponent(hostId)}/payout-floor`, {
+    method: "PUT", body: JSON.stringify({ payout_floor_micros: payoutFloorMicros }),
+  });
+}
+
 export async function registerHost(data: Record<string, unknown>) {
   return apiFetch("/host", { method: "PUT", body: JSON.stringify(data) });
 }

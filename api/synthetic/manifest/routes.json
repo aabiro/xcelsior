@@ -624,6 +624,12 @@
    "params": true
   },
   {
+   "path": "/api/hosts/{host_id}/payout-floor",
+   "kind": "user",
+   "module": "hosts",
+   "params": true
+  },
+  {
    "path": "/api/images/templates",
    "kind": "public",
    "module": "instances",

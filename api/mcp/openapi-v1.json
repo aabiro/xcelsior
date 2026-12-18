@@ -3730,7 +3730,7 @@
           "amount_cad": {
             "type": "number",
             "maximum": 10000.0,
-            "minimum": 5,
+            "minimum": 5.0,
             "title": "Amount Cad",
             "default": 25.0
           },
@@ -5196,6 +5196,25 @@
           "expected_version"
         ],
         "title": "HostLocationUpdate"
+      },
+      "HostPayoutFloorUpdate": {
+        "properties": {
+          "payout_floor_micros": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 1000000000.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Payout Floor Micros"
+          }
+        },
+        "type": "object",
+        "title": "HostPayoutFloorUpdate"
       },
       "IncorporationUploadRequest": {
         "properties": {

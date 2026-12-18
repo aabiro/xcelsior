@@ -2390,6 +2390,11 @@ export interface components {
             /** Expected Version */
             expected_version: number;
         };
+        /** HostPayoutFloorUpdate */
+        HostPayoutFloorUpdate: {
+            /** Payout Floor Micros */
+            payout_floor_micros?: number | null;
+        };
         /** IncorporationUploadRequest */
         IncorporationUploadRequest: {
             /** File Id */

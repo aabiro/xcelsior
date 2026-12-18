@@ -276,7 +276,8 @@ def reserve_and_bind(
                region, country, province, capabilities,
                (last_observed_at IS NOT NULL
                 AND last_observed_at >= clock_timestamp()
-                                        - make_interval(secs => %s)) AS observation_fresh
+                                        - make_interval(secs => %s)) AS observation_fresh,
+               payout_floor_micros
           FROM hosts
          WHERE host_id = %s
            FOR UPDATE
@@ -563,6 +564,17 @@ def reserve_and_bind(
         rates = snapshot_rates(conn, billing_snapshot, dict(spec))
     except (ValueError, TypeError, OverflowError) as exc:
         raise HostNotEligible("billable placement evidence is invalid", reason=str(exc)) from exc
+    # The host's private floor, read under the host lock, against the payout
+    # this rental is written with: a floor raised since the snapshot was scored
+    # keeps the host off. The refusal names no amount.
+    floor = _one(host, "payout_floor_micros", 10)
+    if floor is not None and rates["host_rate_micros"] is not None:
+        if int(rates["host_rate_micros"]) + int(rates["payout_topup_micros"] or 0) < int(floor):
+            raise HostNotEligible(
+                "host does not take this GPU at today's rate",
+                host_id=host_id,
+                filter_reason="host_payout_floor",
+            )
     explanation = {**(placement_explanation or {})}
     # This field is generated only from the locked server rows, never from
     # a client explanation or from a later host-price observation.

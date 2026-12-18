@@ -271,6 +271,98 @@ def host_listed_rate_micros(
     return (lookup or listed_rate_lookup())(model, round(vram) or None)
 
 
+def todays_payout_micros(gpu_model: str, vram_gb: float | None = None, *, conn=None) -> int | None:
+    """What a host of this GPU is paid per GPU-hour today, or None when unpriced.
+
+    The definitive billing rules, "Hosts: floors and a fixed take rate": the
+    rate of the book row a listing of that GPU is priced at, less the one take
+    rate and rounded down, plus the row's payout top-up. It is what placement
+    writes as the rental's host rate and top-up (``attempt_billing.snapshot_rates``).
+    """
+    from control_plane.attempt_billing import host_rate_micros
+    from provider_settlement import platform_cut_bps
+
+    try:
+        rate = gpu_rate(gpu_model, min_vram_gb=vram_gb or None, conn=conn)
+    except RateUnavailable:
+        return None
+    sql = """SELECT r.payout_topup_micros FROM live_price_book l
+               JOIN price_rows r ON r.book_version = l.book_version
+              WHERE r.gpu_type_id = %s AND r.tier = %s"""
+    params = (rate["gpu_type_id"], rate["tier"])
+    if conn is not None:
+        row = conn.execute(sql, params).fetchone()
+    else:
+        from db import pg_connection
+
+        with pg_connection() as own:
+            row = own.execute(sql, params).fetchone()
+    topup = (
+        0 if row is None else int(row["payout_topup_micros"] if isinstance(row, dict) else row[0])
+    )
+    return host_rate_micros(int(rate["unit_amount_micros"]), platform_cut_bps()) + topup
+
+
+def payout_lookup(conn=None) -> Callable[[str, float | None], int | None]:
+    """:func:`todays_payout_micros`, read once per GPU variant for one response."""
+    cache: dict[tuple[str, float | None], int | None] = {}
+
+    def lookup(gpu_model: str, vram_gb: float | None = None) -> int | None:
+        key = (gpu_model, vram_gb)
+        if key not in cache:
+            cache[key] = todays_payout_micros(gpu_model, vram_gb, conn=conn)
+        return cache[key]
+
+    return lookup
+
+
+def payout_floor_met(
+    host: dict[str, Any],
+    floor_micros: int | None,
+    lookup: Callable[[str, float | None], int | None] | None = None,
+) -> bool:
+    """Whether ``host`` is offered today: it has no floor, or today's payout meets it.
+
+    A host whose GPU the live book does not price has no payout, so a floor
+    keeps it off; nothing can be launched on it anyway.
+    """
+    if floor_micros is None:
+        return True
+    model = str(host.get("gpu_model") or "").strip()
+    try:
+        vram = float(host.get("total_vram_gb") or host.get("vram_gb") or 0)
+    except (TypeError, ValueError):
+        vram = 0.0
+    payout = (lookup or payout_lookup())(model, round(vram) or None) if model else None
+    return payout is not None and payout >= int(floor_micros)
+
+
+def hosts_under_their_floor(conn=None) -> frozenset[str]:
+    """The hosts not offered today because their payout floor is above today's payout.
+
+    Every listing a renter reads leaves these out, and placement does not match
+    them. The floors themselves stay private: only the host ids leave here.
+    """
+    sql = """SELECT host_id, payload->>'gpu_model',
+                    COALESCE(payload->>'total_vram_gb', payload->>'vram_gb'), payout_floor_micros
+               FROM hosts WHERE payout_floor_micros IS NOT NULL"""
+    if conn is not None:
+        rows = conn.execute(sql).fetchall()
+    else:
+        from db import pg_connection
+
+        with pg_connection() as own:
+            rows = own.execute(sql).fetchall()
+    lookup = payout_lookup(conn)
+    hidden = set()
+    for row in rows:
+        host_id, model, vram, floor = row.values() if isinstance(row, dict) else row
+        host = {"gpu_model": model, "total_vram_gb": vram}
+        if not payout_floor_met(host, int(floor), lookup):
+            hidden.add(str(host_id))
+    return frozenset(hidden)
+
+
 def price_hosts_at_listed_rate(
     hosts: list[dict[str, Any]], lookup: Callable[..., int | None] | None = None
 ) -> list[dict[str, Any]]:

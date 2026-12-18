@@ -188,15 +188,18 @@ def _live_priced_listings(listings: list[dict]) -> list[dict]:
     is not listed (``only_placeable``).
     """
     from money import micros_to_cad
-    from rate_quote import listed_rate_lookup
+    from rate_quote import hosts_under_their_floor, listed_rate_lookup
 
     hosts = {h.get("host_id"): h for h in list_hosts(active_only=False)}
+    hidden = hosts_under_their_floor()
     rate = listed_rate_lookup()
     live = []
     for listing in listings:
         host = hosts.get(listing.get("host_id"))
         if not host or host.get("status") != "active" or host.get("admitted") is not True:
             continue
+        if listing.get("host_id") in hidden:
+            continue  # its payout floor is above today's payout
         micros = rate(str(listing.get("gpu_model") or ""), listing.get("vram_gb"))
         live.append(
             {

@@ -21,6 +21,7 @@ import { toast } from "sonner";
 import { useLocale } from "@/lib/locale";
 import { HostLocationForm } from "@/components/ui/province-selector";
 import { HostRate } from "@/components/hosts/host-rate";
+import { HostPayoutFloorCard } from "@/components/hosts/host-payout-floor";
 import { readTelemetry } from "@/lib/telemetry";
 import { useBreadcrumbLabel } from "@/lib/breadcrumb-labels";
 
@@ -172,6 +173,9 @@ function HostDetailContent({ id }: { id: string }) {
       </div>
 
       <HostLocationForm host={host} onSaved={setHost} />
+
+      {/* The owner's private payout floor and today's payout. */}
+      <HostPayoutFloorCard hostId={host.host_id} />
 
       {/* What a renter sees: verification freshness, the benchmark, standing. */}
       <HostEvidenceCard evidence={evidence} />
