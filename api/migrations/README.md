@@ -98,7 +98,18 @@ since spent on other content. The companion anticipated this and instructs
 the implementer to inspect the real head and renumber (§14, §22.10). This
 table is that renumbering, recorded once so no future work guesses.
 
-**Repository head: `214_stripe_holds_no_compute_rate.py`.**
+**Repository head: `215_a_host_sets_a_private_payout_floor.py`.**
+
+215 adds `hosts.payout_floor_micros`: a host's private payout floor, the
+lowest payout per GPU-hour it accepts, NULL for none and otherwise a positive
+whole number of cents (`ck_hosts_payout_floor`). The definitive billing rules
+("Hosts: floors and a fixed take rate"): a machine is offered, listed and
+matched only while today's payout (the rate less the take rate, rounded down,
+plus the book row's payout top-up) is at or above its floor. Placement checks
+it again under the host lock against the rental's own payout. It is an expand
+step: the release before it does not read the column. The runtime floor moves
+to 215. It must run after 214, so it goes out once the release that holds
+the schema at 213 is serving. Downgrade drops the column and its floors.
 
 214 drops the two tables the Stripe compute catalog import filled:
 `gpu_pricing`, the rate every launch used to be quoted from, and

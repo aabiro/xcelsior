@@ -346,18 +346,20 @@ def snapshot_rates(conn, billing_snapshot: dict | None, payload: dict) -> dict[s
     the live book cannot be placed (``ValueError``).
 
     A serverless worker is billed the rate its endpoint admitted per GPU, which
-    is not read from the book. An attempt with no billable owner has no rates.
+    is not read from the book; its host is still paid the book's payout for
+    the selected GPU, top-up included. An attempt with no billable owner has
+    no rates.
     """
     if billing_snapshot is None:
         return dict.fromkeys(RATE_SNAPSHOT_COLUMNS)
     from provider_settlement import platform_cut_bps
     from rate_quote import frozen_rate_micros, validate_quote
 
+    take = platform_cut_bps()
     quote = payload.get("service_tier_quote")
     if not quote:
         shown, total = frozen_rate_micros(payload)
-        take = platform_cut_bps()
-        return {
+        rates: dict[str, int | None] = {
             "billed_gpu_count": total // shown,
             "max_rate_micros": shown,
             "customer_rate_micros": shown,
@@ -367,6 +369,37 @@ def snapshot_rates(conn, billing_snapshot: dict | None, payload: dict) -> dict[s
             "take_rate_bp": take,
             "price_book_version": None,
         }
+        # The customer rate stays the endpoint's own, but the host is paid
+        # the book's payout for the selected GPU, top-up included: snapshot
+        # that independently, the way the fleet's floor views read it.
+        # Deriving the host rate from the customer quote drops the top-up,
+        # so a floor the fleet passes could refuse the placement.
+        host = (billing_snapshot or {}).get("host") or {}
+        model = host.get("gpu_model") or payload.get("gpu_model")
+        if model:
+            from rate_quote import RateUnavailable, gpu_rate
+
+            try:
+                book_rate = gpu_rate(str(model), conn=conn)
+            except RateUnavailable:
+                book_rate = None
+            if book_rate is not None:
+                row = conn.execute(
+                    """SELECT r.payout_topup_micros FROM live_price_book l
+                         JOIN price_rows r ON r.book_version = l.book_version
+                        WHERE r.gpu_type_id = %s AND r.tier = %s""",
+                    (book_rate["gpu_type_id"], book_rate["tier"]),
+                ).fetchone()
+                if row is not None:
+                    topup = int(row["payout_topup_micros"] if isinstance(row, dict) else row[0])
+                    listed = int(book_rate["unit_amount_micros"])
+                    rates.update(
+                        list_rate_micros=listed,
+                        host_rate_micros=host_rate_micros(listed, take),
+                        payout_topup_micros=topup,
+                        price_book_version=int(book_rate["price_book_version"]),
+                    )
+        return rates
     validate_quote(quote)
     if quote.get("policy_version") == "rate-quote-v1":
         unit = int(quote["unit_amount_micros"])

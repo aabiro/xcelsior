@@ -571,6 +571,10 @@
     "class": "redundant",
     "notes": "Alias of GET /host/{host_id}/maintenance, mounted under /api/hosts for the console. Counted once, on the GET /host/{host_id}/maintenance row: inheriting its label here would double-count the capability."
   },
+  "GET /api/hosts/{host_id}/payout-floor": {
+    "class": "internal",
+    "notes": "first-party host payout floor: the owner's private lowest payout per GPU-hour, read and set only by the host's owner or an admin; never shown to renters"
+  },
   "GET /api/images/templates": {
     "class": "gap",
     "notes": "P7's image library with provenance — commit an instance to a reusable image and manage the result; no tool reaches it"
@@ -1350,6 +1354,10 @@
   "PATCH /api/hosts/{host_id}/location": {
     "class": "internal",
     "notes": "First-party host location editing; explicit owner action with validation and version fencing. Worker observations cannot overwrite a confirmed location."
+  },
+  "PUT /api/hosts/{host_id}/payout-floor": {
+    "class": "internal",
+    "notes": "first-party host payout floor: the owner's private lowest payout per GPU-hour, read and set only by the host's owner or an admin; never shown to renters"
   },
   "PATCH /api/oauth/clients/{client_id}": {
     "class": "internal",

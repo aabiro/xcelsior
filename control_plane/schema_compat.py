@@ -163,7 +163,10 @@ from psycopg import Connection
 # 213 adds the rental's write-once rate columns on `job_attempts`, which every
 # placement writes and every meter, slice and settlement reads. A database at
 # 212 raises UndefinedColumn on the first placement.
-REQUIRED_MIN_REVISION = "213"
+# 215 adds `hosts.payout_floor_micros`, the host's private payout floor, which
+# the fleet snapshot, every placement and every listing read. A database at
+# 214 raises UndefinedColumn on the first scheduler pass.
+REQUIRED_MIN_REVISION = "215"
 REQUIRED_MAX_REVISION: str | None = None
 
 

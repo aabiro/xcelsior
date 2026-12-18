@@ -328,25 +328,31 @@ class InferenceEngine:
 
         region = normalize_region(region)
         with self._conn() as conn:
-            # Check gpu_offers first (only offers on live, admitted hosts)
+            # Check gpu_offers first (only offers on live, admitted hosts that
+            # today's payout meets the private floor of)
             from marketplace import LIVE_OFFER_HOST_SQL
+            from rate_quote import hosts_under_their_floor
 
+            under_floor = sorted(hosts_under_their_floor())
             row = conn.execute(
                 cast(
                     Any,
                     f"""SELECT COUNT(*) as cnt FROM gpu_offers
                    WHERE gpu_model = %s AND region = %s AND available = true
-                     AND {LIVE_OFFER_HOST_SQL}""",
+                     AND {LIVE_OFFER_HOST_SQL}
+                     AND NOT (host_id = ANY(%s))""",
                 ),
-                (gpu_type, region),
+                (gpu_type, region, under_floor),
             ).fetchone()
             if row and row["cnt"] > 0:
                 return True
-            # Fall back to hosts table
+            # Fall back to hosts table, with the same floor exclusion: a host
+            # under its floor is not available for a new endpoint either.
             row = conn.execute(
                 """SELECT COUNT(*) as cnt FROM hosts
-                   WHERE payload->>'gpu_model' = %s AND status = 'active'""",
-                (gpu_type,),
+                   WHERE payload->>'gpu_model' = %s AND status = 'active'
+                     AND NOT (host_id = ANY(%s))""",
+                (gpu_type, under_floor),
             ).fetchone()
             return bool(row and row["cnt"] > 0)
 
