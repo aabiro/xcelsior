@@ -113,7 +113,8 @@ ALTER TABLE job_attempts ADD CONSTRAINT fk_job_attempts_price_book
 """
 
 _CHANGED = "\n       OR ".join(
-    f"(OLD.{name} IS NOT NULL AND NEW.{name} IS DISTINCT FROM OLD.{name})" for name, _ in SNAPSHOT_COLUMNS
+    f"(OLD.{name} IS NOT NULL AND NEW.{name} IS DISTINCT FROM OLD.{name})"
+    for name, _ in SNAPSHOT_COLUMNS
 )
 
 FUNCTION = f"""
