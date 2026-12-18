@@ -47,22 +47,36 @@ ADD_CONSTRAINT = """
                           AND conrelid = 'hosts'::regclass) THEN
             ALTER TABLE hosts ADD CONSTRAINT ck_hosts_payout_floor
                 CHECK (payout_floor_micros IS NULL
-                       OR (payout_floor_micros > 0 AND payout_floor_micros % 10000 = 0));
+                       OR (payout_floor_micros > 0 AND payout_floor_micros % 10000 = 0))
+                NOT VALID;
         END IF;
     END $$
 """
 
 
+def _column_and_constraint(conn) -> None:
+    """The floor column, and its check added NOT VALID.
+
+    The check is added in the same unit as the column but NOT VALID, so
+    adding it never scans ``hosts`` under the column's ACCESS EXCLUSIVE
+    lock; the scan happens in the validation unit, under a lock that lets
+    the fleet's heartbeats keep writing.
+    """
+    _run(
+        "ALTER TABLE hosts ADD COLUMN IF NOT EXISTS payout_floor_micros BIGINT",
+        ADD_CONSTRAINT,
+    )(conn)
+
+
+def _validate_constraint(conn) -> None:
+    conn.execute(text("ALTER TABLE hosts VALIDATE CONSTRAINT ck_hosts_payout_floor"))
+
+
 def upgrade() -> None:
     apply_in_own_transactions(
         [
-            (
-                "the host's payout floor",
-                _run(
-                    "ALTER TABLE hosts ADD COLUMN IF NOT EXISTS payout_floor_micros BIGINT",
-                    ADD_CONSTRAINT,
-                ),
-            ),
+            ("the host's payout floor", _column_and_constraint),
+            ("validate the host payout floor check", _validate_constraint),
         ],
         tables=("hosts",),
     )

@@ -1719,7 +1719,9 @@ PAYOUT_FLOOR_MAX_MICROS = 1_000_000_000
 
 class HostPayoutFloorUpdate(BaseModel):
     #: The lowest payout per GPU-hour the host accepts, or null for none.
-    payout_floor_micros: int | None = Field(default=None, gt=0, le=PAYOUT_FLOOR_MAX_MICROS)
+    #: Required but nullable: an update that omits the field (or misspells
+    #: it) is refused, so clearing a floor always takes an explicit null.
+    payout_floor_micros: int | None = Field(gt=0, le=PAYOUT_FLOOR_MAX_MICROS)
 
     @field_validator("payout_floor_micros")
     @classmethod

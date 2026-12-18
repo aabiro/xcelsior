@@ -459,7 +459,7 @@ def _load(cur: Any, owner: dict, *, now: float | None = None) -> dict:
     if host_ids:
         from rate_quote import hosts_under_their_floor
 
-        under = hosts_under_their_floor()
+        under = hosts_under_their_floor(cur.connection)
         for device in devices:
             device["under_floor"] = str(device["host_id"]) in under
     present = {d["gpu_device_id"] for d in devices}
