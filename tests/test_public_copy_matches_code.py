@@ -47,6 +47,10 @@ COPY_FILES = [
     *sorted((ROOT / "api/support_docs").glob("*.mdx")),
     *sorted((ROOT / "api/fern/pages").glob("*.mdx")),
     ROOT / "api/mcp/src/server.ts",
+    *sorted((ROOT / "api/mcp/src/tools").glob("*.ts")),
+    *sorted((ROOT / "api/mcp/src/prompts").glob("*.ts")),
+    *sorted((ROOT / "api/frontend/src/emails").glob("*.tsx")),
+    ROOT / "api/templates/dashboard.html",
     ROOT / "core/ai_assistant.py",
 ]
 
@@ -60,7 +64,13 @@ FALSE_PHRASES = [
     (r"locked at the moment the scheduler assigns", "spot locks at submission"),
     (r"\bby the hour\b", "billing is per second"),
     (r"billed hourly|hourly billing", "billing is per second"),
+    (r"billed per hour", "billing is per second"),
     (r"facturés? à l'heure", "billing is per second"),
+    (r"\bCAD ?/ ?(hr|hour)\b", "a rate reads /hr; the currency is named only at payment"),
+    (
+        r"max(imum)? premium|<th>Commission</th>",
+        "no host charges a premium, and the platform cut is the same at every tier",
+    ),
     (r"see health before you rent", "listings show no host health yet"),
     (r"voir l'état avant de louer", "listings show no host health yet"),
     (r"see it before you rent|visible avant la location", "listings show no throttling data yet"),

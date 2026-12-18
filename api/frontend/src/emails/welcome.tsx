@@ -24,7 +24,7 @@ export default function WelcomeEmail({
           compliance
         </Text>
         <Text style={{ ...baseStyles.text, margin: "0 0 8px" }}>
-          <span style={baseStyles.gold}>✓</span> Billed per hour
+          <span style={baseStyles.gold}>✓</span> Billed by the second
         </Text>
         <Text style={{ ...baseStyles.text, margin: 0 }}>
           <span style={baseStyles.gold}>✓</span> Drive it from any AI agent, or just ask Xcel

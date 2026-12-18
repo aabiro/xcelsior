@@ -28,7 +28,7 @@ export function registerPlaybooks(server: McpServer): void {
       },
     },
     async ({ max_hourly_cad, gpu_model }) => {
-      const budget = max_hourly_cad ? ` under $${max_hourly_cad.toFixed(2)} CAD/hr` : "";
+      const budget = max_hourly_cad ? ` under $${max_hourly_cad.toFixed(2)}/hr` : "";
       const model = gpu_model ? ` for ${gpu_model}` : "";
       return {
         messages: [
