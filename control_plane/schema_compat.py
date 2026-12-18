@@ -158,7 +158,9 @@ from psycopg import Connection
 # `provider_tier_history`: every host pays the one take rate. A tier change writes no cut, so a database at 203 refuses it (the
 # column is NOT NULL).
 # 209 protects launch approval and consumption, including previously approved plans.
-REQUIRED_MIN_REVISION = "209"
+# 212 adds the price book tables the background worker's daily publish reads
+# and writes; a database at 211 fails that task with UndefinedTable.
+REQUIRED_MIN_REVISION = "212"
 REQUIRED_MAX_REVISION: str | None = None
 
 

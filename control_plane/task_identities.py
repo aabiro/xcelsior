@@ -14,6 +14,9 @@ TASK_SERVICES = {
     "stripe_meter_outbox": "billing",
     "stripe_meter_outbox_retention": "billing",  # deletes skipped and sent outbox rows
     "provider_settlement_daily": "billing",
+    # Reads the fleet and writes the price book; its alerts go to ops_alerts,
+    # which the billing role cannot write.
+    "price_book_publish": "api",
     "wise_payout_cycle": "billing",  # transfers for approved payouts; reads state back
     "wise_payout_batch": "billing",  # queued Wise settlements into pending payouts
     # Locks jobs and reads hosts and provider_accounts to accrue balances.
