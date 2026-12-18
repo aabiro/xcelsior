@@ -168,7 +168,9 @@ from psycopg import Connection
 # 214 raises UndefinedColumn on the first scheduler pass.
 # 216 adds `pricing_configs.stopped_lock_s` and `restart_quotes`, which every
 # start and every placement of a later run read (the 7-day rate lock).
-REQUIRED_MIN_REVISION = "216"
+# 217 adds `pricing_configs.disk_storage_rate_micros` and `instance_disks`,
+# which the billing cycle, every stop and every terminate read.
+REQUIRED_MIN_REVISION = "217"
 REQUIRED_MAX_REVISION: str | None = None
 
 

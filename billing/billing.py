@@ -881,6 +881,44 @@ class BillingEngine:
                 line_items.append(li.to_dict())
                 subtotal_micros += cost_micros
 
+            # ── Stopped instances' stored disks (billing/stored_disks.py) ──
+            disk_rows = conn.execute(
+                """SELECT d.job_id,
+                          COALESCE(j.payload->>'name', d.job_id) AS instance_name,
+                          COALESCE(SUM(bc.duration_seconds), 0) AS billed_seconds,
+                          SUM(bc.amount_micros) AS subtotal_micros
+                     FROM billing_cycles bc
+                     JOIN instance_disks d ON d.disk_id = bc.job_id
+                     LEFT JOIN jobs j ON j.job_id = d.job_id
+                    WHERE bc.customer_id = %s
+                      AND bc.resource_type = 'disk'
+                      AND bc.status = 'charged'
+                      AND bc.period_end >= %s
+                      AND bc.period_end < %s
+                    GROUP BY d.job_id, j.payload->>'name'
+                   HAVING SUM(bc.amount_micros) > 0
+                    ORDER BY subtotal_micros DESC, d.job_id""",
+                (customer_id, period_start, period_end),
+            ).fetchall()
+
+            for row in disk_rows:
+                cost_micros = int(row["subtotal_micros"])
+                cost = micros_to_cad(cost_micros)
+                hours = float(row["billed_seconds"] or 0) / 3600.0
+                li = InvoiceLineItem(
+                    description=f"Stopped instance disk — {row['instance_name']}",
+                    category="storage",
+                    quantity=hours,
+                    unit="disk-hours",
+                    unit_price_cad=round(cost / hours, 6) if hours > 0 else 0.0,
+                    subtotal_cad=cost,
+                    job_id=row["job_id"],
+                    line_type="storage",
+                    gpu_model="storage",
+                )
+                line_items.append(li.to_dict())
+                subtotal_micros += cost_micros
+
         try:
             from stripe_catalog import enrich_invoice_lines_with_catalog
 
@@ -4138,9 +4176,18 @@ class BillingEngine:
         except Exception as e:
             log.error("Serverless billing scan error: %s", e)
 
-        # Storage is billed once from normalized volume records above.
-        # Retained job observations do not authorize a second storage charge.
-        storage_billed = 0  # response compatibility; volume_billed is authoritative
+        # ── Bill stopped instances' stored disks (billing/stored_disks.py) ──
+        # Volumes are billed above from their own records; a stopped run's disk
+        # image is billed from instance_disks. Retained job observations do not
+        # authorize a second storage charge.
+        storage_billed = 0
+        try:
+            from stored_disks import bill_stored_disks
+
+            storage_billed, disk_errors = bill_stored_disks(self, pool, now=now)
+            errors += disk_errors
+        except Exception as e:
+            log.error("Stored disk billing scan error: %s", e)
 
         if billed or suspended or errors or volume_billed or inference_billed or storage_billed:
             log.info(

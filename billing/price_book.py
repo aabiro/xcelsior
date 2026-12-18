@@ -83,6 +83,9 @@ class Settings:
     #: How long a run's rates stay locked after it ends (migration 216): a
     #: start within it changes nothing; a later one takes that day's rate.
     stopped_lock_s: int
+    #: What a stopped instance's stored disk costs per GB-month (migration
+    #: 217); a disk keeps the rate of the day it stopped for ``stopped_lock_s``.
+    disk_storage_rate_micros: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -366,7 +369,8 @@ _SETTINGS_COLUMNS = (
     "config_version, publish_local_time, publish_time_zone, deadband_bp, max_step_bp, "
     "target_discount_bp, nudge_bp, busy_above_bp, quiet_below_bp, ceiling_ratio_bp, "
     "reference_max_age_days, community_multiplier_bp, standard_multiplier_bp, "
-    "pro_multiplier_bp, secure_multiplier_bp, stale_after_s, stopped_lock_s"
+    "pro_multiplier_bp, secure_multiplier_bp, stale_after_s, stopped_lock_s, "
+    "disk_storage_rate_micros"
 )
 
 _ROW_COLUMNS = (
@@ -391,6 +395,7 @@ def _settings(row: Sequence[Any]) -> Settings:
         multipliers_bp=dict(zip(TIERS, (int(v) for v in row[11:15]))),
         stale_after_s=int(row[15]),
         stopped_lock_s=int(row[16]),
+        disk_storage_rate_micros=int(row[17]),
     )
 
 

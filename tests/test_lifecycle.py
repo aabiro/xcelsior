@@ -514,7 +514,7 @@ class TestBillingStorageCycle:
         for field in ("storage_gb", "storage_rate_cad_per_gb_hr", "cached_rate", "SC-"):
             assert field not in _BILLING_SRC
         assert "volume_billed" in _BILLING_SRC
-        assert "storage_billed" in _BILLING_SRC  # retained response key, always zero
+        assert "storage_billed" in _BILLING_SRC  # stored-disk slices (billing/stored_disks.py)
 
 
 # ═══════════════════════════════════════════════════════════════════════

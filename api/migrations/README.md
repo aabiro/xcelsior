@@ -98,7 +98,17 @@ since spent on other content. The companion anticipated this and instructs
 the implementer to inspect the real head and renumber (§14, §22.10). This
 table is that renumbering, recorded once so no future work guesses.
 
-**Repository head: `216_a_stopped_instance_keeps_its_rate_for_seven_days.py`.**
+**Repository head: `217_a_stopped_instances_disk_is_stored_and_billed.py`.**
+
+217 adds stopped-disk storage (Phase 5 of the definitive build plan):
+`pricing_configs.disk_storage_rate_micros`, what a stored disk costs per
+GB-month (30000, the volume rate, for every config version; the live book's
+rate is its config's), and `instance_disks`, one stored disk image per stopped
+run with the rate of the day it stopped, kept for 7 days from the stop. One disk
+is held per instance; a later stop's disk replaces it. The billing cycle charges
+a held disk from the balance until the next run starts from it, at its locked
+rate and then the book's, and charges nothing while the balance is at zero. The
+runtime floor moves to 217. Downgrade drops the table and the column.
 
 216 adds the stopped-instance rate lock (Phase 5 of the definitive build plan):
 `pricing_configs.stopped_lock_s` (604800, 7 days, for every config version)
