@@ -294,7 +294,7 @@ def capture_billing_snapshot(payload: dict, owner_id: str | None, host: dict) ->
             if normalize_gpu_model(rate_quote.get("gpu_model")) != normalize_gpu_model(
                 host.get("gpu_model", "")
             ):
-                raise ValueError("Host GPU differs from the approved Stripe Price")
+                raise ValueError("Host GPU differs from the approved rate quote")
     _require_within_ceiling(payload, per_gpu)
     frozen = {
         key: value
@@ -334,33 +334,63 @@ def host_rate_micros(list_rate_micros: int, take_rate_bp: int) -> int:
     return list_rate_micros * (10_000 - take_rate_bp) // 10_000
 
 
-def snapshot_rates(billing_snapshot: dict | None, payload: dict) -> dict[str, int | None]:
-    """The :data:`RATE_SNAPSHOT_COLUMNS` of an attempt being placed.
+def snapshot_rates(conn, billing_snapshot: dict | None, payload: dict) -> dict[str, int | None]:
+    """The :data:`RATE_SNAPSHOT_COLUMNS` of an attempt being placed, read in ``conn``.
 
-    The definitive billing rules, "Data model and billing rules" 2: the rates
-    are written once, in the transaction that places the rental. The rate the
-    customer was shown is the job's frozen quote per GPU-hour, and the GPU
-    count it is billed for is the quote's (a launch quotes the job's GPUs, a
-    serverless worker the GPUs its endpoint admitted); the host rate is the
-    list rate less the take rate in force now, rounded down. An attempt with no
-    billable owner has no rates.
+    The definitive billing rules, "Data model and billing rules" 2 and 3: the
+    rates are written once, in the transaction that places the rental, at the
+    lower of the rate the customer was quoted and that moment's rate in the
+    live book. The list rate is the book's rate before any deal; the host rate
+    is it less the take rate in force now, rounded down, and the book's payout
+    top-up for that row goes with it. A launch whose GPU type has no rate in
+    the live book cannot be placed (``ValueError``).
+
+    A serverless worker is billed the rate its endpoint admitted per GPU, which
+    is not read from the book. An attempt with no billable owner has no rates.
     """
     if billing_snapshot is None:
         return dict.fromkeys(RATE_SNAPSHOT_COLUMNS)
     from provider_settlement import platform_cut_bps
-    from rate_quote import frozen_rate_micros
+    from rate_quote import frozen_rate_micros, validate_quote
 
-    shown, total = frozen_rate_micros(payload)
     take = platform_cut_bps()
+    quote = payload.get("service_tier_quote")
+    if not quote:
+        shown, total = frozen_rate_micros(payload)
+        return {
+            "billed_gpu_count": total // shown,
+            "max_rate_micros": shown,
+            "customer_rate_micros": shown,
+            "list_rate_micros": shown,
+            "host_rate_micros": host_rate_micros(shown, take),
+            "payout_topup_micros": 0,
+            "take_rate_bp": take,
+            "price_book_version": None,
+        }
+    validate_quote(quote)
+    today = conn.execute(
+        """SELECT r.list_rate_micros, r.payout_topup_micros, l.book_version
+             FROM live_price_book l
+             JOIN price_rows r ON r.book_version = l.book_version
+            WHERE r.gpu_type_id = %s AND r.tier = %s""",
+        (quote["gpu_type_id"], quote["tier"]),
+    ).fetchone()
+    if today is None:
+        raise ValueError("today's price book has no rate for this launch's GPU type")
+    listed, topup, book = (
+        (today["list_rate_micros"], today["payout_topup_micros"], today["book_version"])
+        if isinstance(today, dict)
+        else today
+    )
     return {
-        "billed_gpu_count": total // shown,
-        "max_rate_micros": shown,
-        "customer_rate_micros": shown,
-        "list_rate_micros": shown,
-        "host_rate_micros": host_rate_micros(shown, take),
-        "payout_topup_micros": 0,
+        "billed_gpu_count": int(quote["num_gpus"]),
+        "max_rate_micros": int(quote["max_rate_micros"]),
+        "customer_rate_micros": min(int(quote["unit_amount_micros"]), int(listed)),
+        "list_rate_micros": int(listed),
+        "host_rate_micros": host_rate_micros(int(listed), take),
+        "payout_topup_micros": int(topup),
         "take_rate_bp": take,
-        "price_book_version": None,
+        "price_book_version": int(book),
     }
 
 

@@ -79,7 +79,7 @@ def default_vram_gb(gpu_model: str) -> float:
 
 
 def platform_rate_cad(gpu_model: str, *, pricing_mode: str = "on_demand") -> float:
-    """The Standard Stripe rate for a GPU model's default variant, 0.0 when unpriced."""
+    """Today's Standard rate in the live book for a GPU model's default variant, 0.0 when unpriced."""
     model = normalize_gpu_model(gpu_model)
     if not model:
         return 0.0

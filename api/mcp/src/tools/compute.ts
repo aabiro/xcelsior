@@ -142,9 +142,10 @@ export function registerComputeTools(
           "Rent every GPU on one machine. num_gpus must equal that machine's GPU count. " +
             "Priced at the GPU's published rate times its GPU count.",
         ),
-        price_id: z.string().max(128).optional().describe(
-          "The Stripe Price of the rate the user was shown. If that rate has changed, the launch " +
-            "is refused, so the user is never charged a rate they did not see.",
+        max_rate_micros: z.number().int().positive().optional().describe(
+          "The rate per GPU-hour the user was shown, in micros (1,000,000 is $1.00), or the most " +
+            "they will pay. If today's rate is higher, the launch is refused with the new rate to " +
+            "confirm; at or under it, the instance launches at today's rate.",
         ),
         interactive: z.boolean().default(true),
         restart_elsewhere_on_host_failure: z.boolean().optional().describe(

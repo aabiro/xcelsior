@@ -5389,17 +5389,18 @@
             "title": "Priority",
             "default": 0
           },
-          "price_id": {
+          "max_rate_micros": {
             "anyOf": [
               {
-                "type": "string",
-                "maxLength": 128
+                "type": "integer",
+                "maximum": 1000000000000.0,
+                "exclusiveMinimum": 0.0
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Price Id"
+            "title": "Max Rate Micros"
           },
           "whole_machine": {
             "type": "boolean",

@@ -172,7 +172,7 @@ https://docs.xcelsior.ca. Internal, worker, admin and callback routes are
 left out of both, and out of this list.
 
 ### Instances (Jobs)
-- `POST /instance` — Submit an instance (fields include name, gpu_model, vram_needed_gb, num_gpus, whole_machine, price_id, pricing_mode, image, git_repo, init_script, volume_ids, and a spending limit: max_spend_micros or max_runtime_minutes)
+- `POST /instance` — Submit an instance (fields include name, gpu_model, vram_needed_gb, num_gpus, whole_machine, max_rate_micros, pricing_mode, image, git_repo, init_script, volume_ids, and a spending limit: max_spend_micros or max_runtime_minutes)
 - Agents (MCP tokens and `xcel_ai_` agent keys) cannot use `POST /instance`; it answers `409 launch_plan_required`. Launch through a plan instead: `POST /api/v1/launch-plans` (same fields; free, allocates nothing), the user approves it in the dashboard at its `approval_url` (an agent credential cannot approve), then `POST /api/v1/launch-plans/{plan_id}/execute`. Execute is exactly-once per plan.
 - `POST /api/v1/launch-plans/quote` — Price a launch without creating a plan
 - `GET /api/v1/launch-plans/{plan_id}` · `POST /api/v1/launch-plans/{plan_id}/revoke` — Read or withdraw a plan
@@ -215,7 +215,7 @@ disabled.
 - `GET /api/billing/invoices/{customer_id}` · `GET /api/billing/invoice/{customer_id}/download` — Invoices, with tax
 - `POST /api/pricing/estimate` — Estimate a job's cost before launching
 - `GET /api/pricing/reference` — Live rate table
-- `GET /api/pricing/launch-rate?gpu_model=` — The one published rate for a GPU model, its Stripe Price (`stripe_price_id`), and the machines that can be rented whole (`whole_machines`)
+- `GET /api/pricing/launch-rate?gpu_model=` — Today's rate for a GPU model from the daily price book (`unit_amount_micros` per GPU-hour, `price_book_version`), and the machines that can be rented whole (`whole_machines`)
 
 ### Artifacts
 - `POST /api/artifacts/upload` — Get presigned upload URL (B2/R2/local)
@@ -333,12 +333,14 @@ model, and the host keeps {hostKeepPct}% of it.
 }
 ```
 
-`pricing_mode` is `on_demand`. Every launch pays the GPU model's one published
-rate per GPU. `whole_machine: true` rents every GPU on one machine, so
-`num_gpus` must equal that machine's GPU count; it costs the same rate times
-its GPU count. `price_id` is the `stripe_price_id` you were shown by
-`GET /api/pricing/launch-rate`; if the rate has changed since, the launch is
-refused rather than charged at a rate you did not see. A spending limit is
+`pricing_mode` is `on_demand`. Every launch pays its GPU type's rate per GPU
+in the day's price book, which is published once a day. `whole_machine: true`
+rents every GPU on one machine, so `num_gpus` must equal that machine's GPU
+count; it costs the same rate times its GPU count. `max_rate_micros` is the
+`unit_amount_micros` you were shown by `GET /api/pricing/launch-rate`, or the
+most you will pay per GPU-hour: if today's rate is higher, the launch is
+refused with `409 rate_above_max` and the new rate to confirm; at or under it,
+the instance launches at today's rate and keeps that rate for the whole run. A spending limit is
 `max_runtime_minutes` or `max_spend_micros`, never both; the instance stops
 itself before it is reached. A plan prepared by an agent or machine credential
 must carry one.

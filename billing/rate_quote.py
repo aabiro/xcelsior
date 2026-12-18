@@ -1,11 +1,18 @@
-"""The rate a launch is quoted, funded and billed at: one published rate per GPU.
+"""The rate a launch is quoted, funded and billed at: its GPU type's rate in the live book.
 
-Xcelsior sets one rate per GPU model, the same on every host. A launch is
-quoted that rate times its GPU count; renting a whole machine is the same rate
-times every GPU on that machine. The rate comes from the imported, versioned
-Stripe catalog; runtime code never contacts Stripe while a placement
-transaction is open. An accepted quote carries its immutable Stripe Price
-identity into the attempt's billing snapshot.
+The definitive billing rules, "Rate locks and quotes" and "Data model and billing
+rules" 2 to 4. Xcelsior publishes one rate per GPU type and tier each day in
+the price book (``billing/price_book.py``), the same on every host; launches
+read the book through its live pointer and are priced at the Standard tier (the
+owner's decision of December 18). A launch is quoted that rate times its GPU
+count; renting a whole machine is the same rate times every GPU on it.
+
+There is no quote timer. A launch sends back the rate the customer saw as
+``max_rate_micros``: at or under today's rate it launches at today's rate, and
+above it it is refused with the new rate (:class:`RateAboveMax`) so the
+customer can confirm. Placement writes the rental's rates once, at the lower of
+the quoted rate and that moment's rate (``attempt_billing.snapshot_rates``),
+and billing reads only those. Stripe takes payments; it plays no part in a rate.
 """
 
 from __future__ import annotations
@@ -15,13 +22,43 @@ from typing import Any, Callable
 
 from money import CURRENCY, CURRENCY_LOWER, micros_to_cad
 
-POLICY_VERSION = "rate-quote-v1"
-#: The one catalog row a launch is priced from, per GPU variant and mode.
+POLICY_VERSION = "rate-quote-v2"
+#: The one book tier a launch is priced from, per GPU type.
 RATE_TIER = "standard"
+#: The one way to rent a launch may name (Start now): the book prices no other.
+RATE_MODE = "on_demand"
 
 
 class RateUnavailable(ValueError):
     pass
+
+
+class RateAboveMax(RateUnavailable):
+    """Today's rate is above the most the customer agreed to pay.
+
+    No launch; the caller shows ``rate_micros`` (today's rate per GPU-hour) and
+    asks the customer to confirm it.
+    """
+
+    def __init__(self, rate_micros: int, max_rate_micros: int) -> None:
+        self.rate_micros = int(rate_micros)
+        self.max_rate_micros = int(max_rate_micros)
+        super().__init__(
+            f"Today's rate is ${micros_to_cad(self.rate_micros):.2f}/hr per GPU, above the "
+            f"${micros_to_cad(self.max_rate_micros):.2f}/hr you confirmed. Confirm the new "
+            "rate to launch."
+        )
+
+    def as_error(self) -> dict[str, Any]:
+        """The API error a launch is refused with: its code, message and today's rate."""
+        return {
+            "error": {
+                "code": "rate_above_max",
+                "message": str(self),
+                "rate_micros": self.rate_micros,
+                "max_rate_micros": self.max_rate_micros,
+            }
+        }
 
 
 class FundingRequired(ValueError):
@@ -53,13 +90,13 @@ class UnquotedJob(ValueError):
 
 
 def frozen_rate_micros(job: dict[str, Any]) -> tuple[int, int]:
-    """The hourly rate a job is billed, from its own frozen quote: (per GPU, whole job).
+    """The hourly rate a job was quoted, from its own frozen quote: (per GPU, whole job).
 
-    The launch quote (``service_tier_quote``) is its GPU's published rate times
-    its GPU count; the serverless quote (``serverless_billing_quote``) is the
-    rate its endpoint admitted per GPU, times the worker's GPU count. Nothing
-    on the host plays a part. Raises :class:`UnquotedJob` for a job with
-    neither, and ``ValueError`` for a malformed quote.
+    The launch quote (``service_tier_quote``) is its GPU type's rate times its
+    GPU count; the serverless quote (``serverless_billing_quote``) is the rate
+    its endpoint admitted per GPU, times the worker's GPU count. Nothing on the
+    host plays a part. Raises :class:`UnquotedJob` for a job with neither, and
+    ``ValueError`` for a malformed quote.
     """
     quote = job.get("service_tier_quote")
     if quote:
@@ -90,80 +127,120 @@ def stripe_amount_micros(price: dict[str, Any]) -> int:
     return int(micros)
 
 
-def gpu_rate(
-    gpu_model: str,
-    mode: str = "on_demand",
-    *,
-    vram_gb: int | None = None,
-    price_id: str | None = None,
-    min_vram_gb: float | None = None,
-) -> dict[str, Any]:
-    """The published rate of one GPU variant, with its Stripe Price identity.
+#: Today's Standard rows: the live book's rate for every active GPU type. Every
+#: reader of a launch rate goes through this one query.
+_LIVE_RATES = """
+SELECT t.gpu_type_id, t.gpu_model, t.vram_gb, t.form_factor, t.high_frequency,
+       r.tier, r.list_rate_micros, l.book_version
+  FROM live_price_book l
+  JOIN price_rows r ON r.book_version = l.book_version
+  JOIN gpu_types t ON t.gpu_type_id = r.gpu_type_id
+ WHERE t.active AND r.tier = %s
+"""
+#: The variant a launch gets when it names no exact one: the smallest VRAM,
+#: then standard frequency, then form factor.
+_VARIANT_ORDER = " ORDER BY t.vram_gb, t.high_frequency, t.form_factor, t.gpu_type_id"
 
-    Without an exact ``vram_gb`` or ``price_id``, the smallest variant holding
-    ``min_vram_gb`` is chosen: reservation binds devices of the priced
-    variant's VRAM, so a smaller variant could never place the request.
-    """
-    from db import pg_connection
-    from psycopg.rows import dict_row
-    from host_metadata import normalize_gpu_model
 
-    gpu_model = normalize_gpu_model(gpu_model)
-
-    with pg_connection() as conn:
-        with conn.cursor(row_factory=dict_row) as cur:
-            row = cur.execute(
-                """SELECT p.gpu_model, p.vram_gb, p.form_factor, p.high_frequency,
-                          s.stripe_price_id, s.stripe_product_id, s.lookup_key,
-                          s.unit_amount_micros, s.catalog_version
-                     FROM gpu_pricing p JOIN stripe_compute_prices s
-                       ON s.stripe_price_id=p.stripe_price_id
-                    WHERE p.gpu_model=%s AND p.pricing_mode=%s AND p.tier=%s
-                      AND p.active AND s.active
-                      AND (%s::integer IS NULL OR p.vram_gb=%s)
-                      AND (%s::numeric IS NULL OR p.vram_gb>=%s)
-                      AND (%s::text IS NULL OR p.stripe_price_id=%s)
-                    ORDER BY p.vram_gb, p.high_frequency, p.form_factor LIMIT 1""",
-                (
-                    gpu_model,
-                    mode,
-                    RATE_TIER,
-                    vram_gb,
-                    vram_gb,
-                    min_vram_gb,
-                    min_vram_gb,
-                    price_id,
-                    price_id,
-                ),
-            ).fetchone()
-    if row is None:
-        raise RateUnavailable("Stripe compute pricing is unavailable for this GPU")
-    micros = int(row["unit_amount_micros"])
+def _rate(row: Any) -> dict[str, Any]:
+    keys = (
+        "gpu_type_id",
+        "gpu_model",
+        "vram_gb",
+        "form_factor",
+        "high_frequency",
+        "tier",
+        "unit_amount_micros",
+        "price_book_version",
+    )
+    values = dict(zip(keys, row.values() if isinstance(row, dict) else row))
+    micros = int(values["unit_amount_micros"])
     return {
         "ok": True,
         "currency": CURRENCY,
-        "gpu_model": row["gpu_model"],
-        "mode": mode,
-        "vram_gb": row["vram_gb"],
-        "form_factor": row["form_factor"],
-        "high_frequency": row["high_frequency"],
-        "stripe_price_id": row["stripe_price_id"],
-        "stripe_product_id": row["stripe_product_id"],
-        "lookup_key": row["lookup_key"],
+        "mode": RATE_MODE,
+        **values,
         "unit_amount_micros": micros,
-        "catalog_version": row["catalog_version"],
         "rate_per_gpu_cad": micros_to_cad(micros),
     }
 
 
+def live_rates(conn=None) -> list[dict[str, Any]]:
+    """Every GPU type's launch rate in the live book, cheapest first.
+
+    Empty when no book is live. Read inside ``conn`` when given, so a placement
+    sees the same book as the rest of its transaction.
+    """
+    sql = _LIVE_RATES + " ORDER BY r.list_rate_micros," + _VARIANT_ORDER[len(" ORDER BY ") :]
+    if conn is not None:
+        return [_rate(row) for row in conn.execute(sql, (RATE_TIER,)).fetchall()]
+    from db import pg_connection
+
+    with pg_connection() as own:
+        return [_rate(row) for row in own.execute(sql, (RATE_TIER,)).fetchall()]
+
+
+def gpu_rate(
+    gpu_model: str,
+    mode: str = RATE_MODE,
+    *,
+    vram_gb: int | None = None,
+    min_vram_gb: float | None = None,
+    form_factor: str | None = None,
+    gpu_type_id: int | None = None,
+    conn=None,
+) -> dict[str, Any]:
+    """Today's rate of one GPU type: its Standard row in the live book.
+
+    ``gpu_type_id`` names the exact type (a launch submitted after the quote it
+    was shown is placed on that type). Without it or an exact ``vram_gb``, the
+    smallest variant holding ``min_vram_gb`` is chosen: reservation binds
+    devices of the priced variant's VRAM, so a smaller variant could never
+    place the request. Raises
+    :class:`RateUnavailable` for any way to rent but Start now, and for a GPU
+    type the live book does not price.
+    """
+    from host_metadata import normalize_gpu_model
+
+    if mode != RATE_MODE:
+        raise RateUnavailable(f"Only on-demand launches are priced; {mode!r} is not offered")
+    params = (
+        RATE_TIER,
+        normalize_gpu_model(gpu_model),
+        vram_gb,
+        vram_gb,
+        min_vram_gb,
+        min_vram_gb,
+        form_factor,
+        form_factor,
+        gpu_type_id,
+        gpu_type_id,
+    )
+    sql = _LIVE_RATES + """ AND t.gpu_model = %s
+              AND (%s::integer IS NULL OR t.vram_gb = %s)
+              AND (%s::numeric IS NULL OR t.vram_gb >= %s)
+              AND (%s::text IS NULL OR t.form_factor = %s)
+              AND (%s::bigint IS NULL OR t.gpu_type_id = %s)""" + _VARIANT_ORDER + " LIMIT 1"
+    if conn is not None:
+        row = conn.execute(sql, params).fetchone()
+    else:
+        from db import pg_connection
+
+        with pg_connection() as own:
+            row = own.execute(sql, params).fetchone()
+    if row is None:
+        raise RateUnavailable("Today's price book has no rate for this GPU")
+    return _rate(row)
+
+
 def listed_rate_micros(
-    gpu_model: str, vram_gb: float | None = None, mode: str = "on_demand"
+    gpu_model: str, vram_gb: float | None = None, mode: str = RATE_MODE
 ) -> int | None:
-    """What a renter pays per GPU-hour, or None when unpriced.
+    """What a renter pays per GPU-hour today, or None when unpriced.
 
     The one price every listing shows: marketplace search, available GPUs and
-    the dashboard marketplace. A launch is billed from this same catalog row
-    through :func:`quote_rate`, and a serverless worker's GPU time at it too.
+    the dashboard marketplace. A launch is quoted this same book row through
+    :func:`quote_rate`.
     """
     try:
         return int(gpu_rate(gpu_model, mode, min_vram_gb=vram_gb or None)["unit_amount_micros"])
@@ -174,12 +251,12 @@ def listed_rate_micros(
 def listed_rate_lookup() -> Callable[..., int | None]:
     """:func:`listed_rate_micros`, read once per GPU variant for one response.
 
-    A listing page asks for the same few models many times; an unreachable
-    catalog reads as unpriced (None) rather than failing the whole listing.
+    A listing page asks for the same few models many times; an unreadable book
+    reads as unpriced (None) rather than failing the whole listing.
     """
     cache: dict[tuple[str, float | None, str], int | None] = {}
 
-    def lookup(gpu_model: str, vram_gb: float | None = None, mode: str = "on_demand"):
+    def lookup(gpu_model: str, vram_gb: float | None = None, mode: str = RATE_MODE):
         key = (gpu_model, vram_gb, mode)
         if key not in cache:
             try:
@@ -194,10 +271,10 @@ def listed_rate_lookup() -> Callable[..., int | None]:
 def host_listed_rate_micros(
     host: dict[str, Any], lookup: Callable[..., int | None] | None = None
 ) -> int | None:
-    """What a renter is billed per GPU-hour on ``host``, or None when unpriced.
+    """What a renter is billed per GPU-hour on ``host`` today, or None when unpriced.
 
-    The host's GPU model and VRAM pick the catalog row, the same way a listing
-    of that host is priced. Nothing the host sends plays a part.
+    The host's GPU model and VRAM pick the book row, the same way a listing of
+    that host is priced. Nothing the host sends plays a part.
     """
     model = str(host.get("gpu_model") or "").strip()
     if not model:
@@ -214,10 +291,10 @@ def price_hosts_at_listed_rate(
 ) -> list[dict[str, Any]]:
     """Copies of ``hosts`` whose ``cost_per_hour`` is the rate a renter is billed.
 
-    Placement ranks and filters on ``cost_per_hour``: the published rate of the
-    host's GPU model, the same on every host of that model. A host whose model
-    has no published rate carries no price at all, so a renter's price cap
-    refuses it and nothing can be launched on it.
+    Placement ranks and filters on ``cost_per_hour``: today's rate of the
+    host's GPU type, the same on every host of that type. A host whose type
+    has no rate carries no price at all, so a renter's price cap refuses it and
+    nothing can be launched on it.
     """
     from host_metadata import HOST_PRICE_KEYS
 
@@ -232,38 +309,52 @@ def price_hosts_at_listed_rate(
     return priced
 
 
+def _positive_int(value: Any, what: str) -> int:
+    if type(value) is not int or value <= 0:
+        raise ValueError(f"{what} must be a positive whole number of micros")
+    return value
+
+
 def quote_rate(
     gpu_model: str,
-    mode: str = "on_demand",
+    mode: str = RATE_MODE,
     *,
     num_gpus: int = 1,
-    price_id: str | None = None,
+    max_rate_micros: int | None = None,
     vram_gb: int | None = None,
     min_vram_gb: float | None = None,
+    form_factor: str | None = None,
+    gpu_type_id: int | None = None,
     whole_machine: bool = False,
 ) -> dict[str, Any]:
-    """The quote a launch is funded and billed from: the GPU's rate times its GPU count.
+    """The quote a launch is funded from: today's rate of its GPU type times its GPU count.
 
-    ``price_id`` is the Stripe Price of the rate the customer was shown; a
-    launch whose rate has since moved is refused rather than charged a rate
-    nobody saw. ``whole_machine`` asks for every GPU on one machine; the rate
-    is the same per GPU, so the quote only records the request.
+    ``max_rate_micros`` is the rate per GPU-hour the customer was shown (or,
+    from the API, the most they will pay): today's rate above it raises
+    :class:`RateAboveMax` with the new rate, and at or under it the launch is
+    quoted today's rate. ``whole_machine`` asks for every GPU on one machine;
+    the rate is the same per GPU, so the quote only records the request.
     """
     if type(num_gpus) is not int or num_gpus < 1:
         raise ValueError("A quote requires a positive GPU count")
     if type(whole_machine) is not bool:
         raise ValueError("whole_machine must be true or false")
-    try:
-        rate = gpu_rate(
-            gpu_model, mode, vram_gb=vram_gb, price_id=price_id, min_vram_gb=min_vram_gb
-        )
-    except RateUnavailable as exc:
-        if price_id:
-            raise RateUnavailable(
-                "The rate you were shown has changed or its GPU variant is unavailable; refresh the launch price"
-            ) from exc
-        raise
-    total = int(rate["unit_amount_micros"]) * num_gpus
+    if max_rate_micros is not None:
+        _positive_int(max_rate_micros, "max_rate_micros")
+    if gpu_type_id is not None and (type(gpu_type_id) is not int or gpu_type_id <= 0):
+        raise ValueError("gpu_type_id must be a positive whole number")
+    rate = gpu_rate(
+        gpu_model,
+        mode,
+        vram_gb=vram_gb,
+        min_vram_gb=min_vram_gb,
+        form_factor=form_factor,
+        gpu_type_id=gpu_type_id,
+    )
+    unit = int(rate["unit_amount_micros"])
+    if max_rate_micros is not None and unit > max_rate_micros:
+        raise RateAboveMax(unit, max_rate_micros)
+    total = unit * num_gpus
     return {
         "policy_version": POLICY_VERSION,
         "currency": CURRENCY,
@@ -273,11 +364,11 @@ def quote_rate(
         "vram_gb": rate["vram_gb"],
         "form_factor": rate["form_factor"],
         "high_frequency": rate["high_frequency"],
-        "stripe_price_id": rate["stripe_price_id"],
-        "stripe_product_id": rate["stripe_product_id"],
-        "lookup_key": rate["lookup_key"],
-        "unit_amount_micros": int(rate["unit_amount_micros"]),
-        "catalog_version": rate["catalog_version"],
+        "gpu_type_id": rate["gpu_type_id"],
+        "tier": rate["tier"],
+        "price_book_version": rate["price_book_version"],
+        "unit_amount_micros": unit,
+        "max_rate_micros": unit if max_rate_micros is None else max_rate_micros,
         "rate_per_gpu_cad": rate["rate_per_gpu_cad"],
         "whole_machine": whole_machine,
         "total_rate_micros": total,
@@ -289,15 +380,19 @@ def validate_quote(snapshot: dict[str, Any]) -> int:
     """Validate a server-written quote and return its exact hourly ledger rate."""
     if snapshot.get("policy_version") != POLICY_VERSION or snapshot.get("currency") != CURRENCY:
         raise ValueError("Invalid rate quote policy or currency")
-    if not str(snapshot.get("stripe_price_id", "")).startswith("price_"):
-        raise ValueError("A rate quote requires its Stripe Price identity")
+    if snapshot.get("tier") != RATE_TIER:
+        raise ValueError("A launch quote is priced at the Standard tier")
     count = snapshot.get("num_gpus")
     unit = snapshot.get("unit_amount_micros")
     total = snapshot.get("total_rate_micros")
-    if any(type(value) is not int for value in (count, unit, total)):
-        raise ValueError("Rate quote money and GPU counts must be integers")
+    ceiling = snapshot.get("max_rate_micros")
+    identity = (snapshot.get("gpu_type_id"), snapshot.get("price_book_version"))
+    if any(type(value) is not int for value in (count, unit, total, ceiling, *identity)):
+        raise ValueError("Rate quote money, GPU counts and book identity must be integers")
     if count < 1 or unit <= 0 or total != unit * count:
         raise ValueError("Rate quote total does not match its rate times its GPU count")
+    if ceiling < unit:
+        raise ValueError("A rate quote is never above the most the customer agreed to pay")
     if type(snapshot.get("whole_machine")) is not bool:
         raise ValueError("A rate quote must say whether it rents the whole machine")
     return total
@@ -318,21 +413,20 @@ def usage_charge_micros(hourly_rate_micros: int, duration_seconds: float) -> int
 
 
 def validate_persisted_quote(conn, snapshot: dict[str, Any]) -> int:
-    """Check locked server pricing against its immutable source row, even if retired."""
-    from psycopg.rows import dict_row
+    """Check a stored quote against the book row it was read from, even after newer books.
 
+    Books are immutable, so the row is still there; the quote may be lower than
+    it (a relaunch keeps the lower original rate) but never higher.
+    """
     total = validate_quote(snapshot)
-    with conn.cursor(row_factory=dict_row) as cur:
-        price = cur.execute(
-            "SELECT unit_amount_micros,lookup_key FROM stripe_compute_prices WHERE stripe_price_id=%s",
-            (snapshot["stripe_price_id"],),
-        ).fetchone()
-    if (
-        not price
-        or price["unit_amount_micros"] != snapshot["unit_amount_micros"]
-        or price["lookup_key"].rsplit(":", 2)[1] != RATE_TIER
-    ):
-        raise ValueError("The rate quote differs from its immutable Stripe Price")
+    row = conn.execute(
+        "SELECT list_rate_micros FROM price_rows "
+        "WHERE book_version = %s AND gpu_type_id = %s AND tier = %s",
+        (snapshot["price_book_version"], snapshot["gpu_type_id"], snapshot["tier"]),
+    ).fetchone()
+    listed = None if row is None else (row["list_rate_micros"] if isinstance(row, dict) else row[0])
+    if listed is None or snapshot["unit_amount_micros"] > int(listed):
+        raise ValueError("The rate quote is above the book row it was read from")
     return total
 
 

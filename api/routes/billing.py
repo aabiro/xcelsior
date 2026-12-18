@@ -1600,7 +1600,7 @@ class EstimateRequest(BaseModel):
 @router.post("/api/pricing/estimate", tags=["Billing"])
 def api_estimate_cost(req: EstimateRequest):
     """Estimate what a job will cost, in CAD, before launching it."""
-    # The Standard Stripe Price the launch would be quoted (pricing_reference).
+    # Today's Standard rate the launch would be quoted (pricing_reference).
     from pricing_reference import estimate_job_cost
     from rate_quote import RateUnavailable
 
@@ -1617,15 +1617,15 @@ def api_estimate_cost(req: EstimateRequest):
 
 @router.get("/api/pricing/reference", tags=["Billing"])
 def api_reference_pricing():
-    """Get reference GPU pricing table in CAD from live ``gpu_pricing``."""
-    # Only imported Stripe Prices; no static fallback table.
+    """Reference GPU rates in CAD from the live price book."""
+    # Only the live book; no static fallback table.
     pricing = build_gpu_pricing_reference()
     if not pricing:
-        raise HTTPException(503, detail="Stripe compute pricing is unavailable")
+        raise HTTPException(503, detail="Today's price book is unavailable")
     return {
         "ok": True,
         "currency": CURRENCY,
-        "source": "gpu_pricing",
+        "source": "price_book",
         "pricing": pricing,
         "reference": build_reference_list(pricing),
     }
@@ -1674,10 +1674,11 @@ def _usage_tax_context() -> dict:
 
 @router.get("/api/pricing/launch-rate", tags=["Billing"])
 def api_launch_rate(gpu_model: str, mode: str = "on_demand", vram_gb: int | None = None):
-    """The one published rate a launch of this GPU pays, and the machines that rent whole.
+    """Today's rate for a launch of this GPU, and the machines that rent whole.
 
-    ``stripe_price_id`` is what a launch sends back as ``price_id``, so it is
-    refused rather than charged if the rate moves in between. Each entry in
+    ``unit_amount_micros`` is the rate per GPU-hour from the live price book; a
+    launch sends it back as ``max_rate_micros``, so a rate that has risen in
+    between is shown and confirmed rather than charged. Each entry in
     ``whole_machines`` is a machine that can be rented whole: every one of its
     GPUs, at this rate times its GPU count.
     """
@@ -1716,18 +1717,18 @@ def api_pricing_rates(
     mode: str = "on_demand",
     num_gpus: int = 1,
     province: str = "",
-    price_id: str | None = None,
+    max_rate_micros: int | None = None,
     whole_machine: bool = False,
     vram_gb: int | None = None,
 ):
-    """The hourly rate of a launch: the GPU's published rate times its GPU count.
+    """The hourly rate of a launch: its GPU type's rate today times its GPU count.
 
-    Returns the Stripe Price the rate comes from and the per-hour cost in
+    Returns the price book version the rate comes from and the per-hour cost in
     pretax wallet credits. Taxes are calculated on credit deposits, not
     deducted again from metered usage. Volume (storage) costs are calculated
     at runtime in billing, not here.
     """
-    from rate_quote import quote_rate, RateUnavailable
+    from rate_quote import RateAboveMax, quote_rate, RateUnavailable
     from money import micros_to_cad
 
     if province.strip():
@@ -1741,10 +1742,12 @@ def api_pricing_rates(
             gpu_model,
             mode,
             num_gpus=num_gpus,
-            price_id=price_id,
+            max_rate_micros=max_rate_micros,
             vram_gb=vram_gb,
             whole_machine=whole_machine,
         )
+    except RateAboveMax as exc:
+        raise HTTPException(409, detail=exc.as_error()) from exc
     except RateUnavailable as exc:
         raise HTTPException(503, detail=str(exc)) from exc
     except ValueError as exc:
@@ -1762,29 +1765,31 @@ def api_pricing_rates(
         "effective_rate_per_gpu": total_per_hour / num_gpus,
         "total_per_hour": total_per_hour,
         **_usage_tax_context(),
-        "stripe_price_id": quote["stripe_price_id"],
+        "price_book_version": quote["price_book_version"],
         "quote": quote,
     }
 
 
 @router.get("/api/pricing/models", tags=["Billing"])
 def api_pricing_models():
-    """List every GPU model with its published on-demand rate."""
-    from db import pg_connection
-    from rate_quote import RATE_TIER
+    """List every GPU type with its on-demand rate in the live price book."""
+    from money import micros_to_cad
+    from rate_quote import live_rates
 
-    with pg_connection() as conn:
-        cur = conn.execute(
-            """SELECT DISTINCT gpu_model, vram_gb,
-                                     base_rate_micros::double precision / 1000000.0 AS base_rate_cad
-               FROM gpu_pricing
-               WHERE active = TRUE AND tier = %s AND pricing_mode = 'on_demand'
-               ORDER BY base_rate_cad ASC""",
-            (RATE_TIER,),
+    seen: set[tuple[str, int, int]] = set()
+    models = []
+    for rate in live_rates():
+        key = (rate["gpu_model"], rate["vram_gb"], rate["unit_amount_micros"])
+        if key in seen:
+            continue
+        seen.add(key)
+        models.append(
+            {
+                "gpu_model": rate["gpu_model"],
+                "vram_gb": rate["vram_gb"],
+                "base_rate_cad": micros_to_cad(rate["unit_amount_micros"]),
+            }
         )
-        rows = cur.fetchall()
-
-    models = [{"gpu_model": r[0], "vram_gb": r[1], "base_rate_cad": r[2]} for r in rows]
     return {"ok": True, "models": models}
 
 

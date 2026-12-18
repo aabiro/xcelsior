@@ -1107,7 +1107,7 @@ export class BillingClient {
     }
 
     /**
-     * Get reference GPU pricing table in CAD from live ``gpu_pricing``.
+     * Reference GPU rates in CAD from the live price book.
      *
      * @param {BillingClient.RequestOptions} requestOptions - Request-specific configuration.
      *

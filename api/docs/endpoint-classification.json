@@ -2693,7 +2693,7 @@
   },
   "GET /api/pricing/launch-rate": {
     "class": "gap",
-    "notes": "The launch form reads the GPU's published rate and its Stripe Price here, with the machines it can be rented as a whole, and pins the launch to that Price. No tool reads it, so create_instance's price_id has no source an agent can call and an agent's launch is quoted at the current rate."
+    "notes": "The launch form reads the GPU type's rate today from the live price book here, with the machines it can be rented as a whole, and sends it back as the launch's max_rate_micros. No tool reads it, so create_instance's max_rate_micros has no source an agent can call and an agent's launch is quoted at today's rate."
   },
   "GET /api/providers/{provider_id}/wise/bank-requirements": {
     "class": "internal",

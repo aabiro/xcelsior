@@ -607,10 +607,12 @@ def relaunch_job_id(failed_job_id: str, attempt_id: str) -> str:
 def relaunch_quote(original: dict[str, Any]) -> dict[str, Any]:
     """The quote a relaunch is admitted at: the lower of the original rate and today's.
 
-    The same GPU model, variant, GPU count and shape as the rental that failed.
-    Today's rate is its GPU's published rate now; if the original was lower, the
-    original quote itself, which its immutable Stripe Price still backs.
+    The same GPU model, variant, GPU count and shape as the rental that failed,
+    quoted from today's book. If the original rate was lower, the relaunch keeps
+    it: today's quote at the original rate, which is also the most it agrees to
+    pay, so placement can only lower it.
     """
+    from money import micros_to_cad
     from rate_quote import quote_rate
 
     today = quote_rate(
@@ -618,11 +620,19 @@ def relaunch_quote(original: dict[str, Any]) -> dict[str, Any]:
         str(original.get("mode") or "on_demand"),
         num_gpus=int(original["num_gpus"]),
         vram_gb=original.get("vram_gb"),
+        form_factor=original.get("form_factor"),
         whole_machine=bool(original.get("whole_machine")),
     )
-    if int(original["unit_amount_micros"]) < int(today["unit_amount_micros"]):
-        return dict(original)
-    return today
+    unit = min(int(original["unit_amount_micros"]), int(today["unit_amount_micros"]))
+    total = unit * int(today["num_gpus"])
+    return {
+        **today,
+        "unit_amount_micros": unit,
+        "max_rate_micros": unit,
+        "rate_per_gpu_cad": micros_to_cad(unit),
+        "total_rate_micros": total,
+        "total_per_hour_cad": micros_to_cad(total),
+    }
 
 
 def start_relaunch(
@@ -794,7 +804,7 @@ def _submit_relaunch(
         pricing_mode=launch.get("pricing_mode") or "on_demand",
         region=launch.get("region") or "",
         placement_preference=admission.get("placement_preference") or None,
-        price_id=quote["stripe_price_id"],
+        max_rate_micros=quote["max_rate_micros"],
         whole_machine=bool(launch.get("whole_machine")),
         max_spend_micros=launch.get("max_spend_micros") or None,
         restart_elsewhere_on_host_failure=launch.get("restart_elsewhere_on_host_failure") is True,

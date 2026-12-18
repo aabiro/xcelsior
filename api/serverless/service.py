@@ -219,20 +219,17 @@ _PRESET_VRAM_FLOORS_GB = {
 
 
 def _catalog_vram_gb(gpu_model: str) -> float | None:
-    """The largest VRAM the pricing catalog lists for *gpu_model*, or None."""
+    """The largest VRAM the live price book prices for *gpu_model*, or None."""
     try:
-        from db import _get_pg_pool
+        from host_metadata import normalize_gpu_model
+        from rate_quote import live_rates
 
-        with _get_pg_pool().connection() as conn:
-            row = conn.execute(
-                "SELECT MAX(vram_gb) FROM gpu_pricing WHERE gpu_model = %s",
-                (gpu_model.strip(),),
-            ).fetchone()
+        model = normalize_gpu_model(gpu_model.strip())
+        sizes = [rate["vram_gb"] for rate in live_rates() if rate["gpu_model"] == model]
     except Exception:
-        log.warning("gpu catalog lookup failed for %s", gpu_model, exc_info=True)
+        log.warning("price book lookup failed for %s", gpu_model, exc_info=True)
         return None
-    value = (list(row.values())[0] if isinstance(row, dict) else row[0]) if row else None
-    return float(value) if value else None
+    return float(max(sizes)) if sizes else None
 
 
 @dataclass

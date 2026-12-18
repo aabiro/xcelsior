@@ -118,7 +118,7 @@ def test_preview_persists_canonical_spec_and_hash(cleanup_plans):
 
     # The stored canonical args and hash must match what the canonicalizer
     # produces for the same input — the binding the worker later verifies —
-    # with the GPU's server-bound published Stripe Price.
+    # with the rate the GPU type was quoted from the live book.
     from control_plane.launch import canonicalize, spec_hash
     from rate_quote import quote_rate
 
@@ -130,7 +130,7 @@ def test_preview_persists_canonical_spec_and_hash(cleanup_plans):
             "num_gpus": 2,
             "interactive": False,
             "vram_needed_gb": 40,
-            "price_id": bound["stripe_price_id"],
+            "max_rate_micros": bound["unit_amount_micros"],
         }
     )
     with _pool.connection() as conn:

@@ -154,7 +154,7 @@ def test_submission_replay_does_not_recompute_changed_server_policy(native, monk
         {"owner": "another-owner"},
         {"preferred_host_id": "other-host"},
         {"whole_machine": True},
-        {"price_id": "price_another_rate"},
+        {"max_rate_micros": 987_654_321},
         {"placement_preference": {"require_verified": True}},
     ],
 )

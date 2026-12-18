@@ -164,12 +164,14 @@ def test_a_protected_workspace_needs_the_current_passphrase_even_inside_a_spendi
     rotated = secrets.token_urlsafe(32)
     with control_plane_transaction() as conn:
         owner, tenant = conn.execute("SELECT current_user, gen_random_uuid()::text").fetchone()
-        price = conn.execute(
-            "SELECT id, gpu_model, base_rate_micros FROM gpu_pricing "
-            "WHERE active AND base_rate_micros > 0 ORDER BY id LIMIT 1"
-        ).fetchone()
-        assert price
-        price_id, model, limit = price
+        from rate_quote import live_rates
+
+        rate = live_rates(conn)[0]
+        price_id, model, limit = (
+            rate["price_book_version"],
+            rate["gpu_model"],
+            rate["unit_amount_micros"],
+        )
         principal = Principal(principal_id=owner, tenant_id=tenant)
         spec = canonicalize({"name": tenant, "gpu_model": model, "max_spend_micros": limit})
 

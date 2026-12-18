@@ -320,7 +320,7 @@ def paid_isolation(job: dict, host: dict, ctx: FilterContext) -> FilterReason | 
     Reservation repeats these checks under the host lock.
     """
     caps = host.get("capabilities") or {}
-    paid = job.get("service_tier_quote") or job.get("price_id")
+    paid = job.get("service_tier_quote") or job.get("max_rate_micros")
     if paid and caps.get("gpu_uuid_binding") is not True:
         return FilterReason(
             "gpu_binding_unqualified", "Worker must enforce the allocated GPU UUIDs", {}

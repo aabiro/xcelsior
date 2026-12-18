@@ -560,7 +560,7 @@ def reserve_and_bind(
         billing_snapshot = capture_billing_snapshot(
             dict(spec), _one(job, "owner_id", 10), host_payload
         )
-        rates = snapshot_rates(billing_snapshot, dict(spec))
+        rates = snapshot_rates(conn, billing_snapshot, dict(spec))
     except (ValueError, TypeError, OverflowError) as exc:
         raise HostNotEligible("billable placement evidence is invalid", reason=str(exc)) from exc
     explanation = {**(placement_explanation or {})}

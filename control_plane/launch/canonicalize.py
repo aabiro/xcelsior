@@ -28,7 +28,9 @@ from control_plane.job_specs import canonical_spec_hash
 # Bump when the canonical field set or normalization changes in a way that
 # alters the hash. Stored on the action plan so a spec quoted under one
 # version is never executed as though it were another.
-CANON_SPEC_VERSION = "v2"
+# v3: the launch carries ``max_rate_micros`` (the rate it was shown) instead of
+# a Stripe ``price_id``.
+CANON_SPEC_VERSION = "v3"
 
 # Auto-launch services and the container ports they require (mirrors the
 # JobIn model so /instance and /api/v1/launch-plans agree — B2.6).
@@ -48,6 +50,21 @@ def _int(value: Any, default: int) -> int:
         return int(value)
     except (TypeError, ValueError):
         return default
+
+
+def _positive_micros(value: Any) -> int | None:
+    """A rate in whole micros, or None when not given; anything else is refused later."""
+    if value is None or value == "":
+        return None
+    if isinstance(value, bool):
+        raise ValueError("max_rate_micros must be a positive whole number of micros")
+    try:
+        micros = int(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("max_rate_micros must be a positive whole number of micros") from exc
+    if micros != value or micros <= 0:
+        raise ValueError("max_rate_micros must be a positive whole number of micros")
+    return micros
 
 
 def _normalize_region(raw: str) -> str:
@@ -138,7 +155,7 @@ def canonicalize(request: dict[str, Any]) -> dict[str, Any]:
         "command": _s(request.get("command")),
         "ssh_port": _int(request.get("ssh_port"), 22),
         "pricing_mode": pricing_mode,
-        "price_id": _s(request.get("price_id")),
+        "max_rate_micros": _positive_micros(request.get("max_rate_micros")),
         "whole_machine": bool(request.get("whole_machine", False)),
         "nfs_server": _s(request.get("nfs_server")),
         "nfs_path": _s(request.get("nfs_path")),

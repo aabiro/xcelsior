@@ -472,6 +472,8 @@ export interface LaunchErrorInfo {
   action?: { label: string; href: string };
   /** HTTP status when the error came from the API, else undefined. */
   status?: number;
+  /** True when today's rate rose above the rate shown: reload it and ask the customer to launch again. */
+  rateChanged?: boolean;
   /**
    * True when the error is a recognized user-state rejection (empty or
    * suspended wallet, concurrency limit, invalid config, missing template,
@@ -492,6 +494,16 @@ export function classifyLaunchError(err: unknown): LaunchErrorInfo {
       typeof err.body === "object" && err.body
         ? ((err.body as Record<string, string>).detail ?? err.message)
         : err.message;
+
+    const code =
+      typeof err.body === "object" && err.body
+        ? (err.body as { error?: { code?: string } }).error?.code
+        : undefined;
+    if (err.status === 409 && code === "rate_above_max") {
+      // Today's rate rose above the rate shown. The server's message names the
+      // new rate; the caller reloads it so launching again confirms it.
+      return { message: detail, status: err.status, handled: true, rateChanged: true };
+    }
 
     if (err.status === 402) {
       if (/suspend/i.test(detail)) {
@@ -861,8 +873,8 @@ export interface LaunchInstanceParams {
   priority?: string | number;
   /** Rent every GPU on one machine; num_gpus must equal that machine's GPU count. */
   whole_machine?: boolean;
-  /** The Stripe Price of the rate shown (from fetchLaunchRate); a changed rate refuses the launch. */
-  price_id?: string;
+  /** The rate per GPU-hour shown, in micros (`unit_amount_micros` from fetchLaunchRate). A launch whose rate has since risen is refused with the new rate to confirm. */
+  max_rate_micros?: number;
   host_id?: string;
   gpu_model?: string;
   pricing_mode?: "on_demand";
@@ -2314,7 +2326,7 @@ export async function fetchTransparencyReport(months = 12) {
 }
 
 // ── Launch rate ───────────────────────────────────────────────────────
-/** One GPU's published rate, and the machines it can be rented as a whole (`GET /api/pricing/launch-rate`). */
+/** One GPU type's rate today in the live price book, and the machines it can be rented as a whole (`GET /api/pricing/launch-rate`). */
 export interface LaunchRate {
   ok: boolean;
   currency: string;
@@ -2323,10 +2335,11 @@ export interface LaunchRate {
   vram_gb: number;
   form_factor: string;
   high_frequency: boolean;
-  stripe_price_id: string;
+  gpu_type_id: number;
+  tier: string;
+  price_book_version: number;
   unit_amount_micros: number;
   rate_per_gpu_cad: number;
-  catalog_version: string;
   whole_machines: { host_id: string; num_gpus: number; region: string; available: boolean }[];
 }
 
@@ -2341,7 +2354,7 @@ export async function fetchPricingRates(params: {
   vram_gb?: number;
   mode?: string;
   num_gpus?: number;
-  price_id?: string;
+  max_rate_micros?: number;
   whole_machine?: boolean;
 }) {
   const qs = new URLSearchParams({
@@ -2350,7 +2363,7 @@ export async function fetchPricingRates(params: {
     num_gpus: String(params.num_gpus || 1),
   });
   if (params.vram_gb) qs.set("vram_gb", String(params.vram_gb));
-  if (params.price_id) qs.set("price_id", params.price_id);
+  if (params.max_rate_micros) qs.set("max_rate_micros", String(params.max_rate_micros));
   if (params.whole_machine) qs.set("whole_machine", "true");
   return apiFetch<{
     ok: boolean;
@@ -2363,7 +2376,7 @@ export async function fetchPricingRates(params: {
     base_rate_cad: number;
     effective_rate_per_gpu: number;
     total_per_hour: number;
-    stripe_price_id: string;
+    price_book_version: number;
     tax_collection: "credit_deposit";
     tax_rate: null;
     tax_description: string;

@@ -1444,8 +1444,8 @@ def load_jobs():
         return _load_jobs_from_conn(conn)
 
 
-def _relaunch_quote(quote, relaunch, *, price_id, num_gpus, whole_machine):
-    """A relaunch's admitted quote, checked against its immutable Stripe Price.
+def _relaunch_quote(quote, relaunch, *, max_rate_micros, num_gpus, whole_machine):
+    """A relaunch's admitted quote, checked against the book row it was read from.
 
     Only a relaunch after a host failure brings its own quote (the lower of the
     rental's original rate and today's, `host_failures.relaunch_quote`), and it
@@ -1457,7 +1457,7 @@ def _relaunch_quote(quote, relaunch, *, price_id, num_gpus, whole_machine):
     if not relaunch or not isinstance(quote, dict):
         raise ValueError("only a relaunch after a host failure brings its own quote")
     if (
-        quote.get("stripe_price_id") != price_id
+        quote.get("max_rate_micros") != max_rate_micros
         or quote.get("num_gpus") != num_gpus
         or quote.get("whole_machine") is not bool(whole_machine)
     ):
@@ -1510,8 +1510,13 @@ def submit_job(
     # No customer route passes it; the staging shadow week does. Only set when
     # given, so the spec and its hash are unchanged for every other job.
     hpc_cluster_id=None,
-    # The Stripe Price of the rate the customer was shown; a moved rate is refused.
-    price_id=None,
+    # The rate per GPU-hour the customer was shown (or the most they will pay):
+    # a launch whose rate is now above it is refused with the new rate.
+    max_rate_micros=None,
+    # The GPU type the launch was quoted (``gpu_type_id`` of the route's
+    # quote), so it is priced and placed on that type and not on another
+    # variant of the model; None picks the variant from the model and VRAM.
+    gpu_type_id=None,
     # Every GPU on one machine, at the GPU's rate times its GPU count.
     whole_machine=False,
     wallet_hold_id=None,
@@ -1542,7 +1547,7 @@ def submit_job(
     relaunch_after_host_failure=None,
     # Internal, with `relaunch_after_host_failure`: the quote admitted for the
     # relaunch (the lower of the original rate and today's), checked against
-    # its immutable Stripe Price instead of the live catalog.
+    # the book row it was read from instead of requoted.
     frozen_quote=None,
 ):
     # A caller may supply a deterministic ``job_id`` so a retried submission
@@ -1600,7 +1605,7 @@ def submit_job(
         {
             "name": name,
             "vram_needed_gb": vram_needed_gb,
-            "price_id": price_id,
+            "max_rate_micros": max_rate_micros,
             "whole_machine": whole_machine,
             "num_gpus": num_gpus,
             "gpu_model": gpu_model,
@@ -1700,7 +1705,7 @@ def submit_job(
 
     whole_machine = bool(whole_machine)
     service_tier_quote = None
-    if hpc_cluster_id and (price_id or whole_machine):
+    if hpc_cluster_id and (max_rate_micros or whole_machine):
         raise ValueError("a Slurm job buys no instance rate and cannot rent a whole machine")
     # Serverless has its own admitted billing quote, and a Slurm job's cluster
     # rate card prices each run from accounting (workers/slurm_billing.py), so
@@ -1709,7 +1714,7 @@ def submit_job(
     if (
         serverless_config is None
         and hpc_cluster_id is None
-        and (owner or price_id or whole_machine)
+        and (owner or max_rate_micros or whole_machine)
     ):
         if not gpu_model:
             raise GpuModelRequired()
@@ -1717,7 +1722,7 @@ def submit_job(
             service_tier_quote = _relaunch_quote(
                 frozen_quote,
                 relaunch_after_host_failure,
-                price_id=price_id,
+                max_rate_micros=max_rate_micros,
                 num_gpus=max(1, int(num_gpus or 1)),
                 whole_machine=whole_machine,
             )
@@ -1726,8 +1731,9 @@ def submit_job(
                 gpu_model,
                 pricing_mode,
                 num_gpus=max(1, int(num_gpus or 1)),
-                price_id=price_id,
+                max_rate_micros=max_rate_micros,
                 min_vram_gb=vram_needed_gb or None,
+                gpu_type_id=gpu_type_id,
                 whole_machine=whole_machine,
             )
     priority = 1

@@ -89,35 +89,29 @@ def test_a_named_gpu_reaches_the_scheduler(auth_headers, captured_submit) -> Non
 
 
 def _assert_resolved_to_a_priced_gpu(call: dict, value) -> None:
-    """No preference resolves to a real Stripe-priced variant, never "any".
+    """No preference resolves to today's cheapest priced GPU type, never "any".
 
-    Every customer launch binds a Stripe Price, and a Price belongs to one GPU
-    variant, so "I don't care" cannot reach the scheduler as an omitted model
-    any more. It must not reach it as a model literally named "any" either:
-    that would match no host and strand the job.
+    Every customer launch is quoted a GPU type's rate in the live book, so "I
+    don't care" cannot reach the scheduler as an omitted model any more. It
+    must not reach it as a model literally named "any" either: that would
+    match no host and strand the job. The rate it was bound to is that type's
+    rate today, so the launch is refused rather than charged more if it rises.
     """
-    from db import pg_connection
+    from rate_quote import live_rates
 
-    model, price_id = call.get("gpu_model"), call.get("price_id")
+    model, max_rate = call.get("gpu_model"), call.get("max_rate_micros")
     assert model and model.strip().lower() != "any", (
         f"gpu_model={value!r} became {model!r}; an exact-match filter on that "
         "name selects nothing"
     )
-    with pg_connection() as conn:
-        row = conn.execute(
-            """SELECT 1 FROM gpu_pricing p
-                 JOIN stripe_compute_prices s ON s.stripe_price_id=p.stripe_price_id
-                WHERE p.gpu_model=%s AND p.stripe_price_id=%s AND p.active AND s.active
-                  AND p.tier='standard' AND p.pricing_mode='on_demand'""",
-            (model, price_id),
-        ).fetchone()
-    assert row, f"{model!r} with price {price_id!r} is not an active Standard Stripe Price"
+    cheapest = next(rate for rate in live_rates() if rate["vram_gb"] >= 2)
+    assert (model, max_rate) == (cheapest["gpu_model"], cheapest["unit_amount_micros"])
 
 
 @pytest.mark.parametrize("value", ["any", "ANY", " any ", ""])
 def test_no_preference_resolves_to_a_priced_gpu(auth_headers, captured_submit, value) -> None:
     """ "any" is the documented way to say "I don't care"; it is bound to the
-    cheapest active Standard Stripe Price instead of a model named "any"."""
+    cheapest GPU type in the live book instead of a model named "any"."""
     r = _submit(auth_headers, gpu_model=value)
     assert r.status_code == 200, r.text[:300]
     _assert_resolved_to_a_priced_gpu(captured_submit[-1], value)

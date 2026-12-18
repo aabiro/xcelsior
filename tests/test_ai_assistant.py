@@ -502,7 +502,7 @@ class TestRecommendGpu:
 
 
 def _catalog_standard(model, mode="on_demand", *, vram_gb=None):
-    """(CAD rate, Stripe Price id) of the Standard Price a quote picks, from the catalog."""
+    """(CAD rate, Price id) of the Standard rate a quote picks, from the rate card."""
     from decimal import Decimal
     from stripe_catalog import load_manifest
 
@@ -565,9 +565,10 @@ class TestEstimateCost:
         assert set(result["rates_cad_per_gpu_hr"]) == {"on_demand"}
         assert not any(key.startswith(("spot", "reserved")) for key in result)
         for mode in ("on_demand",):
-            rate, price_id = _catalog_standard("RTX 4090", mode)
+            rate, _ = _catalog_standard("RTX 4090", mode)
             assert result["rates_cad_per_gpu_hr"][mode] == pytest.approx(rate), mode
-            assert result["stripe_price_ids"][mode] == price_id, mode
+            assert "stripe_price_ids" not in result
+            assert isinstance(result["price_book_version"], int)
             assert result[f"{mode}_cad"] == pytest.approx(rate * 2 * 3), mode
 
     def test_uses_real_base_rate(self):

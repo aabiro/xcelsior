@@ -345,7 +345,7 @@ def simulate_placement(spec: dict[str, Any]) -> dict[str, Any]:
         "num_gpus": spec.get("num_gpus"),
         "vram_needed_gb": spec.get("vram_needed_gb"),
         "region": spec.get("region"),
-        "price_id": spec.get("price_id"),
+        "max_rate_micros": spec.get("max_rate_micros"),
         "host_exclusive": bool(spec.get("whole_machine")),
     }
     ctx = FilterContext(stale_host_ids=snapshot.stale_host_ids)
@@ -421,7 +421,7 @@ def _price_request(
             "plan_id": None,
         }
 
-    from rate_quote import GPU_MODEL_REQUIRED, quote_rate, RateUnavailable
+    from rate_quote import GPU_MODEL_REQUIRED, RateAboveMax, quote_rate, RateUnavailable
 
     if not spec.get("gpu_model"):
         return None, {
@@ -440,18 +440,32 @@ def _price_request(
             spec["gpu_model"],
             spec["pricing_mode"],
             num_gpus=spec["num_gpus"],
-            price_id=spec.get("price_id") or None,
+            max_rate_micros=spec.get("max_rate_micros") or None,
             min_vram_gb=spec.get("vram_needed_gb") or None,
             whole_machine=bool(spec.get("whole_machine")),
         )
+    except RateAboveMax as exc:
+        # Today's rate rose above the rate shown: say the new one so it can be confirmed.
+        return None, {
+            "ok": False,
+            "problems": [
+                {
+                    "code": "rate_above_max",
+                    "field": "max_rate_micros",
+                    "detail": str(exc),
+                    "rate_micros": exc.rate_micros,
+                }
+            ],
+            "plan_id": None,
+        }
     except (ValueError, RateUnavailable) as exc:
         return None, {
             "ok": False,
             "problems": [{"code": "rate_unavailable", "field": "gpu_model", "detail": str(exc)}],
             "plan_id": None,
         }
-    # The plan binds the exact Price it was quoted, so execute refuses a moved rate.
-    spec["price_id"] = rate_quote["stripe_price_id"]
+    # The plan binds the rate it was quoted, so execute refuses a rate that rose.
+    spec["max_rate_micros"] = rate_quote["unit_amount_micros"]
 
     # 4–5. versioned quote + expected burn / worst-case authorized amount.
     quote_ = quoting.quote_launch(spec, runway_hours=runway_hours)
@@ -966,7 +980,7 @@ def _submit_from_spec(
         spec.get("name"),
         float(spec.get("vram_needed_gb") or 0),
         int(spec.get("priority") or 0),
-        price_id=spec.get("price_id") or None,
+        max_rate_micros=spec.get("max_rate_micros") or None,
         whole_machine=bool(spec.get("whole_machine")),
         # Passed **beside** the spec, never folded into it: the spec feeds
         # `canonicalize`/`spec_hash`, and a preference inside it would make two
@@ -1089,7 +1103,7 @@ def execute(
             ):
                 # Do not consume, do not charge; a replacement plan is built
                 # after this transaction releases the lock (avoids nesting txns).
-                replacement_spec = {**spec, "price_id": ""}
+                replacement_spec = {**spec, "max_rate_micros": None}
             else:
                 tenant_id = str(plan["tenant_id"])
                 job_id = _deterministic_job_id(plan_id)

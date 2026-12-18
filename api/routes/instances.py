@@ -382,10 +382,11 @@ class JobIn(WholeGPURequest):
     name: str = Field(min_length=1, max_length=128)
     vram_needed_gb: float = Field(default=0, ge=0)
     priority: int = Field(default=0, ge=0, le=10)
-    #: The Stripe Price of the rate the customer was shown
-    #: (``GET /api/pricing/launch-rate``). A launch whose rate has since moved
-    #: is refused, so nobody is charged a rate they did not see.
-    price_id: str | None = Field(default=None, max_length=128)
+    #: The rate per GPU-hour the customer was shown, in micros
+    #: (``unit_amount_micros`` from ``GET /api/pricing/launch-rate``), or the
+    #: most an API caller will pay. A launch whose rate is now higher is refused
+    #: with the new rate to confirm; at or under it, it launches at today's rate.
+    max_rate_micros: int | None = Field(default=None, gt=0, le=1_000_000_000_000)
     #: Rent every GPU on one machine. ``num_gpus`` must equal that machine's
     #: GPU count; the price is the GPU's published rate times that count.
     whole_machine: bool = False
@@ -588,7 +589,8 @@ def _wallet_preflight(
     num_gpus: int = 1,
     host: dict | None = None,
     idempotency_key: str | None = None,
-    price_id: str | None = None,
+    max_rate_micros: int | None = None,
+    gpu_type_id: int | None = None,
     hold_micros: int | None = None,
 ) -> str | None:
     """Fund gate: durable wallet hold when available balance is sufficient.
@@ -616,7 +618,8 @@ def _wallet_preflight(
         pricing_mode=pricing_mode,
         gpu_model=gpu_model or (host or {}).get("gpu_model") or None,
         num_gpus=num_gpus,
-        price_id=price_id,
+        max_rate_micros=max_rate_micros,
+        gpu_type_id=gpu_type_id,
     )
     hold_expires_in = 3600
     if hold_micros:
@@ -690,7 +693,8 @@ def _direct_launch_spend_cap(j: "JobIn", *, host: dict | None, quote: dict) -> i
             pricing_mode=j.pricing_mode,
             gpu_model=j.gpu_model or (host.get("gpu_model") if host else None),
             num_gpus=j.num_gpus,
-            price_id=quote["stripe_price_id"],
+            max_rate_micros=quote["unit_amount_micros"],
+            gpu_type_id=quote["gpu_type_id"],
         )
     )
     cap = j.max_spend_micros or spend_cap.cap_from_minutes(
@@ -949,7 +953,7 @@ def api_submit_instance(j: JobIn, request: Request):
                         "Choose another machine, or launch without one and we'll pick."
                     ),
                 )
-        from rate_quote import GpuModelRequired, quote_rate, RateUnavailable
+        from rate_quote import GpuModelRequired, RateAboveMax, quote_rate, RateUnavailable
 
         try:
             selected_model = j.gpu_model or (target_host.get("gpu_model") if target_host else None)
@@ -959,10 +963,12 @@ def api_submit_instance(j: JobIn, request: Request):
                 selected_model,
                 j.pricing_mode,
                 num_gpus=j.num_gpus,
-                price_id=j.price_id,
+                max_rate_micros=j.max_rate_micros,
                 min_vram_gb=j.vram_needed_gb or None,
                 whole_machine=j.whole_machine,
             )
+        except RateAboveMax as exc:
+            raise HTTPException(409, detail=exc.as_error()) from exc
         except RateUnavailable as exc:
             raise HTTPException(409, detail=str(exc)) from exc
         except ValueError as exc:
@@ -977,7 +983,8 @@ def api_submit_instance(j: JobIn, request: Request):
             host=target_host,
             # Per-submit attempt key — concurrent same-name launches each hold.
             idempotency_key=f"launch:{customer_id}:{uuid.uuid4().hex}",
-            price_id=rate_quote["stripe_price_id"],
+            max_rate_micros=rate_quote["unit_amount_micros"],
+            gpu_type_id=rate_quote["gpu_type_id"],
             hold_micros=max_spend_micros,
         )
 
@@ -1016,7 +1023,9 @@ def api_submit_instance(j: JobIn, request: Request):
                 j.name,
                 vram_needed,
                 j.priority,
-                price_id=rate_quote["stripe_price_id"],
+                max_rate_micros=rate_quote["unit_amount_micros"],
+                # The type it was quoted: an interactive launch submits no VRAM.
+                gpu_type_id=rate_quote["gpu_type_id"],
                 whole_machine=j.whole_machine,
                 wallet_hold_id=hold_id,
                 num_gpus=j.num_gpus,
@@ -1062,6 +1071,8 @@ def api_submit_instance(j: JobIn, request: Request):
                 raise HTTPException(402, detail=str(exc)) from exc
             if isinstance(exc, SchedulingUnavailable):
                 raise HTTPException(503, detail=str(exc)) from exc
+            if isinstance(exc, RateAboveMax):
+                raise HTTPException(409, detail=exc.as_error()) from exc
             if isinstance(exc, RateUnavailable):
                 raise HTTPException(409, detail=str(exc)) from exc
             raise
@@ -1356,18 +1367,12 @@ def _enrich_instance(
         pass
     if not j.get("rate_per_hour_cad"):
         try:
-            from db import _get_pg_pool
-            from rate_quote import RATE_TIER
+            from rate_quote import live_rates
 
-            with _get_pg_pool().connection() as conn:
-                row = conn.execute(
-                    """SELECT MIN(base_rate_micros)::bigint FROM gpu_pricing
-                       WHERE tier = %s AND pricing_mode = 'on_demand' AND active = TRUE""",
-                    (RATE_TIER,),
-                ).fetchone()
-            if row and row[0]:
+            cheapest = live_rates()
+            if cheapest:
                 j["rate_per_hour_cad"] = micros_to_cad(
-                    int(row[0]) * max(1, int(j.get("num_gpus", 1) or 1))
+                    cheapest[0]["unit_amount_micros"] * max(1, int(j.get("num_gpus", 1) or 1))
                 )
                 j["rate_is_estimate"] = True
         except Exception:
@@ -4566,12 +4571,17 @@ def api_create_image_sweep(body: _SweepIn, request: Request):
     from rate_quote import RateUnavailable, quote_rate
 
     try:
-        price_id = quote_rate(
+        member_quote = quote_rate(
             body.gpu_model, num_gpus=body.num_gpus, min_vram_gb=body.vram_needed_gb or None
-        )["stripe_price_id"]
+        )
+        max_rate_micros = member_quote["unit_amount_micros"]
+        # The fund gate's own hold for one member, on the type the sweep was quoted.
         per_member_cad = float(
             get_billing_engine().estimate_launch_hold_cad(
-                gpu_model=body.gpu_model, num_gpus=body.num_gpus, price_id=price_id
+                gpu_model=body.gpu_model,
+                num_gpus=body.num_gpus,
+                max_rate_micros=max_rate_micros,
+                gpu_type_id=member_quote["gpu_type_id"],
             )
         )
     except RateUnavailable as exc:
@@ -4586,7 +4596,8 @@ def api_create_image_sweep(body: _SweepIn, request: Request):
     canonical = body.model_dump(mode="json")
     # Every member uses the same immutable image and price.
     canonical["image_digest"] = image_digest
-    canonical["price_id"] = price_id
+    canonical["max_rate_micros"] = max_rate_micros
+    canonical["gpu_type_id"] = member_quote["gpu_type_id"]
     # The per-member limit is bound as money. Minutes became micros above.
     canonical.pop("max_runtime_minutes", None)
     canonical.pop("max_spend_micros", None)
@@ -4739,14 +4750,15 @@ def _execute_image_sweep_plan(plan_id: str, user: dict, *, unlock: LaunchUnlock 
             # and execution, and the approval would still read as given.
             raise PlanConflict("argument_hash_mismatch", "the approved sweep plan was altered")
         image_digest = canonical.pop("image_digest", None)
-        price_id = canonical.get("price_id")
+        max_rate_micros = canonical.get("max_rate_micros")
+        gpu_type_id = canonical.get("gpu_type_id")
         body = _SweepIn.model_validate(canonical)
         protected = unlock is not None
         if protected:
             from control_plane.launch.quoting import quote_launch
             from rate_quote import RateUnavailable
 
-            if not image_digest or not price_id:
+            if not image_digest or not max_rate_micros:
                 raise PlanConflict("launch_changed", "Prepare a new plan for this image and price.")
             try:
                 rate = quote_launch(canonical)
@@ -4801,7 +4813,8 @@ def _execute_image_sweep_plan(plan_id: str, user: dict, *, unlock: LaunchUnlock 
             gpu_model=body.gpu_model,
             num_gpus=body.num_gpus,
             idempotency_key=f"sweep:{plan_id}:{index}",
-            price_id=price_id,
+            max_rate_micros=max_rate_micros,
+            gpu_type_id=gpu_type_id,
             # Each member holds its own limit, so the sweep holds count × limit.
             hold_micros=member_cap,
         )
@@ -4814,7 +4827,8 @@ def _execute_image_sweep_plan(plan_id: str, user: dict, *, unlock: LaunchUnlock 
                 0,
                 num_gpus=body.num_gpus,
                 gpu_model=body.gpu_model,
-                price_id=price_id,
+                max_rate_micros=max_rate_micros,
+                gpu_type_id=gpu_type_id,
                 # The digest, never the tag. This is the whole reason the sweep
                 # pins one: `image_ref` is mutable and could move between the
                 # first member and the last.

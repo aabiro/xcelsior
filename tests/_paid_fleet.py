@@ -1,19 +1,17 @@
 """One priced GPU on one admitted two-GPU host, for tests that place and bill a run.
 
-``paid_fleet`` imports a single published on-demand rate (0.49/hr) for a GPU
-model unique to the test, admits a host with two of those GPUs and funds a
+``paid_fleet`` publishes a single on-demand rate (0.49/hr) in the live price
+book for a GPU model unique to the test, admits a host with two of those GPUs and funds a
 customer wallet. ``submit``, ``claim``, ``reserve`` and ``start`` walk a job
 through the control plane the way production does. Real PostgreSQL, no Stripe
-calls and no real payments. Price snapshots are append-only, so the fixture
-deactivates them afterwards.
+calls and no real payments. Books are append-only, so the fixture retires the
+GPU type afterwards.
 """
 
 from __future__ import annotations
 
-import importlib.util
 import time
 import uuid
-from pathlib import Path
 
 import pytest
 from psycopg.types.json import Jsonb
@@ -25,7 +23,7 @@ from control_plane.db import run_transaction
 from control_plane.leases import claim_lease
 from control_plane.scheduler.claim import claim_next_job
 from control_plane.scheduler.reservation import reserve_and_bind
-from tests._db_helpers import db_now, insert_host_row
+from tests._db_helpers import db_now, insert_host_row, price_test_gpu, retire_test_gpu
 
 
 @pytest.fixture
@@ -35,33 +33,8 @@ def paid_fleet(monkeypatch):
     model = f"Rate GPU {marker}"
     owner = f"rate-{marker}"
     host_id = f"rate-host-{marker}"
-    prices = [
-        {
-            "variant": {
-                "gpu_model": model,
-                "vram_gb": 24,
-                "form_factor": "pcie",
-                "high_frequency": False,
-            },
-            "mode": "on_demand",
-            "tier": "standard",
-            "price": {
-                "id": f"price_rate_{marker}",
-                "product": f"prod_rate_{marker}",
-                "currency": "cad",
-                "billing_scheme": "per_unit",
-                "unit_amount_decimal": "49",
-                "livemode": False,
-                "lookup_key": f"rate:{marker}:standard:on_demand",
-            },
-        }
-    ]
-    script = Path(__file__).resolve().parents[1] / "api/scripts/import_compute_catalog.py"
-    spec = importlib.util.spec_from_file_location("rate_catalog_import", script)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    model = price_test_gpu(model, vram_gb=24, rate_cad=0.49)
     with _get_pg_pool().connection() as conn:
-        module.import_catalog(conn, {"catalog_version": f"test:{marker}", "prices": prices})
         payload = {
             "host_id": host_id,
             "gpu_model": model,
@@ -92,7 +65,7 @@ def paid_fleet(monkeypatch):
                 (host_id, f"GPU-{marker}-{i}", i, model),
             )
     get_billing_engine().deposit(owner, 50, description="isolated launch-rate test")
-    fleet = {"model": model, "owner": owner, "host": host_id, "jobs": [], "prices": prices}
+    fleet = {"model": model, "owner": owner, "host": host_id, "jobs": []}
     yield fleet
     with _get_pg_pool().connection() as conn:
         for jid in fleet["jobs"]:
@@ -102,14 +75,10 @@ def paid_fleet(monkeypatch):
             conn.execute("DELETE FROM outbox_events WHERE aggregate_id=%s", (jid,))
             conn.execute("DELETE FROM jobs WHERE job_id=%s", (jid,))
         conn.execute("DELETE FROM hosts WHERE host_id=%s", (host_id,))
-        conn.execute("DELETE FROM gpu_pricing WHERE gpu_model=%s", (model,))
-        conn.execute(
-            "UPDATE stripe_compute_prices SET active=FALSE WHERE stripe_product_id=%s",
-            (f"prod_rate_{marker}",),
-        )
         # The ledger is append-only and the owner is unique per run, so the
         # wallet and its ledger rows stay; only the open holds are cleared.
         conn.execute("DELETE FROM wallet_holds WHERE customer_id=%s", (owner,))
+    retire_test_gpu(model)
 
 
 def submit(fleet, **kw):

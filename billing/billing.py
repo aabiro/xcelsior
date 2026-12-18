@@ -409,8 +409,8 @@ class InvoiceLineItem:
     line_type: str = "compute"  # compute | serverless | storage
     pricing_mode: str = ""
     gpu_model: str = ""
-    stripe_product_id: str = ""
-    stripe_price_id: str = ""
+    #: The rate per GPU-hour the line was billed at, from each run's own rates.
+    rate_per_gpu_micros: int = 0
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -750,27 +750,30 @@ class BillingEngine:
 
         with self._conn() as conn:
             # ── GPU instances (grouped) ──
+            # One line per GPU model, tier, mode and the rate each run was
+            # billed at (its attempt's own customer rate, migration 213).
             gpu_rows = conn.execute(
                 """SELECT
-                    gpu_model,
-                    trust_tier,
-                    COALESCE(pricing_mode, 'on_demand') AS pricing_mode,
-                    COALESCE(pricing_snapshot->>'stripe_price_id','') AS stripe_price_id,
-                    SUM(CASE WHEN pricing_snapshot ? 'stripe_price_id'
-                             THEN gpu_seconds ELSE duration_sec END) / 3600.0 AS gpu_hours,
-                    SUM(total_cost_micros) AS subtotal_micros,
-                    MAX(province) AS province
-                FROM usage_meters
-                WHERE owner = %s
-                  AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.job_id=usage_meters.job_id
+                    m.gpu_model,
+                    m.trust_tier,
+                    COALESCE(m.pricing_mode, 'on_demand') AS pricing_mode,
+                    COALESCE(a.customer_rate_micros, 0) AS rate_per_gpu_micros,
+                    SUM(CASE WHEN a.customer_rate_micros IS NOT NULL
+                             THEN m.gpu_seconds ELSE m.duration_sec END) / 3600.0 AS gpu_hours,
+                    SUM(m.total_cost_micros) AS subtotal_micros,
+                    MAX(m.province) AS province
+                FROM usage_meters m
+                LEFT JOIN job_attempts a ON a.attempt_id::text = m.attempt_id
+                WHERE m.owner = %s
+                  AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.job_id=m.job_id
                       AND j.spec->>'job_type'='serverless_worker')
-                  AND completed_at >= %s
-                  AND completed_at < %s
-                  AND total_cost_micros > 0
-                GROUP BY gpu_model, trust_tier, COALESCE(pricing_mode, 'on_demand'),
-                         pricing_snapshot->>'stripe_price_id'
-                HAVING SUM(total_cost_micros) / 1000000.0 > 0
-                ORDER BY subtotal_micros DESC, gpu_model, trust_tier, pricing_mode""",
+                  AND m.completed_at >= %s
+                  AND m.completed_at < %s
+                  AND m.total_cost_micros > 0
+                GROUP BY m.gpu_model, m.trust_tier, COALESCE(m.pricing_mode, 'on_demand'),
+                         COALESCE(a.customer_rate_micros, 0)
+                HAVING SUM(m.total_cost_micros) / 1000000.0 > 0
+                ORDER BY subtotal_micros DESC, m.gpu_model, m.trust_tier, pricing_mode""",
                 (customer_id, period_start, period_end),
             ).fetchall()
 
@@ -793,7 +796,7 @@ class BillingEngine:
                     line_type="compute",
                     pricing_mode=mode,
                     gpu_model=row["gpu_model"],
-                    stripe_price_id=row["stripe_price_id"],
+                    rate_per_gpu_micros=int(row["rate_per_gpu_micros"]),
                 )
                 line_items.append(li.to_dict())
                 subtotal_micros += cost_micros
@@ -1485,11 +1488,16 @@ class BillingEngine:
         pricing_mode: str = "on_demand",
         gpu_model: str | None = None,
         num_gpus: int = 1,
-        price_id: str | None = None,
+        max_rate_micros: int | None = None,
+        gpu_type_id: int | None = None,
+        min_vram_gb: float | None = None,
     ) -> float:
-        """CAD amount to reserve for one launch: one hour at its GPU's published rate.
+        """CAD amount to reserve for one launch: one hour at its GPU type's rate today.
 
-        A launch that names no GPU model has no rate, so it is refused
+        The type is the one the launch was quoted (``gpu_type_id``), or the
+        smallest variant holding ``min_vram_gb``, as the launch quote picks it;
+        a hold for a smaller variant would not cover the launch. A launch that
+        names no GPU model has no rate, so it is refused
         (``rate_quote.GpuModelRequired``), as the launch path refuses it.
         """
         from rate_quote import GpuModelRequired, quote_rate
@@ -1498,7 +1506,14 @@ class BillingEngine:
             raise GpuModelRequired()
         n = max(1, int(num_gpus or 1))
         mode = (pricing_mode or "on_demand").strip().lower()
-        return quote_rate(gpu_model, mode, num_gpus=n, price_id=price_id)["total_per_hour_cad"]
+        return quote_rate(
+            gpu_model,
+            mode,
+            num_gpus=n,
+            max_rate_micros=max_rate_micros,
+            gpu_type_id=gpu_type_id,
+            min_vram_gb=min_vram_gb or None,
+        )["total_per_hour_cad"]
 
     def create_wallet_hold(
         self,
