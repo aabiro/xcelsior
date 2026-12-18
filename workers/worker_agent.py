@@ -272,7 +272,15 @@ PREFER_GVISOR = os.environ.get("XCELSIOR_PREFER_GVISOR", "true").lower() in ("1"
 #: the class but never claim more (criu_hosts.py). A protected job it cannot
 #: continue after a restart is never started again from the beginning: the run
 #: ends as a host failure.
-VERSION = "2.6.2"
+#: 2.6.3: a stop that keeps its container stores it in the control plane's disk
+#: registry when the stop asks (store_disk): the container is committed, pushed
+#: with a token for that instance's repository alone and removed once the
+#: control plane holds it; a store carries on across an agent restart. A run
+#: that comes with a stored disk (restore_disk) starts from it, and one that
+#: cannot restore it never starts, so the instance stays stopped with its disk.
+#: The host says it restores disks (capability disk_restore); placement sends
+#: an instance that holds a disk only to such a host.
+VERSION = "2.6.3"
 _HOST_SSH_USER_RE = re.compile(r"\A[A-Za-z0-9_.-]{1,64}\Z")
 
 
@@ -1981,6 +1989,8 @@ def heartbeat(gpu_info, host_ip, compute_score=None):
         caps["egress_isolation"] = isolation_ready()
     except ImportError:
         caps["egress_isolation"] = False
+    # 2.6.3: starts a run from the disk a stopped run stored (restore_disk).
+    caps["disk_restore"] = True
     data["capabilities"] = caps
 
     try:
@@ -4911,6 +4921,25 @@ def _handle_start_attempt(cmd: dict) -> None:
         job["_gpu_memory_utilization"] = round(
             int(share["vram_mb"]) / int(share["total_vram_mb"]), 3
         )
+    restore = grant.get("restore_disk")
+    if restore is not None and spec.get("job_type") != "serverless_worker":
+        # The instance holds the disk a stopped run stored: this run starts
+        # from it. run_job pulls it with this config (and removes it).
+        prepared = _prepare_disk_restore(restore) if isinstance(restore, dict) else None
+        if prepared is None:
+            # The run never starts, so the instance stays stopped with its disk.
+            _v2_on_job_status(
+                job_id,
+                "failed",
+                error_message="this host could not restore the instance's stored disk",
+                policy_reason="disk_restore_failed",
+                expected_auth=auth,
+            )
+            return
+        job["image"], job["_disk_pull_config"] = prepared
+        # A restored disk is the tenant's private data, not a shared image:
+        # it stays out of the image cache and is removed with its container.
+        auth["disk_image"] = job["image"]
     try:
         run_job(job)
     except Exception as e:
@@ -4922,6 +4951,9 @@ def _handle_start_attempt(cmd: dict) -> None:
             policy_reason="agent_exception",
             expected_auth=auth,
         )
+    finally:
+        if job.get("_disk_pull_config"):
+            shutil.rmtree(job["_disk_pull_config"], ignore_errors=True)
 
 
 def _v2_eviction_signal(cmd: dict, container_name: str, state: str, *, validate_only=False) -> bool:
@@ -4966,6 +4998,298 @@ def _v2_eviction_signal(cmd: dict, container_name: str, state: str, *, validate_
         v2_nack_command(command_id, "eviction_signal_failed", retryable=True)
         return False
     return True
+
+
+# ── A stopped run's disk, kept in the disk registry ───────────────────
+#
+# 2.6.3. When the control plane runs a disk registry (control_plane/disk_store.py),
+# a stop that keeps its container carries ``store_disk``: the agent commits the
+# stopped container and pushes it there, and the run's disk is no longer tied
+# to this machine. A run of an instance that holds a disk gets ``restore_disk``
+# with its lease and starts from it, on whichever host took it. Each push or
+# pull uses a token the API minted for that one instance's repository, in a
+# docker config made for that one command and removed after it; the worker's
+# own registry config never holds it.
+
+_DISK_STORES_PATH = os.environ.get(
+    "XCELSIOR_DISK_STORES_PATH", os.path.join(_WORKER_STATE_DIR, "disk-stores.json")
+)
+_disk_stores_lock = threading.Lock()
+#: One store at a time: a commit and a push each read the whole disk.
+_disk_store_turn = threading.Lock()
+_disk_stores_running: set[str] = set()
+#: Tries before the agent tells the control plane it could not store the disk.
+DISK_STORE_TRIES = 6
+DISK_STORE_RETRY_S = 60
+#: How often a queued or running store tells the control plane it is alive,
+#: so its six-hour wait (disk_store.STORE_WAIT_S) renews instead of expiring
+#: behind an earlier store's push on this host.
+DISK_STORE_RENEW_S = 600
+DISK_COMMIT_TIMEOUT_S = 3600
+#: Inside the push token's six hours.
+DISK_PUSH_TIMEOUT_S = 5 * 3600
+_DISK_REGISTRY = re.compile(r"[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?")
+_DISK_REPOSITORY = re.compile(r"disks/[0-9a-f]{40}/run-[0-9]{1,9}")
+_DISK_DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
+_PUSHED_DIGEST = re.compile(r"digest: (sha256:[0-9a-f]{64})")
+
+
+def _disk_store_key(entry: dict) -> str:
+    return f"{entry['job_id']}:{entry['attempt_id']}"
+
+
+def _disk_stores_load() -> dict[str, dict]:
+    try:
+        with open(_DISK_STORES_PATH) as fh:
+            entries = json.load(fh)
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as e:
+        log.error("disk stores %s unreadable: %s", _DISK_STORES_PATH, e)
+        return {}
+    if not isinstance(entries, dict):
+        return {}
+    keep = {}
+    for key, entry in entries.items():
+        if (
+            isinstance(entry, dict)
+            and all(isinstance(entry.get(k), str) and entry[k] for k in ("job_id", "attempt_id"))
+            and type(entry.get("fencing_token")) is int
+            and isinstance(entry.get("container_name"), str)
+        ):
+            keep[key] = entry
+    return keep
+
+
+def _disk_stores_write(entries: dict[str, dict]) -> bool:
+    try:
+        os.makedirs(os.path.dirname(_DISK_STORES_PATH), mode=0o700, exist_ok=True)
+        tmp_path = _DISK_STORES_PATH + ".tmp"
+        fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as fh:
+            json.dump(entries, fh)
+        os.replace(tmp_path, _DISK_STORES_PATH)
+        return True
+    except OSError as e:
+        log.error("disk stores %s not written: %s", _DISK_STORES_PATH, e)
+        return False
+
+
+def _disk_store_update(entry: dict, *, drop: bool = False) -> bool:
+    """Write (or drop) one store in the file the agent resumes from after a restart."""
+    with _disk_stores_lock:
+        entries = _disk_stores_load()
+        key = _disk_store_key(entry)
+        if drop:
+            if entries.pop(key, None) is None:
+                return True
+        else:
+            # Merged, so a digest already pushed is never forgotten.
+            entries[key] = {**entries.get(key, {}), **entry}
+        return _disk_stores_write(entries)
+
+
+def _token_docker_config(registry: str, token: str) -> str:
+    """A docker config directory holding only ``token`` for ``registry``; remove it after use."""
+    directory = tempfile.mkdtemp(prefix="xcelsior-disk-")
+    fd = os.open(
+        os.path.join(directory, "config.json"), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600
+    )
+    with os.fdopen(fd, "w") as fh:
+        # Docker sends a registry token as the bearer token itself, with no
+        # call to the registry's token service.
+        json.dump({"auths": {registry: {"registrytoken": token}}}, fh)
+    return directory
+
+
+def _docker_disk(args: list[str], timeout: float) -> tuple[int, str]:
+    """``docker <args>``: (exit code, its output); a timeout reads as 124."""
+    try:
+        done = subprocess.run(["docker", *args], capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return 124, "timed out"
+    except OSError as e:
+        return 127, str(e)
+    return done.returncode, (done.stdout or "") + (done.stderr or "")
+
+
+def _disk_refusal(body: dict) -> str:
+    """The code of a refusal: ``{"ok": false, "error": {"code": ...}}``."""
+    error = body.get("error") if isinstance(body, dict) else None
+    return str(error.get("code") or "") if isinstance(error, dict) else ""
+
+
+def _disk_post(path: str, entry: dict, **extra) -> tuple[int, dict]:
+    return _v2_post(
+        path,
+        {
+            "job_id": entry["job_id"],
+            "attempt_id": entry["attempt_id"],
+            "host_id": HOST_ID,
+            "fencing_token": entry["fencing_token"],
+            **extra,
+        },
+        timeout=60,
+    )
+
+
+def _push_stopped_disk(entry: dict) -> str:
+    """Commit the stopped container and push it; returns its digest, or ``retry``/``failed:...``/``dropped``."""
+    code, body = _disk_post("/agent/v2/disks/grant", entry)
+    if code == 409:
+        # The stopped report may still be on its way; anything else means the
+        # run is no longer the instance's latest stopped run on this host.
+        return "retry" if _disk_refusal(body) == "run_not_stopped" else "dropped"
+    if code == 503:
+        return "failed:the disk registry is not configured"
+    if code != 200:
+        return "retry"
+    registry, repo, tag, token = (body.get(k) for k in ("registry", "repository", "tag", "token"))
+    if not (
+        isinstance(registry, str)
+        and _DISK_REGISTRY.fullmatch(registry)
+        and isinstance(repo, str)
+        and _DISK_REPOSITORY.fullmatch(repo)
+        and isinstance(tag, str)
+        and re.fullmatch(r"run-[0-9]{1,9}", tag)
+        and isinstance(token, str)
+        and token
+    ):
+        return "failed:the disk grant was malformed"
+    ref = f"{registry}/{repo}:{tag}"
+    rc, out = _docker_disk(["commit", entry["container_name"], ref], DISK_COMMIT_TIMEOUT_S)
+    if rc != 0:
+        if "no such container" in out.lower():
+            return "failed:the stopped container is gone"
+        log.warning("disk store %s: commit failed: %s", entry["job_id"], out.strip()[-300:])
+        return "retry"
+    config = _token_docker_config(registry, token)
+    try:
+        rc, out = _docker_disk(["--config", config, "push", ref], DISK_PUSH_TIMEOUT_S)
+    finally:
+        shutil.rmtree(config, ignore_errors=True)
+    found = _PUSHED_DIGEST.findall(out)
+    # The local tag only: the stopped container still holds the disk.
+    _docker_disk(["rmi", ref], 600)
+    if rc != 0 or not found:
+        log.warning("disk store %s: push failed: %s", entry["job_id"], out.strip()[-300:])
+        return "retry"
+    return found[-1]
+
+
+def _store_disk_once(entry: dict) -> str:
+    """One try at storing a stopped run's disk: ``stored``, ``retry``, ``dropped`` or ``failed:<why>``."""
+    digest = entry.get("digest")
+    if not (isinstance(digest, str) and _DISK_DIGEST.fullmatch(digest)):
+        digest = _push_stopped_disk(entry)
+        if not _DISK_DIGEST.fullmatch(digest):
+            return digest
+        # Pushed: a retry only reports it, it never pushes the disk again.
+        entry = {**entry, "digest": digest}
+        _disk_store_update(entry)
+    code, body = _disk_post("/agent/v2/disks/stored", entry, digest=digest)
+    if code == 200:
+        # The registry holds the disk; this machine no longer needs the container.
+        _docker_disk(["rm", entry["container_name"]], 120)
+        return "stored"
+    if code == 409:
+        why = _disk_refusal(body)
+        if why in ("run_unknown", "not_this_hosts_run", "run_not_latest", "run_not_stopped"):
+            return "dropped"
+        return f"failed:the control plane refused the stored disk ({why or 'refused'})"
+    return "retry"
+
+
+def _store_disk(entry: dict) -> None:
+    """Thread body: store one stopped run's disk, retrying, and say so if it cannot."""
+    key = _disk_store_key(entry)
+    try:
+        outcome = "retry"
+        for attempt in range(DISK_STORE_TRIES):
+            if _shutdown.is_set():
+                return  # resumed when the agent starts again
+            entry = _disk_stores_load().get(key, entry)
+            with _disk_store_turn:
+                outcome = _store_disk_once(entry)
+            if outcome != "retry":
+                break
+            if attempt + 1 < DISK_STORE_TRIES:
+                _shutdown.wait(DISK_STORE_RETRY_S * 2**attempt)
+        if outcome == "retry" and _shutdown.is_set():
+            return
+        if outcome == "retry":
+            outcome = "failed:the disk could not be stored"
+        if outcome.startswith("failed:"):
+            why = outcome.split(":", 1)[1]
+            log.warning("disk store %s: %s; the container stays here", entry["job_id"], why)
+            # If this report is lost, the control plane gives up on the store
+            # itself after its wait (disk_store.expire_stale_stores).
+            _disk_post("/agent/v2/disks/failed", entry, detail=why[:500])
+        elif outcome == "stored":
+            log.info("disk store %s: stored in the disk registry", entry["job_id"])
+        _disk_store_update(entry, drop=True)
+    finally:
+        with _disk_stores_lock:
+            _disk_stores_running.discard(key)
+
+
+def _disk_store_renew(key: str, entry: dict) -> None:
+    """Thread body: while this store is queued or pushing, keep its wait alive."""
+    while not _shutdown.wait(DISK_STORE_RENEW_S):
+        with _disk_stores_lock:
+            if key not in _disk_stores_running:
+                return
+        _disk_post("/agent/v2/disks/progress", entry)
+
+
+def _disk_store_start(entry: dict) -> None:
+    key = _disk_store_key(entry)
+    with _disk_stores_lock:
+        if key in _disk_stores_running:
+            return
+        _disk_stores_running.add(key)
+    threading.Thread(
+        target=_store_disk, args=(entry,), name=f"disk-store-{entry['job_id'][:8]}", daemon=True
+    ).start()
+    threading.Thread(
+        target=_disk_store_renew,
+        args=(key, entry),
+        name=f"disk-renew-{entry['job_id'][:8]}",
+        daemon=True,
+    ).start()
+
+
+def resume_disk_stores() -> int:
+    """At start: carry on with every store a previous run of the agent did not finish."""
+    entries = _disk_stores_load()
+    for entry in entries.values():
+        _disk_store_start(entry)
+    return len(entries)
+
+
+def _prepare_disk_restore(restore: dict) -> tuple[str, str] | None:
+    """The image to start a run from and a docker config to pull it with, or None."""
+    registry, image, digest, token = (
+        restore.get(k) for k in ("registry", "image", "digest", "token")
+    )
+    if not (
+        isinstance(registry, str)
+        and _DISK_REGISTRY.fullmatch(registry)
+        and isinstance(digest, str)
+        and _DISK_DIGEST.fullmatch(digest)
+        and isinstance(image, str)
+        and re.fullmatch(
+            re.escape(registry) + r"/disks/[0-9a-f]{40}/run-[0-9]{1,9}@" + re.escape(digest), image
+        )
+        and isinstance(token, str)
+        and token
+    ):
+        return None
+    try:
+        return image, _token_docker_config(registry, token)
+    except OSError as e:
+        log.error("disk restore: no docker config for the pull: %s", e)
+        return None
 
 
 def handle_stop_attempt(cmd: dict) -> None:
@@ -5128,6 +5452,20 @@ def handle_stop_attempt(cmd: dict) -> None:
     elif preserve and state != "missing":
         _keep_stopped(container_name)
 
+    # The kept container goes to the disk registry once the stop is reported.
+    # The journal says so before the report (a replay after an agent restart
+    # reports it and starts the store), and so does the store's own record,
+    # which carries a store on across a restart after the report.
+    store = None
+    if preserve and state != "missing" and args.get("store_disk") is True:
+        store = {
+            "job_id": job_id,
+            "attempt_id": attempt_id,
+            "fencing_token": fencing_token,
+            "container_name": container_name,
+        }
+    detail = {"disk": "storing"} if store else None
+
     # Refresh pending terminal result after preserve/remove decision.
     with _v2_attempts_lock:
         current = _v2_attempts.get(job_id)
@@ -5138,18 +5476,27 @@ def handle_stop_attempt(cmd: dict) -> None:
         ):
             current["pending_command"]["result"] = result
             current["pending_command"]["terminal_status"] = "stopped"
+            if store:
+                current["pending_command"]["detail"] = detail
+                current["pending_command"]["store_disk"] = store
     _v2_journal_save()
+    if store:
+        _disk_store_update(store)
 
     stop_event = auth.get("stop")
     if stop_event is not None:
         stop_event.set()
-    outcome = v2_report_attempt_status(auth, "stopped")
+    outcome = v2_report_attempt_status(auth, "stopped", detail=detail)
     if outcome == "ok":
         _v2_record_and_ack(command_id, result)
         _v2_forget_attempt(job_id, auth)
+        if store:
+            _disk_store_start(store)
     elif outcome == "fenced":
         v2_nack_command(command_id, "stop_status_fenced", retryable=False)
         _v2_forget_attempt(job_id, auth)
+        if store:
+            _disk_store_update(store, drop=True)
     else:
         v2_nack_command(command_id, "stop_status_error", retryable=True)
 
@@ -5695,7 +6042,11 @@ def report_observations_v2(force: bool = False) -> bool:
             "workloads": _collect_local_workloads(),
             "agent_version": VERSION,
             "worker_reported_at": time.time(),
-            "capabilities": {"egress_isolation": isolation_ready(), **hardware_caps},
+            "capabilities": {
+                "egress_isolation": isolation_ready(),
+                "disk_restore": True,
+                **hardware_caps,
+            },
             "conditions": conditions,
             "gpu_inventory": inventory,
         },
@@ -6897,8 +7248,13 @@ def run_job(job):
 
         # 1. Pull image (with cache tracking + LRU eviction)
         current_stage = "pulling image"
+        # A stored disk is pulled by the digest the control plane recorded from
+        # the disk registry, with a token for that one repository; it is the
+        # image's own container, committed, so its signature was checked when
+        # the instance first started.
+        disk_pull_config = str(job.get("_disk_pull_config") or "")
 
-        if job.get("require_image_signature"):
+        if job.get("require_image_signature") and not disk_pull_config:
             cosign = shutil.which("cosign")
             public_key = str(
                 job.get("image_signature_key") or os.environ.get("XCELSIOR_COSIGN_PUBLIC_KEY", "")
@@ -6923,10 +7279,14 @@ def run_job(job):
 
                 return
 
-        # Check if image already cached — skip eviction + pull if so
-        image_already_cached = cache_image_available(image)
+        # Check if image already cached — skip eviction + pull if so. A
+        # restored disk is private: it is never read from or written to the
+        # shared cache index, so it is always pulled with its own token.
+        image_already_cached = False if disk_pull_config else cache_image_available(image)
 
         if image_already_cached:
+            if disk_pull_config:
+                shutil.rmtree(disk_pull_config, ignore_errors=True)
             log.info("Image %s already cached — skipping pull", image)
             _push_log_lines(
                 job_id,
@@ -6942,14 +7302,23 @@ def run_job(job):
         else:
             cache_evict_lru(exclude_images={image})  # Evict before pulling — protect job's image
             log.info("Pulling image %s...", image)
+            pulling = (
+                "Restoring the instance's stored disk…"
+                if disk_pull_config
+                else f"Pulling image {image}…"
+            )
             _push_log_lines(
                 job_id,
-                [{"message": f"Pulling image {image}…", "level": "info", "timestamp": time.time()}],
+                [{"message": pulling, "level": "info", "timestamp": time.time()}],
             )
 
             with _image_pull_lock:
                 pull_proc = subprocess.Popen(
-                    registry_docker_cmd("pull", image),
+                    (
+                        ["docker", "--config", disk_pull_config, "pull", image]
+                        if disk_pull_config
+                        else registry_docker_cmd("pull", image)
+                    ),
                     stdout=subprocess.PIPE,
                     stderr=subprocess.STDOUT,
                     text=True,
@@ -6977,6 +7346,21 @@ def run_job(job):
                     _push_log_lines(job_id, pull_lines)
 
                 pull_rc = pull_proc.wait(timeout=1800)
+            if disk_pull_config:
+                shutil.rmtree(disk_pull_config, ignore_errors=True)
+            if pull_rc != 0 and disk_pull_config:
+                err = f"The instance's stored disk could not be restored on this host (exit {pull_rc})"
+                log.error(
+                    "Disk restore failed for %s (exit %d): %s", image, pull_rc, pull_tail[:300]
+                )
+                _push_log_lines(
+                    job_id, [{"message": err, "level": "error", "timestamp": time.time()}]
+                )
+                # The run never started: the instance stays stopped with its disk.
+                report_status(
+                    job_id, "failed", error_message=err, policy_reason="disk_restore_failed"
+                )
+                return
             if pull_rc != 0:
                 err = _pull_failure_message(pull_rc, pull_tail)
                 log.error("Image pull failed for %s (exit %d): %s", image, pull_rc, pull_tail[:300])
@@ -6998,9 +7382,10 @@ def run_job(job):
                 )
                 return
 
-            # Track in LRU cache index
-            local_images = _get_local_images()
-            cache_track_pull(image, local_images.get(image, 0))
+            # Track in LRU cache index — never a restored disk (private).
+            if not disk_pull_config:
+                local_images = _get_local_images()
+                cache_track_pull(image, local_images.get(image, 0))
 
         # 2. Determine runtime
         gpu_info = get_gpu_info()
@@ -7974,6 +8359,11 @@ def _v2_cleanup_exited(auth: dict) -> None:
     state, _exit_code, label = _v2_container_state(auth["job_id"], auth["container_name"])
     if state == "exited" and label == auth["attempt_id"]:
         _remove_container(auth["container_name"])
+        disk_image = auth.get("disk_image")
+        if isinstance(disk_image, str) and disk_image:
+            # The container is gone: the tenant's restored disk goes with it,
+            # instead of lingering in this host's local images.
+            _docker_disk(["rmi", disk_image], 120)
 
 
 def _v2_exit_status(auth: dict, exit_code: int) -> str:
@@ -8628,7 +9018,21 @@ def _v2_monitor_container(auth: dict) -> None:
             _v2_drain_logs(auth)
             pending = auth.get("pending_command")
             if isinstance(pending, dict) and pending.get("terminal_status"):
-                outcome = v2_report_attempt_status(auth, str(pending["terminal_status"]))
+                # A stop that was storing its disk says so again (the store
+                # itself resumes from its own record, resume_disk_stores).
+                store = pending.get("store_disk")
+                if not (isinstance(store, dict) and pending.get("detail") == {"disk": "storing"}):
+                    store = None
+                outcome = v2_report_attempt_status(
+                    auth,
+                    str(pending["terminal_status"]),
+                    detail={"disk": "storing"} if store else None,
+                )
+                if store and outcome == "ok":
+                    _disk_store_update(store)
+                    _disk_store_start(store)
+                elif store and outcome == "fenced":
+                    _disk_store_update(store, drop=True)
                 if outcome == "ok":
                     command_id = str(pending.get("command_id") or "")
                     result = pending.get("result")
@@ -11143,6 +11547,9 @@ def main():
         _ensure_work_protocol()
     except Exception as e:
         log.error("Worker protocol/adoption startup failed: %s", e)
+    resumed = resume_disk_stores()
+    if resumed:
+        log.info("Carrying on with %d stopped disk(s) being stored", resumed)
 
     # ── Step 6: Initialize image cache ──
     cache_init()

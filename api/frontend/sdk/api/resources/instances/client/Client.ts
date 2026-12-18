@@ -168,6 +168,13 @@ export class InstancesClient {
     /**
      * Get a specific instance by ID, enriched with connection info.
      *
+     * ``stop_keeps_disk`` says whether a stop stores the instance's disk (the
+     * platform runs a disk registry). A stopped instance carries
+     * ``stored_disk``: null when it holds none, ``{"state": "storing"}`` while
+     * its disk is being stored (a start waits), or the stored disk's size, what
+     * it is billed per GB-month and per month now, and until when the stop's
+     * rate holds.
+     *
      * @param {XcelsiorApi.GetInstancesRequest} request
      * @param {InstancesClient.RequestOptions} requestOptions - Request-specific configuration.
      *

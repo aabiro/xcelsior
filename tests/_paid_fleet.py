@@ -53,7 +53,10 @@ def paid_fleet(monkeypatch):
             status="active",
             registered_at=time.time(),
             payload=Jsonb(payload),
-            capabilities=Jsonb({**payload["capabilities"], "egress_isolation": True}),
+            # What a current agent's observation reports (2.6.3 restores disks).
+            capabilities=Jsonb(
+                {**payload["capabilities"], "egress_isolation": True, "disk_restore": True}
+            ),
             last_observed_at=db_now(),
             admission_state="admitted",
             administrative_state="admitted",

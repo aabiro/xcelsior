@@ -1169,6 +1169,23 @@ const en: Record<string, string> = {
   "dash.hosts.no_telemetry": "No telemetry data available for this host.",
 
   /* ── Dashboard, Instances ──────────────────────────────────────────── */
+  "dash.instances.start_rate_locked": "It starts at {rate}, the rate of its last run, kept until {date}.",
+  "dash.instances.start_rate_today": "Its 7-day rate lock ended on {date}, so it starts at today's rate: {rate}.",
+  "dash.instances.start_rate_changed": "Today's rate changed since you opened this. Check the new rate and start again.",
+  "dash.instances.disk_storing": "Stopped. Its disk is being stored; you can start it once that is done.",
+  "dash.instances.disk_storing_wait": "Its disk is still being stored. Start it again in a few minutes.",
+  "dash.instances.disk_registry_unavailable": "Its stored disk cannot be restored right now, so it stays stopped with its disk. Try again later.",
+  "dash.instances.disk_stored_locked": "Stopped. Its disk ({size}) is stored at {rate} per GB-month (about {monthly} a month), the rate of the day it stopped, until {date}; then at that day's rate.",
+  "dash.instances.disk_stored_today": "Stopped. Its disk ({size}) is stored at today's rate, {rate} per GB-month (about {monthly} a month).",
+  "dash.instances.disk_last_store_failed": "The disk of its last run could not be stored, so it starts from the disk that run started from.",
+  "dash.instances.disk_none": "Stopped. No disk is stored; it starts from its image again.",
+  "dash.instances.stopped_storage": "Instance is stopped. Storage billing continues.",
+  "dash.instances.confirm_stop_keeps_disk": "The container is stopped and its disk is stored, so it starts again where it stopped, on any matching machine. Volumes are kept. The stored disk is billed per GB-month from your balance.",
+  "dash.instances.confirm_stop": "The container is stopped. Volumes are kept; files outside them are not kept when it starts again.",
+  "dash.instances.confirm_start_from_disk": "It starts from its stored disk on any matching machine. Compute billing starts when it runs.",
+  "dash.instances.confirm_start_fresh": "It starts again from its image; volumes are kept. Compute billing starts when it runs.",
+  "dash.instances.confirm_restart_running": "The container is stopped and a fresh one starts from the image. Volumes are kept; other files, and any disk stored at an earlier stop, are not.",
+  "dash.instances.start_rate_open_instance": "This instance's 7-day rate lock has ended. Open it to see today's rate and start it.",
   "dash.instances.title": "Instances",
   "dash.instances.submit": "Launch Instance",
   "dash.instances.search": "Search instances...",
@@ -1400,6 +1417,8 @@ const en: Record<string, string> = {
 
   /* ── Dashboard, Billing ────────────────────────────────────────────── */
   "dash.billing.title": "Billing",
+  "dash.billing.disk_hold_title": "Your balance is at zero",
+  "dash.billing.disk_hold_body": "The disks of your stopped instances and your volumes are kept until {date}, then deleted. Nothing is charged meanwhile. Add funds before then to keep them.",
   "dash.billing.inline_add_funds": "Add funds here",
   "dash.billing.inline_funded": "Funds added. Everything you set up is still here: try again.",
   "dash.billing.export_csv": "Export CSV",

@@ -436,6 +436,22 @@ def main():
 
     register_task("receipt_emails", _receipt_emails, 120)
 
+    # At zero balance: the emails at zero and on day 5, the deletion after day 7.
+    def _zero_balance_hold():
+        from zero_balance_hold import sweep
+
+        sweep()
+
+    register_task("zero_balance_hold", _zero_balance_hold, 600)
+
+    # Remove from the disk registry every stopped disk no longer held.
+    def _disk_purge():
+        from control_plane.disk_store import purge_released
+
+        purge_released()
+
+    register_task("disk_purge", _disk_purge, 600)
+
     # 6b. Re-verification sweep (P5 C2's first commit).
     #
     # `VerificationStore.list_hosts_needing_reverification()` has existed and

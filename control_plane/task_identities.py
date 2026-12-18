@@ -49,6 +49,11 @@ TASK_SERVICES = {
     "burst_evaluator": "api",
     "sla_credits": "api",
     "receipt_emails": "api",  # reads jobs, users and the ledger; writes receipt_emails
+    # reads wallets, users, disks and volumes; writes the hold's steps, ends
+    # stopped instances and deletes their disks and volumes (G6)
+    "zero_balance_hold": "api",
+    # deletes released disk images from the disk registry; writes instance_disks
+    "disk_purge": "api",
     "reverification_sweep": "api",
     "placement_observation_maintenance": "reconciler",
     "expired_agent_command_sweep": "reconciler",

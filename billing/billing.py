@@ -882,6 +882,44 @@ class BillingEngine:
                 line_items.append(li.to_dict())
                 subtotal_micros += cost_micros
 
+            # ── Stopped instances' stored disks (billing/stored_disks.py) ──
+            disk_rows = conn.execute(
+                """SELECT d.job_id,
+                          COALESCE(j.payload->>'name', d.job_id) AS instance_name,
+                          COALESCE(SUM(bc.duration_seconds), 0) AS billed_seconds,
+                          SUM(bc.amount_micros) AS subtotal_micros
+                     FROM billing_cycles bc
+                     JOIN instance_disks d ON d.disk_id = bc.job_id
+                     LEFT JOIN jobs j ON j.job_id = d.job_id
+                    WHERE bc.customer_id = %s
+                      AND bc.resource_type = 'disk'
+                      AND bc.status = 'charged'
+                      AND bc.period_end >= %s
+                      AND bc.period_end < %s
+                    GROUP BY d.job_id, j.payload->>'name'
+                   HAVING SUM(bc.amount_micros) > 0
+                    ORDER BY subtotal_micros DESC, d.job_id""",
+                (customer_id, period_start, period_end),
+            ).fetchall()
+
+            for row in disk_rows:
+                cost_micros = int(row["subtotal_micros"])
+                cost = micros_to_cad(cost_micros)
+                hours = float(row["billed_seconds"] or 0) / 3600.0
+                li = InvoiceLineItem(
+                    description=f"Stopped instance disk — {row['instance_name']}",
+                    category="storage",
+                    quantity=hours,
+                    unit="disk-hours",
+                    unit_price_cad=round(cost / hours, 6) if hours > 0 else 0.0,
+                    subtotal_cad=cost,
+                    job_id=row["job_id"],
+                    line_type="storage",
+                    gpu_model="storage",
+                )
+                line_items.append(li.to_dict())
+                subtotal_micros += cost_micros
+
         try:
             from stripe_catalog import enrich_invoice_lines_with_catalog
 
@@ -1234,6 +1272,10 @@ class BillingEngine:
             row["low_balance_threshold_cad"] = warn_at
             row["low_balance"] = row["available_cad"] <= warn_at
             row["hard_stop"] = row["available_cad"] <= 0 or (row.get("status") == "suspended")
+            # At zero, when the hold on its disks started and when they are deleted.
+            from zero_balance_hold import hold_view
+
+            row["disk_hold"] = hold_view(row)
             return row
 
     def _active_holds_total(
@@ -1467,6 +1509,25 @@ class BillingEngine:
                 (job_id, customer_id, time.time()),
             ).fetchone()
         return int((row["held"] if isinstance(row, dict) else row[0]) or 0) if row else 0
+
+    def start_slice_cad(self, conn, job: dict) -> float:
+        """One billing slice of the run a start would place, for the start gate.
+
+        A later run of an instance is priced by the rate lock
+        (:func:`control_plane.rate_lock.start_quote`): the last run's rate within
+        7 days of its end, today's rate after. A first run is priced from its
+        own quote (:meth:`resume_slice_cad`). Raises
+        ``control_plane.rate_lock.RateUnavailable`` when today's book has no rate.
+        """
+        from control_plane.rate_lock import start_quote
+
+        raw_spec = job.get("spec")
+        quote = start_quote(
+            conn, str(job["job_id"]), raw_spec if isinstance(raw_spec, dict) else None
+        )
+        if quote is None:
+            return self.resume_slice_cad(job)
+        return round(micros_to_cad(quote.hourly_micros) * PERIODIC_BILLING_INTERVAL_SEC / 3600, 6)
 
     def resume_slice_cad(self, job: dict) -> float:
         """One periodic billing slice of an admitted workload, for the start gate.
@@ -2614,8 +2675,19 @@ class BillingEngine:
             return {"cap_micros": cap, "spent_micros": spent}
         return None
 
-    def start_instance(self, job_id: str) -> dict:
-        """Queue an admitted stopped workload for a fresh placement attempt."""
+    def start_instance(
+        self,
+        job_id: str,
+        *,
+        accept_rate_micros: int | None = None,
+        accepted_by: str | None = None,
+    ) -> dict:
+        """Queue an admitted stopped workload for a fresh placement attempt.
+
+        After the 7-day rate lock, ``accept_rate_micros`` must accept today's
+        rate per GPU-hour; otherwise the start is refused with
+        ``rate_not_accepted`` and today's quote.
+        """
         from db import _get_pg_pool
         from psycopg.rows import dict_row
 
@@ -2651,12 +2723,15 @@ class BillingEngine:
             if at_cap:
                 return {"started": False, "reason": "spend_cap_reached", "job_id": job_id, **at_cap}
 
+            from control_plane.rate_lock import RateUnavailable
             from rate_quote import UnquotedJob
 
             try:
-                required_cad = self.resume_slice_cad(job)
+                required_cad = self.start_slice_cad(conn, job)
             except UnquotedJob:
                 return {"started": False, "reason": "no_quote_to_bill", "job_id": job_id}
+            except RateUnavailable:
+                return {"started": False, "reason": "rate_unavailable", "job_id": job_id}
             owner = job.get("owner") or ""
             fund = self.wallet_has_available_funds(
                 owner,
@@ -2685,6 +2760,8 @@ class BillingEngine:
                     job_id=job_id,
                     created_by="billing_start",
                     intent="resume",
+                    accept_rate_micros=accept_rate_micros,
+                    accepted_by=accepted_by,
                 )
                 if not resumed.ok:
                     return {
@@ -2692,6 +2769,7 @@ class BillingEngine:
                         "reason": resumed.reason or "fenced_resume_failed",
                         "job_id": job_id,
                         "status": resumed.status or None,
+                        "quote": resumed.quote,
                     }
                 log.info("START fenced resume → queued job=%s", job_id)
                 return {
@@ -2703,8 +2781,18 @@ class BillingEngine:
 
         return {"started": False, "reason": "native_attempt_required", "job_id": job_id}
 
-    def restart_instance(self, job_id: str) -> dict:
-        """Settle the current attempt, then queue a fresh fenced attempt."""
+    def restart_instance(
+        self,
+        job_id: str,
+        *,
+        accept_rate_micros: int | None = None,
+        accepted_by: str | None = None,
+    ) -> dict:
+        """Settle the current attempt, then queue a fresh fenced attempt.
+
+        A running instance restarts at its own rates. A stopped one follows the
+        rate lock as :meth:`start_instance` does.
+        """
         from db import _get_pg_pool
         from psycopg.rows import dict_row
 
@@ -2745,12 +2833,15 @@ class BillingEngine:
                     **at_cap,
                 }
 
+            from control_plane.rate_lock import RateUnavailable
             from rate_quote import UnquotedJob
 
             try:
-                required_cad = self.resume_slice_cad(job)
+                required_cad = self.start_slice_cad(conn, job)
             except UnquotedJob:
                 return {"restarted": False, "reason": "no_quote_to_bill", "job_id": job_id}
+            except RateUnavailable:
+                return {"restarted": False, "reason": "rate_unavailable", "job_id": job_id}
             owner = job.get("owner") or ""
             fund = self.wallet_has_available_funds(
                 owner,
@@ -2813,6 +2904,8 @@ class BillingEngine:
                     job_id=job_id,
                     created_by="billing_restart",
                     intent="restart",
+                    accept_rate_micros=accept_rate_micros,
+                    accepted_by=accepted_by,
                 )
                 if not resumed.ok:
                     return {
@@ -2820,6 +2913,7 @@ class BillingEngine:
                         "reason": resumed.reason or "fenced_restart_failed",
                         "job_id": job_id,
                         "status": resumed.status or None,
+                        "quote": resumed.quote,
                     }
                 log.info("RESTART fenced resume → queued job=%s", job_id)
                 return {
@@ -3931,16 +4025,23 @@ class BillingEngine:
         # ── Bill active volumes (real-time storage charges) ──────────
         volume_billed = 0
         try:
-            # Fetch suspended wallets to skip their volumes
+            # An owner at zero (zero_balance_hold.AT_ZERO_SQL) is charged nothing
+            # for its volumes, then or later: the slice is recorded as waived.
+            # An owner suspended for another reason waits and is charged later.
+            from zero_balance_hold import AT_ZERO_SQL
+
             suspended_owners: set[str] = set()
+            zero_owners: set[str] = set()
             _skip_volume_billing = False
             try:
                 with pool.connection() as conn:
                     conn.row_factory = dict_row
                     rows = conn.execute(
-                        "SELECT DISTINCT customer_id FROM wallets WHERE status = 'suspended'"
+                        f"""SELECT w.customer_id, {AT_ZERO_SQL} AS at_zero FROM wallets w
+                             WHERE w.status = 'suspended' OR {AT_ZERO_SQL}"""
                     ).fetchall()
-                    suspended_owners = {r["customer_id"] for r in rows}
+                    zero_owners = {r["customer_id"] for r in rows if r["at_zero"]}
+                    suspended_owners = {r["customer_id"] for r in rows if not r["at_zero"]}
             except Exception as e:
                 # Fail-closed: if we can't check suspended wallets, skip all volume
                 # billing this cycle rather than accidentally charging suspended users.
@@ -3966,7 +4067,7 @@ class BillingEngine:
                     if size_gb <= 0:
                         continue
                     if vol_owner in suspended_owners:
-                        log.debug("Skipping volume billing for %s: wallet suspended", vid)
+                        log.debug("Volume billing for %s waits: wallet suspended", vid)
                         continue
 
                     # Financial advisory lock serializes the paid cursor without
@@ -3988,7 +4089,9 @@ class BillingEngine:
 
                         last_vc = conn.execute(
                             """SELECT period_end FROM billing_cycles
-                               WHERE job_id=%s AND resource_type='volume' AND status='charged' ORDER BY period_end DESC LIMIT 1""",
+                               WHERE job_id=%s AND resource_type='volume'
+                                 AND status IN ('charged', 'waived')
+                               ORDER BY period_end DESC LIMIT 1""",
                             (vid,),
                         ).fetchone()
 
@@ -3999,6 +4102,17 @@ class BillingEngine:
 
                         if vperiod_end - vperiod_start < 60:
                             continue
+
+                        # Split at the end of the wallet's zero-balance
+                        # intervals, as the disk meter does: a slice reaching
+                        # into an interval is waived, and the time after a
+                        # top-up is charged by later ticks, even when the
+                        # top-up landed before this tick.
+                        from zero_balance_hold import period_boundary, zero_periods
+
+                        vperiods = zero_periods(conn, vol_owner, vperiod_start, vperiod_end)
+                        vperiod_end = period_boundary(vperiods, vperiod_start, vperiod_end)
+                        vwaived = bool(vperiods) or vol_owner in zero_owners
 
                         vduration_sec = vperiod_end - vperiod_start
 
@@ -4020,17 +4134,20 @@ class BillingEngine:
                         if vamount_micros <= 0:
                             continue
 
-                        # Charge the wallet
-                        vcharge = self.charge(
-                            vol_owner,
-                            vamount,
-                            job_id=vid,
-                            description=f"Volume storage: {vol.get('name', vid)} ({size_gb} GB, {vduration_sec/60:.1f}min)",
-                            conn=conn,
-                        )
+                        if vwaived:
+                            vcharge = {"charged": False, "reason": "at_zero"}
+                            vstatus, vamount_micros = "waived", 0
+                        else:
+                            vcharge = self.charge(
+                                vol_owner,
+                                vamount,
+                                job_id=vid,
+                                description=f"Volume storage: {vol.get('name', vid)} ({size_gb} GB, {vduration_sec/60:.1f}min)",
+                                conn=conn,
+                            )
+                            vstatus = "charged" if vcharge.get("charged") else "failed"
 
                         vcycle_id = f"VC-{int(now)}-{os.urandom(8).hex()}"
-                        vstatus = "charged" if vcharge.get("charged") else "failed"
                         if vcharge.get("charged"):
                             from stripe_meters import enqueue_metered_usage
 
@@ -4087,9 +4204,18 @@ class BillingEngine:
         except Exception as e:
             log.error("Serverless billing scan error: %s", e)
 
-        # Storage is billed once from normalized volume records above.
-        # Retained job observations do not authorize a second storage charge.
-        storage_billed = 0  # response compatibility; volume_billed is authoritative
+        # ── Bill stopped instances' stored disks (billing/stored_disks.py) ──
+        # Volumes are billed above from their own records; a stopped run's disk
+        # image is billed from instance_disks. Retained job observations do not
+        # authorize a second storage charge.
+        storage_billed = 0
+        try:
+            from stored_disks import bill_stored_disks
+
+            storage_billed, disk_errors = bill_stored_disks(self, pool, now=now)
+            errors += disk_errors
+        except Exception as e:
+            log.error("Stored disk billing scan error: %s", e)
 
         if billed or suspended or errors or volume_billed or inference_billed or storage_billed:
             log.info(

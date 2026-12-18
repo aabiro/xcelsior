@@ -46,6 +46,11 @@ KNOWN_SAFE = {
     # control_plane/attempt_billing.py over the literal alias "a" (it refuses a
     # non-identifier); every value is a %s parameter.
     "billing/host_failures.py",
+    # f"... {job}.spec ..." - funding_floor_sql's jobs alias: the function
+    # itself refuses anything outside {"j", "paid"} before building the
+    # string, so the interpolated identifier can only ever be one of two
+    # literals written in the same function; every value is a %s parameter.
+    "control_plane/launch/spend_cap.py",
     # Dev-only migration script — reads table names from a hardcoded TABLES list.
     "api/scripts/migrate_sqlite_to_pg.py",
     # Applied migration — every identifier comes from the immutable WALLET_MONEY tuple.
@@ -129,6 +134,11 @@ KNOWN_SAFE = {
     #        list) and fixed JSON paths in the backfill; no runtime value
     #        reaches the DDL or the UPDATE
     "api/migrations/versions/213_a_rental_keeps_the_rates_it_started_at.py",
+    #   216/217: the DEFAULT of one ADD COLUMN each, from the module-level
+    #        integer STOPPED_LOCK_S / DISK_STORAGE_RATE_MICROS; Postgres takes no
+    #        placeholder in a DEFAULT, and no runtime value reaches the DDL
+    "api/migrations/versions/216_a_stopped_instance_keeps_its_rate_for_seven_days.py",
+    "api/migrations/versions/217_a_stopped_instances_disk_is_stored_and_billed.py",
     # f"SELECT {_ROW_COLUMNS} ..." / {_SETTINGS_COLUMNS} — column lists that are
     # module-level string literals; every value is a %s parameter.
     "billing/price_book.py",

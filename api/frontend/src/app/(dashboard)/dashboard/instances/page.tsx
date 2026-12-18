@@ -25,7 +25,7 @@ import { TeamContextBanner } from "@/components/team/team-context-banner";
 import type { Instance } from "@/lib/api";
 import {
   stopInstance, startInstance, restartInstance, terminateInstance,
-  lockInstance, unlockInstance, resetInstance, renameInstance,
+  lockInstance, unlockInstance, resetInstance, renameInstance, rateNotAccepted,
 } from "@/lib/api";
 import { toast } from "sonner";
 import { useEventStream } from "@/hooks/useEventStream";
@@ -418,6 +418,11 @@ export default function InstancesPage() {
     } catch (err) {
       // Rollback optimistic state so the user sees the real status on failure
       setInstances(prevInstances);
+      if (rateNotAccepted(err)) {
+        // The 7-day rate lock ended: the instance page shows today's rate first.
+        toast.error(t("dash.instances.start_rate_open_instance"));
+        return;
+      }
       const msg = err instanceof Error ? err.message : `${action} failed`;
       toast.error(/team viewers cannot/i.test(msg) ? "Viewer access is read-only" : msg);
     }

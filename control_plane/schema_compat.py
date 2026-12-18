@@ -166,7 +166,14 @@ from psycopg import Connection
 # 215 adds `hosts.payout_floor_micros`, the host's private payout floor, which
 # the fleet snapshot, every placement and every listing read. A database at
 # 214 raises UndefinedColumn on the first scheduler pass.
-REQUIRED_MIN_REVISION = "215"
+# 216 adds `pricing_configs.stopped_lock_s` and `restart_quotes`, which every
+# start and every placement of a later run read (the 7-day rate lock).
+# 217 adds `pricing_configs.disk_storage_rate_micros` and `instance_disks`,
+# which the billing cycle, every stop and every terminate read.
+# 218 adds `wallets.zero_since` and `zero_balance_hold_steps`, which storage
+# billing and the zero-balance hold sweep read.
+# 219 adds `disk_stores`, which every stopped report and every start read.
+REQUIRED_MIN_REVISION = "219"
 REQUIRED_MAX_REVISION: str | None = None
 
 

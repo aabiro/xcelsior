@@ -643,10 +643,16 @@ def refresh_pending_funding(*, scope_gpu_models=None, limit=25) -> None:
         ).fetchall()
     for job in jobs:
         try:
+            # A restart is renewed at its accepted restart rate, not the
+            # immutable launch quote's (rate_lock.effective_quote).
+            from control_plane.rate_lock import effective_quote
+
+            with pg_connection() as conn:
+                quote = effective_quote(conn, job["job_id"], job["quote"])
             hold_id = fund_submission(
                 job["owner"],
                 job["job_id"],
-                job["quote"],
+                quote,
                 budget_micros=_budget_left_for(job["job_id"], job["spec"]),
             )
             with pg_connection() as conn:

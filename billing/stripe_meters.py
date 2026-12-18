@@ -132,6 +132,8 @@ def enqueue_usage_from_charge(
 RESOURCE_METER_EVENTS = {
     "gpu": EVENT_GPU_HOUR,
     "volume": EVENT_STORAGE_GB_MONTH,
+    # A stopped instance's stored disk (billing/stored_disks.py), in GB-months.
+    "disk": EVENT_STORAGE_GB_MONTH,
     "serverless_gpu": EVENT_SERVERLESS_SECOND,
 }
 

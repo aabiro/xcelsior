@@ -74,6 +74,9 @@ class FreshAttemptResult:
     status: str
     reason: str | None = None
     intent: str = "resume"
+    #: The start quote, when the start was refused because the 7-day rate
+    #: lock had ended and today's rate was not accepted (``rate_not_accepted``).
+    quote: dict[str, Any] | None = None
 
 
 def _mark_stopping_with_intent(
@@ -100,6 +103,12 @@ def _mark_stopping_with_intent(
         """,
         (intent, now, reason_tag, job_id),
     )
+
+
+def _disk_registry_on() -> bool:
+    from control_plane.disk_store import registry
+
+    return registry() is not None
 
 
 def _request_fenced_stop_attempt(
@@ -256,6 +265,9 @@ def _request_fenced_stop_attempt(
                 "container_name": cname,
                 "preserve": bool(preserve),
                 "intent": intent,
+                # A kept run's disk goes to the disk registry, when there is one
+                # (control_plane/disk_store.py); an older worker ignores this.
+                **({"store_disk": True} if preserve and _disk_registry_on() else {}),
             },
             created_by=created_by,
             idempotency_key=idemp_key,
@@ -396,6 +408,7 @@ def reconcile_fenced_stop(conn: Any, *, job_id: str, created_by: str) -> FencedL
                 "container_name": _get(row, "container_name", 5) or f"xcl-{job_id}",
                 "preserve": intent == "stop",
                 "intent": intent,
+                **({"store_disk": True} if intent == "stop" and _disk_registry_on() else {}),
             },
             created_by=created_by,
             idempotency_key=key,
@@ -502,6 +515,8 @@ def request_fresh_attempt_resume(
     job_id: str,
     created_by: str,
     intent: LifecycleIntent = "resume",
+    accept_rate_micros: int | None = None,
+    accepted_by: str | None = None,
 ) -> FreshAttemptResult:
     """Re-admit a stopped fenced-history job for a **new** placement attempt.
 
@@ -509,6 +524,12 @@ def request_fresh_attempt_resume(
     Sets ``status=queued, phase=pending, desired_state=running``,
     clears host assignment and schedule-claim residue, records
     ``lifecycle_intent``. Scheduler claim/reserve creates the next attempt.
+
+    The rate lock (:mod:`control_plane.rate_lock`) is decided here, in the
+    same transaction: within 7 days of the last run's end the next run keeps
+    its rates; after that the start must accept today's rate
+    (``accept_rate_micros``), or it is refused with ``rate_not_accepted`` and
+    today's quote.
     """
     if intent not in ("resume", "restart"):
         return FreshAttemptResult(
@@ -605,6 +626,41 @@ def request_fresh_attempt_resume(
                 status=status,
                 reason="not_fenced_history",
                 intent=intent,
+            )
+
+        from control_plane.disk_store import start_refusal
+
+        # The stopped run's disk is still being pushed, or there is no registry
+        # to restore it from: a run placed now would start without it.
+        refused = start_refusal(conn, job_id)
+        if refused is not None:
+            return FreshAttemptResult(
+                ok=False, job_id=job_id, status=status, reason=refused, intent=intent
+            )
+
+        from control_plane.rate_lock import RateNotAccepted, RateUnavailable, accept_start
+
+        spec = _get(job, "spec", 7)
+        try:
+            accept_start(
+                conn,
+                job_id,
+                spec if isinstance(spec, dict) else None,
+                accept_rate_micros,
+                by=accepted_by or created_by,
+            )
+        except RateNotAccepted as refused:
+            return FreshAttemptResult(
+                ok=False,
+                job_id=job_id,
+                status=status,
+                reason="rate_not_accepted",
+                intent=intent,
+                quote=refused.quote.view(),
+            )
+        except RateUnavailable:
+            return FreshAttemptResult(
+                ok=False, job_id=job_id, status=status, reason="rate_unavailable", intent=intent
             )
 
         # Re-admit without sticky lifecycle_intent — a residual

@@ -480,8 +480,8 @@ def test_self_sha256_matches_disk():
     assert worker_agent._self_sha256() == expected
 
 
-def test_version_bumped_to_2_6_2():
-    """Lock: the agent that claims a GPU checkpoint class only once it proved one ships as v2.6.2.
+def test_version_bumped_to_2_6_3():
+    """Lock: the agent that stores a stopped run's disk and starts a run from it ships as v2.6.3.
 
     2.3.0 sent GPU identity and allocatable VRAM (Phase 0, 2026-11-22). 2.4.0
     added each GPU's outside use to the observation (2026-11-25). 2.4.1 writes a
@@ -569,8 +569,15 @@ def test_version_bumped_to_2_6_2():
     after a restart (a failed restore, or a save that stopped it and failed) is
     never started again from the beginning: the run ends as a host failure.
     criu_hosts.py changes with it (2026-12-16).
+    2.6.3 stores a stopped run's disk in the control plane's disk registry when
+    the stop asks (store_disk), with a token for that instance's repository
+    alone, and carries a store on across a restart; a run that comes with a
+    stored disk (restore_disk) starts from it, and one that cannot restore it
+    never starts, so the instance stays stopped with its disk. It reports the
+    disk_restore capability placement requires for an instance holding a disk
+    (2026-12-18).
     """
-    assert worker_agent.VERSION == "2.6.2"
+    assert worker_agent.VERSION == "2.6.3"
 
 
 #: The sibling modules as released under this agent version. An upgrade at the
@@ -578,7 +585,7 @@ def test_version_bumped_to_2_6_2():
 #: already at that sha), so a sibling changed under an old version never reaches
 #: a host: 77870bf9 changed worker_image_cache.py alone under 2.4.7.
 SIBLINGS_RELEASED_UNDER = {
-    "version": "2.6.2",
+    "version": "2.6.3",
     "sha256": {
         "security.py": "3697cbfa6308cd6b1d1ad7536313ca4441fe569654d6db0a750254d2638e655a",
         "nvml_telemetry.py": "7eaf9302f75bbd9235c3d78bc5d6c885bdc65907f9ee749d711030f91d75cc16",

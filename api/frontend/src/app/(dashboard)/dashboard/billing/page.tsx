@@ -87,7 +87,7 @@ function formatCad(amount: number) {
 
 export default function BillingPage() {
   const { user } = useAuth();
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
   const team = getTeamContext(user);
   const customerId = getBillingCustomerId(user);
   const canManageBilling = team.canManageBilling;
@@ -657,6 +657,23 @@ export default function BillingPage() {
               <Plus className="h-3.5 w-3.5" /> Top up now
             </Button>
           )}
+        </div>
+      )}
+      {wallet?.disk_hold && (
+        <div
+          role="alert"
+          data-testid="wallet-disk-hold-banner"
+          className="flex flex-col gap-3 rounded-xl border border-accent-red/40 bg-accent-red/10 px-4 py-3.5"
+        >
+          <p className="text-sm font-semibold text-accent-red">{t("dash.billing.disk_hold_title")}</p>
+          <p className="text-xs text-text-secondary">
+            {t("dash.billing.disk_hold_body", {
+              date: new Date(wallet.disk_hold.deletes_at * 1000).toLocaleString(
+                locale === "fr" ? "fr-CA" : "en-CA",
+                { dateStyle: "medium", timeStyle: "short" },
+              ),
+            })}
+          </p>
         </div>
       )}
       {!wallet?.hard_stop && wallet?.low_balance && (

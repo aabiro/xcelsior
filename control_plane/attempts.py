@@ -426,6 +426,20 @@ def report_attempt_status(
                     if _get(intent_row, "job_type", 2) == "serverless_worker"
                     else "failed"
                 )
+        if (
+            status == "failed"
+            and job_status == "failed"
+            and intent is None
+            and intent_row is not None
+            and eviction_plan_id is None
+        ):
+            from stored_disks import keeps_instance_stopped
+
+            if keeps_instance_stopped(conn, job_id=job_id, attempt_id=attempt_id):
+                # A start that never ran (refused on its host, or its disk not
+                # restored there) leaves the instance stopped with its stored
+                # disk; ending it would delete the disk.
+                job_status = "stopped"
     if terminal:
         conn.execute(
             """

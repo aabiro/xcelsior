@@ -60,12 +60,22 @@ def funding_floor_sql(job: LiteralString) -> LiteralString:
     hour (a ten-minute limit holds ten minutes, not an hour), so any live hold
     the funding path made for it counts. The amount is decided where the hold
     is created; this is the one place the queue and the scheduler read it.
+
+    A restart with an accepted restart rate (``restart_quotes`` for the
+    latest billed run) is funded at that rate, not the immutable launch
+    quote's: the new run is written at the accepted rate
+    (``rate_lock.run_rates``), so the hold must match it.
     """
     if job not in {"j", "paid"}:
         raise ValueError("unsupported jobs alias")
     return (
         f"(CASE WHEN {job}.spec->'launch_spec'->>'max_spend_micros' IS NOT NULL THEN 1 "
-        f"ELSE ({job}.spec->'service_tier_quote'->>'total_rate_micros')::bigint END)"
+        f"ELSE COALESCE("
+        f"(SELECT rq.rate_micros * ({job}.spec->'service_tier_quote'->>'num_gpus')::bigint "
+        f"FROM restart_quotes rq WHERE rq.job_id = {job}.job_id "
+        f"AND rq.after_attempt_number = (SELECT MAX(ja.attempt_number) FROM job_attempts ja "
+        f"WHERE ja.job_id = {job}.job_id AND ja.customer_rate_micros IS NOT NULL)), "
+        f"({job}.spec->'service_tier_quote'->>'total_rate_micros')::bigint) END)"
     )
 
 

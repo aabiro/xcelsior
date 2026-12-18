@@ -220,17 +220,29 @@ def test_no_float_money_column_survives_on_wallets():
     assert not [r[0] for r in rows], f"float money columns still present: {rows}"
 
 
+#: The one trigger these tables may carry, and it is not a projection: the
+#: zero-balance clock (migration 218) records when a wallet was suspended for
+#: its balance, in ``wallets.zero_since``, and writes no money column.
+NOT_A_PROJECTION = {"wallets_zero_balance_clock": "wallet_zero_balance_clock"}
+
+
 def test_no_projection_trigger_survives():
     """The triggers existed only to keep the float twins in step."""
+    import re
+
     from db import _get_pg_pool
 
     with _get_pg_pool().connection() as conn:
-        rows = conn.execute("""SELECT tg.tgname FROM pg_trigger tg
+        rows = conn.execute("""SELECT tg.tgname, p.proname, pg_get_functiondef(p.oid)
+                 FROM pg_trigger tg
                  JOIN pg_class cl ON cl.oid = tg.tgrelid
+                 JOIN pg_proc p ON p.oid = tg.tgfoid
                 WHERE NOT tg.tgisinternal
                   AND cl.relname IN ('wallets', 'payment_notices',
                                      'wallet_holds', 'usage_meters')""").fetchall()
-    assert not [r[0] for r in rows], f"projection triggers still present: {rows}"
+    assert {r[0]: r[1] for r in rows} == NOT_A_PROJECTION, f"projection triggers: {rows}"
+    (body,) = [r[2] for r in rows]
+    assert set(re.findall(r"NEW\.(\w+)\s*:=", body)) == {"zero_since"}, "it writes only its clock"
 
 
 def test_the_ledger_tables_carry_only_their_integrity_triggers():

@@ -379,6 +379,17 @@ x-api-environment: &api-env
   # two secrets above were. Mapped so the setting is real, and so
   # `tests/test_startup_env_is_wired.py` needs no exemption list.
   XCELSIOR_VOLUME_PRIVILEGE: ${XCELSIOR_VOLUME_PRIVILEGE:-host_ssh}
+  # The disk registry a stop pushes an instance's disk to
+  # (`control_plane/disk_store.py`). All unset is off: a stop keeps the
+  # container on its host. The key and certificate are files on the data
+  # volume, which api, bg-worker and scheduler-worker all mount; the registry
+  # gets only the certificate.
+  XCELSIOR_DISK_REGISTRY: ${XCELSIOR_DISK_REGISTRY:-}
+  XCELSIOR_DISK_REGISTRY_URL: ${XCELSIOR_DISK_REGISTRY_URL:-}
+  XCELSIOR_DISK_REGISTRY_SERVICE: ${XCELSIOR_DISK_REGISTRY_SERVICE:-}
+  XCELSIOR_DISK_REGISTRY_ISSUER: ${XCELSIOR_DISK_REGISTRY_ISSUER:-}
+  XCELSIOR_DISK_REGISTRY_TOKEN_KEY_FILE: ${XCELSIOR_DISK_REGISTRY_TOKEN_KEY_FILE:-}
+  XCELSIOR_DISK_REGISTRY_TOKEN_CERT_FILE: ${XCELSIOR_DISK_REGISTRY_TOKEN_CERT_FILE:-}
   # ── Set in .env, reaching no container until now ──────────────────────
   # Every one of these was configured with a real value and read by code that
   # never saw it. `/api/connect/webhooks` answered 503 to every Stripe delivery
@@ -652,6 +663,14 @@ services:
       XCELSIOR_NFS_EXPORT_BASE: ${XCELSIOR_NFS_EXPORT_BASE:-/exports/volumes}
       XCELSIOR_NFS_MOUNT_OPTS: ${XCELSIOR_NFS_MOUNT_OPTS:-}
       XCELSIOR_NFS_SSH_CMD_WRAP: ${XCELSIOR_NFS_SSH_CMD_WRAP:-}
+      # The stop a reconcile repairs stores the disk exactly as the API's
+      # stop does, so it reads the same disk registry settings.
+      XCELSIOR_DISK_REGISTRY: ${XCELSIOR_DISK_REGISTRY:-}
+      XCELSIOR_DISK_REGISTRY_URL: ${XCELSIOR_DISK_REGISTRY_URL:-}
+      XCELSIOR_DISK_REGISTRY_SERVICE: ${XCELSIOR_DISK_REGISTRY_SERVICE:-}
+      XCELSIOR_DISK_REGISTRY_ISSUER: ${XCELSIOR_DISK_REGISTRY_ISSUER:-}
+      XCELSIOR_DISK_REGISTRY_TOKEN_KEY_FILE: ${XCELSIOR_DISK_REGISTRY_TOKEN_KEY_FILE:-}
+      XCELSIOR_DISK_REGISTRY_TOKEN_CERT_FILE: ${XCELSIOR_DISK_REGISTRY_TOKEN_CERT_FILE:-}
     # Runs as the image's unprivileged user; known_hosts moves out of
     # /root into that user's home so SSH host verification still works.
     user: "${XCELSIOR_API_USER:-10001:10001}"

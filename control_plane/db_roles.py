@@ -179,6 +179,12 @@ CONTROL_TABLES = frozenset(
         "volumes",
         "volume_attachments",
         "volume_snapshots",
+        # A stopped instance's disk, stored off the host as an image (217). The
+        # API records it when the host reports the push; billing reads it.
+        "instance_disks",
+        # A stopped run's disk on its way to the registry (219): the host's
+        # stopped report opens it, its stored or failed report closes it.
+        "disk_stores",
         "volume_object_checkpoints",
         "volume_checkpoint_reads",
         # Artifact→volume promotion (P3). Claimed here rather than with the
@@ -266,6 +272,15 @@ BILLING_TABLES = frozenset(
         "price_books",
         "price_rows",
         "live_price_book",
+        # The rate a customer accepted to start an instance after its 7-day
+        # rate lock (216). Written by control_plane/rate_lock.py.
+        "restart_quotes",
+        # Each step of a zero-balance disk hold, done once (218): the emails at
+        # zero and on day 5 and the deletion after day 7.
+        "zero_balance_hold_steps",
+        # Every interval a wallet spent at zero (218), recorded by the wallet
+        # trigger; the storage meters split their slices on them.
+        "wallet_zero_periods",
         # Kept classified while the old release serves during the staged 213
         # deploy; migration 214 drops both legacy Stripe catalog tables.
         "gpu_pricing",

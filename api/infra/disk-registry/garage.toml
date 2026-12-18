@@ -1,0 +1,31 @@
+# Garage: the S3 store behind the disk registry (README.md).
+#
+# One node on one large disk. Garage keeps one copy here
+# (replication_factor = 1); the optional off-site copy is the redundancy.
+# Secrets are not in this file: the compose file passes GARAGE_RPC_SECRET,
+# GARAGE_ADMIN_TOKEN and GARAGE_METRICS_TOKEN from .env.
+
+metadata_dir = "/var/lib/garage/meta"
+data_dir = "/var/lib/garage/data"
+
+# Sqlite, not the faster LMDB: on a single node nothing can rebuild metadata
+# that an unclean shutdown corrupted, and LMDB is the one prone to that.
+db_engine = "sqlite"
+metadata_auto_snapshot_interval = "6h"
+
+replication_factor = 1
+
+# Disk layers are large and already gzip-compressed by docker: bigger blocks,
+# no second compression.
+block_size = 10485760
+compression_level = "none"
+
+rpc_bind_addr = "[::]:3901"
+rpc_public_addr = "127.0.0.1:3901"
+
+[s3_api]
+s3_region = "garage"
+api_bind_addr = "[::]:3900"
+
+[admin]
+api_bind_addr = "[::]:3903"

@@ -1,0 +1,50 @@
+# The disk registry's public name and TLS (README.md, "Reach it from hosts").
+#
+# A template: replace DISK_REGISTRY_NAME, DISK_REGISTRY_UPSTREAM and the
+# certificate paths, install it where the proxy keeps its sites, and run
+# `nginx -t` before reloading. Every host pushes and pulls whole disks through
+# this server, so it must not sit behind a proxy with a small request-body
+# cap: a disk layer is one request, often many GB. The cap below is finite
+# (an unbounded body invites abuse) but far above any real disk layer.
+
+upstream xcelsior_disk_registry {
+    # The registry from docker-compose.yml (DISK_REGISTRY_BIND), or the
+    # machine running it across a private network.
+    server DISK_REGISTRY_UPSTREAM;
+    keepalive 16;
+}
+
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    http2 on;
+    server_name DISK_REGISTRY_NAME;
+
+    ssl_certificate     /etc/letsencrypt/live/DISK_REGISTRY_NAME/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/DISK_REGISTRY_NAME/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+
+    # Whole disks: a finite body cap far above any real layer, nothing
+    # buffered to the proxy's disk, and time for a slow host to push many GB.
+    client_max_body_size 100g;
+    chunked_transfer_encoding on;
+    proxy_request_buffering off;
+    proxy_buffering off;
+    proxy_read_timeout 900s;
+    proxy_send_timeout 900s;
+
+    location /v2/ {
+        proxy_pass http://xcelsior_disk_registry;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    # Only the registry API is served.
+    location / {
+        return 404;
+    }
+}

@@ -139,10 +139,13 @@ def _require_paid_scope(
     than an hour of its rate, so any live hold funds it (as in the queue).
     """
     from control_plane.launch.spend_cap import funding_floor
+    from control_plane.rate_lock import effective_quote
     from rate_quote import validate_persisted_quote
 
     try:
-        required = funding_floor(job_spec, validate_persisted_quote(conn, quote))
+        required = funding_floor(
+            job_spec, validate_persisted_quote(conn, effective_quote(conn, job_id, quote))
+        )
     except ValueError as exc:
         raise HostNotEligible("The funded launch price is invalid", reason=str(exc)) from exc
     if quote.get("num_gpus") != num_gpus or quote.get("whole_machine") is not host_exclusive:
@@ -305,6 +308,7 @@ def reserve_and_bind(
     # readiness or price cannot authorize a start from an obsolete score.
     from control_plane.scheduler.filters import (
         FilterContext,
+        disk_restore,
         egress_isolation,
         host_ready,
         price,
@@ -330,8 +334,14 @@ def reserve_and_bind(
     from rate_quote import price_hosts_at_listed_rate
 
     [locked_host] = price_hosts_at_listed_rate([locked_host])
-    for check in (host_ready, region, egress_isolation, price):
-        reason = check(spec, locked_host, FilterContext())
+    # An instance holding a stored disk starts from it, so only on a host whose
+    # agent restores one; the snapshot does not know which jobs hold a disk.
+    holds_disk = conn.execute(
+        "SELECT 1 FROM instance_disks WHERE job_id = %s AND deleted_at IS NULL", (job_id,)
+    ).fetchone()
+    checked = {**spec, "holds_stored_disk": holds_disk is not None}
+    for check in (host_ready, region, egress_isolation, price, disk_restore):
+        reason = check(checked, locked_host, FilterContext())
         if reason is not None:
             raise HostNotEligible(
                 reason.message, filter_reason=reason.code, filter_details=reason.details
@@ -550,18 +560,18 @@ def reserve_and_bind(
     )
 
     # ── Step 7/9: attempt row (unique active-attempt index backstops) ─
-    from control_plane.attempt_billing import (
-        RATE_SNAPSHOT_COLUMNS,
-        capture_billing_snapshot,
-        snapshot_rates,
-    )
+    from control_plane.attempt_billing import RATE_SNAPSHOT_COLUMNS, capture_billing_snapshot
+    from control_plane.rate_lock import run_rates
 
     host_payload = {**(_one(host, "payload", 3) or {}), "host_id": host_id}
     try:
         billing_snapshot = capture_billing_snapshot(
             dict(spec), _one(job, "owner_id", 10), host_payload
         )
-        rates = snapshot_rates(conn, billing_snapshot, dict(spec))
+        # A first run is priced from its quote and today's book; a later run of
+        # the same instance keeps the rates of the run before it, unless its
+        # customer accepted today's rate to start it after the 7-day lock.
+        rates = run_rates(conn, job_id, billing_snapshot, dict(spec))
     except (ValueError, TypeError, OverflowError) as exc:
         raise HostNotEligible("billable placement evidence is invalid", reason=str(exc)) from exc
     # The host's private floor, read under the host lock, against the payout

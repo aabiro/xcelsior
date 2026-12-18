@@ -52,6 +52,8 @@ SETTINGS = Settings(
     reference_max_age_days=14,
     multipliers_bp={"community": 8500, "standard": 10000, "pro": 12000, "secure": 14500},
     stale_after_s=129600,
+    stopped_lock_s=604800,
+    disk_storage_rate_micros=30000,
 )
 
 

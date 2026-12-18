@@ -98,7 +98,42 @@ since spent on other content. The companion anticipated this and instructs
 the implementer to inspect the real head and renumber (§14, §22.10). This
 table is that renumbering, recorded once so no future work guesses.
 
-**Repository head: `215_a_host_sets_a_private_payout_floor.py`.**
+**Repository head: `219_a_stopped_disk_is_pushed_to_the_disk_registry.py`.**
+
+219 adds `disk_stores`: one row per stopped run whose host said, in its
+`stopped` report's transaction, that it is pushing the disk to the disk
+registry. A start of the instance waits while it is in progress (up to 6
+hours), so a run is never placed without the disk; `outcome` says whether the
+disk was stored or the host kept the stopped container. The runtime floor
+moves to 219. Downgrade drops the table.
+
+218 adds the zero-balance disk hold (G6 of the definitive billing rules):
+`wallets.zero_since`, when the balance reached zero, kept by a trigger (set
+when the wallet is suspended for its balance, cleared by a top-up or any other
+change of status), and `zero_balance_hold_steps`, each step of one hold done
+once (the email at zero, the email on day 5, the deletion at the end of day 7).
+A wallet already at zero when 218 runs starts its 7 days then, so nothing is
+deleted without both emails. The runtime floor moves to 218. Downgrade drops
+the table, the trigger and the column.
+
+217 adds stopped-disk storage (Phase 5 of the definitive build plan):
+`pricing_configs.disk_storage_rate_micros`, what a stored disk costs per
+GB-month (30000, the volume rate, for every config version; the live book's
+rate is its config's), and `instance_disks`, one stored disk image per stopped
+run with the rate of the day it stopped, kept for 7 days from the stop. One disk
+is held per instance; a later stop's disk replaces it. The billing cycle charges
+a held disk from the balance until the next run starts from it, at its locked
+rate and then the book's, and charges nothing while the balance is at zero. The
+runtime floor moves to 217. Downgrade drops the table and the column.
+
+216 adds the stopped-instance rate lock (Phase 5 of the definitive build plan):
+`pricing_configs.stopped_lock_s` (604800, 7 days, for every config version)
+and `restart_quotes`, the rate a customer accepted to start an instance whose
+lock had ended, one row per run it follows. A new run of an instance keeps the
+rates of the run before it while the lock holds; after it a start takes that
+day's rate, accepted first, and the run is written at the lower of that and the
+book's rate when it is placed. The runtime floor moves to 216. It ships with
+215, in the deploy that runs to head. Downgrade drops the table and the column.
 
 215 adds `hosts.payout_floor_micros`: a host's private payout floor, the
 lowest payout per GPU-hour it accepts, NULL for none and otherwise a positive

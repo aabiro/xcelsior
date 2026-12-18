@@ -18,8 +18,11 @@ import {
 import {
   fetchInstance, cancelInstance, requeueInstance,
   stopInstance, startInstance, restartInstance, terminateInstance, renameInstance,
-  fetchPlacementExplanation, fetchInstanceTimeline, fetchActiveLease, fetchInstanceReceipt, apiFetch
+  fetchPlacementExplanation, fetchInstanceTimeline, fetchActiveLease, fetchInstanceReceipt, apiFetch,
+  fetchStartQuote, rateNotAccepted, type StartQuote,
 } from "@/lib/api";
+import { formatHourlyRate } from "@/lib/hourly-rate";
+import { diskStartRefusal, lifecycleDescription, storedDiskLine } from "@/lib/stored-disk";
 // Aliased: the API response type and the component that renders it share a
 // name, and importing both unaliased shadows one silently.
 import type {
@@ -186,19 +189,19 @@ const CONFIRM_CONFIGS: Record<NonNullable<ConfirmAction>, {
 }> = {
   stop: {
     title: "Stop instance?",
-    description: "The container will be gracefully stopped. Your data and volumes are preserved. Storage billing continues. You can start it again at any time.",
+    description: "",
     confirmLabel: "Stop",
     variant: "default",
   },
   start: {
     title: "Start instance?",
-    description: "The container will be restored from its stopped state. Compute billing resumes immediately.",
+    description: "",
     confirmLabel: "Start",
     variant: "default",
   },
   restart: {
     title: "Restart instance?",
-    description: "The container will be stopped and immediately restarted. All data is preserved.",
+    description: "",
     confirmLabel: "Restart",
     variant: "default",
   },
@@ -219,7 +222,7 @@ const CONFIRM_CONFIGS: Record<NonNullable<ConfirmAction>, {
 export default function InstanceDetailPage() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
   const { user } = useAuth();
   const team = getTeamContext(user);
   const readOnly = !team.canWriteInstances;
@@ -228,6 +231,9 @@ export default function InstanceDetailPage() {
   const [logsOpen, setLogsOpen] = useState(false);
   const [actionPending, setActionPending] = useState(false);
   const [confirmAction, setConfirmAction] = useState<ConfirmAction>(null);
+  // What starting this stopped instance costs, read before the confirm dialog
+  // opens: its last run's rate within 7 days of the stop, today's rate after.
+  const [startQuote, setStartQuote] = useState<StartQuote | null>(null);
   const [snapshotOpen, setSnapshotOpen] = useState(false);
   const [showTerminal, setShowTerminal] = useState(false);
   const [terminalMounted, setTerminalMounted] = useState(false);
@@ -385,6 +391,26 @@ export default function InstanceDetailPage() {
     return () => clearInterval(interval);
   }, [isLive, load]);
 
+  async function askToStart(action: "start" | "restart") {
+    setStartQuote(null);
+    try {
+      setStartQuote(await fetchStartQuote(id));
+    } catch {
+      // The start itself still refuses a rate the customer has not seen.
+    }
+    setConfirmAction(action);
+  }
+
+  function startRateLine(quote: StartQuote): string {
+    const rate = formatHourlyRate(quote.hourly_micros / 1_000_000);
+    const date = new Date(quote.lock_ends_at).toLocaleDateString(locale === "fr" ? "fr-CA" : "en-CA", {
+      dateStyle: "medium",
+    });
+    return quote.locked
+      ? t("dash.instances.start_rate_locked", { rate, date })
+      : t("dash.instances.start_rate_today", { rate, date });
+  }
+
   async function executeAction(action: ConfirmAction) {
     if (!action) return;
     setConfirmAction(null);
@@ -393,6 +419,11 @@ export default function InstanceDetailPage() {
     // buttons, and polling loop reflect the intent immediately. The terminate
     // endpoint returns 202 (async SSH kill), so without this the page can
     // show "running" for several seconds after the user clicks Terminate.
+    // A start after the 7-day lock accepts the rate the dialog showed.
+    const acceptedRate =
+      (action === "start" || action === "restart") && startQuote?.requires_acceptance
+        ? startQuote.rate_micros_per_gpu_hour
+        : undefined;
     const optimisticStatus: Record<Exclude<ConfirmAction, null>, string> = {
       stop: "stopping",
       start: "starting",
@@ -407,8 +438,8 @@ export default function InstanceDetailPage() {
     try {
       switch (action) {
         case "stop":      await stopInstance(id);      toast.success("Instance stopping…"); break;
-        case "start":     await startInstance(id);     toast.success("Instance starting…"); break;
-        case "restart":   await restartInstance(id);   toast.success("Instance restarting…"); break;
+        case "start":     await startInstance(id, acceptedRate);     toast.success("Instance starting…"); break;
+        case "restart":   await restartInstance(id, acceptedRate);   toast.success("Instance restarting…"); break;
         case "terminate": await terminateInstance(id); toast.success("Instance terminating…"); break;
         case "cancel":    await cancelInstance(id);    toast.success("Instance cancelled"); break;
       }
@@ -416,7 +447,20 @@ export default function InstanceDetailPage() {
     } catch (err) {
       // Rollback so the user sees reality, not the aspirational status.
       if (prevInstance) setInstance(prevInstance);
+      const changed = rateNotAccepted(err);
+      if (changed && (action === "start" || action === "restart")) {
+        // Today's rate moved since the dialog opened: show the new one again.
+        setStartQuote(changed);
+        setConfirmAction(action);
+        toast.error(t("dash.instances.start_rate_changed"));
+        return;
+      }
       const msg = err instanceof Error ? err.message : `${action} failed`;
+      const diskRefusal = diskStartRefusal(msg);
+      if (diskRefusal) {
+        toast.error(t(diskRefusal));
+        return;
+      }
       toast.error(/team viewers cannot/i.test(msg) ? "Viewer access is read-only" : msg);
     } finally {
       setActionPending(false);
@@ -706,9 +750,11 @@ export default function InstanceDetailPage() {
           <div className="mt-3 flex items-center gap-2">
             <StatusBadge status={status} />
             <span className="text-xs text-text-muted">
-              {isStopped ? "Instance is stopped. Storage billing continues." : ""}
+              {isStopped
+                ? storedDiskLine(instance.stored_disk, Boolean(instance.stop_keeps_disk), t, locale)
+                : ""}
               {status === "stopping" ? "Gracefully stopping container…" : ""}
-              {status === "restarting" ? "Restarting container, data preserved…" : ""}
+              {status === "restarting" ? "Restarting in a fresh container…" : ""}
             </span>
           </div>
         )}
@@ -1026,10 +1072,10 @@ export default function InstanceDetailPage() {
                 )}
                 {isStopped && (
                   <>
-                    <Button size="sm" onClick={() => setConfirmAction("start")} disabled={actionPending} className="h-7 text-xs bg-emerald hover:bg-emerald/80 text-white">
+                    <Button size="sm" onClick={() => void askToStart("start")} disabled={actionPending} className="h-7 text-xs bg-emerald hover:bg-emerald/80 text-white">
                       <Play className="h-3 w-3" /> Start
                     </Button>
-                    <Button size="sm" variant="outline" onClick={() => setConfirmAction("restart")} disabled={actionPending} className="h-7 text-xs">
+                    <Button size="sm" variant="outline" onClick={() => void askToStart("restart")} disabled={actionPending} className="h-7 text-xs">
                       <RefreshCw className="h-3 w-3" /> Restart
                     </Button>
                     <Button size="sm" variant="outline" onClick={() => setConfirmAction("terminate")} disabled={actionPending} className="h-7 text-xs text-accent-red border-accent-red/30 hover:bg-accent-red/10">
@@ -1300,12 +1346,29 @@ export default function InstanceDetailPage() {
         <ConfirmDialog
           open
           title={CONFIRM_CONFIGS[confirmAction].title}
-          description={CONFIRM_CONFIGS[confirmAction].description}
+          description={(() => {
+            // Stop, start and restart say what happens to the container's disk.
+            const base =
+              confirmAction === "stop" || confirmAction === "start" || confirmAction === "restart"
+                ? lifecycleDescription(
+                    confirmAction,
+                    {
+                      stopped: isStopped,
+                      keepsDisk: Boolean(instance?.stop_keeps_disk),
+                      disk: instance?.stored_disk,
+                    },
+                    t,
+                  )
+                : CONFIRM_CONFIGS[confirmAction].description;
+            return startQuote && isStopped && (confirmAction === "start" || confirmAction === "restart")
+              ? `${base} ${startRateLine(startQuote)}`
+              : base;
+          })()}
           confirmLabel={CONFIRM_CONFIGS[confirmAction].confirmLabel}
           cancelLabel={t("common.cancel")}
           variant={CONFIRM_CONFIGS[confirmAction].variant}
           onConfirm={() => executeAction(confirmAction)}
-          onCancel={() => setConfirmAction(null)}
+          onCancel={() => { setConfirmAction(null); setStartQuote(null); }}
         />
       )}
 

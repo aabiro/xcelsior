@@ -961,12 +961,52 @@ export async function stopInstance(instanceId: string) {
   return apiFetch(`/instances/${encodeURIComponent(instanceId)}/stop`, { method: "POST" });
 }
 
-export async function startInstance(instanceId: string) {
-  return apiFetch(`/instances/${encodeURIComponent(instanceId)}/start`, { method: "POST" });
+/** What starting a stopped instance costs per GPU-hour, before it starts.
+ *  Within 7 days of its last run's end it keeps that run's rate (`locked`);
+ *  after that it starts at today's rate, which the start must accept. */
+export interface StartQuote {
+  job_id: string;
+  locked: boolean;
+  lock_ends_at: string;
+  rate_micros_per_gpu_hour: number;
+  gpu_count: number;
+  hourly_micros: number;
+  book_version: number | null;
+  requires_acceptance: boolean;
 }
 
-export async function restartInstance(instanceId: string) {
-  return apiFetch(`/instances/${encodeURIComponent(instanceId)}/restart`, { method: "POST" });
+export async function fetchStartQuote(instanceId: string): Promise<StartQuote | null> {
+  const res = await apiFetch<{ quote: StartQuote | null }>(
+    `/instances/${encodeURIComponent(instanceId)}/start-quote`,
+  );
+  return res.quote;
+}
+
+/** The 409 a start gets when its rate lock ended and today's rate was not accepted. */
+export function rateNotAccepted(err: unknown): StartQuote | null {
+  if (!(err instanceof ApiError) || err.status !== 409) return null;
+  const body = err.body as { error?: { code?: string; quote?: StartQuote } } | undefined;
+  return body?.error?.code === "rate_not_accepted" ? body.error.quote ?? null : null;
+}
+
+function acceptance(acceptRateMicros?: number): RequestInit {
+  return acceptRateMicros
+    ? { body: JSON.stringify({ accept_rate_micros: acceptRateMicros }) }
+    : {};
+}
+
+export async function startInstance(instanceId: string, acceptRateMicros?: number) {
+  return apiFetch(`/instances/${encodeURIComponent(instanceId)}/start`, {
+    method: "POST",
+    ...acceptance(acceptRateMicros),
+  });
+}
+
+export async function restartInstance(instanceId: string, acceptRateMicros?: number) {
+  return apiFetch(`/instances/${encodeURIComponent(instanceId)}/restart`, {
+    method: "POST",
+    ...acceptance(acceptRateMicros),
+  });
 }
 
 export async function terminateInstance(instanceId: string) {
@@ -4466,6 +4506,21 @@ export interface Host {
   gpu_count?: number;
 }
 
+/** A stopped instance's disk, as `GET /instance/{id}` shows it (`control_plane/disk_store.py`). */
+export type StoredDisk =
+  | { state: "storing" }
+  | {
+      state: "stored";
+      size_bytes: number;
+      /** What it is billed now: the stop's rate until `lock_until`, then the day's. */
+      rate_micros_per_gb_month: number | null;
+      monthly_micros: number | null;
+      locked: boolean;
+      lock_until: string;
+      /** The last stop's disk could not be stored; it starts from the one before. */
+      last_store_failed: boolean;
+    };
+
 export interface Instance {
   job_id: string;
   id?: string;
@@ -4557,6 +4612,10 @@ export interface Instance {
   };
   /** Set when the machine running this rental failed mid-run (billing/host_failures.py). */
   host_failure?: HostFailure | null;
+  /** Whether a stop stores the container's disk (the platform runs a disk registry). */
+  stop_keeps_disk?: boolean;
+  /** A stopped instance's disk: being stored, stored (with what it costs now), or none. */
+  stored_disk?: StoredDisk | null;
   volume_ids?: string[];
   // Queue diagnostics
   queue_reason?: string;
@@ -4613,6 +4672,8 @@ export interface Wallet {
   low_balance?: boolean;
   low_balance_threshold_cad?: number;
   hard_stop?: boolean;
+  /** At zero balance: when the hold began and when stopped disks and volumes are deleted (Unix seconds). */
+  disk_hold?: { zero_since: number; deletes_at: number } | null;
 }
 
 /**

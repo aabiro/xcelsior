@@ -378,6 +378,7 @@ def test_worker_reports_measured_inventory_and_capabilities(monkeypatch):
     ]
     assert posted[0]["capabilities"] == {
         "egress_isolation": True,
+        "disk_restore": True,
         "gpu_uuid_binding": True,
         "gpu_exclusivity": False,
         "dedicated_host": False,

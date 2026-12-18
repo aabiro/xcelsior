@@ -1243,6 +1243,10 @@
     "class": "redundant",
     "notes": "the same logs get_instance_logs already reaches, delivered as a plain-text file for a browser. Same capability, different delivery — the shape ruled redundant for the OpenAI shims in 1cabc0e"
   },
+  "GET /instances/{job_id}/start-quote": {
+    "class": "gap",
+    "notes": "What starting a stopped instance costs per GPU-hour: its last run's rate within 7 days of the stop, today's rate after, which the start must accept. No MCP tool starts instances."
+  },
   "GET /instances/{job_id}/logs/stream": {
     "class": "gap",
     "notes": "a live tail rather than a snapshot, which is a different capability from the one get_instance_logs provides. Same reasoning as the serverless stream route"
@@ -1482,6 +1486,22 @@
   "POST /agent/v2/degraded": {
     "class": "redundant",
     "notes": "Alias of POST /agent/degraded — the same function object mounted under the fenced /agent/v2 prefix, which will supersede the v1 path once the worker has migrated. Counted once, on the v1 row (classed 'internal'): the tool surface asks whether a *capability* is exposed, and inheriting the label here would double-count it — for the three v1 rows classed 'gap' that would invent three missing tools that do not exist."
+  },
+  "POST /agent/v2/disks/failed": {
+    "class": "internal",
+    "notes": "worker-agent v2 callbacks: a stopped disk's registry grant, its pushed digest, or the push that failed; not a user surface"
+  },
+  "POST /agent/v2/disks/progress": {
+    "class": "internal",
+    "notes": "worker-agent v2 callbacks: a stopped disk's registry grant, its pushed digest, or the push that failed; not a user surface"
+  },
+  "POST /agent/v2/disks/grant": {
+    "class": "internal",
+    "notes": "worker-agent v2 callbacks: a stopped disk's registry grant, its pushed digest, or the push that failed; not a user surface"
+  },
+  "POST /agent/v2/disks/stored": {
+    "class": "internal",
+    "notes": "worker-agent v2 callbacks: a stopped disk's registry grant, its pushed digest, or the push that failed; not a user surface"
   },
   "POST /agent/v2/image-sweeps/{sweep_id}/members/{member_index}/fingerprint": {
     "class": "redundant",
