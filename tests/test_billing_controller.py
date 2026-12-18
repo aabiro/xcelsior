@@ -157,6 +157,10 @@ def _mk_attempt(scratch, job_id: str, host_id: str, *, status="succeeded", ran=T
             (job_id, status, host_id, digest, Jsonb(dict(billing_snapshot=quote))),
         ).fetchone()
         attempt_id = str(row[0])
+        from tests._db_helpers import rate_test_attempt
+
+        # Placement writes a billable attempt's rates when it inserts the row.
+        rate_test_attempt(conn, attempt_id)
         if ran:
             conn.execute(
                 "UPDATE job_attempts SET started_at = clock_timestamp() - interval '1 hour', "

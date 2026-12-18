@@ -55,7 +55,13 @@ scheduler.log.addHandler(_fh)
 from fastapi.testclient import TestClient
 from api import app
 import db as db_mod
-from tests._db_helpers import HOST_OWNER, make_host, quote_test_launch, worker_headers
+from tests._db_helpers import (
+    HOST_OWNER,
+    make_host,
+    placed_test_attempt,
+    quote_test_launch,
+    worker_headers,
+)
 
 
 def _age_rotation(refresh_token: str, *, seconds: float) -> None:
@@ -2154,17 +2160,19 @@ class TestAnalytics:
         job_id = f"analytics-scope-{os.urandom(4).hex()}"
         now = time.time()
 
+        job = {
+            "job_id": job_id,
+            "owner": customer_id,
+            "started_at": now - 900,
+            "completed_at": now - 300,
+            "vram_needed_gb": 24,
+            "service_tier_quote": quote_test_launch(
+                f"Analytics GPU {os.urandom(4).hex()}", rate_cad=0.5
+            ),
+        }
+        placed_test_attempt(job, "analytics-host-1")
         get_billing_engine().meter_job(
-            {
-                "job_id": job_id,
-                "owner": customer_id,
-                "started_at": now - 900,
-                "completed_at": now - 300,
-                "vram_needed_gb": 24,
-                "service_tier_quote": quote_test_launch(
-                    f"Analytics GPU {os.urandom(4).hex()}", rate_cad=0.5
-                ),
-            },
+            job,
             {
                 "host_id": "analytics-host-1",
                 "gpu_model": "RTX 4090",
@@ -2204,17 +2212,19 @@ class TestAnalytics:
         eng = get_billing_engine()
         job_id = f"provider-job-{os.urandom(4).hex()}"
         now = time.time()
+        job = {
+            "job_id": job_id,
+            "owner": "cust-someone-else",
+            "started_at": now - 1800,
+            "completed_at": now - 900,
+            "vram_needed_gb": 24,
+            "service_tier_quote": quote_test_launch(
+                f"Analytics GPU {os.urandom(4).hex()}", rate_cad=0.6
+            ),
+        }
+        placed_test_attempt(job, "provider-host-1")
         eng.meter_job(
-            {
-                "job_id": job_id,
-                "owner": "cust-someone-else",
-                "started_at": now - 1800,
-                "completed_at": now - 900,
-                "vram_needed_gb": 24,
-                "service_tier_quote": quote_test_launch(
-                    f"Analytics GPU {os.urandom(4).hex()}", rate_cad=0.6
-                ),
-            },
+            job,
             {
                 "host_id": "provider-host-1",
                 "gpu_model": "RTX 4090",

@@ -124,6 +124,11 @@ KNOWN_SAFE = {
     #   212: table names from the module-level HISTORY_TABLES tuple in the
     #        append-only triggers; no runtime value reaches the DDL
     "api/migrations/versions/212_a_daily_price_book_that_nothing_reads_yet.py",
+    #   213: column names and types from the module-level COLUMNS tuple (the
+    #        ADD/DROP COLUMN lists, the write-once trigger body and its column
+    #        list) and fixed JSON paths in the backfill; no runtime value
+    #        reaches the DDL or the UPDATE
+    "api/migrations/versions/213_a_rental_keeps_the_rates_it_started_at.py",
     # f"SELECT {_ROW_COLUMNS} ..." / {_SETTINGS_COLUMNS} — column lists that are
     # module-level string literals; every value is a %s parameter.
     "billing/price_book.py",

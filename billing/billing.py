@@ -132,23 +132,6 @@ def resolve_job_pricing_mode(job: dict) -> str:
     return mode if mode in LAUNCH_PRICING_MODES else "on_demand"
 
 
-def resolve_compute_rate_cad(job: dict) -> tuple[float, str]:
-    """The job's hourly rate and its pricing mode, from the job's own frozen quote.
-
-    A launch bills its launch quote (its GPU's published rate times its GPU
-    count); a serverless worker the rate its endpoint admitted. A job with
-    neither is refused (``rate_quote.UnquotedJob``), never billed at a guess.
-    """
-    from rate_quote import UnquotedJob, frozen_rate_micros
-
-    try:
-        _, total = frozen_rate_micros(job)
-    except UnquotedJob as exc:
-        log.error("Billing refused: %s", exc)
-        raise
-    return micros_to_cad(total), resolve_job_pricing_mode(job)
-
-
 # ── Metering ─────────────────────────────────────────────────────────
 
 
@@ -319,6 +302,8 @@ def settle_attempt_meter(conn, attempt_id: str, meter_id: str) -> UsageMeter | N
         row = cur.execute(
             f"""SELECT m.*, a.job_id AS attempt_job_id, a.host_id AS attempt_host_id,
                       a.status AS attempt_status,
+                      a.customer_rate_micros AS attempt_customer_rate_micros,
+                      a.billed_gpu_count AS attempt_billed_gpu_count,
                       {billable_end_sql("a")} AS attempt_ended,
                       a.pause_windows AS attempt_pause_windows,
                       a.suspend_windows AS attempt_suspend_windows,
@@ -376,16 +361,18 @@ def settle_attempt_meter(conn, attempt_id: str, meter_id: str) -> UsageMeter | N
             ended,
             row.get("attempt_suspend_windows"),
         )
-        gpu_count = int((row.get("pricing_snapshot") or {}).get("num_gpus") or 1)
-        from rate_quote import validate_quote, usage_charge_micros
+        from control_plane.attempt_billing import attempt_hourly_micros
+        from rate_quote import UnquotedJob, usage_charge_micros
 
-        # One rounding for every run: the hourly rate in micros times the
-        # billable seconds, rounded once to the micro, as the slices charge.
-        hourly_micros = (
-            validate_quote(row["pricing_snapshot"])
-            if row.get("pricing_snapshot")
-            else cad_to_micros(rate)
-        )
+        # One rounding for every run: the attempt's own hourly rate in micros
+        # times the billable seconds, rounded once to the micro, as the slices
+        # charge. An attempt without a rate snapshot is never settled.
+        gpu_count = row["attempt_billed_gpu_count"]
+        try:
+            hourly_micros = attempt_hourly_micros(row["attempt_customer_rate_micros"], gpu_count)
+        except UnquotedJob as exc:
+            log.error("Meter %s not settled: %s", meter_id, exc)
+            return None
         cost = micros_to_cad(usage_charge_micros(hourly_micros, duration))
         updated = cur.execute(
             """UPDATE usage_meters SET completed_at=%s, duration_sec=%s,
@@ -540,19 +527,23 @@ class BillingEngine:
         gets a usage meter that records exactly what resources were
         consumed, where they ran, and at what tier.
 
-        Attempt-owned work stamps ``attempt_id`` and is idempotent under
-        re-call for the same attempt (partial unique on attempt_id).
-        Pure-legacy jobs meter by job/meter_id as before. Active repair callers
+        Every meter stamps its ``attempt_id`` and is idempotent under re-call
+        for the same attempt (partial unique on attempt_id). Active repair callers
         must supply their authority-checked transaction, explicit attempt/start
         and owner. Open meters have NULL completion and zero cost; closing them
-        uses terminal database evidence. The rate is always the job's own frozen
-        quote; a job without one is refused (``rate_quote.UnquotedJob``). A
-        supplied connection is never committed or rolled back here.
+        uses terminal database evidence. The rate is read here, in the meter's
+        own transaction, from the attempt's write-once snapshot
+        (``job_attempts.customer_rate_micros`` and ``billed_gpu_count``), never
+        from the job dict: a job with no attempt, or an attempt without a
+        snapshot, is refused (``rate_quote.UnquotedJob``). A supplied
+        connection is never committed or rolled back here.
         """
+        from control_plane.attempt_billing import attempt_rate_snapshot
+
         if active:
             if conn is None or not job.get("attempt_id") or not str(job.get("owner") or "").strip():
                 raise ValueError("active metering requires transaction, attempt and owner")
-        base_rate, pricing_mode = resolve_compute_rate_cad(job)
+        pricing_mode = resolve_job_pricing_mode(job)
         started = float(job.get("started_at", 0))
         if active and (not math.isfinite(started) or started <= 0):
             raise ValueError("active metering requires an authoritative start")
@@ -569,13 +560,62 @@ class BillingEngine:
             country = host.get("country", "")
 
         # Host location never changes the compute amount.
-        from rate_quote import usage_charge_micros
-
-        cost = micros_to_cad(usage_charge_micros(cad_to_micros(base_rate), duration))
+        from rate_quote import UnquotedJob, usage_charge_micros
 
         attempt_id = resolve_meter_attempt_id(job)
+        if attempt_id is None:
+            raise UnquotedJob(f"job {job.get('job_id')} has no attempt that holds its rates")
 
-        meter = UsageMeter(
+        with nullcontext(conn) if conn is not None else self._conn() as meter_conn:
+            hourly_micros, gpu_count = attempt_rate_snapshot(meter_conn, attempt_id)
+            cost = micros_to_cad(usage_charge_micros(hourly_micros, duration))
+            meter = self._new_meter(
+                job,
+                host,
+                attempt_id=attempt_id,
+                started=started,
+                completed=completed,
+                duration=duration,
+                gpu_count=gpu_count,
+                country=country,
+                province=province,
+                trust_tier=trust_tier,
+                hourly_micros=hourly_micros,
+                pricing_mode=pricing_mode,
+                cost=cost,
+            )
+            settled = self._insert_meter(meter_conn, meter, attempt_id=attempt_id, active=active)
+            if settled is not None:
+                return settled
+
+        log.info(
+            "METERED job=%s attempt=%s cost=$%.4f CAD mode=%s tier=%s",
+            meter.job_id,
+            attempt_id[:8],
+            meter.total_cost_cad,
+            pricing_mode,
+            trust_tier,
+        )
+        return meter
+
+    @staticmethod
+    def _new_meter(
+        job: dict,
+        host: dict,
+        *,
+        attempt_id: str,
+        started: float,
+        completed: float,
+        duration: float,
+        gpu_count: int,
+        country: str,
+        province: str,
+        trust_tier: str,
+        hourly_micros: int,
+        pricing_mode: str,
+        cost: float,
+    ) -> UsageMeter:
+        return UsageMeter(
             job_id=job.get("job_id", ""),
             host_id=host.get("host_id", ""),
             owner=job.get("owner", ""),
@@ -583,94 +623,83 @@ class BillingEngine:
             started_at=started,
             completed_at=completed,
             duration_sec=round(duration, 2),
-            gpu_seconds=round(
-                duration * int((job.get("service_tier_quote") or {}).get("num_gpus") or 1), 2
-            ),
+            gpu_seconds=round(duration * gpu_count, 2),
             gpu_model=host.get("gpu_model", ""),
             vram_gb=float(job.get("vram_needed_gb", 0)),
             xcu_score=float(host.get("compute_score", 0)),
             country=country,
             province=province,
             trust_tier=trust_tier,
-            base_rate_per_hour=base_rate,
+            base_rate_per_hour=micros_to_cad(hourly_micros),
             pricing_mode=pricing_mode,
             total_cost_cad=cost,
             pricing_snapshot=dict(job.get("service_tier_quote") or {}),
         )
 
-        # One INSERT authority for legacy, terminal and active usage. ON
-        # CONFLICT waits for a competing insert without aborting the caller's
-        # transaction or discarding unrelated work/evidence.
-        with nullcontext(conn) if conn is not None else self._conn() as meter_conn:
-            from psycopg.rows import dict_row
-            from psycopg.types.json import Jsonb
+    @staticmethod
+    def _insert_meter(
+        meter_conn, meter: UsageMeter, *, attempt_id: str, active: bool
+    ) -> UsageMeter | None:
+        """Insert the meter, or return the one this attempt already has.
 
-            with meter_conn.cursor(row_factory=dict_row) as cur:
-                conflict = (
-                    "(attempt_id) WHERE attempt_id IS NOT NULL" if attempt_id else "(meter_id)"
-                )
-                inserted = cur.execute(
-                    f"""INSERT INTO usage_meters
-                       (meter_id, job_id, host_id, owner, started_at, completed_at,
-                        duration_sec, gpu_seconds, gpu_model, vram_gb,
-                        gpu_utilization_pct, xcu_score, country, province,
-                        trust_tier, base_rate_per_hour, pricing_mode,
-                        total_cost_micros, created_at, attempt_id, pricing_snapshot)
-                       VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                               %s, %s, %s, %s, %s, %s, %s)
-                       ON CONFLICT {conflict} DO NOTHING RETURNING *""",
-                    (
-                        meter.meter_id,
-                        meter.job_id,
-                        meter.host_id,
-                        meter.owner,
-                        meter.started_at,
-                        None if active else meter.completed_at,
-                        meter.duration_sec,
-                        meter.gpu_seconds,
-                        meter.gpu_model,
-                        meter.vram_gb,
-                        meter.gpu_utilization_pct,
-                        meter.xcu_score,
-                        meter.country,
-                        meter.province,
-                        meter.trust_tier,
-                        meter.base_rate_per_hour,
-                        meter.pricing_mode,
-                        cad_to_micros(meter.total_cost_cad),
-                        time.time(),
-                        attempt_id,
-                        Jsonb(meter.pricing_snapshot),
-                    ),
+        One INSERT authority for terminal and active usage. ON CONFLICT waits
+        for a competing insert without aborting the caller's transaction or
+        discarding unrelated work/evidence. Returns None when this meter is the
+        one inserted.
+        """
+        from psycopg.rows import dict_row
+        from psycopg.types.json import Jsonb
+
+        with meter_conn.cursor(row_factory=dict_row) as cur:
+            inserted = cur.execute(
+                """INSERT INTO usage_meters
+                   (meter_id, job_id, host_id, owner, started_at, completed_at,
+                    duration_sec, gpu_seconds, gpu_model, vram_gb,
+                    gpu_utilization_pct, xcu_score, country, province,
+                    trust_tier, base_rate_per_hour, pricing_mode,
+                    total_cost_micros, created_at, attempt_id, pricing_snapshot)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                           %s, %s, %s, %s, %s, %s, %s)
+                   ON CONFLICT (attempt_id) WHERE attempt_id IS NOT NULL
+                   DO NOTHING RETURNING *""",
+                (
+                    meter.meter_id,
+                    meter.job_id,
+                    meter.host_id,
+                    meter.owner,
+                    meter.started_at,
+                    None if active else meter.completed_at,
+                    meter.duration_sec,
+                    meter.gpu_seconds,
+                    meter.gpu_model,
+                    meter.vram_gb,
+                    meter.gpu_utilization_pct,
+                    meter.xcu_score,
+                    meter.country,
+                    meter.province,
+                    meter.trust_tier,
+                    meter.base_rate_per_hour,
+                    meter.pricing_mode,
+                    cad_to_micros(meter.total_cost_cad),
+                    time.time(),
+                    attempt_id,
+                    Jsonb(meter.pricing_snapshot),
+                ),
+            ).fetchone()
+            if inserted is None:
+                existing = cur.execute(
+                    "SELECT * FROM usage_meters WHERE attempt_id=%s FOR UPDATE", (attempt_id,)
                 ).fetchone()
-                if inserted is None:
-                    existing = cur.execute(
-                        (
-                            "SELECT * FROM usage_meters WHERE attempt_id=%s FOR UPDATE"
-                            if attempt_id
-                            else "SELECT * FROM usage_meters WHERE meter_id=%s FOR UPDATE"
-                        ),
-                        (attempt_id or meter.meter_id,),
-                    ).fetchone()
-                    prior = _usage_meter_from_row(existing)
-                    if prior.job_id != meter.job_id or prior.host_id != meter.host_id:
-                        raise ValueError("meter ownership does not match attempt caller")
-                    if not active and prior.completed_at <= 0 and attempt_id:
-                        settled = settle_attempt_meter(meter_conn, attempt_id, prior.meter_id)
-                        if settled is None:
-                            raise ValueError("open meter requires valid terminal attempt evidence")
-                        return settled
-                    return prior
-
-        log.info(
-            "METERED job=%s attempt=%s cost=$%.4f CAD mode=%s tier=%s",
-            meter.job_id,
-            (attempt_id or "")[:8] or "—",
-            meter.total_cost_cad,
-            pricing_mode,
-            trust_tier,
-        )
-        return meter
+                prior = _usage_meter_from_row(existing)
+                if prior.job_id != meter.job_id or prior.host_id != meter.host_id:
+                    raise ValueError("meter ownership does not match attempt caller")
+                if not active and prior.completed_at <= 0:
+                    settled = settle_attempt_meter(meter_conn, attempt_id, prior.meter_id)
+                    if settled is None:
+                        raise ValueError("open meter requires valid terminal attempt evidence")
+                    return settled
+                return prior
+        return None
 
     def generate_invoice(
         self,
@@ -1438,14 +1467,17 @@ class BillingEngine:
     def resume_slice_cad(self, job: dict) -> float:
         """One periodic billing slice of an admitted workload, for the start gate.
 
-        Priced at the rate of the workload's own frozen quote, the rate every
-        attempt of it is billed. A workload without one cannot be billed, so it
-        cannot be started either: ``rate_quote.UnquotedJob``.
+        Priced at the workload's own frozen quote, the most any attempt of it is
+        billed: an attempt's rate is never above the rate its customer was
+        shown. A workload without one cannot be billed, so it cannot be started
+        either: ``rate_quote.UnquotedJob``.
         """
+        from rate_quote import frozen_rate_micros
+
         raw_spec = job.get("spec")
         spec: dict = raw_spec if isinstance(raw_spec, dict) else {}
-        rate, _ = resolve_compute_rate_cad({**spec, "job_id": job.get("job_id")})
-        return round(max(0.0, rate) * PERIODIC_BILLING_INTERVAL_SEC / 3600, 6)
+        _, total = frozen_rate_micros({**spec, "job_id": job.get("job_id")})
+        return round(micros_to_cad(total) * PERIODIC_BILLING_INTERVAL_SEC / 3600, 6)
 
     def estimate_launch_hold_cad(
         self,
@@ -3415,50 +3447,42 @@ class BillingEngine:
         )
 
     @staticmethod
-    def _gpu_owed_micros(
-        pricing_snapshot: dict, rate_per_hour: float, billed_seconds: float
-    ) -> tuple[int, int]:
-        """``(owed_micros, hourly_micros)`` for ``billed_seconds`` of one attempt.
+    def _gpu_owed_micros(hourly_micros: int, billed_seconds: float) -> int:
+        """What ``billed_seconds`` of one attempt owe at its own ``hourly_micros``.
 
         Bill the attempt cumulatively: a slice is what the attempt owes from
         its start, rounded once to the micro, less what it has already paid.
         Rounding every slice separately drifted from the meter, which rounds the
         whole duration once, and provider settlement refuses any job whose
         charges differ from its meter by a single micro. It also means an
-        earlier unpaid shortfall is owed again by the next slice. A quoted run
-        and any other run round the same way (``usage_charge_micros``).
+        earlier unpaid shortfall is owed again by the next slice. The meter
+        rounds the same way (``usage_charge_micros``).
         """
-        from rate_quote import validate_quote, usage_charge_micros
+        from rate_quote import usage_charge_micros
 
-        hourly_micros = (
-            validate_quote(pricing_snapshot) if pricing_snapshot else cad_to_micros(rate_per_hour)
-        )
-        return int(usage_charge_micros(hourly_micros, billed_seconds)), int(hourly_micros)
+        return int(usage_charge_micros(hourly_micros, billed_seconds))
 
     def _gpu_attempt_owed(
         self,
         conn,
         job_row: dict,
-        rate_per_hour: float,
+        hourly_micros: int,
         attempt_started: float,
         period_end: float,
-    ) -> tuple[dict, int, int]:
-        """What one attempt owes from its start through ``period_end``.
+    ) -> int:
+        """What one attempt owes from its start through ``period_end``, in micros.
 
-        Returns ``(pricing_snapshot, owed_micros, hourly_micros)``. The one
-        authority for the amount, shared by periodic billing and the spending
-        limit, so a limit is judged in exactly the money the bill will charge.
-        Automatic Resume pauses and resource-abuse suspends are taken out
-        exactly as the meter takes them.
+        ``hourly_micros`` is the attempt's own rate (``pinned_period_rate``).
+        The one authority for the amount, shared by periodic billing and the
+        spending limit, so a limit is judged in exactly the money the bill will
+        charge. Automatic Resume pauses and resource-abuse suspends are taken
+        out exactly as the meter takes them.
         """
         from control_plane.attempt_billing import billable_attempt_seconds
 
-        _attempt, pricing_snapshot, pauses, suspends = self._gpu_attempt_terms(conn, job_row)
+        _attempt, _snapshot, pauses, suspends = self._gpu_attempt_terms(conn, job_row)
         billed_seconds = billable_attempt_seconds(pauses, attempt_started, period_end, suspends)
-        owed_micros, hourly_micros = self._gpu_owed_micros(
-            pricing_snapshot, rate_per_hour, billed_seconds
-        )
-        return pricing_snapshot, owed_micros, hourly_micros
+        return self._gpu_owed_micros(hourly_micros, billed_seconds)
 
     def _bill_gpu_period(
         self,
@@ -3489,13 +3513,14 @@ class BillingEngine:
 
         from control_plane.attempt_billing import pinned_period_rate
 
-        rate_per_hour, pricing_mode, attempt_started, end_cap = pinned_period_rate(
+        hourly_micros, pricing_mode, attempt_started, end_cap = pinned_period_rate(
             conn,
             job_id,
             customer_id,
             host_id,
             terminal_attempt_id=job_row.get("_terminal_attempt_id"),
         )
+        rate_per_hour = micros_to_cad(hourly_micros)
         if not math.isfinite(period_start) or not math.isfinite(period_end):
             raise ValueError("billing period must be finite")
         period_end = min(period_end, end_cap)
@@ -3512,9 +3537,7 @@ class BillingEngine:
         def billable(start: float, end: float) -> float:
             return billable_attempt_seconds(pauses, start, end, suspends)
 
-        owed_micros, _hourly = self._gpu_owed_micros(
-            pricing_snapshot, rate_per_hour, billable(attempt_started, period_end)
-        )
+        owed_micros = self._gpu_owed_micros(hourly_micros, billable(attempt_started, period_end))
         paid_micros = int(
             conn.execute(
                 """SELECT COALESCE(SUM(amount_micros),0)::bigint AS paid FROM billing_cycles
@@ -4669,15 +4692,15 @@ class BillingEngine:
 
         job_id = str(job_row["job_id"])
         now = time.time() if now is None else float(now)
-        rate_per_hour, _mode, attempt_started, end_cap = pinned_period_rate(
+        hourly_micros, _mode, attempt_started, end_cap = pinned_period_rate(
             conn,
             job_id,
             str(job_row.get("owner") or ""),
             str(job_row.get("host_id") or ""),
             live_estimate=True,
         )
-        _snapshot, owed_current, hourly_micros = self._gpu_attempt_owed(
-            conn, job_row, rate_per_hour, attempt_started, min(now, end_cap)
+        owed_current = self._gpu_attempt_owed(
+            conn, job_row, hourly_micros, attempt_started, min(now, end_cap)
         )
         earlier = conn.execute(
             """SELECT COALESCE(SUM(amount_micros),0)::bigint AS paid FROM billing_cycles
@@ -4937,14 +4960,15 @@ class BillingEngine:
             conn.row_factory = dict_row
             running = conn.execute(
                 """SELECT j.job_id,j.spec,j.spec_hash,a.spec_hash AS attempt_hash,
-                          a.host_id,a.placement_explanation->'billing_snapshot' AS quote
+                          a.host_id,a.placement_explanation->'billing_snapshot' AS quote,
+                          a.customer_rate_micros,a.billed_gpu_count
                    FROM jobs j LEFT JOIN job_attempts a ON a.attempt_id=j.active_attempt_id
                    WHERE COALESCE(j.spec->>'owner_id',j.spec->>'owner')=%s
                      AND j.status='running' AND j.history_disposition IS NULL""",
                 (customer_id,),
             ).fetchall()
 
-        from control_plane.attempt_billing import bound_billing_inputs
+        from control_plane.attempt_billing import attempt_hourly_micros, bound_billing_inputs
 
         burn_per_hour = 0.0
         instance_burns = []
@@ -4958,7 +4982,9 @@ class BillingEngine:
                     job["quote"],
                     job["host_id"],
                 )
-                rate, _ = resolve_compute_rate_cad(admitted)
+                rate = micros_to_cad(
+                    attempt_hourly_micros(job["customer_rate_micros"], job["billed_gpu_count"])
+                )
             except (TypeError, ValueError, KeyError):
                 unpriced += 1
                 continue

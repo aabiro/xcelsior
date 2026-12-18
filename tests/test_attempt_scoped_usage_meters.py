@@ -18,7 +18,7 @@ import uuid
 from pathlib import Path
 
 import pytest
-from tests._db_helpers import insert_host_row, quote_test_launch
+from tests._db_helpers import insert_host_row, quote_test_launch, rate_test_attempt
 
 
 @functools.cache
@@ -107,7 +107,7 @@ def _mk_legacy_job(cleanup, *, host_id: str, owner: str) -> str:
     return job_id
 
 
-def _mk_attempt_owned_job(cleanup, *, host_id: str, owner: str) -> tuple[str, str]:
+def _mk_attempt_owned_job(cleanup, *, host_id: str, owner: str, quote: dict) -> tuple[str, str]:
     job_id = f"j-mtr-att-{uuid.uuid4().hex[:8]}"
     attempt_id = str(uuid.uuid4())
     now = time.time()
@@ -118,6 +118,7 @@ def _mk_attempt_owned_job(cleanup, *, host_id: str, owner: str) -> tuple[str, st
         "completed_at": now,
         "status": "completed",
         "vram_needed_gb": 16,
+        "service_tier_quote": quote,
     }
     with _pool.connection() as conn:
         fence = conn.execute("SELECT nextval('placement_fencing_token_seq')").fetchone()[0]
@@ -135,6 +136,7 @@ def _mk_attempt_owned_job(cleanup, *, host_id: str, owner: str) -> tuple[str, st
                VALUES (%s, %s, 1, 'succeeded', %s, %s, 1)""",
             (attempt_id, job_id, host_id, fence),
         )
+        rate_test_attempt(conn, attempt_id)
         # Leave active_attempt_id NULL (post-settle) — resolver must use history.
         conn.commit()
     cleanup["jobs"].append(job_id)
@@ -173,8 +175,10 @@ def test_resolve_meter_attempt_id_policy():
     assert resolve_meter_attempt_id({"active_attempt_id": "a2"}) == "a2"
 
 
-def test_legacy_meter_job_inserts_without_attempt(cleanup):
+def test_a_meter_with_no_attempt_is_refused_and_records_nothing(cleanup):
+    """Every meter bills its attempt's own rates; a job with no attempt has none."""
     from billing import BillingEngine
+    from rate_quote import UnquotedJob
 
     host_id = f"h-mtr-l-{uuid.uuid4().hex[:6]}"
     _mk_host(cleanup, host_id)
@@ -195,15 +199,9 @@ def test_legacy_meter_job_inserts_without_attempt(cleanup):
         "country": "CA",
     }
 
-    eng = BillingEngine()
-    meter = eng.meter_job(job, host)
-    cleanup["meters"].append(meter.meter_id)
-
-    assert meter.attempt_id is None
-    rows = _meters_for_job(job_id)
-    assert len(rows) == 1
-    assert rows[0]["attempt_id"] is None
-    assert float(rows[0]["total_cost_cad"]) > 0
+    with pytest.raises(UnquotedJob):
+        BillingEngine().meter_job(job, host)
+    assert _meters_for_job(job_id) == []
 
 
 def test_attempt_owned_meter_stamps_attempt_id(cleanup):
@@ -212,7 +210,8 @@ def test_attempt_owned_meter_stamps_attempt_id(cleanup):
     host_id = f"h-mtr-a-{uuid.uuid4().hex[:6]}"
     _mk_host(cleanup, host_id)
     owner = f"own-a-{uuid.uuid4().hex[:6]}@test"
-    job_id, attempt_id = _mk_attempt_owned_job(cleanup, host_id=host_id, owner=owner)
+    quote = _quote()
+    job_id, attempt_id = _mk_attempt_owned_job(cleanup, host_id=host_id, owner=owner, quote=quote)
     now = time.time()
     job = {
         "job_id": job_id,
@@ -220,7 +219,7 @@ def test_attempt_owned_meter_stamps_attempt_id(cleanup):
         "started_at": now - 1800,
         "completed_at": now,
         "vram_needed_gb": 16,
-        "service_tier_quote": _quote(),
+        "service_tier_quote": quote,
     }
     host = {
         "host_id": host_id,
@@ -245,7 +244,8 @@ def test_attempt_owned_meter_close_is_idempotent(cleanup):
     host_id = f"h-mtr-i-{uuid.uuid4().hex[:6]}"
     _mk_host(cleanup, host_id)
     owner = f"own-i-{uuid.uuid4().hex[:6]}@test"
-    job_id, attempt_id = _mk_attempt_owned_job(cleanup, host_id=host_id, owner=owner)
+    quote = _quote()
+    job_id, attempt_id = _mk_attempt_owned_job(cleanup, host_id=host_id, owner=owner, quote=quote)
     now = time.time()
     job = {
         "job_id": job_id,
@@ -254,7 +254,7 @@ def test_attempt_owned_meter_close_is_idempotent(cleanup):
         "completed_at": now,
         "vram_needed_gb": 8,
         "attempt_id": attempt_id,  # explicit authority
-        "service_tier_quote": _quote(),
+        "service_tier_quote": quote,
     }
     host = {
         "host_id": host_id,
@@ -286,6 +286,7 @@ def test_active_attempt_on_job_row_preferred(cleanup):
     job_id = f"j-mtr-act-{uuid.uuid4().hex[:8]}"
     attempt_id = str(uuid.uuid4())
     now = time.time()
+    quote = _quote()
     with _pool.connection() as conn:
         fence = conn.execute("SELECT nextval('placement_fencing_token_seq')").fetchone()[0]
         conn.execute(
@@ -297,7 +298,7 @@ def test_active_attempt_on_job_row_preferred(cleanup):
                 job_id,
                 now,
                 host_id,
-                json.dumps({"owner": owner, "started_at": now - 100}),
+                json.dumps({"owner": owner, "started_at": now - 100, "service_tier_quote": quote}),
             ),
         )
         conn.execute(
@@ -307,6 +308,7 @@ def test_active_attempt_on_job_row_preferred(cleanup):
                VALUES (%s, %s, 1, 'running', %s, %s, 1)""",
             (attempt_id, job_id, host_id, fence),
         )
+        rate_test_attempt(conn, attempt_id)
         conn.execute(
             "UPDATE jobs SET active_attempt_id=%s WHERE job_id=%s",
             (attempt_id, job_id),
@@ -323,7 +325,7 @@ def test_active_attempt_on_job_row_preferred(cleanup):
             "owner": owner,
             "started_at": now - 100,
             "completed_at": now,
-            "service_tier_quote": _quote(),
+            "service_tier_quote": quote,
         },
         {"host_id": host_id, "gpu_model": "A100"},
     )

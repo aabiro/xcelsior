@@ -98,7 +98,21 @@ since spent on other content. The companion anticipated this and instructs
 the implementer to inspect the real head and renumber (§14, §22.10). This
 table is that renumbering, recorded once so no future work guesses.
 
-**Repository head: `212_a_daily_price_book_that_nothing_reads_yet.py`.**
+**Repository head: `213_a_rental_keeps_the_rates_it_started_at.py`.**
+
+213 gives each rental its rates as typed columns on `job_attempts`, written
+once when it is placed: `billed_gpu_count`, `max_rate_micros` (the rate the
+customer was shown), `customer_rate_micros` (what they pay), `list_rate_micros`,
+`host_rate_micros` with the `take_rate_bp` it was worked out from, the
+platform-paid `payout_topup_micros`, and `price_book_version`. `ck_job_attempts_rate_snapshot` keeps them consistent
+(the customer rate is never above the rate shown nor the list rate), the price
+book version references `price_books`, and the trigger
+`job_attempt_rates_written_once` refuses any change to a column that has a
+value. Billing, metering and settlement read only these columns. Attempts
+placed earlier get their customer columns from their own frozen quote, and
+their host columns stay empty. The columns are added through `lock_safe`, the
+constraints added `NOT VALID` and validated in a separate unit. Downgrade drops
+the trigger, the constraints and the columns. The runtime floor moves to 213.
 
 212 adds the daily price book: `pricing_configs` (the engine's settings as
 integer columns, version 1 the rules' starting values), `gpu_types` (seeded

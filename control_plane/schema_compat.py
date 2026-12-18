@@ -160,7 +160,10 @@ from psycopg import Connection
 # 209 protects launch approval and consumption, including previously approved plans.
 # 212 adds the price book tables the background worker's daily publish reads
 # and writes; a database at 211 fails that task with UndefinedTable.
-REQUIRED_MIN_REVISION = "212"
+# 213 adds the rental's write-once rate columns on `job_attempts`, which every
+# placement writes and every meter, slice and settlement reads. A database at
+# 212 raises UndefinedColumn on the first placement.
+REQUIRED_MIN_REVISION = "213"
 REQUIRED_MAX_REVISION: str | None = None
 
 

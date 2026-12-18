@@ -18,7 +18,7 @@ import pytest
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from billing import get_billing_engine, resolve_compute_rate_cad
+from billing import get_billing_engine
 from db import _get_pg_pool
 from rate_quote import (
     FundingRequired,
@@ -31,6 +31,7 @@ from control_plane.attempts import report_attempt_status
 from control_plane.db import run_transaction
 from control_plane.scheduler.reservation import CapacityConflict, HostNotEligible
 from tests._paid_fleet import claim, paid_fleet, reserve, start, submit  # noqa: F401  (fixture)
+from tests._db_helpers import placed_test_attempt
 
 
 def test_a_quote_is_the_rate_times_the_gpu_count_and_refuses_a_changed_price(paid_fleet):
@@ -253,10 +254,10 @@ def test_snapshot_and_wallet_cycle_keep_exact_price_after_catalog_retirement(pai
             (reservation.attempt_id,),
         )
         conn.row_factory = dict_row
-        snapshot = conn.execute(
-            "SELECT placement_explanation->'billing_snapshot' AS s FROM job_attempts WHERE attempt_id=%s",
+        rate = conn.execute(
+            "SELECT customer_rate_micros, billed_gpu_count FROM job_attempts WHERE attempt_id=%s",
             (reservation.attempt_id,),
-        ).fetchone()["s"]
+        ).fetchone()
         started = float(
             conn.execute(
                 "SELECT EXTRACT(EPOCH FROM started_at) FROM job_attempts WHERE attempt_id=%s",
@@ -271,7 +272,7 @@ def test_snapshot_and_wallet_cycle_keep_exact_price_after_catalog_retirement(pai
             "UPDATE hosts SET payload=jsonb_set(payload,'{cost_per_hour}','999') WHERE host_id=%s",
             (paid_fleet["host"],),
         )
-    assert resolve_compute_rate_cad(snapshot)[0] == 0.49
+    assert (rate["customer_rate_micros"], rate["billed_gpu_count"]) == (490000, 1)
     engine = get_billing_engine()
     before = engine.get_wallet(paid_fleet["owner"])["balance_cad"]
     result = engine.bill_running_period(job["job_id"], period_end=started + 61)
@@ -339,15 +340,17 @@ def test_a_multi_gpu_invoice_line_keeps_the_stripe_price_it_was_charged(paid_fle
     now = time.time()
     jid = f"invoice-rate-{uuid.uuid4().hex[:8]}"
     paid_fleet["jobs"].append(jid)
+    job = {
+        "job_id": jid,
+        "owner": paid_fleet["owner"],
+        "started_at": now - 3600,
+        "completed_at": now,
+        "service_tier_quote": quote,
+        "num_gpus": 2,
+    }
+    placed_test_attempt(job, paid_fleet["host"])
     meter = engine.meter_job(
-        {
-            "job_id": jid,
-            "owner": paid_fleet["owner"],
-            "started_at": now - 3600,
-            "completed_at": now,
-            "service_tier_quote": quote,
-            "num_gpus": 2,
-        },
+        job,
         {"host_id": paid_fleet["host"], "gpu_model": paid_fleet["model"], "cost_per_hour": 999},
     )
     assert meter.gpu_seconds == 7200

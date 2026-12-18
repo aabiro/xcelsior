@@ -314,6 +314,78 @@ def hold_test_launch(owner: str, job_id: str, quote: dict) -> None:
         )
 
 
+def rate_test_attempt(conn, attempt_id: str) -> None:
+    """Write a test attempt's rates as placement writes them.
+
+    Billing reads only an attempt's write-once rate columns (migration 213),
+    which ``reserve_and_bind`` fills from ``snapshot_rates`` when it places
+    the job. A test that inserts its attempt row directly calls this once
+    with the attempt's job already holding its frozen quote, so the attempt
+    is billed exactly as a placed one would be.
+    """
+    from control_plane.attempt_billing import RATE_SNAPSHOT_COLUMNS, snapshot_rates
+
+    found = conn.execute(
+        "SELECT j.spec, j.payload FROM job_attempts a JOIN jobs j ON j.job_id = a.job_id "
+        "WHERE a.attempt_id = %s",
+        (attempt_id,),
+    ).fetchone()
+    if found is None:
+        raise LookupError(f"no attempt {attempt_id}")
+    spec, payload = (found["spec"], found["payload"]) if isinstance(found, dict) else found
+    spec = spec or payload or {}
+    rates = snapshot_rates({}, spec)
+    conn.execute(
+        "UPDATE job_attempts SET billed_gpu_count = %s, max_rate_micros = %s, "
+        "customer_rate_micros = %s, list_rate_micros = %s, host_rate_micros = %s, "
+        "payout_topup_micros = %s, take_rate_bp = %s, price_book_version = %s "
+        "WHERE attempt_id = %s",
+        (*(rates[column] for column in RATE_SNAPSHOT_COLUMNS), attempt_id),
+    )
+
+
+def placed_test_attempt(job: dict, host_id: str, *, status: str = "succeeded") -> str:
+    """A job row and one placed attempt with its rates, for a test that meters it.
+
+    ``job`` is the dict a test hands ``meter_job``: its ``job_id``, ``owner``
+    and frozen quote (``service_tier_quote`` or ``serverless_billing_quote``,
+    and ``num_gpus``). Every meter belongs to an attempt and bills that
+    attempt's own rates, so the job is written with its quote, the attempt
+    with the rates placement writes (:func:`rate_test_attempt`). Returns the
+    attempt id.
+    """
+    import json
+    import time
+    import uuid
+
+    from db import _get_pg_pool
+
+    payload = {
+        key: job[key]
+        for key in ("owner", "service_tier_quote", "serverless_billing_quote", "num_gpus")
+        if job.get(key) is not None
+    }
+    attempt_id = str(uuid.uuid4())
+    with _get_pg_pool().connection() as conn:
+        conn.execute(
+            """INSERT INTO jobs (job_id, status, priority, submitted_at, payload, desired_state, phase)
+               VALUES (%s, 'completed', 0, %s, %s, 'running', 'succeeded')
+               ON CONFLICT (job_id) DO NOTHING""",
+            (job["job_id"], time.time(), json.dumps(payload)),
+        )
+        conn.execute(
+            """INSERT INTO job_attempts (attempt_id, job_id, attempt_number, status, host_id,
+                   fencing_token, job_generation)
+               VALUES (%s, %s,
+                       (SELECT COALESCE(MAX(attempt_number), 0) + 1 FROM job_attempts
+                         WHERE job_id = %s),
+                       %s, %s, nextval('placement_fencing_token_seq'), 1)""",
+            (attempt_id, job["job_id"], job["job_id"], status, host_id),
+        )
+        rate_test_attempt(conn, attempt_id)
+    return attempt_id
+
+
 _SHARED_QUOTES: dict[float, dict] = {}
 
 
