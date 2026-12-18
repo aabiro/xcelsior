@@ -65,6 +65,8 @@ class Seeder:
         customer: str | None = None,
         failure_code: str | None = None,
         attempt: tuple[str, str, dict] | None = None,
+        attempt_rates: dict[str, int] | None = None,
+        gpu_seconds: float = 60,
         paid: bool = True,
     ) -> str:
         self.count += 1
@@ -94,31 +96,60 @@ class Seeder:
                     phase,
                 ),
             )
-            if attempt is not None:
-                attempt_status, code, details = attempt
+            attempt_id = None
+            if attempt is not None or attempt_rates is not None:
+                attempt_status, code, details = attempt or ("succeeded", "", {})
+                attempt_id = str(uuid.uuid4())
+                rates = attempt_rates or {}
                 conn.execute(
                     """
                     INSERT INTO job_attempts (
                         attempt_id, job_id, attempt_number, status, host_id,
-                        fencing_token, failure_code, failure_details)
-                    VALUES (%s, %s, 1, %s, %s, %s, %s, %s::jsonb)
+                        fencing_token, failure_code, failure_details,
+                        billed_gpu_count, max_rate_micros, customer_rate_micros,
+                        list_rate_micros, host_rate_micros, payout_topup_micros,
+                        take_rate_bp)
+                    VALUES (%s, %s, 1, %s, %s, %s, %s, %s::jsonb,
+                            %s, %s, %s, %s, %s, %s, %s)
                     """,
                     (
-                        str(uuid.uuid4()),
+                        attempt_id,
                         job_id,
                         attempt_status,
                         self.host_id,
                         uuid.uuid4().int % 2**62,
                         code,
                         json.dumps(details),
+                        rates.get("billed_gpu_count"),
+                        rates.get("max_rate_micros"),
+                        rates.get("customer_rate_micros"),
+                        rates.get("list_rate_micros"),
+                        rates.get("host_rate_micros"),
+                        rates.get("payout_topup_micros"),
+                        rates.get("take_rate_bp"),
                     ),
                 )
             conn.commit()
-        self.charge(job_id, cents, customer_id, paid=paid)
+        self.charge(
+            job_id,
+            cents,
+            customer_id,
+            paid=paid,
+            attempt_id=attempt_id,
+            gpu_seconds=gpu_seconds,
+        )
         return job_id
 
     def charge(
-        self, job_id: str, cents: int, customer_id: str | None = None, *, paid: bool = True
+        self,
+        job_id: str,
+        cents: int,
+        customer_id: str | None = None,
+        *,
+        paid: bool = True,
+        attempt_id: str | None = None,
+        gpu_seconds: float = 60,
+        host_id: str | None = None,
     ) -> None:
         """One more charge on the job, with the closed meter that matches it.
 
@@ -156,18 +187,21 @@ class Seeder:
                 """
                 INSERT INTO usage_meters (
                     meter_id, job_id, host_id, owner, started_at, completed_at,
-                    duration_sec, gpu_seconds, total_cost_micros, created_at)
-                VALUES (%s, %s, %s, %s, %s, %s, 60, 60, %s, %s)
+                    duration_sec, gpu_seconds, total_cost_micros, created_at, attempt_id)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 """,
                 (
                     f"meter-pay-{self.tag}-{n}",
                     job_id,
-                    self.host_id,
+                    host_id or self.host_id,
                     customer_id,
-                    now - 60,
+                    now - gpu_seconds,
                     now,
+                    gpu_seconds,
+                    gpu_seconds,
                     micros,
                     now,
+                    attempt_id,
                 ),
             )
             conn.commit()
@@ -339,6 +373,231 @@ def test_a_finished_job_accrues_once_with_the_platform_fee(provider):
     assert balance["can_withdraw"] is True
 
 
+def test_frozen_attempt_terms_pay_the_host_above_the_customer_charge(provider, stripe_fake):
+    rates = {
+        "billed_gpu_count": 1,
+        "max_rate_micros": 1_000_000,
+        "customer_rate_micros": 1_000_000,
+        "list_rate_micros": 2_000_000,
+        "host_rate_micros": 1_600_000,
+        "payout_topup_micros": 0,
+        "take_rate_bp": 2000,
+    }
+    job = provider.job(100, attempt_rates=rates, gpu_seconds=3600)
+    assert _accrue(provider) == {"accrued": 1}
+    [row] = _rows(
+        "SELECT source_total_micros, total_micros, provider_share_micros, "
+        "platform_share_micros, platform_subsidy_micros, attempt_id "
+        "FROM payout_splits WHERE job_id = %s",
+        (job,),
+    )
+    assert row["source_total_micros"] == 1_000_000
+    assert row["total_micros"] == 1_600_000
+    assert row["provider_share_micros"] == 1_600_000
+    assert row["platform_share_micros"] == 0
+    assert row["platform_subsidy_micros"] == 600_000
+    assert row["attempt_id"] is not None
+    payouts.set_minimum(provider.provider_id, "1")
+    _no_hold(provider.provider_id)
+    withdrawal = payouts.request_withdrawal(
+        provider.provider_id, method="stripe", requested_by="provider"
+    )
+    assert withdrawal["earnings_micros"] == 1_600_000
+    assert stripe_fake.transfers[0]["amount"] == 160
+    statement = payouts.withdrawal_statement(withdrawal["id"], provider_id=provider.provider_id)
+    assert statement["totals"] == {
+        "charged_micros": 1_000_000,
+        "platform_subsidy_micros": 600_000,
+        "platform_fee_micros": 0,
+        "earnings_micros": 1_600_000,
+        "deductions_micros": 0,
+        "paid_micros": 1_600_000,
+    }
+
+
+def test_frozen_price_book_topup_is_added_to_the_host_earning(provider):
+    rates = {
+        "billed_gpu_count": 1,
+        "max_rate_micros": 1_000_000,
+        "customer_rate_micros": 1_000_000,
+        "list_rate_micros": 2_000_000,
+        "host_rate_micros": 1_600_000,
+        "payout_topup_micros": 200_000,
+        "take_rate_bp": 2000,
+    }
+    job = provider.job(100, attempt_rates=rates, gpu_seconds=3600)
+    assert _accrue(provider) == {"accrued": 1}
+    [row] = _rows(
+        "SELECT provider_share_micros, platform_subsidy_micros "
+        "FROM payout_splits WHERE job_id = %s",
+        (job,),
+    )
+    assert row == {"provider_share_micros": 1_800_000, "platform_subsidy_micros": 800_000}
+
+
+def test_frozen_attempt_terms_accrue_incrementally_without_repaying_old_usage(provider):
+    rates = {
+        "billed_gpu_count": 1,
+        "max_rate_micros": 1_000_000,
+        "customer_rate_micros": 1_000_000,
+        "list_rate_micros": 2_000_000,
+        "host_rate_micros": 1_600_000,
+        "payout_topup_micros": 0,
+        "take_rate_bp": 2000,
+    }
+    job = provider.job(100, attempt_rates=rates, gpu_seconds=3600)
+    assert _accrue(provider) == {"accrued": 1}
+    customer_id = f"customer-pay-{provider.tag}"
+    now = time.time()
+    with _pool().connection() as conn:
+        fund(conn, customer_id, 1_000_000, kind="paid", now=now - 2)
+        double_entry.post_charge(
+            conn,
+            customer_id,
+            1_000_000,
+            description="incremental payout test charge",
+            job_id=job,
+            now=now - 1,
+        )
+        conn.execute(
+            """
+            UPDATE usage_meters
+               SET started_at = %s, completed_at = %s, duration_sec = 7200,
+                   gpu_seconds = 7200, total_cost_micros = 2000000
+             WHERE job_id = %s
+            """,
+            (now - 7200, now, job),
+        )
+        conn.commit()
+    assert _accrue(provider) == {"accrued": 1}
+    rows = _rows(
+        "SELECT source_total_micros, provider_share_micros, platform_subsidy_micros "
+        "FROM payout_splits WHERE job_id = %s ORDER BY id",
+        (job,),
+    )
+    assert rows == [
+        {
+            "source_total_micros": 1_000_000,
+            "provider_share_micros": 1_600_000,
+            "platform_subsidy_micros": 600_000,
+        },
+        {
+            "source_total_micros": 1_000_000,
+            "provider_share_micros": 1_600_000,
+            "platform_subsidy_micros": 600_000,
+        },
+    ]
+    assert _accrue(provider) == {}
+
+
+def test_relaunch_attempts_accrue_to_their_own_providers(provider):
+    suffix = uuid.uuid4().hex[:10]
+    other_provider_id = f"provider-pay-other-{suffix}"
+    other_host_id = f"host-pay-other-{suffix}"
+    other_customer_id = f"customer-pay-{provider.tag}"
+    now = time.time()
+    with _pool().connection() as conn:
+        conn.execute(
+            """
+            INSERT INTO provider_accounts (
+                provider_id, provider_type, stripe_account_id, status, email,
+                legal_name, country, province, created_at, default_currency)
+            VALUES (%s, 'individual', %s, 'active', %s, 'Other Provider',
+                    'CA', 'ON', %s, 'cad')
+            """,
+            (
+                other_provider_id,
+                f"acct_{suffix}",
+                f"{other_provider_id}@example.test",
+                now,
+            ),
+        )
+        insert_host_row(
+            conn,
+            other_host_id,
+            status="active",
+            registered_at=now,
+            payload=json.dumps({"provider_id": other_provider_id}),
+            provider_id=other_provider_id,
+            owner_id=other_provider_id,
+            country="CA",
+            province="ON",
+            admission_state="admitted",
+            administrative_state="admitted",
+            availability_state="ready",
+        )
+        conn.commit()
+    job = None
+    try:
+        first_rates = {
+            "billed_gpu_count": 1,
+            "max_rate_micros": 1_000_000,
+            "customer_rate_micros": 1_000_000,
+            "list_rate_micros": 2_000_000,
+            "host_rate_micros": 1_600_000,
+            "payout_topup_micros": 0,
+            "take_rate_bp": 2000,
+        }
+        job = provider.job(100, attempt_rates=first_rates, gpu_seconds=3600)
+        with _pool().connection() as conn:
+            second_attempt = str(uuid.uuid4())
+            conn.execute(
+                """
+                INSERT INTO job_attempts (
+                    attempt_id, job_id, attempt_number, status, host_id,
+                    fencing_token, failure_code, failure_details,
+                    billed_gpu_count, max_rate_micros, customer_rate_micros,
+                    list_rate_micros, host_rate_micros, payout_topup_micros,
+                    take_rate_bp)
+                VALUES (%s, %s, 2, 'succeeded', %s, %s, '', '{}'::jsonb,
+                        1, 1_000_000, 1_000_000, 1_750_000, 1_400_000, 0, 2000)
+                """,
+                (
+                    second_attempt,
+                    job,
+                    other_host_id,
+                    uuid.uuid4().int % 2**62,
+                ),
+            )
+            conn.commit()
+        provider.charge(
+            job,
+            100,
+            other_customer_id,
+            attempt_id=second_attempt,
+            gpu_seconds=3600,
+            host_id=other_host_id,
+        )
+        assert _accrue(provider) == {"accrued": 1}
+        rows = _rows(
+            "SELECT provider_id, attempt_id, source_total_micros, "
+            "provider_share_micros, platform_subsidy_micros "
+            "FROM payout_splits WHERE job_id = %s ORDER BY provider_id",
+            (job,),
+        )
+        assert [
+            (row["provider_id"], row["source_total_micros"], row["provider_share_micros"])
+            for row in rows
+        ] == [
+            (provider.provider_id, 1_000_000, 1_600_000),
+            (other_provider_id, 1_000_000, 1_400_000),
+        ]
+        assert all(row["attempt_id"] is not None for row in rows)
+        assert [row["platform_subsidy_micros"] for row in rows] == [600_000, 400_000]
+    finally:
+        if job is not None:
+            with _pool().connection() as conn:
+                conn.execute("DELETE FROM payout_splits WHERE job_id = %s", (job,))
+                conn.execute("DELETE FROM usage_meters WHERE job_id = %s", (job,))
+                conn.execute("DELETE FROM job_attempts WHERE job_id = %s", (job,))
+                conn.execute("DELETE FROM jobs WHERE job_id = %s", (job,))
+                conn.execute("DELETE FROM hosts WHERE host_id = %s", (other_host_id,))
+                conn.execute(
+                    "DELETE FROM provider_accounts WHERE provider_id = %s", (other_provider_id,)
+                )
+                conn.commit()
+
+
 def test_a_stopped_instance_pays_for_the_time_it_ran_and_again_after_a_restart(provider):
     job = provider.job(2_000, status="stopped", phase="stopped")
     assert _accrue(provider) == {"accrued": 1}
@@ -348,6 +607,23 @@ def test_a_stopped_instance_pays_for_the_time_it_ran_and_again_after_a_restart(p
     assert [r["settlement_key"] for r in rows] == [f"provider-job:{job}", f"provider-job:{job}:2"]
     assert [r["source_total_micros"] for r in rows] == [20_000_000, 10_000_000]
     assert _accrue(provider) == {}
+
+
+def test_historical_incremental_earnings_use_the_new_cut_only_on_new_charges(provider, monkeypatch):
+    job = provider.job(1_000)
+    assert _accrue(provider) == {"accrued": 1}
+    monkeypatch.setenv("XCELSIOR_PLATFORM_CUT", "0.25")
+    provider.charge(job, 1_000)
+    assert _accrue(provider) == {"accrued": 1}
+    rows = _rows(
+        "SELECT source_total_micros, provider_share_micros "
+        "FROM payout_splits WHERE job_id = %s ORDER BY id",
+        (job,),
+    )
+    assert rows == [
+        {"source_total_micros": 10_000_000, "provider_share_micros": 8_500_000},
+        {"source_total_micros": 10_000_000, "provider_share_micros": 7_500_000},
+    ]
 
 
 def test_a_job_still_running_or_with_an_open_meter_does_not_accrue(provider):
@@ -725,6 +1001,7 @@ def test_a_deduction_comes_off_the_next_stripe_withdrawal_and_blocks_wise(provid
     statement = payouts.withdrawal_statement(withdrawal["id"], provider_id=provider.provider_id)
     assert statement["totals"] == {
         "charged_micros": 100_000_000,
+        "platform_subsidy_micros": 0,
         "platform_fee_micros": 15_000_000,
         "earnings_micros": 85_000_000,
         "deductions_micros": -20_000_000,
@@ -901,6 +1178,7 @@ def test_held_earnings_are_listed_for_an_admin(provider):
             "customer_id": f"customer-pay-{provider.tag}",
             "earnings_micros": 8_500_000,
             "charged_micros": 10_000_000,
+            "platform_subsidy_micros": 0,
             "fault": "unknown",
             "created_at": held[0]["created_at"],
         }

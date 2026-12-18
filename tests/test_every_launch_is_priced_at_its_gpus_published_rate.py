@@ -548,6 +548,43 @@ def test_an_interactive_launch_is_held_and_priced_on_the_gpu_type_it_was_quoted(
     assert (quote["vram_gb"], quote["unit_amount_micros"], held) == (48, 890000, 890000)
 
 
+def test_interactive_placement_binds_only_the_priced_variant_under_device_locks(paid_fleet):
+    from scheduler import submit_job
+
+    model = paid_fleet["model"]
+    price_test_gpu(model, vram_gb=48, rate_cad=0.89)
+    selected = quote_rate(model, min_vram_gb=40)
+    job = submit_job(
+        "priced-variant",
+        0,
+        gpu_model=model,
+        gpu_type_id=selected["gpu_type_id"],
+        interactive=True,
+        owner=paid_fleet["owner"],
+    )
+    paid_fleet["jobs"].append(job["job_id"])
+    claimed = claim(paid_fleet)
+    with pytest.raises(CapacityConflict):
+        reserve(paid_fleet, claimed)
+
+    # One device is the quoted 48 GB variant; its 24 GB neighbour sorts first.
+    with _get_pg_pool().connection() as conn:
+        conn.execute(
+            """UPDATE host_gpu_devices SET total_vram_mb=49152, allocatable_vram_mb=49152
+                 WHERE host_id=%s AND device_index=1""",
+            (paid_fleet["host"],),
+        )
+    placed = reserve(paid_fleet, claimed)
+    with _get_pg_pool().connection() as conn:
+        sizes = conn.execute(
+            """SELECT d.total_vram_mb FROM gpu_device_allocations a
+                 JOIN host_gpu_devices d USING (gpu_device_id)
+                WHERE a.attempt_id=%s AND a.released_at IS NULL""",
+            (placed.attempt_id,),
+        ).fetchall()
+    assert sizes == [(49152,)]
+
+
 def test_a_mutable_payload_cannot_reprice_or_buy_the_whole_machine(paid_fleet):
     job = submit(paid_fleet)
     with _get_pg_pool().connection() as conn:

@@ -266,6 +266,10 @@ BILLING_TABLES = frozenset(
         "price_books",
         "price_rows",
         "live_price_book",
+        # Kept classified while the old release serves during the staged 213
+        # deploy; migration 214 drops both legacy Stripe catalog tables.
+        "gpu_pricing",
+        "stripe_compute_prices",
         # Wise payout rail (159): where a provider is paid, one row per
         # transfer, and the webhook delivery log. Same writer as payout_splits.
         "provider_wise_recipients",

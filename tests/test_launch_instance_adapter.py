@@ -156,7 +156,13 @@ def test_launch_plan_preview_stores_the_canonical_spec():
     jobin = JobIn(**payload)
     # Preview binds the rate the GPU type was quoted into the spec.
     bound = quote_rate("RTX 4090", "on_demand", min_vram_gb=12)
-    expected = canonicalize({**jobin.model_dump(), "max_rate_micros": bound["unit_amount_micros"]})
+    expected = canonicalize(
+        {
+            **jobin.model_dump(),
+            "max_rate_micros": bound["unit_amount_micros"],
+            "gpu_type_id": bound["gpu_type_id"],
+        }
+    )
 
     principal = Principal(principal_id="u-equiv", tenant_id="t-equiv")
     result = preview(jobin.model_dump(), principal=principal)

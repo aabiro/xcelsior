@@ -401,6 +401,20 @@ def snapshot_rates(conn, billing_snapshot: dict | None, payload: dict) -> dict[s
                     )
         return rates
     validate_quote(quote)
+    if quote.get("policy_version") == "rate-quote-v1":
+        unit = int(quote["unit_amount_micros"])
+        count = int(quote["num_gpus"])
+        return {
+            "billed_gpu_count": count,
+            "max_rate_micros": unit,
+            "customer_rate_micros": unit,
+            "list_rate_micros": unit,
+            "host_rate_micros": None,
+            "payout_topup_micros": None,
+            "take_rate_bp": None,
+            "price_book_version": None,
+        }
+    take = platform_cut_bps()
     today = conn.execute(
         """SELECT r.list_rate_micros, r.payout_topup_micros, l.book_version
              FROM live_price_book l

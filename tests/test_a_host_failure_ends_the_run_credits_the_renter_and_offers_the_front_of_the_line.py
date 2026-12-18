@@ -386,6 +386,49 @@ def test_a_confirmed_relaunch_starts_within_the_hour_and_the_offer_expires_after
             _cleanup_relaunch(prompt["job_id"])
 
 
+def test_relaunch_and_failure_credit_use_the_failed_attempt_rate(owner, active_scheduler):
+    from host_failures import STARTED, remedy_attempt
+    from tests._db_helpers import price_test_gpu
+
+    with running_instance(
+        owner=owner,
+        rate_cad=0.49,
+        placement_rate_cad=0.44,
+        age_sec=5400,
+        image=IMAGE,
+        restart_elsewhere_on_host_failure=True,
+    ) as native:
+        job_id = native["job_id"]
+        try:
+            with _get_pg_pool().connection() as conn:
+                model = conn.execute(
+                    "SELECT spec->>'gpu_model' FROM jobs WHERE job_id=%s", (job_id,)
+                ).fetchone()[0]
+                actual_rate = conn.execute(
+                    "SELECT customer_rate_micros FROM job_attempts WHERE attempt_id=%s",
+                    (native["authority"]["attempt_id"],),
+                ).fetchone()[0]
+            assert actual_rate == 440_000
+            # Today's rate rises after placement. Neither the credit nor the
+            # relaunch may exceed the rate this attempt actually captured.
+            price_test_gpu(model, rate_cad=0.59)
+            _fail_host(job_id, renewed_ago=600)
+            record = remedy_attempt(native["authority"]["attempt_id"])
+            assert record is not None
+            assert record["credit_micros"] == pytest.approx(440_000, abs=2_000)
+            stored = _job(job_id)["payload"]["host_failure"]
+            assert stored["relaunch"]["state"] == STARTED
+            with _get_pg_pool().connection() as conn:
+                relaunched_quote = conn.execute(
+                    "SELECT spec->'service_tier_quote'->>'unit_amount_micros' "
+                    "FROM jobs WHERE job_id=%s",
+                    (stored["relaunch"]["job_id"],),
+                ).fetchone()[0]
+            assert int(relaunched_quote) == 440_000
+        finally:
+            _cleanup_relaunch(job_id)
+
+
 @pytest.mark.parametrize(
     "ran_sec, expected",
     [

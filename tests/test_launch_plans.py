@@ -131,6 +131,7 @@ def test_preview_persists_canonical_spec_and_hash(cleanup_plans):
             "interactive": False,
             "vram_needed_gb": 40,
             "max_rate_micros": bound["unit_amount_micros"],
+            "gpu_type_id": bound["gpu_type_id"],
         }
     )
     with _pool.connection() as conn:
