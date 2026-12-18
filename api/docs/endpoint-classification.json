@@ -1491,6 +1491,10 @@
     "class": "internal",
     "notes": "worker-agent v2 callbacks: a stopped disk's registry grant, its pushed digest, or the push that failed; not a user surface"
   },
+  "POST /agent/v2/disks/progress": {
+    "class": "internal",
+    "notes": "worker-agent v2 callbacks: a stopped disk's registry grant, its pushed digest, or the push that failed; not a user surface"
+  },
   "POST /agent/v2/disks/grant": {
     "class": "internal",
     "notes": "worker-agent v2 callbacks: a stopped disk's registry grant, its pushed digest, or the push that failed; not a user surface"
