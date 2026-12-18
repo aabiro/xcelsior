@@ -4102,6 +4102,17 @@ class BillingEngine:
                         if vperiod_end - vperiod_start < 60:
                             continue
 
+                        # Split at the end of the wallet's zero-balance
+                        # intervals, as the disk meter does: a slice reaching
+                        # into an interval is waived, and the time after a
+                        # top-up is charged by later ticks, even when the
+                        # top-up landed before this tick.
+                        from zero_balance_hold import period_boundary, zero_periods
+
+                        vperiods = zero_periods(conn, vol_owner, vperiod_start, vperiod_end)
+                        vperiod_end = period_boundary(vperiods, vperiod_start, vperiod_end)
+                        vwaived = bool(vperiods) or vol_owner in zero_owners
+
                         vduration_sec = vperiod_end - vperiod_start
 
                         from volumes import VOLUME_PRICE_PER_GB_MONTH_CAD
@@ -4122,7 +4133,7 @@ class BillingEngine:
                         if vamount_micros <= 0:
                             continue
 
-                        if vol_owner in zero_owners:
+                        if vwaived:
                             vcharge = {"charged": False, "reason": "at_zero"}
                             vstatus, vamount_micros = "waived", 0
                         else:

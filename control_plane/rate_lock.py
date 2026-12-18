@@ -214,6 +214,38 @@ def accept_start(
     return quote
 
 
+def effective_quote(conn, job_id: str, quote: dict[str, Any]) -> dict[str, Any]:
+    """The quote a restart of ``job_id`` is funded and reserved at.
+
+    The launch spec's ``service_tier_quote`` is immutable, but a restart
+    after the lock starts at the rate the customer accepted for it
+    (``restart_quotes``, the rate :func:`run_rates` writes the new run
+    with). Funding, claim eligibility and reservation must ask for that
+    rate, not the original: an instance relaunched cheaper than it launched
+    would otherwise sit at ``funding_required`` demanding a hold at the old
+    price. Without an accepted restart rate the quote stands as written.
+    """
+    run = last_run(conn, job_id)
+    if run is None:
+        return quote
+    accepted = conn.execute(
+        """SELECT rate_micros, max_rate_micros, book_version FROM restart_quotes
+            WHERE job_id = %s AND after_attempt_number = %s""",
+        (job_id, run["attempt_number"]),
+    ).fetchone()
+    if accepted is None:
+        return quote
+    rate = int(_value(accepted, "rate_micros", 0))
+    adjusted = dict(quote)
+    adjusted["unit_amount_micros"] = rate
+    adjusted["total_rate_micros"] = rate * int(quote["num_gpus"])
+    adjusted["max_rate_micros"] = int(_value(accepted, "max_rate_micros", 1))
+    book = _value(accepted, "book_version", 2)
+    if book is not None:
+        adjusted["price_book_version"] = int(book)
+    return adjusted
+
+
 def run_rates(
     conn, job_id: str, billing_snapshot: dict | None, payload: dict[str, Any]
 ) -> dict[str, int | None]:

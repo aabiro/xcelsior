@@ -4937,6 +4937,9 @@ def _handle_start_attempt(cmd: dict) -> None:
             )
             return
         job["image"], job["_disk_pull_config"] = prepared
+        # A restored disk is the tenant's private data, not a shared image:
+        # it stays out of the image cache and is removed with its container.
+        auth["disk_image"] = job["image"]
     try:
         run_job(job)
     except Exception as e:
@@ -5018,11 +5021,15 @@ _disk_stores_running: set[str] = set()
 #: Tries before the agent tells the control plane it could not store the disk.
 DISK_STORE_TRIES = 6
 DISK_STORE_RETRY_S = 60
+#: How often a queued or running store tells the control plane it is alive,
+#: so its six-hour wait (disk_store.STORE_WAIT_S) renews instead of expiring
+#: behind an earlier store's push on this host.
+DISK_STORE_RENEW_S = 600
 DISK_COMMIT_TIMEOUT_S = 3600
 #: Inside the push token's six hours.
 DISK_PUSH_TIMEOUT_S = 5 * 3600
 _DISK_REGISTRY = re.compile(r"[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?")
-_DISK_REPOSITORY = re.compile(r"disks/[0-9a-f]{40}")
+_DISK_REPOSITORY = re.compile(r"disks/[0-9a-f]{40}/run-[0-9]{1,9}")
 _DISK_DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 _PUSHED_DIGEST = re.compile(r"digest: (sha256:[0-9a-f]{64})")
 
@@ -5226,6 +5233,15 @@ def _store_disk(entry: dict) -> None:
             _disk_stores_running.discard(key)
 
 
+def _disk_store_renew(key: str, entry: dict) -> None:
+    """Thread body: while this store is queued or pushing, keep its wait alive."""
+    while not _shutdown.wait(DISK_STORE_RENEW_S):
+        with _disk_stores_lock:
+            if key not in _disk_stores_running:
+                return
+        _disk_post("/agent/v2/disks/progress", entry)
+
+
 def _disk_store_start(entry: dict) -> None:
     key = _disk_store_key(entry)
     with _disk_stores_lock:
@@ -5234,6 +5250,12 @@ def _disk_store_start(entry: dict) -> None:
         _disk_stores_running.add(key)
     threading.Thread(
         target=_store_disk, args=(entry,), name=f"disk-store-{entry['job_id'][:8]}", daemon=True
+    ).start()
+    threading.Thread(
+        target=_disk_store_renew,
+        args=(key, entry),
+        name=f"disk-renew-{entry['job_id'][:8]}",
+        daemon=True,
     ).start()
 
 
@@ -5256,7 +5278,9 @@ def _prepare_disk_restore(restore: dict) -> tuple[str, str] | None:
         and isinstance(digest, str)
         and _DISK_DIGEST.fullmatch(digest)
         and isinstance(image, str)
-        and re.fullmatch(re.escape(registry) + r"/disks/[0-9a-f]{40}@" + re.escape(digest), image)
+        and re.fullmatch(
+            re.escape(registry) + r"/disks/[0-9a-f]{40}/run-[0-9]{1,9}@" + re.escape(digest), image
+        )
         and isinstance(token, str)
         and token
     ):
@@ -7255,8 +7279,10 @@ def run_job(job):
 
                 return
 
-        # Check if image already cached — skip eviction + pull if so
-        image_already_cached = cache_image_available(image)
+        # Check if image already cached — skip eviction + pull if so. A
+        # restored disk is private: it is never read from or written to the
+        # shared cache index, so it is always pulled with its own token.
+        image_already_cached = False if disk_pull_config else cache_image_available(image)
 
         if image_already_cached:
             if disk_pull_config:
@@ -7356,9 +7382,10 @@ def run_job(job):
                 )
                 return
 
-            # Track in LRU cache index
-            local_images = _get_local_images()
-            cache_track_pull(image, local_images.get(image, 0))
+            # Track in LRU cache index — never a restored disk (private).
+            if not disk_pull_config:
+                local_images = _get_local_images()
+                cache_track_pull(image, local_images.get(image, 0))
 
         # 2. Determine runtime
         gpu_info = get_gpu_info()
@@ -8332,6 +8359,11 @@ def _v2_cleanup_exited(auth: dict) -> None:
     state, _exit_code, label = _v2_container_state(auth["job_id"], auth["container_name"])
     if state == "exited" and label == auth["attempt_id"]:
         _remove_container(auth["container_name"])
+        disk_image = auth.get("disk_image")
+        if isinstance(disk_image, str) and disk_image:
+            # The container is gone: the tenant's restored disk goes with it,
+            # instead of lingering in this host's local images.
+            _docker_disk(["rmi", disk_image], 120)
 
 
 def _v2_exit_status(auth: dict, exit_code: int) -> str:

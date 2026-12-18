@@ -127,6 +127,7 @@ def record_stored_disk(
     image_ref: str,
     digest: str,
     size_bytes: int,
+    require_stopped: bool = False,
 ) -> StoredDisk:
     """Hold the disk image of ``job_id``'s stopped run ``attempt_number``; idempotent.
 
@@ -142,7 +143,8 @@ def record_stored_disk(
         """SELECT a.ended_at,
                   COALESCE(j.spec->>'owner', j.spec->>'owner_id', j.owner_id) AS owner,
                   (SELECT max(b.attempt_number) FROM job_attempts b
-                    WHERE b.job_id = a.job_id) AS latest
+                    WHERE b.job_id = a.job_id) AS latest,
+                  j.status
              FROM job_attempts a JOIN jobs j ON j.job_id = a.job_id
             WHERE a.job_id = %s AND a.attempt_number = %s
             FOR UPDATE OF j""",
@@ -150,7 +152,11 @@ def record_stored_disk(
     ).fetchone()
     if run is None:
         raise DiskRefused(f"{job_id} has no run {attempt_number}")
-    ended, owner, latest = (_one(run, k, i) for i, k in enumerate(("ended_at", "owner", "latest")))
+    ended, owner, latest, job_status = (
+        _one(run, k, i) for i, k in enumerate(("ended_at", "owner", "latest", "status"))
+    )
+    if require_stopped and job_status != "stopped":
+        raise DiskRefused(f"run {attempt_number} of {job_id} is not a stopped instance's run")
     if ended is None:
         raise DiskRefused(f"run {attempt_number} of {job_id} has not ended")
     if latest != attempt_number:
@@ -375,7 +381,10 @@ def next_slice(
     closed = ends_at is not None and ends_at <= now
     end = min(now, ends_at) if ends_at is not None else now
     if start < lock_until < end:
-        end, closed = lock_until, False
+        # The piece up to the lock's end is final at the locked rate: it can
+        # never grow, so the minute minimum does not defer it (a short final
+        # piece would otherwise wait forever and stall the cursor there).
+        end, closed = lock_until, True
     if end <= start:
         return None
     if end - start < MIN_SLICE_S and not closed:
@@ -461,6 +470,24 @@ def bill_stored_disks(engine, pool, *, now: float) -> tuple[int, int]:
                 state = _wallet_state(conn, disk["owner_id"])
                 if state == "wait":
                     continue
+                # Split at the end of the wallet's zero-balance intervals:
+                # a slice reaching into an interval is waived, and the time
+                # after a top-up is charged by later ticks, even when the
+                # top-up landed before this tick read the wallet. With no
+                # recorded interval the wallet's current state decides, as
+                # before.
+                from zero_balance_hold import period_boundary, zero_periods
+
+                periods = zero_periods(conn, disk["owner_id"], part.start, part.end)
+                boundary = period_boundary(periods, part.start, part.end)
+                if boundary < part.end:
+                    part = Slice(
+                        start=part.start,
+                        end=boundary,
+                        locked=boundary <= float(disk["lock_until"]),
+                    )
+                if periods:
+                    state = "waive"
                 if part.locked:
                     rate, book = int(disk["locked_rate_micros"]), None
                 else:

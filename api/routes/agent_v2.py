@@ -724,11 +724,13 @@ def api_v2_disk_stored(req: DiskStoreRequest, request: Request):
     """The host pushed its stopped run's disk; the registry's manifest says what is held."""
     from control_plane.disk_store import (
         DiskStoreRefused,
+        caller_attempt_number,
         discard_unrecorded,
+        prepare_stored_report,
         read_manifest,
         record_push,
         registry,
-        repository,
+        run_repository,
     )
 
     _require_agent_auth(request, host_id=req.host_id)
@@ -740,11 +742,40 @@ def api_v2_disk_stored(req: DiskStoreRequest, request: Request):
                 "no disk registry is configured" if reg is None else "a digest is required",
             )
         )
+    digest = req.digest
     try:
-        size = read_manifest(reg, repository(req.job_id), req.digest)
+        prepared = run_transaction(
+            lambda c: prepare_stored_report(
+                c,
+                job_id=req.job_id,
+                attempt_id=req.attempt_id,
+                fencing_token=req.fencing_token,
+                host_id=req.host_id,
+                digest=digest,
+            ),
+            what="v2_disk_stored_prepare",
+        )
+    except DiskStoreRefused as exc:
+        if exc.code in ("run_not_latest", "run_not_stopped"):
+            # The attempt is this host's own (its host and fence matched
+            # before those refusals), so what it pushed sits in its run's
+            # repository and nothing holds it: remove it.
+            number = run_transaction(
+                lambda c: caller_attempt_number(
+                    c, job_id=req.job_id, attempt_id=req.attempt_id, host_id=req.host_id
+                ),
+                what="v2_disk_stored_cleanup_lookup",
+            )
+            if number is not None:
+                discard_unrecorded(reg, req.job_id, digest, attempt_number=number)
+        raise _disk_refused(exc)
+    if not isinstance(prepared, int):
+        return {"ok": True, "disk_id": prepared.disk_id, "size_bytes": prepared.size_bytes}
+    number = prepared
+    try:
+        size = read_manifest(reg, run_repository(req.job_id, number), digest)
     except DiskStoreRefused as exc:
         raise _disk_refused(exc)
-    digest = req.digest
     try:
         disk = run_transaction(
             lambda c: record_push(
@@ -762,9 +793,31 @@ def api_v2_disk_stored(req: DiskStoreRequest, request: Request):
         if exc.code in ("run_not_stopped", "run_not_latest", "disk_refused"):
             # The run was this host's, and nothing holds what it pushed: remove
             # it, so no image outlives its record.
-            discard_unrecorded(reg, req.job_id, digest)
+            discard_unrecorded(reg, req.job_id, digest, attempt_number=number)
         raise _disk_refused(exc)
     return {"ok": True, "disk_id": disk.disk_id, "size_bytes": disk.size_bytes}
+
+
+@router.post("/agent/v2/disks/progress", tags=["AgentV2"])
+def api_v2_disk_progress(req: DiskStoreRequest, request: Request):
+    """The host is still storing (or queued to store) its stopped run's disk."""
+    from control_plane.disk_store import DiskStoreRefused, renew_store
+
+    _require_agent_auth(request, host_id=req.host_id)
+    try:
+        run_transaction(
+            lambda c: renew_store(
+                c,
+                job_id=req.job_id,
+                attempt_id=req.attempt_id,
+                fencing_token=req.fencing_token,
+                host_id=req.host_id,
+            ),
+            what="v2_disk_progress",
+        )
+    except DiskStoreRefused as exc:
+        raise _disk_refused(exc)
+    return {"ok": True}
 
 
 @router.post("/agent/v2/disks/failed", tags=["AgentV2"])

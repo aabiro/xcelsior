@@ -60,6 +60,7 @@ class Registry:
     def __init__(self, cert_path: Path):
         self.public_key = x509.load_pem_x509_certificate(cert_path.read_bytes()).public_key()
         self.manifests: dict[tuple[str, str], bytes] = {}
+        self.blobs: dict[str, int] = {}
         self.deleted: list[tuple[str, str]] = []
 
     def push(self, repo: str, *, layers: list[int], config: int = 1234) -> tuple[str, int]:
@@ -85,6 +86,10 @@ class Registry:
         ).encode()
         digest = "sha256:" + hashlib.sha256(body).hexdigest()
         self.manifests[(repo, digest)] = body
+        manifest = json.loads(body)
+        self.blobs[manifest["config"]["digest"]] = config
+        for layer in manifest["layers"]:
+            self.blobs[layer["digest"]] = layer["size"]
         return digest, config + sum(layers)
 
     def _granted(self, headers: dict, repo: str, action: str) -> bool:
@@ -106,6 +111,19 @@ class Registry:
         rest = url.removeprefix(f"https://{HOST}/v2/")
         repo, _, digest = rest.partition("/manifests/")
         return repo, digest
+
+    def head(self, url, headers=None, timeout=None):
+        repo, _, digest = url.removeprefix(f"https://{HOST}/v2/").partition("/blobs/")
+        if not self._granted(headers, repo, "pull"):
+            return SimpleNamespace(status_code=401, headers={}, raise_for_status=_raise(401))
+        size = self.blobs.get(digest)
+        if size is None:
+            return SimpleNamespace(status_code=404, headers={}, raise_for_status=_raise(404))
+        return SimpleNamespace(
+            status_code=200,
+            headers={"Content-Length": str(size)},
+            raise_for_status=lambda: None,
+        )
 
     def get(self, url, headers=None, timeout=None):
         repo, digest = self._path(url)
@@ -144,6 +162,7 @@ def registry(tmp_path, monkeypatch):
     monkeypatch.setenv("XCELSIOR_DISK_REGISTRY_TOKEN_CERT_FILE", str(cert_path))
     fake = Registry(cert_path)
     monkeypatch.setattr(httpx, "get", fake.get)
+    monkeypatch.setattr(httpx, "head", fake.head)
     monkeypatch.setattr(httpx, "delete", fake.delete)
     return fake
 
@@ -169,8 +188,12 @@ def _stopped_storing(fleet) -> tuple[str, dict]:
     return job_id, args
 
 
-def _store(registry: Registry, job_id: str, args: dict, layers=(4 * 10**9,)) -> tuple[str, int]:
-    digest, size = registry.push(disk_store.repository(job_id), layers=list(layers))
+def _store(
+    registry: Registry, job_id: str, args: dict, layers=(4 * 10**9,), attempt_number: int = 1
+) -> tuple[str, int]:
+    digest, size = registry.push(
+        disk_store.run_repository(job_id, attempt_number), layers=list(layers)
+    )
     stored = _disks("stored", args, digest=digest)
     assert stored.status_code == 200, stored.text
     assert stored.json()["size_bytes"] == size
@@ -237,7 +260,7 @@ def test_only_the_host_whose_run_just_stopped_gets_a_token_to_push_its_disk(
     assert granted.status_code == 200, granted.text
     body = granted.json()
     assert body["registry"] == HOST
-    assert body["repository"] == disk_store.repository(job_id)
+    assert body["repository"] == disk_store.run_repository(job_id, 1)
     assert body["tag"] == "run-1"
     assert granted.headers["cache-control"] == "no-store"
     claims = jwt.decode(
@@ -282,7 +305,7 @@ def test_a_start_waits_for_the_disk_being_stored_then_the_next_run_starts_from_i
     with _get_pg_pool().connection() as conn:
         disk = held_disk(conn, job_id)
     assert disk.digest == digest and disk.size_bytes == size == 5 * 10**9 + 1234
-    assert disk.image_ref == f"{HOST}/{disk_store.repository(job_id)}@{digest}"
+    assert disk.image_ref == f"{HOST}/{disk_store.run_repository(job_id, 1)}@{digest}"
     assert again.json()["disk_id"] == disk.disk_id
 
     assert get_billing_engine().start_instance(job_id)["started"] is True
@@ -310,7 +333,7 @@ def test_a_start_waits_for_the_disk_being_stored_then_the_next_run_starts_from_i
         issuer="xcelsior-api",
     )
     assert claims["access"] == [
-        {"type": "repository", "name": disk_store.repository(job_id), "actions": ["pull"]}
+        {"type": "repository", "name": disk_store.run_repository(job_id, 1), "actions": ["pull"]}
     ]
 
 
@@ -497,7 +520,7 @@ def test_a_disk_no_longer_held_is_deleted_from_the_registry(paid_fleet, registry
         conn.execute("UPDATE jobs SET status = 'terminated' WHERE job_id = %s", (job_id,))
     assert _disk_rows(job_id) == [(1, digest, "ended", False)]
     assert disk_store.purge_released()["purged"] == 1
-    assert registry.deleted == [(disk_store.repository(job_id), digest)]
+    assert registry.deleted == [(disk_store.run_repository(job_id, 1), digest)]
     assert _disk_rows(job_id) == [(1, digest, "ended", True)]
 
 
@@ -515,11 +538,11 @@ def test_a_push_the_control_plane_refuses_is_removed_from_the_registry(
     assert _store_row(job_id)[1:3] == (True, "failed")
     _next_run(paid_fleet, job_id)
 
-    late, _ = registry.push(disk_store.repository(job_id), layers=[10**9])
+    late, _ = registry.push(disk_store.run_repository(job_id, 1), layers=[10**9])
     refused = _disks("stored", first, digest=late)
     assert refused.status_code == 409
     assert refused.json()["error"]["code"] == "run_not_latest"
-    assert registry.deleted == [(disk_store.repository(job_id), late)]
+    assert registry.deleted == [(disk_store.run_repository(job_id, 1), late)]
     assert _disk_rows(job_id) == []
 
 

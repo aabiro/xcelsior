@@ -139,10 +139,13 @@ def _require_paid_scope(
     than an hour of its rate, so any live hold funds it (as in the queue).
     """
     from control_plane.launch.spend_cap import funding_floor
+    from control_plane.rate_lock import effective_quote
     from rate_quote import validate_persisted_quote
 
     try:
-        required = funding_floor(job_spec, validate_persisted_quote(conn, quote))
+        required = funding_floor(
+            job_spec, validate_persisted_quote(conn, effective_quote(conn, job_id, quote))
+        )
     except ValueError as exc:
         raise HostNotEligible("The funded launch price is invalid", reason=str(exc)) from exc
     if quote.get("num_gpus") != num_gpus or quote.get("whole_machine") is not host_exclusive:

@@ -48,6 +48,9 @@ HOLD_S = 7 * DAY_S
 #: The second email goes out at the start of day 5.
 SECOND_EMAIL_S = 4 * DAY_S
 MAX_ATTEMPTS = 3
+#: A claim left ``working`` by a sweep that died mid-step is stale after
+#: this: the step is claimable again instead of never being retried.
+CLAIM_STALE_S = 3600
 BATCH = 100
 SUPPORT = "support@xcelsior.ca"
 
@@ -63,6 +66,46 @@ def at_zero(wallet: dict | None) -> bool:
     if wallet is None:
         return True
     return wallet.get("zero_since") is not None or int(wallet.get("balance_micros") or 0) <= 0
+
+
+def zero_periods(conn, owner: str, start: float, end: float) -> list[tuple[float, float | None]]:
+    """The intervals ``owner`` spent at zero that overlap ``[start, end]``.
+
+    Recorded by the wallet trigger (migration 218) as each interval opens
+    and closes, so a top-up does not erase the record of the time before it:
+    the storage meters split their slices at these boundaries and waive
+    only the part inside an interval.
+    """
+    rows = conn.execute(
+        """SELECT started_at, ended_at FROM wallet_zero_periods
+            WHERE customer_id = %s AND started_at < %s
+              AND (ended_at IS NULL OR ended_at > %s)
+            ORDER BY started_at""",
+        (owner, end, start),
+    ).fetchall()
+    periods: list[tuple[float, float | None]] = []
+    for row in rows:
+        began = row["started_at"] if isinstance(row, dict) else row[0]
+        ended = row["ended_at"] if isinstance(row, dict) else row[1]
+        periods.append((float(began), None if ended is None else float(ended)))
+    return periods
+
+
+def in_zero_period(periods: list[tuple[float, float | None]], at: float) -> bool:
+    """Whether the instant ``at`` falls inside one of the zero intervals."""
+    return any(began <= at and (ended is None or at < ended) for began, ended in periods)
+
+
+def period_boundary(periods: list[tuple[float, float | None]], start: float, end: float) -> float:
+    """The first interval END strictly inside ``(start, end)``, or ``end``.
+
+    Only ends cut: a slice that reaches into a zero interval is waived
+    whole (the wallet was empty when the tick read it, and a charge for the
+    part before would fail anyway), but time after a top-up is chargeable,
+    so the slice stops at the top-up and the rest is billed by later ticks.
+    """
+    cuts = [ended for _began, ended in periods if ended is not None and start < ended < end]
+    return min(cuts) if cuts else end
 
 
 @dataclass(frozen=True)
@@ -203,10 +246,13 @@ def _claim(cur, owner: str, zero_since: float, step: str) -> bool:
             ON CONFLICT (customer_id, zero_since, step) DO UPDATE
                SET status = 'working', attempts = zero_balance_hold_steps.attempts + 1,
                    updated_at = clock_timestamp()
-             WHERE zero_balance_hold_steps.status = 'failed'
-               AND zero_balance_hold_steps.attempts < %s
+             WHERE zero_balance_hold_steps.attempts < %s
+               AND (zero_balance_hold_steps.status = 'failed'
+                    OR (zero_balance_hold_steps.status = 'working'
+                        AND zero_balance_hold_steps.updated_at
+                            < clock_timestamp() - make_interval(secs => %s)))
             RETURNING step""",
-        (owner, zero_since, step, MAX_ATTEMPTS),
+        (owner, zero_since, step, MAX_ATTEMPTS, CLAIM_STALE_S),
     ).fetchone()
     return row is not None
 
@@ -220,19 +266,29 @@ def _finish(cur, owner: str, zero_since: float, step: str, status: str, detail: 
     )
 
 
-def _status(cur, owner: str, zero_since: float, step: str) -> tuple[str | None, int]:
+def _status(cur, owner: str, zero_since: float, step: str) -> tuple[str | None, int, float | None]:
     row = cur.execute(
-        """SELECT status, attempts FROM zero_balance_hold_steps
+        """SELECT status, attempts, extract(epoch FROM updated_at) AS updated
+             FROM zero_balance_hold_steps
             WHERE customer_id = %s AND zero_since = %s AND step = %s""",
         (owner, zero_since, step),
     ).fetchone()
-    return (None, 0) if row is None else (row["status"], int(row["attempts"]))
+    if row is None:
+        return (None, 0, None)
+    return (row["status"], int(row["attempts"]), float(row["updated"]))
 
 
 def _due(cur, owner: str, zero_since: float, step: str) -> bool:
-    """Whether ``step`` is still to do: never tried, or failed with attempts left."""
-    status, attempts = _status(cur, owner, zero_since, step)
-    return status is None or (status == "failed" and attempts < MAX_ATTEMPTS)
+    """Whether ``step`` is still to do: never tried, failed with attempts
+    left, or claimed by a sweep that died before finishing it (stale)."""
+    status, attempts, updated = _status(cur, owner, zero_since, step)
+    if status is None:
+        return True
+    if attempts >= MAX_ATTEMPTS:
+        return False
+    if status == "failed":
+        return True
+    return status == "working" and updated is not None and time.time() - updated >= CLAIM_STALE_S
 
 
 def _still_at_zero(cur, owner: str, zero_since: float) -> bool:
@@ -285,6 +341,26 @@ def _email_step(
     return "sent" if ok else "failed"
 
 
+def _topped_up(owner: str, zero_since: float) -> bool:
+    """Whether the wallet's zero-balance clock no longer reads ``zero_since``.
+
+    The deletion below is several steps in several transactions, and the
+    wallet lock of the first check does not span them: a top-up can land
+    between the check and a termination or a volume deletion. Each
+    destructive step therefore asks again, under the wallet lock, and the
+    deletion stops where it is when the answer changes.
+    """
+    from psycopg.rows import dict_row
+
+    from db import _get_pg_pool
+
+    with _get_pg_pool().connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        cur.execute("SELECT zero_since FROM wallets WHERE customer_id = %s FOR UPDATE", (owner,))
+        row = cur.fetchone()
+        conn.commit()
+    return row is None or row["zero_since"] != zero_since
+
+
 def _delete_everything(owner: str, zero_since: float, *, billing, volumes) -> list[str]:
     """Let go of every disk ``owner`` holds; the problems that are left, if any."""
     from psycopg.rows import dict_row
@@ -314,6 +390,9 @@ def _delete_everything(owner: str, zero_since: float, *, billing, volumes) -> li
         ]
         conn.commit()
     for job_id in stopped:
+        if _topped_up(owner, zero_since):
+            problems.append("topped up")
+            return problems
         try:
             result = billing.terminate_instance(job_id)
             if not result.get("terminated"):
@@ -323,18 +402,46 @@ def _delete_everything(owner: str, zero_since: float, *, billing, volumes) -> li
         except Exception as exc:
             problems.append(f"{job_id}: {exc}")
     with pool.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        cur.execute("SELECT zero_since FROM wallets WHERE customer_id = %s FOR UPDATE", (owner,))
+        if not _still_at_zero(cur, owner, zero_since):
+            problems.append("topped up")
+            conn.commit()
+            return problems
         stored = cur.execute(
             """SELECT v.volume_id,
                       (SELECT a.instance_id FROM volume_attachments a
                         WHERE a.volume_id = v.volume_id AND a.detached_at = 0 LIMIT 1)
-                        AS instance_id
+                        AS instance_id,
+                      (SELECT j.status FROM volume_attachments a
+                         JOIN jobs j ON j.job_id = a.instance_id
+                        WHERE a.volume_id = v.volume_id AND a.detached_at = 0 LIMIT 1)
+                        AS instance_status
                  FROM volumes v WHERE v.owner_id = %s AND v.status = ANY(%s)
                 ORDER BY v.created_at""",
             (owner, list(HELD_VOLUME_STATUSES)),
         ).fetchall()
+        conn.commit()
     for volume in stored:
+        if _topped_up(owner, zero_since):
+            problems.append("topped up")
+            break
         try:
             if volume["instance_id"]:
+                if volume["instance_status"] not in (
+                    "stopped",
+                    "terminated",
+                    "cancelled",
+                    "failed",
+                    "completed",
+                ):
+                    # Detaching only queues an unmount on the host; deleting
+                    # under a live workload would race it. The volume is
+                    # left and the step is retried, as the rules say.
+                    problems.append(
+                        f"{volume['volume_id']}: attached to a "
+                        f"{volume['instance_status']} instance; left for a later sweep"
+                    )
+                    continue
                 volumes.detach_all_for_instance(volume["instance_id"])
             volumes.delete_volume(volume["volume_id"], owner)
         except Exception as exc:
@@ -394,8 +501,15 @@ def sweep(
     with _get_pg_pool().connection() as conn, conn.cursor(row_factory=dict_row) as cur:
         holds = cur.execute(
             """SELECT customer_id, zero_since FROM wallets
-                WHERE zero_since IS NOT NULL ORDER BY zero_since LIMIT %s""",
-            (limit,),
+                WHERE zero_since IS NOT NULL
+                  AND (EXISTS (SELECT 1 FROM instance_disks d
+                                WHERE d.owner_id = wallets.customer_id
+                                  AND d.deleted_at IS NULL)
+                       OR EXISTS (SELECT 1 FROM volumes v
+                                   WHERE v.owner_id = wallets.customer_id
+                                     AND v.status = ANY(%s)))
+                ORDER BY zero_since LIMIT %s""",
+            (list(HELD_VOLUME_STATUSES), limit),
         ).fetchall()
         conn.commit()
         for hold in holds:

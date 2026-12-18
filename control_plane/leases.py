@@ -785,6 +785,21 @@ def _expire_lease_row(
             "lease": lease_id,
         },
     )
+    if job_status == "stopped" and current_authority:
+        # A requested stop settled by the lease expiring gets the same disk
+        # transition as a reported stop (the agent route's
+        # after_stopped_report): the host went quiet, so nothing is being
+        # stored, and the disk the run started from is carried forward as
+        # this stop's disk instead of staying billed to the earlier run.
+        from control_plane.disk_store import after_stopped_report
+
+        after_stopped_report(
+            conn,
+            job_id=job_id,
+            attempt_id=attempt_id,
+            host_id=str(_get(row, "host_id", 3)),
+            storing=False,
+        )
     from control_plane.outbox import append_event
 
     append_event(

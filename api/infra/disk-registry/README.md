@@ -63,6 +63,10 @@ On the machine that keeps the disks, from a copy of this directory:
 ```sh
 cp .env.example .env && chmod 600 .env
 # Fill in .env: three secrets (openssl rand -hex 32), GARAGE_META_DIR and GARAGE_DATA_DIR.
+# The registry's S3 key does not exist until Garage makes it below, and
+# compose requires the variables to be set before it starts anything:
+# put any placeholder in DISK_REGISTRY_S3_ACCESS_KEY and _SECRET_KEY for
+# now, and replace it with the real key before the registry starts.
 docker compose up -d garage
 g() { docker compose exec -T garage /garage "$@"; }
 g status                                       # one node, "NO ROLE ASSIGNED"
@@ -114,11 +118,12 @@ firewall or mesh rule that lets hosts reach it is a network-policy decision for
 the owner. Concrete names and addresses belong in the private operations notes,
 not in this repository.
 
-`nginx-disk-registry.conf.template` is the proxy: no body limit, no request
-buffering, and long timeouts. Do not put the registry behind a proxy or CDN that
-caps a request body. A disk layer is one request, and CDN plans commonly cap a
-request at 100 to 500 MB. Every byte of every stored disk crosses this proxy, so
-count its traffic allowance before routing it through a metered server.
+`nginx-disk-registry.conf.template` is the proxy: a finite body cap far
+above any real disk layer, no request buffering, and long timeouts. Do not
+put the registry behind a proxy or CDN that caps a request body below that.
+A disk layer is one request, and CDN plans commonly cap a request at 100 to
+500 MB. Every byte of every stored disk crosses this proxy, so count its
+traffic allowance before routing it through a metered server.
 
 ## Freeing space
 

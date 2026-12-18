@@ -45,7 +45,7 @@ import worker_agent  # noqa: E402
 from tests._paid_fleet import paid_fleet  # noqa: E402,F401  (fixture)
 
 REGISTRY = "disks.xcelsior.test"
-REPO = "disks/" + "ab" * 20
+REPO = "disks/" + "ab" * 20 + "/run-1"
 DIGEST = "sha256:" + "cd" * 32
 
 
@@ -560,10 +560,13 @@ def test_a_real_disk_is_committed_pushed_restored_on_the_next_run_and_deleted(
             )
         assert disk_store.purge_released()["purged"] == 1
         pull_token = disk_store.mint_token(
-            reg, subject="check", repo=disk_store.repository(job["job_id"]), actions=["pull"]
+            reg,
+            subject="check",
+            repo=disk_store.run_repository(job["job_id"], disk.after_attempt_number),
+            actions=["pull"],
         )
         gone = httpx.get(
-            f"http://{host}/v2/{disk_store.repository(job['job_id'])}/manifests/{disk.digest}",
+            f"http://{host}/v2/{disk_store.run_repository(job['job_id'], disk.after_attempt_number)}/manifests/{disk.digest}",
             headers={
                 "Authorization": f"Bearer {pull_token}",
                 "Accept": ", ".join(disk_store.MANIFEST_TYPES),

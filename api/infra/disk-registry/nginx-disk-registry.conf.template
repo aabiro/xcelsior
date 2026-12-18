@@ -3,8 +3,9 @@
 # A template: replace DISK_REGISTRY_NAME, DISK_REGISTRY_UPSTREAM and the
 # certificate paths, install it where the proxy keeps its sites, and run
 # `nginx -t` before reloading. Every host pushes and pulls whole disks through
-# this server, so it must not sit behind a proxy that caps a request body: a
-# disk layer is one request, often many GB.
+# this server, so it must not sit behind a proxy with a small request-body
+# cap: a disk layer is one request, often many GB. The cap below is finite
+# (an unbounded body invites abuse) but far above any real disk layer.
 
 upstream xcelsior_disk_registry {
     # The registry from docker-compose.yml (DISK_REGISTRY_BIND), or the
@@ -23,9 +24,9 @@ server {
     ssl_certificate_key /etc/letsencrypt/live/DISK_REGISTRY_NAME/privkey.pem;
     ssl_protocols TLSv1.2 TLSv1.3;
 
-    # Whole disks: no body limit, nothing buffered to the proxy's disk, and
-    # time for a slow host to push many GB.
-    client_max_body_size 0;
+    # Whole disks: a finite body cap far above any real layer, nothing
+    # buffered to the proxy's disk, and time for a slow host to push many GB.
+    client_max_body_size 100g;
     chunked_transfer_encoding on;
     proxy_request_buffering off;
     proxy_buffering off;

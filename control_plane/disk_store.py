@@ -145,6 +145,15 @@ def repository(job_id: str) -> str:
     return "disks/" + hashlib.sha256(job_id.encode()).hexdigest()[:40]
 
 
+def run_repository(job_id: str, attempt_number: int) -> str:
+    """One stopped run's repository, under the instance's repository.
+
+    Push and pull tokens name this repository, so a token minted for one run
+    cannot read or replace another run's disk of the same instance.
+    """
+    return f"{repository(job_id)}/run-{int(attempt_number)}"
+
+
 def mint_token(
     reg: Registry, *, subject: str, repo: str, actions: list[str], ttl_s: int = TOKEN_TTL_S
 ) -> str:
@@ -336,7 +345,7 @@ def push_grant(
     if reg is None:
         raise DiskStoreRefused("disk_registry_off", "no disk registry is configured")
     number = _stopped_run(conn, job_id, attempt_id, fencing_token, host_id)
-    repo = repository(job_id)
+    repo = run_repository(job_id, number)
     return {
         "registry": reg.host,
         "repository": repo,
@@ -364,7 +373,7 @@ def restore_grant(conn, *, job_id: str, host_id: str) -> dict[str, Any] | None:
     reg = registry()
     if reg is None:
         return {"unavailable": "disk_registry_unavailable"}
-    repo = repository(job_id)
+    repo = run_repository(job_id, disk.after_attempt_number)
     return {
         "image": f"{reg.host}/{repo}@{disk.digest}",
         "registry": reg.host,
@@ -406,6 +415,33 @@ def _fetch_manifest(http, reg: Registry, repo: str, digest: str, token: str) -> 
     return json.loads(body)
 
 
+def _blob_size(http, reg: Registry, repo: str, digest: str, token: str) -> int:
+    """A blob's size from the registry's own response headers, never the manifest's claim."""
+    response = http.head(
+        f"{reg.url}/v2/{repo}/blobs/{digest}",
+        headers={"Authorization": f"Bearer {token}"},
+        timeout=30,
+    )
+    if response.status_code == 404:
+        raise DiskStoreRefused("blob_unknown", "the registry has no such disk blob")
+    response.raise_for_status()
+    headers = response.headers or {}
+    length = headers.get("Content-Length")
+    if length is None:
+        length = headers.get("content-length")
+    if not isinstance(length, str):
+        raise DiskStoreRefused("blob_size_unknown", "the registry did not size a disk blob")
+    try:
+        size = int(length)
+    except ValueError as exc:
+        raise DiskStoreRefused(
+            "blob_size_unknown", "the registry did not size a disk blob"
+        ) from exc
+    if size < 0:
+        raise DiskStoreRefused("blob_size_unknown", "the registry did not size a disk blob")
+    return size
+
+
 def read_manifest(reg: Registry, repo: str, digest: str, *, client=None) -> int:
     """The stored size, in bytes, of ``repo@digest``: its config and layers as the registry holds them.
 
@@ -431,7 +467,13 @@ def read_manifest(reg: Registry, repo: str, digest: str, *, client=None) -> int:
         or "layers" not in manifest
     ):
         raise DiskStoreRefused("not_an_image", "a disk is a single image")
-    size = int(manifest["config"]["size"]) + sum(int(layer["size"]) for layer in manifest["layers"])
+    blob_digests = [
+        (manifest.get("config") or {}).get("digest"),
+        *((layer or {}).get("digest") for layer in manifest["layers"]),
+    ]
+    if any(not DIGEST.match(str(item or "")) for item in blob_digests):
+        raise DiskStoreRefused("not_an_image", "a disk is a single image")
+    size = sum(_blob_size(http, reg, repo, str(item), token) for item in blob_digests)
     if size <= 0:
         raise DiskStoreRefused("empty_disk", "the disk image is empty")
     return size
@@ -448,7 +490,9 @@ def _referenced(conn, job_id: str, digest: str) -> bool:
     )
 
 
-def discard_unrecorded(reg: Registry, job_id: str, digest: str, *, client=None) -> bool:
+def discard_unrecorded(
+    reg: Registry, job_id: str, digest: str, *, attempt_number: int | None = None, client=None
+) -> bool:
     """Delete a pushed image no disk records (its push was refused); True if it is gone.
 
     Never one that a disk of the instance names: a refused second report of a
@@ -461,7 +505,7 @@ def discard_unrecorded(reg: Registry, job_id: str, digest: str, *, client=None) 
     with _get_pg_pool().connection() as conn:
         if _referenced(conn, job_id, digest):
             return False
-    repo = repository(job_id)
+    repo = repository(job_id) if attempt_number is None else run_repository(job_id, attempt_number)
     try:
         response = (client or httpx).delete(
             f"{reg.url}/v2/{repo}/manifests/{digest}",
@@ -498,6 +542,33 @@ def _recorded(conn, *, job_id: str, attempt_id: str, host_id: str, digest: str):
     return stored_disk(conn, row["disk_id"] if isinstance(row, dict) else row[0])
 
 
+def caller_attempt_number(conn, job_id: str, attempt_id: str, host_id: str) -> int | None:
+    """The number of the caller's own run, for cleaning up a refused push of it."""
+    row = conn.execute(
+        """SELECT attempt_number FROM job_attempts
+            WHERE job_id = %s AND attempt_id = %s AND host_id = %s""",
+        (job_id, attempt_id, host_id),
+    ).fetchone()
+    if row is None:
+        return None
+    return int(row["attempt_number"] if isinstance(row, dict) else row[0])
+
+
+def prepare_stored_report(
+    conn, *, job_id: str, attempt_id: str, fencing_token: int, host_id: str, digest: str
+):
+    """What a ``/disks/stored`` report needs before the registry is read.
+
+    An already-recorded push is returned as its disk. Otherwise the caller's
+    run is validated and its number returned: the manifest is then read only
+    from that run's repository, never from another run of the instance.
+    """
+    again = _recorded(conn, job_id=job_id, attempt_id=attempt_id, host_id=host_id, digest=digest)
+    if again is not None:
+        return again
+    return _stopped_run(conn, job_id, attempt_id, fencing_token, host_id)
+
+
 def record_push(
     conn,
     *,
@@ -529,14 +600,34 @@ def record_push(
             conn,
             job_id=job_id,
             attempt_number=number,
-            image_ref=f"{reg.host}/{repository(job_id)}@{digest}",
+            image_ref=f"{reg.host}/{run_repository(job_id, number)}@{digest}",
             digest=digest,
             size_bytes=size_bytes,
+            require_stopped=True,
         )
     except DiskRefused as exc:
         raise DiskStoreRefused("disk_refused", str(exc)) from exc
     finish_store(conn, job_id=job_id, attempt_number=number, outcome="stored")
     return disk
+
+
+def renew_store(conn, *, job_id: str, attempt_id: str, fencing_token: int, host_id: str) -> None:
+    """A host still working on (or queued behind) this store says so.
+
+    Stores on one host run one at a time behind the agent's store lock, so a
+    queued store may wait hours for an earlier push. Its wait began at the
+    stop report; without this, :func:`expire_stale_stores` would give up on
+    it while its host is still coming. ``requested_at`` is the last sign of
+    life the expiry reads, so a live store renews it.
+    """
+    number = _stopped_run(conn, job_id, attempt_id, fencing_token, host_id)
+    updated = conn.execute(
+        """UPDATE disk_stores SET requested_at = clock_timestamp()
+            WHERE job_id = %s AND after_attempt_number = %s AND finished_at IS NULL""",
+        (job_id, number),
+    ).rowcount
+    if not updated:
+        raise DiskStoreRefused("store_not_pending", "no store of this run is waiting")
 
 
 def record_failure(
@@ -600,7 +691,7 @@ def purge_released(*, limit: int = 50, client=None) -> dict[str, int]:
     http = client or httpx
     with _get_pg_pool().connection() as conn, conn.cursor(row_factory=dict_row) as cur:
         rows = cur.execute(
-            """SELECT d.disk_id, d.job_id, d.digest,
+            """SELECT d.disk_id, d.job_id, d.after_attempt_number, d.digest,
                       EXISTS (SELECT 1 FROM instance_disks h
                                WHERE h.job_id = d.job_id AND h.digest = d.digest
                                  AND h.deleted_at IS NULL) AS still_held
@@ -618,11 +709,45 @@ def purge_released(*, limit: int = 50, client=None) -> dict[str, int]:
                 conn.commit()
                 counts["kept"] += 1
                 continue
-            repo = repository(row["job_id"])
+            repo = run_repository(row["job_id"], int(row["after_attempt_number"]))
+            token = _api_token(reg, repo, ["pull", "delete"])
             try:
+                try:
+                    manifest = _fetch_manifest(http, reg, repo, row["digest"], token)
+                except Exception:
+                    manifest = None
+                children: list[str] = []
+                if manifest is not None and (
+                    manifest.get("mediaType") in INDEX_TYPES or "manifests" in manifest
+                ):
+                    children = [
+                        str(entry.get("digest"))
+                        for entry in manifest.get("manifests") or []
+                        if (entry.get("annotations") or {}).get("vnd.docker.reference.type")
+                        != _ATTESTATION
+                        and DIGEST.match(str(entry.get("digest") or ""))
+                    ]
+                child_failed = False
+                for child in children:
+                    child_response = http.delete(
+                        f"{reg.url}/v2/{repo}/manifests/{child}",
+                        headers={"Authorization": f"Bearer {token}"},
+                        timeout=30,
+                    )
+                    if child_response.status_code not in (202, 404):
+                        child_failed = True
+                        log.warning(
+                            "disk purge %s: child manifest HTTP %s",
+                            row["disk_id"],
+                            child_response.status_code,
+                        )
+                        break
+                if child_failed:
+                    counts["failed"] += 1
+                    continue
                 response = http.delete(
                     f"{reg.url}/v2/{repo}/manifests/{row['digest']}",
-                    headers={"Authorization": f"Bearer {_api_token(reg, repo, ['delete'])}"},
+                    headers={"Authorization": f"Bearer {token}"},
                     timeout=30,
                 )
             except Exception as exc:
