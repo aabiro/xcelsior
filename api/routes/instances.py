@@ -406,6 +406,7 @@ class JobIn(WholeGPURequest):
     ssh_port: int = Field(default=22, ge=1, le=65535)
     #: An instance is rented on demand. Any other mode is refused with a 422.
     pricing_mode: Literal["on_demand"] = "on_demand"
+
     @model_validator(mode="before")
     @classmethod
     def reject_legacy_price_id(cls, values):

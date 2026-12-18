@@ -575,8 +575,10 @@ def test_relaunch_attempts_accrue_to_their_own_providers(provider):
             "FROM payout_splits WHERE job_id = %s ORDER BY provider_id",
             (job,),
         )
-        assert [(row["provider_id"], row["source_total_micros"], row["provider_share_micros"])
-                for row in rows] == [
+        assert [
+            (row["provider_id"], row["source_total_micros"], row["provider_share_micros"])
+            for row in rows
+        ] == [
             (provider.provider_id, 1_000_000, 1_600_000),
             (other_provider_id, 1_000_000, 1_400_000),
         ]
@@ -607,9 +609,7 @@ def test_a_stopped_instance_pays_for_the_time_it_ran_and_again_after_a_restart(p
     assert _accrue(provider) == {}
 
 
-def test_historical_incremental_earnings_use_the_new_cut_only_on_new_charges(
-    provider, monkeypatch
-):
+def test_historical_incremental_earnings_use_the_new_cut_only_on_new_charges(provider, monkeypatch):
     job = provider.job(1_000)
     assert _accrue(provider) == {"accrued": 1}
     monkeypatch.setenv("XCELSIOR_PLATFORM_CUT", "0.25")

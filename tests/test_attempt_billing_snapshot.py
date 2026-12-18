@@ -89,10 +89,14 @@ def test_already_admitted_v1_launch_billing_and_placement_are_preserved():
     spec = {"owner": "owner", "num_gpus": 2, "service_tier_quote": quote}
     assert frozen_rate_micros(spec) == (1_750_000, 3_500_000)
     assert validate_quote(quote) == 3_500_000
-    snapshot = capture_billing_snapshot(spec, "owner", {
-        "host_id": "host",
-        "gpu_model": "A100",
-    })
+    snapshot = capture_billing_snapshot(
+        spec,
+        "owner",
+        {
+            "host_id": "host",
+            "gpu_model": "A100",
+        },
+    )
     assert snapshot["service_tier_quote"] == quote
     assert snapshot_rates(None, snapshot, spec) == {
         "billed_gpu_count": 2,

@@ -375,7 +375,9 @@ def validate_quote(snapshot: dict[str, Any]) -> int:
         if any(type(value) is not int for value in (count, unit, total)):
             raise ValueError("Historical rate quote money and GPU counts must be integers")
         if count < 1 or unit <= 0 or total != unit * count:
-            raise ValueError("Historical rate quote total does not match its rate times its GPU count")
+            raise ValueError(
+                "Historical rate quote total does not match its rate times its GPU count"
+            )
         if type(snapshot.get("whole_machine")) is not bool:
             raise ValueError("A historical rate quote must say whether it rents the whole machine")
         return total

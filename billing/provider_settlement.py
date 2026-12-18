@@ -286,7 +286,6 @@ def payout_attempts(conn, *, job_id: str, job_host_id: str) -> list[dict]:
                 "invalid_attempt_payout_terms",
                 "The attempt's provider payout terms are incomplete",
             )
-
         seconds = Decimal(str(row.get("gpu_seconds") or 0))
         duration = Decimal(str(row.get("duration_seconds") or 0))
         if not seconds.is_finite() or seconds < 0 or not duration.is_finite() or duration < 0:
@@ -296,7 +295,7 @@ def payout_attempts(conn, *, job_id: str, job_host_id: str) -> list[dict]:
             )
         exact_payout = None
         if frozen:
-            billable_gpu_seconds = duration * int(count)
+            billable_gpu_seconds = duration * int(count or 0)
             # Each meter row stores duration and GPU-seconds rounded to two
             # decimals independently, so the summed GPU-seconds can drift
             # from duration x count by up to half a hundredth per stored
@@ -311,7 +310,9 @@ def payout_attempts(conn, *, job_id: str, job_host_id: str) -> list[dict]:
                     "The attempt's billable duration and GPU-seconds do not reconcile",
                 )
             exact_payout = (
-                Decimal(int(host_rate) + int(topup)) * billable_gpu_seconds / Decimal(3600)
+                Decimal(int(host_rate or 0) + int(topup or 0))
+                * billable_gpu_seconds
+                / Decimal(3600)
             )
         result.append(
             {
@@ -322,9 +323,9 @@ def payout_attempts(conn, *, job_id: str, job_host_id: str) -> list[dict]:
                 "province": str(row.get("province") or ""),
                 "source_micros": int(row.get("source_micros") or 0),
                 "gpu_seconds": seconds,
-                "host_rate_micros": int(host_rate) if frozen else None,
-                "payout_topup_micros": int(topup) if frozen else None,
-                "take_rate_bp": int(take) if frozen else None,
+                "host_rate_micros": int(host_rate or 0) if frozen else None,
+                "payout_topup_micros": int(topup or 0) if frozen else None,
+                "take_rate_bp": int(take or 0) if frozen else None,
                 "payout_exact_micros": exact_payout,
             }
         )
@@ -452,6 +453,10 @@ def get_settlement(
     if row is None:
         return None
     result = _as_dict(row)
+    if result.get("attempt_id") is not None:
+        # The column is a uuid; every other reader of a split names the
+        # attempt as text, as payout_attempts does.
+        result["attempt_id"] = str(result["attempt_id"])
     if provider_id is not None and rail is not None:
         return _validate_existing(
             result,

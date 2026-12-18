@@ -271,23 +271,19 @@ def _tracked_lines_naming(name: str) -> list[str]:
 )
 def test_a_deleted_name_is_named_nowhere(scope: str, name: str) -> None:
     lines = _tracked_lines_naming(name)
-    if (
-        scope == "Stripe compute catalog (Phases 3 and 4)"
-        and name in TRANSITIONAL_CLASSIFICATIONS
-    ):
+    if scope == "Stripe compute catalog (Phases 3 and 4)" and name in TRANSITIONAL_CLASSIFICATIONS:
         transitional = [
             line
             for line in lines
-            if line.startswith(
-                ("control_plane/db_roles.py:", "tests/test_db_service_roles.py:")
-            )
+            if line.startswith(("control_plane/db_roles.py:", "tests/test_db_service_roles.py:"))
         ]
-        assert any(line.startswith("control_plane/db_roles.py:") for line in transitional), (
-            f"missing staged billing-domain classification for {name!r}"
-        )
-        assert lines == transitional, (
-            f"{scope}: {name!r} appears outside its transitional classification:\n"
-            + "\n".join(lines[:20])
+        assert any(
+            line.startswith("control_plane/db_roles.py:") for line in transitional
+        ), f"missing staged billing-domain classification for {name!r}"
+        assert (
+            lines == transitional
+        ), f"{scope}: {name!r} appears outside its transitional classification:\n" + "\n".join(
+            lines[:20]
         )
         return
     assert not lines, f"{scope}: {name!r} was deleted by the cutover but is back:\n" + "\n".join(
