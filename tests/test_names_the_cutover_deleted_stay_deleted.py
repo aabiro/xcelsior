@@ -29,6 +29,8 @@ EXEMPT = (
     ":!tests/test_names_the_cutover_deleted_stay_deleted.py",
     # Proves 214 drops the compute catalog tables and its downgrade restores them.
     ":!tests/test_stripe_holds_no_compute_rate.py",
+    # Proves 220 switches the retired per-job settlement task off.
+    ":!tests/test_migration_220_carries_host_money_into_the_ledger.py",
 )
 
 #: One list per deletion. Each holds identifiers that cannot appear innocently.

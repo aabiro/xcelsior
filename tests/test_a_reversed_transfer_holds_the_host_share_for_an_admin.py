@@ -47,7 +47,7 @@ def test_a_reversed_withdrawal_holds_what_it_paid_once_until_an_admin_decides(
     _accrue(provider)
     payouts.add_deduction(provider.provider_id, amount_cad="20", reason="dispute", actor="admin-1")
     paid = payouts.request_withdrawal(provider.provider_id, method="stripe", requested_by="p")
-    assert (paid["status"], paid["amount_micros"]) == ("paid", 65_000_000)
+    assert (paid["status"], paid["amount_micros"]) == ("paid", 65_000_000), paid.get("error")
     [transfer] = stripe_fake.transfers
     before = _balanced(provider.provider_id)
 

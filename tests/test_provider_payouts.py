@@ -429,8 +429,18 @@ class FakeStripe:
 
 @pytest.fixture
 def stripe_fake(monkeypatch):
+    """The fake is the platform's Stripe, switched on.
+
+    ``stripe_connect`` resolves ``STRIPE_ENABLED`` when it is imported, and
+    the tests that reimport it under another environment can leave it off for
+    the rest of a worker's session; the platform balance then reads as zero
+    and a withdrawal waits for funds it has.
+    """
+    import stripe_connect
+
     fake = FakeStripe()
     monkeypatch.setattr(payouts, "_stripe_client", lambda provider_id: fake)
+    monkeypatch.setattr(stripe_connect, "STRIPE_ENABLED", True)
     return fake
 
 
