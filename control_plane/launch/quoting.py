@@ -75,7 +75,6 @@ def quote_launch(
     runway_hours: float = DEFAULT_RUNWAY_HOURS,
     host: dict[str, Any] | None = None,
     currency: str = CURRENCY,
-    hourly_micros: int | None = None,
 ) -> Quote:
     """Quote a canonical spec. Pure with respect to persistence; no writes.
 
@@ -84,21 +83,11 @@ def quote_launch(
     encodes both the catalog version and the exact hourly rate, so a later
     re-quote at a different rate produces a different version — which is how
     B3.4 detects a price change without a second pricing store.
-
-    ``hourly_micros`` pins the burn to a rate the caller already read from
-    the book, so a preview's displayed price and the ceiling it binds come
-    from one read: a second read could see a newer book and quote a lower
-    rate than the spec authorizes. Callers that want the current rate
-    (execute's re-quote) leave it unset.
     """
     runway = max(0.0, float(runway_hours))
-    if hourly_micros is None:
-        hourly_cad = _hourly_burn_cad(spec, host)
-        hourly_micros = cad_to_micros(hourly_cad)
-        estimate_micros = cad_to_micros(hourly_cad * runway)
-    else:
-        hourly_micros = int(hourly_micros)
-        estimate_micros = int(round(hourly_micros * runway))
+    hourly_cad = _hourly_burn_cad(spec, host)
+    hourly_micros = cad_to_micros(hourly_cad)
+    estimate_micros = cad_to_micros(hourly_cad * runway)
     # Version is deterministic in the inputs: same rate -> same version, so a
     # replayed quote is byte-stable and a moved rate is visibly different.
     pricing_version = (

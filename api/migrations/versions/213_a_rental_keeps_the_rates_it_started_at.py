@@ -69,8 +69,9 @@ depends_on = None
 
 #: The snapshot columns. ``control_plane/attempt_billing.py`` names the same
 #: columns and ``tests/test_a_rental_keeps_the_rates_it_started_at.py`` fails if
-#: they differ.
-COLUMNS = (
+#: they differ. (Not named ``COLUMNS``: that name is reserved, by the retired-
+#: columns scan, for lists of columns a migration drops.)
+SNAPSHOT_COLUMNS = (
     ("billed_gpu_count", "integer"),
     ("max_rate_micros", "bigint"),
     ("customer_rate_micros", "bigint"),
@@ -82,7 +83,7 @@ COLUMNS = (
 )
 
 ADD_COLUMNS = "ALTER TABLE job_attempts " + ", ".join(
-    f"ADD COLUMN IF NOT EXISTS {name} {kind}" for name, kind in COLUMNS
+    f"ADD COLUMN IF NOT EXISTS {name} {kind}" for name, kind in SNAPSHOT_COLUMNS
 )
 
 CHECK = """
@@ -112,7 +113,7 @@ ALTER TABLE job_attempts ADD CONSTRAINT fk_job_attempts_price_book
 """
 
 _CHANGED = "\n       OR ".join(
-    f"(OLD.{name} IS NOT NULL AND NEW.{name} IS DISTINCT FROM OLD.{name})" for name, _ in COLUMNS
+    f"(OLD.{name} IS NOT NULL AND NEW.{name} IS DISTINCT FROM OLD.{name})" for name, _ in SNAPSHOT_COLUMNS
 )
 
 FUNCTION = f"""
@@ -132,7 +133,7 @@ END $$
 
 TRIGGER = f"""
 CREATE TRIGGER job_attempt_rates_written_once
-    BEFORE UPDATE OF {", ".join(name for name, _ in COLUMNS)}
+    BEFORE UPDATE OF {", ".join(name for name, _ in SNAPSHOT_COLUMNS)}
     ON job_attempts FOR EACH ROW EXECUTE FUNCTION job_attempt_rates_written_once()
 """
 
@@ -407,7 +408,7 @@ def downgrade() -> None:
                     "DROP CONSTRAINT IF EXISTS fk_job_attempts_price_book, "
                     "DROP CONSTRAINT IF EXISTS ck_job_attempts_rate_snapshot",
                     "ALTER TABLE job_attempts "
-                    + ", ".join(f"DROP COLUMN IF EXISTS {name}" for name, _ in COLUMNS),
+                    + ", ".join(f"DROP COLUMN IF EXISTS {name}" for name, _ in SNAPSHOT_COLUMNS),
                 ),
             )
         ],

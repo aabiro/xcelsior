@@ -395,6 +395,7 @@ def test_relaunch_and_failure_credit_use_the_failed_attempt_rate(owner, active_s
         rate_cad=0.49,
         placement_rate_cad=0.44,
         age_sec=5400,
+        image=IMAGE,
         restart_elsewhere_on_host_failure=True,
     ) as native:
         job_id = native["job_id"]

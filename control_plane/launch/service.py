@@ -481,14 +481,8 @@ def _price_request(
     spec["gpu_type_id"] = rate_quote["gpu_type_id"]
 
     # 4–5. versioned quote + expected burn / worst-case authorized amount.
-    # The burn is pinned to the rate just read: re-reading the book here
-    # could see a newer one and display a lower rate than the ceiling the
-    # spec binds above, and a later rate under that ceiling would then
-    # charge more than the price shown.
     try:
-        quote_ = quoting.quote_launch(
-            spec, runway_hours=runway_hours, hourly_micros=rate_quote["total_rate_micros"]
-        )
+        quote_ = quoting.quote_launch(spec, runway_hours=runway_hours)
     except RateAboveMax as exc:
         return None, {
             "ok": False,
@@ -508,6 +502,42 @@ def _price_request(
             "problems": [{"code": "rate_unavailable", "field": "gpu_model", "detail": str(exc)}],
             "plan_id": None,
         }
+    if quote_.hourly_burn_micros < rate_quote["total_rate_micros"]:
+        # The book fell between the binding read and this quote: the quote
+        # displays the lower rate, so bind the ceiling to the rate actually
+        # displayed. Left at the earlier read, the ceiling would let a
+        # later rate charge more than the price shown (an increase never
+        # reaches here — the quote above refuses it against the ceiling).
+        try:
+            current = quote_rate(
+                spec["gpu_model"],
+                spec["pricing_mode"],
+                num_gpus=spec["num_gpus"],
+                max_rate_micros=spec["max_rate_micros"],
+                gpu_type_id=spec["gpu_type_id"],
+            )
+        except RateAboveMax as exc:
+            return None, {
+                "ok": False,
+                "problems": [
+                    {
+                        "code": "rate_above_max",
+                        "field": "max_rate_micros",
+                        "detail": str(exc),
+                        "rate_micros": exc.rate_micros,
+                    }
+                ],
+                "plan_id": None,
+            }
+        except (ValueError, RateUnavailable) as exc:
+            return None, {
+                "ok": False,
+                "problems": [
+                    {"code": "rate_unavailable", "field": "gpu_model", "detail": str(exc)}
+                ],
+                "plan_id": None,
+            }
+        spec["max_rate_micros"] = current["unit_amount_micros"]
     # A limit stated as time becomes money at the quoted rate *before* the spec
     # is hashed, so the approval binds the amount, not the minutes.
     minutes = request.get("max_runtime_minutes")

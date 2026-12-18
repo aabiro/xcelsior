@@ -48,7 +48,7 @@ def _migration():
 
 
 def test_the_migration_and_placement_name_the_same_rate_columns_in_the_same_order():
-    assert tuple(name for name, _kind in _migration().COLUMNS) == RATE_SNAPSHOT_COLUMNS
+    assert tuple(name for name, _kind in _migration().SNAPSHOT_COLUMNS) == RATE_SNAPSHOT_COLUMNS
 
 
 def test_a_host_rate_is_the_list_rate_less_the_take_rate_rounded_down():
