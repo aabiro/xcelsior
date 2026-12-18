@@ -31,7 +31,7 @@ from db import _get_pg_pool
 from tests.fixtures.native_runtime import running_instance
 from tests.native_jobs import admit_fixture_job
 from tests.test_data_layer_readiness import finish_compute
-from tests._db_helpers import insert_host_row, quote_test_launch
+from tests._db_helpers import insert_host_row, price_test_gpu, quote_test_launch
 
 
 def _ledger(owner: str) -> tuple[int, int, str]:
@@ -118,6 +118,52 @@ def test_partial_balance_is_collected_the_wallet_suspended_and_the_job_stopped()
         assert paid == metered, "after the top-up the attempt is paid exactly once in full"
         balance, journal, status = _ledger(owner)
         assert balance == journal and status == "active"
+
+
+def test_a_balance_running_out_after_a_new_book_is_charged_at_the_rentals_own_rate():
+    """The rules' "a balance running out mid-run", with the book moved under the run.
+
+    A new book raises the GPU's rate tenfold while the rental runs; the pass that
+    empties the balance still owes the rental's own rate (its snapshot), collects
+    what the balance holds, records the rest as the shortfall and stops the run.
+    """
+    from rate_quote import usage_charge_micros
+
+    owner = f"emptied-{uuid.uuid4().hex[:10]}"
+    engine = get_billing_engine()
+    engine.deposit(owner, 0.25)
+    with running_instance(owner=owner, rate_cad=3.6, age_sec=600) as native:
+        job_id = native["job_id"]
+        _exact_meter_start(job_id)
+        with _get_pg_pool().connection() as conn:
+            model, started = conn.execute(
+                "SELECT j.spec->>'gpu_model', EXTRACT(EPOCH FROM a.started_at)::float8 "
+                "FROM jobs j JOIN job_attempts a ON a.attempt_id = j.active_attempt_id "
+                "WHERE j.job_id=%s",
+                (job_id,),
+            ).fetchone()
+        price_test_gpu(model, rate_cad=36.0)
+
+        assert engine.auto_billing_cycle()["errors"] == 0
+        balance, journal, status = _ledger(owner)
+        assert (balance, journal, status) == (0, 0, "suspended")
+        with _get_pg_pool().connection() as conn:
+            rows = conn.execute(
+                "SELECT status, amount_micros, period_end FROM billing_cycles "
+                "WHERE job_id=%s AND resource_type='gpu' ORDER BY period_start",
+                (job_id,),
+            ).fetchall()
+            stop = conn.execute(
+                "SELECT 1 FROM outbox_events WHERE aggregate_id=%s "
+                "AND destination_class='billing_stop'",
+                (job_id,),
+            ).fetchone()
+        assert [r[0] for r in rows] == ["charged", "failed"]
+        (_, collected, _), (_, shortfall, billed_to) = rows
+        assert collected == 250_000
+        # 3.60/h is 1000 micros a second; the new book's 36.00/h would owe ten times it.
+        assert collected + shortfall == usage_charge_micros(3_600_000, billed_to - started)
+        assert stop is not None, "the run stops when the balance reaches zero"
 
 
 def test_volume_charge_the_balance_cannot_cover_suspends_without_a_partial_debit(
