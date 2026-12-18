@@ -98,7 +98,21 @@ since spent on other content. The companion anticipated this and instructs
 the implementer to inspect the real head and renumber (§14, §22.10). This
 table is that renumbering, recorded once so no future work guesses.
 
-**Repository head: `213_a_rental_keeps_the_rates_it_started_at.py`.**
+**Repository head: `214_stripe_holds_no_compute_rate.py`.**
+
+214 drops the two tables the Stripe compute catalog import filled:
+`gpu_pricing`, the rate every launch used to be quoted from, and
+`stripe_compute_prices` (147), the immutable copies of the Stripe Prices it
+pointed at, with their `stripe_compute_price_immutable` trigger function.
+Decision D3 of the definitive billing rules makes the daily price book the only
+rate source; Stripe takes payments and quantity-only meters. Every launch is
+quoted from the live book and a rental keeps its rates in its own columns
+(213), so nothing reads either table, and the import that wrote them is
+deleted. It is a contract step: the release before it quotes launches from
+`gpu_pricing`, so it ships in two deploys, the first holding the schema at 213
+(`XCELSIOR_DEPLOY_MIGRATION_TARGET=213`), the second running 214. Downgrade
+re-creates both tables empty in their last shape, with the trigger; the
+imported rows are not restored. The runtime floor stays 213.
 
 213 gives each rental its rates as typed columns on `job_attempts`, written
 once when it is placed: `billed_gpu_count`, `max_rate_micros` (the rate the

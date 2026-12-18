@@ -25,7 +25,6 @@ from rate_quote import (
     FundingRequired,
     RateAboveMax,
     quote_rate,
-    stripe_amount_micros,
     usage_charge_micros,
 )
 from control_plane.attempts import report_attempt_status
@@ -547,14 +546,6 @@ def test_an_interactive_launch_is_held_and_priced_on_the_gpu_type_it_was_quoted(
             (jid,),
         ).fetchone()
     assert (quote["vram_gb"], quote["unit_amount_micros"], held) == (48, 890000, 890000)
-
-
-@pytest.mark.parametrize("amount", ["0.00001", "0", "-1", "NaN", "Infinity"])
-def test_stripe_import_refuses_unrepresentable_or_invalid_money(amount):
-    with pytest.raises(ValueError):
-        stripe_amount_micros(
-            {"currency": "cad", "billing_scheme": "per_unit", "unit_amount_decimal": amount}
-        )
 
 
 def test_a_mutable_payload_cannot_reprice_or_buy_the_whole_machine(paid_fleet):

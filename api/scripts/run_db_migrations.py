@@ -10,21 +10,13 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[2]
 MAINTENANCE_ENV = Path("/etc/xcelsior/db-maintenance.env")
 MIGRATOR_KEY = "XCELSIOR_POSTGRES_DSN_MIGRATOR"
-# 147 creates stripe_compute_prices and gpu_pricing.stripe_price_id, the only
-# relations the catalog import writes. A staged release may stop at or after it
-# (a contract migration ships in the release after its writers retire).
-CATALOG_MIN_REVISION = 147
 
 
-def run(
-    project=ROOT, credential_file=MAINTENANCE_ENV, *, target="head", import_compute_catalog=False
-) -> int:
+def run(project=ROOT, credential_file=MAINTENANCE_ENV, *, target="head") -> int:
+    # A staged release may stop before a contract migration, which ships in the
+    # release after its writers retire.
     if target != "head" and not re.fullmatch(r"[0-9]{3}", target):
         raise RuntimeError("migration target must be head or an absolute three-digit revision")
-    if import_compute_catalog and target != "head" and int(target) < CATALOG_MIN_REVISION:
-        raise RuntimeError(
-            f"compute catalog import requires migration {CATALOG_MIN_REVISION} or later"
-        )
     env = os.environ.copy()
     if credential_file.exists():
         if credential_file.stat().st_mode & 0o077:
@@ -81,23 +73,8 @@ def run(
             "api/scripts/maintain_db_partitions.py",
             "--grants-only",
         ]
-        result = subprocess.run(grants, cwd=project, env=env, check=False).returncode
-        if result:
-            return result
-    if not import_compute_catalog:
-        return 0
-    print("Importing verified Stripe compute Price identities...", flush=True)
-    catalog = [
-        *command,
-        "api",
-        "python",
-        "api/scripts/import_compute_catalog.py",
-        "--catalog",
-        "billing/stripe_catalog.json",
-        "--import-dsn-env",
-        MIGRATOR_KEY if credential else "XCELSIOR_POSTGRES_DSN",
-    ]
-    return subprocess.run(catalog, cwd=project, env=env, check=False).returncode
+        return subprocess.run(grants, cwd=project, env=env, check=False).returncode
+    return 0
 
 
 if __name__ == "__main__":
@@ -107,11 +84,8 @@ if __name__ == "__main__":
     parser.add_argument(
         "--target", default="head", help="absolute revision for staged writer handoffs"
     )
-    parser.add_argument("--import-compute-catalog", action="store_true")
     args = parser.parse_args()
     try:
-        raise SystemExit(
-            run(target=args.target, import_compute_catalog=args.import_compute_catalog)
-        )
+        raise SystemExit(run(target=args.target))
     except RuntimeError as exc:
         raise SystemExit(str(exc)) from None

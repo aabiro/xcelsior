@@ -657,7 +657,7 @@
   },
   "GET /api/pricing/models": {
     "class": "redundant",
-    "notes": "A narrower projection of the table get_pricing_reference already returns: the same gpu_pricing rows filtered to tier='standard' and pricing_mode='on_demand'."
+    "notes": "A narrower projection of what get_pricing_reference already returns: the same live price book's Standard rates, one per GPU model and VRAM size."
   },
   "GET /api/pricing/rates": {
     "class": "gap",

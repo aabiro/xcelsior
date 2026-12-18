@@ -256,7 +256,6 @@ BILLING_TABLES = frozenset(
         "ln_deposits",
         "stripe_event_inbox",
         "stripe_meter_event_outbox",
-        "stripe_compute_prices",
         "storage_billing_rates",
         # The daily price book (212). Written only by billing/price_book.py;
         # configs, references, books and rows are append-only.
@@ -293,7 +292,6 @@ MARKETPLACE_TABLES = frozenset(
     {
         "gpu_offers",
         "gpu_allocations",
-        "gpu_pricing",
         "provider_accounts",
         "reputation_events",
         "reputation_scores",

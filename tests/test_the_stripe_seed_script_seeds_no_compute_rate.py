@@ -1,18 +1,21 @@
-"""The Stripe seed script imports, and seeds from the published rate card.
+"""The Stripe seed script imports, and seeds no compute rate.
 
 `api/scripts/seed_stripe_products.py` imported `_GPU_PRICING_BASE` from `db`
 long after that table was deleted, so it failed on import and nobody could
-re-seed a Stripe account or recreate a meter. Stripe owns compute prices now:
-the script reads each GPU variant's published Prices from the snapshot
-(`service_tier_catalog`, the rows deploy imports into `gpu_pricing`) and skips
-any row that is not a published rate, such as an old Reserved term.
+re-seed a Stripe account or recreate a meter. It then seeded a Product and
+Prices for every GPU variant from the imported rate snapshot. Decision D3 of
+the definitive billing rules makes the daily price book the only rate source:
+Stripe takes payments and quantity-only meters, so the script seeds the meters,
+the wallet credits Product and the platform service Products, and no GPU
+Product or Price.
 
 These tests import the script itself, so a stale import fails the suite. A dry
 run must need no Stripe key, make no Stripe call and write nothing it was not
 asked to. An apply, here against an in-memory stand-in for the Stripe SDK,
-creates each meter with the keys `stripe_meters` names and keeps the rate
-snapshot the run does not own. The storage and token Prices follow the rates
-volumes and the serverless meter charge: change those and the seed follows.
+creates each meter with the keys `stripe_meters` names, creates nothing for a
+GPU, drops the compute sections an older catalog carried and keeps every key
+the run does not own. The storage and token Prices follow the rates volumes and
+the serverless meter charge: change those and the seed follows.
 """
 
 from __future__ import annotations
@@ -29,13 +32,9 @@ import pytest
 import stripe_meters
 import volumes
 from serverless import metering
-from stripe_catalog import price_lookup_key, variant_sku
 
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "api/scripts/seed_stripe_products.py"
-
-FOUR_090 = {"gpu_model": "RTX 4090", "vram_gb": 24, "form_factor": "PCIe", "high_frequency": False}
-A100 = {"gpu_model": "A100", "vram_gb": 80, "form_factor": "SXM", "high_frequency": False}
 
 
 def _load_script() -> ModuleType:
@@ -51,76 +50,20 @@ def seed() -> ModuleType:
     return _load_script()
 
 
-def _key(variant: dict, tier: str, mode: str) -> str:
-    return price_lookup_key(
-        variant["gpu_model"],
-        variant["vram_gb"],
-        variant["form_factor"],
-        variant["high_frequency"],
-        tier,
-        mode,
-    )
-
-
-def _row(variant: dict, tier: str, mode: str, price_id: str, product: str, cents: str) -> dict:
-    return {
-        "variant": variant,
-        "tier": tier,
-        "mode": mode,
-        "price": {
-            "id": price_id,
-            "object": "price",
-            "product": product,
-            "currency": "cad",
-            "billing_scheme": "per_unit",
-            "unit_amount_decimal": cents,
-            "lookup_key": _key(variant, tier, mode),
-            "nickname": f"{tier} · {mode}",
-            "livemode": True,
-            "active": True,
-        },
-    }
-
-
-# Amounts no multiplier would produce, so a pass proves they come from the card.
-STANDARD = {
-    _key(FOUR_090, "standard", "on_demand"): "49.5",
-    _key(A100, "standard", "on_demand"): "185",
-}
+#: A key the run does not own, which it must keep.
+UNOWNED = {"dashboard_branding": {"icon_file_id": "file_test_only"}}
 
 
 def _catalog() -> dict:
-    rows = [
-        _row(FOUR_090, "standard", "on_demand", "price_pub_1", "prod_pub_4090", "49.5"),
-        _row(FOUR_090, "standard", "spot", "price_pub_2", "prod_pub_4090", "19.8"),
-        _row(FOUR_090, "standard", "reserved_1mo", "price_pub_3", "prod_pub_4090", "39.6"),
-        _row(A100, "standard", "on_demand", "price_pub_5", "prod_pub_a100", "185"),
-    ]
-
-    def entry(row: dict) -> dict:
-        return {
-            "price_id": row["price"]["id"],
-            "lookup_key": row["price"]["lookup_key"],
-            "tier": row["tier"],
-            "mode": row["mode"],
-            "nickname": row["price"]["nickname"],
-        }
-
-    def variant(spec: dict, product: str) -> dict:
-        mine = [row for row in rows if row["variant"] is spec]
-        return {
-            "sku": variant_sku(
-                spec["gpu_model"], spec["vram_gb"], spec["form_factor"], spec["high_frequency"]
-            ),
-            "product_id": product,
-            **spec,
-            "prices": [entry(row) for row in mine if row["mode"] == "on_demand"],
-        }
-
+    """An older live catalog: the compute sections the import and seed used to write."""
     return {
         "stripe_mode": "live",
-        "gpu_variants": [variant(FOUR_090, "prod_pub_4090"), variant(A100, "prod_pub_a100")],
-        "service_tier_catalog": {"catalog_version": "rate-quote-v1:test", "prices": rows},
+        **UNOWNED,
+        "base_variants": 1,
+        "products": 2,
+        "price_rows": 1,
+        "gpu_variants": [{"sku": "xcelsior:rtx-4090:24:pcie:hf0", "product_id": "prod_old"}],
+        "service_tier_catalog": {"catalog_version": "rate-quote-v1:test", "prices": []},
     }
 
 
@@ -128,10 +71,6 @@ def _write_catalog(tmp_path: Path) -> Path:
     path = tmp_path / "stripe_catalog.json"
     path.write_text(json.dumps(_catalog(), indent=2) + "\n")
     return path
-
-
-def _variant(manifest: dict, spec: dict) -> dict:
-    return next(v for v in manifest["gpu_variants"] if v["gpu_model"] == spec["gpu_model"])
 
 
 class _NoStripe(ModuleType):
@@ -195,7 +134,7 @@ def test_the_seed_script_imports():
     assert callable(module.main)
 
 
-def test_a_dry_run_plans_the_published_standard_prices_without_stripe(
+def test_a_dry_run_plans_meters_and_platform_products_and_no_gpu_rate_without_stripe(
     seed, tmp_path, monkeypatch, capsys
 ):
     catalog_path = _write_catalog(tmp_path)
@@ -205,7 +144,7 @@ def test_a_dry_run_plans_the_published_standard_prices_without_stripe(
     monkeypatch.setitem(sys.modules, "stripe", _NoStripe("stripe"))
 
     assert seed.main(["--dry-run", "--catalog", str(catalog_path)]) == 0
-    assert "2 GPU variants, 2 published Prices" in capsys.readouterr().out
+    assert "none are seeded" in capsys.readouterr().out
     assert catalog_path.read_bytes() == published
     assert sorted(p.name for p in tmp_path.iterdir()) == ["stripe_catalog.json"]
 
@@ -216,31 +155,32 @@ def test_a_dry_run_plans_the_published_standard_prices_without_stripe(
     )
     assert catalog_path.read_bytes() == published
     plan = json.loads(plan_path.read_text())
-    standard = {
-        entry["lookup_key"]: entry["rate_cad_per_hr"]
-        for variant in plan["gpu_variants"]
-        for entry in variant["prices"]
-        if entry["tier"] == "standard"
-    }
-    assert standard == {key: float(cents) / 100 for key, cents in STANDARD.items()}
-    four_090 = _variant(plan, FOUR_090)
-    # Neither a spot nor a Reserved row in the card is seeded: Xcelsior sells neither.
-    assert [e["mode"] for e in four_090["prices"]] == ["on_demand"]
-    assert plan["service_tier_catalog"] == _catalog()["service_tier_catalog"]
+    assert not set(seed.COMPUTE_KEYS) & set(plan)
+    assert plan["dashboard_branding"] == UNOWNED["dashboard_branding"]
     meters = {plan[key]["event_name"] for key in ("gpu_meter", "meter_serverless")}
     meters.add(plan["meter_volume_storage"]["event_name"])
     assert meters == set(stripe_meters.METER_VALUE_KEYS)
+
+    # A first catalog needs nothing to merge into.
+    fresh = tmp_path / "fresh.json"
+    assert (
+        seed.main(
+            ["--dry-run", "--catalog", str(tmp_path / "none.json"), "--manifest-out", str(fresh)]
+        )
+        == 0
+    )
+    assert json.loads(fresh.read_text())["wallet_product"]["sku"] == "xcelsior-compute-credits"
 
     assert (
         seed.main(
             ["--dry-run", "--catalog", str(catalog_path), "--manifest-out", str(catalog_path)]
         )
         == 2
-    ), "a dry run must not overwrite the rate card with placeholder IDs"
+    ), "a dry run must not overwrite the catalog with placeholder IDs"
     assert catalog_path.read_bytes() == published
 
 
-def test_an_apply_seeds_meters_and_published_prices_and_keeps_the_rate_snapshot(
+def test_an_apply_seeds_meters_and_platform_products_and_nothing_for_a_gpu(
     seed, tmp_path, monkeypatch
 ):
     catalog_path = _write_catalog(tmp_path)
@@ -270,23 +210,18 @@ def test_an_apply_seeds_meters_and_published_prices_and_keeps_the_rate_snapshot(
             meter.value_settings["event_payload_key"] == stripe_meters.METER_VALUE_KEYS[event_name]
         )
 
-    gpu_prices = [p for p in fake.prices if "gpu_model" in p.metadata]
-    assert {p.lookup_key: p.unit_amount_decimal for p in gpu_prices} == STANDARD
-    assert {p.metadata["tier"] for p in gpu_prices} == {"standard"}
+    # Stripe holds no compute rate: no GPU Product, and no Price on the GPU meter.
+    assert not [p for p in fake.products if "gpu_model" in (p.metadata or {})]
     gpu_meter = meters[stripe_meters.EVENT_GPU_HOUR].id
-    assert {p.recurring["meter"] for p in gpu_prices} == {gpu_meter}
+    assert not [
+        p for p in fake.prices if (getattr(p, "recurring", None) or {}).get("meter") == gpu_meter
+    ]
+    assert not [p for p in fake.prices if "gpu_model" in (p.metadata or {})]
 
     written = json.loads(out.read_text())
     assert written["stripe_mode"] == "sandbox"
-    assert written["service_tier_catalog"] == _catalog()["service_tier_catalog"]
-    four_090 = _variant(written, FOUR_090)
-    assert four_090["product_id"].startswith("prod_fake_")
-    by_tier: dict[str, set[str]] = {}
-    for entry in four_090["prices"]:
-        by_tier.setdefault(entry["tier"], set()).add(entry["price_id"])
-    assert set(by_tier) == {"standard"}
-    assert all(pid.startswith("price_fake_") for pid in by_tier["standard"])
-    assert len(by_tier["standard"]) == 1
+    assert not set(seed.COMPUTE_KEYS) & set(written)
+    assert written["dashboard_branding"] == UNOWNED["dashboard_branding"]
 
     counts = (len(fake.products), len(fake.prices), len(fake.meters))
     assert seed.main([*base, "--manifest-out", str(out)]) == 0

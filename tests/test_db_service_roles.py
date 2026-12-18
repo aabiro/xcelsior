@@ -423,7 +423,8 @@ POSITIVE_CONTRACT = (
     ("scheduler", "outbox_events", "INSERT"),
     # ...and read the money/marketplace facts placement revalidates.
     ("scheduler", "wallets", "SELECT"),
-    ("scheduler", "gpu_pricing", "SELECT"),
+    ("scheduler", "price_rows", "SELECT"),
+    ("scheduler", "live_price_book", "SELECT"),
     # The reconciler repairs control state.
     ("reconciler", "gpu_device_allocations", "UPDATE"),
     ("reconciler", "reconciliation_findings", "INSERT"),

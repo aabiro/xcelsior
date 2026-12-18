@@ -6,8 +6,9 @@ below is the names one deletion removed. A tracked file that names one again
 fails the build, so a revert, a stale branch or a copied snippet cannot bring
 the old behaviour back quietly.
 
-Migrations keep their history (they created the old tables and dropped them),
-and changelogs record what shipped, so neither is searched.
+Migrations keep their history (they created the old tables and dropped them,
+and their README records each one), and changelogs record what shipped, so
+none of them is searched.
 """
 
 from __future__ import annotations
@@ -22,9 +23,12 @@ ROOT = Path(__file__).resolve().parents[1]
 #: Not searched: history that has to keep the old names.
 EXEMPT = (
     ":!api/migrations/versions/**",
+    ":!api/migrations/README.md",
     ":!CHANGELOG.md",
     ":!**/CHANGELOG.md",
     ":!tests/test_names_the_cutover_deleted_stay_deleted.py",
+    # Proves 214 drops the compute catalog tables and its downgrade restores them.
+    ":!tests/test_stripe_holds_no_compute_rate.py",
 )
 
 #: One list per deletion. Each holds identifiers that cannot appear innocently.
@@ -221,6 +225,27 @@ DELETED: dict[str, tuple[str, ...]] = {
         "premium_rate_multiplier",
     ),
     "host failure requeue": ("test_dead_host_jobs_requeued",),
+    "Stripe compute catalog (Phases 3 and 4)": (
+        "stripe_compute_prices",
+        "stripe_compute_price_immutable",
+        '"gpu_pricing"',
+        "FROM gpu_pricing",
+        "INTO gpu_pricing",
+        "UPDATE gpu_pricing",
+        "JOIN gpu_pricing",
+        "stripe_amount_micros",
+        "--import-compute-catalog",
+        "CATALOG_MIN_REVISION",
+        "BOOTSTRAP_SKIP_CATALOG",
+        "XCELSIOR_TEST_SKIP_STRIPE_CATALOG",
+        "price_lookup_key",
+        "variant_sku",
+        "resolve_product_id",
+        "_seed_gpu_catalog",
+        "RateCardMissing",
+        "load_rate_card",
+        "export_gpu_hardware_catalog",
+    ),
 }
 
 

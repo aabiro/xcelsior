@@ -4,7 +4,7 @@ system prompt, suggestions, database CRUD, confirmation state machine, and ALL t
 Coverage targets:
 - Every tool handler (20 tools)
 - Edge cases: empty input, missing args, budget filtering, unknown models
-- Real data verification: pricing from the imported Stripe catalog (billing/stripe_catalog.json)
+- Real data verification: pricing from the session's live price book (tests/_rate_card.py)
 - New tools: gpu_availability, volumes, checkpoints, list_api_keys, revoke_api_key
 
 MOCKING STRATEGY:
@@ -501,32 +501,15 @@ class TestRecommendGpu:
         assert "recommendations" in result
 
 
-def _catalog_standard(model, mode="on_demand", *, vram_gb=None):
-    """(CAD rate, Price id) of the Standard rate a quote picks, from the rate card."""
-    from decimal import Decimal
-    from stripe_catalog import load_manifest
+def _book_standard(model, *, vram_gb=None):
+    """The Standard CAD rate a quote picks, from the rates the session book publishes."""
+    from tests._rate_card import standard_rate
 
-    rows = [
-        r
-        for r in load_manifest()["service_tier_catalog"]["prices"]
-        if r["variant"]["gpu_model"] == model
-        and r["tier"] == "standard"
-        and r["mode"] == mode
-        and (vram_gb is None or r["variant"]["vram_gb"] == vram_gb)
-    ]
-    row = min(
-        rows,
-        key=lambda r: (
-            r["variant"]["vram_gb"],
-            r["variant"]["high_frequency"],
-            r["variant"]["form_factor"],
-        ),
-    )
-    return float(Decimal(row["price"]["unit_amount_decimal"]) / 100), row["price"]["id"]
+    return standard_rate(model, vram_gb=vram_gb)[0] / 1_000_000
 
 
 class TestEstimateCost:
-    """Tests for _tool_estimate_cost — the on-demand Stripe quote from the imported catalog."""
+    """Tests for _tool_estimate_cost — the on-demand quote from the live price book."""
 
     def test_rtx4090(self):
         result = _TOOL_HANDLERS["estimate_cost"](
@@ -565,7 +548,7 @@ class TestEstimateCost:
         assert set(result["rates_cad_per_gpu_hr"]) == {"on_demand"}
         assert not any(key.startswith(("spot", "reserved")) for key in result)
         for mode in ("on_demand",):
-            rate, _ = _catalog_standard("RTX 4090", mode)
+            rate = _book_standard("RTX 4090")
             assert result["rates_cad_per_gpu_hr"][mode] == pytest.approx(rate), mode
             assert "stripe_price_ids" not in result
             assert isinstance(result["price_book_version"], int)
@@ -575,7 +558,7 @@ class TestEstimateCost:
         result = _TOOL_HANDLERS["estimate_cost"](
             {"gpu_model": "RTX 4090", "gpu_count": 1, "hours": 1}, _user()
         )
-        expected, _ = _catalog_standard("RTX 4090")
+        expected = _book_standard("RTX 4090")
         assert result["base_rate_cad_per_gpu_hr"] == pytest.approx(expected)
 
     def test_vram_in_name_selects_the_variant(self):
@@ -586,12 +569,8 @@ class TestEstimateCost:
             {"gpu_model": "A100 40GB", "gpu_count": 1, "hours": 1}, _user()
         )
         assert (r80["gpu_model"], r80["vram_gb"]) == ("A100", 80)
-        assert r80["base_rate_cad_per_gpu_hr"] == pytest.approx(
-            _catalog_standard("A100", vram_gb=80)[0]
-        )
-        assert r40["base_rate_cad_per_gpu_hr"] == pytest.approx(
-            _catalog_standard("A100", vram_gb=40)[0]
-        )
+        assert r80["base_rate_cad_per_gpu_hr"] == pytest.approx(_book_standard("A100", vram_gb=80))
+        assert r40["base_rate_cad_per_gpu_hr"] == pytest.approx(_book_standard("A100", vram_gb=40))
         assert r80["base_rate_cad_per_gpu_hr"] > r40["base_rate_cad_per_gpu_hr"]
 
     def test_asking_for_spot_still_quotes_on_demand(self):
@@ -709,7 +688,7 @@ class TestSlaTerms:
 
 
 class TestGetPricing:
-    """Tests for _tool_get_pricing — the published on-demand rate from the imported catalog."""
+    """Tests for _tool_get_pricing — the published on-demand rate from the live price book."""
 
     def test_returns_pricing(self):
         result = _TOOL_HANDLERS["get_pricing"]({}, _user())
@@ -722,15 +701,12 @@ class TestGetPricing:
         assert any("4090" in k for k in ref)
 
     def test_has_real_rates(self):
-        from stripe_catalog import load_manifest
+        from tests._rate_card import MODELS
 
         result = _TOOL_HANDLERS["get_pricing"]({}, _user())
-        models = {
-            r["variant"]["gpu_model"] for r in load_manifest()["service_tier_catalog"]["prices"]
-        }
-        for gpu in models:
+        for gpu in MODELS:
             entry = result["reference_pricing"][gpu]
-            assert entry["base_rate_cad"] == pytest.approx(_catalog_standard(gpu)[0]), gpu
+            assert entry["base_rate_cad"] == pytest.approx(_book_standard(gpu)), gpu
             assert not any(key.startswith(("spot", "reserved")) for key in entry), gpu
 
 
@@ -1803,13 +1779,10 @@ class TestToolHandlerIntegration:
 
     def test_pricing_matches_estimate_base_rate(self):
         """get_pricing and estimate_cost should use same base rates."""
-        from stripe_catalog import load_manifest
+        from tests._rate_card import MODELS
 
         pricing = _TOOL_HANDLERS["get_pricing"]({}, _user())
-        catalog = {
-            r["variant"]["gpu_model"] for r in load_manifest()["service_tier_catalog"]["prices"]
-        }
-        for gpu_name in sorted(catalog):
+        for gpu_name in MODELS:
             entry = pricing["reference_pricing"][gpu_name]
             est = _TOOL_HANDLERS["estimate_cost"](
                 {"gpu_model": gpu_name, "gpu_count": 1, "hours": 1}, _user()

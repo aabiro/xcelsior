@@ -375,6 +375,17 @@ def authorize_operator(customer_id: str) -> None:
     print(json.dumps({"ok": True}))
 
 
+def publish_test_book() -> None:
+    """Publish the test rate card's live price book (invented rates), as the suite does.
+
+    Through the price book's own admin calls and publish; nothing writes a book row.
+    """
+    from tests._db_helpers import publish_test_rates
+    from tests._rate_card import RATE_CARD
+
+    print(json.dumps({"book_version": publish_test_rates(RATE_CARD)}))
+
+
 def main() -> None:
     if os.environ.get("XCELSIOR_ENV") != "test":
         raise RuntimeError("MCP fixtures require an explicit test environment")
@@ -393,6 +404,7 @@ def main() -> None:
     trace_parser.add_argument("job_id")
     sub.add_parser("spend-counter-check")
     sub.add_parser("registry-up")
+    sub.add_parser("publish-test-book")
     cleanup_parser = sub.add_parser("cleanup")
     cleanup_parser.add_argument("prefix")
     args = parser.parse_args()
@@ -410,6 +422,8 @@ def main() -> None:
         spend_counter_check()
     elif args.command == "registry-up":
         registry_up()
+    elif args.command == "publish-test-book":
+        publish_test_book()
     else:
         cleanup(args.prefix)
 

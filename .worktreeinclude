@@ -4,8 +4,9 @@
 # The suite runs on .env.test only; tests/conftest.py exits when it is missing.
 # Never list .env here: it holds live credentials and the tests never load it.
 .env.test
-# Scrubbed from the repo in the 2026-11-11 history rewrite, but host_metadata and
-# tests/conftest.py still read it, so a checkout without it fails with
-# KeyError 'service_tier_catalog'.
+# Scrubbed from the repo in the 2026-11-11 history rewrite, but invoice lines
+# read their platform Products from it (billing/stripe_catalog.py), and so do
+# the tests that check them; without it, set XCELSIOR_STRIPE_CATALOG to
+# tests/fixtures/stripe_catalog.synthetic.json as hosted CI does.
 billing/stripe_catalog.json
 billing/stripe_dashboard.json

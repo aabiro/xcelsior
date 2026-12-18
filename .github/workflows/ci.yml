@@ -222,11 +222,9 @@ jobs:
       XCELSIOR_POSTGRES_DSN: "postgresql://xcelsior:test@localhost:5432/xcelsior_test"
       XCELSIOR_PG_DSN: "postgresql://xcelsior:test@localhost:5432/xcelsior_test"
       XCELSIOR_BG_TASKS: "false"
-      # These gates price nothing, so they run without the Stripe catalog that
-      # the `test` job imports: the bootstrap skips its import, and so does the
-      # session fixture in tests/conftest.py. Both are explicit opt-outs.
-      BOOTSTRAP_SKIP_CATALOG: "1"
-      XCELSIOR_TEST_SKIP_STRIPE_CATALOG: "1"
+      # These gates price nothing, so the session fixture in tests/conftest.py
+      # publishes no test price book for them. An explicit opt-out.
+      XCELSIOR_TEST_SKIP_PRICE_BOOK: "1"
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -334,11 +332,11 @@ jobs:
       XCELSIOR_SCHEDULER_URL: "http://127.0.0.1:9501"
       XCELSIOR_RATE_LIMIT_REQUESTS: "10000"
       XCELSIOR_AUTH_RATE_LIMIT_REQUESTS: "10000"
-      # The suite's price oracle. billing/stripe_catalog.json is a gitignored
-      # export of live Stripe configuration, so a checkout has none; CI reads
-      # and imports this synthetic catalog instead (fake ids, test mode,
-      # invented rates), made by api/scripts/make_synthetic_stripe_catalog.py.
-      # Local runs keep the real export.
+      # The Stripe Products and meters the suite reads. billing/stripe_catalog.json
+      # is a gitignored export of live Stripe configuration, so a checkout has
+      # none; CI reads this synthetic catalog instead (fake ids, test mode),
+      # made by api/scripts/make_synthetic_stripe_catalog.py. Local runs keep
+      # the real export. Rates come from the test price book, not from here.
       XCELSIOR_STRIPE_CATALOG: tests/fixtures/stripe_catalog.synthetic.json
       # Honor pyproject timeout=180 (func_only); do not override with a lower cap.
     steps:

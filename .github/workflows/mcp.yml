@@ -143,9 +143,9 @@ jobs:
       XCELSIOR_REGISTRY_URL: registry.rehearsal.test/xcelsior
       XCELSIOR_MCP_E2E_PYTHON: ${{ github.workspace }}/.venv/bin/python
       # billing/stripe_catalog.json is a gitignored export of live Stripe
-      # configuration, so a checkout has none. The bootstrap imports this
-      # synthetic catalog instead (fake ids, test mode, invented rates), made
-      # by api/scripts/make_synthetic_stripe_catalog.py.
+      # configuration, so a checkout has none. The API reads this synthetic
+      # catalog instead (fake ids, test mode), made by
+      # api/scripts/make_synthetic_stripe_catalog.py.
       XCELSIOR_STRIPE_CATALOG: tests/fixtures/stripe_catalog.synthetic.json
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -169,13 +169,16 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y redis-server
       - name: Bootstrap real PostgreSQL and API
-        # The from-empty bootstrap migrates and imports the Stripe catalog, as
-        # deploy does: the journey launches an instance, and a launch with no
-        # imported price is refused. PYTHONPATH is the image's package path;
-        # without it `api` resolves to the api/ directory, not api/api.py.
+        # The from-empty bootstrap migrates, as deploy does. The journey
+        # launches an instance, and every launch is priced from the live price
+        # book, so the fixture publishes the test rate card's book (invented
+        # rates) through the price book's own admin calls. PYTHONPATH is the
+        # image's package path; without it `api` resolves to the api/
+        # directory, not api/api.py.
         run: |
           bash api/scripts/bootstrap_pg_from_empty.sh
           export PYTHONPATH="$PWD/archive:$PWD/billing:$PWD/workers:$PWD/auth:$PWD/hosts:$PWD/privacy:$PWD/api:$PWD/core:$PWD"
+          uv run python api/scripts/mcp_e2e_fixture.py publish-test-book
           uv run uvicorn api:app --host 127.0.0.1 --port 18980 > /tmp/xcelsior-mcp-api.log 2>&1 &
           echo $! > /tmp/xcelsior-mcp-api.pid
           for attempt in $(seq 1 60); do

@@ -194,37 +194,38 @@ workflow artifacts.
 Two things stopped hosted CI the first time it ran (2026-12-01). The owner
 decided both the same day.
 
-**The Stripe catalog.** `billing/stripe_catalog.json` is the suite's price
-oracle: the session fixture in `tests/conftest.py` and the from-empty bootstrap
-import it, and tests read expected prices from it. It is also a gitignored
-export of live Stripe configuration, scrubbed from history on 2026-11-11 and
-kept out by `tests/test_internal_documents_are_not_tracked.py`. A checkout does
-not have it.
+**The Stripe catalog.** `billing/stripe_catalog.json` is a gitignored export of
+live Stripe configuration, scrubbed from history on 2026-11-11 and kept out by
+`tests/test_internal_documents_are_not_tracked.py`. A checkout does not have
+it. When hosted CI first ran it was also the suite's price oracle; since
+Stripe stopped holding compute rates (decision D3 of the definitive billing
+rules, migration 214) it holds only the wallet and platform service Products and
+the usage meters, which invoice lines and their tests read.
 
 Of the three ways considered (a synthetic catalog; the real export encrypted in
 the repository; the real export fetched from a private place), the owner chose
 the synthetic one. `api/scripts/make_synthetic_stripe_catalog.py` writes
 `tests/fixtures/stripe_catalog.synthetic.json`: the real export's shape, with
-`price_synthetic_…`/`prod_synthetic_…`/`mtr_synthetic_…` ids, test mode
-throughout, and rates invented from VRAM. It never reads the export or contacts
-Stripe. `ci.yml`'s `test` job and `mcp.yml`'s `real-stack` job set
-`XCELSIOR_STRIPE_CATALOG` to it, which the bootstrap, the session fixture and
-`stripe_catalog.load_manifest` read in place of the export. Local runs leave it
-unset and keep the real export. Deploy's import (`run_db_migrations.py`) does
-not read the variable.
+`prod_synthetic_…`/`mtr_synthetic_…` ids and test mode throughout. It never
+reads the export or contacts Stripe. `ci.yml`'s `test` job and `mcp.yml`'s
+`real-stack` job set `XCELSIOR_STRIPE_CATALOG` to it, which
+`stripe_catalog.load_manifest` reads in place of the export. Local runs leave
+it unset and keep the real export.
 
-The trade: CI checks the code against invented prices. The one test that checks
-the published rates themselves skips on the synthetic catalog.
 `tests/test_the_synthetic_stripe_catalog_carries_every_key_the_code_reads.py`
 keeps the two catalogs together: the readers may read only the keys the
 generator's `REQUIRED_KEY_PATHS` declares, the synthetic catalog must carry all
 of them, and where the real export is present it must carry them too and the
-synthetic catalog must carry every key path it has. Regenerate after changing
-`hosts/gpu_catalog.json`, the tier factors, the reserved discounts or the
-platform rates; the same test fails until you do.
+synthetic catalog must carry every key path it has (an export with the compute
+sections Stripe no longer holds draws a warning to export again).
 
-`control-plane` does not price anything, so it opts out explicitly
-(`BOOTSTRAP_SKIP_CATALOG=1`, `XCELSIOR_TEST_SKIP_STRIPE_CATALOG=1`).
+**The rates.** Every launch is quoted from the live price book, so the session
+fixture in `tests/conftest.py` publishes one before any test runs, at the rates
+in `tests/_rate_card.py`: invented from VRAM, plainly so, and the same locally
+and in CI. Tests read expected rates from there or from the live book. The
+`mcp.yml` real stack publishes the same book after its bootstrap
+(`api/scripts/mcp_e2e_fixture.py publish-test-book`). `control-plane` does not
+price anything, so it opts out explicitly (`XCELSIOR_TEST_SKIP_PRICE_BOOK=1`).
 
 **Migration reversibility.** `control-plane`'s last step used to downgrade head
 to 053 and back. Two later migrations deliberately keep their tables on

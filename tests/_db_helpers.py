@@ -183,8 +183,8 @@ def delete_users_but_host_owners(conn) -> None:
     )
 
 
-#: A GPU the imported Stripe catalog prices (conftest imports it once per
-#: session). Every customer submission quotes and funds a Stripe Price, so a
+#: A GPU the session's live price book prices (conftest publishes it once per
+#: session). Every customer submission is quoted from the book and funded, so a
 #: test that submits for an owner names a priced GPU and funds that owner.
 PRICED_GPU = "RTX 4090"
 

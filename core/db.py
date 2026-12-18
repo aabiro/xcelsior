@@ -313,11 +313,9 @@ def _ensure_pg_tables(conn):
     """Startup check: refuse an unmigrated database; never write schema or data.
 
     Schema evolution is owned by Alembic (residual ensure-only objects
-    live in migration 061). Compute prices have one writer, the Stripe
-    catalog import (``api/scripts/import_compute_catalog.py::import_catalog``,
-    run by ``run_db_migrations.py --import-compute-catalog`` at deploy), so
-    startup writes no ``gpu_pricing`` rows. On an unmigrated database this
-    refuses to invent schema and logs — operators must run
+    live in migration 061). Rates have one writer, the price book's publish
+    (``billing/price_book.py``), so startup writes no rates. On an unmigrated
+    database this refuses to invent schema and logs — operators must run
     ``alembic upgrade head`` or ``scripts/bootstrap_pg_from_empty.sh``.
     """
     from control_plane.db_roles import current_service, roles_required, service_dsn_env_var

@@ -1868,7 +1868,7 @@ docker compose build $build_args frontend
     # run_db_migrations.py also grants the runtime roles what the new schema
     # gives them (from this release's image), so a table this release created
     # is usable the moment its API goes live.
-    ssh_cmd "cd /opt/xcelsior && python3 api/scripts/run_db_migrations.py --import-compute-catalog --target ${migration_target}" || error "Migration, runtime grants or Stripe catalog import failed — aborting before API activation."
+    ssh_cmd "cd /opt/xcelsior && python3 api/scripts/run_db_migrations.py --target ${migration_target}" || error "Migration or runtime grants failed — aborting before API activation."
     success "Migrations applied (target ${migration_target})"
 
     # ── Blue-green zero-downtime swap ────────────────────────────────────
@@ -2290,14 +2290,18 @@ deploy_test_local() {
 
     docker compose -p xcelsior-test ps
 
-    # Every customer launch quotes a Stripe Price. Production imports the
-    # versioned snapshot after Alembic (run_db_migrations.py
-    # --import-compute-catalog); without it every test-stack launch is refused.
-    log "Importing the Stripe compute Price snapshot into ${stack_db}..."
-    docker compose -p xcelsior-test exec -T api python api/scripts/import_compute_catalog.py \
-        --catalog billing/stripe_catalog.json --import-dsn-env XCELSIOR_POSTGRES_DSN \
-        || error "Test stack catalog import failed — launches would be refused."
-    success "Test stack Price snapshot imported"
+    # Every customer launch is priced from the live price book. A new test
+    # database has none until an admin prices its GPU types and publishes
+    # (/api/admin/price-book), so say so instead of leaving every launch to be
+    # refused without a reason.
+    if docker compose -p xcelsior-test exec -T api python -c \
+        "from db import pg_connection
+with pg_connection() as conn:
+    raise SystemExit(0 if conn.execute('SELECT 1 FROM live_price_book').fetchone() else 1)"; then
+        success "Test stack has a live price book"
+    else
+        warn "Test stack ${stack_db} has no live price book: launches are refused until an admin publishes one (/api/admin/price-book)."
+    fi
 
     switch_local_worker test
 

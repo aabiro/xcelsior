@@ -1160,7 +1160,7 @@ def api_register_host(h: HostIn, request: Request):
 
 # ── Model: RegisterHostRequest (web-facing registration form) ──
 
-# The GPU models of the Stripe compute catalog (billing/stripe_catalog.json).
+# The GPU models of the public hardware list (hosts/gpu_catalog.json).
 _VALID_GPU_MODELS = CANONICAL_GPU_MODELS
 
 # ISO 3166-1 alpha-2 — every assigned country code

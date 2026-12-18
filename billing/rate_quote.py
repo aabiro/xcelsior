@@ -20,7 +20,7 @@ from __future__ import annotations
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Any, Callable
 
-from money import CURRENCY, CURRENCY_LOWER, micros_to_cad
+from money import CURRENCY, micros_to_cad
 
 POLICY_VERSION = "rate-quote-v2"
 #: The one book tier a launch is priced from, per GPU type.
@@ -110,21 +110,6 @@ def frozen_rate_micros(job: dict[str, Any]) -> tuple[int, int]:
             raise ValueError("A serverless quote needs a positive integer rate and GPU count")
         return rate, rate * count
     raise UnquotedJob(f"Job {job.get('job_id') or '(unnamed)'} carries no frozen quote")
-
-
-def stripe_amount_micros(price: dict[str, Any]) -> int:
-    """Stripe decimal cents -> exact ledger micro-CAD; refuse unsupported prices."""
-    if price.get("currency") != CURRENCY_LOWER or price.get("billing_scheme") != "per_unit":
-        raise ValueError("Compute prices must use CAD per-unit pricing")
-    amount = price.get("unit_amount_decimal")
-    if amount is None:
-        amount = price.get("unit_amount")
-    if amount is None or isinstance(amount, bool):
-        raise ValueError("Stripe price has no explicit unit amount")
-    micros = Decimal(str(amount)) * 10_000
-    if not micros.is_finite() or micros <= 0 or micros != micros.to_integral_value():
-        raise ValueError("Stripe price must be positive and representable in micro-CAD")
-    return int(micros)
 
 
 #: Today's Standard rows: the live book's rate for every active GPU type. Every

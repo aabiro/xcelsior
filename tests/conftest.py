@@ -660,58 +660,26 @@ def test_host_owner_account():
 
 @pytest.fixture(scope="session", autouse=True)
 def live_price_book():
-    """Publish a live price book that prices every GPU the rate card lists.
+    """Publish a live price book that prices every GPU on the test rate card.
 
     Every customer launch is quoted its GPU type's rate in the live book, so a
     database without one refuses them all. The book is published through the
     price book's own admin calls and publish (``tests._db_helpers.
-    publish_test_rates``), each GPU type pinned at its rate on the rate card;
-    tests never derive a price from a multiplier or write book rows. Skipped
-    when there is no database, like the other DB fixtures.
-
-    The rate card is the Standard on-demand rows of billing/stripe_catalog.json,
-    the gitignored live export, or of the file $XCELSIOR_STRIPE_CATALOG names:
-    hosted CI, which has no export, points it at
-    tests/fixtures/stripe_catalog.synthetic.json.
+    publish_test_rates``), each GPU type pinned at its rate on the test rate
+    card (``tests/_rate_card.py``, invented rates); tests never derive a price
+    from a multiplier or write book rows. Skipped when there is no database,
+    like the other DB fixtures.
     """
-    import json
-    from decimal import Decimal
-
-    from stripe_catalog import CATALOG_PATH_ENV, catalog_path
     from tests._db_helpers import postgres_is_reachable, publish_test_rates
+    from tests._rate_card import RATE_CARD
 
     if (os.environ.get("XCELSIOR_DB_BACKEND") or "").lower() not in ("postgres", "dual"):
         return
     # An explicit opt-out, never a fallback: CI's control-plane job runs only
     # gates that price nothing (migration chain, backfills, placement
-    # concurrency). A missing rate card anywhere else still fails here.
-    if os.environ.get("XCELSIOR_TEST_SKIP_STRIPE_CATALOG") == "1":
+    # concurrency).
+    if os.environ.get("XCELSIOR_TEST_SKIP_PRICE_BOOK") == "1":
         return
     if not postgres_is_reachable():
         return
-
-    path = catalog_path()
-    if not path.exists():
-        pytest.fail(
-            f"No rate card at {path}. Local runs read billing/stripe_catalog.json, "
-            f"the gitignored live export; without one, set {CATALOG_PATH_ENV}="
-            "tests/fixtures/stripe_catalog.synthetic.json, as hosted CI does.",
-            pytrace=False,
-        )
-    manifest = json.loads(path.read_text())
-    variants = []
-    for entry in manifest["service_tier_catalog"]["prices"]:
-        if entry["tier"] != "standard" or entry["mode"] != "on_demand":
-            continue
-        variant, price = entry["variant"], entry["price"]
-        cents = price.get("unit_amount_decimal", price.get("unit_amount"))
-        variants.append(
-            (
-                variant["gpu_model"],
-                variant["vram_gb"],
-                {"pcie": "PCIe", "sxm": "SXM", "oam": "OAM"}[str(variant["form_factor"]).lower()],
-                variant["high_frequency"],
-                int(Decimal(str(cents)) * 10_000),
-            )
-        )
-    publish_test_rates(variants)
+    publish_test_rates(RATE_CARD)

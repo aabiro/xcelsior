@@ -89,7 +89,7 @@ def test_staged_target_refuses_relative_or_unreviewed_revision_shapes(tmp_path, 
 
 
 @pytest.mark.parametrize("migration_exit", [0, 7])
-def test_catalog_import_shares_the_one_shot_credential_and_waits_for_migration(
+def test_the_grants_share_the_one_shot_credential_and_wait_for_the_migration(
     tmp_path, monkeypatch, migration_exit
 ):
     from types import SimpleNamespace
@@ -111,24 +111,20 @@ def test_catalog_import_shares_the_one_shot_credential_and_waits_for_migration(
         return SimpleNamespace(returncode=migration_exit if "alembic" in command else 0)
 
     monkeypatch.setattr(entrypoint.subprocess, "run", run_command)
-    assert entrypoint.run(tmp_path, private, import_compute_catalog=True) == migration_exit
-    assert len(calls) == (1 if migration_exit else 3)
+    assert entrypoint.run(tmp_path, private) == migration_exit
+    # Nothing follows the grants: rates live in the price book, and a deploy
+    # imports no Stripe catalog into the database.
+    assert len(calls) == (1 if migration_exit else 2)
     for command, env in calls:
         assert "private-catalog-fixture" not in json.dumps(command)
         assert env["XCELSIOR_POSTGRES_DSN_MIGRATOR"] == "private-catalog-fixture"
     if not migration_exit:
         assert calls[1][0][-2:] == ["api/scripts/maintain_db_partitions.py", "--grants-only"]
-        assert calls[2][0][-2:] == ["--import-dsn-env", "XCELSIOR_POSTGRES_DSN_MIGRATOR"]
-        assert "api/scripts/import_compute_catalog.py" in calls[2][0]
-    with pytest.raises(RuntimeError, match="requires migration 147 or later"):
-        entrypoint.run(tmp_path, private, target="145", import_compute_catalog=True)
 
 
-def test_a_staged_release_stops_before_the_contract_and_still_imports_the_catalog(
-    tmp_path, monkeypatch
-):
+def test_a_staged_release_stops_before_the_contract_and_still_grants(tmp_path, monkeypatch):
     # Release one of a contract (149 drops a column the old release writes):
-    # migrate to 148, import the catalog, and leave 149 for the next deploy.
+    # migrate to 148, grant, and leave 149 for the next deploy.
     from types import SimpleNamespace
 
     private = tmp_path / "maintenance.env"
@@ -148,10 +144,10 @@ def test_a_staged_release_stops_before_the_contract_and_still_imports_the_catalo
         return SimpleNamespace(returncode=0)
 
     monkeypatch.setattr(entrypoint.subprocess, "run", run_command)
-    assert entrypoint.run(tmp_path, private, target="148", import_compute_catalog=True) == 0
+    assert entrypoint.run(tmp_path, private, target="148") == 0
     assert calls[0][-3:] == ["alembic", "upgrade", "148"]
     assert calls[1][-1] == "--grants-only"
-    assert "api/scripts/import_compute_catalog.py" in calls[2]
+    assert len(calls) == 2
 
 
 @pytest.mark.parametrize("grants_exit", [0, 5])
@@ -160,9 +156,9 @@ def test_runtime_grants_follow_the_migration_and_a_failure_stops_the_deploy(
 ):
     """A table the release created must be usable before its API goes live.
 
-    The grants run from this release's image, right after Alembic and before
-    the catalog import; if they fail, nothing after them runs and the deploy
-    aborts before activation (deploy.sh treats any non-zero as fatal).
+    The grants run from this release's image, right after Alembic; if they
+    fail, the deploy aborts before activation (deploy.sh treats any non-zero
+    as fatal).
     """
     from types import SimpleNamespace
 
@@ -183,9 +179,8 @@ def test_runtime_grants_follow_the_migration_and_a_failure_stops_the_deploy(
         return SimpleNamespace(returncode=grants_exit if "--grants-only" in command else 0)
 
     monkeypatch.setattr(entrypoint.subprocess, "run", run_command)
-    assert entrypoint.run(tmp_path, private, import_compute_catalog=True) == grants_exit
-    assert [call[-1] for call in calls[:2]] == ["head", "--grants-only"]
-    assert len(calls) == (3 if grants_exit == 0 else 2)
+    assert entrypoint.run(tmp_path, private) == grants_exit
+    assert [call[-1] for call in calls] == ["head", "--grants-only"]
 
 
 def test_without_a_migration_credential_there_is_nothing_to_grant_with(tmp_path, monkeypatch):
