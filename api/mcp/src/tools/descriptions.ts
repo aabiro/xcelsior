@@ -108,7 +108,7 @@ const DESCRIPTIONS: Record<ToolName, string> = {
     "when it is ready, alongside the host-key fingerprint when available.",
 
   cancel_instance:
-    "Cancel a queued or running instance and stop its hourly billing. Use when the user wants to " +
+    "Cancel a queued or running instance and stop its per-second billing. Use when the user wants to " +
     "stop paying for a job — this is the normal way to end work. Call it with confirm:false " +
     "first: that returns a preview of what will stop and changes nothing, so you do not need " +
     "get_instance beforehand — the preview comes from the tool that will do the work, which a " +
@@ -121,7 +121,7 @@ const DESCRIPTIONS: Record<ToolName, string> = {
     "ordinary shutdown. Call it with confirm:false first: that returns a preview of exactly what " +
     "will be destroyed and changes nothing, so you do not need get_instance beforehand — the " +
     "preview comes from the tool that will do the work, which a status read does not. Then call " +
-    "again with confirm:true. Stops hourly billing immediately, and is irreversible: " +
+    "again with confirm:true. Stops billing immediately, and is irreversible: " +
     "instance-local state is destroyed and cannot be recovered.",
 
   stop_instance:
@@ -168,7 +168,7 @@ const DESCRIPTIONS: Record<ToolName, string> = {
     LAUNCH_STEPS +
     "Every launch needs a spending limit, max_minutes or max_spend_cad, when " +
     "preparing the plan; the instance stops itself at it. Tell the user the limit, about how " +
-    "long it lasts and when the approval expires. Executing starts hourly billing, waits up to " +
+    "long it lasts and when the approval expires. Executing starts per-second billing, waits up to " +
     "wait_timeout_seconds for the instance to reach running, and returns connection details " +
     "plus a log tail. Repeating the execute call with the same plan_id returns the same job; " +
     "it never launches a second.",
@@ -696,7 +696,7 @@ const DESCRIPTIONS: Record<ToolName, string> = {
     "identity and history. Use when an instance failed for a transient reason and the user wants " +
     "it to run again. Requires expected_version, the `version` get_instance returns, and an " +
     "idempotency key, so a " +
-    "repeated call cannot produce a second attempt. Starts hourly billing again once the new " +
+    "repeated call cannot produce a second attempt. Starts per-second billing again once the new " +
     "attempt runs." +
     " Call it with confirm:false (the default) first: that previews the instance and its current state, and changes nothing. Then call again with confirm:true to act.",
 
