@@ -1,0 +1,24 @@
+# A web console for the Garage store: buckets, keys, usage, and a file browser
+# for each bucket (README.md, "Browse the store"). Opt-in, on the machine that
+# runs Garage, added to the main file so it joins Garage's network:
+#
+#   docker compose -f docker-compose.yml -f webui.compose.yml up -d webui
+#
+# It holds Garage's admin token, so it signs in with GARAGE_WEBUI_AUTH and
+# listens only where GARAGE_WEBUI_BIND says: loopback, or a private-network
+# address. Never publish it.
+services:
+  webui:
+    image: khairul169/garage-webui:1.1.0
+    restart: unless-stopped
+    depends_on: [garage]
+    environment:
+      API_BASE_URL: http://garage:3903
+      API_ADMIN_KEY: ${GARAGE_ADMIN_TOKEN:?set GARAGE_ADMIN_TOKEN in .env}
+      S3_ENDPOINT_URL: http://garage:3900
+      S3_REGION: garage
+      AUTH_USER_PASS: ${GARAGE_WEBUI_AUTH:?set GARAGE_WEBUI_AUTH in .env (user:bcrypt hash)}
+    volumes:
+      - ./garage.toml:/etc/garage.toml:ro
+    ports:
+      - "${GARAGE_WEBUI_BIND:-127.0.0.1:3909}:3909"

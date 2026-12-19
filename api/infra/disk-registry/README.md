@@ -89,6 +89,31 @@ curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:5000/v2/   # 401: toke
 Garage uses sqlite for metadata and snapshots it every 6 hours. On a single
 node nothing else can rebuild metadata that an unclean shutdown corrupted.
 
+In the split layout each machine starts only its own service, but compose
+checks every required variable in the file: put a placeholder in the other
+machine's secrets (the Garage ones on the registry's machine, the registry's
+S3 key on Garage's) so `docker compose up -d <service>` starts.
+
+## Browse the store
+
+`webui.compose.yml` adds a web console for Garage
+(`khairul169/garage-webui`): the cluster's health and capacity, buckets with
+their size and object count, access keys, and a file browser for each bucket,
+like a cloud provider's object storage page. It runs beside Garage and holds
+its admin token, so it is opt-in and signs in with one user:
+
+```sh
+htpasswd -nbBC 10 <user> <password>    # into .env as GARAGE_WEBUI_AUTH='<user>:<hash>'
+docker compose -f docker-compose.yml -f webui.compose.yml up -d webui
+```
+
+`GARAGE_WEBUI_BIND` keeps it on loopback, or on a private-network address so
+the owner can reach it over the mesh. Never publish it. In the `xcelsior-disks`
+bucket the registry keeps everything under `registry/docker/registry/v2/`:
+`repositories/disks/<id>/` per stored disk and the shared `blobs/`. Browse it,
+but change it only through the registry and the API (deleting a blob by hand
+breaks every disk that names it).
+
 ## The token key
 
 Inside the API container, onto the data volume that `api`, `bg-worker` and

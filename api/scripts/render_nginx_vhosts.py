@@ -39,6 +39,7 @@ VHOSTS = (
     "docs-xcelsior",
     "downloads-xcelsior",
     "otel-xcelsior",
+    "disks-xcelsior",
 )
 
 #: upstream name -> (port when green is live, port when blue is live)
