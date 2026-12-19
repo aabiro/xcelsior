@@ -76,6 +76,10 @@ def agent(monkeypatch, tmp_path):
 
     def run(cmd, **kwargs):
         env = kwargs.get("env") or {}
+        if cmd[:3] == ["docker", "ps", "--all"]:
+            # No benchmark container is left from an earlier agent run
+            # (tests/test_no_benchmark_outlives_the_agent_run_that_started_it.py).
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
         if cmd[0] != worker_agent.sys.executable:
             raise AssertionError(f"unexpected command {cmd}")
         visible = env.get("CUDA_VISIBLE_DEVICES")
@@ -173,6 +177,7 @@ def test_without_identities_the_one_run_is_on_cudas_first_device(agent):
 @pytest.mark.parametrize("cdi", [True, False], ids=["cdi", "gpus-flag"])
 def test_the_benchmark_image_gets_only_its_card_and_the_shared_lock(monkeypatch, cdi):
     seen: list[list[str]] = []
+    removed: list[str] = []
 
     def run(cmd, **kwargs):
         if cmd[0] == worker_agent.sys.executable:
@@ -185,6 +190,14 @@ def test_the_benchmark_image_gets_only_its_card_and_the_shared_lock(monkeypatch,
             seen.append(cmd)
             return SimpleNamespace(
                 returncode=0, stdout=json.dumps(_run_report(UUID_B, 69.5)), stderr=""
+            )
+        if cmd[:3] == ["docker", "rm", "--force"]:
+            # --rm removed it when the run ended.
+            removed.append(cmd[3])
+            return SimpleNamespace(
+                returncode=0,
+                stdout="",
+                stderr=f"Error response from daemon: No such container: {cmd[3]}",
             )
         raise AssertionError(f"unexpected command {cmd}")
 
@@ -203,6 +216,13 @@ def test_the_benchmark_image_gets_only_its_card_and_the_shared_lock(monkeypatch,
     assert cmd[cmd.index("-v") + 1] == f"/var/lib/xcelsior/bench-pcie.lock:{inside}:ro"
     assert f"XCELSIOR_BENCH_PCIE_LOCK={inside}" in cmd
     assert f"CUDA_VISIBLE_DEVICES={UUID_B}" in cmd
+    # Labelled as a benchmark of this agent run, and removed by name after it.
+    labels = [cmd[i + 1] for i, arg in enumerate(cmd) if arg == "--label"]
+    assert labels == [
+        "ai.xcelsior.benchmark=true",
+        f"ai.xcelsior.benchmark.run={worker_agent.AGENT_RUN_ID}",
+    ]
+    assert removed == [cmd[cmd.index("--name") + 1]]
 
 
 def test_the_report_carries_every_cards_run_the_failures_and_the_machine(monkeypatch):

@@ -217,6 +217,8 @@ def test_the_benchmark_never_falls_back_to_cuda_s_first_device_when_gpus_are_kep
     """Without identities the old fallback benched device 0, which may be the kept GPU."""
     ran = []
     monkeypatch.setattr(worker_agent, "run_compute_benchmark", lambda: ran.append(1) or {"x": 1})
+    # Not this machine's Docker: it may run a real agent's benchmark.
+    monkeypatch.setattr(worker_agent, "remove_orphaned_benchmarks", lambda: 0)
     monkeypatch.setenv("XCELSIOR_GPU_UUIDS", RENTED)
     assert worker_agent.bench_each_gpu(None) == ([], [], [])
     assert worker_agent.bench_each_gpu([{"index": 0, "gpu_uuid": KEPT}]) == ([], [], [])
