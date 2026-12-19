@@ -723,3 +723,63 @@ def test_the_restart_choice_is_frozen_into_the_approved_launch_and_is_off_by_def
     ), "a plan made before the choice keeps its hash"
     assert on["restart_elsewhere_on_host_failure"] is True
     assert spec_hash(on) != spec_hash(off), "an approval covers the choice"
+
+
+@pytest.mark.parametrize("opted_in", [False, True])
+def test_the_renter_is_told_once_why_the_rental_ended_and_what_happens_next(
+    owner, active_scheduler, opted_in
+):
+    """The bell and a push, once per failed attempt, beyond the instance log's one line."""
+    from db import NotificationStore, UserStore, auth_connection
+    from host_failures import OFFERED, STARTED, remedy_host_failures
+
+    email = f"{owner}@xcelsior.ca"
+    user_id = f"user-{owner}"
+    UserStore.create_user(
+        {
+            "user_id": user_id,
+            "email": email,
+            "name": "Failure Renter",
+            "customer_id": owner,
+            "created_at": time.time(),
+        }
+    )
+    try:
+        with running_instance(
+            owner=owner,
+            rate_cad=RATE_CAD,
+            image=IMAGE,
+            age_sec=3600,
+            restart_elsewhere_on_host_failure=opted_in,
+        ) as native:
+            job_id = native["job_id"]
+            try:
+                _fail_host(job_id, renewed_ago=600)
+                remedy_host_failures()
+                remedy_host_failures()
+                record = _job(job_id)["payload"]["host_failure"]
+                told = [
+                    n
+                    for n in NotificationStore.list_for_user(email, limit=200)
+                    if (n.get("data") or {}).get("kind") == "host_failure"
+                ]
+                assert len(told) == 1, "the renter was told twice, or not at all"
+                notice = told[0]
+                assert "stopped responding" in notice["body"]
+                assert "not billed" in notice["body"]
+                if opted_in:
+                    assert record["relaunch"]["state"] == STARTED
+                    assert "a new" in notice["title"] and "starting" in notice["title"]
+                    new_job = record["relaunch"]["job_id"]
+                    assert notice["action_url"] == f"/dashboard/instances/{new_job}"
+                else:
+                    assert record["relaunch"]["state"] == OFFERED
+                    assert "relaunch at the front of the line" in notice["title"]
+                    assert "front of the line" in notice["body"]
+                    assert notice["action_url"] == f"/dashboard/instances/{job_id}"
+            finally:
+                _cleanup_relaunch(job_id)
+    finally:
+        with auth_connection() as conn:
+            conn.execute("DELETE FROM notifications WHERE user_id = %s", (user_id,))
+            conn.execute("DELETE FROM users WHERE user_id = %s", (user_id,))

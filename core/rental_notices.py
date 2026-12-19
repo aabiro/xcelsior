@@ -17,6 +17,15 @@ so no renter got one. They are read from the job's owner now, only for the
 changes a renter acts on (running, completed, failed), and once per
 event however many API workers hear it.
 
+**The renter, when the machine fails.** A rental its machine ended mid-run
+(``billing/host_failures.py``) used to reach the renter as "Instance … has
+failed" and one line in the instance log. The renter now also gets a notice,
+the bell and a web push, once per failed attempt, that says why it ended, that
+the time after the machine's last heartbeat is not billed, the credit, and
+what happens next: a new rental already starting on another GPU of the same
+model (when they chose that at launch), or how long they have to relaunch at
+the front of the line.
+
 Nothing here ever fails the report or event that triggered it.
 """
 
@@ -293,3 +302,84 @@ def _tell_renter(
     if notice_id:
         NotificationStore.deliver(notice_id)
     return email
+
+
+#: ``data.kind`` of the renter's notice for a rental its machine ended.
+HOST_FAILURE_KIND = "host_failure"
+
+
+def host_failure_notice_text(record: Mapping[str, Any]) -> tuple[str, str]:
+    """The title and body of the renter's notice for a presented ``host_failure`` record."""
+    from host_failures import OFFERED, STARTED, STARTING
+
+    state = (record.get("relaunch") or {}).get("state")
+    gpu = _gpu_name(str(record.get("gpu_model") or "")) or "GPU"
+    if state in (STARTED, STARTING):
+        title = f"Your rental's machine failed: a new {gpu} rental is starting"
+    elif state == OFFERED:
+        title = "Your rental's machine failed: relaunch at the front of the line"
+    else:
+        title = "Your rental's machine failed"
+    return title, str(record.get("message") or "")
+
+
+def tell_renter_of_host_failure(job_id: str) -> str:
+    """Tell the renter a rental ended because its machine failed. Never raises.
+
+    Read from the failed job's ``host_failure`` record once its remedy (and an
+    opted-in relaunch) ran. Returns the notice's id, or ``""`` when there is no
+    record, no account to tell, notices are off, or this attempt was told.
+    """
+    try:
+        return _tell_renter_of_host_failure(job_id)
+    except Exception:
+        log.warning("host failure notice for %s was not sent", job_id, exc_info=True)
+        return ""
+
+
+def _tell_renter_of_host_failure(job_id: str) -> str:
+    from host_failures import STARTED, STARTING, present
+    from scheduler import get_job
+
+    job = get_job(job_id)
+    record = present(job.get("host_failure")) if job else None
+    if not job or not record:
+        return ""
+    renter = account_of(job.get("owner_id") or job.get("owner"), job.get("team_id"))
+    if not renter or not _wants_notices(renter):
+        return ""
+    attempt_id = str(record.get("attempt_id") or "")
+    relaunch = record.get("relaunch") or {}
+    new_job = relaunch.get("job_id") if relaunch.get("state") in (STARTED, STARTING) else None
+    title, body = host_failure_notice_text(record)
+    from db import NotificationStore, auth_transaction
+
+    with auth_transaction(f"renter-host-failure:{attempt_id}") as conn:
+        if conn.execute(
+            "SELECT 1 FROM notifications WHERE entity_type = 'job' AND entity_id = %s"
+            " AND data->>'kind' = %s AND data->>'attempt_id' = %s LIMIT 1",
+            (job_id, HOST_FAILURE_KIND, attempt_id),
+        ).fetchone():
+            return ""
+        notice_id = NotificationStore.create(
+            str(renter["email"]),
+            "instance",
+            title,
+            body,
+            {
+                "kind": HOST_FAILURE_KIND,
+                "job_id": job_id,
+                "attempt_id": attempt_id,
+                "cause": record.get("cause"),
+                "relaunch": relaunch.get("state"),
+                "relaunch_job_id": new_job,
+            },
+            action_url=f"/dashboard/instances/{new_job or job_id}",
+            entity_type="job",
+            entity_id=job_id,
+            priority=1,
+            conn=conn,
+        )
+    if notice_id:
+        NotificationStore.deliver(notice_id)
+    return notice_id
