@@ -768,25 +768,104 @@ def _check_billing_meter_repair_policy() -> Finding | None:
     return None
 
 
+def _take_in_force():
+    """The take terms of the config in force, read from the database."""
+    from db import _get_pg_pool
+    from take_rate import terms_in_force
+
+    with _get_pg_pool().connection() as conn:
+        return terms_in_force(conn)
+
+
 def _check_platform_cut() -> Finding | None:
-    """The base platform cut is a fraction every split can use.
+    """``XCELSIOR_PLATFORM_CUT``, when set, is the take the config in force has.
 
-    Read through ``provider_settlement.platform_cut_bps``, the one parser, so
-    this check and every payout agree on what is valid.
+    The take is a setting in the pricing config (``pricing_configs``,
+    migration 221, read by ``billing/take_rate.py``). The variable is only the
+    value migration 221 seeded every config with, and nothing reads it for
+    money. A value that is not a plain fraction is an error, as it was before
+    221. A fraction that is not the take in force is a warning: the operator
+    may believe the variable still sets the take, but refusing to start would
+    turn a take changed through the admin route into an outage at the next
+    restart. Unset, there is nothing to compare.
     """
-    from provider_settlement import platform_cut_bps
+    from take_rate import VARIABLE, bootstrap_take_bp
 
+    remediation = (
+        f"Unset {VARIABLE}: the take is a setting in the pricing config, changed with "
+        "POST /api/admin/price-book/configs and in force from the next publish."
+    )
     try:
-        platform_cut_bps()
+        set_bp = bootstrap_take_bp()
     except ValueError as exc:
         return Finding(
-            code="platform_cut",
-            severity="error",
-            message=str(exc),
-            remediation="Set the base platform cut to a decimal fraction such as 0.20, "
-            "or unset it for the default.",
+            code="platform_cut", severity="error", message=str(exc), remediation=remediation
         )
-    return None
+    if set_bp is None:
+        return None
+    try:
+        terms = _take_in_force()
+    except Exception as exc:  # pragma: no cover - the database checks report it
+        return Finding(
+            code="platform_cut_unverified",
+            severity="warning",
+            message=f"{VARIABLE} is set and the take in force could not be read: {exc}",
+            remediation=remediation,
+        )
+    if terms.single_bp == set_bp:
+        return None
+    in_force = (
+        f"{terms.single_bp} basis points"
+        if terms.single_bp is not None
+        else "a take per ladder level " + ", ".join(f"{k} {v}" for k, v in terms.by_level().items())
+    )
+    return Finding(
+        code="platform_cut_not_in_force",
+        severity="warning",
+        message=(
+            f"{VARIABLE} is {set_bp} basis points but the pricing config in force takes "
+            f"{in_force}; the variable sets nothing"
+        ),
+        remediation=remediation,
+    )
+
+
+def _check_take_copy() -> Finding | None:
+    """The take the published copy quotes (``core/take_in_force.json``) is the one in force.
+
+    The frontend, the wizard and the public docs are built from that copy. A
+    new config that changes the take is in force from the next publish, and
+    until the copy is written again from it
+    (``api/scripts/snapshot_take_in_force.py``) and released, they quote the
+    old take. A warning: what a run is taken is decided from the database, so
+    no money is wrong, only the words.
+    """
+    from take_terms import load_in_force_copy
+
+    try:
+        terms = _take_in_force()
+    except Exception as exc:  # pragma: no cover - the database checks report it
+        return Finding(
+            code="take_copy_unverified",
+            severity="warning",
+            message=f"could not read the take in force to compare with its copy: {exc}",
+            remediation="Check the database; the price book's config is read from it.",
+        )
+    copy = load_in_force_copy()
+    if copy.terms == terms:
+        return None
+    return Finding(
+        code="take_copy_stale",
+        severity="warning",
+        message=(
+            "the take the published copy quotes (core/take_in_force.json, pricing config "
+            f"{copy.config_version}) is not the take in force"
+        ),
+        remediation=(
+            "Write the copy again with api/scripts/snapshot_take_in_force.py against this "
+            "database, then api/scripts/generate_release_facts.py, and release it."
+        ),
+    )
 
 
 #: Ordered so the most fundamental misconfiguration is reported first.
@@ -795,6 +874,7 @@ CHECKS: tuple[Callable[[], "Finding | None"], ...] = (
     _check_database_tls,
     _check_runtime_ddl,
     _check_platform_cut,
+    _check_take_copy,
     _check_job_stop_repair_policy,
     _check_job_lease_repair_policy,
     _check_container_repair_policy,

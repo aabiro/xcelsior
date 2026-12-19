@@ -3287,6 +3287,25 @@ export interface components {
              */
             owner_user_id: string;
         };
+        /** PricingConfigIn */
+        PricingConfigIn: {
+            /** Changes */
+            changes?: {
+                [key: string]: unknown;
+            };
+            /** Based On */
+            based_on?: number | null;
+            /**
+             * Reason
+             * @default
+             */
+            reason: string;
+            /**
+             * Confirm
+             * @default false
+             */
+            confirm: boolean;
+        };
         /** PrivacyConfigRequest */
         PrivacyConfigRequest: {
             /** Org Id */

@@ -3,7 +3,9 @@
 The definitive billing rules, "Hosts: floors and a fixed take rate": the
 platform sets one customer rate per GPU type and tier, and each host sets only
 a floor, the lowest payout per GPU-hour it accepts. Payout is the rate less the
-one take rate (20%), rounded down, plus the book row's payout top-up. A machine
+host's own take (20% while the take ladder is off; its owner's level's while
+it is on, ``tests/test_the_take_rate_and_its_ladder_are_config.py``), rounded
+down, plus the book row's payout top-up. A machine
 is offered, listed and matched only while that payout is at or above its
 floor, and the floor applies to new rentals only. Floors are private: no
 renter-facing response carries one.
@@ -86,9 +88,10 @@ def _attempts(job_id: str) -> list[tuple]:
 def test_todays_payout_is_the_rate_less_the_take_rate_plus_the_top_up(paid_fleet):  # noqa: F811
     from rate_quote import todays_payout_micros
 
-    assert todays_payout_micros(paid_fleet["model"], 24) == PAYOUT
+    take = 2000  # the flat take in force: every host's while the take ladder is off
+    assert todays_payout_micros(paid_fleet["model"], 24, take_rate_bp=take) == PAYOUT
     _top_up(paid_fleet["model"], 3 * CENT)
-    assert todays_payout_micros(paid_fleet["model"], 24) == PAYOUT + 3 * CENT
+    assert todays_payout_micros(paid_fleet["model"], 24, take_rate_bp=take) == PAYOUT + 3 * CENT
 
 
 def test_a_host_with_no_floor_or_one_its_payout_meets_is_matched_and_one_above_is_not(

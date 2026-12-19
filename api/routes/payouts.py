@@ -52,8 +52,8 @@ def _raise(exc: payouts.PayoutError):
 def _auto_withdraw_days() -> str:
     """Each tier's payout days in words, read from ``hosts/ladder.py``, never copied.
 
-    Built when this module is imported, so it reads no cut: a bad
-    ``XCELSIOR_PLATFORM_CUT`` is refused by the startup check, with its message.
+    Built when this module is imported, so it reads no take: the take is a
+    setting in the pricing config, read when a run is placed.
     """
     from provider_expectations import payout_schedule
 

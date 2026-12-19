@@ -1,10 +1,13 @@
 """The host ladder: operator, veteran, elite, zenith (plan Phase 6, R46).
 
 A host account climbs by what its machines did, read from the track record
-(``hosts/track_record.py``). The ladder sets two things only: how often a host
-is paid, and the standing its profile shows. What a host keeps is not the
-ladder's: every host keeps the same share of every rental from the first one,
-the take rate ``provider_settlement.platform_cut_bps()`` decides.
+(``hosts/track_record.py``). The ladder always sets how often a host is paid
+and the standing its profile shows. It sets what a host keeps only while the
+take ladder is switched on in the pricing config (``take_ladder_on``, owner
+decision 8): then a run placed on the host's machine is taken its owner's
+level's take (``take_ladder_json``), frozen when the run is placed
+(``billing/take_rate.py`` ``take_for``). While the switch is off, as it ships,
+every host pays the one flat take from its first rental.
 
 =========  ======================  ===================================================
 tier       paid                    reached with

@@ -65,13 +65,17 @@ def _reputation_subject_id(user: dict) -> str:
 
 @router.get("/api/trust-tiers", tags=["Reputation"])
 def api_trust_tiers(request: Request):
-    """Return all six trust tiers with thresholds, perks, and unlock requirements."""
-    from provider_settlement import platform_cut_bps
+    """Return all six trust tiers with thresholds, perks, and unlock requirements.
+
+    ``platform_commission`` is the caller's own take (``take_rate.take_for``):
+    the flat take while the ladder is off, their ladder level's while it is
+    on. Reputation never changes it.
+    """
+    from take_rate import take_lookup
 
     user = _require_auth(request)
     _require_scope(user, "reputation:read")
-    # Every host pays the one take rate, whatever its reputation or ladder tier.
-    commission = platform_cut_bps() / 10_000
+    commission = take_lookup()(user.get("user_id")).take_rate_bp / 10_000
     tiers = []
     for tier in ReputationTier:
         tiers.append(

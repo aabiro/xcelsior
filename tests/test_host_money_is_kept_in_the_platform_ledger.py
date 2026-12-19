@@ -357,9 +357,9 @@ def test_a_dispute_after_the_money_left_is_owed_back_from_the_next_withdrawal(
 
 def _host_rate(customer_rate: int) -> dict[str, int]:
     from control_plane.attempt_billing import host_rate_micros
-    from provider_settlement import platform_cut_bps
+    from tests.test_provider_payouts import TAKE_BP
 
-    take = platform_cut_bps()
+    take = TAKE_BP  # the take the provider fixture's runs are placed at
     return {
         "billed_gpu_count": 1,
         "max_rate_micros": customer_rate,

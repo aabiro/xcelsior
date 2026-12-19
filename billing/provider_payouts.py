@@ -107,6 +107,14 @@ OUR_KINDS = ("synthetic", "internal", "platform")
 STRIPE_RETRY_SECONDS = 3600
 #: How long one executor holds a withdrawal while it talks to Stripe.
 STRIPE_LEASE_SECONDS = 600
+#: The smallest withdrawal, in CAD, unless ``XCELSIOR_PAYOUT_MIN_CAD`` sets
+#: another (owner 2026-12-08). The public docs quote it from here
+#: (``core/release_facts.py``).
+DEFAULT_MINIMUM_CAD = "20"
+#: How long a provider's first withdrawal waits from when they first asked, in
+#: days, unless ``XCELSIOR_PAYOUT_FIRST_HOLD_DAYS`` sets another. Quoted from
+#: here like the minimum.
+DEFAULT_FIRST_HOLD_DAYS = "7"
 
 
 class PayoutError(RuntimeError):
@@ -134,11 +142,13 @@ def _env_cad_micros(name: str, default_cad: str) -> int:
 
 
 def default_minimum_micros() -> int:
-    return _env_cad_micros("XCELSIOR_PAYOUT_MIN_CAD", "20")
+    return _env_cad_micros("XCELSIOR_PAYOUT_MIN_CAD", DEFAULT_MINIMUM_CAD)
 
 
 def first_hold_seconds() -> int:
-    days = Decimal(os.environ.get("XCELSIOR_PAYOUT_FIRST_HOLD_DAYS", "").strip() or "7")
+    days = Decimal(
+        os.environ.get("XCELSIOR_PAYOUT_FIRST_HOLD_DAYS", "").strip() or DEFAULT_FIRST_HOLD_DAYS
+    )
     return max(0, int(days * 86_400))
 
 

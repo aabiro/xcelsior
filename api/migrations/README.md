@@ -98,7 +98,17 @@ since spent on other content. The companion anticipated this and instructs
 the implementer to inspect the real head and renumber (§14, §22.10). This
 table is that renumbering, recorded once so no future work guesses.
 
-**Repository head: `220_host_money_is_kept_in_the_ledger.py`.**
+**Repository head: `221_the_take_rate_and_its_ladder_are_config.py`.**
+
+221 makes the take a setting in the pricing config (owner decision 8):
+`pricing_configs.take_rate_bp` (the flat take, 0 < bp < 10000),
+`take_ladder_on` (the switch, off) and `take_ladder_json` (one take per ladder
+level; `pricing_take_ladder_is_valid` refuses a missing level, a take out of
+range and a higher level taken more than the one below). Every existing config
+is seeded with the deployment's `XCELSIOR_PLATFORM_CUT`, or 20% when unset, on
+every level, so switching the ladder on changes nothing until a level is
+edited. `job_attempts` gains `take_ladder_on` and `take_level`, written once at
+placement beside 213's `take_rate_bp`. The runtime floor is 221.
 
 220 keeps host money in a ledger (Phase 6 of the definitive build plan):
 `platform_ledger_transactions` (host earnings, releases and forfeits of held

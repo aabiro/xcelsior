@@ -679,9 +679,9 @@ def test_a_launch_placed_after_a_publish_pays_the_lower_of_its_quote_and_that_mo
     """The rules, "Data model and billing rules" 2: written once, when the rental is placed,
     at the lower of the rate quoted and that day's rate; host pay is worked out from that
     day's rate before any deal, rounded down."""
-    from provider_settlement import platform_cut_bps
+    from take_rate import terms_in_force
 
-    take = platform_cut_bps()
+    take = terms_in_force().flat_bp  # the ladder is off: every host pays the flat take
     queued_high = submit(paid_fleet)
     # The day's publish lowers the rate while the launch waits in the queue.
     price_test_gpu(paid_fleet["model"], vram_gb=24, rate_cad=0.44)

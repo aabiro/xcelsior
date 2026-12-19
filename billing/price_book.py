@@ -16,6 +16,14 @@ Two halves, kept apart on purpose:
   publish for the same slot changes nothing. :func:`republish` is the rollback:
   it publishes a copy of an older book.
 
+The engine's settings are a ``pricing_configs`` row. A change is a new row
+(:func:`create_config`, previewed first by :func:`preview_config`), and the
+publish computes the next book with the newest one
+(:func:`settings_for_next_publish`). Everything that charges, pays or locks
+reads the config in force (:func:`in_force`): the one the live book was
+published with, so a new config takes effect at the next publish for every
+reader at once.
+
 Nothing reads the book for a launch, a quote or a bill yet; launch and billing
 switch to it together in a later release.
 
@@ -28,7 +36,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time, timedelta, timezone
 from fractions import Fraction
 from statistics import median
@@ -36,6 +44,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from money import MICROS_PER_CAD
+from take_terms import TakeTerms, TakeTermsError, load_in_force_copy
 
 log = logging.getLogger("xcelsior.price_book")
 
@@ -86,6 +95,12 @@ class Settings:
     #: What a stopped instance's stored disk costs per GB-month (migration
     #: 217); a disk keeps the rate of the day it stopped for ``stopped_lock_s``.
     disk_storage_rate_micros: int
+    #: The take (migration 221, ``core/take_terms.py``): the flat take, the
+    #: ladder switch, and one take per ladder level. ``billing/take_rate.py``
+    #: decides a run's take from them.
+    take_rate_bp: int
+    take_ladder_on: bool
+    take_ladder_bp: Mapping[str, int]
 
 
 @dataclass(frozen=True, slots=True)
@@ -370,7 +385,7 @@ _SETTINGS_COLUMNS = (
     "target_discount_bp, nudge_bp, busy_above_bp, quiet_below_bp, ceiling_ratio_bp, "
     "reference_max_age_days, community_multiplier_bp, standard_multiplier_bp, "
     "pro_multiplier_bp, secure_multiplier_bp, stale_after_s, stopped_lock_s, "
-    "disk_storage_rate_micros"
+    "disk_storage_rate_micros, take_rate_bp, take_ladder_on, take_ladder_json"
 )
 
 _ROW_COLUMNS = (
@@ -396,16 +411,139 @@ def _settings(row: Sequence[Any]) -> Settings:
         stale_after_s=int(row[15]),
         stopped_lock_s=int(row[16]),
         disk_storage_rate_micros=int(row[17]),
+        take_rate_bp=int(row[18]),
+        take_ladder_on=bool(row[19]),
+        take_ladder_bp={str(level): int(bp) for level, bp in dict(row[20]).items()},
     )
 
 
-def current_settings(conn) -> Settings:
-    row = conn.execute(
-        f"SELECT {_SETTINGS_COLUMNS} FROM pricing_configs ORDER BY config_version DESC LIMIT 1"
-    ).fetchone()
+def _one(conn, query: str, params: Sequence[Any] = ()) -> tuple | None:
+    """One row as a tuple, whatever row factory ``conn`` was opened with."""
+    from psycopg.rows import tuple_row
+
+    with conn.cursor(row_factory=tuple_row) as cur:
+        return cur.execute(query, params).fetchone()
+
+
+def settings_for_next_publish(conn) -> Settings:
+    """The newest config: the one the next publish computes its book with.
+
+    Only the publish and the time of the next one read it. Everything that
+    charges, pays or locks reads :func:`settings_in_force` instead, so a new
+    config changes nothing until a book is published with it.
+    """
+    row = _one(
+        conn,
+        f"SELECT {_SETTINGS_COLUMNS} FROM pricing_configs ORDER BY config_version DESC LIMIT 1",
+    )
     if row is None:
         raise PriceBookError("no pricing config exists")
     return _settings(row)
+
+
+def settings_of_version(conn, config_version: int) -> Settings:
+    """One config by its version; an unknown version is refused, never guessed."""
+    row = _one(
+        conn,
+        f"SELECT {_SETTINGS_COLUMNS} FROM pricing_configs WHERE config_version = %s",
+        (int(config_version),),
+    )
+    if row is None:
+        raise PriceBookError(f"pricing config {int(config_version)} does not exist")
+    return _settings(row)
+
+
+def in_force(conn) -> tuple[int | None, Settings]:
+    """``(live book version, config in force)``: the one definition of "the config in force".
+
+    The config in force is the config the live book was published with, so a
+    new config takes effect at the next publish, the same moment for the
+    rates, the rate lock, stored disks and the take. Before the first book is
+    published nothing has been priced, and the config the first publish will
+    use is the one in force; the book version is then None.
+    """
+    row = _one(
+        conn,
+        f"""SELECT l.book_version, {", ".join("c." + c.strip() for c in _SETTINGS_COLUMNS.split(","))}
+              FROM live_price_book l
+              JOIN price_books b ON b.book_version = l.book_version
+              JOIN pricing_configs c ON c.config_version = b.config_version""",
+    )
+    if row is None:
+        return None, settings_for_next_publish(conn)
+    return int(row[0]), _settings(row[1:])
+
+
+def settings_in_force(conn) -> Settings:
+    """The config in force (:func:`in_force`)."""
+    return in_force(conn)[1]
+
+
+#: The definitive billing rules, "The take rate and the host ladder",
+#: "Changing it": hosts get 30 days' notice of a change to the take, and it
+#: applies to new rentals only. A config that changes what any ladder level is
+#: taken is not published until this long after hosts were first told of that
+#: take, which is when the first config naming it was saved.
+TAKE_NOTICE = timedelta(days=30)
+
+
+def _takes(settings: Settings) -> dict[str, int]:
+    """What each ladder level is taken under ``settings``: what notice is owed on.
+
+    Turning the switch with every level at the flat take, or editing a level
+    while the switch is off, changes no host's take and owes no notice.
+    """
+    return _terms(settings).by_level()
+
+
+def _waiting(conn, current: Settings) -> list[tuple[Settings, datetime | None]]:
+    """Every config newer than ``current`` (in force), newest first, with when its notice ends.
+
+    None when its take is the one in force. Otherwise the notice runs from the
+    oldest config of the unbroken run of versions, ending at this one, that
+    all name this take: a config saved over a waiting take change (to fix a
+    disk rate, say) keeps that change's notice, and one that puts the take
+    back ends it, so a later change starts a new one.
+    """
+    from psycopg.rows import tuple_row
+
+    with conn.cursor(row_factory=tuple_row) as cur:
+        rows = cur.execute(
+            f"SELECT created_at, {_SETTINGS_COLUMNS} FROM pricing_configs "
+            "WHERE config_version > %s ORDER BY config_version",
+            (current.config_version,),
+        ).fetchall()
+    in_force_takes = _takes(current)
+    previous, told_at = in_force_takes, None
+    waiting: list[tuple[Settings, datetime | None]] = []
+    for row in rows:
+        settings = _settings(row[1:])
+        takes = _takes(settings)
+        if takes == in_force_takes:
+            told_at = None
+        elif told_at is None or takes != previous:
+            told_at = row[0]
+        previous = takes
+        waiting.append((settings, None if told_at is None else told_at + TAKE_NOTICE))
+    return waiting[::-1]
+
+
+def settings_to_publish(conn, at: datetime) -> Settings:
+    """The config a book published at ``at`` is computed with.
+
+    The newest config whose take hosts have had :data:`TAKE_NOTICE` of by
+    ``at``: the newest one, unless it changes a take too recently, and at the
+    latest the config in force. Before any book is live nothing is in force
+    and nothing is owed notice, so the newest config is used.
+    """
+    live, current = in_force(conn)
+    newest = settings_for_next_publish(conn)
+    if live is None or newest.config_version == current.config_version:
+        return newest
+    for settings, notice_ends in _waiting(conn, current):
+        if notice_ends is None or notice_ends <= at:
+            return settings
+    return current
 
 
 def _row(values: Sequence[Any]) -> Row:
@@ -567,7 +705,9 @@ def publish_slot(slot_at: datetime, *, published_by: str = "price_book_publish")
 
     One transaction: the live pointer is locked first, so two publishers run
     one after the other, and the book, its rows, the pointer and the alerts
-    commit together or not at all.
+    commit together or not at all. The book is computed with
+    :func:`settings_to_publish`: the newest config, unless its take is still
+    within its notice.
     """
     from db import pg_transaction
 
@@ -578,7 +718,9 @@ def publish_slot(slot_at: datetime, *, published_by: str = "price_book_publish")
         ).fetchone()
         if existing is not None:
             return {"published": False, "book_version": int(existing[0]), "slot_at": slot_at}
-        settings = current_settings(conn)
+        # A take change waits out its notice: the later of the slot and now,
+        # so a slot published late never counts as earlier than it went live.
+        settings = settings_to_publish(conn, max(slot_at, datetime.now(timezone.utc)))
         local_day = slot_at.astimezone(ZoneInfo(settings.publish_time_zone)).date()
         inputs = gather_inputs(conn, slot_at, local_day, live)
         book = compute_book(settings, inputs, local_day)
@@ -605,27 +747,44 @@ def publish_slot(slot_at: datetime, *, published_by: str = "price_book_publish")
         "slot_at": slot_at,
         "rows": len(book.rows),
         "held": dict(book.held),
+        "config_version": settings.config_version,
     }
 
 
 def republish(book_version: int, *, published_by: str, reason: str) -> dict:
-    """Roll back: publish a copy of ``book_version`` and make it live."""
+    """Roll back the rates: publish a copy of ``book_version``'s rows and make it live.
+
+    A rollback is of prices only. The copy keeps the config in force, so it
+    never brings back an older take, rate lock or disk rate: those change only
+    through a new config (:func:`create_config`), with the take's notice
+    (:data:`TAKE_NOTICE`). Before any book is live the copy takes the source
+    book's config, as there is none in force to keep.
+    """
     from db import pg_transaction
 
     if not reason.strip() or not published_by.strip():
         raise PriceBookError("a republish names who did it and why")
     with pg_transaction() as conn:
-        _live_version(conn, lock=True)
+        live = _live_version(conn, lock=True)
         source = conn.execute(
             "SELECT config_version FROM price_books WHERE book_version = %s", (book_version,)
         ).fetchone()
         if source is None:
             raise PriceBookError(f"book {book_version} does not exist")
+        kept = (
+            int(source[0])
+            if live is None
+            else int(
+                conn.execute(
+                    "SELECT config_version FROM price_books WHERE book_version = %s", (live,)
+                ).fetchone()[0]
+            )
+        )
         copy = int(
             conn.execute(
                 """INSERT INTO price_books (config_version, copied_from, published_by, reason)
                    VALUES (%s, %s, %s, %s) RETURNING book_version""",
-                (int(source[0]), book_version, published_by, reason),
+                (kept, book_version, published_by, reason),
             ).fetchone()[0]
         )
         conn.execute(
@@ -634,7 +793,12 @@ def republish(book_version: int, *, published_by: str, reason: str) -> dict:
             (copy, book_version),
         )
         _move_live_pointer(conn, copy)
-    return {"published": True, "book_version": copy, "copied_from": book_version}
+    return {
+        "published": True,
+        "book_version": copy,
+        "copied_from": book_version,
+        "config_version": kept,
+    }
 
 
 def publish_due(now: datetime | None = None) -> dict:
@@ -644,7 +808,7 @@ def publish_due(now: datetime | None = None) -> dict:
 
     now = now or datetime.now(timezone.utc)
     with pg_transaction() as conn:
-        settings = current_settings(conn)
+        settings = settings_to_publish(conn, now)
     result = publish_slot(slot_on_or_before(now, settings))
     with pg_transaction() as conn:
         live = conn.execute("""SELECT b.published_at FROM live_price_book l
@@ -793,6 +957,412 @@ def remove_override(override_id: int, *, by: str) -> None:
         ).rowcount
     if not removed:
         raise PriceBookError(f"override {override_id} does not exist or was already removed")
+
+
+# ── Changing the config ───────────────────────────────────────────────
+
+#: The settings a new config may change, by the names the API uses. A change
+#: names only what it changes; every other setting is filled from the config
+#: before it (:func:`candidate_settings`).
+CONFIG_FIELDS: tuple[str, ...] = (
+    "publish_local_time",
+    "publish_time_zone",
+    "deadband_bp",
+    "max_step_bp",
+    "target_discount_bp",
+    "nudge_bp",
+    "busy_above_bp",
+    "quiet_below_bp",
+    "ceiling_ratio_bp",
+    "reference_max_age_days",
+    "multipliers_bp",
+    "stale_after_s",
+    "stopped_lock_s",
+    "disk_storage_rate_micros",
+    "take_rate_bp",
+    "take_ladder_on",
+    "take_ladder_bp",
+)
+
+#: Event appended with every new config (``api/analytics/contracts.py``).
+CONFIG_EVENT = "pricing.v1.config_created"
+
+
+class ConfigConflict(PriceBookError):
+    """A config was added after the one a change was previewed against."""
+
+
+#: The largest value an ``INTEGER`` config column holds; ``disk_storage_rate_micros`` is ``BIGINT``.
+_INTEGER_MAX = 2**31 - 1
+_BIGINT_MAX = 2**63 - 1
+
+
+def _whole(value: Any, what: str, *, most: int = _INTEGER_MAX) -> int:
+    """A whole number the column can hold; a value it cannot is refused here, not by the database."""
+    if type(value) is not int:
+        raise PriceBookError(f"{what} is a whole number")
+    if not -most - 1 <= value <= most:
+        raise PriceBookError(f"{what} is out of range")
+    return value
+
+
+def _coerce(name: str, value: Any) -> Any:
+    """One changed setting as the engine holds it, from its API form."""
+    if name == "publish_local_time":
+        try:
+            parsed = value if isinstance(value, time) else time.fromisoformat(str(value))
+        except ValueError as exc:
+            raise PriceBookError("publish_local_time is a time of day such as 09:00") from exc
+        if parsed.tzinfo is not None:
+            raise PriceBookError("publish_local_time names no time zone; publish_time_zone does")
+        return parsed
+    if name == "publish_time_zone":
+        zone = str(value or "").strip()
+        try:
+            ZoneInfo(zone)
+        except (ValueError, KeyError, OSError) as exc:
+            # ZoneInfoNotFoundError is a KeyError; a directory of the zone
+            # database ("America") raises IsADirectoryError, an OSError.
+            raise PriceBookError(f"{zone!r} is not a time zone") from exc
+        return zone
+    if name == "multipliers_bp":
+        if not isinstance(value, Mapping) or set(value) != set(TIERS):
+            raise PriceBookError(
+                "multipliers_bp names one multiplier for each of " + ", ".join(TIERS)
+            )
+        return {tier: _whole(value[tier], f"the {tier} multiplier") for tier in TIERS}
+    if name == "take_ladder_on":
+        if type(value) is not bool:
+            raise PriceBookError("take_ladder_on is true or false")
+        return value
+    if name == "take_ladder_bp":
+        if not isinstance(value, Mapping):
+            raise PriceBookError("take_ladder_bp names one take for each ladder level")
+        return {str(level): bp for level, bp in value.items()}
+    if name == "disk_storage_rate_micros":
+        return _whole(value, name, most=_BIGINT_MAX)
+    return _whole(value, name)
+
+
+def _check(settings: Settings) -> None:
+    """The guards migrations 212, 216, 217 and 221 put on a config row, in words."""
+    m = settings.multipliers_bp
+    for ok, message in (
+        (bool(settings.publish_time_zone), "publish_time_zone names a time zone"),
+        (0 <= settings.deadband_bp <= BP, "deadband_bp is from 0 to 10000"),
+        (1 <= settings.max_step_bp <= BP, "max_step_bp is from 1 to 10000"),
+        (0 <= settings.target_discount_bp <= 9999, "target_discount_bp is from 0 to 9999"),
+        (0 <= settings.nudge_bp <= 9999, "nudge_bp is from 0 to 9999"),
+        (
+            0 <= settings.quiet_below_bp < settings.busy_above_bp <= BP,
+            "quiet_below_bp is below busy_above_bp, which is at most 10000",
+        ),
+        (settings.ceiling_ratio_bp >= BP, "ceiling_ratio_bp is at least 10000"),
+        (settings.reference_max_age_days >= 1, "reference_max_age_days is at least 1"),
+        (
+            0 < m["community"] < m["standard"] < m["pro"] < m["secure"],
+            "the tier multipliers are above 0 and rise with the tier",
+        ),
+        (settings.stale_after_s > 0, "stale_after_s is above 0"),
+        (settings.stopped_lock_s > 0, "stopped_lock_s is above 0"),
+        (settings.disk_storage_rate_micros > 0, "disk_storage_rate_micros is above 0"),
+    ):
+        if not ok:
+            raise PriceBookError(message)
+    try:
+        _terms(settings)
+    except TakeTermsError as exc:
+        raise PriceBookError(str(exc)) from exc
+
+
+def candidate_settings(base: Settings, changes: Mapping[str, Any]) -> Settings:
+    """``base`` with ``changes`` applied and checked: a config not yet saved (version 0)."""
+    unknown = sorted(set(changes) - set(CONFIG_FIELDS))
+    if unknown:
+        raise PriceBookError("a pricing config has no setting " + ", ".join(unknown))
+    candidate = replace(
+        base,
+        config_version=0,
+        **{name: _coerce(name, value) for name, value in changes.items()},
+    )
+    _check(candidate)
+    return candidate
+
+
+def settings_view(settings: Settings) -> dict[str, Any]:
+    """Every setting of a config by its API name, as JSON can carry it."""
+    view: dict[str, Any] = {name: getattr(settings, name) for name in CONFIG_FIELDS}
+    at = settings.publish_local_time
+    view["publish_local_time"] = at.strftime("%H:%M") if not at.second else at.isoformat()
+    view["multipliers_bp"] = dict(settings.multipliers_bp)
+    view["take_ladder_bp"] = dict(settings.take_ladder_bp)
+    return view
+
+
+def _terms(settings: Settings) -> TakeTerms:
+    return TakeTerms(settings.take_rate_bp, settings.take_ladder_on, settings.take_ladder_bp)
+
+
+def _take_view(settings: Settings) -> dict[str, Any]:
+    terms = _terms(settings)
+    return {**terms.to_dict(), "by_level": terms.by_level(), "single_bp": terms.single_bp}
+
+
+def _copy_view(settings: Settings) -> dict[str, Any]:
+    """Whether the published copy (``core/take_in_force.json``) quotes this config's take.
+
+    When it does not, the frontend, the wizard and the docs quote another take
+    until the copy is written again from the database
+    (``api/scripts/snapshot_take_in_force.py``) and released.
+    """
+    try:
+        copy = load_in_force_copy()
+    except (OSError, ValueError, KeyError, TypeError) as exc:  # missing or unreadable: say so
+        log.warning("core/take_in_force.json could not be read: %s", exc)
+        return {"config_version": None, "quotes_new": False, "unreadable": str(exc)}
+    return {"config_version": copy.config_version, "quotes_new": copy.terms == _terms(settings)}
+
+
+_ROW_VIEW = (
+    "list_rate_micros",
+    "base_rate_micros",
+    "payout_topup_micros",
+    "set_by_hand",
+    "carried_over",
+    "floor_micros",
+    "ceiling_micros",
+)
+
+
+def _changed_rows(before: Book, after: Book) -> list[dict[str, Any]]:
+    """Every row that differs between two books of the same inputs, in book order."""
+
+    def keyed(book: Book) -> dict[tuple[int, str], dict[str, Any]]:
+        return {
+            (row.gpu_type_id, row.tier): {name: getattr(row, name) for name in _ROW_VIEW}
+            for row in book.rows
+        }
+
+    old, new = keyed(before), keyed(after)
+    order = {tier: n for n, tier in enumerate(TIERS)}
+    changed = []
+    for gpu_type_id, tier in sorted(old.keys() | new.keys(), key=lambda k: (k[0], order[k[1]])):
+        was, will = old.get((gpu_type_id, tier)), new.get((gpu_type_id, tier))
+        if was != will:
+            changed.append({"gpu_type_id": gpu_type_id, "tier": tier, "in_force": was, "new": will})
+    return changed
+
+
+def _candidate_notice_ends(
+    conn, current: Settings, base: Settings, candidate: Settings, now: datetime
+) -> datetime | None:
+    """When a config not yet saved could first be in force for its take (:data:`TAKE_NOTICE`).
+
+    None when its take is the one in force. A config over a waiting one that
+    names the same take keeps the waiting one's notice; any other take change
+    starts a new notice now.
+    """
+    takes = _takes(candidate)
+    if takes == _takes(current):
+        return None
+    if base.config_version != current.config_version and takes == _takes(base):
+        waiting = _waiting(conn, current)
+        if waiting and waiting[0][1] is not None:
+            return waiting[0][1]
+    return now + TAKE_NOTICE
+
+
+def preview_config(
+    conn, changes: Mapping[str, Any], *, now: datetime | None = None
+) -> dict[str, Any]:
+    """What a new config would change, before anything is saved.
+
+    The new config is ``changes`` over the newest config: the one in force, or
+    a newer one still waiting for the next publish, so correcting a waiting
+    config keeps its other changes. Both books are computed now, from the same
+    inputs (today's references, overrides, fleet and live rows), once with the
+    config in force and once with the new one, so every row that differs
+    differs because of the config. Nothing is written. It takes effect at the
+    next publish (``takes_effect_at``), or, when it changes what a ladder
+    level is taken, at the first publish after hosts have had
+    :data:`TAKE_NOTICE` of it (``take.notice_ends_at``).
+    """
+    now = now or datetime.now(timezone.utc)
+    base = settings_for_next_publish(conn)
+    live, current = in_force(conn)
+    candidate = candidate_settings(base, changes)
+
+    def day(settings: Settings) -> date:
+        return now.astimezone(ZoneInfo(settings.publish_time_zone)).date()
+
+    inputs = gather_inputs(conn, now, day(current), live)
+    before = compute_book(current, inputs, day(current))
+    after = compute_book(candidate, inputs, day(candidate))
+    was, will = settings_view(current), settings_view(candidate)
+    notice_ends = (
+        None if live is None else _candidate_notice_ends(conn, current, base, candidate, now)
+    )
+    return {
+        "based_on": base.config_version,
+        "in_force": current.config_version,
+        "live_book": live,
+        "waiting": None if base.config_version == current.config_version else base.config_version,
+        "changes_nothing": settings_view(base) == will,
+        "settings": {
+            name: {"in_force": was[name], "new": will[name]}
+            for name in CONFIG_FIELDS
+            if was[name] != will[name]
+        },
+        "price_rows": _changed_rows(before, after),
+        "held": {str(gpu_type_id): reason for gpu_type_id, reason in after.held.items()},
+        "take": {
+            "in_force": _take_view(current),
+            "new": _take_view(candidate),
+            "copy": _copy_view(candidate),
+            "notice_ends_at": None if notice_ends is None else notice_ends.isoformat(),
+        },
+        "takes_effect_at": next_slot_after(
+            now if notice_ends is None else max(now, notice_ends), candidate
+        ).isoformat(),
+    }
+
+
+def _settings_values(settings: Settings) -> tuple[Any, ...]:
+    """A config's columns after ``config_version``, in :data:`_SETTINGS_COLUMNS` order."""
+    from psycopg.types.json import Jsonb
+
+    m = settings.multipliers_bp
+    return (
+        settings.publish_local_time,
+        settings.publish_time_zone,
+        settings.deadband_bp,
+        settings.max_step_bp,
+        settings.target_discount_bp,
+        settings.nudge_bp,
+        settings.busy_above_bp,
+        settings.quiet_below_bp,
+        settings.ceiling_ratio_bp,
+        settings.reference_max_age_days,
+        m["community"],
+        m["standard"],
+        m["pro"],
+        m["secure"],
+        settings.stale_after_s,
+        settings.stopped_lock_s,
+        settings.disk_storage_rate_micros,
+        settings.take_rate_bp,
+        settings.take_ladder_on,
+        Jsonb(dict(settings.take_ladder_bp)),
+    )
+
+
+#: The columns a new config row names: every setting, then who made it and why.
+_INSERT_COLUMNS = _SETTINGS_COLUMNS.removeprefix("config_version, ") + ", reason, created_by"
+
+
+def create_config(
+    changes: Mapping[str, Any],
+    *,
+    based_on: int,
+    reason: str,
+    created_by: str,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """Save a new config: ``changes`` over config ``based_on``, which must be the newest.
+
+    A config change is a data operation: a new append-only row with a reason
+    and an author (migration 212's checks), never an edit. ``based_on`` is the
+    version the change was previewed against; a config added since refuses it
+    (:class:`ConfigConflict`) so one change never silently undoes another, and
+    an unknown version is refused. The row and its event
+    (``pricing.v1.config_created``) commit together. Nothing is priced, paid or
+    locked by it until a publish puts it in force: the next one, or for a take
+    change the first after its notice (``take_notice_ends_at`` in the event,
+    which hosts are told from).
+    """
+    from control_plane.outbox import append_event
+    from db import pg_transaction
+
+    reason, created_by = str(reason or "").strip(), str(created_by or "").strip()
+    if not reason or not created_by:
+        raise PriceBookError("a new pricing config names who made it and why")
+    based_on = _whole(based_on, "based_on", most=_BIGINT_MAX)
+    with pg_transaction() as conn:
+        # One new config at a time, so the newest is still the newest at insert.
+        conn.execute("SELECT pg_advisory_xact_lock(hashtext('pricing_configs:new'))")
+        newest = settings_for_next_publish(conn).config_version
+        if int(based_on) != newest:
+            settings_of_version(conn, int(based_on))  # an unknown version is refused here
+            raise ConfigConflict(
+                f"pricing config {newest} was added after config {int(based_on)}; "
+                "preview the change again"
+            )
+        preview = preview_config(conn, changes, now=now)
+        if preview["changes_nothing"]:
+            raise PriceBookError(f"the new config is the same as config {newest}")
+        candidate = candidate_settings(settings_for_next_publish(conn), changes)
+        placeholders = ", ".join(["%s"] * (len(_settings_values(candidate)) + 2))
+        inserted = _one(
+            conn,
+            f"INSERT INTO pricing_configs ({_INSERT_COLUMNS}) VALUES ({placeholders}) "
+            "RETURNING config_version",
+            (*_settings_values(candidate), reason, created_by),
+        )
+        assert inserted is not None
+        version = int(inserted[0])
+        append_event(
+            conn,
+            aggregate_type="pricing_config",
+            aggregate_id=str(version),
+            event_type=CONFIG_EVENT,
+            payload={
+                "config_version": version,
+                "based_on": newest,
+                "in_force": preview["in_force"],
+                "changed": sorted(preview["settings"]),
+                "take_notice_ends_at": preview["take"]["notice_ends_at"],
+                "takes_effect_at": preview["takes_effect_at"],
+                "reason": reason,
+                "created_by": created_by,
+            },
+            idempotency_key=f"pricing_config:{version}",
+        )
+    log.info(
+        "pricing config %s saved over %s by %s: %s",
+        version,
+        newest,
+        created_by,
+        ", ".join(sorted(preview["settings"])) or "no change from the config in force",
+    )
+    return {"config_version": version, **preview}
+
+
+def config_view(conn) -> dict[str, Any]:
+    """The config in force and, when one is newer, the config waiting for a publish.
+
+    ``waiting.take_notice_ends_at`` is when its take may first be in force
+    (:data:`TAKE_NOTICE`); None when it changes no take. ``next_publish``
+    names the config the next publish would use.
+    """
+    live, current = in_force(conn)
+    newest = settings_for_next_publish(conn)
+    now = datetime.now(timezone.utc)
+    waiting = None
+    if newest.config_version != current.config_version:
+        notice_ends = _waiting(conn, current)[0][1] if live is not None else None
+        waiting = {
+            "config_version": newest.config_version,
+            **settings_view(newest),
+            "take_notice_ends_at": None if notice_ends is None else notice_ends.isoformat(),
+        }
+    upcoming = settings_to_publish(conn, now)
+    return {
+        "live_book": live,
+        "in_force": {"config_version": current.config_version, **settings_view(current)},
+        "waiting": waiting,
+        "next_publish_at": next_slot_after(now, upcoming).isoformat(),
+        "next_publish_config_version": upcoming.config_version,
+    }
 
 
 # ── Reading the book ──────────────────────────────────────────────────

@@ -85,8 +85,7 @@ def test_ladder_table_is_the_ladder_s_own_numbers():
         assert row["no_drops_days"] == criteria.no_drops_days
 
 
-def test_email_states_the_one_share_and_every_tier_s_terms_from_the_ladder(monkeypatch):
-    monkeypatch.delenv("XCELSIOR_PLATFORM_CUT", raising=False)
+def test_email_states_the_one_share_and_every_tier_s_terms_from_the_ladder():
     body = pe.provider_welcome_email_text("Dana")
     assert "Dana" in body
     assert f"Every host keeps {pe.host_keep_pct()} of every rental, from the first one." in body
@@ -104,8 +103,18 @@ def test_email_states_the_one_share_and_every_tier_s_terms_from_the_ladder(monke
     assert str(pe.RECOMMENDED_WEEKLY_HOURS) in body
 
 
-def test_copy_follows_a_change_to_the_base_cut(monkeypatch):
-    monkeypatch.setenv("XCELSIOR_PLATFORM_CUT", "0.12")
+def _take_in_force(monkeypatch, flat: int, ladder_on: bool = False, ladder=None) -> None:
+    """Copy quotes the take in force through its written copy; this swaps that copy."""
+    import release_facts
+    from take_terms import InForceCopy, TakeTerms
+
+    levels = ("operator", "veteran", "elite", "zenith")
+    terms = TakeTerms(flat, ladder_on, dict(ladder or dict.fromkeys(levels, flat)))
+    monkeypatch.setattr(release_facts, "take_in_force", lambda: InForceCopy(terms, 99))
+
+
+def test_copy_follows_a_change_to_the_take_in_force(monkeypatch):
+    _take_in_force(monkeypatch, 1200)
     body = pe.provider_welcome_email_text("Dana")
     assert "Every host keeps 88% of every rental" in body
     assert "80%" not in body
@@ -114,6 +123,26 @@ def test_copy_follows_a_change_to_the_base_cut(monkeypatch):
     goals = {goal["key"]: goal["unlocks"] for goal in pe.weekly_uptime_goals()}
     assert f"paid {rows['veteran']['payout_plain']}" in goals["reliable"]
     assert f"paid {rows['elite']['payout_plain']}" in goals["pro"]
+
+
+def test_copy_names_each_level_s_share_while_the_ladder_s_takes_differ(monkeypatch):
+    ladder = {"operator": 2000, "veteran": 1800, "elite": 1500, "zenith": 1200}
+    _take_in_force(monkeypatch, 2000, ladder_on=True, ladder=ladder)
+    assert pe.host_share() is None
+    assert pe.host_share_by_level() == {"operator": 80, "veteran": 82, "elite": 85, "zenith": 88}
+    assert pe.host_keep_pct() == "80% to 88%"
+    sentence = (
+        "What a host keeps of every rental rises with its ladder level: 80% as an Operator, "
+        "82% as a Veteran, 85% as an Elite and 88% as a Zenith."
+    )
+    assert pe.host_keep_sentence() == sentence
+    body = pe.provider_welcome_email_text("Dana")
+    assert sentence in body
+    assert "keeps you more of every rental" in body
+    assert "Every host keeps" not in body
+    summary = pe.provider_expectations_summary()
+    assert summary["host_keep_pct"] is None
+    assert summary["host_keep_pct_by_level"]["zenith"] == 88
 
 
 def test_no_copy_promises_what_the_code_does_not_do():

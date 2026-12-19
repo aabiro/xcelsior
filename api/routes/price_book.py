@@ -8,7 +8,7 @@ not be charged. The rules live in ``billing/price_book.py``.
 
 from dataclasses import asdict
 from datetime import date, datetime
-from typing import Literal
+from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
@@ -160,3 +160,61 @@ def api_admin_republish(request: Request, body: RepublishIn):
     except price_book.PriceBookError as exc:
         raise _refused(exc) from exc
     return {"ok": True, **result}
+
+
+@router.get("/api/admin/price-book/config", tags=["Admin"])
+def api_admin_pricing_config(request: Request):
+    """The pricing config in force, and a newer one waiting for the next publish."""
+    from db import pg_transaction
+
+    _require_admin(request)
+    with pg_transaction() as conn:
+        return {"ok": True, **price_book.config_view(conn)}
+
+
+class PricingConfigIn(BaseModel):
+    #: Only the settings that change, by name (``price_book.CONFIG_FIELDS``);
+    #: the rest are filled from the newest config.
+    changes: dict[str, Any] = Field(default_factory=dict)
+    #: The config version the preview was made against; required to save.
+    based_on: int | None = None
+    reason: str = ""
+    #: False (the default) previews the change and saves nothing.
+    confirm: bool = False
+
+
+@router.post("/api/admin/price-book/configs", tags=["Admin"])
+def api_admin_new_pricing_config(request: Request, body: PricingConfigIn):
+    """Preview a new pricing config, or save it with ``confirm``.
+
+    The preview lists every setting that changes against the config in force,
+    every price row the next publish would compute differently from today's
+    inputs, and the take for each ladder level before and after. Saving needs
+    ``confirm``, a ``reason`` and ``based_on``, the version previewed; a config
+    added since is a 409, so the change is previewed again. A saved config
+    takes effect at the next publish.
+    """
+    from db import pg_transaction
+
+    user = _require_admin(request)
+    if not body.confirm:
+        try:
+            with pg_transaction() as conn:
+                preview = price_book.preview_config(conn, body.changes)
+        except price_book.PriceBookError as exc:
+            raise _refused(exc) from exc
+        return {"ok": True, "saved": False, "preview": preview}
+    if body.based_on is None:
+        raise HTTPException(
+            422, "based_on names the config version the change was previewed against"
+        )
+    try:
+        saved = price_book.create_config(
+            body.changes, based_on=body.based_on, reason=body.reason, created_by=_who(user)
+        )
+    except price_book.ConfigConflict as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except price_book.PriceBookError as exc:
+        raise _refused(exc) from exc
+    version = saved.pop("config_version")
+    return {"ok": True, "saved": True, "config_version": version, "preview": saved}

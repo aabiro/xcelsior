@@ -8,7 +8,8 @@ of an instance that already ran is written with:
 
 - **While the lock holds**, the new run is written with exactly the rates of
   the run before it: customer rate, list rate, host rate and top-up, take
-  rate and the book it was priced from. A restart, a relaunch, or a start
+  rate (with the ladder switch and level it was decided with) and the book it
+  was priced from. A restart, a relaunch, or a start
   within ``pricing_configs.stopped_lock_s`` (7 days) of the end of the last
   run changes nothing.
 - **After the lock**, a start takes that day's rate from the live book. The
@@ -100,13 +101,13 @@ def last_run(conn, job_id: str) -> dict[str, Any] | None:
 
 
 def _stopped_lock_s(conn) -> int:
-    """``stopped_lock_s`` of the current pricing config (any row factory)."""
-    row = conn.execute(
-        "SELECT stopped_lock_s FROM pricing_configs ORDER BY config_version DESC LIMIT 1"
-    ).fetchone()
-    if row is None:
-        raise RateUnavailable("no pricing config exists")
-    return int(_value(row, "stopped_lock_s", 0))
+    """``stopped_lock_s`` of the config in force (``price_book.settings_in_force``)."""
+    from price_book import PriceBookError, settings_in_force
+
+    try:
+        return settings_in_force(conn).stopped_lock_s
+    except PriceBookError as exc:
+        raise RateUnavailable(str(exc)) from exc
 
 
 def _todays_row(conn, quote: dict[str, Any]) -> tuple[int, int, int]:
@@ -248,15 +249,27 @@ def effective_quote(conn, job_id: str, quote: dict[str, Any]) -> dict[str, Any]:
 
 def run_rates(
     conn, job_id: str, billing_snapshot: dict | None, payload: dict[str, Any]
-) -> dict[str, int | None]:
+) -> dict[str, Any]:
     """The ``RATE_SNAPSHOT_COLUMNS`` a new run of ``job_id`` is written with.
 
     A first run, a run with no billable owner and a run with no launch quote
     are priced as :func:`attempt_billing.snapshot_rates` prices them. A later
-    run copies the run before it, unless the customer accepted today's rate
-    to start it after the lock (``restart_quotes``).
+    run keeps the customer's rates of the run before it, unless the customer
+    accepted today's rate to start it after the lock (``restart_quotes``).
+
+    The lock is the renter's: what the customer pays and the list rate it is
+    measured against. The take is not locked. Each start is a new run placed
+    on a machine, and a run is taken the take of the account that owns that
+    machine when it is placed (owner decision 9, December 19), so a start on
+    another owner's machine, or after the owner moved up the ladder, is taken
+    that owner's take now, and its host rate is the locked list rate less it.
     """
-    from control_plane.attempt_billing import host_rate_micros, snapshot_rates
+    from control_plane.attempt_billing import (
+        host_rate_micros,
+        pin_live_book,
+        placement_take,
+        snapshot_rates,
+    )
 
     quote = payload.get("service_tier_quote")
     if billing_snapshot is None or not isinstance(quote, dict):
@@ -264,14 +277,24 @@ def run_rates(
     run = last_run(conn, job_id)
     if run is None:
         return snapshot_rates(conn, billing_snapshot, payload)
+    pin_live_book(conn)
     accepted = conn.execute(
         """SELECT rate_micros, max_rate_micros FROM restart_quotes
             WHERE job_id = %s AND after_attempt_number = %s""",
         (job_id, run["attempt_number"]),
     ).fetchone()
     if accepted is None:
-        return {column: run[column] for column in _rate_columns()}
-    from provider_settlement import platform_cut_bps
+        kept = {column: run[column] for column in _rate_columns()}
+        take = placement_take(conn, billing_snapshot)
+        listed = kept["list_rate_micros"]
+        kept.update(
+            take_rate_bp=take.take_rate_bp,
+            take_ladder_on=take.ladder_on,
+            take_level=take.level,
+        )
+        if listed is not None:
+            kept["host_rate_micros"] = host_rate_micros(int(listed), take.take_rate_bp)
+        return kept
 
     rate = int(_value(accepted, "rate_micros", 0))
     most = int(_value(accepted, "max_rate_micros", 1))
@@ -279,14 +302,16 @@ def run_rates(
         listed, topup, book = _todays_row(conn, quote)
     except RateUnavailable as exc:
         raise ValueError(str(exc)) from exc
-    take = platform_cut_bps()
+    take = placement_take(conn, billing_snapshot)
     return {
         "billed_gpu_count": int(run["billed_gpu_count"]),
         "max_rate_micros": most,
         "customer_rate_micros": min(rate, listed),
         "list_rate_micros": listed,
-        "host_rate_micros": host_rate_micros(listed, take),
+        "host_rate_micros": host_rate_micros(listed, take.take_rate_bp),
         "payout_topup_micros": topup,
-        "take_rate_bp": take,
+        "take_rate_bp": take.take_rate_bp,
         "price_book_version": book,
+        "take_ladder_on": take.ladder_on,
+        "take_level": take.level,
     }

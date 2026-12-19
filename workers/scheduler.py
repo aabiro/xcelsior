@@ -3473,11 +3473,24 @@ def save_marketplace(listings):
     _save_state_list(MARKETPLACE_FILE, listings)
 
 
-def base_platform_cut() -> float:
-    """The take rate as a fraction: the one cut every host pays at every ladder tier."""
-    from provider_settlement import platform_cut_bps
+def base_platform_cut() -> float | None:
+    """The take rate as a fraction while every host pays the same one, else None.
 
-    return platform_cut_bps() / 10_000
+    Read from the config in force (``take_rate.terms_in_force``). With the
+    ladder on and its levels set to different takes, no one figure is every
+    host's: :func:`platform_cut_by_level` names each.
+    """
+    from take_rate import terms_in_force
+
+    bp = terms_in_force().single_bp
+    return None if bp is None else bp / 10_000
+
+
+def platform_cut_by_level() -> dict[str, float]:
+    """The take each ladder level pays under the config in force, as a fraction."""
+    from take_rate import terms_in_force
+
+    return {level: bp / 10_000 for level, bp in terms_in_force().by_level().items()}
 
 
 def list_rig(
@@ -3589,16 +3602,22 @@ def get_marketplace(active_only=True):
 
 
 def marketplace_stats():
-    """How many rigs are listed, and the one platform cut every host pays.
+    """How many rigs are listed, and the platform cut the config in force takes.
 
-    Earnings and platform revenue are read from the billing ledger, not from
-    the listings.
+    ``platform_cut_pct`` is the one cut every host pays, or None while the
+    ladder's levels pay different takes; ``platform_cut_by_level`` is each
+    level's. Earnings and platform revenue are read from the billing ledger,
+    not from the listings.
     """
+    from take_rate import terms_in_force
+
     listings = load_marketplace()
+    terms = terms_in_force()
     return {
         "total_listings": len(listings),
         "active_listings": sum(1 for l in listings if l.get("active", True)),
-        "platform_cut_pct": base_platform_cut(),
+        "platform_cut_pct": None if terms.single_bp is None else terms.single_bp / 10_000,
+        "platform_cut_by_level": {level: bp / 10_000 for level, bp in terms.by_level().items()},
     }
 
 

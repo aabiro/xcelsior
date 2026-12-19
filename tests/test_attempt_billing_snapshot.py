@@ -107,6 +107,8 @@ def test_already_admitted_v1_launch_billing_and_placement_are_preserved():
         "payout_topup_micros": 0,
         "take_rate_bp": 2000,
         "price_book_version": None,
+        "take_ladder_on": False,  # the take ladder is off: the flat take, no level
+        "take_level": None,
     }
     with pytest.raises(ValueError, match="Host GPU"):
         capture_billing_snapshot(spec, "owner", {"host_id": "host", "gpu_model": "H100"})

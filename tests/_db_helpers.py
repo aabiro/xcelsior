@@ -2,6 +2,7 @@
 
 import functools
 import os
+from contextlib import contextmanager
 
 
 @functools.cache
@@ -202,6 +203,90 @@ _TEST_PIN_FROM = (2000, 1, 1)
 _TEST_PIN_UNTIL = (3000, 1, 1)
 
 
+def free_test_slot():
+    """A publish slot far in the future that no book holds yet."""
+    import uuid
+    from datetime import date, datetime, time, timedelta, timezone
+
+    import price_book
+    from db import pg_transaction
+
+    with pg_transaction() as conn:
+        settings = price_book.settings_for_next_publish(conn)
+    for _attempt in range(20):
+        day = date(2100, 1, 1) + timedelta(days=uuid.uuid4().int % 300_000)
+        slot = price_book.slot_on_or_before(
+            datetime.combine(day, time(23, 0), timezone.utc), settings
+        )
+        with pg_transaction() as conn:
+            taken = conn.execute("SELECT 1 FROM price_books WHERE slot_at = %s", (slot,)).fetchone()
+        if not taken:
+            return slot
+    raise RuntimeError("no free publish slot for the test book")  # pragma: no cover
+
+
+def publish_test_book() -> int:
+    """Publish a book at a free far-future slot, with the newest config; returns its version.
+
+    Every GPU type keeps the rows it had: the slot is too far from any market
+    reference to move a rate, so the publish carries them over.
+    """
+    import price_book
+
+    published = price_book.publish_slot(free_test_slot(), published_by="test")
+    assert published["published"], published
+    return int(published["book_version"])
+
+
+def new_test_config(changes: dict, *, reason: str) -> int:
+    """Save a pricing config through the write path: ``changes`` over the newest."""
+    import price_book
+    from db import pg_transaction
+
+    with pg_transaction() as conn:
+        newest = price_book.settings_for_next_publish(conn).config_version
+    saved = price_book.create_config(
+        changes, based_on=newest, reason=f"test: {reason}", created_by="test"
+    )
+    return int(saved["config_version"])
+
+
+@contextmanager
+def config_in_force(changes: dict, *, reason: str = "a config in force for one test"):
+    """The live book on a new pricing config, ``changes`` over the newest, for one test.
+
+    Configs are append-only, so the config is saved through the write path
+    (``price_book.create_config``) and published at a free far-future slot,
+    and afterwards a config with the values before is saved and published the
+    same way. Yields the new config's version.
+    """
+    before = newest_test_config()
+    version = new_test_config(changes, reason=reason)
+    publish_test_book()
+    try:
+        yield version
+    finally:
+        config_back_to(before, reason=reason)
+
+
+def newest_test_config() -> dict:
+    """The newest config's settings by name (``price_book.settings_view``)."""
+    import price_book
+    from db import pg_transaction
+
+    with pg_transaction() as conn:
+        return price_book.settings_view(price_book.settings_for_next_publish(conn))
+
+
+def config_back_to(before: dict, *, reason: str) -> None:
+    """Put the settings ``before`` back in force: a config with them, then a publish."""
+    now = newest_test_config()
+    back = {name: value for name, value in before.items() if now[name] != value}
+    if back:
+        new_test_config(back, reason=f"back from {reason}")
+    publish_test_book()
+
+
 def publish_test_rates(variants) -> int:
     """Publish a live book that prices each variant at its rate; returns the book version.
 
@@ -213,27 +298,14 @@ def publish_test_rates(variants) -> int:
     slot no other book holds. Every other GPU type keeps the rows it had
     (fail static carries them over). Tests never write book rows directly.
     """
-    import uuid
-    from datetime import date, datetime, time, timedelta, timezone
+    from datetime import datetime, timedelta, timezone
 
     import price_book
     from db import pg_transaction
 
     pin_from = datetime(*_TEST_PIN_FROM, tzinfo=timezone.utc)
     pin_until = datetime(*_TEST_PIN_UNTIL, tzinfo=timezone.utc)
-    with pg_transaction() as conn:
-        settings = price_book.current_settings(conn)
-    for _attempt in range(20):
-        day = date(2100, 1, 1) + timedelta(days=uuid.uuid4().int % 300_000)
-        slot = price_book.slot_on_or_before(
-            datetime.combine(day, time(23, 0), timezone.utc), settings
-        )
-        with pg_transaction() as conn:
-            taken = conn.execute("SELECT 1 FROM price_books WHERE slot_at = %s", (slot,)).fetchone()
-        if not taken:
-            break
-    else:  # pragma: no cover - 300,000 days to choose from
-        raise RuntimeError("no free publish slot for the test book")
+    slot = free_test_slot()
 
     priced: dict[int, int] = {}
     for gpu_model, vram_gb, form_factor, high_frequency, rate_micros in variants:
@@ -409,8 +481,8 @@ def rate_test_attempt(conn, attempt_id: str) -> None:
     conn.execute(
         "UPDATE job_attempts SET billed_gpu_count = %s, max_rate_micros = %s, "
         "customer_rate_micros = %s, list_rate_micros = %s, host_rate_micros = %s, "
-        "payout_topup_micros = %s, take_rate_bp = %s, price_book_version = %s "
-        "WHERE attempt_id = %s",
+        "payout_topup_micros = %s, take_rate_bp = %s, price_book_version = %s, "
+        "take_ladder_on = %s, take_level = %s WHERE attempt_id = %s",
         (*(rates[column] for column in RATE_SNAPSHOT_COLUMNS), attempt_id),
     )
 
@@ -582,9 +654,6 @@ def report_test_host_inventory(host_id: str, *, gpu_count: int | None = None, co
         conditions={"gpu_inventory": "reported", "workloads": "reported"},
         gpu_inventory=inventory,
     )
-
-
-from contextlib import contextmanager
 
 
 @contextmanager

@@ -172,6 +172,21 @@ CONTRACTS: tuple[EventContract, ...] = (
         "financial",
         {"invoice_id": "internal", "total_cad": "financial"},
     ),
+    # A new pricing config (billing/price_book.py create_config): its version,
+    # the config it was made over, which settings changed, who and why.
+    EventContract(
+        "pricing.v1.config_created",
+        1,
+        "internal",
+        {
+            "config_version": "internal",
+            "based_on": "internal",
+            "in_force": "internal",
+            "changed": "internal",
+            "reason": "internal",
+            "created_by": "pii",
+        },
+    ),
     EventContract(
         "billing.v1.provider_payout_posted",
         1,

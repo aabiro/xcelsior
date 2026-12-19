@@ -16,10 +16,17 @@ Each value is read from the one file that decides it, so a copy cannot drift:
   here, the one place it is decided. ``core/badges.py`` awards the founding
   badge from it;
 - the take rate and what a host keeps ("Xcelsior keeps 20%, hosts keep 80%"):
-  the platform cut (``_DEFAULT_CUT`` in ``billing/provider_settlement.py``),
-  one rate for every host at every ladder tier, from the first rental. It is
-  the default the code ships with; a deployment that overrides it by its
-  environment variable is out of step with the published rules;
+  the pricing config in force (``pricing_configs``, read by
+  ``billing/take_rate.py``), through its written copy
+  ``core/take_in_force.json`` (``core/take_terms.py``), since this module runs
+  with ``core`` alone on its path. While the ladder is on with levels set to
+  different takes, no one figure is every host's: :func:`take_rate_pct` and
+  :func:`host_keep_pct` refuse, and copy names each level's
+  (``{takeRatePctOperator}``, ``{hostKeepPctZenith}``, :func:`host_keep_terms`);
+- a provider's first-withdrawal hold ("7 days") and the smallest withdrawal
+  ("$20"): ``DEFAULT_FIRST_HOLD_DAYS`` and ``DEFAULT_MINIMUM_CAD`` in
+  ``billing/provider_payouts.py``, the defaults a deployment runs with unless
+  its environment sets others;
 - the currency ("CAD"): ``CURRENCY`` in ``billing/money.py``, the one place
   the code names it, until the pricing engine's ``pricing_config`` holds it.
 
@@ -46,6 +53,8 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Callable
 
+from take_terms import BP, LEVELS, InForceCopy, load_in_force_copy, pct
+
 ROOT = Path(__file__).resolve().parents[1]
 
 MCP_SURFACE = ROOT / "api" / "mcp" / "tool-surface.json"
@@ -54,7 +63,7 @@ MCP_SERVER_PACKAGE = ROOT / "api" / "mcp" / "package.json"
 MCP_CLI_PACKAGE = ROOT / "api" / "mcp-cli" / "package.json"
 INSTALLER = ROOT / "api" / "scripts" / "install.sh"
 VERIFICATION = ROOT / "hosts" / "verification.py"
-SETTLEMENT = ROOT / "billing" / "provider_settlement.py"
+PAYOUTS = ROOT / "billing" / "provider_payouts.py"
 WORKER_AGENT = ROOT / "workers" / "worker_agent.py"
 MONEY = ROOT / "billing" / "money.py"
 
@@ -131,23 +140,94 @@ def worker_agent_version() -> str:
     return str(ast.literal_eval(_assigned(WORKER_AGENT, "VERSION")))
 
 
+class NoOneTake(RuntimeError):
+    """Copy asked for one take while the ladder's levels pay different ones."""
+
+
 @lru_cache(maxsize=None)
+def take_in_force() -> InForceCopy:
+    """The take terms in force, as their written copy holds them (``core/take_in_force.json``)."""
+    return load_in_force_copy()
+
+
+def _one_take_bp() -> int:
+    terms = take_in_force().terms
+    if terms.single_bp is None:
+        raise NoOneTake(
+            "the ladder is on and its levels pay different takes, so no one take is every "
+            "host's: copy names each level's ({takeRatePctOperator}, ...; host_keep_terms())"
+        )
+    return terms.single_bp
+
+
 def take_rate_pct() -> int | float:
     """What Xcelsior keeps of every rental, in percent: 20.
 
-    Read from the source: the generator runs with ``core`` alone on its path.
-    Every host pays it at every ladder tier, from the first rental.
+    The one take every host pays under the config in force; refused
+    (:class:`NoOneTake`) while the ladder's levels pay different takes.
     """
-    from decimal import Decimal
-
-    pct = Decimal(ast.literal_eval(_assigned(SETTLEMENT, "_DEFAULT_CUT"))) * 100
-    return int(pct) if pct == int(pct) else float(pct)
+    return pct(_one_take_bp())
 
 
 def host_keep_pct() -> int | float:
-    """What a host keeps of every rental, in percent: 80."""
-    keep = 100 - take_rate_pct()
-    return int(keep) if keep == int(keep) else keep
+    """What a host keeps of every rental, in percent: 80. Refused like :func:`take_rate_pct`."""
+    return pct(BP - _one_take_bp())
+
+
+def take_rate_pct_by_level() -> dict[str, int | float]:
+    """What Xcelsior keeps at each ladder level, in percent."""
+    return {level: pct(bp) for level, bp in take_in_force().terms.by_level().items()}
+
+
+def host_keep_pct_by_level() -> dict[str, int | float]:
+    """What a host keeps at each ladder level, in percent."""
+    return {level: pct(BP - bp) for level, bp in take_in_force().terms.by_level().items()}
+
+
+def _listed(parts: list[str]) -> str:
+    return parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " and " + parts[-1]
+
+
+def host_keep_terms() -> str:
+    """What a host keeps, in one sentence that is true for every host.
+
+    One figure while every host pays the same take; each level's while the
+    ladder's levels differ.
+    """
+    if take_in_force().terms.single_bp is not None:
+        return (
+            f"A host keeps {host_keep_pct()}% of every rental and Xcelsior keeps "
+            f"{take_rate_pct()}%: one rate for every host, at every ladder level, from the "
+            "first rental."
+        )
+    keeps = host_keep_pct_by_level()
+    return (
+        "What a host keeps of every rental rises with its ladder level: "
+        + _listed([f"{keeps[level]}% as {_article(level)} {level.title()}" for level in LEVELS])
+        + ". Xcelsior keeps the rest, and a run keeps the take it was placed at."
+    )
+
+
+def _article(word: str) -> str:
+    return "an" if word[:1].lower() in "aeiou" else "a"
+
+
+@lru_cache(maxsize=None)
+def first_withdrawal_hold_days() -> int | float:
+    """How long a provider's first withdrawal waits, in days: 7."""
+    from decimal import Decimal
+
+    days = Decimal(str(ast.literal_eval(_assigned(PAYOUTS, "DEFAULT_FIRST_HOLD_DAYS"))))
+    return int(days) if days == int(days) else float(days)
+
+
+@lru_cache(maxsize=None)
+def minimum_withdrawal() -> str:
+    """The smallest withdrawal, as copy writes it: "$20"."""
+    from decimal import Decimal
+
+    amount = Decimal(str(ast.literal_eval(_assigned(PAYOUTS, "DEFAULT_MINIMUM_CAD"))))
+    return f"${int(amount)}" if amount == int(amount) else f"${amount:.2f}"
 
 
 @lru_cache(maxsize=None)
@@ -205,6 +285,17 @@ PLACEHOLDERS: dict[str, Callable[[], object]] = {
     "{foundingCohortSize}": founding_cohort_size,
     "{takeRatePct}": take_rate_pct,
     "{hostKeepPct}": host_keep_pct,
+    **{
+        "{takeRatePct" + level.title() + "}": (lambda level=level: take_rate_pct_by_level()[level])
+        for level in LEVELS
+    },
+    **{
+        "{hostKeepPct" + level.title() + "}": (lambda level=level: host_keep_pct_by_level()[level])
+        for level in LEVELS
+    },
+    "{hostKeepTerms}": host_keep_terms,
+    "{firstWithdrawalHoldDays}": first_withdrawal_hold_days,
+    "{minimumWithdrawal}": minimum_withdrawal,
     "{currency}": currency,
 }
 
@@ -233,6 +324,8 @@ def frontend_facts() -> dict:
         "foundingCohortSize": founding_cohort_size(),
         "takeRatePct": take_rate_pct(),
         "hostKeepPct": host_keep_pct(),
+        "takeRatePctByLevel": take_rate_pct_by_level(),
+        "hostKeepPctByLevel": host_keep_pct_by_level(),
         "currency": currency(),
     }
 

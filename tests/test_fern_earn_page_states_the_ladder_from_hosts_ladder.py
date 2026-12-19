@@ -1,7 +1,7 @@
 """The public docs state the host ladder exactly as ``hosts/ladder.py`` runs it.
 
-What every host keeps (one share, the take rate's, the same at every tier),
-how often each tier is paid, what reaches it and what costs it are read from
+What every host keeps (one share, the take in force's, the same at every tier
+while the take ladder is off), how often each tier is paid, what reaches it and what costs it are read from
 the code here, so a change to the ladder fails this test until the Earn, Trust
 and Marketplace pages say the same.
 """
@@ -19,15 +19,9 @@ import pytest
 
 import ladder
 import provider_expectations as pe
-from provider_settlement import platform_cut_bps
+from take_terms import load_in_force_copy
 
 PAGES = Path(__file__).resolve().parents[1] / "api" / "fern" / "pages"
-
-
-@pytest.fixture(autouse=True)
-def base_cut(monkeypatch):
-    # The docs state the take rate the code ships with, not an override.
-    monkeypatch.delenv("XCELSIOR_PLATFORM_CUT", raising=False)
 
 
 def _page(name: str) -> str:
@@ -63,7 +57,7 @@ def test_every_page_states_the_one_share_every_host_keeps():
 def test_the_marketplace_example_cut_is_the_take_rate():
     page = _page("marketplace")
     for example in re.findall(r'"platform_cut": ([0-9.]+)', page):
-        assert round(float(example) * 10_000) == platform_cut_bps()
+        assert round(float(example) * 10_000) == load_in_force_copy().terms.single_bp
 
 
 def test_no_page_says_a_reputation_tier_changes_the_cut_or_the_price():

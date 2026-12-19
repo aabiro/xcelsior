@@ -189,9 +189,14 @@ def test_the_take_rate_check_reads_tables_and_prose() -> None:
 
 
 def test_the_wizard_quotes_the_servers_take_rate() -> None:
-    """The wizard runs on a host without the repository, so it carries a copy."""
+    """The wizard runs on a host without the repository, so it carries a written copy."""
     flow = (ROOT / "api/wizard/src/wizard-flow.ts").read_text(encoding="utf-8")
-    keep = re.search(r"^export const HOST_KEEP_PCT = (\d+);$", flow, re.M)
-    assert keep, "HOST_KEEP_PCT moved out of api/wizard/src/wizard-flow.ts"
-    assert int(keep.group(1)) == facts.host_keep_pct()
-    assert "export const TAKE_RATE_PCT = 100 - HOST_KEEP_PCT;" in flow
+    assert 'import { HOST_KEEP_PCT, TAKE_RATE_PCT } from "./take-rate.generated.js";' in flow
+    assert "export { HOST_KEEP_PCT, TAKE_RATE_PCT };" in flow
+    written = (ROOT / "api/wizard/src/take-rate.generated.ts").read_text(encoding="utf-8")
+    keep = re.search(r"^export const HOST_KEEP_PCT = (\d+(?:\.\d+)?);$", written, re.M)
+    take = re.search(r"^export const TAKE_RATE_PCT = (\d+(?:\.\d+)?);$", written, re.M)
+    assert keep and take, "api/wizard/src/take-rate.generated.ts no longer names the take"
+    assert float(keep.group(1)) == facts.host_keep_pct()
+    assert float(take.group(1)) == facts.take_rate_pct()
+    assert re.findall(r"\bexport const (?:HOST_KEEP_PCT|TAKE_RATE_PCT) = \d", flow) == []

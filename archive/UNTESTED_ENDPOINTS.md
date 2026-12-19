@@ -1,8 +1,8 @@
 # Untested endpoints — coverage-gap worklist
 
-_Regenerated 2026-12-18 by `scripts/regenerate_untested_endpoints.py`: a route/CLI command counts as covered when **either** its path (prefix before `{…}`) **or** its handler function name appears anywhere under `tests/`._ CLI commands require a `test_cmd_*` smoke test in `tests/test_cli*.py`._
+_Regenerated 2026-12-19 by `scripts/regenerate_untested_endpoints.py`: a route/CLI command counts as covered when **either** its path (prefix before `{…}`) **or** its handler function name appears anywhere under `tests/`._ CLI commands require a `test_cmd_*` smoke test in `tests/test_cli*.py`._
 
-**10 of 658 routes (1%)** and **0 of 45 CLI commands** (0%) have no test signal.
+**10 of 660 routes (1%)** and **0 of 45 CLI commands** (0%) have no test signal.
 
 Workflow per item: write a `TestClient` (or CLI) test → if it works, tick the box; if it 500s/throws, fix-or-delete then tick. Caveat: a few may be exercised transitively; confirm with the test.
 
@@ -540,6 +540,8 @@ Workflow per item: write a `TestClient` (or CLI) test → if it works, tick the 
 
 ### `routes/price_book.py` (0 untested)
 - [x] `GET /api/admin/price-book` — `api_admin_price_book`
+- [x] `GET /api/admin/price-book/config` — `api_admin_pricing_config`
+- [x] `POST /api/admin/price-book/configs` — `api_admin_new_pricing_config`
 - [x] `POST /api/admin/price-book/gpu-types` — `api_admin_add_gpu_type`
 - [x] `POST /api/admin/price-book/gpu-types/{gpu_type_id}/floor` — `api_admin_set_floor`
 - [x] `GET /api/admin/price-book/gpu-types/{gpu_type_id}/history` — `api_admin_price_history`

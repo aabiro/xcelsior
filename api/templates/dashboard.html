@@ -2144,9 +2144,14 @@ async function fetchEarnings() {
     });
 
     document.getElementById('stat-total-earned').textContent = '$' + totalEarned.toFixed(2);
-    // The take rate is filled in by the server from the one place it is set.
-    const platformCut = Number('__XCELSIOR_PLATFORM_CUT__') || 0;
-    document.getElementById('stat-pending-payout').textContent = '$' + (totalEarned * (1 - platformCut)).toFixed(2);
+    // The take rate is filled in by the server from the config in force; it is
+    // empty while the ladder's levels pay different takes, and then no estimate
+    // is shown.
+    const platformCutText = '__XCELSIOR_PLATFORM_CUT__';
+    const platformCut = platformCutText === '' ? null : Number(platformCutText);
+    document.getElementById('stat-pending-payout').textContent = platformCut === null
+      ? '—'
+      : '$' + (totalEarned * (1 - platformCut)).toFixed(2);
     document.getElementById('stat-total-payouts').textContent = records.length;
 
     // Utilization rate: compute total hours running / total hours possible

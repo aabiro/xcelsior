@@ -1,11 +1,11 @@
 """Every host keeps 80% of every rental at every ladder level, from the first one.
 
-The take rate is one rate, 20% (``provider_settlement.platform_cut_bps``), for
-every host: operator, veteran, elite and zenith alike, before and after a
-promotion or a demotion, and with no window that waives it for a new host.
-The ladder changes how often a host is paid, never what it keeps. A split
-stores the cut it was written at, so a later change of the rate never rewrites
-it. Everything is real here: the jobs, charges, meters and the accrual the
+While the take ladder is off, as it ships, the take is one rate, 20% (the flat
+take in the pricing config in force, ``take_rate.take_for``), for every host:
+operator, veteran, elite and zenith alike, before and after a promotion or a
+demotion, and with no window that waives it for a new host. The ladder changes
+how often a host is paid, never what it keeps. A split stores the cut it was
+written at, so a later change of the config never rewrites it. Everything is real here: the jobs, charges, meters and the accrual the
 background cycle runs.
 """
 
@@ -20,17 +20,25 @@ import time
 import pytest
 
 import provider_payouts as payouts
+from tests._db_helpers import config_in_force
 from tests._track_record_world import CHARGE_MICROS, DAY, World
 
 pytestmark = pytest.mark.needs_db
 
 #: The take rate the code ships with: Xcelsior keeps 20%, the host 80%.
 TAKE = 2000
+LEVELS = ("operator", "veteran", "elite", "zenith")
+
+
+def _flat(bp: int) -> dict:
+    return {"take_rate_bp": bp, "take_ladder_bp": dict.fromkeys(LEVELS, bp)}
 
 
 @pytest.fixture
-def world(monkeypatch):
-    monkeypatch.delenv("XCELSIOR_PLATFORM_CUT", raising=False)
+def world():
+    import take_rate
+
+    assert take_rate.terms_in_force().single_bp == TAKE, "the test database runs 20%"
     w = World(time.time())
     yield w
     w.cleanup()
@@ -165,23 +173,23 @@ def test_a_job_that_keeps_billing_splits_only_its_new_usage(world):
     assert first["platform_cut_bps"] == second["platform_cut_bps"] == TAKE
 
 
-def test_a_split_keeps_the_rate_it_was_written_at(world, monkeypatch):
+def test_a_split_keeps_the_rate_it_was_written_at(world):
     me, host, renter = _host(world)
     job = world.job(host, renter, start=world.now - 5 * DAY, seconds=3600, charge="paid")
     assert _split_cut(world, job) == TAKE
-    monkeypatch.setenv("XCELSIOR_PLATFORM_CUT", "0.12")
-    [row] = _splits(world, job)
-    assert row["platform_cut_bps"] == TAKE
+    with config_in_force(_flat(1200), reason="a later take rewrites no split"):
+        [row] = _splits(world, job)
+        assert row["platform_cut_bps"] == TAKE
 
 
-def test_every_ladder_level_follows_a_change_to_the_take_rate(world, monkeypatch):
-    monkeypatch.setenv("XCELSIOR_PLATFORM_CUT", "0.12")
-    me, host, renter = _host(world)
-    first = world.job(host, renter, start=world.now - 6 * DAY, seconds=3600, charge="paid")
-    assert _split_cut(world, first) == 1200
-    world.tier(me, "elite", world.now - 4 * DAY)
-    second = world.job(host, renter, start=world.now - 2 * DAY, seconds=3600, charge="paid")
-    assert _split_cut(world, second) == 1200
+def test_every_ladder_level_follows_a_change_to_the_take_rate(world):
+    with config_in_force(_flat(1200), reason="every level follows the flat take"):
+        me, host, renter = _host(world)
+        first = world.job(host, renter, start=world.now - 6 * DAY, seconds=3600, charge="paid")
+        assert _split_cut(world, first) == 1200
+        world.tier(me, "elite", world.now - 4 * DAY)
+        second = world.job(host, renter, start=world.now - 2 * DAY, seconds=3600, charge="paid")
+        assert _split_cut(world, second) == 1200
 
 
 def test_no_tier_history_row_records_a_cut(world):

@@ -22,8 +22,8 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
+from control_plane.attempt_billing import RATE_SNAPSHOT_COLUMNS as PLACED_COLUMNS
 from control_plane.attempt_billing import (
-    RATE_SNAPSHOT_COLUMNS,
     attempt_hourly_micros,
     host_rate_micros,
 )
@@ -34,6 +34,12 @@ from tests.test_migration_from_production_snapshot import _alembic
 ROOT = Path(__file__).resolve().parents[1]
 MIGRATION = ROOT / "api/migrations/versions/213_a_rental_keeps_the_rates_it_started_at.py"
 DOLLAR = 1_000_000
+
+
+#: Migration 213's rate columns: what placement writes before 221's take terms
+#: (``take_ladder_on``, ``take_level``), which
+#: ``tests/test_the_take_rate_and_its_ladder_are_config.py`` holds.
+RATE_SNAPSHOT_COLUMNS = PLACED_COLUMNS[:8]
 
 
 def _migration():
@@ -49,6 +55,7 @@ def _migration():
 
 def test_the_migration_and_placement_name_the_same_rate_columns_in_the_same_order():
     assert tuple(name for name, _kind in _migration().SNAPSHOT_COLUMNS) == RATE_SNAPSHOT_COLUMNS
+    assert PLACED_COLUMNS == (*RATE_SNAPSHOT_COLUMNS, "take_ladder_on", "take_level")
 
 
 def test_a_host_rate_is_the_list_rate_less_the_take_rate_rounded_down():

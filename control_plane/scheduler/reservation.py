@@ -610,9 +610,9 @@ def reserve_and_bind(
                  placement_explanation, created_by, trace_id, host_exclusive,
                  billed_gpu_count, max_rate_micros, customer_rate_micros,
                  list_rate_micros, host_rate_micros, payout_topup_micros, take_rate_bp,
-                 price_book_version)
+                 price_book_version, take_ladder_on, take_level)
             VALUES (%s, %s, 'reserved', %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                    %s, %s, %s, %s, %s, %s, %s, %s)
+                    %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             RETURNING attempt_id
             """,
         (
