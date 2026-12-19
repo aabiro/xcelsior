@@ -49,6 +49,7 @@ MOVED = [
     "docs-xcelsior.conf",
     "downloads-xcelsior.conf",
     "otel-xcelsior.conf",
+    "disks-xcelsior.conf",
     "headscale.conf",
     "unmatched-hosts.conf",
     "agent-xcelsior.conf",
