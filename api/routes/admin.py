@@ -1392,7 +1392,6 @@ def api_admin_agent_rollout(request: Request, body: dict):
     This is deliberately stateless: call it repeatedly to roll waves (the
     dashboard drives pacing + health-checks between waves).
     """
-    from routes.agent import enqueue_agent_command  # local import avoids cycle
     from routes.static import served_release
 
     user = _require_admin(request)
@@ -1430,10 +1429,9 @@ def api_admin_agent_rollout(request: Request, body: dict):
             raise HTTPException(
                 409, f"{_name} in release {version} is {modules.get(_name)}, not {_msha}"
             )
-    # Agents older than 2.6.0 install what the command names, so until none is
-    # left the command still carries the release's own url and hashes for them.
-    base = os.environ.get("XCELSIOR_BASE_URL", "https://xcelsior.ca").rstrip("/")
-    url = f"{base}/static/worker_agent.py"
+    from agent_upgrade import release_args, send as send_upgrade
+
+    args = release_args(release)
 
     # Target set: explicit host_ids or all currently-admitted hosts
     all_hosts = list_hosts()
@@ -1450,43 +1448,21 @@ def api_admin_agent_rollout(request: Request, body: dict):
     batch = targets[:batch_n]
 
     enqueued = []
-    args = {
-        "version": version,
-        "url": url,
-        "sha256": sha256,
-        "min_version": version,
-        "modules": modules,
-    }
     for h in batch:
         hid = h.get("host_id")
         if not hid:
             continue
         try:
-            cmd_id = enqueue_agent_command(
+            # The rollout is recorded with the command, so the watchdog bg task
+            # compares the heartbeat's agent_sha256 against the target and asks
+            # for a rollback if the host does not take the new bytes in time.
+            cmd_id = send_upgrade(
                 hid,
-                "upgrade_agent",
-                args=args,
+                from_sha=h.get("agent_sha256"),
                 created_by=user.get("email", "admin"),
+                args=args,
             )
             enqueued.append({"host_id": hid, "cmd_id": cmd_id})
-            # P1.2 — record the rollout so the watchdog bg task can
-            # compare heartbeat agent_sha256 against ``target_sha`` and
-            # auto-enqueue a rollback if the host fails to pick up the
-            # new bytes within the grace window.
-            try:
-                from db import pg_transaction as _pg_txn
-
-                with _pg_txn() as _conn:
-                    _cur = _conn.cursor()
-                    _cur.execute(
-                        "INSERT INTO agent_rollouts "
-                        "(host_id, from_sha, target_sha) VALUES (%s, %s, %s)",
-                        (hid, (h.get("agent_sha256") or None), sha256),
-                    )
-            except Exception as _e:
-                # Tracking failure must not block the rollout itself —
-                # worst case we lose auto-rollback for this host.
-                log.warning("rollout: tracking insert failed host=%s: %s", hid, _e)
         except Exception as e:
             log.warning("rollout: enqueue failed for host=%s: %s", hid, e)
 

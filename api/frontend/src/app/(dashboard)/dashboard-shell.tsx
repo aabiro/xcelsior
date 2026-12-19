@@ -11,6 +11,8 @@ import {
 import { DashboardNav } from "@/components/nav/dashboard-nav";
 import { canSeeHpcConsole } from "@/lib/hpc-access";
 import { WorkspaceSwitch } from "@/components/hosting/workspace-switch";
+import { HostStatusWidget } from "@/components/host-panel/host-status-widget";
+import { AssistantAlertMarks, AssistantBubble, AssistantSparkIcon, useAssistantAlert } from "@/components/host-panel/assistant-alert";
 import { useWorkspaceMode } from "@/lib/use-workspace-mode";
 import { UserAvatar } from "@/components/user/user-avatar";
 import { BusinessMenuCard, BusinessTriggerIdentity } from "@/components/user/business-identity";
@@ -28,7 +30,6 @@ import { ThemeToggle } from "@/components/ui/theme-toggle";
 import { LocaleToggle } from "@/components/ui/locale-toggle";
 import { ChatWidget } from "@/components/ChatWidget";
 import { AiPanel } from "@/components/AiPanel";
-import { AiSparkIcon } from "@/components/ui/ai-spark-icon";
 import { GlobalLaunchModal } from "@/components/instances/global-launch-modal";
 import { DesktopStatusStrip } from "@/components/DesktopStatusStrip";
 import { NotificationBell } from "@/components/NotificationBell";
@@ -106,6 +107,9 @@ export function DashboardShell({ children, variant = "app" }: { children: React.
       return next;
     });
   }, [pathname, router]);
+
+  // A machine's problem lights the sparkle button; the chat opens only on a click.
+  const assistantAlert = useAssistantAlert({ panelOpen: aiPanelOpen || onProfile });
 
   const closeAiPanel = useCallback(() => {
     setAiPanelOpen(false);
@@ -341,6 +345,7 @@ export function DashboardShell({ children, variant = "app" }: { children: React.
       </div>
 
       <WorkspaceSwitch collapsed={collapsed && !mobile} />
+      <HostStatusWidget collapsed={collapsed && !mobile} />
       <div className="dashboard-site-nav">
         <DashboardNav
           collapsed={collapsed}
@@ -838,20 +843,26 @@ export function DashboardShell({ children, variant = "app" }: { children: React.
           </AnimatePresence>
 
           {onProfile ? null : (
-          <div className="dashboard-site-ai-rail hidden w-16 shrink-0 flex-col items-center justify-end py-3 md:flex">
+          <div className="dashboard-site-ai-rail relative hidden w-16 shrink-0 flex-col items-center justify-end py-3 md:flex">
+            <AssistantBubble alert={assistantAlert} />
             <button
-              onClick={toggleAiPanel}
+              onClick={assistantAlert.active ? assistantAlert.open : toggleAiPanel}
               className={cn(
                 "dashboard-site-ai-toggle flex h-[64px] w-[64px] items-center justify-center rounded-[22px] p-0 transition-all duration-200",
                 aiPanelOpen && "dashboard-site-ai-toggle-active text-white",
+                assistantAlert.active && "hpx-ai-alert",
               )}
-              title={aiPanelOpen ? t("ai.close_panel") : t("ai.open_panel")}
+              title={assistantAlert.active ? t("dash.hostpanel.bubble_open", { problem: assistantAlert.bubble }) : aiPanelOpen ? t("ai.close_panel") : t("ai.open_panel")}
+              data-alert={assistantAlert.active ? "true" : undefined}
             >
-              <AiSparkIcon className={cn("h-11 w-11 transition-transform duration-200", aiPanelOpen && "rotate-12")} />
+              <AssistantAlertMarks alert={assistantAlert} />
+              <AssistantSparkIcon alert={assistantAlert} className={cn("h-11 w-11 transition-transform duration-200", aiPanelOpen && "rotate-12")} />
             </button>
           </div>
           )}
         </div>
+
+        {onProfile ? null : <AssistantBubble alert={assistantAlert} mobile />}
 
         {onProfile ? null : (
           <MobileDeployAction

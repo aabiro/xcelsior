@@ -61,9 +61,20 @@ def _queue(conn, host_id, *, command=sweep.REVERIFY_COMMAND, status="pending", t
     )
 
 
+class _Store:
+    """The engine's records: a host's last check, which picks the retest's scope."""
+
+    def __init__(self, records):
+        self._records = dict(records)
+
+    def get_verification(self, host_id):
+        return self._records.get(host_id)
+
+
 class _Engine:
-    def __init__(self, due):
+    def __init__(self, due, records=None):
         self._due = list(due)
+        self.store = _Store(records or {})
 
     def get_hosts_needing_reverification(self):
         return list(self._due)
@@ -92,10 +103,10 @@ def asked(monkeypatch):
     return calls
 
 
-def _with_due(monkeypatch, due):
+def _with_due(monkeypatch, due, records=None):
     import verification
 
-    monkeypatch.setattr(verification, "get_verification_engine", lambda: _Engine(due))
+    monkeypatch.setattr(verification, "get_verification_engine", lambda: _Engine(due, records))
 
 
 # ── The command name must exist on both sides ─────────────────────────
@@ -133,6 +144,30 @@ def test_every_overdue_host_is_asked_once(monkeypatch, hosts, asked):
     assert asked[0]["ttl_sec"] == sweep.SWEEP_INTERVAL_SEC, (
         "a request that outlives the interval lets a backlog build for an " "offline host"
     )
+
+
+def test_a_host_that_failed_only_its_network_test_is_asked_for_that_test_alone(
+    monkeypatch, hosts, asked
+):
+    """Agent 2.6.5 reuses the day's GPU benchmark for a network-only retest; a
+    host that failed anything else, or was verified, runs the whole check."""
+    from types import SimpleNamespace
+
+    def record(state, failing):
+        checks = [
+            {"check_name": name, "passed": name not in failing}
+            for name in ("gpu_identity", "network_quality", "cuda_ready")
+        ]
+        return SimpleNamespace(state=state, checks=checks)
+
+    records = {
+        hosts[0]: record("deverified", {"network_quality"}),
+        hosts[1]: record("deverified", {"network_quality", "cuda_ready"}),
+        hosts[2]: record("verified", set()),
+    }
+    _with_due(monkeypatch, hosts[:3], records)
+    sweep.run_sweep()
+    assert [c["args"]["scope"] for c in asked] == ["network", "full", "full"]
 
 
 def test_a_host_already_holding_a_request_is_not_asked_again(monkeypatch, hosts, asked):

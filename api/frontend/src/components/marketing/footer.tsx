@@ -30,6 +30,7 @@ const footerColumns = [
   {
     head: "footer.legal",
     items: [
+      { href: "/faq", key: "footer.faq" },
       { href: "/privacy", key: "footer.privacy" },
       { href: "/terms", key: "footer.terms" },
       { href: "/security", key: "footer.security" },

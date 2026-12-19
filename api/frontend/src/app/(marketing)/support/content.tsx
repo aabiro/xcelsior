@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { BookOpen, Clock, Headphones, Mail, MessageCircle, Shield } from "lucide-react";
+import { ArrowRight, BookOpen, Clock, Headphones, Mail, MessageCircle, Shield } from "lucide-react";
 import { m } from "@/components/marketing/motion";
 import { useLocale } from "@/lib/locale";
 
@@ -46,6 +46,12 @@ export function SupportContent() {
               </div>
               <h1 className="site-hero-title">{t("support.title")}</h1>
               <p className="site-hero-copy" style={{ maxWidth: 760 }}>{t("support.subtitle")}</p>
+              <div className="site-hero-actions">
+                <Link href="/faq" className="site-button site-button-ghost">
+                  {t("support.faq_link")}
+                  <ArrowRight className="h-4 w-4" aria-hidden />
+                </Link>
+              </div>
             </m.div>
           </div>
         </div>

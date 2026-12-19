@@ -131,8 +131,9 @@ def api_verified_hosts(request: Request):
     was the bug.
     """
     from routes._deps import _require_auth
+    from routes.hosts import visible_hosts
 
-    _require_auth(request)
+    user = _require_auth(request)
     ve = get_verification_engine()
     store = ve.store
     # Return all hosts with verification records (any state)
@@ -148,10 +149,14 @@ def api_verified_hosts(request: Request):
     # Enrich with host data
     all_hosts = list_hosts(active_only=False)
     host_map = {h["host_id"]: h for h in all_hosts}
+    # The fingerprint and the reason a machine failed are its owner's (and an
+    # operator's) to read, not every signed-in account's.
+    own = {h["host_id"] for h in visible_hosts(user or {}, all_hosts)} if user else set()
     evidence = evidence_for_hosts([r["host_id"] for r in rows])
     result = []
     for r in rows:
         h = host_map.get(r["host_id"], {})
+        private = r["host_id"] in own
         result.append(
             {
                 "host_id": r["host_id"],
@@ -162,8 +167,8 @@ def api_verified_hosts(request: Request):
                 "overall_score": r["overall_score"],
                 "last_check": r["last_check_at"],
                 "next_check_at": r["next_check_at"],
-                "gpu_fingerprint": r["gpu_fingerprint"],
-                "deverify_reason": r["deverify_reason"] or "",
+                "gpu_fingerprint": r["gpu_fingerprint"] if private else None,
+                "deverify_reason": (r["deverify_reason"] or "") if private else "",
                 "gpu_model": h.get("gpu_model", "—"),
                 "country": h.get("country", ""),
                 "province": h.get("province", ""),
@@ -307,23 +312,59 @@ def api_agent_verify(payload: VerificationReportPayload, request: Request):
 
     _require_agent_auth(request, host_id=payload.host_id)
 
-    ve = get_verification_engine()
-    result = ve.run_verification(payload.host_id, payload.report)
+    import host_events
+    import host_notices
+    from host_health import journal_summary, verification_issues
 
-    # Wire verification → reputation: grant HARDWARE_AUDIT points on pass
-    if result.state == "verified" or getattr(result.state, "value", None) == "verified":
-        try:
-            re = get_reputation_engine()
-            re.add_verification(payload.host_id, VerificationType.HARDWARE_AUDIT)
-            log.info("REPUTATION HARDWARE_AUDIT granted for verified host %s", payload.host_id)
-        except Exception as e:
-            log.exception("Non-fatal: could not update reputation for %s", payload.host_id)
+    ve = get_verification_engine()
+    before = ve.store.get_verification(payload.host_id)
+    result = ve.run_verification(payload.host_id, payload.report)
+    state = getattr(result.state, "value", str(result.state))
+    # A network test that failed is measured again in the same check
+    # (``HostVerification.retry``); nothing was saved, so nothing is granted or
+    # announced until the final measurement is in.
+    retry = dict(result.retry) if getattr(result, "retry", None) else None
+    issues = verification_issues(result, "en")
+
+    if retry:
+        host_events.record(
+            payload.host_id,
+            "verification.retry",
+            f"The network test did not pass on measurement {retry['attempt']} of "
+            f"{retry['of']}; the worker measures again in {retry['after_sec']} seconds.",
+            level="warn",
+            issue_code="network_quality",
+            data=retry,
+        )
+    else:
+        # Wire verification → reputation: grant HARDWARE_AUDIT points on pass
+        if state == "verified":
+            try:
+                re = get_reputation_engine()
+                re.add_verification(payload.host_id, VerificationType.HARDWARE_AUDIT)
+                log.info("REPUTATION HARDWARE_AUDIT granted for verified host %s", payload.host_id)
+            except Exception:
+                log.exception("Non-fatal: could not update reputation for %s", payload.host_id)
+        failed = [i["code"] for i in issues if i["severity"] == "blocking"]
+        host_events.record(
+            payload.host_id,
+            "verification.result",
+            journal_summary(result, issues),
+            level="info" if state == "verified" else "error",
+            issue_code=failed[0] if failed else None,
+            data={"state": state, "failed": failed, "score": result.overall_score},
+        )
+        host_notices.after_verification(payload.host_id, before, result)
 
     return {
         "ok": True,
         "host_id": payload.host_id,
-        "state": getattr(result.state, "value", str(result.state)),
+        "state": state,
         "score": result.overall_score,
         "checks": result.checks,
         "gpu_fingerprint": result.gpu_fingerprint,
+        "retry": retry,
+        "issues": issues,
+        "summary": journal_summary(result, issues),
+        "panel_url": host_notices.panel_url(payload.host_id),
     }

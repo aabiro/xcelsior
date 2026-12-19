@@ -65,6 +65,59 @@ def test_each_fact_reads_the_file_that_decides_it() -> None:
     assert f'SPIRE_VERSION="{facts.spire_version()}"' in installer
 
 
+def test_the_help_page_quotes_the_figures_the_code_runs(monkeypatch) -> None:
+    """The /faq answers read these from release-facts.json; each is the code's own value."""
+    from gpu_telemetry import MAX_GPUS_PER_REPORT
+    from host_failures import CREDIT_HOURS, credit_window_days, credits_per_window, offer_seconds
+    from ladder import DEMOTION, PAYOUT_WEEKDAYS
+    from provider_payouts import DEFAULT_FIRST_HOLD_DAYS, DEFAULT_MINIMUM_CAD
+    from verification import VERIFICATION_THRESHOLDS as T
+
+    for name in (
+        "XCELSIOR_HOST_FAILURE_OFFER_SEC",
+        "XCELSIOR_HOST_FAILURE_CREDITS_PER_WINDOW",
+        "XCELSIOR_HOST_FAILURE_CREDIT_WINDOW_DAYS",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    assert facts.payout_weekdays_by_tier() == {k: list(v) for k, v in PAYOUT_WEEKDAYS.items()}
+    assert facts.ladder_demotion() == {
+        tier: {"drops": drops, "days": days} for tier, (drops, days) in DEMOTION.items()
+    }
+    assert facts.max_gpus_per_machine() == MAX_GPUS_PER_REPORT
+    assert facts.first_withdrawal_hold_days() == float(DEFAULT_FIRST_HOLD_DAYS)
+    assert facts.minimum_withdrawal_amount() == float(DEFAULT_MINIMUM_CAD)
+    figures = facts.verification_figures()
+    assert figures["minNetworkThroughputMbps"] == T["min_network_throughput_mbps"]
+    assert figures["maxNetworkLossPct"] == T["max_network_loss_pct"]
+    assert figures["maxNetworkJitterMs"] == T["max_network_jitter_ms"]
+    assert figures["maxGpuTempCelsius"] == T["max_gpu_temp_celsius"]
+    assert figures["jobFailureThreshold"] == T["job_failure_threshold"]
+    assert figures["jobFailureWindowMinutes"] == T["job_failure_window_sec"] / 60
+    assert figures["reverifyIntervalHours"] == T["reverify_interval_sec"] / 3600
+    assert figures["retryBackoffMinutes"] == [s / 60 for s in T["retry_backoff_sec"]]
+    assert figures["networkRetryBackoffMinutes"] == [s / 60 for s in T["network_retry_backoff_sec"]]
+    assert figures["networkRetryAttempts"] == T["network_retry_attempts"]
+    assert figures["networkRetryWaitSec"] == T["network_retry_wait_sec"]
+    assert figures["ownerChecksPerHour"] == T["owner_checks_per_hour"]
+    assert facts.host_failure_credit() == {
+        "hours": CREDIT_HOURS,
+        "perWindow": credits_per_window(),
+        "windowDays": credit_window_days(),
+        "offerMinutes": offer_seconds() // 60,
+    }
+
+
+def test_the_ticket_form_holds_to_the_limits_the_ticket_api_enforces() -> None:
+    """The form's categories and longest subject and message are support_tickets' own."""
+    import support_tickets as st
+
+    assert facts.support_ticket_limits() == {
+        "categories": list(st.CATEGORIES),
+        "subjectMax": st.MAX_SUBJECT,
+        "bodyMax": st.MAX_BODY,
+    }
+
+
 def test_render_fills_known_placeholders_and_leaves_other_braces() -> None:
     text = "{mcpToolCount} tools, {wizardPackage}, api {apiVersion}, and {notAFact}"
     assert facts.render(text) == (

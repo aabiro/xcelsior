@@ -51,7 +51,227 @@ NC='\033[0m'
 info()  { echo -e "${CYAN}[xcelsior]${NC} $*"; }
 ok()    { echo -e "${GREEN}[✓]${NC} $*"; }
 warn()  { echo -e "${YELLOW}[!]${NC} $*"; }
-fail()  { echo -e "${RED}[✗]${NC} $*"; exit 1; }
+
+# ── Stopping, and saying where the fix is ────────────────────────────
+# Every stop names an issue from hosts/host_issues.py (install_*), so the
+# dashboard page this installer links to shows what happened, why, how to fix
+# it and how to start again. fail_as <code> <message> stops with that issue;
+# fail <message> stops with the issue of the step running (INSTALL_STAGE_CODE).
+# A stop inside run_step's background step also writes the issue to
+# _ISSUE_FILE, so the installer itself still knows it when it exits.
+
+INSTALL_STAGE_CODE="install_step_failed"
+INSTALL_ISSUE_CODE=""
+INSTALL_FAIL_MESSAGE=""
+INSTALL_FAILED_STEP=""
+INSTALL_REPORTED=""
+INSTALL_NO_HEARTBEAT=""
+_ISSUE_FILE=""
+
+_stop_with() {
+    INSTALL_ISSUE_CODE="$1"
+    INSTALL_FAIL_MESSAGE="$2"
+    if [ -n "$_ISSUE_FILE" ]; then
+        printf '%s\t%s\n' "$1" "$2" > "$_ISSUE_FILE" 2>/dev/null || true
+    fi
+    echo -e "${RED}[✗]${NC} $2"
+    exit 1
+}
+fail()    { _stop_with "${INSTALL_STAGE_CODE:-install_step_failed}" "$*"; }
+fail_as() { local code="$1"; shift; _stop_with "$code" "$*"; }
+# _stage <code>: what a failure in the step that starts now means.
+_stage()  { INSTALL_STAGE_CODE="$1"; }
+
+# ── This install, live on the dashboard ──────────────────────────────
+# A command copied from the dashboard carries a setup token
+# (XCELSIOR_SETUP_TOKEN, an install the owner started there). The installer
+# then posts each step to that install, and the owner watches it on the
+# hosting page. The token goes only in a request header read from a private
+# file: never on a command line, never in the install log, never to a child
+# process. It can do nothing but post this install's steps. Without one,
+# nothing is sent. A post never stops the install and is bounded to a few
+# seconds; after Xcelsior fails to answer once, or refuses the token, the
+# install stops posting and carries on.
+
+SETUP_TOKEN="${XCELSIOR_SETUP_TOKEN:-}"
+unset XCELSIOR_SETUP_TOKEN
+SETUP_SESSION_ID=""
+SETUP_HEADER_FILE=""
+STEP_TITLE=""
+
+# _json_str <text>: the text as a JSON string.
+_json_str() {
+    local s="$1"
+    s="${s//\\/\\\\}"
+    s="${s//\"/\\\"}"
+    s="${s//$'\n'/\\n}"
+    s="${s//$'\t'/ }"
+    s="${s//$'\r'/}"
+    s="${s//$'\e'/\\u001b}"
+    s="${s//[[:cntrl:]]/}"
+    printf '"%s"' "$s"
+}
+
+# _event_json <kind> <level> <issue code or ""> <message> <data JSON>
+_event_json() {
+    local at code=null
+    printf -v at '%(%s)T' -1
+    [ -n "$3" ] && code="\"$3\""
+    printf '{"at":%s,"kind":"%s","level":"%s","message":%s,"issue_code":%s,"data":%s}' \
+        "$at" "$1" "$2" "$(_json_str "$4")" "$code" "${5:-{\}}"
+}
+
+# _step_data <status>: the step running now, for the dashboard's progress.
+_step_data() {
+    printf '{"step":%s,"n":%s,"of":%s,"status":"%s"}' \
+        "$(_json_str "${STEP_TITLE:-Setup}")" "${STEP_NOW:-0}" "${STEP_TOTAL:-0}" "$1"
+}
+
+_setup_off() {
+    SETUP_TOKEN=""
+    case "$1" in
+        refused) warn "The dashboard link in this command has expired, so this install is not shown on the dashboard. The install continues." ;;
+        *) warn "Xcelsior did not answer, so this install's progress is not shown on the dashboard. The install continues." ;;
+    esac
+}
+
+# _setup_send <state> <events JSON array>: post to this install's page. Never fails.
+_setup_send() {
+    [ -n "$SETUP_TOKEN" ] || return 0
+    command -v curl >/dev/null 2>&1 || return 0
+    local state="$1" events="$2" host_id host_json=null body reply code sid
+    host_id="$(_env_value XCELSIOR_HOST_ID 2>/dev/null || true)"
+    [ -n "$host_id" ] && host_json="$(_json_str "$host_id")"
+    if [ -z "$SETUP_HEADER_FILE" ] || [ ! -f "$SETUP_HEADER_FILE" ]; then
+        SETUP_HEADER_FILE="$(mktemp 2>/dev/null)" || return 0
+        chmod 600 "$SETUP_HEADER_FILE" 2>/dev/null || true
+        printf 'X-Setup-Token: %s\n' "$SETUP_TOKEN" > "$SETUP_HEADER_FILE"
+    fi
+    body="{\"state\":\"$state\",\"host_id\":$host_json,\"events\":$events}"
+    if ! reply="$(printf '%s' "$body" | curl -sS --connect-timeout 2 --max-time 4 \
+        -X POST -H "@$SETUP_HEADER_FILE" -H 'Content-Type: application/json' \
+        --data-binary @- -w '\n%{http_code}' "$XCELSIOR_API/api/hosts/setup/events" 2>/dev/null)"; then
+        _setup_off unreachable
+        return 0
+    fi
+    code="${reply##*$'\n'}"
+    case "$code" in
+        2??)
+            sid="$(printf '%s' "${reply%$'\n'*}" \
+                | sed -n 's/.*"session_id"[[:space:]]*:[[:space:]]*"\(setup-[A-Za-z0-9_-]*\)".*/\1/p' \
+                | head -n1)"
+            [ -n "$sid" ] && SETUP_SESSION_ID="$sid"
+            ;;
+        401|403|404) _setup_off refused ;;
+        *) _log "the dashboard did not take this install's progress (HTTP $code)" ;;
+    esac
+    return 0
+}
+
+# _setup_step <status>: one step's progress (running, ok or fail).
+_setup_step() {
+    [ -n "$SETUP_TOKEN" ] && [ "${STEP_NOW:-0}" -gt 0 ] || return 0
+    local message
+    case "$1" in
+        running) message="Step $STEP_NOW of $STEP_TOTAL: $STEP_TITLE" ;;
+        ok) message="$STEP_TITLE: done" ;;
+        *) message="$STEP_TITLE: stopped" ;;
+    esac
+    printf '%s' "$(_event_json install.step "$([ "$1" = fail ] && echo error || echo info)" "" "$message" "$(_step_data "$1")")"
+}
+
+# _redacted_log_tail: the install log's last lines, with nothing secret left in them.
+_redacted_log_tail() {
+    [ -r "$INSTALL_LOG" ] || return 0
+    tail -n 20 "$INSTALL_LOG" 2>/dev/null | sed -E \
+        -e 's/(bearer[[:space:]]+)[^[:space:]"'"'"'&]+/\1[redacted]/gI' \
+        -e 's/((bearer|token|api[_-]?key|secret|password|passwd|authorization)([[:space:]]*[:=][[:space:]]*|[[:space:]]+)"?)[^[:space:]"'"'"'&]+/\1[redacted]/gI' \
+        -e 's/([?&](sig|signature|token|key|x-amz-[a-z-]+)=)[^&[:space:]]+/\1[redacted]/gI' \
+        -e 's/xcs_[A-Za-z0-9_-]{8,}/[redacted]/g' \
+        -e 's/[A-Za-z0-9_-]{40,}/[redacted]/g' \
+        | cut -c1-300
+}
+
+_log_tail_json() {
+    local out="" line
+    while IFS= read -r line; do
+        out="${out:+$out,}$(_json_str "$line")"
+    done < <(_redacted_log_tail)
+    printf '[%s]' "$out"
+}
+
+_urlencode() {
+    local s="$1" out="" c i
+    for ((i = 0; i < ${#s}; i++)); do
+        c="${s:i:1}"
+        case "$c" in
+            [A-Za-z0-9._~-]) out+="$c" ;;
+            *) printf -v c '%%%02X' "'$c"; out+="$c" ;;
+        esac
+    done
+    printf '%s' "$out"
+}
+
+# _panel_url <issue code>: the dashboard page that explains it, for this machine.
+_panel_url() {
+    local url="$XCELSIOR_API/dashboard/hosting?issue=$1" host_id
+    [ -n "$SETUP_SESSION_ID" ] && url+="&session=$SETUP_SESSION_ID"
+    host_id="$(_env_value XCELSIOR_HOST_ID 2>/dev/null || true)"
+    [ -n "$host_id" ] && url+="&host=$(_urlencode "$host_id")"
+    printf '%s' "$url"
+}
+
+# _report_issue <code> <message> [level]: say where the fix is, here and on the dashboard.
+_report_issue() {
+    local code="$1" message="$2" level="${3:-error}" events step_event data
+    INSTALL_REPORTED=1
+    step_event="$(_setup_step fail)"
+    data="{\"step\":$(_json_str "${INSTALL_FAILED_STEP:-${STEP_TITLE:-Setup}}"),\"log_tail\":$(_log_tail_json)}"
+    events="${step_event:+$step_event,}$(_event_json install.failed "$level" "$code" "$message" "$data")"
+    _setup_send failed "[$events]"
+    echo ""
+    echo -e "${RED}[✗]${NC} What happened and how to fix it, on your dashboard (sign in if asked):"
+    echo "    $(_panel_url "$code")"
+    info "When it is fixed, run the same install command again."
+}
+
+# _on_exit: an install that stopped says what stopped it, and where the fix is.
+_on_exit() {
+    local rc=$? code message
+    set +e
+    trap - EXIT
+    if [ "$rc" -ne 0 ] && [ -z "$INSTALL_REPORTED" ]; then
+        if [ "$rc" -eq 130 ]; then
+            INSTALL_REPORTED=1
+            _setup_send failed "[$(_event_json install.failed warn install_step_failed \
+                "The installer was stopped before it finished." \
+                "{\"step\":$(_json_str "${STEP_TITLE:-Setup}")}")]"
+        else
+            code="$INSTALL_ISSUE_CODE"
+            message="$INSTALL_FAIL_MESSAGE"
+            if [ -z "$code" ] && [ -n "$_ISSUE_FILE" ] && [ -s "$_ISSUE_FILE" ]; then
+                IFS=$'\t' read -r code message < "$_ISSUE_FILE"
+            fi
+            code="${code:-${INSTALL_STAGE_CODE:-install_step_failed}}"
+            [ -n "$message" ] \
+                || message="${INSTALL_FAILED_STEP:-${STEP_TITLE:-A step}} failed (exit code $rc)."
+            _report_issue "$code" "$message" error
+        fi
+    fi
+    [ -n "$_ISSUE_FILE" ] && rm -f "$_ISSUE_FILE"
+    [ -n "$SETUP_HEADER_FILE" ] && rm -f "$SETUP_HEADER_FILE"
+    return 0
+}
+
+# _install_finished: the dashboard hears that the install reached its end.
+_install_finished() {
+    local events step_event host_id
+    step_event="$(_setup_step ok)"
+    host_id="$(_env_value XCELSIOR_HOST_ID 2>/dev/null || true)"
+    events="${step_event:+$step_event,}$(_event_json install.finished info "" \
+        "The installer finished; the worker is running." "{\"host_id\":$(_json_str "$host_id")}")"
+    _setup_send finished "[$events]"
+}
 
 # ── Output: one line per step ────────────────────────────────────────
 # Long steps (downloads, Python packages, Tailscale, the proxy) write their
@@ -86,11 +306,17 @@ _show_log_tail() {
 # (main sets STEP_TOTAL; the wizard sources these functions without it).
 step() {
     [ "$STEP_TOTAL" -gt 0 ] || return 0
+    local done_event
+    done_event="$(_setup_step ok)"
     STEP_NOW=$((STEP_NOW + 1))
+    STEP_TITLE="$*"
     if [ "$STEP_NOW" -gt 1 ]; then
         echo ""
     fi
     echo -e "${CYAN}Step $STEP_NOW of $STEP_TOTAL${NC}  $*"
+    if [ -n "$SETUP_TOKEN" ]; then
+        _setup_send running "[${done_event:+$done_event,}$(_setup_step running)]"
+    fi
 }
 
 _spinner_on() { [ -t 1 ] && [ "${TERM:-dumb}" != dumb ]; }
@@ -109,7 +335,7 @@ run_step() {
     _log "── $label"
     if _spinner_on && [ -n "$needs_sudo" ] && [ "$(id -u)" != 0 ]; then
         # Asked here, in the open: a password prompt under the spinner is hidden.
-        sudo -v || fail "Administrator access is needed for: $label"
+        sudo -v || fail_as install_step_failed "Administrator access is needed for: $label"
     fi
     "$@" >> "$INSTALL_LOG" 2>&1 &
     pid=$!
@@ -123,6 +349,7 @@ run_step() {
     fi
     wait "$pid" || rc=$?
     if [ "$rc" -ne 0 ]; then
+        INSTALL_FAILED_STEP="$label"
         _show_log_tail "$label"
         exit "$rc"
     fi
@@ -135,6 +362,7 @@ quietly() {
     _open_log
     "$@" >> "$INSTALL_LOG" 2>&1 || rc=$?
     if [ "$rc" -ne 0 ]; then
+        INSTALL_FAILED_STEP="$*"
         _show_log_tail "$*"
         exit "$rc"
     fi
@@ -354,40 +582,43 @@ choose_rented_gpus() {
 
 check_platform() {
     local os arch
+    _stage install_platform
     os="$(uname -s 2>/dev/null || echo unknown)"
     arch="$(uname -m 2>/dev/null || echo unknown)"
     case "$os" in
         Linux) ;;
-        Darwin) fail "This machine is macOS (Darwin), so it cannot host an Xcelsior worker yet. Use a Linux host. WSL2 counts only when systemd is actually running (the systemctl command is available)." ;;
-        *) fail "This machine is ${os}, not Linux, so it cannot host an Xcelsior worker yet. Use a Linux host. WSL2 counts only when systemd is actually running (the systemctl command is available)." ;;
+        Darwin) fail_as install_platform "This machine is macOS (Darwin), so it cannot host an Xcelsior worker yet. Use a Linux host. WSL2 counts only when systemd is actually running (the systemctl command is available)." ;;
+        *) fail_as install_platform "This machine is ${os}, not Linux, so it cannot host an Xcelsior worker yet. Use a Linux host. WSL2 counts only when systemd is actually running (the systemctl command is available)." ;;
     esac
     case "$arch" in
         x86_64|amd64|aarch64|arm64) ;;
-        *) fail "This CPU architecture is ${arch}, which this worker does not support. Use an amd64 (x86_64) or arm64 (aarch64) Linux machine." ;;
+        *) fail_as install_platform "This CPU architecture is ${arch}, which this worker does not support. Use an amd64 (x86_64) or arm64 (aarch64) Linux machine." ;;
     esac
     if ! command -v systemctl >/dev/null 2>&1; then
-        fail "systemd is not available on this machine (systemctl was not found), so the worker service cannot be installed. Install systemd, or use a Linux distribution that ships it. On WSL2, set systemd=true in /etc/wsl.conf and restart WSL."
+        fail_as install_platform "systemd is not available on this machine (systemctl was not found), so the worker service cannot be installed. Install systemd, or use a Linux distribution that ships it. On WSL2, set systemd=true in /etc/wsl.conf and restart WSL."
     fi
 }
 
 # ── Pre-flight checks ────────────────────────────────────────────────
 
 check_deps() {
-    command -v python3 >/dev/null 2>&1 || fail "python3 is not installed, so the worker cannot run. Install Python 3 from your distribution packages (for example: sudo apt-get install -y python3 python3-venv) and run the installer again."
-    command -v docker >/dev/null 2>&1 || fail "docker is not installed, so rented GPUs cannot start containers. Install Docker Engine, start it, and add your user to the docker group: https://docs.docker.com/engine/install/"
-    command -v curl >/dev/null 2>&1 || fail "curl is not installed, so the installer cannot download the worker. Install curl (for example: sudo apt-get install -y curl) and run the installer again."
-    command -v openssl >/dev/null 2>&1 || fail "openssl is not installed, so the installer cannot verify the worker signature. Install openssl (for example: sudo apt-get install -y openssl) and run the installer again."
+    _stage install_dependencies
+    command -v python3 >/dev/null 2>&1 || fail_as install_dependencies "python3 is not installed, so the worker cannot run. Install Python 3 from your distribution packages (for example: sudo apt-get install -y python3 python3-venv) and run the installer again."
+    command -v docker >/dev/null 2>&1 || fail_as install_docker "docker is not installed, so rented GPUs cannot start containers. Install Docker Engine, start it, and add your user to the docker group: https://docs.docker.com/engine/install/"
+    command -v curl >/dev/null 2>&1 || fail_as install_dependencies "curl is not installed, so the installer cannot download the worker. Install curl (for example: sudo apt-get install -y curl) and run the installer again."
+    command -v openssl >/dev/null 2>&1 || fail_as install_dependencies "openssl is not installed, so the installer cannot verify the worker signature. Install openssl (for example: sudo apt-get install -y openssl) and run the installer again."
     ok "Dependencies: python3, docker, curl, openssl"
 }
 
 check_nvidia() {
+    _stage install_nvidia_driver
     command -v nvidia-smi >/dev/null 2>&1 \
-        || fail "nvidia-smi is not installed, so no NVIDIA driver was found. Install a supported NVIDIA driver (550 or newer), then run nvidia-smi once to confirm a GPU is listed: https://www.nvidia.com/Download/index.aspx"
+        || fail_as install_nvidia_driver "nvidia-smi is not installed, so no NVIDIA driver was found. Install a supported NVIDIA driver (550 or newer), then run nvidia-smi once to confirm a GPU is listed: https://www.nvidia.com/Download/index.aspx"
 
     local gpu
     if ! gpu=$(nvidia-smi --query-gpu=name --format=csv,noheader,nounits 2>/dev/null) \
         || [ -z "$gpu" ]; then
-        fail "nvidia-smi is installed but it did not list a usable NVIDIA GPU, so this machine cannot host yet. Seat a supported NVIDIA GPU, confirm the driver loaded (nvidia-smi prints a GPU name), and run the installer again."
+        fail_as install_nvidia_driver "nvidia-smi is installed but it did not list a usable NVIDIA GPU, so this machine cannot host yet. Seat a supported NVIDIA GPU, confirm the driver loaded (nvidia-smi prints a GPU name), and run the installer again."
     fi
     local line names=() count
     while IFS= read -r line; do
@@ -406,16 +637,17 @@ check_nvidia() {
 }
 
 check_docker() {
+    _stage install_docker
     if docker info >/dev/null 2>&1; then
         ok "Docker is running"
     else
-        fail 'Docker is installed but it is not running, or this user is not allowed to talk to the Docker daemon. Start Docker, then add your user to the docker group with sudo usermod -aG docker "$USER" and open a new login session.'
+        fail_as install_docker 'Docker is installed but it is not running, or this user is not allowed to talk to the Docker daemon. Start Docker, then add your user to the docker group with sudo usermod -aG docker "$USER" and open a new login session.'
     fi
 
     local runtimes
     if ! runtimes=$(docker info --format '{{json .Runtimes}}' 2>/dev/null) \
         || ! printf '%s' "$runtimes" | grep -qi nvidia; then
-        fail "Docker is running but the NVIDIA container runtime is not installed, so GPU containers cannot start. Install the NVIDIA Container Toolkit and restart Docker: https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html"
+        fail_as install_nvidia_runtime "Docker is running but the NVIDIA container runtime is not installed, so GPU containers cannot start. Install the NVIDIA Container Toolkit and restart Docker: https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html"
     fi
     ok "NVIDIA Container Toolkit/runtime detected"
 }
@@ -432,6 +664,7 @@ _is_private_ip() {
 }
 
 detect_network() {
+    _stage install_network
     HOST_IP=""
     if command -v tailscale >/dev/null 2>&1; then
         if command -v tailscaled >/dev/null 2>&1 && systemctl is-active --quiet tailscaled 2>/dev/null; then
@@ -461,7 +694,7 @@ detect_network() {
             return
         fi
     done
-    fail "No host IP could be detected, so renters would not know where to reach this machine. Check that this host can reach the public internet (curl https://api.ipify.org), or bring up Tailscale and run the installer again. Tailscale is optional; a public IP is enough."
+    fail_as install_network "No host IP could be detected, so renters would not know where to reach this machine. Check that this host can reach the public internet (curl https://api.ipify.org), or bring up Tailscale and run the installer again. Tailscale is optional; a public IP is enough."
 }
 
 # ── Agent signature verification (B6) ──────────────────────────────────
@@ -475,12 +708,12 @@ verify_agent_signature() {
     tmp_pub="$(mktemp)"
     printf '%s\n' "$AGENT_SIGNING_PUB_EMBEDDED" > "$pub"
     echo "$sig_b64" | tr -d '[:space:]' | base64 -d > "$tmp_sig" 2>/dev/null \
-        || fail "Invalid agent signature encoding"
+        || fail_as install_signature "Invalid agent signature encoding"
     # Ed25519 requires raw input. OpenSSL before 3.5 does not infer this from
     # the key type (including Ubuntu 24.04's OpenSSL 3.0).
     if ! openssl pkeyutl -verify -rawin -pubin -inkey "$pub" -sigfile "$tmp_sig" -in "$file" >/dev/null 2>&1; then
         rm -f "$pub" "$tmp_sig" "$tmp_pub"
-        fail "Agent signature verification failed — refusing install (supply-chain protection)"
+        fail_as install_signature "Agent signature verification failed — refusing install (supply-chain protection)"
     fi
     rm -f "$pub" "$tmp_sig" "$tmp_pub"
     ok "Agent ed25519 signature verified"
@@ -530,7 +763,7 @@ for name, sha in release["files"].items():
         sys.exit(f"{name}: not the released file")
 print(release["version"])
 PY
-)" || fail "The worker files downloaded are not one signed release — refusing install (supply-chain protection)"
+)" || fail_as install_signature "The worker files downloaded are not one signed release — refusing install (supply-chain protection)"
     ok "Release $version: every file is the one its signed manifest names"
 }
 
@@ -540,22 +773,22 @@ download_static_file() {
     local headers expected_sha actual_sha sig_b64
     headers="$(mktemp)"
     curl -fsSL -D "$headers" "$XCELSIOR_API/static/$name" -o "$dest" \
-        || fail "Failed to download $name"
+        || fail_as install_network "Failed to download $name"
     expected_sha=$(awk 'tolower($1)=="x-xcelsior-agent-sha256:"{gsub(/\r/,"",$2); print tolower($2)}' "$headers" | tail -n1)
     sig_b64=$(awk 'tolower($1)=="x-xcelsior-agent-signature:"{sub(/^[^:]*:[[:space:]]*/,""); gsub(/\r/,""); print}' "$headers" | tail -n1)
     if [ -z "$expected_sha" ]; then
         rm -f "$headers" "$dest"
-        fail "Server did not advertise X-Xcelsior-Agent-SHA256 for $name — refusing install"
+        fail_as install_signature "Server did not advertise X-Xcelsior-Agent-SHA256 for $name — refusing install"
     fi
     actual_sha=$(sha256sum "$dest" | awk '{print $1}')
     if [ "$actual_sha" != "$expected_sha" ]; then
         rm -f "$headers" "$dest"
-        fail "$name hash mismatch (expected $expected_sha, got $actual_sha)"
+        fail_as install_signature "$name hash mismatch (expected $expected_sha, got $actual_sha)"
     fi
     if _is_signable "$name"; then
         if [ -z "$sig_b64" ]; then
             rm -f "$headers" "$dest"
-            fail "Server did not advertise X-Xcelsior-Agent-Signature for $name — refusing install"
+            fail_as install_signature "Server did not advertise X-Xcelsior-Agent-Signature for $name — refusing install"
         fi
         verify_agent_signature "$dest" "$sig_b64"
     fi
@@ -570,6 +803,7 @@ _make_agent_venv() {
 }
 
 setup_agent_venv() {
+    _stage install_dependencies
     run_step --sudo "Installing the worker's Python packages" _make_agent_venv
     ok "Python packages installed ($VENV_DIR)"
 }
@@ -759,12 +993,12 @@ install_spire_agent() {
     case "$(uname -m)" in
         x86_64) arch=amd64; sha="$SPIRE_SHA256_AMD64" ;;
         aarch64|arm64) arch=arm64; sha="$SPIRE_SHA256_ARM64" ;;
-        *) fail "No SPIRE agent build for $(uname -m)" ;;
+        *) fail_as install_platform "No SPIRE agent build for $(uname -m)" ;;
     esac
     if [ ! -x /opt/spire/bin/spire-agent ] || ! /opt/spire/bin/spire-agent --version 2>&1 | grep -q "$SPIRE_VERSION"; then
         tarball="$(mktemp)"
         run_step "Downloading the host identity agent (spire-agent $SPIRE_VERSION)" _download_spire "$tarball" "$arch"
-        echo "$sha  $tarball" | sha256sum -c --quiet - || { rm -f "$tarball"; fail "spire-agent checksum mismatch"; }
+        echo "$sha  $tarball" | sha256sum -c --quiet - || { rm -f "$tarball"; fail_as install_signature "spire-agent checksum mismatch"; }
         sudo install -d -m 0755 /opt/spire/bin
         tar -xzf "$tarball" -O "spire-$SPIRE_VERSION/bin/spire-agent" | sudo tee /opt/spire/bin/spire-agent >/dev/null
         sudo chmod 0755 /opt/spire/bin/spire-agent
@@ -842,7 +1076,7 @@ EOF
     sudo systemctl daemon-reload
     quietly sudo systemctl enable --now spire-agent
     quietly sudo systemctl enable --now xcelsior-svid.timer
-    sudo systemctl start xcelsior-svid.service || fail "No identity from the SPIRE agent (journalctl -u spire-agent -u xcelsior-svid)"
+    sudo systemctl start xcelsior-svid.service || fail_as install_enroll "No identity from the SPIRE agent (journalctl -u spire-agent -u xcelsior-svid)"
     ok "Host identity issued: $(openssl x509 -in "$SVID_DIR/svid.0.pem" -noout -subject 2>/dev/null)"
 }
 
@@ -862,19 +1096,19 @@ enroll_host() {
         sudo systemctl stop spire-agent >/dev/null 2>&1 || true
         sudo rm -rf /var/lib/spire/agent
     fi
-    [ -n "$host_id" ] || fail "XCELSIOR_HOST_ID is missing from $ENV_FILE"
+    [ -n "$host_id" ] || fail_as install_credentials "XCELSIOR_HOST_ID is missing from $ENV_FILE"
     info "Connecting $host_id to Xcelsior (private network + host identity)..."
-    bearer="$(_api_bearer)" || fail "No API key or OAuth client in $ENV_FILE"
+    bearer="$(_api_bearer)" || fail_as install_credentials "No API key or OAuth client in $ENV_FILE"
     reply="$(mktemp)"
     chmod 600 "$reply"
     code=$(curl -sS -o "$reply" -w '%{http_code}' -X POST -H "Authorization: Bearer $bearer" \
         "$XCELSIOR_API/api/hosts/$host_id/enrollment" || true)
     case "$code" in
         200) ;;
-        404) rm -f "$reply"; fail "Host $host_id is not registered to this account (Dashboard -> Hosts)" ;;
-        429) rm -f "$reply"; fail "Too many enrollment attempts for $host_id; try again in an hour" ;;
-        503) rm -f "$reply"; fail "Xcelsior cannot connect new hosts automatically right now; contact support" ;;
-        *) rm -f "$reply"; fail "Enrollment failed (HTTP ${code:-none}); retry with: bash install.sh --update" ;;
+        404) rm -f "$reply"; fail_as install_enroll "Host $host_id is not registered to this account (Dashboard -> Hosts)" ;;
+        429) rm -f "$reply"; fail_as install_enroll "Too many enrollment attempts for $host_id; try again in an hour" ;;
+        503) rm -f "$reply"; fail_as install_enroll "Xcelsior cannot connect new hosts automatically right now; contact support" ;;
+        *) rm -f "$reply"; fail_as install_enroll "Enrollment failed (HTTP ${code:-none}); retry with: bash install.sh --update" ;;
     esac
     local fields
     fields="$(mktemp -d)"
@@ -956,7 +1190,7 @@ download_worker_files() {
 # A first install asks for this host's ID and key, and which GPUs to rent out.
 configure_worker() {
     local HOST_ID="" API_TOKEN="" OAUTH_CLIENT_ID="" OAUTH_CLIENT_SECRET=""
-    have_terminal || fail "No terminal is attached, so the installer cannot ask for this host's ID and API key. Run it in a terminal (curl -fsSL $XCELSIOR_API/install.sh | bash -s -- --agent-only works there), or write $ENV_FILE before running it."
+    have_terminal || fail_as install_credentials "No terminal is attached, so the installer cannot ask for this host's ID and API key. Run it in a terminal (curl -fsSL $XCELSIOR_API/install.sh | bash -s -- --agent-only works there), or write $ENV_FILE before running it."
     mkdir -p "$CONFIG_DIR"
     echo "  Your Host ID is on Dashboard → Hosts. API keys are in Settings → API & SSH ($XCELSIOR_API/dashboard/settings)."
     ask HOST_ID "  Host ID [$(hostname)]: "
@@ -970,7 +1204,7 @@ configure_worker() {
         OAUTH_CLIENT_ID="$(_trim "$OAUTH_CLIENT_ID")"
         OAUTH_CLIENT_SECRET="$(_trim "$OAUTH_CLIENT_SECRET")"
         if [ -z "$OAUTH_CLIENT_ID" ] || [ -z "$OAUTH_CLIENT_SECRET" ]; then
-            fail "An API key, or an OAuth client ID and secret, is needed to connect this machine. Create one in Dashboard -> Settings -> API & SSH at $XCELSIOR_API/dashboard/settings"
+            fail_as install_credentials "An API key, or an OAuth client ID and secret, is needed to connect this machine. Create one in Dashboard -> Settings -> API & SSH at $XCELSIOR_API/dashboard/settings"
         fi
     fi
 
@@ -1005,6 +1239,7 @@ install_agent() {
 
     # The questions come first, so the rest runs without the host watching it.
     step "Connecting your account"
+    _stage install_credentials
     if [ ! -f "$ENV_FILE" ]; then
         configure_worker
     else
@@ -1018,6 +1253,7 @@ install_agent() {
     [ -n "$(_env_value XCELSIOR_RELEASE_URL)" ] || _set_env XCELSIOR_RELEASE_URL "$XCELSIOR_API"
 
     step "Downloading the worker"
+    _stage install_network
     ensure_service_user
     local stage
     stage="$(mktemp -d)"
@@ -1048,6 +1284,7 @@ install_agent() {
     fi
 
     step "Joining the private network"
+    _stage install_enroll
     migrate_agent_tls
     install_privd "$stage/lib/worker_privileged.py"
     rm -rf "$stage"
@@ -1070,7 +1307,7 @@ prepare_egress_proxy_access() {
     if ! sudo -u proxy test -x /etc/xcelsior; then
         if ! command -v setfacl >/dev/null 2>&1; then
             sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq acl >/dev/null \
-                || fail "Could not install acl for the proxy's config access"
+                || fail_as install_dependencies "Could not install acl for the proxy's config access"
         fi
         sudo setfacl -m u:proxy:--x /etc/xcelsior
     fi
@@ -1220,6 +1457,7 @@ drop_stale_pythonpath() {
 }
 
 install_systemd() {
+    _stage install_service
     install_egress_isolation
     drop_stale_pythonpath
 
@@ -1644,7 +1882,7 @@ run_wizard() {
     install_agent
     install_registry_login
     install_systemd
-    verify_host_online || true
+    verify_host_online || INSTALL_NO_HEARTBEAT=1
 }
 
 # ── Lifecycle subcommands (B10) ──────────────────────────────────────
@@ -1664,6 +1902,8 @@ Usage:
 Environment:
   XCELSIOR_API_URL   API base URL (default: https://xcelsior.ca)
   XCELSIOR_STAGE_HOST_TOOLS=1  Stage host binaries (not recommended)
+  XCELSIOR_SETUP_TOKEN  Set by the command the dashboard gives you: shows this
+                        install live on the dashboard's hosting page
 EOF
 }
 
@@ -1688,7 +1928,7 @@ do_update() {
         step "Starting the worker"
         install_systemd
         install_beacon
-        verify_host_online || true
+        verify_host_online || INSTALL_NO_HEARTBEAT=1
     fi
 }
 
@@ -1720,6 +1960,15 @@ main() {
     esac
     _log "== install.sh $mode, $(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
+    # From here a stop says what stopped it and links the page with the fix.
+    _ISSUE_FILE="$(mktemp 2>/dev/null || true)"
+    trap _on_exit EXIT
+    if [ -n "$SETUP_TOKEN" ] && [ "$STEP_TOTAL" -eq 0 ]; then
+        _setup_send running "[$(_event_json install.step info "" \
+            "The installer started the setup wizard on this machine." \
+            '{"step":"Setup wizard","n":1,"of":1,"status":"running"}')]"
+    fi
+
     step "Checking this machine"
     check_platform
     check_deps
@@ -1736,21 +1985,33 @@ main() {
             install_registry_login
             install_systemd
             install_beacon
-            verify_host_online || true
+            verify_host_online || INSTALL_NO_HEARTBEAT=1
             ;;
         --update|-u)
             do_update
             ;;
         *)
+            INSTALL_REPORTED=1
             show_help
             exit 1
             ;;
     esac
 
+    local host_id
+    host_id="$(_env_value XCELSIOR_HOST_ID)"
     echo ""
     ok "Local setup complete. Check the dashboard for host admission status."
     info "Dashboard: $XCELSIOR_API/dashboard/hosts"
+    if [ -n "$host_id" ]; then
+        info "This machine on the dashboard: $XCELSIOR_API/dashboard/hosting?host=$(_urlencode "$host_id")"
+    fi
     info "Install log: $INSTALL_LOG"
+    if [ -n "$INSTALL_NO_HEARTBEAT" ]; then
+        _report_issue install_no_heartbeat \
+            "The worker started, but it has not checked in with Xcelsior yet." warn
+    else
+        _install_finished
+    fi
     echo ""
 }
 

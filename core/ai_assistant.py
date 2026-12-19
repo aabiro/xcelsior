@@ -1012,6 +1012,81 @@ def _build_tools() -> list[dict]:
                 "required": [],
             },
         },
+        {
+            "name": "get_host_health",
+            "description": "Get the health of the user's own machines, as the host panel shows it: whether each can take rentals, every problem in plain words (what happened, the measured figures, whose move it is, the steps and commands, the one action that starts again), each GPU online or not, the network test, the worker version and what the user may do now. Use it first for any question about a machine that is offline, failing its checks, paused, or not getting rentals.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "host_id": {
+                        "type": "string",
+                        "description": "One machine's host ID (optional; default: all the user's machines)",
+                    }
+                },
+                "required": [],
+            },
+        },
+        {
+            "name": "check_host_again",
+            "description": "Ask one of the user's machines to run its checks again now. After a pause for failed rentals, this is the user saying the cause is fixed. REQUIRES USER CONFIRMATION.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "host_id": {"type": "string", "description": "The machine's host ID"}
+                },
+                "required": ["host_id"],
+            },
+        },
+        {
+            "name": "update_host_agent",
+            "description": "Send one of the user's machines the newest signed worker release. The machine installs it and restarts its worker; running rentals are not stopped. REQUIRES USER CONFIRMATION.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "host_id": {"type": "string", "description": "The machine's host ID"}
+                },
+                "required": ["host_id"],
+            },
+        },
+        {
+            "name": "set_host_accepting_jobs",
+            "description": "Pause or resume new rentals on one of the user's machines. Pausing never stops a rental already running. REQUIRES USER CONFIRMATION.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "host_id": {"type": "string", "description": "The machine's host ID"},
+                    "accepting": {
+                        "type": "boolean",
+                        "description": "true to resume new rentals, false to pause them",
+                    },
+                },
+                "required": ["host_id", "accepting"],
+            },
+        },
+        {
+            "name": "open_support_ticket",
+            "description": "Open a support ticket for the user when the steps did not fix the problem or it is Xcelsior's to fix. A ticket about a machine attaches its current state and recent log. REQUIRES USER CONFIRMATION.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "category": {
+                        "type": "string",
+                        "enum": ["hosting", "renting", "billing", "account", "other"],
+                    },
+                    "subject": {"type": "string", "description": "A short subject"},
+                    "body": {
+                        "type": "string",
+                        "description": "What happened and what was already tried, in the user's words",
+                    },
+                    "host_id": {"type": "string", "description": "The machine, if it is about one"},
+                    "issue_code": {
+                        "type": "string",
+                        "description": "The issue code from get_host_health, if any",
+                    },
+                },
+                "required": ["category", "subject", "body"],
+            },
+        },
     ]
 
 
@@ -1236,6 +1311,203 @@ def _tool_get_host_status(_args: dict, user: dict) -> dict:
             for h in user_hosts
         ],
         "total": len(user_hosts),
+    }
+
+
+def _owned_host(user: dict, host_id: str) -> str | dict:
+    """The full host id when the user may act on it, else an error result."""
+    from fastapi import HTTPException
+
+    from routes.hosts import _require_host_operator, _resolve_host_id
+
+    resolved, _hosts = _resolve_host_id(str(host_id or "").strip())
+    if not resolved:
+        return {"error": "No machine with that host ID."}
+    try:
+        _require_host_operator(user, resolved)
+    except HTTPException:
+        return {"error": "That machine is not one of yours."}
+    return resolved
+
+
+def _issue_brief(issue: dict) -> dict:
+    keys = (
+        "code",
+        "title",
+        "plain",
+        "facts",
+        "who",
+        "fix_on",
+        "action",
+        "steps",
+        "commands",
+        "docs_url",
+    )
+    return {k: issue.get(k) for k in keys}
+
+
+def _tool_get_host_health(args: dict, user: dict) -> dict:
+    from host_health import host_views
+    from host_issues import SUPPORT_EMAIL
+    from routes.host_panel import _own_host_ids
+
+    wanted = str(args.get("host_id") or "").strip()
+    if wanted:
+        resolved = _owned_host(user, wanted)
+        if isinstance(resolved, dict):
+            return resolved
+        ids = [resolved]
+    else:
+        ids = _own_host_ids(user)
+    views = host_views(ids, "en")
+    return {
+        "machines": [
+            {
+                "host_id": v["host_id"],
+                "name": v["name"],
+                "state": v["readiness"]["state"],
+                "ready": v["readiness"]["ready"],
+                "online": v["online"],
+                "paused": v["paused"],
+                "issues": [_issue_brief(i) for i in v["issues"]],
+                "gpus": [
+                    {"index": g["index"], "model": g["model"], "state": g["state"]}
+                    for g in v["gpus"]
+                ],
+                "network": v["network"],
+                "worker": {
+                    "version": v["agent"]["version"],
+                    "latest": v["agent"]["latest"],
+                    "update_available": v["agent"]["update_available"],
+                },
+                "verification": {
+                    "state": v["verification"]["state"],
+                    "checking": v["verification"]["checking"],
+                    "next_check_at": v["verification"]["next_check_at"],
+                },
+                "can_do_now": {
+                    name: {"allowed": a["allowed"], "reason": a.get("reason", "")}
+                    for name, a in v["actions"].items()
+                },
+            }
+            for v in views
+        ],
+        "total": len(views),
+        "panel": "/dashboard/hosting",
+        "support_email": SUPPORT_EMAIL,
+    }
+
+
+def _http_error(exc) -> dict:
+    return {"error": str(getattr(exc, "detail", exc))}
+
+
+def _tool_check_host_again(args: dict, user: dict) -> dict:
+    from fastapi import HTTPException
+
+    from routes.host_panel import ask_for_check
+
+    resolved = _owned_host(user, args.get("host_id", ""))
+    if isinstance(resolved, dict):
+        return resolved
+    try:
+        return ask_for_check(resolved, by="assistant", actor=str(user.get("email") or ""))
+    except HTTPException as exc:
+        return _http_error(exc)
+
+
+def _tool_update_host_agent(args: dict, user: dict) -> dict:
+    from fastapi import HTTPException
+
+    from routes.host_panel import send_update
+
+    resolved = _owned_host(user, args.get("host_id", ""))
+    if isinstance(resolved, dict):
+        return resolved
+    try:
+        return send_update(resolved, by="assistant", actor=str(user.get("email") or ""))
+    except HTTPException as exc:
+        return _http_error(exc)
+
+
+def _tool_set_host_accepting_jobs(args: dict, user: dict) -> dict:
+    import host_events
+    from control_plane.launch.service import PlanConflict
+    from scheduler import list_hosts, set_host_draining
+
+    resolved = _owned_host(user, args.get("host_id", ""))
+    if isinstance(resolved, dict):
+        return resolved
+    accepting = bool(args.get("accepting"))
+    host = next((h for h in list_hosts(active_only=False) if h.get("host_id") == resolved), None)
+    if host is None:
+        return {"error": "No machine with that host ID."}
+    if host.get("status") == "dead":
+        return {"error": "That machine is retired and cannot take rentals."}
+    if accepting and host.get("admitted") is not True:
+        return {"error": "The machine must finish its verification before it can take rentals."}
+    try:
+        updated = set_host_draining(
+            resolved, draining=not accepting, expected_version=int(host.get("version") or 0)
+        )
+    except PlanConflict as exc:
+        return {"error": str(exc)}
+    if updated is None:
+        return {"error": "No machine with that host ID."}
+    host_events.record(
+        resolved,
+        "host.resumed" if accepting else "host.paused",
+        (
+            "Xcel AI resumed new rentals, at your request."
+            if accepting
+            else "Xcel AI paused new rentals, at your request. Running rentals keep going."
+        ),
+        source="owner",
+        data={"by": "assistant"},
+    )
+    return {
+        "ok": True,
+        "host_id": resolved,
+        "accepting_jobs": accepting,
+        "status": updated["status"],
+    }
+
+
+def _tool_open_support_ticket(args: dict, user: dict) -> dict:
+    import support_tickets as st
+    from db import auth_connection
+
+    host_id = None
+    context: dict = {}
+    if args.get("host_id"):
+        resolved = _owned_host(user, args["host_id"])
+        if isinstance(resolved, dict):
+            return resolved
+        host_id = resolved
+        try:
+            context = st.machine_context(host_id)
+        except Exception:
+            log.warning("ticket: machine context unavailable for %s", host_id, exc_info=True)
+    try:
+        with auth_connection() as conn:
+            ticket = st.open_ticket(
+                conn,
+                user=user,
+                category=str(args.get("category") or "other"),
+                subject=str(args.get("subject") or ""),
+                body=str(args.get("body") or ""),
+                host_id=host_id,
+                issue_code=args.get("issue_code"),
+                context=context,
+            )
+    except st.TicketError as exc:
+        return {"error": str(exc)}
+    st.notify_staff(ticket, what="new")
+    return {
+        "ok": True,
+        "ticket_id": ticket["ticket_id"],
+        "number": ticket["number"],
+        "link": f"/dashboard/support?ticket={ticket['ticket_id']}",
     }
 
 
@@ -2253,6 +2525,11 @@ _TOOL_HANDLERS = {
     "get_provider_info": _tool_get_provider_info,
     "get_crypto_deposits": _tool_get_crypto_deposits,
     "get_billing_cycles": _tool_get_billing_cycles,
+    "get_host_health": _tool_get_host_health,
+    "check_host_again": _tool_check_host_again,
+    "update_host_agent": _tool_update_host_agent,
+    "set_host_accepting_jobs": _tool_set_host_accepting_jobs,
+    "open_support_ticket": _tool_open_support_ticket,
 }
 
 # ── G2: Validate tool schemas ↔ handlers stay in sync at import time ──
@@ -3845,6 +4122,23 @@ Troubleshooting:
 - Docker permission denied → `sudo usermod -aG docker $USER`
 - Can't connect → check firewall allows outbound HTTPS to {_BASE_DOMAIN}:443
 - Not picking up jobs → open the host in the dashboard and compare its rate with the published rate card
+
+MACHINE PROBLEMS (the host panel, Dashboard → Hosting):
+When a host asks about a machine that is offline, failing its checks, paused, or not
+getting rentals, call `get_host_health` first. Each issue it returns is in the words the
+host panel uses: what happened (`plain`), the figures measured (`facts`), whose move it is
+(`who`), the steps and commands, and the one action that starts again.
+- Explain the issue in those words. Do not invent a cause the issue does not name.
+- When the fix is on the site (`fix_on: "site"`), offer to do it: `check_host_again`
+  (check again, or "I fixed it" after a pause for failed rentals), `update_host_agent`,
+  `set_host_accepting_jobs`. Each waits for the host's confirmation.
+- When the fix is on the machine, give the steps and the exact commands, then offer
+  `check_host_again` once they say it is done.
+- When it is the renter's (`who: "renter"`), say plainly that nothing on their machine
+  was wrong and it does not count against them.
+- When it is Xcelsior's (`who: "us"`), or the steps did not work, offer
+  `open_support_ticket` (it attaches the machine's state and log) or tell them to email
+  support@xcelsior.ca. Never leave a host without a next step.
 """
 
     # ── Renter wizard instructions ────────────────────────────────────

@@ -3341,6 +3341,28 @@
         ],
         "title": "AgentDegradedReport"
       },
+      "AgentEvents": {
+        "properties": {
+          "host_id": {
+            "type": "string",
+            "maxLength": 128,
+            "title": "Host Id"
+          },
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/SetupEvent"
+            },
+            "type": "array",
+            "maxItems": 50,
+            "title": "Events"
+          }
+        },
+        "type": "object",
+        "required": [
+          "host_id"
+        ],
+        "title": "AgentEvents"
+      },
       "AgentKeyRename": {
         "properties": {
           "name": {
@@ -8907,6 +8929,90 @@
         "type": "object",
         "title": "SetActiveTeamRequest"
       },
+      "SetupEvent": {
+        "properties": {
+          "at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "At"
+          },
+          "kind": {
+            "type": "string",
+            "maxLength": 64,
+            "title": "Kind",
+            "default": "install.step"
+          },
+          "level": {
+            "type": "string",
+            "maxLength": 8,
+            "title": "Level",
+            "default": "info"
+          },
+          "message": {
+            "type": "string",
+            "maxLength": 4000,
+            "title": "Message",
+            "default": ""
+          },
+          "issue_code": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Issue Code"
+          },
+          "data": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Data"
+          }
+        },
+        "type": "object",
+        "title": "SetupEvent"
+      },
+      "SetupReport": {
+        "properties": {
+          "state": {
+            "type": "string",
+            "pattern": "^(running|failed|finished)$",
+            "title": "State",
+            "default": "running"
+          },
+          "host_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Host Id"
+          },
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/SetupEvent"
+            },
+            "type": "array",
+            "maxItems": 50,
+            "title": "Events"
+          }
+        },
+        "type": "object",
+        "title": "SetupReport"
+      },
       "ShouldIRunPelRequest": {
         "properties": {
           "endpoint_id": {
@@ -9607,6 +9713,73 @@
           "instance_id"
         ],
         "title": "TerminalTicketIn"
+      },
+      "TicketOpen": {
+        "properties": {
+          "category": {
+            "type": "string",
+            "maxLength": 16,
+            "title": "Category"
+          },
+          "subject": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Subject"
+          },
+          "body": {
+            "type": "string",
+            "maxLength": 8000,
+            "minLength": 1,
+            "title": "Body"
+          },
+          "host_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Host Id"
+          },
+          "issue_code": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Issue Code"
+          }
+        },
+        "type": "object",
+        "required": [
+          "category",
+          "subject",
+          "body"
+        ],
+        "title": "TicketOpen"
+      },
+      "TicketReply": {
+        "properties": {
+          "body": {
+            "type": "string",
+            "maxLength": 8000,
+            "minLength": 1,
+            "title": "Body"
+          }
+        },
+        "type": "object",
+        "required": [
+          "body"
+        ],
+        "title": "TicketReply"
       },
       "TitleChoice": {
         "properties": {

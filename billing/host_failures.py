@@ -478,6 +478,11 @@ def remedy_attempt(attempt_id: str, *, now: float | None = None) -> dict[str, An
             start_relaunch(job_id, automatic=True)
         except RelaunchRefused:
             pass
+    if job_id:
+        # After the relaunch, so the notice says whether a new rental is starting.
+        from rental_notices import tell_renter_of_host_failure
+
+        tell_renter_of_host_failure(job_id)
     return record
 
 

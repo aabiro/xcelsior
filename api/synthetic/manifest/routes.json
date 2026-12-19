@@ -224,6 +224,18 @@
    "params": false
   },
   {
+   "path": "/api/admin/support/tickets",
+   "kind": "admin",
+   "module": "host_panel",
+   "params": false
+  },
+  {
+   "path": "/api/admin/support/tickets/{ticket_id}",
+   "kind": "admin",
+   "module": "host_panel",
+   "params": true
+  },
+  {
    "path": "/api/admin/teams",
    "kind": "admin",
    "module": "admin",
@@ -610,6 +622,42 @@
    "kind": "user",
    "module": "events",
    "params": true
+  },
+  {
+   "path": "/api/help/host-issues",
+   "kind": "public",
+   "module": "host_panel",
+   "params": false
+  },
+  {
+   "path": "/api/host-panel",
+   "kind": "user",
+   "module": "host_panel",
+   "params": false
+  },
+  {
+   "path": "/api/host-panel/hosts/{host_id}",
+   "kind": "user",
+   "module": "host_panel",
+   "params": true
+  },
+  {
+   "path": "/api/host-panel/hosts/{host_id}/events",
+   "kind": "user",
+   "module": "host_panel",
+   "params": true
+  },
+  {
+   "path": "/api/host-panel/setup-sessions/{session_id}",
+   "kind": "user",
+   "module": "host_panel",
+   "params": true
+  },
+  {
+   "path": "/api/host-panel/summary",
+   "kind": "user",
+   "module": "host_panel",
+   "params": false
   },
   {
    "path": "/api/hosts/{host_id}",
@@ -1062,6 +1110,18 @@
    "module": "health",
    "params": false,
    "excluded": "an event stream that stays open for the whole session"
+  },
+  {
+   "path": "/api/support/tickets",
+   "kind": "user",
+   "module": "host_panel",
+   "params": false
+  },
+  {
+   "path": "/api/support/tickets/{ticket_id}",
+   "kind": "user",
+   "module": "host_panel",
+   "params": true
   },
   {
    "path": "/api/teams/invite/{token}",

@@ -10,7 +10,7 @@ import { useLocale } from "@/lib/locale";
 import { useAuth } from "@/lib/auth";
 import { useRemembered } from "@/lib/use-remembered";
 import { FirstRunCard } from "@/components/onboarding/first-run-card";
-import type { Host, Instance, ReputationEntry } from "@/lib/api";
+import type { Instance, ReputationEntry } from "@/lib/api";
 import { useEventStream } from "@/hooks/useEventStream";
 import { openLaunchModal } from "@/lib/launch-modal";
 import { cn } from "@/lib/utils";
@@ -18,6 +18,7 @@ import { ThemeAssetIcon } from "@/components/ui/theme-asset-icon";
 import { StartHostingButton } from "@/components/hosting/start-hosting-button";
 import { hostingEnabled } from "@/lib/hosting";
 import { StarredHostsCard } from "@/components/dashboard/StarredHostsCard";
+import { refreshHostSummary, useHostSummary } from "@/components/host-panel/use-host-summary";
 
 function OverviewActionVisual({
   accent,
@@ -155,43 +156,48 @@ function tierClass(tierKey: string) {
 export default function DashboardOverview() {
   // Remembered for this tab: coming back to Overview paints the last figures at
   // once, and the fetch below refreshes them.
-  const [hosts, setHosts] = useRemembered<Host[]>("overview.hosts", []);
   const [instances, setInstances] = useRemembered<Instance[]>("overview.instances", []);
   const [leaderboard, setLeaderboard] = useRemembered<ReputationEntry[]>("overview.leaderboard", []);
   const [loading, setLoading] = useRemembered("overview.loading", true);
   const api = useApi();
-  const { t } = useLocale();
+  const { t, displayLocale } = useLocale();
   const { user } = useAuth();
 
   const load = useCallback(() => {
     Promise.allSettled([
-      api.fetchHosts(),
       api.fetchInstances(),
       api.fetchLeaderboard(),
-    ]).then(([h, j, l]) => {
-      if (h.status === "fulfilled") setHosts(h.value.hosts || []);
+    ]).then(([j, l]) => {
       if (j.status === "fulfilled") setInstances(j.value.instances || []);
       if (l.status === "fulfilled") setLeaderboard(l.value.leaderboard || []);
       setLoading(false);
     });
-  }, [api, setHosts, setInstances, setLeaderboard, setLoading]);
+  }, [api, setInstances, setLeaderboard, setLoading]);
 
   useEffect(() => { load(); }, [load]);
 
   useEventStream({
-    eventTypes: ["job_status", "job_submitted", "host_registered", "host_removed"],
-    onEvent: () => { load(); },
+    eventTypes: ["job_status", "job_submitted", "host_registered", "host_removed", "host_update"],
+    onEvent: (type) => {
+      if (type.startsWith("host_")) void refreshHostSummary();
+      else load();
+    },
   });
 
-  const admittedHosts = hosts.filter((h) => h.admitted === true || String(h.admitted) === "true");
-  const activeHosts = admittedHosts.filter((h) => h.status === "active").length;
+  // Your own machines, by the platform's one readiness rule (online, admitted,
+  // verified, taking rentals): a machine that heartbeats but lost its
+  // verification is not an active host. Admins see the fleet elsewhere.
+  const hosting = hostingEnabled(user);
+  const { summary: hostSummary } = useHostSummary({ enabled: hosting, locale: displayLocale });
+  const activeHosts = !hosting ? 0 : hostSummary ? hostSummary.machines_ready : "—";
+  const totalHosts = !hosting ? 0 : hostSummary ? hostSummary.machines : "—";
   const runningInstances = instances.filter((j) => j.status === "running").length;
   const queuedInstances = instances.filter((j) => j.status === "queued").length;
 
   const heroStats = [
     { label: t("dash.overview.active_hosts"), value: activeHosts, tone: "cyan" },
     { label: t("dash.overview.running_instances"), value: runningInstances, tone: "violet" },
-    { label: t("dash.overview.total_hosts"), value: admittedHosts.length, tone: "emerald" },
+    { label: t("dash.overview.total_hosts"), value: totalHosts, tone: "emerald" },
     { label: t("dash.overview.queued"), value: queuedInstances, tone: "gold" },
   ] as const;
 

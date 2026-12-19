@@ -51,6 +51,14 @@ KNOWN_SAFE = {
     # string, so the interpolated identifier can only ever be one of two
     # literals written in the same function; every value is a %s parameter.
     "control_plane/launch/spend_cap.py",
+    # f"SELECT {_COLUMNS} FROM host_events ..." — `_COLUMNS` is the module's
+    # literal column list; every value is a %s parameter.
+    "hosts/host_events.py",
+    # f"SELECT {_TICKET_COLUMNS} ..." / f"... RETURNING {_TICKET_COLUMNS}" — the
+    # module's literal column list, plus the literal ", context" for staff;
+    # f"ORDER BY updated_at {order}" — `order` is "ASC" or "DESC", chosen by an
+    # if on a status already checked against STATUSES. Every value is a %s parameter.
+    "core/support_tickets.py",
     # Dev-only migration script — reads table names from a hardcoded TABLES list.
     "api/scripts/migrate_sqlite_to_pg.py",
     # Applied migration — every identifier comes from the immutable WALLET_MONEY tuple.

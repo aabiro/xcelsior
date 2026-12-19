@@ -46,12 +46,28 @@ def _receipt(status: str = "completed", **extra):
     return render_receipt_email(receipt, ROOT, name=NAME)
 
 
+def _host_attention(lang: str):
+    import host_notices
+    from host_issues import describe
+
+    return host_notices.render_attention(
+        lang,
+        machine="northrig",
+        issue=describe("network_quality", lang, measured="1.1 Mbps, 10% packet loss"),
+        root=ROOT,
+        link=f"{ROOT}/dashboard/hosting?host=northrig&issue=network_quality",
+        name=NAME,
+    )
+
+
 def every_email() -> dict:
     """``{name: RenderedEmail}`` for each email, in each shape it takes."""
     import account_emails as a
     import gpu_free_emails
+    import host_notices
     import payout_emails
     import provider_expectations
+    import support_tickets
 
     return {
         "verify-email": a.verify_email(NAME, f"{ROOT}/verify-email?token=sample"),
@@ -102,4 +118,36 @@ def every_email() -> dict:
             ROOT,
         ),
         "product-update": _product_update(),
+        "host-attention": _host_attention("en"),
+        "host-attention-fr": _host_attention("fr"),
+        "host-ready": host_notices.render_ready(
+            "en",
+            machine="northrig",
+            root=ROOT,
+            link=f"{ROOT}/dashboard/hosting?host=northrig",
+            name=NAME,
+        ),
+        "host-ready-fr": host_notices.render_ready(
+            "fr",
+            machine="northrig",
+            root=ROOT,
+            link=f"{ROOT}/dashboard/hosting?host=northrig",
+            name=NAME,
+        ),
+        "support-reply": support_tickets.render_reply_email(
+            "en",
+            number=42,
+            subject="My GPU won't connect",
+            root=ROOT,
+            link=f"{ROOT}/dashboard/support?ticket=sample",
+            name=NAME,
+        ),
+        "support-reply-fr": support_tickets.render_reply_email(
+            "fr",
+            number=42,
+            subject="Mon GPU ne se connecte pas",
+            root=ROOT,
+            link=f"{ROOT}/dashboard/support?ticket=sample",
+            name=NAME,
+        ),
     }

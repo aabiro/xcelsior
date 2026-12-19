@@ -116,6 +116,9 @@ IDENTITY_TABLES = frozenset(
         # A browser its owner trusts (186): a sign-in credential, read on the
         # login path to keep a stranger's failed guesses off that browser.
         "trusted_browsers",
+        # A person's question to Xcelsior and its thread (223), like dm_messages.
+        "support_tickets",
+        "support_ticket_messages",
     }
 )
 
@@ -185,6 +188,10 @@ CONTROL_TABLES = frozenset(
         # A stopped run's disk on its way to the registry (219): the host's
         # stopped report opens it, its stored or failed report closes it.
         "disk_stores",
+        # What a host's machine and installer are doing (222): the host panel's
+        # live log, written by the agent, the installer and the server.
+        "host_events",
+        "host_setup_sessions",
         "volume_object_checkpoints",
         "volume_checkpoint_reads",
         # Artifact→volume promotion (P3). Claimed here rather than with the

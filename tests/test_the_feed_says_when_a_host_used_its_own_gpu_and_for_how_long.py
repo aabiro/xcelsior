@@ -193,7 +193,11 @@ def test_the_owner_sees_when_the_host_used_a_gpu_and_for_how_long(world, client)
         assert item["gpu_device_id"] == gpu
         assert item["mine"] is False and item["owner_only"] is False
     # A time and a length: the process count and memory never leave the event.
-    text = repr(items)
+    # Ids and times are left out of the search: a random id or a timestamp's
+    # microseconds can contain "2900" by chance.
+    text = repr(
+        [{k: v for k, v in i.items() if k not in ("id", "at", "gpu_device_id")} for i in items]
+    )
     assert "2900" not in text and "processes" not in text and "vram" not in text
 
 

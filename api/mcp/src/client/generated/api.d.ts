@@ -1684,6 +1684,13 @@ export interface components {
              */
             context: string;
         };
+        /** AgentEvents */
+        AgentEvents: {
+            /** Host Id */
+            host_id: string;
+            /** Events */
+            events?: components["schemas"]["SetupEvent"][];
+        };
         /** AgentKeyRename */
         AgentKeyRename: {
             /** Name */
@@ -3998,6 +4005,44 @@ export interface components {
             /** Team Id */
             team_id?: string | null;
         };
+        /** SetupEvent */
+        SetupEvent: {
+            /** At */
+            at?: number | null;
+            /**
+             * Kind
+             * @default install.step
+             */
+            kind: string;
+            /**
+             * Level
+             * @default info
+             */
+            level: string;
+            /**
+             * Message
+             * @default
+             */
+            message: string;
+            /** Issue Code */
+            issue_code?: string | null;
+            /** Data */
+            data?: {
+                [key: string]: unknown;
+            };
+        };
+        /** SetupReport */
+        SetupReport: {
+            /**
+             * State
+             * @default running
+             */
+            state: string;
+            /** Host Id */
+            host_id?: string | null;
+            /** Events */
+            events?: components["schemas"]["SetupEvent"][];
+        };
         /** ShouldIRunPelRequest */
         ShouldIRunPelRequest: {
             /** Endpoint Id */
@@ -4286,6 +4331,24 @@ export interface components {
         TerminalTicketIn: {
             /** Instance Id */
             instance_id: string;
+        };
+        /** TicketOpen */
+        TicketOpen: {
+            /** Category */
+            category: string;
+            /** Subject */
+            subject: string;
+            /** Body */
+            body: string;
+            /** Host Id */
+            host_id?: string | null;
+            /** Issue Code */
+            issue_code?: string | null;
+        };
+        /** TicketReply */
+        TicketReply: {
+            /** Body */
+            body: string;
         };
         /** TitleChoice */
         TitleChoice: {

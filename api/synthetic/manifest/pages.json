@@ -57,6 +57,10 @@
    "kind": "admin"
   },
   {
+   "path": "/dashboard/admin/tickets",
+   "kind": "admin"
+  },
+  {
    "path": "/dashboard/admin/unit-economics",
    "kind": "admin"
   },
@@ -199,6 +203,10 @@
    "kind": "dashboard"
   },
   {
+   "path": "/dashboard/support",
+   "kind": "dashboard"
+  },
+  {
    "path": "/dashboard/telemetry",
    "kind": "dashboard"
   },
@@ -228,6 +236,10 @@
   },
   {
    "path": "/download",
+   "kind": "public"
+  },
+  {
+   "path": "/faq",
    "kind": "public"
   },
   {

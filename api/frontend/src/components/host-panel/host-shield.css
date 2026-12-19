@@ -1,0 +1,132 @@
+/* The host panel's verification shield: seven layers, one per check, in the
+   profile protection shield's style (features/profile/protection). A passed
+   layer is green, a failed one carries a red band, one with no reading is
+   neutral. */
+
+.hpx-shield {
+  --hl0: #6ee7b7;
+  --hl1: #5ce0b0;
+  --hl2: #45d6a8;
+  --hl3: #34cfa0;
+  --hl4: #22c496;
+  --hl5: #14b88c;
+  --hl6: #0ea982;
+  --hfail: #ff5c5c;
+  --hnone: #64748b;
+}
+[data-theme="light"] .hpx-shield,
+.hpx-shield[data-theme="light"] {
+  --hl0: #059669;
+  --hl1: #058f65;
+  --hl2: #048760;
+  --hl3: #047f5b;
+  --hl4: #047756;
+  --hl5: #036f51;
+  --hl6: #03674c;
+  --hfail: #dc2626;
+  --hnone: #94a3b8;
+}
+
+.hpx-shield .pgx-prot-card {
+  padding: 30px 32px 24px;
+}
+.hpx-shield .pgx-prot-edge {
+  margin-top: 0;
+}
+.hpx-shield .pgx-prot-edge.is-fail {
+  background: linear-gradient(120deg, rgba(255, 92, 92, 0.65), rgba(56, 219, 255, 0.35) 50%, rgba(155, 109, 255, 0.45));
+}
+.hpx-shield .pgx-shg {
+  grid-template-columns: 280px minmax(0, 1fr);
+  gap: 36px;
+}
+
+/* A failed layer: a thick red band that crawls, so it reads from across the room. */
+.hpx-shield .pgx-shg .lay.fail path {
+  stroke-dasharray: 0.014 0.012;
+  animation: pgx-shcrawl 1.6s linear infinite;
+}
+.hpx-shield .pgx-shg .lay.sel {
+  filter: drop-shadow(0 0 10px var(--lc));
+}
+.hpx-shield .lay:focus-visible {
+  outline: none;
+}
+.hpx-shield .lay:focus-visible path {
+  stroke-width: 3.4;
+}
+
+.hpx-title {
+  margin: 10px 0 0;
+  font-size: 26px;
+  line-height: 1.1;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  color: var(--pg-text);
+}
+.hpx-shield .pgx-shrow {
+  cursor: pointer;
+  text-align: left;
+  width: 100%;
+  background: none;
+  font: inherit;
+  color: inherit;
+}
+.hpx-shield .pgx-shrow.sel {
+  background: color-mix(in srgb, var(--lc) 10%, transparent);
+  border-color: color-mix(in srgb, var(--lc) 45%, transparent);
+}
+.hpx-shield .pgx-shrow-t {
+  font-size: 15px;
+}
+.hpx-shield .pgx-shrow-ev {
+  text-transform: none;
+  letter-spacing: 0.02em;
+  font-size: 11px;
+}
+.hpx-shield .pgx-shrow-state.is-fail {
+  color: var(--hfail);
+}
+.hpx-shield .pgx-shrow-state.is-none {
+  color: var(--pg-muted);
+}
+.hpx-shield .pgx-prot-rows {
+  margin-top: 18px;
+  gap: 2px;
+}
+.hpx-shield .pgx-shrow {
+  padding: 9px 14px;
+}
+.hpx-shield .pgx-shrow-icon {
+  width: 34px;
+  height: 34px;
+}
+
+.hpx-detail {
+  margin-top: 22px;
+  padding-top: 20px;
+  border-top: 1px solid var(--pg-line);
+}
+
+@media (max-width: 1180px) {
+  .hpx-shield .pgx-shg {
+    grid-template-columns: 1fr;
+    gap: 20px;
+  }
+  .hpx-shield .pgx-shg > :first-child {
+    max-width: 260px;
+    width: 100%;
+    margin: 0 auto;
+  }
+}
+@media (max-width: 640px) {
+  .hpx-shield .pgx-prot-card {
+    padding: 22px 14px 18px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hpx-shield .pgx-shg .lay.fail path {
+    animation: none;
+    stroke-dasharray: none;
+  }
+}

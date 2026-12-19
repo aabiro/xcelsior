@@ -8,6 +8,7 @@ import {
 import { AnimatePresence, motion } from "framer-motion";
 import { useRouter } from "next/navigation";
 import { useAiChat, AiMessage, AiConversation } from "@/hooks/useAiChat";
+import { AI_PREFILL_EVENT, takeAiPrefill } from "@/lib/ai-prefill";
 import { useLocale } from "@/lib/locale";
 import { cn } from "@/lib/utils";
 import {
@@ -161,6 +162,21 @@ export default function AiAssistantPage() {
       window.removeEventListener("xcelsior-close-ai-panel", closeHandler);
     };
   }, []);
+
+  // A host alert (on a phone, where there is no side panel) brings its
+  // question here, typed in and not sent. An open side panel takes it instead.
+  useEffect(() => {
+    if (panelActive) return;
+    const take = () => {
+      const prompt = takeAiPrefill();
+      if (!prompt) return;
+      setInput(prompt);
+      inputRef.current?.focus();
+    };
+    take();
+    window.addEventListener(AI_PREFILL_EVENT, take);
+    return () => window.removeEventListener(AI_PREFILL_EVENT, take);
+  }, [panelActive]);
 
   const moveHere = useCallback(() => {
     try { localStorage.setItem(AI_PANEL_KEY, "false"); } catch {}

@@ -1715,6 +1715,19 @@ def api_update_host_availability(host_id: str, body: HostAvailabilityUpdate, req
         raise HTTPException(409, str(exc)) from exc
     if updated is None:
         raise HTTPException(404, "Host not found")
+    import host_events
+
+    host_events.record(
+        resolved,
+        "host.resumed" if body.accepting_jobs else "host.paused",
+        (
+            "You resumed new rentals."
+            if body.accepting_jobs
+            else "You paused new rentals. Running rentals keep going."
+        ),
+        source="owner",
+        data={"by": "owner"},
+    )
     broadcast_sse("host_update", {"host_id": resolved, "status": updated["status"]})
     return {"ok": True, "host": _with_rates([updated])[0]}
 

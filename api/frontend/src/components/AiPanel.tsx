@@ -18,6 +18,7 @@ import {
   getStreamingState,
 } from "@/components/ai/chat-messages";
 import { XcelAiOnboarding, useAiOnboardingGate } from "@/components/ai/xcel-ai-onboarding";
+import { AI_PREFILL_EVENT, takeAiPrefill } from "@/lib/ai-prefill";
 
 // ── AiPanel: Premium side panel ──────────────────────────────────────
 export function AiPanel({ onClose }: { onClose: () => void }) {
@@ -37,6 +38,18 @@ export function AiPanel({ onClose }: { onClose: () => void }) {
   useEffect(() => { loadSuggestions(); }, [loadSuggestions]);
   useEffect(() => { messagesEndRef.current?.scrollIntoView({ behavior: "smooth" }); }, [messages]);
   useEffect(() => { inputRef.current?.focus(); }, []);
+  // A host alert opens the panel with its question typed in, not sent.
+  useEffect(() => {
+    const take = () => {
+      const prompt = takeAiPrefill();
+      if (!prompt) return;
+      setInput(prompt);
+      inputRef.current?.focus();
+    };
+    take();
+    window.addEventListener(AI_PREFILL_EVENT, take);
+    return () => window.removeEventListener(AI_PREFILL_EVENT, take);
+  }, []);
 
   const handleSubmit = useCallback(() => {
     if (!input.trim() || isStreaming) return;

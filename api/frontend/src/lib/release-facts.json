@@ -19,5 +19,90 @@
     "elite": 80,
     "zenith": 80
   },
-  "currency": "CAD"
+  "currency": "CAD",
+  "firstWithdrawalHoldDays": 7,
+  "minimumWithdrawalAmount": 20,
+  "payoutWeekdaysByTier": {
+    "operator": [
+      0
+    ],
+    "veteran": [
+      0,
+      3
+    ],
+    "elite": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6
+    ],
+    "zenith": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6
+    ]
+  },
+  "ladderDemotion": {
+    "veteran": {
+      "drops": 2,
+      "days": 30
+    },
+    "elite": {
+      "drops": 1,
+      "days": 60
+    },
+    "zenith": {
+      "drops": 1,
+      "days": 60
+    }
+  },
+  "maxGpusPerMachine": 64,
+  "verification": {
+    "minNetworkThroughputMbps": 100,
+    "maxNetworkLossPct": 2,
+    "maxNetworkJitterMs": 50,
+    "maxGpuTempCelsius": 90,
+    "jobFailureThreshold": 3,
+    "jobFailureWindowMinutes": 60,
+    "reverifyIntervalHours": 24,
+    "retryBackoffMinutes": [
+      5,
+      15,
+      30,
+      60
+    ],
+    "networkRetryBackoffMinutes": [
+      2,
+      5,
+      15,
+      30
+    ],
+    "networkRetryAttempts": 3,
+    "networkRetryWaitSec": 45,
+    "ownerChecksPerHour": 6
+  },
+  "hostFailureCredit": {
+    "hours": 1,
+    "perWindow": 3,
+    "windowDays": 30,
+    "offerMinutes": 60
+  },
+  "supportTicket": {
+    "categories": [
+      "hosting",
+      "renting",
+      "billing",
+      "account",
+      "other"
+    ],
+    "subjectMax": 200,
+    "bodyMax": 8000
+  }
 }

@@ -16,6 +16,7 @@ import {
   HardDrive,
   Layers,
   LayoutDashboard,
+  LifeBuoy,
   Monitor,
   Package,
   Server,
@@ -59,6 +60,7 @@ const PINNED_ITEMS: NavItemDef[] = [
   { href: "/dashboard/ai", key: "dash.ai", icon: Sparkles, badge: "New" },
   { href: "/dashboard/mcp", key: "dash.mcp", icon: Cable, badge: "New" },
   { href: "/dashboard/settings", key: "dash.settings", icon: Settings },
+  { href: "/dashboard/support", key: "dash.tickets.nav", icon: LifeBuoy },
 ];
 
 /**
