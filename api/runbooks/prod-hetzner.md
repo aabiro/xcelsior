@@ -172,6 +172,13 @@ the corresponding prior checkout and manifest after reviewing schema
 compatibility. The normal deploy script guards the active services during
 blue-green swaps.
 
+Every deploy replaces `/opt/xcelsior` with a new tree. It carries `.env`, the
+Compose override files, `releases/` and `.venv` across. Any other file the host
+added there (a backup copy, a hand-made file) is moved to
+`/opt/xcelsior-backups/host-only/<UTC time>/` and named in the deploy output.
+Nothing deletes those directories; remove one when its files are no longer
+needed. Keep host-only files outside `/opt/xcelsior` in the first place.
+
 ## Vultr decommissioned (2026-10-10)
 
 1. Hetzner backups enabled on `prod-hetzner` (2026-10-08; daily, seven kept).

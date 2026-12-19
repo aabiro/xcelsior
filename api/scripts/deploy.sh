@@ -1001,11 +1001,13 @@ sync_code_push_env_host() {
         # error and the deploy carried on.
         ssh_cmd_host "$host" "test -f /opt/xcelsior/.env && chmod 600 /opt/xcelsior/.env" \
             || error "production .env is missing on $host after the code sync. Nothing has restarted. Restore it from the newest /opt/xcelsior-backups/*.tar.gz (xcelsior/.env) before re-running."
+        ENV_SYNC_ACTION="kept $host's .env"
         return 0
     fi
     log "Sending $TARGET_ENV environment config -> $host..."
     rsync_to_host "$host" "$ENV_FILE" "/tmp/xcelsior_env"
     ssh_cmd_host "$host" "cp /tmp/xcelsior_env /opt/xcelsior/.env && chmod 600 /opt/xcelsior/.env && rm /tmp/xcelsior_env"
+    ENV_SYNC_ACTION="replaced $host's .env with $ENV_FILE"
 }
 
 sync_code_preserve_remote_files_host() {
@@ -1057,6 +1059,87 @@ fi
 EOF
 }
 
+# What this deploy shipped, recorded in the new tree before anything is carried
+# into it, so the next swap can tell a file the host added from one a later
+# commit deleted (sync_code_swap_tree_host).
+sync_code_record_shipped_host() {
+    local host="$1"
+    ssh_cmd_host "$host" "bash -s" << 'EOF'
+set -euo pipefail
+cd /opt/xcelsior_new
+sudo find . \( -type f -o -type l \) ! -path ./.deploy_manifest -print \
+    | sed 's|^\./||' | LC_ALL=C sort | sudo tee .deploy_manifest >/dev/null
+EOF
+}
+
+# Put the new tree in place of the old one. Before the old tree goes, every
+# file in it that the new tree does not have and that the last deploy did not
+# ship is the host's own (an operator's backup copy, a hand-made file): it is
+# moved under /opt/xcelsior-backups/host-only/, not deleted. On 2026-12-19 the
+# swap deleted an operator's copy of the production .env. A file the last
+# deploy shipped that this one does not was deleted from the repository and
+# goes with the old tree. Without a manifest (a tree from before it) every such
+# file is kept. Regenerated caches are not kept, and neither is .deploy_hash,
+# which the deploy writes once it has succeeded. Prints one `KEPT <path>` line
+# per file and `KEPT_IN <dir>` once when it kept any.
+sync_code_swap_tree_host() {
+    local host="$1"
+    ssh_cmd_host "$host" "bash -s" << 'EOF'
+set -euo pipefail
+umask 077
+old=/opt/xcelsior
+new=/opt/xcelsior_new
+keep="/opt/xcelsior-backups/host-only/$(date -u +%Y%m%dT%H%M%SZ)"
+kept=0
+if [ -d "$old" ]; then
+    listing=$(mktemp)
+    (cd "$old" && sudo find . \( -name __pycache__ -o -name node_modules -o -name .next -o -name .pytest_cache \) -prune \
+        -o \( -type f -o -type l \) -print0) | LC_ALL=C sort -z >"$listing"
+    while IFS= read -r -d '' path; do
+        rel="${path#./}"
+        case "$rel" in
+            .deploy_hash | .deploy_manifest) continue ;;
+        esac
+        if [ -e "$new/$rel" ] || [ -L "$new/$rel" ]; then
+            continue
+        fi
+        if [ -f "$old/.deploy_manifest" ] && grep -qxF -- "$rel" "$old/.deploy_manifest"; then
+            continue
+        fi
+        sudo install -d -m 700 "$keep/$(dirname "$rel")"
+        sudo mv -- "$old/$rel" "$keep/$rel"
+        printf 'KEPT %s\n' "$rel"
+        kept=$((kept + 1))
+    done <"$listing"
+    rm -f "$listing"
+fi
+if [ "$kept" -gt 0 ]; then
+    printf 'KEPT_IN %s\n' "$keep"
+fi
+sudo rm -rf "$old"
+sudo mv "$new" "$old"
+sudo chown -R "$USER:$USER" "$old"
+EOF
+}
+
+# Report what sync_code_swap_tree_host kept, from its output on stdin.
+report_kept_host_files() {
+    local host="$1" line dir="" files=()
+    while IFS= read -r line; do
+        case "$line" in
+            "KEPT_IN "*) dir="${line#KEPT_IN }" ;;
+            "KEPT "*) files+=("${line#KEPT }") ;;
+            *) [[ -z "$line" ]] || printf '%s\n' "$line" ;;
+        esac
+    done
+    [[ ${#files[@]} -gt 0 ]] || return 0
+    warn "$host: ${#files[@]} file(s) in /opt/xcelsior were the host's own, not a deploy's; moved to $dir:"
+    local file
+    for file in "${files[@]}"; do
+        warn "  $file"
+    done
+}
+
 sync_code_rsync_host() {
     local host="$1"
     local push_env="${2:-1}"
@@ -1085,19 +1168,24 @@ EOF
         return "$rsync_rc"
     fi
 
+    sync_code_record_shipped_host "$host" || return
     sync_code_restore_preserved_files_host "$host"
 
-    ssh_cmd_host "$host" << 'EOF'
-set -e
-sudo rm -rf /opt/xcelsior
-sudo mv /opt/xcelsior_new /opt/xcelsior
-sudo chown -R $USER:$USER /opt/xcelsior
-EOF
+    local swapped swap_rc=0
+    swapped=$(sync_code_swap_tree_host "$host") || swap_rc=$?
+    report_kept_host_files "$host" <<<"$swapped"
+    if [[ "$swap_rc" -ne 0 ]]; then
+        warn "Swapping the new tree into place on $host failed (exit $swap_rc)"
+        return "$swap_rc"
+    fi
+    # A mirror host keeps its own .env (the restore above carried it across);
+    # only the primary is sent one, and guard_prod_env may keep production's.
+    ENV_SYNC_ACTION="kept $host's .env"
     if [[ "$push_env" == "1" ]]; then
         sync_code_push_env_host "$host"
     fi
     _deploy_mark "sync-$host-done"
-    success "Code synced via rsync -> $host (env_push=$push_env)"
+    success "Code synced via rsync -> $host ($ENV_SYNC_ACTION)"
 }
 
 sync_code_rsync() {
@@ -1227,19 +1315,19 @@ esac
 rm -f "$DEPLOY_ARCHIVE"
 EOF
 
+    sync_code_record_shipped_host "$REMOTE_HOST" || error "Recording what the deploy ships failed on $REMOTE_HOST"
     sync_code_restore_preserved_files_host "$REMOTE_HOST"
 
-    ssh_cmd << 'EOF'
-set -e
-sudo rm -rf /opt/xcelsior
-sudo mv /opt/xcelsior_new /opt/xcelsior
-sudo chown -R $USER:$USER /opt/xcelsior
-EOF
+    local swapped swap_rc=0
+    swapped=$(sync_code_swap_tree_host "$REMOTE_HOST") || swap_rc=$?
+    report_kept_host_files "$REMOTE_HOST" <<<"$swapped"
+    [[ "$swap_rc" -eq 0 ]] || error "Swapping the new tree into place on $REMOTE_HOST failed (exit $swap_rc)"
 
+    ENV_SYNC_ACTION="kept $REMOTE_HOST's .env"
     sync_code_push_env
     start_mirror_syncs
     _deploy_mark "sync-done"
-    success "Code synced via tarball (env=$TARGET_ENV)"
+    success "Code synced via tarball ($ENV_SYNC_ACTION)"
 }
 
 sync_code() {
