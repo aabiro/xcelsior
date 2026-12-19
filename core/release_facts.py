@@ -21,8 +21,11 @@ Each value is read from the one file that decides it, so a copy cannot drift:
   ``core/take_in_force.json`` (``core/take_terms.py``), since this module runs
   with ``core`` alone on its path. While the ladder is on with levels set to
   different takes, no one figure is every host's: :func:`take_rate_pct` and
-  :func:`host_keep_pct` refuse, and copy names each level's
-  (``{takeRatePctOperator}``, ``{hostKeepPctZenith}``, :func:`host_keep_terms`);
+  :func:`host_keep_pct` refuse. Copy that quotes the share uses
+  :func:`host_keep_figure` ("80%", or "80% to 88%" while the levels differ) or
+  :func:`host_keep_terms` (a sentence naming each level's), so it is true in
+  both states and never refuses to generate. Most copy names no figure at all
+  and points to the billing page, which is written from the config in force;
 - a provider's first-withdrawal hold ("7 days") and the smallest withdrawal
   ("$20"): ``DEFAULT_FIRST_HOLD_DAYS`` and ``DEFAULT_MINIMUM_CAD`` in
   ``billing/provider_payouts.py``, the defaults a deployment runs with unless
@@ -184,6 +187,28 @@ def host_keep_pct_by_level() -> dict[str, int | float]:
     return {level: pct(BP - bp) for level, bp in take_in_force().terms.by_level().items()}
 
 
+def host_keep_figure(locale: str = "en") -> str:
+    """What a host keeps of every rental, as short copy writes it: "80%".
+
+    True for every host in both states of the ladder switch: one figure while
+    every host pays the same take, the lowest to the highest level's ("80% to
+    88%") while the levels differ. French writes "80 %" and "80 % à 88 %".
+    """
+    keeps = host_keep_pct_by_level()
+    low, high = min(keeps.values()), max(keeps.values())
+
+    def written(value: int | float) -> str:
+        return f"{value} %".replace(".", ",") if locale == "fr" else f"{value}%"
+
+    if low == high:
+        return written(low)
+    return (
+        f"{written(low)} à {written(high)}"
+        if locale == "fr"
+        else f"{written(low)} to {written(high)}"
+    )
+
+
 def _listed(parts: list[str]) -> str:
     return parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " and " + parts[-1]
 
@@ -294,6 +319,7 @@ PLACEHOLDERS: dict[str, Callable[[], object]] = {
         for level in LEVELS
     },
     "{hostKeepTerms}": host_keep_terms,
+    "{hostKeepShare}": host_keep_figure,
     "{firstWithdrawalHoldDays}": first_withdrawal_hold_days,
     "{minimumWithdrawal}": minimum_withdrawal,
     "{currency}": currency,
@@ -322,8 +348,8 @@ def frontend_facts() -> dict:
         "verificationCheckCount": verification_check_count(),
         "wizardPackage": wizard_package(),
         "foundingCohortSize": founding_cohort_size(),
-        "takeRatePct": take_rate_pct(),
-        "hostKeepPct": host_keep_pct(),
+        "hostKeepShare": host_keep_figure(),
+        "hostKeepShareFr": host_keep_figure("fr"),
         "takeRatePctByLevel": take_rate_pct_by_level(),
         "hostKeepPctByLevel": host_keep_pct_by_level(),
         "currency": currency(),

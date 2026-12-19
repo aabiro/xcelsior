@@ -13,12 +13,13 @@ export const MCP_TOOL_COUNT_FLOOR: number = releaseFacts.mcpToolCountFloor;
 // VERIFICATION_CHECKS in hosts/verification.py, through the same file.
 export const VERIFICATION_CHECK_COUNT: number = releaseFacts.verificationCheckCount;
 
-// The take rate: what Xcelsior keeps of every rental, one rate for every host,
-// and what the host keeps. Read from the platform cut in
-// billing/provider_settlement.py through the same file. Copy quotes these
-// placeholders, never a percentage.
-export const TAKE_RATE_PCT: number = releaseFacts.takeRatePct;
-export const HOST_KEEP_PCT: number = releaseFacts.hostKeepPct;
+// What a host keeps of every rental, as short copy writes it: "80%" while every
+// host pays the same take, "80% to 88%" while the take ladder's levels differ.
+// Written from the pricing config in force through the same file. Copy quotes
+// {hostKeepShare} (French: {hostKeepShareFr}), never a percentage, and only
+// where the figure helps; elsewhere it points to the billing page.
+export const HOST_KEEP_SHARE: string = releaseFacts.hostKeepShare;
+export const HOST_KEEP_SHARE_FR: string = releaseFacts.hostKeepShareFr;
 
 // Fills every release-fact placeholder copy may carry. Named for the first one
 // it filled; i18n, the server translator and the blog all pass text through it.
@@ -27,6 +28,6 @@ export function withMcpToolCount(text: string): string {
     .replaceAll("{mcpToolCountFloor}", String(MCP_TOOL_COUNT_FLOOR))
     .replaceAll("{mcpToolCount}", String(MCP_TOOL_COUNT))
     .replaceAll("{verificationCheckCount}", String(VERIFICATION_CHECK_COUNT))
-    .replaceAll("{takeRatePct}", String(TAKE_RATE_PCT))
-    .replaceAll("{hostKeepPct}", String(HOST_KEEP_PCT));
+    .replaceAll("{hostKeepShareFr}", HOST_KEEP_SHARE_FR)
+    .replaceAll("{hostKeepShare}", HOST_KEEP_SHARE);
 }

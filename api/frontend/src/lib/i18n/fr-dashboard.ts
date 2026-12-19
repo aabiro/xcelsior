@@ -1064,7 +1064,7 @@ const fr_dashboard: Record<string, string> = {
   "dash.earnings.gst_empty": "Aucun revenu n'est encore compté pour le seuil de TPS/TVH.",
   "dash.earnings.col_rental": "Location",
   "dash.earnings.payouts": "Revenus par tâche",
-  "dash.earnings.payouts_desc": "Vous gagnez pour chaque seconde d'utilisation d'un GPU et gardez {hostKeepPct} % de chaque paiement à tous les niveaux. Monter les échelons vous fait payer plus souvent",
+  "dash.earnings.payouts_desc": "Vous gagnez pour chaque seconde d'utilisation d'un GPU. Monter les échelons vous fait payer plus souvent",
   "dash.earnings.no_payouts": "Aucun revenu pour le moment",
   "dash.earnings.payout_methods": "Modes de paiement",
   "dash.earnings.payout_methods_desc": "Connectez Stripe et PayPal pour recevoir vos revenus de fournisseur.",

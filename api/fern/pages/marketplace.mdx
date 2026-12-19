@@ -6,7 +6,7 @@ slug: marketplace
 
 ## Overview
 
-The Xcelsior Marketplace lets GPU providers list their rigs for rent and submitters browse available compute. Xcelsior publishes one rate for each GPU model, the same on any host, and that is what a launch is billed. A host keeps 80% of it (see Platform Fee below). A listing says which machine is offered, what it is and where it is; the rate comes from the GPU model.
+The Xcelsior Marketplace lets GPU providers list their rigs for rent and submitters browse available compute. Xcelsior publishes one rate for each GPU model, the same on any host, and that is what a launch is billed. The host keeps its share of it (see Platform Fee below). A listing says which machine is offered, what it is and where it is; the rate comes from the GPU model.
 
 Examples below use `XCELSIOR_BEARER_TOKEN`, which can be an API key or an OAuth access token.
 
@@ -66,7 +66,7 @@ Returns the active listings of live, admitted hosts with GPU specs and each host
 
 ## Platform Fee
 
-Xcelsior keeps 20% of every rental, and the host keeps 80%. It is one rate for every host, at every [host ladder](/earn) level, from the first rental. The ladder changes how often a host is paid, never what a host keeps. Earnings are paid out to Stripe Connect or Wise.
+Xcelsior keeps a platform fee from every rental, and the host keeps the rest. [Billing](/billing) sets out what a host keeps, written from the pricing config in force. A run keeps the share in force when it was placed, and a change reaches hosts with 30 days' notice. The [host ladder](/earn) sets how often a host is paid. Earnings are paid out to Stripe Connect or Wise.
 
 ## Unlisting a Rig
 

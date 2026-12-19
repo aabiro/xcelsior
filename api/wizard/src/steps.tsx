@@ -6,7 +6,7 @@ import React, { useState, useCallback, useEffect, useRef, useMemo } from "react"
 import { Text, Box, useInput } from "ink";
 import SelectInput from "ink-select-input";
 import TextInput from "ink-text-input";
-import { ASK_HEXARA_KEY, DEVICE_BROWSER_DELAY_MS, HOST_KEEP_PCT, type SelectOption } from "./wizard-flow.js";
+import { ASK_HEXARA_KEY, DEVICE_BROWSER_DELAY_MS, type SelectOption } from "./wizard-flow.js";
 import type { AutoCheckResults, ProviderSummaryData } from "./useWizardFlow.js";
 import { openUrl } from "./open-url.js";
 import { tokenFilePath } from "./wizard-state.js";
@@ -598,7 +598,7 @@ export function ProviderSummaryStep({ summary, onConfirm, error }: ProviderSumma
         <Text>  XCU Score: <Text bold color="#ffcc00">{summary.xcuScore}</Text> ({summary.tflops} TFLOPS)</Text>
         <Text>  Status: <Text bold color={summary.verified ? "#22c55e" : "#ef4444"}>{summary.verified ? "VERIFIED ✓" : summary.verificationState.toUpperCase()}</Text></Text>
         <Text>  Host ID: <Text bold>{summary.hostId}</Text></Text>
-        <Text>  Renters pay: <Text bold>${summary.costPerHour.toFixed(2)}/hr</Text> (published rate for your GPU; you keep {HOST_KEEP_PCT}%)</Text>
+        <Text>  Renters pay: <Text bold>${summary.costPerHour.toFixed(2)}/hr</Text> (the published rate for your GPU)</Text>
         <Text>  Admission: <Text bold color={summary.admitted ? "#22c55e" : "#ef4444"}>{summary.admitted ? "Admitted ✓" : "Pending"}</Text></Text>
         <Text>  Runtime: <Text bold>{summary.runtimeRecommendation}</Text></Text>
         <Text>  Reputation: <Text bold color="#a78bfa">{summary.reputationPoints} pts — {summary.tier}</Text></Text>

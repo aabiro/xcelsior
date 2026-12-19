@@ -1,12 +1,17 @@
 """Copy says what a host keeps through release facts, never as a typed number.
 
 What a host keeps of a charge is decided by the take in the pricing config in
-force (``billing/take_rate.py``), one rate for every host while the take ladder
-is off. ``core/release_facts.py`` reads it from its written copy
-(``core/take_in_force.json``, which
+force (``billing/take_rate.py``): one rate for every host while the take ladder
+is off, one per ladder level while it is on. ``core/release_facts.py`` reads it
+from its written copy (``core/take_in_force.json``, which
 ``tests/test_the_take_rate_and_its_ladder_are_config.py`` holds to the config
-in force), and copy quotes ``{takeRatePct}`` and ``{hostKeepPct}``, so a typed
-share cannot drift from it.
+in force).
+
+Only copy where the figure helps someone decide quotes it, through
+``{hostKeepShare}`` (French ``{hostKeepShareFr}``): "80%", or "80% to 88%"
+while the levels differ, so it is true in both states. The terms of service
+and the dashboard name no figure: the terms point to the published fee, and a
+signed-in host sees what they earned.
 """
 
 from __future__ import annotations
@@ -44,13 +49,11 @@ PAGE_FIGURE = re.compile(
 def test_the_keep_figures_are_read_from_the_take_in_force() -> None:
     from take_terms import load_in_force_copy
 
-    base_bps = load_in_force_copy().terms.single_bp
-    assert base_bps is not None, "the copy names one take only while every host pays it"
-    assert facts.take_rate_pct() == base_bps / 100
-    assert facts.host_keep_pct() == (10_000 - base_bps) / 100
-    assert facts.render("{takeRatePct}/{hostKeepPct}") == (
-        f"{facts.take_rate_pct():g}/{facts.host_keep_pct():g}"
-    )
+    keeps = [(10_000 - bp) / 100 for bp in load_in_force_copy().terms.by_level().values()]
+    low, high = min(keeps), max(keeps)
+    expected = f"{low:g}%" if low == high else f"{low:g}% to {high:g}%"
+    assert facts.host_keep_figure() == expected
+    assert facts.render("{hostKeepShare}") == expected
 
 
 def test_translations_quote_what_a_host_keeps_through_placeholders() -> None:
@@ -63,22 +66,23 @@ def test_translations_quote_what_a_host_keeps_through_placeholders() -> None:
             if figures:
                 typed.append(f"{source.name} {key}: {figures} in {value!r}")
     assert not typed, (
-        "Copy about what a host keeps types a percentage. Quote {hostKeepPct} "
-        "or {takeRatePct} instead:\n" + "\n".join(typed)
+        "Copy about what a host keeps types a percentage. Quote {hostKeepShare} "
+        "where the figure helps, or point to the billing page:\n" + "\n".join(typed)
     )
 
 
 def test_the_keep_copy_uses_the_placeholders() -> None:
+    share = {"en.ts": "{hostKeepShare}", "fr.ts": "{hostKeepShareFr}"}
     for source in SOURCES:
-        entries = dict(ENTRY.findall(source.read_text(encoding="utf-8")))
-        for key in (
-            "features.payouts_desc",
-            "features.prod_hosting_b1",
-            "dash.earnings.payouts_desc",
-            "terms.s6_p1",
-        ):
-            assert "{hostKeepPct}" in entries[key], (source.name, key)
-        assert "{takeRatePct}" in entries["terms.s6_p1"], source.name
+        text = source.read_text(encoding="utf-8")
+        entries = dict(ENTRY.findall(text))
+        for key in ("features.payouts_desc", "features.prod_hosting_b1"):
+            assert share[source.name] in entries[key], (source.name, key)
+        for key in ("terms.s6_p1", "dash.earnings.payouts_desc"):
+            assert not re.search(r"\{(hostKeep|takeRate)", entries[key]), (source.name, key)
+        # One figure is not every host's while the ladder's levels differ, and
+        # the frontend no longer fills it.
+        assert not re.search(r"\{(hostKeepPct|takeRatePct)\}", text), source.name
 
 
 def test_pages_do_not_type_a_fee_or_a_share() -> None:

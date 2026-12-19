@@ -7,7 +7,7 @@
 
 import { sparkline, barChart, lineChart, pipeline, trimNumber } from "./ascii-viz.js";
 import type { MarketplaceStats } from "./marketplace-stats.js";
-import { ASK_HEXARA_KEY, HOST_KEEP_PCT } from "./wizard-flow.js";
+import { ASK_HEXARA_KEY, HOST_KEEP_SHARE } from "./wizard-flow.js";
 
 export type SlideMode = "learn" | "tips";
 
@@ -87,7 +87,7 @@ export const LEARN_SLIDES: LearnSlide[] = [
         heading: "How hosts earn",
         lines: [
             "Xcelsior sets one rate per GPU model.",
-            `Every host keeps ${HOST_KEEP_PCT}% of every rental.`,
+            `Hosts keep ${HOST_KEEP_SHARE} of every rental.`,
             "Reliability wins placement, and the",
             "ladder pays you more often over time.",
         ],

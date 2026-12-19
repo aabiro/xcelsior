@@ -266,13 +266,12 @@ def host_share_by_level() -> dict[str, float]:
 def host_keep_pct() -> str:
     """What every host keeps of every rental, in words: '80%'.
 
-    The range ('80% to 88%') while the ladder's levels keep different shares.
+    The range ('80% to 88%') while the ladder's levels keep different shares
+    (``release_facts.host_keep_figure``, the one place that writes it).
     """
-    share = host_share()
-    if share is not None:
-        return _pct(share)
-    keeps = host_share_by_level()
-    return f"{_pct(min(keeps.values()))} to {_pct(max(keeps.values()))}"
+    import release_facts
+
+    return release_facts.host_keep_figure()
 
 
 def host_keep_sentence() -> str:
