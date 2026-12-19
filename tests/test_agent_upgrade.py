@@ -585,8 +585,14 @@ def test_version_bumped_to_2_6_3():
     earlier run left. A verification cut short by a shutdown is not reported,
     and the benchmark exits on SIGTERM as a container's PID 1. xcelsior_bench.py
     changes with it (2026-12-19).
+    2.6.5 sends the lines its owner's host panel shows (POST /agent/events): each
+    check, what the server made of it, each network re-test and each upgrade or
+    rollback. When only the network test fell short the server can ask for it
+    again in the same check, and a re-test asked for later (reverify scope
+    "network") measures the network alone on the day's GPU benchmark. The journal
+    says what failed, what to do and where the host panel is (2026-12-19).
     """
-    assert worker_agent.VERSION == "2.6.4"
+    assert worker_agent.VERSION == "2.6.5"
 
 
 #: The sibling modules as released under this agent version. An upgrade at the
@@ -594,7 +600,7 @@ def test_version_bumped_to_2_6_3():
 #: already at that sha), so a sibling changed under an old version never reaches
 #: a host: 77870bf9 changed worker_image_cache.py alone under 2.4.7.
 SIBLINGS_RELEASED_UNDER = {
-    "version": "2.6.4",
+    "version": "2.6.5",
     "sha256": {
         "security.py": "3697cbfa6308cd6b1d1ad7536313ca4441fe569654d6db0a750254d2638e655a",
         "nvml_telemetry.py": "7eaf9302f75bbd9235c3d78bc5d6c885bdc65907f9ee749d711030f91d75cc16",

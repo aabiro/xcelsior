@@ -287,7 +287,16 @@ PREFER_GVISOR = os.environ.get("XCELSIOR_PREFER_GVISOR", "true").lower() in ("1"
 #: until then. A verification cut short by a shutdown is not reported. The
 #: benchmark exits on SIGTERM, which as a container's PID 1 it ignored
 #: (xcelsior_bench.py).
-VERSION = "2.6.4"
+#: 2.6.5: the host sees what its machine is doing. The agent sends the lines
+#: its owner's host panel shows (POST /agent/events): each check it runs and
+#: what the server made of it, each network re-test, and each upgrade and
+#: rollback. When only the network test fell short, the server can ask for it
+#: again in the same check (network_retry), so one busy minute on a home
+#: connection no longer costs a host its verification; a re-test the server
+#: asks for later (reverify scope "network") measures the network alone and
+#: reuses the day's GPU benchmark. After every check the journal says, in
+#: plain words, what failed, what to do, and where the host panel is.
+VERSION = "2.6.5"
 _HOST_SSH_USER_RE = re.compile(r"\A[A-Za-z0-9_.-]{1,64}\Z")
 
 
@@ -1904,6 +1913,7 @@ _AGENT_V2_PATH_MAP: dict[str, str] = {
     "/agent/ssh-keys/": "/agent/v2/ssh-keys/",
     "/agent/ssh-status/": "/agent/v2/ssh-status/",
     "/agent/verify": "/agent/v2/verify",
+    "/agent/events": "/agent/v2/events",
     "/agent/versions": "/agent/v2/versions",
     "/host/": "/agent/v2/hosts/",
     "/instance/": "/agent/v2/instances/",
@@ -2462,6 +2472,15 @@ def _handle_rollback_agent(args: dict, cmd_id: str = "", before_restart=None) ->
         log.warning("rollback_agent cmd=%s refused: no previous release is kept here", cmd_id)
         return False
     log.warning("rollback_agent cmd=%s restored the previous release — exiting for restart", cmd_id)
+    host_event(
+        "agent.rollback",
+        f"The worker update to {VERSION} did not report back in time, so Xcelsior put the "
+        "previous release back. Nothing is needed from you; the update is offered again later.",
+        level="warn",
+        issue_code="upgrade_failed",
+        data={"reason": "not_reported", "undone": VERSION},
+    )
+    _send_host_events_before_exit()
     if before_restart:
         before_restart()
     _stop_benchmarks_for_restart()
@@ -2481,6 +2500,33 @@ def _stop_benchmarks_for_restart() -> None:
         stop_own_benchmarks()
     except Exception:
         log.exception("Stopping this run's benchmarks failed")
+
+
+def _upgrade_failed(reason: str, *, to: str | None = None) -> None:
+    """Tell the host panel an update did not happen, and why, in plain words."""
+    data = {"error": reason, "from": VERSION}
+    if to:
+        data["to"] = to
+    host_event(
+        "agent.upgrade.failed",
+        f"The worker update did not happen: {reason}. The worker keeps running {VERSION}.",
+        level="warn",
+        issue_code="upgrade_failed",
+        data=data,
+    )
+    flush_host_events_soon()
+
+
+def _note_upgrade_applied(agent_dir: Path) -> None:
+    """The first heartbeat after an update got through: the new release works here."""
+    record = _read_upgrade_record(agent_dir) or {}
+    previous = str(record.get("from_version") or "")
+    host_event(
+        "agent.upgrade.applied",
+        f"The worker is updated to {VERSION}" + (f" (from {previous})." if previous else "."),
+        data={"from": previous or None, "to": VERSION},
+    )
+    flush_host_events_soon()
 
 
 def _handle_upgrade_agent(args: dict, cmd_id: str = "", by: str = "?", before_restart=None) -> bool:
@@ -2510,6 +2556,7 @@ def _handle_upgrade_agent(args: dict, cmd_id: str = "", by: str = "?", before_re
     wanted = str((args or {}).get("version") or "").strip()
     if wanted and _version_tuple(wanted) is None:
         log.warning("upgrade_agent cmd=%s refused: %r is not a version", cmd_id, wanted)
+        _upgrade_failed("the update did not name a version this worker can read")
         return False
 
     fetched = _fetch_release_manifest()
@@ -2519,6 +2566,7 @@ def _handle_upgrade_agent(args: dict, cmd_id: str = "", by: str = "?", before_re
             cmd_id,
             ", ".join(_release_bases()) or "any configured source",
         )
+        _upgrade_failed("the signed release list could not be fetched from Xcelsior")
         return False
     manifest, base = fetched
     released = manifest["version"]
@@ -2532,6 +2580,7 @@ def _handle_upgrade_agent(args: dict, cmd_id: str = "", by: str = "?", before_re
             wanted,
             released,
         )
+        _upgrade_failed(f"the update asked for {wanted}, but the signed release is {released}")
         return False
     if released_t is None or running_t is None or released_t < running_t:
         log.error(
@@ -2540,6 +2589,7 @@ def _handle_upgrade_agent(args: dict, cmd_id: str = "", by: str = "?", before_re
             released,
             VERSION,
         )
+        _upgrade_failed(f"the signed release {released} is older than this worker ({VERSION})")
         return False
 
     changed = {
@@ -2559,11 +2609,17 @@ def _handle_upgrade_agent(args: dict, cmd_id: str = "", by: str = "?", before_re
         base,
         len(changed),
     )
+    host_event(
+        "agent.upgrade.started",
+        f"Updating the worker from {VERSION} to {released}.",
+        data={"from": VERSION, "to": released},
+    )
     staged: dict[Path, bytes] = {}
     for name, expected_sha in sorted(changed.items()):
         got = _release_get(f"{base}/static/{name}", _RELEASE_MAX_FILE_BYTES)
         if got is None:
             log.error("upgrade_agent cmd=%s aborting: %s could not be downloaded", cmd_id, name)
+            _upgrade_failed(f"{name} could not be downloaded; nothing was changed", to=released)
             return False
         actual_sha = hashlib.sha256(got[0]).hexdigest()
         if actual_sha != expected_sha:
@@ -2574,11 +2630,18 @@ def _handle_upgrade_agent(args: dict, cmd_id: str = "", by: str = "?", before_re
                 actual_sha[:12],
                 expected_sha[:12],
             )
+            _upgrade_failed(
+                f"{name} did not match the signed release; nothing was changed", to=released
+            )
             return False
         staged[_release_destination(name)] = got[0]
 
     if not _staged_release_starts(staged):
         log.error("upgrade_agent cmd=%s refused: release %s does not start here", cmd_id, released)
+        _upgrade_failed(
+            f"release {released} would not start on this machine, so the worker kept {VERSION}",
+            to=released,
+        )
         return False
 
     self_path = Path(__file__).resolve()
@@ -2619,6 +2682,10 @@ def _handle_upgrade_agent(args: dict, cmd_id: str = "", by: str = "?", before_re
                 new_path.unlink()
         with suppress(OSError):
             (self_path.parent / _UPGRADE_RECORD).unlink()
+        _upgrade_failed(
+            f"installing failed ({type(e).__name__}); the worker put its old files back",
+            to=released,
+        )
         return False
 
     # B12 — mark post-upgrade boot so heartbeat_loop can auto-rollback on failure.
@@ -2629,6 +2696,12 @@ def _handle_upgrade_agent(args: dict, cmd_id: str = "", by: str = "?", before_re
         cmd_id,
         released,
     )
+    host_event(
+        "agent.upgrade.started",
+        f"Worker {released} is installed; restarting into it.",
+        data={"from": VERSION, "to": released, "installed": True},
+    )
+    _send_host_events_before_exit()
     if before_restart:
         before_restart()
     _stop_benchmarks_for_restart()
@@ -3006,10 +3079,12 @@ def _dispatch_agent_commands(commands: list) -> int:
                 if _promote_artifacts(args):
                     dispatched += 1
             elif name == "reverify":
+                scope = "network" if args.get("scope") == "network" else "full"
                 log.info(
-                    "Executing reverify cmd=%s reason=%s by=%s",
+                    "Executing reverify cmd=%s reason=%s scope=%s by=%s",
                     cmd_id,
                     args.get("reason", "?"),
+                    scope,
                     by,
                 )
                 # Started, already running, or remembered until the host is
@@ -3017,7 +3092,7 @@ def _dispatch_agent_commands(commands: list) -> int:
                 # the control plane redeliver it four times and dead-letter
                 # it, which read as a broken host while it was doing exactly
                 # what it should (not benchmarking under a paying job).
-                _start_reverification()
+                _start_reverification(scope)
                 dispatched += 1
             elif name == "fingerprint_environment":
                 sweep_id = str(args.get("sweep_id") or "")
@@ -6422,8 +6497,224 @@ def report_benchmark(score_data, gpu_model):
         pass
 
 
+# ── The host panel's log ─────────────────────────────────────────────
+#
+# A host used to learn what its machine was doing only from this journal, on
+# the machine. The lines its owner should see (a check, what the server made
+# of it, a network re-test, an upgrade) also go to the host panel: they queue
+# here and are sent with POST /agent/events, at most _HOST_EVENTS_BATCH a
+# request. Recording a line never blocks and never raises; sending one never
+# runs on the heartbeat. The server cleans what it stores, and no line carries
+# a token, a key or an environment value in the first place.
+
+#: Lines kept while the API cannot take them; past this the oldest go first.
+_HOST_EVENTS_MAX = 500
+#: Lines in one POST /agent/events (the server takes at most 50).
+_HOST_EVENTS_BATCH = 50
+#: After a send fails, the next try waits this long.
+_HOST_EVENTS_RETRY_SEC = 60.0
+#: Lines not yet sent when the agent exits to restart into other code (an
+#: upgrade or a rollback) are kept beside the agent, with its upgrade markers,
+#: and sent by the next run.
+_HOST_EVENTS_FILE = ".host-events.json"
+#: Levels the server knows.
+_HOST_EVENT_LEVELS = ("info", "warn", "error")
+
+_host_events: list[dict] = []
+_host_events_lock = threading.Lock()
+_host_events_flushing = threading.Lock()
+_host_events_retry_at = 0.0
+#: Lines dropped because the queue was full, reported with the next line sent.
+_host_events_overflow = 0
+
+
+def host_event(
+    kind: str,
+    message: str,
+    *,
+    level: str = "info",
+    issue_code: str | None = None,
+    data: dict | None = None,
+) -> None:
+    """Queue one line for the host panel. Never raises, never blocks on the network."""
+    global _host_events_overflow
+    try:
+        event = {
+            "at": time.time(),
+            "kind": str(kind)[:64],
+            "level": level if level in _HOST_EVENT_LEVELS else "info",
+            "message": str(message)[:2000],
+        }
+        if issue_code:
+            event["issue_code"] = str(issue_code)
+        if data:
+            event["data"] = dict(data)
+        with _host_events_lock:
+            _host_events.append(event)
+            excess = len(_host_events) - _HOST_EVENTS_MAX
+            if excess > 0:
+                del _host_events[:excess]
+                _host_events_overflow += excess
+    except Exception as exc:  # a log line must never fail what it describes
+        log.debug("host event %s not queued: %s", kind, exc)
+
+
+def _requeue_host_events(batch: list[dict]) -> None:
+    """Put an unsent batch back in front, still keeping only the newest lines."""
+    global _host_events_overflow
+    with _host_events_lock:
+        merged = batch + _host_events
+        excess = len(merged) - _HOST_EVENTS_MAX
+        if excess > 0:
+            del merged[:excess]
+            _host_events_overflow += excess
+        _host_events[:] = merged
+
+
+def flush_host_events(*, timeout: float = 10.0, max_batches: int = 4, force: bool = False) -> int:
+    """Send queued lines to the host panel. Returns how many the server took.
+
+    One sender at a time; a call while another is sending returns 0. After a
+    failure the queue waits _HOST_EVENTS_RETRY_SEC unless ``force`` (an exit
+    for a restart, where this is the last chance). A batch the server rejects
+    as malformed, or an API without the endpoint, is dropped rather than
+    retried for ever; anything else is kept for the next try.
+    """
+    global _host_events_retry_at, _host_events_overflow
+    if not HOST_ID or not SCHEDULER_URL:
+        return 0
+    if not force and time.monotonic() < _host_events_retry_at:
+        return 0
+    if not _host_events_flushing.acquire(blocking=False):
+        return 0
+    sent = 0
+    try:
+        for _ in range(max(1, int(max_batches))):
+            with _host_events_lock:
+                batch = _host_events[:_HOST_EVENTS_BATCH]
+                del _host_events[: len(batch)]
+                overflow, _host_events_overflow = _host_events_overflow, 0
+            if not batch:
+                return sent
+            if overflow:
+                batch[0] = {
+                    **batch[0],
+                    "data": {**(batch[0].get("data") or {}), "dropped_before": overflow},
+                }
+            try:
+                resp = _api_request(
+                    "post",
+                    _api_url("/agent/events"),
+                    json={"host_id": HOST_ID, "events": batch},
+                    headers=_api_headers(),
+                    timeout=timeout,
+                )
+            except Exception as exc:
+                _requeue_host_events(batch)
+                _host_events_retry_at = time.monotonic() + _HOST_EVENTS_RETRY_SEC
+                log.debug("host panel lines not sent (%s); kept for later", type(exc).__name__)
+                return sent
+            status = getattr(resp, "status_code", 0)
+            if 200 <= status < 300:
+                sent += len(batch)
+                continue
+            if status in (400, 404, 405, 410, 413, 422):
+                log.debug("host panel lines dropped: the API answered %s", status)
+                continue
+            _requeue_host_events(batch)
+            _host_events_retry_at = time.monotonic() + _HOST_EVENTS_RETRY_SEC
+            log.debug("host panel lines not sent (HTTP %s); kept for later", status)
+            return sent
+        return sent
+    finally:
+        _host_events_flushing.release()
+
+
+def flush_host_events_soon() -> None:
+    """Send queued lines on a thread of their own, so the caller never waits on the API."""
+    with _host_events_lock:
+        if not _host_events:
+            return
+    if _host_events_flushing.locked() or time.monotonic() < _host_events_retry_at:
+        return
+    try:
+        threading.Thread(target=flush_host_events, name="host-events", daemon=True).start()
+    except RuntimeError:
+        pass
+
+
+def _host_events_path() -> Path:
+    return Path(__file__).resolve().parent / _HOST_EVENTS_FILE
+
+
+def _save_host_events() -> None:
+    """Keep unsent lines on disk for the next run (called before a restart exit)."""
+    with _host_events_lock:
+        pending = list(_host_events)
+    if not pending:
+        return
+    path = _host_events_path()
+    try:
+        tmp = path.with_name(path.name + ".tmp")
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(pending[-_HOST_EVENTS_MAX:], fh, default=str)
+        os.replace(tmp, path)
+    except (OSError, TypeError, ValueError) as exc:
+        log.debug("host panel lines not saved for the next run: %s", exc)
+
+
+def _load_host_events() -> int:
+    """Queue the lines an earlier run saved before it exited. Returns how many."""
+    path = _host_events_path()
+    try:
+        with open(path, encoding="utf-8") as fh:
+            saved = json.load(fh)
+    except FileNotFoundError:
+        return 0
+    except (OSError, ValueError) as exc:
+        log.debug("saved host panel lines unreadable: %s", exc)
+        saved = []
+    with suppress(OSError):
+        path.unlink()
+    lines = (
+        [e for e in saved if isinstance(e, dict) and e.get("kind")]
+        if isinstance(saved, list)
+        else []
+    )
+    if lines:
+        _requeue_host_events(lines[-_HOST_EVENTS_MAX:])
+    return len(lines)
+
+
+def _send_host_events_before_exit() -> None:
+    """The last chance before os._exit: try to send, and keep what did not go."""
+    try:
+        flush_host_events(timeout=5.0, max_batches=2, force=True)
+    except Exception:
+        pass
+    _save_host_events()
+
+
+# ── Reporting a check ────────────────────────────────────────────────
+
+#: The network test's fields in a report; a network re-test replaces exactly these.
+_NETWORK_REPORT_FIELDS = (
+    "packet_loss_pct",
+    "jitter_ms",
+    "throughput_mbps",
+    "latency_min_ms",
+    "latency_avg_ms",
+    "latency_max_ms",
+)
+#: However often the server asks, the network is measured at most this many
+#: times in one check, and a wait between two is at most this long.
+_NETWORK_RETRY_MAX = 5
+_NETWORK_RETRY_WAIT_CAP_SEC = 300
+
+
 def report_verification(full_report):
-    """Submit full verification report to scheduler.
+    """Submit full verification report to scheduler. Returns the server's answer, or None.
 
     POST /agent/verify — feeds verification.py's run_verification().
     """
@@ -6444,12 +6735,148 @@ def report_verification(full_report):
             log.info(
                 "Verification result: state=%s score=%.0f",
                 result.get("state", "?"),
-                result.get("score", 0),
+                result.get("score", 0) or 0,
             )
-        else:
-            log.warning("Verification submission failed: %s", r.status_code)
-    except requests.RequestException as e:
+            return result if isinstance(result, dict) else None
+        log.warning("Verification submission failed: %s", r.status_code)
+    except (requests.RequestException, ValueError) as e:
         log.warning("Verification report failed: %s", e)
+    return None
+
+
+def _network_retry_asked(result, attempt: int) -> dict | None:
+    """The server's request to measure the network again, when it is one to honour."""
+    retry = result.get("retry") if isinstance(result, dict) else None
+    if not isinstance(retry, dict) or retry.get("check") != "network_quality":
+        return None
+    try:
+        of = int(retry.get("of") or 0)
+        after = float(retry.get("after_sec") or 0)
+    except (TypeError, ValueError):
+        return None
+    if attempt >= min(of, _NETWORK_RETRY_MAX):
+        return None
+    return {"of": of, "after_sec": max(1.0, min(after, float(_NETWORK_RETRY_WAIT_CAP_SEC)))}
+
+
+def _apply_network_bench(report: dict, net_bench: dict | None) -> None:
+    """Replace a report's network figures with a new measurement."""
+    for name in _NETWORK_REPORT_FIELDS:
+        report.pop(name, None)
+    if net_bench:
+        report.update(net_bench)
+
+
+def _network_words(net_bench: dict | None) -> str:
+    if not net_bench:
+        return "no reading"
+    return "%.1f Mbps, %.1f%% packet loss, %.1f ms jitter" % (
+        net_bench.get("throughput_mbps", 0) or 0,
+        net_bench.get("packet_loss_pct", 0) or 0,
+        net_bench.get("jitter_ms", 0) or 0,
+    )
+
+
+def submit_verification(full_report: dict) -> dict | None:
+    """Send a check, measuring the network again while the server asks. Returns its answer.
+
+    A report says the agent can re-test (``network_retry``). When only the
+    network test fell short, the server answers ``retry`` without saving
+    anything; the agent waits, measures the network alone and sends the whole
+    report again with the next attempt number, the other six checks' results
+    unchanged. It stops when the server stops asking, at the server's ``of``,
+    at _NETWORK_RETRY_MAX, or when the agent is shutting down.
+    """
+    attempt = 1
+    while True:
+        full_report["network_retry"] = {"supported": True, "attempt": attempt}
+        result = report_verification(full_report)
+        asked = _network_retry_asked(result, attempt)
+        if asked is None:
+            break
+        wait = asked["after_sec"]
+        log.warning(
+            "Network test fell short (measurement %d of %d); measuring again in %.0f s",
+            attempt,
+            asked["of"],
+            wait,
+        )
+        host_event(
+            "check.network_retry",
+            f"The internet connection test fell short (measurement {attempt} of "
+            f"{asked['of']}). Measuring again in {wait:.0f} seconds.",
+            level="warn",
+            issue_code="network_quality",
+            data={"attempt": attempt, "of": asked["of"], "after_sec": wait},
+        )
+        flush_host_events_soon()
+        if _shutdown.wait(wait):
+            log.info("Verification not reported again: the agent is shutting down")
+            return result
+        net_bench = run_network_benchmark()
+        _apply_network_bench(full_report, net_bench)
+        log.info("  Network, measured again: %s", _network_words(net_bench))
+        attempt += 1
+    _after_verification(result)
+    return result
+
+
+def _after_verification(result) -> None:
+    """Say what the check found: in the journal, in plain words, and on the host panel."""
+    if not isinstance(result, dict):
+        host_event(
+            "check.finished",
+            "The check ran but its report did not reach Xcelsior; the next check sends a new one.",
+            level="warn",
+            data={"state": "unreported"},
+        )
+        flush_host_events_soon()
+        return
+    state = str(result.get("state") or "?")
+    verified = state == "verified"
+    level = logging.INFO if verified else logging.WARNING
+    summary = str(result.get("summary") or "")
+    if summary:
+        log.log(level, "%s", summary)
+    issues = result.get("issues")
+    for issue in issues[:8] if isinstance(issues, list) else ():
+        if not isinstance(issue, dict):
+            continue
+        steps = issue.get("steps")
+        first = f" What to do: {steps[0]}" if isinstance(steps, list) and steps else ""
+        log.log(level, "  %s.%s", issue.get("title") or issue.get("code") or "?", first)
+    panel_url = str(result.get("panel_url") or "")
+    if panel_url and not verified:
+        log.log(level, "  Details and fixes: %s", panel_url)
+    checks = result.get("checks")
+    for check in checks if isinstance(checks, list) else ():
+        if not isinstance(check, dict) or not check.get("check_name"):
+            continue
+        name = str(check["check_name"])
+        status = check.get("status")
+        if status not in ("pass", "fail", "unknown"):
+            status = "pass" if check.get("passed") else "fail"
+        measured = str(check.get("actual") or "")
+        required = str(check.get("expected") or "")
+        words = {"pass": "passed", "fail": "failed", "unknown": "got no reading"}[status]
+        message = f"{name}: {words}"
+        if measured:
+            message += f" (measured {measured}"
+            message += f"; needs {required})" if required else ")"
+        host_event(
+            "check.step",
+            message,
+            level="info" if status == "pass" else "warn",
+            issue_code=name if status == "fail" else None,
+            data={"layer": name, "status": status, "measured": measured[:300]},
+        )
+    host_event(
+        "check.finished",
+        summary or f"Check finished: {state}.",
+        level="info" if verified else "warn",
+        data={"state": state, "score": result.get("score")},
+    )
+    flush_host_events_soon()
 
 
 #: Set while a reverification is in flight. A `reverify` command arriving during
@@ -6473,19 +6900,29 @@ _outside_use_deferred_at: float | None = None
 #: for the next hourly sweep to be asked again.
 _REVERIFY_PENDING_PATH = os.path.join(_WORKER_STATE_DIR, "reverify-pending")
 
+#: What the pending request asked for: "network" only while every request
+#: waiting asked for the network alone; one asking for the full check wins.
+_reverify_pending_scope = "full"
 
-def _set_reverify_pending() -> None:
+
+def _set_reverify_pending(scope: str = "full") -> None:
+    global _reverify_pending_scope
+    if _reverify_pending.is_set() and _reverify_pending_scope == "full":
+        scope = "full"
+    _reverify_pending_scope = "network" if scope == "network" else "full"
     _reverify_pending.set()
     try:
         os.makedirs(os.path.dirname(_REVERIFY_PENDING_PATH), exist_ok=True)
         with open(_REVERIFY_PENDING_PATH, "w") as fh:
-            fh.write(f"{time.time():.0f}\n")
+            fh.write(f"{time.time():.0f}\n{_reverify_pending_scope}\n")
     except OSError as e:
         log.debug("reverify: could not record the pending request: %s", e)
 
 
 def _clear_reverify_pending() -> None:
+    global _reverify_pending_scope
     _reverify_pending.clear()
+    _reverify_pending_scope = "full"
     try:
         os.unlink(_REVERIFY_PENDING_PATH)
     except FileNotFoundError:
@@ -6496,7 +6933,14 @@ def _clear_reverify_pending() -> None:
 
 def _restore_reverify_pending() -> bool:
     """Pick up a request a previous run deferred. True when one was waiting."""
+    global _reverify_pending_scope
     if os.path.exists(_REVERIFY_PENDING_PATH):
+        try:
+            with open(_REVERIFY_PENDING_PATH, encoding="utf-8") as fh:
+                lines = fh.read().split()
+        except OSError:
+            lines = []
+        _reverify_pending_scope = "network" if lines[1:2] == ["network"] else "full"
         _reverify_pending.set()
         log.info("reverify: a request deferred before the restart is still pending")
         return True
@@ -6506,8 +6950,133 @@ def _restore_reverify_pending() -> bool:
 #: Set by run_verification_cycle; the heartbeat loop reports it once known.
 _latest_compute_score: float | None = None
 
+#: The last full check that benchmarked every GPU without a failure, so a
+#: network-only re-test (reverify scope "network") sends the other six checks'
+#: results again instead of running the GPU benchmark, which is the slow part.
+#: In memory, and on disk (written by the reverification thread) for a re-test
+#: after a restart. {"at": epoch, "version": agent version, "report": {...}}.
+_last_full_report: dict | None = None
+_FULL_REPORT_PATH = os.path.join(_WORKER_STATE_DIR, "last-full-check.json")
+#: How long a full check's GPU results stand in for a new benchmark.
+_FULL_REPORT_REUSE_SEC = 24 * 3600
 
-def run_verification_cycle(gpu_info: dict, versions: dict):
+
+def _remember_full_report(report: dict) -> None:
+    global _last_full_report
+    kept = {
+        k: v for k, v in report.items() if k not in _NETWORK_REPORT_FIELDS and k != "network_retry"
+    }
+    _last_full_report = {"at": time.time(), "version": VERSION, "report": kept}
+
+
+def _save_full_report() -> None:
+    """Keep the last full check on disk, readable by this host's agent only."""
+    record = _last_full_report
+    if record is None:
+        return
+    try:
+        os.makedirs(os.path.dirname(_FULL_REPORT_PATH), exist_ok=True)
+        tmp = _FULL_REPORT_PATH + ".tmp"
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(record, fh, default=str)
+        os.replace(tmp, _FULL_REPORT_PATH)
+    except (OSError, TypeError, ValueError) as exc:
+        log.debug("last full check not saved: %s", exc)
+
+
+def _recent_full_report(now: float | None = None) -> dict | None:
+    """The last full check, when it is from the last day and from this agent version."""
+    record = _last_full_report
+    if record is None:
+        try:
+            with open(_FULL_REPORT_PATH, encoding="utf-8") as fh:
+                record = json.load(fh)
+        except (OSError, ValueError):
+            return None
+    if not isinstance(record, dict) or not isinstance(record.get("report"), dict):
+        return None
+    at = record.get("at")
+    if not isinstance(at, (int, float)) or isinstance(at, bool):
+        return None
+    age = (time.time() if now is None else now) - float(at)
+    if age < 0 or age > _FULL_REPORT_REUSE_SEC or record.get("version") != VERSION:
+        return None
+    return record
+
+
+def _gpu_uuids(identities) -> list[str]:
+    return sorted(
+        str(i.get("gpu_uuid"))
+        for i in identities or ()
+        if isinstance(i, dict) and i.get("gpu_uuid")
+    )
+
+
+def _usable_full_report() -> dict | None:
+    """The last full check, when a network-only re-test may stand on it.
+
+    Not when it is more than a day old, from another agent version, or when
+    the GPUs in the machine are not the ones it benchmarked.
+    """
+    record = _recent_full_report()
+    if record is None:
+        return None
+    cached = _gpu_uuids(record["report"].get("gpu_identities"))
+    if not cached or cached != _gpu_uuids(collect_gpu_identities_for_verification()):
+        log.info("reverify: the GPUs are not the ones the last full check measured")
+        return None
+    return record
+
+
+def _effective_scope(scope: str) -> str:
+    """``network`` only when a recent full check can stand in for the GPU benchmark."""
+    if scope != "network":
+        return "full"
+    if _usable_full_report() is None:
+        log.info("reverify: no full check from the last day to reuse; running the full check")
+        return "full"
+    return "network"
+
+
+def _age_words(seconds: float) -> str:
+    minutes = max(1, int(seconds // 60))
+    if minutes < 90:
+        return f"{minutes} min"
+    return f"{minutes // 60} h"
+
+
+def _network_only_cycle(record: dict, versions: dict):
+    """Measure the network alone and send it with the last full check's GPU results."""
+    global _latest_compute_score
+    age = time.time() - float(record["at"])
+    log.info(
+        "Running the network benchmark alone; the GPU results are from the full check %s ago",
+        _age_words(age),
+    )
+    host_event(
+        "check.started",
+        "Testing the internet connection again. The GPU results are from this machine's "
+        f"full check {_age_words(age)} ago.",
+        data={"scope": "network"},
+    )
+    report = json.loads(json.dumps(record["report"], default=str))
+    report["versions"] = versions
+    report["reused_full_check_at"] = record["at"]
+    net_bench = run_network_benchmark()
+    if _shutdown.is_set():
+        log.info("Verification not reported: the agent is shutting down")
+        return None
+    _apply_network_bench(report, net_bench)
+    log.info("  Network: %s", _network_words(net_bench))
+    submit_verification(report)
+    score = float(report.get("tflops") or 0) / 10
+    if _latest_compute_score is None:
+        _latest_compute_score = score
+    return score
+
+
+def run_verification_cycle(gpu_info: dict, versions: dict, scope: str = "full"):
     """Benchmark this host and submit its verification report. Returns the XCU score.
 
     **One builder, two callers** — startup and the `reverify` command. Two
@@ -6516,10 +7085,25 @@ def run_verification_cycle(gpu_info: dict, versions: dict):
     from either side. The server cannot assemble this: PCIe bandwidth,
     temperature under load, packet loss and jitter are facts only the host can measure,
     which is precisely why a stamp goes stale with nothing able to refresh it.
+
+    ``scope="network"`` measures the network alone and reuses the GPU results of
+    the last full check (see _usable_full_report); without one it runs the full
+    check.
     """
+    if scope == "network":
+        record = _usable_full_report()
+        if record is not None:
+            return _network_only_cycle(record, versions)
+        log.info("reverify: no full check to reuse; running the full check")
     log.info(
         "Running xcelsior-bench (every GPU at once, %ss sustained load) and the network benchmark...",
         BENCH_SUSTAINED_SEC,
+    )
+    host_event(
+        "check.started",
+        f"Checking this machine: every GPU under full load for {BENCH_SUSTAINED_SEC} seconds, "
+        "then the internet connection.",
+        data={"scope": "full"},
     )
     identities = collect_gpu_identities_for_verification()
     benches, waiting, failed = bench_each_gpu(identities)
@@ -6602,7 +7186,9 @@ def run_verification_cycle(gpu_info: dict, versions: dict):
     if _shutdown.is_set():
         log.info("Verification not reported: the agent is shutting down")
         return None
-    report_verification(full_report)
+    if benches and not failed and identities:
+        _remember_full_report(full_report)
+    submit_verification(full_report)
     return compute_score
 
 
@@ -6666,8 +7252,9 @@ def collect_gpu_identities_for_verification() -> list[dict] | None:
     return identities or None
 
 
-def _reverification_worker():
-    broker = _gpu_broker
+def _reverification_worker(scope: str = "full"):
+    # A network-only re-test leaves the GPU alone, so it does not hold the card.
+    broker = _gpu_broker if scope != "network" else None
     try:
         if broker is not None:
             # On a shared GPU the benchmark holds the card like a renter would:
@@ -6684,19 +7271,31 @@ def _reverification_worker():
                 )
             except BrokerError as exc:
                 log.info("reverify: deferred, the shared GPU is busy: %s", exc)
-                _set_reverify_pending()
+                _set_reverify_pending(scope)
                 return
-        run_verification_cycle(get_gpu_info(), get_local_versions())
+        run_verification_cycle(get_gpu_info(), get_local_versions(), scope=scope)
+        _save_full_report()
     except Exception as exc:
         log.warning("scheduled reverification failed: %s", exc)
+        host_event(
+            "check.finished",
+            "The check stopped before it finished; the next check runs it again.",
+            level="warn",
+            data={"state": "error", "error": type(exc).__name__},
+        )
     finally:
         if broker is not None:
             broker.release_job("bench")
         _reverify_running.clear()
 
 
-def _start_reverification() -> bool:
+def _start_reverification(scope: str = "full") -> bool:
     """Begin a scheduled reverification, or decline and say why.
+
+    ``scope="network"`` (2.6.5) re-tests the network alone when a full check
+    from the last day can stand in for the GPU benchmark (_effective_scope);
+    it still waits for Xcelsior's own workloads, whose traffic would be
+    measured, but not for the host's own GPU use, which it does not touch.
 
     **Off the command loop.** Host directive delivery also owns maintenance checks
     and job polling, and the benchmark takes about a minute — running it inline
@@ -6716,6 +7315,7 @@ def _start_reverification() -> bool:
     cannot see still fails the allocatable-VRAM check.
     """
     global _outside_use_deferred_at
+    scope = "network" if scope == "network" else "full"
     with _active_lock:
         busy = set(_active_containers)
     # Journaled attempts count too: at startup, before adoption (or while the
@@ -6738,16 +7338,24 @@ def _start_reverification() -> bool:
                 len(busy),
                 ", ".join(sorted(busy)[:5]),
             )
-        _set_reverify_pending()
+        _set_reverify_pending(scope)
         return False
 
-    # Holding the flag (so no job starts meanwhile), list the GPU's processes.
-    # It shells out, which must not happen under the attempts lock.
+    # Holding the flag (so no job starts meanwhile), decide whether a network
+    # re-test can stand on the last full check, and list the GPU's processes.
+    # Both may shell out, which must not happen under the attempts lock.
     try:
-        outside = gpu_outside_use()
+        scope = _effective_scope(scope)
     except Exception as exc:
-        log.warning("reverify: GPU process listing failed (%s)", type(exc).__name__)
-        outside = None
+        log.warning("reverify: could not read the last full check (%s)", type(exc).__name__)
+        scope = "full"
+    outside = None
+    if scope != "network":
+        try:
+            outside = gpu_outside_use()
+        except Exception as exc:
+            log.warning("reverify: GPU process listing failed (%s)", type(exc).__name__)
+            outside = None
     if outside:
         _reverify_running.clear()
         _outside_use_deferred_at = time.monotonic()
@@ -6757,16 +7365,21 @@ def _start_reverification() -> bool:
                 "process's load measures that process, not the hardware.",
                 describe_outside_use(outside),
             )
-        _set_reverify_pending()
+        _set_reverify_pending(scope)
         return False
 
     _clear_reverify_pending()
     try:
-        thread = threading.Thread(target=_reverification_worker, name="reverification", daemon=True)
+        thread = threading.Thread(
+            target=_reverification_worker,
+            kwargs={"scope": scope},
+            name="reverification",
+            daemon=True,
+        )
         thread.start()
     except RuntimeError:
         _reverify_running.clear()
-        _set_reverify_pending()
+        _set_reverify_pending(scope)
         raise
     return True
 
@@ -6788,7 +7401,7 @@ def _run_pending_reverification() -> bool:
         and time.monotonic() - _outside_use_deferred_at < _OBSERVATION_INTERVAL_SEC
     ):
         return False
-    return _start_reverification()
+    return _start_reverification(_reverify_pending_scope)
 
 
 def report_telemetry(metrics):
@@ -11291,6 +11904,15 @@ def _maybe_rollback_after_upgrade(consecutive_failures: int) -> bool:
         if not _restore_previous_release():
             return False
         log.error("The API refuses this agent since the upgrade — restored the previous release")
+        host_event(
+            "agent.rollback",
+            f"Xcelsior refused worker {VERSION} three times in a row after the update, so the "
+            "previous release was put back.",
+            level="warn",
+            issue_code="upgrade_failed",
+            data={"reason": "refused", "undone": VERSION},
+        )
+        _send_host_events_before_exit()
         _stop_benchmarks_for_restart()
         logging.shutdown()
         os._exit(1)
@@ -11315,6 +11937,7 @@ def heartbeat_loop(host_ip, compute_score=None):
                 consecutive_failures = 0
                 if boot_marker.is_file():
                     boot_marker.unlink(missing_ok=True)
+                    _note_upgrade_applied(self_path.parent)
             else:
                 consecutive_failures += 1
                 if _maybe_rollback_after_upgrade(consecutive_failures):
@@ -11723,6 +12346,16 @@ def main():
 
     # ── Banner ──
     print_startup_banner(gpu_info, host_ip, admitted, runtime_name)
+    # The host panel: what an earlier run had not sent before it restarted
+    # (an upgrade, a rollback), then this run's own first line.
+    restored_lines = _load_host_events()
+    if restored_lines:
+        log.info("host panel: %d line(s) from the previous run will be sent", restored_lines)
+    host_event(
+        "agent.started",
+        f"Worker {VERSION} started ({gpu_info.get('gpu_model') or 'GPU model unknown'}).",
+        data={"version": VERSION},
+    )
 
     # ── Protocol negotiation (Phase 5): v2 claim/ACK + fenced leases ──
     try:
@@ -11927,6 +12560,9 @@ def main():
                     log.info("reverify: host idle, running the deferred verification")
             except Exception as e:
                 log.warning("deferred reverification failed to start: %s", e)
+
+            # The host panel's lines, sent off this loop (a no-op when none wait).
+            flush_host_events_soon()
 
             # Native command delivery is the sole execution transport.
             if admitted and _protocol_negotiated:
