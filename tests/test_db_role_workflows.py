@@ -24,6 +24,7 @@ from tests.test_serverless_worker_attempt_binding import (
     _mk_serverless_job,
     _worker_row,
 )
+from tests._paid_fleet import claim, paid_fleet, reserve, submit  # noqa: F401  (fixture)
 from tests._parallel_db import POSTGRES_ROLES_GROUP
 
 pytestmark = pytest.mark.xdist_group(POSTGRES_ROLES_GROUP)
@@ -124,6 +125,33 @@ def test_scheduler_login_reserves_real_work_and_preserves_serverless_authority(
                 (endpoint["endpoint_id"],),
             )
         scheduler.rollback()
+
+
+def test_scheduler_login_places_a_priced_launch_and_still_cannot_move_the_live_book(
+    paid_fleet, restricted_logins
+):
+    # A priced placement holds the live book FOR SHARE (attempt_billing.
+    # pin_live_book), and PostgreSQL requires UPDATE on a column for that. The
+    # serverless proof above places an unpriced run, which never takes the lock.
+    job = submit(paid_fleet)
+    with service_scope("scheduler"):
+        claimed = claim(paid_fleet)
+        assert claimed and claimed.job_id == job["job_id"]
+        reservation = reserve(paid_fleet, claimed)
+    with psycopg.connect(os.environ["XCELSIOR_POSTGRES_DSN"]) as admin:
+        version, rate = admin.execute(
+            "SELECT price_book_version, customer_rate_micros FROM job_attempts"
+            " WHERE attempt_id=%s",
+            (reservation.attempt_id,),
+        ).fetchone()
+    assert version is not None and rate > 0
+    with psycopg.connect(restricted_logins["scheduler"]) as scheduler:
+        for column in ["book_version", "moved_at"]:
+            with pytest.raises(InsufficientPrivilege):
+                scheduler.execute(
+                    sql.SQL("UPDATE live_price_book SET {0} = {0}").format(sql.Identifier(column))
+                )
+            scheduler.rollback()
 
 
 def test_provisioning_removes_unqualified_column_grants(provisioned_roles):
