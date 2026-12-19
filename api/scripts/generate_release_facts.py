@@ -107,7 +107,7 @@ def wizard_take() -> str:
         "\n"
         "/** What a host keeps of every rental: one figure while every host pays the same\n"
         " * take, the lowest to the highest ladder level's while they differ. */\n"
-        f"export const HOST_KEEP_SHARE = {json.dumps(facts.host_keep_share())};\n"
+        f"export const HOST_KEEP_SHARE = {json.dumps(facts.host_keep_figure())};\n"
         "/** What a host keeps at each ladder level, in percent. */\n"
         f"export const HOST_KEEP_PCT_BY_LEVEL = {{ {by_level} }} as const;\n"
     )

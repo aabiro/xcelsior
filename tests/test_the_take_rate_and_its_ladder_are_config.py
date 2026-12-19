@@ -783,8 +783,8 @@ def test_every_written_copy_quotes_the_take_in_the_checked_in_copy():
     earn = (ROOT / "api/fern/pages/earn.mdx").read_text(encoding="utf-8")
     assert earn == generator.earn_page(earn)
     assert release_facts.host_keep_terms() in earn
-    assert facts["hostKeepShare"] == release_facts.host_keep_share()
-    assert facts["hostKeepShareFr"] == release_facts.host_keep_share("fr")
+    assert facts["hostKeepShare"] == release_facts.host_keep_figure()
+    assert facts["hostKeepShareFr"] == release_facts.host_keep_figure("fr")
     wizard = (ROOT / "api/wizard/src/take-rate.generated.ts").read_text(encoding="utf-8")
     assert wizard == generator.wizard_take()
 
@@ -849,8 +849,8 @@ def test_copy_names_each_levels_take_while_the_levels_differ_and_still_generates
     earn = (ROOT / "api/fern/pages/earn.mdx").read_text(encoding="utf-8")
     assert sentence in generator.earn_page(earn)
     # Short copy names the range, so every written copy still generates.
-    assert release_facts.host_keep_share() == "80% to 88%"
-    assert release_facts.host_keep_share("fr") == "80 % à 88 %"
+    assert release_facts.host_keep_figure() == "80% to 88%"
+    assert release_facts.host_keep_figure("fr") == "80 % à 88 %"
     assert 'HOST_KEEP_SHARE = "80% to 88%";' in generator.wizard_take()
     written = release_facts.frontend_facts()
     assert (written["hostKeepShare"], written["hostKeepShareFr"]) == ("80% to 88%", "80 % à 88 %")

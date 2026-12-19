@@ -22,7 +22,7 @@ Each value is read from the one file that decides it, so a copy cannot drift:
   with ``core`` alone on its path. While the ladder is on with levels set to
   different takes, no one figure is every host's: :func:`take_rate_pct` and
   :func:`host_keep_pct` refuse. Copy that quotes the share uses
-  :func:`host_keep_share` ("80%", or "80% to 88%" while the levels differ) or
+  :func:`host_keep_figure` ("80%", or "80% to 88%" while the levels differ) or
   :func:`host_keep_terms` (a sentence naming each level's), so it is true in
   both states and never refuses to generate. Most copy names no figure at all
   and points to the billing page, which is written from the config in force;
@@ -187,7 +187,7 @@ def host_keep_pct_by_level() -> dict[str, int | float]:
     return {level: pct(BP - bp) for level, bp in take_in_force().terms.by_level().items()}
 
 
-def host_keep_share(locale: str = "en") -> str:
+def host_keep_figure(locale: str = "en") -> str:
     """What a host keeps of every rental, as short copy writes it: "80%".
 
     True for every host in both states of the ladder switch: one figure while
@@ -319,7 +319,7 @@ PLACEHOLDERS: dict[str, Callable[[], object]] = {
         for level in LEVELS
     },
     "{hostKeepTerms}": host_keep_terms,
-    "{hostKeepShare}": host_keep_share,
+    "{hostKeepShare}": host_keep_figure,
     "{firstWithdrawalHoldDays}": first_withdrawal_hold_days,
     "{minimumWithdrawal}": minimum_withdrawal,
     "{currency}": currency,
@@ -348,8 +348,8 @@ def frontend_facts() -> dict:
         "verificationCheckCount": verification_check_count(),
         "wizardPackage": wizard_package(),
         "foundingCohortSize": founding_cohort_size(),
-        "hostKeepShare": host_keep_share(),
-        "hostKeepShareFr": host_keep_share("fr"),
+        "hostKeepShare": host_keep_figure(),
+        "hostKeepShareFr": host_keep_figure("fr"),
         "takeRatePctByLevel": take_rate_pct_by_level(),
         "hostKeepPctByLevel": host_keep_pct_by_level(),
         "currency": currency(),

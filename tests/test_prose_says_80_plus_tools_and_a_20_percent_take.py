@@ -220,7 +220,7 @@ def test_the_wizard_quotes_the_servers_take_rate() -> None:
     written = (ROOT / "api/wizard/src/take-rate.generated.ts").read_text(encoding="utf-8")
     share = re.search(r'^export const HOST_KEEP_SHARE = "([^"]+)";$', written, re.M)
     assert share, "api/wizard/src/take-rate.generated.ts no longer names the share"
-    assert share.group(1) == facts.host_keep_share()
+    assert share.group(1) == facts.host_keep_figure()
     for source in (ROOT / "api/wizard/src").glob("*.ts*"):
         if source.name == "take-rate.generated.ts" or ".test." in source.name:
             continue

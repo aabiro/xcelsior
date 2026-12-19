@@ -267,11 +267,11 @@ def host_keep_pct() -> str:
     """What every host keeps of every rental, in words: '80%'.
 
     The range ('80% to 88%') while the ladder's levels keep different shares
-    (``release_facts.host_keep_share``, the one place that writes it).
+    (``release_facts.host_keep_figure``, the one place that writes it).
     """
     import release_facts
 
-    return release_facts.host_keep_share()
+    return release_facts.host_keep_figure()
 
 
 def host_keep_sentence() -> str:

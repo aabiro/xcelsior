@@ -52,7 +52,7 @@ def test_the_keep_figures_are_read_from_the_take_in_force() -> None:
     keeps = [(10_000 - bp) / 100 for bp in load_in_force_copy().terms.by_level().values()]
     low, high = min(keeps), max(keeps)
     expected = f"{low:g}%" if low == high else f"{low:g}% to {high:g}%"
-    assert facts.host_keep_share() == expected
+    assert facts.host_keep_figure() == expected
     assert facts.render("{hostKeepShare}") == expected
 
 
