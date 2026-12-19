@@ -5,6 +5,7 @@
 // and a condition function that decides if the step runs based on prior answers.
 
 import { hostGpuCount } from "./host-gpus.js";
+import { HOST_KEEP_PCT, TAKE_RATE_PCT } from "./take-rate.generated.js";
 
 export type StepType =
     | "select"
@@ -50,15 +51,13 @@ export interface WizardStep {
 export const ASK_HEXARA_KEY = "?";
 
 /**
- * What a host keeps of every rental, in percent, and what Xcelsior keeps: one
- * rate for every host, at every ladder level, from the first rental. The
- * server decides it (`_DEFAULT_CUT` in billing/provider_settlement.py, named by
- * core/release_facts.py); the wizard ships to hosts without the repository, so
- * it carries this copy, and tests/test_prose_says_80_plus_tools_and_a_20_percent_take.py
- * fails when the copy and the server differ.
+ * What a host keeps of every rental, in percent, and what Xcelsior keeps. The
+ * server decides it (the take in the pricing config in force,
+ * billing/take_rate.py); the wizard ships to hosts without the repository, so
+ * it carries a copy written by api/scripts/generate_release_facts.py, and
+ * tests/test_release_facts.py fails when the copy is stale.
  */
-export const HOST_KEEP_PCT = 80;
-export const TAKE_RATE_PCT = 100 - HOST_KEEP_PCT;
+export { HOST_KEEP_PCT, TAKE_RATE_PCT };
 
 
 /**

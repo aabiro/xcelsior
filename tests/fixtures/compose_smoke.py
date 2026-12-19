@@ -20,7 +20,7 @@ import price_book
 from db import pg_transaction
 
 with pg_transaction() as conn:
-    settings = price_book.current_settings(conn)
+    settings = price_book.settings_for_next_publish(conn)
 slot = price_book.slot_on_or_before(datetime.now(timezone.utc), settings)
 gpu = price_book.add_gpu_type("RTX 4090", 24, "PCIe", by="compose-smoke")
 price_book.set_price_floor(gpu, price_book.MICROS_PER_CENT, by="compose-smoke")

@@ -54,6 +54,9 @@ SETTINGS = Settings(
     stale_after_s=129600,
     stopped_lock_s=604800,
     disk_storage_rate_micros=30000,
+    take_rate_bp=2000,
+    take_ladder_on=False,
+    take_ladder_bp={"operator": 2000, "veteran": 2000, "elite": 2000, "zenith": 2000},
 )
 
 

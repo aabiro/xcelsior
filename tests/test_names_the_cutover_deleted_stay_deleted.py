@@ -57,6 +57,15 @@ DELETED: dict[str, tuple[str, ...]] = {
         "features.spot_",
         "Spot Reclaimed",
     ),
+    "the take read from the environment (the take in the pricing config, migration 221)": (
+        "platform_cut_bps()",
+        "host_share_bps()",
+        "import platform_cut_bps",
+        "_DEFAULT_CUT",
+        "record_payout",
+        "price_book.current_settings",
+        "def current_settings",
+    ),
     "intro window and per-level cuts (Phase 6)": (
         "intro_window",
         "provider_intro_windows",

@@ -1,15 +1,17 @@
 """Copy says what a host keeps through release facts, never as a typed number.
 
-What a host keeps of a charge is decided in code: the take rate
-(``_DEFAULT_CUT`` in ``billing/provider_settlement.py``), one rate for every
-host at every ladder tier. ``core/release_facts.py`` reads it, and copy quotes
-``{takeRatePct}`` and ``{hostKeepPct}``, so a typed share cannot drift from it.
+What a host keeps of a charge is decided by the take in the pricing config in
+force (``billing/take_rate.py``), one rate for every host while the take ladder
+is off. ``core/release_facts.py`` reads it from its written copy
+(``core/take_in_force.json``, which
+``tests/test_the_take_rate_and_its_ladder_are_config.py`` holds to the config
+in force), and copy quotes ``{takeRatePct}`` and ``{hostKeepPct}``, so a typed
+share cannot drift from it.
 """
 
 from __future__ import annotations
 
 import re
-from decimal import Decimal
 from pathlib import Path
 
 import release_facts as facts
@@ -39,15 +41,13 @@ PAGE_FIGURE = re.compile(
 )
 
 
-def test_the_keep_figures_are_read_from_the_code_that_decides_them(monkeypatch) -> None:
-    from provider_settlement import _DEFAULT_CUT, host_share_bps, platform_cut_bps
+def test_the_keep_figures_are_read_from_the_take_in_force() -> None:
+    from take_terms import load_in_force_copy
 
-    monkeypatch.delenv("XCELSIOR_PLATFORM_CUT", raising=False)
-    base_bps = int(Decimal(_DEFAULT_CUT) * 10_000)
+    base_bps = load_in_force_copy().terms.single_bp
+    assert base_bps is not None, "the copy names one take only while every host pays it"
     assert facts.take_rate_pct() == base_bps / 100
     assert facts.host_keep_pct() == (10_000 - base_bps) / 100
-    assert platform_cut_bps() == base_bps
-    assert host_share_bps() == 10_000 - base_bps
     assert facts.render("{takeRatePct}/{hostKeepPct}") == (
         f"{facts.take_rate_pct():g}/{facts.host_keep_pct():g}"
     )

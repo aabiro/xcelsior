@@ -281,23 +281,6 @@ class TestInvoicing:
         assert abs(inv.tax_rate - 0.13) < 0.001
 
 
-# ── Payout ────────────────────────────────────────────────────────────
-
-
-class TestPayouts:
-    """Stripe Connect–ready payout recording."""
-
-    def test_record_payout_structure(self):
-        eng = _engine()
-        from provider_settlement import platform_cut_bps
-
-        result = eng.record_payout("prov-1", "j-pay", 100.0)
-        cut = platform_cut_bps() / 100
-        assert result["provider_id"] == "prov-1"
-        assert result["platform_fee_cad"] == pytest.approx(cut, abs=0.01)
-        assert result["provider_payout_cad"] == pytest.approx(100.0 - cut, abs=0.01)
-
-
 # ── Refunds ──────────────────────────────────────────────────────────
 
 

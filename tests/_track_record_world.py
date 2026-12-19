@@ -250,11 +250,13 @@ class World:
         deposit or spending unfunded credit (an admin or test grant).
         ``rate_micros``: the rate per GPU-hour the attempt was placed at. It
         defaults to the rate the job's $1 charge is for, so the run's meter,
-        charge and frozen rates agree; the host rate is that less the take
-        rate in force, rounded down, as a placement freezes it.
+        charge and frozen rates agree; the host rate is that less the take a
+        placement at ``start`` freezes (``take_rate.take_for`` for the host's
+        owner under the config in force), rounded down, with its switch and
+        level.
         """
         from control_plane.attempt_billing import host_rate_micros
-        from provider_settlement import platform_cut_bps
+        from take_rate import take_for, terms_in_force
 
         job_id = self._id("job")
         end = start + seconds
@@ -262,7 +264,8 @@ class World:
         if rate_micros is None:
             gpu_seconds = max(float(seconds) * gpus, 1.0)
             rate_micros = max(1, round(CHARGE_MICROS * 3600 / gpu_seconds))
-        take = platform_cut_bps()
+        [placed_on] = self.sql("SELECT owner_user_id FROM hosts WHERE host_id = %s", (host_id,))
+        take, ladder_on, level = take_for(None, placed_on["owner_user_id"], terms_in_force(), start)
         job_status = "completed" if status == "succeeded" else "failed"
         self.sql(
             """INSERT INTO jobs (job_id, status, priority, submitted_at, host_id, payload,
@@ -283,9 +286,10 @@ class World:
             """INSERT INTO job_attempts (attempt_id, job_id, attempt_number, status, host_id,
                    fencing_token, failure_code, failure_details, started_at, ended_at,
                    billed_gpu_count, max_rate_micros, customer_rate_micros, list_rate_micros,
-                   host_rate_micros, payout_topup_micros, take_rate_bp)
+                   host_rate_micros, payout_topup_micros, take_rate_bp, take_ladder_on,
+                   take_level)
                VALUES (%s, %s, 1, %s, %s, %s, %s, %s::jsonb, to_timestamp(%s),
-                       to_timestamp(%s), %s, %s, %s, %s, %s, 0, %s)""",
+                       to_timestamp(%s), %s, %s, %s, %s, %s, 0, %s, %s, %s)""",
             (
                 attempt,
                 job_id,
@@ -302,6 +306,8 @@ class World:
                 rate_micros,
                 host_rate_micros(rate_micros, take),
                 take,
+                ladder_on,
+                level,
             ),
         )
         self.sql(

@@ -24,8 +24,6 @@ GPU-seconds (:func:`payout_attempts`), rounded down to the cent by the accrual;
 
 from __future__ import annotations
 
-import os
-import re
 from dataclasses import asdict, dataclass
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
@@ -76,52 +74,6 @@ def _half_up_div(numerator: int, denominator: int) -> int:
     if numerator < 0 or denominator <= 0:
         raise ValueError("settlement division requires non-negative numerator")
     return (numerator + denominator // 2) // denominator
-
-
-#: The cut as a plain decimal fraction: ``0``, ``0.20``, ``.2``. No sign,
-#: exponent, percent or whole number, so a value can mean only one thing.
-_CUT_FRACTION = re.compile(r"0(\.\d+)?|0?\.\d+")
-#: The take rate: 20% of every rental, one rate for every host, so a host keeps
-#: 80% (definitive billing rules, "Hosts: floors and the take rate").
-_DEFAULT_CUT = "0.20"
-
-
-def platform_cut_bps(raw: str | Decimal | None = None) -> int:
-    """The configured take rate (``XCELSIOR_PLATFORM_CUT``) in integer basis points.
-
-    Only a finite decimal fraction from 0 up to, not including, 1 is accepted:
-    ``0.20`` is 20%. Anything else raises ``ValueError``. "1", "1.0" and "1e2"
-    were once all read as a 100% cut (a whole number counted as a percent), and
-    "NaN" raised a decimal error from deep inside a payout. An unset or blank
-    variable is the default, 0.20. ``control_plane.startup_validation`` checks
-    the value when the API starts, so a bad one refuses the boot instead.
-    """
-
-    if raw is None:
-        raw = os.environ.get("XCELSIOR_PLATFORM_CUT", "").strip() or _DEFAULT_CUT
-    if isinstance(raw, Decimal):
-        decimal = raw
-    elif isinstance(raw, str) and _CUT_FRACTION.fullmatch(raw.strip()):
-        decimal = Decimal(raw.strip())
-    else:
-        decimal = None
-    if decimal is None or not decimal.is_finite() or not Decimal(0) <= decimal < Decimal(1):
-        raise ValueError(
-            "XCELSIOR_PLATFORM_CUT must be a decimal fraction from 0 up to, not including, "
-            f"1 (0.20 is a 20% cut); got {raw!r}"
-        )
-    return int((decimal * Decimal(10_000)).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
-
-
-def host_share_bps() -> int:
-    """What every host keeps of every rental, in basis points: all but the take rate.
-
-    The same for every host at every ladder tier, from the first rental. The
-    one reader of what a host keeps: the listing, the profile, the ladder's
-    steps and the copy in ``core/provider_expectations.py``.
-    """
-
-    return 10_000 - platform_cut_bps()
 
 
 def tax_rate_bps_for_province(province: str) -> tuple[int, str]:

@@ -33,7 +33,6 @@ RAILS = ["stripe", "paypal", "wise"]
 
 @pytest.fixture
 def world(monkeypatch):
-    monkeypatch.setenv("XCELSIOR_PLATFORM_CUT", "0.15")
     monkeypatch.setattr(scheduler, "load_marketplace", lambda: [])
     w = World(time.time())
     yield w

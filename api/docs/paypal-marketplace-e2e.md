@@ -163,4 +163,4 @@ in to the dashboard.
 | `PAYPAL_SANDBOX_BUYER_EMAIL` | `aaryn.biro@xcelsior.ca` | Checkout popup login |
 | `PAYPAL_WEBHOOK_ID` | `5Y031871B5304413V` | Sandbox webhook |
 
-Platform fee: `XCELSIOR_PLATFORM_CUT` (default `0.20` = 20%, one rate for every host at every ladder level).
+Platform fee: the take rate in the pricing config (`pricing_configs.take_rate_bp`, 2000 = 20%), one rate for every host unless the take ladder is switched on.

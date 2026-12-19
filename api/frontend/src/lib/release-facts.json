@@ -7,5 +7,17 @@
   "foundingCohortSize": 25,
   "takeRatePct": 20,
   "hostKeepPct": 80,
+  "takeRatePctByLevel": {
+    "operator": 20,
+    "veteran": 20,
+    "elite": 20,
+    "zenith": 20
+  },
+  "hostKeepPctByLevel": {
+    "operator": 80,
+    "veteran": 80,
+    "elite": 80,
+    "zenith": 80
+  },
   "currency": "CAD"
 }

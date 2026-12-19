@@ -221,7 +221,7 @@ def read_fleet(
                (last_observed_at IS NULL
                 OR last_observed_at < statement_timestamp()
                                       - make_interval(secs => %s)) AS observation_stale,
-               payout_floor_micros
+               payout_floor_micros, owner_user_id
           FROM hosts
         """,
         (host_freshness_timeout_sec,),
@@ -229,6 +229,7 @@ def read_fleet(
     hosts: list[dict[str, Any]] = []
     stale: set[str] = set()
     floors: dict[str, int] = {}
+    owners: dict[str, str | None] = {}
     for row in host_rows:
         host = _decode(_get(row, "payload", 2))
         host_id = str(_get(row, "host_id", 0))
@@ -258,10 +259,17 @@ def read_fleet(
         floor = _get(row, "payout_floor_micros", 11)
         if floor is not None:
             floors[host_id] = int(floor)
+            owners[host_id] = _get(row, "owner_user_id", 12)
         hosts.append(host)
 
     # Rank and cap on what a renter is billed on each host, not its asking price.
-    from rate_quote import payout_floor_met, payout_lookup, price_hosts_at_listed_rate
+    from rate_quote import (
+        owners_payout,
+        payout_floor_met,
+        payout_lookup,
+        price_hosts_at_listed_rate,
+    )
+    from take_rate import take_lookup
 
     hosts = price_hosts_at_listed_rate(hosts)
     # A host is offered only while today's payout meets its private floor. The
@@ -269,13 +277,17 @@ def read_fleet(
     # evaluated per physical GPU type: a mixed host's aggregate model label
     # ("RTX 3060, RTX 4090") names no book row, so pricing the label would
     # hide the whole host. The per-type answers ride along so device-level
-    # filtering can leave out just the types under the floor.
-    payout = payout_lookup(conn)
+    # filtering can leave out just the types under the floor. Today's payout
+    # is at the host's own take (its owner's ladder level when the ladder is
+    # on), the take a run placed on it now is written with.
+    payout_at = payout_lookup(conn)
+    takes = take_lookup(conn, owners=owners.values()) if floors else None
     for host in hosts:
         floor = floors.get(host["host_id"])
-        if floor is None:
+        if floor is None or takes is None:
             host["payout_floor_met"] = True
             continue
+        payout = owners_payout(payout_at, takes(owners.get(host["host_id"])).take_rate_bp)
         types = {
             (
                 str(d.get("model") or ""),

@@ -45,13 +45,17 @@ def _require_180() -> None:
         pytest.skip("migration 180 is not installed on the test database")
 
 
+#: The take these runs were placed at: 15%, frozen onto each attempt as a
+#: placement freezes it, whatever the config in force takes.
+TAKE_BP = 1500
+
+
 def _rates_for(cents: int, gpu_seconds: float) -> dict[str, int]:
-    """Frozen rates for one GPU charged ``cents`` over ``gpu_seconds``, at today's take rate."""
+    """Frozen rates for one GPU charged ``cents`` over ``gpu_seconds``, placed at :data:`TAKE_BP`."""
     from control_plane.attempt_billing import host_rate_micros
-    from provider_settlement import platform_cut_bps
 
     rate = max(1, round(cents * 10_000 * 3600 / max(gpu_seconds, 1)))
-    take = platform_cut_bps()
+    take = TAKE_BP
     return {
         "billed_gpu_count": 1,
         "max_rate_micros": rate,
@@ -304,7 +308,6 @@ class Seeder:
 @pytest.fixture
 def provider(monkeypatch):
     _require_180()
-    monkeypatch.setenv("XCELSIOR_PLATFORM_CUT", "0.15")
     monkeypatch.setenv("XCELSIOR_PAYOUT_MIN_CAD", "50")
     monkeypatch.setenv("XCELSIOR_PAYOUT_FIRST_HOLD_DAYS", "7")
     monkeypatch.setenv("XCELSIOR_PAYOUT_REVIEW_FLOOR_CAD", "250")
@@ -718,12 +721,18 @@ def test_a_stopped_instance_pays_for_the_time_it_ran_and_again_after_a_restart(p
     assert _accrue(provider) == {}
 
 
-def test_a_run_billed_again_earns_its_new_usage_at_the_rate_it_was_placed_at(provider, monkeypatch):
+def test_a_run_billed_again_earns_its_new_usage_at_the_rate_it_was_placed_at(provider):
+    from tests._db_helpers import config_in_force
+
     job = provider.job(1_000)
     assert _accrue(provider) == {"accrued": 1}
-    monkeypatch.setenv("XCELSIOR_PLATFORM_CUT", "0.25")  # changes no run already placed
-    provider.charge(job, 1_000)
-    assert _accrue(provider) == {"accrued": 1}
+    levels = ("operator", "veteran", "elite", "zenith")
+    with config_in_force(  # a new take changes no run already placed
+        {"take_rate_bp": 2500, "take_ladder_bp": dict.fromkeys(levels, 2500)},
+        reason="a new take changes no run already placed",
+    ):
+        provider.charge(job, 1_000)
+        assert _accrue(provider) == {"accrued": 1}
     rows = _rows(
         "SELECT source_total_micros, provider_share_micros "
         "FROM payout_splits WHERE job_id = %s ORDER BY id",

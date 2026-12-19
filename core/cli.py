@@ -402,7 +402,13 @@ def cmd_market_stats(args):
     stats = marketplace_stats()
     print(f"  Active listings:   {stats['active_listings']}")
     print(f"  Total listings:    {stats['total_listings']}")
-    print(f"  Platform cut:      {stats['platform_cut_pct'] * 100:.0f}%")
+    if stats["platform_cut_pct"] is not None:
+        print(f"  Platform cut:      {stats['platform_cut_pct'] * 100:g}%")
+    else:
+        levels = ", ".join(
+            f"{level} {cut * 100:g}%" for level, cut in stats["platform_cut_by_level"].items()
+        )
+        print(f"  Platform cut:      by ladder level: {levels}")
 
 
 def cmd_build(args):

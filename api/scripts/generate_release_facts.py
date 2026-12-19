@@ -8,10 +8,17 @@ consumers cannot call it, so they get a written copy:
   ``api/frontend/src/lib/release-facts.json``;
 - ``api/mcp/server.json`` and ``api/mcp/server.github.json``: the MCP
   registry reads these as published. The GitHub namespace uses the same
-  hosted metadata as the DNS namespace.
+  hosted metadata as the DNS namespace;
+- the wizard: it ships to hosts without the repository, so the take it quotes
+  is written into ``api/wizard/src/take-rate.generated.ts``;
+- the public billing page (``api/fern/pages/billing.mdx``): its provider
+  terms (what a host keeps, the first-withdrawal hold, the smallest
+  withdrawal) are written between two marker comments from
+  :data:`BILLING_TERMS`.
 
-Run it after changing a source (a package version, install.sh's wizard pin, or
-``npm run surface:update``)::
+Run it after changing a source (a package version, install.sh's wizard pin,
+``npm run surface:update``, or ``core/take_in_force.json`` after a new pricing
+config is in force)::
 
     python3 api/scripts/generate_release_facts.py
 
@@ -33,6 +40,25 @@ import release_facts as facts  # noqa: E402
 FRONTEND_FACTS = ROOT / "api" / "frontend" / "src" / "lib" / "release-facts.json"
 REGISTRY_ENTRY = ROOT / "api" / "mcp" / "server.json"
 GITHUB_REGISTRY_ENTRY = ROOT / "api" / "mcp" / "server.github.json"
+WIZARD_TAKE = ROOT / "api" / "wizard" / "src" / "take-rate.generated.ts"
+BILLING_PAGE = ROOT / "api" / "fern" / "pages" / "billing.mdx"
+
+#: The billing page's written provider terms, between these two lines.
+BILLING_BEGIN = (
+    "{/* Written by api/scripts/generate_release_facts.py from the pricing config in force "
+    "and billing/provider_payouts.py. Edit BILLING_TERMS there, not here. */}"
+)
+BILLING_END = "{/* End of the written provider terms. */}"
+#: What the billing page says a host keeps and when it is paid. ``{hostKeepTerms}``
+#: is one figure while every host pays the same take, and each ladder level's
+#: while they differ.
+BILLING_TERMS = (
+    "{hostKeepTerms} A run earns its rate for each second it ran, rounded down to the cent "
+    "once for the whole run, however many times it was billed. Earnings land in the "
+    "provider balance as they are earned and can be withdrawn from there. A host's first "
+    "withdrawal waits {firstWithdrawalHoldDays} days from the first time they ask, and "
+    "withdrawals start at {minimumWithdrawal}."
+)
 
 
 def _json(data: dict) -> str:
@@ -56,6 +82,33 @@ def registry_entry(current: str) -> str:
     return _json(entry)
 
 
+def wizard_take() -> str:
+    """The wizard's copy of the take: one figure, and each ladder level's."""
+    keep = facts.host_keep_pct_by_level()
+    by_level = ", ".join(f"{level}: {pct}" for level, pct in keep.items())
+    return (
+        "// Written by api/scripts/generate_release_facts.py from the pricing config in force\n"
+        "// (core/take_in_force.json). Do not edit: write it again, and\n"
+        "// tests/test_release_facts.py fails until you do.\n"
+        "\n"
+        "/** What every host keeps of every rental, in percent. */\n"
+        f"export const HOST_KEEP_PCT = {facts.host_keep_pct()};\n"
+        "/** What Xcelsior keeps of every rental, in percent. */\n"
+        f"export const TAKE_RATE_PCT = {facts.take_rate_pct()};\n"
+        "/** What a host keeps at each ladder level, in percent. */\n"
+        f"export const HOST_KEEP_PCT_BY_LEVEL = {{ {by_level} }} as const;\n"
+    )
+
+
+def billing_page(current: str) -> str:
+    """The billing page with its provider terms written from :data:`BILLING_TERMS`."""
+    start, end = current.find(BILLING_BEGIN), current.find(BILLING_END)
+    if start < 0 or end < start:
+        raise SystemExit(f"{BILLING_PAGE}: the written provider terms' markers are missing")
+    body = f"{BILLING_BEGIN}\n\n{facts.render(BILLING_TERMS)}\n\n"
+    return current[:start] + body + current[end:]
+
+
 def outputs() -> dict[Path, str]:
     """Every written copy, as this script would write it now."""
     registry = registry_entry(REGISTRY_ENTRY.read_text(encoding="utf-8"))
@@ -66,6 +119,8 @@ def outputs() -> dict[Path, str]:
         FRONTEND_FACTS: frontend_facts(),
         REGISTRY_ENTRY: registry,
         GITHUB_REGISTRY_ENTRY: _json(github_entry),
+        WIZARD_TAKE: wizard_take(),
+        BILLING_PAGE: billing_page(BILLING_PAGE.read_text(encoding="utf-8")),
     }
 
 

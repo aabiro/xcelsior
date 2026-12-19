@@ -558,6 +558,7 @@ class TestMarketplace:
             "total_listings": 2,
             "active_listings": 1,
             "platform_cut_pct": scheduler.base_platform_cut(),
+            "platform_cut_by_level": scheduler.platform_cut_by_level(),
         }
 
 

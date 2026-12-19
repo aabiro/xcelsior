@@ -177,7 +177,11 @@ from psycopg import Connection
 # `platform_ledger_postings`) and `provider_balances`, which every accrual,
 # withdrawal, deduction and balance read writes or reads. A database at 219
 # raises UndefinedTable on the first payout cycle.
-REQUIRED_MIN_REVISION = "220"
+# 221 adds the take to the pricing config (`pricing_configs.take_rate_bp`,
+# `take_ladder_on`, `take_ladder_json`) and the switch and level a run's take
+# was decided with (`job_attempts.take_ladder_on`, `take_level`), which every
+# placement, floor check, host listing and price book read writes or reads.
+REQUIRED_MIN_REVISION = "221"
 REQUIRED_MAX_REVISION: str | None = None
 
 

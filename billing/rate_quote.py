@@ -271,16 +271,18 @@ def host_listed_rate_micros(
     return (lookup or listed_rate_lookup())(model, round(vram) or None)
 
 
-def todays_payout_micros(gpu_model: str, vram_gb: float | None = None, *, conn=None) -> int | None:
-    """What a host of this GPU is paid per GPU-hour today, or None when unpriced.
+def todays_payout_micros(
+    gpu_model: str, vram_gb: float | None = None, *, take_rate_bp: int, conn=None
+) -> int | None:
+    """What a host of this GPU is paid per GPU-hour today at ``take_rate_bp``, or None when unpriced.
 
-    The definitive billing rules, "Hosts: floors and a fixed take rate": the
-    rate of the book row a listing of that GPU is priced at, less the one take
-    rate and rounded down, plus the row's payout top-up. It is what placement
-    writes as the rental's host rate and top-up (``attempt_billing.snapshot_rates``).
+    The definitive billing rules, "Hosts: floors and the take ladder": the rate
+    of the book row a listing of that GPU is priced at, less the host's own take
+    (``take_rate.take_for`` for its owner) and rounded down, plus the row's
+    payout top-up. It is what placement writes as the rental's host rate and
+    top-up (``attempt_billing.snapshot_rates``).
     """
     from control_plane.attempt_billing import host_rate_micros
-    from provider_settlement import platform_cut_bps
 
     try:
         rate = gpu_rate(gpu_model, min_vram_gb=vram_gb or None, conn=conn)
@@ -300,18 +302,31 @@ def todays_payout_micros(gpu_model: str, vram_gb: float | None = None, *, conn=N
     topup = (
         0 if row is None else int(row["payout_topup_micros"] if isinstance(row, dict) else row[0])
     )
-    return host_rate_micros(int(rate["unit_amount_micros"]), platform_cut_bps()) + topup
+    return host_rate_micros(int(rate["unit_amount_micros"]), int(take_rate_bp)) + topup
 
 
-def payout_lookup(conn=None) -> Callable[[str, float | None], int | None]:
-    """:func:`todays_payout_micros`, read once per GPU variant for one response."""
-    cache: dict[tuple[str, float | None], int | None] = {}
+def payout_lookup(conn=None) -> Callable[[str, float | None, int], int | None]:
+    """:func:`todays_payout_micros`, read once per GPU variant and take for one response."""
+    cache: dict[tuple[str, float | None, int], int | None] = {}
+
+    def lookup(gpu_model: str, vram_gb: float | None, take_rate_bp: int) -> int | None:
+        key = (gpu_model, vram_gb, int(take_rate_bp))
+        if key not in cache:
+            cache[key] = todays_payout_micros(
+                gpu_model, vram_gb, take_rate_bp=int(take_rate_bp), conn=conn
+            )
+        return cache[key]
+
+    return lookup
+
+
+def owners_payout(
+    payout: Callable[[str, float | None, int], int | None], take_rate_bp: int
+) -> Callable[[str, float | None], int | None]:
+    """``payout`` for one host: today's payout of a GPU at that host's own take."""
 
     def lookup(gpu_model: str, vram_gb: float | None = None) -> int | None:
-        key = (gpu_model, vram_gb)
-        if key not in cache:
-            cache[key] = todays_payout_micros(gpu_model, vram_gb, conn=conn)
-        return cache[key]
+        return payout(gpu_model, vram_gb, take_rate_bp)
 
     return lookup
 
@@ -319,10 +334,11 @@ def payout_lookup(conn=None) -> Callable[[str, float | None], int | None]:
 def payout_floor_met(
     host: dict[str, Any],
     floor_micros: int | None,
-    lookup: Callable[[str, float | None], int | None] | None = None,
+    lookup: Callable[[str, float | None], int | None],
 ) -> bool:
     """Whether ``host`` is offered today: it has no floor, or today's payout meets it.
 
+    ``lookup`` is today's payout at this host's own take (:func:`owners_payout`).
     A host whose GPU the live book does not price has no payout, so a floor
     keeps it off; nothing can be launched on it anyway.
     """
@@ -333,7 +349,7 @@ def payout_floor_met(
         vram = float(host.get("total_vram_gb") or host.get("vram_gb") or 0)
     except (TypeError, ValueError):
         vram = 0.0
-    payout = (lookup or payout_lookup())(model, round(vram) or None) if model else None
+    payout = lookup(model, round(vram) or None) if model else None
     return payout is not None and payout >= int(floor_micros)
 
 
@@ -343,24 +359,31 @@ def hosts_under_their_floor(conn=None) -> frozenset[str]:
     Every listing a renter reads leaves these out, and placement does not match
     them. The floors themselves stay private: only the host ids leave here.
     """
-    sql = """SELECT host_id, payload->>'gpu_model',
-                    COALESCE(payload->>'total_vram_gb', payload->>'vram_gb'), payout_floor_micros
-               FROM hosts WHERE payout_floor_micros IS NOT NULL"""
-    if conn is not None:
-        rows = conn.execute(sql).fetchall()
-    else:
-        from db import pg_connection
+    from take_rate import take_lookup
 
-        with pg_connection() as own:
-            rows = own.execute(sql).fetchall()
-    lookup = payout_lookup(conn)
-    hidden = set()
-    for row in rows:
-        host_id, model, vram, floor = row.values() if isinstance(row, dict) else row
-        host = {"gpu_model": model, "total_vram_gb": vram}
-        if not payout_floor_met(host, int(floor), lookup):
-            hidden.add(str(host_id))
-    return frozenset(hidden)
+    sql = """SELECT host_id, payload->>'gpu_model',
+                    COALESCE(payload->>'total_vram_gb', payload->>'vram_gb'), payout_floor_micros,
+                    owner_user_id
+               FROM hosts WHERE payout_floor_micros IS NOT NULL"""
+
+    def read(c) -> frozenset[str]:
+        rows = [tuple(row.values()) if isinstance(row, dict) else row for row in c.execute(sql)]
+        takes = take_lookup(c, owners=[row[4] for row in rows])
+        payout = payout_lookup(c)
+        hidden = set()
+        for host_id, model, vram, floor, owner in rows:
+            host = {"gpu_model": model, "total_vram_gb": vram}
+            mine = owners_payout(payout, takes(owner).take_rate_bp)
+            if not payout_floor_met(host, int(floor), mine):
+                hidden.add(str(host_id))
+        return frozenset(hidden)
+
+    if conn is not None:
+        return read(conn)
+    from db import pg_connection
+
+    with pg_connection() as own:
+        return read(own)
 
 
 def price_hosts_at_listed_rate(

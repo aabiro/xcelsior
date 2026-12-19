@@ -311,8 +311,10 @@ def capture_billing_snapshot(payload: dict, owner_id: str | None, host: dict) ->
     }
 
 
-#: The write-once rate columns of ``job_attempts`` (migration 213). An INSERT
-#: names them in this order; :func:`snapshot_rates` returns one value for each.
+#: The write-once rate columns of ``job_attempts`` (migration 213), then the
+#: switch and ladder level the take was decided with (migration 221). An
+#: INSERT names them in this order; :func:`snapshot_rates` returns one value
+#: for each.
 RATE_SNAPSHOT_COLUMNS = (
     "billed_gpu_count",
     "max_rate_micros",
@@ -322,6 +324,8 @@ RATE_SNAPSHOT_COLUMNS = (
     "payout_topup_micros",
     "take_rate_bp",
     "price_book_version",
+    "take_ladder_on",
+    "take_level",
 )
 
 
@@ -334,16 +338,49 @@ def host_rate_micros(list_rate_micros: int, take_rate_bp: int) -> int:
     return list_rate_micros * (10_000 - take_rate_bp) // 10_000
 
 
-def snapshot_rates(conn, billing_snapshot: dict | None, payload: dict) -> dict[str, int | None]:
+def placement_take(conn, billing_snapshot: dict | None):
+    """The take of a run being placed now: ``take_rate.take_for`` for its machine's owner.
+
+    The owner is the account the placed host names (``hosts.owner_user_id``),
+    read in ``conn``, under the config in force. Called once per placement;
+    the result is frozen onto the run.
+    """
+    import time
+
+    from take_rate import take_for, terms_in_force
+
+    host_id = ((billing_snapshot or {}).get("host") or {}).get("host_id")
+
+    def read(c):
+        owner = None
+        if host_id:
+            row = c.execute(
+                "SELECT owner_user_id FROM hosts WHERE host_id = %s", (str(host_id),)
+            ).fetchone()
+            if row is not None:
+                owner = row["owner_user_id"] if isinstance(row, dict) else row[0]
+        return take_for(c, owner, terms_in_force(c), time.time())
+
+    if conn is not None:
+        return read(conn)
+    from db import pg_connection
+
+    with pg_connection() as own:
+        return read(own)
+
+
+def snapshot_rates(conn, billing_snapshot: dict | None, payload: dict) -> dict[str, Any]:
     """The :data:`RATE_SNAPSHOT_COLUMNS` of an attempt being placed, read in ``conn``.
 
     The definitive billing rules, "Data model and billing rules" 2 and 3: the
     rates are written once, in the transaction that places the rental, at the
     lower of the rate the customer was quoted and that moment's rate in the
     live book. The list rate is the book's rate before any deal; the host rate
-    is it less the take rate in force now, rounded down, and the book's payout
-    top-up for that row goes with it. A launch whose GPU type has no rate in
-    the live book cannot be placed (``ValueError``).
+    is it less the run's take, rounded down, and the book's payout top-up for
+    that row goes with it. The take is decided once, here, for the placed
+    machine's owner (:func:`placement_take`), and frozen with the switch and
+    the ladder level it was decided with. A launch whose GPU type has no rate
+    in the live book cannot be placed (``ValueError``).
 
     A serverless worker is billed the rate its endpoint admitted per GPU, which
     is not read from the book; its host is still paid the book's payout for
@@ -352,14 +389,15 @@ def snapshot_rates(conn, billing_snapshot: dict | None, payload: dict) -> dict[s
     """
     if billing_snapshot is None:
         return dict.fromkeys(RATE_SNAPSHOT_COLUMNS)
-    from provider_settlement import platform_cut_bps
     from rate_quote import frozen_rate_micros, validate_quote
 
-    take = platform_cut_bps()
+    placed = placement_take(conn, billing_snapshot)
+    take = placed.take_rate_bp
+    frozen_take = {"take_ladder_on": placed.ladder_on, "take_level": placed.level}
     quote = payload.get("service_tier_quote")
     if not quote:
         shown, total = frozen_rate_micros(payload)
-        rates: dict[str, int | None] = {
+        rates: dict[str, Any] = {
             "billed_gpu_count": total // shown,
             "max_rate_micros": shown,
             "customer_rate_micros": shown,
@@ -368,6 +406,7 @@ def snapshot_rates(conn, billing_snapshot: dict | None, payload: dict) -> dict[s
             "payout_topup_micros": 0,
             "take_rate_bp": take,
             "price_book_version": None,
+            **frozen_take,
         }
         # The customer rate stays the endpoint's own, but the host is paid
         # the book's payout for the selected GPU, top-up included: snapshot
@@ -418,8 +457,8 @@ def snapshot_rates(conn, billing_snapshot: dict | None, payload: dict) -> dict[s
             "payout_topup_micros": 0,
             "take_rate_bp": take,
             "price_book_version": None,
+            **frozen_take,
         }
-    take = platform_cut_bps()
     today = conn.execute(
         """SELECT r.list_rate_micros, r.payout_topup_micros, l.book_version
              FROM live_price_book l
@@ -443,6 +482,7 @@ def snapshot_rates(conn, billing_snapshot: dict | None, payload: dict) -> dict[s
         "payout_topup_micros": int(topup),
         "take_rate_bp": take,
         "price_book_version": int(book),
+        **frozen_take,
     }
 
 

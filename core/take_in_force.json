@@ -1,0 +1,12 @@
+{
+  "$comment": "The take terms in force, written by api/scripts/snapshot_take_in_force.py from the pricing config the live price book was published with. Copy that cannot read the database renders from it. Do not edit: write it again from the database.",
+  "config_version": 1,
+  "take_rate_bp": 2000,
+  "take_ladder_on": false,
+  "take_ladder_bp": {
+    "operator": 2000,
+    "veteran": 2000,
+    "elite": 2000,
+    "zenith": 2000
+  }
+}

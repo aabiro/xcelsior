@@ -89,16 +89,18 @@ class StoredDisk:
 
 
 def storage_rate_today(conn) -> tuple[int, int]:
-    """(disk storage rate in micros per GB-month, book version) of the live book."""
-    row = conn.execute("""SELECT c.disk_storage_rate_micros, l.book_version
-             FROM live_price_book l
-             JOIN price_books b ON b.book_version = l.book_version
-             JOIN pricing_configs c ON c.config_version = b.config_version""").fetchone()
-    if row is None:
+    """(disk storage rate in micros per GB-month, book version) of the config in force.
+
+    Read through ``price_book.in_force``, the one definition of the config in
+    force, so a new config changes the storage rate at the next publish, with
+    every other rate. No live book means nothing has been priced yet.
+    """
+    from price_book import in_force
+
+    book_version, settings = in_force(conn)
+    if book_version is None:
         raise StorageRateUnavailable("no live price book")
-    if isinstance(row, dict):
-        return int(row["disk_storage_rate_micros"]), int(row["book_version"])
-    return int(row[0]), int(row[1])
+    return settings.disk_storage_rate_micros, book_version
 
 
 def slice_micros(rate_micros: int, size_bytes: int, seconds: float) -> int:

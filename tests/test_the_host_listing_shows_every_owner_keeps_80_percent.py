@@ -1,9 +1,12 @@
 """The host listing shows every host's owner keeping 80%, whatever their ladder tier.
 
-``host_earns_per_hour`` and ``platform_cut_pct`` come from the take rate
-settlement pays (``provider_settlement.platform_cut_bps``), the one rate for
-every host, so a Veteran and an Operator are both listed keeping 80%, and the
-listing reads no tier to work it out.
+``host_earns_per_hour`` and ``platform_cut_pct`` come from the host's own take
+(``take_rate.take_for`` for its owner), the take a run placed on it now
+freezes. While the take ladder is off, as it ships, that is the one flat take
+for every host, so a Veteran and an Operator are both listed keeping 80%, and
+the listing reads no tier to work it out.
+``tests/test_the_take_rate_and_its_ladder_are_config.py`` lists them with the
+ladder on.
 """
 
 import os
@@ -47,8 +50,7 @@ def _account(tier: str | None) -> str:
 
 
 @pytest.fixture
-def owners(monkeypatch):
-    monkeypatch.delenv("XCELSIOR_PLATFORM_CUT", raising=False)
+def owners():
     hosts = {}
     for tier in ("veteran", None):
         owner = _account(tier)

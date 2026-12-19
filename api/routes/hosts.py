@@ -853,8 +853,15 @@ def _require_host_operator(user: dict, host_id: str) -> None:
 
 
 def _with_rates(hosts: list[dict], rate_lookup=None) -> list[dict]:
-    """*hosts* for the API, each with the renter's rate and what its owner keeps of it."""
-    return [enrich_host_for_api(h, rate_lookup) for h in hosts]
+    """*hosts* for the API, each with the renter's rate and what its owner keeps of it.
+
+    What an owner keeps is at the host's own take (its owner's ladder level
+    while the ladder is on), read once for every owner in the response.
+    """
+    from take_rate import take_lookup
+
+    takes = take_lookup(owners=[h.get("owner_user_id") for h in hosts]) if hosts else None
+    return [enrich_host_for_api(h, rate_lookup, takes) for h in hosts]
 
 
 def _resolve_host_id(host_id: str) -> tuple[str | None, list[dict]]:
@@ -1736,28 +1743,31 @@ def _payout_floor_view(host_id: str) -> dict:
     from datetime import datetime, timezone
 
     from db import pg_connection
-    from price_book import current_settings, next_slot_after
-    from rate_quote import payout_floor_met, payout_lookup
+    from price_book import next_slot_after, settings_for_next_publish
+    from rate_quote import owners_payout, payout_floor_met, payout_lookup
+    from take_rate import take_lookup
 
     with pg_connection() as conn:
         row = conn.execute(
             """SELECT payout_floor_micros, payload->>'gpu_model',
-                      COALESCE(payload->>'total_vram_gb', payload->>'vram_gb')
+                      COALESCE(payload->>'total_vram_gb', payload->>'vram_gb'), owner_user_id
                  FROM hosts WHERE host_id = %s""",
             (host_id,),
         ).fetchone()
         if row is None:
             raise HTTPException(404, "Host not found")
-        floor, model, vram = row.values() if isinstance(row, dict) else row
+        floor, model, vram, owner = row.values() if isinstance(row, dict) else row
         host = {"gpu_model": model, "total_vram_gb": vram}
-        lookup = payout_lookup(conn)
+        # Today's payout at this host's own take: its owner's ladder level
+        # when the ladder is on.
+        lookup = owners_payout(payout_lookup(conn), take_lookup(conn)(owner).take_rate_bp)
         try:
             vram_gb = round(float(vram or 0)) or None
         except (TypeError, ValueError):
             vram_gb = None
         payout = lookup(str(model or ""), vram_gb) if model else None
         offered = payout_floor_met(host, None if floor is None else int(floor), lookup)
-        settings = current_settings(conn)
+        settings = settings_for_next_publish(conn)
     return {
         "ok": True,
         "host_id": host_id,

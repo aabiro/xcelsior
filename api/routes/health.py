@@ -156,11 +156,16 @@ def legacy_dashboard(path: str = ""):
 
 
 def _dashboard_html() -> str:
-    """The dashboard page with the take rate filled in from where it is set."""
-    from provider_settlement import platform_cut_bps
+    """The dashboard page with the take rate filled in from the config in force.
 
+    Empty while the ladder's levels pay different takes: no one figure is then
+    every host's, and the page shows no estimate rather than a wrong one.
+    """
+    from take_rate import terms_in_force
+
+    bp = terms_in_force().single_bp
     html = (TEMPLATES_DIR / "dashboard.html").read_text()
-    return html.replace("__XCELSIOR_PLATFORM_CUT__", str(platform_cut_bps() / 10_000))
+    return html.replace("__XCELSIOR_PLATFORM_CUT__", "" if bp is None else str(bp / 10_000))
 
 
 # ── Model: AlertConfig ──

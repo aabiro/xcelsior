@@ -12,8 +12,9 @@
 #
 # So every human-facing number here is DERIVED from the code that decides it:
 # the reputation engine's constants (core/reputation.py) for scoring, the take
-# rate (billing/provider_settlement.py) for what every host keeps, and the host
-# ladder (hosts/ladder.py) for how often a host is paid.
+# in the pricing config in force (core/release_facts.py, from its written copy
+# core/take_in_force.json) for what a host keeps, and the host ladder
+# (hosts/ladder.py) for how often a host is paid.
 # tests/test_provider_expectations.py fails if the code and the messaging
 # disagree. Change either and this file (and every surface that reads it)
 # updates with it.
@@ -22,8 +23,9 @@
 # --------------------------------------------------------------
 # Every reward a provider unlocks is self-funding:
 #   * Every host keeps the same share of every rental from the first one: one
-#     take rate for every host. Reputation tiers (Bronze to Diamond) and ladder
-#     tiers rank and pay hosts; neither sets a share or a price.
+#     take rate for every host, unless the take ladder is switched on in the
+#     pricing config, and then a higher ladder level keeps more. Reputation
+#     tiers (Bronze to Diamond) never set a share or a price.
 #   * The host ladder pays reliable hosting more often and raises its standing.
 #   * Higher search boost = more matched, billable hours — allocation, not cash.
 # There is no flat cash bonus to subsidize. "Earn more" always means "you became
@@ -154,6 +156,7 @@ _LADDER_LABELS = {
     "elite": "Elite",
     "zenith": "Zenith",
 }
+_LADDER_ARTICLES = {"operator": "an", "veteran": "a", "elite": "an", "zenith": "a"}
 _WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 
 
@@ -185,8 +188,9 @@ def payout_schedule() -> list[dict]:
 
 def ladder_table() -> list[dict]:
     """The host ladder, read from ``hosts/ladder.py``: how often each tier is
-    paid and what reaches it. What a host keeps is not a tier's; it is
-    :func:`host_keep_pct`, the same for every host."""
+    paid and what reaches it. What a host keeps is :func:`host_keep_pct`: the
+    same for every host while the take ladder is off, each row's
+    ``host_keep_pct`` while it is on."""
     from ladder import CRITERIA, PAYOUT_WEEKDAYS, TIER_KEYS
 
     rows = []
@@ -237,25 +241,67 @@ def _ladder_sentence(row: dict) -> str:
     return f"{row['label']} ({ladder_terms(row)}) is paid {row['payout_plain']}."
 
 
-def host_share() -> float:
-    """What every host keeps of every rental, in percent: 80.0.
+def host_share() -> float | None:
+    """What every host keeps of every rental, in percent: 80.
 
-    Read from the take rate (``provider_settlement.host_share_bps``): the same
-    for every host at every ladder tier, from the first rental.
+    From the take in the pricing config in force (``release_facts``). None
+    while the take ladder is on and its levels keep different shares: no one
+    figure is every host's then (:func:`host_share_by_level`).
     """
-    from provider_settlement import host_share_bps
+    import release_facts
 
-    return host_share_bps() / 100
+    try:
+        return release_facts.host_keep_pct()
+    except release_facts.NoOneTake:
+        return None
+
+
+def host_share_by_level() -> dict[str, float]:
+    """What a host keeps of every rental at each ladder level, in percent."""
+    import release_facts
+
+    return release_facts.host_keep_pct_by_level()
 
 
 def host_keep_pct() -> str:
-    """What every host keeps of every rental, in words: '80%'."""
-    return _pct(host_share())
+    """What every host keeps of every rental, in words: '80%'.
+
+    The range ('80% to 88%') while the ladder's levels keep different shares.
+    """
+    share = host_share()
+    if share is not None:
+        return _pct(share)
+    keeps = host_share_by_level()
+    return f"{_pct(min(keeps.values()))} to {_pct(max(keeps.values()))}"
 
 
 def host_keep_sentence() -> str:
-    """'Every host keeps 80% of every rental, from the first one.'"""
-    return f"Every host keeps {host_keep_pct()} of every rental, from the first one."
+    """'Every host keeps 80% of every rental, from the first one.'
+
+    While the ladder's levels keep different shares, each level's instead.
+    """
+    if host_share() is not None:
+        return f"Every host keeps {host_keep_pct()} of every rental, from the first one."
+    keeps = host_share_by_level()
+    levels = [
+        f"{_pct(keeps[key])} as {_LADDER_ARTICLES[key]} {_LADDER_LABELS[key]}" for key in keeps
+    ]
+    return (
+        "What a host keeps of every rental rises with its ladder level: "
+        + ", ".join(levels[:-1])
+        + f" and {levels[-1]}."
+    )
+
+
+def _ladder_pays() -> str:
+    """What moving up the ladder gets a host: paid more often, and with the ladder's
+    takes on and different, more of every rental."""
+    if host_share() is not None:
+        return "Moving up the ladder gets you paid more often and raises your standing on your profile."
+    return (
+        "Moving up the ladder gets you paid more often, keeps you more of every rental and "
+        "raises your standing on your profile."
+    )
 
 
 def ladder_copy() -> str:
@@ -265,8 +311,7 @@ def ladder_copy() -> str:
     rows = ladder_table()
     first = rows[0]
     return (
-        f"{host_keep_sentence()} Moving up the ladder gets you paid more often and "
-        f"raises your standing on your profile. You start as an {first['label']}, paid "
+        f"{host_keep_sentence()} {_ladder_pays()} You start as an {first['label']}, paid "
         f"{first['payout_plain']}. "
         + " ".join(_ladder_sentence(r) for r in rows[1:])
         + f" A counted job ran at least {COUNTED_JOB_MIN_SECONDS // 60} minutes, and no "
@@ -321,6 +366,7 @@ def provider_expectations_summary() -> dict:
         "weekly_goals": weekly_uptime_goals(),
         "tier_rewards": tier_reward_table(),
         "host_keep_pct": host_share(),
+        "host_keep_pct_by_level": host_share_by_level(),
         "host_ladder": ladder_table(),
         "reliability_components": reliability_breakdown(),
         "key_penalties": key_penalties(),
