@@ -2,6 +2,8 @@
 
 import { useEffect } from "react";
 import posthog from "posthog-js";
+import { useAuth } from "@/lib/auth";
+import { phIdentify, phReset } from "@/lib/posthog-client";
 import { CONSENT_CHANGED_EVENT, readConsent } from "@/lib/cookie-consent";
 
 type Gtag = (...args: unknown[]) => void;
@@ -16,7 +18,10 @@ export function applyAnalyticsConsent() {
     // posthog-js sends nothing while its consent is still "pending".
     const status = posthog.get_explicit_consent_status();
     if (granted && status !== "granted") posthog.opt_in_capturing();
-    else if (!granted && status !== "denied") posthog.opt_out_capturing();
+    else if (!granted && status !== "denied") {
+      if (status === "granted") phReset();
+      posthog.opt_out_capturing();
+    }
   } catch {
     // PostHog is not initialised without a project token.
   }
@@ -33,10 +38,18 @@ export function applyAnalyticsConsent() {
 }
 
 export function AnalyticsConsent() {
+  const { user } = useAuth();
   useEffect(() => {
     applyAnalyticsConsent();
-    window.addEventListener(CONSENT_CHANGED_EVENT, applyAnalyticsConsent);
-    return () => window.removeEventListener(CONSENT_CHANGED_EVENT, applyAnalyticsConsent);
-  }, []);
+    function onChange() {
+      applyAnalyticsConsent();
+      // The session probe may have finished before the visitor opted in.
+      if (user && readConsent()?.marketing) {
+        phIdentify(user.user_id, { role: user.role });
+      }
+    }
+    window.addEventListener(CONSENT_CHANGED_EVENT, onChange);
+    return () => window.removeEventListener(CONSENT_CHANGED_EVENT, onChange);
+  }, [user]);
   return null;
 }

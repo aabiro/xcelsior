@@ -1,5 +1,8 @@
 "use client";
 
+import { phRequestHeaders } from "@/lib/posthog-client";
+import { hasMarketingConsent } from "@/lib/cookie-consent";
+
 import { useState, useCallback, useRef, useEffect } from "react";
 
 export interface AiMessage {
@@ -190,7 +193,7 @@ export function useAiChat(): UseAiChatReturn {
         const res = await fetch("/api/ai/chat", {
           method: "POST",
           credentials: "include",
-          headers: { "Content-Type": "application/json" },
+          headers: { "Content-Type": "application/json", "X-Marketing-Consent": hasMarketingConsent() ? "granted" : "denied", ...phRequestHeaders() },
           body: JSON.stringify({
             message: message.trim(),
             conversation_id: conversationIdRef.current,
@@ -240,7 +243,7 @@ export function useAiChat(): UseAiChatReturn {
         const res = await fetch("/api/ai/confirm", {
           method: "POST",
           credentials: "include",
-          headers: { "Content-Type": "application/json" },
+          headers: { "Content-Type": "application/json", "X-Marketing-Consent": hasMarketingConsent() ? "granted" : "denied", ...phRequestHeaders() },
           body: JSON.stringify({ confirmation_id: confirmationId, approved }),
         });
 

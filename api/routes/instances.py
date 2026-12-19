@@ -15,6 +15,7 @@ from fastapi import APIRouter, HTTPException, Query, Request, WebSocket, WebSock
 from fastapi.responses import StreamingResponse, Response
 from pydantic import BaseModel, Field, field_validator, model_validator
 from pydantic.json_schema import SkipJsonSchema
+import analytics
 from routes._gpu_contract import WholeGPURequest
 from control_plane.launch.spend_cap import MAX_RUNTIME_MINUTES, MAX_SPEND_MICROS
 from control_plane.launch.service import LaunchUnlock
@@ -1157,6 +1158,7 @@ def api_submit_instance(j: JobIn, request: Request):
                 )
         except Exception:
             log.debug("meta first gpu event skipped", exc_info=True)
+        analytics.job_submitted(job)
         return {"ok": True, "instance": job}
 
 
@@ -1855,6 +1857,7 @@ def api_cancel_instance(job_id: str, request: Request):
                 f"{fenced.command_id or 'none'}:{time.time()}"
             ),
         )
+        analytics.job_exit(job, "stopping")
         return {
             "ok": True,
             "job_id": job_id,
@@ -1883,6 +1886,7 @@ def api_cancel_instance(job_id: str, request: Request):
         idempotency_key=f"job_cancelled:{job_id}:queued:{time.time()}",
     )
 
+    analytics.job_exit(job, "cancelled")
     return {"ok": True, "job_id": job_id, "status": "cancelled"}
 
 
@@ -2530,6 +2534,7 @@ def api_terminate_instance(job_id: str, request: Request):
         idempotency_key=f"instance_terminated:{job_id}:{time.time()}",
     )
     append_user_audit_event("user.instance.terminated", "job", job_id, user)
+    analytics.job_exit(job, "terminated")
     return {"ok": True, "instance": result}
 
 

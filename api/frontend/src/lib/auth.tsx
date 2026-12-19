@@ -135,6 +135,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // Inactivity exceeded, revoke session server-side and redirect
       clearSessionHint();
       setUser(null);
+      phReset("idle");
       forceLogout("idle");
     }, IDLE_LOGOUT_MIN * 60_000);
   }, []);
@@ -177,6 +178,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           province: nextUser.province,
         });
       } else {
+        phReset();
         clearSessionHint();
       }
       return Boolean(nextUser);
@@ -203,7 +205,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } catch {
       /* cookie already cleared or network error, fine */
     }
-    phReset();
+    phReset("logout");
     clearSessionHint();
     forgetPages();
     setUser(null);
@@ -249,6 +251,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
               province: nextUser.province,
             });
           } else {
+            phReset();
             clearSessionHint();
           }
         }

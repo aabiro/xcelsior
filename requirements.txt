@@ -470,7 +470,9 @@ cryptography==50.0.2 \
 distro==1.9.0 \
     --hash=sha256:2fa77c6fd8940f116ee1d6b94a2f90b13b5ea8d019b98bc8bafdcabcdd9bdbed \
     --hash=sha256:7bffd925d65168f85027d8da9af6bddab658135b840670a223589bc0c8ef02b2
-    # via anthropic
+    # via
+    #   anthropic
+    #   posthog
 docker==7.1.0 \
     --hash=sha256:ad8c70e6e3f8926cb8a92619b832b4ea5299e2831c14284663184e200546fa6c \
     --hash=sha256:c96b93b7f0a746f9e77d325bcfb87422a3d8bd4f03136ae8a85b37f1898d5fc0
@@ -1217,6 +1219,10 @@ pillow==13.0.0 \
     # via
     #   qrcode
     #   reportlab
+posthog==8.17.12 \
+    --hash=sha256:3a68c386ce7f11d572c26d4d8481ddf935e08f2b0e16262db4b1aa8923d3ee16 \
+    --hash=sha256:c59098bcc49f52c6a45a3579001e81b95eacb46ca40cd9922b14c5e0a9aa2172
+    # via xcelsior
 prometheus-client==0.22.1 \
     --hash=sha256:190f1331e783cf21eb60bca559354e0a4d4378facecf78f5428c39b675d20d28 \
     --hash=sha256:cca895342e308174341b2cbf99a56bef291fbc0ef7b9e5412a0f26d653ba7094
@@ -1581,6 +1587,7 @@ requests==2.34.2 \
     #   google-i18n-address
     #   opentelemetry-exporter-http-transport
     #   opentelemetry-exporter-otlp-proto-http
+    #   posthog
     #   pywebpush
     #   stripe
     #   twilio
@@ -1673,6 +1680,7 @@ typing-extensions==4.16.0 \
     #   opentelemetry-exporter-otlp-proto-http
     #   opentelemetry-sdk
     #   opentelemetry-semantic-conventions
+    #   posthog
     #   psycopg
     #   psycopg-pool
     #   pydantic
@@ -1697,6 +1705,7 @@ urllib3==2.8.0 \
     # via
     #   botocore
     #   docker
+    #   posthog
     #   requests
 uvicorn==0.40.0 \
     --hash=sha256:839676675e87e73694518b5574fd0f24c9d97b46bea16df7b8c05ea1a51071ea \

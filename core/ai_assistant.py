@@ -21,6 +21,8 @@ from typing import Any, AsyncGenerator, Callable, Optional, cast
 import anthropic
 import httpx
 
+import analytics
+
 from ai_assistant_config import (
     AI_ENABLE_LIVE_CALLS,
     AI_FALLBACK_PROVIDERS,
@@ -261,28 +263,31 @@ async def _stream_text_completion(
         "stream": True,
     }
 
-    async with httpx.AsyncClient(timeout=TEXT_PROVIDER_TIMEOUT) as client:
-        async with client.stream("POST", url, json=payload, headers=headers) as resp:
-            if resp.status_code != 200:
-                body = await resp.aread()
-                raise RuntimeError(
-                    f"{provider} returned {resp.status_code}: {body.decode()[:ERROR_BODY_PREVIEW_LEN]}"
-                )
-            async for line in resp.aiter_lines():
-                if not line.startswith("data: "):
-                    continue
-                data = line[6:]
-                if data.strip() == "[DONE]":
-                    return
-                try:
-                    chunk = json.loads(data)
-                except json.JSONDecodeError:
-                    continue
-                choice = (chunk.get("choices") or [{}])[0]
-                delta = choice.get("delta") or {}
-                content = delta.get("content")
-                if content:
-                    yield content
+    with analytics.generation(provider, payload["model"]) as usage:
+        async with httpx.AsyncClient(timeout=TEXT_PROVIDER_TIMEOUT) as client:
+            async with client.stream("POST", url, json=payload, headers=headers) as resp:
+                if resp.status_code != 200:
+                    body = await resp.aread()
+                    raise RuntimeError(
+                        f"{provider} returned {resp.status_code}: {body.decode()[:ERROR_BODY_PREVIEW_LEN]}"
+                    )
+                async for line in resp.aiter_lines():
+                    if not line.startswith("data: "):
+                        continue
+                    data = line[6:]
+                    if data.strip() == "[DONE]":
+                        return
+                    try:
+                        chunk = json.loads(data)
+                    except json.JSONDecodeError:
+                        continue
+                    if isinstance(chunk.get("usage"), dict):
+                        usage.update(chunk["usage"])
+                    choice = (chunk.get("choices") or [{}])[0]
+                    delta = choice.get("delta") or {}
+                    content = delta.get("content")
+                    if content:
+                        yield content
 
 
 # ── Database Helpers ──────────────────────────────────────────────────
@@ -4375,51 +4380,54 @@ async def _stream_with_openai_tool_provider(
         round_text: list[str] = []
         tool_calls_acc: dict[int, dict] = {}  # index -> {id, name, arguments}
 
-        async with httpx.AsyncClient(timeout=TOOL_PROVIDER_TIMEOUT) as client:
-            async with client.stream("POST", url, json=payload, headers=headers) as resp:
-                if resp.status_code != 200:
-                    body = await resp.aread()
-                    raise RuntimeError(
-                        f"{provider} returned {resp.status_code}: {body.decode()[:ERROR_BODY_PREVIEW_LEN]}"
-                    )
-                async for line in resp.aiter_lines():
-                    if not line.startswith("data: "):
-                        continue
-                    data = line[6:]
-                    if data.strip() == "[DONE]":
-                        break
-                    try:
-                        chunk = json.loads(data)
-                    except json.JSONDecodeError:
-                        continue
-                    choice = (chunk.get("choices") or [{}])[0]
-                    delta = choice.get("delta") or {}
+        with analytics.generation(provider, model) as usage:
+            async with httpx.AsyncClient(timeout=TOOL_PROVIDER_TIMEOUT) as client:
+                async with client.stream("POST", url, json=payload, headers=headers) as resp:
+                    if resp.status_code != 200:
+                        body = await resp.aread()
+                        raise RuntimeError(
+                            f"{provider} returned {resp.status_code}: {body.decode()[:ERROR_BODY_PREVIEW_LEN]}"
+                        )
+                    async for line in resp.aiter_lines():
+                        if not line.startswith("data: "):
+                            continue
+                        data = line[6:]
+                        if data.strip() == "[DONE]":
+                            break
+                        try:
+                            chunk = json.loads(data)
+                        except json.JSONDecodeError:
+                            continue
+                        if isinstance(chunk.get("usage"), dict):
+                            usage.update(chunk["usage"])
+                        choice = (chunk.get("choices") or [{}])[0]
+                        delta = choice.get("delta") or {}
 
-                    # Text content
-                    content = delta.get("content")
-                    if content:
-                        round_text.append(content)
-                        yield _sse({"type": "token", "content": content})
+                        # Text content
+                        content = delta.get("content")
+                        if content:
+                            round_text.append(content)
+                            yield _sse({"type": "token", "content": content})
 
-                    # Tool calls (streamed incrementally)
-                    for pos, tc in enumerate(delta.get("tool_calls") or []):
-                        idx = tc.get("index", pos)
-                        if idx not in tool_calls_acc:
-                            tool_calls_acc[idx] = {
-                                "id": tc.get("id", ""),
-                                "name": "",
-                                "arguments": "",
-                                "extra_content": None,
-                            }
-                        if tc.get("id"):
-                            tool_calls_acc[idx]["id"] = tc["id"]
-                        if tc.get("extra_content"):
-                            tool_calls_acc[idx]["extra_content"] = tc["extra_content"]
-                        fn = tc.get("function") or {}
-                        if fn.get("name"):
-                            tool_calls_acc[idx]["name"] = fn["name"]
-                        if fn.get("arguments"):
-                            tool_calls_acc[idx]["arguments"] += fn["arguments"]
+                        # Tool calls (streamed incrementally)
+                        for pos, tc in enumerate(delta.get("tool_calls") or []):
+                            idx = tc.get("index", pos)
+                            if idx not in tool_calls_acc:
+                                tool_calls_acc[idx] = {
+                                    "id": tc.get("id", ""),
+                                    "name": "",
+                                    "arguments": "",
+                                    "extra_content": None,
+                                }
+                            if tc.get("id"):
+                                tool_calls_acc[idx]["id"] = tc["id"]
+                            if tc.get("extra_content"):
+                                tool_calls_acc[idx]["extra_content"] = tc["extra_content"]
+                            fn = tc.get("function") or {}
+                            if fn.get("name"):
+                                tool_calls_acc[idx]["name"] = fn["name"]
+                            if fn.get("arguments"):
+                                tool_calls_acc[idx]["arguments"] += fn["arguments"]
 
         round_text_str = "".join(round_text)
 
@@ -4517,53 +4525,56 @@ async def _stream_with_anthropic_provider(
     user_id = user.get("user_id", user.get("email", ""))
 
     for _round in range(max_tool_rounds + 1):
-        response = await client.messages.create(
-            model=AI_MODEL,
-            max_tokens=AI_MAX_TOKENS,
-            system=system,
-            # list[dict] is loose vs the SDK's MessageParam/ToolParam TypedDicts;
-            # cast only these two so kwarg-name checking stays live on the call.
-            messages=cast("Any", messages),
-            tools=cast("Any", tools),
-            stream=True,
-        )
+        with analytics.generation("anthropic", AI_MODEL) as counts:
+            response = await client.messages.create(
+                model=AI_MODEL,
+                max_tokens=AI_MAX_TOKENS,
+                system=system,
+                # list[dict] is loose vs the SDK's MessageParam/ToolParam TypedDicts;
+                # cast only these two so kwarg-name checking stays live on the call.
+                messages=cast("Any", messages),
+                tools=cast("Any", tools),
+                stream=True,
+            )
 
-        round_text: list[str] = []
-        tool_uses: list[dict] = []
-        cur = {"name": "", "id": "", "json": ""}
+            round_text: list[str] = []
+            tool_uses: list[dict] = []
+            cur = {"name": "", "id": "", "json": ""}
 
-        async for event in response:
-            if event.type == "message_start":
-                usage = getattr(event.message, "usage", None)
-                if usage:
-                    total_in += getattr(usage, "input_tokens", 0)
+            async for event in response:
+                if event.type == "message_start":
+                    usage = getattr(event.message, "usage", None)
+                    if usage:
+                        total_in += getattr(usage, "input_tokens", 0)
+                        counts["prompt_tokens"] = getattr(usage, "input_tokens", None)
 
-            elif event.type == "content_block_start":
-                block = event.content_block
-                if block.type == "tool_use":
-                    cur = {"name": block.name, "id": block.id, "json": ""}
+                elif event.type == "content_block_start":
+                    block = event.content_block
+                    if block.type == "tool_use":
+                        cur = {"name": block.name, "id": block.id, "json": ""}
 
-            elif event.type == "content_block_delta":
-                delta = event.delta
-                if delta.type == "text_delta":
-                    round_text.append(delta.text)
-                    yield _sse({"type": "token", "content": delta.text})
-                elif delta.type == "input_json_delta":
-                    cur["json"] += delta.partial_json
+                elif event.type == "content_block_delta":
+                    delta = event.delta
+                    if delta.type == "text_delta":
+                        round_text.append(delta.text)
+                        yield _sse({"type": "token", "content": delta.text})
+                    elif delta.type == "input_json_delta":
+                        cur["json"] += delta.partial_json
 
-            elif event.type == "content_block_stop":
-                if cur["name"]:
-                    try:
-                        tool_args = json.loads(cur["json"]) if cur["json"] else {}
-                    except json.JSONDecodeError:
-                        tool_args = {}
-                    tool_uses.append({"id": cur["id"], "name": cur["name"], "input": tool_args})
-                    cur = {"name": "", "id": "", "json": ""}
+                elif event.type == "content_block_stop":
+                    if cur["name"]:
+                        try:
+                            tool_args = json.loads(cur["json"]) if cur["json"] else {}
+                        except json.JSONDecodeError:
+                            tool_args = {}
+                        tool_uses.append({"id": cur["id"], "name": cur["name"], "input": tool_args})
+                        cur = {"name": "", "id": "", "json": ""}
 
-            elif event.type == "message_delta":
-                usage = getattr(event, "usage", None)
-                if usage:
-                    total_out += getattr(usage, "output_tokens", 0)
+                elif event.type == "message_delta":
+                    usage = getattr(event, "usage", None)
+                    if usage:
+                        total_out += getattr(usage, "output_tokens", 0)
+                        counts["completion_tokens"] = getattr(usage, "output_tokens", None)
 
         round_text_str = "".join(round_text)
 
@@ -4789,16 +4800,25 @@ END OF ANALYTICS DATA
 
 async def _stream_summary_with_anthropic(prompt: str) -> AsyncGenerator[str, None]:
     client = anthropic.AsyncAnthropic(api_key=ANTHROPIC_API_KEY)
-    summary_response = await client.messages.create(
-        model=AI_MODEL,
-        max_tokens=SUMMARY_MAX_TOKENS,
-        system="You are Xcel, the Xcelsior AI assistant. Write a brief, friendly confirmation of the action result. Use Canadian English.",
-        messages=[{"role": "user", "content": prompt}],
-        stream=True,
-    )
-    async for event in summary_response:
-        if event.type == "content_block_delta" and event.delta.type == "text_delta":
-            yield event.delta.text
+    with analytics.generation("anthropic", AI_MODEL) as counts:
+        summary_response = await client.messages.create(
+            model=AI_MODEL,
+            max_tokens=SUMMARY_MAX_TOKENS,
+            system="You are Xcel, the Xcelsior AI assistant. Write a brief, friendly confirmation of the action result. Use Canadian English.",
+            messages=[{"role": "user", "content": prompt}],
+            stream=True,
+        )
+        async for event in summary_response:
+            if event.type == "message_start":
+                counts["prompt_tokens"] = getattr(
+                    getattr(event.message, "usage", None), "input_tokens", None
+                )
+            elif event.type == "message_delta":
+                counts["completion_tokens"] = getattr(
+                    getattr(event, "usage", None), "output_tokens", None
+                )
+            elif event.type == "content_block_delta" and event.delta.type == "text_delta":
+                yield event.delta.text
 
 
 async def _stream_summary_with_text_provider(

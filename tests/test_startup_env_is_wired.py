@@ -73,6 +73,28 @@ def test_startup_validation_reads_nothing_the_container_cannot_see():
         )
 
 
+def test_posthog_uses_the_browser_project_and_keeps_deletion_credentials_server_side():
+    services = yaml.safe_load(COMPOSE.read_text())["services"]
+    frontend = services["frontend"]
+    build = frontend["build"]["args"]
+    token = "NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN"
+    host = "NEXT_PUBLIC_POSTHOG_HOST"
+    personal = "XCELSIOR_POSTHOG_PERSONAL_API_KEY"
+    for secret in (
+        personal,
+        "XCELSIOR_POSTHOG_PROJECT_SECRET_API_KEY",
+        "XCELSIOR_PRIVACY_REFERENCE_SECRET",
+    ):
+        assert secret not in build and secret not in frontend["environment"]
+        for values in (build, frontend["environment"]):
+            assert all(secret not in str(value) for value in values.values())
+    for name in ANCHOR_SERVICES:
+        env = services[name]["environment"]
+        assert env[token] == build[token] == frontend["environment"][token]
+        assert host in env and host in build
+        assert personal in env and "XCELSIOR_POSTHOG_PROJECT_ID" in env
+
+
 def test_the_check_fails_on_the_configuration_that_caused_the_outage():
     """The failing arm: the anchor as it stood before 2026-08-04.
 

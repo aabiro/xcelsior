@@ -1,5 +1,8 @@
 "use client";
 
+import { phRequestHeaders } from "@/lib/posthog-client";
+import { hasMarketingConsent } from "@/lib/cookie-consent";
+
 import {
   useState, useCallback, useRef, useEffect, useMemo,
 } from "react";
@@ -456,7 +459,7 @@ export function AnalyticsAiPanel({
       const res = await fetch("/api/ai/analytics", {
         method: "POST",
         credentials: "include",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "X-Marketing-Consent": hasMarketingConsent() ? "granted" : "denied", ...phRequestHeaders() },
         body: JSON.stringify({
           message: messageText.trim(),
           conversation_id: conversationId,

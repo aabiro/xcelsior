@@ -14,14 +14,15 @@ import json
 import os
 from pathlib import Path
 import re
+import sys
 import tempfile
 import urllib.error
 import urllib.request
 
 ROOT = Path(__file__).resolve().parent.parent
 SOURCE = ROOT / "frontend" / ".env.local"
-TARGET = ROOT / ".env"
-REPORT = ROOT / "frontend" / "posthog-setup-report.md"
+# As in deploy.sh, Compose runs from the repository root, one level above api/.
+TARGET = ROOT.parent / ".env"
 KEY_LINE = re.compile(r"^([A-Z_][A-Z0-9_]*)=(.*)$")
 
 
@@ -57,7 +58,13 @@ def render_env(path: Path, updates: dict[str, str]) -> str:
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
-    parser.add_argument(
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--check",
+        action="store_true",
+        help="check that the root settings match the browser settings without writing files",
+    )
+    mode.add_argument(
         "--personal-api-key-stdin",
         action="store_true",
         help="read a phx_ personal API key from a non-echoing prompt",
@@ -91,20 +98,21 @@ def verify_private_api(values: dict[str, str]) -> None:
 def main() -> None:
     args = parse_args()
     if not SOURCE.is_file() or not TARGET.is_file():
-        raise SystemExit("frontend/.env.local and .env must both exist")
+        raise SystemExit("api/frontend/.env.local and the root .env must both exist")
 
     source = read_env(SOURCE)
     token = source.get("NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN", "").strip()
     host = source.get("NEXT_PUBLIC_POSTHOG_HOST", "").strip()
     if not token.startswith("phc_"):
         raise SystemExit("NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN is missing or invalid")
-    if not host.startswith(("https://", "http://")):
-        raise SystemExit("NEXT_PUBLIC_POSTHOG_HOST is missing or invalid")
-
     private_api_host = {
         "https://us.i.posthog.com": "https://us.posthog.com",
         "https://eu.i.posthog.com": "https://eu.posthog.com",
-    }.get(host.rstrip("/"), host.rstrip("/"))
+    }.get(host.rstrip("/"))
+    if not private_api_host:
+        raise SystemExit("NEXT_PUBLIC_POSTHOG_HOST must be a PostHog US or EU ingestion host")
+
+    target = read_env(TARGET)
 
     updates = {
         "NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN": token,
@@ -113,18 +121,40 @@ def main() -> None:
         "XCELSIOR_MCP_POSTHOG_HOST": host,
         "XCELSIOR_POSTHOG_API_HOST": private_api_host,
     }
-    if REPORT.is_file():
-        project_match = re.search(
-            r"https://(?:us|eu)\.posthog\.com/project/(\d+)",
-            REPORT.read_text(encoding="utf-8"),
-        )
-        if project_match:
-            updates["XCELSIOR_POSTHOG_PROJECT_ID"] = project_match.group(1)
+    # A historical Wizard report can point to a different deletion project.
+    project_id = target.get("XCELSIOR_POSTHOG_PROJECT_ID", "").strip()
+    if project_id or args.personal_api_key_stdin or target.get("XCELSIOR_POSTHOG_PERSONAL_API_KEY"):
+        if not re.fullmatch(r"[1-9][0-9]*", project_id):
+            raise SystemExit("Set XCELSIOR_POSTHOG_PROJECT_ID in the root .env before syncing")
+
     if args.personal_api_key_stdin:
         personal_api_key = getpass.getpass("PostHog personal API key: ").strip()
         if not personal_api_key.startswith("phx_"):
             raise SystemExit("PostHog personal API key is missing or invalid")
         updates["XCELSIOR_POSTHOG_PERSONAL_API_KEY"] = personal_api_key
+    # Avoid enabling collection in a deploy environment that would refuse to boot.
+    sys.path.insert(0, str(ROOT.parent / "core"))
+    from env_config import is_strict_env
+
+    proposed = {**target, **updates}
+    if is_strict_env(target.get("XCELSIOR_ENV", "")):
+        required = (
+            "XCELSIOR_POSTHOG_PERSONAL_API_KEY",
+            "XCELSIOR_POSTHOG_PROJECT_ID",
+            "XCELSIOR_PRIVACY_REFERENCE_SECRET",
+        )
+        missing = [key for key in required if not proposed.get(key, "").strip()]
+        if missing:
+            raise SystemExit("No changes. Privacy settings required: " + ", ".join(missing))
+    if args.check:
+        drift = [key for key, value in updates.items() if target.get(key) != value]
+        if drift:
+            raise SystemExit("PostHog settings differ in the root .env: " + ", ".join(drift))
+    if args.verify_private_api:
+        verify_private_api(proposed)
+    if args.check:
+        print("Browser and root PostHog settings match. No changes made.")
+        return
     rendered = render_env(TARGET, updates)
     target_mode = TARGET.stat().st_mode & 0o777
     with tempfile.NamedTemporaryFile(
@@ -135,8 +165,6 @@ def main() -> None:
     os.chmod(temporary_path, target_mode)
     os.replace(temporary_path, TARGET)
     print(f"Updated {len(updates)} PostHog settings in .env (values redacted).")
-    if args.verify_private_api:
-        verify_private_api(read_env(TARGET))
 
 
 if __name__ == "__main__":

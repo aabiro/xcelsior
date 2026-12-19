@@ -29,6 +29,7 @@ from log_pii_filter import install as _install_pii_scrub  # noqa: E402
 
 _install_pii_scrub()
 
+import analytics
 from db import start_pg_listen, UserStore
 from release_facts import api_version
 
@@ -453,6 +454,7 @@ async def lifespan(app):
             log.exception("API billing-effect dispatcher failed to start")
 
     _start_background_tasks()
+    analytics.start()
     try:
         yield
     finally:
@@ -463,6 +465,7 @@ async def lifespan(app):
                 stop_event.set()
             _effect_thread.join(timeout=5)
         _stop_background_tasks()
+        analytics.stop()
         _pg_listen_stop.set()
         if _pg_listen_thread is not None:
             _pg_listen_thread.join(timeout=5)
@@ -758,7 +761,7 @@ class TokenAuthMiddleware(BaseHTTPMiddleware):
                 capture_request_attribution(user, request)
             except Exception:
                 pass
-            response = await call_next(request)
+            response = await analytics.observe(request, user, call_next)
             if user.get("auth_type") == "api_key":
                 log.info(
                     "auth.api_key.deprecated path=%s email=%s method=%s",

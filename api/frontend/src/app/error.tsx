@@ -2,6 +2,7 @@
 
 import { TriangleAlert } from "lucide-react";
 import { useEffect } from "react";
+import { phCaptureException } from "@/lib/posthog-client";
 
 export default function GlobalError({
   error,
@@ -11,6 +12,7 @@ export default function GlobalError({
   reset: () => void;
 }) {
   useEffect(() => {
+    phCaptureException(error, { boundary: "app", digest: error.digest });
     console.error("Unhandled error:", error);
   }, [error]);
 

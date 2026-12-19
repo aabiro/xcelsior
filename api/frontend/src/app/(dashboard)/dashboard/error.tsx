@@ -2,6 +2,7 @@
 
 import { TriangleAlert } from "lucide-react";
 import { useEffect } from "react";
+import { phCaptureException } from "@/lib/posthog-client";
 
 export default function DashboardError({
   error,
@@ -11,6 +12,7 @@ export default function DashboardError({
   reset: () => void;
 }) {
   useEffect(() => {
+    phCaptureException(error, { boundary: "dashboard", digest: error.digest });
     console.error("Dashboard error:", error);
   }, [error]);
 

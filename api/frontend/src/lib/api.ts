@@ -1,6 +1,7 @@
 /** API client, all requests use httpOnly cookie auth (credentials: include). */
 
 import { metaRequestHeaders, newMetaEventId, trackBrowserEvent } from "./meta-events";
+import { phRequestHeaders } from "./posthog-client";
 import { CURRENCY } from "@/lib/currency";
 
 let _refreshing: Promise<boolean> | null = null;
@@ -55,6 +56,8 @@ export async function apiFetch<T = unknown>(
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
     ...metaRequestHeaders(),
+    // Correlate only first-party calls. The API authenticates every account itself.
+    ...(/^\/(?![\\/])/.test(path) ? phRequestHeaders() : {}),
     ...(extraHeaders as Record<string, string>),
   };
   const res = await fetch(path, { credentials: "include", headers, ...rest });
