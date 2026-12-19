@@ -31,7 +31,16 @@ Each value is read from the one file that decides it, so a copy cannot drift:
   ``billing/provider_payouts.py``, the defaults a deployment runs with unless
   its environment sets others;
 - the currency ("CAD"): ``CURRENCY`` in ``billing/money.py``, the one place
-  the code names it, until the pricing engine's ``pricing_config`` holds it.
+  the code names it, until the pricing engine's ``pricing_config`` holds it;
+- the figures the help page (``/faq``) quotes: the payout days of each ladder
+  tier and the drops that cost a tier (``hosts/ladder.py``), the most GPUs one
+  machine reports (``hosts/gpu_telemetry.py``), the verification bars, waits
+  and the job-failure pause (``VERIFICATION_THRESHOLDS`` in
+  ``hosts/verification.py``), and a renter's host-failure credit
+  (``billing/host_failures.py``, the defaults a deployment runs with unless its
+  environment sets others);
+- what a support ticket may be, its categories and the longest subject and
+  message (``core/support_tickets.py``), which the ticket form holds to.
 
 Code reads these functions. Text that is served (``llms.txt``) holds
 placeholders such as ``{mcpToolCount}`` and is rendered when it is read. Files
@@ -69,6 +78,10 @@ VERIFICATION = ROOT / "hosts" / "verification.py"
 PAYOUTS = ROOT / "billing" / "provider_payouts.py"
 WORKER_AGENT = ROOT / "workers" / "worker_agent.py"
 MONEY = ROOT / "billing" / "money.py"
+LADDER = ROOT / "hosts" / "ladder.py"
+GPU_TELEMETRY = ROOT / "hosts" / "gpu_telemetry.py"
+HOST_FAILURES = ROOT / "billing" / "host_failures.py"
+SUPPORT_TICKETS = ROOT / "core" / "support_tickets.py"
 
 #: How many outside host accounts make the founding cohort: the first this many
 #: admitted, by admission time, with Xcelsior's own accounts left out (plan
@@ -132,6 +145,13 @@ def _assigned(path: Path, name: str) -> ast.expr:
     for node in ast.parse(path.read_text(encoding="utf-8")).body:
         if isinstance(node, ast.Assign) and any(
             isinstance(t, ast.Name) and t.id == name for t in node.targets
+        ):
+            return node.value
+        if (
+            isinstance(node, ast.AnnAssign)
+            and isinstance(node.target, ast.Name)
+            and node.target.id == name
+            and node.value is not None
         ):
             return node.value
     raise RuntimeError(f"{path} no longer assigns {name}")
@@ -256,6 +276,157 @@ def minimum_withdrawal() -> str:
 
 
 @lru_cache(maxsize=None)
+def minimum_withdrawal_amount() -> int | float:
+    """The smallest withdrawal as a number, for a page that formats money itself: 20."""
+    from decimal import Decimal
+
+    amount = Decimal(str(ast.literal_eval(_assigned(PAYOUTS, "DEFAULT_MINIMUM_CAD"))))
+    return int(amount) if amount == int(amount) else float(amount)
+
+
+def _figure(value: object) -> object:
+    """A number as copy shows it: 100.0 is 100; tuples become lists."""
+    if isinstance(value, float) and value == int(value):
+        return int(value)
+    if isinstance(value, (tuple, list)):
+        return [_figure(v) for v in value]
+    return value
+
+
+def _weekdays(node: ast.expr) -> list[int]:
+    """A weekday tuple as ``hosts/ladder.py`` writes it: a literal, or ``tuple(range(n))``."""
+    if (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "tuple"
+        and len(node.args) == 1
+        and isinstance(node.args[0], ast.Call)
+        and isinstance(node.args[0].func, ast.Name)
+        and node.args[0].func.id == "range"
+    ):
+        return list(range(*(int(ast.literal_eval(a)) for a in node.args[0].args)))
+    return [int(day) for day in ast.literal_eval(node)]
+
+
+@lru_cache(maxsize=None)
+def payout_weekdays_by_tier() -> dict[str, list[int]]:
+    """The weekdays (Monday = 0) automatic withdrawals run at each ladder tier."""
+    node = _assigned(LADDER, "PAYOUT_WEEKDAYS")
+    if not isinstance(node, ast.Dict):
+        raise RuntimeError(f"{LADDER} no longer writes PAYOUT_WEEKDAYS as a dict")
+    return {
+        str(ast.literal_eval(key)): _weekdays(value)
+        for key, value in zip(node.keys, node.values)
+        if key is not None
+    }
+
+
+@lru_cache(maxsize=None)
+def ladder_demotion() -> dict[str, dict[str, int]]:
+    """The dropped jobs, within how many days, that take a tier back down."""
+    value = ast.literal_eval(_assigned(LADDER, "DEMOTION"))
+    return {str(tier): {"drops": int(d), "days": int(days)} for tier, (d, days) in value.items()}
+
+
+@lru_cache(maxsize=None)
+def max_gpus_per_machine() -> int:
+    """The most GPUs one machine's worker reports (``MAX_GPUS_PER_REPORT``)."""
+    return int(ast.literal_eval(_assigned(GPU_TELEMETRY, "MAX_GPUS_PER_REPORT")))
+
+
+def support_ticket_limits() -> dict[str, object]:
+    """What a support ticket may be: its categories and the longest subject and message."""
+    return {
+        "categories": list(ast.literal_eval(_assigned(SUPPORT_TICKETS, "CATEGORIES"))),
+        "subjectMax": int(ast.literal_eval(_assigned(SUPPORT_TICKETS, "MAX_SUBJECT"))),
+        "bodyMax": int(ast.literal_eval(_assigned(SUPPORT_TICKETS, "MAX_BODY"))),
+    }
+
+
+#: The ``VERIFICATION_THRESHOLDS`` the help page quotes, by their key there.
+HELP_THRESHOLDS = (
+    "min_network_throughput_mbps",
+    "max_network_loss_pct",
+    "max_network_jitter_ms",
+    "max_gpu_temp_celsius",
+    "job_failure_threshold",
+    "job_failure_window_sec",
+    "reverify_interval_sec",
+    "retry_backoff_sec",
+    "network_retry_backoff_sec",
+    "network_retry_attempts",
+    "network_retry_wait_sec",
+    "owner_checks_per_hour",
+)
+
+
+@lru_cache(maxsize=None)
+def verification_figures() -> dict[str, object]:
+    """The verification bars and waits a host reads about, in the units copy uses.
+
+    Read from the source rather than imported, like the check count. Seconds
+    become the minutes or hours the copy says.
+    """
+    node = _assigned(VERIFICATION, "VERIFICATION_THRESHOLDS")
+    if not isinstance(node, ast.Dict):
+        raise RuntimeError(f"{VERIFICATION} no longer writes VERIFICATION_THRESHOLDS as a dict")
+    raw: dict[str, object] = {}
+    for key, value in zip(node.keys, node.values):
+        name = ast.literal_eval(key) if key is not None else None
+        if name in HELP_THRESHOLDS:
+            raw[str(name)] = ast.literal_eval(value)
+    missing = [name for name in HELP_THRESHOLDS if name not in raw]
+    if missing:
+        raise RuntimeError(f"{VERIFICATION} no longer sets {', '.join(missing)}")
+
+    def minutes(seconds: object) -> object:
+        if isinstance(seconds, (tuple, list)):
+            return [minutes(s) for s in seconds]
+        return _figure(float(str(seconds)) / 60)
+
+    return {
+        "minNetworkThroughputMbps": _figure(raw["min_network_throughput_mbps"]),
+        "maxNetworkLossPct": _figure(raw["max_network_loss_pct"]),
+        "maxNetworkJitterMs": _figure(raw["max_network_jitter_ms"]),
+        "maxGpuTempCelsius": _figure(raw["max_gpu_temp_celsius"]),
+        "jobFailureThreshold": _figure(raw["job_failure_threshold"]),
+        "jobFailureWindowMinutes": minutes(raw["job_failure_window_sec"]),
+        "reverifyIntervalHours": _figure(float(str(raw["reverify_interval_sec"])) / 3600),
+        "retryBackoffMinutes": minutes(raw["retry_backoff_sec"]),
+        "networkRetryBackoffMinutes": minutes(raw["network_retry_backoff_sec"]),
+        "networkRetryAttempts": _figure(raw["network_retry_attempts"]),
+        "networkRetryWaitSec": _figure(raw["network_retry_wait_sec"]),
+        "ownerChecksPerHour": _figure(raw["owner_checks_per_hour"]),
+    }
+
+
+def _setting_default(path: Path, function: str) -> int:
+    """The default a module's ``function`` passes to its ``_setting(name, default)``."""
+    for node in ast.parse(path.read_text(encoding="utf-8")).body:
+        if isinstance(node, ast.FunctionDef) and node.name == function:
+            for call in ast.walk(node):
+                if (
+                    isinstance(call, ast.Call)
+                    and isinstance(call.func, ast.Name)
+                    and call.func.id == "_setting"
+                    and len(call.args) == 2
+                ):
+                    return int(ast.literal_eval(call.args[1]))
+    raise RuntimeError(f"{path} no longer gives {function} a _setting default")
+
+
+@lru_cache(maxsize=None)
+def host_failure_credit() -> dict[str, object]:
+    """A renter's credit when the machine running a rental fails, and its limits."""
+    return {
+        "hours": _figure(ast.literal_eval(_assigned(HOST_FAILURES, "CREDIT_HOURS"))),
+        "perWindow": _setting_default(HOST_FAILURES, "credits_per_window"),
+        "windowDays": _setting_default(HOST_FAILURES, "credit_window_days"),
+        "offerMinutes": _setting_default(HOST_FAILURES, "offer_seconds") // 60,
+    }
+
+
+@lru_cache(maxsize=None)
 def api_version() -> str:
     with API_PROJECT.open("rb") as fh:
         return tomllib.load(fh)["project"]["version"]
@@ -353,6 +524,14 @@ def frontend_facts() -> dict:
         "takeRatePctByLevel": take_rate_pct_by_level(),
         "hostKeepPctByLevel": host_keep_pct_by_level(),
         "currency": currency(),
+        "firstWithdrawalHoldDays": first_withdrawal_hold_days(),
+        "minimumWithdrawalAmount": minimum_withdrawal_amount(),
+        "payoutWeekdaysByTier": payout_weekdays_by_tier(),
+        "ladderDemotion": ladder_demotion(),
+        "maxGpusPerMachine": max_gpus_per_machine(),
+        "verification": verification_figures(),
+        "hostFailureCredit": host_failure_credit(),
+        "supportTicket": support_ticket_limits(),
     }
 
 

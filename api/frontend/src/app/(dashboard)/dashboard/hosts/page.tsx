@@ -34,6 +34,8 @@ import { HostMachineSetupCard } from "@/components/hosts/host-setup-scan";
 import { HostRate } from "@/components/hosts/host-rate";
 import { CodeBlock } from "@/components/ui/code-block";
 import releaseFacts from "@/lib/release-facts.json";
+import { useHostSummary } from "@/components/host-panel/use-host-summary";
+import { hostingEnabled } from "@/lib/hosting";
 
 type SortKey = "hostname" | "gpu_model" | "status" | "vram_gb" | "cost_per_hour";
 type SortDir = "asc" | "desc";
@@ -78,7 +80,9 @@ export default function HostsPage() {
   }, []);
   const [deleteTarget, setDeleteTarget] = useState<Host | null>(null);
   const api = useApi();
-  const { t } = useLocale();
+  const { t, displayLocale } = useLocale();
+  const { user } = useAuth();
+  const { summary: hostSummary } = useHostSummary({ enabled: hostingEnabled(user), locale: displayLocale });
 
   const load = useCallback((opts?: { refresh?: boolean }) => {
     if (opts?.refresh) setLoading(true);
@@ -125,7 +129,16 @@ export default function HostsPage() {
     setPage(1);
   }
 
-  const activeHosts = hosts.filter((h) => h.status === "active").length;
+  // "Active" is the platform's readiness rule, not a heartbeat: online,
+  // admitted, verified and taking rentals. A host's own count comes from the
+  // host panel's summary; an admin's list here is the fleet, where a host that
+  // is active, admitted and verified is the same rule read from the list.
+  const fleetView = Boolean(user?.is_admin || user?.role === "admin");
+  const activeHosts = fleetView
+    ? hosts.filter((h) => h.status === "active" && h.admitted === true && h.verified === true).length
+    : hostSummary
+      ? hostSummary.machines_ready
+      : "—";
   const offlineHosts = hosts.filter((h) => h.status === "offline").length;
   const totalVram = hosts.reduce((sum, h) => sum + (h.vram_gb || 0), 0);
   // Retired hosts never list, so only live ones need a location.

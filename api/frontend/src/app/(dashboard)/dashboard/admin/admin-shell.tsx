@@ -6,13 +6,14 @@ import { useEffect } from "react";
 import Link from "next/link";
 import {
   LayoutDashboard, Users, DollarSign, Server, Activity,
-  ShieldCheck, Bell, Shield, MessageSquare, Scale, Handshake, FlaskConical,
+  ShieldCheck, Bell, Shield, MessageSquare, Scale, Handshake, FlaskConical, LifeBuoy,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 const adminNav = [
   { href: "/dashboard/admin", label: "Overview", icon: LayoutDashboard, exact: true },
   { href: "/dashboard/admin/control-plane", label: "Control Plane", icon: ShieldCheck },
+  { href: "/dashboard/admin/tickets", label: "Tickets", icon: LifeBuoy },
   { href: "/dashboard/admin/unit-economics", label: "Unit Economics", icon: Scale },
   { href: "/dashboard/admin/users", label: "Users", icon: Users },
   { href: "/dashboard/admin/partners", label: "Partners", icon: Handshake },
