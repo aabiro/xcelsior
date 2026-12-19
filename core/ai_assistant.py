@@ -262,6 +262,8 @@ async def _stream_text_completion(
         "temperature": AI_TEMPERATURE,
         "stream": True,
     }
+    if cfg.get("stream_usage"):
+        payload["stream_options"] = {"include_usage": True}
 
     with analytics.generation(provider, payload["model"]) as usage:
         async with httpx.AsyncClient(timeout=TEXT_PROVIDER_TIMEOUT) as client:
@@ -4373,6 +4375,8 @@ async def _stream_with_openai_tool_provider(
             "temperature": AI_TEMPERATURE,
             "stream": True,
         }
+        if cfg.get("stream_usage"):
+            payload["stream_options"] = {"include_usage": True}
         # Only include tools on rounds where tool calls are possible
         if tools:
             payload["tools"] = tools

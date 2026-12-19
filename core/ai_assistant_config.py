@@ -95,6 +95,9 @@ TEXT_PROVIDERS = {
         "default_model": "gpt-4o-mini",
         "api_key": os.environ.get("AI_ASSISTANT_OPENAI_API_KEY", ""),
         "model": os.environ.get("AI_ASSISTANT_OPENAI_MODEL", ""),
+        # Streams report token usage only when asked (stream_options). xAI
+        # sends it on every chunk unasked.
+        "stream_usage": True,
     },
     "gemini": {
         "base_url": os.environ.get(
@@ -105,6 +108,7 @@ TEXT_PROVIDERS = {
         "api_key": os.environ.get("AI_ASSISTANT_GEMINI_API_KEY")
         or os.environ.get("GEMINI_API_KEY", ""),
         "model": os.environ.get("AI_ASSISTANT_GEMINI_MODEL", ""),
+        "stream_usage": True,
     },
 }
 SUPPORTED_AI_PROVIDERS = {"anthropic", *TEXT_PROVIDERS.keys()}

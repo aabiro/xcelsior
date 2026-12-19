@@ -93,6 +93,11 @@ INVENTORY: dict[str, tuple[str, str]] = {
         "relaxing",
         "agent unauth bypass; production hard-refuses via env_config",
     ),
+    "api/analytics/__init__.py::no client in tests": (
+        "relaxing",
+        "no PostHog client in the test suite (an exact match on test, asked of "
+        "env_config); the missing-setting warning is skipped only in production",
+    ),
     # ── irrelevant: a label, not a decision ──
     "core/structured_logging.py::add_standard_metadata": ("irrelevant", "log environment label"),
     "core/cache_keys.py::environment": ("irrelevant", "cache namespace segment"),

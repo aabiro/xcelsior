@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hmac
 import logging
 import os
@@ -226,6 +227,11 @@ def generation(provider: str, model: str):
     started = time.perf_counter()
     try:
         yield usage
+    except (GeneratorExit, asyncio.CancelledError):
+        # The visitor closed the stream or the request was cancelled: the
+        # provider did not fail, so this is not counted as an error.
+        fields["cancelled"] = True
+        raise
     except BaseException as exc:
         fields["$ai_is_error"] = True
         fields["$ai_error"] = type(exc).__name__

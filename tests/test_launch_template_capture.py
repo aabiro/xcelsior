@@ -126,6 +126,10 @@ def test_the_form_sends_the_template_and_analytics_record_it():
         / "api/frontend/src/components/instances/launch-instance-modal.tsx"
     ).read_text()
     assert "launch_template_id:" in modal
-    event = modal[modal.index('posthog.capture("gpu_instance_launched"') :]
+    event = modal[modal.index('phCapture("gpu_instance_launched"') :]
     event = event[: event.index("});")]
-    assert "template_id:" in event and "workload_kind:" in event
+    assert "template_id:" in event and "...launchProperties()" in event
+    # The workload kind is shared with the review, abandon and failure events.
+    shared = modal[modal.index("function launchProperties()") :]
+    shared = shared[: shared.index("};")]
+    assert "workload_kind:" in shared
