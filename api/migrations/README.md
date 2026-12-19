@@ -98,7 +98,19 @@ since spent on other content. The companion anticipated this and instructs
 the implementer to inspect the real head and renumber (§14, §22.10). This
 table is that renumbering, recorded once so no future work guesses.
 
-**Repository head: `221_the_take_rate_and_its_ladder_are_config.py`.**
+**Repository head: `223_a_question_gets_an_answer_from_a_person.py`.**
+
+223 adds `support_tickets` and `support_ticket_messages`: a question a person
+opens from the help page (`/faq`) or from the host panel's "Report a problem"
+(with the machine's state attached), and the thread in which Xcelsior answers
+it. Identity domain, like `notifications`. The runtime floor is 223.
+
+222 adds `host_events`, the host panel's live log (what the worker checked
+and found, what the platform decided, what the installer is doing, each
+naming its `hosts/host_issues.py` code when it is a problem), and
+`host_setup_sessions`, an install started from the panel whose copied
+command carries a one-use token (only its SHA-256 is stored) that lets that
+installer post its own steps until it expires.
 
 221 makes the take a setting in the pricing config (owner decision 8):
 `pricing_configs.take_rate_bp` (the flat take, 0 < bp < 10000),

@@ -46,6 +46,7 @@ from verification import (  # noqa: E402
     check_security_posture,
     check_thermal_stability,
     reported_identity,
+    retry_after,
     verification_check_count,
     verification_freshness,
 )
@@ -127,15 +128,6 @@ def host_id():
     _cleanup(h)
 
 
-def _past_cooldown(engine: VerificationEngine, host_id: str) -> None:
-    """Move a de-verified record's cooldown into the past, as time would."""
-    v = engine.store.get_verification(host_id)
-    assert v is not None
-    if v.deverified_at:
-        v.deverified_at -= VERIFICATION_THRESHOLDS["deverify_cooldown_sec"] + 1
-        engine.store.save_verification(v)
-
-
 # ── 0.1 Real GPU identity ─────────────────────────────────────────────
 
 
@@ -170,7 +162,6 @@ def test_a_swapped_card_of_the_same_model_deverifies_and_stays_held(host_id):
     assert v.identity_baseline["gpu_uuids"] == [UUID_A], "the baseline moved to the new card"
 
     # Every other check passes; the swapped card must still not re-verify itself.
-    _past_cooldown(engine, host_id)
     again = engine.run_verification(host_id, swapped)
     assert again.state == HostVerificationState.DEVERIFIED
     assert again.hold_reason == HOLD_IDENTITY_MISMATCH
@@ -458,21 +449,24 @@ def test_overdue_is_next_check_plus_the_grace():
     assert verification_freshness(None, now=now) == "unverified"
 
 
-def test_a_deverified_host_is_asked_again_after_its_cooldown(host_id):
+def test_a_deverified_host_is_asked_again_after_a_wait_that_grows_with_its_failures(host_id):
     engine = _engine()
     # 0.9 GB/s: a GPU on a PCIe 3.0 x1 riser.
     v = engine.run_verification(host_id, _report(pcie_bandwidth_gbps=0.9))
     assert v.state == HostVerificationState.DEVERIFIED
-    assert v.next_check_at == pytest.approx(
-        v.last_check_at + VERIFICATION_THRESHOLDS["deverify_cooldown_sec"]
-    )
+    first = retry_after(1, network_only=False)
+    assert v.next_check_at == pytest.approx(v.last_check_at + first)
     store = engine.store
     assert host_id not in store.list_hosts_needing_reverification(now=time.time())
-    later = time.time() + VERIFICATION_THRESHOLDS["deverify_cooldown_sec"] + 1
-    assert host_id in store.list_hosts_needing_reverification(now=later)
+    assert host_id in store.list_hosts_needing_reverification(now=time.time() + first + 1)
 
-    # And it can recover by passing.
-    _past_cooldown(engine, host_id)
+    # A second failure in a row waits longer.
+    again = engine.run_verification(host_id, _report(pcie_bandwidth_gbps=0.9))
+    second = retry_after(2, network_only=False)
+    assert second > first
+    assert again.next_check_at == pytest.approx(again.last_check_at + second)
+
+    # And it recovers by passing, at once: no cooldown drops the fixed host's report.
     assert engine.run_verification(host_id, _report()).state == HostVerificationState.VERIFIED
 
 
@@ -524,18 +518,15 @@ def test_failures_at_the_threshold_deverify_and_hold(host_id):
     v = engine.store.get_verification(host_id)
     assert v.state == HostVerificationState.DEVERIFIED
     assert v.hold_reason == HOLD_JOB_FAILURES
-    assert v.hold_until == pytest.approx(
-        time.time() + VERIFICATION_THRESHOLDS["job_failure_hold_sec"], abs=30
-    )
+    # Paused until the owner confirms the fix, not for a fixed time.
+    assert v.hold_until is None and v.next_check_at is None
+    assert host_id not in engine.store.list_hosts_needing_reverification(now=time.time() + 10**7)
 
     # A passing benchmark inside the hold does not undo it ...
-    _past_cooldown(engine, host_id)
     assert engine.run_verification(host_id, _report()).state == HostVerificationState.DEVERIFIED
-    # ... and once the hold lapses, it can.
-    v = engine.store.get_verification(host_id)
-    v.hold_until = time.time() - 1
-    engine.store.save_verification(v)
-    _past_cooldown(engine, host_id)
+    # ... the owner confirming the fix lifts the hold, and the next check decides.
+    assert engine.confirm_fixed(host_id) is True
+    assert engine.confirm_fixed(host_id) is False, "there is no hold left to lift"
     assert engine.run_verification(host_id, _report()).state == HostVerificationState.VERIFIED
 
 

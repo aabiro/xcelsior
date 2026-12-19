@@ -16,6 +16,7 @@ from routes.events import router as events_router
 from routes.gpu import router as gpu_router
 from routes.health import router as health_router
 from routes.host_admission import router as host_admission_router
+from routes.host_panel import router as host_panel_router
 from routes.hosts import router as hosts_router
 from routes.inference import router as inference_router
 from routes.serverless import router as serverless_router
@@ -60,6 +61,7 @@ ALL_ROUTERS = [
     gpu_router,
     health_router,
     host_admission_router,
+    host_panel_router,
     hosts_router,
     inference_router,
     serverless_router,

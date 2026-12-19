@@ -74,6 +74,8 @@ ALIASES: tuple[tuple[str, str, str], ...] = (
     ("/agent/ssh-status/{job_id}", "POST", "/agent/v2/ssh-status/{job_id}"),
     ("/agent/verify", "POST", "/agent/v2/verify"),
     ("/agent/versions", "POST", "/agent/v2/versions"),
+    # What the agent did, line by line, for its host panel.
+    ("/agent/events", "POST", "/agent/v2/events"),
     # Deregistration, on clean worker shutdown.
     ("/host/{host_id}", "DELETE", "/agent/v2/hosts/{host_id}"),
     # Reading and updating the instance the worker is executing.

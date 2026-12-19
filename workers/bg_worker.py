@@ -547,6 +547,40 @@ def main():
 
     register_task("ops_alert_ledger", _ops_alert_ledger, 60)
 
+    # 6f. The admins' bell (control_plane/admin_notices.py): each untriaged
+    # alert and each open error or critical reconciliation finding becomes one
+    # in-app notice per admin, so it is seen without watching the pager.
+    def _admin_alert_notices():
+        from control_plane.admin_notices import run as notify_admins
+
+        written = notify_admins()
+        if written:
+            log.info("admin notices: %d written", written)
+
+    register_task("admin_alert_notices", _admin_alert_notices, 60)
+
+    # 6g. What a machine does not report itself (hosts/host_watch.py): it went
+    # offline or came back, an update landed or did not. Lines in its log and
+    # notices to its owner.
+    def _host_watch():
+        from host_watch import run as watch_hosts
+
+        counts = watch_hosts()
+        if any(counts.values()):
+            log.info("host watch: %s", counts)
+
+    register_task("host_watch", _host_watch, 60)
+
+    # 6h. Machine logs and finished install sessions are kept 30 days.
+    def _host_event_retention():
+        from host_watch import prune
+
+        removed = prune()
+        if any(removed.values()):
+            log.info("host event retention: %s", removed)
+
+    register_task("host_event_retention", _host_event_retention, 86_400)
+
     # 7. Event snapshotting (every 15 minutes)
     def _event_snapshots():
         from events import get_snapshot_manager, get_event_store

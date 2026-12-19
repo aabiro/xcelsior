@@ -113,7 +113,17 @@ TEXT_PROVIDERS = {
 }
 SUPPORTED_AI_PROVIDERS = {"anthropic", *TEXT_PROVIDERS.keys()}
 TOOL_CAPABLE_PROVIDERS = {"anthropic", "openai", "gemini"}
-WRITE_TOOLS = {"launch_job", "stop_job", "create_api_key", "revoke_api_key", "add_ssh_key"}
+WRITE_TOOLS = {
+    "launch_job",
+    "stop_job",
+    "create_api_key",
+    "revoke_api_key",
+    "add_ssh_key",
+    "check_host_again",
+    "update_host_agent",
+    "set_host_accepting_jobs",
+    "open_support_ticket",
+}
 
 
 def sign_confirmation_id(cid: str) -> str:

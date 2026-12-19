@@ -181,7 +181,12 @@ from psycopg import Connection
 # `take_ladder_on`, `take_ladder_json`) and the switch and level a run's take
 # was decided with (`job_attempts.take_ladder_on`, `take_level`), which every
 # placement, floor check, host listing and price book read writes or reads.
-REQUIRED_MIN_REVISION = "221"
+# 222 adds `host_events` and `host_setup_sessions`: the agent's verify report,
+# the host panel, the installer's step reports and the retention task write
+# or read them. A database at 221 raises UndefinedTable on the first report.
+# 223 adds `support_tickets` and `support_ticket_messages`, which the help page,
+# the host panel's "Report a problem" and the admin queue read and write.
+REQUIRED_MIN_REVISION = "223"
 REQUIRED_MAX_REVISION: str | None = None
 
 

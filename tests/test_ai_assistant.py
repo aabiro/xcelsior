@@ -133,6 +133,15 @@ class TestConfig:
         assert "stop_job" in WRITE_TOOLS
         assert "create_api_key" in WRITE_TOOLS
         assert "revoke_api_key" in WRITE_TOOLS
+        # A host's machine: the fixes act, so each waits for the person's yes.
+        for name in (
+            "check_host_again",
+            "update_host_agent",
+            "set_host_accepting_jobs",
+            "open_support_ticket",
+        ):
+            assert name in WRITE_TOOLS, name
+        assert "get_host_health" not in WRITE_TOOLS
         # Read-only tools should NOT be in write tools
         assert "get_account_info" not in WRITE_TOOLS
         assert "list_jobs" not in WRITE_TOOLS
@@ -183,7 +192,7 @@ class TestAiRateLimit:
 class TestToolDefinitions:
     def test_tools_count(self):
         tools = _build_tools()
-        assert len(tools) == 33
+        assert len(tools) == 38
 
     def test_all_tools_have_required_fields(self):
         for tool in _build_tools():

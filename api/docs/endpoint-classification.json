@@ -2778,5 +2778,89 @@
   "POST /api/admin/price-book/configs": {
     "class": "internal",
     "notes": "platform admin console: previews a new pricing config (rates, rate lock, storage rate, the take and its ladder) and saves it only with confirm, a reason and the version previewed; routes/_deps.py _require_admin. A config sets every rate and the take, so no agent tool offers it"
+  },
+  "GET /api/host-panel": {
+    "class": "internal",
+    "notes": "first-party host panel: the owner's own machines, why each cannot take rentals and how to fix it, its log, and the panel's buttons (check again, update the worker); read and acted on only by the machine's owner or an admin, through the dashboard and Xcel AI's in-app host tools; the provider class has no MCP tools"
+  },
+  "GET /api/host-panel/summary": {
+    "class": "internal",
+    "notes": "first-party host panel: the owner's own machines, why each cannot take rentals and how to fix it, its log, and the panel's buttons (check again, update the worker); read and acted on only by the machine's owner or an admin, through the dashboard and Xcel AI's in-app host tools; the provider class has no MCP tools"
+  },
+  "GET /api/host-panel/hosts/{host_id}": {
+    "class": "internal",
+    "notes": "first-party host panel: the owner's own machines, why each cannot take rentals and how to fix it, its log, and the panel's buttons (check again, update the worker); read and acted on only by the machine's owner or an admin, through the dashboard and Xcel AI's in-app host tools; the provider class has no MCP tools"
+  },
+  "GET /api/host-panel/hosts/{host_id}/events": {
+    "class": "internal",
+    "notes": "first-party host panel: the owner's own machines, why each cannot take rentals and how to fix it, its log, and the panel's buttons (check again, update the worker); read and acted on only by the machine's owner or an admin, through the dashboard and Xcel AI's in-app host tools; the provider class has no MCP tools"
+  },
+  "POST /api/host-panel/hosts/{host_id}/check": {
+    "class": "internal",
+    "notes": "first-party host panel: the owner's own machines, why each cannot take rentals and how to fix it, its log, and the panel's buttons (check again, update the worker); read and acted on only by the machine's owner or an admin, through the dashboard and Xcel AI's in-app host tools; the provider class has no MCP tools"
+  },
+  "POST /api/host-panel/hosts/{host_id}/update-agent": {
+    "class": "internal",
+    "notes": "first-party host panel: the owner's own machines, why each cannot take rentals and how to fix it, its log, and the panel's buttons (check again, update the worker); read and acted on only by the machine's owner or an admin, through the dashboard and Xcel AI's in-app host tools; the provider class has no MCP tools"
+  },
+  "POST /api/host-panel/setup-sessions": {
+    "class": "internal",
+    "notes": "first-party host panel: an install the owner starts from the panel and follows live; the token it mints is the installer's, never an agent credential"
+  },
+  "GET /api/host-panel/setup-sessions/{session_id}": {
+    "class": "internal",
+    "notes": "first-party host panel: an install the owner starts from the panel and follows live; the token it mints is the installer's, never an agent credential"
+  },
+  "POST /agent/events": {
+    "class": "internal",
+    "notes": "worker-agent callback posting its own step lines to its machine's host panel; authenticated as the fleet, never an agent"
+  },
+  "POST /api/hosts/setup/events": {
+    "class": "internal",
+    "notes": "installer callback posting its steps to the install session that minted its setup token; no account credential, never an agent"
+  },
+  "GET /api/help/host-issues": {
+    "class": "internal",
+    "notes": "public help page (/faq): the catalog of host issues, each with its plain words and fix; the page reads it, no tool needs it"
+  },
+  "POST /api/support/tickets": {
+    "class": "internal",
+    "notes": "first-party help desk: a person writes to Xcelsior staff and reads the answer in one thread; no agent journey opens or answers tickets"
+  },
+  "GET /api/support/tickets": {
+    "class": "internal",
+    "notes": "first-party help desk: a person writes to Xcelsior staff and reads the answer in one thread; no agent journey opens or answers tickets"
+  },
+  "GET /api/support/tickets/{ticket_id}": {
+    "class": "internal",
+    "notes": "first-party help desk: a person writes to Xcelsior staff and reads the answer in one thread; no agent journey opens or answers tickets"
+  },
+  "POST /api/support/tickets/{ticket_id}/messages": {
+    "class": "internal",
+    "notes": "first-party help desk: a person writes to Xcelsior staff and reads the answer in one thread; no agent journey opens or answers tickets"
+  },
+  "POST /api/support/tickets/{ticket_id}/close": {
+    "class": "internal",
+    "notes": "first-party help desk: a person writes to Xcelsior staff and reads the answer in one thread; no agent journey opens or answers tickets"
+  },
+  "GET /api/admin/support/tickets": {
+    "class": "internal",
+    "notes": "platform admin console: the support ticket queue; operator surface, not the tool surface"
+  },
+  "GET /api/admin/support/tickets/{ticket_id}": {
+    "class": "internal",
+    "notes": "platform admin console: the support ticket queue; operator surface, not the tool surface"
+  },
+  "POST /api/admin/support/tickets/{ticket_id}/messages": {
+    "class": "internal",
+    "notes": "platform admin console: the support ticket queue; operator surface, not the tool surface"
+  },
+  "POST /api/admin/support/tickets/{ticket_id}/close": {
+    "class": "internal",
+    "notes": "platform admin console: the support ticket queue; operator surface, not the tool surface"
+  },
+  "POST /agent/v2/events": {
+    "class": "redundant",
+    "notes": "Alias of POST /agent/events — the same function object mounted under the fenced /agent/v2 prefix, which will supersede the v1 path once the worker has migrated. Counted once, on the v1 row (classed 'internal'): the tool surface asks whether a *capability* is exposed, and inheriting the label here would double-count it — for the three v1 rows classed 'gap' that would invent three missing tools that do not exist."
   }
 }

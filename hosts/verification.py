@@ -35,9 +35,17 @@
 #     clears it)
 #   - hardware fingerprint drift: driver, CUDA, model or VRAM changed since the
 #     last check (re-verifies on the next passing check)
-#   - repeated host-fault job failures inside the window (holds for
-#     `job_failure_hold_sec`)
+#   - repeated host-fault job failures inside the window (holds until the
+#     host's owner confirms the fix; the check that follows decides)
 #   - admin rejection (holds until an admin clears it)
+#
+# Asking again. A host that failed is asked again on a schedule that grows with
+# its failures in a row (`retry_backoff_sec`), sooner when only its network
+# test failed (`network_retry_backoff_sec`, and a network-only re-test reuses
+# the day's GPU benchmark). Its owner can ask at any time from the host panel.
+# Within one check, an agent from 2.6.5 measures a failing network test again
+# before the server decides (`network_retry_attempts`), so one busy minute on
+# a home connection no longer costs a host its verification.
 #
 # Freshness: a verified stamp is current until `next_check_at` plus
 # `reverify_grace_sec`. Past that it reads `overdue` everywhere it is shown, and
@@ -124,10 +132,20 @@ VERIFICATION_THRESHOLDS = {
     "min_network_throughput_mbps": 100.0,  # Min network throughput
     "job_failure_window_sec": 3600,  # Window for counting host-fault failures
     "job_failure_threshold": 3,  # Host-fault failures in window → deverify
-    "job_failure_hold_sec": 86400,  # How long a failure deverify holds
     "reverify_interval_sec": 86400,  # Re-verify every 24 hours
     "reverify_grace_sec": 21600,  # Overdue 6 h after next_check_at
-    "deverify_cooldown_sec": 1800,  # 30 min cooldown before re-verify
+    # A host that failed is asked again after these waits, by failures in a
+    # row (the last one repeats). It was a flat 30 minutes, read by an hourly
+    # sweep, so a host waited up to 90 minutes whatever had gone wrong.
+    "retry_backoff_sec": (300, 900, 1800, 3600),
+    # Only the network test failed: a network-only re-test, sooner.
+    "network_retry_backoff_sec": (120, 300, 900, 1800),
+    # Within one check, a failing network test is measured this many times in
+    # all, this far apart, before the server decides (agent 2.6.5 and later).
+    "network_retry_attempts": 3,
+    "network_retry_wait_sec": 45,
+    # How often an owner may ask for a check from the host panel.
+    "owner_checks_per_hour": 6,
 }
 
 #: Component versions the security check requires the agent to report.
@@ -149,6 +167,9 @@ class VerificationResult:
     details: str = ""
     timestamp: float = field(default_factory=time.time)
     status: str = ""
+    #: The figures behind ``actual``, as numbers, for a check that has them
+    #: (the network test's speed and loss), so a panel need not parse text.
+    measured: dict = field(default_factory=dict)
 
     def __post_init__(self):
         if not self.status:
@@ -198,8 +219,12 @@ class HostVerification:
     identity_baseline: dict = field(default_factory=dict)
     #: Non-empty while a de-verified host must stay de-verified.
     hold_reason: str = ""
-    #: When the hold lapses; None with a hold_reason means until an admin clears it.
+    #: When the hold lapses; None with a hold_reason means until it is cleared
+    #: (by an admin, or for a job-failure hold by the owner confirming the fix).
     hold_until: Optional[float] = None
+    #: Not stored. Set when the server asks the agent to measure the network
+    #: again before it decides: ``{"check", "after_sec", "attempt", "of"}``.
+    retry: dict = field(default_factory=dict)
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -751,13 +776,56 @@ def check_network_quality(report: dict) -> VerificationResult:
     loss_ok = loss <= VERIFICATION_THRESHOLDS["max_network_loss_pct"]
     jitter_ok = jitter <= VERIFICATION_THRESHOLDS["max_network_jitter_ms"]
     throughput_ok = throughput >= VERIFICATION_THRESHOLDS["min_network_throughput_mbps"]
+    latency = _num(report, "latency_avg_ms")
+    attempt = _network_attempt(report)
 
     return VerificationResult(
         check_name="network_quality",
         passed=loss_ok and jitter_ok and throughput_ok,
         expected=expected,
         actual=f"loss={loss}%, jitter={jitter}ms, throughput={throughput} Mbps",
+        details=f"measurement {attempt} of this check" if attempt > 1 else "",
+        measured={
+            "packet_loss_pct": loss,
+            "jitter_ms": jitter,
+            "throughput_mbps": throughput,
+            "latency_avg_ms": latency,
+            "max_packet_loss_pct": VERIFICATION_THRESHOLDS["max_network_loss_pct"],
+            "max_jitter_ms": VERIFICATION_THRESHOLDS["max_network_jitter_ms"],
+            "min_throughput_mbps": VERIFICATION_THRESHOLDS["min_network_throughput_mbps"],
+            "attempt": attempt,
+        },
     )
+
+
+def _network_attempt(report: dict) -> int:
+    """Which measurement of the network this report carries (1 for an older agent)."""
+    retry = report.get("network_retry")
+    attempt = retry.get("attempt") if isinstance(retry, dict) else None
+    return attempt if type(attempt) is int and 1 <= attempt <= 10 else 1
+
+
+def network_retry_supported(report: dict) -> bool:
+    """Whether the agent can measure the network again when the server asks (2.6.5+)."""
+    retry = report.get("network_retry")
+    return isinstance(retry, dict) and retry.get("supported") is True
+
+
+def failing_checks(checks: list) -> list[str]:
+    """The names of the checks in a record that did not pass, in check order."""
+    return [str(c.get("check_name")) for c in checks or () if check_status(c) != CHECK_PASS]
+
+
+def retest_scope(checks: list) -> str:
+    """``network`` when only the network test failed, so the re-test can skip the GPU."""
+    return "network" if failing_checks(checks) == ["network_quality"] else "full"
+
+
+def retry_after(failures_in_a_row: int, *, network_only: bool) -> int:
+    """Seconds until a failed host is asked again, after ``failures_in_a_row`` (1 or more)."""
+    key = "network_retry_backoff_sec" if network_only else "retry_backoff_sec"
+    waits = VERIFICATION_THRESHOLDS[key]
+    return int(waits[min(max(failures_in_a_row, 1), len(waits)) - 1])
 
 
 def _less_reserved(report: dict, vram_gb: Optional[float]) -> Optional[float]:
@@ -1249,8 +1317,8 @@ class VerificationStore:
         * **verified / verifying** — due when `next_check_at` has passed, and a
           missing schedule is due, not exempt: a host with no stamp would
           otherwise be refused by the placement gate forever and never asked.
-        * **deverified** — due once its cooldown has passed (`next_check_at` is
-          set to the end of the cooldown when it is de-verified), so a host
+        * **deverified** — due once its retry wait has passed (`next_check_at`
+          is set from `retry_backoff_sec` when it is de-verified), so a host
           that failed a check can recover by passing one. Before this a
           de-verified host was never asked again.
         * **unverified** — asked only while its host row is active: a
@@ -1276,6 +1344,21 @@ class VerificationStore:
                 {"now": current},
             ).fetchall()
             return [r["host_id"] for r in rows]
+
+    def failures_in_a_row(self, host_id: str, limit: int = 12) -> int:
+        """How many of the host's latest recorded checks failed, back to its last pass."""
+        with self._conn() as conn:
+            rows = conn.execute(
+                "SELECT state FROM verification_history WHERE host_id = %s"
+                " ORDER BY timestamp DESC LIMIT %s",
+                (host_id, limit),
+            ).fetchall()
+        count = 0
+        for row in rows:
+            if (row["state"] if isinstance(row, dict) else row[0]) == "verified":
+                break
+            count += 1
+        return count
 
     def get_verification_summary(self) -> dict:
         """Dashboard summary of verification states."""
@@ -1308,7 +1391,8 @@ class VerificationEngine:
     - Seven checks, all passing, promote to verified
     - A failed or unknown check, identity or fingerprint drift, repeated
       host-fault failures or an admin rejection deverify
-    - Deverified hosts re-qualify after the cooldown, unless held
+    - Deverified hosts are asked again on a growing schedule and re-qualify
+      by passing, unless held
     """
 
     def __init__(self, store: Optional[VerificationStore] = None):
@@ -1353,18 +1437,10 @@ class VerificationEngine:
         """
         existing = self.store.get_verification(host_id)
         now = time.time()
-
-        # Check cooldown for deverified hosts
-        if existing and existing.state == HostVerificationState.DEVERIFIED:
-            if existing.deverified_at:
-                cooldown_end = (
-                    existing.deverified_at + VERIFICATION_THRESHOLDS["deverify_cooldown_sec"]
-                )
-                if now < cooldown_end:
-                    log.info(
-                        "VERIFY COOLDOWN host=%s (%.0fs remaining)", host_id, cooldown_end - now
-                    )
-                    return existing
+        # Every report is judged. A flat 30-minute cooldown used to drop the
+        # report of a de-verified host that the owner had just fixed; how often
+        # a host is asked is decided by who asks (the sweep's backoff, the
+        # owner's hourly allowance), not by ignoring the answer.
 
         report = self._with_listing(host_id, report)
         identity = reported_identity(report)
@@ -1393,6 +1469,33 @@ class VerificationEngine:
                         status=CHECK_FAIL,
                         details=f"{mismatch}; {r.get('details', '')}".rstrip("; "),
                     )
+
+        # Only the network test failed, and the agent can measure it again:
+        # ask it to, a little later, before deciding anything. Nothing is
+        # saved, so a host keeps the state it had while it re-measures.
+        attempts = int(VERIFICATION_THRESHOLDS["network_retry_attempts"])
+        attempt = _network_attempt(report)
+        if (
+            not mismatch
+            and network_retry_supported(report)
+            and attempt < attempts
+            and failing_checks(results) == ["network_quality"]
+            and next(r for r in results if r["check_name"] == "network_quality")["status"]
+            == CHECK_FAIL
+        ):
+            held = existing or HostVerification(host_id=host_id)
+            pending = HostVerification(**{**asdict(held), "checks": results})
+            pending.retry = {
+                "check": "network_quality",
+                "after_sec": int(VERIFICATION_THRESHOLDS["network_retry_wait_sec"]),
+                # The measurement that fell short; the agent sends the next one.
+                "attempt": attempt,
+                "of": attempts,
+            }
+            log.info(
+                "VERIFY NETWORK RETRY host=%s after attempt %d of %d", host_id, attempt, attempts
+            )
+            return pending
 
         passed_count = sum(1 for r in results if check_status(r) == CHECK_PASS)
         total_count = len(results)
@@ -1474,13 +1577,16 @@ class VerificationEngine:
             if fingerprint_drift:
                 parts.append("GPU fingerprint drift")
             v.deverify_reason = "; ".join(parts)
-            # A held host is not swept; anyone else is asked again after the
-            # cooldown, so a host that failed a check can recover by passing one.
-            v.next_check_at = (
-                hold_until
-                if hold_reason
-                else now + VERIFICATION_THRESHOLDS["deverify_cooldown_sec"]
-            )
+            # A held host is not swept. Anyone else is asked again after a wait
+            # that grows with its failures in a row, sooner when only the
+            # network failed, so a host that fixed the cause recovers by itself.
+            if hold_reason:
+                v.next_check_at = hold_until
+            else:
+                in_a_row = self.store.failures_in_a_row(host_id) + 1
+                v.next_check_at = now + retry_after(
+                    in_a_row, network_only=retest_scope(results) == "network"
+                )
             log.warning(
                 "HOST DEVERIFIED host=%s reason=%s score=%.0f", host_id, v.deverify_reason, score
             )
@@ -1500,10 +1606,22 @@ class VerificationEngine:
 
         Returns True if the host was deverified by this call.
         """
+        import host_events
+
         current = now if now is not None else time.time()
         self.store.record_job_failure(host_id, job_id, reason)
         recent = self.store.get_recent_failures(host_id, now=current)
         threshold = VERIFICATION_THRESHOLDS["job_failure_threshold"]
+        host_events.record(
+            host_id,
+            "rental.failed",
+            f"A rental ({job_id}) ended because of a problem on this machine: "
+            f"{reason or 'no reason reported'}. {recent} of {threshold} in the last hour.",
+            level="warn",
+            issue_code="rental_failed_host",
+            data={"fault": "host", "job_id": job_id, "recent": recent, "threshold": threshold},
+            at=current,
+        )
 
         if recent >= threshold:
             existing = self.store.get_verification(host_id)
@@ -1511,21 +1629,63 @@ class VerificationEngine:
                 HostVerificationState.VERIFIED,
                 HostVerificationState.VERIFIED.value,
             ):
-                hold = float(VERIFICATION_THRESHOLDS["job_failure_hold_sec"])
+                # Paused until the owner confirms the fix (the definitive
+                # billing rules: "pause the machine until the host confirms
+                # it's fixed"). It was a fixed 24 hours that lapsed by itself,
+                # whether or not anything had been fixed, and told no one.
                 existing.state = HostVerificationState.DEVERIFIED
                 existing.deverified_at = current
                 existing.deverify_reason = (
                     f"Exceeded failure threshold: {recent} host-fault job failures in "
-                    f"{VERIFICATION_THRESHOLDS['job_failure_window_sec']}s window"
+                    f"{VERIFICATION_THRESHOLDS['job_failure_window_sec']}s window; "
+                    "paused until the owner confirms the fix"
                 )
                 existing.failure_count = recent
                 existing.hold_reason = HOLD_JOB_FAILURES
-                existing.hold_until = current + hold
-                existing.next_check_at = current + hold
+                existing.hold_until = None
+                existing.next_check_at = None
                 self.store.save_verification(existing)
                 log.warning("HOST AUTO-DEVERIFIED host=%s failures=%d", host_id, recent)
+                import host_notices
+
+                host_events.record(
+                    host_id,
+                    "hold.started",
+                    f"{recent} rentals failed on this machine within an hour, so it takes no "
+                    "new rentals until you press I fixed it.",
+                    level="error",
+                    issue_code="job_failure_hold",
+                    data={"reason": HOLD_JOB_FAILURES, "count": recent},
+                    at=current,
+                )
+                host_notices.notify_issue(
+                    host_id,
+                    "job_failure_hold",
+                    key=f"job_failure_hold:{int(current)}",
+                    facts={"count": recent},
+                    now=current,
+                )
                 return True
         return False
+
+    def confirm_fixed(self, host_id: str, now: Optional[float] = None) -> bool:
+        """The owner says the cause of a job-failure pause is fixed: lift the hold.
+
+        Lifting it does not verify the host. It ends the hold, so the check the
+        owner asks for next decides: a pass verifies the host, a failure leaves
+        it de-verified on the ordinary retry schedule. Only a job-failure hold
+        is the owner's to lift; an identity or admin hold is not. Returns True
+        when a hold was lifted.
+        """
+        current = now if now is not None else time.time()
+        v = self.store.get_verification(host_id)
+        if v is None or v.hold_reason != HOLD_JOB_FAILURES or not v.hold_active(current):
+            return False
+        v.hold_until = current
+        v.next_check_at = current
+        self.store.save_verification(v)
+        log.info("HOST HOLD LIFTED BY OWNER host=%s", host_id)
+        return True
 
     def get_verified_hosts(self) -> list[str]:
         """Get all currently verified host_ids."""

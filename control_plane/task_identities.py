@@ -8,6 +8,12 @@ DDL moves to the separately credentialed, one-shot maintenance command.
 TASK_SERVICES = {
     "maintenance_heartbeat": "reconciler",
     "ops_alert_ledger": "reconciler",  # copies Alertmanager into ops_alerts
+    # Reads ops_alerts and reconciliation_findings; writes admins' notifications.
+    "admin_alert_notices": "api",
+    # Reads hosts and agent_rollouts; writes host_events and owners' notifications.
+    "host_watch": "api",
+    # Deletes old host_events and expired host_setup_sessions (control only).
+    "host_event_retention": "reconciler",
     "billing_cycle": "billing",
     "billing_control_cycle": "api",  # fenced lifecycle and volume housekeeping
     "host_failure_remedies": "api",  # failure credits (ledger) and relaunches (launches)

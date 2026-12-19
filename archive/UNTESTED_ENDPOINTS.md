@@ -2,7 +2,7 @@
 
 _Regenerated 2026-12-19 by `scripts/regenerate_untested_endpoints.py`: a route/CLI command counts as covered when **either** its path (prefix before `{…}`) **or** its handler function name appears anywhere under `tests/`._ CLI commands require a `test_cmd_*` smoke test in `tests/test_cli*.py`._
 
-**10 of 660 routes (1%)** and **0 of 45 CLI commands** (0%) have no test signal.
+**10 of 680 routes (1%)** and **0 of 45 CLI commands** (0%) have no test signal.
 
 Workflow per item: write a `TestClient` (or CLI) test → if it works, tick the box; if it 500s/throws, fix-or-delete then tick. Caveat: a few may be exercised transitively; confirm with the test.
 
@@ -372,6 +372,28 @@ Workflow per item: write a `TestClient` (or CLI) test → if it works, tick the 
 - [x] `GET /api/hosts/{host_id}/admission` — `api_admission_status`  ✓ test_hosts_endpoints_coverage.py
 - [x] `POST /api/hosts/{host_id}/compatibility-sessions` — `api_create_compatibility_session`  ✓ test_hosts_endpoints_coverage.py
 - [x] `POST /api/hosts/{host_id}/provider-evidence` — `api_record_provider_evidence`  ✓ test_hosts_endpoints_coverage.py
+
+### `routes/host_panel.py` (0 untested)
+- [x] `POST /agent/events` — `api_agent_events`
+- [x] `GET /api/admin/support/tickets` — `api_admin_tickets`
+- [x] `GET /api/admin/support/tickets/{ticket_id}` — `api_admin_ticket`
+- [x] `POST /api/admin/support/tickets/{ticket_id}/close` — `api_admin_close_ticket`
+- [x] `POST /api/admin/support/tickets/{ticket_id}/messages` — `api_admin_reply_ticket`
+- [x] `GET /api/help/host-issues` — `api_help_host_issues`
+- [x] `GET /api/host-panel` — `api_host_panel`
+- [x] `GET /api/host-panel/hosts/{host_id}` — `api_host_panel_host`
+- [x] `POST /api/host-panel/hosts/{host_id}/check` — `api_host_panel_check`
+- [x] `GET /api/host-panel/hosts/{host_id}/events` — `api_host_panel_events`
+- [x] `POST /api/host-panel/hosts/{host_id}/update-agent` — `api_host_panel_update_agent`
+- [x] `POST /api/host-panel/setup-sessions` — `api_host_panel_setup_session`
+- [x] `GET /api/host-panel/setup-sessions/{session_id}` — `api_host_panel_setup_session_events`
+- [x] `GET /api/host-panel/summary` — `api_host_panel_summary`
+- [x] `POST /api/hosts/setup/events` — `api_setup_events`
+- [x] `POST /api/support/tickets` — `api_open_ticket`
+- [x] `GET /api/support/tickets` — `api_my_tickets`
+- [x] `GET /api/support/tickets/{ticket_id}` — `api_my_ticket`
+- [x] `POST /api/support/tickets/{ticket_id}/close` — `api_close_ticket`
+- [x] `POST /api/support/tickets/{ticket_id}/messages` — `api_reply_ticket`
 
 ### `routes/hosts.py` (0 untested)
 - [x] `POST /api/hosts/register` — `api_register_host_web`  ✓ test_hosts_endpoints_coverage.py

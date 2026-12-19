@@ -520,14 +520,22 @@ def test_host_scoped_admin_rollout_not_job_dual_writer():
     """upgrade_agent / rollback_agent stay host-level (no job_id authority)."""
     root = Path(__file__).resolve().parents[1]
     admin_src = (root / "api" / "routes" / "admin.py").read_text()
+    # Every sender of an update (the admin rollout, the host panel, Xcel AI)
+    # goes through hosts/agent_upgrade.py, which enqueues the command.
+    upgrade_src = (root / "hosts" / "agent_upgrade.py").read_text()
     bg_src = (root / "workers" / "bg_worker.py").read_text()
 
     # Admin rollout enqueues upgrade_agent by host_id only.
-    assert ' "upgrade_agent"' in admin_src or '"upgrade_agent"' in admin_src
-    assert "upgrade_agent" in admin_src
+    assert "from agent_upgrade import" in admin_src
+    assert 'COMMAND = "upgrade_agent"' in upgrade_src
+    assert "enqueue_agent_command(host_id, COMMAND" in upgrade_src
     # Must not bind job attempt authority on the rollout path.
-    assert "enqueue_current_attempt_command" not in admin_src
-    assert "active_attempt_id" not in admin_src.split("upgrade_agent")[0][-500:]
+    assert "enqueue_current_attempt_command" not in upgrade_src
+    assert "active_attempt_id" not in upgrade_src
+    rollout = admin_src[admin_src.index("def api_admin_agent_rollout") :]
+    rollout = rollout[: rollout.index("\n@router.")]
+    assert "enqueue_current_attempt_command" not in rollout
+    assert "active_attempt_id" not in rollout
 
     # Watchdog rollback is host-scoped args only.
     assert "rollback_agent" in bg_src
@@ -558,7 +566,9 @@ def test_enqueue_site_inventory_classifies_job_vs_host():
     assert "resolve_job_command_target" in sources["bg_worker"]
 
     # Host-scoped: upgrade/rollback and serverless prepull stay unfenced host.
-    assert "upgrade_agent" in sources["admin"]
+    sources["agent_upgrade"] = (root / "hosts" / "agent_upgrade.py").read_text()
+    assert "upgrade_agent" in sources["agent_upgrade"]
+    assert "resolve_job_command_target" not in sources["agent_upgrade"]
     assert "prepull_image" in sources["serverless"]
     assert "resolve_job_command_target" not in sources["admin"]
     assert "resolve_job_command_target" not in sources["serverless"]

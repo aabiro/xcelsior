@@ -27,7 +27,7 @@ changes — what changes is that something now causes it to happen more than onc
 ## What it asks, and what it leaves alone
 
 Due hosts are verified hosts past `next_check_at`, de-verified hosts past their
-cooldown (so a host that failed a check can recover by passing one), and live
+retry wait (so a host that failed a check can recover by passing one), and live
 hosts that never produced a report. Hosts under a hold — a swapped GPU, an admin
 rejection, a job-failure hold — are never asked: a benchmark that happens to
 pass must not undo them. `VerificationStore.list_hosts_needing_reverification`
@@ -106,8 +106,10 @@ REVERIFY_COMMAND = "reverify"
 #: How often the sweep runs, and how long a queued request stays live. Equal on
 #: purpose: at most one live request per host, so a host that is offline for a
 #: week accumulates one expired row per sweep rather than a backlog it drains
-#: all at once when it returns.
-SWEEP_INTERVAL_SEC = int(os.environ.get("XCELSIOR_REVERIFY_SWEEP_INTERVAL_SEC", "3600"))
+#: all at once when it returns. Five minutes, so a de-verified host's retry
+#: wait (two minutes after a network-only failure, five after any other) is
+#: kept to the minute; at an hour, a 30-minute wait was up to 90.
+SWEEP_INTERVAL_SEC = int(os.environ.get("XCELSIOR_REVERIFY_SWEEP_INTERVAL_SEC", "300"))
 
 #: A ceiling on one pass. The first sweep after this ships sees every overdue
 #: host at once, and asking a hundred hosts to run a 60-second GPU benchmark in
@@ -183,17 +185,41 @@ def run_sweep(*, now: float | None = None, limit: int | None = None) -> dict:
         candidates = candidates[:cap]
 
     from routes.agent import enqueue_agent_command
+    from verification import retest_scope
+
+    import host_events
 
     for host_id in candidates:
         try:
+            record = engine.store.get_verification(host_id)
+            # A host that failed only its network test is re-tested on the
+            # network alone (agent 2.6.5 reuses the day's GPU benchmark); an
+            # older agent ignores the scope and runs the full check.
+            scope = (
+                retest_scope(record.checks)
+                if record is not None and record.state == "deverified"
+                else "full"
+            )
             enqueue_agent_command(
                 host_id,
                 REVERIFY_COMMAND,
-                {"reason": "scheduled_reverification", "requested_at": now or time.time()},
+                {
+                    "reason": "scheduled_reverification",
+                    "requested_at": now or time.time(),
+                    "scope": scope,
+                },
                 created_by="verification_sweep",
                 ttl_sec=SWEEP_INTERVAL_SEC,
             )
             summary["asked"] += 1
+            host_events.record(
+                host_id,
+                "check.requested",
+                "Asked the machine to check again"
+                + (" (the network test only)" if scope == "network" else "")
+                + ".",
+                data={"by": "schedule", "scope": scope},
+            )
         except Exception as exc:
             # One unreachable or queue-full host must not stop the rest. The
             # count is returned rather than only logged, because "the sweep ran"
