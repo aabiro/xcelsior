@@ -9,7 +9,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { openUrl as openBrowser } from "./open-url.js";
 import { configDirectory, updateEnvFile, writePrivateFile } from "./config-files.js";
 import {
-    WIZARD_STEPS, getNextStep, STATIC_STEP_HELP, type WizardStep, IMAGE_TEMPLATES, WORKLOAD_IMAGE_MAP, DEVICE_BROWSER_DELAY_MS, HOST_KEEP_PCT,
+    WIZARD_STEPS, getNextStep, STATIC_STEP_HELP, type WizardStep, IMAGE_TEMPLATES, WORKLOAD_IMAGE_MAP, DEVICE_BROWSER_DELAY_MS,
 } from "./wizard-flow.js";
 import {
     streamChat, confirmAction, type ApiClientConfig,
@@ -1359,10 +1359,10 @@ export function useWizardFlow(): UseWizardFlowReturn {
                 let costPerHour: number;
                 try {
                     // The published rate renters pay for this GPU. A host does
-                    // not choose a price; it keeps HOST_KEEP_PCT of this rate.
+                    // not choose a price; it keeps its share of this rate (the pricing step says it).
                     const platform = await checked(getPlatformRate(API_BASE_URL, gpu.gpu_model, gpu.total_vram_gb));
                     costPerHour = platform.rate_per_hour;
-                    streamItem("Rate", true, `renters pay $${costPerHour.toFixed(2)}/hr for ${platform.gpu_model}${platform.standard_variant ? "" : ` ${platform.vram_gb} GB`}; you keep ${HOST_KEEP_PCT}%`);
+                    streamItem("Rate", true, `renters pay $${costPerHour.toFixed(2)}/hr for ${platform.gpu_model}${platform.standard_variant ? "" : ` ${platform.vram_gb} GB`}`);
                 } catch (err) {
                     assertCurrent();
                     return [{ name: "Host Registration", ok: false,

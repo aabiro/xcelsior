@@ -1230,7 +1230,7 @@ const en_dashboard: Record<string, string> = {
   "dash.earnings.gst_empty": "No revenue counted toward the GST/HST threshold yet.",
   "dash.earnings.col_rental": "Rental",
   "dash.earnings.payouts": "Earnings by job",
-  "dash.earnings.payouts_desc": "You earn for each second a GPU is in use and keep {hostKeepPct}% of each charge at every tier. Climbing the host ladder gets you paid more often",
+  "dash.earnings.payouts_desc": "You earn for each second a GPU is in use. Climbing the host ladder gets you paid more often",
   "dash.earnings.no_payouts": "No earnings yet",
   "dash.earnings.payout_methods": "Payout methods",
   "dash.earnings.payout_methods_desc": "Connect Stripe and PayPal to receive provider earnings.",

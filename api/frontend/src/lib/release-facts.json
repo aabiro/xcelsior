@@ -5,8 +5,8 @@
   "verificationCheckCount": 7,
   "wizardPackage": "@xcelsior-gpu/wizard@0.1.13",
   "foundingCohortSize": 25,
-  "takeRatePct": 20,
-  "hostKeepPct": 80,
+  "hostKeepShare": "80%",
+  "hostKeepShareFr": "80 %",
   "takeRatePctByLevel": {
     "operator": 20,
     "veteran": 20,

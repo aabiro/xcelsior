@@ -780,12 +780,11 @@ def test_every_written_copy_quotes_the_take_in_the_checked_in_copy():
     assert f"waits {release_facts.first_withdrawal_hold_days()} days" in billing
     assert f"start at {release_facts.minimum_withdrawal()}." in billing
 
-    one = copy.terms.single_bp
-    if one is None:
-        pytest.skip("the copy's ladder levels differ; single-figure copy refuses to generate")
-    assert release_facts.take_rate_pct() == one / 100
-    assert release_facts.host_keep_pct() == (10_000 - one) / 100
-    assert facts["takeRatePct"] == one / 100
+    earn = (ROOT / "api/fern/pages/earn.mdx").read_text(encoding="utf-8")
+    assert earn == generator.earn_page(earn)
+    assert release_facts.host_keep_terms() in earn
+    assert facts["hostKeepShare"] == release_facts.host_keep_share()
+    assert facts["hostKeepShareFr"] == release_facts.host_keep_share("fr")
     wizard = (ROOT / "api/wizard/src/take-rate.generated.ts").read_text(encoding="utf-8")
     assert wizard == generator.wizard_take()
 
@@ -823,10 +822,10 @@ def test_a_new_take_in_force_makes_the_copy_stale_until_it_is_written_again(monk
         assert json.loads(written.to_json())["take_rate_bp"] == 1500
         monkeypatch.setattr(release_facts, "take_in_force", lambda: written)
         assert release_facts.render("{takeRatePct}/{hostKeepPct}") == "15/85"
-        assert _generator().wizard_take().count("= 85;") == 1
+        assert 'HOST_KEEP_SHARE = "85%";' in _generator().wizard_take()
 
 
-def test_copy_names_each_levels_take_while_the_levels_differ_and_refuses_one_figure(
+def test_copy_names_each_levels_take_while_the_levels_differ_and_still_generates(
     monkeypatch,
 ):
     on = InForceCopy(TakeTerms(FLAT, True, LADDER), 99)
@@ -847,9 +846,14 @@ def test_copy_names_each_levels_take_while_the_levels_differ_and_refuses_one_fig
     generator = _generator()
     billing = (ROOT / "api/fern/pages/billing.mdx").read_text(encoding="utf-8")
     assert sentence in generator.billing_page(billing)
+    earn = (ROOT / "api/fern/pages/earn.mdx").read_text(encoding="utf-8")
+    assert sentence in generator.earn_page(earn)
+    # Short copy names the range, so every written copy still generates.
+    assert release_facts.host_keep_share() == "80% to 88%"
+    assert release_facts.host_keep_share("fr") == "80 % à 88 %"
+    assert 'HOST_KEEP_SHARE = "80% to 88%";' in generator.wizard_take()
+    written = release_facts.frontend_facts()
+    assert (written["hostKeepShare"], written["hostKeepShareFr"]) == ("80% to 88%", "80 % à 88 %")
+    # One figure is not every host's, so a hand-filled {takeRatePct} still refuses.
     with pytest.raises(release_facts.NoOneTake):
         release_facts.take_rate_pct()
-    with pytest.raises(release_facts.NoOneTake):
-        generator.wizard_take()  # copy that states one figure refuses rather than lies
-    with pytest.raises(release_facts.NoOneTake):
-        release_facts.frontend_facts()

@@ -242,7 +242,8 @@ def api_marketplace_create_offer(body: GPUOfferCreate, request: Request):
     """Offer a host's GPUs on the marketplace.
 
     An offer names no price: a launch on it is billed its GPU model's
-    published rate, the same on any host, and the host keeps 80% of it.
+    published rate, the same on any host, and the host keeps its share of it
+    (the take in the pricing config in force).
     """
     user = _get_current_user(request)
     if not user:

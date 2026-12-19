@@ -9,12 +9,17 @@ consumers cannot call it, so they get a written copy:
 - ``api/mcp/server.json`` and ``api/mcp/server.github.json``: the MCP
   registry reads these as published. The GitHub namespace uses the same
   hosted metadata as the DNS namespace;
-- the wizard: it ships to hosts without the repository, so the take it quotes
-  is written into ``api/wizard/src/take-rate.generated.ts``;
-- the public billing page (``api/fern/pages/billing.mdx``): its provider
-  terms (what a host keeps, the first-withdrawal hold, the smallest
-  withdrawal) are written between two marker comments from
-  :data:`BILLING_TERMS`.
+- the wizard: it ships to hosts without the repository, so the share it
+  quotes is written into ``api/wizard/src/take-rate.generated.ts``;
+- the public docs that state the share: the billing page's provider terms
+  (what a host keeps, the first-withdrawal hold, the smallest withdrawal,
+  :data:`BILLING_TERMS`) and the earn page's deal (:data:`EARN_TERMS`), each
+  written between two marker comments.
+
+Every written figure is true in both states of the take ladder switch (one
+share while every host pays the same take, each level's or the range while
+they differ), so generating never refuses. Other copy names no figure and
+points to the billing page.
 
 Run it after changing a source (a package version, install.sh's wizard pin,
 ``npm run surface:update``, or ``core/take_in_force.json`` after a new pricing
@@ -42,6 +47,7 @@ REGISTRY_ENTRY = ROOT / "api" / "mcp" / "server.json"
 GITHUB_REGISTRY_ENTRY = ROOT / "api" / "mcp" / "server.github.json"
 WIZARD_TAKE = ROOT / "api" / "wizard" / "src" / "take-rate.generated.ts"
 BILLING_PAGE = ROOT / "api" / "fern" / "pages" / "billing.mdx"
+EARN_PAGE = ROOT / "api" / "fern" / "pages" / "earn.mdx"
 
 #: The billing page's written provider terms, between these two lines.
 BILLING_BEGIN = (
@@ -59,6 +65,14 @@ BILLING_TERMS = (
     "withdrawal waits {firstWithdrawalHoldDays} days from the first time they ask, and "
     "withdrawals start at {minimumWithdrawal}."
 )
+
+#: The earn page's deal: what a host keeps, as the config in force sets it.
+EARN_BEGIN = (
+    "{/* Written by api/scripts/generate_release_facts.py from the pricing config in force. "
+    "Edit EARN_TERMS there, not here. */}"
+)
+EARN_END = "{/* End of the written share. */}"
+EARN_TERMS = "{hostKeepTerms}"
 
 
 def _json(data: dict) -> str:
@@ -83,7 +97,7 @@ def registry_entry(current: str) -> str:
 
 
 def wizard_take() -> str:
-    """The wizard's copy of the take: one figure, and each ladder level's."""
+    """The wizard's copy of the share: as short copy writes it, and each ladder level's."""
     keep = facts.host_keep_pct_by_level()
     by_level = ", ".join(f"{level}: {pct}" for level, pct in keep.items())
     return (
@@ -91,22 +105,29 @@ def wizard_take() -> str:
         "// (core/take_in_force.json). Do not edit: write it again, and\n"
         "// tests/test_release_facts.py fails until you do.\n"
         "\n"
-        "/** What every host keeps of every rental, in percent. */\n"
-        f"export const HOST_KEEP_PCT = {facts.host_keep_pct()};\n"
-        "/** What Xcelsior keeps of every rental, in percent. */\n"
-        f"export const TAKE_RATE_PCT = {facts.take_rate_pct()};\n"
+        "/** What a host keeps of every rental: one figure while every host pays the same\n"
+        " * take, the lowest to the highest ladder level's while they differ. */\n"
+        f"export const HOST_KEEP_SHARE = {json.dumps(facts.host_keep_share())};\n"
         "/** What a host keeps at each ladder level, in percent. */\n"
         f"export const HOST_KEEP_PCT_BY_LEVEL = {{ {by_level} }} as const;\n"
     )
 
 
+def _written(page: Path, current: str, begin: str, end_marker: str, terms: str) -> str:
+    start, end = current.find(begin), current.find(end_marker)
+    if start < 0 or end < start:
+        raise SystemExit(f"{page}: the written terms' markers are missing")
+    return current[:start] + f"{begin}\n\n{facts.render(terms)}\n\n" + current[end:]
+
+
 def billing_page(current: str) -> str:
     """The billing page with its provider terms written from :data:`BILLING_TERMS`."""
-    start, end = current.find(BILLING_BEGIN), current.find(BILLING_END)
-    if start < 0 or end < start:
-        raise SystemExit(f"{BILLING_PAGE}: the written provider terms' markers are missing")
-    body = f"{BILLING_BEGIN}\n\n{facts.render(BILLING_TERMS)}\n\n"
-    return current[:start] + body + current[end:]
+    return _written(BILLING_PAGE, current, BILLING_BEGIN, BILLING_END, BILLING_TERMS)
+
+
+def earn_page(current: str) -> str:
+    """The earn page with its deal written from :data:`EARN_TERMS`."""
+    return _written(EARN_PAGE, current, EARN_BEGIN, EARN_END, EARN_TERMS)
 
 
 def outputs() -> dict[Path, str]:
@@ -121,6 +142,7 @@ def outputs() -> dict[Path, str]:
         GITHUB_REGISTRY_ENTRY: _json(github_entry),
         WIZARD_TAKE: wizard_take(),
         BILLING_PAGE: billing_page(BILLING_PAGE.read_text(encoding="utf-8")),
+        EARN_PAGE: earn_page(EARN_PAGE.read_text(encoding="utf-8")),
     }
 
 

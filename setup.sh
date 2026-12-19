@@ -748,7 +748,7 @@ register_local_host() {
     HOST_IP=$(ask_input "Host IP" "$DEFAULT_IP")
 
     # Xcelsior publishes one rate per GPU model, the same on any host; the
-    # host keeps 80% of it. There is no rate to enter.
+    # host keeps its share of it. There is no rate to enter.
     # Register via CLI
     source venv/bin/activate
     python cli.py host-add \

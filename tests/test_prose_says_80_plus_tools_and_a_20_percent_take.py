@@ -10,10 +10,12 @@ Three rules the published copy has broken before:
   starts, no host and no other customer can take its GPU away. The public docs
   (Fern, support docs, the README and ``llms.txt``) do not offer spot
   instances, spot prices or ``pricing_mode: "spot"``.
-* Xcelsior keeps one rate of every rental, and a host keeps the rest
-  (``release_facts.take_rate_pct()`` / ``host_keep_pct()``): the same for
-  every host, at every ladder level, from the first rental. A percentage beside
-  "keep", "cut", "fee" or "commission" in those docs is one of the two.
+* What a host keeps is decided by the pricing config in force, and the public
+  docs type no share. A percentage beside "keep", "cut", "fee" or
+  "commission" appears only inside the terms the release facts generator
+  writes (the billing page's provider terms and the earn page's deal) and in
+  ``llms.txt``'s placeholders, so a take change or the ladder switch never
+  leaves a doc stating an old or a single share.
 
 Changelogs record what each release had, generated specs and manifests are
 written by tools, and tests quote the patterns they forbid; none is scanned.
@@ -164,17 +166,39 @@ def _percent_contexts(text: str):
                 yield n, m.group(1), sentence
 
 
-def test_the_public_docs_name_one_take_rate() -> None:
-    allowed = {facts.take_rate_pct(), facts.host_keep_pct()}
+def _generator():
+    import importlib.util
+
+    path = ROOT / "api/scripts/generate_release_facts.py"
+    spec = importlib.util.spec_from_file_location("generate_release_facts", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _outside_the_written_terms(text: str) -> str:
+    """The text with each block the generator writes blanked, line count kept."""
+    generator = _generator()
+    for begin, end in (
+        (generator.BILLING_BEGIN, generator.BILLING_END),
+        (generator.EARN_BEGIN, generator.EARN_END),
+    ):
+        start, stop = text.find(begin), text.find(end)
+        if 0 <= start < stop:
+            text = text[:start] + "\n" * text.count("\n", start, stop) + text[stop:]
+    return text
+
+
+def test_the_public_docs_type_no_share_outside_the_written_terms() -> None:
     hits = []
     for path in _tracked(*PUBLIC_DOCS):
-        for n, value, context in _percent_contexts(path.read_text(encoding="utf-8")):
-            pct = float(value)
-            if pct not in allowed and _TAKE_WORDS.search(context):
+        text = _outside_the_written_terms(path.read_text(encoding="utf-8"))
+        for n, value, context in _percent_contexts(text):
+            if _TAKE_WORDS.search(context):
                 hits.append(f"{path.relative_to(ROOT)}:{n}: {value}% in {context.strip()[:140]!r}")
     assert not hits, (
-        f"Xcelsior keeps {facts.take_rate_pct()}% and a host keeps {facts.host_keep_pct()}%, "
-        "one rate for every host at every ladder level:\n" + "\n".join(hits)
+        "A public doc types what a host keeps. Point to the billing page, or put the "
+        "sentence in the generator's written terms:\n" + "\n".join(hits)
     )
 
 
@@ -191,12 +215,14 @@ def test_the_take_rate_check_reads_tables_and_prose() -> None:
 def test_the_wizard_quotes_the_servers_take_rate() -> None:
     """The wizard runs on a host without the repository, so it carries a written copy."""
     flow = (ROOT / "api/wizard/src/wizard-flow.ts").read_text(encoding="utf-8")
-    assert 'import { HOST_KEEP_PCT, TAKE_RATE_PCT } from "./take-rate.generated.js";' in flow
-    assert "export { HOST_KEEP_PCT, TAKE_RATE_PCT };" in flow
+    assert 'import { HOST_KEEP_SHARE } from "./take-rate.generated.js";' in flow
+    assert "export { HOST_KEEP_SHARE };" in flow
     written = (ROOT / "api/wizard/src/take-rate.generated.ts").read_text(encoding="utf-8")
-    keep = re.search(r"^export const HOST_KEEP_PCT = (\d+(?:\.\d+)?);$", written, re.M)
-    take = re.search(r"^export const TAKE_RATE_PCT = (\d+(?:\.\d+)?);$", written, re.M)
-    assert keep and take, "api/wizard/src/take-rate.generated.ts no longer names the take"
-    assert float(keep.group(1)) == facts.host_keep_pct()
-    assert float(take.group(1)) == facts.take_rate_pct()
-    assert re.findall(r"\bexport const (?:HOST_KEEP_PCT|TAKE_RATE_PCT) = \d", flow) == []
+    share = re.search(r'^export const HOST_KEEP_SHARE = "([^"]+)";$', written, re.M)
+    assert share, "api/wizard/src/take-rate.generated.ts no longer names the share"
+    assert share.group(1) == facts.host_keep_share()
+    for source in (ROOT / "api/wizard/src").glob("*.ts*"):
+        if source.name == "take-rate.generated.ts" or ".test." in source.name:
+            continue
+        text = source.read_text(encoding="utf-8")
+        assert not re.search(r"\bkeeps? \d+ ?%|\d+ ?% of every rental", text), source.name

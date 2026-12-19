@@ -1,9 +1,12 @@
 """The public docs state the host ladder exactly as ``hosts/ladder.py`` runs it.
 
-What every host keeps (one share, the take in force's, the same at every tier
-while the take ladder is off), how often each tier is paid, what reaches it and what costs it are read from
+How often each tier is paid, what reaches it and what costs it are read from
 the code here, so a change to the ladder fails this test until the Earn, Trust
-and Marketplace pages say the same.
+and Marketplace pages say the same. What a host keeps is stated once, in the
+earn page's deal, written from the pricing config in force by
+``api/scripts/generate_release_facts.py``; the Trust and Marketplace pages name
+no share and point to it, so a take change or the ladder switch leaves none of
+them stating an old share.
 """
 
 from __future__ import annotations
@@ -45,19 +48,21 @@ def test_the_earn_page_states_the_counting_and_demotion_rules():
     assert f"{drops} in {days} days takes an Elite or Zenith host back to Veteran" in earn
 
 
-def test_every_page_states_the_one_share_every_host_keeps():
-    keep = pe.host_keep_pct()
-    for name in ("earn", "trust", "marketplace"):
+def test_the_earn_page_states_the_share_and_the_others_point_to_it():
+    import release_facts
+
+    assert release_facts.host_keep_terms() in _page("earn")
+    for name in ("trust", "marketplace"):
         text = _page(name)
-        assert keep in text, name
-        stated = set(re.findall(r"(?<!Xcelsior )\bkeeps? (\d{2})%", text))
-        assert stated <= {keep.rstrip("%")}, (name, stated)
+        assert not re.search(r"\bkeeps? \d{1,2} ?%", text), name
+        assert "/earn" in text or "/billing" in text, name
 
 
-def test_the_marketplace_example_cut_is_the_take_rate():
+def test_the_marketplace_example_cut_is_a_take_in_force():
     page = _page("marketplace")
+    takes = set(load_in_force_copy().terms.by_level().values())
     for example in re.findall(r'"platform_cut": ([0-9.]+)', page):
-        assert round(float(example) * 10_000) == load_in_force_copy().terms.single_bp
+        assert round(float(example) * 10_000) in takes
 
 
 def test_no_page_says_a_reputation_tier_changes_the_cut_or_the_price():

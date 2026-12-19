@@ -2,10 +2,10 @@ import { describe, expect, it, vi } from "vitest";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import releaseFacts from "./release-facts.json";
 import {
-  HOST_KEEP_PCT,
+  HOST_KEEP_SHARE,
+  HOST_KEEP_SHARE_FR,
   MCP_TOOL_COUNT,
   MCP_TOOL_COUNT_FLOOR,
-  TAKE_RATE_PCT,
   VERIFICATION_CHECK_COUNT,
   withMcpToolCount,
 } from "./mcp-tool-count";
@@ -61,17 +61,26 @@ describe("verification check count", () => {
 });
 
 describe("what a host keeps", () => {
-  it("is the one take rate from the release facts, filled into English and French copy", () => {
-    expect(TAKE_RATE_PCT).toBe(releaseFacts.takeRatePct);
-    expect(HOST_KEEP_PCT).toBe(releaseFacts.hostKeepPct);
-    expect(TAKE_RATE_PCT + HOST_KEEP_PCT).toBe(100);
+  it("is the share from the release facts, filled into the copy that quotes it", () => {
+    expect(HOST_KEEP_SHARE).toBe(releaseFacts.hostKeepShare);
+    expect(HOST_KEEP_SHARE_FR).toBe(releaseFacts.hostKeepShareFr);
+    const share = { en: HOST_KEEP_SHARE, fr: HOST_KEEP_SHARE_FR };
     for (const locale of ["en", "fr"] as const) {
       const t = createTranslator(locale);
-      for (const key of ["features.payouts_desc", "features.prod_hosting_b1", "terms.s6_p1"]) {
-        expect(t(key)).toContain(`${HOST_KEEP_PCT}`);
-        expect(t(key)).not.toMatch(/\{(hostKeepPct|takeRatePct|keep)/);
+      for (const key of ["features.payouts_desc", "features.prod_hosting_b1"]) {
+        expect(t(key)).toContain(share[locale]);
+        expect(t(key)).not.toMatch(/\{(hostKeep|takeRate|keep)/);
       }
-      expect(t("terms.s6_p1")).toContain(`${TAKE_RATE_PCT}`);
+    }
+  });
+
+  it("is named by no figure in the terms or the dashboard, which point to the published fee", () => {
+    for (const locale of ["en", "fr"] as const) {
+      const t = createTranslator(locale);
+      for (const key of ["terms.s6_p1", "dash.earnings.payouts_desc"]) {
+        expect(t(key)).not.toMatch(/\d\s?%|\{(hostKeep|takeRate)/);
+      }
+      expect(t("terms.s6_p1")).toMatch(/Billing/);
     }
   });
 });

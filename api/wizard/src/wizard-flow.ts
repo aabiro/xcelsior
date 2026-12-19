@@ -5,7 +5,7 @@
 // and a condition function that decides if the step runs based on prior answers.
 
 import { hostGpuCount } from "./host-gpus.js";
-import { HOST_KEEP_PCT, TAKE_RATE_PCT } from "./take-rate.generated.js";
+import { HOST_KEEP_SHARE } from "./take-rate.generated.js";
 
 export type StepType =
     | "select"
@@ -57,7 +57,7 @@ export const ASK_HEXARA_KEY = "?";
  * it carries a copy written by api/scripts/generate_release_facts.py, and
  * tests/test_release_facts.py fails when the copy is stale.
  */
-export { HOST_KEEP_PCT, TAKE_RATE_PCT };
+export { HOST_KEEP_SHARE };
 
 
 /**
@@ -274,12 +274,12 @@ export const WIZARD_STEPS: WizardStep[] = [
 
     // ── Step 6: Provider — Pricing ─────────────────────────────────────
     // The platform sets one rate per GPU model: a launch is billed that rate
-    // and the host keeps HOST_KEEP_PCT of it. There is no price to choose, so
+    // and the host keeps HOST_KEEP_SHARE of it. There is no price to choose, so
     // this step says so instead of asking.
     {
         id: "pricing",
         type: "confirm",
-        prompt: `Renters pay the published rate for your GPU model, and you keep ${HOST_KEEP_PCT}% of every rental (Xcelsior keeps ${TAKE_RATE_PCT}%). There is no price to pick: jobs go to verified, reliable hosts first.`,
+        prompt: `Renters pay the published rate for your GPU model, and you keep ${HOST_KEEP_SHARE} of every rental. There is no price to pick: jobs go to verified, reliable hosts first.`,
         confirmLabel: "Got it",
         condition: (a) => a.mode === "provide" || a.mode === "both",
     },
