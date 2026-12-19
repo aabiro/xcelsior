@@ -64,6 +64,7 @@ import argparse
 import contextlib
 import json
 import os
+import signal
 import statistics
 import subprocess
 import sys
@@ -645,6 +646,10 @@ def run(
     return report
 
 
+def _terminated(signum: int, _frame) -> None:
+    raise SystemExit(128 + signum)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="xcelsior-bench", description="Reproducible GPU benchmark (prints JSON)."
@@ -677,4 +682,8 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    # In the benchmark image this process is the container's PID 1, which the
+    # kernel spares SIGTERM's default action: the SIGTERM ``docker run``
+    # forwards, and ``docker stop``'s, did nothing until the kill.
+    signal.signal(signal.SIGTERM, _terminated)
     sys.exit(main(sys.argv[1:] if sys.argv[0] != "-c" else []))

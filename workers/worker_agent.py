@@ -280,7 +280,14 @@ PREFER_GVISOR = os.environ.get("XCELSIOR_PREFER_GVISOR", "true").lower() in ("1"
 #: cannot restore it never starts, so the instance stays stopped with its disk.
 #: The host says it restores disks (capability disk_restore); placement sends
 #: an instance that holds a disk only to such a host.
-VERSION = "2.6.3"
+#: 2.6.4: no benchmark outlives the agent run that started it. Each benchmark
+#: container is labelled with its run; the agent removes its own before it
+#: exits (a stop, an upgrade or a rollback), and at startup and before every
+#: benchmark it removes any an earlier run left, whose load is outside use
+#: until then. A verification cut short by a shutdown is not reported. The
+#: benchmark exits on SIGTERM, which as a container's PID 1 it ignored
+#: (xcelsior_bench.py).
+VERSION = "2.6.4"
 _HOST_SSH_USER_RE = re.compile(r"\A[A-Za-z0-9_.-]{1,64}\Z")
 
 
@@ -797,7 +804,7 @@ BENCH_SUSTAINED_SEC = int(os.environ.get("XCELSIOR_BENCH_SUSTAINED_SEC", "300"))
 #: (upgrade_agent skips sibling modules it does not know), so it fetches the
 #: file from the scheduler and accepts it only if it matches this.
 #: tests/test_xcelsior_bench.py keeps it equal to the file.
-BENCH_SHA256 = "3638d4f524b9425f8e983f7c6494d3d57c07b6f45b44c9475be7f9c7179ffb92"
+BENCH_SHA256 = "6ea373be29064b7ebb597b6a0691c267a9cdd847a528a758d585cfb0a0e9dc21"
 
 
 def _bench_source() -> str | None:
@@ -1108,7 +1115,14 @@ def _bench_card(gpu_uuid: str | None, pcie_lock: str | None = None) -> tuple[dic
     benchmark samples NVML by the same UUID. With None the benchmark runs on
     CUDA's first device, as agents before 2.5.2 did. ``pcie_lock`` is the
     host-wide PCIe lock file, mounted read-only into the image.
+
+    No benchmark starts once the agent is shutting down, and none in the image
+    outlives the call: ``--rm`` removes a container only when its ``docker
+    run`` client sees it exit, and a client the timeout kills leaves it
+    running on the card as this run's own, which gpu_outside_use never counts.
     """
+    if _shutdown.is_set():
+        return None, "the agent is shutting down"
     source = _bench_source()
     if source is None:
         return None, "the benchmark file is unavailable"
@@ -1139,28 +1153,44 @@ def _bench_card(gpu_uuid: str | None, pcie_lock: str | None = None) -> tuple[dic
                 if pcie_lock
                 else []
             )
-            data = _run_benchmark(
-                [
-                    "docker",
-                    "run",
-                    "--rm",
-                    *gpus,
-                    "--network",
-                    "none",
-                    "--label",
-                    "ai.xcelsior.benchmark=true",
-                    "-e",
-                    f"XCELSIOR_BENCH_SUSTAINED_SEC={BENCH_SUSTAINED_SEC}",
-                    *card,
-                    *lock,
-                    "--entrypoint",
-                    "python",
-                    BENCHMARK_IMAGE,
-                    "-c",
-                    source,
-                ],
-                timeout=timeout + 120,
-            )
+            name = f"xcelsior-bench-{uuid.uuid4().hex[:12]}"
+            with _running_benchmarks_lock:
+                # stop_own_benchmarks sets _shutdown before it takes this lock,
+                # so no benchmark starts after it has read the names.
+                if _shutdown.is_set():
+                    return None, "the agent is shutting down"
+                _running_benchmarks.add(name)
+            try:
+                data = _run_benchmark(
+                    [
+                        "docker",
+                        "run",
+                        "--rm",
+                        "--name",
+                        name,
+                        *gpus,
+                        "--network",
+                        "none",
+                        "--label",
+                        f"{_BENCH_CONTAINER_LABEL}=true",
+                        "--label",
+                        f"{_BENCH_RUN_LABEL}={AGENT_RUN_ID}",
+                        "-e",
+                        f"XCELSIOR_BENCH_SUSTAINED_SEC={BENCH_SUSTAINED_SEC}",
+                        *card,
+                        *lock,
+                        "--entrypoint",
+                        "python",
+                        BENCHMARK_IMAGE,
+                        "-c",
+                        source,
+                    ],
+                    timeout=timeout + 120,
+                )
+            finally:
+                _remove_benchmark_containers([name])
+                with _running_benchmarks_lock:
+                    _running_benchmarks.discard(name)
     if not data:
         return None, "the benchmark ended without a report"
     if "error" in data:
@@ -1210,6 +1240,9 @@ def bench_each_gpu(
     GPUs (XCELSIOR_GPU_UUIDS): then nothing runs, because that device may be
     one the host kept.
     """
+    # A benchmark an earlier agent run left would load a card while this one
+    # measures it.
+    remove_orphaned_benchmarks()
     cards = sorted(
         (i for i in identities or [] if isinstance(i, dict)),
         key=lambda i: i["index"] if type(i.get("index")) is int else 1 << 16,
@@ -2431,9 +2464,23 @@ def _handle_rollback_agent(args: dict, cmd_id: str = "", before_restart=None) ->
     log.warning("rollback_agent cmd=%s restored the previous release — exiting for restart", cmd_id)
     if before_restart:
         before_restart()
+    _stop_benchmarks_for_restart()
     logging.shutdown()
     os._exit(0)
     return True
+
+
+def _stop_benchmarks_for_restart() -> None:
+    """Before exiting to run other code: no benchmark of this run may outlive it.
+
+    ``os._exit`` leaves a benchmark's ``docker run`` client to systemd, which
+    kills it, and the container runs on (remove_orphaned_benchmarks).
+    """
+    _shutdown.set()
+    try:
+        stop_own_benchmarks()
+    except Exception:
+        log.exception("Stopping this run's benchmarks failed")
 
 
 def _handle_upgrade_agent(args: dict, cmd_id: str = "", by: str = "?", before_restart=None) -> bool:
@@ -2584,6 +2631,7 @@ def _handle_upgrade_agent(args: dict, cmd_id: str = "", by: str = "?", before_re
     )
     if before_restart:
         before_restart()
+    _stop_benchmarks_for_restart()
     logging.shutdown()
     os._exit(0)
     return True
@@ -5574,6 +5622,122 @@ def _collect_local_workloads() -> list[dict]:
 
 #: The benchmark container carries this label (see run_compute_benchmark).
 _BENCH_CONTAINER_LABEL = "ai.xcelsior.benchmark"
+#: And this one, naming the agent run that started it (AGENT_RUN_ID).
+_BENCH_RUN_LABEL = "ai.xcelsior.benchmark.run"
+#: This agent process. A benchmark container from any other run is an orphan:
+#: the agent that started it has exited (an upgrade's restart, a crash), so
+#: nothing will read its report, and it still loads its card. Until
+#: remove_orphaned_benchmarks clears it, its load is outside use, so a new
+#: benchmark waits instead of measuring the card under the orphan's load.
+AGENT_RUN_ID = uuid.uuid4().hex
+#: Names of the benchmark containers this run started and has not removed yet
+#: (_bench_card), for stop_own_benchmarks.
+_running_benchmarks: set[str] = set()
+_running_benchmarks_lock = threading.Lock()
+
+
+def _benchmark_containers() -> list[tuple[str, str]] | None:
+    """Every benchmark container, running or exited, as ``(id, run)``. None when Docker cannot say."""
+    try:
+        ps = subprocess.run(
+            [
+                "docker",
+                "ps",
+                "--all",
+                "--no-trunc",
+                "--filter",
+                f"label={_BENCH_CONTAINER_LABEL}=true",
+                "--format",
+                '{{.ID}}\t{{.Label "' + _BENCH_RUN_LABEL + '"}}',
+            ],
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if ps.returncode != 0:
+        return None
+    rows = []
+    for line in ps.stdout.splitlines():
+        cid, _, run = line.strip().partition("\t")
+        if cid:
+            rows.append((cid, run.strip()))
+    return rows
+
+
+#: ``docker rm`` of a container that is already gone, or that ``--rm`` is
+#: removing: older Docker exits non-zero, Docker 29 exits 0, both print this.
+_CONTAINER_ALREADY_GONE = ("No such container", "is already in progress")
+
+
+def _remove_benchmark_containers(containers: list[str]) -> int:
+    """``docker rm --force`` each benchmark container, by id or name. Returns how many are gone."""
+    removed = 0
+    for cid in containers:
+        shown = cid[:12] if len(cid) == 64 else cid
+        try:
+            result = subprocess.run(
+                ["docker", "rm", "--force", cid], capture_output=True, text=True, timeout=30
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            log.warning("Could not remove benchmark container %s: %s", shown, exc)
+            continue
+        if result.returncode == 0 or any(
+            gone in (result.stderr or "") for gone in _CONTAINER_ALREADY_GONE
+        ):
+            removed += 1
+        else:
+            log.warning(
+                "Could not remove benchmark container %s: %s",
+                shown,
+                (result.stderr or "").strip()[-200:],
+            )
+    return removed
+
+
+def remove_orphaned_benchmarks() -> int:
+    """Remove the benchmark containers an earlier agent run left. Returns how many are gone.
+
+    Run at startup and before every benchmark. An agent that exits mid-benchmark
+    for an upgrade's restart kills its ``docker run`` client, and the container
+    outlived it: on 2026-12-19 the next agent's benchmark ran beside it on the
+    same card, measured a third of the card's compute and half its free memory,
+    and the host was de-verified. One agent runs per host, so a benchmark
+    container from another run has no reader.
+    """
+    rows = _benchmark_containers()
+    if rows is None:
+        log.warning(
+            "Benchmark containers could not be listed: none an earlier run left was removed"
+        )
+        return 0
+    orphans = [cid for cid, run in rows if run != AGENT_RUN_ID]
+    if not orphans:
+        return 0
+    removed = _remove_benchmark_containers(orphans)
+    log.warning(
+        "Removed %d of %d benchmark container(s) an earlier agent run left", removed, len(orphans)
+    )
+    return removed
+
+
+def stop_own_benchmarks() -> None:
+    """Remove the benchmark containers this run has running, before the agent exits.
+
+    Call with ``_shutdown`` set: no benchmark starts after this, and the
+    verification cycle whose benchmark this cuts short reports nothing
+    (run_verification_cycle), because a run cut short measures the shutdown,
+    not the GPU. The next agent run benchmarks again. Without a benchmark
+    running this calls nothing, so a shutdown still leaves Docker alone.
+    """
+    with _running_benchmarks_lock:
+        names = sorted(_running_benchmarks)
+    if names:
+        removed = _remove_benchmark_containers(names)
+        log.info("Stopped %d of %d benchmark container(s) before exiting", removed, len(names))
+
+
 #: A Docker container's id in /proc/<pid>/cgroup, for both cgroup drivers:
 #: ``/system.slice/docker-<id>.scope`` (systemd) and ``/docker/<id>`` (cgroupfs).
 _CONTAINER_ID_IN_CGROUP = re.compile(r"docker[-/]([0-9a-f]{64})")
@@ -5774,12 +5938,13 @@ def _process_facts(pid: int, vram_mb: int):
 def _own_container_ids() -> set[str] | None:
     """Full ids of the running containers this agent holds authority for.
 
-    That is the benchmark container, and a job container whose attempt the
-    agent tracks (including one restored from the journal and awaiting
-    adoption), whose start is in progress, or that the v1 path runs. Any
-    other ``xcl-*`` container (one that outlived its attempt, from a lost
-    journal or a crash Docker restarted) is not the agent's: what it runs on
-    a GPU is outside use. None when Docker cannot say.
+    That is a benchmark container this agent run started, and a job container
+    whose attempt the agent tracks (including one restored from the journal
+    and awaiting adoption), whose start is in progress, or that the v1 path
+    runs. Any other ``xcl-*`` container (one that outlived its attempt, from a
+    lost journal or a crash Docker restarted), and a benchmark container an
+    earlier run left (AGENT_RUN_ID), is not the agent's: what it runs on a GPU
+    is outside use. None when Docker cannot say.
     """
     with _v2_attempts_lock:
         attempts = {
@@ -5796,7 +5961,8 @@ def _own_container_ids() -> set[str] | None:
                 "--format",
                 '{{.ID}}\t{{.Names}}\t{{.Label "' + _BENCH_CONTAINER_LABEL + '"}}\t'
                 '{{.Label "ai.xcelsior.attempt_id"}}\t{{.Label "xcelsior.attempt_id"}}\t'
-                '{{.Label "ai.xcelsior.job_id"}}\t{{.Label "xcelsior.job_id"}}',
+                '{{.Label "ai.xcelsior.job_id"}}\t{{.Label "xcelsior.job_id"}}\t'
+                '{{.Label "' + _BENCH_RUN_LABEL + '"}}',
             ],
             capture_output=True,
             text=True,
@@ -5810,11 +5976,11 @@ def _own_container_ids() -> set[str] | None:
     listed: dict[str, str] = {}
     for line in ps.stdout.splitlines():
         fields = [field.strip() for field in line.split("\t")]
-        fields += [""] * (7 - len(fields))
-        cid, name, bench, attempt, legacy_attempt, job, legacy_job = fields[:7]
+        fields += [""] * (8 - len(fields))
+        cid, name, bench, attempt, legacy_attempt, job, legacy_job, bench_run = fields[:8]
         listed[cid] = name
         if (
-            bench == "true"
+            (bench == "true" and bench_run == AGENT_RUN_ID)
             or name in names
             or (attempt or legacy_attempt) in attempts
             or (job or legacy_job) in starting
@@ -6357,6 +6523,11 @@ def run_verification_cycle(gpu_info: dict, versions: dict):
     )
     identities = collect_gpu_identities_for_verification()
     benches, waiting, failed = bench_each_gpu(identities)
+    if _shutdown.is_set():
+        # Exiting stops this run's benchmarks (stop_own_benchmarks), and a run
+        # cut short measures the shutdown, not the GPU. The next run benchmarks.
+        log.info("Verification not reported: the agent is shutting down")
+        return None
     if not benches and not failed:
         if waiting:
             log.info("Benchmark skipped: every GPU is in use outside Xcelsior")
@@ -6428,6 +6599,9 @@ def run_verification_cycle(gpu_info: dict, versions: dict):
         )
     else:
         log.warning("  GPU identity unavailable: the server will not verify this host without it")
+    if _shutdown.is_set():
+        log.info("Verification not reported: the agent is shutting down")
+        return None
     report_verification(full_report)
     return compute_score
 
@@ -11117,6 +11291,7 @@ def _maybe_rollback_after_upgrade(consecutive_failures: int) -> bool:
         if not _restore_previous_release():
             return False
         log.error("The API refuses this agent since the upgrade — restored the previous release")
+        _stop_benchmarks_for_restart()
         logging.shutdown()
         os._exit(1)
     except OSError as e:
@@ -11172,6 +11347,10 @@ def graceful_shutdown():
     when this agent starts again.
     """
     _shutdown.set()
+    try:
+        stop_own_benchmarks()
+    except Exception:
+        log.exception("Stopping this run's benchmarks failed")
     try:
         _resume_pause_on_shutdown()
     except Exception:
@@ -11473,6 +11652,9 @@ def main():
     _install_signal_handlers()
     validate_config()
     _use_worker_docker_config()
+    # Before the first heartbeat reports this host's GPUs: an orphan's load
+    # would read as outside use and take its card out of placement.
+    remove_orphaned_benchmarks()
     _restore_reverify_pending()
     # Read the attempt journal first, whether or not the API is reachable:
     # surviving containers get a local lease deadline even before protocol

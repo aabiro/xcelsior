@@ -13,6 +13,7 @@ import base64
 import hashlib
 import importlib.util
 import sys
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -81,6 +82,8 @@ def host(tmp_path, monkeypatch):
         dir=tmp_path, agent=agent, files=release, fetched=[], exits=[], tamper={}
     )
     monkeypatch.setattr(worker_agent.os, "_exit", lambda code: state.exits.append(code))
+    # The exit for a restart sets the shutdown flag; os._exit is not real here.
+    monkeypatch.setattr(worker_agent, "_shutdown", threading.Event())
 
     def _get(url, timeout=None, stream=None, allow_redirects=True):
         assert allow_redirects is False, "a release download must not follow redirects"
@@ -576,8 +579,14 @@ def test_version_bumped_to_2_6_3():
     never starts, so the instance stays stopped with its disk. It reports the
     disk_restore capability placement requires for an instance holding a disk
     (2026-12-18).
+    2.6.4 leaves no benchmark running after the agent run that started it: it
+    removes its own benchmark containers before it exits for a stop, an upgrade
+    or a rollback, and at startup and before every benchmark it removes any an
+    earlier run left. A verification cut short by a shutdown is not reported,
+    and the benchmark exits on SIGTERM as a container's PID 1. xcelsior_bench.py
+    changes with it (2026-12-19).
     """
-    assert worker_agent.VERSION == "2.6.3"
+    assert worker_agent.VERSION == "2.6.4"
 
 
 #: The sibling modules as released under this agent version. An upgrade at the
@@ -585,7 +594,7 @@ def test_version_bumped_to_2_6_3():
 #: already at that sha), so a sibling changed under an old version never reaches
 #: a host: 77870bf9 changed worker_image_cache.py alone under 2.4.7.
 SIBLINGS_RELEASED_UNDER = {
-    "version": "2.6.3",
+    "version": "2.6.4",
     "sha256": {
         "security.py": "3697cbfa6308cd6b1d1ad7536313ca4441fe569654d6db0a750254d2638e655a",
         "nvml_telemetry.py": "7eaf9302f75bbd9235c3d78bc5d6c885bdc65907f9ee749d711030f91d75cc16",
@@ -599,7 +608,7 @@ SIBLINGS_RELEASED_UNDER = {
         "worker_privileged.py": "30dacb61ab5cd755a0ba241ce923377aae1b51d3f69049e2042a9b07740762d1",
         "hardware_isolation.py": "f6e4b207f4d7b642296c338fc5989d399ebfea22e20756995b0a8269aee5d85d",
         "mining_response.py": "4d4e123e73920fa345f500f17c66597e78def68e6a014db63748f284314e6da7",
-        "xcelsior_bench.py": "3638d4f524b9425f8e983f7c6494d3d57c07b6f45b44c9475be7f9c7179ffb92",
+        "xcelsior_bench.py": "6ea373be29064b7ebb597b6a0691c267a9cdd847a528a758d585cfb0a0e9dc21",
         "gpu_broker.py": "e761e9087999f31fd74831382bbd94d3c06f2bc97629feaaa29bd3c6826b281f",
         "gpu_lease_client.py": "bbe4554b32c13502c10050b5e931ca08a8e6c57745c47c902093e05022536e20",
         "worker-requirements.txt": "f18d48ccac360a3ce396515937ebae4887c1dc6b0f98c5cf808f3a9b8ca62d84",

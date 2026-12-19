@@ -290,9 +290,9 @@ def test_an_unknown_gpu_process_list_does_not_hold_the_benchmark(idle_agent, mon
 _OWN_CID, _OTHER_CID, _ORPHAN_CID = "a" * 64, "b" * 64, "c" * 64
 
 
-def _ps_line(cid, name, *, attempt="", job="", bench=""):
-    """One `docker ps` row in the agent's format: id, name, bench, attempt x2, job x2."""
-    return f"{cid}\t{name}\t{bench}\t{attempt}\t\t{job}\t\n"
+def _ps_line(cid, name, *, attempt="", job="", bench="", bench_run=""):
+    """One `docker ps` row in the agent's format: id, name, bench, attempt x2, job x2, bench run."""
+    return f"{cid}\t{name}\t{bench}\t{attempt}\t\t{job}\t\t{bench_run}\n"
 
 
 @pytest.fixture
@@ -388,7 +388,7 @@ def test_authority_the_agent_holds_any_way_makes_a_container_its_own(gpu_process
         _ps_line("d" * 64, "xcl-job-2-att00002", attempt="att-2", job="job-2")
         + _ps_line("e" * 64, "xcl-job-3-att00003", attempt="att-3", job="job-3")
         + _ps_line("f" * 64, "xcl-job-4")
-        + _ps_line("0" * 64, "xcelsior-bench-1", bench="true")
+        + _ps_line("0" * 64, "xcelsior-bench-1", bench="true", bench_run=worker_agent.AGENT_RUN_ID)
     )
     state["apps"] = "".join(f"GPU-a, {pid}, 100\n" for pid in (21, 22, 23, 24))
     procs.update(
@@ -400,6 +400,21 @@ def test_authority_the_agent_holds_any_way_makes_a_container_its_own(gpu_process
         }
     )
     assert worker_agent.gpu_outside_use() == {}
+
+
+@pytest.mark.parametrize("left_by", ["0123456789abcdef0123456789abcdef", ""])
+def test_a_benchmark_an_earlier_agent_run_left_is_outside_use(gpu_processes, left_by):
+    """Prod 2026-12-19: an upgrade's restart left its benchmark running on the card.
+
+    The next run counted it as its own and benchmarked beside it, so the card
+    measured a third of its compute and was de-verified. A benchmark labelled
+    with another run, or with none (an agent before 2.6.4), is not this run's.
+    """
+    state, procs = gpu_processes
+    state["docker"] += _ps_line(_ORPHAN_CID, "xcelsior-bench-1", bench="true", bench_run=left_by)
+    state["apps"] = "GPU-a, 11, 1000\nGPU-a, 25, 4200\n"
+    procs.update({11: _container(_OWN_CID), 25: _container(_ORPHAN_CID)})
+    assert worker_agent.gpu_outside_use() == {"GPU-a": {"processes": 1, "vram_mb": 4200}}
 
 
 def test_a_gpu_with_no_compute_processes_has_no_outside_use(gpu_processes):

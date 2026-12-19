@@ -55,6 +55,10 @@ def _install(monkeypatch, venv, *, image_present=True, pull_ok=False):
             return _done(returncode=0 if pull_ok else 1)
         if cmd[:2] == ["docker", "run"]:
             return _done(json.dumps(TOWER_RTX3060))
+        if cmd[:3] == ["docker", "rm", "--force"]:
+            # The container is removed by name after its run; --rm already did.
+            gone = f"Error response from daemon: No such container: {cmd[3]}"
+            return SimpleNamespace(returncode=1, stdout="", stderr=gone)
         raise AssertionError(f"unexpected command {cmd}")
 
     monkeypatch.setattr(worker_agent.subprocess, "run", run)
