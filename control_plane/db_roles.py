@@ -536,6 +536,12 @@ SERVICE_ROLES: dict[str, ServiceRole] = {
             "public.serverless_workers": frozenset(
                 {"attempt_id", "host_id", "allocated_at", "updated_at"}
             ),
+            # A priced placement holds the live book FOR SHARE
+            # (attempt_billing.pin_live_book), and PostgreSQL grants that lock
+            # only with UPDATE on a column. `singleton` is the primary key its
+            # CHECK holds TRUE, so this moves nothing: book_version stays the
+            # publisher's.
+            "public.live_price_book": frozenset({"singleton"}),
         },
     ),
     "reconciler": ServiceRole(
