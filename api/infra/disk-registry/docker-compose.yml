@@ -39,6 +39,10 @@ services:
       # garbage-collect.sh sets this to true while it frees space: restores
       # keep working, a push waits and the agent retries it.
       REGISTRY_STORAGE_MAINTENANCE_READONLY: '{"enabled": ${DISK_REGISTRY_READONLY:-false}}'
+      # distribution 3 exports OpenTelemetry traces to localhost:4318 by
+      # default and logs an error every few seconds when nothing listens;
+      # DISK_REGISTRY_OTEL_TRACES_EXPORTER=otlp turns the export back on.
+      OTEL_TRACES_EXPORTER: ${DISK_REGISTRY_OTEL_TRACES_EXPORTER:-none}
     volumes:
       - ./config.yml:/etc/distribution/config.yml:ro
       - ${DISK_REGISTRY_TOKEN_CERT:?set DISK_REGISTRY_TOKEN_CERT in .env}:/etc/distribution/token.crt:ro
