@@ -27,6 +27,7 @@ dependencies = [
     "pydantic~=2.12.5",
     "requests~=2.34.2",
     "httpx~=0.28.1",
+    "posthog~=8.17.12",
     "redis~=7.4.0",
     "psycopg[binary]~=3.3.2",
     "psycopg_pool~=3.3.0",

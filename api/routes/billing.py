@@ -10,6 +10,7 @@ import time
 
 import env_config
 
+import analytics
 from money import cad_to_micros, CURRENCY, micros_to_cad
 import uuid
 from datetime import datetime, timezone
@@ -249,6 +250,7 @@ def api_create_payment_intent(req: PaymentIntentRequest, request: Request):
         billing_address=addr or None,
         custom_data={"value": req.amount_cad, "currency": CURRENCY},
     )
+    analytics.capture("credits_checkout_created", payment_method="stripe")
     return {"ok": True, "intent": result}
 
 
@@ -401,6 +403,8 @@ def _paypal_credit_capture(
     order_id: str,
     amount_cad: float,
     capture_id: str,
+    *,
+    request: Request | None = None,
 ) -> dict:
     if _paypal_is_marketplace_custom_id(customer_id):
         log.info("Skipping wallet credit for marketplace PayPal order %s", order_id)
@@ -417,13 +421,16 @@ def _paypal_credit_capture(
     )
     try:
         from db import UserStore
-        from meta_capi import track_event
+        from meta_capi import resolve_consent, track_event
 
         payer = UserStore.get_user_by_customer_id(customer_id)
+        consent = resolve_consent(payer, request)
+        analytics.deposit_completed(payer, credited, "paypal", consent)
         track_event(
             "Purchase",
             f"purchase_{capture_id or order_id}",
             user=payer,
+            consent=consent,
             custom_data={"value": amount_cad, "currency": CURRENCY, "content_type": "product"},
             external_id=customer_id,
         )
@@ -701,7 +708,9 @@ def api_paypal_create_order(req: PayPalCreateOrderRequest, request: Request):
         raise HTTPException(502, "PayPal order creation failed")
 
     data = order_resp.json()
-    return {"ok": True, "order_id": data["id"]}
+    order_id = data["id"]
+    analytics.capture("credits_checkout_created", payment_method="paypal")
+    return {"ok": True, "order_id": order_id}
 
 
 @router.post("/api/billing/paypal/capture-order", tags=["Billing"])
@@ -724,7 +733,9 @@ def api_paypal_capture_order(req: PayPalCaptureRequest, request: Request):
             )
         raise HTTPException(400, "Only completed PayPal payments in CAD can add credits")
     paypal_id = capture["id"]
-    result = _paypal_credit_capture(req.customer_id, req.order_id, amount_cad, paypal_id)
+    result = _paypal_credit_capture(
+        req.customer_id, req.order_id, amount_cad, paypal_id, request=request
+    )
     log.info("PayPal deposit: %s → $%.2f CAD (capture %s)", req.customer_id, amount_cad, paypal_id)
     return {"ok": True, "balance_cad": result["balance_cad"], "amount_cad": amount_cad}
 

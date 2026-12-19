@@ -1893,7 +1893,7 @@ class StripeConnectManager:
             tax_cents = 0
         engine = get_billing_engine()
         # Idempotent deposit using event_id as idempotency_key
-        engine.deposit(
+        credited = engine.deposit(
             customer_id,
             amount_cad,
             description=f"Stripe deposit {si_id}",
@@ -1918,6 +1918,9 @@ class StripeConnectManager:
             consent = account_consent(payer)
             if consent is None:
                 consent = meta.get("mkt_consent") == "granted"
+            import analytics
+
+            analytics.deposit_completed(payer, credited, "stripe", consent)
             shipping_addr = (data.get("shipping") or {}).get("address")
             stripe_addr = shipping_addr if isinstance(shipping_addr, dict) else None
             track_event(

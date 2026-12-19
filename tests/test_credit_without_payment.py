@@ -232,7 +232,7 @@ def paypal(monkeypatch):
 
     monkeypatch.setattr(billing_mod.httpx, "post", fake_post)
 
-    def fake_credit(customer_id, order_id, amount_cad, capture_id):
+    def fake_credit(customer_id, order_id, amount_cad, capture_id, *, request=None):
         state["credited"].append((customer_id, order_id, amount_cad, capture_id))
         return {"balance_cad": amount_cad}
 

@@ -193,3 +193,18 @@ jobs:
       - name: API logs on failure
         if: failure()
         run: cat /tmp/xcelsior-mcp-api.log
+      - name: Stop the API
+        # `uv run` holds the uv cache lock for as long as uvicorn runs. When
+        # uv.lock has changed, the cache misses and setup-uv's post-job step
+        # prunes it, waits five minutes for that lock and fails the job.
+        if: always()
+        run: |
+          [ -f /tmp/xcelsior-mcp-api.pid ] || exit 0
+          pid=$(cat /tmp/xcelsior-mcp-api.pid)
+          kill -TERM "$pid" 2>/dev/null || exit 0
+          for attempt in $(seq 1 30); do
+            kill -0 "$pid" 2>/dev/null || exit 0
+            sleep 1
+          done
+          echo "the API did not stop within 30s of SIGTERM; killing it"
+          kill -KILL "$pid" 2>/dev/null || true

@@ -8,6 +8,7 @@ import json
 import os
 import re
 
+import analytics
 import env_config
 import secrets
 import threading
@@ -4803,6 +4804,8 @@ def api_auth_verify_email(req: VerifyEmailRequest, request: Request):
     token_bundle = issue_user_tokens(
         user, request, client_id="xcelsior-web", session_type="browser"
     )
+
+    analytics.email_verified(user, request)
 
     # Send welcome email now that they're verified. Providers get a different
     # email that sets expectations "straight out" — the weekly uptime goal, how

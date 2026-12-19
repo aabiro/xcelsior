@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
-import posthog from "posthog-js";
+import { phCapture, phCaptureException } from "@/lib/posthog-client";
 import { Card, CardHeader, CardTitle, CardContent, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input, Label, Select, NumberInput } from "@/components/ui/input";
@@ -107,7 +107,6 @@ export function LaunchInstanceModal({
   const launchBlocked = !team.canWriteInstances;
   const router = useRouter();
   const [step, setStep] = useState<"configure" | "confirm" | "success">("configure");
-  const { panel, onBackdropClick } = useStaticBackdrop(onClose, open);
 
   // Form state
   const [instanceName, setInstanceName] = useState(() => generateFunName());
@@ -383,6 +382,31 @@ export function LaunchInstanceModal({
     }
   }, [open, listing, initialGpuModel, preSelectedVolumeIds]);
 
+  // A close during submission says nothing about the outcome. The API may still accept it.
+  function launchProperties() {
+    return {
+      gpu_model: currentRate?.gpu_model ?? null,
+      from_marketplace: Boolean(listing?.host_id),
+      whole_machine: wholeMachine,
+      has_volume: selectedVolumeIds.length > 0,
+      workload_kind: templateImageId ? "saved_image" : selectedTemplate ? "template" : "custom_image",
+    };
+  }
+
+  function dismissLaunch() {
+    if (!submitting && !instanceId && step !== "success") {
+      phCapture("gpu_launch_abandoned", {
+        ...launchProperties(),
+        step,
+        has_quote: Boolean(currentRate),
+        after_rejection: Boolean(launchError),
+      });
+    }
+    onClose();
+  }
+
+  const { panel, onBackdropClick } = useStaticBackdrop(dismissLaunch, open);
+
   async function handleSubmit() {
     if (launchBlocked) {
       toast.error(t("dash.instances.viewer_launch_blocked"));
@@ -415,19 +439,15 @@ export function LaunchInstanceModal({
       setInstanceId(jobId);
       markInstanceLaunched();
       toast.success("Instance launched, provisioning now.");
-      posthog.capture("gpu_instance_launched", {
-        gpu_model: resolvedGpu || null,
+      phCapture("gpu_instance_launched", {
+        ...launchProperties(),
         pricing_mode: PRICING_MODE,
-        whole_machine: Boolean(params.whole_machine),
         num_gpus: params.num_gpus,
-        has_volume: (params.volume_ids?.length ?? 0) > 0,
-        from_marketplace: Boolean(listing?.host_id),
         encrypted_workspace: Boolean(params.encrypted_workspace),
         // Which workload. A custom or saved image's name is the customer's own
         // and stays out of analytics; a quick-start template's image is public.
         template_id: params.launch_template_id ?? null,
         image: params.launch_template_id ? params.image : null,
-        workload_kind: params.template_image_id ? "saved_image" : params.launch_template_id ? "template" : "custom_image",
       });
       onLaunched?.(jobId, res.instance);
       onClose();
@@ -442,6 +462,11 @@ export function LaunchInstanceModal({
       // capturing them just opens a fresh error issue for a normal state.
       // Server errors still get captured — a 503 with no capacity is worth
       // knowing about even though the user is shown a tidy message.
+      phCapture("gpu_launch_failed", {
+        ...launchProperties(),
+        status: info.status,
+        actionable: Boolean(info.action),
+      });
       const isServerError = info.status !== undefined && info.status >= 500;
       if (!info.handled || isServerError) {
         // A status-stable message so captures group under one fingerprint
@@ -452,7 +477,7 @@ export function LaunchInstanceModal({
             : err instanceof Error
               ? err
               : new Error(String(err));
-        posthog.captureException(captured);
+        phCaptureException(captured);
       }
       if (info.rateChanged) reloadRatePricing();
       if (info.action) {
@@ -480,7 +505,7 @@ export function LaunchInstanceModal({
                   : "Configure and launch a new GPU instance"}
               </CardDescription>
             </div>
-            <button type="button" aria-label="Close" onClick={onClose} className="text-text-muted hover:text-text-primary transition-colors">
+            <button type="button" aria-label="Close" onClick={dismissLaunch} className="text-text-muted hover:text-text-primary transition-colors">
               <X className="h-5 w-5" />
             </button>
           </CardHeader>
@@ -847,7 +872,10 @@ export function LaunchInstanceModal({
 
                 <Button
                   className="w-full"
-                  onClick={() => setStep("confirm")}
+                  onClick={() => {
+                    phCapture("gpu_launch_reviewed", launchProperties());
+                    setStep("confirm");
+                  }}
                   disabled={launchBlocked || !instanceName.trim() || !resolvedImage || gpuLoading || !currentRate || !wholeMachineReady || !volumePricingKnown}
                 >
                   {gpuLoading ? <>Loading GPU inventory…</> : "Continue"}
@@ -934,7 +962,7 @@ export function LaunchInstanceModal({
                               openAddFunds();
                               return;
                             }
-                            onClose();
+                            dismissLaunch();
                             router.push(href);
                           }}
                         >

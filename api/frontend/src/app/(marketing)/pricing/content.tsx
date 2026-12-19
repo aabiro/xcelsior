@@ -3,7 +3,9 @@
 import { useEffect, useMemo } from "react";
 import Link from "next/link";
 import { AuthAwareLink } from "@/components/marketing/auth-aware-link";
-import posthog from "posthog-js";
+import { useFeatureFlagEnabled } from "posthog-js/react";
+import { useMounted } from "@/hooks/useMounted";
+import { phCapture, posthogEnabled } from "@/lib/posthog-client";
 import { SITE_ASSETS, siteIcon } from "@/lib/brand-assets";
 import { useLocale } from "@/lib/locale";
 import { gpuTierBadge, marketingGpuLabel } from "@/lib/marketing-gpu";
@@ -52,11 +54,23 @@ function SectionMarker({ code, label }: { code: string; label: string }) {
 }
 
 export function PricingContent({ gpus }: { gpus: GpuRow[] }) {
-  const { t } = useLocale();
-
   useEffect(() => {
-    posthog.capture("pricing_page_viewed", { gpu_count: gpus.length });
+    phCapture("pricing_page_viewed", { gpu_count: gpus.length });
   }, [gpus.length]);
+
+  return posthogEnabled ? <PricingExperiment gpus={gpus} /> : <RateCard gpus={gpus} tiered={false} />;
+}
+
+function PricingExperiment({ gpus }: { gpus: GpuRow[] }) {
+  const mounted = useMounted();
+  const enabled = useFeatureFlagEnabled("pricing-gpu-tiers");
+  return <RateCard gpus={gpus} tiered={mounted && enabled === true} />;
+}
+
+function RateCard({ gpus, tiered }: { gpus: GpuRow[]; tiered: boolean }) {
+  const { t } = useLocale();
+  const trackLaunch = (placement: "hero" | "plan" | "footer") =>
+    phCapture("pricing_launch_clicked", { placement, tiered });
 
   const minimum = (values: (number | null)[]) => {
     const known = values.filter((value): value is number => value !== null);
@@ -71,6 +85,13 @@ export function PricingContent({ gpus }: { gpus: GpuRow[] }) {
     [gpus],
   );
   const bestGpu = rows[0];
+  // Both variants show the exact same published rates. Grouping changes only the table.
+  const groups = new Map<string, GpuRow[]>();
+  for (const row of rows) {
+    const tier = tiered ? gpuTierBadge(row.model) : "all";
+    if (!groups.has(tier)) groups.set(tier, []);
+    groups.get(tier)!.push(row);
+  }
 
   return (
     <>
@@ -88,7 +109,7 @@ export function PricingContent({ gpus }: { gpus: GpuRow[] }) {
               </h1>
               <p className="site-hero-copy">{t("pricing.subtitle")}</p>
               <div className="site-hero-actions">
-                <AuthAwareLink intent="launch" className="site-button site-button-primary">
+                <AuthAwareLink intent="launch" onClick={() => trackLaunch("hero")} className="site-button site-button-primary">
                   {t("pricing.cta_start")}
                 </AuthAwareLink>
                 <Link href="#rates" className="site-button site-button-ghost">
@@ -171,7 +192,7 @@ export function PricingContent({ gpus }: { gpus: GpuRow[] }) {
                     </p>
                   ))}
                 </div>
-                <AuthAwareLink intent="launch" className={`site-button ${plan.featured ? "site-button-primary" : "site-button-ghost"}`} style={{ marginTop: "auto", padding: "13px 18px" }}>
+                <AuthAwareLink intent="launch" onClick={() => trackLaunch("plan")} className={`site-button ${plan.featured ? "site-button-primary" : "site-button-ghost"}`} style={{ marginTop: "auto", padding: "13px 18px" }}>
                   {t("pricing.cta_start")}
                 </AuthAwareLink>
               </article>
@@ -183,7 +204,7 @@ export function PricingContent({ gpus }: { gpus: GpuRow[] }) {
           <SectionMarker code="02" label={t("pricing.fleet_title")} />
           <p className="site-section-copy">{t("pricing.fleet_desc")}</p>
           <div className="site-table-wrap" style={{ marginTop: 36 }}>
-            <table className="site-table" aria-label={t("pricing.table_label")}>
+            <table className="site-table" style={{ minWidth: 0 }} aria-label={t("pricing.table_label")}>
               <thead>
                 <tr>
                   <th>{t("pricing.col_gpu")}</th>
@@ -191,19 +212,26 @@ export function PricingContent({ gpus }: { gpus: GpuRow[] }) {
                   <th>{t("pricing.col_ondemand")}</th>
                 </tr>
               </thead>
-              <tbody>
-                {!rows.length && <tr><td colSpan={3}>{t("pricing.rates_unavailable")}</td></tr>}
-                {rows.map((gpu) => (
-                  <tr key={gpu.model}>
-                    <td className="site-table-feature">
-                      <span className="site-fleet-dot" style={{ color: tierColor(gpuTierBadge(gpu.model)) }} />
-                      {marketingGpuLabel(gpu.model)}
-                    </td>
-                    <td>{gpu.vram} GB</td>
-                    <td className="site-table-x">{formatHourlyRate(gpu.onDemand)}</td>
-                  </tr>
-                ))}
-              </tbody>
+              {!rows.length && <tbody><tr><td colSpan={3}>{t("pricing.rates_unavailable")}</td></tr></tbody>}
+              {Array.from(groups, ([tier, models]) => (
+                <tbody key={tier}>
+                  {tiered && (
+                    <tr>
+                      <th scope="rowgroup" colSpan={3}>{t(`pricing.gpu_group_${tier}`)}</th>
+                    </tr>
+                  )}
+                  {models.map((gpu) => (
+                    <tr key={gpu.model}>
+                      <td className="site-table-feature">
+                        <span className="site-fleet-dot" style={{ color: tierColor(gpuTierBadge(gpu.model)) }} />
+                        {marketingGpuLabel(gpu.model)}
+                      </td>
+                      <td>{gpu.vram} GB</td>
+                      <td className="site-table-x">{formatHourlyRate(gpu.onDemand)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              ))}
             </table>
           </div>
         </section>
@@ -212,7 +240,7 @@ export function PricingContent({ gpus }: { gpus: GpuRow[] }) {
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src={SITE_ASSETS.iconGradient} className="site-cta-mark" alt="" aria-hidden />
           <h2 className="site-cta-title">{t("pricing.cta_start")}</h2>
-          <AuthAwareLink intent="launch" className="site-button site-button-primary" style={{ padding: "15px 28px" }}>
+          <AuthAwareLink intent="launch" onClick={() => trackLaunch("footer")} className="site-button site-button-primary" style={{ padding: "15px 28px" }}>
             {t("pricing.cta_start")}
           </AuthAwareLink>
         </section>

@@ -202,8 +202,9 @@ x-api-environment: &api-env
   XCELSIOR_POSTHOG_PERSONAL_API_KEY: ${XCELSIOR_POSTHOG_PERSONAL_API_KEY:-}
   XCELSIOR_POSTHOG_PROJECT_ID: ${XCELSIOR_POSTHOG_PROJECT_ID:-}
   XCELSIOR_POSTHOG_API_HOST: ${XCELSIOR_POSTHOG_API_HOST:-https://us.posthog.com}
-  # The project key is write-only/public, and the API needs the effective value
-  # solely to enforce deletion credentials and run the PostHog erasure sink.
+  # Browser and API captures use the same project. Keep the MCP setting
+  # available for the deletion guard when only MCP analytics is configured.
+  NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN: ${NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN:-}
   XCELSIOR_MCP_POSTHOG_PROJECT_API_KEY: ${XCELSIOR_MCP_POSTHOG_PROJECT_API_KEY:-${POSTHOG_PROJECT_API_KEY:-${NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN:-}}}
   NEXT_PUBLIC_POSTHOG_HOST: ${NEXT_PUBLIC_POSTHOG_HOST:-}
   XCELSIOR_NFS_SERVER: ${XCELSIOR_NFS_SERVER:-}
