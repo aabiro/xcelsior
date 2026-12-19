@@ -338,6 +338,22 @@ def host_rate_micros(list_rate_micros: int, take_rate_bp: int) -> int:
     return list_rate_micros * (10_000 - take_rate_bp) // 10_000
 
 
+def pin_live_book(conn) -> None:
+    """Hold the live price book for the rest of ``conn``'s transaction.
+
+    A placement reads the take through the config in force and then the
+    book's row, in separate statements. ``FOR SHARE`` on the pointer makes a
+    publish (``price_book.publish_slot``, which locks it ``FOR UPDATE``) wait
+    for the placement, or the placement wait for the publish, so a run never
+    pairs one book's rate with another book's take. Placements share the
+    lock and do not wait for each other. With no connection (a caller that
+    prices outside a placement) there is no transaction to hold it in.
+    """
+    if conn is None:
+        return
+    conn.execute("SELECT book_version FROM live_price_book FOR SHARE")
+
+
 def placement_take(conn, billing_snapshot: dict | None):
     """The take of a run being placed now: ``take_rate.take_for`` for its machine's owner.
 
@@ -391,6 +407,7 @@ def snapshot_rates(conn, billing_snapshot: dict | None, payload: dict) -> dict[s
         return dict.fromkeys(RATE_SNAPSHOT_COLUMNS)
     from rate_quote import frozen_rate_micros, validate_quote
 
+    pin_live_book(conn)
     placed = placement_take(conn, billing_snapshot)
     take = placed.take_rate_bp
     frozen_take = {"take_ladder_on": placed.ladder_on, "take_level": placed.level}

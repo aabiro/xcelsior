@@ -254,10 +254,22 @@ def run_rates(
 
     A first run, a run with no billable owner and a run with no launch quote
     are priced as :func:`attempt_billing.snapshot_rates` prices them. A later
-    run copies the run before it, unless the customer accepted today's rate
-    to start it after the lock (``restart_quotes``).
+    run keeps the customer's rates of the run before it, unless the customer
+    accepted today's rate to start it after the lock (``restart_quotes``).
+
+    The lock is the renter's: what the customer pays and the list rate it is
+    measured against. The take is not locked. Each start is a new run placed
+    on a machine, and a run is taken the take of the account that owns that
+    machine when it is placed (owner decision 9, December 19), so a start on
+    another owner's machine, or after the owner moved up the ladder, is taken
+    that owner's take now, and its host rate is the locked list rate less it.
     """
-    from control_plane.attempt_billing import host_rate_micros, snapshot_rates
+    from control_plane.attempt_billing import (
+        host_rate_micros,
+        pin_live_book,
+        placement_take,
+        snapshot_rates,
+    )
 
     quote = payload.get("service_tier_quote")
     if billing_snapshot is None or not isinstance(quote, dict):
@@ -265,14 +277,24 @@ def run_rates(
     run = last_run(conn, job_id)
     if run is None:
         return snapshot_rates(conn, billing_snapshot, payload)
+    pin_live_book(conn)
     accepted = conn.execute(
         """SELECT rate_micros, max_rate_micros FROM restart_quotes
             WHERE job_id = %s AND after_attempt_number = %s""",
         (job_id, run["attempt_number"]),
     ).fetchone()
     if accepted is None:
-        return {column: run[column] for column in _rate_columns()}
-    from control_plane.attempt_billing import placement_take
+        kept = {column: run[column] for column in _rate_columns()}
+        take = placement_take(conn, billing_snapshot)
+        listed = kept["list_rate_micros"]
+        kept.update(
+            take_rate_bp=take.take_rate_bp,
+            take_ladder_on=take.ladder_on,
+            take_level=take.level,
+        )
+        if listed is not None:
+            kept["host_rate_micros"] = host_rate_micros(int(listed), take.take_rate_bp)
+        return kept
 
     rate = int(_value(accepted, "rate_micros", 0))
     most = int(_value(accepted, "max_rate_micros", 1))

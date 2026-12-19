@@ -60,8 +60,8 @@ x-api-environment: &api-env
   # (csv of host_ids, or "*"). Empty = every agent stays on v1.
   XCELSIOR_AGENT_V2_HOSTS: ${XCELSIOR_AGENT_V2_HOSTS:-}
   # The take is a setting in the pricing config (migration 221). This only
-  # seeds that migration; set, it must be the take in force or the API refuses
-  # to start in production. Unset it once 221 has run.
+  # seeds that migration; the API warns at startup while it differs from the
+  # take in force. Unset it once 221 has run.
   XCELSIOR_PLATFORM_CUT: ${XCELSIOR_PLATFORM_CUT:-}
   XCELSIOR_CAD_USD_RATE: ${XCELSIOR_CAD_USD_RATE:-0.73}
   XCELSIOR_SMTP_HOST: ${XCELSIOR_SMTP_HOST:-}

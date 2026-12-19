@@ -7,10 +7,11 @@ above 0 and below 1 is accepted; anything else is a ``ValueError`` that names
 the variable.
 
 The take is now a setting in the pricing config (migration 221, which the
-variable seeded), so the variable decides nothing. Set, it must be the take
-the config in force has: a deployment set to another take believes it takes a
-rate it does not, and the startup check reports it as an error. No route
-reads the take when it is imported, so the finding is what the operator sees.
+variable seeded), so the variable decides nothing. A malformed value is still
+an error. A fraction that is not the take in force is a warning: the operator
+may believe it still sets the take, but a take changed through the admin route
+must never stop the next restart. No route reads the take when it is
+imported, so the finding is what the operator sees.
 """
 
 from __future__ import annotations
@@ -91,8 +92,8 @@ def test_the_startup_check_reports_a_bad_value_as_an_error(monkeypatch):
     assert "platform_cut" in {f.code for f in startup_validation.collect_findings()}
 
 
-def test_the_startup_check_refuses_a_variable_that_is_not_the_take_in_force(monkeypatch):
-    """Set to the take in force it passes; set to any other, it is an error."""
+def test_the_startup_check_warns_of_a_variable_that_is_not_the_take_in_force(monkeypatch):
+    """Set to the take in force it passes; set to any other, it is a warning."""
     import take_rate
     from control_plane import startup_validation
 
@@ -104,8 +105,8 @@ def test_the_startup_check_refuses_a_variable_that_is_not_the_take_in_force(monk
     other = 1500 if in_force.single_bp != 1500 else 1200
     monkeypatch.setenv(VARIABLE, str(Decimal(other) / 10_000))
     finding = startup_validation._check_platform_cut()
-    assert finding is not None and finding.severity == "error"
-    assert finding.code == "platform_cut"
+    assert finding is not None and finding.severity == "warning"
+    assert finding.code == "platform_cut_not_in_force"
     assert f"{other} basis points" in finding.message
     assert f"{in_force.single_bp} basis points" in finding.message
 
@@ -113,12 +114,22 @@ def test_the_startup_check_refuses_a_variable_that_is_not_the_take_in_force(monk
     assert startup_validation._check_platform_cut() is None
 
 
-def test_production_refuses_to_start_on_a_variable_that_is_not_the_take_in_force(monkeypatch):
+def test_production_starts_with_a_variable_that_is_not_the_take_in_force(monkeypatch):
+    """A take changed through the admin route never turns the next restart into an outage."""
     import take_rate
     from control_plane import startup_validation
 
     in_force = take_rate.terms_in_force().single_bp
     monkeypatch.setenv(VARIABLE, "0.15" if in_force != 1500 else "0.12")
+    codes = {f.code: f.severity for f in startup_validation.collect_findings()}
+    assert codes.get("platform_cut_not_in_force") == "warning"
+    assert "platform_cut" not in codes
+
+
+def test_production_refuses_to_start_on_a_malformed_variable(monkeypatch):
+    from control_plane import startup_validation
+
+    monkeypatch.setenv(VARIABLE, "15")
     with pytest.raises(startup_validation.StartupValidationError, match="platform_cut"):
         startup_validation.validate_startup(enforce=True)
 

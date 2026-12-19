@@ -16,9 +16,9 @@ promotion never changes a run already placed. Floor gating, today's payout and
 the host listing call it for the host's own owner.
 
 ``XCELSIOR_PLATFORM_CUT``, which every run was taken until now, is read here
-only to compare: migration 221 carried it into the config, and the API refuses
-to start in production while it is set to a take the config in force does not
-have (``control_plane.startup_validation``).
+only to compare: migration 221 carried it into the config, and the API warns
+at startup while it is set to a take the config in force does not have
+(``control_plane.startup_validation``).
 """
 
 from __future__ import annotations

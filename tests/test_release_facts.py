@@ -74,17 +74,19 @@ def test_render_fills_known_placeholders_and_leaves_other_braces() -> None:
 
 
 def test_llms_txt_holds_placeholders_and_renders_them_all() -> None:
-    """Agents read the MCP floor ("80+ customer tools") and the take rate from it."""
+    """Agents read the MCP floor ("80+ customer tools") and what a host keeps from it.
+
+    What a host keeps is ``{hostKeepTerms}``, a sentence true under any take in
+    force: ``/llms.txt`` and the support chat render this file while the API
+    runs, so it names no single take that stops being every host's when the
+    ladder's levels differ.
+    """
     raw = (ROOT / "llms.txt").read_text()
-    for token in (
-        "{mcpToolCountFloor}",
-        "{xcelAiToolCount}",
-        "{wizardPackage}",
-        "{takeRatePct}",
-        "{hostKeepPct}",
-    ):
+    for token in ("{mcpToolCountFloor}", "{xcelAiToolCount}", "{wizardPackage}", "{hostKeepTerms}"):
         assert token in raw, token
     assert "{mcpToolCount}" not in raw, "prose quotes the floor, not the exact count"
+    for one_figure in ("{takeRatePct}", "{hostKeepPct}"):
+        assert one_figure not in raw, f"{one_figure} cannot render while the levels differ"
     rendered = facts.render(raw)
     assert not re.search(
         r"\{(?:" + "|".join(t.strip("{}") for t in facts.PLACEHOLDERS) + r")\}", rendered
@@ -92,8 +94,18 @@ def test_llms_txt_holds_placeholders_and_renders_them_all() -> None:
     assert f"{facts.mcp_tool_count_floor()}+ customer tools" in rendered
     assert f"{facts.xcel_ai_tool_count()} tools across" in rendered
     prose = " ".join(rendered.split())
-    assert f"Xcelsior keeps {facts.take_rate_pct()}% of every rental" in prose
-    assert f"the host keeps {facts.host_keep_pct()}%" in prose
+    assert facts.host_keep_terms() in prose
+
+
+def test_llms_txt_renders_while_the_ladders_levels_take_different_shares(monkeypatch) -> None:
+    from take_terms import InForceCopy, TakeTerms
+
+    ladder = {"operator": 2000, "veteran": 1800, "elite": 1500, "zenith": 1200}
+    monkeypatch.setattr(
+        facts, "take_in_force", lambda: InForceCopy(TakeTerms(2000, True, ladder), 99)
+    )
+    prose = " ".join(facts.render((ROOT / "llms.txt").read_text()).split())
+    assert "88% as a Zenith" in prose and "80% as an Operator" in prose
 
 
 # ── the written copies ───────────────────────────────────────────────
@@ -298,3 +310,24 @@ def test_the_desktop_app_has_one_version() -> None:
     assert tauri["version"] == "../package.json", "Tauri reads the version from package.json"
     with (desktop / "src-tauri" / "Cargo.toml").open("rb") as fh:
         assert tomllib.load(fh)["package"]["version"] == npm
+
+
+def test_the_assistant_builds_its_host_prompts_while_the_ladders_levels_differ(monkeypatch):
+    """The assistant reads the take when it builds a prompt, never when it is imported.
+
+    A single take read at import would stop the API from starting once the
+    ladder's levels take different shares; the prompts name each level's.
+    """
+    import ai_assistant
+    from take_terms import InForceCopy, TakeTerms
+
+    ladder = {"operator": 2000, "veteran": 1800, "elite": 1500, "zenith": 1200}
+    monkeypatch.setattr(
+        facts, "take_in_force", lambda: InForceCopy(TakeTerms(2000, True, ladder), 99)
+    )
+    pricing = ai_assistant._prompt_pricing({})
+    summary = ai_assistant._prompt_provider_summary({})
+    for prompt in (pricing, summary):
+        assert "88% as a Zenith" in prompt, prompt
+        assert "same at every" not in prompt
+    assert "88% as Zenith" in pricing and "a bigger share" in pricing

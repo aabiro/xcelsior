@@ -26,9 +26,7 @@ gVisor or Kata where the host supports it.
 platform and the same on any host; hosts do not set prices. Instances are
 billed by the second at the rate locked when the run starts, for the whole run.
 Once a run starts, no host and no other customer can take the GPU away; if the
-hardware fails, billing stops and the renter gets a credit. Xcelsior keeps
-{takeRatePct}% of every rental and the host keeps {hostKeepPct}%, one rate for
-every host.
+hardware fails, billing stops and the renter gets a credit. {hostKeepTerms}
 Serverless endpoints bill their running workers' GPU time by the second;
 preset chat, embedding and rerank endpoints bill the higher of that GPU time
 and their per-million-token price. An endpoint with `min_workers: 0` scales
@@ -318,7 +316,7 @@ TypeScript SDK (`@xcelsior-gpu/sdk`): `client.serverless.createEndpoint()`, `.ru
 ```
 
 A host sets no price. A launch is billed the published rate for the GPU
-model, and the host keeps {hostKeepPct}% of it.
+model. {hostKeepTerms}
 
 ### Instance (POST /instance, or the body of POST /api/v1/launch-plans)
 ```json

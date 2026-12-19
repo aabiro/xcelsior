@@ -71,12 +71,44 @@ from ai_assistant_config import (
 )
 from control_plane.contracts import LAUNCH_PRICING_MODES
 from money import CURRENCY, round_to_micro
-from release_facts import host_keep_pct, take_rate_pct
+from release_facts import host_keep_terms
 
 log = logging.getLogger("xcelsior.ai_assistant")
 
-_TAKE_RATE_PCT = take_rate_pct()
-_HOST_KEEP_PCT = host_keep_pct()
+
+def _one_keep_pct() -> int | float | None:
+    """What every host keeps, in percent; None while the take ladder's levels differ."""
+    import release_facts
+    from take_terms import pct
+
+    one = release_facts.take_in_force().terms.single_bp
+    return None if one is None else pct(10_000 - one)
+
+
+def _host_share_words() -> str:
+    """The host's share as a prompt can state it: '80%', or each ladder level's."""
+    one = _one_keep_pct()
+    if one is not None:
+        return f"{one}%"
+    from release_facts import host_keep_pct_by_level
+
+    keeps = host_keep_pct_by_level()
+    return (
+        "the share for their ladder level ("
+        + ", ".join(f"{share}% as {level.title()}" for level, share in keeps.items())
+        + ")"
+    )
+
+
+def _ladder_share_line() -> str:
+    """What climbing the ladder changes about a host's share, under the take in force."""
+    if _one_keep_pct() is not None:
+        return "Climbing the host ladder gets a host paid more often, not a bigger share."
+    return (
+        "Climbing the host ladder gets a host paid more often, and a bigger share of each "
+        "rental placed after the promotion."
+    )
+
 
 _sign_confirmation_id = sign_confirmation_id
 _verify_confirmation_token = verify_confirmation_token
@@ -2820,13 +2852,13 @@ Hardware: {gpu} / {vram} VRAM / {tflops} TFLOPS (XCU score)
 HOW PRICING WORKS:
 - Xcelsior sets the price. Every GPU model has one published hourly rate, the same on every host.
 - Hosts do not set, raise or discount their rate, and no host can charge a premium.
-- The host keeps {_HOST_KEEP_PCT}% of every rental; Xcelsior keeps {_TAKE_RATE_PCT}%. The split is the same at every ladder tier, from the first rental.
-- Climbing the host ladder gets a host paid more often, not a bigger share.
+- {host_keep_terms()}
+- {_ladder_share_line()}
 - What wins a host more rentals is reliability: uptime, passing verification, and finishing jobs.
 
 YOUR ROLE AS HEXARA:
 1. Call `get_pricing` to show the published rate for this GPU model.
-2. Call `estimate_cost` for this GPU at 40%, 60%, and 80% utilisation, then take {_HOST_KEEP_PCT}% of each to show what the host would earn in a month.
+2. Call `estimate_cost` for this GPU at 40%, 60%, and 80% utilisation, then take {_host_share_words()} of each to show what the host would earn in a month.
 3. There is no rate to choose. If they ask to charge more or less, explain that Xcelsior sets one rate per GPU model so renters see the same price on every host.
 4. NEVER quote a rate without first pulling it with `get_pricing`."""
 
@@ -2990,7 +3022,7 @@ WHAT TO WATCH FOR:
 - {_BASE_DOMAIN}/dashboard → My GPU: stop/start listing, view reviews.
 
 EARNINGS NOTE:
-- Every host keeps {_HOST_KEEP_PCT}% of what renters pay; Xcelsior keeps {_TAKE_RATE_PCT}%. Same at every tier, from the first rental.
+- {host_keep_terms()}
 - The rate is the published one for the GPU model; hosts don't set it.
 
 CALL TO ACTION: Tell them to check {_BASE_DOMAIN}/dashboard to watch for their first booking, and to run `journalctl -u xcelsior-worker -f` if they want to see live activity.

@@ -782,9 +782,12 @@ def _check_platform_cut() -> Finding | None:
 
     The take is a setting in the pricing config (``pricing_configs``,
     migration 221, read by ``billing/take_rate.py``). The variable is only the
-    value migration 221 seeded every config with. Set to anything else, the
-    deployment believes it takes a rate it does not, so it is an error and
-    production refuses to start; unset, there is nothing to compare.
+    value migration 221 seeded every config with, and nothing reads it for
+    money. A value that is not a plain fraction is an error, as it was before
+    221. A fraction that is not the take in force is a warning: the operator
+    may believe the variable still sets the take, but refusing to start would
+    turn a take changed through the admin route into an outage at the next
+    restart. Unset, there is nothing to compare.
     """
     from take_rate import VARIABLE, bootstrap_take_bp
 
@@ -817,11 +820,11 @@ def _check_platform_cut() -> Finding | None:
         else "a take per ladder level " + ", ".join(f"{k} {v}" for k, v in terms.by_level().items())
     )
     return Finding(
-        code="platform_cut",
-        severity="error",
+        code="platform_cut_not_in_force",
+        severity="warning",
         message=(
             f"{VARIABLE} is {set_bp} basis points but the pricing config in force takes "
-            f"{in_force}"
+            f"{in_force}; the variable sets nothing"
         ),
         remediation=remediation,
     )

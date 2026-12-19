@@ -408,6 +408,10 @@ def test_the_write_path_previews_saves_only_when_confirmed_and_refuses_a_stale_p
         ({"take_ladder_bp": {"operator": 2000}}, "exactly"),
         ({"take_ladder_on": "yes"}, "true or false"),
         ({"take_cut": 1500}, "no setting take_cut"),
+        # Refused as a 422 by the write path, never a 500 from the database.
+        ({"stale_after_s": 2**31}, "out of range"),
+        ({"disk_storage_rate_micros": 2**63}, "out of range"),
+        ({"publish_time_zone": "America"}, "not a time zone"),
     ],
 )
 def test_the_write_path_refuses_a_take_the_rules_refuse(changes, why):
@@ -553,6 +557,141 @@ def test_a_run_keeps_its_frozen_take_through_a_new_config_and_a_promotion(
             _sql(f"UPDATE job_attempts SET {column} = %s WHERE attempt_id = %s", (value, attempt))
 
 
+# ── a start inside the rate lock: the renter's rate locked, the take decided now ──
+
+
+def test_a_start_inside_the_rate_lock_keeps_the_renters_rates_and_takes_the_owners_take_now(
+    paid_fleet,  # noqa: F811
+):
+    """Owner decision 9: the lock is the renter's; each start is a run placed now.
+
+    A start within seven days of the stop keeps every rate the customer pays.
+    The run is still placed on a machine now, so it is taken the take of the
+    account that owns the machine now, and its host rate is the locked list
+    rate less that take: a machine that changed hands pays its new owner's
+    take, not the old owner's.
+    """
+    from control_plane.attempts import report_attempt_status
+    from rate_quote import refresh_pending_funding
+    from tests._paid_fleet import reserve, start
+
+    host = paid_fleet["host"]
+    operator, zenith = _account("operator"), _account("zenith")
+    _sql("UPDATE hosts SET owner_user_id = %s WHERE host_id = %s", (operator, host))
+    with config_in_force(_ladder_on(), reason="a restart is taken its owner's take"):
+        job = submit(paid_fleet)
+        _, first = start(paid_fleet, reserve(paid_fleet, claim(paid_fleet)))
+        taken = LADDER["operator"]
+        assert _frozen(first["attempt_id"]) == (taken, True, "operator", _host_rate(taken))
+        run_transaction(lambda conn: report_attempt_status(conn, status="stopped", **first))
+
+        _sql("UPDATE hosts SET owner_user_id = %s WHERE host_id = %s", (zenith, host))
+        started = client.post(f"/instances/{job['job_id']}/start")
+        assert started.status_code == 200, started.text[:300]
+        refresh_pending_funding(scope_gpu_models=[paid_fleet["model"]])
+        _, second = start(paid_fleet, reserve(paid_fleet, claim(paid_fleet)))
+        taken = LADDER["zenith"]
+        assert _frozen(second["attempt_id"]) == (taken, True, "zenith", _host_rate(taken))
+
+    renter = _sql(
+        "SELECT customer_rate_micros, list_rate_micros, max_rate_micros, payout_topup_micros,"
+        " price_book_version, billed_gpu_count FROM job_attempts WHERE job_id = %s"
+        " ORDER BY attempt_number",
+        (job["job_id"],),
+    )
+    assert len(renter) == 2 and renter[0] == renter[1], "the renter's rates are locked"
+
+
+# ── a take change waits out its notice; a price rollback keeps the take ──
+
+
+def _free_past_slot():
+    """A publish slot in the past that no book holds: a publish there runs as of now."""
+    from datetime import date, datetime, time as day_time, timedelta, timezone
+
+    with _get_pg_pool().connection() as conn:
+        settings = price_book.settings_for_next_publish(conn)
+    for _attempt in range(20):
+        day = date(1950, 1, 1) + timedelta(days=uuid.uuid4().int % 20_000)
+        slot = price_book.slot_on_or_before(
+            datetime.combine(day, day_time(23, 0), timezone.utc), settings
+        )
+        if not _sql("SELECT 1 FROM price_books WHERE slot_at = %s", (slot,)):
+            return slot
+    raise AssertionError("no free past slot")
+
+
+def test_a_take_change_waits_thirty_days_of_notice_before_a_publish_puts_it_in_force():
+    """The rules, "Changing it": hosts get 30 days' notice of a take change."""
+    from datetime import datetime, timedelta, timezone
+
+    before = newest_test_config()
+    publish_test_book()  # the newest config in force, so only the change below waits
+    with _get_pg_pool().connection() as conn:
+        current = price_book.settings_in_force(conn)
+        preview = price_book.preview_config(conn, _flat(1500))
+    assert preview["take"]["notice_ends_at"] is not None
+    soonest = datetime.now(timezone.utc) + price_book.TAKE_NOTICE
+    assert datetime.fromisoformat(preview["takes_effect_at"]) >= soonest - timedelta(minutes=5)
+    try:
+        version = new_test_config(_flat(1500), reason="a take change owes notice")
+        [(saved_at,)] = _sql(
+            "SELECT created_at FROM pricing_configs WHERE config_version = %s", (version,)
+        )
+        ends = saved_at + price_book.TAKE_NOTICE
+        early = ends - timedelta(seconds=1)
+        with _get_pg_pool().connection() as conn:
+            assert (
+                price_book.settings_to_publish(conn, early).config_version == current.config_version
+            )
+            assert price_book.settings_to_publish(conn, ends).config_version == version
+            view = price_book.config_view(conn)
+        assert view["waiting"]["take_notice_ends_at"] == ends.isoformat()
+        assert view["next_publish_config_version"] == current.config_version
+
+        # Saved over the waiting take to fix something else, a config keeps its notice.
+        fixed = new_test_config(
+            {"disk_storage_rate_micros": current.disk_storage_rate_micros + 1},
+            reason="a disk rate fixed while a take change waits",
+        )
+        with _get_pg_pool().connection() as conn:
+            assert (
+                price_book.settings_to_publish(conn, early).config_version == current.config_version
+            )
+            assert price_book.settings_to_publish(conn, ends).config_version == fixed
+            assert (
+                price_book.preview_config(conn, {"stale_after_s": 3600})["take"]["notice_ends_at"]
+                == ends.isoformat()
+            ), "a config over the waiting take keeps its notice end"
+
+        # A publish now keeps the take in force.
+        published = price_book.publish_slot(_free_past_slot(), published_by="test")
+        assert published["published"] and published["config_version"] == current.config_version
+        assert take_rate.terms_in_force() == price_book._terms(current)
+
+        # A config that puts the take back owes no notice: the next publish uses it.
+        back = new_test_config(_flat(current.take_rate_bp), reason="the take change withdrawn")
+        with _get_pg_pool().connection() as conn:
+            now = datetime.now(timezone.utc)
+            assert price_book.settings_to_publish(conn, now).config_version == back
+    finally:
+        config_back_to(before, reason="the notice test")
+
+
+def test_a_price_rollback_keeps_the_take_in_force():
+    """A republish copies an older book's rates and keeps the config in force."""
+    old = publish_test_book()
+    with config_in_force(_flat(1500), reason="a rollback keeps the take") as version:
+        copy = price_book.republish(old, published_by="test", reason="prices only")
+        assert copy["config_version"] == version
+        [(kept,)] = _sql(
+            "SELECT config_version FROM price_books WHERE book_version = %s",
+            (copy["book_version"],),
+        )
+        assert kept == version
+        assert take_rate.terms_in_force().flat_bp == 1500, "the take is not rolled back"
+
+
 # ── (i): floor gating and the host listing use the host's own take ────
 
 
@@ -617,33 +756,36 @@ def _generator():
     return _load(ROOT / "api/scripts/generate_release_facts.py", "generate_release_facts")
 
 
-def test_the_copy_is_the_take_in_force_and_every_written_copy_quotes_it():
-    from control_plane import startup_validation
+def test_every_written_copy_quotes_the_take_in_the_checked_in_copy():
+    """The frontend, docs and wizard are generated from ``core/take_in_force.json``.
 
+    The checked-in copy is written from production's database
+    (``api/scripts/snapshot_take_in_force.py``), so CI holds every generated
+    file to it and never to the test database's take: after a take change in
+    production the copy and the test database differ, and the release must
+    still build. Whether the copy is production's take in force is checked
+    against production (``snapshot_take_in_force.py --check``, and the
+    startup warning ``take_copy_stale``).
+    """
     copy = load_in_force_copy()
-    assert copy.terms == take_rate.terms_in_force(), (
-        "core/take_in_force.json is not the test database's take in force; write it again "
-        "with api/scripts/snapshot_take_in_force.py"
-    )
-    assert _snapshot_script().main(["--check"]) == 0
-    assert startup_validation._check_take_copy() is None
-
-    one = copy.terms.single_bp
-    assert one is not None
-    assert release_facts.take_rate_pct() == one / 100
-    assert release_facts.host_keep_pct() == (10_000 - one) / 100
     facts = json.loads((ROOT / "api/frontend/src/lib/release-facts.json").read_text())
-    assert facts["takeRatePct"] == one / 100
+    assert facts["takeRatePctByLevel"] == {k: v / 100 for k, v in copy.terms.by_level().items()}
     assert facts["hostKeepPctByLevel"] == {
         k: (10_000 - v) / 100 for k, v in copy.terms.by_level().items()
     }
-
     generator = _generator()
     billing = (ROOT / "api/fern/pages/billing.mdx").read_text(encoding="utf-8")
     assert billing == generator.billing_page(billing)
     assert release_facts.host_keep_terms() in billing
     assert f"waits {release_facts.first_withdrawal_hold_days()} days" in billing
     assert f"start at {release_facts.minimum_withdrawal()}." in billing
+
+    one = copy.terms.single_bp
+    if one is None:
+        pytest.skip("the copy's ladder levels differ; single-figure copy refuses to generate")
+    assert release_facts.take_rate_pct() == one / 100
+    assert release_facts.host_keep_pct() == (10_000 - one) / 100
+    assert facts["takeRatePct"] == one / 100
     wizard = (ROOT / "api/wizard/src/take-rate.generated.ts").read_text(encoding="utf-8")
     assert wizard == generator.wizard_take()
 
@@ -671,6 +813,13 @@ def test_a_new_take_in_force_makes_the_copy_stale_until_it_is_written_again(monk
         assert script.main(["--check"]) == 1
         written = script.in_force_copy()
         assert written.terms == TakeTerms(1500, False, dict.fromkeys(LEVELS, 1500))
+        # Written again, the copy is the take in force: the check and the startup pass.
+        import take_terms
+
+        monkeypatch.setattr(script, "load_in_force_copy", lambda: written)
+        assert script.main(["--check"]) == 0
+        monkeypatch.setattr(take_terms, "load_in_force_copy", lambda *_a, **_k: written)
+        assert startup_validation._check_take_copy() is None
         assert json.loads(written.to_json())["take_rate_bp"] == 1500
         monkeypatch.setattr(release_facts, "take_in_force", lambda: written)
         assert release_facts.render("{takeRatePct}/{hostKeepPct}") == "15/85"
