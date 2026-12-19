@@ -29,6 +29,8 @@ EXEMPT = (
     ":!tests/test_names_the_cutover_deleted_stay_deleted.py",
     # Proves 214 drops the compute catalog tables and its downgrade restores them.
     ":!tests/test_stripe_holds_no_compute_rate.py",
+    # Proves 220 switches the retired per-job settlement task off.
+    ":!tests/test_migration_220_carries_host_money_into_the_ledger.py",
 )
 
 #: One list per deletion. Each holds identifiers that cannot appear innocently.
@@ -246,6 +248,25 @@ DELETED: dict[str, tuple[str, ...]] = {
         "RateCardMissing",
         "load_rate_card",
         "export_gpu_hardware_catalog",
+    ),
+    "per-job settlement and payout_splits as the balance (Phase 6)": (
+        "prepare_settlement",
+        "claim_settlements",
+        "mark_settlement_paid",
+        "mark_awaiting_paypal_capture",
+        "mark_settlement_retry",
+        "SettlementConflict",
+        "split_source_micros",
+        "refuse_unpayable",
+        "split_payout(",
+        "settle_queued_payouts",
+        "_process_stripe_claim",
+        "_stripe_create_transfer",
+        "provider_settlement_daily",
+        "create_marketplace_order",
+        "capture_marketplace_order",
+        "marketplace_purchase_unit",
+        "seller_payee",
     ),
 }
 

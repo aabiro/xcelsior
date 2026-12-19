@@ -103,9 +103,9 @@ def test_already_admitted_v1_launch_billing_and_placement_are_preserved():
         "max_rate_micros": 1_750_000,
         "customer_rate_micros": 1_750_000,
         "list_rate_micros": 1_750_000,
-        "host_rate_micros": None,
-        "payout_topup_micros": None,
-        "take_rate_bp": None,
+        "host_rate_micros": 1_400_000,  # 80% of the rate it was sold at
+        "payout_topup_micros": 0,
+        "take_rate_bp": 2000,
         "price_book_version": None,
     }
     with pytest.raises(ValueError, match="Host GPU"):

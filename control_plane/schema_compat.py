@@ -173,7 +173,11 @@ from psycopg import Connection
 # 218 adds `wallets.zero_since` and `zero_balance_hold_steps`, which storage
 # billing and the zero-balance hold sweep read.
 # 219 adds `disk_stores`, which every stopped report and every start read.
-REQUIRED_MIN_REVISION = "219"
+# 220 adds the platform ledger (`platform_ledger_transactions`,
+# `platform_ledger_postings`) and `provider_balances`, which every accrual,
+# withdrawal, deduction and balance read writes or reads. A database at 219
+# raises UndefinedTable on the first payout cycle.
+REQUIRED_MIN_REVISION = "220"
 REQUIRED_MAX_REVISION: str | None = None
 
 

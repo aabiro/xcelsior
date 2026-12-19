@@ -249,6 +249,12 @@ BILLING_TABLES = frozenset(
         # append-only (RUNTIME_APPEND_ONLY_TABLES).
         "ledger_transactions",
         "ledger_postings",
+        # The platform ledger (220): host earnings, balances, withdrawals and
+        # card fees. Written only by billing/platform_ledger.py; the two
+        # ledger tables are append-only, the balances its cache.
+        "platform_ledger_transactions",
+        "platform_ledger_postings",
+        "provider_balances",
         # Disputes, card refunds and reversals: recorded, never edited.
         "payment_notices",
         "wallet_holds",
@@ -433,6 +439,9 @@ RUNTIME_APPEND_ONLY_TABLES = frozenset(
         "ledger_transactions",
         "ledger_postings",
         "payment_notices",
+        # The platform ledger (220), on the same terms.
+        "platform_ledger_transactions",
+        "platform_ledger_postings",
         # The price history (212): every past rate stays as it was published.
         "pricing_configs",
         "market_references",
@@ -630,6 +639,14 @@ DENIAL_CONTRACT: tuple[tuple[str, str, str], ...] = (
     ("api", "payment_notices", "UPDATE"),
     # the reconciler reads the ledger and never writes money
     ("reconciler", "ledger_postings", "INSERT"),
+    # the platform ledger (220) takes new transactions and is never edited,
+    # and the reconciler that checks it moves no host money
+    ("billing", "platform_ledger_transactions", "UPDATE"),
+    ("billing", "platform_ledger_postings", "DELETE"),
+    ("api", "platform_ledger_postings", "UPDATE"),
+    ("api", "platform_ledger_transactions", "DELETE"),
+    ("reconciler", "platform_ledger_postings", "INSERT"),
+    ("reconciler", "provider_balances", "UPDATE"),
 )
 
 

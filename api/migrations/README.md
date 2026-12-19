@@ -98,7 +98,21 @@ since spent on other content. The companion anticipated this and instructs
 the implementer to inspect the real head and renumber (§14, §22.10). This
 table is that renumbering, recorded once so no future work guesses.
 
-**Repository head: `219_a_stopped_disk_is_pushed_to_the_disk_registry.py`.**
+**Repository head: `220_host_money_is_kept_in_the_ledger.py`.**
+
+220 keeps host money in a ledger (Phase 6 of the definitive build plan):
+`platform_ledger_transactions` (host earnings, releases and forfeits of held
+earnings, deductions, withdrawals, their returns and payments, and card fees)
+and `platform_ledger_postings`, whose lines sum to zero (a deferred constraint
+trigger) and whose host lines equal the transaction's amount. Both refuse
+UPDATE, DELETE and TRUNCATE with 202's function. `provider_balances` caches
+each host's available, held and withdrawing balance, written only with the
+postings. The conversion replays every earning, deduction and withdrawal into
+the ledger under a lock on the three host money tables, and refuses, changing
+nothing, if a host's replayed balances differ from its rows or a per-job Stripe,
+PayPal or Wise settlement is still unpaid (those paths are deleted). It switches
+off the `provider_settlement_daily` task. The runtime floor moves to 220.
+Downgrade drops the three tables; the rows still carry every amount.
 
 219 adds `disk_stores`: one row per stopped run whose host said, in its
 `stopped` report's transaction, that it is pushing the disk to the disk

@@ -1,6 +1,6 @@
 """A usage meter records what its customer was charged, so its provider can be paid.
 
-Provider settlement pays a job only when its usage meter equals its wallet
+A host's earning accrues only when the job's usage meter equals its wallet
 charges. A serverless worker's meter was priced like a VM's, from the attempt's
 running report at the host's list rate, while the serverless biller charges
 from the worker's allocation (model download and load included: the GPU was
@@ -18,7 +18,7 @@ from psycopg.rows import dict_row
 
 from billing import get_billing_engine
 from control_plane.attempt_billing import billable_end_sql
-from provider_settlement import SettlementNotEligible, prepare_settlement
+from provider_settlement import SettlementNotEligible, reconciled_charge
 from serverless.metering import bill_active_serverless_workers
 from tests.test_serverless_native_lifecycle import native, report, start  # noqa: F401
 
@@ -85,9 +85,22 @@ def provider(native):  # noqa: F811
 
 
 def _settle(x, provider_id):
+    """What the host's earning would be accrued from: the job's exact, reconciled charge."""
     with x.pool.connection() as conn:
         conn.row_factory = dict_row
-        return prepare_settlement(conn, job_id=x.jid, provider_id=provider_id, rail="wise")
+        job = conn.execute(
+            """SELECT j.job_id, j.host_id, j.spec->>'job_type' AS job_type,
+                      NULLIF(j.owner_id, '') AS job_owner, h.provider_id
+                 FROM jobs j JOIN hosts h ON h.host_id = j.host_id
+                WHERE j.job_id = %s FOR UPDATE OF j""",
+            (x.jid,),
+        ).fetchone()
+        assert job["provider_id"] == provider_id
+        _customer, charged = reconciled_charge(
+            conn, job_id=x.jid, auth=dict(job), allow_attempt_hosts=True
+        )
+        conn.rollback()
+    return {"source_total_micros": charged}
 
 
 def test_a_serverless_worker_is_metered_and_paid_on_what_it_charged(native, provider):  # noqa: F811

@@ -402,6 +402,11 @@ def snapshot_rates(conn, billing_snapshot: dict | None, payload: dict) -> dict[s
         return rates
     validate_quote(quote)
     if quote.get("policy_version") == "rate-quote-v1":
+        # A quote from before the price book (a run restarted inside its rate
+        # lock keeps it). Its rate is the list rate it was sold at, and the
+        # host earns that less the take rate, as from a book row: the old
+        # charge x (1 - cut) split is deleted (Phase 6), so a run placed
+        # without a host rate would earn nothing.
         unit = int(quote["unit_amount_micros"])
         count = int(quote["num_gpus"])
         return {
@@ -409,9 +414,9 @@ def snapshot_rates(conn, billing_snapshot: dict | None, payload: dict) -> dict[s
             "max_rate_micros": unit,
             "customer_rate_micros": unit,
             "list_rate_micros": unit,
-            "host_rate_micros": None,
-            "payout_topup_micros": None,
-            "take_rate_bp": None,
+            "host_rate_micros": host_rate_micros(unit, take),
+            "payout_topup_micros": 0,
+            "take_rate_bp": take,
             "price_book_version": None,
         }
     take = platform_cut_bps()

@@ -1,105 +1,117 @@
-"""A reversed Stripe transfer holds the host's share, once, until an admin pays or forfeits it."""
+"""A withdrawal the platform takes back holds what it paid for, once, until an admin decides.
+
+Only the platform reverses a Stripe transfer (an operator taking a payout back
+in the dashboard). Putting the money straight back on the host's balance would
+pay it out again on the next withdrawal, so each job the withdrawal paid for is
+held for an admin to pay back or forfeit, and a deduction it netted is owed
+again. The platform ledger records the money coming back. A redelivery changes
+nothing, and a partial reversal is left for a person.
+"""
 
 from __future__ import annotations
 
-import time
-import uuid
+import os
 
-import pytest
-from psycopg.rows import dict_row
+os.environ.setdefault("XCELSIOR_ENV", "test")
 
+import provider_payouts as payouts
 from stripe_connect import StripeConnectManager
-
-try:
-    from db import _get_pg_pool
-
-    _pool = _get_pg_pool()
-    with _pool.connection() as _c:
-        _c.execute("SELECT 1 FROM payout_splits LIMIT 0")
-except Exception as _e:  # pragma: no cover
-    pytestmark = pytest.mark.skip(f"no pg pool: {_e}")
-    _pool = None
-
-
-def _earnings(provider_id: str) -> int:
-    with _pool.connection() as conn:
-        with conn.cursor(row_factory=dict_row) as cur:
-            row = cur.execute(
-                """SELECT COALESCE(SUM(provider_share_micros), 0) AS n
-                     FROM payout_splits
-                    WHERE provider_id = %s AND payment_rail = 'balance'
-                      AND settlement_status = 'queued' AND withdrawal_id IS NULL""",
-                (provider_id,),
-            ).fetchone()
-    return int(row["n"])
-
-
-@pytest.fixture
-def paid_split():
-    tag = uuid.uuid4().hex[:10]
-    provider = f"rev-{tag}"
-    job = f"job-rev-{tag}"
-    transfer = f"tr_{tag}"
-    now = time.time()
-    with _pool.connection() as conn:
-        conn.execute(
-            """INSERT INTO provider_accounts
-                 (provider_id, provider_type, stripe_account_id, status, email,
-                  legal_name, country, province, created_at, default_currency)
-               VALUES (%s, 'individual', '', 'active', %s, 'Rev', 'CA', 'ON', %s, 'cad')""",
-            (provider, f"{provider}@example.test", now),
-        )
-        conn.execute(
-            """INSERT INTO payout_splits
-                 (job_id, provider_id, customer_id, currency, payment_rail,
-                  settlement_status, source_total_micros, total_micros,
-                  provider_share_micros, platform_share_micros, gst_hst_micros,
-                  rounding_adjustment_micros, platform_cut_bps, tax_rate_bps,
-                  settlement_key, rail_idempotency_key, tenant_id, created_at,
-                  stripe_transfer_id, withdrawal_id)
-               VALUES (%s, %s, %s, 'CAD', 'balance', 'paid', 10000000, 10000000,
-                       8500000, 1500000, 0, 0, 1500, 0, %s, %s, %s, to_timestamp(%s),
-                       %s, 1)""",
-            (
-                job,
-                provider,
-                provider,
-                f"key:{job}",
-                f"rail:{job}",
-                provider,
-                now,
-                transfer,
-            ),
-        )
-        conn.commit()
-    yield provider, transfer
-    with _pool.connection() as conn:
-        conn.execute("DELETE FROM payout_splits WHERE provider_id = %s", (provider,))
-        conn.execute("DELETE FROM provider_accounts WHERE provider_id = %s", (provider,))
-        conn.commit()
+from tests.test_host_money_is_kept_in_the_platform_ledger import _balanced, _types
+from tests.test_provider_payouts import (  # noqa: F401
+    _accrue,
+    _no_hold,
+    _rows,
+    _splits,
+    provider,
+    stripe_fake,
+)
 
 
 def _held(provider_id: str) -> list[dict]:
-    from provider_payouts import list_held_earnings
+    return [
+        row for row in payouts.list_held_earnings(limit=500) if row["provider_id"] == provider_id
+    ]
 
-    return [row for row in list_held_earnings(limit=500) if row["provider_id"] == provider_id]
+
+def _reverse(transfer_id: str, cents: int) -> None:
+    StripeConnectManager()._handle_transfer_reversed(
+        {"id": transfer_id, "amount_reversed": cents, "metadata": {}}
+    )
 
 
-def test_a_reversed_transfer_holds_the_share_once_until_an_admin_decides(paid_split):
-    provider, transfer = paid_split
-    assert _earnings(provider) == 0
-    mgr = StripeConnectManager()
-    mgr._handle_transfer_reversed({"id": transfer, "amount_reversed": 850, "metadata": {}})
-    # Only the platform reverses a transfer. The share is kept, not zeroed,
-    # and it is not withdrawable again until an admin says so.
-    assert _earnings(provider) == 0
-    held = _held(provider)
-    assert len(held) == 1
-    mgr._handle_transfer_reversed({"id": transfer, "amount_reversed": 850, "metadata": {}})
-    assert len(_held(provider)) == 1
-    assert _earnings(provider) == 0
+def test_a_reversed_withdrawal_holds_what_it_paid_once_until_an_admin_decides(
+    provider, stripe_fake
+):
+    _no_hold(provider.provider_id)
+    job = provider.job(10_000)  # $85 earned
+    _accrue(provider)
+    payouts.add_deduction(provider.provider_id, amount_cad="20", reason="dispute", actor="admin-1")
+    paid = payouts.request_withdrawal(provider.provider_id, method="stripe", requested_by="p")
+    assert (paid["status"], paid["amount_micros"]) == ("paid", 65_000_000), paid.get("error")
+    [transfer] = stripe_fake.transfers
+    before = _balanced(provider.provider_id)
 
-    from provider_payouts import resolve_held_earning
+    # Part of the transfer taken back: which jobs is not knowable, so nothing moves.
+    _reverse(transfer["id"], 1_000)
+    assert _balanced(provider.provider_id) == before
+    assert {row["settlement_status"] for row in _splits(provider.provider_id)} == {"paid"}
 
-    assert resolve_held_earning(held[0]["job_id"], pay=True, actor="test-admin") == 1
-    assert _earnings(provider) == 8_500_000
+    _reverse(transfer["id"], 6_500)
+    assert _balanced(provider.provider_id) == {
+        "available_micros": -20_000_000,  # the dispute is owed again
+        "held_micros": 85_000_000,  # the job waits for an admin
+        "withdrawing_micros": 0,
+    }
+    [row] = _splits(provider.provider_id)
+    assert (row["settlement_status"], row["withdrawal_id"]) == ("manual_review", None)
+    assert [h["job_id"] for h in _held(provider.provider_id)] == [job]
+    assert payouts.get_balance(provider.provider_id)["paid_micros"] == 0
+
+    _reverse(transfer["id"], 6_500)  # a redelivery
+    assert _types(provider.provider_id).count("withdrawal_reversed") == 1
+    assert len(_held(provider.provider_id)) == 1
+
+    assert payouts.resolve_held_earning(job, pay=True, actor="admin-1") == 1
+    assert _balanced(provider.provider_id)["available_micros"] == 65_000_000
+    again = payouts.request_withdrawal(provider.provider_id, method="stripe", requested_by="p")
+    assert (again["status"], again["earnings_micros"], again["adjustments_micros"]) == (
+        "paid",
+        85_000_000,
+        -20_000_000,
+    )
+    assert _balanced(provider.provider_id) == {
+        "available_micros": 0,
+        "held_micros": 0,
+        "withdrawing_micros": 0,
+    }
+
+
+def test_a_reversed_withdrawal_can_be_forfeited(provider, stripe_fake):
+    _no_hold(provider.provider_id)
+    job = provider.job(10_000)
+    _accrue(provider)
+    payouts.request_withdrawal(provider.provider_id, method="stripe", requested_by="p")
+    _reverse(stripe_fake.transfers[0]["id"], 8_500)
+    assert payouts.resolve_held_earning(job, pay=False, actor="admin-1") == 1
+    assert _balanced(provider.provider_id) == {
+        "available_micros": 0,
+        "held_micros": 0,
+        "withdrawing_micros": 0,
+    }
+    assert _types(provider.provider_id)[-2:] == ["withdrawal_reversed", "host_forfeit"]
+
+
+def test_a_reversal_of_a_transfer_that_paid_no_withdrawal_changes_nothing(provider):
+    provider.job(10_000)
+    _accrue(provider)
+    before = _balanced(provider.provider_id)
+    _reverse("tr_paid_nothing_here", 8_500)
+    assert _balanced(provider.provider_id) == before
+    assert (
+        _rows(
+            "SELECT 1 FROM platform_ledger_transactions WHERE tx_type = 'withdrawal_reversed' "
+            "AND provider_id = %s",
+            (provider.provider_id,),
+        )
+        == []
+    )

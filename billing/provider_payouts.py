@@ -5,20 +5,23 @@ a creator platform pays out (owner's decision, 2026-12-08). Before this, a
 provider was paid one job at a time and only when something called the
 per-job payout route; nothing did, so no provider was ever paid.
 
-**Accrual.** :func:`accrue_earnings` writes each attempt's exact host earning
-to ``payout_splits`` on the rail ``balance`` once its usage is final and billed,
-from the same evidence as the per-job settlement
-(``provider_settlement.reconciled_charge``). New attempts use their frozen
-host rate, GPU-seconds, and book top-up; older attempts without those terms
-retain the historical split of their exact customer charge at the configured
-take rate. A platform subsidy is explicit when the frozen host earning exceeds
-the customer charge. Relaunches are attributed through each meter's attempt
-host, never through the job's latest host. Incremental accrual uses each
-attempt's prior source and earnings, so a stopped instance pays for the time
-it ran without paying it twice. A failed job pays the provider when the failure
-was the customer's (their image, their code). When it was the host's, or it is
-unclear, the share is written as ``manual_review``: held, not withdrawable,
-until an admin pays or forfeits it.
+**Accrual.** :func:`accrue_earnings` writes each attempt's host earning to
+``payout_splits`` on the rail ``balance`` once its usage is final and billed,
+from the evidence that the renter's charges equal its meters
+(``provider_settlement.reconciled_charge``). The earning is the attempt's
+frozen host rate plus the book's top-up, times its billable GPU-seconds,
+rounded down to the cent once over the whole run: each pass earns the cents the
+run has reached less what earlier passes earned, so however a run is split
+into passes the host's total is rate x seconds rounded down. An attempt from
+before rates were frozen (213) earns nothing new: what is still unaccrued on it
+is refused (``no_frozen_host_rate``) for a person to decide. A platform subsidy
+is explicit when the earning exceeds the customer charge. Relaunches are
+attributed through each meter's attempt host, never through the job's latest
+host. A failed job pays the provider when the failure was the customer's
+(their image, their code). When it was the host's, or it is unclear, the share
+is written as ``manual_review``: held, not withdrawable, until an admin pays or
+forfeits it. Each earning is posted to the platform ledger in the same
+transaction as its row (``billing/platform_ledger.py``).
 
 Who paid decides what accrues (owner's decisions, 2026-12-08):
 
@@ -36,9 +39,11 @@ Who paid decides what accrues (owner's decisions, 2026-12-08):
 * A provider renting their own machine is held for review: a stolen card
   spent on your own machine would otherwise come back out as a clean payout.
 
-**Balance.** Queued balance rows, less any deduction a provider owes
-(``provider_balance_adjustments``: a dispute, or a refund for a host's fault
-after the money left).
+**Balance.** The platform ledger's: what the host has available (earnings,
+less any deduction it owes: a dispute, or a refund for a host's fault after the
+money left, ``provider_balance_adjustments``), held for review, and in a
+withdrawal. The rows say which jobs it is for; a withdrawal is refused if they
+and the ledger disagree.
 
 **Withdrawal.** The provider presses Withdraw once the balance reaches the
 minimum (``XCELSIOR_PAYOUT_MIN_CAD``, $20 by default, owner 2026-12-08; an admin may set one
@@ -70,22 +75,19 @@ import logging
 import os
 import uuid
 from contextlib import contextmanager
-from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
-from typing import Any, Callable
+from decimal import Decimal, InvalidOperation
+from typing import Any
 
+import platform_ledger
 from money import CURRENCY, CURRENCY_LOWER, MICROS_PER_CAD, micros_to_cad
 from provider_settlement import (
     MICROS_PER_CENT,
     SettlementError,
-    SettlementNotEligible,
-    _half_up_div,
     payout_attempts,
     payout_split_from_earnings,
-    platform_cut_bps,
     rail_idempotency_key,
     reconciled_charge,
     settlement_key,
-    split_source_micros,
     tax_rate_bps_for_province,
 )
 
@@ -346,19 +348,6 @@ def _funding(conn, customer_id: str, job_id: str) -> str:
     return "unfunded" if unfunded == sum(spent.values()) else "partly_unfunded"
 
 
-#: What a refused or held split says when the per-job settlement meets one.
-_DECISION_MESSAGES = {
-    "hold:own_job": "A provider's own job is held for an admin's review; it is paid, "
-    "if at all, from the provider's balance",
-    "not_revenue:free_credit": "This job was paid with credit no payment stood behind, "
-    "so it pays no provider",
-    "hold:partly_unfunded": "Part of this job was paid with credit no payment stood behind; "
-    "its share is held for an admin's review",
-    "fault:host": "The job failed on the host's side; its share is held for an admin's review",
-    "fault:unknown": "The job's failure is unclear; its share is held for an admin's review",
-}
-
-
 def payout_decision(
     conn, *, customer_id: str, provider_id: str, job_id: str, fault: str = "none"
 ) -> tuple[str, str, str]:
@@ -389,17 +378,10 @@ def payout_decision(
     return "queued", "", "accrued"
 
 
-def refuse_unpayable(conn, *, customer_id: str, provider_id: str, job_id: str) -> None:
-    """Raise ``SettlementNotEligible`` unless :func:`payout_decision` says the job is payable."""
+def _attempt_key(attempt_id: Any) -> str | None:
+    """An attempt id as one spelling, whether it came from a uuid or a text column."""
 
-    status, error, _ = payout_decision(
-        conn, customer_id=customer_id, provider_id=provider_id, job_id=job_id
-    )
-    if status != "queued":
-        message = _DECISION_MESSAGES.get(
-            error, "This job was Xcelsior's own work on its own machines, so it pays no provider"
-        )
-        raise SettlementNotEligible(error, message)
+    return str(uuid.UUID(str(attempt_id))) if attempt_id is not None else None
 
 
 def _accrue_job(conn, job_id: str) -> str:
@@ -451,7 +433,6 @@ def _accrue_job(conn, job_id: str) -> str:
     if not attempts or sum(row["source_micros"] for row in attempts) != charged:
         return "attempt_charge_mismatch"
 
-    current_cut = platform_cut_bps()
     grouped: dict[str, list[dict]] = {}
     for attempt in attempts:
         if not attempt["provider_id"]:
@@ -463,140 +444,80 @@ def _accrue_job(conn, job_id: str) -> str:
         if any(row["default_currency"].upper() != CURRENCY for row in provider_attempts):
             return "unsupported_currency"
         tax_bps, _ = tax_rate_bps_for_province(provider_attempts[0]["province"])
-        prior_by_attempt: dict[str | None, dict] = {}
-        for attempt in provider_attempts:
-            row = conn.execute(
+        accrued = {
+            _attempt_key(row["attempt_id"]): row
+            for row in conn.execute(
                 """
-                SELECT COUNT(*)::integer AS n,
+                SELECT attempt_id, COUNT(*)::integer AS n,
                        COALESCE(SUM(source_total_micros), 0)::bigint AS source,
                        COALESCE(SUM(provider_share_micros), 0)::bigint AS earning
                   FROM payout_splits
-                 WHERE job_id = %s AND provider_id = %s
-                   AND attempt_id IS NOT DISTINCT FROM %s::uuid
-                   AND settlement_key IS NOT NULL
+                 WHERE job_id = %s AND provider_id = %s AND settlement_key IS NOT NULL
+                 GROUP BY attempt_id
                 """,
-                (job_id, provider_id, attempt["attempt_id"]),
-            ).fetchone()
-            prior_by_attempt[attempt["attempt_id"]] = {
-                "count": int(row["n"]),
-                "source": int(row["source"]),
-                "earning": int(row["earning"]),
-            }
+                (job_id, provider_id),
+            ).fetchall()
+        }
 
-        # Rows written before the attempt-attribution cutover have no attempt
-        # id. When the provider also has a legacy meter group (attempt_id
-        # None), those rows are that group's prior accrual, already counted
-        # in prior_by_attempt. When it does not, the rows belong to the
-        # attempts in the order they ran: fill each attempt's unaccrued
-        # source in order and split the legacy earning in the same
-        # proportions, so a resumed rental's earlier accrual reconciles
-        # against its attempts instead of blocking every later earning.
-        legacy = conn.execute(
-            """
-            SELECT COUNT(*)::integer AS n,
-                   COALESCE(SUM(source_total_micros), 0)::bigint AS source,
-                   COALESCE(SUM(provider_share_micros), 0)::bigint AS earning
-              FROM payout_splits
-             WHERE job_id = %s AND provider_id = %s
-               AND attempt_id IS NULL AND settlement_key IS NOT NULL
-            """,
-            (job_id, provider_id),
-        ).fetchone()
-        legacy_count = int(legacy["n"])
-        legacy_shares: dict[str, dict] = {}
-        if legacy_count and not any(row["attempt_id"] is None for row in provider_attempts):
-            legacy_total_source = int(legacy["source"])
-            remaining_source = legacy_total_source
-            remaining_earning = int(legacy["earning"])
-            for attempt in provider_attempts:
-                if remaining_source <= 0:
-                    break
-                capacity = (
-                    int(attempt["source_micros"])
-                    - prior_by_attempt[attempt["attempt_id"]]["source"]
-                )
-                share = min(remaining_source, max(capacity, 0))
-                if share <= 0:
-                    continue
-                if share == remaining_source:
-                    earning_share = remaining_earning
-                elif legacy_total_source > 0:
-                    earning_share = int(legacy["earning"]) * share // legacy_total_source
-                else:
-                    earning_share = 0
-                legacy_shares[attempt["attempt_id"]] = {
-                    "source": share,
-                    "earning": earning_share,
-                    "count": 0,
-                }
-                remaining_source -= share
-                remaining_earning -= earning_share
-            if remaining_source > 0:
-                return "historical_attempt_attribution_ambiguous"
-            if legacy_shares:
-                next(iter(legacy_shares.values()))["count"] = legacy_count
+        # An attempt from before the rates were frozen (213) has no host rate
+        # to earn from, and the old charge x (1 - cut) formula is gone. Its
+        # usage was accrued when it ended; rows from before attempts were
+        # attributed have no attempt id and cover these attempts together.
+        # What is still unaccrued on them is refused for a person to decide,
+        # unless it is under half a cent, which no rail could pay.
+        unfrozen = [row for row in provider_attempts if row["payout_exact_micros"] is None]
+        if unfrozen:
+            ids = {_attempt_key(row["attempt_id"]) for row in unfrozen} | {None}
+            unaccrued = sum(int(row["source_micros"]) for row in unfrozen) - sum(
+                int(accrued[key]["source"]) for key in ids if key in accrued
+            )
+            if unaccrued < 0:
+                return "attempt_charge_mismatch"
+            if unaccrued >= MICROS_PER_CENT // 2:
+                return "no_frozen_host_rate"
 
         for attempt in provider_attempts:
-            attempt_id = attempt["attempt_id"]
-            previous = prior_by_attempt[attempt_id]
-            old_source = previous["source"]
-            old_earning = previous["earning"]
-            if attempt_id is not None and attempt_id in legacy_shares:
-                share = legacy_shares[attempt_id]
-                old_source += share["source"]
-                old_earning += share["earning"]
-                previous["count"] += share["count"]
-            source_total = int(attempt["source_micros"])
-            if source_total < old_source:
-                return "attempt_charge_mismatch"
-            source_delta = source_total - old_source
             if attempt["payout_exact_micros"] is None:
-                # Historical terms have no frozen host rate. Preserve prior
-                # splits and apply today's cut only to newly charged usage.
-                cut = current_cut
-                if source_delta > 0:
-                    try:
-                        payout_delta = split_source_micros(
-                            source_delta, cut_bps=cut
-                        ).provider_share_micros
-                    except ValueError:
-                        payout_delta = 0
-                else:
-                    payout_delta = 0
-            else:
-                payout_target = (
-                    int(
-                        (attempt["payout_exact_micros"] / Decimal(MICROS_PER_CENT)).quantize(
-                            Decimal("1"), rounding=ROUND_HALF_UP
-                        )
-                    )
-                    * MICROS_PER_CENT
-                )
-                payout_delta = payout_target - old_earning
-                cut = int(attempt["take_rate_bp"])
+                continue
+            attempt_id = attempt["attempt_id"]
+            previous = accrued.get(_attempt_key(attempt_id)) or {"n": 0, "source": 0, "earning": 0}
+            source_delta = int(attempt["source_micros"]) - int(previous["source"])
+            # Rounded down once, over the whole run: each pass earns the cents
+            # the run has reached so far less what earlier passes earned, so
+            # however the run is split into passes the host's total is
+            # (host rate + top-up) x GPU-seconds, rounded down to the cent.
+            target = int(attempt["payout_exact_micros"] // MICROS_PER_CENT) * MICROS_PER_CENT
+            payout_delta = target - int(previous["earning"])
+            if source_delta < 0:
+                return "attempt_charge_mismatch"
             if payout_delta < 0:
                 return "attempt_earning_below_accrued"
-            if source_delta <= 0 and payout_delta <= 0:
-                continue
-            if _half_up_div(payout_delta, MICROS_PER_CENT) <= 0:
-                # Do not mark the source settled before the host's cent has
-                # accrued; a later sweep includes this usage in its target.
+            if source_delta == 0 and payout_delta == 0:
                 continue
 
             values = payout_split_from_earnings(
                 source_delta,
                 payout_delta,
-                cut_bps=cut,
+                cut_bps=int(attempt["take_rate_bp"]),
                 tax_bps=tax_bps,
             ).to_dict()
-            status, error, result = payout_decision(
-                conn,
-                customer_id=customer_id,
-                provider_id=provider_id,
-                job_id=job_id,
-                fault=(attempt_faults.get(attempt_id, fault) if attempt_id is not None else fault),
-            )
-            suffix = "" if previous["count"] == 0 else f":{previous['count'] + 1}"
+            if payout_delta == 0:
+                # The run's charge is final and its earning has not reached
+                # another cent: the source is split, nothing is owed, and the
+                # sweep stops coming back for it.
+                status, error, result = "superseded", "below_one_cent", "nothing"
+            else:
+                status, error, result = payout_decision(
+                    conn,
+                    customer_id=customer_id,
+                    provider_id=provider_id,
+                    job_id=job_id,
+                    fault=(
+                        attempt_faults.get(attempt_id, fault) if attempt_id is not None else fault
+                    ),
+                )
+            count = int(previous["n"])
+            suffix = "" if count == 0 else f":{count + 1}"
             attempt_suffix = f":attempt:{attempt_id}" if attempt_id is not None else ""
             inserted = conn.execute(
                 """
@@ -621,7 +542,8 @@ def _accrue_job(conn, job_id: str) -> str:
                     0, clock_timestamp(), clock_timestamp(), FALSE
                 )
                 ON CONFLICT (settlement_key) WHERE settlement_key IS NOT NULL DO NOTHING
-                RETURNING id
+                RETURNING id, job_id, attempt_id, provider_id, provider_share_micros,
+                          platform_subsidy_micros
                 """,
                 {
                     **values,
@@ -636,8 +558,11 @@ def _accrue_job(conn, job_id: str) -> str:
                     "rail_key": rail_idempotency_key(job_id) + attempt_suffix + suffix,
                 },
             ).fetchone()
-            if inserted is not None:
-                results.append(result)
+            if inserted is None:
+                continue
+            if status in ("queued", "manual_review"):
+                platform_ledger.post_earning(conn, dict(inserted), held=(status == "manual_review"))
+            results.append(result)
     if not results:
         return "nothing"
     if "accrued" in results:
@@ -733,10 +658,7 @@ def _sums(conn, provider_id: str) -> dict:
               WHERE settlement_status = 'queued' AND withdrawal_id IS NULL)::integer AS jobs,
           COALESCE(SUM(provider_share_micros) FILTER (
               WHERE settlement_status = 'manual_review'), 0)::bigint AS held,
-          COUNT(*) FILTER (WHERE settlement_status = 'manual_review')::integer AS held_jobs,
-          COALESCE(SUM(provider_share_micros) FILTER (
-              WHERE settlement_status IN ('queued', 'pending', 'paid', 'manual_review')), 0
-          )::bigint AS lifetime
+          COUNT(*) FILTER (WHERE settlement_status = 'manual_review')::integer AS held_jobs
           FROM payout_splits
          WHERE provider_id = %s AND payment_rail = 'balance'
         """,
@@ -818,6 +740,8 @@ def get_balance(provider_id: str) -> dict:
     with _conn() as conn:
         provider = _provider(conn, provider_id)
         sums = _sums(conn, provider_id)
+        ledger = platform_ledger.balances(conn, provider_id)
+        totals = platform_ledger.totals(conn, provider_id)
         methods = _method_status(conn, provider)
         withdrawals = conn.execute(
             """
@@ -828,14 +752,9 @@ def get_balance(provider_id: str) -> dict:
             """,
             (provider_id,),
         ).fetchall()
-        paid = conn.execute(
-            """
-            SELECT COALESCE(SUM(amount_micros), 0)::bigint AS paid
-              FROM provider_withdrawals WHERE provider_id = %s AND status = 'paid'
-            """,
-            (provider_id,),
-        ).fetchone()
-    available = int(sums["earnings"]) + int(sums["deductions"])
+    # What the host is owed is the ledger's; the rows say which jobs it is for.
+    available = ledger["available_micros"]
+    held = ledger["held_micros"]
     minimum = minimum_micros(provider)
     history = [_public_withdrawal(dict(row)) for row in withdrawals]
     open_withdrawal = next((w for w in history if w["status"] in OPEN_STATES), None)
@@ -846,11 +765,12 @@ def get_balance(provider_id: str) -> dict:
         "earnings_micros": int(sums["earnings"]),
         "deductions_micros": int(sums["deductions"]),
         "jobs": int(sums["jobs"]),
-        "held_micros": int(sums["held"]),
-        "held_cad": micros_to_cad(int(sums["held"])),
+        "held_micros": held,
+        "held_cad": micros_to_cad(held),
         "held_jobs": int(sums["held_jobs"]),
-        "lifetime_micros": int(sums["lifetime"]),
-        "paid_micros": int(paid["paid"]),
+        "withdrawing_micros": ledger["withdrawing_micros"],
+        "lifetime_micros": totals["earned"],
+        "paid_micros": totals["paid"],
         "minimum_micros": minimum,
         "minimum_cad": micros_to_cad(minimum),
         "can_withdraw": available >= minimum and open_withdrawal is None,
@@ -952,6 +872,9 @@ def request_withdrawal(
         if not methods[method]["ready"]:
             raise PayoutError("method_not_ready", methods[method]["note"], status_code=409)
 
+        # The ledger lock first: no earning or deduction can post between
+        # reading the rows and reading the balance they must add up to.
+        available = platform_ledger.lock_balances(conn, provider_id)["available_micros"]
         rows = conn.execute(
             """
             SELECT id, provider_share_micros
@@ -984,6 +907,18 @@ def request_withdrawal(
                 status_code=409,
             )
         amount = earnings + owed
+        if amount != available:
+            log.error(
+                "withdrawal refused provider=%s: rows say %s micros, the ledger %s",
+                provider_id,
+                amount,
+                available,
+            )
+            raise PayoutError(
+                "balance_not_reconciled",
+                "Your balance is being checked. Support has been told; try again later.",
+                status_code=409,
+            )
         minimum = minimum_micros(provider)
         if not rows or amount < minimum:
             raise PayoutError(
@@ -1023,6 +958,7 @@ def request_withdrawal(
             ),
         ).fetchone()
         wid = int(withdrawal["id"])
+        platform_ledger.post_withdrawal(conn, dict(withdrawal))
         taken = conn.execute(
             """
             UPDATE payout_splits
@@ -1156,6 +1092,7 @@ def cancel_withdrawal(
             ((reason or f"cancelled by {actor}")[:500], int(withdrawal_id)),
         )
         _return_to_balance(conn, int(withdrawal_id))
+        platform_ledger.post_withdrawal_return(conn, dict(row))
     return _public_withdrawal(_get_withdrawal(withdrawal_id))
 
 
@@ -1285,15 +1222,18 @@ def _pay_one_stripe(withdrawal: dict) -> str:
         log.error("withdrawal %s Stripe transfer failed: %s", wid, exc)
         return _stripe_wait(wid, f"stripe: {exc}"[:300])
     with _conn() as conn:
-        conn.execute(
+        paid = conn.execute(
             """
             UPDATE provider_withdrawals
                SET status = 'paid', stripe_transfer_id = %s, paid_at = clock_timestamp(),
                    error = '', next_attempt_at = NULL, updated_at = clock_timestamp()
              WHERE id = %s AND status = 'processing'
+            RETURNING id, provider_id, amount_micros, rail
             """,
             (str(transfer_id), wid),
-        )
+        ).fetchone()
+        if paid is not None:
+            platform_ledger.post_withdrawal_paid(conn, dict(paid))
         conn.execute(
             """
             UPDATE payout_splits
@@ -1373,8 +1313,10 @@ def sync_wise_withdrawals() -> list[int]:
                     HAVING bool_and(settlement_status = 'paid')
                    ) s
              WHERE w.id = s.withdrawal_id AND w.rail = 'wise' AND w.status = 'processing'
-            RETURNING w.id
+            RETURNING w.id, w.provider_id, w.amount_micros, w.rail
             """).fetchall()
+        for row in rows:
+            platform_ledger.post_withdrawal_paid(conn, dict(row))
     return [int(row["id"]) for row in rows]
 
 
@@ -1696,16 +1638,19 @@ def add_deduction(
     key = idempotency_key or f"deduction:{uuid.uuid4()}"
     with _conn() as conn:
         _provider(conn, provider_id, lock=True)
-        conn.execute(
+        added = conn.execute(
             """
             INSERT INTO provider_balance_adjustments (
                 tenant_id, provider_id, amount_micros, reason, job_id, note,
                 created_by, idempotency_key)
             VALUES (%s, %s, %s, %s, NULLIF(%s, ''), %s, %s, %s)
             ON CONFLICT (idempotency_key) DO NOTHING
+            RETURNING id, provider_id, amount_micros, reason, job_id
             """,
             (provider_id, provider_id, -micros, reason, job_id, note[:500], actor, key),
-        )
+        ).fetchone()
+        if added is not None:
+            platform_ledger.post_deduction(conn, dict(added))
     return get_balance(provider_id)
 
 
@@ -1721,7 +1666,8 @@ def resolve_held_earning(job_id: str, *, pay: bool, actor: str) -> int:
                    updated_at = clock_timestamp()
              WHERE job_id = %s AND payment_rail = 'balance'
                AND settlement_status = 'manual_review'
-            RETURNING id
+            RETURNING id, job_id, attempt_id, provider_id, provider_share_micros,
+                      platform_subsidy_micros
             """,
             (
                 "queued" if pay else "superseded",
@@ -1729,6 +1675,11 @@ def resolve_held_earning(job_id: str, *, pay: bool, actor: str) -> int:
                 job_id,
             ),
         ).fetchall()
+        for row in rows:
+            if pay:
+                platform_ledger.post_release(conn, dict(row), actor=actor)
+            else:
+                platform_ledger.post_forfeit(conn, dict(row), actor=actor)
     if not rows:
         raise PayoutError("not_held", "No held earnings for this job", status_code=404)
     return len(rows)

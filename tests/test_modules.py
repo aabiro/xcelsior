@@ -251,19 +251,15 @@ class TestStripeWebhookDedup:
         assert "not enabled" in result["reason"].lower()
 
 
-class TestStripeSplitPayout:
-    """Test the exact, provider-authoritative split math."""
-
-    def setup_method(self):
-        from stripe_connect import StripeConnectManager
-
-        self.mgr = StripeConnectManager.__new__(StripeConnectManager)
+class TestHostEarningSplit:
+    """The split a host's earning is written as: exact, with zero residual."""
 
     def test_split_math(self):
-        from provider_settlement import split_source_micros
+        from provider_settlement import payout_split_from_earnings
 
-        result = split_source_micros(
+        result = payout_split_from_earnings(
             100_000_000,
+            85_000_000,
             cut_bps=1_500,
             tax_bps=1_300,
         )

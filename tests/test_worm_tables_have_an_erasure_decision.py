@@ -59,6 +59,10 @@ ACKNOWLEDGED_UNRESOLVED = {
     # verify_subject_absence).
     "ledger_transactions",
     "ledger_postings",
+    # 220 — the platform ledger: what Xcelsior owed and paid each host, and
+    # what payments cost it. The same open decision as the customer ledger.
+    "platform_ledger_transactions",
+    "platform_ledger_postings",
 }
 
 

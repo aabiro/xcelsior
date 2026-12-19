@@ -65,8 +65,8 @@ def _split_cut(w: World, job_id: str) -> int:
 
 
 def _job_charged(w: World, host: str, renter: str, *charged_days_ago: float) -> str:
-    """A job billed $1 at each of ``charged_days_ago``; the meter covers every charge."""
-    job = w.job(host, renter, start=w.now - 10 * DAY, seconds=9 * DAY)
+    """A $1/hr job that ran one more hour, and was billed $1 for it, at each of ``charged_days_ago``."""
+    job = w.job(host, renter, start=w.now - 10 * DAY, seconds=0, rate_micros=CHARGE_MICROS)
     w.fund(renter, 10_000_000, kind="paid", at=w.now - 11 * DAY)
     for ago in charged_days_ago:
         _charge(w, job, renter, w.now - ago * DAY)
@@ -74,11 +74,13 @@ def _job_charged(w: World, host: str, renter: str, *charged_days_ago: float) -> 
 
 
 def _charge(w: World, job: str, renter: str, at: float) -> None:
+    """Another hour run and billed: the charge, and the meter that covers it."""
     w.charge(renter, job, CHARGE_MICROS, at=at)
     w.sql(
         """UPDATE usage_meters SET total_cost_micros = (
                SELECT -SUM(amount_micros) FROM ledger_transactions
-                WHERE job_id = %s AND tx_type = 'charge')
+                WHERE job_id = %s AND tx_type = 'charge'),
+               duration_sec = duration_sec + 3600, gpu_seconds = gpu_seconds + 3600
             WHERE job_id = %s""",
         (job, job),
     )
@@ -146,7 +148,7 @@ def test_a_job_billed_across_a_change_of_tier_is_split_at_the_one_rate(world):
     assert row["platform_cut_bps"] == TAKE
 
 
-def test_a_job_that_keeps_billing_splits_only_its_new_charges(world):
+def test_a_job_that_keeps_billing_splits_only_its_new_usage(world):
     me, host = _host(world)[:2]
     world.tier(me, "elite", world.now - 60 * DAY)
     renter = world.renter()

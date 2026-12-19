@@ -69,7 +69,7 @@ The failure decides the refund: a hardware or GPU fault is refunded in full, a n
 
 ## Provider payouts
 
-Register a provider account with `POST /api/providers/register`. That starts Stripe Connect onboarding in the dashboard. A host keeps 80% of every rental and Xcelsior keeps 20%: one rate for every host, at every ladder level, from the first rental. Earnings land in the provider balance as they are earned and can be withdrawn from there. A host's first withdrawal waits 7 days from the first time they ask, and withdrawals start at $20.
+Register a provider account with `POST /api/providers/register`. That starts Stripe Connect onboarding in the dashboard. A host keeps 80% of every rental and Xcelsior keeps 20%: one rate for every host, at every ladder level, from the first rental. A run earns its rate for each second it ran, rounded down to the cent once for the whole run, however many times it was billed. Earnings land in the provider balance as they are earned and can be withdrawn from there. A host's first withdrawal waits 7 days from the first time they ask, and withdrawals start at $20.
 
 Withdraw the whole balance with `POST /api/providers/{provider_id}/withdrawals`. The caller has to be signed in to the dashboard. The destination is Stripe or Wise, whichever the provider chose.
 

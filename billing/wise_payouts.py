@@ -9,9 +9,10 @@ on its own. ``XCELSIOR_WISE_AUTO_FUND=1`` funds from the Wise balance instead.
 
 What the design refuses to do, and why:
 
-* **Nobody supplies an amount.** The amount is the sum of ledger rows that
-  ``provider_settlement.prepare_settlement`` derived from the paid wallet
-  charge. Routes pass a provider id or a payout id, never money.
+* **Nobody supplies an amount.** The amount is the sum of a withdrawal's rows,
+  each a run's earning the balance accrual derived from the paid wallet charge
+  (``provider_payouts``); the withdrawal took them from the host's balance in
+  the platform ledger. Routes pass a provider id or a payout id, never money.
 * **A destination that was just set cannot be paid.** Setting or changing it
   starts a cool-off (72 h by default) and emails the provider, so a stolen
   session cannot redirect a payout and collect it the same day.

@@ -1,4 +1,8 @@
-"""PayPal Complete Payments — provider onboarding and marketplace payouts."""
+"""PayPal Complete Payments: provider onboarding and wallet top-ups.
+
+The per-job marketplace order that once paid a host for one job is deleted
+(Phase 6): a host's money leaves through its balance's withdrawals.
+"""
 
 from __future__ import annotations
 
@@ -7,24 +11,12 @@ import json
 import logging
 import os
 import time
-import uuid
 from contextlib import contextmanager
 from typing import Any, Optional
 
 import httpx
 
-from money import cad_to_micros, CURRENCY
-from provider_settlement import (
-    SettlementConflict,
-    SettlementNotFound,
-    claim_settlements,
-    get_settlement,
-    mark_awaiting_paypal_capture,
-    mark_settlement_paid,
-    mark_settlement_retry,
-    prepare_settlement,
-    settlement_response,
-)
+from money import CURRENCY
 
 log = logging.getLogger("xcelsior.paypal_connect")
 
@@ -146,13 +138,6 @@ def wallet_purchase_unit(customer_id: str, amount_cad: float) -> dict:
     if payee:
         unit["payee"] = payee
     return unit
-
-
-def _paypal_value(amount_micros: int) -> str:
-    amount = int(amount_micros)
-    if amount < 0 or amount % 10_000:
-        raise ValueError("PayPal settlement amounts must be whole CAD cents")
-    return f"{amount // 1_000_000}.{(amount // 10_000) % 100:02d}"
 
 
 def _partner_referral_failure(resp: httpx.Response) -> str:
@@ -392,303 +377,6 @@ class PayPalConnectManager:
                        WHERE paypal_tracking_id=%s""",
                     (merchant_id, payer_id, time.time(), tracking_id),
                 )
-
-    def seller_payee(self, provider_id: str) -> tuple[dict[str, str], str, str]:
-        """Return (payee dict, merchant_id, email) for marketplace orders."""
-        with self._conn() as conn:
-            row = conn.execute(
-                "SELECT paypal_merchant_id, paypal_payer_id, email, paypal_status FROM provider_accounts WHERE provider_id=%s",
-                (provider_id,),
-            ).fetchone()
-        if not row:
-            raise RuntimeError(f"Provider {provider_id} not found")
-        if row.get("paypal_status") != "active":
-            raise RuntimeError("Provider has not completed PayPal onboarding")
-        merchant_id = (row.get("paypal_merchant_id") or "").strip()
-        payer_id = (row.get("paypal_payer_id") or "").strip()
-        email = (row.get("email") or "").strip()
-        auth_id = merchant_id or payer_id
-        if _PAYPAL_MODE == "live" and merchant_id:
-            return {"merchant_id": merchant_id}, auth_id, email
-        if email:
-            return {"email_address": email}, auth_id, email
-        if merchant_id:
-            return {"merchant_id": merchant_id}, auth_id, email
-        raise RuntimeError("Provider PayPal merchant identity missing")
-
-    def marketplace_purchase_unit(
-        self,
-        provider_id: str,
-        job_id: str,
-        settlement: dict,
-    ) -> dict:
-        payee, _, _ = self.seller_payee(provider_id)
-        unit: dict[str, Any] = {
-            "amount": {
-                "currency_code": str(settlement["currency"]).upper(),
-                "value": _paypal_value(int(settlement["total_micros"])),
-            },
-            "description": f"Xcelsior marketplace — {job_id}",
-            "custom_id": f"{provider_id}:{job_id}",
-            "payee": payee,
-            "payment_instruction": {
-                "disbursement_mode": "INSTANT",
-                "platform_fees": [
-                    {
-                        "amount": {
-                            "currency_code": str(settlement["currency"]).upper(),
-                            "value": _paypal_value(int(settlement["platform_share_micros"])),
-                        }
-                    }
-                ],
-            },
-        }
-        return unit
-
-    def create_marketplace_order(
-        self,
-        provider_id: str,
-        job_id: str,
-        *,
-        expected_customer_id: str | None = None,
-    ) -> dict:
-        """Create one idempotent PayPal order from PostgreSQL authority."""
-
-        if not PAYPAL_ENABLED:
-            raise RuntimeError("PayPal is not configured")
-        payee, auth_id, email = self.seller_payee(provider_id)
-        with self._conn() as conn:
-            prepared = prepare_settlement(
-                conn,
-                job_id=job_id,
-                provider_id=provider_id,
-                rail="paypal",
-                expected_customer_id=expected_customer_id,
-            )
-        if prepared.get("paypal_order_id"):
-            return {
-                "order_id": prepared["paypal_order_id"],
-                **settlement_response(prepared),
-            }
-        if prepared.get("settlement_status") == "paid":
-            return {
-                "order_id": prepared.get("paypal_order_id") or "",
-                **settlement_response(prepared),
-            }
-
-        owner = f"paypal-order:{uuid.uuid4()}"
-        with self._conn() as conn:
-            claims = claim_settlements(
-                conn,
-                rail="paypal",
-                owner=owner,
-                limit=1,
-                job_id=job_id,
-                allowed_statuses=("pending", "queued", "failed"),
-            )
-            current = get_settlement(conn, job_id=job_id)
-        if not claims:
-            if current and current.get("paypal_order_id"):
-                return {
-                    "order_id": current["paypal_order_id"],
-                    **settlement_response(current),
-                }
-            raise SettlementConflict(
-                "settlement_busy",
-                "The PayPal settlement is already being prepared",
-            )
-        claimed = claims[0]
-
-        token = _access_token()
-        try:
-            resp = httpx.post(
-                f"{_PAYPAL_BASE}/v2/checkout/orders",
-                headers=_headers(
-                    token,
-                    seller_merchant_id=auth_id,
-                    seller_email=email if not auth_id else "",
-                    request_id=str(claimed["rail_idempotency_key"]),
-                ),
-                json={
-                    "intent": "CAPTURE",
-                    "purchase_units": [
-                        self.marketplace_purchase_unit(provider_id, job_id, claimed)
-                    ],
-                    "application_context": {
-                        "brand_name": "Xcelsior",
-                        "shipping_preference": "NO_SHIPPING",
-                    },
-                },
-                timeout=20,
-            )
-            if resp.status_code >= 400:
-                log.error("PayPal marketplace create-order failed: %s", resp.text)
-                raise RuntimeError("PayPal marketplace order creation failed")
-            data = resp.json()
-            order_id = str(data.get("id") or "")
-            if not order_id:
-                raise RuntimeError("PayPal marketplace order returned no identifier")
-        except Exception as exc:
-            with self._conn() as conn:
-                mark_settlement_retry(
-                    conn,
-                    settlement_id=int(claimed["id"]),
-                    claim_token=str(claimed["claim_token"]),
-                    error=str(exc),
-                )
-            raise
-
-        with self._conn() as conn:
-            awaiting = mark_awaiting_paypal_capture(
-                conn,
-                settlement_id=int(claimed["id"]),
-                claim_token=str(claimed["claim_token"]),
-                paypal_order_id=order_id,
-            )
-        return {
-            "order_id": order_id,
-            **settlement_response(awaiting),
-        }
-
-    def capture_marketplace_order(
-        self,
-        provider_id: str,
-        order_id: str,
-        *,
-        expected_customer_id: str | None = None,
-    ) -> dict:
-        """Capture the persisted PayPal order under a durable DB claim."""
-
-        payee, auth_id, email = self.seller_payee(provider_id)
-        with self._conn() as conn:
-            row = conn.execute(
-                """
-                SELECT *
-                  FROM payout_splits
-                 WHERE paypal_order_id = %s
-                   AND payment_rail = 'paypal'
-                   AND settlement_key IS NOT NULL
-                """,
-                (order_id,),
-            ).fetchone()
-            settlement = dict(row) if row else None
-        if settlement is None or str(settlement.get("provider_id") or "") != provider_id:
-            raise SettlementNotFound("PayPal settlement order was not found")
-        if (
-            expected_customer_id
-            and str(settlement.get("customer_id") or "") != expected_customer_id
-        ):
-            raise SettlementNotFound("PayPal settlement order was not found")
-        if settlement.get("settlement_status") == "paid":
-            return {
-                "order_id": order_id,
-                "capture_id": settlement.get("paypal_capture_id") or "",
-                **settlement_response(settlement),
-            }
-
-        owner = f"paypal-capture:{uuid.uuid4()}"
-        with self._conn() as conn:
-            claims = claim_settlements(
-                conn,
-                rail="paypal",
-                owner=owner,
-                limit=1,
-                job_id=str(settlement["job_id"]),
-                allowed_statuses=("awaiting_capture", "failed"),
-            )
-            current = get_settlement(conn, job_id=str(settlement["job_id"]))
-        if not claims:
-            if current and current.get("settlement_status") == "paid":
-                return {
-                    "order_id": order_id,
-                    "capture_id": current.get("paypal_capture_id") or "",
-                    **settlement_response(current),
-                }
-            raise SettlementConflict(
-                "settlement_busy",
-                "The PayPal settlement is already being captured",
-            )
-        claimed = claims[0]
-
-        token = _access_token()
-        hdrs = _headers(
-            token,
-            seller_merchant_id=auth_id,
-            seller_email=email if not auth_id else "",
-            request_id=f"{claimed['rail_idempotency_key']}:capture",
-        )
-        try:
-            get_resp = httpx.get(
-                f"{_PAYPAL_BASE}/v2/checkout/orders/{order_id}",
-                headers=hdrs,
-                timeout=15,
-            )
-            get_resp.raise_for_status()
-            order = get_resp.json()
-            units = order.get("purchase_units") or []
-            unit = units[0] if units else {}
-            expected_custom_id = f"{provider_id}:{claimed['job_id']}"
-            if str(unit.get("custom_id") or "") != expected_custom_id:
-                raise RuntimeError("PayPal order identity does not match settlement authority")
-            order_amount = unit.get("amount") or {}
-            if (
-                str(order_amount.get("currency_code") or "").upper()
-                != str(claimed["currency"]).upper()
-            ):
-                raise RuntimeError("PayPal order currency does not match settlement authority")
-            if cad_to_micros(str(order_amount.get("value") or "0")) != int(claimed["total_micros"]):
-                raise RuntimeError("PayPal order amount does not match settlement authority")
-
-            if order.get("status") == "COMPLETED":
-                data = order
-            elif order.get("status") != "APPROVED":
-                raise RuntimeError(f"PayPal order status: {order.get('status', 'unknown')}")
-            else:
-                cap_resp = httpx.post(
-                    f"{_PAYPAL_BASE}/v2/checkout/orders/{order_id}/capture",
-                    headers=hdrs,
-                    json={},
-                    timeout=20,
-                )
-                if cap_resp.status_code >= 400:
-                    log.error("PayPal marketplace capture failed: %s", cap_resp.text)
-                    raise RuntimeError("PayPal marketplace capture failed")
-                data = cap_resp.json()
-            capture = data["purchase_units"][0]["payments"]["captures"][0]
-            capture_amount = capture.get("amount") or {}
-            capture_currency = str(capture_amount.get("currency_code") or CURRENCY).upper()
-            if capture_currency != str(claimed["currency"]).upper():
-                raise RuntimeError("PayPal capture currency does not match settlement authority")
-            if cad_to_micros(str(capture_amount.get("value") or "0")) != int(
-                claimed["total_micros"]
-            ):
-                raise RuntimeError("PayPal capture amount does not match settlement authority")
-            capture_id = str(capture.get("id") or "")
-            if not capture_id:
-                raise RuntimeError("PayPal capture returned no identifier")
-        except Exception as exc:
-            with self._conn() as conn:
-                mark_settlement_retry(
-                    conn,
-                    settlement_id=int(claimed["id"]),
-                    claim_token=str(claimed["claim_token"]),
-                    error=str(exc),
-                    retry_status="awaiting_capture",
-                )
-            raise
-
-        with self._conn() as conn:
-            paid = mark_settlement_paid(
-                conn,
-                settlement_id=int(claimed["id"]),
-                claim_token=str(claimed["claim_token"]),
-                paypal_capture_id=capture_id,
-            )
-        return {
-            "order_id": order_id,
-            "capture_id": capture_id,
-            **settlement_response(paid),
-        }
 
 
 _manager: Optional[PayPalConnectManager] = None
