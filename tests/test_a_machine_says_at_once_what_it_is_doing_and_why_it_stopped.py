@@ -312,6 +312,23 @@ def test_the_heartbeat_notes_a_refused_key_only_when_the_machines_own_account_ho
     assert line["data"] == {"status": 403, "reason": "not_allowed"}
 
 
+def test_a_rental_the_renter_broke_says_so_on_the_owners_log_and_does_not_count(machine):
+    """The renter's own failure is named on the panel; only a host fault counts."""
+    import failure_fault
+    import host_events
+
+    assert failure_fault.record_failed_attempt(machine, "job-renter-1", "image_not_found") is False
+    line = host_events.last_event(machine, ["rental.failed"])
+    assert line and line["issue_code"] == "rental_failed_renter"
+    assert line["level"] == "info"
+    assert line["data"] == {"fault": "renter", "job_id": "job-renter-1", "code": "image_not_found"}
+    assert "container image does not exist" in line["message"]
+    assert "does not count against it" in line["message"]
+    # A failure nobody can place (a control-plane condition) writes nothing.
+    assert failure_fault.record_failed_attempt(machine, "job-unknown-1", "agent_exception") is False
+    assert host_events.last_event(machine, ["rental.failed"])["event_id"] == line["event_id"]
+
+
 def test_a_machine_that_lost_its_gpu_says_so_while_offline(owner, quiet_machine):
     import host_events
 

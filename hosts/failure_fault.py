@@ -119,6 +119,42 @@ def classify_failure(failure_code: Any, detail: Any = None) -> str:
     return UNKNOWN
 
 
+#: What the owner's log says the renter's work did, by failure code.
+_RENTER_FAULT_WORDS = {
+    "container_failed": "the renter's program stopped with an error",
+    "container_exited": "the renter's program exited with an error",
+    "mining_detected": "the renter's program was mining, which Xcelsior does not allow",
+    "disk_quota_exceeded": "the renter's program filled the disk space it was given",
+    "image_not_found": "the renter's container image does not exist",
+    "image_access_denied": "the renter's container image is private to them",
+    "image_signature_failed": "the renter's container image failed its signature check",
+}
+
+
+def _note_renter_fault(host_id: str, job_id: str, failure_code: Any) -> None:
+    """Tell the machine's owner that a rental ended because of the renter's work.
+
+    Without it an owner saw a rental end with no word on their panel and could
+    only guess whether their machine was the cause. Never raises.
+    """
+    code = str(failure_code or "")
+    what = _RENTER_FAULT_WORDS.get(code, "the renter's program failed")
+    try:
+        import host_events
+
+        host_events.record(
+            host_id,
+            "rental.failed",
+            f"A rental ({job_id}) ended because {what}. Nothing on this machine was "
+            "wrong, and it does not count against it.",
+            level="info",
+            issue_code="rental_failed_renter",
+            data={"fault": "renter", "job_id": str(job_id), "code": code},
+        )
+    except Exception:
+        log.warning("renter-fault failure not noted host=%s job=%s", host_id, job_id, exc_info=True)
+
+
 def record_failed_attempt(host_id: str, job_id: str, failure_code: Any, detail: Any = None) -> bool:
     """Count a failed attempt against its host when it was the host's fault.
 
@@ -128,6 +164,9 @@ def record_failed_attempt(host_id: str, job_id: str, failure_code: Any, detail: 
     if not host_id or not job_id:
         return False
     fault = classify_failure(failure_code, detail)
+    if fault == CUSTOMER:
+        _note_renter_fault(host_id, job_id, failure_code)
+        return False
     if fault != HOST:
         return False
     try:
