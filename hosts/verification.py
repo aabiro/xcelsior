@@ -763,7 +763,7 @@ def _thermal_one(report: dict) -> VerificationResult:
         "peak_c": gpu_temp,
         "too_hot": gpu_temp > max_temp,
         "heat_fault": bool(thermal_fault(sustained)),
-        "power_fault_share": round(power, 4),
+        "power_fault_share": power,  # the benchmark's own share, already rounded
     }
     # A fault seen in a short run is still a fault; a clean short run proves nothing.
     if passed and sustained_too_short(sustained):
