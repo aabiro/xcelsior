@@ -305,9 +305,11 @@ def gpu_type():
 
     yield make
     from db import pg_transaction
+    from tests._db_helpers import forget_future_price_book_alerts
 
     with pg_transaction() as conn:
         conn.execute("UPDATE gpu_types SET active = FALSE WHERE gpu_type_id = ANY(%s)", (made,))
+    forget_future_price_book_alerts()
 
 
 def _db(sql: str, *args):
