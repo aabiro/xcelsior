@@ -225,6 +225,24 @@ def free_test_slot():
     raise RuntimeError("no free publish slot for the test book")  # pragma: no cover
 
 
+def forget_future_price_book_alerts() -> None:
+    """Drop the alerts test books raised at their far-future slots.
+
+    A publish raises its alerts at its slot, and a test book's slot is decades
+    ahead, so they stay untriaged and "recent" for ever: every reader of the
+    last day's alerts walks them all (control_plane.admin_notices.run did, and
+    timed out, with 74,145 of them in a local test database on 2026-12-20).
+    Nothing real is dated more than a day ahead, so only test rows go.
+    """
+    from db import pg_transaction
+
+    with pg_transaction() as conn:
+        conn.execute(
+            "DELETE FROM ops_alerts WHERE source = 'scheduler' AND alertname LIKE 'price_book%%'"
+            " AND started_at > now() + interval '1 day'"
+        )
+
+
 def publish_test_book() -> int:
     """Publish a book at a free far-future slot, with the newest config; returns its version.
 
@@ -234,6 +252,7 @@ def publish_test_book() -> int:
     import price_book
 
     published = price_book.publish_slot(free_test_slot(), published_by="test")
+    forget_future_price_book_alerts()
     assert published["published"], published
     return int(published["book_version"])
 
@@ -343,6 +362,7 @@ def publish_test_rates(variants) -> int:
         priced[gpu_type_id] = int(rate_micros)
 
     published = price_book.publish_slot(slot, published_by="test")
+    forget_future_price_book_alerts()
     assert published["published"], published
     version = int(published["book_version"])
     with pg_transaction() as conn:

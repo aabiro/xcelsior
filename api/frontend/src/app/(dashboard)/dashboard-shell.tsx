@@ -12,7 +12,7 @@ import { DashboardNav } from "@/components/nav/dashboard-nav";
 import { canSeeHpcConsole } from "@/lib/hpc-access";
 import { WorkspaceSwitch } from "@/components/hosting/workspace-switch";
 import { HostStatusWidget } from "@/components/host-panel/host-status-widget";
-import { AssistantAlertMarks, AssistantBubble, AssistantSparkIcon, useAssistantAlert } from "@/components/host-panel/assistant-alert";
+import { AssistantAlertMarks, AssistantBubble, AssistantCheer, AssistantSparkIcon, useAssistantAlert } from "@/components/host-panel/assistant-alert";
 import { useWorkspaceMode } from "@/lib/use-workspace-mode";
 import { UserAvatar } from "@/components/user/user-avatar";
 import { BusinessMenuCard, BusinessTriggerIdentity } from "@/components/user/business-identity";
@@ -25,6 +25,8 @@ import { useTheme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 import { AnimatePresence, motion } from "framer-motion";
 import { AI_PANEL_SPRING } from "@/lib/ai-panel-transition";
+import { PageTransition } from "@/components/motion/page-transition";
+import { primeXcelSounds } from "@/lib/xcel-sound";
 import { Breadcrumb } from "@/components/ui/breadcrumb";
 import { ThemeToggle } from "@/components/ui/theme-toggle";
 import { LocaleToggle } from "@/components/ui/locale-toggle";
@@ -96,6 +98,22 @@ export function DashboardShell({ children, variant = "app" }: { children: React.
       localStorage.setItem(SIDEBAR_COLLAPSED_KEY, collapsed ? "1" : "0");
     } catch { /* noop */ }
   }, [collapsed, onProfile]);
+
+  // Xcel's chimes can play only after the person has clicked or typed once.
+  useEffect(() => {
+    if (!onProfile) primeXcelSounds();
+  }, [onProfile]);
+
+  // Floating cards mounted outside the shell (the desktop-app prompt) read
+  // this to keep off Xcel AI's open panel and its message box.
+  useEffect(() => {
+    const root = document.documentElement;
+    if (aiPanelOpen && !onProfile) root.dataset.aiPanel = "open";
+    else delete root.dataset.aiPanel;
+    return () => {
+      delete root.dataset.aiPanel;
+    };
+  }, [aiPanelOpen, onProfile]);
 
   const toggleAiPanel = useCallback(() => {
     setAiPanelOpen((prev) => {
@@ -808,36 +826,52 @@ export function DashboardShell({ children, variant = "app" }: { children: React.
             </header>
 
             <div className="dashboard-site-workspace flex min-h-0 flex-1 overflow-hidden">
-              <main
-                aria-label={t("dash.main_label")}
-                className={cn(
-                  "dashboard-site-main min-h-0 flex-1",
-                  onProfile ? null : pathname === "/dashboard/ai" ? "overflow-hidden" : "overflow-y-auto",
-                  desktopMode && "desktop-main-surface",
-                )}
-              >
-                <div
-                  className={cn(
-                    "dashboard-site-main-inner",
-                    pathname === "/dashboard/ai" && "flex h-full min-h-0 flex-col",
-                  )}
-                >
-                  {children}
-                </div>
-              </main>
+              {(() => {
+                const main = (
+                  <main
+                    aria-label={t("dash.main_label")}
+                    className={cn(
+                      "dashboard-site-main min-h-0 flex-1",
+                      onProfile ? null : pathname === "/dashboard/ai" ? "overflow-hidden" : "overflow-y-auto",
+                      desktopMode && "desktop-main-surface",
+                    )}
+                  >
+                    <div
+                      className={cn(
+                        "dashboard-site-main-inner",
+                        pathname === "/dashboard/ai" && "flex h-full min-h-0 flex-col",
+                      )}
+                    >
+                      {children}
+                    </div>
+                  </main>
+                );
+                // A profile scrolls as a document and keeps its own motion.
+                return onProfile ? main : <PageTransition id={pathname}>{main}</PageTransition>;
+              })()}
             </div>
           </div>
 
           <AnimatePresence>
             {aiPanelOpen && !onProfile && (
               <motion.aside
-                initial={{ width: 0, opacity: 0 }}
-                animate={{ width: 384, opacity: 1 }}
-                exit={{ width: 0, opacity: 0 }}
+                initial={{ width: 0 }}
+                animate={{ width: 384 }}
+                exit={{ width: 0 }}
                 transition={AI_PANEL_SPRING}
                 className="dashboard-site-ai-panel ai-panel-border hidden shrink-0 overflow-hidden md:flex md:flex-col"
               >
-                <AiPanel onClose={closeAiPanel} />
+                {/* The chat keeps its full width while the drawer opens, so
+                    nothing inside reflows: it slides in from the edge. */}
+                <motion.div
+                  className="flex h-full w-96 shrink-0 flex-col"
+                  initial={{ opacity: 0, x: 24 }}
+                  animate={{ opacity: 1, x: 0 }}
+                  exit={{ opacity: 0, x: 24, transition: { duration: 0.14 } }}
+                  transition={{ ...AI_PANEL_SPRING, opacity: { duration: 0.22, delay: 0.04 } }}
+                >
+                  <AiPanel onClose={closeAiPanel} />
+                </motion.div>
               </motion.aside>
             )}
           </AnimatePresence>
@@ -856,6 +890,8 @@ export function DashboardShell({ children, variant = "app" }: { children: React.
               data-alert={assistantAlert.active ? "true" : undefined}
             >
               <AssistantAlertMarks alert={assistantAlert} />
+              <AssistantCheer alert={assistantAlert} />
+              {aiPanelOpen ? <span className="hpx-ai-burst" aria-hidden /> : null}
               <AssistantSparkIcon alert={assistantAlert} className={cn("h-11 w-11 transition-transform duration-200", aiPanelOpen && "rotate-12")} />
             </button>
           </div>

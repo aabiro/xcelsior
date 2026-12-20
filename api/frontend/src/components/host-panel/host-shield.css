@@ -83,6 +83,12 @@
   text-transform: none;
   letter-spacing: 0.02em;
   font-size: 11px;
+  /* The measured value is read, not decoration: lifted toward the text colour. */
+  color: color-mix(in srgb, var(--lc) 55%, var(--pg-text));
+}
+/* The open layer stands out; the others stay readable (the product page dims to 0.4). */
+.hpx-shield .pgx-shrow.dim {
+  opacity: 0.68;
 }
 .hpx-shield .pgx-shrow-state.is-fail {
   color: var(--hfail);

@@ -30,8 +30,9 @@ export function ClientToaster() {
   // exactly where a bottom stack lands: "tick the box first" covered the box.
   // On a phone the stack drops from the top instead.
   const phone = useSyncExternalStore(subscribePhone, () => window.matchMedia(PHONE).matches, () => false);
-  // The dashboard's AI rail is a 64px column on the right edge; keep the
-  // stack clear of it instead of covering its launcher.
+  // The dashboard's AI rail is a 64px column on the right edge, and Xcel AI's
+  // alert bubble sits beside its launcher at the bottom: keep the stack clear
+  // of both instead of covering them.
   const inDashboard = usePathname()?.startsWith("/dashboard") ?? false;
   return (
     <Toaster
@@ -42,7 +43,7 @@ export function ClientToaster() {
       gap={12}
       visibleToasts={3}
       icons={ICONS}
-      offset={{ bottom: 24, right: inDashboard ? 88 : 24 }}
+      offset={{ bottom: inDashboard ? 76 : 24, right: inDashboard ? 88 : 24 }}
       mobileOffset={{ top: 12, left: 12, right: 12 }}
       style={{ "--width": "384px" } as CSSProperties}
       toastOptions={{

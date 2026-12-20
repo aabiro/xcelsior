@@ -49,6 +49,8 @@ vi.mock("@/components/ai/chat-messages", () => ({
 
 vi.mock("framer-motion", () => ({
   AnimatePresence: ({ children }: { children: React.ReactNode }) => <>{children}</>,
+  // The help topic above the chat (components/ai/ai-help-topic.tsx) asks.
+  useReducedMotion: () => true,
   motion: {
     div: ({ children, ...props }: React.HTMLAttributes<HTMLDivElement>) => <div {...props}>{children}</div>,
   },

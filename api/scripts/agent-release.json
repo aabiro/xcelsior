@@ -10,7 +10,7 @@
     "nvml_telemetry.py": "7eaf9302f75bbd9235c3d78bc5d6c885bdc65907f9ee749d711030f91d75cc16",
     "security.py": "3697cbfa6308cd6b1d1ad7536313ca4441fe569654d6db0a750254d2638e655a",
     "worker-requirements.txt": "f18d48ccac360a3ce396515937ebae4887c1dc6b0f98c5cf808f3a9b8ca62d84",
-    "worker_agent.py": "921ab4d11243d1ea719cbc506e8ec8dc8bdc104261657025635da907886605ac",
+    "worker_agent.py": "c462135682c271fc2b603098ba5e4722e4bb5f29a64e5a919f4eac9a2005b556",
     "worker_image_cache.py": "062a3ae504e7193da6221ebfcbc0317a150efe86c9c338f943a3107b8be3b5a9",
     "worker_luks_volumes.py": "d717cf4a0386415bcde62ffbb55bacc6be96755ebc7b2da671ac8ad8b766d06b",
     "worker_nfs.py": "4645a694f93c3bb6a2ab942a90ac0b05ee5521d43c0eca0e6f90ebf004bacbee",
@@ -19,5 +19,5 @@
     "xcelsior_bench.py": "6ea373be29064b7ebb597b6a0691c267a9cdd847a528a758d585cfb0a0e9dc21"
   },
   "schema": 1,
-  "version": "2.6.5"
+  "version": "2.6.6"
 }

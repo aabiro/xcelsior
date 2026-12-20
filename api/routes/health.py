@@ -48,6 +48,7 @@ from scheduler import (
     storage_healthcheck,
 )
 import metrics_catalog  # noqa: F401
+import host_events
 
 router = APIRouter()
 _projection_metrics_last_success_timestamp = 0.0
@@ -728,6 +729,8 @@ def _dashboard_event_visible(user: dict, data: dict, event_type: str | None = No
 
     if event_type in messages.USER_TARGETED_EVENTS:
         return _is_interactive_human(user) and messages.event_visible_to(user, data)
+    if event_type == host_events.STREAM_EVENT:
+        return _host_event_visible(user, data)
 
     try:
         if _is_platform_admin(user):
@@ -748,6 +751,27 @@ def _dashboard_event_visible(user: dict, data: dict, event_type: str | None = No
         if exc.status_code in (403, 404):
             return False
         raise
+
+
+def _host_event_visible(user: dict, data: dict) -> bool:
+    """New host panel lines are announced to the machine's owner only.
+
+    The push (``hosts/host_events.py``) tells a dashboard to read its own
+    panel again, so it goes to the account that owns the machine, or that
+    started the install session, and to no one else. An admin is not let
+    through on the role here: their own panel shows their own machines, and
+    the fleet's lines would only make every admin page read its panel again.
+    """
+    from routes._deps import _require_scope
+    from routes.hosts import account_user_id
+
+    try:
+        _require_scope(user, "hosts:read")
+    except HTTPException:
+        return False
+    return host_events.owned_by(
+        account_user_id(user), host_id=data.get("host_id"), session_id=data.get("session_id")
+    )
 
 
 async def _sse_generator(request: Request, last_event_id: str | None = None):

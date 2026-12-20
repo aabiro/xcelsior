@@ -143,16 +143,12 @@ def _operated_host(user: dict, host_id: str) -> str:
 
 
 def _event_view(event: dict, lang: str) -> dict:
-    from host_issues import describe
+    from host_health import event_issue
 
     out = dict(event)
-    code = event.get("issue_code")
-    out["issue"] = None
-    if code:
-        try:
-            out["issue"] = describe(code, lang)
-        except KeyError:
-            out["issue"] = None
+    # With the line's own facts (a rental's failure count, how long a machine
+    # was silent), so the copy beside it has no blanks.
+    out["issue"] = event_issue(event, lang)
     return out
 
 

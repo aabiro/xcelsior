@@ -3,9 +3,10 @@
 /**
  * A machine's live log, or an install session's: what the worker checked and
  * measured, what the platform decided, what the installer is doing and what
- * the owner asked for. New lines arrive every 3 s while the tab is visible
- * (15 s when it is not). A line that is a problem carries its fix inline, the
- * same words as the issue card.
+ * the owner asked for. New lines are read the moment the server announces
+ * them on the dashboard's live connection; without that connection the log
+ * reads every 3 s while the tab is visible (15 s when it is not). A line that
+ * is a problem carries its fix inline, the same words as the issue card.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -23,10 +24,21 @@ import {
   type SetupSession,
 } from "@/lib/host-panel";
 import { cn } from "@/lib/utils";
+import { useHostPush } from "./use-host-push";
+import "./host-motion.css";
 
+/** How often the log reads new lines without the live connection. */
 const VISIBLE_MS = 3_000;
 const HIDDEN_MS = 15_000;
+/** With it, a slow read in case an announcement was missed. */
+const LIVE_VISIBLE_MS = 20_000;
+const LIVE_HIDDEN_MS = 60_000;
 const KEEP = 500;
+
+export function pollDelay(visible: boolean, live: boolean): number {
+  if (live) return visible ? LIVE_VISIBLE_MS : LIVE_HIDDEN_MS;
+  return visible ? VISIBLE_MS : HIDDEN_MS;
+}
 
 export function logLineTime(at: number): string {
   // A log keeps one fixed-width clock in both languages (fr-CA would write
@@ -57,6 +69,7 @@ export function HostLog({
   target,
   onSession,
   onNewEvents,
+  onEvents,
   className,
   title,
 }: {
@@ -65,6 +78,8 @@ export function HostLog({
   onSession?: (session: SetupSession) => void;
   /** New lines arrived (the panel refreshes the machine when a check ends). */
   onNewEvents?: (events: HostEvent[]) => void;
+  /** Every line shown, each time it changes (the check's progress reads them). */
+  onEvents?: (events: HostEvent[]) => void;
   className?: string;
   title?: string;
 }) {
@@ -72,16 +87,29 @@ export function HostLog({
   const [events, setEvents] = useState<HostEvent[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [failed, setFailed] = useState(false);
+  // Lines that arrived after the first read, drawn arriving.
+  const [fresh, setFresh] = useState<ReadonlySet<number>>(() => new Set());
   const lastId = useRef(0);
+  const wake = useRef<() => void>(() => {});
+  const live = useRef(false);
   const box = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const onSessionRef = useRef(onSession);
   const onNewRef = useRef(onNewEvents);
+  const onEventsRef = useRef(onEvents);
   useEffect(() => {
     onSessionRef.current = onSession;
     onNewRef.current = onNewEvents;
+    onEventsRef.current = onEvents;
   });
   const key = target.hostId ? `h:${target.hostId}` : `s:${target.sessionId}`;
+  const { status } = useHostPush((push) => {
+    const mine = target.hostId ? push.host_id === target.hostId : push.session_id === target.sessionId;
+    if (mine && push.event_id > lastId.current) wake.current();
+  });
+  useEffect(() => {
+    live.current = status === "connected";
+  }, [status]);
 
   const poll = useCallback(async () => {
     try {
@@ -107,7 +135,10 @@ export function HostLog({
       if (last > lastId.current) lastId.current = last;
       if (incoming.length) {
         setEvents((current) => mergeEvents(current, incoming));
-        if (after) onNewRef.current?.(incoming);
+        if (after) {
+          setFresh(new Set(incoming.map((e) => e.event_id)));
+          onNewRef.current?.(incoming);
+        }
       }
       setFailed(false);
     } catch {
@@ -121,35 +152,59 @@ export function HostLog({
   useEffect(() => {
     lastId.current = 0;
     setEvents([]);
+    setFresh(new Set());
     setLoaded(false);
     let stopped = false;
+    let running = false;
+    let again = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
-    const loop = async () => {
-      await poll();
-      if (stopped) return;
-      timer = setTimeout(
-        loop,
-        document.visibilityState === "visible" ? VISIBLE_MS : HIDDEN_MS,
-      );
-    };
-    void loop();
-    const wake = () => {
-      if (document.visibilityState !== "visible" || stopped) return;
+    // One read at a time; a wake during a read reads once more after it.
+    const run = async () => {
       if (timer) clearTimeout(timer);
-      void loop();
+      timer = null;
+      if (running) {
+        again = true;
+        return;
+      }
+      running = true;
+      try {
+        await poll();
+      } finally {
+        running = false;
+      }
+      if (stopped) return;
+      if (again) {
+        again = false;
+        void run();
+        return;
+      }
+      timer = setTimeout(run, pollDelay(document.visibilityState === "visible", live.current));
     };
-    document.addEventListener("visibilitychange", wake);
+    wake.current = () => {
+      if (!stopped) void run();
+    };
+    void run();
+    const onVisible = () => {
+      if (document.visibilityState === "visible") wake.current();
+    };
+    document.addEventListener("visibilitychange", onVisible);
     return () => {
       stopped = true;
+      wake.current = () => {};
       if (timer) clearTimeout(timer);
-      document.removeEventListener("visibilitychange", wake);
+      document.removeEventListener("visibilitychange", onVisible);
     };
   }, [poll]);
 
   useEffect(() => {
     const el = box.current;
-    if (el && stick.current) el.scrollTop = el.scrollHeight;
-  }, [events]);
+    if (el && stick.current) {
+      // New lines glide into view; the first read jumps to the end.
+      if (typeof el.scrollTo === "function") el.scrollTo({ top: el.scrollHeight, behavior: fresh.size ? "smooth" : "auto" });
+      else el.scrollTop = el.scrollHeight;
+    }
+    onEventsRef.current?.(events);
+  }, [events, fresh]);
 
   return (
     <section
@@ -165,13 +220,15 @@ export function HostLog({
           <span
             className={cn(
               "h-1.5 w-1.5 rounded-full",
-              failed ? "bg-accent-gold" : "bg-emerald animate-pulse",
+              failed ? "bg-accent-gold" : "bg-emerald animate-pulse motion-reduce:animate-none",
             )}
             aria-hidden
           />
           {failed
             ? t("dash.hostpanel.log_reconnecting")
-            : t("dash.hostpanel.log_live")}
+            : status === "connected"
+              ? t("dash.hostpanel.log_live")
+              : t("dash.hostpanel.log_polling")}
         </span>
       </div>
       <div
@@ -195,7 +252,7 @@ export function HostLog({
             {t("dash.hostpanel.log_empty")}
           </p>
         ) : (
-          events.map((event) => <LogLine key={event.event_id} event={event} />)
+          events.map((event) => <LogLine key={event.event_id} event={event} fresh={fresh.has(event.event_id)} />)
         )}
       </div>
     </section>
@@ -206,17 +263,27 @@ export function HostLog({
 const LOG_TIME_COL = "w-[4.25rem] shrink-0";
 const LOG_SOURCE_COL = "w-[4.5rem] shrink-0";
 
-function LogLine({ event }: { event: HostEvent }) {
+function LogLine({ event, fresh = false }: { event: HostEvent; fresh?: boolean }) {
   const { t } = useLocale();
   const [open, setOpen] = useState(false);
-  const issue = event.issue;
+  // "We let you know" follows the line that named the problem; it does not repeat it.
+  const issue = event.kind === "notice.sent" ? null : event.issue;
+  const tone =
+    issue?.severity === "blocking"
+      ? "text-accent-red"
+      : issue?.severity === "warning"
+        ? "text-accent-gold"
+        : "text-accent-cyan";
   return (
     <div
       className={cn(
         "rounded px-2 py-0.5",
         event.level === "error" ? "bg-accent-red/[0.06]" : undefined,
+        fresh && "hpx-log-new",
+        fresh && event.level !== "info" && "hpx-log-new-warn",
       )}
       data-level={event.level}
+      data-fresh={fresh ? "true" : undefined}
     >
       <div className="flex gap-2">
         <time
@@ -249,7 +316,7 @@ function LogLine({ event }: { event: HostEvent }) {
             <button
               type="button"
               onClick={() => setOpen((v) => !v)}
-              className="inline-flex items-center gap-1 text-accent-red hover:underline"
+              className={cn("inline-flex items-center gap-1 hover:underline", tone)}
               aria-expanded={open}
             >
               <CircleAlert className="h-3 w-3" aria-hidden />

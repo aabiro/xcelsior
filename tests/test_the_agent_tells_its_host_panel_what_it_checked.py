@@ -320,7 +320,7 @@ def test_a_network_only_retest_reuses_the_last_full_check_and_measures_only_the_
     assert sent["packet_loss_pct"] == 0.0 and sent["versions"] == {"runc": "1.4.0"}
     assert sent["reused_full_check_at"] == worker_agent._last_full_report["at"]
     started = [e for e in worker_agent._host_events if e["kind"] == "check.started"]
-    assert started[-1]["data"] == {"scope": "network"}
+    assert started[-1]["data"] == {"scope": "network", "stage": "network"}
 
 
 def test_a_full_check_on_disk_serves_a_retest_after_a_restart(last_check, monkeypatch):
@@ -436,3 +436,80 @@ def test_the_first_heartbeat_after_an_update_says_it_applied(panel, tmp_path):
     (event,) = worker_agent._host_events
     assert event["kind"] == "agent.upgrade.applied"
     assert event["data"] == {"from": "2.6.4", "to": worker_agent.VERSION}
+
+
+# ── Problems the owner can act on, named exactly ──────────────────────
+
+
+def test_a_worker_that_cannot_see_its_gpu_says_so_once_per_half_hour(panel, monkeypatch, tmp_path):
+    """systemd starts a worker that exits within seconds; the panel hears it once.
+
+    The line is sent before the worker exits (nothing else would send it), and
+    a marker beside the agent keeps the next restarts quiet for half an hour.
+    """
+    mark = tmp_path / ".gpu-lost-said"
+    monkeypatch.setattr(panel, "_gpu_lost_mark_path", lambda: mark)
+    sent = []
+    monkeypatch.setattr(
+        panel, "_send_host_events_before_exit", lambda: sent.append(len(panel._host_events))
+    )
+
+    panel._say_gpu_lost("NVML Shared Library Not Found")
+    panel._say_gpu_lost("NVML Shared Library Not Found")
+
+    (line,) = [e for e in panel._host_events if e["kind"] == "agent.gpu_lost"]
+    assert line["level"] == "error" and line["issue_code"] == "gpu_lost"
+    assert "NVML Shared Library Not Found" in line["message"]
+    assert sent == [1] and mark.exists()
+
+    # Half an hour later it is said again.
+    old = time.time() - panel._GPU_LOST_SAY_EVERY_SEC - 5
+    import os
+
+    os.utime(mark, (old, old))
+    panel._say_gpu_lost("NVML Shared Library Not Found")
+    assert len([e for e in panel._host_events if e["kind"] == "agent.gpu_lost"]) == 2
+
+
+def test_a_failed_step_carries_the_servers_own_issue_for_its_layer(panel):
+    """A missing ping command is not a slow connection: the step names the cause."""
+    panel._after_verification(
+        {
+            "state": "deverified",
+            "summary": "Not verified: the network test got no reading.",
+            "issues": [
+                {
+                    "code": "network_ping_missing",
+                    "layer": "network_quality",
+                    "title": "Ping is missing",
+                }
+            ],
+            "checks": [
+                {"check_name": "network_quality", "status": "fail", "actual": "loss=100%"},
+                {"check_name": "pcie_bandwidth", "status": "fail", "actual": "2 GB/s"},
+                {"check_name": "thermal_stability", "status": "pass"},
+            ],
+        }
+    )
+    steps = {e["data"]["layer"]: e for e in panel._host_events if e["kind"] == "check.step"}
+    assert steps["network_quality"]["issue_code"] == "network_ping_missing"
+    assert steps["pcie_bandwidth"]["issue_code"] == "pcie_bandwidth"
+    assert steps["thermal_stability"].get("issue_code") is None
+
+
+@pytest.mark.parametrize(
+    ("status", "error", "word"),
+    [
+        (429, None, "rate_limited"),
+        (403, None, "refused"),
+        (502, None, "http_502"),
+        (None, TimeoutError("read timed out"), "timeout"),
+        (None, ValueError("Incomplete network diagnostic payload"), "incomplete"),
+        (None, ConnectionError("no route"), "unreachable"),
+    ],
+)
+def test_a_download_test_with_no_reading_says_why_in_one_word(status, error, word):
+    if status is not None:
+        error = RuntimeError("HTTP error")
+        error.response = SimpleNamespace(status_code=status)
+    assert worker_agent._network_error_word(error) == word

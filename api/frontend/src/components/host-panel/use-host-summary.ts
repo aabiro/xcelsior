@@ -1,15 +1,20 @@
 "use client";
 
 /**
- * One poll of GET /api/host-panel/summary per tab, shared by every reader:
+ * One read of GET /api/host-panel/summary per tab, shared by every reader:
  * the sidebar widget, the Xcel AI alert, the overview's counts. It runs only
- * while something that hosts is mounted, every 60 s while the tab is visible,
- * and again the moment the tab comes back.
+ * while something that hosts is mounted: the moment one of the account's
+ * machines announces a line that changes its state (the dashboard's live
+ * connection), every 60 s while the tab is visible in case that connection
+ * dropped, and again the moment the tab comes back.
  */
 import { useEffect, useSyncExternalStore } from "react";
-import { fetchHostPanelSummary, type HostSummary } from "@/lib/host-panel";
+import { subscribeStream } from "@/lib/event-bus";
+import { HOST_STREAM_EVENT, changesPanel, fetchHostPanelSummary, readHostPush, type HostSummary } from "@/lib/host-panel";
+import { throttle } from "./use-host-push";
 
 const POLL_MS = 60_000;
+const PUSH_THROTTLE_MS = 600;
 
 interface State {
   summary: HostSummary | null;
@@ -23,6 +28,8 @@ const listeners = new Set<() => void>();
 let readers = 0;
 let timer: ReturnType<typeof setInterval> | null = null;
 let inflight: Promise<void> | null = null;
+let unsubscribe: (() => void) | null = null;
+const refreshSoon = throttle(() => void refreshHostSummary(), PUSH_THROTTLE_MS);
 
 function emit(next: State) {
   state = next;
@@ -52,12 +59,19 @@ function start() {
     if (document.visibilityState === "visible") void refreshHostSummary();
   }, POLL_MS);
   document.addEventListener("visibilitychange", onVisible);
+  unsubscribe = subscribeStream([HOST_STREAM_EVENT], (_type, data) => {
+    const push = readHostPush(data);
+    if (push && changesPanel(push)) refreshSoon.call();
+  });
 }
 
 function stop() {
   if (timer) clearInterval(timer);
   timer = null;
   document.removeEventListener("visibilitychange", onVisible);
+  unsubscribe?.();
+  unsubscribe = null;
+  refreshSoon.cancel();
 }
 
 function subscribe(listener: () => void) {

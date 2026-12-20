@@ -371,11 +371,11 @@ def _email(owner: dict, mail: RenderedEmail, send: Sender | None) -> bool:
 
 
 def _record_sent(host_id: str, key: str, code: str | None, emailed: bool) -> None:
-    how = "in the app and by email" if emailed else "in the app"
+    how = "a notification and an email" if emailed else "a notification"
     host_events.record(
         host_id,
         "notice.sent",
-        f"We told you {how}.",
+        f"We sent you {how} about this.",
         source="server",
         issue_code=code,
         data={"key": key, "email": emailed},

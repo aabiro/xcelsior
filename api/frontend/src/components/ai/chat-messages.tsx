@@ -424,7 +424,8 @@ export function ChatInput({
             placeholder={placeholder}
             rows={1}
             className={cn(
-              "w-full resize-none bg-transparent text-text-primary placeholder:text-text-muted/60 focus:outline-none",
+              // Grows with its text (a question typed in for the owner shows whole) up to max-h.
+              "field-sizing-content w-full resize-none bg-transparent text-text-primary placeholder:text-text-muted/60 focus:outline-none",
               compact
                 ? "px-3 py-2.5 text-sm max-h-24"
                 : "px-4 py-2.5 text-sm max-h-32",

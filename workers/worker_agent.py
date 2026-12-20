@@ -296,7 +296,20 @@ PREFER_GVISOR = os.environ.get("XCELSIOR_PREFER_GVISOR", "true").lower() in ("1"
 #: asks for later (reverify scope "network") measures the network alone and
 #: reuses the day's GPU benchmark. After every check the journal says, in
 #: plain words, what failed, what to do, and where the host panel is.
-VERSION = "2.6.5"
+#: 2.6.6: each step of a check sends its line when it happens (2.6.5 sent
+#: some only on the main loop's next pass). A worker that cannot see its GPU
+#: says so (once per half hour, not on every restart), a check deferred for a
+#: rental says it is waiting, and the GPU stage says what it measured. A
+#: network reading that is missing says why (ping_error, throughput_error),
+#: and missing ping evidence is reported as 100% loss, never as a perfect
+#: line. A second network measurement waits a full minute, because the
+#: download endpoint refuses a sooner one. The panel also hears when the
+#: machine slept, when Docker stops answering, when Docker's disk is nearly
+#: full, when the clock is off and when the NVIDIA driver was updated but not
+#: loaded (check_machine_health), and the driver's Xid events that NVIDIA's
+#: catalog puts on the machine (xid_listener). Its lines are dated by
+#: Xcelsior's clock.
+VERSION = "2.6.6"
 _HOST_SSH_USER_RE = re.compile(r"\A[A-Za-z0-9_.-]{1,64}\Z")
 
 
@@ -1217,11 +1230,17 @@ def run_compute_benchmark(gpu_uuid: str | None = None):
     `run_verification_cycle`. Returns None when it could not run. See
     :func:`_bench_card` for ``gpu_uuid``.
     """
+    global _last_bench_skip
     data, why = _bench_card(gpu_uuid)
     if data is None:
         log.warning("Benchmark skipped: %s", why)
+        _last_bench_skip = why or "the benchmark could not run"
         return None
     return _verification_fields(data)
+
+
+#: Why the last benchmark did not run, for the host panel's line about it.
+_last_bench_skip = ""
 
 
 def bench_each_gpu(
@@ -1249,6 +1268,7 @@ def bench_each_gpu(
     GPUs (XCELSIOR_GPU_UUIDS): then nothing runs, because that device may be
     one the host kept.
     """
+    global _last_bench_skip
     # A benchmark an earlier agent run left would load a card while this one
     # measures it.
     remove_orphaned_benchmarks()
@@ -1262,6 +1282,7 @@ def bench_each_gpu(
         if offered_gpu_uuids() is not None:
             # CUDA's first device may be a GPU the host kept for itself.
             log.warning("Benchmark skipped: the GPUs in XCELSIOR_GPU_UUIDS could not be read")
+            _last_bench_skip = "the GPUs this machine offers (XCELSIOR_GPU_UUIDS) could not be read from the driver"
             return [], [], []
         bench = run_compute_benchmark()
         return ([bench] if bench else []), [], []
@@ -1385,11 +1406,41 @@ def collect_system_specs() -> dict:
     }
 
 
+#: The download test's endpoint gives each host four pulls a minute, and one
+#: measurement takes all four. A second measurement sooner than this after the
+#: first (the network re-test, an owner's "test again") was refused, read
+#: 0 Mbps, and failed a machine whose connection was fine.
+_NETWORK_PULL_SPACING_SEC = 62.0
+_last_network_pull_at = 0.0
+
+
+def _network_error_word(exc: BaseException) -> str:
+    """Why the download test got no reading, in one word the server and the panel know."""
+    status = getattr(getattr(exc, "response", None), "status_code", None)
+    if status == 429:
+        return "rate_limited"
+    if status in (401, 403):
+        return "refused"
+    if isinstance(status, int):
+        return f"http_{status}"
+    if "timeout" in type(exc).__name__.lower():
+        return "timeout"
+    if isinstance(exc, ValueError):
+        return "incomplete"
+    return "unreachable"
+
+
 def run_network_benchmark(scheduler_url: str | None = None):
     """Benchmark network quality to the scheduler (throughput, jitter, loss).
 
-    Returns dict with throughput_mbps, jitter_ms, packet_loss_pct.
+    Returns dict with throughput_mbps, jitter_ms, packet_loss_pct, and, when a
+    part got no reading, why: ``ping_error`` (``missing``: no ping command;
+    ``timeout``; ``no_reply``: nothing came back; ``failed``) and
+    ``throughput_error`` (:func:`_network_error_word`). A missing reading still
+    reads as a failed one (100% loss, 0 Mbps); the reason lets the panel say
+    what to fix instead of blaming the connection.
     """
+    global _last_network_pull_at
     target = scheduler_url or SCHEDULER_URL
     if not target:
         return {}
@@ -1399,8 +1450,13 @@ def run_network_benchmark(scheduler_url: str | None = None):
     parsed = urlparse(target)
     host = parsed.hostname or "127.0.0.1"
 
-    # Missing ICMP evidence must not report a perfect connection.
-    report = {"packet_loss_pct": 100.0, "jitter_ms": 0.0, "throughput_mbps": 0.0}
+    # Missing ICMP evidence must not report a perfect connection. Figures are
+    # numbers; ``ping_error`` / ``throughput_error`` are words.
+    report: dict[str, float | str] = {
+        "packet_loss_pct": 100.0,
+        "jitter_ms": 0.0,
+        "throughput_mbps": 0.0,
+    }
 
     # ── Latency + Jitter + Loss via ping ──
     try:
@@ -1410,6 +1466,10 @@ def run_network_benchmark(scheduler_url: str | None = None):
             text=True,
             timeout=30,
         )
+        if r.returncode != 0:
+            # 1: no reply at all; 2 and above: ping itself failed (a name
+            # that does not resolve, no permission to send ICMP).
+            report["ping_error"] = "no_reply" if r.returncode == 1 else "failed"
         if r.returncode == 0:
             # Parse packet loss
             loss_match = re.search(r"(\d+(?:\.\d+)?)% packet loss", r.stdout)
@@ -1426,8 +1486,10 @@ def run_network_benchmark(scheduler_url: str | None = None):
                 report["latency_avg_ms"] = float(rtt_match.group(2))
                 report["latency_max_ms"] = float(rtt_match.group(3))
                 report["jitter_ms"] = float(rtt_match.group(4))  # mdev ≈ jitter
-    except (subprocess.TimeoutExpired, FileNotFoundError):
-        pass
+    except FileNotFoundError:
+        report["ping_error"] = "missing"
+    except subprocess.TimeoutExpired:
+        report["ping_error"] = "timeout"
 
     # Use the same fixed, incompressible payload as provider onboarding.
     # /metrics is too small to measure throughput, and an HTTP error page
@@ -1459,6 +1521,12 @@ def run_network_benchmark(scheduler_url: str | None = None):
                 raise ValueError("Incomplete network diagnostic payload")
             return first_byte, finished, size
 
+        wait = _NETWORK_PULL_SPACING_SEC - (time.monotonic() - _last_network_pull_at)
+        if _last_network_pull_at and wait > 0:
+            log.info("Waiting %.0f s so the download test is not refused (four a minute)", wait)
+            if _shutdown.wait(wait):
+                return report
+        _last_network_pull_at = time.monotonic()
         with ThreadPoolExecutor(max_workers=4) as pool:
             pulls = list(pool.map(lambda _: _pull(), range(4)))
         total_time = max(p[1] for p in pulls) - min(p[0] for p in pulls)
@@ -1466,7 +1534,8 @@ def run_network_benchmark(scheduler_url: str | None = None):
             total_bytes = sum(p[2] for p in pulls)
             report["throughput_mbps"] = round(total_bytes * 8 / total_time / 1_000_000, 2)
     except Exception as e:
-        log.debug("HTTP throughput test failed: %s", e)
+        report["throughput_error"] = _network_error_word(e)
+        log.warning("Download test got no reading (%s): %s", report["throughput_error"], e)
 
     return report
 
@@ -2037,6 +2106,7 @@ def heartbeat(gpu_info, host_ip, compute_score=None):
     data["capabilities"] = caps
 
     try:
+        sent_at = time.time()
         resp = _api_request(
             "put",
             _api_url("/host"),
@@ -2046,6 +2116,7 @@ def heartbeat(gpu_info, host_ip, compute_score=None):
         )
         resp.raise_for_status()
         _last_heartbeat_failure = ""
+        note_clock(sent_at, time.time(), resp)
         return True
     except requests.RequestException as e:
         status = getattr(getattr(e, "response", None), "status_code", None)
@@ -3092,7 +3163,7 @@ def _dispatch_agent_commands(commands: list) -> int:
                 # the control plane redeliver it four times and dead-letter
                 # it, which read as a broken host while it was doing exactly
                 # what it should (not benchmarking under a paying job).
-                _start_reverification(scope)
+                _start_reverification(scope, asked=True)
                 dispatched += 1
             elif name == "fingerprint_environment":
                 sweep_id = str(args.get("sweep_id") or "")
@@ -6540,7 +6611,7 @@ def host_event(
     global _host_events_overflow
     try:
         event = {
-            "at": time.time(),
+            "at": time.time() + _clock_shift(),
             "kind": str(kind)[:64],
             "level": level if level in _HOST_EVENT_LEVELS else "info",
             "message": str(message)[:2000],
@@ -6687,6 +6758,48 @@ def _load_host_events() -> int:
     return len(lines)
 
 
+#: systemd starts a worker that exits again within seconds; the panel hears
+#: "the GPU is gone" once per this long, not on every restart.
+_GPU_LOST_SAY_EVERY_SEC = 1800
+_GPU_LOST_MARK = ".gpu-lost-said"
+
+
+def _gpu_lost_mark_path() -> Path:
+    """Beside the agent, with the lines it keeps for its next run."""
+    return Path(__file__).resolve().parent / _GPU_LOST_MARK
+
+
+def _say_gpu_lost(error: str) -> None:
+    """Tell the panel the worker is stopping because the GPU did not answer."""
+    mark = _gpu_lost_mark_path()
+    try:
+        if time.time() - mark.stat().st_mtime < _GPU_LOST_SAY_EVERY_SEC:
+            return
+    except OSError:
+        pass
+    data: dict = {"error": error[:300], "version": VERSION}
+    code = "gpu_lost"
+    versions = driver_versions()
+    if "mismatch" in error.lower() or (versions is not None and versions[0] != versions[1]):
+        # The driver was updated and the machine not restarted: a restart fixes it.
+        code = "driver_mismatch"
+        if versions is not None:
+            data.update(loaded=versions[0], installed=versions[1])
+    host_event(
+        "agent.gpu_lost",
+        f"The worker could not read the GPU and stopped: {error}. It starts again in a few "
+        "seconds; the machine shows offline until the GPU answers.",
+        level="error",
+        issue_code=code,
+        data=data,
+    )
+    _send_host_events_before_exit()
+    try:
+        mark.touch()
+    except OSError:
+        pass
+
+
 def _send_host_events_before_exit() -> None:
     """The last chance before os._exit: try to send, and keep what did not go."""
     try:
@@ -6706,6 +6819,9 @@ _NETWORK_REPORT_FIELDS = (
     "latency_min_ms",
     "latency_avg_ms",
     "latency_max_ms",
+    # Why a part got no reading; a new measurement that read it clears it.
+    "ping_error",
+    "throughput_error",
 )
 #: However often the server asks, the network is measured at most this many
 #: times in one check, and a wait between two is at most this long.
@@ -6770,11 +6886,17 @@ def _apply_network_bench(report: dict, net_bench: dict | None) -> None:
 def _network_words(net_bench: dict | None) -> str:
     if not net_bench:
         return "no reading"
-    return "%.1f Mbps, %.1f%% packet loss, %.1f ms jitter" % (
+    words = "%.1f Mbps, %.1f%% packet loss, %.1f ms jitter" % (
         net_bench.get("throughput_mbps", 0) or 0,
         net_bench.get("packet_loss_pct", 0) or 0,
         net_bench.get("jitter_ms", 0) or 0,
     )
+    missing = [
+        f"{part}: {net_bench[key]}"
+        for part, key in (("ping", "ping_error"), ("download", "throughput_error"))
+        if net_bench.get(key)
+    ]
+    return words + (f" (no reading from {', '.join(missing)})" if missing else "")
 
 
 def submit_verification(full_report: dict) -> dict | None:
@@ -6848,6 +6970,13 @@ def _after_verification(result) -> None:
     panel_url = str(result.get("panel_url") or "")
     if panel_url and not verified:
         log.log(level, "  Details and fixes: %s", panel_url)
+    # The server's issue for each failed layer: it may name a cause more exact
+    # than the layer (a missing ping command, not a slow connection).
+    layer_codes = {
+        str(i["layer"]): str(i["code"])
+        for i in (issues if isinstance(issues, list) else ())
+        if isinstance(i, dict) and i.get("layer") and i.get("code")
+    }
     checks = result.get("checks")
     for check in checks if isinstance(checks, list) else ():
         if not isinstance(check, dict) or not check.get("check_name"):
@@ -6867,7 +6996,7 @@ def _after_verification(result) -> None:
             "check.step",
             message,
             level="info" if status == "pass" else "warn",
-            issue_code=name if status == "fail" else None,
+            issue_code=layer_codes.get(name, name) if status == "fail" else None,
             data={"layer": name, "status": status, "measured": measured[:300]},
         )
     host_event(
@@ -7058,8 +7187,9 @@ def _network_only_cycle(record: dict, versions: dict):
         "check.started",
         "Testing the internet connection again. The GPU results are from this machine's "
         f"full check {_age_words(age)} ago.",
-        data={"scope": "network"},
+        data={"scope": "network", "stage": "network"},
     )
+    flush_host_events_soon()
     report = json.loads(json.dumps(record["report"], default=str))
     report["versions"] = versions
     report["reused_full_check_at"] = record["at"]
@@ -7103,9 +7233,22 @@ def run_verification_cycle(gpu_info: dict, versions: dict, scope: str = "full"):
         "check.started",
         f"Checking this machine: every GPU under full load for {BENCH_SUSTAINED_SEC} seconds, "
         "then the internet connection.",
-        data={"scope": "full"},
+        data={"scope": "full", "stage": "gpu", "seconds": BENCH_SUSTAINED_SEC},
     )
+    flush_host_events_soon()
     identities = collect_gpu_identities_for_verification()
+    if not identities:
+        host_event(
+            "check.stage",
+            "The driver did not give this machine's GPU serial numbers (neither NVML nor "
+            "nvidia-smi answered), so Xcelsior cannot confirm which GPU it is.",
+            level="warn",
+            issue_code="gpu_identity",
+            data={"stage": "identity"},
+        )
+        flush_host_events_soon()
+    global _last_bench_skip
+    _last_bench_skip = ""
     benches, waiting, failed = bench_each_gpu(identities)
     if _shutdown.is_set():
         # Exiting stops this run's benchmarks (stop_own_benchmarks), and a run
@@ -7115,8 +7258,25 @@ def run_verification_cycle(gpu_info: dict, versions: dict, scope: str = "full"):
     if not benches and not failed:
         if waiting:
             log.info("Benchmark skipped: every GPU is in use outside Xcelsior")
+            host_event(
+                "check.finished",
+                "The check did not run: every GPU is in use by a program outside Xcelsior. "
+                "It runs once a GPU is free, or press Check again after closing the program.",
+                level="warn",
+                issue_code="gpus_busy",
+                data={"state": "waiting", "waiting": waiting[:16]},
+            )
         else:
-            log.info("Benchmark skipped (PyTorch/CUDA not available)")
+            why = _last_bench_skip or "PyTorch/CUDA is not available to the worker"
+            log.info("Benchmark skipped (%s)", why)
+            host_event(
+                "check.finished",
+                f"The check could not run the GPU test: {why}.",
+                level="error",
+                issue_code="bench_not_run",
+                data={"state": "not_run", "reason": why[:300]},
+            )
+        flush_host_events_soon()
         return None
     # Every card failed under load: still reported, so the verification fails
     # with the reason instead of the host waiting on a report that never comes.
@@ -7139,6 +7299,19 @@ def run_verification_cycle(gpu_info: dict, versions: dict, scope: str = "full"):
             bench.get("gpu_temp_celsius", "?"),
         )
         report_benchmark(bench, gpu_info["gpu_model"])
+    host_event(
+        "check.stage",
+        _gpu_stage_words(benches, failed, waiting)
+        + " Testing the internet connection next (under a minute).",
+        level="warn" if failed else "info",
+        data={
+            "stage": "network",
+            "gpus_tested": len(benches),
+            "gpus_failed": len(failed),
+            "gpus_waiting": len(waiting),
+        },
+    )
+    flush_host_events_soon()
 
     # Network benchmark (ping + throughput to scheduler)
     log.info("Running network quality benchmark...")
@@ -7190,6 +7363,35 @@ def run_verification_cycle(gpu_info: dict, versions: dict, scope: str = "full"):
         _remember_full_report(full_report)
     submit_verification(full_report)
     return compute_score
+
+
+def _gpu_stage_words(benches: list[dict], failed: list[dict], waiting: list[str]) -> str:
+    """The GPU half of a check, in one sentence for the host panel."""
+    parts = []
+    if benches:
+        first = benches[0]
+        figures = [
+            f"{float(first['tflops']):.1f} TFLOPS" if first.get("tflops") else "",
+            f"peak {first['gpu_temp_celsius']} °C" if first.get("gpu_temp_celsius") else "",
+            (
+                f"PCIe {float(first['pcie_bandwidth_gbps']):.1f} GB/s"
+                if first.get("pcie_bandwidth_gbps")
+                else ""
+            ),
+        ]
+        shown = ", ".join(f for f in figures if f)
+        count = "GPU" if len(benches) == 1 else f"{len(benches)} GPUs"
+        parts.append(f"{count} tested under load" + (f" ({shown})." if shown else "."))
+    if failed:
+        parts.append(
+            f"{len(failed)} GPU{'s' if len(failed) != 1 else ''} stopped under load: "
+            f"{failed[0].get('reason') or 'no reason given'}."
+        )
+    if waiting:
+        parts.append(
+            f"{len(waiting)} GPU{'s' if len(waiting) != 1 else ''} skipped: in use outside Xcelsior."
+        )
+    return " ".join(parts) or "GPU test done."
 
 
 def collect_gpu_identities_for_verification() -> list[dict] | None:
@@ -7283,13 +7485,14 @@ def _reverification_worker(scope: str = "full"):
             level="warn",
             data={"state": "error", "error": type(exc).__name__},
         )
+        flush_host_events_soon()
     finally:
         if broker is not None:
             broker.release_job("bench")
         _reverify_running.clear()
 
 
-def _start_reverification(scope: str = "full") -> bool:
+def _start_reverification(scope: str = "full", *, asked: bool = False) -> bool:
     """Begin a scheduled reverification, or decline and say why.
 
     ``scope="network"`` (2.6.5) re-tests the network alone when a full check
@@ -7338,6 +7541,16 @@ def _start_reverification(scope: str = "full") -> bool:
                 len(busy),
                 ", ".join(sorted(busy)[:5]),
             )
+        if asked:
+            host_event(
+                "check.deferred",
+                "The check waits until the rental on this machine ends: it loads every GPU at "
+                "full power, which would slow the renter's work. It starts by itself once the "
+                "machine is idle.",
+                issue_code="check_deferred",
+                data={"reason": "renting", "workloads": len(busy), "scope": scope},
+            )
+            flush_host_events_soon()
         _set_reverify_pending(scope)
         return False
 
@@ -7365,6 +7578,16 @@ def _start_reverification(scope: str = "full") -> bool:
                 "process's load measures that process, not the hardware.",
                 describe_outside_use(outside),
             )
+        if asked:
+            host_event(
+                "check.deferred",
+                f"The check waits until the GPU is free: {describe_outside_use(outside)}. It "
+                "starts by itself once the GPU is free.",
+                level="warn",
+                issue_code="gpus_busy",
+                data={"reason": "outside_use", "scope": scope},
+            )
+            flush_host_events_soon()
         _set_reverify_pending(scope)
         return False
 
@@ -11883,6 +12106,328 @@ def disk_guard_loop():
             measure_next = False
 
 
+# ── The machine itself, on the host panel (2.6.6) ────────────────────
+#
+# What a check of the GPUs does not see but stops rentals all the same: the
+# machine went to sleep, Docker stopped, Docker's disk is nearly full, the
+# clock is wrong. Each condition is a ``machine.warning`` line naming its fix
+# when it starts and again every few hours while it lasts, and a
+# ``machine.ok`` line when it ends (hosts/host_health.machine_conditions reads
+# them). A new run starts with none said, so it says again what still holds.
+
+MACHINE_HEALTH_EVERY_SEC = 600
+MACHINE_WARNING_AGAIN_SEC = 6 * 3600
+#: Docker's disk is nearly full below this, twice the floor where the disk
+#: guard starts stopping containers; it has room again 5 GB above it.
+DISK_LOW_GB = 2 * HOST_DISK_FLOOR_GB
+DISK_ROOM_AGAIN_GB = DISK_LOW_GB + 5
+#: Secure connections and signed updates tolerate a clock off by less than this.
+CLOCK_SKEW_SEC = 120
+#: A suspend shorter than this is not worth a line.
+SLEEP_NOTED_SEC = 120
+
+_machine_warned: dict[str, float] = {}
+_machine_checked_at = 0.0
+_suspended_seen: float | None = None
+#: Xcelsior's time minus this machine's, from the newest heartbeat's answer.
+_clock_offset_sec: float | None = None
+
+
+def _suspended_sec() -> float | None:
+    """How long this machine has been suspended since it booted, or None off Linux.
+
+    CLOCK_BOOTTIME counts time asleep and CLOCK_MONOTONIC does not, so their
+    difference grows by exactly the time the machine slept.
+    """
+    try:
+        return time.clock_gettime(time.CLOCK_BOOTTIME) - time.clock_gettime(time.CLOCK_MONOTONIC)
+    except (AttributeError, OSError):
+        return None
+
+
+def note_clock(sent_at: float, answered_at: float, answer: object) -> None:
+    """Measure this machine's clock against the Date of an API answer. Never raises."""
+    global _clock_offset_sec
+    try:
+        from datetime import timezone
+        from email.utils import parsedate_to_datetime
+
+        date_header = getattr(answer, "headers", {}).get("Date")
+        if not isinstance(date_header, str) or answered_at - sent_at > 5:
+            return  # no Date, or an answer too slow to time anything by
+        server = parsedate_to_datetime(date_header)
+        if server.tzinfo is None:
+            server = server.replace(tzinfo=timezone.utc)
+        # The header is whole seconds: the middle of that second.
+        _clock_offset_sec = server.timestamp() + 0.5 - (sent_at + answered_at) / 2
+    except Exception as exc:  # a measurement must never fail the heartbeat
+        log.debug("clock not measured: %s", exc)
+
+
+def _clock_shift() -> float:
+    """What to add to this machine's time to date a line by Xcelsior's clock."""
+    offset = _clock_offset_sec
+    return offset if offset is not None and abs(offset) > 5 else 0.0
+
+
+def _docker_answer() -> str | None:
+    """Why Docker does not answer, or None when it does."""
+    try:
+        out = subprocess.run(
+            ["docker", "info", "--format", "{{.ServerVersion}}"],
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+    except subprocess.TimeoutExpired:
+        return "docker info did not answer within 20 seconds"
+    except (OSError, subprocess.SubprocessError) as exc:
+        return str(exc)
+    if out.returncode == 0 and out.stdout.strip():
+        return None
+    said = (out.stderr or out.stdout or "").strip().splitlines()
+    return said[-1][:300] if said else f"docker info exited with status {out.returncode}"
+
+
+_DRIVER_LIB_DIRS = (
+    "/usr/lib/x86_64-linux-gnu",
+    "/usr/lib64",
+    "/usr/lib/aarch64-linux-gnu",
+    "/usr/lib",
+)
+
+
+def driver_versions() -> tuple[str, str] | None:
+    """The NVIDIA driver version the kernel has loaded, and the one programs load, or None.
+
+    The kernel's is in /proc/driver/nvidia/version; a program's is the library
+    libnvidia-ml.so.1 points to. They differ when the driver was updated and
+    the machine not restarted: every program started since fails with "Driver/
+    library version mismatch" (both of Xcelsior's own machines hit this on
+    2026-12-04). Both are readable without root.
+    """
+    try:
+        text = Path("/proc/driver/nvidia/version").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    found = re.search(r"Kernel Module(?: for \S+)?\s+(\d+(?:\.\d+)+)", text)
+    if not found:
+        return None
+    for libdir in _DRIVER_LIB_DIRS:
+        link = os.path.join(libdir, "libnvidia-ml.so.1")
+        if not os.path.exists(link):
+            continue
+        name = os.path.basename(os.path.realpath(link))
+        lib = re.fullmatch(r"libnvidia-ml\.so\.(\d+(?:\.\d+)+)", name)
+        if lib:
+            return found.group(1), lib.group(1)
+    return None
+
+
+def _boot_id() -> str:
+    """This boot's id: a line written on another boot is from before a restart."""
+    try:
+        return Path("/proc/sys/kernel/random/boot_id").read_text(encoding="utf-8").strip()[:64]
+    except OSError:
+        return ""
+
+
+def machine_conditions_now() -> tuple[dict[str, tuple[str, dict]], dict[str, str]]:
+    """What is wrong with the machine now: condition -> (line, data); and the
+    words for each that has ended."""
+    found: dict[str, tuple[str, dict]] = {}
+    ended: dict[str, str] = {}
+    error = _docker_answer()
+    if error:
+        found["docker_down"] = (f"Docker does not answer: {error}", {"error": error})
+    else:
+        ended["docker_down"] = "Docker answers again."
+    # Docker that does not answer is not asked again for its data directory.
+    storage = (_docker_storage or {}) if error else _docker_storage_info()
+    root = str(storage.get("root") or "/var/lib/docker")
+    disk = _disk_usage_gb(root) if os.path.isdir(root) else _disk_usage_gb("/")
+    if disk is not None:
+        limit = DISK_ROOM_AGAIN_GB if "disk_low" in _machine_warned else DISK_LOW_GB
+        if disk["free_gb"] < limit:
+            found["disk_low"] = (
+                f"Docker's disk is nearly full: {disk['free_gb']} GB free of "
+                f"{disk['total_gb']} GB at {disk['path']}.",
+                {**disk, "floor_gb": DISK_LOW_GB},
+            )
+        else:
+            ended["disk_low"] = f"Docker's disk has room again: {disk['free_gb']} GB free."
+    versions = driver_versions()
+    if versions is not None:
+        loaded, installed = versions
+        if loaded != installed:
+            found["driver_mismatch"] = (
+                f"The NVIDIA driver was updated to {installed} but {loaded} is still loaded: "
+                "programs started since cannot use the GPU until the machine restarts.",
+                {"loaded": loaded, "installed": installed},
+            )
+        else:
+            ended["driver_mismatch"] = f"The NVIDIA driver {loaded} is loaded."
+    offset = _clock_offset_sec
+    if offset is not None:
+        limit = CLOCK_SKEW_SEC / 2 if "clock_skew" in _machine_warned else CLOCK_SKEW_SEC
+        if abs(offset) > limit:
+            side = "behind" if offset > 0 else "ahead of"
+            found["clock_skew"] = (
+                f"This machine's clock is {abs(offset):.0f} seconds {side} Xcelsior's.",
+                {"offset_sec": round(offset, 1), "limit_sec": CLOCK_SKEW_SEC},
+            )
+        else:
+            ended["clock_skew"] = "This machine's clock agrees with Xcelsior's again."
+    return found, ended
+
+
+def check_machine_health(now: float | None = None) -> None:
+    """Say on the panel what is wrong with the machine itself, when it starts and
+    when it ends. Called on every pass of the main loop; never raises."""
+    global _machine_checked_at, _suspended_seen
+    try:
+        current = time.time() if now is None else now
+        suspended = _suspended_sec()
+        if suspended is not None:
+            slept = suspended - _suspended_seen if _suspended_seen is not None else 0.0
+            _suspended_seen = suspended
+            if slept >= SLEEP_NOTED_SEC:
+                minutes = int(slept // 60)
+                log.warning("This machine was asleep for %d minutes", minutes)
+                host_event(
+                    "machine.warning",
+                    f"This machine was asleep for {minutes} minutes: it could not report in "
+                    "or take rentals meanwhile.",
+                    level="warn",
+                    issue_code="host_sleeps",
+                    data={"condition": "host_sleeps", "minutes": minutes},
+                )
+        if current - _machine_checked_at < MACHINE_HEALTH_EVERY_SEC:
+            return
+        _machine_checked_at = current
+        found, ended = machine_conditions_now()
+        for code, (message, data) in found.items():
+            said = _machine_warned.get(code)
+            if said is not None and current - said < MACHINE_WARNING_AGAIN_SEC:
+                continue
+            _machine_warned[code] = current
+            log.warning("%s", message)
+            host_event(
+                "machine.warning",
+                message,
+                level="error" if code in ("docker_down", "driver_mismatch") else "warn",
+                issue_code=code,
+                data={"condition": code, **data},
+            )
+        for code in [c for c in _machine_warned if c not in found]:
+            del _machine_warned[code]
+            if code in ended:
+                log.info("%s", ended[code])
+                host_event("machine.ok", ended[code], data={"condition": code})
+    except Exception as exc:  # the panel's lines must never stop the loop
+        log.warning("machine health check failed: %s", exc)
+
+
+#: NVIDIA's Xid catalog (docs.nvidia.com/deploy/xid-errors), grouped by what an
+#: owner does about them: the catalog's words, and the panel issue. The Xids
+#: it puts on the application (13, 31, 43, 45, 68, 69 and others) are a
+#: renter's program, not the machine, and stay in the journal.
+XID_ISSUES: dict[int, tuple[str, str]] = {
+    79: ("gpu_fell_off_bus", "GPU has fallen off the bus"),
+    48: ("gpu_memory_errors", "double bit ECC error"),
+    64: ("gpu_memory_errors", "GPU memory remapping failure"),
+    95: ("gpu_memory_errors", "uncontained memory error"),
+    140: ("gpu_memory_errors", "ECC unrecovered error"),
+    62: ("gpu_needs_reset", "internal micro-controller halt"),
+    119: ("gpu_needs_reset", "GSP RPC timeout"),
+    120: ("gpu_needs_reset", "GSP error"),
+    143: ("gpu_needs_reset", "GPU initialization error"),
+}
+#: A card that repeats an Xid is said once per this long.
+XID_SAY_EVERY_SEC = 3600
+
+
+def note_xid(nvml, event, said: dict, boot: str, now: float | None = None) -> str | None:
+    """Say one Xid event on the panel when the catalog puts it on the machine.
+
+    Returns the issue it was said as, or None. Never raises.
+    """
+    try:
+        xid = int(getattr(event, "eventData", 0) or 0)
+        uuid = ""
+        with suppress(Exception):
+            raw = nvml.nvmlDeviceGetUUID(event.device)
+            uuid = raw.decode() if isinstance(raw, bytes) else str(raw or "")
+        known = XID_ISSUES.get(xid)
+        log.warning("GPU %s reported Xid %d%s", uuid or "?", xid, f" ({known[1]})" if known else "")
+        if known is None or (uuid and not gpu_is_offered(uuid)):
+            return None
+        code, words = known
+        current = time.time() if now is None else now
+        if current - said.get((code, uuid), float("-inf")) < XID_SAY_EVERY_SEC:
+            return None
+        said[(code, uuid)] = current
+        host_event(
+            "machine.warning",
+            f"The NVIDIA driver reported Xid {xid} on {uuid or 'a GPU'}: {words}.",
+            level="error",
+            issue_code=code,
+            data={"condition": code, "xid": xid, "words": words, "gpu_uuid": uuid, "boot_id": boot},
+        )
+        flush_host_events_soon()
+        return code
+    except Exception as exc:  # a GPU line must never stop the listener
+        log.warning("Xid event not noted: %s", exc)
+        return None
+
+
+def xid_listener() -> None:
+    """Background thread: the driver's Xid events as they happen, through NVML.
+
+    NVML delivers them without root (the kernel log needs it on most hosts),
+    on every GPU that supports them, GeForce included.
+    """
+    try:
+        import pynvml
+    except ImportError:
+        log.info("Xid events: pynvml is not installed")
+        return
+    said: dict = {}
+    boot = _boot_id()
+    while not _shutdown.is_set():
+        event_set = None
+        try:
+            event_set = pynvml.nvmlEventSetCreate()
+            registered = 0
+            for index in range(pynvml.nvmlDeviceGetCount()):
+                handle = pynvml.nvmlDeviceGetHandleByIndex(index)
+                kinds = pynvml.nvmlDeviceGetSupportedEventTypes(handle)
+                if kinds & pynvml.nvmlEventTypeXidCriticalError:
+                    pynvml.nvmlDeviceRegisterEvents(
+                        handle, pynvml.nvmlEventTypeXidCriticalError, event_set
+                    )
+                    registered += 1
+            if not registered:
+                log.info("Xid events: no GPU here reports them")
+                return
+            while not _shutdown.is_set():
+                try:
+                    event = pynvml.nvmlEventSetWait_v2(event_set, 5000)
+                except pynvml.NVMLError as exc:
+                    if getattr(exc, "value", None) == pynvml.NVML_ERROR_TIMEOUT:
+                        continue
+                    raise
+                note_xid(pynvml, event, said, boot)
+        except Exception as exc:
+            log.warning("Xid events: %s; listening again in a minute", exc)
+            if _shutdown.wait(60):
+                return
+        finally:
+            if event_set is not None:
+                with suppress(Exception):
+                    pynvml.nvmlEventSetFree(event_set)
+
+
 # ── Heartbeat Thread ─────────────────────────────────────────────────
 
 
@@ -12301,6 +12846,7 @@ def main():
     except RuntimeError as e:
         log.error("GPU detection failed: %s", e)
         log.error("Make sure nvidia-smi is installed and NVIDIA drivers are loaded.")
+        _say_gpu_lost(str(e))
         nvml_shutdown()
         sys.exit(1)
 
@@ -12354,7 +12900,7 @@ def main():
     host_event(
         "agent.started",
         f"Worker {VERSION} started ({gpu_info.get('gpu_model') or 'GPU model unknown'}).",
-        data={"version": VERSION},
+        data={"version": VERSION, "boot_id": _boot_id()},
     )
 
     # ── Protocol negotiation (Phase 5): v2 claim/ACK + fenced leases ──
@@ -12498,6 +13044,12 @@ def main():
     disk_thread.start()
     threads.append(disk_thread)
 
+    # The driver's Xid events, for the host panel (2.6.6)
+    if nvml_ok:
+        xid_thread = threading.Thread(target=xid_listener, name="xid-events", daemon=True)
+        xid_thread.start()
+        threads.append(xid_thread)
+
     # Periodic volume orphan cleanup thread (every 30 min)
     def _volume_orphan_cleanup_loop():
         """Periodically clean up NFS mounts for containers that have exited."""
@@ -12561,7 +13113,9 @@ def main():
             except Exception as e:
                 log.warning("deferred reverification failed to start: %s", e)
 
-            # The host panel's lines, sent off this loop (a no-op when none wait).
+            # What is wrong with the machine itself (asleep, Docker, disk, clock),
+            # then the host panel's lines, sent off this loop (a no-op when none wait).
+            check_machine_health()
             flush_host_events_soon()
 
             # Native command delivery is the sole execution transport.

@@ -1340,7 +1340,11 @@ _install_squid() {
 install_egress_isolation() {
     info "Setting up network protection for rented containers..."
     if ! command -v squid >/dev/null 2>&1; then
+        # A failure here is a missing package (an apt lock, no apt at all), not
+        # a worker service that would not start.
+        _stage install_dependencies
         run_step --sudo "Installing squid, which protects rented containers" _install_squid
+        _stage install_service
     fi
     # The resource-abuse response reads one container's open connections
     # through the root helper, which needs the conntrack tool where the kernel
@@ -1518,7 +1522,7 @@ EOF
     quietly sudo systemctl enable xcelsior-worker
     sudo systemctl restart xcelsior-worker
     ok "Worker agent installed and running as systemd service"
-    info "View logs: journalctl -u xcelsior-worker -f"
+    info "View logs: sudo journalctl -u xcelsior-worker -f"
 }
 
 # ── Post-install verification (B9) ───────────────────────────────────
@@ -1552,7 +1556,7 @@ print(int(float(host.get("last_seen") or 0)), host.get("status", ""), str(host.g
         fi
         sleep 5
     done
-    warn "No heartbeat from $host_id yet. Check: journalctl -u xcelsior-worker -n 50 --no-pager"
+    warn "No heartbeat from $host_id yet. Check: sudo journalctl -u xcelsior-worker -n 50 --no-pager"
     return 1
 }
 

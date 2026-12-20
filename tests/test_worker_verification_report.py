@@ -187,7 +187,13 @@ def idle_agent(monkeypatch, tmp_path):
     # Nothing outside Xcelsior on the GPU unless a test says so; never this machine's GPU.
     monkeypatch.setattr(worker_agent, "gpu_outside_use", lambda: {})
     monkeypatch.setattr(worker_agent, "_outside_use_deferred_at", None)
+    monkeypatch.setattr(worker_agent, "_host_events", [])
     return worker_agent
+
+
+def _benchmark_threads(thread) -> list:
+    """Threads started for a benchmark; the log's flush thread is not one."""
+    return [c for c in thread.call_args_list if c.kwargs.get("name") != "host-events"]
 
 
 def test_a_busy_host_defers_the_reverification_and_runs_it_once_idle(idle_agent):
@@ -218,7 +224,28 @@ def test_a_deferred_reverify_command_is_accepted_not_failed(idle_agent):
         assert idle_agent._reverify_pending.is_set()
         # A second request while one is already pending is accepted too.
         assert idle_agent._dispatch_agent_commands([cmd]) == 1
-        thread.assert_not_called()
+        assert _benchmark_threads(thread) == []
+    # Each request is answered on the host panel: it waits for the rental.
+    deferred = [e for e in idle_agent._host_events if e["kind"] == "check.deferred"]
+    assert len(deferred) == 2
+    assert {e["issue_code"] for e in deferred} == {"check_deferred"}
+    assert deferred[0]["data"]["reason"] == "renting"
+
+
+def test_a_check_waiting_for_a_free_gpu_says_what_holds_it(idle_agent, monkeypatch):
+    """A program outside Xcelsior on the GPU: the owner is told it waits, and why."""
+    monkeypatch.setattr(
+        idle_agent,
+        "gpu_outside_use",
+        lambda: {"GPU-1": {"processes": 1, "vram_mb": 2048}},
+    )
+    cmd = {"id": "cmd-2", "command": "reverify", "args": {"reason": "owner"}}
+    with mock.patch.object(idle_agent.threading, "Thread") as thread:
+        assert idle_agent._dispatch_agent_commands([cmd]) == 1
+        assert _benchmark_threads(thread) == []
+    (line,) = [e for e in idle_agent._host_events if e["kind"] == "check.deferred"]
+    assert line["issue_code"] == "gpus_busy" and line["level"] == "warn"
+    assert "2048 MiB of GPU-1" in line["message"]
 
 
 def test_a_deferred_reverification_survives_an_agent_restart(idle_agent, monkeypatch):

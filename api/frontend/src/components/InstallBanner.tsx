@@ -125,10 +125,13 @@ export function InstallBanner() {
 
   const motionClasses = leaving ? "banner-exit" : "banner-enter";
 
-  // Desktop variant → link to /download instead of PWA prompt
+  // Desktop variant → link to /download instead of PWA prompt. In the
+  // dashboard it keeps clear of the Xcel AI rail (64px on the right) and the
+  // alert bubble beside its launcher, as the toasts do, and steps aside while
+  // the AI panel is open (globals.css, data-ai-panel).
   if (variant === "desktop") {
     return (
-      <div className={`fixed ${isDashboard ? "bottom-4" : "bottom-24"} right-4 z-40 hidden md:block ${motionClasses} max-w-sm`}>
+      <div className={`xc-install-desktop fixed ${isDashboard ? "bottom-[76px] right-[88px]" : "bottom-24 right-4"} z-40 hidden md:block ${motionClasses} max-w-sm`}>
         <div className="flex items-center gap-3 rounded-xl border border-border bg-surface-overlay p-4 shadow-lg backdrop-blur-sm">
           <img
             src={BRAND_PNG_ASSETS.appGradientRounded512}

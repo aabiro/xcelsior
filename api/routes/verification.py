@@ -314,7 +314,7 @@ def api_agent_verify(payload: VerificationReportPayload, request: Request):
 
     import host_events
     import host_notices
-    from host_health import journal_summary, verification_issues
+    from host_health import journal_summary, log_summary, verification_issues
 
     ve = get_verification_engine()
     before = ve.store.get_verification(payload.host_id)
@@ -349,7 +349,7 @@ def api_agent_verify(payload: VerificationReportPayload, request: Request):
         host_events.record(
             payload.host_id,
             "verification.result",
-            journal_summary(result, issues),
+            log_summary(result, issues),
             level="info" if state == "verified" else "error",
             issue_code=failed[0] if failed else None,
             data={"state": state, "failed": failed, "score": result.overall_score},

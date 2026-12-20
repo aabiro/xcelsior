@@ -40,6 +40,38 @@ log = logging.getLogger("xcelsior.host_health")
 
 #: How long a check may run before the panel stops saying "checking now".
 CHECK_RUNNING_SEC = 15 * 60
+#: How long the worker's word on a check that did not run (it waits for a
+#: rental, a busy GPU; the GPU test could not start) stays on the panel.
+CHECK_STOPPED_SHOWN_SEC = 24 * 3600
+#: The lines that say where a machine's check stands, newest wins.
+CHECK_KINDS = (
+    "check.requested",
+    "check.started",
+    "check.deferred",
+    "check.finished",
+    "verification.result",
+)
+#: The lines that say why a machine went offline; ``host.online`` ends one.
+OFFLINE_CAUSE_KINDS = ("credentials.refused", "agent.gpu_lost", "host.online")
+#: The issues those lines name. The panel shows the cause in full and the plain
+#: "offline" card beside it no more (lib/host-panel.ts OFFLINE_CAUSES; a test holds both).
+OFFLINE_CAUSE_CODES = ("credentials_refused", "gpu_lost", "driver_mismatch")
+#: What the worker says about the machine itself (agent 2.6.6): a
+#: ``machine.warning`` line naming the condition when it starts, again every six
+#: hours while it lasts, and a ``machine.ok`` line when it ends. A new run of the
+#: worker (``agent.started``) says again what still holds.
+MACHINE_KINDS = ("machine.warning", "machine.ok", "agent.started")
+#: Conditions that last until the worker says they ended.
+MACHINE_STATES = ("driver_mismatch", "docker_down", "disk_low", "clock_skew")
+#: A condition the worker repeats every six hours is stale after seven.
+MACHINE_STATE_FRESH_SEC = 7 * 3600
+#: What the driver reported about a GPU (NVML Xid events): it lasts until the
+#: machine restarts (a newer ``agent.started`` line from another boot), and is
+#: shown a day at most.
+MACHINE_UNTIL_RESTART = ("gpu_fell_off_bus", "gpu_memory_errors", "gpu_needs_reset")
+MACHINE_UNTIL_RESTART_SEC = 24 * 3600
+#: Things that happened, and how long each stays on the panel.
+MACHINE_HAPPENINGS = {"host_sleeps": 24 * 3600}
 #: Failures shown on the panel, newest first.
 FAILURES_SHOWN = 10
 
@@ -177,6 +209,55 @@ def _network_words(fig: Mapping[str, Any], lang: str) -> tuple[str, str]:
     )
 
 
+#: The worker's reasons a network reading is missing (agent 2.6.6), each to the
+#: issue that says what to fix. A reason not listed is a connection problem.
+_PING_CAUSES = {"missing": "network_ping_missing", "no_reply": "network_ping_blocked"}
+_DOWNLOAD_REFUSED = ("rate_limited", "refused")
+
+
+def network_cause(check: Mapping[str, Any]) -> str | None:
+    """The issue for a network test that got no reading for a reason other than the connection.
+
+    ``ping_error`` and ``throughput_error`` come from agent 2.6.6. An older
+    agent reports a ping that got nothing back as 100% loss with no round-trip
+    time at all, which no link that also carried the report could produce.
+    """
+    measured = check.get("measured") or {}
+    ping = str(measured.get("ping_error") or "")
+    if ping in _PING_CAUSES:
+        return _PING_CAUSES[ping]
+    download = str(measured.get("throughput_error") or "")
+    if download in _DOWNLOAD_REFUSED or download.startswith("http_5"):
+        return "network_download_refused"
+    loss = measured.get("packet_loss_pct")
+    if not ping and loss is not None and float(loss) >= 100 and not measured.get("latency_avg_ms"):
+        return "network_ping_blocked"
+    return None
+
+
+def thermal_cause(check: Mapping[str, Any]) -> str | None:
+    """The issue for a thermal check that failed for a reason other than heat.
+
+    Read from the check's figures (``measured``, recorded since this change):
+    a card whose test stopped under load, or a card slowed by its power, not
+    its temperature. A record without them is the heat issue, as before.
+    """
+    from verification import VERIFICATION_THRESHOLDS
+
+    measured = check.get("measured") or {}
+    if measured.get("failed_under_load"):
+        return "gpu_unstable_under_load"
+    limit = float(VERIFICATION_THRESHOLDS["max_throttle_share_pct"]) / 100
+    power = float(measured.get("power_fault_share") or 0)
+    if power > limit and not measured.get("too_hot") and not measured.get("heat_fault"):
+        return "thermal_power"
+    return None
+
+
+#: The layers whose failure can name a more exact cause than the layer.
+_LAYER_CAUSES = {"network_quality": network_cause, "thermal_stability": thermal_cause}
+
+
 def _check_facts(check: Mapping[str, Any], lang: str) -> dict[str, Any]:
     facts = {
         "measured": str(check.get("actual") or "?"),
@@ -211,7 +292,8 @@ def layer_views(checks: Iterable[Mapping[str, Any]] | None, lang: str = "en") ->
             "issue": None,
         }
         if check and status == CHECK_FAIL:
-            view["issue"] = describe(code, lang, **_check_facts(check, lang))
+            cause = _LAYER_CAUSES[code](check) if code in _LAYER_CAUSES else None
+            view["issue"] = describe(cause or code, lang, **_check_facts(check, lang))
         elif check and status != CHECK_PASS:
             view["issue"] = describe(
                 "not_measured",
@@ -232,6 +314,7 @@ def verification_issues(v: Any, lang: str = "en", *, now: float | None = None) -
         HOLD_ADMIN_REJECTED,
         HOLD_IDENTITY_MISMATCH,
         HOLD_JOB_FAILURES,
+        VERIFICATION_THRESHOLDS,
         verification_freshness,
     )
 
@@ -247,12 +330,22 @@ def verification_issues(v: Any, lang: str = "en", *, now: float | None = None) -
         elif v.hold_reason == HOLD_ADMIN_REJECTED:
             issues.append(describe("admin_hold", lang, details=v.deverify_reason))
         elif v.hold_reason == HOLD_JOB_FAILURES:
-            issues.append(describe("job_failure_hold", lang, count=v.failure_count or 3))
+            issues.append(
+                describe(
+                    "job_failure_hold",
+                    lang,
+                    count=v.failure_count or VERIFICATION_THRESHOLDS["job_failure_threshold"],
+                )
+            )
     if state == "unverified":
         issues.append(describe("never_verified", lang))
         return issues
+    identity_held = bool(v.hold_reason == HOLD_IDENTITY_MISMATCH and v.hold_active(current))
     for layer in layer_views(v.checks, lang):
-        if layer["issue"]:
+        # Held for review because the GPU changed: support clears it, so the
+        # identity layer's own "edit the listing, check again" would contradict
+        # the hold (and Check again is refused while it lasts).
+        if layer["issue"] and not (identity_held and layer["code"] == "gpu_identity"):
             issues.append(layer["issue"])
     if (
         state == "deverified"
@@ -287,6 +380,19 @@ def journal_summary(v: Any, issues: list[dict]) -> str:
         return f"Verification {state}: every check passed."
     names = "; ".join(f"{i['title']} ({i['code']})" for i in issues)
     return f"Verification {state}: {names}. What to do: see the host panel."
+
+
+def log_summary(v: Any, issues: list[dict]) -> str:
+    """The check's line in the host panel's own log, where "see the host panel" is no help.
+
+    It names what failed in the panel's words; the fix is on the issue the line opens.
+    """
+    state = (getattr(v.state, "value", None) or str(v.state)) if v is not None else "unverified"
+    blocking = [i for i in issues if i.get("severity") == "blocking"]
+    if state == "verified" and not blocking:
+        return "The check passed. Every test met what renters need."
+    names = "; ".join(str(i["title"]) for i in (blocking or issues))
+    return f"The check failed: {names}." if names else "The check did not pass."
 
 
 # ── One machine ──────────────────────────────────────────────────────
@@ -593,21 +699,29 @@ def host_views(host_ids: list[str], lang: str = "en", *, now: float | None = Non
         admitted = row.get("admission_state") == "admitted" or row.get("admitted_at") is not None
         paused = row["status"] == "draining"
         v = store.get_verification(host_id)
-        issues = verification_issues(v, lang, now=current)
-        last_check_event = host_events.last_event(
-            host_id, ("check.requested", "check.started", "verification.result")
-        )
+        issues = machine_conditions(host_id, lang, last_seen=last_seen, now=current)
+        issues += verification_issues(v, lang, now=current)
+        last_check_event = host_events.last_event(host_id, CHECK_KINDS)
         checking = bool(
             last_check_event
-            and last_check_event["kind"] != "verification.result"
+            and last_check_event["kind"] in ("check.requested", "check.started")
             and current - float(last_check_event["at"]) < CHECK_RUNNING_SEC
         )
         if checking:
             issues.insert(0, describe("checking", lang))
+        else:
+            stopped = _check_stopped_issue(last_check_event, lang, current)
+            if stopped and all(i["code"] != stopped["code"] for i in issues):
+                issues.insert(0, stopped)
         if not online:
             minutes = int((current - last_seen) // 60) if last_seen else 0
             facts = {"minutes": minutes} if minutes else {"minutes": _GENERIC_MINUTES[lang]}
             issues.insert(0, describe("offline", lang, **facts))
+            cause = _offline_cause(host_id, last_seen, lang)
+            if cause:
+                # The worker may have said it before it stopped: one card, the cause.
+                issues = [i for i in issues if i["code"] != cause["code"]]
+                issues.insert(0, cause)
         if paused:
             issues.insert(0, describe("paused", lang))
         if not admitted and row["status"] != "dead":
@@ -618,7 +732,14 @@ def host_views(host_ids: list[str], lang: str = "en", *, now: float | None = Non
         sha = str(payload.get("agent_sha256") or "")
         update_available = bool(latest_sha and sha and sha != latest_sha)
         rollout = row["rollout"]
-        if rollout and rollout["status"] in ("not_applied", "rollback_requested"):
+        # A failed rollout stops counting once the machine runs the release it
+        # was sent, or the newest one (updated by hand with the installer).
+        rollout_failed = bool(
+            rollout
+            and rollout["status"] in ("not_applied", "rollback_requested")
+            and not (sha and sha in (str(rollout.get("target_sha") or ""), latest_sha or ""))
+        )
+        if rollout_failed:
             issues.append(
                 describe(
                     "upgrade_failed",
@@ -724,6 +845,265 @@ def host_views(host_ids: list[str], lang: str = "en", *, now: float | None = Non
     return out
 
 
+#: Reasons a line carries as a code rather than words (the refused key's, a
+#: deferred check's): their words on the panel, or None when the issue's own
+#: copy already says it. Any other reason is the worker's own words, shown as is.
+_REASON_WORDS: dict[str, dict[str, str | None]] = {
+    "en": {
+        "unknown_key": "Xcelsior does not know this key: it was deleted, replaced or has expired.",
+        "not_allowed": "The key works, but its account cannot manage this machine.",
+        "renting": None,
+        "outside_use": None,
+        "not_reported": None,
+        "refused": None,
+    },
+    "fr": {
+        "unknown_key": "Xcelsior ne connaît pas cette clé : elle a été supprimée, remplacée ou a expiré.",
+        "not_allowed": "La clé fonctionne, mais son compte ne peut pas gérer cette machine.",
+        "renting": None,
+        "outside_use": None,
+        "not_reported": None,
+        "refused": None,
+    },
+}
+
+
+def _event_facts(event: Mapping[str, Any], lang: str = "en") -> dict[str, Any]:
+    """The facts a log line carries for its issue's copy and rows."""
+    data = event.get("data") or {}
+    facts: dict[str, Any] = {}
+    reason = data.get("reason")
+    if reason:
+        words = _REASON_WORDS[lang_of(lang)]
+        if reason not in words:
+            facts["details"] = host_events.clean_text(reason, 300)
+        elif words[reason]:
+            facts["details"] = words[reason]
+    elif data.get("error"):
+        facts["details"] = host_events.clean_text(data["error"], 300)
+    return facts
+
+
+def event_issue(event: Mapping[str, Any], lang: str = "en") -> dict | None:
+    """A log line's issue, with the facts the line carries, so its copy has no holes."""
+    from host_issues import GENERIC_FACTS
+    from verification import VERIFICATION_THRESHOLDS
+
+    code = str(event.get("issue_code") or "")
+    if not code:
+        return None
+    lang = lang_of(lang)
+    data = event.get("data") or {}
+    facts: dict[str, Any] = dict(GENERIC_FACTS[lang])
+    facts["count"] = data.get("threshold") or VERIFICATION_THRESHOLDS["job_failure_threshold"]
+    seen, at = data.get("last_seen_at"), event.get("at")
+    if isinstance(seen, (int, float)) and isinstance(at, (int, float)) and at > seen:
+        facts["minutes"] = max(1, int((at - seen) // 60))
+    if data.get("layer"):
+        facts["layer_code"] = str(data["layer"])
+    if data.get("measured"):
+        facts["measured"] = host_events.clean_text(data["measured"], 300)
+    facts.update(_event_facts(event, lang))
+    facts.update(_machine_facts(code, data, lang))
+    try:
+        return describe(code, lang, **facts)
+    except KeyError:
+        return None
+
+
+def _check_stopped_issue(event: Mapping[str, Any] | None, lang: str, now: float) -> dict | None:
+    """The worker's own word on a check that did not run, while it is the newest."""
+    if not event or event["kind"] not in ("check.deferred", "check.finished"):
+        return None
+    code = str(event.get("issue_code") or "")
+    if not code or now - float(event["at"]) > CHECK_STOPPED_SHOWN_SEC:
+        return None
+    try:
+        return describe(code, lang, **_event_facts(event, lang))
+    except KeyError:
+        return None
+
+
+#: A machine whose key is refused tries again every few seconds; its log hears
+#: about it once per this long.
+REFUSED_KEY_SAY_EVERY_SEC = 3600
+_REFUSED_SAID: dict[str, float] = {}
+_REFUSED_SAID_MAX = 4096
+
+
+def note_refused_key(host_id: str, status: int, *, now: float | None = None) -> bool:
+    """Tell a known machine's owner that the server refused its key. Never raises.
+
+    Called by the heartbeat route only for a key the machine's own account
+    holds that may not manage it (a 403: a key without ``hosts:write``). A key
+    Xcelsior does not know names no account, and the heartbeat's host_id is the
+    caller's choice, so neither is written (security review of #172). The line
+    is the server's words, and it shows only while the machine is offline (see
+    :func:`_offline_cause`), where it is the likeliest reason.
+    """
+    host = str(host_id or "").strip()
+    if not host:
+        return False
+    current = now if now is not None else time.time()
+    if current - _REFUSED_SAID.get(host, float("-inf")) < REFUSED_KEY_SAY_EVERY_SEC:
+        return False
+    if len(_REFUSED_SAID) >= _REFUSED_SAID_MAX:
+        _REFUSED_SAID.clear()
+    _REFUSED_SAID[host] = current
+    try:
+        from control_plane.db import control_plane_transaction
+
+        with control_plane_transaction() as conn:
+            known = conn.execute("SELECT 1 FROM hosts WHERE host_id = %s", (host,)).fetchone()
+        if known is None:
+            return False
+        since = current - REFUSED_KEY_SAY_EVERY_SEC
+        if host_events.count_since(host, "credentials.refused", since):
+            return False
+    except Exception:
+        log.warning("refused key for %s was not noted", host, exc_info=True)
+        return False
+    reason = "not_allowed" if status == 403 else "unknown_key"
+    return (
+        host_events.record(
+            host,
+            "credentials.refused",
+            (
+                "The server refused this machine's key"
+                + (": the key cannot manage this machine" if status == 403 else "")
+                + ". Until it has a working key the machine cannot report in."
+            ),
+            level="error",
+            issue_code="credentials_refused",
+            data={"status": int(status), "reason": reason},
+            at=current,
+        )
+        is not None
+    )
+
+
+def _offline_cause(host_id: str, last_seen: float, lang: str) -> dict | None:
+    """Why the machine is offline, when the server (a refused key) or the worker (no GPU) said."""
+    event = host_events.last_event(host_id, OFFLINE_CAUSE_KINDS)
+    if not event or event["kind"] == "host.online":
+        return None
+    # The cause belongs to this silence: written around or after the last word.
+    if last_seen and float(event["at"]) < last_seen - 300:
+        return None
+    code = str(event.get("issue_code") or "")
+    facts = {**_event_facts(event, lang), **_machine_facts(code, event.get("data") or {}, lang)}
+    try:
+        return describe(code, lang, **facts)
+    except KeyError:
+        return None
+
+
+def _machine_facts(code: str, data: Mapping[str, Any], lang: str) -> dict[str, Any]:
+    """A machine condition's numbers, in the reader's language."""
+    fr = lang == "fr"
+    facts: dict[str, Any] = {}
+    if code == "host_sleeps" and isinstance(data.get("minutes"), (int, float)):
+        facts["minutes"] = max(1, int(data["minutes"]))
+    elif code == "disk_low" and isinstance(data.get("free_gb"), (int, float)):
+        free, total = _num(data["free_gb"], lang), data.get("total_gb")
+        if isinstance(total, (int, float)):
+            of = _num(total, lang)
+            measured = f"{free} Go libres sur {of} Go" if fr else f"{free} GB free of {of} GB"
+        else:
+            measured = f"{free} Go libres" if fr else f"{free} GB free"
+        path = host_events.clean_text(data.get("path") or "", 200)
+        facts["measured"] = f"{measured} ({path})" if path else measured
+        if isinstance(data.get("floor_gb"), (int, float)):
+            floor = _num(data["floor_gb"], lang)
+            facts["required"] = f"{floor} Go libres" if fr else f"{floor} GB free"
+    elif code == "clock_skew" and isinstance(data.get("offset_sec"), (int, float)):
+        offset = float(data["offset_sec"])
+        seconds = int(round(abs(offset)))
+        # offset_sec is Xcelsior's time minus the machine's: positive, the machine is behind.
+        if fr:
+            side = "de retard sur" if offset > 0 else "d'avance sur"
+            facts["measured"] = f"{seconds} s {side} Xcelsior"
+        else:
+            side = "behind" if offset > 0 else "ahead of"
+            facts["measured"] = f"{seconds} s {side} Xcelsior"
+        if isinstance(data.get("limit_sec"), (int, float)):
+            limit = int(data["limit_sec"])
+            facts["required"] = f"{limit} s d'écart au plus" if fr else f"Within {limit} s"
+    elif code == "docker_down" and data.get("error"):
+        facts["details"] = host_events.clean_text(data["error"], 300)
+    elif code == "driver_mismatch" and data.get("loaded") and data.get("installed"):
+        loaded = host_events.clean_text(data["loaded"], 40)
+        installed = host_events.clean_text(data["installed"], 40)
+        facts["measured"] = (
+            f"{loaded} chargé, {installed} installé"
+            if fr
+            else f"{loaded} loaded, {installed} installed"
+        )
+        facts["required"] = "La même version" if fr else "The same version"
+    elif code in MACHINE_UNTIL_RESTART and isinstance(data.get("xid"), int):
+        what = host_events.clean_text(data.get("words") or "", 120)
+        gpu = host_events.clean_text(data.get("gpu_uuid") or "", 80)
+        measured = f"Xid {data['xid']}" + (f" ({what})" if what else "")
+        facts["measured"] = measured + (f", {gpu}" if gpu else "")
+    return facts
+
+
+def machine_conditions(
+    host_id: str, lang: str = "en", *, last_seen: float, now: float
+) -> list[dict]:
+    """What the worker last said is wrong with the machine itself, worst first.
+
+    A condition counts from the worker's newest word on it: its warning, until
+    it says the condition ended, the warning goes stale, or the worker starts
+    again (the new run repeats what still holds). A machine that went quiet is
+    read as of its last word, so a laptop asleep overnight still shows why.
+    """
+    lang = lang_of(lang)
+    reference = min(now, last_seen) if last_seen else now
+    since = reference - max(
+        MACHINE_STATE_FRESH_SEC, MACHINE_UNTIL_RESTART_SEC, *MACHINE_HAPPENINGS.values()
+    )
+    decided: dict[str, Mapping[str, Any] | None] = {}
+    restarted = False
+    #: The boots the worker started on after the lines still to read.
+    boots: set[str] = set()
+    for line in host_events.recent_events(host_id, MACHINE_KINDS, since):
+        data = line.get("data") or {}
+        if line["kind"] == "agent.started":
+            restarted = True
+            boots.add(str(data.get("boot_id") or ""))
+            continue
+        code = str(data.get("condition") or line.get("issue_code") or "")
+        if code in decided:
+            continue
+        age = reference - float(line["at"])
+        warned = line["kind"] == "machine.warning"
+        if code in MACHINE_HAPPENINGS:
+            decided[code] = line if warned and age <= MACHINE_HAPPENINGS[code] else None
+        elif code in MACHINE_UNTIL_RESTART:
+            # A worker started since on another boot, or on one it did not
+            # name, means the machine restarted, which resets the GPU.
+            boot = str(data.get("boot_id") or "")
+            rebooted = any(not b or b != boot for b in boots)
+            live = warned and not rebooted and age <= MACHINE_UNTIL_RESTART_SEC
+            decided[code] = line if live else None
+        elif code in MACHINE_STATES:
+            live = warned and not restarted
+            decided[code] = line if live and age <= MACHINE_STATE_FRESH_SEC else None
+    issues = []
+    for code in (*MACHINE_STATES, *MACHINE_UNTIL_RESTART, *MACHINE_HAPPENINGS):
+        line = decided.get(code)
+        if line is None:
+            continue
+        try:
+            issues.append(
+                describe(code, lang, **_machine_facts(code, line.get("data") or {}, lang))
+            )
+        except KeyError:
+            continue
+    return issues
+
+
 def summary(views: list[dict]) -> dict:
     """The sidebar's numbers: GPUs online, and the worst problem, if any."""
     problems = [
@@ -734,8 +1114,19 @@ def summary(views: list[dict]) -> dict:
     ]
     worst = None
     if problems:
+        # A machine that is offline earns nothing and holds no rental, so its
+        # problem comes before one on a machine still reporting; within a
+        # machine, its own list is already in order (a stop's cause first).
         order = {"blocking": 0, "warning": 1}
-        view, issue = min(problems, key=lambda p: (order[p[1]["severity"]], p[0]["name"]))
+        view, issue = min(
+            problems,
+            key=lambda p: (
+                order[p[1]["severity"]],
+                bool(p[0]["online"]),
+                p[0]["issues"].index(p[1]),
+                p[0]["name"],
+            ),
+        )
         worst = {
             "host_id": view["host_id"],
             "name": view["name"],
