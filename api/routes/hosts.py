@@ -772,6 +772,15 @@ def _owns(user: dict, host: dict | None) -> bool:
     return bool(owner) and owner == account_user_id(user)
 
 
+def _owners_key(user: dict, host_id: str | None) -> bool:
+    """Whether *user* acts for the account that owns the registered *host_id*."""
+    host_id = (host_id or "").strip()
+    if not host_id:
+        return False
+    entry = next((x for x in list_hosts(active_only=False) if x.get("host_id") == host_id), None)
+    return _owns(user, entry)
+
+
 #: Platform-wide host visibility. Operator authority, and only an admin may
 #: delegate it — see `oauth_delegation.OPERATOR_SCOPES`.
 FLEET_READ_SCOPE = "hosts:fleet"
@@ -997,14 +1006,18 @@ def api_register_host(h: HostIn, request: Request):
     client. New hosts therefore remain pending until a separate authoritative
     worker-verification path admits them.
     """
+    user: dict | None = None
     try:
         user = _require_auth(request)
         _require_scope(user, "hosts:write")
         _require_host_operator(user, h.host_id)
     except HTTPException as exc:
-        # A worker whose key stopped working keeps beating and keeps being
-        # refused; its owner's panel says why the machine went quiet.
-        if exc.status_code in (401, 403) and request.headers.get("authorization"):
+        # A worker whose key can no longer manage its machine keeps beating and
+        # keeps being refused; its owner's panel says why the machine went
+        # quiet. Only a key the machine's own account holds says so: the body's
+        # host_id is the caller's choice, so a key Xcelsior does not know (401)
+        # or another account's key would otherwise write onto anyone's log.
+        if exc.status_code == 403 and user is not None and _owners_key(user, h.host_id):
             from host_health import note_refused_key
 
             note_refused_key(h.host_id, exc.status_code)

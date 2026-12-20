@@ -891,9 +891,11 @@ _REFUSED_SAID_MAX = 4096
 def note_refused_key(host_id: str, status: int, *, now: float | None = None) -> bool:
     """Tell a known machine's owner that the server refused its key. Never raises.
 
-    Called by the heartbeat route on a 401 or 403 that came with a key. The
-    line is written by the server, so a caller can only ever make it say "a
-    key was refused"; and it shows only while the machine is offline (see
+    Called by the heartbeat route only for a key the machine's own account
+    holds that may not manage it (a 403: a key without ``hosts:write``). A key
+    Xcelsior does not know names no account, and the heartbeat's host_id is the
+    caller's choice, so neither is written (security review of #172). The line
+    is the server's words, and it shows only while the machine is offline (see
     :func:`_offline_cause`), where it is the likeliest reason.
     """
     host = str(host_id or "").strip()

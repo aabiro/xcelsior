@@ -610,12 +610,14 @@ COPY: dict[str, dict[str, dict[str, Any]]] = {
         },
         "credentials_refused": {
             "title": "Xcelsior refused the machine's key",
-            "plain": "The worker on this machine reports with a key Xcelsior no longer accepts "
-            "(deleted, replaced or expired), so it is refused and the machine shows offline.",
+            "plain": "The worker on this machine reports with one of your account's keys that "
+            "is not allowed to manage machines, so every report is refused and the machine "
+            "shows offline.",
             "steps": (
                 "Run the installer's update on the machine (command below): it connects the "
                 "machine again.",
-                "If it asks for a key, create one in Settings → API & SSH.",
+                "If it asks for a key, create one that can manage machines in Settings → "
+                "API & SSH.",
             ),
         },
         "gpu_lost": {
@@ -1022,13 +1024,14 @@ COPY: dict[str, dict[str, dict[str, Any]]] = {
         },
         "credentials_refused": {
             "title": "Xcelsior a refusé la clé de la machine",
-            "plain": "Le worker de cette machine se signale avec une clé que Xcelsior n'accepte "
-            "plus (supprimée, remplacée ou expirée) : il est refusé et la machine apparaît "
-            "hors ligne.",
+            "plain": "Le worker de cette machine se signale avec une clé de votre compte qui "
+            "n'a pas le droit de gérer des machines : chaque rapport est refusé et la machine "
+            "apparaît hors ligne.",
             "steps": (
                 "Lancez la mise à jour de l'installateur sur la machine (commande ci-dessous) : "
                 "elle reconnecte la machine.",
-                "Si elle demande une clé, créez-en une dans Paramètres → API et SSH.",
+                "Si elle demande une clé, créez-en une qui peut gérer des machines dans "
+                "Paramètres → API et SSH.",
             ),
         },
         "gpu_lost": {

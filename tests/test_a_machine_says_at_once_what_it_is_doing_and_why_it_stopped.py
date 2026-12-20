@@ -239,40 +239,77 @@ def test_a_machine_whose_key_is_refused_says_so_once_an_hour(owner, quiet_machin
     headers, _ = owner
     host_health._REFUSED_SAID.clear()
     now = time.time()
-    assert host_health.note_refused_key(quiet_machine, 401, now=now) is True
-    assert host_health.note_refused_key(quiet_machine, 401, now=now + 60) is False
+    assert host_health.note_refused_key(quiet_machine, 403, now=now) is True
+    assert host_health.note_refused_key(quiet_machine, 403, now=now + 60) is False
     # Another API worker, with no memory of the first: the log already has it.
     host_health._REFUSED_SAID.clear()
-    assert host_health.note_refused_key(quiet_machine, 401, now=now + 120) is False
-    assert host_health.note_refused_key(f"no-such-{uuid.uuid4().hex[:8]}", 401) is False
+    assert host_health.note_refused_key(quiet_machine, 403, now=now + 120) is False
+    assert host_health.note_refused_key(f"no-such-{uuid.uuid4().hex[:8]}", 403) is False
     codes = _issues(headers, quiet_machine)
     assert codes.index("credentials_refused") < codes.index("offline")
 
 
-def test_the_heartbeat_route_notes_a_refused_key_for_a_known_machine(
+def _beat(host_id: str, headers: dict):
+    return client.put(
+        "/host",
+        json={
+            "host_id": host_id,
+            "ip": "10.0.0.2",
+            "gpu_model": "RTX 3060",
+            "total_vram_gb": 12,
+            "free_vram_gb": 12,
+        },
+        headers=headers,
+    )
+
+
+def _agent_key(monkeypatch, user_id: str, scopes: list[str]) -> None:
+    """The next requests authenticate as an agent key of *user_id* with *scopes*."""
+    import routes._deps as deps
+
+    principal = {
+        "auth_type": "agent_api_key",
+        "user_id": user_id,
+        "email": f"{user_id}@keys.test",
+        "role": "provider",
+        "scopes": scopes,
+    }
+    monkeypatch.setattr(deps, "_get_current_user", lambda _request: dict(principal))
+
+
+def test_the_heartbeat_notes_a_refused_key_only_when_the_machines_own_account_holds_it(
     owner, quiet_machine, monkeypatch
 ):
+    """The owner's key that cannot manage machines is named on the owner's panel.
+
+    The heartbeat's host_id is the caller's choice. A key Xcelsior does not know
+    names no account, and another account's key is not the machine's, so neither
+    may write onto this machine's log (security review of #172: a junk bearer and
+    a listed host_id wrote "key refused" onto anyone's panel).
+    """
     import host_events
     import host_health
     import routes._deps as deps
 
     host_health._REFUSED_SAID.clear()
     monkeypatch.setattr(deps, "AUTH_REQUIRED", True)
-    r = client.put(
-        "/host",
-        json={
-            "host_id": quiet_machine,
-            "ip": "10.0.0.2",
-            "gpu_model": "RTX 3060",
-            "total_vram_gb": 12,
-            "free_vram_gb": 12,
-        },
-        headers={"Authorization": "Bearer xc-not-a-key"},
-    )
-    assert r.status_code == 401
+
+    # A key Xcelsior does not know.
+    assert _beat(quiet_machine, {"Authorization": "Bearer xc-not-a-key"}).status_code == 401
+    assert host_events.last_event(quiet_machine, ["credentials.refused"]) is None
+
+    # Another account's working key, naming this machine.
+    _, stranger = _person()
+    _agent_key(monkeypatch, stranger, ["hosts:read", "hosts:write"])
+    assert _beat(quiet_machine, {"Authorization": "Bearer stranger"}).status_code == 403
+    assert host_events.last_event(quiet_machine, ["credentials.refused"]) is None
+
+    # The owner's own key, which may not manage machines.
+    _agent_key(monkeypatch, owner[1], ["hosts:read"])
+    assert _beat(quiet_machine, {"Authorization": "Bearer owners-key"}).status_code == 403
     line = host_events.last_event(quiet_machine, ["credentials.refused"])
     assert line and line["issue_code"] == "credentials_refused"
-    assert line["data"]["status"] == 401
+    assert line["data"] == {"status": 403, "reason": "not_allowed"}
 
 
 def test_a_machine_that_lost_its_gpu_says_so_while_offline(owner, quiet_machine):
