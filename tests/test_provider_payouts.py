@@ -308,10 +308,8 @@ class Seeder:
 @pytest.fixture
 def provider(monkeypatch):
     _require_180()
-    monkeypatch.setenv("XCELSIOR_PAYOUT_MIN_CAD", "50")
-    monkeypatch.setenv("XCELSIOR_PAYOUT_FIRST_HOLD_DAYS", "7")
-    monkeypatch.setenv("XCELSIOR_PAYOUT_REVIEW_FLOOR_CAD", "250")
-    monkeypatch.setenv("XCELSIOR_PAYOUT_REVIEW_MULTIPLE", "3")
+    # The minimum, the first withdrawal's wait and the review thresholds are the
+    # pricing config in force's ($20, 7 days, $250 and 3x as seeded).
     tag = uuid.uuid4().hex[:10]
     provider_id = f"provider-pay-{tag}"
     seeder = Seeder(tag, provider_id)
@@ -1008,7 +1006,7 @@ def test_below_the_minimum_cannot_withdraw_unless_an_admin_lowers_it(provider, s
     with pytest.raises(payouts.PayoutError) as caught:
         payouts.request_withdrawal(provider.provider_id, method="stripe", requested_by="p")
     assert caught.value.reason == "below_minimum"
-    assert "Withdrawals start at $50.00" in str(caught.value)
+    assert "Withdrawals start at $20.00" in str(caught.value)
 
     payouts.set_minimum(provider.provider_id, "1")
     _no_hold(provider.provider_id)
@@ -1158,7 +1156,6 @@ def test_a_wise_withdrawal_rides_the_wise_batch_and_is_paid_when_wise_pays(provi
     monkeypatch.setenv("XCELSIOR_WISE_API_TOKEN", "test-wise-token")
     monkeypatch.setenv("XCELSIOR_WISE_PROFILE_ID", "30000000")
     monkeypatch.setenv("XCELSIOR_WISE_ENV", "sandbox")
-    monkeypatch.setenv("XCELSIOR_WISE_MIN_PAYOUT_CAD", "100")  # above this withdrawal
     _no_hold(provider.provider_id)
     _link_wise(provider.provider_id)
     provider.job(10_000)
@@ -1168,7 +1165,7 @@ def test_a_wise_withdrawal_rides_the_wise_batch_and_is_paid_when_wise_pays(provi
     assert withdrawal["status"] == "processing"
     [row] = _splits(provider.provider_id)
     assert row["payment_rail"] == "wise" and row["withdrawal_id"] == withdrawal["id"]
-    assert row["settlement_status"] == "in_transit"  # batched despite the Wise minimum
+    assert row["settlement_status"] == "in_transit"
     [payout] = _rows(
         "SELECT id, amount_micros, status FROM wise_payouts WHERE provider_id = %s",
         (provider.provider_id,),
@@ -1184,7 +1181,10 @@ def test_a_wise_withdrawal_rides_the_wise_batch_and_is_paid_when_wise_pays(provi
         )
         conn.commit()
     assert payouts.sync_wise_withdrawals() == [withdrawal["id"]]
-    assert wise_payouts.min_payout_micros() == 100_000_000
+    # One minimum on every rail: Wise states the one the withdrawal was checked against.
+    minimum = payouts.get_balance(provider.provider_id)["minimum_micros"]
+    status = wise_payouts.get_recipient_status(provider.provider_id)
+    assert status["minimum_payout_cad"] * 1_000_000 == minimum
 
 
 def test_automatic_withdrawals_run_on_mondays_once_a_week(provider, stripe_fake):
@@ -1293,8 +1293,7 @@ def test_held_earnings_are_listed_for_an_admin(provider):
     ]
 
 
-def test_the_default_withdrawal_minimum_is_twenty_dollars(monkeypatch):
-    """The owner's decision (2026-12-08, plan D29); prod sets no override."""
-
-    monkeypatch.delenv("XCELSIOR_PAYOUT_MIN_CAD", raising=False)
+def test_the_default_withdrawal_minimum_is_twenty_dollars():
+    """The owner's decision (2026-12-08, plan D29, kept within $12 to $20 on
+    2026-12-19): the pricing config's minimum as seeded."""
     assert payouts.default_minimum_micros() == 20_000_000

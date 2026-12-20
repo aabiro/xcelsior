@@ -6,6 +6,7 @@
  */
 export interface AutoTopupConfig {
     enabled?: boolean;
+    /** CAD per automatic top-up: at least the minimum top-up in force, which the server checks. */
     amount_cad?: number;
     threshold_cad?: number;
     stripe_payment_method_id?: string;

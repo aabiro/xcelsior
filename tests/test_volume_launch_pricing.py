@@ -29,5 +29,8 @@ def test_available_volumes_include_canonical_storage_prices(monkeypatch):
     assert len(result["volumes"]) == 1
     volume = result["volumes"][0]
     assert volume["volume_id"] == "available"
-    assert volume["price_per_gb_month_cad"] == routes.VOLUME_PRICE_PER_GB_MONTH_CAD
-    assert volume["monthly_cost_cad"] == pytest.approx(730 * routes.VOLUME_PRICE_PER_GB_MONTH_CAD)
+    from volumes import storage_rate_micros
+
+    rate = storage_rate_micros() / 1_000_000  # what metering bills, the config in force's
+    assert volume["price_per_gb_month_cad"] == rate
+    assert volume["monthly_cost_cad"] == pytest.approx(730 * rate)

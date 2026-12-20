@@ -18,8 +18,9 @@ What a host failure does, and where:
 * **The run is never moved.** It is not put back in the queue to start again
   from the beginning somewhere else (``leases._expire_lease_row``); the job
   ends, ``failed``, with the failure code as its reason.
-* **A credit**: one hour at the rental's rate, capped at what the rental had
-  cost so far, as platform credit (``double_entry.post_credit``, kind
+* **A credit**: ``failure_credit_hours`` (in the pricing config the run was
+  placed under, :func:`credit_terms`; one hour) at the rental's rate, capped
+  at what the rental had cost so far, as platform credit (``double_entry.post_credit``, kind
   ``platform``). It pays for future usage and is never paid out as cash. At
   most :func:`credits_per_window` per customer in :func:`credit_window_days`
   days, and exactly once per failed attempt (the ledger idempotency key
@@ -57,8 +58,27 @@ log = logging.getLogger("xcelsior.host_failures")
 LEASE_RENEWAL_TIMEOUT = "lease_renewal_timeout"
 #: Ledger idempotency-key prefix of a failure credit; the attempt id follows.
 CREDIT_KEY_PREFIX = "host-failure-credit:"
-#: The failure credit is this many hours at the rental's rate.
-CREDIT_HOURS = 1
+
+
+def credit_terms(conn, price_book_version: Any) -> tuple[int, Any]:
+    """``(config_version, BillingTerms)`` a failed run's credit is decided under.
+
+    The failure credit is ``failure_credit_hours`` at the rental's rate
+    (pricing config, migration 224). A run is credited under the config its
+    book was published with: the config in force when it was placed, which
+    its ``price_book_version`` names, so a later config never changes what a
+    run already placed is owed. A run placed without a book (a quote from
+    before the price book) is credited under the config in force when it
+    failed; the record says which.
+    """
+    from price_book import billing_terms_of_version, config_version_of_book, settings_in_force
+
+    if price_book_version is None:
+        current = settings_in_force(conn)
+        return current.config_version, current.billing_terms
+    version = config_version_of_book(conn, int(price_book_version))
+    return version, billing_terms_of_version(conn, version)
+
 
 #: Why the run ended, as the renter reads it.
 CAUSE_STOPPED_RESPONDING = "stopped_responding"
@@ -381,7 +401,7 @@ def remedy_attempt(attempt_id: str, *, now: float | None = None) -> dict[str, An
                 f"""SELECT a.attempt_id::text AS attempt_id, a.job_id, a.host_id, a.status,
                            a.failure_code, a.failure_details, a.pause_windows,
                            a.suspend_windows,
-                           a.customer_rate_micros, a.billed_gpu_count,
+                           a.customer_rate_micros, a.billed_gpu_count, a.price_book_version,
                            EXTRACT(EPOCH FROM a.started_at)::float8 AS started,
                            {billable_end_sql("a")} AS billable_end
                       FROM job_attempts a WHERE a.attempt_id = %s""",
@@ -421,7 +441,8 @@ def remedy_attempt(attempt_id: str, *, now: float | None = None) -> dict[str, An
         cost_so_far = _attempt_cost_micros(conn, attempt, total_rate) + _earlier_meters_micros(
             conn, str(job["job_id"]), attempt_id
         )
-        credit_due = min(total_rate * CREDIT_HOURS, cost_so_far)
+        config_version, terms = credit_terms(conn, attempt["price_book_version"])
+        credit_due = min(terms.failure_credit_micros(total_rate), cost_so_far)
         credit, withheld, tx_id = _post_failure_credit(
             conn,
             owner,
@@ -429,6 +450,7 @@ def remedy_attempt(attempt_id: str, *, now: float | None = None) -> dict[str, An
             attempt_id=attempt_id,
             job_id=str(job["job_id"]),
             now=now,
+            hours=terms.failure_credit_hours,
         )
         stamp = time.time() if now is None else now
         launch_spec = spec.get("launch_spec") or {}
@@ -444,6 +466,8 @@ def remedy_attempt(attempt_id: str, *, now: float | None = None) -> dict[str, An
             "credit_micros": credit,
             "credit_tx_id": tx_id,
             "credit_withheld": withheld,
+            "credit_hours": terms.failure_credit_hours,
+            "config_version": config_version,
             "credit_limit": credits_per_window(),
             "credit_window_days": credit_window_days(),
             "gpu_model": quote.get("gpu_model") or spec.get("gpu_model"),
@@ -526,7 +550,14 @@ def _earlier_meters_micros(conn, job_id: str, attempt_id: str) -> int:
 
 
 def _post_failure_credit(
-    conn, owner: str, amount: int, *, attempt_id: str, job_id: str, now: float | None
+    conn,
+    owner: str,
+    amount: int,
+    *,
+    attempt_id: str,
+    job_id: str,
+    now: float | None,
+    hours: int,
 ) -> tuple[int, str | None, str | None]:
     """Post the failure credit as platform credit: (amount credited, why withheld, tx id).
 
@@ -561,7 +592,10 @@ def _post_failure_credit(
         owner,
         amount,
         kind="platform",
-        description=f"Host failure credit: one hour of rental {job_id}, capped at its cost",
+        description=(
+            f"Host failure credit: {hours} hour{'' if hours == 1 else 's'} of rental "
+            f"{job_id}, capped at its cost"
+        ),
         idempotency_key=key,
         job_id=job_id,
         now=stamp,

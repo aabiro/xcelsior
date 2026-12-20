@@ -22,6 +22,7 @@
   "currency": "CAD",
   "firstWithdrawalHoldDays": 7,
   "minimumWithdrawalAmount": 20,
+  "minimumTopUpAmount": 5,
   "payoutWeekdaysByTier": {
     "operator": [
       0

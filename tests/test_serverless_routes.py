@@ -81,9 +81,8 @@ def test_serverless_list(user_headers):
 
 
 def test_serverless_endpoint_action_plan_is_approved_and_exactly_once(user_headers, monkeypatch):
-    from money import cad_to_micros
     from serverless.cache import MODEL_CACHE_SIZE_GB
-    from volumes import VOLUME_PRICE_PER_GB_MONTH_CAD
+    from volumes import storage_rate_micros
 
     monkeypatch.delenv("XCELSIOR_SERVERLESS_CACHE_REPLICATE_REGIONS", raising=False)
     # TGI keeps its model on an NFS cache volume, so its plan quotes the storage
@@ -108,8 +107,7 @@ def test_serverless_endpoint_action_plan_is_approved_and_exactly_once(user_heade
     assert cache_storage == {
         "volume_size_gb": MODEL_CACHE_SIZE_GB,
         "max_new_volumes": 1,
-        "monthly_micros_per_volume": cad_to_micros(VOLUME_PRICE_PER_GB_MONTH_CAD)
-        * MODEL_CACHE_SIZE_GB,
+        "monthly_micros_per_volume": storage_rate_micros() * MODEL_CACHE_SIZE_GB,
         "prorated": True,
         "billed_until_deleted": True,
     }

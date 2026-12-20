@@ -60,7 +60,6 @@ def test_an_unset_setting_arriving_empty_gives_the_codes_default(monkeypatch):
     assert not wise.payouts_enabled()
     assert not wise.auto_fund_enabled()
     assert not wise.email_recipients_enabled()
-    assert wise.min_payout_micros() == 20 * wise.MICROS_PER_CAD
     assert wise.max_payout_micros() == 2000 * wise.MICROS_PER_CAD
     assert wise.daily_cap_micros() == 5000 * wise.MICROS_PER_CAD
     assert wise.cooloff_hours() == 72

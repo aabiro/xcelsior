@@ -1420,7 +1420,7 @@
       <button class="btn btn-secondary" onclick="setDepositAmount(250)" style="padding:10px">$250</button>
       <button class="btn btn-secondary" onclick="setDepositAmount(500)" style="padding:10px">$500</button>
     </div>
-    <div class="form-group"><label>Custom Amount (CAD)</label><input id="deposit-amount" type="number" min="5" step="5" value="25" placeholder="25.00"></div>
+    <div class="form-group"><label>Custom Amount (CAD)</label><input id="deposit-amount" type="number" min="__XCELSIOR_MIN_TOPUP_CAD__" step="5" value="25" placeholder="25.00"></div>
     <div style="text-align:center;margin-top:14px">
       <button class="btn" onclick="processDeposit()" style="background:#4caf50;padding:10px 32px">💳 Add Credits</button>
       <button class="btn btn-secondary" onclick="closeModal('deposit-modal')" style="margin-left:6px">Cancel</button>
@@ -2773,7 +2773,7 @@ function setDepositAmount(amt) {
 
 async function processDeposit() {
   const amount = parseFloat(document.getElementById('deposit-amount').value);
-  if (!amount || amount < 5) { showToast('The minimum top-up is $5.00', 'error'); return; }
+  if (!amount || amount < __XCELSIOR_MIN_TOPUP_CAD__) { showToast('The minimum top-up is $' + (__XCELSIOR_MIN_TOPUP_CAD__).toFixed(2), 'error'); return; }
   try {
     const customerId = document.getElementById('set-customer-id')?.value || 'dev';
     const r = await fetch(`${API}/api/billing/wallet/${customerId}/deposit`, {

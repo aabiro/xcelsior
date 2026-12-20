@@ -157,16 +157,21 @@ def legacy_dashboard(path: str = ""):
 
 
 def _dashboard_html() -> str:
-    """The dashboard page with the take rate filled in from the config in force.
+    """The dashboard page with the take rate and the smallest top-up filled in from the config in force.
 
     Empty while the ladder's levels pay different takes: no one figure is then
     every host's, and the page shows no estimate rather than a wrong one.
     """
     from take_rate import terms_in_force
 
+    from routes.billing import min_topup_micros
+
     bp = terms_in_force().single_bp
+    minimum = min_topup_micros() / 1_000_000
     html = (TEMPLATES_DIR / "dashboard.html").read_text()
-    return html.replace("__XCELSIOR_PLATFORM_CUT__", "" if bp is None else str(bp / 10_000))
+    return html.replace(
+        "__XCELSIOR_PLATFORM_CUT__", "" if bp is None else str(bp / 10_000)
+    ).replace("__XCELSIOR_MIN_TOPUP_CAD__", f"{minimum:g}")
 
 
 # ── Model: AlertConfig ──

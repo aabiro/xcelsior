@@ -1,4 +1,4 @@
-"""At zero balance a customer's disks are held for 7 days, with emails at zero and on day 5, then deleted.
+"""At zero balance a customer's disks are held, with an email at zero and a second later, then deleted.
 
 The definitive billing rules ("A stopped disk at zero balance", decided
 December 13) and the owner's Phase 5 decisions (2026-12-18): when a balance
@@ -7,16 +7,24 @@ charged while the balance stays at zero. The customer gets an email when it
 reaches zero and another on day 5, and every disk (stopped instances' stored
 disks and volumes) is deleted at the end of day 7 unless they top up first.
 
+How long the hold lasts and when the second email goes out are settings in
+the pricing config (``zero_balance_hold_s`` and
+``zero_balance_second_email_s``, migration 224; 7 days and 4 days after the
+zero, the start of day 5). A hold follows the config in force when its first
+step was taken, recorded on each of its steps
+(``zero_balance_hold_steps.config_version``), so a later config never moves a
+deletion date an email already promised.
+
 - **The clock** is ``wallets.zero_since`` (migration 218), kept by a trigger:
   set when the wallet is suspended for its balance, cleared by a top-up. Day 1
-  is the first 24 hours after it; day 7 ends :data:`HOLD_S` after it.
+  is the first 24 hours after it; the hold ends ``zero_balance_hold_s`` after it.
 - **At zero** (:func:`at_zero`) is that clock, or an empty wallet. Storage of an
   account at zero is recorded as waived, never charged then or later
   (``stored_disks`` and the volume billing in ``billing.py``).
 - **The sweep** (``bg_worker`` task ``zero_balance_hold``) walks the wallets at
   zero that hold something and does each step of their hold once
-  (``zero_balance_hold_steps``): the email at zero, the email at the start of
-  day 5, and at the end of day 7 the deletion. The deletion waits until both
+  (``zero_balance_hold_steps``): the email at zero, the second email (step
+  ``day5_email``) and, when the hold ends, the deletion. The deletion waits until both
   emails were sent, or there was no one to send them to, so nothing is deleted
   unannounced (an email that keeps failing keeps the data, uncharged, and is
   logged for an operator); a top-up before it clears the clock and nothing
@@ -38,15 +46,11 @@ import time
 from dataclasses import dataclass
 from typing import Any, Callable
 
+from billing_terms import BillingTerms, days
 from email_brand import Email, RenderedEmail, compose, greeting, human_date
 
 log = logging.getLogger("xcelsior.zero_balance_hold")
 
-DAY_S = 86400
-#: How long disks are held at zero: to the end of day 7.
-HOLD_S = 7 * DAY_S
-#: The second email goes out at the start of day 5.
-SECOND_EMAIL_S = 4 * DAY_S
 MAX_ATTEMPTS = 3
 #: A claim left ``working`` by a sweep that died mid-step is stale after
 #: this: the step is claimable again instead of never being retried.
@@ -196,17 +200,25 @@ def _email(
     )
 
 
-def zero_email(name: str | None, stored: Held, zero_since: float, root: str) -> RenderedEmail:
-    """The email when the balance reaches zero."""
-    deletes_at = zero_since + HOLD_S
+def _days(seconds: int) -> str:
+    count = days(seconds)
+    return f"{count} day" if count == 1 else f"{count} days"
+
+
+def zero_email(
+    name: str | None, stored: Held, zero_since: float, root: str, terms: BillingTerms
+) -> RenderedEmail:
+    """The email when the balance reaches zero, under the hold's ``terms``."""
+    deletes_at = zero_since + terms.zero_balance_hold_s
+    kept = _days(terms.zero_balance_hold_s)
     return _email(
-        subject="Your balance is at zero: your disks are kept for 7 days",
+        subject=f"Your balance is at zero: your disks are kept for {kept}",
         preview=f"Add funds by {human_date(deletes_at)} to keep your data.",
-        headline="Your disks are kept for 7 days",
+        headline=f"Your disks are kept for {kept}",
         name=name,
         lead=(
             "Your Xcelsior balance reached zero, so your running instances were stopped. "
-            "Your stopped instances' disks and your volumes are kept for 7 days. If you add "
+            f"Your stopped instances' disks and your volumes are kept for {kept}. If you add "
             f"funds before {human_date(deletes_at)}, everything stays; after that they are "
             "deleted and can't be recovered.",
         ),
@@ -216,13 +228,16 @@ def zero_email(name: str | None, stored: Held, zero_since: float, root: str) -> 
     )
 
 
-def day5_email(name: str | None, stored: Held, zero_since: float, root: str) -> RenderedEmail:
-    """The email at the start of day 5 of the hold."""
-    deletes_at = zero_since + HOLD_S
+def day5_email(
+    name: str | None, stored: Held, zero_since: float, root: str, terms: BillingTerms
+) -> RenderedEmail:
+    """The second email of the hold (the start of day 5 under the seeded ``terms``)."""
+    deletes_at = zero_since + terms.zero_balance_hold_s
+    left = _days(terms.zero_balance_hold_s - terms.zero_balance_second_email_s)
     return _email(
-        subject="Your disks will be deleted in 3 days",
+        subject=f"Your disks will be deleted in {left}",
         preview=f"Add funds by {human_date(deletes_at)} to keep your data.",
-        headline="Your disks are deleted in 3 days",
+        headline=f"Your disks are deleted in {left}",
         name=name,
         lead=(
             "Your Xcelsior balance is still at zero. On "
@@ -238,11 +253,35 @@ def day5_email(name: str | None, stored: Held, zero_since: float, root: str) -> 
 # ── The sweep ─────────────────────────────────────────────────────────
 
 
-def _claim(cur, owner: str, zero_since: float, step: str) -> bool:
-    """Take ``step`` of this hold; False when another sweep has it or it is not due."""
+def hold_terms(cur, owner: str, zero_since: float) -> tuple[int, BillingTerms]:
+    """``(config_version, terms)`` this hold follows.
+
+    The config its steps recorded when the first was taken; before any step,
+    the config in force, which :func:`_claim` then records on the first. A
+    hold never changes config once it has begun, so the dates its emails
+    give stay true.
+    """
+    from price_book import billing_terms_of_version, settings_in_force
+
     row = cur.execute(
-        """INSERT INTO zero_balance_hold_steps (customer_id, zero_since, step, status)
-            VALUES (%s, %s, %s, 'working')
+        """SELECT min(config_version) AS config_version FROM zero_balance_hold_steps
+            WHERE customer_id = %s AND zero_since = %s""",
+        (owner, zero_since),
+    ).fetchone()
+    version = row["config_version"] if row else None
+    conn = cur.connection
+    if version is None:
+        current = settings_in_force(conn)
+        return current.config_version, current.billing_terms
+    return int(version), billing_terms_of_version(conn, int(version))
+
+
+def _claim(cur, owner: str, zero_since: float, step: str, config_version: int) -> bool:
+    """Take ``step`` of this hold, which follows ``config_version``; False when another sweep has it or it is not due."""
+    row = cur.execute(
+        """INSERT INTO zero_balance_hold_steps
+               (customer_id, zero_since, step, status, config_version)
+            VALUES (%s, %s, %s, 'working', %s)
             ON CONFLICT (customer_id, zero_since, step) DO UPDATE
                SET status = 'working', attempts = zero_balance_hold_steps.attempts + 1,
                    updated_at = clock_timestamp()
@@ -252,7 +291,7 @@ def _claim(cur, owner: str, zero_since: float, step: str) -> bool:
                         AND zero_balance_hold_steps.updated_at
                             < clock_timestamp() - make_interval(secs => %s)))
             RETURNING step""",
-        (owner, zero_since, step, MAX_ATTEMPTS, CLAIM_STALE_S),
+        (owner, zero_since, step, config_version, MAX_ATTEMPTS, CLAIM_STALE_S),
     ).fetchone()
     return row is not None
 
@@ -314,12 +353,18 @@ def _email_step(
     *,
     deliver: Callable[[RenderedEmail, str], bool],
     root: str,
+    config_version: int,
+    terms: BillingTerms,
 ) -> str:
     from synthetic_accounts import is_monitor_account
 
-    if not _claim(cur, owner, zero_since, step):
+    if not _claim(cur, owner, zero_since, step, config_version):
         conn.commit()
         return "settled"
+    # The hold follows the config its first step recorded. On a hold's first
+    # sweep another sweep may have recorded one between this sweep's read and
+    # its claim; the email gives that hold's dates, never this sweep's guess.
+    _version, terms = hold_terms(cur, owner, zero_since)
     account = _account(cur, owner)
     if account is None or not account.get("email"):
         _finish(cur, owner, zero_since, step, "skipped", "no account for this wallet")
@@ -332,7 +377,7 @@ def _email_step(
     conn.commit()  # the claim is visible before the email goes out
     render = zero_email if step == "zero_email" else day5_email
     try:
-        ok = deliver(render(account.get("name"), stored, zero_since, root), account["email"])
+        ok = deliver(render(account.get("name"), stored, zero_since, root, terms), account["email"])
     except Exception as exc:  # a mail outage must not stop the sweep
         log.warning("zero-balance %s for %s failed: %s", step, owner, exc)
         ok = False
@@ -516,18 +561,31 @@ def sweep(
             owner, zero_since = hold["customer_id"], float(hold["zero_since"])
             try:
                 stored = held(cur, owner)
+                version, terms = hold_terms(cur, owner, zero_since)
                 conn.commit()
                 if not stored:
                     continue
-                steps: list[tuple[str, float]] = [("zero_email", 0), ("day5_email", SECOND_EMAIL_S)]
+                steps: list[tuple[str, float]] = [
+                    ("zero_email", 0),
+                    ("day5_email", terms.zero_balance_second_email_s),
+                ]
                 for step, after in steps:
                     if now - zero_since >= after and _due(cur, owner, zero_since, step):
                         outcome = _email_step(
-                            conn, cur, owner, zero_since, step, stored, deliver=deliver, root=root
+                            conn,
+                            cur,
+                            owner,
+                            zero_since,
+                            step,
+                            stored,
+                            deliver=deliver,
+                            root=root,
+                            config_version=version,
+                            terms=terms,
                         )
                         if outcome in counts:
                             counts[outcome] += 1
-                if now - zero_since < HOLD_S:
+                if now - zero_since < terms.zero_balance_hold_s:
                     continue
                 # Nothing is deleted unannounced: both emails went out, or there
                 # was no one to send them to. A mail that keeps failing keeps the
@@ -542,7 +600,7 @@ def sweep(
                         )
                     conn.commit()
                     continue
-                if not _claim(cur, owner, zero_since, "deleted"):
+                if not _claim(cur, owner, zero_since, "deleted", version):
                     conn.commit()
                     continue
                 conn.commit()
@@ -564,9 +622,17 @@ def sweep(
     return counts
 
 
-def hold_view(wallet: dict[str, Any] | None) -> dict[str, Any] | None:
-    """The hold an account is in, for the wallet page: when it started and ends."""
+def hold_view(wallet: dict[str, Any] | None, conn) -> dict[str, Any] | None:
+    """The hold an account is in, for the wallet page: when it started and ends.
+
+    Read in ``conn`` under the hold's own config (:func:`hold_terms`), so the
+    page gives the date the emails gave.
+    """
     if not wallet or wallet.get("zero_since") is None:
         return None
+    from psycopg.rows import dict_row
+
     since = float(wallet["zero_since"])
-    return {"zero_since": since, "deletes_at": since + HOLD_S}
+    with conn.cursor(row_factory=dict_row) as cur:
+        _version, terms = hold_terms(cur, str(wallet["customer_id"]), since)
+    return {"zero_since": since, "deletes_at": since + terms.zero_balance_hold_s}

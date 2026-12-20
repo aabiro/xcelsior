@@ -57,7 +57,6 @@ from stripe_meters import (  # noqa: E402
     EVENT_STORAGE_GB_MONTH,
     METER_VALUE_KEYS,
 )
-from volumes import VOLUME_PRICE_PER_GB_MONTH_CAD  # noqa: E402
 
 WALLET_PRODUCT_SKU = "xcelsior-compute-credits"
 METER_EVENT_NAME = EVENT_GPU_HOUR
@@ -72,14 +71,19 @@ WALLET_TOPUP_PRESETS_CAD = [5, 10, 25, 50, 100, 250, 500]
 def _platform_services() -> list[dict]:
     """Non-GPU platform billables (wallet-debited today; Stripe SKUs for line items).
 
-    The storage rate is the one volumes charge (``volumes``). The token rates are
+    The storage rate is the one volumes are charged: the pricing config's
+    ``volume_storage_rate_micros``, through its written copy
+    (``core/billing_terms_in_force.json``), since this is product text and a
+    dry run reads no database. The token rates are
     the serverless meter's flat fallback (``serverless.metering``), which the
     environment can override, so they are read here, after ``--apply`` has
     loaded ``.env``, not when this script is imported.
     """
     from serverless.metering import INPUT_TOKEN_PRICE_CAD_PER_M, OUTPUT_TOKEN_PRICE_CAD_PER_M
 
-    storage_micros = cad_to_micros(VOLUME_PRICE_PER_GB_MONTH_CAD)
+    from billing_terms import cad, load_in_force_copy
+
+    storage_micros = load_in_force_copy().terms.volume_storage_rate_micros
     return [
         {
             "sku": "xcelsior-serverless-inference",
@@ -103,7 +107,7 @@ def _platform_services() -> list[dict]:
             "meter_event": STORAGE_METER_EVENT,
             "meter_display": "Xcelsior Storage GB-Months",
             "meter_value_key": METER_VALUE_KEYS[STORAGE_METER_EVENT],
-            "rate_cad_per_gb_month": VOLUME_PRICE_PER_GB_MONTH_CAD,
+            "rate_cad_per_gb_month": cad(storage_micros),
         },
         {
             "sku": "xcelsior-serverless-input-tokens",

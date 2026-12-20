@@ -425,12 +425,13 @@ class TestVolumeBillingConstants:
     """Verify volume billing configuration is correct."""
 
     def test_billing_rate_per_gb_month(self):
-        """Volume price constant should match the canonical rate in volumes.py."""
-        from routes.volumes import VOLUME_PRICE_PER_GB_MONTH_CAD
-        from volumes import VOLUME_PRICE_PER_GB_MONTH_CAD as CANONICAL
+        """The routes quote the rate metering bills: the pricing config's, through one reader."""
+        import routes.volumes as routes
+        import volumes
+        from price_book import billing_terms_in_force
 
-        assert VOLUME_PRICE_PER_GB_MONTH_CAD == CANONICAL
-        assert CANONICAL == 0.03
+        assert routes.storage_rate_micros is volumes.storage_rate_micros
+        assert volumes.storage_rate_micros() == billing_terms_in_force().volume_storage_rate_micros
 
     def test_billing_uses_storage_model(self):
         """Billing should categorize volumes as gpu_model='storage', tier='volume'."""

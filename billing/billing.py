@@ -1209,7 +1209,7 @@ class BillingEngine:
             # At zero, when the hold on its disks started and when they are deleted.
             from zero_balance_hold import hold_view
 
-            row["disk_hold"] = hold_view(row)
+            row["disk_hold"] = hold_view(row, connection)
             return row
 
     def _active_holds_total(
@@ -3992,6 +3992,11 @@ class BillingEngine:
                         """SELECT volume_id, owner_id, name, size_gb, created_at
                            FROM volumes WHERE status IN ('available', 'attached')""",
                     ).fetchall()
+                    if active_volumes:
+                        from volumes import storage_rate_micros
+
+                        # The GB-month rate in force for this tick (migration 224).
+                        volume_rate_micros = storage_rate_micros(conn)
 
             for vol in active_volumes:
                 try:
@@ -4050,14 +4055,12 @@ class BillingEngine:
 
                         vduration_sec = vperiod_end - vperiod_start
 
-                        from volumes import VOLUME_PRICE_PER_GB_MONTH_CAD
-
                         HOURS_PER_MONTH = 730  # industry standard (365.25 × 24 / 12)
                         # The GB-month price in micros times GB-seconds, rounded
                         # once to the micro.
                         vamount_micros = int(
                             (
-                                Decimal(cad_to_micros(VOLUME_PRICE_PER_GB_MONTH_CAD))
+                                Decimal(volume_rate_micros)
                                 * Decimal(str(size_gb))
                                 * Decimal(str(vduration_sec))
                                 / (HOURS_PER_MONTH * 3600)
@@ -4111,7 +4114,10 @@ class BillingEngine:
                                 vperiod_start,
                                 vperiod_end,
                                 vduration_sec,
-                                round(VOLUME_PRICE_PER_GB_MONTH_CAD * size_gb / HOURS_PER_MONTH, 6),
+                                round(
+                                    micros_to_cad(volume_rate_micros) * size_gb / HOURS_PER_MONTH,
+                                    6,
+                                ),
                                 "storage",
                                 "volume",
                                 vamount_micros,

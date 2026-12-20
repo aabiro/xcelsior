@@ -43,6 +43,8 @@ from statistics import median
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from billing_terms import FIELDS as BILLING_TERMS_FIELDS
+from billing_terms import BillingTerms, BillingTermsError
 from money import MICROS_PER_CAD
 from take_terms import TakeTerms, TakeTermsError, load_in_force_copy
 
@@ -101,6 +103,23 @@ class Settings:
     take_rate_bp: int
     take_ladder_on: bool
     take_ladder_bp: Mapping[str, int]
+    #: The billing settings beside the engine and the take (migration 224,
+    #: ``core/billing_terms.py``): payouts, the zero-balance hold, volume
+    #: storage, the smallest top-up and the failure credit.
+    payout_minimum_micros: int
+    payout_first_hold_s: int
+    payout_review_floor_micros: int
+    payout_review_multiple_bp: int
+    zero_balance_hold_s: int
+    zero_balance_second_email_s: int
+    volume_storage_rate_micros: int
+    min_credit_purchase_micros: int
+    failure_credit_hours: int
+
+    @property
+    def billing_terms(self) -> BillingTerms:
+        """This config's settings beside the engine and the take."""
+        return BillingTerms(**{name: getattr(self, name) for name in BILLING_TERMS_FIELDS})
 
 
 @dataclass(frozen=True, slots=True)
@@ -385,7 +404,8 @@ _SETTINGS_COLUMNS = (
     "target_discount_bp, nudge_bp, busy_above_bp, quiet_below_bp, ceiling_ratio_bp, "
     "reference_max_age_days, community_multiplier_bp, standard_multiplier_bp, "
     "pro_multiplier_bp, secure_multiplier_bp, stale_after_s, stopped_lock_s, "
-    "disk_storage_rate_micros, take_rate_bp, take_ladder_on, take_ladder_json"
+    "disk_storage_rate_micros, take_rate_bp, take_ladder_on, take_ladder_json, "
+    + ", ".join(BILLING_TERMS_FIELDS)
 )
 
 _ROW_COLUMNS = (
@@ -414,6 +434,7 @@ def _settings(row: Sequence[Any]) -> Settings:
         take_rate_bp=int(row[18]),
         take_ladder_on=bool(row[19]),
         take_ladder_bp={str(level): int(bp) for level, bp in dict(row[20]).items()},
+        **{name: int(value) for name, value in zip(BILLING_TERMS_FIELDS, row[21:], strict=True)},
     )
 
 
@@ -477,6 +498,40 @@ def in_force(conn) -> tuple[int | None, Settings]:
 def settings_in_force(conn) -> Settings:
     """The config in force (:func:`in_force`)."""
     return in_force(conn)[1]
+
+
+def billing_terms_in_force(conn=None) -> BillingTerms:
+    """The billing settings of the config in force (``core/billing_terms.py``).
+
+    Every reader of a payout term, the zero-balance hold, the volume rate, the
+    smallest top-up or the failure credit calls this (or
+    :func:`billing_terms_of_version` for a record that froze its config), so a
+    new config changes them all at the next publish. With no ``conn`` it reads
+    on a connection of its own.
+    """
+    if conn is not None:
+        return settings_in_force(conn).billing_terms
+    from db import pg_connection
+
+    with pg_connection() as own:
+        return settings_in_force(own).billing_terms
+
+
+def billing_terms_of_version(conn, config_version: int) -> BillingTerms:
+    """The billing settings of one config; an unknown version is refused, never guessed."""
+    return settings_of_version(conn, config_version).billing_terms
+
+
+def config_version_of_book(conn, book_version: int) -> int:
+    """The config a price book was published with; an unknown book is refused."""
+    row = _one(
+        conn,
+        "SELECT config_version FROM price_books WHERE book_version = %s",
+        (int(book_version),),
+    )
+    if row is None:
+        raise PriceBookError(f"price book {int(book_version)} does not exist")
+    return int(row[0])
 
 
 #: The definitive billing rules, "The take rate and the host ladder",
@@ -982,6 +1037,7 @@ CONFIG_FIELDS: tuple[str, ...] = (
     "take_rate_bp",
     "take_ladder_on",
     "take_ladder_bp",
+    *BILLING_TERMS_FIELDS,
 )
 
 #: Event appended with every new config (``api/analytics/contracts.py``).
@@ -992,9 +1048,18 @@ class ConfigConflict(PriceBookError):
     """A config was added after the one a change was previewed against."""
 
 
-#: The largest value an ``INTEGER`` config column holds; ``disk_storage_rate_micros`` is ``BIGINT``.
+#: The largest value an ``INTEGER`` config column holds; the money columns are ``BIGINT``.
 _INTEGER_MAX = 2**31 - 1
 _BIGINT_MAX = 2**63 - 1
+_BIGINT_SETTINGS = frozenset(
+    {
+        "disk_storage_rate_micros",
+        "payout_minimum_micros",
+        "payout_review_floor_micros",
+        "volume_storage_rate_micros",
+        "min_credit_purchase_micros",
+    }
+)
 
 
 def _whole(value: Any, what: str, *, most: int = _INTEGER_MAX) -> int:
@@ -1039,13 +1104,13 @@ def _coerce(name: str, value: Any) -> Any:
         if not isinstance(value, Mapping):
             raise PriceBookError("take_ladder_bp names one take for each ladder level")
         return {str(level): bp for level, bp in value.items()}
-    if name == "disk_storage_rate_micros":
+    if name in _BIGINT_SETTINGS:
         return _whole(value, name, most=_BIGINT_MAX)
     return _whole(value, name)
 
 
 def _check(settings: Settings) -> None:
-    """The guards migrations 212, 216, 217 and 221 put on a config row, in words."""
+    """The guards migrations 212, 216, 217, 221 and 224 put on a config row, in words."""
     m = settings.multipliers_bp
     for ok, message in (
         (bool(settings.publish_time_zone), "publish_time_zone names a time zone"),
@@ -1071,7 +1136,8 @@ def _check(settings: Settings) -> None:
             raise PriceBookError(message)
     try:
         _terms(settings)
-    except TakeTermsError as exc:
+        _ = settings.billing_terms  # BillingTerms guards its values when it is built
+    except (TakeTermsError, BillingTermsError) as exc:
         raise PriceBookError(str(exc)) from exc
 
 
@@ -1106,6 +1172,26 @@ def _terms(settings: Settings) -> TakeTerms:
 def _take_view(settings: Settings) -> dict[str, Any]:
     terms = _terms(settings)
     return {**terms.to_dict(), "by_level": terms.by_level(), "single_bp": terms.single_bp}
+
+
+def _billing_copy_view(settings: Settings) -> dict[str, Any]:
+    """Whether the published copy (``core/billing_terms_in_force.json``) quotes this config's settings.
+
+    When it does not, the frontend, the docs and the Stripe product text quote
+    other values until the copy is written again from the database
+    (``api/scripts/snapshot_take_in_force.py``) and released.
+    """
+    from billing_terms import load_in_force_copy as load_billing_copy
+
+    try:
+        copy = load_billing_copy()
+    except (OSError, ValueError, KeyError, TypeError) as exc:  # missing or unreadable: say so
+        log.warning("core/billing_terms_in_force.json could not be read: %s", exc)
+        return {"config_version": None, "quotes_new": False, "unreadable": str(exc)}
+    return {
+        "config_version": copy.config_version,
+        "quotes_new": copy.terms == settings.billing_terms,
+    }
 
 
 def _copy_view(settings: Settings) -> dict[str, Any]:
@@ -1221,6 +1307,7 @@ def preview_config(
             "copy": _copy_view(candidate),
             "notice_ends_at": None if notice_ends is None else notice_ends.isoformat(),
         },
+        "billing_copy": _billing_copy_view(candidate),
         "takes_effect_at": next_slot_after(
             now if notice_ends is None else max(now, notice_ends), candidate
         ).isoformat(),
@@ -1253,6 +1340,7 @@ def _settings_values(settings: Settings) -> tuple[Any, ...]:
         settings.take_rate_bp,
         settings.take_ladder_on,
         Jsonb(dict(settings.take_ladder_bp)),
+        *(getattr(settings, name) for name in BILLING_TERMS_FIELDS),
     )
 
 

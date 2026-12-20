@@ -26,10 +26,12 @@ Each value is read from the one file that decides it, so a copy cannot drift:
   :func:`host_keep_terms` (a sentence naming each level's), so it is true in
   both states and never refuses to generate. Most copy names no figure at all
   and points to the billing page, which is written from the config in force;
-- a provider's first-withdrawal hold ("7 days") and the smallest withdrawal
-  ("$20"): ``DEFAULT_FIRST_HOLD_DAYS`` and ``DEFAULT_MINIMUM_CAD`` in
-  ``billing/provider_payouts.py``, the defaults a deployment runs with unless
-  its environment sets others;
+- a provider's first-withdrawal hold ("7 days"), the smallest withdrawal
+  ("$20"), the smallest top-up ("$5.00"), the volume rate and the renter's
+  host-failure credit hours: settings in the pricing config in force
+  (``pricing_configs``, migration 224), through their written copy
+  ``core/billing_terms_in_force.json`` (``core/billing_terms.py``), written
+  from the database like the take's;
 - the currency ("CAD"): ``CURRENCY`` in ``billing/money.py``, the one place
   the code names it, until the pricing engine's ``pricing_config`` holds it;
 - the figures the help page (``/faq``) quotes: the payout days of each ladder
@@ -37,7 +39,8 @@ Each value is read from the one file that decides it, so a copy cannot drift:
   machine reports (``hosts/gpu_telemetry.py``), the verification bars, waits
   and the job-failure pause (``VERIFICATION_THRESHOLDS`` in
   ``hosts/verification.py``), and a renter's host-failure credit
-  (``billing/host_failures.py``, the defaults a deployment runs with unless its
+  (its hours from the pricing config as above; its limits from
+  ``billing/host_failures.py``, the defaults a deployment runs with unless its
   environment sets others);
 - what a support ticket may be, its categories and the longest subject and
   message (``core/support_tickets.py``), which the ticket form holds to.
@@ -65,6 +68,8 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Callable
 
+from billing_terms import BillingTermsCopy, cad, days
+from billing_terms import load_in_force_copy as load_billing_terms_copy
 from take_terms import BP, LEVELS, InForceCopy, load_in_force_copy, pct
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -75,7 +80,6 @@ MCP_SERVER_PACKAGE = ROOT / "api" / "mcp" / "package.json"
 MCP_CLI_PACKAGE = ROOT / "api" / "mcp-cli" / "package.json"
 INSTALLER = ROOT / "api" / "scripts" / "install.sh"
 VERIFICATION = ROOT / "hosts" / "verification.py"
-PAYOUTS = ROOT / "billing" / "provider_payouts.py"
 WORKER_AGENT = ROOT / "workers" / "worker_agent.py"
 MONEY = ROOT / "billing" / "money.py"
 LADDER = ROOT / "hosts" / "ladder.py"
@@ -258,30 +262,45 @@ def _article(word: str) -> str:
 
 
 @lru_cache(maxsize=None)
+def billing_terms_in_force() -> BillingTermsCopy:
+    """The billing settings in force, as their written copy holds them (``core/billing_terms_in_force.json``)."""
+    return load_billing_terms_copy()
+
+
 def first_withdrawal_hold_days() -> int | float:
     """How long a provider's first withdrawal waits, in days: 7."""
-    from decimal import Decimal
-
-    days = Decimal(str(ast.literal_eval(_assigned(PAYOUTS, "DEFAULT_FIRST_HOLD_DAYS"))))
-    return int(days) if days == int(days) else float(days)
+    return days(billing_terms_in_force().terms.payout_first_hold_s)
 
 
-@lru_cache(maxsize=None)
+def _dollars(micros: int) -> str:
+    """A whole amount as "$20", any other as "$12.50"."""
+    amount = cad(micros)
+    return f"${amount}" if isinstance(amount, int) else f"${amount:.2f}"
+
+
 def minimum_withdrawal() -> str:
     """The smallest withdrawal, as copy writes it: "$20"."""
-    from decimal import Decimal
-
-    amount = Decimal(str(ast.literal_eval(_assigned(PAYOUTS, "DEFAULT_MINIMUM_CAD"))))
-    return f"${int(amount)}" if amount == int(amount) else f"${amount:.2f}"
+    return _dollars(billing_terms_in_force().terms.payout_minimum_micros)
 
 
-@lru_cache(maxsize=None)
 def minimum_withdrawal_amount() -> int | float:
     """The smallest withdrawal as a number, for a page that formats money itself: 20."""
-    from decimal import Decimal
+    return cad(billing_terms_in_force().terms.payout_minimum_micros)
 
-    amount = Decimal(str(ast.literal_eval(_assigned(PAYOUTS, "DEFAULT_MINIMUM_CAD"))))
-    return int(amount) if amount == int(amount) else float(amount)
+
+def minimum_top_up() -> str:
+    """The smallest top-up, as copy writes it: "$5.00"."""
+    return f"${cad(billing_terms_in_force().terms.min_credit_purchase_micros):.2f}"
+
+
+def minimum_top_up_amount() -> int | float:
+    """The smallest top-up as a number: 5."""
+    return cad(billing_terms_in_force().terms.min_credit_purchase_micros)
+
+
+def volume_rate_per_gb_month() -> int | float:
+    """What a volume costs per GB-month, in CAD, from the written copy of the config in force."""
+    return cad(billing_terms_in_force().terms.volume_storage_rate_micros)
 
 
 def _figure(value: object) -> object:
@@ -419,7 +438,7 @@ def _setting_default(path: Path, function: str) -> int:
 def host_failure_credit() -> dict[str, object]:
     """A renter's credit when the machine running a rental fails, and its limits."""
     return {
-        "hours": _figure(ast.literal_eval(_assigned(HOST_FAILURES, "CREDIT_HOURS"))),
+        "hours": billing_terms_in_force().terms.failure_credit_hours,
         "perWindow": _setting_default(HOST_FAILURES, "credits_per_window"),
         "windowDays": _setting_default(HOST_FAILURES, "credit_window_days"),
         "offerMinutes": _setting_default(HOST_FAILURES, "offer_seconds") // 60,
@@ -493,6 +512,8 @@ PLACEHOLDERS: dict[str, Callable[[], object]] = {
     "{hostKeepShare}": host_keep_figure,
     "{firstWithdrawalHoldDays}": first_withdrawal_hold_days,
     "{minimumWithdrawal}": minimum_withdrawal,
+    "{minimumTopUp}": minimum_top_up,
+    "{volumeRatePerGbMonth}": volume_rate_per_gb_month,
     "{currency}": currency,
 }
 
@@ -526,6 +547,7 @@ def frontend_facts() -> dict:
         "currency": currency(),
         "firstWithdrawalHoldDays": first_withdrawal_hold_days(),
         "minimumWithdrawalAmount": minimum_withdrawal_amount(),
+        "minimumTopUpAmount": minimum_top_up_amount(),
         "payoutWeekdaysByTier": payout_weekdays_by_tier(),
         "ladderDemotion": ladder_demotion(),
         "maxGpusPerMachine": max_gpus_per_machine(),

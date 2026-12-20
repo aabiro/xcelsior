@@ -73,7 +73,7 @@ from ai_assistant_config import (
 )
 from control_plane.contracts import LAUNCH_PRICING_MODES
 from money import CURRENCY, round_to_micro
-from release_facts import host_keep_terms
+from release_facts import host_keep_terms, render
 
 log = logging.getLogger("xcelsior.ai_assistant")
 
@@ -471,6 +471,10 @@ def collect_public_docs() -> list[tuple[str, str]]:
     reachable by any signed-up user through Xcel AI, so it may only contain
     material that is already published or was written for external readers.
     See PUBLIC_DOC_GLOBS in ai_assistant_config.
+
+    Each text has its release-facts placeholders filled (``{hostKeepTerms}``,
+    ``{volumeRatePerGbMonth}``...), as llms.txt is when it is served, so Xcel AI
+    quotes the figure in force and never the placeholder.
     """
     root = Path(__file__).resolve().parent.parent
     sources: list[tuple[str, str]] = []
@@ -478,7 +482,7 @@ def collect_public_docs() -> list[tuple[str, str]]:
     for filename in PUBLIC_DOC_FILES:
         path = root / filename
         if path.is_file():
-            sources.append((filename, path.read_text(encoding="utf-8")))
+            sources.append((filename, render(path.read_text(encoding="utf-8"))))
 
     for rel_dir, pattern in PUBLIC_DOC_GLOBS:
         directory = (
@@ -487,7 +491,7 @@ def collect_public_docs() -> list[tuple[str, str]]:
         if not directory.is_dir():
             continue
         for path in sorted(directory.glob(pattern)):
-            sources.append((f"{rel_dir}/{path.name}", path.read_text(encoding="utf-8")))
+            sources.append((f"{rel_dir}/{path.name}", render(path.read_text(encoding="utf-8"))))
 
     return sources
 
@@ -3583,10 +3587,10 @@ IF EVERYTHING LOOKS RIGHT:
 
 
 def _min_topup_cad() -> float:
-    """The minimum top-up the billing routes enforce, read so the answer cannot drift from it."""
-    from routes.billing import _MIN_TOPUP_CAD
+    """The minimum top-up the billing routes enforce: the pricing config in force, as they read it."""
+    from routes.billing import min_topup_micros
 
-    return float(_MIN_TOPUP_CAD)
+    return min_topup_micros() / 1_000_000
 
 
 def _prompt_wallet_check(kv: dict) -> str:
@@ -3622,9 +3626,6 @@ xcelsior wallet add-funds
 
 **Option 5: Ethereum (a few minutes)**
 {_BASE_DOMAIN}/billing → "Pay with ETH" → MetaMask or any ETH wallet
-
-**Option 6: Promo code**
-{_BASE_DOMAIN}/billing → "Apply Promo Code"
 
 The minimum top-up is ${_min_topup_cad():.2f}, on every payment method. Funds never expire. Non-refundable platform credit.
 
@@ -3674,9 +3675,6 @@ xcelsior wallet add-funds  # opens billing page in browser
 xcelsior wallet balance
 ```
 New accounts can claim a $5 welcome bonus after saving a card and making a card top-up of at least $5. It is not automatic.
-
-**Promo/referral code:**
-{_BASE_DOMAIN}/billing → "Apply Promo Code"
 
 AFTER FUNDING:
 - Return to terminal → press **Enter** — wizard will recheck automatically.

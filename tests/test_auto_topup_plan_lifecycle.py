@@ -209,3 +209,68 @@ def test_a_consumed_plan_replays_its_original_response(tenant):
     assert (
         dict(again["idempotent_response"])["marker"] == "first-apply"
     ), "the second read did not return the first apply's response"
+
+
+def test_an_approved_plan_below_a_minimum_raised_since_is_refused_and_applies_nothing():
+    """A plan approved under one minimum top-up meets a higher one: 409, never a 500.
+
+    The minimum is a setting in the pricing config (migration 224), so it can
+    rise between a plan's approval and its execution. The route re-validates the
+    plan's settings and refuses one the server no longer takes.
+    """
+    from fastapi.testclient import TestClient
+
+    from api import app
+    from control_plane.db import control_plane_transaction
+    from control_plane.launch.service import Principal, approve
+    from routes.billing import min_topup_micros
+    from tests._db_helpers import config_in_force
+
+    client = TestClient(app)
+    email = f"auto-topup-plan-{uuid.uuid4().hex[:8]}@example.com"
+    r = client.post(
+        "/api/auth/register",
+        json={"email": email, "password": "StrongPass123!", "name": "Auto Topup Plan"},
+    )
+    token = r.json().get("access_token")
+    assert token, r.text[:200]
+    with _pool.connection() as conn:
+        customer_id, user_id = conn.execute(
+            "SELECT customer_id, user_id FROM users WHERE email = %s", (email,)
+        ).fetchone()
+    tenant = (customer_id or "").strip() or user_id
+
+    minimum = min_topup_micros()
+    try:
+        with control_plane_transaction() as conn:
+            plan = _make_plan(conn, tenant, _canonical(amount_cad=minimum / 1_000_000 + 1))
+        plan_id = str(plan["plan_id"])
+        principal = Principal(
+            principal_id="test-principal",
+            tenant_id=tenant,
+            client_id="test-client",
+            team_id=None,
+            scopes=("billing:write",),
+        )
+        approve(plan_id, principal=principal, is_human=True)
+
+        raised = {"min_credit_purchase_micros": minimum + 2_000_000}
+        with config_in_force(raised, reason="the minimum top-up rose after approval"):
+            r = client.post(
+                f"/api/v2/billing/auto-topup-plans/{plan_id}/execute",
+                headers={"Authorization": f"Bearer {token}"},
+            )
+        assert r.status_code == 409, r.text[:300]
+        assert "plan_no_longer_valid" in r.text, r.text[:300]
+        with _pool.connection() as conn:
+            enabled, status = conn.execute(
+                """SELECT w.auto_topup_enabled, p.status FROM action_plans p
+                   LEFT JOIN wallets w ON w.customer_id = %s WHERE p.plan_id = %s""",
+                (tenant, plan_id),
+            ).fetchone()
+        assert not enabled, "nothing was applied"
+        assert status == "approved", "the plan is left as it was"
+    finally:
+        with _pool.connection() as conn:
+            conn.execute("DELETE FROM action_plans WHERE tenant_id = %s", (tenant,))
+            conn.commit()

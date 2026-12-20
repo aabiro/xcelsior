@@ -147,6 +147,12 @@ KNOWN_SAFE = {
     #        placeholder in a DEFAULT, and no runtime value reaches the DDL
     "api/migrations/versions/216_a_stopped_instance_keeps_its_rate_for_seven_days.py",
     "api/migrations/versions/217_a_stopped_instances_disk_is_stored_and_billed.py",
+    #   224: table, column, type and constraint names and CHECK bodies from the
+    #        module-level COLUMNS, RECORDS and RECORD_CHECKS dicts, and the DEFAULT
+    #        of each ADD COLUMN, the int() of a seed seed_values() parsed and
+    #        range-checked (Postgres takes no placeholder in a DEFAULT); no
+    #        environment text reaches the DDL
+    "api/migrations/versions/224_every_billing_number_has_one_home_in_the_pricing_config.py",
     # f"SELECT {_ROW_COLUMNS} ..." / {_SETTINGS_COLUMNS} — column lists that are
     # module-level string literals; every value is a %s parameter.
     "billing/price_book.py",

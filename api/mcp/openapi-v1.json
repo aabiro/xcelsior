@@ -3752,8 +3752,8 @@
           "amount_cad": {
             "type": "number",
             "maximum": 10000.0,
-            "minimum": 5.0,
             "title": "Amount Cad",
+            "description": "CAD per automatic top-up: at least the minimum top-up in force, which the server checks.",
             "default": 25.0
           },
           "threshold_cad": {

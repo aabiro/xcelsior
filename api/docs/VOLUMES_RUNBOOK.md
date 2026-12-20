@@ -9,7 +9,7 @@
 1. **API** (`volumes.VolumeEngine`) provisions storage on the **NFS server** via SSH (`XCELSIOR_NFS_SERVER`).
 2. **Metadata** lives in PostgreSQL (`volumes`, `volume_attachments`, `volume_snapshots`).
 3. On **instance start**, the **scheduler** NFS-mounts `{EXPORT_BASE}/{volume_id}` on the GPU host, then bind-mounts into the container.
-4. **Billing** (`billing.py` bg tick) charges `owner_id` wallet per GB-month (`VOLUME_PRICE_PER_GB_MONTH_CAD = 0.03`).
+4. **Billing** (`billing.py` bg tick) charges `owner_id` wallet per GB-month (`pricing_configs.volume_storage_rate_micros`, migration 224; 30000 micros, $0.03, when it was added).
 5. **Encrypted volumes** use LUKS2 loopback images; keys are Fernet-encrypted in DB only — never written to NFS.
 
 ---

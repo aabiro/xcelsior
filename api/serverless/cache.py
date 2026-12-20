@@ -115,14 +115,12 @@ def _cache_regions(primary_region: str) -> list[str]:
 
 def estimate_model_cache_storage(primary_region: str) -> dict[str, int | bool]:
     """Quote the size and recurring storage rate of any new model caches."""
-    from money import cad_to_micros
-    from volumes import VOLUME_PRICE_PER_GB_MONTH_CAD
+    from volumes import storage_rate_micros
 
     return {
         "volume_size_gb": MODEL_CACHE_SIZE_GB,
         "max_new_volumes": len(_cache_regions(primary_region)),
-        "monthly_micros_per_volume": cad_to_micros(VOLUME_PRICE_PER_GB_MONTH_CAD)
-        * MODEL_CACHE_SIZE_GB,
+        "monthly_micros_per_volume": storage_rate_micros() * MODEL_CACHE_SIZE_GB,
         "prorated": True,
         "billed_until_deleted": True,
     }

@@ -34,7 +34,7 @@ What is automatic:
 | Cool-off after a destination is set or changed | `XCELSIOR_WISE_RECIPIENT_COOLOFF_HOURS` | 72 h; production never below 24 h |
 | Cap per payout | `XCELSIOR_WISE_MAX_PAYOUT_CAD` | 2000 |
 | Cap on approvals in 24 h | `XCELSIOR_WISE_DAILY_CAP_CAD` | 5000 |
-| Minimum payout | `XCELSIOR_WISE_MIN_PAYOUT_CAD` | 20 |
+| Minimum payout | `pricing_configs.payout_minimum_micros`, the one minimum every rail uses (migration 224; changed with `POST /api/admin/price-book/configs`) | $20, between $12 and $20 |
 | Who may approve, link, reject or release | a platform admin signed in to the dashboard | API keys, the master token, agent keys and connector tokens are refused |
 | Destination check before every transfer | Wise's recipient is read back and compared with the fingerprint stored at batching | always |
 | Webhook signature | RSA-SHA256 against Wise's published key, pinned in source | always |

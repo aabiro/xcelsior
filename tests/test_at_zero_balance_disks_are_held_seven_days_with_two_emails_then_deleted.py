@@ -208,7 +208,7 @@ def test_the_hold_emails_at_zero_and_on_day_5_then_deletes_every_disk_after_day_
     assert subject == "Your balance is at zero: your disks are kept for 7 days"
     assert "Stopped instance disks" in text and "1 (20.0 GB)" in text
     assert "Volumes" in text and "1 (10 GB)" in text
-    assert hold.human_date(zero + hold.HOLD_S) in text
+    assert hold.human_date(zero + 7 * DAY) in text  # the config's zero_balance_hold_s, as seeded
 
     _sweep(volumes, zero + 4 * DAY - 60, outbox)
     assert len(outbox) == 1, "the second email waits for day 5"
