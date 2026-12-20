@@ -802,7 +802,7 @@ def check_network_quality(report: dict) -> VerificationResult:
     )
 
 
-#: Why a part of the network test got no reading (agent 2.6.5), as the agent
+#: Why a part of the network test got no reading (agent 2.6.6), as the agent
 #: words it. Anything else is dropped: the panel turns these into causes.
 _PING_ERRORS = frozenset({"missing", "timeout", "no_reply", "failed"})
 _DOWNLOAD_ERRORS = frozenset({"rate_limited", "refused", "timeout", "incomplete", "unreachable"})

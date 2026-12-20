@@ -445,7 +445,7 @@ def logged(hosts):
 def test_a_host_that_deferred_its_check_is_left_alone_until_it_speaks_again(
     monkeypatch, logged, asked
 ):
-    """A renting host defers the check and runs it when idle (agent 2.6.5).
+    """A renting host defers the check and runs it when idle (agent 2.6.6).
 
     Asking it every five minutes through a long rental would only fill its
     owner's log with "asked" and "still waiting". A host that has said anything

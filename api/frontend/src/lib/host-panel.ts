@@ -657,7 +657,7 @@ function num(value: unknown): number | null {
 /**
  * The newest check in a machine's log, stage by stage: the GPU under load,
  * the internet test (measured again when it falls short), and the server's
- * result. Read from the lines the worker (2.6.5) and the server write, so the
+ * result. Read from the lines the worker (2.6.6) and the server write, so the
  * stages move the moment those lines arrive. Null before any check started.
  */
 export function checkProgress(events: HostEvent[]): CheckProgress | null {

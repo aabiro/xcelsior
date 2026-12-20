@@ -1,6 +1,6 @@
 """A machine's owner hears at once what it is doing, and why it stopped.
 
-Until agent 2.6.5 and this change, the host panel read itself on timers (the
+Until agent 2.6.6 and this change, the host panel read itself on timers (the
 log every 3 s, the panel every 30 s) and several ways a machine stopped wrote
 nothing at all: a check that waited for a rental, a key the server refused, a
 GPU the worker could not see. Held here:
@@ -63,7 +63,7 @@ def _machine(owner: str, *, online: bool = True) -> str:
             "gpu_model": "RTX 3060",
             "total_vram_gb": 12,
             "num_gpus": 1,
-            "agent_version": "2.6.5",
+            "agent_version": "2.6.6",
         },
         "admission_state": "admitted",
         "admitted_at": db_now(),

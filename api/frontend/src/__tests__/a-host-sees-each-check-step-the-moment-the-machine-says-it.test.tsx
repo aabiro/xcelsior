@@ -4,7 +4,7 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 // The host panel, live (owner, 2026-12-19): the page hears a machine's new log
 // lines the moment they are saved, shows the check stage by stage, celebrates
 // a machine's first time live once, and Xcel's chimes can be turned off.
-// The lines below have the shapes worker 2.6.5 and the server write
+// The lines below have the shapes worker 2.6.6 and the server write
 // (workers/worker_agent.py run_verification_cycle, api/routes/verification.py).
 
 vi.mock("@/lib/locale", () => ({

@@ -296,7 +296,14 @@ PREFER_GVISOR = os.environ.get("XCELSIOR_PREFER_GVISOR", "true").lower() in ("1"
 #: asks for later (reverify scope "network") measures the network alone and
 #: reuses the day's GPU benchmark. After every check the journal says, in
 #: plain words, what failed, what to do, and where the host panel is.
-VERSION = "2.6.5"
+#: 2.6.6: each step of a check sends its line when it happens (2.6.5 sent
+#: some only on the main loop's next pass). A worker that cannot see its GPU
+#: says so (once per half hour, not on every restart), a check deferred for a
+#: rental says it is waiting, and the GPU stage says what it measured. A network reading that is missing says why
+#: (ping_error, throughput_error), and missing ping evidence is reported as
+#: 100% loss, never as a perfect line. A second network measurement waits a
+#: full minute, because the download endpoint refuses a sooner one.
+VERSION = "2.6.6"
 _HOST_SSH_USER_RE = re.compile(r"\A[A-Za-z0-9_.-]{1,64}\Z")
 
 

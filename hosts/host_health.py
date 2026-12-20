@@ -193,7 +193,7 @@ def _network_words(fig: Mapping[str, Any], lang: str) -> tuple[str, str]:
     )
 
 
-#: The worker's reasons a network reading is missing (agent 2.6.5), each to the
+#: The worker's reasons a network reading is missing (agent 2.6.6), each to the
 #: issue that says what to fix. A reason not listed is a connection problem.
 _PING_CAUSES = {"missing": "network_ping_missing", "no_reply": "network_ping_blocked"}
 _DOWNLOAD_REFUSED = ("rate_limited", "refused")
@@ -202,7 +202,7 @@ _DOWNLOAD_REFUSED = ("rate_limited", "refused")
 def network_cause(check: Mapping[str, Any]) -> str | None:
     """The issue for a network test that got no reading for a reason other than the connection.
 
-    ``ping_error`` and ``throughput_error`` come from agent 2.6.5. An older
+    ``ping_error`` and ``throughput_error`` come from agent 2.6.6. An older
     agent reports a ping that got nothing back as 100% loss with no round-trip
     time at all, which no link that also carried the report could produce.
     """

@@ -41,7 +41,7 @@ rewriting for the gate to see it.
 A host that is busy when asked declines (the benchmark would corrupt a paying
 job's timings) and **remembers**: the agent runs the deferred verification the
 moment it is idle, instead of waiting for the next sweep to find it busy again.
-The agent (2.6.5) says so in the host's log (`check.deferred`), and the sweep
+The agent (2.6.6) says so in the host's log (`check.deferred`), and the sweep
 does not ask that host again for `DEFERRED_QUIET_SEC`: asking every five minutes
 through a long rental would fill its owner's log with "asked, still waiting".
 
