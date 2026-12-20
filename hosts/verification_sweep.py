@@ -41,6 +41,9 @@ rewriting for the gate to see it.
 A host that is busy when asked declines (the benchmark would corrupt a paying
 job's timings) and **remembers**: the agent runs the deferred verification the
 moment it is idle, instead of waiting for the next sweep to find it busy again.
+The agent (2.6.5) says so in the host's log (`check.deferred`), and the sweep
+does not ask that host again for `DEFERRED_QUIET_SEC`: asking every five minutes
+through a long rental would fill its owner's log with "asked, still waiting".
 
 ## The sweep cannot fire in the failure it detects
 
@@ -117,6 +120,22 @@ SWEEP_INTERVAL_SEC = int(os.environ.get("XCELSIOR_REVERIFY_SWEEP_INTERVAL_SEC", 
 #: cut are still overdue next hour.
 SWEEP_MAX_HOSTS = int(os.environ.get("XCELSIOR_REVERIFY_SWEEP_MAX_HOSTS", "25"))
 
+#: A host whose last word on a check was "deferred, I will run it when idle" is
+#: left alone this long. It keeps the request in memory, and a restart runs a
+#: check of its own, so asking again sooner says nothing new.
+DEFERRED_QUIET_SEC = 6 * 3600
+
+
+def waiting_to_check(host_id: str, now: float) -> bool:
+    """The host deferred its check and has said nothing about checks since."""
+    import host_events
+    from host_health import CHECK_KINDS
+
+    last = host_events.last_event(host_id, CHECK_KINDS)
+    return bool(
+        last and last["kind"] == "check.deferred" and now - float(last["at"]) < DEFERRED_QUIET_SEC
+    )
+
 
 def sweep_enabled() -> bool:
     return os.environ.get("XCELSIOR_REVERIFY_SWEEP_ENABLED", "true").strip().lower() not in (
@@ -157,6 +176,7 @@ def run_sweep(*, now: float | None = None, limit: int | None = None) -> dict:
         "due": 0,
         "asked": 0,
         "already_pending": 0,
+        "waiting": 0,
         "failed": 0,
         "skipped_over_limit": 0,
     }
@@ -178,6 +198,10 @@ def run_sweep(*, now: float | None = None, limit: int | None = None) -> dict:
 
     candidates = [h for h in due if h not in pending]
     summary["already_pending"] = len(due) - len(candidates)
+    current = now or time.time()
+    waiting = {h for h in candidates if waiting_to_check(h, current)}
+    candidates = [h for h in candidates if h not in waiting]
+    summary["waiting"] = len(waiting)
 
     cap = SWEEP_MAX_HOSTS if limit is None else int(limit)
     if cap >= 0 and len(candidates) > cap:
@@ -229,10 +253,11 @@ def run_sweep(*, now: float | None = None, limit: int | None = None) -> dict:
             log.warning("reverification sweep: could not ask host=%s: %s", host_id, exc)
 
     log.info(
-        "reverification sweep: due=%d asked=%d pending=%d failed=%d skipped=%d",
+        "reverification sweep: due=%d asked=%d pending=%d waiting=%d failed=%d skipped=%d",
         summary["due"],
         summary["asked"],
         summary["already_pending"],
+        summary["waiting"],
         summary["failed"],
         summary["skipped_over_limit"],
     )

@@ -85,7 +85,7 @@
       30
     ],
     "networkRetryAttempts": 3,
-    "networkRetryWaitSec": 45,
+    "networkRetryWaitSec": 60,
     "ownerChecksPerHour": 6
   },
   "hostFailureCredit": {

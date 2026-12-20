@@ -997,9 +997,18 @@ def api_register_host(h: HostIn, request: Request):
     client. New hosts therefore remain pending until a separate authoritative
     worker-verification path admits them.
     """
-    user = _require_auth(request)
-    _require_scope(user, "hosts:write")
-    _require_host_operator(user, h.host_id)
+    try:
+        user = _require_auth(request)
+        _require_scope(user, "hosts:write")
+        _require_host_operator(user, h.host_id)
+    except HTTPException as exc:
+        # A worker whose key stopped working keeps beating and keeps being
+        # refused; its owner's panel says why the machine went quiet.
+        if exc.status_code in (401, 403) and request.headers.get("authorization"):
+            from host_health import note_refused_key
+
+            note_refused_key(h.host_id, exc.status_code)
+        raise
     gpu_model = normalize_gpu_model(h.gpu_model)
     total_vram = float(h.total_vram_gb or 0)
     if total_vram <= 0 and gpu_model:

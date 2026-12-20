@@ -12,6 +12,16 @@ Writers never fail the thing they describe: :func:`record` logs and returns
 None on any error. Text from a machine is untrusted and may carry a secret a
 command printed, so it is cleaned (:func:`clean_text`) before it is stored.
 
+**The push.** A page that polled for new lines learnt of a failed check up to
+a poll late, and the dashboard's counts and Xcel AI's alert a minute late.
+Every insert now also sends :data:`STREAM_EVENT` on the dashboard's live
+stream (``GET /api/stream``), in the same transaction, so it goes out when the
+lines commit and never for lines rolled back. It names the machine (or the
+install session), the newest line's id and the kinds written, never a line's
+text: the owner's open pages read the lines through their own authorised
+routes, in their own language. Only the owner's dashboards receive it
+(:func:`owned_by`, ``routes.health._dashboard_event_visible``).
+
 **Install sessions.** An install the owner starts from the panel gets a
 session and a token. The copied command carries the token; the installer
 posts its steps with it, and the panel follows the session's events. Only the
@@ -26,6 +36,7 @@ import json
 import logging
 import re
 import secrets
+import time
 from datetime import datetime, timedelta, timezone
 from typing import Any, Iterable, Mapping
 
@@ -44,6 +55,14 @@ RETENTION_DAYS = 30
 #: An install session's token works this long after the owner copies it.
 SESSION_TTL = timedelta(hours=24)
 SESSION_PREFIX = "xcs_"
+#: The name new lines are announced under on ``GET /api/stream``.
+STREAM_EVENT = "host_event"
+#: The Postgres channel every API worker relays into its stream
+#: (``db.start_pg_listen``; the default of ``db.PgEventBus``).
+STREAM_CHANNEL = "xcelsior_events"
+#: A push names at most this many kinds (a full batch is fifty lines).
+STREAM_KINDS = 12
+_LEVEL_RANK = {level: n for n, level in enumerate(LEVELS)}
 
 # Terminal escape sequences first, so an ESC is not stripped alone and its
 # "[31m" left behind; then the other control characters.
@@ -242,6 +261,10 @@ def _insert(conn: Any, events: list[Mapping[str, Any]]) -> list[int]:
                 values,
             ).fetchone()
             ids.append(int(got[0] if not isinstance(got, Mapping) else got["event_id"]))
+        for payload in _pushes(rows, ids):
+            # NOTIFY inside the writer's transaction: Postgres delivers it on
+            # commit and drops it on rollback.
+            c.execute("SELECT pg_notify(%s, %s)", (STREAM_CHANNEL, payload))
         return ids
 
     if conn is not None:
@@ -250,6 +273,83 @@ def _insert(conn: Any, events: list[Mapping[str, Any]]) -> list[int]:
 
     with control_plane_transaction() as c:
         return run(c)
+
+
+def _pushes(rows: list[tuple], ids: list[int]) -> list[str]:
+    """One stream payload per machine (or install session) the new lines belong to."""
+    groups: dict[tuple[str | None, str | None], dict[str, Any]] = {}
+    for values, event_id in zip(rows, ids):
+        host_id, session_id, _at, _source, kind, level = values[:6]
+        code = values[7]
+        group = groups.setdefault(
+            (host_id, session_id),
+            {
+                "host_id": host_id,
+                "session_id": session_id,
+                "event_id": event_id,
+                "kinds": [],
+                "level": "info",
+                "issue_code": None,
+            },
+        )
+        group["event_id"] = max(group["event_id"], event_id)
+        if kind not in group["kinds"] and len(group["kinds"]) < STREAM_KINDS:
+            group["kinds"].append(kind)
+        if _LEVEL_RANK.get(level, 0) > _LEVEL_RANK[group["level"]]:
+            group["level"] = level
+        group["issue_code"] = code or group["issue_code"]
+    return [
+        json.dumps({"type": STREAM_EVENT, "data": data, "ts": time.time()})
+        for data in groups.values()
+    ]
+
+
+#: (account, host, session) -> (owned, until): the stream asks once per push
+#: per open dashboard, and a machine's owner does not change minute to minute.
+#: A "no" is kept for less time, in case it was asked a moment before the
+#: machine was registered to the account.
+_OWNED: dict[tuple[str, str, str], tuple[bool, float]] = {}
+_OWNED_TTL_SEC = 60.0
+_NOT_OWNED_TTL_SEC = 15.0
+_OWNED_MAX = 4096
+
+
+def owned_by(user_id: str | None, *, host_id: Any = None, session_id: Any = None) -> bool:
+    """Whether a pushed line's machine, or its install session, is ``user_id``'s."""
+    account = str(user_id or "").strip()
+    host = str(host_id or "").strip()
+    session = str(session_id or "").strip()
+    if not account or not (host or session):
+        return False
+    key = (account, host, session)
+    now = time.monotonic()
+    cached = _OWNED.get(key)
+    if cached and cached[1] > now:
+        return cached[0]
+    from control_plane.db import control_plane_transaction
+
+    owned = False
+    with control_plane_transaction() as conn:
+        if host:
+            owned = (
+                conn.execute(
+                    "SELECT 1 FROM hosts WHERE host_id = %s AND owner_user_id = %s",
+                    (host, account),
+                ).fetchone()
+                is not None
+            )
+        if not owned and session:
+            owned = (
+                conn.execute(
+                    "SELECT 1 FROM host_setup_sessions WHERE session_id = %s AND user_id = %s",
+                    (session, account),
+                ).fetchone()
+                is not None
+            )
+    if len(_OWNED) >= _OWNED_MAX:
+        _OWNED.clear()
+    _OWNED[key] = (owned, now + (_OWNED_TTL_SEC if owned else _NOT_OWNED_TTL_SEC))
+    return owned
 
 
 def list_events(

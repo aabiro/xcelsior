@@ -54,6 +54,7 @@
 import hashlib
 import json
 import logging
+import re
 import time
 import uuid
 from contextlib import contextmanager
@@ -143,7 +144,9 @@ VERIFICATION_THRESHOLDS = {
     # Within one check, a failing network test is measured this many times in
     # all, this far apart, before the server decides (agent 2.6.5 and later).
     "network_retry_attempts": 3,
-    "network_retry_wait_sec": 45,
+    # The download test may run four times a minute per host (agent.py), so a
+    # second measurement sooner than a minute after the first would be refused.
+    "network_retry_wait_sec": 60,
     # How often an owner may ask for a check from the host panel.
     "owner_checks_per_hour": 6,
 }
@@ -794,8 +797,28 @@ def check_network_quality(report: dict) -> VerificationResult:
             "max_jitter_ms": VERIFICATION_THRESHOLDS["max_network_jitter_ms"],
             "min_throughput_mbps": VERIFICATION_THRESHOLDS["min_network_throughput_mbps"],
             "attempt": attempt,
+            **_network_reading_errors(report),
         },
     )
+
+
+#: Why a part of the network test got no reading (agent 2.6.5), as the agent
+#: words it. Anything else is dropped: the panel turns these into causes.
+_PING_ERRORS = frozenset({"missing", "timeout", "no_reply", "failed"})
+_DOWNLOAD_ERRORS = frozenset({"rate_limited", "refused", "timeout", "incomplete", "unreachable"})
+
+
+def _network_reading_errors(report: dict) -> dict[str, str]:
+    out: dict[str, str] = {}
+    ping = report.get("ping_error")
+    if isinstance(ping, str) and ping in _PING_ERRORS:
+        out["ping_error"] = ping
+    download = report.get("throughput_error")
+    if isinstance(download, str) and (
+        download in _DOWNLOAD_ERRORS or re.fullmatch(r"http_[1-5]\d\d", download)
+    ):
+        out["throughput_error"] = download
+    return out
 
 
 def _network_attempt(report: dict) -> int:

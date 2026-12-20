@@ -252,6 +252,7 @@ def test_nothing_due_asks_nobody(monkeypatch, asked):
         "due": 0,
         "asked": 0,
         "already_pending": 0,
+        "waiting": 0,
         "failed": 0,
         "skipped_over_limit": 0,
     }
@@ -429,3 +430,47 @@ def test_the_sweep_is_registered_with_the_background_worker():
     source = inspect.getsource(bg_worker.main)
     assert '"expired_agent_command_sweep"' in source
     assert "prune_expired_agent_commands" in source
+
+
+# ── A host that is waiting to check is not asked again ─────────────────
+
+
+@pytest.fixture
+def logged(hosts):
+    yield hosts
+    with pg_transaction() as conn:
+        conn.execute("DELETE FROM host_events WHERE host_id = ANY(%s)", (hosts,))
+
+
+def test_a_host_that_deferred_its_check_is_left_alone_until_it_speaks_again(
+    monkeypatch, logged, asked
+):
+    """A renting host defers the check and runs it when idle (agent 2.6.5).
+
+    Asking it every five minutes through a long rental would only fill its
+    owner's log with "asked" and "still waiting". A host that has said anything
+    about checks since, or deferred long ago, is asked as before.
+    """
+    import host_events
+
+    now = time.time()
+    waiting, later, long_ago, never = logged[:4]
+    host_events.record(waiting, "check.requested", "Asked.", data={"by": "schedule"})
+    host_events.record(
+        waiting, "check.deferred", "Waits for the rental.", source="agent", at=now - 60
+    )
+    host_events.record(later, "check.deferred", "Waits.", source="agent", at=now - 600)
+    host_events.record(later, "check.started", "Started.", source="agent", at=now - 300)
+    host_events.record(
+        long_ago,
+        "check.deferred",
+        "Waits.",
+        source="agent",
+        at=now - sweep.DEFERRED_QUIET_SEC - 60,
+    )
+    _with_due(monkeypatch, [waiting, later, long_ago, never])
+
+    summary = sweep.run_sweep(now=now)
+
+    assert summary["waiting"] == 1
+    assert sorted(c["host_id"] for c in asked) == sorted([later, long_ago, never])

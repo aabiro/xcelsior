@@ -1217,11 +1217,17 @@ def run_compute_benchmark(gpu_uuid: str | None = None):
     `run_verification_cycle`. Returns None when it could not run. See
     :func:`_bench_card` for ``gpu_uuid``.
     """
+    global _last_bench_skip
     data, why = _bench_card(gpu_uuid)
     if data is None:
         log.warning("Benchmark skipped: %s", why)
+        _last_bench_skip = why or "the benchmark could not run"
         return None
     return _verification_fields(data)
+
+
+#: Why the last benchmark did not run, for the host panel's line about it.
+_last_bench_skip = ""
 
 
 def bench_each_gpu(
@@ -1249,6 +1255,7 @@ def bench_each_gpu(
     GPUs (XCELSIOR_GPU_UUIDS): then nothing runs, because that device may be
     one the host kept.
     """
+    global _last_bench_skip
     # A benchmark an earlier agent run left would load a card while this one
     # measures it.
     remove_orphaned_benchmarks()
@@ -1262,6 +1269,7 @@ def bench_each_gpu(
         if offered_gpu_uuids() is not None:
             # CUDA's first device may be a GPU the host kept for itself.
             log.warning("Benchmark skipped: the GPUs in XCELSIOR_GPU_UUIDS could not be read")
+            _last_bench_skip = "the GPUs this machine offers (XCELSIOR_GPU_UUIDS) could not be read from the driver"
             return [], [], []
         bench = run_compute_benchmark()
         return ([bench] if bench else []), [], []
@@ -1385,11 +1393,41 @@ def collect_system_specs() -> dict:
     }
 
 
+#: The download test's endpoint gives each host four pulls a minute, and one
+#: measurement takes all four. A second measurement sooner than this after the
+#: first (the network re-test, an owner's "test again") was refused, read
+#: 0 Mbps, and failed a machine whose connection was fine.
+_NETWORK_PULL_SPACING_SEC = 62.0
+_last_network_pull_at = 0.0
+
+
+def _network_error_word(exc: BaseException) -> str:
+    """Why the download test got no reading, in one word the server and the panel know."""
+    status = getattr(getattr(exc, "response", None), "status_code", None)
+    if status == 429:
+        return "rate_limited"
+    if status in (401, 403):
+        return "refused"
+    if isinstance(status, int):
+        return f"http_{status}"
+    if "timeout" in type(exc).__name__.lower():
+        return "timeout"
+    if isinstance(exc, ValueError):
+        return "incomplete"
+    return "unreachable"
+
+
 def run_network_benchmark(scheduler_url: str | None = None):
     """Benchmark network quality to the scheduler (throughput, jitter, loss).
 
-    Returns dict with throughput_mbps, jitter_ms, packet_loss_pct.
+    Returns dict with throughput_mbps, jitter_ms, packet_loss_pct, and, when a
+    part got no reading, why: ``ping_error`` (``missing``: no ping command;
+    ``timeout``; ``no_reply``: nothing came back; ``failed``) and
+    ``throughput_error`` (:func:`_network_error_word`). A missing reading still
+    reads as a failed one (100% loss, 0 Mbps); the reason lets the panel say
+    what to fix instead of blaming the connection.
     """
+    global _last_network_pull_at
     target = scheduler_url or SCHEDULER_URL
     if not target:
         return {}
@@ -1399,8 +1437,13 @@ def run_network_benchmark(scheduler_url: str | None = None):
     parsed = urlparse(target)
     host = parsed.hostname or "127.0.0.1"
 
-    # Missing ICMP evidence must not report a perfect connection.
-    report = {"packet_loss_pct": 100.0, "jitter_ms": 0.0, "throughput_mbps": 0.0}
+    # Missing ICMP evidence must not report a perfect connection. Figures are
+    # numbers; ``ping_error`` / ``throughput_error`` are words.
+    report: dict[str, float | str] = {
+        "packet_loss_pct": 100.0,
+        "jitter_ms": 0.0,
+        "throughput_mbps": 0.0,
+    }
 
     # ── Latency + Jitter + Loss via ping ──
     try:
@@ -1410,6 +1453,10 @@ def run_network_benchmark(scheduler_url: str | None = None):
             text=True,
             timeout=30,
         )
+        if r.returncode != 0:
+            # 1: no reply at all; 2 and above: ping itself failed (a name
+            # that does not resolve, no permission to send ICMP).
+            report["ping_error"] = "no_reply" if r.returncode == 1 else "failed"
         if r.returncode == 0:
             # Parse packet loss
             loss_match = re.search(r"(\d+(?:\.\d+)?)% packet loss", r.stdout)
@@ -1426,8 +1473,10 @@ def run_network_benchmark(scheduler_url: str | None = None):
                 report["latency_avg_ms"] = float(rtt_match.group(2))
                 report["latency_max_ms"] = float(rtt_match.group(3))
                 report["jitter_ms"] = float(rtt_match.group(4))  # mdev ≈ jitter
-    except (subprocess.TimeoutExpired, FileNotFoundError):
-        pass
+    except FileNotFoundError:
+        report["ping_error"] = "missing"
+    except subprocess.TimeoutExpired:
+        report["ping_error"] = "timeout"
 
     # Use the same fixed, incompressible payload as provider onboarding.
     # /metrics is too small to measure throughput, and an HTTP error page
@@ -1459,6 +1508,12 @@ def run_network_benchmark(scheduler_url: str | None = None):
                 raise ValueError("Incomplete network diagnostic payload")
             return first_byte, finished, size
 
+        wait = _NETWORK_PULL_SPACING_SEC - (time.monotonic() - _last_network_pull_at)
+        if _last_network_pull_at and wait > 0:
+            log.info("Waiting %.0f s so the download test is not refused (four a minute)", wait)
+            if _shutdown.wait(wait):
+                return report
+        _last_network_pull_at = time.monotonic()
         with ThreadPoolExecutor(max_workers=4) as pool:
             pulls = list(pool.map(lambda _: _pull(), range(4)))
         total_time = max(p[1] for p in pulls) - min(p[0] for p in pulls)
@@ -1466,7 +1521,8 @@ def run_network_benchmark(scheduler_url: str | None = None):
             total_bytes = sum(p[2] for p in pulls)
             report["throughput_mbps"] = round(total_bytes * 8 / total_time / 1_000_000, 2)
     except Exception as e:
-        log.debug("HTTP throughput test failed: %s", e)
+        report["throughput_error"] = _network_error_word(e)
+        log.warning("Download test got no reading (%s): %s", report["throughput_error"], e)
 
     return report
 
@@ -3092,7 +3148,7 @@ def _dispatch_agent_commands(commands: list) -> int:
                 # the control plane redeliver it four times and dead-letter
                 # it, which read as a broken host while it was doing exactly
                 # what it should (not benchmarking under a paying job).
-                _start_reverification(scope)
+                _start_reverification(scope, asked=True)
                 dispatched += 1
             elif name == "fingerprint_environment":
                 sweep_id = str(args.get("sweep_id") or "")
@@ -6687,6 +6743,40 @@ def _load_host_events() -> int:
     return len(lines)
 
 
+#: systemd starts a worker that exits again within seconds; the panel hears
+#: "the GPU is gone" once per this long, not on every restart.
+_GPU_LOST_SAY_EVERY_SEC = 1800
+_GPU_LOST_MARK = ".gpu-lost-said"
+
+
+def _gpu_lost_mark_path() -> Path:
+    """Beside the agent, with the lines it keeps for its next run."""
+    return Path(__file__).resolve().parent / _GPU_LOST_MARK
+
+
+def _say_gpu_lost(error: str) -> None:
+    """Tell the panel the worker is stopping because the GPU did not answer."""
+    mark = _gpu_lost_mark_path()
+    try:
+        if time.time() - mark.stat().st_mtime < _GPU_LOST_SAY_EVERY_SEC:
+            return
+    except OSError:
+        pass
+    host_event(
+        "agent.gpu_lost",
+        f"The worker could not read the GPU and stopped: {error}. It starts again in a few "
+        "seconds; the machine shows offline until the GPU answers.",
+        level="error",
+        issue_code="gpu_lost",
+        data={"error": error[:300], "version": VERSION},
+    )
+    _send_host_events_before_exit()
+    try:
+        mark.touch()
+    except OSError:
+        pass
+
+
 def _send_host_events_before_exit() -> None:
     """The last chance before os._exit: try to send, and keep what did not go."""
     try:
@@ -6706,6 +6796,9 @@ _NETWORK_REPORT_FIELDS = (
     "latency_min_ms",
     "latency_avg_ms",
     "latency_max_ms",
+    # Why a part got no reading; a new measurement that read it clears it.
+    "ping_error",
+    "throughput_error",
 )
 #: However often the server asks, the network is measured at most this many
 #: times in one check, and a wait between two is at most this long.
@@ -6770,11 +6863,17 @@ def _apply_network_bench(report: dict, net_bench: dict | None) -> None:
 def _network_words(net_bench: dict | None) -> str:
     if not net_bench:
         return "no reading"
-    return "%.1f Mbps, %.1f%% packet loss, %.1f ms jitter" % (
+    words = "%.1f Mbps, %.1f%% packet loss, %.1f ms jitter" % (
         net_bench.get("throughput_mbps", 0) or 0,
         net_bench.get("packet_loss_pct", 0) or 0,
         net_bench.get("jitter_ms", 0) or 0,
     )
+    missing = [
+        f"{part}: {net_bench[key]}"
+        for part, key in (("ping", "ping_error"), ("download", "throughput_error"))
+        if net_bench.get(key)
+    ]
+    return words + (f" (no reading from {', '.join(missing)})" if missing else "")
 
 
 def submit_verification(full_report: dict) -> dict | None:
@@ -6848,6 +6947,13 @@ def _after_verification(result) -> None:
     panel_url = str(result.get("panel_url") or "")
     if panel_url and not verified:
         log.log(level, "  Details and fixes: %s", panel_url)
+    # The server's issue for each failed layer: it may name a cause more exact
+    # than the layer (a missing ping command, not a slow connection).
+    layer_codes = {
+        str(i["layer"]): str(i["code"])
+        for i in (issues if isinstance(issues, list) else ())
+        if isinstance(i, dict) and i.get("layer") and i.get("code")
+    }
     checks = result.get("checks")
     for check in checks if isinstance(checks, list) else ():
         if not isinstance(check, dict) or not check.get("check_name"):
@@ -6867,7 +6973,7 @@ def _after_verification(result) -> None:
             "check.step",
             message,
             level="info" if status == "pass" else "warn",
-            issue_code=name if status == "fail" else None,
+            issue_code=layer_codes.get(name, name) if status == "fail" else None,
             data={"layer": name, "status": status, "measured": measured[:300]},
         )
     host_event(
@@ -7058,8 +7164,9 @@ def _network_only_cycle(record: dict, versions: dict):
         "check.started",
         "Testing the internet connection again. The GPU results are from this machine's "
         f"full check {_age_words(age)} ago.",
-        data={"scope": "network"},
+        data={"scope": "network", "stage": "network"},
     )
+    flush_host_events_soon()
     report = json.loads(json.dumps(record["report"], default=str))
     report["versions"] = versions
     report["reused_full_check_at"] = record["at"]
@@ -7103,9 +7210,22 @@ def run_verification_cycle(gpu_info: dict, versions: dict, scope: str = "full"):
         "check.started",
         f"Checking this machine: every GPU under full load for {BENCH_SUSTAINED_SEC} seconds, "
         "then the internet connection.",
-        data={"scope": "full"},
+        data={"scope": "full", "stage": "gpu", "seconds": BENCH_SUSTAINED_SEC},
     )
+    flush_host_events_soon()
     identities = collect_gpu_identities_for_verification()
+    if not identities:
+        host_event(
+            "check.stage",
+            "The driver did not give this machine's GPU serial numbers (neither NVML nor "
+            "nvidia-smi answered), so Xcelsior cannot confirm which GPU it is.",
+            level="warn",
+            issue_code="gpu_identity",
+            data={"stage": "identity"},
+        )
+        flush_host_events_soon()
+    global _last_bench_skip
+    _last_bench_skip = ""
     benches, waiting, failed = bench_each_gpu(identities)
     if _shutdown.is_set():
         # Exiting stops this run's benchmarks (stop_own_benchmarks), and a run
@@ -7115,8 +7235,25 @@ def run_verification_cycle(gpu_info: dict, versions: dict, scope: str = "full"):
     if not benches and not failed:
         if waiting:
             log.info("Benchmark skipped: every GPU is in use outside Xcelsior")
+            host_event(
+                "check.finished",
+                "The check did not run: every GPU is in use by a program outside Xcelsior. "
+                "It runs once a GPU is free, or press Check again after closing the program.",
+                level="warn",
+                issue_code="gpus_busy",
+                data={"state": "waiting", "waiting": waiting[:16]},
+            )
         else:
-            log.info("Benchmark skipped (PyTorch/CUDA not available)")
+            why = _last_bench_skip or "PyTorch/CUDA is not available to the worker"
+            log.info("Benchmark skipped (%s)", why)
+            host_event(
+                "check.finished",
+                f"The check could not run the GPU test: {why}.",
+                level="error",
+                issue_code="bench_not_run",
+                data={"state": "not_run", "reason": why[:300]},
+            )
+        flush_host_events_soon()
         return None
     # Every card failed under load: still reported, so the verification fails
     # with the reason instead of the host waiting on a report that never comes.
@@ -7139,6 +7276,19 @@ def run_verification_cycle(gpu_info: dict, versions: dict, scope: str = "full"):
             bench.get("gpu_temp_celsius", "?"),
         )
         report_benchmark(bench, gpu_info["gpu_model"])
+    host_event(
+        "check.stage",
+        _gpu_stage_words(benches, failed, waiting)
+        + " Testing the internet connection next (under a minute).",
+        level="warn" if failed else "info",
+        data={
+            "stage": "network",
+            "gpus_tested": len(benches),
+            "gpus_failed": len(failed),
+            "gpus_waiting": len(waiting),
+        },
+    )
+    flush_host_events_soon()
 
     # Network benchmark (ping + throughput to scheduler)
     log.info("Running network quality benchmark...")
@@ -7190,6 +7340,35 @@ def run_verification_cycle(gpu_info: dict, versions: dict, scope: str = "full"):
         _remember_full_report(full_report)
     submit_verification(full_report)
     return compute_score
+
+
+def _gpu_stage_words(benches: list[dict], failed: list[dict], waiting: list[str]) -> str:
+    """The GPU half of a check, in one sentence for the host panel."""
+    parts = []
+    if benches:
+        first = benches[0]
+        figures = [
+            f"{float(first['tflops']):.1f} TFLOPS" if first.get("tflops") else "",
+            f"peak {first['gpu_temp_celsius']} °C" if first.get("gpu_temp_celsius") else "",
+            (
+                f"PCIe {float(first['pcie_bandwidth_gbps']):.1f} GB/s"
+                if first.get("pcie_bandwidth_gbps")
+                else ""
+            ),
+        ]
+        shown = ", ".join(f for f in figures if f)
+        count = "GPU" if len(benches) == 1 else f"{len(benches)} GPUs"
+        parts.append(f"{count} tested under load" + (f" ({shown})." if shown else "."))
+    if failed:
+        parts.append(
+            f"{len(failed)} GPU{'s' if len(failed) != 1 else ''} stopped under load: "
+            f"{failed[0].get('reason') or 'no reason given'}."
+        )
+    if waiting:
+        parts.append(
+            f"{len(waiting)} GPU{'s' if len(waiting) != 1 else ''} skipped: in use outside Xcelsior."
+        )
+    return " ".join(parts) or "GPU test done."
 
 
 def collect_gpu_identities_for_verification() -> list[dict] | None:
@@ -7283,13 +7462,14 @@ def _reverification_worker(scope: str = "full"):
             level="warn",
             data={"state": "error", "error": type(exc).__name__},
         )
+        flush_host_events_soon()
     finally:
         if broker is not None:
             broker.release_job("bench")
         _reverify_running.clear()
 
 
-def _start_reverification(scope: str = "full") -> bool:
+def _start_reverification(scope: str = "full", *, asked: bool = False) -> bool:
     """Begin a scheduled reverification, or decline and say why.
 
     ``scope="network"`` (2.6.5) re-tests the network alone when a full check
@@ -7338,6 +7518,16 @@ def _start_reverification(scope: str = "full") -> bool:
                 len(busy),
                 ", ".join(sorted(busy)[:5]),
             )
+        if asked:
+            host_event(
+                "check.deferred",
+                "The check waits until the rental on this machine ends: it loads every GPU at "
+                "full power, which would slow the renter's work. It starts by itself once the "
+                "machine is idle.",
+                issue_code="check_deferred",
+                data={"reason": "renting", "workloads": len(busy), "scope": scope},
+            )
+            flush_host_events_soon()
         _set_reverify_pending(scope)
         return False
 
@@ -7365,6 +7555,16 @@ def _start_reverification(scope: str = "full") -> bool:
                 "process's load measures that process, not the hardware.",
                 describe_outside_use(outside),
             )
+        if asked:
+            host_event(
+                "check.deferred",
+                f"The check waits until the GPU is free: {describe_outside_use(outside)}. It "
+                "starts by itself once the GPU is free.",
+                level="warn",
+                issue_code="gpus_busy",
+                data={"reason": "outside_use", "scope": scope},
+            )
+            flush_host_events_soon()
         _set_reverify_pending(scope)
         return False
 
@@ -12301,6 +12501,7 @@ def main():
     except RuntimeError as e:
         log.error("GPU detection failed: %s", e)
         log.error("Make sure nvidia-smi is installed and NVIDIA drivers are loaded.")
+        _say_gpu_lost(str(e))
         nvml_shutdown()
         sys.exit(1)
 

@@ -53,7 +53,13 @@ UPDATE_COMMAND = "curl -fsSL https://xcelsior.ca/install.sh | bash -s -- --updat
 INSTALL_COMMAND = "curl -fsSL https://xcelsior.ca/install.sh | bash"
 RESTART_COMMAND = "sudo systemctl restart xcelsior-worker"
 STATUS_COMMAND = "systemctl status xcelsior-worker --no-pager"
-JOURNAL_COMMAND = "journalctl -u xcelsior-worker -n 100 --no-pager"
+#: The worker runs as its own system user; reading its journal needs sudo on
+#: a machine where the host is not in the adm or systemd-journal group.
+JOURNAL_COMMAND = "sudo journalctl -u xcelsior-worker -n 100 --no-pager"
+#: What is using each GPU (compute programs; plain nvidia-smi also lists the desktop).
+GPU_PROCESSES_COMMAND = (
+    "nvidia-smi --query-compute-apps=gpu_uuid,pid,process_name,used_memory --format=csv"
+)
 
 
 @dataclass(frozen=True)
@@ -98,7 +104,7 @@ KINDS: dict[str, IssueKind] = {
             "check_again",
             "blocking",
             layer="cuda_readiness",
-            commands=("nvidia-smi",),
+            commands=("nvidia-smi --query-gpu=name,compute_cap --format=csv",),
         ),
         _kind(
             "pcie_bandwidth",
@@ -107,7 +113,10 @@ KINDS: dict[str, IssueKind] = {
             "check_again",
             "blocking",
             layer="pcie_bandwidth",
-            commands=("nvidia-smi -q -d PCIE",),
+            commands=(
+                "nvidia-smi --query-gpu=index,name,pcie.link.gen.current,pcie.link.gen.max,"
+                "pcie.link.width.current,pcie.link.width.max --format=csv",
+            ),
         ),
         _kind(
             "thermal_stability",
@@ -126,6 +135,33 @@ KINDS: dict[str, IssueKind] = {
             "blocking",
             layer="network_quality",
         ),
+        # The network test got no reading, and the reason is not the connection.
+        _kind(
+            "network_ping_missing",
+            "you",
+            "machine",
+            "check_again",
+            "blocking",
+            layer="network_quality",
+            commands=("sudo apt-get install -y iputils-ping",),
+        ),
+        _kind(
+            "network_ping_blocked",
+            "you",
+            "machine",
+            "check_again",
+            "blocking",
+            layer="network_quality",
+            commands=("ping -c 5 xcelsior.ca",),
+        ),
+        _kind(
+            "network_download_refused",
+            "wait",
+            "site",
+            "check_again",
+            "blocking",
+            layer="network_quality",
+        ),
         _kind(
             "allocatable_vram",
             "you",
@@ -133,7 +169,7 @@ KINDS: dict[str, IssueKind] = {
             "check_again",
             "blocking",
             layer="allocatable_vram",
-            commands=("nvidia-smi --query-compute-apps=pid,process_name,used_memory --format=csv",),
+            commands=("nvidia-smi", GPU_PROCESSES_COMMAND),
         ),
         _kind(
             "security_posture",
@@ -142,9 +178,22 @@ KINDS: dict[str, IssueKind] = {
             "check_again",
             "blocking",
             layer="security_posture",
-            commands=("nvidia-smi", "docker version", "runc --version"),
+            commands=(
+                "nvidia-smi",
+                "docker version",
+                "runc --version",
+                "nvidia-container-toolkit --version",
+            ),
         ),
         _kind("not_measured", "you", "site", "check_again", "blocking"),
+        _kind(
+            "bench_not_run",
+            "you",
+            "machine",
+            "check_again",
+            "blocking",
+            commands=("nvidia-smi", "docker info", "df -h /var/lib/docker", JOURNAL_COMMAND),
+        ),
         # ── The host is held ──
         _kind("job_failure_hold", "you", "machine", "confirm_fixed", "blocking"),
         _kind("identity_hold", "us", "nowhere", "contact_support", "blocking"),
@@ -159,6 +208,27 @@ KINDS: dict[str, IssueKind] = {
             "blocking",
             commands=(STATUS_COMMAND, RESTART_COMMAND, JOURNAL_COMMAND),
         ),
+        # Why a machine is offline, when the server or the worker knows.
+        _kind(
+            "credentials_refused",
+            "you",
+            "machine",
+            "rerun_install",
+            "blocking",
+            commands=(UPDATE_COMMAND,),
+        ),
+        _kind(
+            "gpu_lost",
+            "you",
+            "machine",
+            "restart_agent",
+            "blocking",
+            commands=(
+                "nvidia-smi",
+                "sudo dmesg | grep -iE 'NVRM|Xid' | tail -n 20",
+                RESTART_COMMAND,
+            ),
+        ),
         _kind("paused", "you", "site", "resume", "warning"),
         _kind(
             "not_admitted",
@@ -170,13 +240,14 @@ KINDS: dict[str, IssueKind] = {
         ),
         _kind("never_verified", "wait", "nowhere", "check_again", "info"),
         _kind("checking", "wait", "nowhere", "none", "info"),
+        _kind("check_deferred", "wait", "nowhere", "none", "info"),
         _kind(
             "gpus_busy",
             "you",
             "machine",
             "check_again",
             "warning",
-            commands=("nvidia-smi --query-compute-apps=pid,process_name,used_memory --format=csv",),
+            commands=(GPU_PROCESSES_COMMAND,),
         ),
         _kind(
             "agent_update_available",
@@ -188,7 +259,7 @@ KINDS: dict[str, IssueKind] = {
         ),
         _kind(
             "upgrade_failed",
-            "wait",
+            "you",
             "site",
             "update_agent",
             "warning",
@@ -203,7 +274,10 @@ KINDS: dict[str, IssueKind] = {
             "machine",
             "rerun_install",
             "blocking",
-            commands=("sudo apt-get install -y python3 python3-venv curl openssl",),
+            commands=(
+                "sudo apt-get update",
+                "sudo apt-get install -y python3 python3-venv curl openssl squid",
+            ),
         ),
         _kind(
             "install_nvidia_driver",
@@ -238,7 +312,7 @@ KINDS: dict[str, IssueKind] = {
             "machine",
             "rerun_install",
             "blocking",
-            commands=("curl -fsS https://xcelsior.ca/healthz",),
+            commands=("curl -fsS https://xcelsior.ca/healthz", "curl -fsS https://api.ipify.org"),
         ),
         _kind("install_signature", "us", "nowhere", "contact_support", "blocking"),
         _kind("install_credentials", "you", "site", "rerun_install", "blocking"),
@@ -367,13 +441,13 @@ COPY: dict[str, dict[str, dict[str, Any]]] = {
             ),
         },
         "cuda_readiness": {
-            "title": "The NVIDIA driver or CUDA is too old",
-            "plain": "The NVIDIA driver or CUDA on this machine is older than renters' containers "
-            "need, so they cannot use the GPU.",
+            "title": "This GPU is too old for renters' work",
+            "plain": "The card's CUDA compute capability is below the minimum renters' containers "
+            "need. GTX 10-series and older cards are below it. A driver update does not "
+            "change a card's compute capability.",
             "steps": (
-                "Install NVIDIA driver 550 or newer from your distribution or nvidia.com.",
-                "Reboot, then run nvidia-smi and confirm it lists your GPU and a CUDA version.",
-                "Check again.",
+                "Run the command below: it shows each card's compute capability.",
+                "Host a newer card (GTX 16-series, RTX 20-series or newer), then check again.",
             ),
         },
         "pcie_bandwidth": {
@@ -385,6 +459,8 @@ COPY: dict[str, dict[str, dict[str, Any]]] = {
                 "Move the card to a full-length x16 slot, directly on the motherboard.",
                 "If it is on a riser or an external dock, connect it directly.",
                 "In the BIOS, set the slot to its fastest PCIe generation (Auto or Gen 3/4).",
+                "The command below shows the link's generation and width. Read it while the GPU "
+                "is busy: an idle card slows its link to save power.",
                 "Check again.",
             ),
         },
@@ -407,7 +483,38 @@ COPY: dict[str, dict[str, dict[str, Any]]] = {
                 "Pause big downloads, uploads, backups and streams on the same connection.",
                 "Use a wired Ethernet connection rather than Wi-Fi if you can.",
                 "If it stays slow, restart your router or ask your internet provider.",
-                "Check again: the test takes about a minute.",
+                "Check again. When only this test failed, the re-test measures the connection "
+                "alone and takes a few minutes.",
+            ),
+        },
+        "network_ping_missing": {
+            "title": "The connection test needs ping",
+            "plain": "The worker measures packet loss and jitter with the ping command, and this "
+            "machine does not have it. The test could not measure, so it cannot pass.",
+            "steps": (
+                "Install ping (the command below covers Debian and Ubuntu).",
+                "Check again.",
+            ),
+        },
+        "network_ping_blocked": {
+            "title": "Ping got no reply",
+            "plain": "The worker's ping to Xcelsior got no reply while the rest of the connection "
+            "worked, so the loss test could not measure. A firewall or router that drops "
+            "ping (ICMP echo) usually causes this.",
+            "steps": (
+                "Allow outgoing ping (ICMP echo) to xcelsior.ca in the machine's firewall and on "
+                "your router.",
+                "Run the command below on the machine: replies must come back.",
+                "Check again.",
+            ),
+        },
+        "network_download_refused": {
+            "title": "The speed test was refused",
+            "plain": "Xcelsior's server refused the download the speed test uses, so the speed "
+            "could not be measured. This is on our side, not your connection.",
+            "steps": (
+                "Check again in a minute.",
+                "If it happens again, email support.",
             ),
         },
         "allocatable_vram": {
@@ -417,7 +524,8 @@ COPY: dict[str, dict[str, dict[str, Any]]] = {
             "steps": (
                 "Close apps using the GPU: games, browsers with hardware acceleration, other "
                 "AI tools, a desktop session on that card.",
-                "Run the command below to see what is using GPU memory.",
+                "Run nvidia-smi: its process list shows what holds GPU memory, desktop programs "
+                "included.",
                 "Check again once it is free.",
             ),
         },
@@ -426,9 +534,23 @@ COPY: dict[str, dict[str, dict[str, Any]]] = {
             "plain": "A part that keeps renters' containers isolated (Docker, runc or the NVIDIA "
             "Container Toolkit) is missing a security fix.",
             "steps": (
-                "Update Docker, runc and the NVIDIA Container Toolkit from your distribution's "
-                "packages, and the NVIDIA driver if it is named.",
-                "Restart Docker (sudo systemctl restart docker).",
+                "Update Docker and runc from Docker's repository or your distribution's packages, "
+                "and the NVIDIA Container Toolkit from NVIDIA's repository. Update the NVIDIA "
+                "driver if it is named.",
+                "Pause new rentals and wait for running ones to end: restarting Docker stops "
+                "them. Then restart Docker (sudo systemctl restart docker).",
+                "Check again.",
+            ),
+        },
+        "bench_not_run": {
+            "title": "The GPU test could not run",
+            "plain": "The worker could not run its GPU benchmark, so the check has no GPU results "
+            "and the machine gets no rentals until one runs. The worker's line in the "
+            "machine's log names the reason.",
+            "steps": (
+                "Run nvidia-smi on the machine: it must list every GPU without an error.",
+                "Make sure Docker is running and has room for the test image (several GB under "
+                "/var/lib/docker): the first check downloads it.",
                 "Check again.",
             ),
         },
@@ -449,8 +571,8 @@ COPY: dict[str, dict[str, dict[str, Any]]] = {
             "steps": (
                 "Read the failures below: they say what went wrong on the machine.",
                 "Fix the cause (a crashed driver, a full disk, a GPU that dropped off the bus).",
-                "Press I fixed it. The machine is checked at once, and a passing check puts it "
-                "back on the market.",
+                "When no rental is running, press I fixed it. The machine is checked at once, and "
+                "a passing check puts it back on the market.",
             ),
         },
         "identity_hold": {
@@ -486,6 +608,29 @@ COPY: dict[str, dict[str, dict[str, Any]]] = {
                 "If it still does not come back, the worker's log says why.",
             ),
         },
+        "credentials_refused": {
+            "title": "Xcelsior refused the machine's key",
+            "plain": "The worker on this machine reports with a key Xcelsior no longer accepts "
+            "(deleted, replaced or expired), so it is refused and the machine shows offline.",
+            "steps": (
+                "Run the installer's update on the machine (command below): it connects the "
+                "machine again.",
+                "If it asks for a key, create one in Settings → API & SSH.",
+            ),
+        },
+        "gpu_lost": {
+            "title": "The worker cannot see the GPU",
+            "plain": "The worker stopped because the NVIDIA driver did not answer: the GPU "
+            "dropped off the bus, or the driver stopped working. It tries again every few "
+            "seconds, and the machine shows offline until the GPU answers.",
+            "steps": (
+                "Run nvidia-smi on the machine. If it fails, the commands below show the "
+                "driver's errors (Xid 79 means the card fell off the bus).",
+                "Reboot the machine. If the card still does not show, reseat it and its power "
+                "cables, or reinstall the NVIDIA driver.",
+                "Restart the worker once nvidia-smi lists the GPU.",
+            ),
+        },
         "paused": {
             "title": "You paused new rentals",
             "plain": "This machine is not taking new rentals because you paused it. Rentals "
@@ -503,22 +648,31 @@ COPY: dict[str, dict[str, dict[str, Any]]] = {
         "never_verified": {
             "title": "Waiting for the first check",
             "plain": "The machine has not finished its first check yet. It runs by itself a "
-            "few minutes after the worker starts and takes about 6 minutes.",
+            "few minutes after the worker starts and takes about 6 minutes, longer on a slow "
+            "connection: the first check also downloads the test image.",
             "steps": ("Keep the machine on and connected. Nothing else is needed.",),
         },
         "checking": {
             "title": "Checking your machine now",
             "plain": "The worker is benchmarking the GPU and testing the connection. It takes "
-            "about 6 minutes; the result shows here as soon as it is in.",
+            "about 6 minutes (longer the first time, while the test image downloads); each "
+            "step shows in the log below as it happens.",
             "steps": ("Avoid heavy downloads or GPU work on the machine until it finishes.",),
         },
+        "check_deferred": {
+            "title": "The check waits for the rental to end",
+            "plain": "A rental is running on this machine, and the check loads every GPU at full "
+            "power, which would slow the renter's work. It starts by itself as soon as the "
+            "machine is idle.",
+            "steps": ("Nothing to do: the check runs when the rental ends.",),
+        },
         "gpus_busy": {
-            "title": "The GPU was busy with other work",
-            "plain": "Every GPU was in use by programs outside Xcelsior, so the check waited "
-            "rather than measure a busy card.",
+            "title": "The GPU is busy with other work",
+            "plain": "A program outside Xcelsior is using the GPU, so the check waits rather than "
+            "measure a busy card. It starts by itself once the GPU is free.",
             "steps": (
-                "Stop your own GPU work on the cards you list (see the command below).",
-                "Check again.",
+                "Run the command below to see what is using each GPU, and close it.",
+                "Check again, or wait: the check starts by itself once the GPU is free.",
             ),
         },
         "agent_update_available": {
@@ -528,10 +682,10 @@ COPY: dict[str, dict[str, dict[str, Any]]] = {
         },
         "upgrade_failed": {
             "title": "The last worker update did not finish",
-            "plain": "The last worker update did not complete. The machine kept running the "
-            "release it had, so nothing stopped.",
+            "plain": "The last worker update did not complete on this machine. When it is "
+            "online, it runs the release shown below.",
             "steps": (
-                "Try the update again.",
+                "Press Update the worker to try again.",
                 "If it fails again, run the command below on the machine; it shows each step.",
             ),
         },
@@ -552,10 +706,11 @@ COPY: dict[str, dict[str, dict[str, Any]]] = {
         },
         "install_dependencies": {
             "title": "A program the installer needs is missing",
-            "plain": "The installer needs python3, Docker, curl and openssl, and one of them is "
-            "missing.",
+            "plain": "The installer needs python3, curl and openssl, and installs squid with apt to "
+            "protect rented containers. One of them is missing or could not be installed.",
             "steps": (
-                "Install the missing program (the command below covers Debian and Ubuntu).",
+                "Install the missing program (the commands below cover Debian and Ubuntu; on "
+                "another distribution, use its package manager).",
                 "Run the installer again.",
             ),
         },
@@ -591,8 +746,8 @@ COPY: dict[str, dict[str, dict[str, Any]]] = {
         },
         "install_network": {
             "title": "The installer could not reach Xcelsior",
-            "plain": "The installer could not download from or report to Xcelsior over this "
-            "machine's connection.",
+            "plain": "The installer could not reach Xcelsior, or could not find this machine's "
+            "public address, over this machine's connection.",
             "steps": (
                 "Check the machine's internet connection and any firewall or proxy.",
                 "Run the installer again.",
@@ -609,11 +764,14 @@ COPY: dict[str, dict[str, dict[str, Any]]] = {
         },
         "install_credentials": {
             "title": "The machine has no key to connect with",
-            "plain": "The installer has no valid key for this machine, so it cannot connect it to "
-            "your account.",
+            "plain": "The installer has no valid API key for this machine, so it cannot connect it "
+            "to your account.",
             "steps": (
-                "Copy the install command from this page: it carries this machine's key.",
-                "Run it on the machine.",
+                "Create an API key in Settings → API & SSH.",
+                "Run the install command in a terminal and enter this machine's Host ID and the "
+                "key when it asks.",
+                "If ~/.xcelsior/worker.env exists without XCELSIOR_HOST_ID or a key, fix it or "
+                "remove it first.",
             ),
         },
         "install_enroll": {
@@ -680,15 +838,16 @@ COPY: dict[str, dict[str, dict[str, Any]]] = {
             ),
         },
         "cuda_readiness": {
-            "title": "Le pilote NVIDIA ou CUDA est trop ancien",
-            "plain": "Le pilote NVIDIA ou CUDA de cette machine est plus ancien que ce dont les "
-            "conteneurs des locataires ont besoin : ils ne peuvent pas utiliser le GPU.",
+            "title": "Ce GPU est trop ancien pour le travail des locataires",
+            "plain": "La capacité de calcul CUDA de la carte est inférieure au minimum dont les "
+            "conteneurs des locataires ont besoin. Les cartes GTX série 10 et antérieures "
+            "sont en dessous. Une mise à jour du pilote ne change pas la capacité de calcul "
+            "d'une carte.",
             "steps": (
-                "Installez le pilote NVIDIA 550 ou plus récent, depuis votre distribution ou "
-                "nvidia.com.",
-                "Redémarrez, puis lancez nvidia-smi et vérifiez qu'il affiche votre GPU et une "
-                "version de CUDA.",
-                "Vérifiez de nouveau.",
+                "Lancez la commande ci-dessous : elle affiche la capacité de calcul de chaque "
+                "carte.",
+                "Hébergez une carte plus récente (GTX série 16, RTX série 20 ou plus récente), "
+                "puis vérifiez de nouveau.",
             ),
         },
         "pcie_bandwidth": {
@@ -702,6 +861,9 @@ COPY: dict[str, dict[str, dict[str, Any]]] = {
                 "Si elle est sur un riser ou un boîtier externe, branchez-la directement.",
                 "Dans le BIOS, réglez l'emplacement sur sa génération PCIe la plus rapide (Auto "
                 "ou Gen 3/4).",
+                "La commande ci-dessous affiche la génération et la largeur de la liaison. "
+                "Lisez-la pendant que le GPU travaille : une carte au repos ralentit sa liaison "
+                "pour économiser l'énergie.",
                 "Vérifiez de nouveau.",
             ),
         },
@@ -727,7 +889,39 @@ COPY: dict[str, dict[str, dict[str, Any]]] = {
                 "Utilisez une connexion Ethernet filaire plutôt que le Wi-Fi si possible.",
                 "Si elle reste lente, redémarrez votre routeur ou contactez votre fournisseur "
                 "Internet.",
-                "Vérifiez de nouveau : le test dure environ une minute.",
+                "Vérifiez de nouveau. Quand seul ce test a échoué, la nouvelle vérification ne "
+                "mesure que la connexion et prend quelques minutes.",
+            ),
+        },
+        "network_ping_missing": {
+            "title": "Le test de connexion a besoin de ping",
+            "plain": "Le worker mesure la perte de paquets et la gigue avec la commande ping, et "
+            "cette machine ne l'a pas. Le test n'a rien pu mesurer : il ne peut pas réussir.",
+            "steps": (
+                "Installez ping (la commande ci-dessous couvre Debian et Ubuntu).",
+                "Vérifiez de nouveau.",
+            ),
+        },
+        "network_ping_blocked": {
+            "title": "Le ping n'a reçu aucune réponse",
+            "plain": "Le ping du worker vers Xcelsior n'a reçu aucune réponse alors que le reste de "
+            "la connexion fonctionnait : le test de perte n'a rien pu mesurer. C'est en "
+            "général un pare-feu ou un routeur qui bloque le ping (écho ICMP).",
+            "steps": (
+                "Autorisez le ping sortant (écho ICMP) vers xcelsior.ca dans le pare-feu de la "
+                "machine et sur votre routeur.",
+                "Lancez la commande ci-dessous sur la machine : des réponses doivent revenir.",
+                "Vérifiez de nouveau.",
+            ),
+        },
+        "network_download_refused": {
+            "title": "Le test de vitesse a été refusé",
+            "plain": "Le serveur de Xcelsior a refusé le téléchargement qu'utilise le test de "
+            "vitesse : la vitesse n'a pas pu être mesurée. Le problème vient de chez nous, "
+            "pas de votre connexion.",
+            "steps": (
+                "Vérifiez de nouveau dans une minute.",
+                "Si cela se reproduit, écrivez au soutien.",
             ),
         },
         "allocatable_vram": {
@@ -737,18 +931,34 @@ COPY: dict[str, dict[str, dict[str, Any]]] = {
             "steps": (
                 "Fermez les applications qui utilisent le GPU : jeux, navigateurs avec "
                 "accélération matérielle, autres outils d'IA, session de bureau sur cette carte.",
-                "Lancez la commande ci-dessous pour voir ce qui occupe la mémoire GPU.",
+                "Lancez nvidia-smi : sa liste de processus montre ce qui occupe la mémoire GPU, "
+                "programmes du bureau compris.",
                 "Vérifiez de nouveau une fois la mémoire libérée.",
             ),
         },
         "security_posture": {
             "title": "Une mise à jour de sécurité manque",
             "plain": "Un composant qui isole les conteneurs des locataires (Docker, runc ou la "
-            "boîte à outils NVIDIA Container Toolkit) n'a pas un correctif de sécurité.",
+            "boîte à outils NVIDIA Container Toolkit) : il lui manque un correctif de sécurité.",
             "steps": (
-                "Mettez à jour Docker, runc et la boîte à outils NVIDIA Container Toolkit depuis "
-                "les paquets de votre distribution, et le pilote NVIDIA s'il est nommé.",
-                "Redémarrez Docker (sudo systemctl restart docker).",
+                "Mettez à jour Docker et runc depuis le dépôt de Docker ou les paquets de votre "
+                "distribution, et la boîte à outils NVIDIA Container Toolkit depuis le dépôt de "
+                "NVIDIA. Mettez à jour le pilote NVIDIA s'il est nommé.",
+                "Mettez les nouvelles locations en pause et attendez la fin de celles en cours : "
+                "redémarrer Docker les arrête. Redémarrez ensuite Docker (sudo systemctl restart "
+                "docker).",
+                "Vérifiez de nouveau.",
+            ),
+        },
+        "bench_not_run": {
+            "title": "Le test du GPU n'a pas pu s'exécuter",
+            "plain": "Le worker n'a pas pu lancer son banc d'essai GPU : la vérification n'a aucun "
+            "résultat GPU et la machine ne reçoit aucune location tant qu'il n'a pas tourné. "
+            "La ligne du worker dans le journal de la machine en donne la raison.",
+            "steps": (
+                "Lancez nvidia-smi sur la machine : il doit afficher chaque GPU sans erreur.",
+                "Vérifiez que Docker tourne et a de la place pour l'image de test (plusieurs Go "
+                "sous /var/lib/docker) : la première vérification la télécharge.",
                 "Vérifiez de nouveau.",
             ),
         },
@@ -770,8 +980,8 @@ COPY: dict[str, dict[str, dict[str, Any]]] = {
             "steps": (
                 "Lisez les échecs ci-dessous : ils indiquent ce qui n'allait pas sur la machine.",
                 "Corrigez la cause (pilote planté, disque plein, GPU disparu du bus).",
-                "Appuyez sur J'ai corrigé. La machine est vérifiée aussitôt, et une vérification "
-                "réussie la remet sur le marché.",
+                "Quand aucune location ne tourne, appuyez sur J'ai corrigé. La machine est vérifiée "
+                "aussitôt, et une vérification réussie la remet sur le marché.",
             ),
         },
         "identity_hold": {
@@ -810,6 +1020,31 @@ COPY: dict[str, dict[str, dict[str, Any]]] = {
                 "S'il ne revient toujours pas, le journal du worker indique pourquoi.",
             ),
         },
+        "credentials_refused": {
+            "title": "Xcelsior a refusé la clé de la machine",
+            "plain": "Le worker de cette machine se signale avec une clé que Xcelsior n'accepte "
+            "plus (supprimée, remplacée ou expirée) : il est refusé et la machine apparaît "
+            "hors ligne.",
+            "steps": (
+                "Lancez la mise à jour de l'installateur sur la machine (commande ci-dessous) : "
+                "elle reconnecte la machine.",
+                "Si elle demande une clé, créez-en une dans Paramètres → API et SSH.",
+            ),
+        },
+        "gpu_lost": {
+            "title": "Le worker ne voit pas le GPU",
+            "plain": "Le worker s'est arrêté parce que le pilote NVIDIA ne répondait pas : le GPU "
+            "a disparu du bus ou le pilote a cessé de fonctionner. Il réessaie toutes les "
+            "quelques secondes, et la machine apparaît hors ligne tant que le GPU ne répond "
+            "pas.",
+            "steps": (
+                "Lancez nvidia-smi sur la machine. S'il échoue, les commandes ci-dessous "
+                "affichent les erreurs du pilote (Xid 79 signifie que la carte a quitté le bus).",
+                "Redémarrez la machine. Si la carte n'apparaît toujours pas, réinstallez-la avec "
+                "ses câbles d'alimentation, ou réinstallez le pilote NVIDIA.",
+                "Redémarrez le worker une fois que nvidia-smi affiche le GPU.",
+            ),
+        },
         "paused": {
             "title": "Vous avez mis les nouvelles locations en pause",
             "plain": "Cette machine ne prend pas de nouvelles locations parce que vous l'avez "
@@ -829,25 +1064,35 @@ COPY: dict[str, dict[str, dict[str, Any]]] = {
         "never_verified": {
             "title": "En attente de la première vérification",
             "plain": "La machine n'a pas encore terminé sa première vérification. Elle démarre "
-            "seule quelques minutes après le worker et dure environ 6 minutes.",
+            "seule quelques minutes après le worker et dure environ 6 minutes, davantage sur une "
+            "connexion lente : la première vérification télécharge aussi l'image de test.",
             "steps": ("Gardez la machine allumée et connectée. Rien d'autre n'est nécessaire.",),
         },
         "checking": {
             "title": "Vérification de votre machine en cours",
             "plain": "Le worker mesure le GPU et teste la connexion. Cela prend environ "
-            "6 minutes; le résultat s'affiche ici dès qu'il arrive.",
+            "6 minutes (davantage la première fois, le temps de télécharger l'image de test); "
+            "chaque étape s'affiche dans le journal ci-dessous au moment où elle se produit.",
             "steps": (
                 "Évitez les gros téléchargements ou le travail GPU sur la machine jusqu'à la fin.",
             ),
         },
+        "check_deferred": {
+            "title": "La vérification attend la fin de la location",
+            "plain": "Une location tourne sur cette machine, et la vérification pousse chaque GPU "
+            "à pleine puissance, ce qui ralentirait le travail du locataire. Elle démarre "
+            "seule dès que la machine est libre.",
+            "steps": ("Rien à faire : la vérification démarre à la fin de la location.",),
+        },
         "gpus_busy": {
-            "title": "Le GPU était occupé par d'autres tâches",
-            "plain": "Chaque GPU était utilisé par des programmes extérieurs à Xcelsior : la "
-            "vérification a attendu plutôt que de mesurer une carte occupée.",
+            "title": "Le GPU est occupé par d'autres tâches",
+            "plain": "Un programme extérieur à Xcelsior utilise le GPU : la vérification attend "
+            "plutôt que de mesurer une carte occupée. Elle démarre seule dès que le GPU est "
+            "libre.",
             "steps": (
-                "Arrêtez votre propre travail GPU sur les cartes annoncées (voir la commande "
-                "ci-dessous).",
-                "Vérifiez de nouveau.",
+                "Lancez la commande ci-dessous pour voir ce qui utilise chaque GPU, et fermez-le.",
+                "Vérifiez de nouveau, ou attendez : la vérification démarre seule dès que le GPU "
+                "est libre.",
             ),
         },
         "agent_update_available": {
@@ -860,10 +1105,10 @@ COPY: dict[str, dict[str, dict[str, Any]]] = {
         },
         "upgrade_failed": {
             "title": "La dernière mise à jour du worker n'a pas abouti",
-            "plain": "La dernière mise à jour du worker ne s'est pas terminée. La machine a gardé "
-            "la version qu'elle avait : rien ne s'est arrêté.",
+            "plain": "La dernière mise à jour du worker ne s'est pas terminée sur cette machine. "
+            "Quand elle est en ligne, elle exécute la version indiquée ci-dessous.",
             "steps": (
-                "Relancez la mise à jour.",
+                "Appuyez sur Mettre à jour le worker pour réessayer.",
                 "Si elle échoue encore, lancez la commande ci-dessous sur la machine; elle "
                 "affiche chaque étape.",
             ),
@@ -871,7 +1116,7 @@ COPY: dict[str, dict[str, dict[str, Any]]] = {
         "verification_overdue": {
             "title": "La vérification quotidienne est en retard",
             "plain": "La dernière vérification réussie de la machine date de {age}. Les "
-            "locataires qui demandent une machine vérifiée la passent jusqu'à la prochaine.",
+            "locataires qui demandent une machine vérifiée l'écartent jusqu'à la prochaine.",
             "steps": ("Vérifiez de nouveau maintenant.",),
         },
         "install_platform": {
@@ -886,11 +1131,12 @@ COPY: dict[str, dict[str, dict[str, Any]]] = {
         },
         "install_dependencies": {
             "title": "Il manque un programme à l'installateur",
-            "plain": "L'installateur a besoin de python3, Docker, curl et openssl, et l'un d'eux "
-            "manque.",
+            "plain": "L'installateur a besoin de python3, curl et openssl, et installe squid avec "
+            "apt pour protéger les conteneurs loués. L'un d'eux manque ou n'a pas pu être "
+            "installé.",
             "steps": (
-                "Installez le programme manquant (la commande ci-dessous couvre Debian et "
-                "Ubuntu).",
+                "Installez le programme manquant (les commandes ci-dessous couvrent Debian et "
+                "Ubuntu; sur une autre distribution, utilisez son gestionnaire de paquets).",
                 "Relancez l'installation.",
             ),
         },
@@ -927,8 +1173,8 @@ COPY: dict[str, dict[str, dict[str, Any]]] = {
         },
         "install_network": {
             "title": "L'installateur n'a pas pu joindre Xcelsior",
-            "plain": "L'installateur n'a pas pu télécharger depuis Xcelsior ni lui écrire par la "
-            "connexion de cette machine.",
+            "plain": "L'installateur n'a pas pu joindre Xcelsior, ou n'a pas trouvé l'adresse "
+            "publique de cette machine, par sa connexion.",
             "steps": (
                 "Vérifiez la connexion Internet de la machine et tout pare-feu ou mandataire.",
                 "Relancez l'installation.",
@@ -946,12 +1192,14 @@ COPY: dict[str, dict[str, dict[str, Any]]] = {
         },
         "install_credentials": {
             "title": "La machine n'a pas de clé pour se connecter",
-            "plain": "L'installateur n'a aucune clé valide pour cette machine : il ne peut pas la "
-            "relier à votre compte.",
+            "plain": "L'installateur n'a aucune clé d'API valide pour cette machine : il ne peut pas "
+            "la relier à votre compte.",
             "steps": (
-                "Copiez la commande d'installation de cette page : elle contient la clé de "
-                "cette machine.",
-                "Lancez-la sur la machine.",
+                "Créez une clé d'API dans Paramètres → API et SSH.",
+                "Lancez la commande d'installation dans un terminal et saisissez l'ID d'hôte de "
+                "cette machine et la clé quand elle les demande.",
+                "Si ~/.xcelsior/worker.env existe sans XCELSIOR_HOST_ID ni clé, corrigez-le ou "
+                "supprimez-le d'abord.",
             ),
         },
         "install_enroll": {
@@ -1013,22 +1261,29 @@ COPY: dict[str, dict[str, dict[str, Any]]] = {
 SHORT: dict[str, dict[str, str]] = {
     "en": {
         "gpu_identity": "GPU mismatch",
-        "cuda_readiness": "Driver too old",
+        "cuda_readiness": "GPU too old",
         "pcie_bandwidth": "PCIe link slow",
         "thermal_stability": "GPU overheating",
         "network_quality": "Internet too slow",
+        "network_ping_missing": "Ping missing",
+        "network_ping_blocked": "Ping blocked",
+        "network_download_refused": "Speed test refused",
         "allocatable_vram": "GPU memory in use",
         "security_posture": "Security update",
         "not_measured": "Check incomplete",
+        "bench_not_run": "GPU test failed",
         "job_failure_hold": "Rentals failed",
         "identity_hold": "Held for review",
         "admin_hold": "Held by Xcelsior",
         "fingerprint_drift": "Hardware changed",
         "offline": "GPU offline",
+        "credentials_refused": "Key refused",
+        "gpu_lost": "GPU not found",
         "paused": "Paused",
         "not_admitted": "Not admitted",
         "never_verified": "First check",
         "checking": "Checking",
+        "check_deferred": "Check waiting",
         "gpus_busy": "GPU busy",
         "agent_update_available": "Update ready",
         "upgrade_failed": "Update failed",
@@ -1050,22 +1305,29 @@ SHORT: dict[str, dict[str, str]] = {
     },
     "fr": {
         "gpu_identity": "GPU différent",
-        "cuda_readiness": "Pilote ancien",
+        "cuda_readiness": "GPU trop ancien",
         "pcie_bandwidth": "PCIe lent",
         "thermal_stability": "GPU trop chaud",
         "network_quality": "Internet trop lent",
+        "network_ping_missing": "Ping absent",
+        "network_ping_blocked": "Ping bloqué",
+        "network_download_refused": "Test de vitesse refusé",
         "allocatable_vram": "Mémoire occupée",
         "security_posture": "Mise à jour sécurité",
         "not_measured": "Vérification incomplète",
+        "bench_not_run": "Test GPU impossible",
         "job_failure_hold": "Locations échouées",
         "identity_hold": "En examen",
         "admin_hold": "Retenu",
         "fingerprint_drift": "Matériel changé",
         "offline": "GPU hors ligne",
+        "credentials_refused": "Clé refusée",
+        "gpu_lost": "GPU introuvable",
         "paused": "En pause",
         "not_admitted": "Non admise",
         "never_verified": "Première vérification",
         "checking": "Vérification",
+        "check_deferred": "Vérification en attente",
         "gpus_busy": "GPU occupé",
         "agent_update_available": "Mise à jour prête",
         "upgrade_failed": "Mise à jour échouée",

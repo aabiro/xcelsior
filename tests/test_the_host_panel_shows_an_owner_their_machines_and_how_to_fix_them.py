@@ -158,8 +158,10 @@ def test_a_failed_check_comes_back_with_the_reason_the_fix_and_the_panel_link(ma
 
     import host_events
 
-    kinds = [e["kind"] for e in host_events.list_events(machine)]
-    assert "verification.result" in kinds
+    events = host_events.list_events(machine)
+    (result,) = [e for e in events if e["kind"] == "verification.result"]
+    # The panel's own log names what failed; the journal line above points to the panel.
+    assert result["message"] == "The check failed: Your internet connection was too slow."
 
 
 def test_a_failed_network_test_is_measured_again_before_anything_is_saved(machine, monkeypatch):
