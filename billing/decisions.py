@@ -119,10 +119,11 @@ _SEVEN_DAYS = Retired(
 _PAYOUT_VARIABLES_IN = (
     "core/billing_terms.py",
     ".env.example",
-    "docker-compose.yml",
     "tests/test_startup_warns_while_a_payout_variable_differs_from_the_config.py",
     "tests/test_migration_224_gives_every_billing_number_a_home.py",
 )
+#: The compose file passes only the Wise minimum through to the containers.
+_PAYOUT_MINIMUM_VARIABLES_IN = (*_PAYOUT_VARIABLES_IN, "docker-compose.yml")
 _ZERO_BALANCE_HOLD = "zero_balance_hold.hold_terms"
 _PAYOUT_TERMS = "provider_payouts.payout_terms"
 
@@ -210,8 +211,10 @@ DECISIONS: tuple[Decision, ...] = (
         "take_rate.terms_of",
         ("billing/take_rate.py",),
         named_in=None,
-        retired=(Retired(r"\b_DEFAULT_CUT\b"), Retired(r"\bHOST_KEEP_PCT\b")),
-        retired_in=("tests/test_names_the_cutover_deleted_stay_deleted.py",),
+        # The take's old constant is kept deleted, in every file, by
+        # tests/test_names_the_cutover_deleted_stay_deleted.py: one home for
+        # each deleted name, so it is not listed again here.
+        retired=(Retired(r"\bHOST_KEEP_PCT\b"),),
         migration="221",
     ),
     Decision(
@@ -252,7 +255,7 @@ DECISIONS: tuple[Decision, ...] = (
             Retired(r"\bDEFAULT_MINIMUM_CAD\b"),
             Retired(r"\bmin_payout_micros\b"),
         ),
-        retired_in=_PAYOUT_VARIABLES_IN,
+        retired_in=_PAYOUT_MINIMUM_VARIABLES_IN,
         migration="224",
     ),
     Decision(

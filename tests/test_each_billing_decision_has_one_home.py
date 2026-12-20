@@ -162,6 +162,19 @@ def test_no_retired_copy_of_a_decision_comes_back(decision, retired):
     )
 
 
+@pytest.mark.parametrize(
+    "decision", [d for d in decisions.DECISIONS if d.retired_in], ids=lambda d: d.setting
+)
+def test_a_file_excused_from_a_retired_copy_still_holds_one(decision):
+    """An excuse outlives its reason silently, and then hides a real copy."""
+    patterns = [re.compile(retired.pattern) for retired in decision.retired]
+    for path in decision.retired_in:
+        assert any(p.search(_text(path)) for p in patterns), (
+            f"{path} is excused from {decision.setting}'s retired copies but holds none; "
+            "drop it from retired_in"
+        )
+
+
 def test_every_rail_that_pays_out_takes_the_one_minimum():
     import provider_payouts
 
