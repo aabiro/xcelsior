@@ -18,9 +18,12 @@ import { useLocale } from "@/lib/locale";
 import { fetchHosts, type Host } from "@/lib/api";
 import { hostingEnabled, hostingProgress } from "@/lib/hosting";
 import {
+  HOST_STREAM_EVENT,
+  changesPanel,
   fetchHelpIssues,
   fetchHostPanel,
   passedFirstCheck,
+  readHostPush,
   readPanelParams,
   showPanel,
   type HostIssue,
@@ -33,6 +36,7 @@ import { SetupSessionCard } from "@/components/host-panel/setup-session";
 import { IssueCard } from "@/components/host-panel/issue-card";
 import { Button } from "@/components/ui/button";
 import { useEventStream } from "@/hooks/useEventStream";
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { cn } from "@/lib/utils";
 
 const STEPS = [
@@ -101,9 +105,17 @@ function Hosting() {
     return () => clearInterval(timer);
   }, [enabled, load]);
   useEventStream({
-    eventTypes: ["host_registered", "host_removed", "host_update"],
-    onEvent: () => {
-      if (enabled) void load();
+    eventTypes: ["host_registered", "host_removed", "host_update", HOST_STREAM_EVENT],
+    onEvent: (type, data) => {
+      if (!enabled) return;
+      if (type !== HOST_STREAM_EVENT) {
+        void load();
+        return;
+      }
+      // While the panel shows, it reads itself; the steps move on as soon as
+      // a machine set up from them is checked.
+      const push = readHostPush(data);
+      if (push && changesPanel(push) && !panelShownRef.current) void load();
     },
   });
 
@@ -160,6 +172,16 @@ function Hosting() {
   );
 
   const { machines, verified, step } = hostingProgress(hosts);
+  const reduce = useReducedMotion();
+  // The steps give way to the panel after the first machine passes (and come
+  // back for another machine) with a short crossfade, not a jump.
+  const swap = reduce
+    ? { initial: false as const, animate: { opacity: 1 }, exit: { opacity: 0 } }
+    : {
+        initial: { opacity: 0, y: 14 },
+        animate: { opacity: 1, y: 0, transition: { type: "spring" as const, stiffness: 300, damping: 30 } },
+        exit: { opacity: 0, y: -8, transition: { duration: 0.15 } },
+      };
   const update = (host: Host) =>
     setHosts((current) => current.map((existing) => (existing.host_id === host.host_id ? { ...existing, ...host } : existing)));
 
@@ -175,8 +197,9 @@ function Hosting() {
         </p>
       </header>
 
+      <AnimatePresence mode="wait" initial={false}>
       {panelShown ? (
-        <>
+        <motion.div key="panel" className="space-y-7" {...swap}>
           {params.session ? <SetupSessionCard sessionId={params.session} onFinished={onInstallFinished} /> : null}
           <LinkedIssue code={params.issue} panel={panel} onSetup={() => setupAnother({ issue: null })} />
           <HostPanel
@@ -186,9 +209,9 @@ function Hosting() {
             onSetupAnother={() => setupAnother({ host: null, session: null, issue: null })}
             onSelectHost={(id) => navigate({ host: id, issue: null })}
           />
-        </>
+        </motion.div>
       ) : (
-        <>
+        <motion.div key="steps" className="space-y-7" {...swap}>
           {params.setup && views.some(passedFirstCheck) ? (
             <button
               type="button"
@@ -304,8 +327,9 @@ function Hosting() {
               )}
             </>
           )}
-        </>
+        </motion.div>
       )}
+      </AnimatePresence>
     </div>
   );
 }

@@ -1265,3 +1265,54 @@ html.light {
 .recharts-tooltip-cursor {
   fill: var(--chart-cursor);
 }
+
+/* The desktop-app prompt would sit on Xcel AI's open panel and its message
+   box (dashboard-shell.tsx sets the attribute). */
+html[data-ai-panel="open"] .xc-install-desktop {
+  display: none;
+}
+
+/* Dashboard page transitions (components/motion/page-transition.tsx). The
+   page that leaves goes quickly so it never competes with the new one; the
+   new page waits for it, then rises in. Clicks pass through to the live page
+   while the snapshots play. */
+::view-transition {
+  pointer-events: none;
+}
+::view-transition-old(.xc-page-out) {
+  animation: xc-page-out 140ms cubic-bezier(0.4, 0, 1, 1) both;
+}
+::view-transition-new(.xc-page-in) {
+  animation: xc-page-in 300ms cubic-bezier(0.16, 1, 0.3, 1) 70ms both;
+}
+@keyframes xc-page-out {
+  to {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.995);
+  }
+}
+@keyframes xc-page-in {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+}
+@keyframes xc-fade-out {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes xc-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  /* No movement: a short crossfade only. */
+  ::view-transition-old(.xc-page-out) {
+    animation: xc-fade-out 90ms linear both;
+  }
+  ::view-transition-new(.xc-page-in) {
+    animation: xc-fade-in 120ms linear both;
+  }
+}

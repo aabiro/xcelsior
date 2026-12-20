@@ -40,6 +40,8 @@ vi.mock("@/lib/utils", () => ({
 
 vi.mock("framer-motion", () => ({
   AnimatePresence: ({ children }: { children: React.ReactNode }) => children,
+  // The help topic above the chat (components/ai/ai-help-topic.tsx) asks.
+  useReducedMotion: () => true,
   motion: {
     div: ({ children }: Record<string, unknown>) => <div>{children as React.ReactNode}</div>,
     aside: ({ children }: Record<string, unknown>) => <aside>{children as React.ReactNode}</aside>,

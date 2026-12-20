@@ -83,10 +83,56 @@
   }
 }
 
+/* A machine became ready: the button fills with a green glow once. The button
+   clips its overflow, so the glow is drawn inside it. */
+.hpx-ai-cheer {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  animation: hpx-ai-cheer 1.8s cubic-bezier(0.2, 0.7, 0.3, 1) both;
+}
+@keyframes hpx-ai-cheer {
+  0% {
+    background: radial-gradient(circle at 50% 55%, rgba(52, 211, 153, 0.55), rgba(52, 211, 153, 0) 70%);
+    box-shadow: inset 0 0 0 2px rgba(52, 211, 153, 0.95), inset 0 0 22px rgba(52, 211, 153, 0.5);
+  }
+  100% {
+    background: radial-gradient(circle at 50% 55%, rgba(52, 211, 153, 0), rgba(52, 211, 153, 0) 70%);
+    box-shadow: inset 0 0 0 2px rgba(52, 211, 153, 0), inset 0 0 22px rgba(52, 211, 153, 0);
+  }
+}
+
+/* The chat opens: light sweeps out from the sparkle to the edge. */
+.hpx-ai-burst {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: radial-gradient(circle at 50% 50%, rgba(56, 219, 255, 0.45), rgba(155, 109, 255, 0.2) 45%, transparent 70%);
+  animation: hpx-ai-burst 0.7s cubic-bezier(0.2, 0.7, 0.3, 1) both;
+}
+@keyframes hpx-ai-burst {
+  from {
+    opacity: 1;
+    transform: scale(0.4);
+  }
+  to {
+    opacity: 0;
+    transform: scale(1.6);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .hpx-ai-bounce,
   .hpx-ai-flash,
-  .hpx-ai-bubble {
+  .hpx-ai-bubble,
+  .hpx-ai-cheer,
+  .hpx-ai-burst {
     animation: none;
+  }
+  .hpx-ai-cheer,
+  .hpx-ai-burst {
+    display: none;
   }
 }

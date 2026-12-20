@@ -8,7 +8,8 @@ import {
 import { AnimatePresence, motion } from "framer-motion";
 import { useRouter } from "next/navigation";
 import { useAiChat, AiMessage, AiConversation } from "@/hooks/useAiChat";
-import { AI_PREFILL_EVENT, takeAiPrefill } from "@/lib/ai-prefill";
+import { AI_PREFILL_EVENT, takeAiPrefill, takeAiPrefillTopic } from "@/lib/ai-prefill";
+import { AiHelpTopic } from "@/components/ai/ai-help-topic";
 import { useLocale } from "@/lib/locale";
 import { cn } from "@/lib/utils";
 import {
@@ -138,6 +139,8 @@ export default function AiAssistantPage() {
   } = useAiChat();
 
   const [input, setInput] = useState("");
+  // The problem a host alert brought here, and whether its question went.
+  const [topic, setTopic] = useState<{ text: string; sent: boolean } | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [panelActive, setPanelActive] = useState(readAiPanelOpen);
   const { showOnboarding, dismissOnboarding } = useAiOnboardingGate();
@@ -168,9 +171,11 @@ export default function AiAssistantPage() {
   useEffect(() => {
     if (panelActive) return;
     const take = () => {
+      const about = takeAiPrefillTopic();
       const prompt = takeAiPrefill();
       if (!prompt) return;
       setInput(prompt);
+      setTopic(about ? { text: about, sent: false } : null);
       inputRef.current?.focus();
     };
     take();
@@ -204,6 +209,7 @@ export default function AiAssistantPage() {
     if (!input.trim() || isStreaming) return;
     const msg = input;
     setInput("");
+    setTopic((current) => (current ? { ...current, sent: true } : current));
     sendMessage(msg);
   }, [input, isStreaming, sendMessage]);
 
@@ -286,7 +292,10 @@ export default function AiAssistantPage() {
         activeId={conversationId}
         onSelect={loadConversation}
         onDelete={deleteConversation}
-        onNew={newConversation}
+        onNew={() => {
+          setTopic(null);
+          newConversation();
+        }}
         open={sidebarOpen}
         onToggle={() => setSidebarOpen(v => !v)}
       />
@@ -322,6 +331,12 @@ export default function AiAssistantPage() {
         {/* Messages */}
         <div className="flex-1 overflow-y-auto">
           <div className="max-w-3xl mx-auto px-4 py-4">
+            <AiHelpTopic
+              topic={topic?.text ?? null}
+              sent={Boolean(topic?.sent)}
+              onDismiss={() => setTopic(null)}
+              className="mb-4"
+            />
             {isEmpty ? (
               <div className="flex items-center justify-center min-h-0 flex-1">
                 <EmptyState

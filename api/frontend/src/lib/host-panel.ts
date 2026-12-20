@@ -288,6 +288,94 @@ export interface SupportTicket {
   closed_at: number | null;
 }
 
+// ── The live push ────────────────────────────────────────────────────
+
+/**
+ * The name new log lines are announced under on `GET /api/stream`
+ * (hosts/host_events.STREAM_EVENT; a test keeps the two the same). Only the
+ * machine's owner hears it. It carries no line's text: a page that hears it
+ * reads its own lines, panel and counts at once instead of at its next poll.
+ */
+export const HOST_STREAM_EVENT = "host_event";
+
+export interface HostPush {
+  host_id: string | null;
+  session_id: string | null;
+  /** The newest line's id. */
+  event_id: number;
+  kinds: string[];
+  /** The most severe of the new lines. */
+  level: EventLevel;
+  issue_code: string | null;
+}
+
+export function readHostPush(data: Record<string, unknown> | null | undefined): HostPush | null {
+  if (!data || typeof data !== "object") return null;
+  const text = (value: unknown) => (typeof value === "string" && value ? value : null);
+  const host = text(data.host_id);
+  const session = text(data.session_id);
+  if (!host && !session) return null;
+  const level = data.level === "warn" || data.level === "error" ? data.level : "info";
+  return {
+    host_id: host,
+    session_id: session,
+    event_id: typeof data.event_id === "number" ? data.event_id : 0,
+    kinds: Array.isArray(data.kinds) ? data.kinds.filter((k): k is string => typeof k === "string") : [],
+    level,
+    issue_code: text(data.issue_code),
+  };
+}
+
+/**
+ * Issues that say why a machine is offline (`host_health.OFFLINE_CAUSE_CODES`;
+ * a Python test holds the two equal). With one listed, the plain "offline"
+ * card adds nothing: the cause says the machine shows offline, and its fix is
+ * the one to follow.
+ */
+export const OFFLINE_CAUSES = new Set(["credentials_refused", "gpu_lost"]);
+
+/**
+ * Log lines after which a machine's panel is read again: they change what it
+ * shows above the log (an issue, a state, the shield). Every check and
+ * offline-cause kind the server reads (`host_health.CHECK_KINDS`,
+ * `OFFLINE_CAUSE_KINDS`) is here; a Python test holds that.
+ */
+export const PANEL_REFRESH_KINDS = new Set([
+  "verification.result",
+  "verification.retry",
+  "check.started",
+  "check.stage",
+  "check.finished",
+  "check.network_retry",
+  "check.requested",
+  "check.deferred",
+  "credentials.refused",
+  "agent.gpu_lost",
+  "hold.started",
+  "hold.cleared",
+  "host.online",
+  "host.offline",
+  "host.paused",
+  "host.resumed",
+  "agent.update.requested",
+  "agent.update.applied",
+  "agent.update.failed",
+  "agent.upgrade.started",
+  "agent.upgrade.applied",
+  "agent.upgrade.failed",
+  "agent.rollback",
+  "agent.started",
+  "notice.sent",
+  "rental.failed",
+]);
+
+/** Whether new lines change what the panel shows beyond the log itself. */
+export function changesPanel(lines: { kinds?: string[]; kind?: string; level?: string }): boolean {
+  if (lines.level === "warn" || lines.level === "error") return true;
+  const kinds = lines.kinds ?? (lines.kind ? [lines.kind] : []);
+  return kinds.some((k) => PANEL_REFRESH_KINDS.has(k));
+}
+
 // ── Requests ─────────────────────────────────────────────────────────
 
 const enc = encodeURIComponent;
@@ -536,4 +624,186 @@ export function assistantAlertShown(
 ): boolean {
   if (!summary?.assistant?.alert || !summary.worst) return false;
   return !(storage && isAlertDismissed(storage, alertKey(summary.worst)));
+}
+
+// ── A check, stage by stage ──────────────────────────────────────────
+
+export type CheckStageKey = "gpu" | "network" | "result";
+export type CheckStageState = "todo" | "active" | "done" | "failed";
+export type CheckOutcome = "running" | "verified" | "failed" | "stopped";
+
+export interface CheckProgress {
+  scope: "full" | "network";
+  /** Unix seconds the worker started the check. */
+  startedAt: number;
+  /** Unix seconds the GPU stage ended, once it has. */
+  gpuDoneAt: number | null;
+  /** How long the worker holds every GPU at full load. */
+  gpuSeconds: number | null;
+  stages: { key: CheckStageKey; state: CheckStageState }[];
+  /** The network test is measured again: which measurement, and when the next starts. */
+  retry: { attempt: number; of: number; afterSec: number; at: number } | null;
+  outcome: CheckOutcome;
+  /** Unix seconds the outcome was known. */
+  endedAt: number | null;
+  /** The issue that ended a check early or failed it (gpus_busy, network_quality). */
+  issueCode: string | null;
+}
+
+function num(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+/**
+ * The newest check in a machine's log, stage by stage: the GPU under load,
+ * the internet test (measured again when it falls short), and the server's
+ * result. Read from the lines the worker (2.6.5) and the server write, so the
+ * stages move the moment those lines arrive. Null before any check started.
+ */
+export function checkProgress(events: HostEvent[]): CheckProgress | null {
+  let start = -1;
+  for (let i = events.length - 1; i >= 0; i--) {
+    if (events[i].kind === "check.started") {
+      start = i;
+      break;
+    }
+  }
+  if (start < 0) return null;
+  const started = events[start];
+  const scope = started.data?.scope === "network" ? "network" : "full";
+  let gpu: CheckStageState = scope === "full" ? "active" : "done";
+  let gpuDoneAt: number | null = null;
+  let network: CheckStageState = scope === "full" ? "todo" : "active";
+  let result: CheckStageState = "todo";
+  let retry: CheckProgress["retry"] = null;
+  let outcome: CheckOutcome = "running";
+  let endedAt: number | null = null;
+  let issueCode: string | null = null;
+
+  for (const e of events.slice(start + 1)) {
+    const data = e.data ?? {};
+    if (e.kind === "check.stage" && data.stage === "network") {
+      const tested = num(data.gpus_tested) ?? 0;
+      const failed = num(data.gpus_failed) ?? 0;
+      gpu = failed > 0 && tested === 0 ? "failed" : "done";
+      gpuDoneAt = e.at;
+      network = "active";
+    } else if (e.kind === "check.network_retry" || e.kind === "verification.retry") {
+      gpu = gpu === "active" ? "done" : gpu;
+      network = "active";
+      const attempt = num(data.attempt);
+      const of = num(data.of);
+      const after = num(data.after_sec);
+      // The worker's line and the server's say the same; the worker's comes
+      // from the machine that waits, so it wins when both are there.
+      if (attempt !== null && of !== null && after !== null && (!retry || e.kind === "check.network_retry" || e.at > retry.at)) {
+        retry = { attempt, of, afterSec: after, at: e.at };
+      }
+    } else if (e.kind === "verification.result") {
+      const failedCodes = Array.isArray(data.failed) ? data.failed.filter((c): c is string => typeof c === "string") : [];
+      const verified = data.state === "verified";
+      if (gpu === "active") gpu = "done";
+      network = failedCodes.some((c) => c.startsWith("network")) ? "failed" : "done";
+      result = verified ? "done" : "failed";
+      outcome = verified ? "verified" : "failed";
+      endedAt = e.at;
+      issueCode = verified ? null : (failedCodes[0] ?? e.issue_code ?? null);
+      retry = null;
+    } else if (e.kind === "check.finished" && outcome === "running") {
+      const state = typeof data.state === "string" ? data.state : "";
+      if (state === "waiting" || state === "not_run" || state === "unreported") {
+        if (gpu === "active") gpu = "failed";
+        else if (network === "active") network = "failed";
+        outcome = "stopped";
+        endedAt = e.at;
+        issueCode = e.issue_code;
+      }
+    } else if (e.kind === "check.deferred" && outcome === "running") {
+      outcome = "stopped";
+      endedAt = e.at;
+      issueCode = e.issue_code;
+    }
+  }
+  const stages: CheckProgress["stages"] = [
+    ...(scope === "full" ? [{ key: "gpu" as const, state: gpu }] : []),
+    { key: "network", state: network },
+    { key: "result", state: result === "todo" && outcome === "running" && network === "done" ? "active" : result },
+  ];
+  return {
+    scope,
+    startedAt: started.at,
+    gpuDoneAt,
+    gpuSeconds: num(started.data?.seconds),
+    stages,
+    retry,
+    outcome,
+    endedAt,
+    issueCode,
+  };
+}
+
+/** How far the running stage is, 0 to 1, from its expected length; null when unknown. */
+export function stageFraction(progress: CheckProgress, now: number): number | null {
+  const active = progress.stages.find((s) => s.state === "active");
+  if (!active || progress.outcome !== "running") return null;
+  if (active.key === "gpu" && progress.gpuSeconds) {
+    // The load itself, plus about 20 s to start the benchmark and cool down.
+    return Math.min(0.96, Math.max(0, (now - progress.startedAt) / (progress.gpuSeconds + 20)));
+  }
+  if (active.key === "network") {
+    const from = progress.retry ? progress.retry.at : (progress.gpuDoneAt ?? progress.startedAt);
+    // A measurement takes about 30 s; a retry waits its interval first.
+    const length = (progress.retry ? progress.retry.afterSec : 0) + 30;
+    return Math.min(0.96, Math.max(0, (now - from) / length));
+  }
+  return null;
+}
+
+/** The first machine to go live on this device is celebrated once (per machine). */
+export const LIVE_CELEBRATED_KEY = "xcelsior-host-live-celebrated";
+
+export function wasCelebrated(storage: Pick<Storage, "getItem"> | null, hostId: string): boolean {
+  try {
+    const raw = storage?.getItem(LIVE_CELEBRATED_KEY);
+    const ids = raw ? (JSON.parse(raw) as unknown) : [];
+    return Array.isArray(ids) && ids.includes(hostId);
+  } catch {
+    return false;
+  }
+}
+
+export function markCelebrated(storage: Pick<Storage, "getItem" | "setItem"> | null, hostId: string): void {
+  if (!storage) return;
+  try {
+    const raw = storage.getItem(LIVE_CELEBRATED_KEY);
+    const parsed = raw ? (JSON.parse(raw) as unknown) : [];
+    const ids = Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === "string") : [];
+    if (!ids.includes(hostId)) ids.push(hostId);
+    storage.setItem(LIVE_CELEBRATED_KEY, JSON.stringify(ids.slice(-50)));
+  } catch {
+    /* storage blocked: celebrated for this page only */
+  }
+}
+
+/** The owner (or the schedule) asked for a check the machine has not started yet. */
+export function checkQueued(events: Pick<HostEvent, "kind">[]): boolean {
+  for (let i = events.length - 1; i >= 0; i--) {
+    const kind = events[i].kind;
+    if (kind === "check.requested") return true;
+    if (kind === "check.started" || kind === "check.deferred" || kind === "check.finished" || kind === "verification.result") return false;
+  }
+  return false;
+}
+
+/** How long a finished check stays on the panel with its stages. */
+export const CHECK_RESULT_SHOWN_SEC = 180;
+/** A check that started longer ago than this and never ended is not drawn as running. */
+export const CHECK_RUNNING_SHOWN_SEC = 20 * 60;
+
+/** Whether the panel shows the check's stages now. */
+export function showCheckProgress(progress: CheckProgress | null, queued: boolean, now: number): boolean {
+  if (queued) return true;
+  if (!progress) return false;
+  if (progress.outcome === "running") return now - progress.startedAt < CHECK_RUNNING_SHOWN_SEC;
+  return progress.endedAt !== null && now - progress.endedAt < CHECK_RESULT_SHOWN_SEC;
 }

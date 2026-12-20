@@ -83,7 +83,7 @@ export const FAQ_ENTRIES: FaqEntry[] = [
     category: "hosting",
     qKey: "faq.q_network",
     aKey: "faq.a_network",
-    related: ["network_quality"],
+    related: ["network_quality", "network_ping_missing", "network_ping_blocked", "network_download_refused"],
   },
   {
     id: "machine-paused",
@@ -97,7 +97,7 @@ export const FAQ_ENTRIES: FaqEntry[] = [
     category: "hosting",
     qKey: "faq.q_waits",
     aKey: "faq.a_waits",
-    related: ["checking", "verification_overdue"],
+    related: ["checking", "check_deferred", "bench_not_run", "verification_overdue"],
   },
   {
     id: "use-my-gpu",
@@ -125,7 +125,7 @@ export const FAQ_ENTRIES: FaqEntry[] = [
     category: "hosting",
     qKey: "faq.q_offline",
     aKey: "faq.a_offline",
-    related: ["offline"],
+    related: ["offline", "gpu_lost", "credentials_refused"],
   },
   { id: "renter-billing", category: "renting", qKey: "faq.q_rent_billing", aKey: "faq.a_rent_billing" },
   {

@@ -7,6 +7,7 @@
  * offers Xcel AI, which opens only on the click.
  */
 import {
+  ArrowDown,
   CircleAlert,
   Clock,
   ExternalLink,
@@ -67,6 +68,7 @@ export function IssueCard({
   busy = false,
   actionDisabledReason,
   compact = false,
+  onShowFix,
   id,
 }: {
   issue: HostIssue;
@@ -75,7 +77,10 @@ export function IssueCard({
   busy?: boolean;
   /** Words saying why the action cannot run now; the button is then disabled. */
   actionDisabledReason?: string;
+  /** Short: the title, the figures and the button; the full fix is elsewhere on the page. */
   compact?: boolean;
+  /** With `compact`: brings the full fix into view. */
+  onShowFix?: () => void;
   id?: string;
 }) {
   const { t } = useLocale();
@@ -113,7 +118,7 @@ export function IssueCard({
             <h3 className={cn("text-sm font-semibold", blocking ? "text-accent-red" : "text-text-primary")}>{issue.title}</h3>
             <IssueClassChip issue={issue} />
           </div>
-          <p className="text-sm leading-relaxed text-text-secondary">{issue.plain}</p>
+          {compact && onShowFix ? null : <p className="text-sm leading-relaxed text-text-secondary">{issue.plain}</p>}
           {issue.facts && issue.facts.length > 0 ? (
             <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-sm" data-testid="issue-facts">
               {issue.facts.map((fact) => (
@@ -154,6 +159,12 @@ export function IssueCard({
                 {issue.action_label}
               </Button>
             )}
+            {compact && onShowFix ? (
+              <Button size="sm" variant="ghost" onClick={onShowFix} data-testid="show-fix">
+                <ArrowDown className="h-4 w-4" aria-hidden />
+                {t("dash.hostpanel.how_to_fix")}
+              </Button>
+            ) : null}
             {askAi && (
               <Button
                 size="sm"
@@ -161,6 +172,7 @@ export function IssueCard({
                 onClick={() =>
                   openAiWithPrompt(
                     t("dash.hostpanel.ai_prompt", { name: hostName || t("dash.hostpanel.this_machine"), title: issue.title }),
+                    issue.short || issue.title,
                   )
                 }
               >

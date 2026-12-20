@@ -18,7 +18,8 @@ import {
   getStreamingState,
 } from "@/components/ai/chat-messages";
 import { XcelAiOnboarding, useAiOnboardingGate } from "@/components/ai/xcel-ai-onboarding";
-import { AI_PREFILL_EVENT, takeAiPrefill } from "@/lib/ai-prefill";
+import { AI_PREFILL_EVENT, takeAiPrefill, takeAiPrefillTopic } from "@/lib/ai-prefill";
+import { AiHelpTopic } from "@/components/ai/ai-help-topic";
 
 // ── AiPanel: Premium side panel ──────────────────────────────────────
 export function AiPanel({ onClose }: { onClose: () => void }) {
@@ -31,6 +32,8 @@ export function AiPanel({ onClose }: { onClose: () => void }) {
   } = useAiChat();
 
   const [input, setInput] = useState("");
+  // The problem a host alert opened the panel for, and whether its question went.
+  const [topic, setTopic] = useState<{ text: string; sent: boolean } | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const { showOnboarding, dismissOnboarding } = useAiOnboardingGate();
@@ -41,9 +44,11 @@ export function AiPanel({ onClose }: { onClose: () => void }) {
   // A host alert opens the panel with its question typed in, not sent.
   useEffect(() => {
     const take = () => {
+      const about = takeAiPrefillTopic();
       const prompt = takeAiPrefill();
       if (!prompt) return;
       setInput(prompt);
+      setTopic(about ? { text: about, sent: false } : null);
       inputRef.current?.focus();
     };
     take();
@@ -55,6 +60,7 @@ export function AiPanel({ onClose }: { onClose: () => void }) {
     if (!input.trim() || isStreaming) return;
     const msg = input;
     setInput("");
+    setTopic((current) => (current ? { ...current, sent: true } : current));
     sendMessage(msg);
   }, [input, isStreaming, sendMessage]);
 
@@ -89,7 +95,10 @@ export function AiPanel({ onClose }: { onClose: () => void }) {
         </div>
         <div className="flex items-center gap-0.5">
           <button
-            onClick={newConversation}
+            onClick={() => {
+              setTopic(null);
+              newConversation();
+            }}
             className="rounded-md p-2 text-text-muted hover:bg-surface-hover hover:text-text-primary transition-colors"
             title={t("ai.new_chat")}
           >
@@ -112,6 +121,13 @@ export function AiPanel({ onClose }: { onClose: () => void }) {
           </button>
         </div>
       </div>
+
+      <AiHelpTopic
+        topic={topic?.text ?? null}
+        sent={Boolean(topic?.sent)}
+        onDismiss={() => setTopic(null)}
+        className="mx-3 mt-3"
+      />
 
       {/* Messages */}
       <div className="flex-1 overflow-y-auto px-3 py-3">

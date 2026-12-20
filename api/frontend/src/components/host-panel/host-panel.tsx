@@ -3,8 +3,9 @@
 /**
  * The host panel: every machine the account hosts, the one in view with its
  * health, fixes, shield and live log, the account's hosting figures and tips.
- * It refreshes every 30 s while visible, the moment an action returns, and
- * when the machine's log says a check ended.
+ * It is read again the moment one of the machines writes a line that changes
+ * its state (announced on the dashboard's live connection), the moment an
+ * action returns, and every 30 s while visible in case the connection dropped.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -13,6 +14,7 @@ import { Button } from "@/components/ui/button";
 import { useLocale } from "@/lib/locale";
 import { ApiError, updateHostAvailability } from "@/lib/api";
 import {
+  changesPanel,
   dotClass,
   fetchHostPanel,
   issueAnchor,
@@ -29,23 +31,15 @@ import { AccountCard, TipsCard } from "./account-card";
 import { MachinePanel, type PanelAction } from "./machine-panel";
 import { ReportProblemDialog } from "./report-problem-dialog";
 import { refreshHostSummary } from "./use-host-summary";
+import { throttle, useHostPush } from "./use-host-push";
 
 const REFRESH_MS = 30_000;
-/** Log lines after which the machine's view is read again. */
-const REFRESH_KINDS = new Set([
-  "verification.result",
-  "check.finished",
-  "hold.started",
-  "hold.cleared",
-  "host.online",
-  "host.offline",
-  "host.paused",
-  "host.resumed",
-  "agent.upgrade.applied",
-  "agent.upgrade.failed",
-  "agent.rollback",
-  "agent.started",
-]);
+/**
+ * Each saved batch of lines is one announcement, but a result and its notice
+ * are saved apart, a few milliseconds from each other: they are read as one,
+ * and a push that lands inside the window is read when the window ends.
+ */
+const PUSH_THROTTLE_MS = 600;
 
 export function HostPanel({
   params,
@@ -95,6 +89,20 @@ export function HostPanel({
     }, REFRESH_MS);
     return () => clearInterval(timer);
   }, [load]);
+
+  const loadSoon = useRef<ReturnType<typeof throttle> | null>(null);
+  useEffect(() => {
+    const t = throttle(() => void load(), PUSH_THROTTLE_MS);
+    loadSoon.current = t;
+    return () => t.cancel();
+  }, [load]);
+  const hostIds = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    hostIds.current = new Set((panel?.hosts ?? []).map((v) => v.host_id));
+  }, [panel]);
+  useHostPush((push) => {
+    if (push.host_id && hostIds.current.has(push.host_id) && changesPanel(push)) loadSoon.current?.call();
+  });
 
   const views = panel?.hosts ?? [];
   const hostId = pickHost(views, params, selected);
@@ -173,15 +181,13 @@ export function HostPanel({
     }
   };
 
-  const onLogEvents = useCallback(
-    (events: HostEvent[]) => {
-      if (events.some((e) => REFRESH_KINDS.has(e.kind))) {
-        void load();
-        void refreshHostSummary();
-      }
-    },
-    [load],
-  );
+  // Without the live connection, the log's own reads are what tell the panel.
+  const onLogEvents = useCallback((events: HostEvent[]) => {
+    if (events.some((e) => changesPanel(e))) {
+      loadSoon.current?.call();
+      void refreshHostSummary();
+    }
+  }, []);
 
   if (!panel) {
     return error ? (

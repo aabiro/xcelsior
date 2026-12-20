@@ -7,9 +7,10 @@
  * at it from anywhere in the dashboard. The chat opens only when the host
  * clicks the button or the bubble, with the question already typed in.
  * Closing the bubble hides it for that problem on that machine until the
- * problem clears and comes back.
+ * problem clears and comes back. When a machine becomes ready while the page
+ * is open, the button glows green once instead.
  */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { CircleAlert, X } from "lucide-react";
 import { useAuth } from "@/lib/auth";
@@ -19,6 +20,7 @@ import { AI_PREFILL_EVENT, openAiWithPrompt, setAiPrefill } from "@/lib/ai-prefi
 import { alertKey, assistantAlertShown, dismissAlert, pruneDismissed } from "@/lib/host-panel";
 import { AiSparkIcon } from "@/components/ui/ai-spark-icon";
 import { cn } from "@/lib/utils";
+import { playXcelSound } from "@/lib/xcel-sound";
 import { useHostSummary } from "./use-host-summary";
 import "./assistant-alert.css";
 
@@ -36,6 +38,8 @@ export interface AssistantAlertState {
   /** Changes with the problem, so the bounce and flash play again for a new one. */
   key: string | null;
   bubble: string;
+  /** Goes up each time a machine became ready while the page was open (0: never). */
+  cheer: number;
   /** Open the chat with the question typed in (from a click). */
   open: () => void;
   dismiss: () => void;
@@ -60,6 +64,26 @@ export function useAssistantAlert({ panelOpen }: { panelOpen: boolean }): Assist
   // reads storage only in the browser.
   const active = summary ? assistantAlertShown(summary, storage()) : false;
 
+  // A machine that became ready while the page was open: the button glows.
+  const ready = summary ? summary.machines_ready : null;
+  const [readySeen, setReadySeen] = useState<{ ready: number | null; cheer: number }>({ ready, cheer: 0 });
+  if (readySeen.ready !== ready) {
+    const rose = readySeen.ready !== null && ready !== null && ready > readySeen.ready;
+    setReadySeen({ ready, cheer: rose ? readySeen.cheer + 1 : readySeen.cheer });
+  }
+
+  // A sound for what changed while the page was open: a new problem, or a
+  // machine that became ready. Never for what was already so when it loaded.
+  const heard = useRef<{ alert: string | null; ready: number } | null>(null);
+  useEffect(() => {
+    if (!summary) return;
+    const before = heard.current;
+    heard.current = { alert: active ? key : null, ready: summary.machines_ready };
+    if (!before) return;
+    if (active && key && key !== before.alert) playXcelSound("alert");
+    else if (summary.machines_ready > before.ready) playXcelSound("success");
+  }, [summary, key, active]);
+
   const dismiss = useCallback(() => {
     const store = storage();
     if (store) dismissAlert(store, key);
@@ -68,16 +92,17 @@ export function useAssistantAlert({ panelOpen }: { panelOpen: boolean }): Assist
 
   const open = useCallback(() => {
     const prompt = summary?.assistant?.prompt;
+    const topic = summary?.assistant?.bubble || summary?.worst?.short || null;
     if (prompt) {
       if (pathname === "/dashboard/ai") {
-        setAiPrefill(prompt);
+        setAiPrefill(prompt, topic);
         window.dispatchEvent(new CustomEvent(AI_PREFILL_EVENT));
       } else if (window.matchMedia?.("(min-width: 768px)").matches === false) {
         // A phone has no side panel: the full-page chat takes the question.
-        setAiPrefill(prompt);
+        setAiPrefill(prompt, topic);
         router.push("/dashboard/ai");
       } else {
-        openAiWithPrompt(prompt);
+        openAiWithPrompt(prompt, topic);
       }
     }
     dismiss();
@@ -87,6 +112,7 @@ export function useAssistantAlert({ panelOpen }: { panelOpen: boolean }): Assist
     active: active && !panelOpen,
     key,
     bubble: summary?.assistant?.bubble || summary?.worst?.short || "",
+    cheer: readySeen.cheer,
     open,
     dismiss,
   };
@@ -101,6 +127,12 @@ export function AssistantAlertMarks({ alert }: { alert: AssistantAlertState }) {
       <span className="hpx-ai-badge" aria-hidden />
     </>
   );
+}
+
+/** A green glow that rings out of the button once, when a machine became ready. */
+export function AssistantCheer({ alert }: { alert: AssistantAlertState }) {
+  if (!alert.cheer || alert.active) return null;
+  return <span key={`cheer-${alert.cheer}`} className="hpx-ai-cheer" aria-hidden />;
 }
 
 /** The sparkle icon, bouncing when a new alert arrives. */

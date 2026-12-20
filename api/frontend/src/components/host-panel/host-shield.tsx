@@ -46,11 +46,18 @@ const LAYER_ICON: Record<string, LucideIcon> = {
   security_posture: Lock,
 };
 
+/** The element id of a machine's open shield alert. */
+export function shieldFixId(hostId: string): string {
+  return `hpx-fix-${hostId.replace(/[^A-Za-z0-9_-]/g, "-")}`;
+}
+
 export function HostShield({
   layers,
   hostName,
   checking,
   focusCode,
+  focusNonce,
+  detailId,
   onAction,
   actionBusy,
   actionDisabledReason,
@@ -60,6 +67,10 @@ export function HostShield({
   checking: boolean;
   /** A layer or issue code to open first (a ?issue= link). */
   focusCode?: string | null;
+  /** Changes each time the owner asks for a layer's fix: it opens again even if another layer was chosen. */
+  focusNonce?: number;
+  /** The id of the open layer's alert, for links that bring it into view. */
+  detailId?: string;
   onAction?: (issue: HostIssue) => void;
   actionBusy?: boolean;
   actionDisabledReason?: (issue: HostIssue) => string | undefined;
@@ -75,6 +86,11 @@ export function HostShield({
   // A new check can fail a different layer; the shield follows the first
   // failed one (or the linked one) until the owner chooses a layer.
   const [chosen, setChosen] = useState<number | null>(null);
+  const [nonce, setNonce] = useState(focusNonce);
+  if (nonce !== focusNonce) {
+    setNonce(focusNonce);
+    setChosen(null);
+  }
   const selected = chosen ?? (focusIndex >= 0 ? focusIndex : summary.firstFailed);
 
   const failed = summary.failed > 0;
@@ -264,7 +280,7 @@ export function HostShield({
           </div>
 
           {current ? (
-            <div className="hpx-detail" data-testid="host-shield-detail">
+            <div className="hpx-detail scroll-mt-24" id={detailId} data-testid="host-shield-detail">
               {current.issue ? (
                 <IssueCard
                   issue={current.issue}

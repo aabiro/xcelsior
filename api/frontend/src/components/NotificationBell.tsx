@@ -18,6 +18,7 @@ import type { Notification } from "@/lib/api";
 import { useDesktopRuntime } from "@/lib/desktop/runtime";
 import { cn } from "@/lib/utils";
 import Link from "next/link";
+import { SoundToggle } from "@/components/ui/sound-toggle";
 
 const TYPE_ICONS: Record<string, LucideIcon> = {
   instance: Server,
@@ -119,14 +120,17 @@ export function NotificationBell() {
           {/* Header */}
           <div className="flex items-center justify-between px-4 py-3 border-b border-border">
             <h3 className="text-sm font-semibold">Notifications</h3>
-            {unreadCount > 0 && (
-              <button
-                onClick={() => markAllRead()}
-                className="flex items-center gap-1 text-xs text-ice-blue hover:underline"
-              >
-                <CheckCheck className="h-3 w-3" /> Mark all read
-              </button>
-            )}
+            <div className="flex items-center gap-2">
+              <SoundToggle />
+              {unreadCount > 0 && (
+                <button
+                  onClick={() => markAllRead()}
+                  className="flex items-center gap-1 text-xs text-ice-blue hover:underline"
+                >
+                  <CheckCheck className="h-3 w-3" /> Mark all read
+                </button>
+              )}
+            </div>
           </div>
 
           {/* List */}

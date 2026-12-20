@@ -7,7 +7,8 @@
  * version and how to update it; the seven checks as a shield; the live log;
  * and the buttons that start again.
  */
-import { useMemo } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import {
   ArrowUpCircle,
   CheckCircle2,
@@ -25,11 +26,38 @@ import {
 import { Button } from "@/components/ui/button";
 import { CodeBlock } from "@/components/ui/code-block";
 import { useLocale } from "@/lib/locale";
-import { dotClass, issueAnchor, type HostEvent, type HostGpu, type HostIssue, type HostNetwork, type HostView } from "@/lib/host-panel";
+import {
+  checkProgress,
+  checkQueued,
+  dotClass,
+  issueAnchor,
+  markCelebrated,
+  OFFLINE_CAUSES,
+  showCheckProgress,
+  wasCelebrated,
+  type HostEvent,
+  type HostGpu,
+  type HostIssue,
+  type HostNetwork,
+  type HostView,
+} from "@/lib/host-panel";
 import { cn } from "@/lib/utils";
 import { IssueCard } from "./issue-card";
-import { HostShield } from "./host-shield";
+import { HostShield, shieldFixId } from "./host-shield";
 import { HostLog } from "./host-log";
+import { CheckProgressCard } from "./check-progress";
+import { HostLiveCard } from "./host-live";
+import "./host-motion.css";
+
+function storage(): Storage | null {
+  try {
+    return typeof window === "undefined" ? null : window.localStorage;
+  } catch {
+    return null;
+  }
+}
+
+const CARD_SPRING = { type: "spring" as const, stiffness: 380, damping: 34, mass: 0.8 };
 
 export type PanelAction = "check" | "update" | "pause" | "resume" | "report" | "setup" | "copy_restart";
 type Translate = (key: string, vars?: Record<string, string | number>) => string;
@@ -88,6 +116,17 @@ function num(value: number | null | undefined, locale: string, digits = 1): stri
   return value.toLocaleString(locale === "fr" ? "fr-CA" : "en-CA", { maximumFractionDigits: digits });
 }
 
+function workerBoxId(hostId: string): string {
+  return `hpx-worker-${hostId.replace(/[^A-Za-z0-9_-]/g, "-")}`;
+}
+
+/** "10%" in English, "10 %" in French; other units after a space that does not break. */
+function withUnit(value: number | null | undefined, unit: string, locale: string): string {
+  const n = num(value, locale);
+  if (n === "—") return n;
+  return unit === "%" && locale !== "fr" ? `${n}%` : `${n}\u00a0${unit}`;
+}
+
 export function MachinePanel({
   view,
   busy,
@@ -113,11 +152,63 @@ export function MachinePanel({
     const action = actionFor(issue);
     return Boolean(action && busy === action);
   };
-  // Every issue is listed; a check's own issue is listed short, and its full
-  // fix is the shield's alert below.
+  // Every issue is listed. A check's own issue and a worker update are listed
+  // short: their full fix is the shield's alert or the worker box below.
   const layerCodes = useMemo(() => new Set(view.verification.layers.map((l) => l.code)), [view.verification.layers]);
-  const otherIssues = view.issues;
-  const layerFocus = focusIssue && view.verification.layers.some((l) => l.code === focusIssue) ? focusIssue : null;
+  const reduce = useReducedMotion();
+  // "How to fix it" on a short card opens that layer in the shield and brings
+  // its full fix into view.
+  const [fixFocus, setFixFocus] = useState<{ code: string; n: number } | null>(null);
+  const fixElsewhere = (issue: HostIssue) => Boolean((issue.layer && layerCodes.has(issue.layer)) || issue.code === "agent_update_available");
+  const showFix = useCallback(
+    (issue: HostIssue) => {
+      const layer = issue.layer && view.verification.layers.some((l) => l.code === issue.layer) ? issue.layer : null;
+      if (layer) setFixFocus((prev) => ({ code: layer, n: (prev?.n ?? 0) + 1 }));
+      const target = layer ? shieldFixId(view.host_id) : workerBoxId(view.host_id);
+      requestAnimationFrame(() => {
+        const el = document.getElementById(target);
+        if (el && typeof el.scrollIntoView === "function") el.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "center" });
+      });
+    },
+    [reduce, view.host_id, view.verification.layers],
+  );
+  const linked = focusIssue && view.verification.layers.some((l) => l.code === focusIssue) ? focusIssue : null;
+  const layerFocus = fixFocus?.code ?? linked;
+
+  // The log's lines drive the check's stages, the moment they arrive.
+  const [logEvents, setLogEvents] = useState<HostEvent[]>([]);
+  // A clock for "how long ago did that check end": moved by new lines, and
+  // every 15 s so a finished check's stages leave on time.
+  const [now, setNow] = useState(() => Date.now() / 1000);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now() / 1000), 15_000);
+    return () => clearInterval(timer);
+  }, []);
+  const onEvents = useCallback((events: HostEvent[]) => {
+    setLogEvents(events);
+    setNow(Date.now() / 1000);
+  }, []);
+  const progress = useMemo(() => checkProgress(logEvents), [logEvents]);
+  const queued = useMemo(() => view.verification.checking && checkQueued(logEvents), [logEvents, view.verification.checking]);
+  // An offline machine runs no check, and a passed one beside "offline" would
+  // read as good news: the stages show only while it reports.
+  const showProgress = view.online && showCheckProgress(progress, queued, now);
+  // The stages say what "checking" would; the card is not shown twice.
+  const caused = view.issues.some((i) => OFFLINE_CAUSES.has(i.code));
+  const otherIssues = view.issues.filter((i) => !(showProgress && i.code === "checking") && !(caused && i.code === "offline"));
+
+  // The machine became ready while this page was open, for the first time on
+  // this device: celebrate it once. The pill pops on every change of state.
+  const ready = view.readiness.ready;
+  const [seen, setSeen] = useState({ ready, state: view.readiness.state, pops: 0 });
+  const [celebrate, setCelebrate] = useState(false);
+  if (seen.ready !== ready || seen.state !== view.readiness.state) {
+    setSeen({ ready, state: view.readiness.state, pops: seen.pops + 1 });
+    if (!seen.ready && ready && !wasCelebrated(storage(), view.host_id)) setCelebrate(true);
+  }
+  useEffect(() => {
+    if (celebrate) markCelebrated(storage(), view.host_id);
+  }, [celebrate, view.host_id]);
 
   return (
     <div className="space-y-5" data-testid="machine-panel" data-host={view.host_id}>
@@ -126,8 +217,10 @@ export function MachinePanel({
           <div className="flex flex-wrap items-center gap-2.5">
             <h2 className="truncate text-xl font-semibold">{view.name}</h2>
             <span
+              key={seen.pops}
               className={cn(
-                "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium",
+                "hpx-pill inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium",
+                seen.pops > 0 && "hpx-pill-pop",
                 view.readiness.dot === "green"
                   ? "border-emerald/30 bg-emerald/10 text-emerald"
                   : view.readiness.dot === "red"
@@ -137,7 +230,7 @@ export function MachinePanel({
               data-testid="readiness"
               data-state={view.readiness.state}
             >
-              <span className={cn("h-2 w-2 rounded-full", dotClass(view.readiness.dot))} aria-hidden />
+              <span className={cn("hpx-pill-dot h-2 w-2 rounded-full", dotClass(view.readiness.dot))} aria-hidden />
               {view.readiness.label}
             </span>
           </div>
@@ -180,27 +273,60 @@ export function MachinePanel({
         ) : null}
       </header>
 
-      {otherIssues.length > 0 ? (
-        <div className="space-y-3" aria-label={t("dash.hostpanel.issues")}>
+      <AnimatePresence initial={false}>
+        {celebrate ? (
+          <HostLiveCard
+            key="live"
+            hostName={view.name}
+            gpus={Math.max(1, view.gpus.length)}
+            onDismiss={() => setCelebrate(false)}
+            onSetupAnother={() => onAction("setup")}
+          />
+        ) : null}
+      </AnimatePresence>
+
+      {showProgress ? <CheckProgressCard progress={progress} queued={queued} /> : null}
+
+      <div className="space-y-3" aria-label={t("dash.hostpanel.issues")}>
+        <AnimatePresence initial={false} mode="popLayout">
           {otherIssues.map((issue) => (
-            <IssueCard
+            <motion.div
               key={issue.code}
-              id={issueAnchor(issue.code)}
-              issue={issue}
-              hostName={view.name}
-              onAction={issueAction}
-              busy={issueBusy(issue)}
-              actionDisabledReason={issueBlocked(issue)}
-              compact={Boolean(issue.layer && layerCodes.has(issue.layer))}
-            />
+              layout={!reduce}
+              initial={reduce ? false : { opacity: 0, y: -8, scale: 0.98 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={reduce ? { opacity: 0 } : { opacity: 0, scale: 0.97, transition: { duration: 0.18 } }}
+              transition={CARD_SPRING}
+            >
+              <IssueCard
+                id={issueAnchor(issue.code)}
+                issue={issue}
+                hostName={view.name}
+                onAction={issueAction}
+                busy={issueBusy(issue)}
+                actionDisabledReason={issueBlocked(issue)}
+                compact={fixElsewhere(issue)}
+                onShowFix={fixElsewhere(issue) ? () => showFix(issue) : undefined}
+              />
+            </motion.div>
           ))}
-        </div>
-      ) : view.readiness.ready ? (
-        <p className="flex items-center gap-2 rounded-2xl border border-emerald/30 bg-emerald/[0.06] p-4 text-sm text-emerald" role="status">
-          <CheckCircle2 className="h-4 w-4" aria-hidden />
-          {t("dash.hostpanel.all_good")}
-        </p>
-      ) : null}
+          {otherIssues.length === 0 && view.readiness.ready && !celebrate ? (
+            <motion.p
+              key="all-good"
+              layout={!reduce}
+              initial={reduce ? false : { opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0 }}
+              transition={CARD_SPRING}
+              className="flex items-center gap-2 rounded-2xl border border-emerald/30 bg-emerald/[0.06] p-4 text-sm text-emerald"
+              role="status"
+            >
+              <CheckCircle2 className="h-4 w-4" aria-hidden />
+              {t("dash.hostpanel.all_good")}
+            </motion.p>
+          ) : null}
+        </AnimatePresence>
+      </div>
 
       <section aria-label={t("dash.hostpanel.gpus")}>
         <h3 className="mb-2 text-sm font-semibold">{t("dash.hostpanel.gpus")}</h3>
@@ -217,7 +343,7 @@ export function MachinePanel({
 
       <div className="grid gap-4 lg:grid-cols-2">
         <NetworkCard network={view.network} />
-        <section className="space-y-3 rounded-2xl border border-border bg-surface p-5" aria-label={t("dash.hostpanel.worker")}>
+        <section id={workerBoxId(view.host_id)} className="scroll-mt-24 space-y-3 rounded-2xl border border-border bg-surface p-5" aria-label={t("dash.hostpanel.worker")}>
           <h3 className="flex items-center gap-2 text-sm font-semibold">
             <ShieldCheck className="h-4 w-4 text-accent-cyan" aria-hidden />
             {t("dash.hostpanel.worker")}
@@ -241,9 +367,9 @@ export function MachinePanel({
                 {update.label || t("dash.hostpanel.update")}
               </Button>
             </div>
-          ) : (
+          ) : view.agent.version && view.agent.version === view.agent.latest ? (
             <p className="text-sm text-emerald">{t("dash.hostpanel.up_to_date")}</p>
-          )}
+          ) : null}
           {view.agent.last_update && view.agent.last_update.status !== "completed" && view.agent.last_update.status !== "pending" ? (
             <p className="text-xs text-accent-gold">
               {t("dash.hostpanel.last_update", { status: view.agent.last_update.status.replace(/_/g, " ") })}
@@ -262,6 +388,8 @@ export function MachinePanel({
         hostName={view.name}
         checking={view.verification.checking}
         focusCode={layerFocus}
+        focusNonce={fixFocus?.n}
+        detailId={shieldFixId(view.host_id)}
         onAction={issueAction}
         actionBusy={busy === "check"}
         actionDisabledReason={issueBlocked}
@@ -269,11 +397,15 @@ export function MachinePanel({
       <p className="text-xs text-text-muted">
         {view.verification.last_check_at ? t("dash.hostpanel.last_check", { when: relativeTime(view.verification.last_check_at, displayLocale) }) : t("dash.hostpanel.never_checked")}
         {view.verification.next_check_at && !view.verification.hold
-          ? ` · ${t("dash.hostpanel.next_check", { when: relativeTime(view.verification.next_check_at, displayLocale) })}`
+          ? ` · ${
+              view.verification.next_check_at <= now
+                ? t("dash.hostpanel.next_check_due")
+                : t("dash.hostpanel.next_check", { when: relativeTime(view.verification.next_check_at, displayLocale, now) })
+            }`
           : ""}
       </p>
 
-      <HostLog target={{ hostId: view.host_id }} onNewEvents={onLogEvents} />
+      <HostLog target={{ hostId: view.host_id }} onNewEvents={onLogEvents} onEvents={onEvents} />
 
       {view.failures.length > 0 ? (
         <section className="rounded-2xl border border-border bg-surface p-5" aria-label={t("dash.hostpanel.failures")}>
@@ -379,10 +511,10 @@ function NetworkCard({ network }: { network: HostNetwork | null }) {
                   <tr key={row.key} data-pass={pass === null ? undefined : String(pass)}>
                     <td className="py-0.5 text-text-secondary">{t(`dash.hostpanel.net_${row.key}`)}</td>
                     <td className={cn("py-0.5 font-mono", pass === false ? "text-accent-red" : pass ? "text-emerald" : undefined)}>
-                      {num(row.got, displayLocale)} {row.unit}
+                      {withUnit(row.got, row.unit, displayLocale)}
                     </td>
                     <td className="py-0.5 font-mono text-text-muted">
-                      {row.need != null ? `${row.prefix} ${num(row.need, displayLocale)} ${row.unit}` : "—"}
+                      {row.need != null ? `${row.prefix}\u00a0${withUnit(row.need, row.unit, displayLocale)}` : "—"}
                     </td>
                   </tr>
                 );
@@ -390,7 +522,7 @@ function NetworkCard({ network }: { network: HostNetwork | null }) {
               {network.latency_avg_ms != null ? (
                 <tr>
                   <td className="py-0.5 text-text-secondary">{t("dash.hostpanel.net_latency")}</td>
-                  <td className="py-0.5 font-mono">{num(network.latency_avg_ms, displayLocale)} ms</td>
+                  <td className="py-0.5 font-mono">{withUnit(network.latency_avg_ms, "ms", displayLocale)}</td>
                   <td />
                 </tr>
               ) : null}
