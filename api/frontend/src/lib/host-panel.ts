@@ -332,7 +332,7 @@ export function readHostPush(data: Record<string, unknown> | null | undefined): 
  * card adds nothing: the cause says the machine shows offline, and its fix is
  * the one to follow.
  */
-export const OFFLINE_CAUSES = new Set(["credentials_refused", "gpu_lost"]);
+export const OFFLINE_CAUSES = new Set(["credentials_refused", "gpu_lost", "driver_mismatch"]);
 
 /**
  * Log lines after which a machine's panel is read again: they change what it

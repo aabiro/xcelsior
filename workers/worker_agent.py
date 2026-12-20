@@ -305,8 +305,10 @@ PREFER_GVISOR = os.environ.get("XCELSIOR_PREFER_GVISOR", "true").lower() in ("1"
 #: line. A second network measurement waits a full minute, because the
 #: download endpoint refuses a sooner one. The panel also hears when the
 #: machine slept, when Docker stops answering, when Docker's disk is nearly
-#: full and when the clock is off (check_machine_health), and its lines are
-#: dated by Xcelsior's clock.
+#: full, when the clock is off and when the NVIDIA driver was updated but not
+#: loaded (check_machine_health), and the driver's Xid events that NVIDIA's
+#: catalog puts on the machine (xid_listener). Its lines are dated by
+#: Xcelsior's clock.
 VERSION = "2.6.6"
 _HOST_SSH_USER_RE = re.compile(r"\A[A-Za-z0-9_.-]{1,64}\Z")
 
@@ -6775,13 +6777,21 @@ def _say_gpu_lost(error: str) -> None:
             return
     except OSError:
         pass
+    data: dict = {"error": error[:300], "version": VERSION}
+    code = "gpu_lost"
+    versions = driver_versions()
+    if "mismatch" in error.lower() or (versions is not None and versions[0] != versions[1]):
+        # The driver was updated and the machine not restarted: a restart fixes it.
+        code = "driver_mismatch"
+        if versions is not None:
+            data.update(loaded=versions[0], installed=versions[1])
     host_event(
         "agent.gpu_lost",
         f"The worker could not read the GPU and stopped: {error}. It starts again in a few "
         "seconds; the machine shows offline until the GPU answers.",
         level="error",
-        issue_code="gpu_lost",
-        data={"error": error[:300], "version": VERSION},
+        issue_code=code,
+        data=data,
     )
     _send_host_events_before_exit()
     try:
@@ -12179,6 +12189,49 @@ def _docker_answer() -> str | None:
     return said[-1][:300] if said else f"docker info exited with status {out.returncode}"
 
 
+_DRIVER_LIB_DIRS = (
+    "/usr/lib/x86_64-linux-gnu",
+    "/usr/lib64",
+    "/usr/lib/aarch64-linux-gnu",
+    "/usr/lib",
+)
+
+
+def driver_versions() -> tuple[str, str] | None:
+    """The NVIDIA driver version the kernel has loaded, and the one programs load, or None.
+
+    The kernel's is in /proc/driver/nvidia/version; a program's is the library
+    libnvidia-ml.so.1 points to. They differ when the driver was updated and
+    the machine not restarted: every program started since fails with "Driver/
+    library version mismatch" (both of Xcelsior's own machines hit this on
+    2026-12-04). Both are readable without root.
+    """
+    try:
+        text = Path("/proc/driver/nvidia/version").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    found = re.search(r"Kernel Module(?: for \S+)?\s+(\d+(?:\.\d+)+)", text)
+    if not found:
+        return None
+    for libdir in _DRIVER_LIB_DIRS:
+        link = os.path.join(libdir, "libnvidia-ml.so.1")
+        if not os.path.exists(link):
+            continue
+        name = os.path.basename(os.path.realpath(link))
+        lib = re.fullmatch(r"libnvidia-ml\.so\.(\d+(?:\.\d+)+)", name)
+        if lib:
+            return found.group(1), lib.group(1)
+    return None
+
+
+def _boot_id() -> str:
+    """This boot's id: a line written on another boot is from before a restart."""
+    try:
+        return Path("/proc/sys/kernel/random/boot_id").read_text(encoding="utf-8").strip()[:64]
+    except OSError:
+        return ""
+
+
 def machine_conditions_now() -> tuple[dict[str, tuple[str, dict]], dict[str, str]]:
     """What is wrong with the machine now: condition -> (line, data); and the
     words for each that has ended."""
@@ -12203,6 +12256,17 @@ def machine_conditions_now() -> tuple[dict[str, tuple[str, dict]], dict[str, str
             )
         else:
             ended["disk_low"] = f"Docker's disk has room again: {disk['free_gb']} GB free."
+    versions = driver_versions()
+    if versions is not None:
+        loaded, installed = versions
+        if loaded != installed:
+            found["driver_mismatch"] = (
+                f"The NVIDIA driver was updated to {installed} but {loaded} is still loaded: "
+                "programs started since cannot use the GPU until the machine restarts.",
+                {"loaded": loaded, "installed": installed},
+            )
+        else:
+            ended["driver_mismatch"] = f"The NVIDIA driver {loaded} is loaded."
     offset = _clock_offset_sec
     if offset is not None:
         limit = CLOCK_SKEW_SEC / 2 if "clock_skew" in _machine_warned else CLOCK_SKEW_SEC
@@ -12251,7 +12315,7 @@ def check_machine_health(now: float | None = None) -> None:
             host_event(
                 "machine.warning",
                 message,
-                level="error" if code == "docker_down" else "warn",
+                level="error" if code in ("docker_down", "driver_mismatch") else "warn",
                 issue_code=code,
                 data={"condition": code, **data},
             )
@@ -12262,6 +12326,106 @@ def check_machine_health(now: float | None = None) -> None:
                 host_event("machine.ok", ended[code], data={"condition": code})
     except Exception as exc:  # the panel's lines must never stop the loop
         log.warning("machine health check failed: %s", exc)
+
+
+#: NVIDIA's Xid catalog (docs.nvidia.com/deploy/xid-errors), grouped by what an
+#: owner does about them: the catalog's words, and the panel issue. The Xids
+#: it puts on the application (13, 31, 43, 45, 68, 69 and others) are a
+#: renter's program, not the machine, and stay in the journal.
+XID_ISSUES: dict[int, tuple[str, str]] = {
+    79: ("gpu_fell_off_bus", "GPU has fallen off the bus"),
+    48: ("gpu_memory_errors", "double bit ECC error"),
+    64: ("gpu_memory_errors", "GPU memory remapping failure"),
+    95: ("gpu_memory_errors", "uncontained memory error"),
+    140: ("gpu_memory_errors", "ECC unrecovered error"),
+    62: ("gpu_needs_reset", "internal micro-controller halt"),
+    119: ("gpu_needs_reset", "GSP RPC timeout"),
+    120: ("gpu_needs_reset", "GSP error"),
+    143: ("gpu_needs_reset", "GPU initialization error"),
+}
+#: A card that repeats an Xid is said once per this long.
+XID_SAY_EVERY_SEC = 3600
+
+
+def note_xid(nvml, event, said: dict, boot: str, now: float | None = None) -> str | None:
+    """Say one Xid event on the panel when the catalog puts it on the machine.
+
+    Returns the issue it was said as, or None. Never raises.
+    """
+    try:
+        xid = int(getattr(event, "eventData", 0) or 0)
+        uuid = ""
+        with suppress(Exception):
+            raw = nvml.nvmlDeviceGetUUID(event.device)
+            uuid = raw.decode() if isinstance(raw, bytes) else str(raw or "")
+        known = XID_ISSUES.get(xid)
+        log.warning("GPU %s reported Xid %d%s", uuid or "?", xid, f" ({known[1]})" if known else "")
+        if known is None or (uuid and not gpu_is_offered(uuid)):
+            return None
+        code, words = known
+        current = time.time() if now is None else now
+        if current - said.get((code, uuid), float("-inf")) < XID_SAY_EVERY_SEC:
+            return None
+        said[(code, uuid)] = current
+        host_event(
+            "machine.warning",
+            f"The NVIDIA driver reported Xid {xid} on {uuid or 'a GPU'}: {words}.",
+            level="error",
+            issue_code=code,
+            data={"condition": code, "xid": xid, "words": words, "gpu_uuid": uuid, "boot_id": boot},
+        )
+        flush_host_events_soon()
+        return code
+    except Exception as exc:  # a GPU line must never stop the listener
+        log.warning("Xid event not noted: %s", exc)
+        return None
+
+
+def xid_listener() -> None:
+    """Background thread: the driver's Xid events as they happen, through NVML.
+
+    NVML delivers them without root (the kernel log needs it on most hosts),
+    on every GPU that supports them, GeForce included.
+    """
+    try:
+        import pynvml
+    except ImportError:
+        log.info("Xid events: pynvml is not installed")
+        return
+    said: dict = {}
+    boot = _boot_id()
+    while not _shutdown.is_set():
+        event_set = None
+        try:
+            event_set = pynvml.nvmlEventSetCreate()
+            registered = 0
+            for index in range(pynvml.nvmlDeviceGetCount()):
+                handle = pynvml.nvmlDeviceGetHandleByIndex(index)
+                kinds = pynvml.nvmlDeviceGetSupportedEventTypes(handle)
+                if kinds & pynvml.nvmlEventTypeXidCriticalError:
+                    pynvml.nvmlDeviceRegisterEvents(
+                        handle, pynvml.nvmlEventTypeXidCriticalError, event_set
+                    )
+                    registered += 1
+            if not registered:
+                log.info("Xid events: no GPU here reports them")
+                return
+            while not _shutdown.is_set():
+                try:
+                    event = pynvml.nvmlEventSetWait_v2(event_set, 5000)
+                except pynvml.NVMLError as exc:
+                    if getattr(exc, "value", None) == pynvml.NVML_ERROR_TIMEOUT:
+                        continue
+                    raise
+                note_xid(pynvml, event, said, boot)
+        except Exception as exc:
+            log.warning("Xid events: %s; listening again in a minute", exc)
+            if _shutdown.wait(60):
+                return
+        finally:
+            if event_set is not None:
+                with suppress(Exception):
+                    pynvml.nvmlEventSetFree(event_set)
 
 
 # ── Heartbeat Thread ─────────────────────────────────────────────────
@@ -12736,7 +12900,7 @@ def main():
     host_event(
         "agent.started",
         f"Worker {VERSION} started ({gpu_info.get('gpu_model') or 'GPU model unknown'}).",
-        data={"version": VERSION},
+        data={"version": VERSION, "boot_id": _boot_id()},
     )
 
     # ── Protocol negotiation (Phase 5): v2 claim/ACK + fenced leases ──
@@ -12879,6 +13043,12 @@ def main():
     disk_thread = threading.Thread(target=disk_guard_loop, name="disk-guard", daemon=True)
     disk_thread.start()
     threads.append(disk_thread)
+
+    # The driver's Xid events, for the host panel (2.6.6)
+    if nvml_ok:
+        xid_thread = threading.Thread(target=xid_listener, name="xid-events", daemon=True)
+        xid_thread.start()
+        threads.append(xid_thread)
 
     # Periodic volume orphan cleanup thread (every 30 min)
     def _volume_orphan_cleanup_loop():

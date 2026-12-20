@@ -55,16 +55,21 @@ CHECK_KINDS = (
 OFFLINE_CAUSE_KINDS = ("credentials.refused", "agent.gpu_lost", "host.online")
 #: The issues those lines name. The panel shows the cause in full and the plain
 #: "offline" card beside it no more (lib/host-panel.ts OFFLINE_CAUSES; a test holds both).
-OFFLINE_CAUSE_CODES = ("credentials_refused", "gpu_lost")
+OFFLINE_CAUSE_CODES = ("credentials_refused", "gpu_lost", "driver_mismatch")
 #: What the worker says about the machine itself (agent 2.6.6): a
 #: ``machine.warning`` line naming the condition when it starts, again every six
 #: hours while it lasts, and a ``machine.ok`` line when it ends. A new run of the
 #: worker (``agent.started``) says again what still holds.
 MACHINE_KINDS = ("machine.warning", "machine.ok", "agent.started")
 #: Conditions that last until the worker says they ended.
-MACHINE_STATES = ("docker_down", "disk_low", "clock_skew")
+MACHINE_STATES = ("driver_mismatch", "docker_down", "disk_low", "clock_skew")
 #: A condition the worker repeats every six hours is stale after seven.
 MACHINE_STATE_FRESH_SEC = 7 * 3600
+#: What the driver reported about a GPU (NVML Xid events): it lasts until the
+#: machine restarts (a newer ``agent.started`` line from another boot), and is
+#: shown a day at most.
+MACHINE_UNTIL_RESTART = ("gpu_fell_off_bus", "gpu_memory_errors", "gpu_needs_reset")
+MACHINE_UNTIL_RESTART_SEC = 24 * 3600
 #: Things that happened, and how long each stays on the panel.
 MACHINE_HAPPENINGS = {"host_sleeps": 24 * 3600}
 #: Failures shown on the panel, newest first.
@@ -230,6 +235,29 @@ def network_cause(check: Mapping[str, Any]) -> str | None:
     return None
 
 
+def thermal_cause(check: Mapping[str, Any]) -> str | None:
+    """The issue for a thermal check that failed for a reason other than heat.
+
+    Read from the check's figures (``measured``, recorded since this change):
+    a card whose test stopped under load, or a card slowed by its power, not
+    its temperature. A record without them is the heat issue, as before.
+    """
+    from verification import VERIFICATION_THRESHOLDS
+
+    measured = check.get("measured") or {}
+    if measured.get("failed_under_load"):
+        return "gpu_unstable_under_load"
+    limit = float(VERIFICATION_THRESHOLDS["max_throttle_share_pct"]) / 100
+    power = float(measured.get("power_fault_share") or 0)
+    if power > limit and not measured.get("too_hot") and not measured.get("heat_fault"):
+        return "thermal_power"
+    return None
+
+
+#: The layers whose failure can name a more exact cause than the layer.
+_LAYER_CAUSES = {"network_quality": network_cause, "thermal_stability": thermal_cause}
+
+
 def _check_facts(check: Mapping[str, Any], lang: str) -> dict[str, Any]:
     facts = {
         "measured": str(check.get("actual") or "?"),
@@ -264,7 +292,7 @@ def layer_views(checks: Iterable[Mapping[str, Any]] | None, lang: str = "en") ->
             "issue": None,
         }
         if check and status == CHECK_FAIL:
-            cause = network_cause(check) if code == "network_quality" else None
+            cause = _LAYER_CAUSES[code](check) if code in _LAYER_CAUSES else None
             view["issue"] = describe(cause or code, lang, **_check_facts(check, lang))
         elif check and status != CHECK_PASS:
             view["issue"] = describe(
@@ -691,6 +719,8 @@ def host_views(host_ids: list[str], lang: str = "en", *, now: float | None = Non
             issues.insert(0, describe("offline", lang, **facts))
             cause = _offline_cause(host_id, last_seen, lang)
             if cause:
+                # The worker may have said it before it stopped: one card, the cause.
+                issues = [i for i in issues if i["code"] != cause["code"]]
                 issues.insert(0, cause)
         if paused:
             issues.insert(0, describe("paused", lang))
@@ -874,8 +904,7 @@ def event_issue(event: Mapping[str, Any], lang: str = "en") -> dict | None:
     if data.get("measured"):
         facts["measured"] = host_events.clean_text(data["measured"], 300)
     facts.update(_event_facts(event, lang))
-    if event.get("kind") == "machine.warning":
-        facts.update(_machine_facts(code, data, lang))
+    facts.update(_machine_facts(code, data, lang))
     try:
         return describe(code, lang, **facts)
     except KeyError:
@@ -961,8 +990,10 @@ def _offline_cause(host_id: str, last_seen: float, lang: str) -> dict | None:
     # The cause belongs to this silence: written around or after the last word.
     if last_seen and float(event["at"]) < last_seen - 300:
         return None
+    code = str(event.get("issue_code") or "")
+    facts = {**_event_facts(event, lang), **_machine_facts(code, event.get("data") or {}, lang)}
     try:
-        return describe(str(event.get("issue_code") or ""), lang, **_event_facts(event, lang))
+        return describe(code, lang, **facts)
     except KeyError:
         return None
 
@@ -1000,6 +1031,20 @@ def _machine_facts(code: str, data: Mapping[str, Any], lang: str) -> dict[str, A
             facts["required"] = f"{limit} s d'écart au plus" if fr else f"Within {limit} s"
     elif code == "docker_down" and data.get("error"):
         facts["details"] = host_events.clean_text(data["error"], 300)
+    elif code == "driver_mismatch" and data.get("loaded") and data.get("installed"):
+        loaded = host_events.clean_text(data["loaded"], 40)
+        installed = host_events.clean_text(data["installed"], 40)
+        facts["measured"] = (
+            f"{loaded} chargé, {installed} installé"
+            if fr
+            else f"{loaded} loaded, {installed} installed"
+        )
+        facts["required"] = "La même version" if fr else "The same version"
+    elif code in MACHINE_UNTIL_RESTART and isinstance(data.get("xid"), int):
+        what = host_events.clean_text(data.get("words") or "", 120)
+        gpu = host_events.clean_text(data.get("gpu_uuid") or "", 80)
+        measured = f"Xid {data['xid']}" + (f" ({what})" if what else "")
+        facts["measured"] = measured + (f", {gpu}" if gpu else "")
     return facts
 
 
@@ -1015,26 +1060,38 @@ def machine_conditions(
     """
     lang = lang_of(lang)
     reference = min(now, last_seen) if last_seen else now
-    since = reference - max(MACHINE_STATE_FRESH_SEC, *MACHINE_HAPPENINGS.values())
+    since = reference - max(
+        MACHINE_STATE_FRESH_SEC, MACHINE_UNTIL_RESTART_SEC, *MACHINE_HAPPENINGS.values()
+    )
     decided: dict[str, Mapping[str, Any] | None] = {}
     restarted = False
+    #: The boots the worker started on after the lines still to read.
+    boots: set[str] = set()
     for line in host_events.recent_events(host_id, MACHINE_KINDS, since):
+        data = line.get("data") or {}
         if line["kind"] == "agent.started":
             restarted = True
+            boots.add(str(data.get("boot_id") or ""))
             continue
-        data = line.get("data") or {}
         code = str(data.get("condition") or line.get("issue_code") or "")
         if code in decided:
             continue
         age = reference - float(line["at"])
+        warned = line["kind"] == "machine.warning"
         if code in MACHINE_HAPPENINGS:
-            warned = line["kind"] == "machine.warning" and age <= MACHINE_HAPPENINGS[code]
-            decided[code] = line if warned else None
+            decided[code] = line if warned and age <= MACHINE_HAPPENINGS[code] else None
+        elif code in MACHINE_UNTIL_RESTART:
+            # A worker started since on another boot, or on one it did not
+            # name, means the machine restarted, which resets the GPU.
+            boot = str(data.get("boot_id") or "")
+            rebooted = any(not b or b != boot for b in boots)
+            live = warned and not rebooted and age <= MACHINE_UNTIL_RESTART_SEC
+            decided[code] = line if live else None
         elif code in MACHINE_STATES:
-            live = line["kind"] == "machine.warning" and not restarted
+            live = warned and not restarted
             decided[code] = line if live and age <= MACHINE_STATE_FRESH_SEC else None
     issues = []
-    for code in (*MACHINE_STATES, *MACHINE_HAPPENINGS):
+    for code in (*MACHINE_STATES, *MACHINE_UNTIL_RESTART, *MACHINE_HAPPENINGS):
         line = decided.get(code)
         if line is None:
             continue

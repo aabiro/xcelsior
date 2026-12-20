@@ -12,7 +12,12 @@ Held here:
 * the worker measures its clock against the API's answer and dates its lines
   by Xcelsior's clock;
 * the panel shows what the worker last said, in the reader's language, and
-  drops it on the worker's word, on a new run of the worker, or once stale.
+  drops it on the worker's word, on a new run of the worker, or once stale;
+* a driver updated but not loaded is named as that, not as a lost GPU;
+* the Xids NVIDIA's catalog puts on the machine reach the panel until it
+  restarts, and a renter's program's do not;
+* a failed thermal check says whether it was heat, power, or a card that
+  stopped under load.
 """
 
 from __future__ import annotations
@@ -326,3 +331,314 @@ def test_docker_down_holds_the_machine_and_its_log_line_carries_the_fix(host):
     assert issue["code"] == "docker_down"
     assert {f["key"]: f["value"] for f in issue["facts"]} == {"details": DOCKER_GONE}
     assert "sudo systemctl restart docker" in issue["commands"]
+
+
+# ── The NVIDIA driver ─────────────────────────────────────────────────
+
+#: /proc/driver/nvidia/version as Xcelsior's two machines print it (2026-12-20).
+PROPRIETARY = (
+    "NVRM version: NVIDIA UNIX x86_64 Kernel Module  580.196.07  Wed Oct  7 19:57:28 UTC 2026\n"
+)
+OPEN = (
+    "NVRM version: NVIDIA UNIX Open Kernel Module for x86_64  595.112.07  Release Build  "
+    "(dvs-builder@U22-I3-AL23-31-2)  Tue Oct 20 09:16:38 UTC 2026\n"
+)
+
+
+@pytest.fixture
+def driver(monkeypatch, tmp_path):
+    """A /proc/driver/nvidia/version and a libnvidia-ml.so.1 a test writes."""
+    from pathlib import Path
+
+    proc = tmp_path / "version"
+    lib = tmp_path / "lib"
+    lib.mkdir()
+    real_path = Path
+
+    def fake_path(value, *rest):
+        if str(value) == "/proc/driver/nvidia/version":
+            return real_path(proc)
+        return real_path(value, *rest)
+
+    monkeypatch.setattr(worker_agent, "Path", fake_path)
+    monkeypatch.setattr(worker_agent, "_DRIVER_LIB_DIRS", (str(lib),))
+
+    def install(proc_text: str, library_version: str | None):
+        proc.write_text(proc_text)
+        for old in lib.iterdir():
+            old.unlink()
+        if library_version:
+            target = lib / f"libnvidia-ml.so.{library_version}"
+            target.write_text("")
+            (lib / "libnvidia-ml.so.1").symlink_to(target.name)
+
+    return install
+
+
+def test_the_loaded_and_installed_driver_are_read_from_both_kernel_modules(driver):
+    driver(PROPRIETARY, "580.196.07")
+    assert worker_agent.driver_versions() == ("580.196.07", "580.196.07")
+    driver(OPEN, "595.112.07")
+    assert worker_agent.driver_versions() == ("595.112.07", "595.112.07")
+    driver(PROPRIETARY, None)
+    assert worker_agent.driver_versions() is None
+
+
+def test_a_driver_updated_but_not_loaded_holds_the_machine_until_it_restarts(machine, driver):
+    # What both machines' kernel logs show on 2026-12-04: the module still
+    # loaded is the old one, and every new program is refused.
+    agent = worker_agent
+    driver(PROPRIETARY.replace("580.196.07", "580.178.04"), "580.196.07")
+    agent.check_machine_health(now=T0)
+    line = agent._host_events[0]
+    assert line["issue_code"] == "driver_mismatch" and line["level"] == "error"
+    assert line["data"] == {
+        "condition": "driver_mismatch",
+        "loaded": "580.178.04",
+        "installed": "580.196.07",
+    }
+    driver(PROPRIETARY, "580.196.07")  # restarted
+    agent.check_machine_health(now=T0 + 700)
+    assert _said() == [("machine.warning", "driver_mismatch"), ("machine.ok", "driver_mismatch")]
+
+
+def test_a_worker_that_cannot_start_for_a_driver_update_says_a_restart_fixes_it(
+    machine, driver, monkeypatch, tmp_path
+):
+    agent = worker_agent
+    monkeypatch.setattr(agent, "_gpu_lost_mark_path", lambda: tmp_path / ".gpu-lost-said")
+    monkeypatch.setattr(agent, "_send_host_events_before_exit", lambda: None)
+    driver(OPEN.replace("595.112.07", "595.99.02"), "595.112.07")
+    agent._say_gpu_lost("Failed to initialize NVML: Driver/library version mismatch")
+    line = agent._host_events[0]
+    assert (line["kind"], line["issue_code"]) == ("agent.gpu_lost", "driver_mismatch")
+    assert line["data"]["loaded"] == "595.99.02" and line["data"]["installed"] == "595.112.07"
+
+    (tmp_path / ".gpu-lost-said").unlink()
+    driver(OPEN, None)  # no driver loaded at all: the GPU is lost
+    agent._say_gpu_lost("NVIDIA-SMI has failed because it couldn't communicate with the driver")
+    assert agent._host_events[-1]["issue_code"] == "gpu_lost"
+
+
+# ── The driver's Xid events ──────────────────────────────────────────
+
+
+class _NVML:
+    """pynvml as one GPU answers: an RTX 2060's supported events (0xc19c, read
+    on Xcelsior's laptop host) and the Xids a test queues."""
+
+    nvmlEventTypeXidCriticalError = 0x8
+    NVML_ERROR_TIMEOUT = 10
+
+    class NVMLError(Exception):
+        def __init__(self, value):
+            super().__init__(value)
+            self.value = value
+
+    def __init__(self, xids, done, uuid="GPU-f22a551d-2bee-2f17-22af-454481edcdc7"):
+        self.queue = [SimpleNamespace(eventData=x, device="gpu0", eventType=0x8) for x in xids]
+        self.done, self.uuid, self.registered, self.freed = done, uuid, [], False
+
+    def nvmlEventSetCreate(self):
+        return "events"
+
+    def nvmlDeviceGetCount(self):
+        return 1
+
+    def nvmlDeviceGetHandleByIndex(self, index):
+        return f"gpu{index}"
+
+    def nvmlDeviceGetSupportedEventTypes(self, handle):
+        return 0xC19C
+
+    def nvmlDeviceRegisterEvents(self, handle, kinds, events):
+        self.registered.append((handle, kinds))
+
+    def nvmlEventSetWait_v2(self, events, timeout_ms):
+        if self.queue:
+            return self.queue.pop(0)
+        self.done.set()
+        raise self.NVMLError(self.NVML_ERROR_TIMEOUT)
+
+    def nvmlDeviceGetUUID(self, handle):
+        return self.uuid.encode()
+
+    def nvmlEventSetFree(self, events):
+        self.freed = True
+
+
+def test_the_xids_nvidia_puts_on_the_machine_reach_the_panel_and_a_renters_do_not(
+    machine, monkeypatch
+):
+    import sys
+    import threading
+
+    agent = worker_agent
+    done = threading.Event()
+    nvml = _NVML([13, 79, 79, 31, 48], done)
+    monkeypatch.setitem(sys.modules, "pynvml", nvml)
+    monkeypatch.setattr(agent, "_shutdown", done)
+    monkeypatch.setattr(agent, "_boot_id", lambda: "boot-a")
+    agent.xid_listener()
+
+    assert nvml.registered == [("gpu0", 0x8)] and nvml.freed
+    said = [(e["issue_code"], e["data"]["xid"]) for e in agent._host_events]
+    # 13 and 31 are a program's faults; the second 79 within the hour is not said again.
+    assert said == [("gpu_fell_off_bus", 79), ("gpu_memory_errors", 48)]
+    fell = agent._host_events[0]
+    assert fell["data"]["gpu_uuid"] == nvml.uuid and fell["data"]["boot_id"] == "boot-a"
+    assert "GPU has fallen off the bus" in fell["message"]
+
+
+def test_an_xid_on_a_gpu_this_host_does_not_offer_is_not_said(machine, monkeypatch):
+    import threading
+
+    agent = worker_agent
+    monkeypatch.setattr(agent, "gpu_is_offered", lambda uuid: False)
+    nvml = _NVML([], threading.Event())
+    event = SimpleNamespace(eventData=79, device="gpu0")
+    assert agent.note_xid(nvml, event, {}, "boot-a") is None
+    assert agent._host_events == []
+
+
+# ── The panel: the driver, the GPU, and heat or power ────────────────
+
+
+@pytest.mark.needs_db
+def test_the_driver_and_xid_issues_show_with_their_versions_until_the_machine_restarts(host):
+    from host_health import machine_conditions
+
+    now = time.time()
+    _line(host, "agent.started", "", now - 4000, version="2.6.6", boot_id="boot-a")
+    _line(
+        host,
+        "machine.warning",
+        "driver_mismatch",
+        now - 3000,
+        loaded="580.178.04",
+        installed="580.196.07",
+    )
+    _line(
+        host,
+        "machine.warning",
+        "gpu_fell_off_bus",
+        now - 2000,
+        xid=79,
+        words="GPU has fallen off the bus",
+        gpu_uuid="GPU-1234",
+        boot_id="boot-a",
+    )
+    issues = {i["code"]: i for i in machine_conditions(host, "en", last_seen=now, now=now)}
+    assert list(issues) == ["driver_mismatch", "gpu_fell_off_bus"]
+    facts = lambda issue: {f["key"]: f["value"] for f in issue["facts"]}  # noqa: E731
+    assert facts(issues["driver_mismatch"]) == {
+        "measured": "580.178.04 loaded, 580.196.07 installed",
+        "required": "The same version",
+    }
+    assert facts(issues["gpu_fell_off_bus"]) == {
+        "measured": "Xid 79 (GPU has fallen off the bus), GPU-1234"
+    }
+    fr = {i["code"]: i for i in machine_conditions(host, "fr", last_seen=now, now=now)}
+    assert facts(fr["driver_mismatch"])["measured"] == "580.178.04 chargé, 580.196.07 installé"
+
+    # The worker restarted on the same boot: the GPU was not reset.
+    _line(host, "agent.started", "", now - 1000, version="2.6.6", boot_id="boot-a")
+    assert _codes(host, now=now) == ["gpu_fell_off_bus"]
+    # The machine restarted.
+    _line(host, "agent.started", "", now - 500, version="2.6.6", boot_id="boot-b")
+    assert _codes(host, now=now) == []
+
+
+@pytest.mark.needs_db
+def test_an_offline_machine_whose_driver_was_updated_shows_one_card_for_it(host):
+    import host_events
+    from host_health import host_views
+
+    from control_plane.db import control_plane_transaction
+
+    now = time.time()
+    with control_plane_transaction() as conn:
+        conn.execute(
+            "UPDATE hosts SET last_observed_at = now() - interval '30 minutes' WHERE host_id = %s",
+            (host,),
+        )
+    _line(
+        host,
+        "machine.warning",
+        "driver_mismatch",
+        now - 1900,
+        loaded="595.99.02",
+        installed="595.112.07",
+    )
+    host_events.record(
+        host,
+        "agent.gpu_lost",
+        "The worker could not read the GPU and stopped",
+        source="agent",
+        level="error",
+        issue_code="driver_mismatch",
+        data={
+            "error": "Driver/library version mismatch",
+            "loaded": "595.99.02",
+            "installed": "595.112.07",
+        },
+        at=now - 1800,
+    )
+    view = host_views([host], "en")[0]
+    codes = [i["code"] for i in view["issues"]]
+    assert view["online"] is False and codes[0] == "driver_mismatch"
+    assert codes.count("driver_mismatch") == 1
+
+
+def _thermal(samples: list[dict]) -> dict:
+    """A report whose one card held ``samples`` for the five-minute sustained load."""
+    import xcelsior_bench
+
+    run = {
+        "schema": xcelsior_bench.SCHEMA,
+        "bench_version": xcelsior_bench.BENCH_VERSION,
+        "gpu_model": "NVIDIA GeForce RTX 3060",
+        "gpu_uuid": "GPU-f22a551d-2bee-2f17-22af-454481edcdc7",
+        "sustained": xcelsior_bench.summarize_sustained(samples * 300, 300.0),
+        "errors": {},
+    }
+    return dict(worker_agent._verification_fields(run))
+
+
+def _layer_issue(check) -> str | None:
+    from host_health import layer_views
+
+    layer = next(v for v in layer_views([check.to_dict()]) if v["code"] == "thermal_stability")
+    return layer["issue"]["code"] if layer["issue"] else None
+
+
+def test_a_thermal_check_names_power_heat_or_a_card_that_stopped():
+    from verification import check_thermal_stability
+
+    power = check_thermal_stability(
+        _thermal([{"sm_clock_mhz": 1500, "temp_c": 68.0, "power_w": 170.0, "throttle_bits": 0x80}])
+    )
+    assert not power.passed and power.measured["power_fault_share"] == 1.0
+    assert _layer_issue(power) == "thermal_power"
+
+    hot = check_thermal_stability(
+        _thermal([{"sm_clock_mhz": 1100, "temp_c": 93.0, "power_w": 170.0, "throttle_bits": 0x40}])
+    )
+    assert not hot.passed and hot.measured["heat_fault"] and hot.measured["too_hot"]
+    assert _layer_issue(hot) == "thermal_stability"
+
+    report = _thermal(
+        [{"sm_clock_mhz": 1800, "temp_c": 70.0, "power_w": 170.0, "throttle_bits": 4}]
+    )
+    assert check_thermal_stability(report).passed
+    report["bench_failed"] = [{"gpu_uuid": "GPU-b", "reason": "the benchmark exited with code 1"}]
+    stopped = check_thermal_stability(report)
+    assert _layer_issue(stopped) == "gpu_unstable_under_load"
+
+    # A check recorded before the figures were kept is the heat issue, as before.
+    old = power.to_dict()
+    old["measured"] = {}
+    from host_health import layer_views
+
+    layer = next(v for v in layer_views([old]) if v["code"] == "thermal_stability")
+    assert layer["issue"]["code"] == "thermal_stability"

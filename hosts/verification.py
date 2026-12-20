@@ -662,6 +662,7 @@ def check_thermal_stability(report: dict) -> VerificationResult:
             expected="every GPU's benchmark completes under full load",
             actual="; ".join(f"{f['gpu_uuid']}: {f['reason']}" for f in failed) + together,
             details="a GPU's benchmark failed while every GPU on the host was loaded",
+            measured={"failed_under_load": len(failed)},
         )
     first = _thermal_one(report)
     others = [
@@ -678,6 +679,15 @@ def check_thermal_stability(report: dict) -> VerificationResult:
         if CHECK_FAIL in statuses
         else CHECK_UNKNOWN if CHECK_UNKNOWN in statuses else CHECK_PASS
     )
+    figures = [result.measured for _, result in judged if result.measured]
+    measured: dict = {}
+    if figures:
+        measured = {
+            "peak_c": max(float(f.get("peak_c") or 0) for f in figures),
+            "too_hot": any(f.get("too_hot") for f in figures),
+            "heat_fault": any(f.get("heat_fault") for f in figures),
+            "power_fault_share": max(float(f.get("power_fault_share") or 0) for f in figures),
+        }
     return VerificationResult(
         check_name="thermal_stability",
         passed=status == CHECK_PASS,
@@ -687,6 +697,7 @@ def check_thermal_stability(report: dict) -> VerificationResult:
             f"{label}: {result.details}" for label, result in judged if result.details
         ),
         status=status,
+        measured=measured,
     )
 
 
@@ -722,6 +733,7 @@ def _thermal_one(report: dict) -> VerificationResult:
             passed=gpu_temp <= max_temp,
             expected=f"<= {max_temp}°C",
             actual=f"{gpu_temp}°C",
+            measured={"peak_c": gpu_temp, "too_hot": gpu_temp > max_temp},
         )
     limit = float(VERIFICATION_THRESHOLDS["max_throttle_share_pct"])
     keep = float(VERIFICATION_THRESHOLDS["min_sustained_clock_retention_pct"])
@@ -746,6 +758,13 @@ def _thermal_one(report: dict) -> VerificationResult:
         f"{gpu_temp}°C peak; thermal throttling {thermal * 100:.1f}%{kept}, "
         f"power faults {power * 100:.1f}% of {sustained.get('duration_s', '?')}s"
     )
+    # What failed it, for the panel: heat, or power (hosts/host_health.thermal_cause).
+    figures = {
+        "peak_c": gpu_temp,
+        "too_hot": gpu_temp > max_temp,
+        "heat_fault": bool(thermal_fault(sustained)),
+        "power_fault_share": round(power, 4),
+    }
     # A fault seen in a short run is still a fault; a clean short run proves nothing.
     if passed and sustained_too_short(sustained):
         return _unknown(
@@ -760,6 +779,7 @@ def _thermal_one(report: dict) -> VerificationResult:
         passed=passed,
         expected=expected,
         actual=actual,
+        measured=figures,
     )
 
 

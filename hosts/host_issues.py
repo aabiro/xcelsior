@@ -56,6 +56,10 @@ STATUS_COMMAND = "systemctl status xcelsior-worker --no-pager"
 #: The worker runs as its own system user; reading its journal needs sudo on
 #: a machine where the host is not in the adm or systemd-journal group.
 JOURNAL_COMMAND = "sudo journalctl -u xcelsior-worker -n 100 --no-pager"
+#: The NVIDIA driver version the kernel has loaded (nvidia-smi shows the installed one).
+DRIVER_VERSION_COMMAND = "cat /proc/driver/nvidia/version"
+#: What the GPU is doing now, and the driver's last errors (Xid lines).
+XID_COMMANDS = ("nvidia-smi", "sudo dmesg | grep -iE 'NVRM|Xid' | tail -n 20")
 #: Stops a machine from sleeping or suspending, idle or with a laptop's lid closed.
 SLEEP_OFF_COMMAND = (
     "sudo systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target"
@@ -370,6 +374,40 @@ KINDS: dict[str, IssueKind] = {
             "none",
             "warning",
             commands=("timedatectl status", "sudo timedatectl set-ntp true"),
+        ),
+        # The NVIDIA driver, as the worker finds it (agent 2.6.6).
+        _kind(
+            "driver_mismatch",
+            "you",
+            "machine",
+            "none",
+            "blocking",
+            commands=(DRIVER_VERSION_COMMAND, "nvidia-smi"),
+        ),
+        # What the driver reports about the GPU (NVML Xid events, agent 2.6.6),
+        # grouped by the action NVIDIA's Xid catalog gives.
+        _kind("gpu_fell_off_bus", "you", "machine", "none", "blocking", commands=XID_COMMANDS),
+        _kind(
+            "gpu_memory_errors",
+            "you",
+            "machine",
+            "none",
+            "blocking",
+            commands=("nvidia-smi -q -d ECC,ROW_REMAPPER",),
+        ),
+        _kind("gpu_needs_reset", "you", "machine", "none", "blocking", commands=XID_COMMANDS),
+        # A failed thermal check whose cause is not heat.
+        _kind(
+            "thermal_power", "you", "machine", "check_again", "blocking", layer="thermal_stability"
+        ),
+        _kind(
+            "gpu_unstable_under_load",
+            "you",
+            "machine",
+            "check_again",
+            "blocking",
+            layer="thermal_stability",
+            commands=XID_COMMANDS,
         ),
     )
 }
@@ -900,6 +938,78 @@ COPY: dict[str, dict[str, dict[str, Any]]] = {
                 "Check with the first command that the clock says it is synchronized.",
             ),
         },
+        "driver_mismatch": {
+            "title": "The NVIDIA driver was updated but not loaded",
+            "plain": "The NVIDIA driver on this machine was updated while it ran, and the old "
+            "version is still loaded. Programs started since the update cannot use the GPU, so "
+            "a rental placed on it fails until the machine restarts.",
+            "steps": (
+                "Restart the machine when no rental is running: it loads the updated driver.",
+                "Check with nvidia-smi that the GPU answers. The worker starts again with the "
+                "machine.",
+                "Update the NVIDIA driver only when you can restart right after, so this does "
+                "not happen during a rental.",
+            ),
+        },
+        "gpu_fell_off_bus": {
+            "title": "The GPU dropped off the PCIe bus",
+            "plain": "The driver reported that the GPU stopped answering on the PCIe bus. Rentals "
+            "on it stop, and it takes no new ones until the machine restarts. NVIDIA names the "
+            "PCIe link as the usual cause: how the card is seated, a riser, or its power.",
+            "steps": (
+                "Shut the machine down, then reseat the card and its power cables. If it sits on "
+                "a riser, try it in a slot on the board.",
+                "Make sure the power supply can feed the card at full load, with no splitters on "
+                "its power cables.",
+                "If it happens again after that, the card may be failing: contact its seller or "
+                "maker.",
+            ),
+        },
+        "gpu_memory_errors": {
+            "title": "The GPU reported memory errors it could not correct",
+            "plain": "The driver reported errors in the GPU's memory that could not be corrected. "
+            "Work on this card cannot be trusted until it is reset, and errors that come back "
+            "mean its memory is failing.",
+            "steps": (
+                "Restart the machine when no rental is running: it resets the GPU.",
+                "If the errors come back, the card's memory is failing: contact its seller or "
+                "maker.",
+            ),
+        },
+        "gpu_needs_reset": {
+            "title": "The GPU stopped working properly and needs a reset",
+            "plain": "The driver reported that the GPU's own controller stopped or timed out. "
+            "Until the GPU is reset, rentals on it can fail or hang.",
+            "steps": (
+                "Restart the machine when no rental is running: it resets the GPU.",
+                "If it happens again, update the NVIDIA driver, then restart.",
+                "If it keeps happening, contact Xcelsior support with what the second command "
+                "below shows.",
+            ),
+        },
+        "thermal_power": {
+            "title": "The card is short of power under load",
+            "plain": "Under a sustained load the card slowed down because of its power, not its "
+            "temperature: the hardware power brake or slowdown was on. A card that slows down "
+            "gives renters less than they pay for.",
+            "steps": (
+                "Check that the power supply can feed every card at full load.",
+                "Connect each of the card's power sockets with its own cable from the power "
+                "supply, not a splitter or one cable chained to two sockets.",
+                "Check again once the power is fixed.",
+            ),
+        },
+        "gpu_unstable_under_load": {
+            "title": "A card's test stopped under full load",
+            "plain": "The GPU test did not finish on a card while every card was under load. A "
+            "card that cannot hold a full load fails rentals.",
+            "steps": (
+                "Remove any overclock or undervolt on the card.",
+                "Check that the power supply can feed every card at full load.",
+                "Check again. If the test stops again, the commands below show the driver's "
+                "errors, and the card may be failing.",
+            ),
+        },
     },
     "fr": {
         "gpu_identity": {
@@ -1377,6 +1487,85 @@ COPY: dict[str, dict[str, dict[str, Any]]] = {
                 "Vérifiez avec la première commande que l'horloge est synchronisée.",
             ),
         },
+        "driver_mismatch": {
+            "title": "Le pilote NVIDIA a été mis à jour mais pas chargé",
+            "plain": "Le pilote NVIDIA de cette machine a été mis à jour pendant qu'elle tournait, "
+            "et l'ancienne version est toujours chargée. Les programmes lancés depuis la mise à "
+            "jour ne peuvent pas utiliser le GPU : une location placée dessus échoue jusqu'au "
+            "redémarrage de la machine.",
+            "steps": (
+                "Redémarrez la machine quand aucune location ne tourne : elle charge le pilote "
+                "mis à jour.",
+                "Vérifiez avec nvidia-smi que le GPU répond. Le worker redémarre avec la machine.",
+                "Mettez à jour le pilote NVIDIA seulement quand vous pouvez redémarrer juste "
+                "après, pour que cela n'arrive pas pendant une location.",
+            ),
+        },
+        "gpu_fell_off_bus": {
+            "title": "Le GPU a quitté le bus PCIe",
+            "plain": "Le pilote a signalé que le GPU ne répondait plus sur le bus PCIe. Les "
+            "locations qui l'utilisent s'arrêtent, et il n'en prend plus jusqu'au redémarrage de "
+            "la machine. NVIDIA désigne le lien PCIe comme cause habituelle : la façon dont la "
+            "carte est enfichée, une rallonge, ou son alimentation.",
+            "steps": (
+                "Éteignez la machine, puis réinstallez la carte et ses câbles d'alimentation. Si "
+                "elle est sur une rallonge, essayez-la dans un emplacement de la carte mère.",
+                "Assurez-vous que l'alimentation peut fournir la carte à pleine charge, sans "
+                "répartiteur sur ses câbles.",
+                "Si cela recommence ensuite, la carte est peut-être défaillante : contactez son "
+                "vendeur ou son fabricant.",
+            ),
+        },
+        "gpu_memory_errors": {
+            "title": "Le GPU a signalé des erreurs mémoire impossibles à corriger",
+            "plain": "Le pilote a signalé dans la mémoire du GPU des erreurs qui n'ont pas pu être "
+            "corrigées. Le travail fait sur cette carte n'est pas fiable tant qu'elle n'est pas "
+            "réinitialisée, et des erreurs qui reviennent signifient que sa mémoire est "
+            "défaillante.",
+            "steps": (
+                "Redémarrez la machine quand aucune location ne tourne : cela réinitialise le "
+                "GPU.",
+                "Si les erreurs reviennent, la mémoire de la carte est défaillante : contactez "
+                "son vendeur ou son fabricant.",
+            ),
+        },
+        "gpu_needs_reset": {
+            "title": "Le GPU ne fonctionne plus correctement et doit être réinitialisé",
+            "plain": "Le pilote a signalé que le contrôleur interne du GPU s'est arrêté ou n'a pas "
+            "répondu à temps. Tant que le GPU n'est pas réinitialisé, les locations qui "
+            "l'utilisent peuvent échouer ou se bloquer.",
+            "steps": (
+                "Redémarrez la machine quand aucune location ne tourne : cela réinitialise le "
+                "GPU.",
+                "Si cela recommence, mettez à jour le pilote NVIDIA, puis redémarrez.",
+                "Si cela continue, contactez le support Xcelsior avec ce qu'affiche la deuxième "
+                "commande ci-dessous.",
+            ),
+        },
+        "thermal_power": {
+            "title": "La carte manque d'alimentation en charge",
+            "plain": "En charge prolongée, la carte a ralenti à cause de son alimentation, pas de "
+            "sa température : le frein ou le ralentissement matériel d'alimentation était actif. "
+            "Une carte qui ralentit donne aux locataires moins que ce qu'ils paient.",
+            "steps": (
+                "Vérifiez que l'alimentation peut fournir toutes les cartes à pleine charge.",
+                "Branchez chaque prise d'alimentation de la carte avec son propre câble depuis "
+                "l'alimentation, sans répartiteur ni câble partagé entre deux prises.",
+                "Vérifiez de nouveau une fois l'alimentation corrigée.",
+            ),
+        },
+        "gpu_unstable_under_load": {
+            "title": "Le test d'une carte s'est arrêté en pleine charge",
+            "plain": "Le test du GPU ne s'est pas terminé sur une carte pendant que toutes les "
+            "cartes étaient en charge. Une carte qui ne tient pas une pleine charge fait échouer "
+            "les locations.",
+            "steps": (
+                "Retirez tout surcadençage ou sous-voltage de la carte.",
+                "Vérifiez que l'alimentation peut fournir toutes les cartes à pleine charge.",
+                "Vérifiez de nouveau. Si le test s'arrête encore, les commandes ci-dessous "
+                "affichent les erreurs du pilote, et la carte est peut-être défaillante.",
+            ),
+        },
     },
 }
 
@@ -1431,6 +1620,12 @@ SHORT: dict[str, dict[str, str]] = {
         "disk_low": "Disk nearly full",
         "docker_down": "Docker stopped",
         "clock_skew": "Clock is off",
+        "driver_mismatch": "Driver needs a restart",
+        "gpu_fell_off_bus": "GPU off the bus",
+        "gpu_memory_errors": "GPU memory errors",
+        "gpu_needs_reset": "GPU needs a reset",
+        "thermal_power": "Short of power",
+        "gpu_unstable_under_load": "Failed under load",
     },
     "fr": {
         "gpu_identity": "GPU différent",
@@ -1479,6 +1674,12 @@ SHORT: dict[str, dict[str, str]] = {
         "disk_low": "Disque presque plein",
         "docker_down": "Docker arrêté",
         "clock_skew": "Horloge décalée",
+        "driver_mismatch": "Pilote à recharger",
+        "gpu_fell_off_bus": "GPU hors du bus",
+        "gpu_memory_errors": "Erreurs mémoire GPU",
+        "gpu_needs_reset": "GPU à réinitialiser",
+        "thermal_power": "Alimentation insuffisante",
+        "gpu_unstable_under_load": "Échec en charge",
     },
 }
 
