@@ -336,9 +336,10 @@ export const OFFLINE_CAUSES = new Set(["credentials_refused", "gpu_lost"]);
 
 /**
  * Log lines after which a machine's panel is read again: they change what it
- * shows above the log (an issue, a state, the shield). Every check and
- * offline-cause kind the server reads (`host_health.CHECK_KINDS`,
- * `OFFLINE_CAUSE_KINDS`) is here; a Python test holds that.
+ * shows above the log (an issue, a state, the shield). Every check,
+ * offline-cause and machine-condition kind the server reads
+ * (`host_health.CHECK_KINDS`, `OFFLINE_CAUSE_KINDS`, `MACHINE_KINDS`) is here;
+ * a Python test holds that.
  */
 export const PANEL_REFRESH_KINDS = new Set([
   "verification.result",
@@ -367,6 +368,8 @@ export const PANEL_REFRESH_KINDS = new Set([
   "agent.started",
   "notice.sent",
   "rental.failed",
+  "machine.warning",
+  "machine.ok",
 ]);
 
 /** Whether new lines change what the panel shows beyond the log itself. */

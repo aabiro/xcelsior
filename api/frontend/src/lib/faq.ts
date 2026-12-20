@@ -118,14 +118,14 @@ export const FAQ_ENTRIES: FaqEntry[] = [
     category: "hosting",
     qKey: "faq.q_rental_failed",
     aKey: "faq.a_rental_failed",
-    related: ["rental_failed_host", "rental_failed_renter", "job_failure_hold"],
+    related: ["rental_failed_host", "rental_failed_renter", "job_failure_hold", "docker_down", "disk_low"],
   },
   {
     id: "machine-offline",
     category: "hosting",
     qKey: "faq.q_offline",
     aKey: "faq.a_offline",
-    related: ["offline", "gpu_lost", "credentials_refused"],
+    related: ["offline", "gpu_lost", "credentials_refused", "host_sleeps", "clock_skew"],
   },
   { id: "renter-billing", category: "renting", qKey: "faq.q_rent_billing", aKey: "faq.a_rent_billing" },
   {

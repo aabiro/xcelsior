@@ -594,7 +594,10 @@ def test_version_bumped_to_2_6_3():
     2.6.6 sends a check's lines as each step happens. It says when it cannot
     see its GPU, when a check waits for a rental, and why a network reading is
     missing (missing ping evidence is 100% loss, not a perfect line), and it
-    waits a full minute before a second network measurement (2026-12-20).
+    waits a full minute before a second network measurement. It also says when
+    the machine slept, when Docker stops answering, when Docker's disk is nearly
+    full and when its clock is off, and dates its lines by Xcelsior's clock
+    (2026-12-20).
     """
     assert worker_agent.VERSION == "2.6.6"
 

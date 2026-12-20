@@ -389,14 +389,14 @@ def test_the_page_reads_its_panel_again_for_every_kind_the_server_reads():
     from pathlib import Path
 
     import host_events
-    from host_health import CHECK_KINDS, OFFLINE_CAUSE_CODES, OFFLINE_CAUSE_KINDS
+    from host_health import CHECK_KINDS, MACHINE_KINDS, OFFLINE_CAUSE_CODES, OFFLINE_CAUSE_KINDS
 
     source = (
         Path(__file__).resolve().parents[1] / "api/frontend/src/lib/host-panel.ts"
     ).read_text()
     block = source.split("export const PANEL_REFRESH_KINDS = new Set([", 1)[1].split("]);", 1)[0]
     kinds = {k.strip().strip('"') for k in block.split(",") if k.strip()}
-    assert set(CHECK_KINDS) | set(OFFLINE_CAUSE_KINDS) <= kinds
+    assert set(CHECK_KINDS) | set(OFFLINE_CAUSE_KINDS) | set(MACHINE_KINDS) <= kinds
     assert f'export const HOST_STREAM_EVENT = "{host_events.STREAM_EVENT}";' in source
     causes = source.split("export const OFFLINE_CAUSES = new Set([", 1)[1].split("]);", 1)[0]
     assert {c.strip().strip('"') for c in causes.split(",") if c.strip()} == set(

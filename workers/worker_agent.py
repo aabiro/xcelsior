@@ -299,10 +299,14 @@ PREFER_GVISOR = os.environ.get("XCELSIOR_PREFER_GVISOR", "true").lower() in ("1"
 #: 2.6.6: each step of a check sends its line when it happens (2.6.5 sent
 #: some only on the main loop's next pass). A worker that cannot see its GPU
 #: says so (once per half hour, not on every restart), a check deferred for a
-#: rental says it is waiting, and the GPU stage says what it measured. A network reading that is missing says why
-#: (ping_error, throughput_error), and missing ping evidence is reported as
-#: 100% loss, never as a perfect line. A second network measurement waits a
-#: full minute, because the download endpoint refuses a sooner one.
+#: rental says it is waiting, and the GPU stage says what it measured. A
+#: network reading that is missing says why (ping_error, throughput_error),
+#: and missing ping evidence is reported as 100% loss, never as a perfect
+#: line. A second network measurement waits a full minute, because the
+#: download endpoint refuses a sooner one. The panel also hears when the
+#: machine slept, when Docker stops answering, when Docker's disk is nearly
+#: full and when the clock is off (check_machine_health), and its lines are
+#: dated by Xcelsior's clock.
 VERSION = "2.6.6"
 _HOST_SSH_USER_RE = re.compile(r"\A[A-Za-z0-9_.-]{1,64}\Z")
 
@@ -2100,6 +2104,7 @@ def heartbeat(gpu_info, host_ip, compute_score=None):
     data["capabilities"] = caps
 
     try:
+        sent_at = time.time()
         resp = _api_request(
             "put",
             _api_url("/host"),
@@ -2109,6 +2114,7 @@ def heartbeat(gpu_info, host_ip, compute_score=None):
         )
         resp.raise_for_status()
         _last_heartbeat_failure = ""
+        note_clock(sent_at, time.time(), resp)
         return True
     except requests.RequestException as e:
         status = getattr(getattr(e, "response", None), "status_code", None)
@@ -6603,7 +6609,7 @@ def host_event(
     global _host_events_overflow
     try:
         event = {
-            "at": time.time(),
+            "at": time.time() + _clock_shift(),
             "kind": str(kind)[:64],
             "level": level if level in _HOST_EVENT_LEVELS else "info",
             "message": str(message)[:2000],
@@ -12090,6 +12096,174 @@ def disk_guard_loop():
             measure_next = False
 
 
+# ── The machine itself, on the host panel (2.6.6) ────────────────────
+#
+# What a check of the GPUs does not see but stops rentals all the same: the
+# machine went to sleep, Docker stopped, Docker's disk is nearly full, the
+# clock is wrong. Each condition is a ``machine.warning`` line naming its fix
+# when it starts and again every few hours while it lasts, and a
+# ``machine.ok`` line when it ends (hosts/host_health.machine_conditions reads
+# them). A new run starts with none said, so it says again what still holds.
+
+MACHINE_HEALTH_EVERY_SEC = 600
+MACHINE_WARNING_AGAIN_SEC = 6 * 3600
+#: Docker's disk is nearly full below this, twice the floor where the disk
+#: guard starts stopping containers; it has room again 5 GB above it.
+DISK_LOW_GB = 2 * HOST_DISK_FLOOR_GB
+DISK_ROOM_AGAIN_GB = DISK_LOW_GB + 5
+#: Secure connections and signed updates tolerate a clock off by less than this.
+CLOCK_SKEW_SEC = 120
+#: A suspend shorter than this is not worth a line.
+SLEEP_NOTED_SEC = 120
+
+_machine_warned: dict[str, float] = {}
+_machine_checked_at = 0.0
+_suspended_seen: float | None = None
+#: Xcelsior's time minus this machine's, from the newest heartbeat's answer.
+_clock_offset_sec: float | None = None
+
+
+def _suspended_sec() -> float | None:
+    """How long this machine has been suspended since it booted, or None off Linux.
+
+    CLOCK_BOOTTIME counts time asleep and CLOCK_MONOTONIC does not, so their
+    difference grows by exactly the time the machine slept.
+    """
+    try:
+        return time.clock_gettime(time.CLOCK_BOOTTIME) - time.clock_gettime(time.CLOCK_MONOTONIC)
+    except (AttributeError, OSError):
+        return None
+
+
+def note_clock(sent_at: float, answered_at: float, answer: object) -> None:
+    """Measure this machine's clock against the Date of an API answer. Never raises."""
+    global _clock_offset_sec
+    try:
+        from datetime import timezone
+        from email.utils import parsedate_to_datetime
+
+        date_header = getattr(answer, "headers", {}).get("Date")
+        if not isinstance(date_header, str) or answered_at - sent_at > 5:
+            return  # no Date, or an answer too slow to time anything by
+        server = parsedate_to_datetime(date_header)
+        if server.tzinfo is None:
+            server = server.replace(tzinfo=timezone.utc)
+        # The header is whole seconds: the middle of that second.
+        _clock_offset_sec = server.timestamp() + 0.5 - (sent_at + answered_at) / 2
+    except Exception as exc:  # a measurement must never fail the heartbeat
+        log.debug("clock not measured: %s", exc)
+
+
+def _clock_shift() -> float:
+    """What to add to this machine's time to date a line by Xcelsior's clock."""
+    offset = _clock_offset_sec
+    return offset if offset is not None and abs(offset) > 5 else 0.0
+
+
+def _docker_answer() -> str | None:
+    """Why Docker does not answer, or None when it does."""
+    try:
+        out = subprocess.run(
+            ["docker", "info", "--format", "{{.ServerVersion}}"],
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+    except subprocess.TimeoutExpired:
+        return "docker info did not answer within 20 seconds"
+    except (OSError, subprocess.SubprocessError) as exc:
+        return str(exc)
+    if out.returncode == 0 and out.stdout.strip():
+        return None
+    said = (out.stderr or out.stdout or "").strip().splitlines()
+    return said[-1][:300] if said else f"docker info exited with status {out.returncode}"
+
+
+def machine_conditions_now() -> tuple[dict[str, tuple[str, dict]], dict[str, str]]:
+    """What is wrong with the machine now: condition -> (line, data); and the
+    words for each that has ended."""
+    found: dict[str, tuple[str, dict]] = {}
+    ended: dict[str, str] = {}
+    error = _docker_answer()
+    if error:
+        found["docker_down"] = (f"Docker does not answer: {error}", {"error": error})
+    else:
+        ended["docker_down"] = "Docker answers again."
+    # Docker that does not answer is not asked again for its data directory.
+    storage = (_docker_storage or {}) if error else _docker_storage_info()
+    root = str(storage.get("root") or "/var/lib/docker")
+    disk = _disk_usage_gb(root) if os.path.isdir(root) else _disk_usage_gb("/")
+    if disk is not None:
+        limit = DISK_ROOM_AGAIN_GB if "disk_low" in _machine_warned else DISK_LOW_GB
+        if disk["free_gb"] < limit:
+            found["disk_low"] = (
+                f"Docker's disk is nearly full: {disk['free_gb']} GB free of "
+                f"{disk['total_gb']} GB at {disk['path']}.",
+                {**disk, "floor_gb": DISK_LOW_GB},
+            )
+        else:
+            ended["disk_low"] = f"Docker's disk has room again: {disk['free_gb']} GB free."
+    offset = _clock_offset_sec
+    if offset is not None:
+        limit = CLOCK_SKEW_SEC / 2 if "clock_skew" in _machine_warned else CLOCK_SKEW_SEC
+        if abs(offset) > limit:
+            side = "behind" if offset > 0 else "ahead of"
+            found["clock_skew"] = (
+                f"This machine's clock is {abs(offset):.0f} seconds {side} Xcelsior's.",
+                {"offset_sec": round(offset, 1), "limit_sec": CLOCK_SKEW_SEC},
+            )
+        else:
+            ended["clock_skew"] = "This machine's clock agrees with Xcelsior's again."
+    return found, ended
+
+
+def check_machine_health(now: float | None = None) -> None:
+    """Say on the panel what is wrong with the machine itself, when it starts and
+    when it ends. Called on every pass of the main loop; never raises."""
+    global _machine_checked_at, _suspended_seen
+    try:
+        current = time.time() if now is None else now
+        suspended = _suspended_sec()
+        if suspended is not None:
+            slept = suspended - _suspended_seen if _suspended_seen is not None else 0.0
+            _suspended_seen = suspended
+            if slept >= SLEEP_NOTED_SEC:
+                minutes = int(slept // 60)
+                log.warning("This machine was asleep for %d minutes", minutes)
+                host_event(
+                    "machine.warning",
+                    f"This machine was asleep for {minutes} minutes: it could not report in "
+                    "or take rentals meanwhile.",
+                    level="warn",
+                    issue_code="host_sleeps",
+                    data={"condition": "host_sleeps", "minutes": minutes},
+                )
+        if current - _machine_checked_at < MACHINE_HEALTH_EVERY_SEC:
+            return
+        _machine_checked_at = current
+        found, ended = machine_conditions_now()
+        for code, (message, data) in found.items():
+            said = _machine_warned.get(code)
+            if said is not None and current - said < MACHINE_WARNING_AGAIN_SEC:
+                continue
+            _machine_warned[code] = current
+            log.warning("%s", message)
+            host_event(
+                "machine.warning",
+                message,
+                level="error" if code == "docker_down" else "warn",
+                issue_code=code,
+                data={"condition": code, **data},
+            )
+        for code in [c for c in _machine_warned if c not in found]:
+            del _machine_warned[code]
+            if code in ended:
+                log.info("%s", ended[code])
+                host_event("machine.ok", ended[code], data={"condition": code})
+    except Exception as exc:  # the panel's lines must never stop the loop
+        log.warning("machine health check failed: %s", exc)
+
+
 # ── Heartbeat Thread ─────────────────────────────────────────────────
 
 
@@ -12769,7 +12943,9 @@ def main():
             except Exception as e:
                 log.warning("deferred reverification failed to start: %s", e)
 
-            # The host panel's lines, sent off this loop (a no-op when none wait).
+            # What is wrong with the machine itself (asleep, Docker, disk, clock),
+            # then the host panel's lines, sent off this loop (a no-op when none wait).
+            check_machine_health()
             flush_host_events_soon()
 
             # Native command delivery is the sole execution transport.

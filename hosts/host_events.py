@@ -395,6 +395,23 @@ def last_event(host_id: str, kinds: Iterable[str], *, conn: Any = None) -> dict 
     return _read(conn, run)
 
 
+def recent_events(
+    host_id: str, kinds: Iterable[str], since: float, *, limit: int = 100, conn: Any = None
+) -> list[dict[str, Any]]:
+    """A host's lines with one of ``kinds`` written since ``since`` (epoch), newest first."""
+    wanted = list(kinds)
+
+    def run(c) -> list[dict[str, Any]]:
+        rows = c.execute(
+            f"SELECT {_COLUMNS} FROM host_events WHERE host_id = %s AND kind = ANY(%s)"
+            " AND at >= %s ORDER BY event_id DESC LIMIT %s",
+            (host_id, wanted, datetime.fromtimestamp(since, timezone.utc), max(1, int(limit))),
+        ).fetchall()
+        return [_row(r) for r in rows]
+
+    return _read(conn, run)
+
+
 def count_since(host_id: str, kind: str, since: float, *, source: str | None = None) -> int:
     """How many of a host's ``kind`` lines were written since ``since`` (epoch)."""
 

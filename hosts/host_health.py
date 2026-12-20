@@ -56,6 +56,17 @@ OFFLINE_CAUSE_KINDS = ("credentials.refused", "agent.gpu_lost", "host.online")
 #: The issues those lines name. The panel shows the cause in full and the plain
 #: "offline" card beside it no more (lib/host-panel.ts OFFLINE_CAUSES; a test holds both).
 OFFLINE_CAUSE_CODES = ("credentials_refused", "gpu_lost")
+#: What the worker says about the machine itself (agent 2.6.6): a
+#: ``machine.warning`` line naming the condition when it starts, again every six
+#: hours while it lasts, and a ``machine.ok`` line when it ends. A new run of the
+#: worker (``agent.started``) says again what still holds.
+MACHINE_KINDS = ("machine.warning", "machine.ok", "agent.started")
+#: Conditions that last until the worker says they ended.
+MACHINE_STATES = ("docker_down", "disk_low", "clock_skew")
+#: A condition the worker repeats every six hours is stale after seven.
+MACHINE_STATE_FRESH_SEC = 7 * 3600
+#: Things that happened, and how long each stays on the panel.
+MACHINE_HAPPENINGS = {"host_sleeps": 24 * 3600}
 #: Failures shown on the panel, newest first.
 FAILURES_SHOWN = 10
 
@@ -660,7 +671,8 @@ def host_views(host_ids: list[str], lang: str = "en", *, now: float | None = Non
         admitted = row.get("admission_state") == "admitted" or row.get("admitted_at") is not None
         paused = row["status"] == "draining"
         v = store.get_verification(host_id)
-        issues = verification_issues(v, lang, now=current)
+        issues = machine_conditions(host_id, lang, last_seen=last_seen, now=current)
+        issues += verification_issues(v, lang, now=current)
         last_check_event = host_events.last_event(host_id, CHECK_KINDS)
         checking = bool(
             last_check_event
@@ -862,6 +874,8 @@ def event_issue(event: Mapping[str, Any], lang: str = "en") -> dict | None:
     if data.get("measured"):
         facts["measured"] = host_events.clean_text(data["measured"], 300)
     facts.update(_event_facts(event, lang))
+    if event.get("kind") == "machine.warning":
+        facts.update(_machine_facts(code, data, lang))
     try:
         return describe(code, lang, **facts)
     except KeyError:
@@ -951,6 +965,86 @@ def _offline_cause(host_id: str, last_seen: float, lang: str) -> dict | None:
         return describe(str(event.get("issue_code") or ""), lang, **_event_facts(event, lang))
     except KeyError:
         return None
+
+
+def _machine_facts(code: str, data: Mapping[str, Any], lang: str) -> dict[str, Any]:
+    """A machine condition's numbers, in the reader's language."""
+    fr = lang == "fr"
+    facts: dict[str, Any] = {}
+    if code == "host_sleeps" and isinstance(data.get("minutes"), (int, float)):
+        facts["minutes"] = max(1, int(data["minutes"]))
+    elif code == "disk_low" and isinstance(data.get("free_gb"), (int, float)):
+        free, total = _num(data["free_gb"], lang), data.get("total_gb")
+        if isinstance(total, (int, float)):
+            of = _num(total, lang)
+            measured = f"{free} Go libres sur {of} Go" if fr else f"{free} GB free of {of} GB"
+        else:
+            measured = f"{free} Go libres" if fr else f"{free} GB free"
+        path = host_events.clean_text(data.get("path") or "", 200)
+        facts["measured"] = f"{measured} ({path})" if path else measured
+        if isinstance(data.get("floor_gb"), (int, float)):
+            floor = _num(data["floor_gb"], lang)
+            facts["required"] = f"{floor} Go libres" if fr else f"{floor} GB free"
+    elif code == "clock_skew" and isinstance(data.get("offset_sec"), (int, float)):
+        offset = float(data["offset_sec"])
+        seconds = int(round(abs(offset)))
+        # offset_sec is Xcelsior's time minus the machine's: positive, the machine is behind.
+        if fr:
+            side = "de retard sur" if offset > 0 else "d'avance sur"
+            facts["measured"] = f"{seconds} s {side} Xcelsior"
+        else:
+            side = "behind" if offset > 0 else "ahead of"
+            facts["measured"] = f"{seconds} s {side} Xcelsior"
+        if isinstance(data.get("limit_sec"), (int, float)):
+            limit = int(data["limit_sec"])
+            facts["required"] = f"{limit} s d'écart au plus" if fr else f"Within {limit} s"
+    elif code == "docker_down" and data.get("error"):
+        facts["details"] = host_events.clean_text(data["error"], 300)
+    return facts
+
+
+def machine_conditions(
+    host_id: str, lang: str = "en", *, last_seen: float, now: float
+) -> list[dict]:
+    """What the worker last said is wrong with the machine itself, worst first.
+
+    A condition counts from the worker's newest word on it: its warning, until
+    it says the condition ended, the warning goes stale, or the worker starts
+    again (the new run repeats what still holds). A machine that went quiet is
+    read as of its last word, so a laptop asleep overnight still shows why.
+    """
+    lang = lang_of(lang)
+    reference = min(now, last_seen) if last_seen else now
+    since = reference - max(MACHINE_STATE_FRESH_SEC, *MACHINE_HAPPENINGS.values())
+    decided: dict[str, Mapping[str, Any] | None] = {}
+    restarted = False
+    for line in host_events.recent_events(host_id, MACHINE_KINDS, since):
+        if line["kind"] == "agent.started":
+            restarted = True
+            continue
+        data = line.get("data") or {}
+        code = str(data.get("condition") or line.get("issue_code") or "")
+        if code in decided:
+            continue
+        age = reference - float(line["at"])
+        if code in MACHINE_HAPPENINGS:
+            warned = line["kind"] == "machine.warning" and age <= MACHINE_HAPPENINGS[code]
+            decided[code] = line if warned else None
+        elif code in MACHINE_STATES:
+            live = line["kind"] == "machine.warning" and not restarted
+            decided[code] = line if live and age <= MACHINE_STATE_FRESH_SEC else None
+    issues = []
+    for code in (*MACHINE_STATES, *MACHINE_HAPPENINGS):
+        line = decided.get(code)
+        if line is None:
+            continue
+        try:
+            issues.append(
+                describe(code, lang, **_machine_facts(code, line.get("data") or {}, lang))
+            )
+        except KeyError:
+            continue
+    return issues
 
 
 def summary(views: list[dict]) -> dict:

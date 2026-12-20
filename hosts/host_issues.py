@@ -56,6 +56,13 @@ STATUS_COMMAND = "systemctl status xcelsior-worker --no-pager"
 #: The worker runs as its own system user; reading its journal needs sudo on
 #: a machine where the host is not in the adm or systemd-journal group.
 JOURNAL_COMMAND = "sudo journalctl -u xcelsior-worker -n 100 --no-pager"
+#: Stops a machine from sleeping or suspending, idle or with a laptop's lid closed.
+SLEEP_OFF_COMMAND = (
+    "sudo systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target"
+)
+#: What uses Docker's disk, and the images no container uses that are a month old.
+DISK_USE_COMMAND = "sudo docker system df"
+DISK_PRUNE_COMMAND = "sudo docker image prune -a --filter until=720h"
 #: What is using each GPU (compute programs; plain nvidia-smi also lists the desktop).
 GPU_PROCESSES_COMMAND = (
     "nvidia-smi --query-compute-apps=gpu_uuid,pid,process_name,used_memory --format=csv"
@@ -226,6 +233,7 @@ KINDS: dict[str, IssueKind] = {
             commands=(
                 "nvidia-smi",
                 "sudo dmesg | grep -iE 'NVRM|Xid' | tail -n 20",
+                "dkms status; uname -r",
                 RESTART_COMMAND,
             ),
         ),
@@ -337,6 +345,32 @@ KINDS: dict[str, IssueKind] = {
         # ── A rental ended badly ──
         _kind("rental_failed_renter", "renter", "nowhere", "none", "info"),
         _kind("rental_failed_host", "you", "machine", "check_again", "warning"),
+        # ── The machine itself, as the worker finds it (agent 2.6.6) ──
+        _kind("host_sleeps", "you", "machine", "none", "warning", commands=(SLEEP_OFF_COMMAND,)),
+        _kind(
+            "disk_low",
+            "you",
+            "machine",
+            "none",
+            "warning",
+            commands=(DISK_USE_COMMAND, DISK_PRUNE_COMMAND),
+        ),
+        _kind(
+            "docker_down",
+            "you",
+            "machine",
+            "none",
+            "blocking",
+            commands=("sudo systemctl status docker --no-pager", "sudo systemctl restart docker"),
+        ),
+        _kind(
+            "clock_skew",
+            "you",
+            "machine",
+            "none",
+            "warning",
+            commands=("timedatectl status", "sudo timedatectl set-ntp true"),
+        ),
     )
 }
 
@@ -628,6 +662,10 @@ COPY: dict[str, dict[str, dict[str, Any]]] = {
             "steps": (
                 "Run nvidia-smi on the machine. If it fails, the commands below show the "
                 "driver's errors (Xid 79 means the card fell off the bus).",
+                "If the system was just updated, the driver may not be built for the new "
+                "kernel: dkms status lists the kernels it is built for, and sudo dkms "
+                "autoinstall builds it for this one. A driver installed without DKMS is "
+                "reinstalled instead.",
                 "Reboot the machine. If the card still does not show, reseat it and its power "
                 "cables, or reinstall the NVIDIA driver.",
                 "Restart the worker once nvidia-smi lists the GPU.",
@@ -822,6 +860,44 @@ COPY: dict[str, dict[str, dict[str, Any]]] = {
             "steps": (
                 "Fix what the failure names.",
                 "Check again to confirm the machine is healthy.",
+            ),
+        },
+        "host_sleeps": {
+            "title": "This machine went to sleep",
+            "plain": "The machine was asleep for {minutes} minutes. While it sleeps it cannot "
+            "report in or take rentals, and a rental running on it is interrupted.",
+            "steps": (
+                "Turn off sleep with the command below, so the machine stays awake when it is "
+                "idle or a laptop's lid closes.",
+                "Keep a laptop plugged in.",
+            ),
+        },
+        "disk_low": {
+            "title": "This machine is low on disk space",
+            "plain": "The disk Docker keeps images on is nearly full. A rental whose image does "
+            "not fit fails, and that counts against the machine.",
+            "steps": (
+                "See what uses the space with the first command below.",
+                "Remove the images no rental uses with the second command, or free space on "
+                "that disk.",
+            ),
+        },
+        "docker_down": {
+            "title": "Docker is not running",
+            "plain": "The worker cannot reach Docker on this machine, so it cannot start a "
+            "rental. A rental placed on it now fails, and that counts against the machine.",
+            "steps": (
+                "Start Docker with the second command below, then check it with the first.",
+                "If it will not start, its log says why: sudo journalctl -u docker -n 50.",
+            ),
+        },
+        "clock_skew": {
+            "title": "This machine's clock is wrong",
+            "plain": "The machine's clock differs from Xcelsior's by more than two minutes. "
+            "Secure connections and signed updates check the time, so they can fail.",
+            "steps": (
+                "Turn on automatic time with the second command below.",
+                "Check with the first command that the clock says it is synchronized.",
             ),
         },
     },
@@ -1043,6 +1119,10 @@ COPY: dict[str, dict[str, dict[str, Any]]] = {
             "steps": (
                 "Lancez nvidia-smi sur la machine. S'il échoue, les commandes ci-dessous "
                 "affichent les erreurs du pilote (Xid 79 signifie que la carte a quitté le bus).",
+                "Si le système vient d'être mis à jour, le pilote n'est peut-être pas compilé "
+                "pour le nouveau noyau : dkms status liste les noyaux pour lesquels il l'est, et "
+                "sudo dkms autoinstall le compile pour celui-ci. Un pilote installé sans DKMS se "
+                "réinstalle.",
                 "Redémarrez la machine. Si la carte n'apparaît toujours pas, réinstallez-la avec "
                 "ses câbles d'alimentation, ou réinstallez le pilote NVIDIA.",
                 "Redémarrez le worker une fois que nvidia-smi affiche le GPU.",
@@ -1255,6 +1335,48 @@ COPY: dict[str, dict[str, dict[str, Any]]] = {
                 "Vérifiez de nouveau pour confirmer que la machine est en bonne santé.",
             ),
         },
+        "host_sleeps": {
+            "title": "Cette machine s'est mise en veille",
+            "plain": "La machine est restée en veille {minutes} minutes. Pendant sa veille, elle "
+            "ne peut ni se signaler ni prendre de locations, et une location en cours est "
+            "interrompue.",
+            "steps": (
+                "Désactivez la veille avec la commande ci-dessous : la machine reste éveillée "
+                "quand elle est inactive ou que l'écran d'un portable est rabattu.",
+                "Laissez un portable branché sur le secteur.",
+            ),
+        },
+        "disk_low": {
+            "title": "Cette machine manque d'espace disque",
+            "plain": "Le disque où Docker garde les images est presque plein. Une location dont "
+            "l'image ne tient pas échoue, et cela compte contre la machine.",
+            "steps": (
+                "Voyez ce qui occupe l'espace avec la première commande ci-dessous.",
+                "Supprimez les images qu'aucune location n'utilise avec la deuxième commande, "
+                "ou libérez de l'espace sur ce disque.",
+            ),
+        },
+        "docker_down": {
+            "title": "Docker ne tourne pas",
+            "plain": "Le worker n'arrive pas à joindre Docker sur cette machine : il ne peut "
+            "démarrer aucune location. Une location placée maintenant échoue, et cela compte "
+            "contre la machine.",
+            "steps": (
+                "Démarrez Docker avec la deuxième commande ci-dessous, puis vérifiez-le avec "
+                "la première.",
+                "S'il ne démarre pas, son journal dit pourquoi : sudo journalctl -u docker -n 50.",
+            ),
+        },
+        "clock_skew": {
+            "title": "L'horloge de cette machine est fausse",
+            "plain": "L'horloge de la machine diffère de celle de Xcelsior de plus de deux "
+            "minutes. Les connexions sécurisées et les mises à jour signées vérifient l'heure : "
+            "elles peuvent échouer.",
+            "steps": (
+                "Activez l'heure automatique avec la deuxième commande ci-dessous.",
+                "Vérifiez avec la première commande que l'horloge est synchronisée.",
+            ),
+        },
     },
 }
 
@@ -1305,6 +1427,10 @@ SHORT: dict[str, dict[str, str]] = {
         "install_step_failed": "Install stopped",
         "rental_failed_renter": "Renter's error",
         "rental_failed_host": "Rental failed",
+        "host_sleeps": "Went to sleep",
+        "disk_low": "Disk nearly full",
+        "docker_down": "Docker stopped",
+        "clock_skew": "Clock is off",
     },
     "fr": {
         "gpu_identity": "GPU différent",
@@ -1349,6 +1475,10 @@ SHORT: dict[str, dict[str, str]] = {
         "install_step_failed": "Installation arrêtée",
         "rental_failed_renter": "Erreur du locataire",
         "rental_failed_host": "Location échouée",
+        "host_sleeps": "Mise en veille",
+        "disk_low": "Disque presque plein",
+        "docker_down": "Docker arrêté",
+        "clock_skew": "Horloge décalée",
     },
 }
 
