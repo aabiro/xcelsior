@@ -19,7 +19,7 @@ from typing import Any, Literal, cast
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import PlainTextResponse, StreamingResponse
-from pydantic import BaseModel, Field, ValidationError, field_validator
+from pydantic import BaseModel, Field, ValidationError, ValidationInfo, field_validator
 
 from routes._deps import (
     XCELSIOR_ENV,
@@ -2265,14 +2265,29 @@ class AutoTopupConfig(BaseModel):
         le=_MAX_TOPUP_CAD,
         description="CAD per automatic top-up: at least the minimum top-up in force, "
         "which the server checks.",
+        # The default is a top-up like any other: the minimum in force can be
+        # above it (a config may set up to $10,000), and pydantic validates a
+        # default only when asked.
+        validate_default=True,
     )
     threshold_cad: float = Field(default=5.0, ge=0, le=_MAX_TOPUP_CAD)
     stripe_payment_method_id: str = ""
 
     @field_validator("amount_cad")
     @classmethod
-    def _at_least_the_minimum_top_up(cls, amount: float) -> float:
-        """An automatic top-up is a top-up: it takes no less than the minimum in force."""
+    def _at_least_the_minimum_top_up(cls, amount: float, info: ValidationInfo) -> float:
+        """An automatic top-up is a top-up: while the plan is on, no less than the minimum in force.
+
+        Given or left at the default. A plan that is off charges nothing, so it
+        is never refused for its amount, and a customer can always turn one
+        off; turning it on again comes back through here.
+        """
+        if amount <= 0:
+            raise ValueError("The top-up amount is above zero")
+        # ``enabled`` is declared first, so it is validated before this; a
+        # request whose ``enabled`` is invalid is refused for that anyway.
+        if info.data.get("enabled") is False:
+            return amount
         minimum = micros_to_cad(min_topup_micros())
         if amount < minimum:
             raise ValueError(f"The minimum top-up is ${minimum:.2f} {CURRENCY}")
