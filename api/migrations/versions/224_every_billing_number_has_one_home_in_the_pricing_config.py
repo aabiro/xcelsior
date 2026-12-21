@@ -51,9 +51,14 @@ price_book.py`` fills them from the config before it).
 Each references ``pricing_configs``, so an unknown version is refused.
 
 Each unit is idempotent and runs in its own short-lock transaction. The old
-release keeps serving while this runs: it reads none of the new columns and
-names none of them in an insert. Downgrade drops them. The runtime floor
-moves to 224: every reader of these settings reads the columns.
+release keeps serving while this runs (a blue-green deploy migrates before it
+swaps): it reads none of the new columns, and the records it inserts leave
+them empty, which their constraints allow. Its one insert into
+``pricing_configs``, an admin saving a new config
+(``price_book.create_config``), names none of the nine settings, which have no
+default, so the database refuses it until the new release is live: a config
+is saved after the swap. Downgrade drops them. The runtime floor moves to 224:
+every reader of these settings reads the columns.
 
 Revision ID: 224
 Revises: 223

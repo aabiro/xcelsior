@@ -266,6 +266,52 @@ def test_a_holds_email_gives_the_dates_of_the_config_its_first_step_recorded(wor
             conn.execute("DELETE FROM zero_balance_hold_steps WHERE customer_id = %s", (owner,))
 
 
+def test_a_hold_a_release_before_224_began_keeps_the_dates_its_first_email_gave(world):
+    """A deploy migrates before it swaps, so the old release sweeps a few minutes
+    on the 224 schema, and the steps it takes record no config. It held disks 7
+    days with the second email at 4, the values 224 seeded into every config
+    there was; a shorter hold published later never shortens one it began."""
+    import zero_balance_hold as hold
+    from db import pg_transaction
+    from psycopg.rows import dict_row
+
+    owner = world.person()["customer_id"]
+    since = time.time() - 5 * DAY
+    try:
+        with pg_transaction() as conn:
+            with conn.cursor(row_factory=dict_row) as cur:
+                version, _terms = hold.hold_terms(cur, owner, since)
+                assert hold._claim(cur, owner, since, "zero_email", version)
+                hold._finish(cur, owner, since, "zero_email", "done", "")
+            # The old release's insert names no config_version.
+            conn.execute(
+                "UPDATE zero_balance_hold_steps SET config_version = NULL WHERE customer_id = %s",
+                (owner,),
+            )
+            oldest = conn.execute("SELECT min(config_version) FROM pricing_configs").fetchone()[0]
+        shorter = {"zero_balance_hold_s": 3 * DAY, "zero_balance_second_email_s": DAY}
+        with config_in_force(shorter, reason="a shorter hold, after the deploy") as later:
+            with pg_transaction() as conn:
+                view = hold.hold_view({"customer_id": owner, "zero_since": since}, conn)
+                assert view["deletes_at"] == since + 7 * DAY, view
+                with conn.cursor(row_factory=dict_row) as cur:
+                    kept, terms = hold.hold_terms(cur, owner, since)
+                    assert (kept, terms.zero_balance_hold_s) == (oldest, 7 * DAY)
+                    assert terms.zero_balance_second_email_s == 4 * DAY
+                    assert hold._claim(cur, owner, since, "day5_email", later)
+        recorded = _rows(
+            "SELECT step, config_version FROM zero_balance_hold_steps WHERE customer_id = %s",
+            (owner,),
+        )
+        assert {row["step"]: row["config_version"] for row in recorded} == {
+            "zero_email": None,
+            "day5_email": oldest,
+        }
+    finally:
+        with pg_transaction() as conn:
+            conn.execute("DELETE FROM zero_balance_hold_steps WHERE customer_id = %s", (owner,))
+
+
 def test_a_failed_run_is_credited_under_its_books_config():
     from db import pg_transaction
     from host_failures import credit_terms
