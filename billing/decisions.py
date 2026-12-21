@@ -84,6 +84,12 @@ class Decision:
     migration: str = ""
     #: Other settings with the same value today that are separate decisions.
     not_the_same_as: tuple[str, ...] = field(default=())
+    #: A setting that decides only while this on-or-off setting is on; while it
+    #: is off, nothing quotes it as live (``billing/snapshot_contract.py``).
+    applies_while: str | None = None
+    #: A table setting whose keys are the book's tiers; each entry is live only
+    #: while its tier is on sale.
+    keyed_by_tier: bool = False
 
 
 @dataclass(frozen=True)
@@ -167,8 +173,16 @@ DECISIONS: tuple[Decision, ...] = (
             ("quiet_below_bp", "the fleet use below which a GPU type is quiet", "basis points"),
             ("ceiling_ratio_bp", "the highest a rate may go against its reference", "basis points"),
             ("reference_max_age_days", "how old a market reference may be and still count", "days"),
-            ("multipliers_bp", "each tier's rate against the base tier's", "basis points per tier"),
         )
+    ),
+    Decision(
+        "multipliers_bp",
+        "each tier's rate against the base tier's",
+        "basis points per tier",
+        "price_book.compute_book",
+        ("billing/price_book.py",),
+        migration="212",
+        keyed_by_tier=True,
     ),
     Decision(
         "stale_after_s",
@@ -234,6 +248,7 @@ DECISIONS: tuple[Decision, ...] = (
         ("billing/take_rate.py",),
         named_in=None,
         migration="221",
+        applies_while="take_ladder_on",
     ),
     # Everything else with a number in it (migration 224, Prompt B).
     Decision(

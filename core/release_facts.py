@@ -66,11 +66,14 @@ import sys
 import tomllib
 from functools import lru_cache
 from pathlib import Path
-from typing import Callable
+from typing import TYPE_CHECKING, Callable
 
 from billing_terms import BillingTermsCopy, cad, days
 from billing_terms import load_in_force_copy as load_billing_terms_copy
 from take_terms import BP, LEVELS, InForceCopy, load_in_force_copy, pct
+
+if TYPE_CHECKING:  # the packet mode reads billing/snapshot_contract.py only when used
+    from snapshot_contract import BillingSnapshot, Feature
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -557,11 +560,348 @@ def frontend_facts() -> dict:
     }
 
 
+# ── Packets: a private template filled from a billing snapshot ─────────
+#
+# A packet (an investor or partner page, a forecast's numbers page) quotes
+# billing figures. Its template is private and never committed; the figures
+# come from a Contract B snapshot (``billing/snapshot_contract.py``), and the
+# rendered page says at the top which snapshot, config and book they are from.
+#
+# Figures:
+#
+#   {{knob:payout_minimum_micros|cad}}     a setting; formats: cad, days, pct
+#   {{knob:take_ladder_bp.zenith|pct}}    one entry of a table setting
+#   {{rate:standard:RTX 4090:24:PCIe}}    a live book rate per GPU-hour
+#   {{rate:standard:H100:80:SXM:hf}}       ... of a high-frequency variant
+#
+# Nothing that is not live is described as live. The snapshot lists every
+# pricing mode, tier and on-or-off switch with its status: live, unbuilt,
+# retired or off. A figure whose feature is not live (a rate at a tier not on
+# sale, a tier's multiplier, a setting that applies only while a switch that is
+# off is on) is refused unless the figure carries that status (``|unbuilt``,
+# ``|off``: it renders with "(unbuilt)" or "(off)") or sits in a block of that
+# status, ``{{unbuilt}} ... {{/unbuilt}}`` (rendered "Not built yet: ..."),
+# ``{{retired}}`` ("Retired: ...") or ``{{off}}`` ("Switched off: ..."). Outside
+# a block, prose may not name a feature that is not live: "Reserved" or "Queue
+# pricing" while LAUNCH_PRICING_MODES is on-demand only is refused, as is "Pro
+# tier" while only the standard tier is sold. A live figure marked otherwise is
+# refused too, as a false label.
+
+
+class PacketRefused(ValueError):
+    """A template asks for something the snapshot cannot state truthfully."""
+
+
+_PACKET_FIGURE = re.compile(r"\{\{\s*([^{}]*?)\s*\}\}")
+#: What each status's block says first. Its keys are the contract's statuses
+#: that are not live (``snapshot_contract.NOT_LIVE``); a test holds the two equal.
+_PACKET_BLOCK_LABEL = {
+    "unbuilt": "Not built yet: ",
+    "retired": "Retired: ",
+    "off": "Switched off: ",
+}
+
+
+def _packet_block_marker() -> re.Pattern[str]:
+    statuses = "|".join(map(re.escape, _PACKET_BLOCK_LABEL))
+    return re.compile(rf"\{{\{{\s*(/?)({statuses})\s*\}}\}}")
+
+
+def _packet_formats() -> dict[str, str]:
+    """Format name -> the unit a value must be in to take it. Money is written
+    in the one currency billing charges in (:func:`currency`)."""
+    return {currency().lower(): "micros", "days": "seconds", "pct": "basis points"}
+
+
+_PACKET_MODE_NOUNS = r"instances?|pricing|rentals?|mode|plans?|capacity|rates?|jobs?|discounts?"
+
+
+def _packet_decimal(value: int, per: int) -> str:
+    from decimal import Decimal
+
+    text = f"{Decimal(int(value)) / per:f}"
+    return text.rstrip("0").rstrip(".") if "." in text else text
+
+
+def _packet_dollars(micros: int) -> str:
+    whole, _, cents = _packet_decimal(micros, 1_000_000).partition(".")
+    return f"${int(whole):,}.{cents.ljust(2, '0')}"
+
+
+def _packet_formatted(
+    value: object, unit: str, fmt: str | None, what: str, snapshot_currency: str
+) -> str:
+    """``value`` as copy writes it. A value in micros, seconds or basis points
+    names its format (``|cad``, ``|days``, ``|pct``): a raw 13450000 in a page
+    reads as a number it is not, so nothing is written raw by default."""
+    if isinstance(value, dict):
+        raise PacketRefused(f"{what} is a table; name one entry, as {what}.<key>")
+    formats = _packet_formats()
+    if fmt is not None and fmt not in formats:
+        raise PacketRefused(f"{what}: unknown format {fmt!r}; use {', '.join(formats)}")
+    required = [name for name, scale in formats.items() if scale in unit]
+    if fmt is None:
+        if required:
+            raise PacketRefused(f"{what} is in {unit}: write it as |{required[0]}")
+        return str(value).lower() if isinstance(value, bool) else str(value)
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise PacketRefused(f"{what} is not a number; it takes no format")
+    if fmt not in required:
+        raise PacketRefused(f"{what} is in {unit}, so it cannot be written as {fmt}")
+    if fmt == currency().lower():
+        if snapshot_currency != currency():
+            raise PacketRefused(
+                f"{what}: the snapshot's money is {snapshot_currency}, not {currency()}"
+            )
+        return _packet_dollars(value)
+    if fmt == "days":
+        return _packet_decimal(value, 86_400)
+    return _packet_decimal(value, 100) + "%"
+
+
+def _packet_mentions(snapshot: BillingSnapshot) -> list[tuple[Feature, re.Pattern[str]]]:
+    """``(feature, pattern)`` for every pricing mode, tier and switch that is not live."""
+    found = []
+    for feature in snapshot.sellable.features:
+        if feature.live:
+            continue
+        if feature.kind == "pricing_mode":
+            words = feature.name.replace("_", " ")
+            title = re.escape(words.title())
+            noun = rf"(?i:\b{re.escape(words)}[- ](?:{_PACKET_MODE_NOUNS})\b)"
+            found.append((feature, re.compile(rf"\b{title}\b|{noun}")))
+        elif feature.kind == "tier":
+            found.append((feature, re.compile(rf"(?i)\b{re.escape(feature.name)}[- ]tier\b")))
+        else:
+            words = re.sub(r"_on$", "", feature.name).replace("_", "[- ]")
+            found.append((feature, re.compile(rf"(?i)\b{words}\b")))
+    return found
+
+
+def _packet_gate(
+    feature: Feature | None, what: str, flag: str | None, block: str | None, seen: set[str]
+) -> str:
+    """The label ``feature`` puts on a figure, or :class:`PacketRefused`.
+
+    ``seen`` collects the status of every feature that is not live, so a block
+    can show it is about something with its status.
+    """
+    if feature is None:  # the contract lists every feature a knob names; refuse if not
+        raise PacketRefused(f"{what}: the snapshot does not list the feature it depends on")
+    if not feature.live:
+        seen.add(feature.status)
+    if feature.live:
+        if flag:
+            raise PacketRefused(f"{what}: {feature.name} is live, not {flag}")
+        return ""
+    if flag == feature.status:
+        return "" if block == flag else f" ({flag})"
+    if flag is None and block == feature.status:
+        return ""
+    raise PacketRefused(
+        f"{what}: {feature.name} is {feature.status}; mark the figure |{feature.status} "
+        f"or put it in a {{{{{feature.status}}}}} block"
+    )
+
+
+def _packet_figure(body: str, snapshot: BillingSnapshot, block: str | None, seen: set[str]) -> str:
+    what = "{{" + body + "}}"
+    parts = [part.strip() for part in body.split("|")]
+    spec, flags = parts[0], parts[1:]
+    statuses = [flag for flag in flags if flag in _PACKET_BLOCK_LABEL]
+    formats = [flag for flag in flags if flag not in _PACKET_BLOCK_LABEL]
+    if len(statuses) > 1 or len(formats) > 1:
+        raise PacketRefused(f"{what}: at most one format and one status")
+    flag = statuses[0] if statuses else None
+    fmt = formats[0] if formats else None
+    kind, _, rest = spec.partition(":")
+    sellable = snapshot.sellable
+    if kind == "knob":
+        setting, _, key = rest.partition(".")
+        try:
+            knob = snapshot.knob(setting)
+        except ValueError as exc:
+            raise PacketRefused(f"{what}: {exc}") from exc
+        value = knob.value
+        if key:
+            if not isinstance(value, dict) or key not in value:
+                raise PacketRefused(f"{what}: {setting} has no entry {key!r}")
+            value = value[key]
+        gates: list[Feature | None] = []
+        if knob.applies_while:
+            gates.append(sellable.feature("switch", knob.applies_while))
+        if knob.keyed_by_tier and key:
+            gates.append(sellable.feature("tier", key))
+        if not gates and flag:
+            raise PacketRefused(f"{what}: {setting} is in force, not {flag}")
+        labels = sorted({_packet_gate(feature, what, flag, block, seen) for feature in gates})
+        return _packet_formatted(value, knob.unit, fmt, rest, snapshot.currency) + "".join(labels)
+    if kind == "rate":
+        fields = rest.split(":")
+        high_frequency = fields[-1] == "hf"
+        if high_frequency:
+            fields = fields[:-1]
+        if len(fields) != 4 or not fields[2].isdigit():
+            raise PacketRefused(
+                f"{what}: a rate is rate:<tier>:<GPU model>:<VRAM GB>:<form factor>[:hf]"
+            )
+        tier, model, vram, form = fields
+        tier_feature = sellable.feature("tier", tier)
+        if tier_feature is None:
+            raise PacketRefused(f"{what}: no tier {tier!r}")
+        label = _packet_gate(tier_feature, what, flag, block, seen)
+        key = (tier, model, int(vram), form, high_frequency)
+        rows = [
+            row
+            for row in snapshot.price_rows
+            if (row.tier, row.gpu_model, row.vram_gb, row.form_factor, row.high_frequency) == key
+        ]
+        if len(rows) != 1:
+            raise PacketRefused(f"{what}: the live book has {len(rows)} such rates, not one")
+        rate = _packet_formatted(rows[0].list_rate_micros, "micros", fmt, spec, snapshot.currency)
+        return rate + label
+    raise PacketRefused(f"{what}: a figure is knob:... or rate:...")
+
+
+def _packet_line(template: str, at: int) -> int:
+    return template.count("\n", 0, at) + 1
+
+
+def _packet_segments(template: str) -> list[tuple[str | None, int, str]]:
+    """``(block status or None, offset, text)`` in order; blocks neither nest nor stay open."""
+    segments: list[tuple[str | None, int, str]] = []
+    at, inside = 0, None
+    for marker in _packet_block_marker().finditer(template):
+        closing, status = marker.group(1) == "/", marker.group(2)
+        if closing and inside != status:
+            raise PacketRefused(
+                f"line {_packet_line(template, marker.start())}: {{{{/{status}}}}} closes no "
+                f"{{{{{status}}}}} block"
+            )
+        if not closing and inside is not None:
+            raise PacketRefused(
+                f"line {_packet_line(template, marker.start())}: blocks do not nest"
+            )
+        segments.append((inside, at, template[at : marker.start()]))
+        at, inside = marker.end(), (None if closing else status)
+    if inside is not None:
+        raise PacketRefused(f"a {{{{{inside}}}}} block is never closed")
+    segments.append((None, at, template[at:]))
+    return segments
+
+
+def render_packet(template: str, snapshot: dict | str | bytes | Path) -> str:
+    """``template`` with every figure filled from ``snapshot``, the versions at the top.
+
+    ``snapshot`` is a dict, JSON text or a path, read by
+    ``snapshot_contract.load_billing_snapshot``, which refuses any schema
+    version but the one this code reads. Raises :class:`PacketRefused` for a
+    figure the snapshot does not have, or one that would describe something
+    that is not live as live.
+    """
+    from snapshot_contract import BillingSnapshotError, load_billing_snapshot
+
+    try:
+        snap = load_billing_snapshot(snapshot)
+    except BillingSnapshotError as exc:
+        raise PacketRefused(str(exc)) from exc
+    mentions = _packet_mentions(snap)
+    out = []
+    for block, offset, text in _packet_segments(template):
+        prose = _PACKET_FIGURE.sub(lambda m: " " * len(m.group(0)), text)
+        seen = {feature.status for feature, pattern in mentions if pattern.search(prose)}
+        if block is None:
+            for feature, pattern in mentions:
+                hit = pattern.search(prose)
+                if hit:
+                    raise PacketRefused(
+                        f"line {_packet_line(template, offset + hit.start())}: {hit.group(0)!r} names "
+                        f"{feature.name}, which is {feature.status}; put it in a "
+                        f"{{{{{feature.status}}}}} block"
+                    )
+        # A brace the figures did not take is the template's mistake; a value
+        # read from the snapshot (a GPU model's name) may hold braces of its own.
+        loose = [at for at in (prose.find("{{"), prose.find("}}")) if at >= 0]
+        if loose:
+            raise PacketRefused(
+                f"line {_packet_line(template, offset + min(loose))}: a figure is not closed: "
+                "{{ or }} is left"
+            )
+
+        def fill(m: re.Match[str], block: str | None = block, seen: set[str] = seen) -> str:
+            try:
+                return _packet_figure(m.group(1), snap, block, seen)
+            except PacketRefused as exc:
+                raise PacketRefused(
+                    f"line {_packet_line(template, offset + m.start())}: {exc}"
+                ) from exc
+
+        filled = _PACKET_FIGURE.sub(fill, text)
+        if block is not None and text.strip() and block not in seen:
+            raise PacketRefused(
+                f"line {_packet_line(template, offset)}: a {{{{{block}}}}} block names nothing "
+                f"that is {block}, so its label would be false"
+            )
+        if block is not None and filled.strip():
+            filled = _PACKET_BLOCK_LABEL[block] + filled.lstrip()
+        out.append(filled)
+    book = "none live" if snap.book_version is None else str(snap.book_version)
+    header = (
+        f"Billing figures ({snap.currency}) from snapshot v{snap.schema_version}: "
+        f"config {snap.config_version}, book {book}, read {snap.generated_at}.\n\n"
+    )
+    return header + "".join(out)
+
+
+_PACKET_USAGE = (
+    "usage: python3 core/release_facts.py render FILE\n"
+    "       python3 core/release_facts.py packet --snapshot FILE --template FILE [--out FILE]\n"
+)
+
+
+def _packet_main(argv: list[str]) -> int:
+    root = Path(__file__).resolve().parents[1]
+    for name in ("billing", "core", ""):
+        path = str(root / name) if name else str(root)
+        if path not in sys.path:
+            sys.path.insert(0, path)
+    from snapshot_contract import BillingSnapshotError, export_destination, write_atomically
+
+    names, values = argv[::2], argv[1::2]
+    if (
+        len(argv) % 2
+        or len(set(names)) != len(names)
+        or not {"--snapshot", "--template"} <= set(names) <= {"--snapshot", "--template", "--out"}
+        or any(not value or value.startswith("-") for value in values)
+    ):
+        sys.stderr.write(_PACKET_USAGE)
+        return 2
+    options = dict(zip(names, values))
+    template, snapshot = Path(options["--template"]), Path(options["--snapshot"])
+    try:
+        out = (
+            export_destination(options["--out"], not_onto=(template, snapshot))
+            if "--out" in options
+            else None
+        )
+        page = render_packet(template.read_text(encoding="utf-8"), snapshot)
+        if out is not None:
+            write_atomically(out, page)
+    except (PacketRefused, BillingSnapshotError, OSError, UnicodeDecodeError) as exc:
+        sys.stderr.write(f"refused: {exc}\n")
+        return 1
+    if out is None:
+        sys.stdout.write(page)
+    return 0
+
+
 def _main(argv: list[str]) -> int:
     if len(argv) == 2 and argv[0] == "render":
         sys.stdout.write(render(Path(argv[1]).read_text(encoding="utf-8")))
         return 0
-    sys.stderr.write("usage: python3 core/release_facts.py render FILE\n")
+    if argv[:1] == ["packet"]:
+        return _packet_main(argv[1:])
+    sys.stderr.write(_PACKET_USAGE)
     return 2
 
 

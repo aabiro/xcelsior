@@ -39,6 +39,20 @@ def api_admin_price_book(request: Request):
     }
 
 
+@router.get("/api/admin/billing/snapshot", tags=["Admin"])
+def api_admin_billing_snapshot(request: Request):
+    """Billing as it is in force: Contract B, version 1 (``billing/snapshot_contract.py``).
+
+    The config in force, every billing setting with its unit, every row of the
+    live book and what is on sale, read in a read-only transaction. The shape
+    is ``contracts/billing-snapshot/v1.schema.json``.
+    """
+    from snapshot_contract import build_in_force
+
+    _require_admin(request)
+    return build_in_force()
+
+
 @router.get("/api/admin/price-book/gpu-types/{gpu_type_id}/history", tags=["Admin"])
 def api_admin_price_history(request: Request, gpu_type_id: int, limit: int = 90):
     _require_admin(request)
