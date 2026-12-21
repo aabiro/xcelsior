@@ -253,20 +253,33 @@ def day5_email(
 # ── The sweep ─────────────────────────────────────────────────────────
 
 
+#: The config a hold that has begun follows, or NULL before its first step:
+#: the config its steps recorded. A step that records none was taken by a
+#: release before migration 224, which held disks 7 days with the second email
+#: at 4: in a deploy the old release sweeps on the 224 schema between the
+#: migration and the swap. 224 seeded those values into every config there was,
+#: and configs are append-only, so such a hold follows the oldest config.
+_HOLD_CONFIG = """COALESCE(
+    (SELECT min(config_version) FROM zero_balance_hold_steps
+      WHERE customer_id = %(owner)s AND zero_since = %(zero_since)s),
+    (SELECT min(config_version) FROM pricing_configs
+      WHERE EXISTS (SELECT 1 FROM zero_balance_hold_steps
+                     WHERE customer_id = %(owner)s AND zero_since = %(zero_since)s)))"""
+
+
 def hold_terms(cur, owner: str, zero_since: float) -> tuple[int, BillingTerms]:
     """``(config_version, terms)`` this hold follows.
 
-    The config its steps recorded when the first was taken; before any step,
-    the config in force, which :func:`_claim` then records on the first. A
-    hold never changes config once it has begun, so the dates its emails
-    give stay true.
+    The config its steps recorded when the first was taken (:data:`_HOLD_CONFIG`);
+    before any step, the config in force, which :func:`_claim` then records on
+    the first. A hold never changes config once it has begun, so the dates its
+    emails give stay true.
     """
     from price_book import billing_terms_of_version, settings_in_force
 
     row = cur.execute(
-        """SELECT min(config_version) AS config_version FROM zero_balance_hold_steps
-            WHERE customer_id = %s AND zero_since = %s""",
-        (owner, zero_since),
+        f"SELECT {_HOLD_CONFIG} AS config_version",
+        {"owner": owner, "zero_since": zero_since},
     ).fetchone()
     version = row["config_version"] if row else None
     conn = cur.connection
@@ -279,28 +292,35 @@ def hold_terms(cur, owner: str, zero_since: float) -> tuple[int, BillingTerms]:
 def _claim(cur, owner: str, zero_since: float, step: str, config_version: int) -> bool:
     """Take ``step`` of this hold; False when another sweep has it or it is not due.
 
-    Every step of a hold records the config its first step recorded;
-    ``config_version`` (the config the caller read) is recorded only by the
-    first. The claim holds the wallet's lock until its transaction ends, so two
-    sweeps that read the config either side of a publish cannot record two.
+    Every step of a hold records the config the hold follows
+    (:data:`_HOLD_CONFIG`); ``config_version`` (the config the caller read) is
+    recorded only by the first. The claim holds the wallet's lock until its
+    transaction ends, so two sweeps that read the config either side of a
+    publish cannot record two.
     """
     cur.execute("SELECT 1 FROM wallets WHERE customer_id = %s FOR UPDATE", (owner,))
     row = cur.execute(
-        """INSERT INTO zero_balance_hold_steps
+        f"""INSERT INTO zero_balance_hold_steps
                (customer_id, zero_since, step, status, config_version)
-            VALUES (%s, %s, %s, 'working',
-                    COALESCE((SELECT min(config_version) FROM zero_balance_hold_steps
-                               WHERE customer_id = %s AND zero_since = %s), %s))
+            VALUES (%(owner)s, %(zero_since)s, %(step)s, 'working',
+                    COALESCE({_HOLD_CONFIG}, %(config_version)s))
             ON CONFLICT (customer_id, zero_since, step) DO UPDATE
                SET status = 'working', attempts = zero_balance_hold_steps.attempts + 1,
                    updated_at = clock_timestamp()
-             WHERE zero_balance_hold_steps.attempts < %s
+             WHERE zero_balance_hold_steps.attempts < %(max_attempts)s
                AND (zero_balance_hold_steps.status = 'failed'
                     OR (zero_balance_hold_steps.status = 'working'
                         AND zero_balance_hold_steps.updated_at
-                            < clock_timestamp() - make_interval(secs => %s)))
+                            < clock_timestamp() - make_interval(secs => %(stale_s)s)))
             RETURNING step""",
-        (owner, zero_since, step, owner, zero_since, config_version, MAX_ATTEMPTS, CLAIM_STALE_S),
+        {
+            "owner": owner,
+            "zero_since": zero_since,
+            "step": step,
+            "config_version": config_version,
+            "max_attempts": MAX_ATTEMPTS,
+            "stale_s": CLAIM_STALE_S,
+        },
     ).fetchone()
     return row is not None
 
