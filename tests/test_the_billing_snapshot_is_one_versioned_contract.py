@@ -219,6 +219,11 @@ SCHEMA_BREAKS = {
     "an unknown form factor": _set("price_rows.0.form_factor", "NVL"),
     "a VRAM past 32 bits": _set("price_rows.0.vram_gb", 2**31),
     "an empty GPU model": _set("price_rows.0.gpu_model", ""),
+    "a knob past 64 bits": _set(f"knobs.{_KNOB['take_rate_bp']}.value", 2**63),
+    "a table entry past 64 bits": lambda s: s["knobs"][_KNOB["multipliers_bp"]]["value"].update(
+        standard=-(2**63) - 1
+    ),
+    "an empty text knob": _set(f"knobs.{_KNOB['publish_time_zone']}.value", ""),
     "busy above 100%": _set("price_rows.0.busy_bp", 10_001),
     "an unknown tier": _set("price_rows.0.tier", "platinum"),
     "a key the contract does not name": _set("forecast", {"next_year": 1}),
@@ -378,6 +383,7 @@ def test_the_snapshot_round_trips_through_the_cli_the_route_and_the_reader(
     }
     served = client.get("/api/admin/billing/snapshot", headers=admin)
     assert served.status_code == 200, served.text
+    assert served.headers["cache-control"] == "private, no-store"
     body = served.json()
     assert load_billing_snapshot(body)
     assert {**body, "generated_at": None} == {**written, "generated_at": None}
@@ -799,6 +805,114 @@ def test_an_unreadable_input_is_refused_in_one_line(tmp_path, capsys) -> None:
     ):
         assert release_facts._main(argv) == 1
         assert capsys.readouterr().err.startswith("refused: ")
+
+
+@pytest.mark.parametrize(
+    ("name", "text"),
+    [
+        ("an integer longer than Python reads", '{"schema_version": 1, "x": ' + "9" * 5000 + "}"),
+        (
+            "nesting deeper than Python reads",
+            '{"schema_version": 1, "x": ' + "[" * 100_000 + "]" * 100_000 + "}",
+        ),
+        ("NaN", '{"schema_version": 1, "x": NaN}'),
+        ("Infinity", '{"schema_version": 1, "x": -Infinity}'),
+    ],
+)
+def test_input_python_cannot_read_as_json_is_refused_not_raised(
+    name, text, tmp_path, capsys
+) -> None:
+    with pytest.raises(BillingSnapshotError, match="not JSON"):
+        load_billing_snapshot(text)
+    source = tmp_path / "snapshot.json"
+    source.write_text(text, encoding="utf-8")
+    argv = ["packet", "--snapshot", str(source), "--template", str(FAKE_TEMPLATE)]
+    assert release_facts._main(argv) == 1
+    assert capsys.readouterr().err.startswith("refused: ")
+
+
+def test_the_cli_refuses_in_one_line_when_the_database_cannot_be_read(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    import psycopg
+
+    def unreachable():
+        raise psycopg.OperationalError("connection refused")
+
+    monkeypatch.setattr(contract, "build_in_force", unreachable)
+    out = tmp_path / "snapshot.json"
+    assert contract.main(["--out", str(out)]) == 1
+    assert capsys.readouterr().err == "refused: OperationalError: connection refused\n"
+    assert not out.exists()
+
+
+@pytest.mark.parametrize(
+    ("value", "page"),
+    [
+        (-5, "-$0.000005"),
+        (-1_500_000, "-$1.50"),
+        (0, "$0.00"),
+        (1_234_567_890_000, "$1,234,567.89"),
+        (2**63 - 1, "$9,223,372,036,854.775807"),
+    ],
+)
+def test_money_is_written_exactly_with_its_sign(value, page) -> None:
+    snapshot = _fake()
+    snapshot["knobs"][_KNOB["payout_minimum_micros"]]["value"] = value
+    assert _render("{{knob:payout_minimum_micros|cad}}", snapshot).split("\n\n", 1)[1] == page
+
+
+@pytest.mark.parametrize(
+    ("seconds", "page"),
+    [(86_400, "1"), (129_600, "1.5"), (21_600, "0.25"), (0, "0"), (3_600, None), (1, None)],
+)
+def test_days_are_written_exactly_or_refused(seconds, page) -> None:
+    snapshot = _fake()
+    snapshot["knobs"][_KNOB["stale_after_s"]]["value"] = seconds
+    template = "{{knob:stale_after_s|days}}"
+    if page is None:
+        with pytest.raises(PacketRefused, match="no decimal number of days"):
+            _render(template, snapshot)
+    else:
+        assert _render(template, snapshot).split("\n\n", 1)[1] == page
+
+
+def test_a_rate_names_a_model_whose_name_holds_a_colon_and_only_ascii_digits_for_vram() -> None:
+    snapshot = _fake()
+    for row in snapshot["price_rows"]:
+        if row["gpu_model"] == "Fake GPU A":
+            row["gpu_model"] = "Fake:GPU A"
+    assert _render("{{rate:standard:Fake:GPU A:24:PCIe|cad}}", snapshot).endswith("$1.11")
+    for vram in ("²⁴", "٢٤", "24.0", ""):
+        with pytest.raises(PacketRefused, match="a rate is rate:"):
+            _render(f"{{{{rate:standard:Fake GPU A:{vram}:PCIe|cad}}}}")
+
+
+def test_a_figure_behind_two_features_needs_each_one_marked_or_blocked() -> None:
+    snapshot = _fake()
+    # The tier table, applying only while the (off) take ladder is on.
+    snapshot["knobs"][_KNOB["multipliers_bp"]]["applies_while"] = "take_ladder_on"
+    assert (
+        _render(
+            "{{unbuilt}}Pro at {{knob:multipliers_bp.pro|pct|off}}.{{/unbuilt}}", snapshot
+        ).split("\n\n", 1)[1]
+        == "Not built yet: Pro at 123% (off)."
+    )
+    assert _render("{{knob:multipliers_bp.standard|pct|off}}", snapshot).endswith("100% (off)")
+    for template, refusal in (
+        ("{{knob:multipliers_bp.pro|pct|off}}", "pro is unbuilt"),
+        ("{{knob:multipliers_bp.pro|pct|unbuilt}}", "take_ladder_on is off"),
+        ("{{knob:multipliers_bp.standard|pct}}", "take_ladder_on is off"),
+        ("{{knob:multipliers_bp.standard|pct|unbuilt}}", "not unbuilt"),
+    ):
+        with pytest.raises(PacketRefused, match=re.escape(refusal)):
+            _render(template, snapshot)
+
+
+def test_prose_naming_tiers_that_are_not_sold_in_the_plural_is_refused() -> None:
+    for prose in ("The Pro and Secure tiers are coming.", "secure-tiers", "Pro tier"):
+        with pytest.raises(PacketRefused, match="which is unbuilt"):
+            _render(prose)
 
 
 def test_a_refused_packet_writes_nothing(tmp_path) -> None:

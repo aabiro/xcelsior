@@ -616,16 +616,26 @@ def _packet_formats() -> dict[str, str]:
 _PACKET_MODE_NOUNS = r"instances?|pricing|rentals?|mode|plans?|capacity|rates?|jobs?|discounts?"
 
 
-def _packet_decimal(value: int, per: int) -> str:
-    from decimal import Decimal
+def _packet_decimal(value: int, per: int) -> str | None:
+    """``value / per`` written exactly, or None when no finite decimal is exact
+    (3600 seconds is 1/24 of a day): a packet never prints a rounded figure."""
+    from decimal import Context, Decimal, Inexact
 
-    text = f"{Decimal(int(value)) / per:f}"
+    try:
+        # 80 digits hold any 64-bit value over any of the scales here exactly.
+        quotient = Context(prec=80, traps=[Inexact]).divide(Decimal(value), Decimal(per))
+    except Inexact:
+        return None
+    text = f"{quotient:f}"
     return text.rstrip("0").rstrip(".") if "." in text else text
 
 
 def _packet_dollars(micros: int) -> str:
-    whole, _, cents = _packet_decimal(micros, 1_000_000).partition(".")
-    return f"${int(whole):,}.{cents.ljust(2, '0')}"
+    """Exact dollars, at least to the cent: ``$13.45``, ``$1.36653``, ``-$0.000005``."""
+    text = _packet_decimal(abs(micros), 1_000_000)
+    assert text is not None  # a millionth always terminates
+    whole, _, cents = text.partition(".")
+    return f"{'-' if micros < 0 else ''}${int(whole):,}.{cents.ljust(2, '0')}"
 
 
 def _packet_formatted(
@@ -655,8 +665,13 @@ def _packet_formatted(
             )
         return _packet_dollars(value)
     if fmt == "days":
-        return _packet_decimal(value, 86_400)
-    return _packet_decimal(value, 100) + "%"
+        days = _packet_decimal(value, 86_400)
+        if days is None:
+            raise PacketRefused(f"{what} is {value} seconds, which no decimal number of days is")
+        return days
+    percent = _packet_decimal(value, 100)
+    assert percent is not None  # a hundredth always terminates
+    return percent + "%"
 
 
 def _packet_mentions(snapshot: BillingSnapshot) -> list[tuple[Feature, re.Pattern[str]]]:
@@ -671,37 +686,41 @@ def _packet_mentions(snapshot: BillingSnapshot) -> list[tuple[Feature, re.Patter
             noun = rf"(?i:\b{re.escape(words)}[- ](?:{_PACKET_MODE_NOUNS})\b)"
             found.append((feature, re.compile(rf"\b{title}\b|{noun}")))
         elif feature.kind == "tier":
-            found.append((feature, re.compile(rf"(?i)\b{re.escape(feature.name)}[- ]tier\b")))
+            found.append((feature, re.compile(rf"(?i)\b{re.escape(feature.name)}[- ]tiers?\b")))
         else:
             words = re.sub(r"_on$", "", feature.name).replace("_", "[- ]")
             found.append((feature, re.compile(rf"(?i)\b{words}\b")))
     return found
 
 
-def _packet_gate(
-    feature: Feature | None, what: str, flag: str | None, block: str | None, seen: set[str]
+def _packet_label(
+    gates: list[Feature | None], what: str, flag: str | None, block: str | None, seen: set[str]
 ) -> str:
-    """The label ``feature`` puts on a figure, or :class:`PacketRefused`.
+    """The label a figure carries, given every feature it depends on, or :class:`PacketRefused`.
 
-    ``seen`` collects the status of every feature that is not live, so a block
-    can show it is about something with its status.
+    Each feature that is not live needs the figure marked with its status or set
+    in a block of it; a mark must be the status of one of them, else the label
+    is false. ``seen`` collects each such status, so a block can show it is
+    about something with its status.
     """
-    if feature is None:  # the contract lists every feature a knob names; refuse if not
-        raise PacketRefused(f"{what}: the snapshot does not list the feature it depends on")
-    if not feature.live:
-        seen.add(feature.status)
-    if feature.live:
-        if flag:
-            raise PacketRefused(f"{what}: {feature.name} is live, not {flag}")
-        return ""
-    if flag == feature.status:
-        return "" if block == flag else f" ({flag})"
-    if flag is None and block == feature.status:
-        return ""
-    raise PacketRefused(
-        f"{what}: {feature.name} is {feature.status}; mark the figure |{feature.status} "
-        f"or put it in a {{{{{feature.status}}}}} block"
-    )
+    if any(gate is None for gate in gates):  # the contract lists every feature a knob names
+        raise PacketRefused(f"{what}: the snapshot does not list a feature it depends on")
+    features = [gate for gate in gates if gate is not None]
+    down = [feature for feature in features if not feature.live]
+    seen.update(feature.status for feature in down)
+    if flag is not None and flag not in {feature.status for feature in down}:
+        states = (
+            ", ".join(f"{f.name} is {'live' if f.live else f.status}" for f in features)
+            or "it is in force"
+        )
+        raise PacketRefused(f"{what}: {states}, not {flag}")
+    for feature in down:
+        if feature.status not in (flag, block):
+            raise PacketRefused(
+                f"{what}: {feature.name} is {feature.status}; mark the figure "
+                f"|{feature.status} or put it in a {{{{{feature.status}}}}} block"
+            )
+    return f" ({flag})" if flag is not None and flag != block else ""
 
 
 def _packet_figure(body: str, snapshot: BillingSnapshot, block: str | None, seen: set[str]) -> str:
@@ -732,24 +751,24 @@ def _packet_figure(body: str, snapshot: BillingSnapshot, block: str | None, seen
             gates.append(sellable.feature("switch", knob.applies_while))
         if knob.keyed_by_tier and key:
             gates.append(sellable.feature("tier", key))
-        if not gates and flag:
-            raise PacketRefused(f"{what}: {setting} is in force, not {flag}")
-        labels = sorted({_packet_gate(feature, what, flag, block, seen) for feature in gates})
-        return _packet_formatted(value, knob.unit, fmt, rest, snapshot.currency) + "".join(labels)
+        label = _packet_label(gates, what, flag, block, seen)
+        return _packet_formatted(value, knob.unit, fmt, rest, snapshot.currency) + label
     if kind == "rate":
         fields = rest.split(":")
         high_frequency = fields[-1] == "hf"
         if high_frequency:
             fields = fields[:-1]
-        if len(fields) != 4 or not fields[2].isdigit():
+        # The model is everything between the tier and the VRAM, so a model
+        # whose name holds a colon can still be named.
+        if len(fields) < 4 or not re.fullmatch(r"[0-9]+", fields[-2]):
             raise PacketRefused(
                 f"{what}: a rate is rate:<tier>:<GPU model>:<VRAM GB>:<form factor>[:hf]"
             )
-        tier, model, vram, form = fields
+        tier, model, vram, form = fields[0], ":".join(fields[1:-2]), fields[-2], fields[-1]
         tier_feature = sellable.feature("tier", tier)
         if tier_feature is None:
             raise PacketRefused(f"{what}: no tier {tier!r}")
-        label = _packet_gate(tier_feature, what, flag, block, seen)
+        label = _packet_label([tier_feature], what, flag, block, seen)
         key = (tier, model, int(vram), form, high_frequency)
         rows = [
             row

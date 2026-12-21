@@ -42,9 +42,9 @@ import json
 import os
 import sys
 import tempfile
+from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
-from collections import Counter
 from typing import Annotated, Literal, get_args
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr
@@ -101,7 +101,9 @@ class Knob(_Strict):
     """One billing setting in force (``billing/decisions.py``)."""
 
     setting: Identifier
-    value: StrictBool | StrictInt | StrictStr | dict[Name, StrictInt]
+    #: As its ``pricing_configs`` column holds it: a boolean, an integer of at
+    #: most 64 bits, non-empty text, or a table of such integers.
+    value: StrictBool | Int64 | Text | dict[Name, Int64]
     unit: Name
     decides: Annotated[StrictStr, Field(min_length=1)]
     #: The on-or-off setting this one applies only while on, or null.
@@ -274,6 +276,10 @@ def _no_repeated_keys(pairs: list[tuple[str, object]]) -> dict:
     return dict(pairs)
 
 
+def _not_json(constant: str) -> object:
+    raise BillingSnapshotError(f"{constant} is not JSON")
+
+
 def load_billing_snapshot(source: dict | str | bytes | os.PathLike) -> BillingSnapshot:
     """A snapshot from a dict, JSON text or a file, or :class:`BillingSnapshotError`.
 
@@ -289,9 +295,14 @@ def load_billing_snapshot(source: dict | str | bytes | os.PathLike) -> BillingSn
             raise BillingSnapshotError(f"cannot read {source}: {exc}") from exc
     if isinstance(source, (str, bytes)):
         try:
-            source = json.loads(source, object_pairs_hook=_no_repeated_keys)
-        except json.JSONDecodeError as exc:
-            raise BillingSnapshotError(f"not JSON: {exc}") from exc
+            source = json.loads(
+                source, object_pairs_hook=_no_repeated_keys, parse_constant=_not_json
+            )
+        except BillingSnapshotError:
+            raise
+        # Not JSON, an integer too long to read, or nesting too deep to read.
+        except (ValueError, RecursionError) as exc:
+            raise BillingSnapshotError(f"not JSON this code reads: {exc}") from exc
     if not isinstance(source, dict):
         raise BillingSnapshotError("a billing snapshot is a JSON object")
     version = source.get("schema_version")
@@ -521,11 +532,13 @@ def main(argv: list[str]) -> int:
     except BillingSnapshotError as exc:
         print(f"refused: {exc}", file=sys.stderr)
         return 2
+    import psycopg
+
     try:
         snapshot = build_in_force()
         write_atomically(out, snapshot_text(snapshot))
-    except (BillingSnapshotError, OSError) as exc:
-        print(f"refused: {exc}", file=sys.stderr)
+    except (BillingSnapshotError, OSError, psycopg.Error) as exc:
+        print(f"refused: {type(exc).__name__}: {exc}".strip(), file=sys.stderr)
         return 1
     print(
         f"wrote {out}: billing snapshot v{SCHEMA_VERSION}, config {snapshot['config_version']}, "

@@ -10,7 +10,7 @@ from dataclasses import asdict
 from datetime import date, datetime
 from typing import Any, Literal
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
 import price_book
@@ -40,7 +40,7 @@ def api_admin_price_book(request: Request):
 
 
 @router.get("/api/admin/billing/snapshot", tags=["Admin"])
-def api_admin_billing_snapshot(request: Request):
+def api_admin_billing_snapshot(request: Request, response: Response):
     """Billing as it is in force: Contract B, version 1 (``billing/snapshot_contract.py``).
 
     The config in force, every billing setting with its unit, every row of the
@@ -50,7 +50,10 @@ def api_admin_billing_snapshot(request: Request):
     from snapshot_contract import build_in_force
 
     _require_admin(request)
-    return build_in_force()
+    snapshot = build_in_force()
+    # A billing export: no browser or proxy keeps a copy.
+    response.headers["Cache-Control"] = "private, no-store"
+    return snapshot
 
 
 @router.get("/api/admin/price-book/gpu-types/{gpu_type_id}/history", tags=["Admin"])
