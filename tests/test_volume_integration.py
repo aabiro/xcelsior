@@ -424,14 +424,27 @@ class TestDataGravity:
 class TestVolumeBillingConstants:
     """Verify volume billing configuration is correct."""
 
+    @pytest.mark.needs_db
     def test_billing_rate_per_gb_month(self):
-        """The routes quote the rate metering bills: the pricing config's, through one reader."""
+        """The routes quote the rate metering bills: the pricing config's, through one reader.
+
+        Held by what each reads after a config with another rate is in force,
+        not by object identity: another test reloads ``volumes``
+        (``test_volume_nfs``), which gives the module new function objects
+        while the routes keep the ones they imported.
+        """
         import routes.volumes as routes
         import volumes
+        from money import micros_to_cad
         from price_book import billing_terms_in_force
+        from tests._db_helpers import config_in_force
 
-        assert routes.storage_rate_micros is volumes.storage_rate_micros
-        assert volumes.storage_rate_micros() == billing_terms_in_force().volume_storage_rate_micros
+        before = billing_terms_in_force().volume_storage_rate_micros
+        other = before + 10_000
+        with config_in_force({"volume_storage_rate_micros": other}, reason="another volume rate"):
+            assert volumes.storage_rate_micros() == other, "the meter bills the config's rate"
+            assert routes._rate_cad() == micros_to_cad(other), "the routes quote it"
+        assert volumes.storage_rate_micros() == before
 
     def test_billing_uses_storage_model(self):
         """Billing should categorize volumes as gpu_model='storage', tier='volume'."""

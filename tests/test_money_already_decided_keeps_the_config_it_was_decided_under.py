@@ -195,6 +195,37 @@ def test_a_zero_balance_hold_keeps_the_deletion_date_its_first_email_gave():
             )
 
 
+def test_every_step_of_a_hold_records_the_config_its_first_step_recorded(world):
+    """A sweep that read a later config cannot record it on a hold that has begun."""
+    import zero_balance_hold as hold
+    from db import pg_transaction
+    from psycopg.rows import dict_row
+
+    owner = world.person()["customer_id"]
+    since = time.time() - 5 * DAY
+    try:
+        with pg_transaction() as conn:
+            with conn.cursor(row_factory=dict_row) as cur:
+                version, _terms = hold.hold_terms(cur, owner, since)
+                assert hold._claim(cur, owner, since, "zero_email", version)
+        longer = {"zero_balance_hold_s": 10 * DAY, "zero_balance_second_email_s": 6 * DAY}
+        with config_in_force(longer, reason="published while a sweep ran") as later:
+            assert later != version
+            with pg_transaction() as conn:
+                with conn.cursor(row_factory=dict_row) as cur:
+                    assert hold._claim(cur, owner, since, "day5_email", later)
+                    assert hold._claim(cur, owner, since, "deleted", later)
+        recorded = _rows(
+            "SELECT step, config_version FROM zero_balance_hold_steps "
+            "WHERE customer_id = %s ORDER BY step",
+            (owner,),
+        )
+        assert {row["config_version"] for row in recorded} == {version}, recorded
+    finally:
+        with pg_transaction() as conn:
+            conn.execute("DELETE FROM zero_balance_hold_steps WHERE customer_id = %s", (owner,))
+
+
 def test_a_holds_email_gives_the_dates_of_the_config_its_first_step_recorded(world):
     """A sweep that read the config before another sweep's claim still writes the hold's dates."""
     import zero_balance_hold as hold
