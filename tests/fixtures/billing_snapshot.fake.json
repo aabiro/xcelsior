@@ -72,7 +72,7 @@
     {
       "setting": "ceiling_ratio_bp",
       "value": 11111,
-      "unit": "basis points",
+      "unit": "basis points (10000 is 1x)",
       "decides": "the highest a rate may go against its reference",
       "applies_while": null,
       "keyed_by_tier": false
@@ -93,7 +93,7 @@
         "pro": 12300,
         "secure": 14500
       },
-      "unit": "basis points per tier",
+      "unit": "basis points (10000 is 1x) per tier",
       "decides": "each tier's rate against the base tier's",
       "applies_while": null,
       "keyed_by_tier": true

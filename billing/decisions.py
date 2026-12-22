@@ -171,14 +171,18 @@ DECISIONS: tuple[Decision, ...] = (
             ("nudge_bp", "how far busy or quiet fleet use moves a rate", "basis points"),
             ("busy_above_bp", "the fleet use above which a GPU type is busy", "basis points"),
             ("quiet_below_bp", "the fleet use below which a GPU type is quiet", "basis points"),
-            ("ceiling_ratio_bp", "the highest a rate may go against its reference", "basis points"),
+            (
+                "ceiling_ratio_bp",
+                "the highest a rate may go against its reference",
+                "basis points (10000 is 1x)",
+            ),
             ("reference_max_age_days", "how old a market reference may be and still count", "days"),
         )
     ),
     Decision(
         "multipliers_bp",
         "each tier's rate against the base tier's",
-        "basis points per tier",
+        "basis points (10000 is 1x) per tier",
         "price_book.compute_book",
         ("billing/price_book.py",),
         migration="212",
