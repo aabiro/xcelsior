@@ -46,6 +46,8 @@ import time
 from dataclasses import dataclass
 from typing import Any, Callable
 
+from psycopg import sql
+
 from billing_terms import BillingTerms, days
 from email_brand import Email, RenderedEmail, compose, greeting, human_date
 
@@ -259,12 +261,13 @@ def day5_email(
 #: at 4: in a deploy the old release sweeps on the 224 schema between the
 #: migration and the swap. 224 seeded those values into every config there was,
 #: and configs are append-only, so such a hold follows the oldest config.
-_HOLD_CONFIG = """COALESCE(
+#: Fixed SQL text, composed into the two queries below with ``psycopg.sql``.
+_HOLD_CONFIG = sql.SQL("""COALESCE(
     (SELECT min(config_version) FROM zero_balance_hold_steps
       WHERE customer_id = %(owner)s AND zero_since = %(zero_since)s),
     (SELECT min(config_version) FROM pricing_configs
       WHERE EXISTS (SELECT 1 FROM zero_balance_hold_steps
-                     WHERE customer_id = %(owner)s AND zero_since = %(zero_since)s)))"""
+                     WHERE customer_id = %(owner)s AND zero_since = %(zero_since)s)))""")
 
 
 def hold_terms(cur, owner: str, zero_since: float) -> tuple[int, BillingTerms]:
@@ -278,7 +281,7 @@ def hold_terms(cur, owner: str, zero_since: float) -> tuple[int, BillingTerms]:
     from price_book import billing_terms_of_version, settings_in_force
 
     row = cur.execute(
-        f"SELECT {_HOLD_CONFIG} AS config_version",
+        sql.SQL("SELECT {} AS config_version").format(_HOLD_CONFIG),
         {"owner": owner, "zero_since": zero_since},
     ).fetchone()
     version = row["config_version"] if row else None
@@ -300,10 +303,10 @@ def _claim(cur, owner: str, zero_since: float, step: str, config_version: int) -
     """
     cur.execute("SELECT 1 FROM wallets WHERE customer_id = %s FOR UPDATE", (owner,))
     row = cur.execute(
-        f"""INSERT INTO zero_balance_hold_steps
+        sql.SQL("""INSERT INTO zero_balance_hold_steps
                (customer_id, zero_since, step, status, config_version)
             VALUES (%(owner)s, %(zero_since)s, %(step)s, 'working',
-                    COALESCE({_HOLD_CONFIG}, %(config_version)s))
+                    COALESCE({}, %(config_version)s))
             ON CONFLICT (customer_id, zero_since, step) DO UPDATE
                SET status = 'working', attempts = zero_balance_hold_steps.attempts + 1,
                    updated_at = clock_timestamp()
@@ -312,7 +315,7 @@ def _claim(cur, owner: str, zero_since: float, step: str, config_version: int) -
                     OR (zero_balance_hold_steps.status = 'working'
                         AND zero_balance_hold_steps.updated_at
                             < clock_timestamp() - make_interval(secs => %(stale_s)s)))
-            RETURNING step""",
+            RETURNING step""").format(_HOLD_CONFIG),
         {
             "owner": owner,
             "zero_since": zero_since,
