@@ -1,0 +1,13 @@
+{
+  "$comment": "The billing settings in force, written by api/scripts/snapshot_take_in_force.py from the pricing config the live price book was published with. Copy that cannot read the database renders from it. Do not edit: write it again from the database.",
+  "config_version": 1,
+  "payout_minimum_micros": 20000000,
+  "payout_first_hold_s": 604800,
+  "payout_review_floor_micros": 250000000,
+  "payout_review_multiple_bp": 30000,
+  "zero_balance_hold_s": 604800,
+  "zero_balance_second_email_s": 345600,
+  "volume_storage_rate_micros": 30000,
+  "min_credit_purchase_micros": 5000000,
+  "failure_credit_hours": 1
+}

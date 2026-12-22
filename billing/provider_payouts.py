@@ -46,17 +46,23 @@ withdrawal. The rows say which jobs it is for; a withdrawal is refused if they
 and the ledger disagree.
 
 **Withdrawal.** The provider presses Withdraw once the balance reaches the
-minimum (``XCELSIOR_PAYOUT_MIN_CAD``, $20 by default, owner 2026-12-08; an admin may set one
-provider's own, to test a real withdrawal end to end), or turns on automatic
-withdrawals, made on the days the provider's ladder tier is paid (Mondays for
-operator, Mondays and Thursdays for veteran, every day for elite and zenith;
-``hosts/ladder.py``). One withdrawal takes the whole balance:
+minimum, or turns on automatic withdrawals, made on the days the provider's
+ladder tier is paid (Mondays for operator, Mondays and Thursdays for veteran,
+every day for elite and zenith; ``hosts/ladder.py``). Every payout term is a
+setting in the pricing config in force (migration 224, ``core/
+billing_terms.py``), read through :func:`payout_terms`, and a withdrawal
+records the config and the terms it was requested under, so a later config
+cannot change one already asked for. One withdrawal takes the whole balance:
 
-* The provider's first withdrawal waits seven days from when they first asked
-  (``XCELSIOR_PAYOUT_FIRST_HOLD_DAYS``). Nothing else is held.
+* It needs the minimum (``payout_minimum_micros``, $12 to $20, owner decision
+  6), the one every rail uses (:func:`minimum_micros`; Wise's batch too). An
+  admin may set one provider's own (:func:`set_minimum`), to test a real
+  withdrawal end to end; that override is not bound by the range.
+* The provider's first withdrawal waits ``payout_first_hold_s`` from when they
+  first asked: the fraud guard. Nothing else is held.
 * One far above what the provider has withdrawn before (over the larger of
-  ``XCELSIOR_PAYOUT_REVIEW_FLOOR_CAD`` and ``XCELSIOR_PAYOUT_REVIEW_MULTIPLE``
-  times their largest paid withdrawal) waits for an admin.
+  ``payout_review_floor_micros`` and ``payout_review_multiple_bp`` times their
+  largest paid withdrawal) waits for an admin.
 * Stripe: one transfer to the connected account, under the withdrawal's own
   idempotency key, looked up by transfer group before any retry, so a lost
   answer cannot pay twice. Deductions are netted.
@@ -72,13 +78,13 @@ from __future__ import annotations
 
 import datetime as dt
 import logging
-import os
 import uuid
 from contextlib import contextmanager
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
 import platform_ledger
+from billing_terms import BillingTerms
 from money import CURRENCY, CURRENCY_LOWER, MICROS_PER_CAD, micros_to_cad
 from provider_settlement import (
     MICROS_PER_CENT,
@@ -107,14 +113,6 @@ OUR_KINDS = ("synthetic", "internal", "platform")
 STRIPE_RETRY_SECONDS = 3600
 #: How long one executor holds a withdrawal while it talks to Stripe.
 STRIPE_LEASE_SECONDS = 600
-#: The smallest withdrawal, in CAD, unless ``XCELSIOR_PAYOUT_MIN_CAD`` sets
-#: another (owner 2026-12-08). The public docs quote it from here
-#: (``core/release_facts.py``).
-DEFAULT_MINIMUM_CAD = "20"
-#: How long a provider's first withdrawal waits from when they first asked, in
-#: days, unless ``XCELSIOR_PAYOUT_FIRST_HOLD_DAYS`` sets another. Quoted from
-#: here like the minimum.
-DEFAULT_FIRST_HOLD_DAYS = "7"
 
 
 class PayoutError(RuntimeError):
@@ -129,36 +127,28 @@ class PayoutError(RuntimeError):
 # ── Settings ─────────────────────────────────────────────────────────
 
 
-def _env_cad_micros(name: str, default_cad: str) -> int:
-    raw = os.environ.get(name, "").strip() or default_cad
-    try:
-        value = Decimal(raw)
-    except InvalidOperation as exc:
-        raise ValueError(f"{name} must be an amount in CAD") from exc
-    micros = int(value * MICROS_PER_CAD)
-    if micros <= 0 or micros % MICROS_PER_CENT:
-        raise ValueError(f"{name} must be a positive amount in whole cents")
-    return micros
+def _config_in_force(conn) -> int:
+    """The version of the pricing config in force, read in ``conn``."""
+    from price_book import settings_in_force
+
+    return settings_in_force(conn).config_version
 
 
-def default_minimum_micros() -> int:
-    return _env_cad_micros("XCELSIOR_PAYOUT_MIN_CAD", DEFAULT_MINIMUM_CAD)
+def payout_terms(conn=None) -> BillingTerms:
+    """The payout terms of the pricing config in force (``price_book.billing_terms_in_force``)."""
+    from price_book import billing_terms_in_force
+
+    return billing_terms_in_force(conn)
 
 
-def first_hold_seconds() -> int:
-    days = Decimal(
-        os.environ.get("XCELSIOR_PAYOUT_FIRST_HOLD_DAYS", "").strip() or DEFAULT_FIRST_HOLD_DAYS
-    )
-    return max(0, int(days * 86_400))
+def default_minimum_micros(conn=None) -> int:
+    """The smallest withdrawal on every rail, unless an admin set a provider's own."""
+    return payout_terms(conn).payout_minimum_micros
 
 
-def review_floor_micros() -> int:
-    return _env_cad_micros("XCELSIOR_PAYOUT_REVIEW_FLOOR_CAD", "250")
-
-
-def review_multiple() -> Decimal:
-    value = Decimal(os.environ.get("XCELSIOR_PAYOUT_REVIEW_MULTIPLE", "").strip() or "3")
-    return max(Decimal(1), value)
+def first_hold_seconds(conn=None) -> int:
+    """How long a provider's first withdrawal waits from when they first asked."""
+    return payout_terms(conn).payout_first_hold_s
 
 
 def cad(micros: int) -> str:
@@ -539,7 +529,7 @@ def _accrue_job(conn, job_id: str) -> str:
                     stripe_transfer_id, paypal_capture_id, paypal_order_id,
                     payment_rail, settlement_status, settlement_error,
                     settlement_key, rail_idempotency_key,
-                    attempt_count, created_at, updated_at, legacy_imported
+                    attempt_count, created_at, updated_at, legacy_imported, config_version
                 )
                 VALUES (
                     %(job_id)s, %(attempt_id)s, %(provider_id)s, %(customer_id)s,
@@ -549,7 +539,7 @@ def _accrue_job(conn, job_id: str) -> str:
                     %(platform_subsidy_micros)s, %(platform_cut_bps)s, %(tax_rate_bps)s,
                     '', '', '', 'balance', %(status)s, %(error)s,
                     %(settlement_key)s, %(rail_key)s,
-                    0, clock_timestamp(), clock_timestamp(), FALSE
+                    0, clock_timestamp(), clock_timestamp(), FALSE, %(config_version)s
                 )
                 ON CONFLICT (settlement_key) WHERE settlement_key IS NOT NULL DO NOTHING
                 RETURNING id, job_id, attempt_id, provider_id, provider_share_micros,
@@ -566,6 +556,9 @@ def _accrue_job(conn, job_id: str) -> str:
                     "error": error,
                     "settlement_key": settlement_key(job_id) + attempt_suffix + suffix,
                     "rail_key": rail_idempotency_key(job_id) + attempt_suffix + suffix,
+                    # The config in force when the earning accrued: a payout
+                    # term decided per earning reads this one, never a later.
+                    "config_version": _config_in_force(conn),
                 },
             ).fetchone()
             if inserted is None:
@@ -653,9 +646,18 @@ def _provider(conn, provider_id: str, *, lock: bool = False) -> dict:
     return dict(row)
 
 
-def minimum_micros(provider: dict) -> int:
+def minimum_micros(provider: dict, conn=None, *, terms: BillingTerms | None = None) -> int:
+    """The smallest withdrawal for ``provider``: an admin's override, else the config's.
+
+    The one minimum every payout rail checks (Stripe and Wise here and in
+    ``billing/wise_payouts.py``; any rail added later calls this too). Pass the
+    ``terms`` a decision is made under to read the minimum from them, not from a
+    second read of the config in force that a publish could have moved.
+    """
     own = provider.get("payout_minimum_micros")
-    return int(own) if own else default_minimum_micros()
+    if own:
+        return int(own)
+    return (terms if terms is not None else payout_terms(conn)).payout_minimum_micros
 
 
 def _sums(conn, provider_id: str) -> dict:
@@ -762,10 +764,10 @@ def get_balance(provider_id: str) -> dict:
             """,
             (provider_id,),
         ).fetchall()
+        minimum = minimum_micros(provider, conn)
     # What the host is owed is the ledger's; the rows say which jobs it is for.
     available = ledger["available_micros"]
     held = ledger["held_micros"]
-    minimum = minimum_micros(provider)
     history = [_public_withdrawal(dict(row)) for row in withdrawals]
     open_withdrawal = next((w for w in history if w["status"] in OPEN_STATES), None)
     return {
@@ -821,8 +823,10 @@ def set_payout_settings(
 # ── Withdrawals ──────────────────────────────────────────────────────
 
 
-def _hold_and_review(conn, provider_id: str, amount: int, now: dt.datetime) -> tuple:
-    """(hold_until or None, review reason or '') for a new withdrawal."""
+def _hold_and_review(
+    conn, provider_id: str, amount: int, now: dt.datetime, terms: BillingTerms
+) -> tuple[dt.datetime | None, str, int]:
+    """``(hold_until or None, review reason or '', review ceiling)`` for a new withdrawal under ``terms``."""
 
     history = conn.execute(
         """
@@ -837,17 +841,17 @@ def _hold_and_review(conn, provider_id: str, amount: int, now: dt.datetime) -> t
     hold_until = None
     if int(history["paid_count"]) == 0:
         first = history["first_asked"] or now
-        until = first + dt.timedelta(seconds=first_hold_seconds())
+        until = first + dt.timedelta(seconds=terms.payout_first_hold_s)
         if until > now:
             hold_until = until
-    ceiling = max(review_floor_micros(), int(review_multiple() * int(history["largest"])))
+    ceiling = terms.review_ceiling_micros(int(history["largest"]))
     review = ""
     if amount > ceiling:
         review = (
             f"${cad(amount)} is over ${cad(ceiling)}, the most this account withdraws "
             "without a review"
         )
-    return hold_until, review
+    return hold_until, review, ceiling
 
 
 def request_withdrawal(
@@ -929,7 +933,14 @@ def request_withdrawal(
                 "Your balance is being checked. Support has been told; try again later.",
                 status_code=409,
             )
-        minimum = minimum_micros(provider)
+        # The terms this withdrawal is decided under, read once and frozen onto
+        # it: the minimum, the first wait and the review ceiling all come from
+        # this one config, whatever a publish does while it is decided.
+        from price_book import settings_in_force
+
+        config = settings_in_force(conn)
+        terms = config.billing_terms
+        minimum = minimum_micros(provider, terms=terms)
         if not rows or amount < minimum:
             raise PayoutError(
                 "below_minimum",
@@ -937,16 +948,17 @@ def request_withdrawal(
             )
 
         now = conn.execute("SELECT clock_timestamp() AS now").fetchone()["now"]
-        hold_until, review = _hold_and_review(conn, provider_id, amount, now)
+        hold_until, review, ceiling = _hold_and_review(conn, provider_id, amount, now, terms)
         status = "review" if review else "held" if hold_until else "processing"
         withdrawal = conn.execute(
             """
             INSERT INTO provider_withdrawals (
                 tenant_id, provider_id, rail, currency, amount_micros, earnings_micros,
                 adjustments_micros, split_count, status, hold_until, review_reason,
-                requested_by, idempotency_key, created_at, updated_at
+                requested_by, idempotency_key, created_at, updated_at,
+                config_version, minimum_micros, review_ceiling_micros
             )
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             RETURNING *
             """,
             (
@@ -965,6 +977,9 @@ def request_withdrawal(
                 key,
                 now,
                 now,
+                config.config_version,
+                minimum,
+                ceiling,
             ),
         ).fetchone()
         wid = int(withdrawal["id"])

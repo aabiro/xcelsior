@@ -1832,6 +1832,7 @@ export interface components {
             enabled: boolean;
             /**
              * Amount Cad
+             * @description CAD per automatic top-up: at least the minimum top-up in force, which the server checks.
              * @default 25
              */
             amount_cad: number;

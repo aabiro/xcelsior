@@ -105,10 +105,11 @@ def test_the_balance_reports_the_days_its_tier_is_paid(world):
     assert payouts.get_balance(provider_id)["auto_withdraw_days"] == [0, 3]
 
 
-def test_a_daily_tier_still_waits_for_the_first_withdrawal_hold(world, monkeypatch):
-    monkeypatch.setenv("XCELSIOR_PAYOUT_MIN_CAD", "0.5")
-    monkeypatch.setenv("XCELSIOR_PAYOUT_FIRST_HOLD_DAYS", "7")
+def test_a_daily_tier_still_waits_for_the_first_withdrawal_hold(world):
+    """The first withdrawal's wait is the pricing config's (7 days as seeded);
+    an admin's override lowers this provider's minimum below one hour's pay."""
     provider_id = _provider(world, "zenith")
+    payouts.set_minimum(provider_id, "0.5")
     host = world.hosts[-1]
     job = world.job(host, world.renter(), start=world.now - 2 * DAY, seconds=3600, charge="paid")
     assert payouts.accrue_earnings(job_id=job).get("accrued") == 1

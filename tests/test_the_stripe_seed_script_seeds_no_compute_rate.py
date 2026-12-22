@@ -23,14 +23,15 @@ from __future__ import annotations
 import importlib.util
 import json
 import sys
+from dataclasses import replace
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from typing import Any
 
 import pytest
 
+import billing_terms
 import stripe_meters
-import volumes
 from serverless import metering
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -231,9 +232,13 @@ def test_an_apply_seeds_meters_and_platform_products_and_nothing_for_a_gpu(
 def test_the_storage_and_token_prices_follow_the_rates_volumes_and_serverless_charge(
     tmp_path, monkeypatch
 ):
-    # Rates no copy in the script would hold, set where they are decided. The
-    # script is loaded afresh so it reads them the way a real run does.
-    monkeypatch.setattr(volumes, "VOLUME_PRICE_PER_GB_MONTH_CAD", 0.0417)
+    # Rates no copy in the script would hold, set where they are decided: the
+    # volume rate in the written copy of the pricing config in force, the token
+    # prices in metering. The script is loaded afresh so it reads them the way a
+    # real run does.
+    in_force = billing_terms.load_in_force_copy()
+    written = replace(in_force, terms=replace(in_force.terms, volume_storage_rate_micros=41_700))
+    monkeypatch.setattr(billing_terms, "load_in_force_copy", lambda *args, **kwargs: written)
     monkeypatch.setattr(metering, "INPUT_TOKEN_PRICE_CAD_PER_M", 0.37)
     monkeypatch.setattr(metering, "OUTPUT_TOKEN_PRICE_CAD_PER_M", 1.11)
     seed = _load_script()

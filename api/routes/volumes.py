@@ -19,11 +19,21 @@ from routes._deps import (
 from scheduler import (
     log,
 )
+from money import micros_to_cad
 from volumes import (
     ATTACHABLE_INSTANCE_STATUSES,
-    VOLUME_PRICE_PER_GB_MONTH_CAD,
     get_volume_engine,
+    storage_rate_micros,
 )
+
+
+def _rate_cad() -> float:
+    """What a volume costs per GB-month in CAD: the config in force, read once per request."""
+    return micros_to_cad(storage_rate_micros())
+
+
+def _monthly_cad(size_gb: float, rate_cad: float) -> float:
+    return round(float(size_gb or 0) * rate_cad, 2)
 
 
 def _require_instance_volume_write(user: dict, instance_id: str, *, attach: bool) -> None:
@@ -80,10 +90,8 @@ def api_volume_create(body: VolumeCreate, request: Request):
                     "region": body.region,
                     "encrypted": body.encrypted,
                 },
-                "price_per_gb_month_cad": VOLUME_PRICE_PER_GB_MONTH_CAD,
-                "estimated_monthly_cost_cad": round(
-                    body.size_gb * VOLUME_PRICE_PER_GB_MONTH_CAD, 2
-                ),
+                "price_per_gb_month_cad": (rate := _rate_cad()),
+                "estimated_monthly_cost_cad": _monthly_cad(body.size_gb, rate),
             }
         created = ve.create_volume(
             owner_id=owner_id,
@@ -93,8 +101,8 @@ def api_volume_create(body: VolumeCreate, request: Request):
             encrypted=body.encrypted,
         )
         vol = ve.get_volume(created["volume_id"]) or created
-        vol["price_per_gb_month_cad"] = VOLUME_PRICE_PER_GB_MONTH_CAD
-        vol["estimated_monthly_cost_cad"] = round(body.size_gb * VOLUME_PRICE_PER_GB_MONTH_CAD, 2)
+        vol["price_per_gb_month_cad"] = rate = _rate_cad()
+        vol["estimated_monthly_cost_cad"] = _monthly_cad(body.size_gb, rate)
         broadcast_sse(
             "volume.created",
             {"volume_id": vol["volume_id"], "name": vol["name"], "size_gb": vol["size_gb"]},
@@ -125,9 +133,10 @@ def api_volume_list(request: Request):
     ve = get_volume_engine()
     owner_ids = sorted(_volume_owner_ids_readable(user))
     volumes = ve.list_volumes_for_owner_ids(owner_ids)
+    rate = _rate_cad()
     for v in volumes:
-        v["price_per_gb_month_cad"] = VOLUME_PRICE_PER_GB_MONTH_CAD
-        v["monthly_cost_cad"] = round(v.get("size_gb", 0) * VOLUME_PRICE_PER_GB_MONTH_CAD, 2)
+        v["price_per_gb_month_cad"] = rate
+        v["monthly_cost_cad"] = _monthly_cad(v.get("size_gb", 0), rate)
     return {"ok": True, "volumes": volumes}
 
 
@@ -143,6 +152,7 @@ def api_volumes_available(request: Request):
     ve = get_volume_engine()
     owner_ids = sorted(_volume_owner_ids_readable(user))
     volumes = ve.list_volumes_for_owner_ids(owner_ids)
+    rate = _rate_cad()
     available = [
         {
             "volume_id": v["volume_id"],
@@ -150,8 +160,8 @@ def api_volumes_available(request: Request):
             "size_gb": v.get("size_gb", 0),
             "region": v.get("region", ""),
             "encrypted": v.get("encrypted", False),
-            "price_per_gb_month_cad": VOLUME_PRICE_PER_GB_MONTH_CAD,
-            "monthly_cost_cad": round(v.get("size_gb", 0) * VOLUME_PRICE_PER_GB_MONTH_CAD, 2),
+            "price_per_gb_month_cad": rate,
+            "monthly_cost_cad": _monthly_cad(v.get("size_gb", 0), rate),
         }
         for v in volumes
         if v.get("status") == "available"

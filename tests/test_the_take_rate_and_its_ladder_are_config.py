@@ -789,16 +789,13 @@ def test_every_written_copy_quotes_the_take_in_the_checked_in_copy():
     assert wizard == generator.wizard_take()
 
 
-def test_the_payout_terms_the_docs_quote_are_the_ones_the_payouts_run_with(monkeypatch):
-    import provider_payouts
+def test_the_payout_terms_the_docs_quote_are_the_written_copy_of_the_config():
+    """The docs quote the copy; the startup check compares the copy with the config in force."""
+    from billing_terms import load_in_force_copy
 
-    monkeypatch.delenv("XCELSIOR_PAYOUT_MIN_CAD", raising=False)
-    monkeypatch.delenv("XCELSIOR_PAYOUT_FIRST_HOLD_DAYS", raising=False)
-    assert provider_payouts.first_hold_seconds() == (
-        release_facts.first_withdrawal_hold_days() * 86_400
-    )
-    minimum = provider_payouts.default_minimum_micros()
-    assert release_facts.minimum_withdrawal() == f"${minimum // 1_000_000}"
+    terms = load_in_force_copy().terms
+    assert release_facts.first_withdrawal_hold_days() * 86_400 == terms.payout_first_hold_s
+    assert release_facts.minimum_withdrawal() == f"${terms.payout_minimum_micros // 1_000_000}"
 
 
 def test_a_new_take_in_force_makes_the_copy_stale_until_it_is_written_again(monkeypatch):
@@ -813,9 +810,13 @@ def test_a_new_take_in_force_makes_the_copy_stale_until_it_is_written_again(monk
         written = script.in_force_copy()
         assert written.terms == TakeTerms(1500, False, dict.fromkeys(LEVELS, 1500))
         # Written again, the copy is the take in force: the check and the startup pass.
+        import billing_terms
         import take_terms
 
         monkeypatch.setattr(script, "load_in_force_copy", lambda: written)
+        # The billing settings' copy too, which follows production's config, not this database's.
+        billing = script.billing_terms_copy()
+        monkeypatch.setattr(billing_terms, "load_in_force_copy", lambda *_a, **_k: billing)
         assert script.main(["--check"]) == 0
         monkeypatch.setattr(take_terms, "load_in_force_copy", lambda *_a, **_k: written)
         assert startup_validation._check_take_copy() is None

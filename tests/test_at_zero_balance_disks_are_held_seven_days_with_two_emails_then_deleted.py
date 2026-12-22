@@ -208,7 +208,7 @@ def test_the_hold_emails_at_zero_and_on_day_5_then_deletes_every_disk_after_day_
     assert subject == "Your balance is at zero: your disks are kept for 7 days"
     assert "Stopped instance disks" in text and "1 (20.0 GB)" in text
     assert "Volumes" in text and "1 (10 GB)" in text
-    assert hold.human_date(zero + hold.HOLD_S) in text
+    assert hold.human_date(zero + 7 * DAY) in text  # the config's zero_balance_hold_s, as seeded
 
     _sweep(volumes, zero + 4 * DAY - 60, outbox)
     assert len(outbox) == 1, "the second email waits for day 5"
@@ -276,3 +276,59 @@ def test_the_wallet_shows_when_the_hold_deletes_the_disks(paid_fleet):  # noqa: 
     zero = _to_zero(owner)
     shown = get_billing_engine().get_wallet(owner)["disk_hold"]
     assert shown == {"zero_since": zero, "deletes_at": zero + 7 * DAY}
+
+
+def test_a_sweep_deletes_on_the_date_the_holds_emails_gave_even_after_a_racing_publish(
+    paid_fleet, account, volumes, monkeypatch  # noqa: F811
+):
+    """Two sweeps race on a hold's first steps while a shorter hold is published.
+
+    The sweep that read the newer config before the other recorded the hold's
+    emails under the older one still keeps the disks to the older date, the one
+    the emails gave.
+    """
+    from tests._db_helpers import config_in_force
+
+    owner = paid_fleet["owner"]
+    job_id, disk_id = _stopped_instance_with_a_disk(paid_fleet)
+    volume_id = _volume(volumes, owner)
+    zero = _to_zero(owner)
+    with _get_pg_pool().connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        first_version, first_terms = hold.hold_terms(cur, owner, zero)
+    assert first_terms.zero_balance_hold_s >= 3 * DAY
+    shorter_hold = first_terms.zero_balance_hold_s - DAY
+    shorter = {
+        "zero_balance_hold_s": shorter_hold,
+        "zero_balance_second_email_s": min(
+            first_terms.zero_balance_second_email_s, shorter_hold - DAY
+        ),
+    }
+    real, raced = hold.hold_terms, []
+
+    def racing(cur, who, since):
+        terms = real(cur, who, since)
+        if who == owner and not raced:
+            raced.append(terms)
+            # The other sweep read the config before the publish, and takes and
+            # sends both emails under it.
+            with _get_pg_pool().connection() as other:
+                for step in ("zero_email", "day5_email"):
+                    other.execute(
+                        "INSERT INTO zero_balance_hold_steps "
+                        "(customer_id, zero_since, step, status, config_version) "
+                        "VALUES (%s, %s, %s, 'done', %s)",
+                        (owner, zero, step, first_version),
+                    )
+        return terms
+
+    outbox: list = []
+    with config_in_force(shorter, reason="a shorter hold, published while two sweeps ran"):
+        monkeypatch.setattr(hold, "hold_terms", racing)
+        counts = _sweep(volumes, zero + shorter_hold + DAY // 2, outbox)
+        assert raced and raced[0][1].zero_balance_hold_s == shorter_hold, "it read the newer config"
+        assert counts["deleted"] == 0
+        assert _held(job_id, disk_id, volume_id) == ("stopped", None, "available")
+        monkeypatch.setattr(hold, "hold_terms", real)
+        assert _sweep(volumes, zero + first_terms.zero_balance_hold_s + 1, outbox)["deleted"] == 1
+    assert _held(job_id, disk_id, volume_id) == ("terminated", "zero_balance", "deleted")
+    assert outbox == [], "the other sweep sent both emails"

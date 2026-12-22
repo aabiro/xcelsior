@@ -57,6 +57,16 @@ SETTINGS = Settings(
     take_rate_bp=2000,
     take_ladder_on=False,
     take_ladder_bp={"operator": 2000, "veteran": 2000, "elite": 2000, "zenith": 2000},
+    # Migration 224's settings, as seeded; the engine reads none of them.
+    payout_minimum_micros=20 * DOLLAR,
+    payout_first_hold_s=604800,
+    payout_review_floor_micros=250 * DOLLAR,
+    payout_review_multiple_bp=30000,
+    zero_balance_hold_s=604800,
+    zero_balance_second_email_s=345600,
+    volume_storage_rate_micros=30000,
+    min_credit_purchase_micros=5 * DOLLAR,
+    failure_credit_hours=1,
 )
 
 

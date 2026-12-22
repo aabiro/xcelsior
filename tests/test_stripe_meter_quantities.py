@@ -101,7 +101,7 @@ def test_a_debit_survives_postcommit_interruption_with_exactly_one_meter_event(m
 
 
 def test_storage_reports_gb_months_to_the_storage_meter(captured, monkeypatch):
-    from volumes import VOLUME_PRICE_PER_GB_MONTH_CAD, VolumeEngine
+    from volumes import VolumeEngine, storage_rate_micros
 
     owner = f"meter-vol-{uuid.uuid4().hex[:10]}"
     engine = get_billing_engine()
@@ -128,8 +128,8 @@ def test_storage_reports_gb_months_to_the_storage_meter(captured, monkeypatch):
             ).fetchone()
         gb_months = 100 * seconds / (730 * 3600)
         assert mine[0]["value"] == pytest.approx(gb_months)
-        # The quantity prices back to the charge at the catalog rate.
-        assert gb_months * VOLUME_PRICE_PER_GB_MONTH_CAD == pytest.approx(micros / 1e6, abs=1e-4)
+        # The quantity prices back to the charge at the rate in force.
+        assert gb_months * storage_rate_micros() == pytest.approx(micros, abs=100)
     finally:
         with _get_pg_pool().connection() as conn:
             conn.execute("DELETE FROM billing_cycles WHERE job_id=%s", (volume["volume_id"],))

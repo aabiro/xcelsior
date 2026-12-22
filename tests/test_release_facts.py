@@ -66,12 +66,19 @@ def test_each_fact_reads_the_file_that_decides_it() -> None:
 
 
 def test_the_help_page_quotes_the_figures_the_code_runs(monkeypatch) -> None:
-    """The /faq answers read these from release-facts.json; each is the code's own value."""
+    """The /faq answers read these from release-facts.json; each is the code's own value.
+
+    The payout and failure-credit figures are settings in the pricing config
+    (migration 224), quoted from its written copy; the copy follows production's
+    config, so the startup check, not this test, compares it with a database.
+    """
     from gpu_telemetry import MAX_GPUS_PER_REPORT
-    from host_failures import CREDIT_HOURS, credit_window_days, credits_per_window, offer_seconds
+    from host_failures import credit_window_days, credits_per_window, offer_seconds
     from ladder import DEMOTION, PAYOUT_WEEKDAYS
-    from provider_payouts import DEFAULT_FIRST_HOLD_DAYS, DEFAULT_MINIMUM_CAD
+    from billing_terms import load_in_force_copy
     from verification import VERIFICATION_THRESHOLDS as T
+
+    terms = load_in_force_copy().terms
 
     for name in (
         "XCELSIOR_HOST_FAILURE_OFFER_SEC",
@@ -84,8 +91,8 @@ def test_the_help_page_quotes_the_figures_the_code_runs(monkeypatch) -> None:
         tier: {"drops": drops, "days": days} for tier, (drops, days) in DEMOTION.items()
     }
     assert facts.max_gpus_per_machine() == MAX_GPUS_PER_REPORT
-    assert facts.first_withdrawal_hold_days() == float(DEFAULT_FIRST_HOLD_DAYS)
-    assert facts.minimum_withdrawal_amount() == float(DEFAULT_MINIMUM_CAD)
+    assert facts.first_withdrawal_hold_days() == terms.payout_first_hold_s / 86_400
+    assert facts.minimum_withdrawal_amount() == terms.payout_minimum_micros / 1_000_000
     figures = facts.verification_figures()
     assert figures["minNetworkThroughputMbps"] == T["min_network_throughput_mbps"]
     assert figures["maxNetworkLossPct"] == T["max_network_loss_pct"]
@@ -100,7 +107,7 @@ def test_the_help_page_quotes_the_figures_the_code_runs(monkeypatch) -> None:
     assert figures["networkRetryWaitSec"] == T["network_retry_wait_sec"]
     assert figures["ownerChecksPerHour"] == T["owner_checks_per_hour"]
     assert facts.host_failure_credit() == {
-        "hours": CREDIT_HOURS,
+        "hours": terms.failure_credit_hours,
         "perWindow": credits_per_window(),
         "windowDays": credit_window_days(),
         "offerMinutes": offer_seconds() // 60,
@@ -384,3 +391,37 @@ def test_the_assistant_builds_its_host_prompts_while_the_ladders_levels_differ(m
         assert "88% as a Zenith" in prompt, prompt
         assert "same at every" not in prompt
     assert "88% as Zenith" in pricing and "a bigger share" in pricing
+
+
+def test_the_support_docs_quote_the_volume_rate_and_type_none() -> None:
+    """Migration 224 gave the volume rate one home; the pages Xcel AI reads quote it."""
+    for name in ("payments.mdx", "volumes.mdx"):
+        text = (ROOT / "api/support_docs" / name).read_text(encoding="utf-8")
+        assert "${volumeRatePerGbMonth} CAD per GB-month" in text, name
+    typed = re.compile(r"\$\d+(?:\.\d+)? CAD per GB-month")
+    for rel in _tracked("api/support_docs/*.mdx", "api/fern/pages/*.mdx", "llms.txt"):
+        assert not typed.search((ROOT / rel).read_text(encoding="utf-8")), rel
+
+
+def test_xcel_ai_reads_every_doc_with_its_figures_filled(monkeypatch) -> None:
+    """The corpus quotes the figures in force, never a placeholder, and follows the copy."""
+    import dataclasses
+
+    import ai_assistant
+    from billing_terms import BillingTermsCopy, load_in_force_copy
+
+    docs = dict(ai_assistant.collect_public_docs())
+    for source, text in docs.items():
+        assert not set(facts._PLACEHOLDER.findall(text)) & facts.PLACEHOLDERS.keys(), source
+    rate = facts.volume_rate_per_gb_month()
+    assert f"${rate} CAD per GB-month" in docs["support_docs/volumes.mdx"]
+    assert f"**${rate} CAD per GB-month**" in docs["support_docs/payments.mdx"]
+
+    written = load_in_force_copy()
+    changed = BillingTermsCopy(
+        dataclasses.replace(written.terms, volume_storage_rate_micros=45_000),
+        written.config_version + 1,
+    )
+    monkeypatch.setattr(facts, "billing_terms_in_force", lambda: changed)
+    docs = dict(ai_assistant.collect_public_docs())
+    assert "$0.045 CAD per GB-month" in docs["support_docs/volumes.mdx"]

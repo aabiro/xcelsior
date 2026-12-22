@@ -513,10 +513,12 @@ class TestVolumePathSecurity:
 class TestVolumeAPIEndpoints:
     """Verify volume API route registration and pricing constant."""
 
-    def test_volume_price_constant(self):
-        from volumes import VOLUME_PRICE_PER_GB_MONTH_CAD
+    def test_volume_price_is_the_pricing_configs(self):
+        """Integer micros per GB-month in the config in force (migration 224), 30000 as seeded."""
+        from volumes import storage_rate_micros
 
-        assert VOLUME_PRICE_PER_GB_MONTH_CAD == 0.03
+        rate = storage_rate_micros()
+        assert type(rate) is int and rate > 0
 
     def test_routes_registered(self):
         from routes.volumes import router
@@ -777,22 +779,23 @@ class TestVolumeSchema:
 
 
 class TestBillingConstantDRY:
-    """Verify billing uses the canonical price constant."""
+    """Billing and the routes read the volume rate through volumes.storage_rate_micros."""
 
-    def test_billing_imports_volume_price(self):
+    def test_billing_reads_the_volume_rate_in_force(self):
         import inspect
         import billing
 
         source = inspect.getsource(billing.BillingEngine.auto_billing_cycle)
-        assert "VOLUME_PRICE_PER_GB_MONTH_CAD" in source
+        assert "storage_rate_micros(" in source
         assert "0.07 *" not in source  # no hardcoded magic number
 
-    def test_routes_import_volume_price(self):
+    def test_routes_read_the_volume_rate_in_force(self):
         import inspect
         import routes.volumes as rv
 
         source = inspect.getsource(rv)
-        assert "VOLUME_PRICE_PER_GB_MONTH_CAD = 0.07" not in source  # not redefined locally
+        assert "storage_rate_micros()" in source
+        assert "PER_GB_MONTH_CAD =" not in source  # not redefined locally
 
 
 # ── Stale provisioning cleanup ────────────────────────────────────────

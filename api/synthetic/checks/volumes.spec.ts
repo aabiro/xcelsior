@@ -7,7 +7,8 @@
  * back gone. A broken storage server, a full disk or a lost key fails it here
  * before a customer's launch with a volume does.
  *
- * Cost: 1 GB for about a minute at $0.03 per GB-month, under a millionth of a
+ * Cost: 1 GB for about a minute at the volume rate (a few cents per GB-month,
+ * the pricing config's volume_storage_rate_micros), under a millionth of a
  * dollar. A volume a run left behind (the run died between create and delete)
  * is removed by the next run: every synthetic-canary-* volume on the account
  * older than ten minutes is deleted first, and more than two of them is a

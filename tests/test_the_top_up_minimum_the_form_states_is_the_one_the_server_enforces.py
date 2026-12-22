@@ -5,10 +5,18 @@ every payment route. It replaced the card processor's $0.50 floor, which had
 stood since 2026-12-09 because the site promised "No minimum spend"; that copy
 now says "No minimum usage", which stays true. The form says "The minimum
 top-up is $5.00." as soon as a smaller amount is typed.
+
+Since migration 224 the minimum is the pricing config's
+``min_credit_purchase_micros``, which the server reads through
+``routes.billing.min_topup_micros`` and the form quotes from release-facts.json,
+written from the config's written copy (``core/billing_terms_in_force.json``).
+The copy follows production's config; the API's startup check warns while it
+differs from the config in force, so here the form is held to the copy.
 """
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 
@@ -18,7 +26,7 @@ BOUNDS = ROOT / "api" / "frontend" / "src" / "lib" / "topup-bounds.ts"
 ROUTE = ROOT / "api" / "routes" / "billing.py"
 I18N = ROOT / "api" / "frontend" / "src" / "lib" / "i18n"
 LIGHTNING_BOUNDS = ROOT / "api" / "frontend" / "src" / "lib" / "lightning-bounds.ts"
-LEGACY_DASHBOARD = ROOT / "api" / "templates" / "dashboard.html"
+FACTS = ROOT / "api" / "frontend" / "src" / "lib" / "release-facts.json"
 
 #: The minimum the owner set on 2026-12-15.
 DECIDED_MINIMUM_CAD = 5.0
@@ -30,20 +38,33 @@ def _number(pattern: str, text: str) -> float:
     return float(match.group(1))
 
 
-def test_the_form_minimum_equals_the_server_minimum():
-    form = _number(r"^export const MIN_TOPUP_CAD = ([0-9.]+);$", BOUNDS.read_text())
-    server = _number(r"^_MIN_TOPUP_CAD = ([0-9.]+)$", ROUTE.read_text())
-    assert form == server
+def _server_minimum() -> float:
+    from routes.billing import min_topup_micros
+
+    return min_topup_micros() / 1_000_000
+
+
+def test_the_form_minimum_is_the_copy_of_the_one_the_server_reads():
+    from billing_terms import load_in_force_copy
+
+    bounds = BOUNDS.read_text()
+    assert "export const MIN_TOPUP_CAD: number = releaseFacts.minimumTopUpAmount;" in bounds
+    copy = load_in_force_copy().terms.min_credit_purchase_micros / 1_000_000
+    assert json.loads(FACTS.read_text())["minimumTopUpAmount"] == copy
+    route = ROUTE.read_text()
+    assert "billing_terms_in_force().min_credit_purchase_micros" in route
 
 
 def test_the_form_maximum_equals_the_server_maximum():
+    from billing_terms import MAX_TOPUP_MICROS
+    from routes.billing import _MAX_TOPUP_CAD
+
     form = _number(r"^export const MAX_TOPUP_CAD = ([0-9.]+);$", BOUNDS.read_text())
-    server = _number(r"^_MAX_TOPUP_CAD = ([0-9.]+)$", ROUTE.read_text())
-    assert form == server
+    assert form == MAX_TOPUP_MICROS / 1_000_000 == _MAX_TOPUP_CAD
 
 
-def test_the_server_minimum_is_the_five_dollars_the_owner_set():
-    assert _number(r"^_MIN_TOPUP_CAD = ([0-9.]+)$", ROUTE.read_text()) == DECIDED_MINIMUM_CAD
+def test_the_seeded_minimum_is_the_five_dollars_the_owner_set():
+    assert _server_minimum() == DECIDED_MINIMUM_CAD
 
 
 def test_the_site_no_longer_promises_no_minimum_spend():
@@ -54,13 +75,13 @@ def test_the_site_no_longer_promises_no_minimum_spend():
 
 
 def test_lightning_and_the_legacy_dashboard_ask_for_no_less_than_the_server_takes():
-    server = _number(r"^_MIN_TOPUP_CAD = ([0-9.]+)$", ROUTE.read_text())
+    from routes.health import _dashboard_html
+
+    server = _server_minimum()
     lightning = _number(
         r"^export const MIN_LIGHTNING_CAD = ([0-9.]+);$", LIGHTNING_BOUNDS.read_text()
     )
-    legacy = _number(
-        r"amount < ([0-9.]+)\) \{ showToast\('The minimum top-up", LEGACY_DASHBOARD.read_text()
-    )
+    legacy = _number(r"amount < ([0-9.]+)\) \{ showToast\('The minimum top-up", _dashboard_html())
     assert lightning >= server
     assert legacy == server
 

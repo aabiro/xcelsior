@@ -21,7 +21,19 @@ from typing import Optional
 
 log = logging.getLogger("xcelsior.volumes")
 
-VOLUME_PRICE_PER_GB_MONTH_CAD = 0.03
+
+def storage_rate_micros(conn=None) -> int:
+    """What a volume costs per GB-month, in micros: the pricing config in force.
+
+    ``pricing_configs.volume_storage_rate_micros`` (migration 224), read
+    through ``price_book.billing_terms_in_force``, so a new config changes
+    every quote and the billing at the next publish.
+    """
+    from price_book import billing_terms_in_force
+
+    return billing_terms_in_force(conn).volume_storage_rate_micros
+
+
 MAX_VOLUME_SIZE_GB = int(os.environ.get("XCELSIOR_MAX_VOLUME_GB", "2000"))
 MAX_TOTAL_STORAGE_GB = int(os.environ.get("XCELSIOR_MAX_TOTAL_STORAGE_GB", "2000"))
 MAX_VOLUMES_PER_OWNER = int(os.environ.get("XCELSIOR_MAX_VOLUMES_PER_OWNER", "50"))

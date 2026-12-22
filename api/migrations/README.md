@@ -98,12 +98,35 @@ since spent on other content. The companion anticipated this and instructs
 the implementer to inspect the real head and renumber (§14, §22.10). This
 table is that renumbering, recorded once so no future work guesses.
 
-**Repository head: `223_a_question_gets_an_answer_from_a_person.py`.**
+**Repository head: `224_every_billing_number_has_one_home_in_the_pricing_config.py`.**
+
+224 makes every billing number beside the engine and the take a setting in the
+pricing config (`core/billing_terms.py`, `billing/decisions.py`):
+`payout_minimum_micros` ($12 to $20, owner decision 6; the per-provider admin
+override stays), `payout_first_hold_s`, `payout_review_floor_micros`,
+`payout_review_multiple_bp`, `zero_balance_hold_s`,
+`zero_balance_second_email_s` (whole days), `volume_storage_rate_micros`,
+`min_credit_purchase_micros` and `failure_credit_hours`, each with a CHECK.
+Every existing config is seeded with the value in effect: the deployment's
+payout variables where they decided it (read as the code read them; a minimum
+outside $12 to $20, or two rails' minimums that differ, stops the upgrade),
+else the code's own. `provider_withdrawals` gains `config_version`,
+`minimum_micros` and `review_ceiling_micros`, `payout_splits` and
+`zero_balance_hold_steps` gain `config_version`, each referencing
+`pricing_configs` (added `NOT VALID`, validated in a transaction of its own so
+writes go on). A withdrawal's three terms are recorded together or not at all
+(`ck_provider_withdrawals_decided_terms`; 180's `ck_provider_withdrawals_terms`
+is another check, and 224 stops before writing anything when a name it adds is
+held by a column or constraint that is not its own). The minimum top-up's CHECK
+holds it at or under the largest top-up, so the database and
+`core/billing_terms.py` accept the same configs. The steps of a hold under way record the
+config in force, whose seeded hold is the one their emails promised. The
+runtime floor is 224.
 
 223 adds `support_tickets` and `support_ticket_messages`: a question a person
 opens from the help page (`/faq`) or from the host panel's "Report a problem"
 (with the machine's state attached), and the thread in which Xcelsior answers
-it. Identity domain, like `notifications`. The runtime floor is 223.
+it. Identity domain, like `notifications`. The runtime floor was 223.
 
 222 adds `host_events`, the host panel's live log (what the worker checked
 and found, what the platform decided, what the installer is doing, each

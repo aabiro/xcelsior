@@ -868,6 +868,108 @@ def _check_take_copy() -> Finding | None:
     )
 
 
+def _settings_in_force():
+    """The pricing config in force, read from the database."""
+    from db import _get_pg_pool
+    from price_book import settings_in_force
+
+    with _get_pg_pool().connection() as conn:
+        return settings_in_force(conn)
+
+
+def _check_payout_variables() -> Finding | None:
+    """No payout variable is set to a value the pricing config in force does not hold.
+
+    The withdrawal minimum, the first withdrawal's wait and the review
+    thresholds are settings in the pricing config (migration 224,
+    ``core/billing_terms.py``). Their old variables only seeded it, and
+    nothing reads them for money. A value the code would have refused is an
+    error; one that differs from the config in force is a warning, like
+    ``XCELSIOR_PLATFORM_CUT``: refusing to start would turn a setting changed
+    through the admin route into an outage at the next restart.
+    """
+    import os
+
+    from billing_terms import BillingTermsError, bootstrap_values
+
+    remediation = (
+        "Unset it: the payout terms are settings in the pricing config, changed with "
+        "POST /api/admin/price-book/configs and in force from the next publish."
+    )
+    try:
+        found = bootstrap_values(os.environ)
+    except BillingTermsError as exc:
+        return Finding(
+            code="payout_variable", severity="error", message=str(exc), remediation=remediation
+        )
+    if not found:
+        return None
+    try:
+        terms = _settings_in_force().billing_terms
+    except Exception as exc:  # pragma: no cover - the database checks report it
+        return Finding(
+            code="payout_variables_unverified",
+            severity="warning",
+            message=f"payout variables are set and the config in force could not be read: {exc}",
+            remediation=remediation,
+        )
+    differ = sorted(
+        f"{name} ({setting} {value}, the config has {getattr(terms, setting)})"
+        for name, (setting, value) in found.items()
+        if getattr(terms, setting) != value
+    )
+    if not differ:
+        return None
+    return Finding(
+        code="payout_variables_not_in_force",
+        severity="warning",
+        message="set to values the pricing config in force does not hold, so they set "
+        "nothing: " + "; ".join(differ),
+        remediation=remediation,
+    )
+
+
+def _check_billing_terms_copy() -> Finding | None:
+    """The billing settings the published copy quotes (``core/billing_terms_in_force.json``) are in force.
+
+    The frontend, the public docs and the Stripe product text are built from
+    that copy. A new config is in force from the next publish, and until the
+    copy is written again from it (``api/scripts/snapshot_take_in_force.py``)
+    and released, they quote the old values. A warning: money is decided from
+    the database, never from the copy.
+    """
+    from billing_terms import load_in_force_copy
+
+    try:
+        terms = _settings_in_force().billing_terms
+    except Exception as exc:  # pragma: no cover - the database checks report it
+        return Finding(
+            code="billing_terms_copy_unverified",
+            severity="warning",
+            message=f"could not read the config in force to compare with its copy: {exc}",
+            remediation="Check the database; the price book's config is read from it.",
+        )
+    copy = load_in_force_copy()
+    if copy.terms == terms:
+        return None
+    changed = sorted(
+        name for name, value in terms.to_dict().items() if copy.terms.to_dict()[name] != value
+    )
+    return Finding(
+        code="billing_terms_copy_stale",
+        severity="warning",
+        message=(
+            "the billing settings the published copy quotes (core/billing_terms_in_force.json, "
+            f"pricing config {copy.config_version}) are not the ones in force: "
+            + ", ".join(changed)
+        ),
+        remediation=(
+            "Write the copy again with api/scripts/snapshot_take_in_force.py against this "
+            "database, then api/scripts/generate_release_facts.py, and release it."
+        ),
+    )
+
+
 #: Ordered so the most fundamental misconfiguration is reported first.
 CHECKS: tuple[Callable[[], "Finding | None"], ...] = (
     _check_database_backend,
@@ -875,6 +977,8 @@ CHECKS: tuple[Callable[[], "Finding | None"], ...] = (
     _check_runtime_ddl,
     _check_platform_cut,
     _check_take_copy,
+    _check_payout_variables,
+    _check_billing_terms_copy,
     _check_job_stop_repair_policy,
     _check_job_lease_repair_policy,
     _check_container_repair_policy,

@@ -16,7 +16,7 @@ Credits can be added through three rails, all from the Billing page:
 - **PayPal** — create an order and capture it.
 - **Crypto** — on-chain deposits, or Lightning invoices for smaller, faster top-ups.
 
-Whichever rail you use, the money lands in the same CAD wallet. There is no separate per-rail balance. The smallest top-up is $5.00; the server refuses a smaller amount.
+Whichever rail you use, the money lands in the same CAD wallet. There is no separate per-rail balance. The smallest top-up is {minimumTopUp}; the server refuses a smaller amount.
 
 **A note on PayPal:** paying with PayPal tops up your Xcelsior wallet. It does not route money directly to the GPU provider running your job. All compute is paid for out of your central wallet balance regardless of how the credits arrived.
 
@@ -40,7 +40,7 @@ Each GPU model has one published rate, the same on any host. An instance bills a
 
 ## How storage is metered
 
-Persistent volumes bill at **$0.03 CAD per GB-month**, prorated to the second, and they bill independently of whether an instance is attached. A stopped instance stops compute billing; it does not stop storage billing. Delete volumes you no longer need.
+Persistent volumes bill at **${volumeRatePerGbMonth} CAD per GB-month**, prorated to the second, and they bill independently of whether an instance is attached. A stopped instance stops compute billing; it does not stop storage billing. Delete volumes you no longer need.
 
 ## Low balance and hard stop
 

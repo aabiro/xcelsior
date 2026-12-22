@@ -117,7 +117,8 @@ try {
   record("P1: saved card present", true, `${methods.length} payment method(s) on file`);
 
   const topUp = parse(
-    // The minimum top-up the server takes (api/routes/billing.py `_MIN_TOPUP_CAD`).
+    // The minimum top-up the server takes (the pricing config's
+    // `min_credit_purchase_micros`, $5 when this gate was written).
     await client.callTool({ name: "top_up_wallet", arguments: { amount_cad: 5 } }),
   );
   // An SCA challenge is a legitimate outcome, and is NOT a pass: gate P1 says

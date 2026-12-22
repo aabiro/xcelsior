@@ -186,7 +186,12 @@ from psycopg import Connection
 # or read them. A database at 221 raises UndefinedTable on the first report.
 # 223 adds `support_tickets` and `support_ticket_messages`, which the help page,
 # the host panel's "Report a problem" and the admin queue read and write.
-REQUIRED_MIN_REVISION = "223"
+# 224 adds the payout terms, the zero-balance hold, the volume rate, the
+# smallest top-up and the failure credit to the pricing config, and the config
+# a withdrawal, an earning and a hold step was decided under, which every
+# reader of those settings and every withdrawal, accrual and hold reads or
+# writes. A database at 223 raises UndefinedColumn on the first price book read.
+REQUIRED_MIN_REVISION = "224"
 REQUIRED_MAX_REVISION: str | None = None
 
 

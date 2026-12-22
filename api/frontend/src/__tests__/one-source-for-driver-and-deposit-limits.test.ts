@@ -28,7 +28,10 @@ describe("deposit limits match the server", () => {
   it("uses the top-up minimum for Bitcoin, which the billing route already enforces", () => {
     const route = read("api/routes/billing.py");
     const modal = read("api/frontend/src/components/billing/crypto-deposit-modal.tsx");
-    expect(route).toMatch(new RegExp(`^_MIN_TOPUP_CAD = ${MIN_TOPUP_CAD}$`, "m"));
+    const copy = JSON.parse(read("core/billing_terms_in_force.json"));
+    // The server checks the pricing config's minimum; the form quotes its written copy.
+    expect(MIN_TOPUP_CAD * 1_000_000).toBe(copy.min_credit_purchase_micros);
+    expect(route).toContain("min_topup_micros()");
     expect(route).toContain("_validate_topup_amount(req.amount_cad, user)");
     expect(modal).toContain("MIN_TOPUP_CAD");
     expect(modal).toContain("MAX_TOPUP_CAD");

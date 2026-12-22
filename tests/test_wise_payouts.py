@@ -332,7 +332,6 @@ def wise_env(monkeypatch):
     monkeypatch.setenv("XCELSIOR_WISE_PROFILE_ID", str(PROFILE))
     monkeypatch.setenv("XCELSIOR_WISE_ENV", "sandbox")
     monkeypatch.setenv("XCELSIOR_WISE_PAYOUTS_ENABLED", "1")
-    monkeypatch.setenv("XCELSIOR_WISE_MIN_PAYOUT_CAD", "5")
     monkeypatch.setenv("XCELSIOR_WISE_MAX_PAYOUT_CAD", "2000")
     monkeypatch.setenv("XCELSIOR_WISE_DAILY_CAP_CAD", "100000")
     monkeypatch.setenv("XCELSIOR_WISE_RECIPIENT_COOLOFF_HOURS", "72")
@@ -743,10 +742,16 @@ def test_batch_adds_up_the_ledger_and_takes_rows_out_of_reach(wise_env, provider
     assert fake.calls.count(("POST", "/v1/transfers")) == 0
 
 
-def test_a_withdrawal_below_the_wise_minimum_is_still_paid(wise_env, provider, monkeypatch):
-    """Every Wise row is a withdrawal's, and the withdrawal already met the balance's minimum."""
+def test_a_withdrawal_below_the_wise_minimum_is_still_paid(wise_env, provider):
+    """Every Wise row is a withdrawal's, and the withdrawal already met the balance's minimum.
+
+    A minimum raised after the request (here an admin's override for this
+    provider, above the $102 the withdrawal holds) does not strand it.
+    """
+    import provider_payouts
+
     fake, client = wise_env
-    monkeypatch.setenv("XCELSIOR_WISE_MIN_PAYOUT_CAD", "500")
+    provider_payouts.set_minimum(provider["provider_id"], "500")
     _linked(provider, fake, client)
     _end_cooloff(provider["provider_id"])
     result = wise.batch_queued_settlements(provider_id=provider["provider_id"])

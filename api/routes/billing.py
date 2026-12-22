@@ -12,13 +12,14 @@ import env_config
 
 import analytics
 from money import cad_to_micros, CURRENCY, micros_to_cad
+from billing_terms import MAX_TOPUP_MICROS
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Literal, cast
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import PlainTextResponse, StreamingResponse
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, ValidationError, ValidationInfo, field_validator
 
 from routes._deps import (
     XCELSIOR_ENV,
@@ -49,12 +50,25 @@ router = APIRouter()
 
 # Billing constants
 _FREE_CREDIT_AMOUNT = 5.0  # CAD
-# The smallest top-up Xcelsior takes, on every payment route: card, PayPal,
-# Bitcoin, Lightning, a saved card charged now and automatic top-up (owner,
-# 2026-12-15, replacing the card processor's $0.50 floor). At $5 the card fee
-# is about 9% of the payment; below it the fixed part of the fee dominates.
-_MIN_TOPUP_CAD = 5
-_MAX_TOPUP_CAD = 10000.0
+#: The largest single top-up, an operational limit kept with the guard that
+#: holds the config's minimum under it (``core/billing_terms.py``).
+_MAX_TOPUP_CAD = micros_to_cad(MAX_TOPUP_MICROS)
+
+
+def min_topup_micros() -> int:
+    """The smallest top-up Xcelsior takes, on every payment route.
+
+    Card, PayPal, Bitcoin, Lightning, a saved card charged now and automatic
+    top-up all check this one value: ``min_credit_purchase_micros`` in the
+    pricing config in force (migration 224; $5.00 from 2026-12-15, replacing
+    the card processor's $0.50 floor). At $5 the card fee is about 9% of the
+    payment; below it the fixed part of the fee dominates.
+    """
+    from price_book import billing_terms_in_force
+
+    return billing_terms_in_force().min_credit_purchase_micros
+
+
 try:
     import bitcoin as _btc_mod
 except ImportError:
@@ -87,8 +101,10 @@ def _validate_topup_amount(amount_cad: float, user: dict) -> None:
         raise HTTPException(400, "Amount must be greater than zero")
     if amount_cad > _MAX_TOPUP_CAD:
         raise HTTPException(400, f"Amount cannot exceed ${_MAX_TOPUP_CAD:,.0f} {CURRENCY}")
-    if not _is_platform_admin(user) and amount_cad < _MIN_TOPUP_CAD:
-        raise HTTPException(400, f"The minimum top-up is ${_MIN_TOPUP_CAD:.2f} {CURRENCY}")
+    if not _is_platform_admin(user):
+        minimum = micros_to_cad(min_topup_micros())
+        if amount_cad < minimum:
+            raise HTTPException(400, f"The minimum top-up is ${minimum:.2f} {CURRENCY}")
 
 
 @router.get("/api/billing/wallet/{customer_id}", tags=["Billing"])
@@ -2244,9 +2260,38 @@ def api_analytics_enhanced(
 
 class AutoTopupConfig(BaseModel):
     enabled: bool = True
-    amount_cad: float = Field(default=25.0, ge=_MIN_TOPUP_CAD, le=_MAX_TOPUP_CAD)
+    amount_cad: float = Field(
+        default=25.0,
+        le=_MAX_TOPUP_CAD,
+        description="CAD per automatic top-up: at least the minimum top-up in force, "
+        "which the server checks.",
+        # The default is a top-up like any other: the minimum in force can be
+        # above it (a config may set up to $10,000), and pydantic validates a
+        # default only when asked.
+        validate_default=True,
+    )
     threshold_cad: float = Field(default=5.0, ge=0, le=_MAX_TOPUP_CAD)
     stripe_payment_method_id: str = ""
+
+    @field_validator("amount_cad")
+    @classmethod
+    def _at_least_the_minimum_top_up(cls, amount: float, info: ValidationInfo) -> float:
+        """An automatic top-up is a top-up: while the plan is on, no less than the minimum in force.
+
+        Given or left at the default. A plan that is off charges nothing, so it
+        is never refused for its amount, and a customer can always turn one
+        off; turning it on again comes back through here.
+        """
+        if amount <= 0:
+            raise ValueError("The top-up amount is above zero")
+        # ``enabled`` is declared first, so it is validated before this; a
+        # request whose ``enabled`` is invalid is refused for that anyway.
+        if info.data.get("enabled") is False:
+            return amount
+        minimum = micros_to_cad(min_topup_micros())
+        if amount < minimum:
+            raise ValueError(f"The minimum top-up is ${minimum:.2f} {CURRENCY}")
+        return amount
 
 
 #: Stripe decline codes that mean "the cardholder must authenticate", as
@@ -2937,7 +2982,18 @@ def api_billing_execute_auto_topup_plan(plan_id: str, request: Request):
         if digest != plan["canonical_args_hash"]:
             raise PlanConflict("argument_hash_mismatch", "the approved plan was altered")
 
-    body = AutoTopupConfig.model_validate(canonical)
+    try:
+        body = AutoTopupConfig.model_validate(canonical)
+    except ValidationError as exc:
+        # The plan was approved under the rules then in force; a new pricing
+        # config (a higher minimum top-up) can make it one the server no
+        # longer takes. Say so, and apply nothing.
+        problems = "; ".join(str(error.get("msg", "")) for error in exc.errors())
+        raise PlanConflict(
+            "plan_no_longer_valid",
+            f"the approved plan no longer meets the top-up rules in force ({problems}); "
+            "preview it again",
+        ) from exc
     before = be.get_wallet(customer_id) or {}
     previous = {
         "enabled": bool(before.get("auto_topup_enabled")),

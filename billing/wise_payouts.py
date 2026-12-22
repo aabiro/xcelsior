@@ -211,8 +211,26 @@ def profile_id() -> int:
     return int(raw)
 
 
-def min_payout_micros() -> int:
-    return _env_cad_micros("XCELSIOR_WISE_MIN_PAYOUT_CAD", "20")
+def _provider_minimum(conn, provider_id: str) -> int:
+    """The smallest payout for ``provider_id``: the one minimum every rail checks.
+
+    ``provider_payouts.minimum_micros``: an admin's per-provider override, else
+    the pricing config's ``payout_minimum_micros``.
+    """
+    from provider_payouts import minimum_micros
+
+    account = conn.execute(
+        "SELECT payout_minimum_micros FROM provider_accounts WHERE provider_id = %s",
+        (provider_id,),
+    ).fetchone()
+    return minimum_micros(dict(account) if account else {}, conn)
+
+
+def _config_minimum() -> int:
+    """The pricing config's withdrawal minimum, for the operator's view."""
+    from provider_payouts import default_minimum_micros
+
+    return default_minimum_micros()
 
 
 def max_payout_micros() -> int:
@@ -676,13 +694,14 @@ def get_recipient_status(provider_id: str) -> dict:
             """,
             (provider_id,),
         ).fetchone()
+        minimum = _provider_minimum(conn, provider_id)
     return {
         "enabled": payouts_enabled(),
         "recipient": dict(row) if row and row["status"] == "active" else None,
         "queued_micros": int(queued["micros"]),
         "queued_cad": int(queued["micros"]) / MICROS_PER_CAD,
         "queued_jobs": int(queued["jobs"]),
-        "minimum_payout_cad": min_payout_micros() / MICROS_PER_CAD,
+        "minimum_payout_cad": minimum / MICROS_PER_CAD,
         "currencies": sorted(allowed_target_currencies()),
         "latest_payout": dict(payout) if payout else None,
     }
@@ -1393,7 +1412,7 @@ def _batch_one_provider(conn, provider_id: str) -> tuple[int | None, str]:
         _alert_share_over_cap(provider_id)
     if not chosen:
         return None, "over_cap" if rows else "nothing_queued"
-    if total < min_payout_micros() and not requested:
+    if total < _provider_minimum(conn, provider_id) and not requested:
         # A provider's withdrawal already passed the balance minimum
         # (billing/provider_payouts.py), which an admin may set lower.
         return None, "below_minimum"
@@ -2237,7 +2256,7 @@ def rail_status(*, client: WiseClient | None = None) -> dict:
         "enabled": payouts_enabled(),
         "environment": wise_env(),
         "auto_fund": auto_fund_enabled(),
-        "min_payout_cad": min_payout_micros() / MICROS_PER_CAD,
+        "min_payout_cad": _config_minimum() / MICROS_PER_CAD,
         "max_payout_cad": max_payout_micros() / MICROS_PER_CAD,
         "daily_cap_cad": daily_cap_micros() / MICROS_PER_CAD,
         "cooloff_hours": cooloff_hours(),
