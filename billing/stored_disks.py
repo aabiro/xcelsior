@@ -103,6 +103,20 @@ def storage_rate_today(conn) -> tuple[int, int]:
     return settings.disk_storage_rate_micros, book_version
 
 
+def storage_rate_over(conn, start: float, end: float) -> tuple[int, int, float]:
+    """``(rate, book version, until)``: the disk storage rate in force at ``start``,
+    the book it was live in, and the first moment before ``end`` a publish
+    changed it, else ``end`` (``price_book.rate_over``): a slice that waited
+    through a publish is never billed at a later rate for time before it.
+    """
+    from price_book import rate_over
+
+    rate, book_version, until = rate_over(conn, start, end, lambda s: s.disk_storage_rate_micros)
+    if book_version is None:
+        raise StorageRateUnavailable("no live price book")
+    return rate, book_version, until
+
+
 def slice_micros(rate_micros: int, size_bytes: int, seconds: float) -> int:
     """What ``seconds`` of a ``size_bytes`` disk cost at ``rate_micros`` per GB-month."""
     if rate_micros <= 0 or size_bytes <= 0 or seconds <= 0:
@@ -472,6 +486,16 @@ def bill_stored_disks(engine, pool, *, now: float) -> tuple[int, int]:
                 state = _wallet_state(conn, disk["owner_id"])
                 if state == "wait":
                     continue
+                if part.locked:
+                    rate, book = int(disk["locked_rate_micros"]), None
+                else:
+                    # After the lock, the rate in force when the slice began, up
+                    # to the first publish that changed it; later slices bill
+                    # the rest. Cut before the zero split, so the split reads
+                    # only the time this slice bills.
+                    rate, book, until = storage_rate_over(conn, part.start, part.end)
+                    if until < part.end:
+                        part = Slice(start=part.start, end=until, locked=False)
                 # Split at the end of the wallet's zero-balance intervals:
                 # a slice reaching into an interval is waived, and the time
                 # after a top-up is charged by later ticks, even when the
@@ -490,10 +514,6 @@ def bill_stored_disks(engine, pool, *, now: float) -> tuple[int, int]:
                     )
                 if periods:
                     state = "waive"
-                if part.locked:
-                    rate, book = int(disk["locked_rate_micros"]), None
-                else:
-                    rate, book = storage_rate_today(conn)
                 amount = slice_micros(rate, int(disk["size_bytes"]), part.seconds)
                 if state == "waive" or amount <= 0:
                     # At zero nothing is charged, then or later; a slice worth less

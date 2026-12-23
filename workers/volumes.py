@@ -34,6 +34,16 @@ def storage_rate_micros(conn=None) -> int:
     return billing_terms_in_force(conn).volume_storage_rate_micros
 
 
+def storage_rate_over(conn, start: float, end: float) -> tuple[int, float]:
+    """``(rate, until)``: the GB-month rate in force at ``start``, in micros, and the
+    first moment before ``end`` a publish changed it, else ``end``
+    (``price_book.rate_over``), so a span is never billed at a later rate."""
+    from price_book import rate_over
+
+    rate, _book, until = rate_over(conn, start, end, lambda s: s.volume_storage_rate_micros)
+    return rate, until
+
+
 MAX_VOLUME_SIZE_GB = int(os.environ.get("XCELSIOR_MAX_VOLUME_GB", "2000"))
 MAX_TOTAL_STORAGE_GB = int(os.environ.get("XCELSIOR_MAX_TOTAL_STORAGE_GB", "2000"))
 MAX_VOLUMES_PER_OWNER = int(os.environ.get("XCELSIOR_MAX_VOLUMES_PER_OWNER", "50"))

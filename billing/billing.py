@@ -3992,11 +3992,6 @@ class BillingEngine:
                         """SELECT volume_id, owner_id, name, size_gb, created_at
                            FROM volumes WHERE status IN ('available', 'attached')""",
                     ).fetchall()
-                    if active_volumes:
-                        from volumes import storage_rate_micros
-
-                        # The GB-month rate in force for this tick (migration 224).
-                        volume_rate_micros = storage_rate_micros(conn)
 
             for vol in active_volumes:
                 try:
@@ -4042,6 +4037,17 @@ class BillingEngine:
                         if vperiod_end - vperiod_start < 60:
                             continue
 
+                        # The GB-month rate in force when the span began, up to
+                        # the first publish that changed it (migration 224 made
+                        # it config): a span that waited through a publish is
+                        # charged each rate for its own time, and later ticks
+                        # bill the rest at the new rate.
+                        from volumes import storage_rate_over
+
+                        volume_rate_micros, vperiod_end = storage_rate_over(
+                            conn, vperiod_start, vperiod_end
+                        )
+
                         # Split at the end of the wallet's zero-balance
                         # intervals, as the disk meter does: a slice reaching
                         # into an interval is waived, and the time after a
@@ -4068,11 +4074,20 @@ class BillingEngine:
                         )
                         vamount = micros_to_cad(vamount_micros)
 
-                        if vamount_micros <= 0:
+                        # A slice cut at a top-up or a rate change can never
+                        # grow, so one worth less than a micro is recorded, as
+                        # the disk meter does: skipped, every later tick would
+                        # cut the same slice and the volume would never be
+                        # billed past it. An uncut slice grows until it is worth
+                        # a micro.
+                        if vamount_micros <= 0 and vperiod_end >= now:
                             continue
 
-                        if vwaived:
-                            vcharge = {"charged": False, "reason": "at_zero"}
+                        if vwaived or vamount_micros <= 0:
+                            vcharge = {
+                                "charged": False,
+                                "reason": "at_zero" if vwaived else "under_a_micro",
+                            }
                             vstatus, vamount_micros = "waived", 0
                         else:
                             vcharge = self.charge(

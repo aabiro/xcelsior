@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import os
 import secrets
+import time
 from contextlib import contextmanager
 from datetime import timedelta
 
@@ -229,6 +230,56 @@ def test_a_stored_disk_is_charged_at_the_rate_of_its_stop_for_seven_days_then_at
     (line,) = [li for li in period.line_items if li["job_id"] == job_id]
     assert line["description"].startswith("Stopped instance disk")
     assert round(line["subtotal_cad"] * 1_000_000) == charged
+
+
+def _published_at(book_version: int) -> float:
+    with _get_pg_pool().connection() as conn:
+        return float(
+            conn.execute(
+                "SELECT extract(epoch FROM published_at)::float8 FROM price_books "
+                "WHERE book_version = %s",
+                (book_version,),
+            ).fetchone()[0]
+        )
+
+
+def test_after_its_lock_a_disk_is_charged_each_books_rate_for_the_time_that_book_was_live(
+    paid_fleet, disk_cycles  # noqa: F811
+):
+    job_id, first = _first_run(paid_fleet)
+    _stop(first)
+    big = 1000 * GB  # so two seconds are worth whole micros
+    with disk_rate_in_the_book(paid_fleet, 40_000):
+        old_book = _live_book()
+        disk = _store(job_id, 1, size=big)
+        disk_cycles.append(disk.disk_id)
+        with _get_pg_pool().connection() as conn:
+            # The lock ends a second after the disk was stored, so its end is in
+            # the old book's time, and the old book stays live for two more.
+            conn.execute(
+                "UPDATE instance_disks SET lock_until = stored_at + interval '1 second' "
+                "WHERE disk_id = %s",
+                (disk.disk_id,),
+            )
+            stored = _epoch(conn, disk.disk_id, "stored_at")
+            lock_until = _epoch(conn, disk.disk_id, "lock_until")
+        time.sleep(3)
+        with disk_rate_in_the_book(paid_fleet, 50_000):
+            new_book = _live_book()
+            published = _published_at(new_book)
+            after = published + 3600
+            for _ in range(3):
+                _bill(after)
+            locked, old, new = _cycles(disk.disk_id)
+
+    assert (locked["period_start"], locked["period_end"]) == (stored, lock_until)
+    assert locked["pricing_snapshot"]["locked"] is True
+    assert (old["period_start"], old["period_end"]) == (lock_until, published)
+    assert old["amount_micros"] == slice_micros(40_000, big, published - lock_until) > 0
+    assert old["pricing_snapshot"]["book_version"] == old_book
+    assert (new["period_start"], new["period_end"]) == (published, after)
+    assert new["amount_micros"] == slice_micros(50_000, big, 3600)
+    assert new["pricing_snapshot"]["book_version"] == new_book
 
 
 def test_nothing_is_charged_while_the_balance_is_at_zero_then_or_after_a_top_up(
