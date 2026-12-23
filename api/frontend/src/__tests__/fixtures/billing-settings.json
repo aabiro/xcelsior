@@ -5,7 +5,7 @@
       "setting": "take_rate_bp",
       "label": "Platform take",
       "group": "Platform take",
-      "decides": "the flat share of a rental the platform keeps",
+      "decides": "the flat share of a rental the platform keeps, while the ladder is off",
       "unit": "basis points",
       "edited_as": "percent",
       "column": "integer",
@@ -699,7 +699,7 @@
     }
   ],
   "config": {
-    "config_version": 1859,
+    "config_version": 2248,
     "publish_local_time": "09:00",
     "publish_time_zone": "America/Toronto",
     "deadband_bp": 300,
@@ -741,9 +741,9 @@
     "payout_minimum_micros": 12000000
   },
   "preview": {
-    "based_on": 1859,
-    "in_force": 1859,
-    "live_book": 783,
+    "based_on": 2248,
+    "in_force": 2248,
+    "live_book": 939,
     "waiting": null,
     "changes_nothing": false,
     "settings": {
@@ -867,51 +867,65 @@
       "config_version": 1,
       "quotes_new": false
     },
-    "takes_effect_at": "2026-12-23T14:00:00+00:00"
+    "takes_effect_at": "2026-12-24T14:00:00Z"
   },
   "history": [
     {
-      "config_version": 1859,
-      "created_at": "2026-12-22T17:55:51Z",
+      "config_version": 2248,
+      "created_at": "2026-12-23T11:09:57Z",
       "created_by": "test",
-      "reason": "test: back from the history demo",
+      "reason": "test: back from the notice test",
       "in_force": true,
       "newer_than_in_force": false,
       "published": true,
       "changed": {
-        "failure_credit_hours": {
-          "before": 3,
-          "after": 1
+        "disk_storage_rate_micros": {
+          "before": 30001,
+          "after": 30000
         }
       }
     },
     {
-      "config_version": 1858,
-      "created_at": "2026-12-22T17:55:51Z",
-      "created_by": "api-token@xcelsior.ca",
-      "reason": "the history, two",
+      "config_version": 2247,
+      "created_at": "2026-12-23T11:09:57Z",
+      "created_by": "test",
+      "reason": "test: the take change withdrawn",
       "in_force": false,
       "newer_than_in_force": false,
       "published": false,
       "changed": {
-        "failure_credit_hours": {
-          "before": 2,
-          "after": 3
+        "take_rate_bp": {
+          "before": 1500,
+          "after": 2000
+        },
+        "take_ladder_bp": {
+          "before": {
+            "operator": 1500,
+            "veteran": 1500,
+            "elite": 1500,
+            "zenith": 1500
+          },
+          "after": {
+            "operator": 2000,
+            "veteran": 2000,
+            "elite": 2000,
+            "zenith": 2000
+          }
         }
       }
     },
     {
-      "config_version": 1857,
-      "created_at": "2026-12-22T17:55:51Z",
-      "created_by": "api-token@xcelsior.ca",
-      "reason": "the history, one",
+      "config_version": 2246,
+      "created_at": "2026-12-23T11:09:57Z",
+      "created_by": "test",
+      "reason": "test: a disk rate fixed while a take change waits",
       "in_force": false,
       "newer_than_in_force": false,
       "published": false,
       "changed": {
-        "failure_credit_hours": {
-          "before": 1,
-          "after": 2
+        "disk_storage_rate_micros": {
+          "before": 30000,
+          "after": 30001
         }
       }
     }
