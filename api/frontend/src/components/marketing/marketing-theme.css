@@ -3362,6 +3362,18 @@ html:has(.site-nav) {
   font-size: clamp(38px, 4.4vw, 54px);
 }
 
+.site-legal-art {
+  margin: -16px 0 44px;
+}
+
+.site-legal-art img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 16px;
+  border: 1px solid var(--edge);
+}
+
 .site-legal-effective {
   margin: 0 0 44px;
   color: var(--text-4);
