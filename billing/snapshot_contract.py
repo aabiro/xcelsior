@@ -389,7 +389,7 @@ def build_billing_snapshot(conn) -> dict:
     """
     import decisions
     from money import CURRENCY
-    from price_book import TIERS, in_force, settings_view
+    from price_book import TIERS, in_force, settings_view, utc_instant
 
     book_version, settings = in_force(conn)
     view = settings_view(settings)
@@ -403,7 +403,7 @@ def build_billing_snapshot(conn) -> dict:
     instant = conn.execute("SELECT now()").fetchone()[0].astimezone(timezone.utc)
     snapshot = {
         "schema_version": SCHEMA_VERSION,
-        "generated_at": instant.isoformat(timespec="seconds").replace("+00:00", "Z"),
+        "generated_at": utc_instant(instant),
         "config_version": int(settings.config_version),
         "book_version": None if book_version is None else int(book_version),
         "currency": CURRENCY,

@@ -646,7 +646,7 @@ def test_a_take_change_waits_thirty_days_of_notice_before_a_publish_puts_it_in_f
             )
             assert price_book.settings_to_publish(conn, ends).config_version == version
             view = price_book.config_view(conn)
-        assert view["waiting"]["take_notice_ends_at"] == ends.isoformat()
+        assert view["waiting"]["take_notice_ends_at"] == price_book.utc_instant(ends)
         assert view["next_publish_config_version"] == current.config_version
 
         # Saved over the waiting take to fix something else, a config keeps its notice.
@@ -659,9 +659,9 @@ def test_a_take_change_waits_thirty_days_of_notice_before_a_publish_puts_it_in_f
                 price_book.settings_to_publish(conn, early).config_version == current.config_version
             )
             assert price_book.settings_to_publish(conn, ends).config_version == fixed
-            assert (
-                price_book.preview_config(conn, {"stale_after_s": 3600})["take"]["notice_ends_at"]
-                == ends.isoformat()
+            kept = price_book.preview_config(conn, {"stale_after_s": 3600})["take"]
+            assert kept["notice_ends_at"] == price_book.utc_instant(
+                ends
             ), "a config over the waiting take keeps its notice end"
 
         # A publish now keeps the take in force.

@@ -400,6 +400,38 @@ def test_the_page_names_every_editor_and_field_the_server_sends(client):
 # ── The history ───────────────────────────────────────────────────────
 
 
+UTC_INSTANT = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ")
+
+
+def test_every_time_the_settings_and_a_preview_send_is_utc_ending_in_z(client):
+    # One spelling for a moment, so a time is found by its text wherever it is joined.
+    view = client.get("/api/admin/price-book/config", headers=ADMIN).json()
+    assert UTC_INSTANT.fullmatch(view["next_publish_at"]), view["next_publish_at"]
+    take = view["in_force"]["take_rate_bp"]
+    changes = {"take_rate_bp": take + 100 if take < 9000 else take - 100}
+    response = client.post(
+        "/api/admin/price-book/configs", json={"changes": changes, "reason": "times"}, headers=ADMIN
+    )
+    assert response.status_code == 200, response.text
+    preview = response.json()["preview"]
+    assert preview["take"]["notice_ends_at"] is not None  # a take change gives hosts notice
+    for at in (preview["takes_effect_at"], preview["take"]["notice_ends_at"]):
+        assert UTC_INSTANT.fullmatch(at), at
+
+
+def test_a_time_with_no_zone_is_refused_rather_than_read_as_local():
+    from datetime import datetime, timedelta, timezone
+
+    import price_book
+
+    toronto = timezone(timedelta(hours=-5))
+    assert price_book.utc_instant(datetime(2026, 12, 22, 12, 1, 55, 535219, toronto)) == (
+        "2026-12-22T17:01:55Z"
+    )
+    with pytest.raises(ValueError, match="no time zone"):
+        price_book.utc_instant(datetime(2026, 12, 22, 12, 1, 55))
+
+
 def _save(client, changes: dict, reason: str) -> dict:
     preview = client.post(
         "/api/admin/price-book/configs", json={"changes": changes, "reason": reason}, headers=ADMIN

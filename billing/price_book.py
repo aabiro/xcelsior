@@ -355,6 +355,17 @@ def slot_on_or_before(now: datetime, settings: Settings) -> datetime:
     raise AssertionError("a publish time within the last two local days is always found")
 
 
+def utc_instant(at: datetime) -> str:
+    """``at`` as billing writes a time: UTC, ISO-8601, to the second, ending in Z.
+
+    A time with no zone is refused: read as local time, it would be off by the
+    server's offset without anything saying so.
+    """
+    if at.tzinfo is None or at.utcoffset() is None:
+        raise ValueError(f"{at!r} has no time zone")
+    return at.astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
 def next_slot_after(now: datetime, settings: Settings) -> datetime:
     """The UTC instant of the first daily publish time after ``now``: the next rate update."""
     zone = ZoneInfo(settings.publish_time_zone)
@@ -795,7 +806,7 @@ def publish_slot(slot_at: datetime, *, published_by: str = "price_book_publish")
     log.info(
         "price book %s published for %s: %d rows, %d GPU types held",
         book_version,
-        slot_at.isoformat(),
+        utc_instant(slot_at),
         len(book.rows),
         len(book.held),
     )
@@ -1340,12 +1351,12 @@ def preview_config(
             "in_force": _take_view(current),
             "new": _take_view(candidate),
             "copy": _copy_view(candidate),
-            "notice_ends_at": None if notice_ends is None else notice_ends.isoformat(),
+            "notice_ends_at": None if notice_ends is None else utc_instant(notice_ends),
         },
         "billing_copy": _billing_copy_view(candidate),
-        "takes_effect_at": next_slot_after(
-            now if notice_ends is None else max(now, notice_ends), candidate
-        ).isoformat(),
+        "takes_effect_at": utc_instant(
+            next_slot_after(now if notice_ends is None else max(now, notice_ends), candidate)
+        ),
     }
 
 
@@ -1476,14 +1487,14 @@ def config_view(conn) -> dict[str, Any]:
         waiting = {
             "config_version": newest.config_version,
             **settings_view(newest),
-            "take_notice_ends_at": None if notice_ends is None else notice_ends.isoformat(),
+            "take_notice_ends_at": None if notice_ends is None else utc_instant(notice_ends),
         }
     upcoming = settings_to_publish(conn, now)
     return {
         "live_book": live,
         "in_force": {"config_version": current.config_version, **settings_view(current)},
         "waiting": waiting,
-        "next_publish_at": next_slot_after(now, upcoming).isoformat(),
+        "next_publish_at": utc_instant(next_slot_after(now, upcoming)),
         "next_publish_config_version": upcoming.config_version,
     }
 
@@ -1525,10 +1536,7 @@ def config_history(conn, *, limit: int = 20) -> list[dict[str, Any]]:
         history.append(
             {
                 "config_version": version,
-                # UTC to the second with a Z, as the billing snapshot writes its time.
-                "created_at": created_at.astimezone(timezone.utc)
-                .isoformat(timespec="seconds")
-                .replace("+00:00", "Z"),
+                "created_at": utc_instant(created_at),
                 "created_by": created_by,
                 "reason": reason,
                 "in_force": version == current,
