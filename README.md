@@ -235,6 +235,8 @@ Xcelsior is licensed under the **Business Source License 1.1 (BSL 1.1)** by **Xc
 [![Xcelsior Compute MCP on mcprush](https://mcprush.com/badge/xcelsior-compute-mcp/score.svg)](https://mcprush.com/to/xcelsior-compute-mcp?ref=badge)
 [![M8ven Verified](https://m8ven.ai/badge/mcp/aabiro-xcelsior-012k18?variant=verified)](https://m8ven.ai/mcp/aabiro-xcelsior-012k18?s=readme)
 
+[![Add to Cursor](https://serverdex.io/brand/install-cursor.svg)](https://serverdex.io/install/cursor/ca-xcelsior-gpu-cloud) [![Add to VS Code](https://serverdex.io/brand/install-vscode.svg)](https://serverdex.io/install/vscode/ca-xcelsior-gpu-cloud) [![Open in Claude Code](https://serverdex.io/brand/install-claude-code.svg)](https://serverdex.io/install/claude-code/ca-xcelsior-gpu-cloud)
+
 **BSL 1.1 License** · [LICENSE](LICENSE)
 
 Built with 🍁 in Canada — **Ever upward.**
