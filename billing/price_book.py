@@ -583,6 +583,43 @@ def _waiting(conn, current: Settings) -> list[tuple[Settings, datetime | None]]:
     return waiting[::-1]
 
 
+@dataclass(frozen=True)
+class TakeChange:
+    """A change to the take on its way: what hosts are told (``take_notices``)."""
+
+    #: The config that first named this take, which the change is known by.
+    config_version: int
+    terms: TakeTerms
+    #: The first publish after its notice, when it starts.
+    starts_at: datetime
+
+
+def take_changes_waiting(conn) -> list[TakeChange]:
+    """Every take change that will start unless another config stops it, soonest first.
+
+    A change is an unbroken run of configs naming one take (:func:`_waiting`).
+    A newer config that puts the take back is published before any of them,
+    so the changes under it never start and are left out.
+    """
+    live, current = in_force(conn)
+    if live is None:
+        return []
+    changes: list[TakeChange] = []
+    last_end = None
+    for settings, notice_ends in _waiting(conn, current):
+        if notice_ends is None:
+            break
+        change = TakeChange(
+            settings.config_version, _terms(settings), next_slot_after(notice_ends, settings)
+        )
+        if notice_ends == last_end:
+            changes[-1] = replace(changes[-1], config_version=change.config_version)
+        else:
+            changes.append(change)
+        last_end = notice_ends
+    return changes[::-1]
+
+
 def settings_to_publish(conn, at: datetime) -> Settings:
     """The config a book published at ``at`` is computed with.
 
@@ -1365,8 +1402,8 @@ def create_config(
     an unknown version is refused. The row and its event
     (``pricing.v1.config_created``) commit together. Nothing is priced, paid or
     locked by it until a publish puts it in force: the next one, or for a take
-    change the first after its notice (``take_notice_ends_at`` in the event,
-    which hosts are told from).
+    change the first after its notice (``take_notice_ends_at`` in the event;
+    ``take_notices`` tells the hosts).
     """
     from control_plane.outbox import append_event
     from db import pg_transaction

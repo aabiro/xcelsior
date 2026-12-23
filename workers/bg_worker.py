@@ -453,6 +453,14 @@ def main():
 
     register_task("zero_balance_hold", _zero_balance_hold, 600)
 
+    # Email every host a change to the take, once, while its 30 days' notice runs.
+    def _take_change_notices():
+        from take_notices import sweep
+
+        sweep()
+
+    register_task("take_change_notices", _take_change_notices, 600)
+
     # Remove from the disk registry every stopped disk no longer held.
     def _disk_purge():
         from control_plane.disk_store import purge_released

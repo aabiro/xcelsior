@@ -191,7 +191,9 @@ from psycopg import Connection
 # a withdrawal, an earning and a hold step was decided under, which every
 # reader of those settings and every withdrawal, accrual and hold reads or
 # writes. A database at 223 raises UndefinedColumn on the first price book read.
-REQUIRED_MIN_REVISION = "224"
+# 225 adds `take_change_notices`, which the task that tells hosts of a take
+# change reads and writes.
+REQUIRED_MIN_REVISION = "225"
 REQUIRED_MAX_REVISION: str | None = None
 
 

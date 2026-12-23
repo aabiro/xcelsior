@@ -46,6 +46,18 @@ def _receipt(status: str = "completed", **extra):
     return render_receipt_email(receipt, ROOT, name=NAME)
 
 
+def _take_change(*, ladder: bool = False):
+    import take_notices
+    from take_rate import Take
+    from take_terms import LEVELS, TakeTerms
+
+    levels = dict(zip(LEVELS, (2000, 1800, 1500, 1200) if ladder else (1500,) * 4))
+    terms = TakeTerms(1500, ladder, levels)
+    after = Take(terms.bp_for("veteran"), ladder, "veteran" if ladder else None)
+    starts = datetime.fromtimestamp(MOMENT, timezone.utc)
+    return take_notices.take_change_email(NAME, Take(2000, False, None), after, terms, starts, ROOT)
+
+
 def _host_attention(lang: str):
     import host_notices
     from host_issues import describe
@@ -117,6 +129,8 @@ def every_email() -> dict:
             },
             ROOT,
         ),
+        "take-change": _take_change(),
+        "take-change-by-level": _take_change(ladder=True),
         "product-update": _product_update(),
         "host-attention": _host_attention("en"),
         "host-attention-fr": _host_attention("fr"),

@@ -98,7 +98,11 @@ since spent on other content. The companion anticipated this and instructs
 the implementer to inspect the real head and renumber (§14, §22.10). This
 table is that renumbering, recorded once so no future work guesses.
 
-**Repository head: `224_every_billing_number_has_one_home_in_the_pricing_config.py`.**
+**Repository head: `225_every_host_is_told_of_a_take_change.py`.**
+
+225 adds `take_change_notices`: one row per account that owns a host and per
+change to the take, with whether its email went out (`billing/take_notices.py`).
+Billing domain. The runtime floor is 225.
 
 224 makes every billing number beside the engine and the take a setting in the
 pricing config (`core/billing_terms.py`, `billing/decisions.py`):
@@ -121,7 +125,7 @@ held by a column or constraint that is not its own). The minimum top-up's CHECK
 holds it at or under the largest top-up, so the database and
 `core/billing_terms.py` accept the same configs. The steps of a hold under way record the
 config in force, whose seeded hold is the one their emails promised. The
-runtime floor is 224.
+runtime floor was 224.
 
 223 adds `support_tickets` and `support_ticket_messages`: a question a person
 opens from the help page (`/faq`) or from the host panel's "Report a problem"

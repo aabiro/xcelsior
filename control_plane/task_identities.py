@@ -63,6 +63,8 @@ TASK_SERVICES = {
     # reads wallets, users, disks and volumes; writes the hold's steps, ends
     # stopped instances and deletes their disks and volumes (G6)
     "zero_balance_hold": "api",
+    # reads hosts, users, tier history and pricing configs; writes the notices
+    "take_change_notices": "api",
     # deletes released disk images from the disk registry; writes instance_disks
     "disk_purge": "api",
     "reverification_sweep": "api",

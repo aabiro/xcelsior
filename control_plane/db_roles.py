@@ -291,6 +291,8 @@ BILLING_TABLES = frozenset(
         # Each step of a zero-balance disk hold, done once (218): the emails at
         # zero and on day 5 and the deletion after day 7.
         "zero_balance_hold_steps",
+        # Which host was told of which take change (225).
+        "take_change_notices",
         # Every interval a wallet spent at zero (218), recorded by the wallet
         # trigger; the storage meters split their slices on them.
         "wallet_zero_periods",
