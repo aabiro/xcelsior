@@ -41,6 +41,10 @@
    "kind": "admin"
   },
   {
+   "path": "/dashboard/admin/billing-settings",
+   "kind": "admin"
+  },
+  {
    "path": "/dashboard/admin/control-plane",
    "kind": "admin"
   },

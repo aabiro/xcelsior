@@ -7,6 +7,7 @@ import Link from "next/link";
 import {
   LayoutDashboard, Users, DollarSign, Server, Activity,
   ShieldCheck, Bell, Shield, MessageSquare, Scale, Handshake, FlaskConical, LifeBuoy,
+  SlidersHorizontal,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -15,6 +16,7 @@ const adminNav = [
   { href: "/dashboard/admin/control-plane", label: "Control Plane", icon: ShieldCheck },
   { href: "/dashboard/admin/tickets", label: "Tickets", icon: LifeBuoy },
   { href: "/dashboard/admin/unit-economics", label: "Unit Economics", icon: Scale },
+  { href: "/dashboard/admin/billing-settings", label: "Billing Settings", icon: SlidersHorizontal },
   { href: "/dashboard/admin/users", label: "Users", icon: Users },
   { href: "/dashboard/admin/partners", label: "Partners", icon: Handshake },
   { href: "/sample-profile", label: "Sample profiles", icon: FlaskConical },
