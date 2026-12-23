@@ -10,7 +10,7 @@ from dataclasses import asdict
 from datetime import date, datetime
 from typing import Any, Literal
 
-from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
 import price_book
@@ -180,13 +180,42 @@ def api_admin_republish(request: Request, body: RepublishIn):
 
 
 @router.get("/api/admin/price-book/config", tags=["Admin"])
-def api_admin_pricing_config(request: Request):
-    """The pricing config in force, and a newer one waiting for the next publish."""
+def api_admin_pricing_config(request: Request, response: Response):
+    """Every pricing setting: its value in force, one waiting, and the rules that guard it.
+
+    The config in force, a newer one waiting for the next publish, and each
+    setting as the admin page shows it with the rules that refuse a config
+    (``catalog``).
+    """
     from db import pg_transaction
 
     _require_admin(request)
     with pg_transaction() as conn:
-        return {"ok": True, **price_book.config_view(conn)}
+        view = price_book.config_view(conn)
+    response.headers["Cache-Control"] = "private, no-store"
+    return {"ok": True, **view, "catalog": price_book.settings_catalog()}
+
+
+@router.get("/api/admin/price-book/configs", tags=["Admin"])
+def api_admin_pricing_config_history(
+    request: Request,
+    response: Response,
+    limit: int = Query(20, ge=1, le=price_book.HISTORY_MOST),
+):
+    """Who saved each recent pricing config, when, why, and what it changed.
+
+    Newest first; each config's changes are against the config before it.
+    """
+    from db import pg_transaction
+
+    _require_admin(request)
+    try:
+        with pg_transaction() as conn:
+            history = price_book.config_history(conn, limit=limit)
+    except price_book.PriceBookError as exc:
+        raise _refused(exc) from exc
+    response.headers["Cache-Control"] = "private, no-store"
+    return {"ok": True, "configs": history}
 
 
 class PricingConfigIn(BaseModel):

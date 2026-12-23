@@ -1778,7 +1778,7 @@ def _payout_floor_view(host_id: str) -> dict:
     from datetime import datetime, timezone
 
     from db import pg_connection
-    from price_book import next_slot_after, settings_for_next_publish
+    from price_book import next_slot_after, settings_for_next_publish, utc_instant
     from rate_quote import owners_payout, payout_floor_met, payout_lookup
     from take_rate import take_lookup
 
@@ -1809,7 +1809,7 @@ def _payout_floor_view(host_id: str) -> dict:
         "payout_floor_micros": None if floor is None else int(floor),
         "payout_micros_per_gpu_hour": payout,
         "offered": offered and payout is not None,
-        "next_publish_at": next_slot_after(datetime.now(timezone.utc), settings).isoformat(),
+        "next_publish_at": utc_instant(next_slot_after(datetime.now(timezone.utc), settings)),
     }
 
 

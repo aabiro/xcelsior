@@ -2773,11 +2773,15 @@
   },
   "GET /api/admin/price-book/config": {
     "class": "internal",
-    "notes": "platform admin console: the pricing config in force and one waiting for the next publish; routes/_deps.py _require_admin. A config sets every rate and the take, so no agent tool offers it"
+    "notes": "platform admin console: the pricing config in force, one waiting for the next publish, and every setting with the rules that guard it; routes/_deps.py _require_admin. A config sets every rate and the take, so no agent tool offers it"
   },
   "GET /api/admin/billing/snapshot": {
     "class": "internal",
     "notes": "platform admin console: Contract B, billing as it is in force (the config and the live book, every billing setting, what is live) as one versioned snapshot (billing/snapshot_contract.py), read in a read-only transaction; routes/_deps.py _require_admin. It is the arbiter's and the packets' input, so no agent tool offers it"
+  },
+  "GET /api/admin/price-book/configs": {
+    "class": "internal",
+    "notes": "platform admin console: the newest pricing configs with who saved each, when, why and every setting it changed, read-only; routes/_deps.py _require_admin. A config sets every rate and the take, so no agent tool offers it"
   },
   "POST /api/admin/price-book/configs": {
     "class": "internal",

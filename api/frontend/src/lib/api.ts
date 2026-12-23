@@ -3,6 +3,14 @@
 import { metaRequestHeaders, newMetaEventId, trackBrowserEvent } from "./meta-events";
 import { phRequestHeaders } from "./posthog-client";
 import { CURRENCY } from "@/lib/currency";
+import type {
+  ConfigHistoryEntry,
+  ConfigPreviewResponse,
+  ConfigSavedResponse,
+  PriceBookGpuType,
+  PricingConfigState,
+  SettingValues,
+} from "@/lib/pricing-settings";
 
 let _refreshing: Promise<boolean> | null = null;
 const _BROWSER_OAUTH_STATE_KEY = "xcelsior.browser_oauth";
@@ -3750,6 +3758,42 @@ export async function fetchAdminRevenue(days = 90) {
       providers?: { provider_id: string; earnings: number; jobs: number; micros?: number }[];
     };
   }>(`/api/admin/revenue?days=${days}`);
+}
+
+/** The pricing config in force, one waiting for the next publish, and every setting with its rules. */
+export async function fetchPricingConfig() {
+  return apiFetch<PricingConfigState>("/api/admin/price-book/config");
+}
+
+/** Who saved each recent pricing config, when, why, and what it changed; newest first. */
+export async function fetchPricingConfigHistory(limit = 20) {
+  return apiFetch<{ ok: boolean; configs: ConfigHistoryEntry[] }>(
+    `/api/admin/price-book/configs?limit=${encodeURIComponent(String(limit))}`,
+  );
+}
+
+/** Every GPU type the price book can price, to name the rows a preview lists. */
+export async function fetchPriceBookGpuTypes() {
+  return apiFetch<{ ok: boolean; gpu_types: PriceBookGpuType[] }>("/api/admin/price-book");
+}
+
+/** What saving ``changes`` would do. Saves nothing; a refused change is an ApiError (422) in the rule's words. */
+export async function previewPricingConfig(changes: SettingValues) {
+  return apiFetch<ConfigPreviewResponse>("/api/admin/price-book/configs", {
+    method: "POST",
+    body: JSON.stringify({ changes, confirm: false }),
+  });
+}
+
+/**
+ * Save ``changes`` as a new config, previewed against config ``basedOn``. A
+ * config saved since is an ApiError with status 409: preview the change again.
+ */
+export async function savePricingConfig(changes: SettingValues, basedOn: number, reason: string) {
+  return apiFetch<ConfigSavedResponse>("/api/admin/price-book/configs", {
+    method: "POST",
+    body: JSON.stringify({ changes, based_on: basedOn, reason, confirm: true }),
+  });
 }
 
 export async function fetchAdminUnitEconomics(days = 30) {

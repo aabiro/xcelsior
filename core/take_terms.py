@@ -32,6 +32,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from config_rules import Rule, first_broken
+
 #: The ladder levels, lowest first: ``hosts/ladder.py`` ``TIER_KEYS``.
 LEVELS: tuple[str, ...] = ("operator", "veteran", "elite", "zenith")
 BP = 10_000
@@ -44,12 +46,51 @@ class TakeTermsError(ValueError):
     """Take terms the rules refuse; the message says which guard."""
 
 
-def _bp(value: Any, what: str) -> int:
-    if type(value) is not int or not 0 < value < BP:
-        raise TakeTermsError(
-            f"{what} must be a whole number of basis points above 0 and below {BP}"
+def _a_take(what: str, *, entry: str | None = None, setting: str = "take_ladder_bp") -> Rule:
+    """``what`` (the flat take, or one level's) is a take: above 0 and below 10000 basis points."""
+    return Rule(
+        (setting,),
+        f"{what} must be a whole number of basis points above 0 and below {BP}",
+        least=1,
+        most=BP - 1,
+        entry=entry,
+    )
+
+
+def _not_above(level: str, below: str) -> Rule:
+    """A level is never taken more than the level below it."""
+    return Rule(
+        ("take_ladder_bp",),
+        f"the {level} take is above the level below it: moving up never costs a host",
+        holds=lambda v: v["take_ladder_bp"][level] <= v["take_ladder_bp"][below],
+    )
+
+
+#: The take's guards, in the order they are checked (``core/config_rules.py``):
+#: each level is a take, then not above the level below it. The database
+#: refuses the same (``pricing_take_ladder_is_valid``).
+RULES: tuple[Rule, ...] = (
+    _a_take("the flat take", setting="take_rate_bp"),
+    Rule(
+        ("take_ladder_on",),
+        "the ladder switch is on or off",
+        holds=lambda v: type(v["take_ladder_on"]) is bool,
+    ),
+    Rule(
+        ("take_ladder_bp",),
+        f"the ladder names a take for exactly {', '.join(LEVELS)}",
+        holds=lambda v: isinstance(v["take_ladder_bp"], Mapping)
+        and set(v["take_ladder_bp"]) == set(LEVELS),
+    ),
+    *(
+        rule
+        for at, level in enumerate(LEVELS)
+        for rule in (
+            _a_take(f"the {level} take", entry=level),
+            *((_not_above(level, LEVELS[at - 1]),) if at else ()),
         )
-    return value
+    ),
+)
 
 
 @dataclass(frozen=True)
@@ -61,19 +102,16 @@ class TakeTerms:
     ladder_bp: Mapping[str, int] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
-        _bp(self.flat_bp, "the flat take")
-        if type(self.ladder_on) is not bool:
-            raise TakeTermsError("the ladder switch is on or off")
-        if set(self.ladder_bp) != set(LEVELS):
-            raise TakeTermsError(f"the ladder names a take for exactly {', '.join(LEVELS)}")
-        below = BP
-        for level in LEVELS:
-            bp = _bp(self.ladder_bp[level], f"the {level} take")
-            if bp > below:
-                raise TakeTermsError(
-                    f"the {level} take is above the level below it: moving up never costs a host"
-                )
-            below = bp
+        broken = first_broken(
+            RULES,
+            {
+                "take_rate_bp": self.flat_bp,
+                "take_ladder_on": self.ladder_on,
+                "take_ladder_bp": self.ladder_bp,
+            },
+        )
+        if broken is not None:
+            raise TakeTermsError(broken.says)
         object.__setattr__(self, "ladder_bp", {level: self.ladder_bp[level] for level in LEVELS})
 
     def bp_for(self, level: str | None) -> int:

@@ -18,6 +18,7 @@ payments.
 from __future__ import annotations
 
 import os
+import re
 import uuid
 from datetime import datetime, timezone
 
@@ -229,7 +230,8 @@ def test_only_the_hosts_owner_reads_or_sets_its_floor_in_whole_cents(paid_fleet)
     assert view.json()["payout_floor_micros"] is None
     assert view.json()["payout_micros_per_gpu_hour"] == PAYOUT
     assert view.json()["offered"] is True
-    assert view.json()["next_publish_at"]
+    # One spelling for the field the admin config view sends too: UTC, to the second, Z.
+    assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", view.json()["next_publish_at"])
 
     assert client.get(path, headers=other["headers"]).status_code == 403
     refused = client.put(path, json={"payout_floor_micros": 400_000}, headers=other["headers"])

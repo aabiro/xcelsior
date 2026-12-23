@@ -1,0 +1,933 @@
+{
+  "generated_by": "api/scripts/write_settings_page_fixture.py",
+  "catalog": [
+    {
+      "setting": "take_rate_bp",
+      "label": "Platform take",
+      "group": "Platform take",
+      "decides": "the flat share of a rental the platform keeps, while the ladder is off",
+      "unit": "basis points",
+      "edited_as": "percent",
+      "column": "integer",
+      "rules": [
+        {
+          "settings": [
+            "take_rate_bp"
+          ],
+          "says": "the flat take must be a whole number of basis points above 0 and below 10000",
+          "entry": null,
+          "least": 1,
+          "most": 9999,
+          "step": null,
+          "check": false
+        }
+      ]
+    },
+    {
+      "setting": "take_ladder_on",
+      "label": "Take by ladder level",
+      "group": "Platform take",
+      "decides": "whether a host's ladder level sets their take",
+      "unit": "on or off",
+      "edited_as": "switch",
+      "column": null,
+      "rules": [
+        {
+          "settings": [
+            "take_ladder_on"
+          ],
+          "says": "the ladder switch is on or off",
+          "entry": null,
+          "least": null,
+          "most": null,
+          "step": null,
+          "check": true
+        }
+      ]
+    },
+    {
+      "setting": "take_ladder_bp",
+      "label": "Take at each level",
+      "group": "Platform take",
+      "decides": "the take at each ladder level, while the ladder is on",
+      "unit": "basis points per level",
+      "edited_as": "percent_table",
+      "column": null,
+      "rules": [
+        {
+          "settings": [
+            "take_ladder_bp"
+          ],
+          "says": "the ladder names a take for exactly operator, veteran, elite, zenith",
+          "entry": null,
+          "least": null,
+          "most": null,
+          "step": null,
+          "check": true
+        },
+        {
+          "settings": [
+            "take_ladder_bp"
+          ],
+          "says": "the operator take must be a whole number of basis points above 0 and below 10000",
+          "entry": "operator",
+          "least": 1,
+          "most": 9999,
+          "step": null,
+          "check": false
+        },
+        {
+          "settings": [
+            "take_ladder_bp"
+          ],
+          "says": "the veteran take must be a whole number of basis points above 0 and below 10000",
+          "entry": "veteran",
+          "least": 1,
+          "most": 9999,
+          "step": null,
+          "check": false
+        },
+        {
+          "settings": [
+            "take_ladder_bp"
+          ],
+          "says": "the veteran take is above the level below it: moving up never costs a host",
+          "entry": null,
+          "least": null,
+          "most": null,
+          "step": null,
+          "check": true
+        },
+        {
+          "settings": [
+            "take_ladder_bp"
+          ],
+          "says": "the elite take must be a whole number of basis points above 0 and below 10000",
+          "entry": "elite",
+          "least": 1,
+          "most": 9999,
+          "step": null,
+          "check": false
+        },
+        {
+          "settings": [
+            "take_ladder_bp"
+          ],
+          "says": "the elite take is above the level below it: moving up never costs a host",
+          "entry": null,
+          "least": null,
+          "most": null,
+          "step": null,
+          "check": true
+        },
+        {
+          "settings": [
+            "take_ladder_bp"
+          ],
+          "says": "the zenith take must be a whole number of basis points above 0 and below 10000",
+          "entry": "zenith",
+          "least": 1,
+          "most": 9999,
+          "step": null,
+          "check": false
+        },
+        {
+          "settings": [
+            "take_ladder_bp"
+          ],
+          "says": "the zenith take is above the level below it: moving up never costs a host",
+          "entry": null,
+          "least": null,
+          "most": null,
+          "step": null,
+          "check": true
+        }
+      ]
+    },
+    {
+      "setting": "payout_minimum_micros",
+      "label": "Smallest withdrawal",
+      "group": "Host payouts",
+      "decides": "the smallest withdrawal, on every rail ($12 to $20; an admin's per-provider override is exempt)",
+      "unit": "micros",
+      "edited_as": "money",
+      "column": "bigint",
+      "rules": [
+        {
+          "settings": [
+            "payout_minimum_micros"
+          ],
+          "says": "payout_minimum_micros is from $12 to $20 (owner decision 6); another value needs a new decision first",
+          "entry": null,
+          "least": 12000000,
+          "most": 20000000,
+          "step": null,
+          "check": false
+        },
+        {
+          "settings": [
+            "payout_minimum_micros"
+          ],
+          "says": "payout_minimum_micros is whole cents",
+          "entry": null,
+          "least": null,
+          "most": null,
+          "step": 10000,
+          "check": false
+        }
+      ]
+    },
+    {
+      "setting": "payout_first_hold_s",
+      "label": "First withdrawal wait",
+      "group": "Host payouts",
+      "decides": "how long a host's first withdrawal waits from their first request",
+      "unit": "seconds",
+      "edited_as": "duration",
+      "column": "integer",
+      "rules": [
+        {
+          "settings": [
+            "payout_first_hold_s"
+          ],
+          "says": "payout_first_hold_s is 0 or more",
+          "entry": null,
+          "least": 0,
+          "most": 2147483647,
+          "step": null,
+          "check": false
+        }
+      ]
+    },
+    {
+      "setting": "payout_review_floor_micros",
+      "label": "Review above this amount",
+      "group": "Host payouts",
+      "decides": "the withdrawal above which, with the multiple, an admin reviews it",
+      "unit": "micros",
+      "edited_as": "money",
+      "column": "bigint",
+      "rules": [
+        {
+          "settings": [
+            "payout_review_floor_micros"
+          ],
+          "says": "payout_review_floor_micros is above 0, in whole cents",
+          "entry": null,
+          "least": 1,
+          "most": null,
+          "step": 10000,
+          "check": false
+        }
+      ]
+    },
+    {
+      "setting": "payout_review_multiple_bp",
+      "label": "Review above this multiple",
+      "group": "Host payouts",
+      "decides": "the multiple of a host's largest earlier withdrawal above which an admin reviews one",
+      "unit": "basis points (10000 is 1x)",
+      "edited_as": "multiple",
+      "column": "integer",
+      "rules": [
+        {
+          "settings": [
+            "payout_review_multiple_bp"
+          ],
+          "says": "payout_review_multiple_bp is at least 10000 (one times the largest paid)",
+          "entry": null,
+          "least": 10000,
+          "most": 2147483647,
+          "step": null,
+          "check": false
+        }
+      ]
+    },
+    {
+      "setting": "min_credit_purchase_micros",
+      "label": "Smallest top-up",
+      "group": "Customer top-ups",
+      "decides": "the smallest top-up, on every payment route",
+      "unit": "micros",
+      "edited_as": "money",
+      "column": "bigint",
+      "rules": [
+        {
+          "settings": [
+            "min_credit_purchase_micros"
+          ],
+          "says": "min_credit_purchase_micros is above 0 and at most the largest top-up ($10000), in whole cents; above it every payment would be refused",
+          "entry": null,
+          "least": 1,
+          "most": 10000000000,
+          "step": 10000,
+          "check": false
+        }
+      ]
+    },
+    {
+      "setting": "failure_credit_hours",
+      "label": "Credit when a host fails",
+      "group": "Customer credits",
+      "decides": "how many hours of a failed run's rate its customer is credited, capped at what it cost",
+      "unit": "hours",
+      "edited_as": "hours",
+      "column": "integer",
+      "rules": [
+        {
+          "settings": [
+            "failure_credit_hours"
+          ],
+          "says": "failure_credit_hours is 0 or more",
+          "entry": null,
+          "least": 0,
+          "most": 2147483647,
+          "step": null,
+          "check": false
+        }
+      ]
+    },
+    {
+      "setting": "zero_balance_hold_s",
+      "label": "Disks kept at zero balance",
+      "group": "Zero balance",
+      "decides": "how long a customer's disks are held at a zero balance before they are deleted",
+      "unit": "seconds (whole days)",
+      "edited_as": "duration",
+      "column": "integer",
+      "rules": [
+        {
+          "settings": [
+            "zero_balance_hold_s"
+          ],
+          "says": "zero_balance_hold_s is whole days above 0",
+          "entry": null,
+          "least": 1,
+          "most": 2147483647,
+          "step": 86400,
+          "check": false
+        },
+        {
+          "settings": [
+            "zero_balance_second_email_s",
+            "zero_balance_hold_s"
+          ],
+          "says": "zero_balance_second_email_s is whole days above 0 and before the hold ends",
+          "entry": null,
+          "least": null,
+          "most": null,
+          "step": null,
+          "check": true
+        }
+      ]
+    },
+    {
+      "setting": "zero_balance_second_email_s",
+      "label": "Second email after",
+      "group": "Zero balance",
+      "decides": "when, into a zero-balance hold, the second email is sent",
+      "unit": "seconds (whole days)",
+      "edited_as": "duration",
+      "column": "integer",
+      "rules": [
+        {
+          "settings": [
+            "zero_balance_second_email_s"
+          ],
+          "says": "zero_balance_second_email_s is whole days above 0 and before the hold ends",
+          "entry": null,
+          "least": 1,
+          "most": null,
+          "step": 86400,
+          "check": false
+        },
+        {
+          "settings": [
+            "zero_balance_second_email_s",
+            "zero_balance_hold_s"
+          ],
+          "says": "zero_balance_second_email_s is whole days above 0 and before the hold ends",
+          "entry": null,
+          "least": null,
+          "most": null,
+          "step": null,
+          "check": true
+        }
+      ]
+    },
+    {
+      "setting": "volume_storage_rate_micros",
+      "label": "Volume rate",
+      "group": "Storage",
+      "decides": "what a volume costs per GB-month",
+      "unit": "micros per GB-month",
+      "edited_as": "money",
+      "column": "bigint",
+      "rules": [
+        {
+          "settings": [
+            "volume_storage_rate_micros"
+          ],
+          "says": "volume_storage_rate_micros is above 0",
+          "entry": null,
+          "least": 1,
+          "most": null,
+          "step": null,
+          "check": false
+        }
+      ]
+    },
+    {
+      "setting": "disk_storage_rate_micros",
+      "label": "Stored disk rate",
+      "group": "Storage",
+      "decides": "what a stopped instance's stored disk costs per GB-month",
+      "unit": "micros per GB-month",
+      "edited_as": "money",
+      "column": "bigint",
+      "rules": [
+        {
+          "settings": [
+            "disk_storage_rate_micros"
+          ],
+          "says": "disk_storage_rate_micros is above 0",
+          "entry": null,
+          "least": 1,
+          "most": null,
+          "step": null,
+          "check": false
+        }
+      ]
+    },
+    {
+      "setting": "stopped_lock_s",
+      "label": "Stopped instance keeps its rate",
+      "group": "Stopped instances",
+      "decides": "how long a stopped run keeps its rates, and its stored disk the rate of the day it stopped",
+      "unit": "seconds",
+      "edited_as": "duration",
+      "column": "integer",
+      "rules": [
+        {
+          "settings": [
+            "stopped_lock_s"
+          ],
+          "says": "stopped_lock_s is above 0",
+          "entry": null,
+          "least": 1,
+          "most": null,
+          "step": null,
+          "check": false
+        }
+      ]
+    },
+    {
+      "setting": "target_discount_bp",
+      "label": "Under the market by",
+      "group": "Daily prices",
+      "decides": "how far under the market reference a rate aims",
+      "unit": "basis points",
+      "edited_as": "percent",
+      "column": "integer",
+      "rules": [
+        {
+          "settings": [
+            "target_discount_bp"
+          ],
+          "says": "target_discount_bp is from 0 to 9999",
+          "entry": null,
+          "least": 0,
+          "most": 9999,
+          "step": null,
+          "check": false
+        }
+      ]
+    },
+    {
+      "setting": "ceiling_ratio_bp",
+      "label": "Highest against the market",
+      "group": "Daily prices",
+      "decides": "the highest a rate may go against its reference",
+      "unit": "basis points (10000 is 1x)",
+      "edited_as": "multiple",
+      "column": "integer",
+      "rules": [
+        {
+          "settings": [
+            "ceiling_ratio_bp"
+          ],
+          "says": "ceiling_ratio_bp is at least 10000",
+          "entry": null,
+          "least": 10000,
+          "most": null,
+          "step": null,
+          "check": false
+        }
+      ]
+    },
+    {
+      "setting": "max_step_bp",
+      "label": "Largest daily move",
+      "group": "Daily prices",
+      "decides": "the most one publish moves a rate",
+      "unit": "basis points",
+      "edited_as": "percent",
+      "column": "integer",
+      "rules": [
+        {
+          "settings": [
+            "max_step_bp"
+          ],
+          "says": "max_step_bp is from 1 to 10000",
+          "entry": null,
+          "least": 1,
+          "most": 10000,
+          "step": null,
+          "check": false
+        }
+      ]
+    },
+    {
+      "setting": "deadband_bp",
+      "label": "Smallest daily move",
+      "group": "Daily prices",
+      "decides": "how far a rate may drift before a publish moves it",
+      "unit": "basis points",
+      "edited_as": "percent",
+      "column": "integer",
+      "rules": [
+        {
+          "settings": [
+            "deadband_bp"
+          ],
+          "says": "deadband_bp is from 0 to 10000",
+          "entry": null,
+          "least": 0,
+          "most": 10000,
+          "step": null,
+          "check": false
+        }
+      ]
+    },
+    {
+      "setting": "nudge_bp",
+      "label": "Busy or quiet nudge",
+      "group": "Daily prices",
+      "decides": "how far busy or quiet fleet use moves a rate",
+      "unit": "basis points",
+      "edited_as": "percent",
+      "column": "integer",
+      "rules": [
+        {
+          "settings": [
+            "nudge_bp"
+          ],
+          "says": "nudge_bp is from 0 to 9999",
+          "entry": null,
+          "least": 0,
+          "most": 9999,
+          "step": null,
+          "check": false
+        }
+      ]
+    },
+    {
+      "setting": "busy_above_bp",
+      "label": "Busy above",
+      "group": "Daily prices",
+      "decides": "the fleet use above which a GPU type is busy",
+      "unit": "basis points",
+      "edited_as": "percent",
+      "column": "integer",
+      "rules": [
+        {
+          "settings": [
+            "busy_above_bp"
+          ],
+          "says": "quiet_below_bp is below busy_above_bp, which is at most 10000",
+          "entry": null,
+          "least": null,
+          "most": 10000,
+          "step": null,
+          "check": false
+        },
+        {
+          "settings": [
+            "quiet_below_bp",
+            "busy_above_bp"
+          ],
+          "says": "quiet_below_bp is below busy_above_bp, which is at most 10000",
+          "entry": null,
+          "least": null,
+          "most": null,
+          "step": null,
+          "check": true
+        }
+      ]
+    },
+    {
+      "setting": "quiet_below_bp",
+      "label": "Quiet below",
+      "group": "Daily prices",
+      "decides": "the fleet use below which a GPU type is quiet",
+      "unit": "basis points",
+      "edited_as": "percent",
+      "column": "integer",
+      "rules": [
+        {
+          "settings": [
+            "quiet_below_bp"
+          ],
+          "says": "quiet_below_bp is below busy_above_bp, which is at most 10000",
+          "entry": null,
+          "least": 0,
+          "most": null,
+          "step": null,
+          "check": false
+        },
+        {
+          "settings": [
+            "quiet_below_bp",
+            "busy_above_bp"
+          ],
+          "says": "quiet_below_bp is below busy_above_bp, which is at most 10000",
+          "entry": null,
+          "least": null,
+          "most": null,
+          "step": null,
+          "check": true
+        }
+      ]
+    },
+    {
+      "setting": "reference_max_age_days",
+      "label": "Oldest market reference",
+      "group": "Daily prices",
+      "decides": "how old a market reference may be and still count",
+      "unit": "days",
+      "edited_as": "days",
+      "column": "integer",
+      "rules": [
+        {
+          "settings": [
+            "reference_max_age_days"
+          ],
+          "says": "reference_max_age_days is at least 1",
+          "entry": null,
+          "least": 1,
+          "most": null,
+          "step": null,
+          "check": false
+        }
+      ]
+    },
+    {
+      "setting": "multipliers_bp",
+      "label": "Tier multipliers",
+      "group": "Daily prices",
+      "decides": "each tier's rate against the base tier's",
+      "unit": "basis points (10000 is 1x) per tier",
+      "edited_as": "multiple_table",
+      "column": "integer",
+      "rules": [
+        {
+          "settings": [
+            "multipliers_bp"
+          ],
+          "says": "the tier multipliers are above 0 and rise with the tier",
+          "entry": null,
+          "least": null,
+          "most": null,
+          "step": null,
+          "check": true
+        }
+      ]
+    },
+    {
+      "setting": "publish_local_time",
+      "label": "Publish time",
+      "group": "Publishing",
+      "decides": "the local time of day a new price book is published",
+      "unit": "time of day",
+      "edited_as": "time",
+      "column": null,
+      "rules": []
+    },
+    {
+      "setting": "publish_time_zone",
+      "label": "Publish time zone",
+      "group": "Publishing",
+      "decides": "the time zone the publish time is in",
+      "unit": "IANA time zone",
+      "edited_as": "time_zone",
+      "column": null,
+      "rules": [
+        {
+          "settings": [
+            "publish_time_zone"
+          ],
+          "says": "publish_time_zone names a time zone",
+          "entry": null,
+          "least": null,
+          "most": null,
+          "step": null,
+          "check": true
+        }
+      ]
+    },
+    {
+      "setting": "stale_after_s",
+      "label": "Stale price book alert",
+      "group": "Publishing",
+      "decides": "how old the live price book may be before the stale alert is raised",
+      "unit": "seconds",
+      "edited_as": "duration",
+      "column": "integer",
+      "rules": [
+        {
+          "settings": [
+            "stale_after_s"
+          ],
+          "says": "stale_after_s is above 0",
+          "entry": null,
+          "least": 1,
+          "most": null,
+          "step": null,
+          "check": false
+        }
+      ]
+    }
+  ],
+  "config": {
+    "config_version": 2248,
+    "publish_local_time": "09:00",
+    "publish_time_zone": "America/Toronto",
+    "deadband_bp": 300,
+    "max_step_bp": 500,
+    "target_discount_bp": 1000,
+    "nudge_bp": 500,
+    "busy_above_bp": 8500,
+    "quiet_below_bp": 5000,
+    "ceiling_ratio_bp": 12000,
+    "reference_max_age_days": 14,
+    "multipliers_bp": {
+      "community": 8500,
+      "standard": 10000,
+      "pro": 12000,
+      "secure": 14500
+    },
+    "stale_after_s": 129600,
+    "stopped_lock_s": 604800,
+    "disk_storage_rate_micros": 30000,
+    "take_rate_bp": 2000,
+    "take_ladder_on": false,
+    "take_ladder_bp": {
+      "operator": 2000,
+      "veteran": 2000,
+      "elite": 2000,
+      "zenith": 2000
+    },
+    "payout_minimum_micros": 20000000,
+    "payout_first_hold_s": 604800,
+    "payout_review_floor_micros": 250000000,
+    "payout_review_multiple_bp": 30000,
+    "zero_balance_hold_s": 604800,
+    "zero_balance_second_email_s": 345600,
+    "volume_storage_rate_micros": 30000,
+    "min_credit_purchase_micros": 5000000,
+    "failure_credit_hours": 1
+  },
+  "previewed": {
+    "payout_minimum_micros": 12000000
+  },
+  "preview": {
+    "based_on": 2248,
+    "in_force": 2248,
+    "live_book": 939,
+    "waiting": null,
+    "changes_nothing": false,
+    "settings": {
+      "payout_minimum_micros": {
+        "in_force": 20000000,
+        "new": 12000000
+      }
+    },
+    "price_rows": [],
+    "held": {
+      "1": "no market reference seen in the last 14 days",
+      "2": "no market reference seen in the last 14 days",
+      "3": "no market reference seen in the last 14 days",
+      "4": "no market reference seen in the last 14 days",
+      "5": "no market reference seen in the last 14 days",
+      "6": "no market reference seen in the last 14 days",
+      "7": "no market reference seen in the last 14 days",
+      "8": "no market reference seen in the last 14 days",
+      "9": "no market reference seen in the last 14 days",
+      "10": "no market reference seen in the last 14 days",
+      "11": "no market reference seen in the last 14 days",
+      "12": "no market reference seen in the last 14 days",
+      "13": "no market reference seen in the last 14 days",
+      "14": "no market reference seen in the last 14 days",
+      "16": "no market reference seen in the last 14 days",
+      "17": "no market reference seen in the last 14 days",
+      "18": "no market reference seen in the last 14 days",
+      "19": "no market reference seen in the last 14 days",
+      "20": "no market reference seen in the last 14 days",
+      "21": "no market reference seen in the last 14 days",
+      "22": "no market reference seen in the last 14 days",
+      "26": "no market reference seen in the last 14 days",
+      "27": "no market reference seen in the last 14 days",
+      "28": "no market reference seen in the last 14 days",
+      "29": "no market reference seen in the last 14 days",
+      "30": "no market reference seen in the last 14 days",
+      "31": "no market reference seen in the last 14 days",
+      "32": "no market reference seen in the last 14 days",
+      "33": "no market reference seen in the last 14 days",
+      "34": "no market reference seen in the last 14 days",
+      "35": "no market reference seen in the last 14 days",
+      "36": "no market reference seen in the last 14 days",
+      "37": "no market reference seen in the last 14 days",
+      "38": "no market reference seen in the last 14 days",
+      "39": "no market reference seen in the last 14 days",
+      "40": "no market reference seen in the last 14 days",
+      "41": "no market reference seen in the last 14 days",
+      "42": "no market reference seen in the last 14 days",
+      "43": "no market reference seen in the last 14 days",
+      "44": "no market reference seen in the last 14 days",
+      "45": "no market reference seen in the last 14 days",
+      "46": "no market reference seen in the last 14 days",
+      "47": "no market reference seen in the last 14 days",
+      "48": "no market reference seen in the last 14 days",
+      "49": "no market reference seen in the last 14 days",
+      "50": "no market reference seen in the last 14 days",
+      "51": "no market reference seen in the last 14 days",
+      "52": "no market reference seen in the last 14 days",
+      "53": "no market reference seen in the last 14 days",
+      "54": "no market reference seen in the last 14 days",
+      "55": "no market reference seen in the last 14 days",
+      "56": "no market reference seen in the last 14 days",
+      "57": "no market reference seen in the last 14 days",
+      "58": "no market reference seen in the last 14 days",
+      "59": "no market reference seen in the last 14 days",
+      "60": "no market reference seen in the last 14 days",
+      "61": "no market reference seen in the last 14 days",
+      "62": "no market reference seen in the last 14 days",
+      "63": "no market reference seen in the last 14 days",
+      "64": "no market reference seen in the last 14 days",
+      "67": "no market reference seen in the last 14 days",
+      "68": "no market reference seen in the last 14 days",
+      "69": "no market reference seen in the last 14 days",
+      "6459": "no market reference seen in the last 14 days",
+      "6460": "no market reference seen in the last 14 days",
+      "8827": "no market reference seen in the last 14 days",
+      "8828": "no market reference seen in the last 14 days"
+    },
+    "take": {
+      "in_force": {
+        "take_rate_bp": 2000,
+        "take_ladder_on": false,
+        "take_ladder_bp": {
+          "operator": 2000,
+          "veteran": 2000,
+          "elite": 2000,
+          "zenith": 2000
+        },
+        "by_level": {
+          "operator": 2000,
+          "veteran": 2000,
+          "elite": 2000,
+          "zenith": 2000
+        },
+        "single_bp": 2000
+      },
+      "new": {
+        "take_rate_bp": 2000,
+        "take_ladder_on": false,
+        "take_ladder_bp": {
+          "operator": 2000,
+          "veteran": 2000,
+          "elite": 2000,
+          "zenith": 2000
+        },
+        "by_level": {
+          "operator": 2000,
+          "veteran": 2000,
+          "elite": 2000,
+          "zenith": 2000
+        },
+        "single_bp": 2000
+      },
+      "copy": {
+        "config_version": 1,
+        "quotes_new": true
+      },
+      "notice_ends_at": null
+    },
+    "billing_copy": {
+      "config_version": 1,
+      "quotes_new": false
+    },
+    "takes_effect_at": "2026-12-24T14:00:00Z"
+  },
+  "history": [
+    {
+      "config_version": 2248,
+      "created_at": "2026-12-23T11:09:57Z",
+      "created_by": "test",
+      "reason": "test: back from the notice test",
+      "in_force": true,
+      "newer_than_in_force": false,
+      "published": true,
+      "changed": {
+        "disk_storage_rate_micros": {
+          "before": 30001,
+          "after": 30000
+        }
+      }
+    },
+    {
+      "config_version": 2247,
+      "created_at": "2026-12-23T11:09:57Z",
+      "created_by": "test",
+      "reason": "test: the take change withdrawn",
+      "in_force": false,
+      "newer_than_in_force": false,
+      "published": false,
+      "changed": {
+        "take_rate_bp": {
+          "before": 1500,
+          "after": 2000
+        },
+        "take_ladder_bp": {
+          "before": {
+            "operator": 1500,
+            "veteran": 1500,
+            "elite": 1500,
+            "zenith": 1500
+          },
+          "after": {
+            "operator": 2000,
+            "veteran": 2000,
+            "elite": 2000,
+            "zenith": 2000
+          }
+        }
+      }
+    },
+    {
+      "config_version": 2246,
+      "created_at": "2026-12-23T11:09:57Z",
+      "created_by": "test",
+      "reason": "test: a disk rate fixed while a take change waits",
+      "in_force": false,
+      "newer_than_in_force": false,
+      "published": false,
+      "changed": {
+        "disk_storage_rate_micros": {
+          "before": 30000,
+          "after": 30001
+        }
+      }
+    }
+  ]
+}
