@@ -47,9 +47,9 @@ describe("Slurm and MCP blog release", () => {
     });
   }
 
-  it("generates MCP sharing artwork from the configured title", () => {
+  it("the MCP post fills its tool count from config, so its cover carries no count", () => {
     const post = getPostBySlug("mcp-server-release");
-    expect(post?.image).toBeUndefined();
+    expect(post?.image).toBe("/blog/mcp-server-release.png");
     expect(post?.title).not.toContain("{mcpToolCount}");
   });
 
@@ -61,9 +61,19 @@ describe("Slurm and MCP blog release", () => {
   });
 
   it("posts without authored artwork advertise the stable generated-image URL", async () => {
-    const slug = "hpc-slurm-launch";
-    const metadata = await generateMetadata({ params: Promise.resolve({ slug }) });
-    expect(metadata.twitter).toMatchObject({ images: [`/blog/${slug}/image`] });
+    for (const post of getAllPosts().filter((p) => !p.image)) {
+      const metadata = await generateMetadata({ params: Promise.resolve({ slug: post.slug }) });
+      expect(metadata.twitter, post.slug).toMatchObject({ images: [`/blog/${post.slug}/image`] });
+    }
+  });
+
+  it("the generated-image route still draws a card for a known post", async () => {
+    const response = await getBlogImage(new Request("https://xcelsior.ca/blog/hpc-slurm-launch/image"), {
+      params: Promise.resolve({ slug: "hpc-slurm-launch" }),
+    });
+    expect(response.status).toBe(200);
+    const body = Buffer.from(await response.arrayBuffer());
+    expect(body.subarray(0, 8)).toEqual(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
   });
 
   it("does not generate an image for an unknown post", async () => {
