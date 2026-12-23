@@ -142,6 +142,21 @@ export const FAQ_ENTRIES: FaqEntry[] = [
       "clock_skew",
     ],
   },
+  {
+    id: "rent-first-gpu",
+    category: "renting",
+    qKey: "faq.q_rent_start",
+    aKey: "faq.a_rent_start",
+    links: [{ href: "/pricing", labelKey: "faq.link_pricing" }],
+  },
+  {
+    id: "short-run-cost",
+    category: "renting",
+    qKey: "faq.q_rent_cost",
+    aKey: "faq.a_rent_cost",
+    links: [{ href: "/pricing", labelKey: "faq.link_pricing" }],
+  },
+  { id: "no-commitment", category: "renting", qKey: "faq.q_rent_commit", aKey: "faq.a_rent_commit" },
   { id: "renter-billing", category: "renting", qKey: "faq.q_rent_billing", aKey: "faq.a_rent_billing" },
   {
     id: "machine-failed-mid-run",

@@ -4,6 +4,7 @@ import { ArrowRight } from "lucide-react";
 import Link from "next/link";
 import { AuthAwareLink } from "@/components/marketing/auth-aware-link";
 import { SITE_ASSETS, siteIcon } from "@/lib/brand-assets";
+import { SITE_DESCRIPTION } from "@/lib/site-copy";
 import { useLocale } from "@/lib/locale";
 import { formatFromPrice, useLiveMarket } from "@/lib/live-market";
 import { formatEpochDate } from "@/lib/format-units";
@@ -49,12 +50,24 @@ function ThemeIcon({ name }: { name: string }) {
   );
 }
 
+// The service this page describes, for search engines. Rates are not repeated
+// here: the pricing page carries each GPU model's offer from the rate card.
+const serviceJsonLd = {
+  "@context": "https://schema.org",
+  "@type": "Service",
+  name: "Xcelsior GPU rental",
+  serviceType: "GPU rental marketplace",
+  description: SITE_DESCRIPTION,
+  url: "https://xcelsior.ca",
+  provider: { "@id": "https://xcelsior.ca/#organization" },
+};
+
 function SectionMarker({ code, label }: { code: string; label: string }) {
   return (
     <div className="site-marker">
       <span className="site-marker-code">[ {code} ]</span>
       <span className="site-marker-line" />
-      <span>{label}</span>
+      <h2 className="site-marker-label">{label}</h2>
     </div>
   );
 }
@@ -73,6 +86,7 @@ export default function HomePage() {
 
   return (
     <>
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(serviceJsonLd) }} />
       <section className="site-hero">
         <div className="site-grid-bg" aria-hidden />
         <div className="site-container">

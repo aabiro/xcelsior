@@ -7,7 +7,7 @@ import { FaqContent } from "./content";
 export const metadata: Metadata = {
   title: "Help & FAQ",
   description:
-    "Answers for Xcelsior hosts and renters: connecting a GPU, verification and the network test, pauses, payouts, billing, refunds and your account. Search, or open a ticket.",
+    "How to rent a GPU on Xcelsior, what a run costs, how to host your own GPU, and how payouts and refunds work. Search, or open a ticket.",
   alternates: { canonical: "https://xcelsior.ca/faq" },
   openGraph: {
     title: "Help & FAQ | Xcelsior",
