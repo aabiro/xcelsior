@@ -66,7 +66,7 @@ import sys
 import tomllib
 from functools import lru_cache
 from pathlib import Path
-from typing import TYPE_CHECKING, Callable
+from typing import TYPE_CHECKING, Callable, NamedTuple
 
 from billing_terms import BillingTermsCopy, cad, days
 from billing_terms import load_in_force_copy as load_billing_terms_copy
@@ -693,8 +693,15 @@ def _packet_mentions(snapshot: BillingSnapshot) -> list[tuple[Feature, re.Patter
     return found
 
 
+class _Gate(NamedTuple):
+    """A feature a figure depends on; with ``unless``, live only while that feature is not."""
+
+    feature: Feature | None
+    unless: bool = False
+
+
 def _packet_label(
-    gates: list[Feature | None], what: str, flag: str | None, block: str | None, seen: set[str]
+    gates: list[_Gate], what: str, flag: str | None, block: str | None, seen: set[str]
 ) -> str:
     """The label a figure carries, given every feature it depends on, or :class:`PacketRefused`.
 
@@ -703,22 +710,27 @@ def _packet_label(
     is false. ``seen`` collects each such status, so a block can show it is
     about something with its status.
     """
-    if any(gate is None for gate in gates):  # the contract lists every feature a knob names
+    if any(gate.feature is None for gate in gates):  # the contract lists every feature named
         raise PacketRefused(f"{what}: the snapshot does not list a feature it depends on")
-    features = [gate for gate in gates if gate is not None]
-    down = [feature for feature in features if not feature.live]
-    seen.update(feature.status for feature in down)
-    if flag is not None and flag not in {feature.status for feature in down}:
-        states = (
-            ", ".join(f"{f.name} is {'live' if f.live else f.status}" for f in features)
-            or "it is in force"
+    # (what the feature is, whether the figure is live with it, the figure's status)
+    states: list[tuple[str, bool, str]] = []
+    for feature, unless in gates:
+        if feature is None:
+            continue
+        live = feature.live != unless
+        status = ("live" if live else "off") if unless else feature.status
+        states.append(
+            (f"{feature.name} is {'live' if feature.live else feature.status}", live, status)
         )
-        raise PacketRefused(f"{what}: {states}, not {flag}")
-    for feature in down:
-        if feature.status not in (flag, block):
+    down = [(said, status) for said, live, status in states if not live]
+    seen.update(status for _, status in down)
+    if flag is not None and flag not in {status for _, status in down}:
+        said = ", ".join(said for said, _, _ in states) or "it is in force"
+        raise PacketRefused(f"{what}: {said}, not {flag}")
+    for said, status in down:
+        if status not in (flag, block):
             raise PacketRefused(
-                f"{what}: {feature.name} is {feature.status}; mark the figure "
-                f"|{feature.status} or put it in a {{{{{feature.status}}}}} block"
+                f"{what}: {said}; mark the figure |{status} or put it in a {{{{{status}}}}} block"
             )
     return f" ({flag})" if flag is not None and flag != block else ""
 
@@ -746,11 +758,13 @@ def _packet_figure(body: str, snapshot: BillingSnapshot, block: str | None, seen
             if not isinstance(value, dict) or key not in value:
                 raise PacketRefused(f"{what}: {setting} has no entry {key!r}")
             value = value[key]
-        gates: list[Feature | None] = []
+        gates: list[_Gate] = []
         if knob.applies_while:
-            gates.append(sellable.feature("switch", knob.applies_while))
+            gates.append(_Gate(sellable.feature("switch", knob.applies_while)))
+        if knob.applies_unless:
+            gates.append(_Gate(sellable.feature("switch", knob.applies_unless), unless=True))
         if knob.keyed_by_tier and key:
-            gates.append(sellable.feature("tier", key))
+            gates.append(_Gate(sellable.feature("tier", key)))
         label = _packet_label(gates, what, flag, block, seen)
         return _packet_formatted(value, knob.unit, fmt, rest, snapshot.currency) + label
     if kind == "rate":
@@ -768,7 +782,7 @@ def _packet_figure(body: str, snapshot: BillingSnapshot, block: str | None, seen
         tier_feature = sellable.feature("tier", tier)
         if tier_feature is None:
             raise PacketRefused(f"{what}: no tier {tier!r}")
-        label = _packet_label([tier_feature], what, flag, block, seen)
+        label = _packet_label([_Gate(tier_feature)], what, flag, block, seen)
         key = (tier, model, int(vram), form, high_frequency)
         rows = [
             row

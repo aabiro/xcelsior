@@ -87,6 +87,10 @@ class Decision:
     #: A setting that decides only while this on-or-off setting is on; while it
     #: is off, nothing quotes it as live (``billing/snapshot_contract.py``).
     applies_while: str | None = None
+    #: A setting that decides only while this on-or-off setting is off, as the
+    #: flat take does until the ladder sets each host's take; while it is on,
+    #: nothing quotes it as live.
+    applies_unless: str | None = None
     #: A table setting whose keys are the book's tiers; each entry is live only
     #: while its tier is on sale.
     keyed_by_tier: bool = False
@@ -224,7 +228,7 @@ DECISIONS: tuple[Decision, ...] = (
     # The take (migration 221, Prompt A).
     Decision(
         "take_rate_bp",
-        "the flat share of a rental the platform keeps",
+        "the flat share of a rental the platform keeps, while the ladder is off",
         "basis points",
         "take_rate.terms_of",
         ("billing/take_rate.py",),
@@ -234,6 +238,7 @@ DECISIONS: tuple[Decision, ...] = (
         # each deleted name, so it is not listed again here.
         retired=(Retired(r"\bHOST_KEEP_PCT\b"),),
         migration="221",
+        applies_unless="take_ladder_on",
     ),
     Decision(
         "take_ladder_on",

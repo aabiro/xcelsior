@@ -260,7 +260,10 @@ CONTRACT_BREAKS = {
     "a switch that disagrees with its knob": lambda s: s["sellable"]["features"][
         _FEATURE["take_ladder_on"]
     ].update(live=True, status="live"),
-    "a switch no knob applies while": _set(f"knobs.{_KNOB['take_ladder_bp']}.applies_while", None),
+    "a switch no knob applies while or unless": lambda s: (
+        _set(f"knobs.{_KNOB['take_ladder_bp']}.applies_while", None)(s),
+        _set(f"knobs.{_KNOB['take_rate_bp']}.applies_unless", None)(s),
+    ),
     "a switch named by no knob at all": _set(
         f"knobs.{_KNOB['take_ladder_bp']}.applies_while", "payout_minimum_micros"
     ),
@@ -275,6 +278,15 @@ CONTRACT_BREAKS = {
     ),
     "a knob gated by itself": _set(
         f"knobs.{_KNOB['take_ladder_on']}.applies_while", "take_ladder_on"
+    ),
+    "a knob gated off by itself": _set(
+        f"knobs.{_KNOB['take_ladder_on']}.applies_unless", "take_ladder_on"
+    ),
+    "a knob live only while one switch is both on and off": _set(
+        f"knobs.{_KNOB['take_rate_bp']}.applies_while", "take_ladder_on"
+    ),
+    "an off-switch named by no knob at all": _set(
+        f"knobs.{_KNOB['take_rate_bp']}.applies_unless", "payout_minimum_micros"
     ),
 }
 
@@ -443,14 +455,19 @@ def test_a_decision_depends_only_on_a_real_switch_or_on_the_tiers() -> None:
 
     by_setting = {d.setting: d for d in decisions.DECISIONS}
     for decision in decisions.DECISIONS:
-        if decision.applies_while:
-            switch = by_setting[decision.applies_while]
-            assert switch.setting != decision.setting
-            assert switch.unit == "on or off" and switch.applies_while is None
-        # A setting that decides only while something is on names that switch,
-        # and a table per tier says so, so the snapshot can gate them.
+        for gate in (decision.applies_while, decision.applies_unless):
+            if gate:
+                switch = by_setting[gate]
+                assert switch.setting != decision.setting
+                assert switch.unit == "on or off"
+                assert switch.applies_while is None and switch.applies_unless is None
+        assert not (decision.applies_while and decision.applies_while == decision.applies_unless)
+        # A setting that decides only while something is on (or off) names that
+        # switch, and a table per tier says so, so the snapshot can gate them.
         if re.search(r"\bwhile\b.*\bis on\b", decision.decides):
             assert decision.applies_while, decision.setting
+        if re.search(r"\bwhile\b.*\bis off\b", decision.decides):
+            assert decision.applies_unless, decision.setting
         assert decision.keyed_by_tier == decision.unit.endswith("per tier"), decision.setting
 
 
@@ -907,6 +924,28 @@ def test_a_figure_behind_two_features_needs_each_one_marked_or_blocked() -> None
     ):
         with pytest.raises(PacketRefused, match=re.escape(refusal)):
             _render(template, snapshot)
+
+
+def _ladder_on(snapshot: dict) -> dict:
+    snapshot["knobs"][_KNOB["take_ladder_on"]]["value"] = True
+    snapshot["sellable"]["features"][_FEATURE["take_ladder_on"]].update(live=True, status="live")
+    return snapshot
+
+
+def test_the_flat_take_is_never_quoted_as_live_while_the_ladder_sets_each_hosts_take() -> None:
+    # The ladder off (as the sample has it): the flat take is the take, and nothing else.
+    assert _render("{{knob:take_rate_bp|pct}}").endswith("12.34%")
+    with pytest.raises(PacketRefused, match=re.escape("take_ladder_on is off, not off")):
+        _render("{{knob:take_rate_bp|pct|off}}")
+    # The ladder on: the levels are the take, and the flat take is off.
+    on = _ladder_on(_fake())
+    load_billing_snapshot(on)
+    assert _render("{{knob:take_ladder_bp.zenith|pct}}", on).endswith("9.87%")
+    assert _render("{{knob:take_rate_bp|pct|off}}", on).endswith("12.34% (off)")
+    assert _render("{{off}}Flat: {{knob:take_rate_bp|pct}}.{{/off}}", _ladder_on(_fake()))
+    for template in ("{{knob:take_rate_bp|pct}}", "{{knob:take_rate_bp|pct|unbuilt}}"):
+        with pytest.raises(PacketRefused, match=re.escape("take_ladder_on is live")):
+            _render(template, _ladder_on(_fake()))
 
 
 def test_prose_naming_tiers_that_are_not_sold_in_the_plural_is_refused() -> None:
