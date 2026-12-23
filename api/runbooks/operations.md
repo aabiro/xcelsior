@@ -14,6 +14,48 @@
 1. Bill all completed jobs with `POST /billing/bill-all`.
 2. Compare `GET /billing` totals with `/metrics` -> `billing_totals.total_revenue`.
 
+## Billing snapshot and packets (Contract B)
+A billing snapshot is billing as it is in force: the config and the live book,
+every billing setting, and what is live, in the shape
+`contracts/billing-snapshot/v1.schema.json` (`billing/snapshot_contract.py`).
+It is a generated billing export: it never goes in a git work tree, and the
+writers refuse one there.
+
+Keep every snapshot, template and rendered packet in one private directory
+outside any git work tree. `docker cp` does not check where it writes, so the
+directory is made and checked first:
+
+```bash
+install -d -m 700 ~/billing-exports
+git -C ~/billing-exports rev-parse --is-inside-work-tree 2>/dev/null && echo "inside a git work tree: choose another directory"
+```
+
+1. Write one from production, read-only, copy it into that directory, and
+   delete the container's copy:
+
+   ```bash
+   docker exec xcelsior-bg-worker-1 python -m billing.snapshot_contract --out /tmp/billing-snapshot.json
+   docker cp xcelsior-bg-worker-1:/tmp/billing-snapshot.json ~/billing-exports/billing-snapshot.json
+   docker exec xcelsior-bg-worker-1 rm /tmp/billing-snapshot.json
+   chmod 600 ~/billing-exports/billing-snapshot.json
+   ```
+
+   An admin can read the same snapshot from `GET /api/admin/billing/snapshot`.
+2. Fill a private packet template from it, from the root of a checkout with
+   its `.venv`:
+
+   ```bash
+   .venv/bin/python core/release_facts.py packet --snapshot ~/billing-exports/billing-snapshot.json --template ~/billing-exports/packet.md --out ~/billing-exports/packet.rendered.md
+   ```
+
+   The page starts with the snapshot's config and book versions. Each figure
+   names its format: `{{knob:payout_minimum_micros|cad}}`, `|days` or `|pct`,
+   and a rate is `{{rate:<tier>:<model>:<vram>:<form>[:hf]|cad}}`. A figure for
+   something not live (a tier not on sale, a switched-off setting) is refused
+   unless the template marks it `|unbuilt` or `|off`, or puts it in an
+   `{{unbuilt}}`, `{{retired}}` or `{{off}}` block; naming Queue or Reserved
+   pricing outside such a block is refused while launches are on-demand only.
+
 ## Recovery steps
 1. Stop API + worker.
 2. Backup `XCELSIOR_DB_PATH`.

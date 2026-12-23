@@ -1,0 +1,455 @@
+{
+  "schema_version": 1,
+  "generated_at": "2030-01-02T03:04:05Z",
+  "config_version": 9001,
+  "book_version": 4242,
+  "currency": "CAD",
+  "knobs": [
+    {
+      "setting": "publish_local_time",
+      "value": "06:15",
+      "unit": "time of day",
+      "decides": "the local time of day a new price book is published",
+      "applies_while": null,
+      "applies_unless": null,
+      "keyed_by_tier": false
+    },
+    {
+      "setting": "publish_time_zone",
+      "value": "Etc/UTC",
+      "unit": "IANA time zone",
+      "decides": "the time zone the publish time is in",
+      "applies_while": null,
+      "applies_unless": null,
+      "keyed_by_tier": false
+    },
+    {
+      "setting": "deadband_bp",
+      "value": 111,
+      "unit": "basis points",
+      "decides": "how far a rate may drift before a publish moves it",
+      "applies_while": null,
+      "applies_unless": null,
+      "keyed_by_tier": false
+    },
+    {
+      "setting": "max_step_bp",
+      "value": 222,
+      "unit": "basis points",
+      "decides": "the most one publish moves a rate",
+      "applies_while": null,
+      "applies_unless": null,
+      "keyed_by_tier": false
+    },
+    {
+      "setting": "target_discount_bp",
+      "value": 333,
+      "unit": "basis points",
+      "decides": "how far under the market reference a rate aims",
+      "applies_while": null,
+      "applies_unless": null,
+      "keyed_by_tier": false
+    },
+    {
+      "setting": "nudge_bp",
+      "value": 444,
+      "unit": "basis points",
+      "decides": "how far busy or quiet fleet use moves a rate",
+      "applies_while": null,
+      "applies_unless": null,
+      "keyed_by_tier": false
+    },
+    {
+      "setting": "busy_above_bp",
+      "value": 7777,
+      "unit": "basis points",
+      "decides": "the fleet use above which a GPU type is busy",
+      "applies_while": null,
+      "applies_unless": null,
+      "keyed_by_tier": false
+    },
+    {
+      "setting": "quiet_below_bp",
+      "value": 3333,
+      "unit": "basis points",
+      "decides": "the fleet use below which a GPU type is quiet",
+      "applies_while": null,
+      "applies_unless": null,
+      "keyed_by_tier": false
+    },
+    {
+      "setting": "ceiling_ratio_bp",
+      "value": 11111,
+      "unit": "basis points (10000 is 1x)",
+      "decides": "the highest a rate may go against its reference",
+      "applies_while": null,
+      "applies_unless": null,
+      "keyed_by_tier": false
+    },
+    {
+      "setting": "reference_max_age_days",
+      "value": 9,
+      "unit": "days",
+      "decides": "how old a market reference may be and still count",
+      "applies_while": null,
+      "applies_unless": null,
+      "keyed_by_tier": false
+    },
+    {
+      "setting": "multipliers_bp",
+      "value": {
+        "community": 8100,
+        "standard": 10000,
+        "pro": 12300,
+        "secure": 14500
+      },
+      "unit": "basis points (10000 is 1x) per tier",
+      "decides": "each tier's rate against the base tier's",
+      "applies_while": null,
+      "applies_unless": null,
+      "keyed_by_tier": true
+    },
+    {
+      "setting": "stale_after_s",
+      "value": 98765,
+      "unit": "seconds",
+      "decides": "how old the live price book may be before the stale alert is raised",
+      "applies_while": null,
+      "applies_unless": null,
+      "keyed_by_tier": false
+    },
+    {
+      "setting": "stopped_lock_s",
+      "value": 456789,
+      "unit": "seconds",
+      "decides": "how long a stopped run keeps its rates, and its stored disk the rate of the day it stopped",
+      "applies_while": null,
+      "applies_unless": null,
+      "keyed_by_tier": false
+    },
+    {
+      "setting": "disk_storage_rate_micros",
+      "value": 12345,
+      "unit": "micros per GB-month",
+      "decides": "what a stopped instance's stored disk costs per GB-month",
+      "applies_while": null,
+      "applies_unless": null,
+      "keyed_by_tier": false
+    },
+    {
+      "setting": "take_rate_bp",
+      "value": 1234,
+      "unit": "basis points",
+      "decides": "the flat share of a rental the platform keeps, while the ladder is off",
+      "applies_while": null,
+      "applies_unless": "take_ladder_on",
+      "keyed_by_tier": false
+    },
+    {
+      "setting": "take_ladder_on",
+      "value": false,
+      "unit": "on or off",
+      "decides": "whether a host's ladder level sets their take",
+      "applies_while": null,
+      "applies_unless": null,
+      "keyed_by_tier": false
+    },
+    {
+      "setting": "take_ladder_bp",
+      "value": {
+        "rookie": 1234,
+        "veteran": 1111,
+        "elite": 1010,
+        "zenith": 987
+      },
+      "unit": "basis points per level",
+      "decides": "the take at each ladder level, while the ladder is on",
+      "applies_while": "take_ladder_on",
+      "applies_unless": null,
+      "keyed_by_tier": false
+    },
+    {
+      "setting": "payout_minimum_micros",
+      "value": 13450000,
+      "unit": "micros",
+      "decides": "the smallest withdrawal, on every rail ($12 to $20; an admin's per-provider override is exempt)",
+      "applies_while": null,
+      "applies_unless": null,
+      "keyed_by_tier": false
+    },
+    {
+      "setting": "payout_first_hold_s",
+      "value": 432000,
+      "unit": "seconds",
+      "decides": "how long a host's first withdrawal waits from their first request",
+      "applies_while": null,
+      "applies_unless": null,
+      "keyed_by_tier": false
+    },
+    {
+      "setting": "payout_review_floor_micros",
+      "value": 321000000,
+      "unit": "micros",
+      "decides": "the withdrawal above which, with the multiple, an admin reviews it",
+      "applies_while": null,
+      "applies_unless": null,
+      "keyed_by_tier": false
+    },
+    {
+      "setting": "payout_review_multiple_bp",
+      "value": 25000,
+      "unit": "basis points (10000 is 1x)",
+      "decides": "the multiple of a host's largest earlier withdrawal above which an admin reviews one",
+      "applies_while": null,
+      "applies_unless": null,
+      "keyed_by_tier": false
+    },
+    {
+      "setting": "zero_balance_hold_s",
+      "value": 518400,
+      "unit": "seconds (whole days)",
+      "decides": "how long a customer's disks are held at a zero balance before they are deleted",
+      "applies_while": null,
+      "applies_unless": null,
+      "keyed_by_tier": false
+    },
+    {
+      "setting": "zero_balance_second_email_s",
+      "value": 259200,
+      "unit": "seconds (whole days)",
+      "decides": "when, into a zero-balance hold, the second email is sent",
+      "applies_while": null,
+      "applies_unless": null,
+      "keyed_by_tier": false
+    },
+    {
+      "setting": "volume_storage_rate_micros",
+      "value": 23456,
+      "unit": "micros per GB-month",
+      "decides": "what a volume costs per GB-month",
+      "applies_while": null,
+      "applies_unless": null,
+      "keyed_by_tier": false
+    },
+    {
+      "setting": "min_credit_purchase_micros",
+      "value": 7770000,
+      "unit": "micros",
+      "decides": "the smallest top-up, on every payment route",
+      "applies_while": null,
+      "applies_unless": null,
+      "keyed_by_tier": false
+    },
+    {
+      "setting": "failure_credit_hours",
+      "value": 3,
+      "unit": "hours",
+      "decides": "how many hours of a failed run's rate its customer is credited, capped at what it cost",
+      "applies_while": null,
+      "applies_unless": null,
+      "keyed_by_tier": false
+    }
+  ],
+  "price_rows": [
+    {
+      "gpu_type_id": 901,
+      "gpu_model": "Fake GPU A",
+      "vram_gb": 24,
+      "form_factor": "PCIe",
+      "high_frequency": false,
+      "tier": "community",
+      "list_rate_micros": 900000,
+      "base_rate_micros": 1110000,
+      "payout_topup_micros": 0,
+      "set_by_hand": false,
+      "carried_over": false,
+      "market_ref_micros": 1330000,
+      "floor_micros": 500000,
+      "ceiling_micros": 2220000,
+      "busy_bp": 4321
+    },
+    {
+      "gpu_type_id": 901,
+      "gpu_model": "Fake GPU A",
+      "vram_gb": 24,
+      "form_factor": "PCIe",
+      "high_frequency": false,
+      "tier": "standard",
+      "list_rate_micros": 1110000,
+      "base_rate_micros": 1110000,
+      "payout_topup_micros": 0,
+      "set_by_hand": false,
+      "carried_over": false,
+      "market_ref_micros": 1330000,
+      "floor_micros": 500000,
+      "ceiling_micros": 2220000,
+      "busy_bp": 4321
+    },
+    {
+      "gpu_type_id": 901,
+      "gpu_model": "Fake GPU A",
+      "vram_gb": 24,
+      "form_factor": "PCIe",
+      "high_frequency": false,
+      "tier": "pro",
+      "list_rate_micros": 1370000,
+      "base_rate_micros": 1110000,
+      "payout_topup_micros": 0,
+      "set_by_hand": false,
+      "carried_over": false,
+      "market_ref_micros": 1330000,
+      "floor_micros": 500000,
+      "ceiling_micros": 2220000,
+      "busy_bp": 4321
+    },
+    {
+      "gpu_type_id": 901,
+      "gpu_model": "Fake GPU A",
+      "vram_gb": 24,
+      "form_factor": "PCIe",
+      "high_frequency": false,
+      "tier": "secure",
+      "list_rate_micros": 1610000,
+      "base_rate_micros": 1110000,
+      "payout_topup_micros": 0,
+      "set_by_hand": false,
+      "carried_over": false,
+      "market_ref_micros": 1330000,
+      "floor_micros": 500000,
+      "ceiling_micros": 2220000,
+      "busy_bp": 4321
+    },
+    {
+      "gpu_type_id": 902,
+      "gpu_model": "Fake GPU B",
+      "vram_gb": 80,
+      "form_factor": "SXM",
+      "high_frequency": true,
+      "tier": "community",
+      "list_rate_micros": 2700000,
+      "base_rate_micros": 3330000,
+      "payout_topup_micros": 0,
+      "set_by_hand": false,
+      "carried_over": false,
+      "market_ref_micros": 3550000,
+      "floor_micros": 500000,
+      "ceiling_micros": 6660000,
+      "busy_bp": 4321
+    },
+    {
+      "gpu_type_id": 902,
+      "gpu_model": "Fake GPU B",
+      "vram_gb": 80,
+      "form_factor": "SXM",
+      "high_frequency": true,
+      "tier": "standard",
+      "list_rate_micros": 3330000,
+      "base_rate_micros": 3330000,
+      "payout_topup_micros": 0,
+      "set_by_hand": false,
+      "carried_over": false,
+      "market_ref_micros": 3550000,
+      "floor_micros": 500000,
+      "ceiling_micros": 6660000,
+      "busy_bp": 4321
+    },
+    {
+      "gpu_type_id": 902,
+      "gpu_model": "Fake GPU B",
+      "vram_gb": 80,
+      "form_factor": "SXM",
+      "high_frequency": true,
+      "tier": "pro",
+      "list_rate_micros": 4100000,
+      "base_rate_micros": 3330000,
+      "payout_topup_micros": 0,
+      "set_by_hand": false,
+      "carried_over": false,
+      "market_ref_micros": 3550000,
+      "floor_micros": 500000,
+      "ceiling_micros": 6660000,
+      "busy_bp": 4321
+    },
+    {
+      "gpu_type_id": 902,
+      "gpu_model": "Fake GPU B",
+      "vram_gb": 80,
+      "form_factor": "SXM",
+      "high_frequency": true,
+      "tier": "secure",
+      "list_rate_micros": 4830000,
+      "base_rate_micros": 3330000,
+      "payout_topup_micros": 0,
+      "set_by_hand": false,
+      "carried_over": false,
+      "market_ref_micros": 3550000,
+      "floor_micros": 500000,
+      "ceiling_micros": 6660000,
+      "busy_bp": 4321
+    }
+  ],
+  "sellable": {
+    "pricing_modes": [
+      "on_demand"
+    ],
+    "tiers": [
+      "standard"
+    ],
+    "features": [
+      {
+        "name": "on_demand",
+        "kind": "pricing_mode",
+        "live": true,
+        "status": "live"
+      },
+      {
+        "name": "queue",
+        "kind": "pricing_mode",
+        "live": false,
+        "status": "unbuilt"
+      },
+      {
+        "name": "reserved",
+        "kind": "pricing_mode",
+        "live": false,
+        "status": "unbuilt"
+      },
+      {
+        "name": "spot",
+        "kind": "pricing_mode",
+        "live": false,
+        "status": "retired"
+      },
+      {
+        "name": "community",
+        "kind": "tier",
+        "live": false,
+        "status": "unbuilt"
+      },
+      {
+        "name": "standard",
+        "kind": "tier",
+        "live": true,
+        "status": "live"
+      },
+      {
+        "name": "pro",
+        "kind": "tier",
+        "live": false,
+        "status": "unbuilt"
+      },
+      {
+        "name": "secure",
+        "kind": "tier",
+        "live": false,
+        "status": "unbuilt"
+      },
+      {
+        "name": "take_ladder_on",
+        "kind": "switch",
+        "live": false,
+        "status": "off"
+      }
+    ]
+  }
+}

@@ -1,0 +1,388 @@
+{
+  "$defs": {
+    "Feature": {
+      "additionalProperties": false,
+      "description": "A pricing mode, a book tier or an on-or-off setting, and whether it is live.",
+      "properties": {
+        "kind": {
+          "enum": [
+            "pricing_mode",
+            "tier",
+            "switch"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "live": {
+          "title": "Live",
+          "type": "boolean"
+        },
+        "name": {
+          "pattern": "^[a-z][a-z0-9_]{0,99}$",
+          "title": "Name",
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "live",
+            "unbuilt",
+            "retired",
+            "off"
+          ],
+          "title": "Status",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "kind",
+        "live",
+        "status"
+      ],
+      "title": "Feature",
+      "type": "object"
+    },
+    "Knob": {
+      "additionalProperties": false,
+      "description": "One billing setting in force (``billing/decisions.py``).",
+      "properties": {
+        "applies_unless": {
+          "anyOf": [
+            {
+              "pattern": "^[a-z][a-z0-9_]{0,99}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Applies Unless"
+        },
+        "applies_while": {
+          "anyOf": [
+            {
+              "pattern": "^[a-z][a-z0-9_]{0,99}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Applies While"
+        },
+        "decides": {
+          "minLength": 1,
+          "title": "Decides",
+          "type": "string"
+        },
+        "keyed_by_tier": {
+          "title": "Keyed By Tier",
+          "type": "boolean"
+        },
+        "setting": {
+          "pattern": "^[a-z][a-z0-9_]{0,99}$",
+          "title": "Setting",
+          "type": "string"
+        },
+        "unit": {
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Unit",
+          "type": "string"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "maximum": 9223372036854775807,
+              "minimum": -9223372036854775808,
+              "type": "integer"
+            },
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "additionalProperties": {
+                "maximum": 9223372036854775807,
+                "minimum": -9223372036854775808,
+                "type": "integer"
+              },
+              "propertyNames": {
+                "maxLength": 200,
+                "minLength": 1
+              },
+              "type": "object"
+            }
+          ],
+          "title": "Value"
+        }
+      },
+      "required": [
+        "setting",
+        "value",
+        "unit",
+        "decides",
+        "applies_while",
+        "applies_unless",
+        "keyed_by_tier"
+      ],
+      "title": "Knob",
+      "type": "object"
+    },
+    "PriceRow": {
+      "additionalProperties": false,
+      "description": "One rate of the live book: a GPU type at a tier, per GPU-hour.\n\nEach field takes exactly what its ``price_rows`` or ``gpu_types`` column\ntakes, so every row the database holds is a valid row here.",
+      "properties": {
+        "base_rate_micros": {
+          "maximum": 9223372036854775807,
+          "minimum": 10000,
+          "multipleOf": 10000,
+          "title": "Base Rate Micros",
+          "type": "integer"
+        },
+        "busy_bp": {
+          "anyOf": [
+            {
+              "maximum": 10000,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Busy Bp"
+        },
+        "carried_over": {
+          "title": "Carried Over",
+          "type": "boolean"
+        },
+        "ceiling_micros": {
+          "anyOf": [
+            {
+              "maximum": 9223372036854775807,
+              "minimum": -9223372036854775808,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Ceiling Micros"
+        },
+        "floor_micros": {
+          "maximum": 9223372036854775807,
+          "minimum": -9223372036854775808,
+          "title": "Floor Micros",
+          "type": "integer"
+        },
+        "form_factor": {
+          "enum": [
+            "PCIe",
+            "SXM",
+            "OAM"
+          ],
+          "title": "Form Factor",
+          "type": "string"
+        },
+        "gpu_model": {
+          "minLength": 1,
+          "title": "Gpu Model",
+          "type": "string"
+        },
+        "gpu_type_id": {
+          "maximum": 9223372036854775807,
+          "minimum": 1,
+          "title": "Gpu Type Id",
+          "type": "integer"
+        },
+        "high_frequency": {
+          "title": "High Frequency",
+          "type": "boolean"
+        },
+        "list_rate_micros": {
+          "maximum": 9223372036854775807,
+          "minimum": 10000,
+          "multipleOf": 10000,
+          "title": "List Rate Micros",
+          "type": "integer"
+        },
+        "market_ref_micros": {
+          "anyOf": [
+            {
+              "maximum": 9223372036854775807,
+              "minimum": -9223372036854775808,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Market Ref Micros"
+        },
+        "payout_topup_micros": {
+          "maximum": 9223372036854775807,
+          "minimum": 0,
+          "multipleOf": 10000,
+          "title": "Payout Topup Micros",
+          "type": "integer"
+        },
+        "set_by_hand": {
+          "title": "Set By Hand",
+          "type": "boolean"
+        },
+        "tier": {
+          "enum": [
+            "community",
+            "standard",
+            "pro",
+            "secure"
+          ],
+          "title": "Tier",
+          "type": "string"
+        },
+        "vram_gb": {
+          "maximum": 2147483647,
+          "minimum": 1,
+          "title": "Vram Gb",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "gpu_type_id",
+        "gpu_model",
+        "vram_gb",
+        "form_factor",
+        "high_frequency",
+        "tier",
+        "list_rate_micros",
+        "base_rate_micros",
+        "payout_topup_micros",
+        "set_by_hand",
+        "carried_over",
+        "market_ref_micros",
+        "floor_micros",
+        "ceiling_micros",
+        "busy_bp"
+      ],
+      "title": "PriceRow",
+      "type": "object"
+    },
+    "Sellable": {
+      "additionalProperties": false,
+      "description": "What a customer can buy today, and every mode, tier and switch that is not live.",
+      "properties": {
+        "features": {
+          "items": {
+            "$ref": "#/$defs/Feature"
+          },
+          "title": "Features",
+          "type": "array"
+        },
+        "pricing_modes": {
+          "items": {
+            "pattern": "^[a-z][a-z0-9_]{0,99}$",
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Pricing Modes",
+          "type": "array"
+        },
+        "tiers": {
+          "items": {
+            "enum": [
+              "community",
+              "standard",
+              "pro",
+              "secure"
+            ],
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Tiers",
+          "type": "array"
+        }
+      },
+      "required": [
+        "pricing_modes",
+        "tiers",
+        "features"
+      ],
+      "title": "Sellable",
+      "type": "object"
+    }
+  },
+  "$id": "https://xcelsior.ca/contracts/billing-snapshot/v1.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Billing as it is in force: Contract B, version 1.\n\nThis schema states each field. The rules between fields (each tier listed\nonce, a switch agreeing with its knob, a variant under one id, a rate not\nunder its floor) are checked by ``billing/snapshot_contract.py``\n(``load_billing_snapshot``); a reader in another language checks them too.",
+  "properties": {
+    "book_version": {
+      "anyOf": [
+        {
+          "maximum": 9223372036854775807,
+          "minimum": 1,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Book Version"
+    },
+    "config_version": {
+      "maximum": 9223372036854775807,
+      "minimum": 1,
+      "title": "Config Version",
+      "type": "integer"
+    },
+    "currency": {
+      "pattern": "^[A-Z]{3}$",
+      "title": "Currency",
+      "type": "string"
+    },
+    "generated_at": {
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+      "title": "Generated At",
+      "type": "string"
+    },
+    "knobs": {
+      "items": {
+        "$ref": "#/$defs/Knob"
+      },
+      "minItems": 1,
+      "title": "Knobs",
+      "type": "array"
+    },
+    "price_rows": {
+      "items": {
+        "$ref": "#/$defs/PriceRow"
+      },
+      "title": "Price Rows",
+      "type": "array"
+    },
+    "schema_version": {
+      "const": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "sellable": {
+      "$ref": "#/$defs/Sellable"
+    }
+  },
+  "required": [
+    "schema_version",
+    "generated_at",
+    "config_version",
+    "book_version",
+    "currency",
+    "knobs",
+    "price_rows",
+    "sellable"
+  ],
+  "title": "Xcelsior billing snapshot",
+  "type": "object"
+}

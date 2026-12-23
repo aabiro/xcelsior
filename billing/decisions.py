@@ -84,6 +84,16 @@ class Decision:
     migration: str = ""
     #: Other settings with the same value today that are separate decisions.
     not_the_same_as: tuple[str, ...] = field(default=())
+    #: A setting that decides only while this on-or-off setting is on; while it
+    #: is off, nothing quotes it as live (``billing/snapshot_contract.py``).
+    applies_while: str | None = None
+    #: A setting that decides only while this on-or-off setting is off, as the
+    #: flat take does until the ladder sets each host's take; while it is on,
+    #: nothing quotes it as live.
+    applies_unless: str | None = None
+    #: A table setting whose keys are the book's tiers; each entry is live only
+    #: while its tier is on sale.
+    keyed_by_tier: bool = False
 
 
 @dataclass(frozen=True)
@@ -165,10 +175,22 @@ DECISIONS: tuple[Decision, ...] = (
             ("nudge_bp", "how far busy or quiet fleet use moves a rate", "basis points"),
             ("busy_above_bp", "the fleet use above which a GPU type is busy", "basis points"),
             ("quiet_below_bp", "the fleet use below which a GPU type is quiet", "basis points"),
-            ("ceiling_ratio_bp", "the highest a rate may go against its reference", "basis points"),
+            (
+                "ceiling_ratio_bp",
+                "the highest a rate may go against its reference",
+                "basis points (10000 is 1x)",
+            ),
             ("reference_max_age_days", "how old a market reference may be and still count", "days"),
-            ("multipliers_bp", "each tier's rate against the base tier's", "basis points per tier"),
         )
+    ),
+    Decision(
+        "multipliers_bp",
+        "each tier's rate against the base tier's",
+        "basis points (10000 is 1x) per tier",
+        "price_book.compute_book",
+        ("billing/price_book.py",),
+        migration="212",
+        keyed_by_tier=True,
     ),
     Decision(
         "stale_after_s",
@@ -206,7 +228,7 @@ DECISIONS: tuple[Decision, ...] = (
     # The take (migration 221, Prompt A).
     Decision(
         "take_rate_bp",
-        "the flat share of a rental the platform keeps",
+        "the flat share of a rental the platform keeps, while the ladder is off",
         "basis points",
         "take_rate.terms_of",
         ("billing/take_rate.py",),
@@ -216,6 +238,7 @@ DECISIONS: tuple[Decision, ...] = (
         # each deleted name, so it is not listed again here.
         retired=(Retired(r"\bHOST_KEEP_PCT\b"),),
         migration="221",
+        applies_unless="take_ladder_on",
     ),
     Decision(
         "take_ladder_on",
@@ -234,6 +257,7 @@ DECISIONS: tuple[Decision, ...] = (
         ("billing/take_rate.py",),
         named_in=None,
         migration="221",
+        applies_while="take_ladder_on",
     ),
     # Everything else with a number in it (migration 224, Prompt B).
     Decision(
