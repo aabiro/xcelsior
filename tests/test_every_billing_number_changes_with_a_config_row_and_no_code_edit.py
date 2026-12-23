@@ -195,12 +195,25 @@ def test_the_volume_rate_is_quoted_and_billed(monkeypatch):
                 )
             engine.auto_billing_cycle()
             with _get_pg_pool().connection() as conn:
-                seconds, micros = conn.execute(
-                    "SELECT duration_seconds, amount_micros FROM billing_cycles WHERE job_id=%s",
+                began, ended, seconds, micros = conn.execute(
+                    """SELECT period_start, period_end, duration_seconds, amount_micros
+                         FROM billing_cycles WHERE job_id=%s""",
                     (volume["volume_id"],),
                 ).fetchone()
+                published = conn.execute("""SELECT extract(epoch FROM b.published_at)::float8
+                         FROM live_price_book l
+                         JOIN price_books b ON b.book_version = l.book_version""").fetchone()[0]
+                # The volume is two hours older than the dearer config: the tick
+                # charges the rate in force then, and stops where it changed.
+                then, until = volumes.storage_rate_over(conn, began, ended)
+                assert ended <= published and until == ended and then != 45_000
+                # From the publish on, the dearer rate.
+                assert volumes.storage_rate_over(conn, published, published + 60) == (
+                    45_000,
+                    published + 60,
+                )
             gb_months = 100 * seconds / (730 * 3600)
-            assert micros == pytest.approx(gb_months * 45_000, abs=100)
+            assert micros == pytest.approx(gb_months * then, abs=1)
         finally:
             with _get_pg_pool().connection() as conn:
                 conn.execute("DELETE FROM billing_cycles WHERE job_id=%s", (volume["volume_id"],))

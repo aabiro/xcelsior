@@ -786,7 +786,7 @@ class TestBillingConstantDRY:
         import billing
 
         source = inspect.getsource(billing.BillingEngine.auto_billing_cycle)
-        assert "storage_rate_micros(" in source
+        assert "storage_rate_over(" in source  # the rate in force over each slice
         assert "0.07 *" not in source  # no hardcoded magic number
 
     def test_routes_read_the_volume_rate_in_force(self):

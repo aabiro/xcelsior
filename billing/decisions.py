@@ -352,9 +352,11 @@ DECISIONS: tuple[Decision, ...] = (
         "what a volume costs per GB-month",
         "micros per GB-month",
         "volumes.storage_rate_micros",
+        # The meter (billing/billing.py) reads it over each slice instead,
+        # through volumes.storage_rate_over in the same home, so a slice is
+        # never billed at a rate that went live after its time.
         (
             "workers/volumes.py",
-            "billing/billing.py",
             "api/routes/volumes.py",
             "api/serverless/cache.py",
         ),

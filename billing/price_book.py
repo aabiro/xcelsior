@@ -35,7 +35,7 @@ time zone, and :func:`slot_on_or_before` turns it into the UTC instant.
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time, timedelta, timezone
 from fractions import Fraction
@@ -498,6 +498,74 @@ def in_force(conn) -> tuple[int | None, Settings]:
 def settings_in_force(conn) -> Settings:
     """The config in force (:func:`in_force`)."""
     return in_force(conn)[1]
+
+
+@dataclass(frozen=True)
+class Stretch:
+    """A stretch of time, in unix seconds, over which one config was in force."""
+
+    start: float
+    end: float
+    book_version: int | None
+    settings: Settings
+
+
+def in_force_over(conn, start: float, end: float) -> list[Stretch]:
+    """The configs in force over ``[start, end)``, in order: :func:`in_force` over time.
+
+    A config is in force from the moment the book published with it goes live,
+    and every book goes live in the transaction that writes it (:func:`publish`,
+    :func:`copy_book`), so a book's ``published_at`` is that moment. A meter
+    billing a span that waited through a publish (its owner suspended, say)
+    prices each stretch at the config in force over it, never the newest config
+    for time before it. A span that began before the first book takes the first
+    book's config, the one that was waiting for it; with no book at all, the
+    config the first publish will use, as :func:`in_force` does.
+    """
+    if not end > start:
+        raise ValueError(f"no time between {start!r} and {end!r}")
+    columns = ", ".join("c." + c.strip() for c in _SETTINGS_COLUMNS.split(","))
+    books = f"""SELECT b.book_version, EXTRACT(EPOCH FROM b.published_at)::float8 AS at, {columns}
+                  FROM price_books b
+                  JOIN pricing_configs c ON c.config_version = b.config_version"""
+    from psycopg.rows import tuple_row
+
+    with conn.cursor(row_factory=tuple_row) as cur:  # whatever row factory conn has
+        rows = cur.execute(
+            f"""SELECT * FROM (
+                (SELECT * FROM ({books}) s WHERE s.at <= %(start)s
+                  ORDER BY s.at DESC, s.book_version DESC LIMIT 1)
+                UNION ALL
+                (SELECT * FROM ({books}) s WHERE s.at > %(start)s AND s.at < %(end)s)
+            ) found ORDER BY found.at, found.book_version""",
+            {"start": float(start), "end": float(end)},
+        ).fetchall()
+    if not rows:
+        return [Stretch(float(start), float(end), None, settings_for_next_publish(conn))]
+    stretches: list[Stretch] = []
+    for book_version, at, *values in rows:
+        begins = float(start) if not stretches else float(at)
+        if stretches:
+            stretches[-1] = replace(stretches[-1], end=begins)
+        stretches.append(Stretch(begins, float(end), int(book_version), _settings(values)))
+    return stretches
+
+
+def rate_over(
+    conn, start: float, end: float, rate: Callable[[Settings], int]
+) -> tuple[int, int | None, float]:
+    """``(rate, book version, until)``: what ``rate`` reads from the config in force
+    at ``start``, the book that config was live in, and the first moment before
+    ``end`` a publish changed that rate, else ``end``.
+
+    A meter bills ``[start, until)`` at that rate and leaves the rest to a later
+    slice, so no slice is at two rates (:func:`in_force_over`).
+    """
+    stretches = in_force_over(conn, start, end)
+    first = stretches[0]
+    value = int(rate(first.settings))
+    until = next((s.start for s in stretches[1:] if int(rate(s.settings)) != value), float(end))
+    return value, first.book_version, until
 
 
 def billing_terms_in_force(conn=None) -> BillingTerms:
