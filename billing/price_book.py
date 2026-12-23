@@ -44,9 +44,12 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from billing_terms import FIELDS as BILLING_TERMS_FIELDS
+from billing_terms import RULES as BILLING_TERMS_RULES
 from billing_terms import BillingTerms, BillingTermsError
+from config_rules import Rule, first_broken
 from money import MICROS_PER_CAD
-from take_terms import TakeTerms, TakeTermsError, load_in_force_copy
+from take_terms import RULES as TAKE_RULES
+from take_terms import LEVELS, TakeTerms, TakeTermsError, load_in_force_copy
 
 log = logging.getLogger("xcelsior.price_book")
 
@@ -1109,31 +1112,53 @@ def _coerce(name: str, value: Any) -> Any:
     return _whole(value, name)
 
 
+_QUIET_BELOW_BUSY = "quiet_below_bp is below busy_above_bp, which is at most 10000"
+
+#: The engine's guards (migrations 212, 216, 217), in the order they are
+#: checked (``core/config_rules.py``). The take's are ``take_terms.RULES`` and
+#: the other billing settings' ``billing_terms.RULES``.
+ENGINE_RULES: tuple[Rule, ...] = (
+    Rule(
+        ("publish_time_zone",),
+        "publish_time_zone names a time zone",
+        holds=lambda v: bool(v["publish_time_zone"]),
+    ),
+    Rule(("deadband_bp",), "deadband_bp is from 0 to 10000", least=0, most=BP),
+    Rule(("max_step_bp",), "max_step_bp is from 1 to 10000", least=1, most=BP),
+    Rule(("target_discount_bp",), "target_discount_bp is from 0 to 9999", least=0, most=9999),
+    Rule(("nudge_bp",), "nudge_bp is from 0 to 9999", least=0, most=9999),
+    Rule(("quiet_below_bp",), _QUIET_BELOW_BUSY, least=0),
+    Rule(("busy_above_bp",), _QUIET_BELOW_BUSY, most=BP),
+    Rule(
+        ("quiet_below_bp", "busy_above_bp"),
+        _QUIET_BELOW_BUSY,
+        holds=lambda v: v["quiet_below_bp"] < v["busy_above_bp"],
+    ),
+    Rule(("ceiling_ratio_bp",), "ceiling_ratio_bp is at least 10000", least=BP),
+    Rule(("reference_max_age_days",), "reference_max_age_days is at least 1", least=1),
+    Rule(
+        ("multipliers_bp",),
+        "the tier multipliers are above 0 and rise with the tier",
+        holds=lambda v: 0
+        < v["multipliers_bp"]["community"]
+        < v["multipliers_bp"]["standard"]
+        < v["multipliers_bp"]["pro"]
+        < v["multipliers_bp"]["secure"],
+    ),
+    Rule(("stale_after_s",), "stale_after_s is above 0", least=1),
+    Rule(("stopped_lock_s",), "stopped_lock_s is above 0", least=1),
+    Rule(("disk_storage_rate_micros",), "disk_storage_rate_micros is above 0", least=1),
+)
+
+#: Every guard on a config, by setting, as the admin page shows them.
+RULES: tuple[Rule, ...] = (*ENGINE_RULES, *TAKE_RULES, *BILLING_TERMS_RULES)
+
+
 def _check(settings: Settings) -> None:
     """The guards migrations 212, 216, 217, 221 and 224 put on a config row, in words."""
-    m = settings.multipliers_bp
-    for ok, message in (
-        (bool(settings.publish_time_zone), "publish_time_zone names a time zone"),
-        (0 <= settings.deadband_bp <= BP, "deadband_bp is from 0 to 10000"),
-        (1 <= settings.max_step_bp <= BP, "max_step_bp is from 1 to 10000"),
-        (0 <= settings.target_discount_bp <= 9999, "target_discount_bp is from 0 to 9999"),
-        (0 <= settings.nudge_bp <= 9999, "nudge_bp is from 0 to 9999"),
-        (
-            0 <= settings.quiet_below_bp < settings.busy_above_bp <= BP,
-            "quiet_below_bp is below busy_above_bp, which is at most 10000",
-        ),
-        (settings.ceiling_ratio_bp >= BP, "ceiling_ratio_bp is at least 10000"),
-        (settings.reference_max_age_days >= 1, "reference_max_age_days is at least 1"),
-        (
-            0 < m["community"] < m["standard"] < m["pro"] < m["secure"],
-            "the tier multipliers are above 0 and rise with the tier",
-        ),
-        (settings.stale_after_s > 0, "stale_after_s is above 0"),
-        (settings.stopped_lock_s > 0, "stopped_lock_s is above 0"),
-        (settings.disk_storage_rate_micros > 0, "disk_storage_rate_micros is above 0"),
-    ):
-        if not ok:
-            raise PriceBookError(message)
+    broken = first_broken(ENGINE_RULES, {name: getattr(settings, name) for name in CONFIG_FIELDS})
+    if broken is not None:
+        raise PriceBookError(broken.says)
     try:
         _terms(settings)
         _ = settings.billing_terms  # BillingTerms guards its values when it is built
@@ -1160,9 +1185,19 @@ def settings_view(settings: Settings) -> dict[str, Any]:
     view: dict[str, Any] = {name: getattr(settings, name) for name in CONFIG_FIELDS}
     at = settings.publish_local_time
     view["publish_local_time"] = at.strftime("%H:%M") if not at.second else at.isoformat()
-    view["multipliers_bp"] = dict(settings.multipliers_bp)
-    view["take_ladder_bp"] = dict(settings.take_ladder_bp)
+    # Tiers and levels lowest first. The ladder is read from a JSON column, whose
+    # keys the database stores in its own order (shortest first), not the ladder's.
+    view["multipliers_bp"] = _in_order(settings.multipliers_bp, TIERS)
+    view["take_ladder_bp"] = _in_order(settings.take_ladder_bp, LEVELS)
     return view
+
+
+def _in_order(table: Mapping[str, int], keys: Sequence[str]) -> dict[str, int]:
+    """``table`` with ``keys`` first, in their order; any other key kept, after them."""
+    return {
+        **{key: table[key] for key in keys if key in table},
+        **{key: value for key, value in table.items() if key not in keys},
+    }
 
 
 def _terms(settings: Settings) -> TakeTerms:
@@ -1451,6 +1486,140 @@ def config_view(conn) -> dict[str, Any]:
         "next_publish_at": next_slot_after(now, upcoming).isoformat(),
         "next_publish_config_version": upcoming.config_version,
     }
+
+
+#: The most configs one history read returns.
+HISTORY_MOST = 100
+
+
+def config_history(conn, *, limit: int = 20) -> list[dict[str, Any]]:
+    """The newest ``limit`` configs, newest first: who saved each, when, why, and what it changed.
+
+    ``changed`` is every setting that differs from the config before it, which
+    is the one it was saved over (``create_config`` saves only over the newest),
+    as ``settings_view`` shows them; None for the first config, which has
+    nothing before it. ``in_force`` marks the config the live book was
+    published with, ``newer_than_in_force`` one saved since, and ``published``
+    whether any book was ever published with it: a config replaced before a
+    publish never was.
+    """
+    if type(limit) is not int or not 1 <= limit <= HISTORY_MOST:
+        raise PriceBookError(f"a config history read returns 1 to {HISTORY_MOST} configs")
+    from psycopg.rows import tuple_row
+
+    width = len(_SETTINGS_COLUMNS.split(","))
+    with conn.cursor(row_factory=tuple_row) as cur:
+        rows = cur.execute(
+            f"SELECT {_SETTINGS_COLUMNS}, c.reason, c.created_by, c.created_at,"
+            " EXISTS (SELECT 1 FROM price_books b WHERE b.config_version = c.config_version)"
+            " FROM pricing_configs c ORDER BY c.config_version DESC LIMIT %s",
+            (limit + 1,),
+        ).fetchall()
+    current = in_force(conn)[1].config_version
+    views = [settings_view(_settings(row[:width])) for row in rows]
+    history = []
+    for at, row in enumerate(rows[:limit]):
+        reason, created_by, created_at, published = row[width:]
+        version, view = int(row[0]), views[at]
+        before = views[at + 1] if at + 1 < len(views) else None
+        history.append(
+            {
+                "config_version": version,
+                # UTC to the second with a Z, as the billing snapshot writes its time.
+                "created_at": created_at.astimezone(timezone.utc)
+                .isoformat(timespec="seconds")
+                .replace("+00:00", "Z"),
+                "created_by": created_by,
+                "reason": reason,
+                "in_force": version == current,
+                "newer_than_in_force": version > current,
+                "published": bool(published),
+                "changed": (
+                    None
+                    if before is None
+                    else {
+                        name: {"before": before[name], "after": view[name]}
+                        for name in CONFIG_FIELDS
+                        if before[name] != view[name]
+                    }
+                ),
+            }
+        )
+    return history
+
+
+#: How the admin page edits a setting, by its unit (``billing/decisions.py``).
+#: Money is micros, shown in dollars; basis points as a percentage, or as a
+#: multiple where the unit says 10000 is 1x; seconds in the largest whole unit
+#: (days, hours, minutes).
+EDITED_AS: dict[str, str] = {
+    "micros": "money",
+    "micros per GB-month": "money",
+    "basis points": "percent",
+    "basis points (10000 is 1x)": "multiple",
+    "basis points (10000 is 1x) per tier": "multiple_table",
+    "basis points per level": "percent_table",
+    "seconds": "duration",
+    "seconds (whole days)": "duration",
+    "days": "days",
+    "hours": "hours",
+    "time of day": "time",
+    "IANA time zone": "time_zone",
+    "on or off": "switch",
+}
+
+
+#: The units whose setting is not held as whole numbers in integer columns: a
+#: time, a zone, a switch, and the ladder (one JSON column, which its rules bound).
+_NOT_INTEGER_COLUMNS = frozenset(
+    {"time of day", "IANA time zone", "on or off", "basis points per level"}
+)
+
+
+def _column(setting: str, unit: str) -> str | None:
+    """The column type a setting's numbers are held in: ``integer``, ``bigint``, or None.
+
+    A rule bound at the column's own limit (2147483647 for an integer) is not
+    a business limit, and only the type says which bounds those are: the
+    smallest top-up's cap, the largest top-up, is above an integer's limit
+    because its column is a bigint.
+    """
+    if unit in _NOT_INTEGER_COLUMNS:
+        return None
+    return "bigint" if setting in _BIGINT_SETTINGS else "integer"
+
+
+def settings_catalog() -> list[dict[str, Any]]:
+    """Every setting as the admin page shows it, in the page's order (``decisions.SHOWN_AS``).
+
+    Its label and group, what it decides, how it is edited
+    (:data:`EDITED_AS`), the column type its numbers are held in, and every
+    rule that guards it (:data:`RULES`): the same rules that refuse a config,
+    so the page shows the limits that are enforced.
+    """
+    import decisions
+
+    rules: dict[str, list[dict[str, Any]]] = {name: [] for name in CONFIG_FIELDS}
+    for rule in RULES:
+        for name in rule.settings:
+            rules[name].append(rule.to_dict())
+    by_setting = decisions.by_setting()
+    catalog = []
+    for setting, (label, group) in decisions.SHOWN_AS.items():
+        decision = by_setting[setting]
+        catalog.append(
+            {
+                "setting": decision.setting,
+                "label": label,
+                "group": group,
+                "decides": decision.decides,
+                "unit": decision.unit,
+                "edited_as": EDITED_AS[decision.unit],
+                "column": _column(decision.setting, decision.unit),
+                "rules": rules[decision.setting],
+            }
+        )
+    return catalog
 
 
 # ── Reading the book ──────────────────────────────────────────────────

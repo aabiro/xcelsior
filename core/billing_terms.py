@@ -47,6 +47,8 @@ from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 from typing import Any
 
+from config_rules import Rule, first_broken
+
 MICROS_PER_CAD = 1_000_000
 MICROS_PER_CENT = MICROS_PER_CAD // 100
 DAY_S = 86_400
@@ -72,6 +74,61 @@ class BillingTermsError(ValueError):
     """Settings the rules refuse; the message says which guard."""
 
 
+_SECOND_EMAIL = "zero_balance_second_email_s is whole days above 0 and before the hold ends"
+
+#: The guards on these settings, in the order they are checked (``core/config_rules.py``).
+#: Migration 224's CHECKs hold the database to the same.
+RULES: tuple[Rule, ...] = (
+    Rule(
+        ("payout_minimum_micros",),
+        "payout_minimum_micros is from $12 to $20 (owner decision 6); "
+        "another value needs a new decision first",
+        least=PAYOUT_MINIMUM_FLOOR_MICROS,
+        most=PAYOUT_MINIMUM_CEILING_MICROS,
+    ),
+    Rule(("payout_minimum_micros",), "payout_minimum_micros is whole cents", step=MICROS_PER_CENT),
+    Rule(("payout_first_hold_s",), "payout_first_hold_s is 0 or more", least=0, most=_INTEGER_MAX),
+    Rule(
+        ("payout_review_floor_micros",),
+        "payout_review_floor_micros is above 0, in whole cents",
+        least=1,
+        step=MICROS_PER_CENT,
+    ),
+    Rule(
+        ("payout_review_multiple_bp",),
+        "payout_review_multiple_bp is at least 10000 (one times the largest paid)",
+        least=BP,
+        most=_INTEGER_MAX,
+    ),
+    Rule(
+        ("zero_balance_hold_s",),
+        "zero_balance_hold_s is whole days above 0",
+        least=1,
+        most=_INTEGER_MAX,
+        step=DAY_S,
+    ),
+    Rule(("zero_balance_second_email_s",), _SECOND_EMAIL, least=1, step=DAY_S),
+    Rule(
+        ("zero_balance_second_email_s", "zero_balance_hold_s"),
+        _SECOND_EMAIL,
+        holds=lambda v: v["zero_balance_second_email_s"] < v["zero_balance_hold_s"],
+    ),
+    Rule(("volume_storage_rate_micros",), "volume_storage_rate_micros is above 0", least=1),
+    Rule(
+        ("min_credit_purchase_micros",),
+        "min_credit_purchase_micros is above 0 and at most the largest top-up "
+        f"(${MAX_TOPUP_MICROS // MICROS_PER_CAD}), in whole cents; above it every "
+        "payment would be refused",
+        least=1,
+        most=MAX_TOPUP_MICROS,
+        step=MICROS_PER_CENT,
+    ),
+    Rule(
+        ("failure_credit_hours",), "failure_credit_hours is 0 or more", least=0, most=_INTEGER_MAX
+    ),
+)
+
+
 def _whole(value: Any, what: str) -> int:
     if type(value) is not int:
         raise BillingTermsError(f"{what} is a whole number")
@@ -95,52 +152,9 @@ class BillingTerms:
     def __post_init__(self) -> None:
         for spec in fields(self):
             _whole(getattr(self, spec.name), spec.name)
-        minimum = self.payout_minimum_micros
-        for ok, message in (
-            (
-                PAYOUT_MINIMUM_FLOOR_MICROS <= minimum <= PAYOUT_MINIMUM_CEILING_MICROS,
-                "payout_minimum_micros is from $12 to $20 (owner decision 6); "
-                "another value needs a new decision first",
-            ),
-            (minimum % MICROS_PER_CENT == 0, "payout_minimum_micros is whole cents"),
-            (
-                0 <= self.payout_first_hold_s <= _INTEGER_MAX,
-                "payout_first_hold_s is 0 or more",
-            ),
-            (
-                self.payout_review_floor_micros > 0
-                and self.payout_review_floor_micros % MICROS_PER_CENT == 0,
-                "payout_review_floor_micros is above 0, in whole cents",
-            ),
-            (
-                BP <= self.payout_review_multiple_bp <= _INTEGER_MAX,
-                "payout_review_multiple_bp is at least 10000 (one times the largest paid)",
-            ),
-            (
-                0 < self.zero_balance_hold_s <= _INTEGER_MAX
-                and self.zero_balance_hold_s % DAY_S == 0,
-                "zero_balance_hold_s is whole days above 0",
-            ),
-            (
-                0 < self.zero_balance_second_email_s < self.zero_balance_hold_s
-                and self.zero_balance_second_email_s % DAY_S == 0,
-                "zero_balance_second_email_s is whole days above 0 and before the hold ends",
-            ),
-            (self.volume_storage_rate_micros > 0, "volume_storage_rate_micros is above 0"),
-            (
-                0 < self.min_credit_purchase_micros <= MAX_TOPUP_MICROS
-                and self.min_credit_purchase_micros % MICROS_PER_CENT == 0,
-                "min_credit_purchase_micros is above 0 and at most the largest top-up "
-                f"(${MAX_TOPUP_MICROS // MICROS_PER_CAD}), in whole cents; above it every "
-                "payment would be refused",
-            ),
-            (
-                0 <= self.failure_credit_hours <= _INTEGER_MAX,
-                "failure_credit_hours is 0 or more",
-            ),
-        ):
-            if not ok:
-                raise BillingTermsError(message)
+        broken = first_broken(RULES, asdict(self))
+        if broken is not None:
+            raise BillingTermsError(broken.says)
 
     def review_ceiling_micros(self, largest_paid_micros: int) -> int:
         """The most a provider withdraws without a review: the floor, or the multiple of their largest paid."""

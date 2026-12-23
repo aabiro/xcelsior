@@ -467,3 +467,50 @@ NOT_YET_IN_THE_CONFIG: tuple[NotYetInTheConfig, ...] = (
 def by_setting() -> dict[str, Decision]:
     """Each decision by its setting."""
     return {decision.setting: decision for decision in DECISIONS}
+
+
+#: The groups the admin page shows the settings in, in order
+#: (``api/frontend/src/app/(dashboard)/dashboard/admin/billing-settings``).
+GROUPS: tuple[str, ...] = (
+    "Platform take",
+    "Host payouts",
+    "Customer top-ups",
+    "Customer credits",
+    "Zero balance",
+    "Storage",
+    "Stopped instances",
+    "Daily prices",
+    "Publishing",
+)
+
+#: How the admin page names each setting: a short label and its group, in the
+#: order the page shows them, each group together and the groups in
+#: :data:`GROUPS` order. ``decides`` (above) is the sentence shown under the label.
+SHOWN_AS: dict[str, tuple[str, str]] = {
+    "take_rate_bp": ("Platform take", "Platform take"),
+    "take_ladder_on": ("Take by ladder level", "Platform take"),
+    "take_ladder_bp": ("Take at each level", "Platform take"),
+    "payout_minimum_micros": ("Smallest withdrawal", "Host payouts"),
+    "payout_first_hold_s": ("First withdrawal wait", "Host payouts"),
+    "payout_review_floor_micros": ("Review above this amount", "Host payouts"),
+    "payout_review_multiple_bp": ("Review above this multiple", "Host payouts"),
+    "min_credit_purchase_micros": ("Smallest top-up", "Customer top-ups"),
+    "failure_credit_hours": ("Credit when a host fails", "Customer credits"),
+    "zero_balance_hold_s": ("Disks kept at zero balance", "Zero balance"),
+    "zero_balance_second_email_s": ("Second email after", "Zero balance"),
+    "volume_storage_rate_micros": ("Volume rate", "Storage"),
+    "disk_storage_rate_micros": ("Stored disk rate", "Storage"),
+    "stopped_lock_s": ("Stopped instance keeps its rate", "Stopped instances"),
+    "target_discount_bp": ("Under the market by", "Daily prices"),
+    "ceiling_ratio_bp": ("Highest against the market", "Daily prices"),
+    "max_step_bp": ("Largest daily move", "Daily prices"),
+    "deadband_bp": ("Smallest daily move", "Daily prices"),
+    "nudge_bp": ("Busy or quiet nudge", "Daily prices"),
+    "busy_above_bp": ("Busy above", "Daily prices"),
+    "quiet_below_bp": ("Quiet below", "Daily prices"),
+    "reference_max_age_days": ("Oldest market reference", "Daily prices"),
+    "multipliers_bp": ("Tier multipliers", "Daily prices"),
+    "publish_local_time": ("Publish time", "Publishing"),
+    "publish_time_zone": ("Publish time zone", "Publishing"),
+    "stale_after_s": ("Stale price book alert", "Publishing"),
+}
