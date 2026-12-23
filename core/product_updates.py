@@ -43,13 +43,13 @@ from typing import Callable, Iterable
 from urllib.parse import quote
 
 from email_brand import (
+    ACCENT,
     BODY,
     FONT,
     HAIRLINE,
     INK,
     LEGAL_NAME,
     MUTED,
-    accent_of,
     button,
     first_name,
     footer_html,
@@ -262,9 +262,6 @@ def _esc(text: str) -> str:
     return html.escape(text, quote=True)
 
 
-ACCENT = accent_of("update")
-
-
 def _p(size: int, line: str, color: str, weight: int = 400, extra: str = "") -> str:
     return (
         f"margin:0;font-family:{FONT};font-size:{size}px;line-height:{line};"
@@ -344,7 +341,7 @@ def render(issue: Issue, name: str | None, unsubscribe_link: str, mailing_addres
 <p style="{_p(16, "26px", BODY)}">Thanks for building on Xcelsior. We'll be back next month with more.</p>
 <p style="{_p(16, "26px", INK, extra="margin-top:16px")}">The Xcelsior team</p>
 </td></tr>
-<tr><td style="padding:32px 40px 0">{button("Open your dashboard", dashboard, "update")}</td></tr>
+<tr><td style="padding:32px 40px 0">{button("Open your dashboard", dashboard)}</td></tr>
 """
     small = _p(12, "18px", MUTED, extra="margin-top:8px")
     footer = footer_html(

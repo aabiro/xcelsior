@@ -151,3 +151,20 @@ def every_email() -> dict:
             name=NAME,
         ),
     }
+
+
+def zero_balance_emails():
+    """The two emails of a zero-balance hold.
+
+    Kept beside :func:`every_email`: they repeat the day the data is deleted on
+    purpose, which the rule that a date appears once does not allow.
+    """
+    import zero_balance_hold as hold
+    from billing_terms import load_in_force_copy
+
+    stored = hold.Held(disks=2, disk_bytes=48_000_000_000, volumes=1, volume_gb=100)
+    terms = load_in_force_copy().terms
+    return {
+        "zero-balance": hold.zero_email(NAME, stored, MOMENT, ROOT, terms),
+        "zero-balance-day-5": hold.day5_email(NAME, stored, MOMENT, ROOT, terms),
+    }

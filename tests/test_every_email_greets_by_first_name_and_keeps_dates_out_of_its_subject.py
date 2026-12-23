@@ -13,6 +13,7 @@ follow these rules instead, for every email in ``tests/_email_samples.py``:
 * A date appears once, in the details, written for people.
 * A money email names its currency once.
 * No glyph stands in for an icon, and white text sits only on a solid colour.
+* The one accent is the brand's blue, on every email.
 """
 
 from __future__ import annotations
@@ -24,8 +25,19 @@ import re
 
 import pytest
 
-from email_brand import ICON_PNG, greeting, human_date
-from tests._email_samples import MOMENT, every_email
+from email_brand import (
+    ACCENT,
+    BODY,
+    CARD,
+    HAIRLINE,
+    ICON_PNG,
+    INK,
+    MUTED,
+    PAGE,
+    greeting,
+    human_date,
+)
+from tests._email_samples import MOMENT, every_email, zero_balance_emails
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 EMAILS = every_email()
@@ -166,6 +178,15 @@ def test_white_text_sits_only_on_a_solid_colour(name):
             name,
             markup[cell : found.end()],
         )
+
+
+@pytest.mark.parametrize("name", sorted({**EMAILS, **zero_balance_emails()}))
+def test_every_email_uses_the_one_blue_accent(name):
+    """The run receipt is the model: no email brings a colour of its own."""
+    markup = {**EMAILS, **zero_balance_emails()}[name].html
+    colours = {c.lower() for c in re.findall(r"#[0-9a-fA-F]{6}\b", markup)}
+    assert ACCENT in colours, f"{name} shows no accent"
+    assert colours <= {ACCENT, PAGE, CARD, INK, BODY, MUTED, HAIRLINE}, (name, colours)
 
 
 def test_the_mark_every_email_shows_is_a_file_we_serve():

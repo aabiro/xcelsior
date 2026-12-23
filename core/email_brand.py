@@ -6,14 +6,15 @@ and the one thing that happened in plain words, a two-column table of details
 with hairline rules, one button, a few quiet notes, and the footer under the
 card.
 
-Each kind of email gets its own accent and headline shape so the family has
-variety without losing its bones:
+The run receipt is the model the others follow (the owner's decision,
+December 23): one accent, the brand's blue (:data:`ACCENT`), on every email. The
+kind of an email decides only the small label over its headline:
 
-* ``account`` (verify, reset, email change, team): a violet statement.
-* ``money`` (money in or out): an emerald figure.
-* ``activity`` (a GPU run and its receipt): a blue figure.
-* ``host`` (hosting, payouts, a GPU that came free): an amber statement or figure.
-* ``update`` (product news): an indigo statement under a hero image.
+* ``account`` (verify, reset, email change, team): a statement.
+* ``money`` (money in or out): a figure.
+* ``activity`` (a GPU run and its receipt): a figure.
+* ``host`` (hosting, payouts, a GPU that came free): a statement or a figure.
+* ``update`` (product news): a statement under a hero image.
 
 Every message has a plain-text part with the same order and wording
 (:func:`compose`). Subjects carry no dates or times; a date appears once, in
@@ -44,13 +45,16 @@ FONT = (
     "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Helvetica,Arial,sans-serif"
 )
 
-#: Kind -> (accent, kicker). Each accent carries white button text at 4.5:1 or better.
-KINDS: dict[str, tuple[str, str]] = {
-    "account": ("#6d28d9", "Your account"),
-    "money": ("#047857", "Wallet"),
-    "activity": ("#0369a1", "Run receipt"),
-    "host": ("#b45309", "Hosting"),
-    "update": ("#4f46e5", "Product update"),
+#: The one accent, for the label, the button and links: white text on it is 5.9:1.
+ACCENT = "#0369a1"
+
+#: Kind -> the label over the headline.
+KINDS: dict[str, str] = {
+    "account": "Your account",
+    "money": "Wallet",
+    "activity": "Run receipt",
+    "host": "Hosting",
+    "update": "Product update",
 }
 
 #: Gmail shows the preview, then whatever text follows it. These invisible
@@ -140,10 +144,6 @@ def _style(size: int, line: str, color: str, weight: int = 400, extra: str = "")
     )
 
 
-def accent_of(kind: str) -> str:
-    return KINDS.get(kind, KINDS["account"])[0]
-
-
 def logo_row(root: str) -> str:
     """The mark and the word, small, at the top left of the card."""
     root = escape(root.rstrip("/"))
@@ -156,11 +156,10 @@ def logo_row(root: str) -> str:
 </td></tr>"""
 
 
-def button(label: str, url: str, kind: str) -> str:
-    accent = accent_of(kind)
+def button(label: str, url: str) -> str:
     return (
         '<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>'
-        f'<td bgcolor="{accent}" style="border-radius:8px;background-color:{accent}">'
+        f'<td bgcolor="{ACCENT}" style="border-radius:8px;background-color:{ACCENT}">'
         f'<a href="{escape(url)}" style="display:inline-block;padding:13px 24px;font-family:{FONT};'
         f"font-size:15px;line-height:20px;font-weight:600;color:#ffffff;text-decoration:none;"
         f'border-radius:8px">{escape(label)}</a></td></tr></table>'
@@ -261,8 +260,7 @@ def footer_html(
 def compose(email: Email, root: str) -> RenderedEmail:
     """Draw ``email`` as HTML and as plain text, in the same order and words."""
     copy = _COPY.get(email.lang, _COPY["en"])
-    accent = accent_of(email.kind)
-    kicker = email.kicker or KINDS.get(email.kind, KINDS["account"])[1]
+    kicker = email.kicker or KINDS.get(email.kind, KINDS["account"])
 
     if email.caption:
         headline_html = (
@@ -287,7 +285,7 @@ def compose(email: Email, root: str) -> RenderedEmail:
         logo_row(root),
         f"""
 <tr><td style="padding:36px 40px 0">
-  <p style="{_style(12, '16px', accent, 600, 'letter-spacing:0.08em;text-transform:uppercase;margin-bottom:10px')}">{escape(kicker)}</p>
+  <p style="{_style(12, '16px', ACCENT, 600, 'letter-spacing:0.08em;text-transform:uppercase;margin-bottom:10px')}">{escape(kicker)}</p>
   {headline_html}
 </td></tr>
 <tr><td style="padding:28px 40px 0">
@@ -304,14 +302,12 @@ def compose(email: Email, root: str) -> RenderedEmail:
         label, url = email.action
         link = (
             f'<p style="{_style(13, "20px", MUTED, extra="margin-top:16px")}">{escape(copy["link_help"])}<br>'
-            f'<a href="{escape(url)}" style="color:{accent};text-decoration:underline;word-break:break-all">'
+            f'<a href="{escape(url)}" style="color:{ACCENT};text-decoration:underline;word-break:break-all">'
             f"{escape(url)}</a></p>"
             if email.show_link
             else ""
         )
-        rows.append(
-            f'<tr><td style="padding:32px 40px 0">{button(label, url, email.kind)}{link}</td></tr>'
-        )
+        rows.append(f'<tr><td style="padding:32px 40px 0">{button(label, url)}{link}</td></tr>')
     if email.notes:
         notes = "".join(
             f'<p dir="auto" style="{_style(14, "22px", MUTED, extra="margin-top:12px")}">{escape(n)}</p>'
