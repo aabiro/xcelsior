@@ -64,7 +64,7 @@ graph TB
 | **Layered Security** | Version gating → least-privilege Docker → egress rules and mining detection → gVisor / Kata sandbox where the host supports it. |
 | **Agent-Native Surface** | MCP tools with per-tool scopes — launch, connect, spend, snapshot, terminate. Every action previews first, and every launch carries a spending limit. |
 | **Serverless Inference** | vLLM presets or custom Docker handlers behind autoscaling workers, with OpenAI-compatible routes; running workers bill GPU time by the second. |
-| **Metered Billing** | Per-second metering against wallet holds that expire; Stripe, PayPal, and Wise payout rails; spending widened only through an approvable plan. |
+| **Metered Billing** | Per-second metering against wallet holds that expire; payouts by Stripe or Wise; spending widened only through an approvable plan. |
 | **Reputation Engine** | Multi-factor scoring with 7-day grace decay. New user → Bronze → Silver → Gold → Platinum → Diamond tiers, which weight placement. |
 | **Private Mesh** | Headscale overlay network — GPU workers never exposed to the public internet. |
 | **Admission Gating** | Hosts must pass version checks + GPU fingerprinting before receiving any work. |

@@ -9,17 +9,17 @@ const PricingContent = dynamic(
 );
 
 export const metadata: Metadata = {
-  title: "Pricing",
-  description: "GPU compute pricing. One published rate per GPU, locked for the run.",
+  title: "GPU Rental Pricing",
+  description: "GPU rental prices per hour. One published rate per GPU model, the same on every host, billed by the second and locked for the run.",
   alternates: { canonical: "https://xcelsior.ca/pricing" },
   openGraph: {
     title: "Pricing | Xcelsior",
-    description: "GPU compute at one published rate per GPU, locked for the run.",
+    description: "GPU rental at one published rate per GPU model, billed by the second and locked for the run.",
     url: "https://xcelsior.ca/pricing",
   },
   twitter: {
     title: "Pricing | Xcelsior",
-    description: "GPU compute at one published rate per GPU, locked for the run.",
+    description: "GPU rental at one published rate per GPU model, billed by the second and locked for the run.",
   },
 };
 

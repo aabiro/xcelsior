@@ -10,6 +10,7 @@ import { ClientToaster } from "@/components/ClientToaster";
 import { BRAND_ASSET_ORIGIN, SITE_ASSETS } from "@/lib/brand-assets";
 import "./globals.css";
 import "@/components/marketing/marketing-theme.css";
+import { SITE_DESCRIPTION, SITE_PROFILES, SITE_TITLE } from "@/lib/site-copy";
 
 const GA_ID = /^G-[A-Z0-9]+$/.test(process.env.NEXT_PUBLIC_GA_MEASUREMENT_ID ?? "")
   ? process.env.NEXT_PUBLIC_GA_MEASUREMENT_ID!
@@ -36,12 +37,13 @@ export const viewport: Viewport = {
 export const metadata: Metadata = {
   applicationName: "Xcelsior",
   title: {
-    default: "Xcelsior — The Agent-Native GPU Cloud",
+    default: SITE_TITLE,
     template: "%s | Xcelsior",
   },
-  description:
-    "Rent GPUs from independent hosts, billed by the second at one published rate per GPU, locked for the run. Drive it from any MCP agent or from Xcel AI in the dashboard.",
+  description: SITE_DESCRIPTION,
   keywords: [
+    "GPU rental",
+    "GPU marketplace",
     "GPU compute",
     "MCP",
     "AI agents",
@@ -53,11 +55,6 @@ export const metadata: Metadata = {
   metadataBase: new URL("https://xcelsior.ca"),
   alternates: {
     canonical: "https://xcelsior.ca",
-    languages: {
-      "en-CA": "https://xcelsior.ca",
-      "fr-CA": "https://xcelsior.ca",
-      "x-default": "https://xcelsior.ca",
-    },
     types: { "application/rss+xml": "https://xcelsior.ca/feed.xml" },
   },
   openGraph: {
@@ -70,8 +67,7 @@ export const metadata: Metadata = {
       },
     ],
     title: "Xcelsior — The Agent-Native GPU Cloud",
-    description:
-      "Rent GPUs from independent hosts, billed by the second at one published rate per GPU, locked for the run. Drive it from any MCP agent or from Xcel AI in the dashboard.",
+    description: SITE_DESCRIPTION,
     url: "https://xcelsior.ca",
     siteName: "Xcelsior",
     locale: "en_CA",
@@ -82,7 +78,7 @@ export const metadata: Metadata = {
     card: "summary_large_image",
     images: [SITE_ASSETS.ogImage1200x630],
     title: "Xcelsior — The Agent-Native GPU Cloud",
-    description: "Fast GPUs for your AI agents. Native MCP, real telemetry, one published rate per GPU. Ever upward.",
+    description: SITE_DESCRIPTION,
   },
   appleWebApp: {
     capable: true,
@@ -150,14 +146,13 @@ export default function RootLayout({
               name: "Xcelsior Compute Inc.",
               url: "https://xcelsior.ca",
               logo: `${BRAND_ASSET_ORIGIN}${SITE_ASSETS.appGradientRounded512}`,
-              description:
-                "Rent GPUs from independent hosts, billed by the second at one published rate per GPU, locked for the run. Drive it from any MCP agent or from Xcel AI in the dashboard.",
+              description: SITE_DESCRIPTION,
               foundingDate: "2026-02-08",
               address: {
                 "@type": "PostalAddress",
                 addressCountry: "CA",
               },
-              sameAs: [],
+              sameAs: SITE_PROFILES,
               contactPoint: {
                 "@type": "ContactPoint",
                 email: "hello@xcelsior.ca",

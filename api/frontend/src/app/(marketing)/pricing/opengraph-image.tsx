@@ -95,7 +95,7 @@ export default async function PricingOG() {
             marginBottom: 40,
           }}
         >
-          One published rate per GPU · locked for the run
+          One published rate per GPU model · locked for the run
         </p>
 
         {/* GPU price cards */}
