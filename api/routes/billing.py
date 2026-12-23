@@ -58,11 +58,17 @@ _MAX_TOPUP_CAD = micros_to_cad(MAX_TOPUP_MICROS)
 def min_topup_micros() -> int:
     """The smallest top-up Xcelsior takes, on every payment route.
 
-    Card, PayPal, Bitcoin, Lightning, a saved card charged now and automatic
-    top-up all check this one value: ``min_credit_purchase_micros`` in the
+    Card, PayPal, Bitcoin, Lightning and a saved card charged now check this
+    one value as the payment is made: ``min_credit_purchase_micros`` in the
     pricing config in force (migration 224; $5.00 from 2026-12-15, replacing
     the card processor's $0.50 floor). At $5 the card fee is about 9% of the
     payment; below it the fixed part of the fee dominates.
+
+    An automatic top-up plan checks it when the plan is saved
+    (``AutoTopupConfig``). A plan saved before the minimum was raised keeps
+    being charged its saved amount until its owner changes it: the sweep
+    never charges more than the customer set, and their wallet does not run
+    dry because the minimum moved (the owner's decision, 23 Dec 2026).
     """
     from price_book import billing_terms_in_force
 

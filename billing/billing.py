@@ -4498,6 +4498,8 @@ class BillingEngine:
                 if not STRIPE_ENABLED:
                     continue
 
+                # The amount the customer saved, even below a minimum raised
+                # since: never more than they set (``routes.billing.min_topup_micros``).
                 amount_cents = int(w["auto_topup_amount_micros"]) // 10_000
                 # Off-session saved PM: do not hardcode payment_method_types.
                 #
