@@ -90,12 +90,17 @@ export default function AdminBillingSettingsPage() {
   const labels = useMemo(() => Object.fromEntries(catalog.map((item) => [item.setting, item.label])), [catalog]);
   // A change is saved over the newest config: the one waiting for the publish, else the one in force.
   const base = useMemo(() => (config ? settingValues(catalog, config.waiting ?? config.in_force) : {}), [catalog, config]);
+  // The config the fields are compared with, and so the one a save names as its base: a config
+  // saved by someone else since the page read it is a conflict, never silently built on.
+  const baseVersion = config ? (config.waiting ?? config.in_force).config_version : null;
   const inForce = useMemo(() => (config ? settingValues(catalog, config.in_force) : {}), [catalog, config]);
   const { changes, errors } = useMemo(() => changesOf(catalog, drafts, base), [catalog, drafts, base]);
   const changed = Object.keys(changes);
   const refused = Object.keys(errors).length > 0;
   const key = changeKey(changes);
-  const current = preview && preview.key === key ? preview : null;
+  // A preview holds while the changes and the config they are made on are the ones it was made of:
+  // a Refresh that reads a newer config asks for a new preview before anything is saved over it.
+  const current = preview && preview.key === key && preview.result.based_on === baseVersion ? preview : null;
 
   // Unsaved edits are not lost to a closed tab without a warning.
   useEffect(() => {
@@ -134,6 +139,16 @@ export default function AdminBillingSettingsPage() {
     setRefusal(null);
     try {
       const response = await api.previewPricingConfig(changes);
+      if (response.preview.based_on !== baseVersion) {
+        // Someone saved a config after this page read the settings: the fields were compared
+        // with an older one, so read the settings again before anything is previewed over it.
+        setPreview(null);
+        toast.error(
+          `Config ${response.preview.based_on} was saved after this page read the settings. They are read again: check your changes and preview again.`,
+        );
+        await load();
+        return;
+      }
       setPreview({ key, changes, result: response.preview });
       if (response.preview.price_rows.length && !gpuTypes) {
         api
@@ -151,10 +166,11 @@ export default function AdminBillingSettingsPage() {
   };
 
   const save = async () => {
-    if (!current || !reason.trim() || current.result.changes_nothing) return;
+    if (!current || !reason.trim() || current.result.changes_nothing || baseVersion === null) return;
     setBusy("save");
     try {
-      const saved = await api.savePricingConfig(current.changes, current.result.based_on, reason.trim());
+      // The config the fields were compared with: the server refuses it (409) if another was saved since.
+      const saved = await api.savePricingConfig(current.changes, baseVersion, reason.trim());
       toast.success(`Saved as config ${saved.config_version}. It takes effect ${when(saved.preview.takes_effect_at)}.`);
       setDrafts({});
       setPreview(null);
