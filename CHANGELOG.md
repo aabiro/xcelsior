@@ -34,7 +34,11 @@ First stable production release for [xcelsior.ca](https://xcelsior.ca).
 
 [Release commit](https://github.com/aabiro/xcelsior/commit/2e9ba59)
 
-## [Unreleased]
+## Between 1.0.0 and 3.0.0 (untagged)
+
+> **Superseded.** Platform 3.0.0 removed spot pricing, preemption, and Reserved.
+> Every rental is now on demand at one published rate per GPU model. The entries
+> below record what shipped at the time.
 
 ### Breaking changes
 

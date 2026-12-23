@@ -64,7 +64,7 @@ graph TB
 | **Layered Security** | Version gating → least-privilege Docker → egress rules and mining detection → gVisor / Kata sandbox where the host supports it. |
 | **Agent-Native Surface** | MCP tools with per-tool scopes — launch, connect, spend, snapshot, terminate. Every action previews first, and every launch carries a spending limit. |
 | **Serverless Inference** | vLLM presets or custom Docker handlers behind autoscaling workers, with OpenAI-compatible routes; running workers bill GPU time by the second. |
-| **Metered Billing** | Per-second metering against wallet holds that expire; Stripe, PayPal, and Wise payout rails; spending widened only through an approvable plan. |
+| **Metered Billing** | Per-second metering against wallet holds that expire; payouts by Stripe or Wise; spending widened only through an approvable plan. |
 | **Reputation Engine** | Multi-factor scoring with 7-day grace decay. New user → Bronze → Silver → Gold → Platinum → Diamond tiers, which weight placement. |
 | **Private Mesh** | Headscale overlay network — GPU workers never exposed to the public internet. |
 | **Admission Gating** | Hosts must pass version checks + GPU fingerprinting before receiving any work. |
@@ -234,6 +234,8 @@ Xcelsior is licensed under the **Business Source License 1.1 (BSL 1.1)** by **Xc
 [![mcptry](https://mcptry.com/badge/io.github.aabiro/xcelsior)](https://mcptry.com/servers/io.github.aabiro/xcelsior)
 [![Xcelsior Compute MCP on mcprush](https://mcprush.com/badge/xcelsior-compute-mcp/score.svg)](https://mcprush.com/to/xcelsior-compute-mcp?ref=badge)
 [![M8ven Verified](https://m8ven.ai/badge/mcp/aabiro-xcelsior-012k18?variant=verified)](https://m8ven.ai/mcp/aabiro-xcelsior-012k18?s=readme)
+
+[![Add to Cursor](https://serverdex.io/brand/install-cursor.svg)](https://serverdex.io/install/cursor/ca-xcelsior-gpu-cloud) [![Add to VS Code](https://serverdex.io/brand/install-vscode.svg)](https://serverdex.io/install/vscode/ca-xcelsior-gpu-cloud) [![Open in Claude Code](https://serverdex.io/brand/install-claude-code.svg)](https://serverdex.io/install/claude-code/ca-xcelsior-gpu-cloud)
 
 **BSL 1.1 License** · [LICENSE](LICENSE)
 

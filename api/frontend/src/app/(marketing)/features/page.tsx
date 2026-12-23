@@ -9,7 +9,7 @@ const FeaturesContent = dynamic(
 export const metadata: Metadata = {
   title: "Features",
   description:
-    "Explore Xcelsior's agent-native GPU compute platform: transparent pricing, host health monitoring, scoped access controls, and provider tooling for teams worldwide.",
+    "GPU instances, serverless inference, an MCP server for AI agents, persistent volumes and provider hosting, at one published rate per GPU model.",
   alternates: { canonical: "https://xcelsior.ca/features" },
   openGraph: {
     title: "Features | Xcelsior",

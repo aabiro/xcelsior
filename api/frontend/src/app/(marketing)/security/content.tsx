@@ -22,6 +22,13 @@ export function SecurityContent() {
         <h1 className="site-section-heading site-legal-heading">{t("security.title")}</h1>
         <p className="site-legal-effective">{t("security.effective")}</p>
 
+        <figure className="site-legal-art" aria-hidden>
+          {/* eslint-disable-next-line @next/next/no-img-element -- static decorative SVG, one per theme */}
+          <img src="/security/layers.dark.svg" alt="" width={1600} height={560} className="site-theme-dark" />
+          {/* eslint-disable-next-line @next/next/no-img-element -- static decorative SVG, one per theme */}
+          <img src="/security/layers.light.svg" alt="" width={1600} height={560} className="site-theme-light" />
+        </figure>
+
         <div className="site-legal-body">
           <Section title={t("security.headline_title")}>
             <p>{t("security.headline_p1")}</p>

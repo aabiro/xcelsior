@@ -48,7 +48,7 @@ function SectionMarker({ code, label }: { code: string; label: string }) {
     <div className="site-marker">
       <span className="site-marker-code">[ {code} ]</span>
       <span className="site-marker-line" />
-      <span>{label}</span>
+      <h2 className="site-marker-label">{label}</h2>
     </div>
   );
 }

@@ -762,6 +762,14 @@ html:has(.site-nav) {
   font-weight: 600;
 }
 
+/* A section's title is a heading for readers and search, in the marker's own type. */
+.site-marker-label {
+  margin: 0;
+  font: inherit;
+  letter-spacing: inherit;
+  color: inherit;
+}
+
 .site-marker-line {
   width: 44px;
   height: 1px;
@@ -3360,6 +3368,18 @@ html:has(.site-nav) {
 .site-legal-heading {
   margin-bottom: 10px;
   font-size: clamp(38px, 4.4vw, 54px);
+}
+
+.site-legal-art {
+  margin: -16px 0 44px;
+}
+
+.site-legal-art img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 16px;
+  border: 1px solid var(--edge);
 }
 
 .site-legal-effective {
