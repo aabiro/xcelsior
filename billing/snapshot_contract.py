@@ -108,6 +108,8 @@ class Knob(_Strict):
     decides: Annotated[StrictStr, Field(min_length=1)]
     #: The on-or-off setting this one applies only while on, or null.
     applies_while: Identifier | None
+    #: The on-or-off setting this one applies only while off, or null.
+    applies_unless: Identifier | None
     #: True for a table whose keys are tiers, each entry live only with its tier.
     keyed_by_tier: StrictBool
 
@@ -242,8 +244,14 @@ class BillingSnapshot(_Strict):
         for knob in self.knobs:
             if knob.applies_while == knob.setting:
                 raise ValueError(f"{knob.setting} applies only while itself is on")
+            if knob.applies_unless == knob.setting:
+                raise ValueError(f"{knob.setting} applies only while itself is off")
+            if knob.applies_while and knob.applies_while == knob.applies_unless:
+                raise ValueError(
+                    f"{knob.setting} applies only while {knob.applies_while} is on and off"
+                )
         switches = {f.name: f for f in self.sellable.features if f.kind == "switch"}
-        named = {knob.applies_while for knob in self.knobs if knob.applies_while}
+        named = {s for knob in self.knobs for s in (knob.applies_while, knob.applies_unless) if s}
         if set(switches) != named:
             raise ValueError("the switch features are not the settings knobs apply while")
         for name, feature in switches.items():
@@ -357,7 +365,8 @@ def sellable(view: dict) -> dict:
         }
         for tier in TIERS
     ]
-    for switch in dict.fromkeys(d.applies_while for d in decisions.DECISIONS if d.applies_while):
+    named = (s for d in decisions.DECISIONS for s in (d.applies_while, d.applies_unless) if s)
+    for switch in dict.fromkeys(named):
         on = view[switch]
         if type(on) is not bool:
             raise BillingSnapshotError(f"{switch} is {on!r}, not on or off")
@@ -414,6 +423,7 @@ def build_billing_snapshot(conn) -> dict:
                 "unit": decision.unit,
                 "decides": decision.decides,
                 "applies_while": decision.applies_while,
+                "applies_unless": decision.applies_unless,
                 "keyed_by_tier": decision.keyed_by_tier,
             }
             for decision in decisions.DECISIONS

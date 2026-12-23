@@ -46,6 +46,18 @@
       "additionalProperties": false,
       "description": "One billing setting in force (``billing/decisions.py``).",
       "properties": {
+        "applies_unless": {
+          "anyOf": [
+            {
+              "pattern": "^[a-z][a-z0-9_]{0,99}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Applies Unless"
+        },
         "applies_while": {
           "anyOf": [
             {
@@ -114,6 +126,7 @@
         "unit",
         "decides",
         "applies_while",
+        "applies_unless",
         "keyed_by_tier"
       ],
       "title": "Knob",
