@@ -74,6 +74,18 @@ describe("pricing rates", () => {
     backend({ cardOk: false });
     const result = await loadPricing();
     expect(result.rows).toEqual([]);
+    // No rates were read, so the page claims no date for them.
+    expect(result.readAt).toBeNull();
+  });
+
+  it("says when the rates were read, so answer engines can tell a current price from a stale one", async () => {
+    vi.useFakeTimers({ now: new Date("2026-12-24T17:00:00Z"), toFake: ["Date"] });
+    try {
+      backend();
+      expect((await loadPricing()).readAt).toBe("2026-12-24T17:00:00.000Z");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

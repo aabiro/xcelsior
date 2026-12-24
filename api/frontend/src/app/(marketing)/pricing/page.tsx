@@ -24,7 +24,7 @@ export const metadata: Metadata = {
 };
 
 export default async function PricingPage() {
-  const { rows: gpus, fleet } = await loadPricing();
+  const { rows: gpus, fleet, readAt } = await loadPricing();
 
   const productJsonLd = {
     "@context": "https://schema.org",
@@ -41,6 +41,18 @@ export default async function PricingPage() {
       // In stock only when the live fleet has one free right now.
       availability: fleet[g.model] ? "https://schema.org/InStock" : "https://schema.org/OutOfStock",
     })),
+  };
+
+  // The page itself, with when its rates were read, so an answer engine can
+  // tell today's price from a copy it cached last month.
+  const pageJsonLd = {
+    "@context": "https://schema.org",
+    "@type": "WebPage",
+    "@id": "https://xcelsior.ca/pricing#webpage",
+    url: "https://xcelsior.ca/pricing",
+    name: "GPU Rental Pricing | Xcelsior",
+    publisher: { "@id": "https://xcelsior.ca/#organization" },
+    ...(readAt ? { dateModified: readAt } : {}),
   };
 
   const faqJsonLd = {
@@ -73,7 +85,11 @@ export default async function PricingPage() {
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(faqJsonLd) }}
       />
-      <PricingContent gpus={gpus} />
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(pageJsonLd) }}
+      />
+      <PricingContent gpus={gpus} readAt={readAt} />
     </>
   );
 }

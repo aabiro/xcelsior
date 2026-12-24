@@ -53,22 +53,30 @@ function SectionMarker({ code, label }: { code: string; label: string }) {
   );
 }
 
-export function PricingContent({ gpus }: { gpus: GpuRow[] }) {
+export function PricingContent({ gpus, readAt = null }: { gpus: GpuRow[]; readAt?: string | null }) {
   useEffect(() => {
     phCapture("pricing_page_viewed", { gpu_count: gpus.length });
   }, [gpus.length]);
 
-  return posthogEnabled ? <PricingExperiment gpus={gpus} /> : <RateCard gpus={gpus} tiered={false} />;
+  return posthogEnabled ? <PricingExperiment gpus={gpus} readAt={readAt} /> : <RateCard gpus={gpus} tiered={false} readAt={readAt} />;
 }
 
-function PricingExperiment({ gpus }: { gpus: GpuRow[] }) {
+function PricingExperiment({ gpus, readAt }: { gpus: GpuRow[]; readAt: string | null }) {
   const mounted = useMounted();
   const enabled = useFeatureFlagEnabled("pricing-gpu-tiers");
-  return <RateCard gpus={gpus} tiered={mounted && enabled === true} />;
+  return <RateCard gpus={gpus} tiered={mounted && enabled === true} readAt={readAt} />;
 }
 
-function RateCard({ gpus, tiered }: { gpus: GpuRow[]; tiered: boolean }) {
-  const { t } = useLocale();
+/**
+ * The day the rates were read, in UTC so the server and the browser print the
+ * same text and hydration matches.
+ */
+function readDay(readAt: string, locale: string): string {
+  return new Date(readAt).toLocaleDateString(locale, { year: "numeric", month: "long", day: "numeric", timeZone: "UTC" });
+}
+
+function RateCard({ gpus, tiered, readAt }: { gpus: GpuRow[]; tiered: boolean; readAt: string | null }) {
+  const { t, locale } = useLocale();
   const trackLaunch = (placement: "hero" | "plan" | "footer") =>
     phCapture("pricing_launch_clicked", { placement, tiered });
 
@@ -172,6 +180,11 @@ function RateCard({ gpus, tiered }: { gpus: GpuRow[]; tiered: boolean }) {
         <section className="site-rails site-section" style={{ paddingBottom: 0 }}>
           <SectionMarker code="01" label={t("pricing.title")} />
           <p className="site-section-copy">{t("pricing.subtitle")}</p>
+          {readAt && (
+            <p className="site-section-copy" style={{ color: "var(--text-4)" }}>
+              {t("pricing.rates_read_on")} <time dateTime={readAt}>{readDay(readAt, locale)}</time>
+            </p>
+          )}
           <div className="site-pricing-cards site-section-flush">
             {plans.map((plan) => (
               <article key={plan.title} className={`site-plan-card ${plan.featured ? "site-plan-card-featured" : ""}`}>
