@@ -158,6 +158,7 @@ const en_public: Record<string, string> = {
   "pricing.badge": "All prices in Canadian Dollars",
   "pricing.title": "GPU Pricing",
   "pricing.subtitle": "One published rate per GPU model, set by Xcelsior and the same on every host. Billed by the second. Once a run starts, no host and no other customer can take its GPU away.",
+  "pricing.rates_read_on": "Rates as of",
   "pricing.table_label": "GPU pricing table",
   "pricing.col_gpu": "GPU Model",
   "pricing.gpu_group_value": "Value",

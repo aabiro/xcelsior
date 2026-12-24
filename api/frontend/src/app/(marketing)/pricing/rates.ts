@@ -29,6 +29,12 @@ export interface PricingData {
   rows: PricingCardRow[];
   /** Models with at least one listed GPU in the live fleet, and how many are free now. */
   fleet: Record<string, number>;
+  /**
+   * When these rates were read from the price book (ISO 8601), or null when
+   * the card could not be read. Search and answer engines use it to tell a
+   * current price from a stale one.
+   */
+  readAt: string | null;
 }
 
 async function fetchJson<T>(path: string, revalidate: number): Promise<T | null> {
@@ -66,5 +72,6 @@ export async function loadPricing(max = 10): Promise<PricingData> {
 
   // GPUs a renter can take today are always listed, whatever the marquee order.
   const rows = curatePricingGpus(all, max, Object.keys(fleet));
-  return { rows, fleet };
+  const readAt = card?.pricing && Object.keys(card.pricing).length ? new Date().toISOString() : null;
+  return { rows, fleet, readAt };
 }

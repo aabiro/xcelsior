@@ -169,6 +169,7 @@ const fr: Record<string, string> = {
   "pricing.badge": "Tous les prix sont en dollars canadiens",
   "pricing.title": "Tarification GPU",
   "pricing.subtitle": "Un seul tarif affiché par modèle de GPU, fixé par Xcelsior et le même chez tous les hôtes. Facturé à la seconde. Une fois l'exécution lancée, aucun hôte ni aucun autre client ne peut lui retirer son GPU.",
+  "pricing.rates_read_on": "Tarifs en date du",
   "pricing.table_label": "Tableau des tarifs GPU",
   "pricing.col_gpu": "Modèle GPU",
   "pricing.gpu_group_value": "Économique",
