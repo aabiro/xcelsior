@@ -20,13 +20,13 @@ import {
 import { useAuth } from "@/lib/auth";
 import { useLocale } from "@/lib/locale";
 import { signIn, startOAuthSignIn } from "@/lib/trusted-browsers";
-import { useOAuthProviders } from "@/lib/use-oauth-providers";
+import { emailUsesSso, useOAuthSignIn } from "@/lib/use-oauth-providers";
 import { resetSidebarState } from "@/lib/sidebar-state";
 import posthog from "posthog-js";
 
 
 function LoginPageContent() {
-  const oauthProviders = useOAuthProviders();
+  const { providers: oauthProviders, ssoDomains } = useOAuthSignIn();
   const router = useRouter();
   const searchParams = useSearchParams();
   const { user, loading: authLoading, login } = useAuth();
@@ -182,6 +182,10 @@ function LoginPageContent() {
     setError("");
     setLoading(true);
     try {
+      if (emailUsesSso(identifier, ssoDomains) && oauthProviders.includes("okta")) {
+        await handleOAuth("okta", identifier);
+        return;
+      }
       const res = await signIn(identifier, password, trustBrowser);
       if (res.mfa_required) {
         setMfaRequired(true);
@@ -312,12 +316,14 @@ function LoginPageContent() {
     }
   }
 
-  async function handleOAuth(provider: string) {
+  async function handleOAuth(provider: string, loginHint?: string) {
     posthog.capture("oauth_initiated", { provider, context: "login" });
     setError("");
     setLoading(true);
     try {
-      const res = await startOAuthSignIn(provider, redirectTarget, trustBrowser);
+      const res = loginHint
+        ? await startOAuthSignIn(provider, redirectTarget, trustBrowser, loginHint)
+        : await startOAuthSignIn(provider, redirectTarget, trustBrowser);
       window.location.href = res.auth_url;
     } catch (err) {
       posthog.captureException(err instanceof Error ? err : new Error(String(err)));

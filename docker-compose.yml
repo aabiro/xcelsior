@@ -116,6 +116,7 @@ x-api-environment: &api-env
   OKTA_CLIENT_ID: ${OKTA_CLIENT_ID:-}
   OKTA_CLIENT_SECRET: ${OKTA_CLIENT_SECRET:-}
   OKTA_ADMIN_GROUP: ${OKTA_ADMIN_GROUP:-}
+  OKTA_SSO_DOMAINS: ${OKTA_SSO_DOMAINS:-}
   # Meta Conversions API. The token stays on the API; the pixel id is public.
   META_PIXEL_ID: ${META_PIXEL_ID:-}
   META_DATASET_ID: ${META_DATASET_ID:-}

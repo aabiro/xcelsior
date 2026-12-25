@@ -2,11 +2,13 @@
 
 from okta_signin import (
     display_name,
+    email_uses_sso,
     empty_profile_updates,
     grants_admin,
     groups_of,
     mapped_account,
     preference_patch,
+    sso_domains,
     subject_key,
 )
 
@@ -59,6 +61,14 @@ def test_okta_admin_group_is_off_until_named(monkeypatch):
     assert grants_admin(["Xcelsior Admins"]) is False
     monkeypatch.setenv("OKTA_ADMIN_GROUP", "Xcelsior Admins")
     assert grants_admin(["Xcelsior Admins"]) is True
+
+
+def test_okta_sso_domains_match_the_email_domain(monkeypatch):
+    monkeypatch.setenv("OKTA_SSO_DOMAINS", "xcelsior.ca, Example.COM")
+    assert sso_domains() == ["xcelsior.ca", "example.com"]
+    assert email_uses_sso("ada@xcelsior.ca") is True
+    assert email_uses_sso("ada@other.test") is False
+    assert email_uses_sso("kestrel") is False
 
 
 def test_okta_preferences_keep_groups_locale_and_picture():

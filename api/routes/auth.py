@@ -3273,6 +3273,8 @@ class SocialOAuthInitBody(BaseModel):
     redirect: str = "/dashboard"
     #: The sign-in page's "Trust this browser" box, applied by the callback.
     trust_browser: bool = False
+    #: Optional email Okta can prefill on its own sign-in page.
+    login_hint: str = ""
 
 
 @router.get("/api/auth/oauth/providers", tags=["Auth"])
@@ -3283,9 +3285,13 @@ def oauth_providers():
     Facebook button (no app configured) answered every click with "OAuth
     provider facebook is not configured". They now show only these.
     """
+    providers = [name for name, cfg in _OAUTH_PROVIDERS.items() if cfg["client_id"]]
+    from okta_signin import sso_domains
+
     return {
         "ok": True,
-        "providers": [name for name, cfg in _OAUTH_PROVIDERS.items() if cfg["client_id"]],
+        "providers": providers,
+        "sso_domains": sso_domains() if "okta" in providers else [],
     }
 
 
@@ -3364,6 +3370,9 @@ def _oauth_authorization_url(provider: str, init: SocialOAuthInitBody) -> str:
         params["auth_type"] = "reauthenticate"
     elif provider == "okta":
         params.update(_okta_authorization_params(code_challenge, nonce))
+        hint = (init.login_hint or "").strip()
+        if hint:
+            params["login_hint"] = hint
 
     return f"{cfg['authorize_url']}?{_urllib_parse.urlencode(params)}"
 

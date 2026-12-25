@@ -21,12 +21,18 @@ export async function signIn(identifier: string, password: string, trustBrowser:
 }
 
 /** Start an OAuth sign-in; the callback trusts this browser when asked to. */
-export async function startOAuthSignIn(provider: string, redirectPath: string | undefined, trustBrowser: boolean) {
+export async function startOAuthSignIn(
+  provider: string,
+  redirectPath: string | undefined,
+  trustBrowser: boolean,
+  loginHint?: string,
+) {
   return apiFetch<{ ok: boolean; auth_url: string }>(`/api/auth/oauth/${provider}`, {
     method: "POST",
     body: JSON.stringify({
       redirect: normalizeAuthRedirectPath(redirectPath, "/dashboard"),
       trust_browser: trustBrowser,
+      login_hint: loginHint || "",
     }),
   });
 }

@@ -532,7 +532,7 @@ const en: Record<string, string> = {
   "auth.github": "Continue with GitHub",
   "auth.google": "Continue with Google",
   "auth.huggingface": "Continue with Hugging Face",
-  "auth.okta": "Continue with Okta",
+  "auth.okta": "Sign in with SSO",
   "auth.facebook": "Continue with Facebook",
   "auth.or": "or",
   "auth.email": "Email",

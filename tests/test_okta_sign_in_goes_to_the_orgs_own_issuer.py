@@ -168,6 +168,12 @@ def test_okta_sign_in_starts_at_the_orgs_issuer_with_the_xcelsior_callback(okta)
     assert query["prompt"] == "login"
 
 
+def test_okta_sign_in_can_prefill_the_email_on_the_okta_page(okta):
+    body = client.post("/api/auth/oauth/okta", json={"login_hint": "ada@xcelsior.ca"}).json()
+    query = _authorize_query(body["auth_url"])
+    assert query["login_hint"] == "ada@xcelsior.ca"
+
+
 def test_the_okta_dashboard_tile_goes_straight_to_okta_sign_in(okta):
     response = client.get("/api/auth/oauth/okta/start", follow_redirects=False)
     assert response.status_code in (302, 307)

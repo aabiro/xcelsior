@@ -24,3 +24,15 @@ def test_lists_only_providers_with_a_client_id(monkeypatch):
 
 def test_is_public():
     assert client.get("/api/auth/oauth/providers").status_code == 200
+
+
+def test_okta_sso_domains_are_listed_only_when_okta_is_configured(monkeypatch):
+    monkeypatch.setenv("OKTA_SSO_DOMAINS", "xcelsior.ca")
+    monkeypatch.setitem(auth._OAUTH_PROVIDERS["okta"], "client_id", "okta-id")
+    body = client.get("/api/auth/oauth/providers").json()
+    assert "okta" in body["providers"]
+    assert body["sso_domains"] == ["xcelsior.ca"]
+    monkeypatch.setitem(auth._OAUTH_PROVIDERS["okta"], "client_id", "")
+    body = client.get("/api/auth/oauth/providers").json()
+    assert "okta" not in body["providers"]
+    assert body["sso_domains"] == []

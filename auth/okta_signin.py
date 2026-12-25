@@ -232,3 +232,26 @@ def admin_group() -> str:
 def grants_admin(groups: list[str]) -> bool:
     wanted = admin_group()
     return bool(wanted) and wanted in groups
+
+
+def sso_domains() -> list[str]:
+    """Email domains that sign in through Okta instead of a password."""
+    raw = os.environ.get("OKTA_SSO_DOMAINS", "")
+    domains = []
+    for part in raw.split(","):
+        domain = part.strip().lower().lstrip("@")
+        if domain and domain not in domains:
+            domains.append(domain)
+    return domains
+
+
+def email_domain(value: str) -> str:
+    text = str(value or "").strip().lower()
+    if "@" not in text:
+        return ""
+    return text.rsplit("@", 1)[-1]
+
+
+def email_uses_sso(value: str, domains: list[str] | None = None) -> bool:
+    domain = email_domain(value)
+    return bool(domain) and domain in (domains if domains is not None else sso_domains())

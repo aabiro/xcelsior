@@ -724,14 +724,15 @@ export async function register(email: string, password: string, name?: string, u
 
 /** Sign-in providers configured on the server (the rest are hidden). */
 export async function fetchOAuthProviders() {
-  return apiFetch<{ ok: boolean; providers: string[] }>("/api/auth/oauth/providers");
+  return apiFetch<{ ok: boolean; providers: string[]; sso_domains?: string[] }>("/api/auth/oauth/providers");
 }
 
-export async function oauthInitiate(provider: string, redirectPath?: string) {
+export async function oauthInitiate(provider: string, redirectPath?: string, loginHint?: string) {
   return apiFetch<{ ok: boolean; auth_url: string }>(`/api/auth/oauth/${provider}`, {
     method: "POST",
     body: JSON.stringify({
       redirect: normalizeAuthRedirectPath(redirectPath, "/dashboard"),
+      login_hint: loginHint || "",
     }),
   });
 }

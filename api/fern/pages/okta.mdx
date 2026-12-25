@@ -4,7 +4,7 @@ subtitle: Sign in to Xcelsior with a company Okta org.
 slug: okta
 ---
 
-People whose company uses Okta can sign in to Xcelsior with that Okta org. The **Continue with Okta** button appears on the login and register pages only when this server has an https Okta issuer and a website client.
+People whose company uses Okta can sign in to Xcelsior with that Okta org. The **Sign in with SSO** button appears on the login and register pages only when this server has an https Okta issuer and a website client.
 
 ## What you need
 
@@ -20,7 +20,7 @@ Use the website app, not an MCP client. The issuer must start with `https://`.
 
 ## How sign-in works
 
-1. The person chooses **Continue with Okta**, or opens the Xcelsior tile in the Okta dashboard.
+1. The person chooses **Sign in with SSO**, types an email whose domain is in `OKTA_SSO_DOMAINS`, or opens the Xcelsior tile in the Okta dashboard.
 2. Xcelsior sends the browser to that org's `/v1/authorize` address with PKCE and a nonce.
 3. Okta returns to `https://xcelsior.ca/api/auth/oauth/okta/callback`.
 4. Xcelsior exchanges the code, checks the ID token, and reads the profile.

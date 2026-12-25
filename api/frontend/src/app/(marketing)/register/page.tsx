@@ -20,7 +20,7 @@ import {
 import { UsernameHint, useUsernameCheck, useUsernameReasonText } from "@/components/profile/username-check";
 import { useAuth } from "@/lib/auth";
 import { useLocale } from "@/lib/locale";
-import { useOAuthProviders } from "@/lib/use-oauth-providers";
+import { emailUsesSso, useOAuthSignIn } from "@/lib/use-oauth-providers";
 import {
   PASSWORD_MAX_LENGTH,
   PASSWORD_MIN_LENGTH,
@@ -31,7 +31,7 @@ import posthog from "posthog-js";
 
 
 function RegisterPageContent() {
-  const oauthProviders = useOAuthProviders();
+  const { providers: oauthProviders, ssoDomains } = useOAuthSignIn();
   const router = useRouter();
   const searchParams = useSearchParams();
   const { user, loading: authLoading, login } = useAuth();
@@ -99,6 +99,10 @@ function RegisterPageContent() {
     setError("");
     setLoading(true);
     try {
+      if (emailUsesSso(email, ssoDomains) && oauthProviders.includes("okta")) {
+        await handleOAuth("okta", email);
+        return;
+      }
       const res = await apiRegister(email, password, name || undefined, username.trim());
       if (res.email_verification_required) {
         posthog.capture("user_registered", {
@@ -144,10 +148,10 @@ function RegisterPageContent() {
     }
   }
 
-  async function handleOAuth(provider: string) {
+  async function handleOAuth(provider: string, loginHint?: string) {
     posthog.capture("oauth_initiated", { provider, context: "register" });
     try {
-      const res = await oauthInitiate(provider, redirectTarget);
+      const res = await oauthInitiate(provider, redirectTarget, loginHint);
       window.location.href = res.auth_url;
     } catch (err) {
       posthog.captureException(err instanceof Error ? err : new Error(String(err)));
