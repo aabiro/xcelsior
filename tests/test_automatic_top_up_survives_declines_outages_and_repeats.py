@@ -324,14 +324,23 @@ def test_a_lost_charge_is_found_after_the_request_can_no_longer_be_repeated(
     assert engine.get_wallet(customer)["balance_cad"] == START_CAD + TOPUP_CAD
 
 
+@pytest.mark.parametrize("keyed_by", ["payment", "event"])
 def test_a_lost_charge_that_was_credited_does_not_hold_the_next_one_back(
-    engine, customer, bank, clock, monkeypatch
+    engine, customer, bank, clock, monkeypatch, keyed_by
 ):
     """Stripe's confirmation carries the customer, so it can credit a charge with no row here."""
     from stripe_connect import StripeConnectManager
 
     _lose_the_record_of_a_charge(engine, monkeypatch)
-    StripeConnectManager()._handle_payment_succeeded(dict(bank.taken[0]), "evt_credited")
+    if keyed_by == "payment":
+        StripeConnectManager()._handle_payment_succeeded(dict(bank.taken[0]), "evt_credited")
+    else:  # as deposits were keyed before 24 December 2026
+        engine.deposit(
+            customer,
+            TOPUP_CAD,
+            description=f"Stripe deposit {bank.taken[0]['id']}",
+            idempotency_key=f"stripe:evt_{customer}",
+        )
     assert engine.get_wallet(customer)["balance_cad"] == START_CAD + TOPUP_CAD
     _sql("UPDATE wallets SET paid_credit_micros = 1000000 WHERE customer_id = %s", customer)
     _turn_on(engine, customer, card="pm_a_replacement_card")
@@ -339,6 +348,21 @@ def test_a_lost_charge_that_was_credited_does_not_hold_the_next_one_back(
         clock(301)
         engine.check_low_balance_and_topup()
     assert bank.reached_the_bank == 2
+
+
+def test_a_lost_charge_still_being_processed_holds_the_wallet_back(
+    engine, customer, bank, clock, monkeypatch
+):
+    _lose_the_record_of_a_charge(engine, monkeypatch)
+    bank.taken[0]["status"] = "processing"
+    _turn_on(engine, customer, card="pm_a_replacement_card")
+    for _ in range(2):
+        clock(301)
+        engine.check_low_balance_and_topup()
+    assert bank.reached_the_bank == 1
+    assert _sql("SELECT status FROM payment_intents WHERE customer_id = %s", customer) == [
+        ("created",)
+    ]
 
 
 def test_only_this_wallets_own_automatic_payments_are_taken_for_a_lost_top_up(
