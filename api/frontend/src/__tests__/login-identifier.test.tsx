@@ -48,9 +48,9 @@ const translations: Record<string, string> = {
   "auth.username.login_failed": "That email, username or password isn't right.",
   "auth.username.login_failed_sso":
     "That email, username or password isn't right. If this address uses company SSO, choose Sign in with SSO.",
-  "auth.oauth_error.oauth_token_failed":
-    "SSO sign-in did not finish. Choose Sign in with SSO and try again.",
-  "auth.oauth_error.oauth_failed": "SSO sign-in did not finish. Choose Sign in with SSO and try again.",
+  "auth.oauth_error.oauth_token_failed": "Sign-in did not finish. Try again.",
+  "auth.oauth_error.oauth_missing_params": "That sign-in expired. Try again.",
+  "auth.oauth_error.oauth_failed": "Sign-in did not finish. Try again.",
   "auth.password": "Password",
   "auth.login_button": "Sign In",
   "auth.login_title": "Welcome back",
@@ -183,11 +183,10 @@ describe("LoginPage identifier", () => {
     ).toBeInTheDocument();
   });
 
-  it("shows why SSO returned to the login page", async () => {
-    navigationMocks.search = "error=oauth_token_failed";
+  it("shows why a provider sign-in returned to the login page", async () => {
+    navigationMocks.search = "error=oauth_missing_params";
     render(<LoginPage />);
-    expect(
-      await screen.findByText("SSO sign-in did not finish. Choose Sign in with SSO and try again."),
-    ).toBeInTheDocument();
+    expect(await screen.findByText("That sign-in expired. Try again.")).toBeInTheDocument();
+    expect(screen.queryByText(/SSO sign-in/)).not.toBeInTheDocument();
   });
 });
