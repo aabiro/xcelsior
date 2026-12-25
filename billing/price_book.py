@@ -220,7 +220,12 @@ def base_rate(
     previous_base_micros: int | None,
     busy_bp: int | None,
 ) -> tuple[int, int, bool]:
-    """``(base, ceiling, floor_over_ceiling)`` for one GPU type, in whole cents."""
+    """``(base, ceiling, floor_over_ceiling)`` for one GPU type, in whole cents.
+
+    A publish moves the base toward its target by at most ``max_step_bp``. Where
+    that step is too small to change a whole cent, the base moves one cent, or
+    a rate under about ten cents would stay where it is whatever the market does.
+    """
     target = (
         reference
         * Fraction(BP - settings.target_discount_bp, BP)
@@ -235,6 +240,11 @@ def base_rate(
             change = Fraction(0)
         step = Fraction(settings.max_step_bp, BP)
         moved = previous * (1 + max(-step, min(step, change)))
+        if change and round_to_cent(moved) == previous_base_micros:
+            goal = round_to_cent(target)
+            if goal != previous_base_micros:
+                one_cent = MICROS_PER_CENT if goal > previous_base_micros else -MICROS_PER_CENT
+                moved = previous + one_cent
     ceiling = cents_down(reference * Fraction(settings.ceiling_ratio_bp, BP))
     if floor_micros > ceiling:
         return ceiling, ceiling, True
