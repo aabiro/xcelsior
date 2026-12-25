@@ -1,7 +1,7 @@
 """A Stripe event that fails eight times is alerted, and a retry credits once.
 
-A succeeded payment intent with no matching deposit is reported. The Stripe
-list in this test is a stub.
+A succeeded payment intent with no matching deposit is reported. The payments in
+this test are made up; the objects that hold them are the Stripe library's.
 """
 
 from __future__ import annotations
@@ -15,6 +15,7 @@ from billing import BillingEngine
 from stripe_connect import StripeConnectManager
 
 from tests._ledger import unique_customer
+from tests._stripe_payments import payment_list
 
 try:
     from db import _get_pg_pool
@@ -142,19 +143,32 @@ class _Stripe:
         self.PaymentIntent = self
         self.rows = rows
 
-    def list(self, limit=100):
-        return {"data": self.rows}
+    def list(self, *, created, limit, expand):
+        assert expand == ["data.latest_charge"]
+        return payment_list([row for row in self.rows if row["created"] >= created["gte"]])
+
+
+def _paid(intent_id: str, customer: str, *, hours_ago: float, **changes) -> dict:
+    when = int(time.time() - hours_ago * 3600)
+    return {
+        "id": intent_id,
+        "status": "succeeded",
+        "created": when,
+        "latest_charge": {"id": f"ch_{intent_id}", "object": "charge", "created": when},
+        "metadata": {"customer_id": customer, "product_type": "wallet_deposit"},
+        **changes,
+    }
 
 
 def test_reconcile_finds_a_succeeded_intent_with_no_deposit(customer):
+    """Until 25 December 2026 this never alerted: it read Stripe's objects as dicts."""
     intent_id = f"pi_gap_{customer}"
     stub = _Stripe(
         [
-            {
-                "id": intent_id,
-                "status": "succeeded",
-                "metadata": {"customer_id": customer, "product_type": "wallet_deposit"},
-            }
+            _paid(f"pi_new_{customer}", customer, hours_ago=0.1),  # its event is on the way
+            _paid(f"pi_open_{customer}", customer, hours_ago=5, status="requires_action"),
+            _paid(f"pi_other_{customer}", customer, hours_ago=5, metadata={}),
+            _paid(intent_id, customer, hours_ago=5),
         ]
     )
     missing = StripeConnectManager().reconcile_uncredited_payment_intents(stripe_mod=stub)

@@ -79,6 +79,11 @@ _RAN_OUT_SQL = (
     "OR (w.suspension_reason IS NULL AND {balance} <= 0)))"
 )
 
+#: How far back a sweep asks Stripe for automatic top-ups this database has no
+#: record of, before it charges a card. Far longer than Stripe goes on sending
+#: a payment's confirmation (three days).
+_TOPUP_LOOKBACK_SECONDS = 30 * 86_400
+
 #: Sweeps stop after this many wallets in a row could not reach Stripe. Each
 #: waits out its own timeouts, and the billing cycle waits for the sweep.
 _TOPUP_UNREACHABLE_LIMIT = 2
@@ -4547,6 +4552,66 @@ class BillingEngine:
                 {"customer_id": customer_id, "cutoff": time.time() - _TOPUP_INFLIGHT_SECONDS},
             ).fetchall()
 
+    def _recover_lost_topup(self, wallet: dict) -> dict | None:
+        """An automatic top-up Stripe took that has no record here, recorded now.
+
+        An attempt that got no answer may have charged the card. Repeating the
+        same request tells, but only until the customer changes the card or the
+        amount, or Stripe drops the key (after 24 hours); then a new request is
+        a second charge. Stripe says to settle the first one before starting
+        another (https://docs.stripe.com/error-low-level), so it is asked for
+        the payments themselves. Listed, not searched: search lags behind.
+
+        One still being processed is recorded as on its way, and one already
+        credited as settled, so neither is found again.
+        """
+        from stripe_connect import get_stripe_manager, stripe as _stripe_mod
+
+        customer_id = wallet["customer_id"]
+        recovered = None
+        for intent in _stripe_mod.PaymentIntent.list(
+            customer=wallet["stripe_customer_id"],
+            created={"gte": int(time.time()) - _TOPUP_LOOKBACK_SECONDS},
+            limit=100,
+        ).auto_paging_iter():
+            metadata = intent.metadata
+            if (
+                intent.status not in ("succeeded", "processing")
+                or getattr(metadata, "xcelsior_auto_topup", "") != "true"
+                or getattr(metadata, "customer_id", "") != customer_id
+            ):
+                continue
+            with self._conn() as conn:
+                if conn.execute(
+                    "SELECT 1 FROM payment_intents WHERE stripe_intent_id = %s", (intent.id,)
+                ).fetchone():
+                    continue
+            if get_stripe_manager()._wallet_was_credited_for_intent(intent.id):
+                status = "succeeded"
+            else:
+                status = "charged" if intent.status == "succeeded" else "created"
+            if self._register_payment_intent(
+                intent_id=f"pi_topup_{uuid.uuid4().hex[:16]}",
+                customer_id=customer_id,
+                amount_cents=int(intent.amount),
+                stripe_intent_id=intent.id,
+                description="Automatic wallet top-up",
+                created_at=time.time(),
+                status=status,
+            ):
+                log.warning(
+                    "Auto-topup for %s: %s was charged and never recorded; recorded as %s",
+                    customer_id,
+                    intent.id,
+                    status,
+                )
+                recovered = {
+                    "stripe_intent_id": intent.id,
+                    "amount_cents": int(intent.amount),
+                    "replayed": False,
+                }
+        return recovered
+
     def _record_topup_attempt(self, wallet: dict, *, at: float, declines: int) -> None:
         """Record that an attempt on this wallet was answered, which gives the next a new key.
 
@@ -4608,7 +4673,10 @@ class BillingEngine:
         outage, a rate limit, a lost connection) or our own database fails, it
         is not known whether the card was charged, so the next sweep sends the
         same request under the same idempotency key: Stripe then charges at
-        most once. Each wallet is read again just before its card is charged,
+        most once. Before that it asks Stripe for a payment it already took
+        (:meth:`_recover_lost_topup`), because the key alone stops protecting
+        the customer when the card or the amount changes, or after a day.
+        Each wallet is read again just before its card is charged,
         because a sweep takes time and the customer may have paid, or turned
         it off, since it began.
         """
@@ -4668,7 +4736,7 @@ class BillingEngine:
                     skipped += 1
                     continue
                 try:
-                    charge = self.charge_saved_card(
+                    charge = self._recover_lost_topup(wallet) or self.charge_saved_card(
                         customer_id,
                         # The amount the customer saved, even below a minimum raised
                         # since: never more than they set (``routes.billing.min_topup_micros``).
@@ -4700,9 +4768,10 @@ class BillingEngine:
                     )
                 except stripe_errors.IdempotencyError as exc:
                     # The card or amount was changed after an attempt that got
-                    # no answer. Nothing was charged now, and that attempt may
-                    # have been: the next sweep asks again under a new key, by
-                    # when its confirmation would have come.
+                    # no answer. Nothing was charged now, and Stripe shows no
+                    # payment from that attempt. The next sweep looks again
+                    # before it charges under a new key, in case that attempt
+                    # was still being processed.
                     log.warning(
                         "Auto-topup for %s changed since an unanswered attempt; "
                         "the next sweep tries again: %s",

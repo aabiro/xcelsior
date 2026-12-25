@@ -17,6 +17,10 @@ Found on 24 December 2026, reading the sweep against Stripe's own rules
 * Stripe attaches the payment to every decline, and each was recorded as
   waiting for the cardholder's bank; then the ``payment_failed`` event marked
   the real ones failed, and the link to finish them was refused.
+* A charge whose answer was lost was found again only by repeating the request.
+  Once the customer changed the card or the amount, or Stripe dropped the key
+  after a day, the next request was a second charge. Stripe is now asked for the
+  payments it took before any card is charged.
 """
 
 from __future__ import annotations
@@ -33,6 +37,7 @@ import stripe
 
 import billing as billing_module
 from billing import BillingEngine, cad_to_micros
+from tests._stripe_payments import no_payments, payment_list
 
 pytestmark = pytest.mark.skipif(
     not os.environ.get("XCELSIOR_POSTGRES_DSN"), reason="needs the test database"
@@ -86,23 +91,50 @@ class _Stripe:
         self.answers: list = []  # what the bank says to each new request, in order
         self.requests: list[dict] = []
         self.saved: dict[str, object] = {}
-        self.sent: dict[str, str] = {}
+        self.sent: dict[str, tuple] = {}
+        self.taken: list[dict] = []  # the payments it holds, newest first
         self.reached_the_bank = 0
-        self.PaymentIntent = types.SimpleNamespace(create=self._create)
+        self.PaymentIntent = types.SimpleNamespace(create=self._create, list=self._list)
+
+    def _list(self, *, customer: str, created: dict, limit: int):
+        return payment_list(
+            [
+                payment
+                for payment in self.taken
+                if payment["customer"] == customer and payment["created"] >= created["gte"]
+            ][:limit]
+        )
+
+    def forget_keys(self) -> None:
+        """Stripe drops a key after a day; the payment made under it stays."""
+        self.saved.clear()
+        self.sent.clear()
 
     def _create(self, **request):
         self.requests.append(request)
         key = request["idempotency_key"]
-        if self.sent.setdefault(key, request["payment_method"]) != request["payment_method"]:
+        parameters = (request["payment_method"], request["amount"])
+        if self.sent.setdefault(key, parameters) != parameters:
             raise stripe.IdempotencyError("Keys can only be used with the same parameters")
         if key not in self.saved:
             answer = self.answers.pop(0) if self.answers else None
             if isinstance(answer, stripe.APIConnectionError):
                 raise answer  # nothing was saved: it never got there
             self.reached_the_bank += 1
-            self.saved[key] = answer or types.SimpleNamespace(
-                id=f"pi_{secrets.token_hex(8)}", status="succeeded"
-            )
+            if answer is None:
+                self.taken.insert(
+                    0,
+                    {
+                        "id": f"pi_{secrets.token_hex(8)}",
+                        "status": "succeeded",
+                        "customer": request["customer"],
+                        "amount": request["amount"],
+                        "created": int(billing_module.time.time()),
+                        "metadata": request["metadata"],
+                    },
+                )
+                answer = stripe.PaymentIntent.construct_from(self.taken[0], "sk_test_none")
+            self.saved[key] = answer
         result = self.saved[key]
         if isinstance(result, Exception):
             raise result
@@ -253,8 +285,111 @@ def test_a_charge_whose_record_was_lost_is_found_again_and_not_repeated(
     assert engine.get_wallet(customer)["balance_cad"] == START_CAD + TOPUP_CAD
 
 
-def test_two_sweeps_at_once_charge_the_card_once(engine, customer, bank, monkeypatch):
-    """The second starts after the first charged the card and before it wrote that down."""
+def _lose_the_record_of_a_charge(engine, monkeypatch) -> None:
+    """Stripe takes the money, and nothing here says so."""
+
+    def lost(**_row):
+        raise RuntimeError("the database went away")
+
+    with monkeypatch.context() as broken:
+        broken.setattr(engine, "_register_payment_intent", lost)
+        assert engine.check_low_balance_and_topup()["errors"] == 1
+
+
+@pytest.mark.parametrize("changed", ["card", "amount", "nothing, a day later"])
+def test_a_lost_charge_is_found_after_the_request_can_no_longer_be_repeated(
+    engine, customer, bank, clock, monkeypatch, changed
+):
+    """Its confirmation is late too, so only Stripe can say that the money was taken."""
+    _lose_the_record_of_a_charge(engine, monkeypatch)
+    if changed == "card":
+        _turn_on(engine, customer, card="pm_a_replacement_card")
+    elif changed == "amount":
+        engine.configure_auto_topup(customer, True, TOPUP_CAD * 2, THRESHOLD_CAD, CARD)
+    else:
+        clock(90_000)
+        bank.forget_keys()
+    for _ in range(4):
+        clock(301)
+        engine.check_low_balance_and_topup()
+    assert bank.reached_the_bank == 1, "the customer was charged a second time"
+
+    [(intent_id, cents, status)] = _sql(
+        "SELECT stripe_intent_id, amount_cents, status FROM payment_intents"
+        " WHERE customer_id = %s",
+        customer,
+    )
+    assert (intent_id, cents, status) == (bank.taken[0]["id"], int(TOPUP_CAD * 100), "charged")
+    _confirm(intent_id)
+    assert engine.get_wallet(customer)["balance_cad"] == START_CAD + TOPUP_CAD
+
+
+def test_a_lost_charge_that_was_credited_does_not_hold_the_next_one_back(
+    engine, customer, bank, clock, monkeypatch
+):
+    """Stripe's confirmation carries the customer, so it can credit a charge with no row here."""
+    from stripe_connect import StripeConnectManager
+
+    _lose_the_record_of_a_charge(engine, monkeypatch)
+    StripeConnectManager()._handle_payment_succeeded(dict(bank.taken[0]), "evt_credited")
+    assert engine.get_wallet(customer)["balance_cad"] == START_CAD + TOPUP_CAD
+    _sql("UPDATE wallets SET paid_credit_micros = 1000000 WHERE customer_id = %s", customer)
+    _turn_on(engine, customer, card="pm_a_replacement_card")
+    for _ in range(2):
+        clock(301)
+        engine.check_low_balance_and_topup()
+    assert bank.reached_the_bank == 2
+
+
+def test_only_this_wallets_own_automatic_payments_are_taken_for_a_lost_top_up(
+    engine, customer, bank
+):
+    """Another payment, or one the bank refused, does not stop the card being charged."""
+    ours = {"customer_id": customer, "xcelsior_auto_topup": "true"}
+    for n, (status, metadata) in enumerate(
+        [
+            ("requires_payment_method", ours),
+            ("canceled", ours),
+            ("succeeded", {"customer_id": customer}),
+            ("succeeded", {**ours, "customer_id": "another-customer"}),
+        ]
+    ):
+        bank.taken.append(
+            {
+                "id": f"pi_not_a_lost_top_up_{n}_{customer}",
+                "status": status,
+                "customer": "cus_test",
+                "amount": 2_500,
+                "created": int(billing_module.time.time()),
+                "metadata": metadata,
+            }
+        )
+    assert engine.check_low_balance_and_topup()["topped_up"] == 1
+    assert bank.reached_the_bank == 1
+
+
+def test_no_card_is_charged_when_stripe_cannot_say_what_it_already_took(
+    engine, customer, bank, clock
+):
+    def unreachable(**_question):
+        raise stripe.APIConnectionError("no answer")
+
+    listed, bank.PaymentIntent.list = bank.PaymentIntent.list, unreachable
+    assert engine.check_low_balance_and_topup()["errors"] == 1
+    assert bank.requests == [] and _wallet(customer, "auto_topup_failures") == 0
+    bank.PaymentIntent.list = listed
+    assert engine.check_low_balance_and_topup()["topped_up"] == 1
+
+
+@pytest.mark.parametrize("listed", [True, False])
+def test_two_sweeps_at_once_charge_the_card_once(engine, customer, bank, monkeypatch, listed):
+    """The second starts after the first charged the card and before it wrote that down.
+
+    It finds the payment at Stripe. If Stripe does not list it yet, the key they
+    share stops the second charge.
+    """
+    if not listed:
+        bank.PaymentIntent.list = no_payments
     record = BillingEngine._register_payment_intent
     second: list[dict] = []
 
@@ -266,7 +401,7 @@ def test_two_sweeps_at_once_charge_the_card_once(engine, customer, bank, monkeyp
 
     monkeypatch.setattr(BillingEngine, "_register_payment_intent", with_another_sweep)
     first = engine.check_low_balance_and_topup()
-    assert len(bank.requests) == 2 and bank.reached_the_bank == 1
+    assert len(bank.requests) == (1 if listed else 2) and bank.reached_the_bank == 1
     assert (first["topped_up"], second[0]["topped_up"]) == (0, 1), "one charge was counted twice"
 
 

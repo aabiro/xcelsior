@@ -15,6 +15,7 @@ from tests.test_db_role_workflows import restricted_logins  # noqa: F401
 from tests.test_db_service_roles import provisioned_roles  # noqa: F401
 from tests.fixtures.native_runtime import running_instance
 from tests._parallel_db import POSTGRES_ROLES_GROUP
+from tests._stripe_payments import no_payments
 
 pytestmark = pytest.mark.xdist_group(POSTGRES_ROLES_GROUP)
 
@@ -386,7 +387,7 @@ def test_the_billing_login_tops_up_a_wallet_that_ran_out_and_the_api_tells_who_w
     def declined(**request):
         raise stripe.CardError("Your card was declined.", "payment_method", "card_declined")
 
-    fake = SimpleNamespace(PaymentIntent=SimpleNamespace(create=declined))
+    fake = SimpleNamespace(PaymentIntent=SimpleNamespace(create=declined, list=no_payments))
     monkeypatch.setattr(stripe_connect, "stripe", fake)
     monkeypatch.setattr(stripe_connect, "STRIPE_ENABLED", True)
     sent = []

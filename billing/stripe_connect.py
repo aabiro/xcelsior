@@ -1617,33 +1617,42 @@ class StripeConnectManager:
     def reconcile_uncredited_payment_intents(self, stripe_mod=None) -> list[str]:
         """Alert when Stripe shows a succeeded wallet charge with no deposit.
 
+        Reads the last 30 days, and leaves out a payment under an hour old: its
+        event may still be on the way.
+
         ``stripe_mod`` is the client. Tests pass a stub. Nothing here is called
         unless a client is supplied or Stripe is configured.
         """
         client = stripe_mod if stripe_mod is not None else stripe
         if client is None or not STRIPE_ENABLED and stripe_mod is None:
             return []
-        listed = client.PaymentIntent.list(limit=100)
-        data = listed.get("data") if isinstance(listed, dict) else getattr(listed, "data", None)
+        now = time.time()
         missing: list[str] = []
-        for intent in data or []:
-            get = (
-                intent.get if isinstance(intent, dict) else lambda k, i=intent: getattr(i, k, None)
-            )
-            if get("status") != "succeeded":
+        # Stripe's objects are not dicts and have no ``get``: attributes only.
+        for intent in client.PaymentIntent.list(
+            created={"gte": int(now) - 30 * 86_400}, limit=100, expand=["data.latest_charge"]
+        ).auto_paging_iter():
+            metadata = intent.metadata
+            if (
+                intent.status != "succeeded"
+                or getattr(metadata, "product_type", "") != "wallet_deposit"
+                or getattr(intent.latest_charge, "created", intent.created) > now - 3600
+                or self._wallet_was_credited_for_intent(intent.id)
+            ):
                 continue
-            meta = get("metadata") or {}
-            if (meta.get("product_type") if isinstance(meta, dict) else None) != "wallet_deposit":
-                continue
-            intent_id = str(get("id") or "")
-            if not intent_id or self._wallet_was_credited_for_intent(intent_id):
-                continue
-            missing.append(intent_id)
-            self._alert_uncredited_intent(intent_id, str((meta or {}).get("customer_id") or ""))
+            missing.append(intent.id)
+            self._alert_uncredited_intent(intent.id, getattr(metadata, "customer_id", ""))
         return missing
 
     def _wallet_was_credited_for_intent(self, intent_id: str) -> bool:
         with self._conn() as conn:
+            if conn.execute(
+                "SELECT 1 FROM ledger_transactions WHERE idempotency_key = %s",
+                (f"stripe:{intent_id}",),
+            ).fetchone():
+                return True
+            # A deposit credited before 25 December 2026 can have its event as
+            # its key; its description names the payment.
             row = conn.execute(
                 """SELECT 1 FROM ledger_transactions
                     WHERE description LIKE %s OR idempotency_key LIKE %s
