@@ -2812,6 +2812,12 @@ def configure_alerts(**kwargs):
     ALERT_CONFIG.update(kwargs)
 
 
+#: How long an email waits for the mail server to answer. The background worker
+#: runs its jobs one after another, billing among them, so a server that never
+#: answers must not hold them.
+MAIL_TIMEOUT_S = 15
+
+
 def send_email(subject, body, to_email=None, *, html_body=None):
     """Send an email alert. SMTP. No dependencies.
 
@@ -2834,7 +2840,7 @@ def send_email(subject, body, to_email=None, *, html_body=None):
         if cfg.get("reply_to"):
             msg["Reply-To"] = cfg["reply_to"]
 
-        with smtplib.SMTP(cfg["smtp_host"], cfg["smtp_port"]) as server:
+        with smtplib.SMTP(cfg["smtp_host"], cfg["smtp_port"], timeout=MAIL_TIMEOUT_S) as server:
             server.starttls()
             server.login(cfg["smtp_user"], cfg["smtp_pass"])
             server.send_message(msg)
