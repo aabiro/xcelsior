@@ -69,6 +69,16 @@ _TOPUP_INFLIGHT_SECONDS = 900
 _TOPUP_MAX_DECLINES = 3
 _TOPUP_BACKOFF_SECONDS = (60, 300, 1800)
 
+#: A wallet ``w`` suspended because its balance ran out, not held for fraud or
+#: by an admin: the ones a deposit brings back, so the ones automatic top-up may
+#: charge. A row suspended before reasons were recorded (migration 199) counts
+#: when ``{balance}``, its balance before any deposit, is at or below zero. The
+#: zero-balance clock's trigger (migration 218) reads the same rule.
+_RAN_OUT_SQL = (
+    "(w.status = 'suspended' AND (w.suspension_reason = 'low_balance' "
+    "OR (w.suspension_reason IS NULL AND {balance} <= 0)))"
+)
+
 #: Sweeps stop after this many wallets in a row could not reach Stripe. Each
 #: waits out its own timeouts, and the billing cycle waits for the sweep.
 _TOPUP_UNREACHABLE_LIMIT = 2
@@ -3009,23 +3019,21 @@ class BillingEngine:
     ) -> bool:
         """Bring a low-balance suspension back once the balance is above zero.
 
-        A fraud or admin hold stays suspended. A row suspended before the
-        reason was recorded counts as low balance only when it was at or
-        below zero before this credit.
+        A fraud or admin hold stays suspended (:data:`_RAN_OUT_SQL`).
         """
         row = conn.execute(
-            """UPDATE wallets
+            f"""UPDATE wallets w
                   SET status = 'active', suspension_reason = NULL,
-                      grace_until = 0, updated_at = %s
-                WHERE customer_id = %s
-                  AND status = 'suspended'
-                  AND balance_micros > 0
-                  AND (
-                        suspension_reason = 'low_balance'
-                        OR (suspension_reason IS NULL AND %s <= 0)
-                  )
-                RETURNING customer_id""",
-            (time.time(), customer_id, int(balance_before_micros)),
+                      grace_until = 0, updated_at = %(now)s
+                WHERE w.customer_id = %(customer_id)s
+                  AND w.balance_micros > 0
+                  AND {_RAN_OUT_SQL.format(balance="%(before)s")}
+                RETURNING w.customer_id""",
+            {
+                "now": time.time(),
+                "customer_id": customer_id,
+                "before": int(balance_before_micros),
+            },
         ).fetchone()
         if row:
             log.info("WALLET %s reactivated", customer_id)
@@ -4495,6 +4503,10 @@ class BillingEngine:
     def _wallets_due_for_topup(self, *, customer_id: str | None = None) -> list[dict]:
         """Wallets at or under their threshold whose card may be charged now.
 
+        A wallet that ran out is one of them: it is suspended, and the deposit
+        brings it back. One held for fraud or by an admin is not, because the
+        deposit would leave it held.
+
         A charge does not raise the balance: only Stripe's confirmation does,
         later. Until then the wallet still looks low, so one with a payment on
         its way is left out. A payment Stripe said it took holds the wallet
@@ -4512,8 +4524,8 @@ class BillingEngine:
 
         with _get_pg_pool().connection() as conn, conn.cursor(row_factory=dict_row) as cur:
             return cur.execute(
-                """SELECT w.* FROM wallets w
-                    WHERE w.status = 'active'
+                f"""SELECT w.* FROM wallets w
+                    WHERE (w.status = 'active' OR {_RAN_OUT_SQL.format(balance="w.balance_micros")})
                       AND w.auto_topup_enabled = true
                       AND w.balance_micros <= w.auto_topup_threshold_micros
                       AND w.stripe_payment_method_id != ''
@@ -4558,11 +4570,13 @@ class BillingEngine:
             )
 
     def check_low_balance_and_topup(self) -> dict:
-        """Charge the saved card of each wallet that is low and asked for it.
+        """Charge the saved card of each wallet that is low or ran out, and asked for it.
 
         Called periodically by the background scheduler. A decline is tried
         again after one minute, then after five; the third in a row turns
-        automatic top-up off, until the customer turns it on again.
+        automatic top-up off, until the customer turns it on again. The card of
+        an account suspended for abuse is not charged: it cannot spend what the
+        charge would add.
 
         Only a refusal counts as a decline. When Stripe gives no answer (an
         outage, a rate limit, a lost connection) or our own database fails, it
@@ -4573,6 +4587,7 @@ class BillingEngine:
         it off, since it began.
         """
         import stripe as stripe_errors
+        from abuse_policy import account_suspended
 
         topped_up = 0
         warnings = 0
@@ -4622,6 +4637,10 @@ class BillingEngine:
 
             charge = None
             try:
+                if account_suspended({"customer_id": customer_id}):
+                    log.info("Auto-topup skipped for %s: the account is suspended", customer_id)
+                    skipped += 1
+                    continue
                 try:
                     charge = self.charge_saved_card(
                         customer_id,
@@ -4704,7 +4723,7 @@ class BillingEngine:
 
         if topped_up or errors:
             log.info(
-                "AUTO-TOPUP: %d topped up, %d errors, %d skipped (invalid stored card)",
+                "AUTO-TOPUP: %d topped up, %d errors, %d skipped (invalid card or suspended account)",
                 topped_up,
                 errors,
                 skipped,
