@@ -419,6 +419,10 @@
     "class": "internal",
     "notes": "account security enrolment (TOTP, SMS, passkeys, backup codes); the second-factor step of a first-party OAuth sign-in, never an agent capability"
   },
+  "GET /api/auth/oauth/okta/start": {
+    "class": "internal",
+    "notes": "First-party browser sign-in begun from a person's Okta dashboard: it only redirects to Okta, and is not a customer MCP tool."
+  },
   "GET /api/auth/oauth/providers": {
     "class": "internal",
     "notes": "First-party login and registration provider discovery; public authentication UI configuration rather than a customer MCP tool."
