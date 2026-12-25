@@ -3411,10 +3411,10 @@ def api_auth_oauth_callback(provider: str, request: Request):
     error = request.query_params.get("error")
 
     if error:
-        return RedirectResponse(f"/dashboard?error=oauth_{error}")
+        return RedirectResponse(f"/login?error=oauth_{error}")
 
     if not code or not state:
-        return RedirectResponse("/dashboard?error=oauth_missing_params")
+        return RedirectResponse("/login?error=oauth_missing_params")
 
     # Validate CSRF state (shared cache — survives multi-worker deploys)
     state_data = consume_social_oauth_state(state, ttl=_OAUTH_STATE_TTL)
@@ -3428,13 +3428,17 @@ def api_auth_oauth_callback(provider: str, request: Request):
     # Exchange authorization code for access token
     try:
         if provider == "okta":
-            token_kwargs = _okta_token_request(
-                client_id=cfg["client_id"],
-                client_secret=cfg["client_secret"],
-                code=code,
-                redirect_uri=redirect_uri,
-                code_verifier=str(state_data.get("code_verifier") or ""),
-            )
+            try:
+                token_kwargs = _okta_token_request(
+                    client_id=cfg["client_id"],
+                    client_secret=cfg["client_secret"],
+                    code=code,
+                    redirect_uri=redirect_uri,
+                    code_verifier=str(state_data.get("code_verifier") or ""),
+                )
+            except OktaSignInError as e:
+                log.error("Okta token request refused: %s", e)
+                return RedirectResponse("/login?error=oauth_token_failed")
             token_resp = _httpx.post(
                 cfg["token_url"],
                 data=token_kwargs["data"],
@@ -3458,7 +3462,7 @@ def api_auth_oauth_callback(provider: str, request: Request):
         token_data = token_resp.json()
     except Exception as e:
         log.error("OAuth token exchange failed for %s: %s", provider, e)
-        return RedirectResponse("/dashboard?error=oauth_token_failed")
+        return RedirectResponse("/login?error=oauth_token_failed")
 
     access_token = token_data.get("access_token")
     if not access_token:
@@ -3472,7 +3476,7 @@ def api_auth_oauth_callback(provider: str, request: Request):
             returned_keys,
             err_field,
         )
-        return RedirectResponse("/dashboard?error=oauth_no_token")
+        return RedirectResponse("/login?error=oauth_no_token")
 
     # Fetch user profile from provider
     try:
@@ -3485,7 +3489,7 @@ def api_auth_oauth_callback(provider: str, request: Request):
         profile = userinfo_resp.json()
     except Exception as e:
         log.error("OAuth userinfo fetch failed for %s: %s", provider, e)
-        return RedirectResponse("/dashboard?error=oauth_profile_failed")
+        return RedirectResponse("/login?error=oauth_profile_failed")
 
     okta_account: dict[str, Any] | None = None
     if provider == "okta":
@@ -3563,7 +3567,7 @@ def api_auth_oauth_callback(provider: str, request: Request):
     provider_login = provider_login.strip()[:64]
 
     if not email:
-        return RedirectResponse("/dashboard?error=oauth_no_email")
+        return RedirectResponse("/login?error=oauth_no_email")
 
     # Google sends email_verified. Hugging Face's userinfo sends it when the
     # address is confirmed. Facebook's user node does not send it at all, so a
@@ -3607,7 +3611,7 @@ def api_auth_oauth_callback(provider: str, request: Request):
             "created_at": time.time(),
         }
         if email_is_verified is False:
-            return RedirectResponse("/dashboard?error=oauth_email_unverified")
+            return RedirectResponse("/login?error=oauth_email_unverified")
         UserStore.create_user(user)
         # Record verification only when the provider asserted it. A missing
         # flag (Facebook) creates the account and does not mark the address
@@ -3639,7 +3643,7 @@ def api_auth_oauth_callback(provider: str, request: Request):
         # no flag (Facebook) may return a person to the account it created.
         same_provider = str(user.get("oauth_provider") or "") == provider
         if email_is_verified is not True and not (email_is_verified is None and same_provider):
-            return RedirectResponse("/dashboard?error=oauth_email_unverified")
+            return RedirectResponse("/login?error=oauth_email_unverified")
         if provider == "okta" and okta_account:
             held = str(user.get("oauth_subject") or "")
             if held and held != okta_account["subject"]:
@@ -3721,7 +3725,7 @@ def api_auth_oauth_callback(provider: str, request: Request):
             )
         except Exception as e:
             log.error("OAuth token issuance failed for %s (%s): %s", email, provider, e)
-            return RedirectResponse("/dashboard?error=oauth_token_failed")
+            return RedirectResponse("/login?error=oauth_token_failed")
 
         try:
             if not NotificationStore.list_for_user(email, limit=1):

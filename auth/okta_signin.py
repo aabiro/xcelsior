@@ -42,6 +42,12 @@ def authorization_params(code_challenge: str, nonce: str) -> dict[str, str]:
     }
 
 
+def client_secret_is_masked(secret: str) -> bool:
+    """Okta's list-secrets API hides the real value behind asterisks."""
+    value = str(secret or "")
+    return value.count("*") >= 8
+
+
 def token_request(
     *,
     client_id: str,
@@ -51,6 +57,8 @@ def token_request(
     code_verifier: str,
 ) -> dict[str, Any]:
     """Okta's Sign Up Agent expects the client secret as HTTP Basic."""
+    if not client_secret or client_secret_is_masked(client_secret):
+        raise OktaSignInError("Okta client secret is missing or masked")
     basic = base64.b64encode(f"{client_id}:{client_secret}".encode("utf-8")).decode("ascii")
     return {
         "data": {
