@@ -76,6 +76,8 @@ navigation:
             path: ./pages/quickstart.mdx
           - page: Authentication
             path: ./pages/authentication.mdx
+          - page: Okta
+            path: ./pages/okta.mdx
       - section: Platform
         contents:
           - page: Architecture

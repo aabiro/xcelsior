@@ -85,7 +85,7 @@ The event stream (`GET /api/stream`) needs a bearer token or a session. Metrics 
 The web dashboard at `https://xcelsior.ca/dashboard` uses HTTP-only session cookies:
 
 1. Navigate to `https://xcelsior.ca/login`
-2. Sign in with email/password or OAuth (GitHub, Google, Hugging Face, Facebook)
+2. Sign in with email/password or OAuth (GitHub, Google, Hugging Face, Facebook, Okta)
 3. A secure `xcelsior_session` cookie is set automatically
 4. All subsequent dashboard API calls include the cookie
 
@@ -97,6 +97,9 @@ The web dashboard at `https://xcelsior.ca/dashboard` uses HTTP-only session cook
 | Google | `openid`, `email`, `profile` |
 | Hugging Face | `openid`, `profile`, `email` |
 | Facebook | `public_profile`, `email` |
+| Okta | `openid`, `email`, `profile`, `address` |
+
+A company that uses Okta can sign in with its own Okta org. See [Okta](/okta).
 
 ## SDK Authentication
 

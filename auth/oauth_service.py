@@ -729,21 +729,29 @@ def store_social_oauth_state(
     redirect_path: str = "/dashboard",
     ttl: int = SOCIAL_OAUTH_STATE_TTL_SEC,
     trust_browser: bool = False,
+    code_verifier: str = "",
+    nonce: str = "",
 ) -> None:
     """Persist CSRF state for social OAuth (GitHub/Google/HF) across API workers.
 
     ``trust_browser`` is the sign-in page's "Trust this browser" box, carried
-    to the callback that finishes the sign-in.
+    to the callback that finishes the sign-in. Okta also stores the PKCE
+    verifier and the nonce so the callback can finish that sign-in.
     """
+    payload = {
+        "provider": provider,
+        "redirect_path": redirect_path,
+        "trust_browser": bool(trust_browser),
+        "created_at": time.time(),
+    }
+    if code_verifier:
+        payload["code_verifier"] = code_verifier
+    if nonce:
+        payload["nonce"] = nonce
     _cache_set_json(
         "social_oauth",
         state,
-        {
-            "provider": provider,
-            "redirect_path": redirect_path,
-            "trust_browser": bool(trust_browser),
-            "created_at": time.time(),
-        },
+        payload,
         ttl,
     )
 
@@ -767,6 +775,8 @@ def consume_social_oauth_state(
         "redirect_path": redirect_path,
         "trust_browser": data.get("trust_browser") is True,
         "created_at": created,
+        "code_verifier": str(data.get("code_verifier") or ""),
+        "nonce": str(data.get("nonce") or ""),
     }
 
 

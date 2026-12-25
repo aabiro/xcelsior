@@ -111,6 +111,11 @@ x-api-environment: &api-env
   # providers without a client id (GET /api/auth/oauth/providers).
   FACEBOOK_CLIENT_ID: ${FACEBOOK_CLIENT_ID:-}
   FACEBOOK_CLIENT_SECRET: ${FACEBOOK_CLIENT_SECRET:-}
+  # Okta website sign-in. Hidden until OKTA_ISSUER is https and the client id is set.
+  OKTA_ISSUER: ${OKTA_ISSUER:-}
+  OKTA_CLIENT_ID: ${OKTA_CLIENT_ID:-}
+  OKTA_CLIENT_SECRET: ${OKTA_CLIENT_SECRET:-}
+  OKTA_ADMIN_GROUP: ${OKTA_ADMIN_GROUP:-}
   # Meta Conversions API. The token stays on the API; the pixel id is public.
   META_PIXEL_ID: ${META_PIXEL_ID:-}
   META_DATASET_ID: ${META_DATASET_ID:-}

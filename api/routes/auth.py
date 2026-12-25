@@ -114,6 +114,20 @@ from oauth_service import (
     consume_social_oauth_state,
     store_social_oauth_state,
 )
+from okta_signin import (
+    OktaSignInError,
+    authorization_params as _okta_authorization_params,
+    empty_profile_updates as _okta_empty_profile_updates,
+    grants_admin as _okta_grants_admin,
+    jwks_url as _okta_jwks_url,
+    mapped_account as _okta_mapped_account,
+    merge_profile as _okta_merge_profile,
+    new_nonce as _okta_new_nonce,
+    pkce_pair as _okta_pkce_pair,
+    preference_patch as _okta_preference_patch,
+    token_request as _okta_token_request,
+    validate_id_token as _okta_validate_id_token,
+)
 
 router = APIRouter()
 
@@ -162,7 +176,7 @@ _OAUTH_PROVIDERS = {
         "authorize_url": f"{_OKTA_ISSUER}/v1/authorize",
         "token_url": f"{_OKTA_ISSUER}/v1/token",
         "userinfo_url": f"{_OKTA_ISSUER}/v1/userinfo",
-        "scopes": "openid email profile",
+        "scopes": "openid email profile address",
     },
     "facebook": {
         "client_id": os.environ.get("FACEBOOK_CLIENT_ID", ""),
@@ -3312,12 +3326,19 @@ def _oauth_authorization_url(provider: str, init: SocialOAuthInitBody) -> str:
     # Generate CSRF state token — stored in shared auth cache (Redis in prod).
     state = secrets.token_urlsafe(32)
     redirect_path = _sanitize_oauth_redirect(init.redirect)
+    code_verifier = ""
+    nonce = ""
+    if provider == "okta":
+        code_verifier, code_challenge = _okta_pkce_pair()
+        nonce = _okta_new_nonce()
     store_social_oauth_state(
         state,
         provider=provider,
         redirect_path=redirect_path,
         ttl=_OAUTH_STATE_TTL,
         trust_browser=init.trust_browser,
+        code_verifier=code_verifier,
+        nonce=nonce,
     )
 
     redirect_uri = f"{_OAUTH_BASE_URL}/api/auth/oauth/{provider}/callback"
@@ -3330,7 +3351,8 @@ def _oauth_authorization_url(provider: str, init: SocialOAuthInitBody) -> str:
     }
     # A saved browser session otherwise skips the account picker. GitHub and
     # Google accept prompt=select_account. Hugging Face is OIDC and needs
-    # prompt=login. Facebook uses auth_type=reauthenticate.
+    # prompt=login. Facebook uses auth_type=reauthenticate. Okta uses PKCE
+    # and a nonce, and asks for a fresh login.
     if provider == "google":
         params["access_type"] = "offline"
         params["prompt"] = "select_account"
@@ -3340,6 +3362,8 @@ def _oauth_authorization_url(provider: str, init: SocialOAuthInitBody) -> str:
         params["prompt"] = "login"
     elif provider == "facebook":
         params["auth_type"] = "reauthenticate"
+    elif provider == "okta":
+        params.update(_okta_authorization_params(code_challenge, nonce))
 
     return f"{cfg['authorize_url']}?{_urllib_parse.urlencode(params)}"
 
@@ -3394,18 +3418,33 @@ def api_auth_oauth_callback(provider: str, request: Request):
 
     # Exchange authorization code for access token
     try:
-        token_resp = _httpx.post(
-            cfg["token_url"],
-            data={
-                "client_id": cfg["client_id"],
-                "client_secret": cfg["client_secret"],
-                "code": code,
-                "redirect_uri": redirect_uri,
-                "grant_type": "authorization_code",
-            },
-            headers={"Accept": "application/json"},
-            timeout=15,
-        )
+        if provider == "okta":
+            token_kwargs = _okta_token_request(
+                client_id=cfg["client_id"],
+                client_secret=cfg["client_secret"],
+                code=code,
+                redirect_uri=redirect_uri,
+                code_verifier=str(state_data.get("code_verifier") or ""),
+            )
+            token_resp = _httpx.post(
+                cfg["token_url"],
+                data=token_kwargs["data"],
+                headers=token_kwargs["headers"],
+                timeout=15,
+            )
+        else:
+            token_resp = _httpx.post(
+                cfg["token_url"],
+                data={
+                    "client_id": cfg["client_id"],
+                    "client_secret": cfg["client_secret"],
+                    "code": code,
+                    "redirect_uri": redirect_uri,
+                    "grant_type": "authorization_code",
+                },
+                headers={"Accept": "application/json"},
+                timeout=15,
+            )
         token_resp.raise_for_status()
         token_data = token_resp.json()
     except Exception as e:
@@ -3439,6 +3478,29 @@ def api_auth_oauth_callback(provider: str, request: Request):
         log.error("OAuth userinfo fetch failed for %s: %s", provider, e)
         return RedirectResponse("/dashboard?error=oauth_profile_failed")
 
+    okta_account: dict[str, Any] | None = None
+    if provider == "okta":
+        try:
+            issuer = str(cfg.get("userinfo_url") or "").rsplit("/v1/userinfo", 1)[0]
+            jwks_resp = _httpx.get(
+                _okta_jwks_url(issuer),
+                headers={"Accept": "application/json"},
+                timeout=10,
+            )
+            jwks_resp.raise_for_status()
+            id_claims = _okta_validate_id_token(
+                str(token_data.get("id_token") or ""),
+                issuer=issuer,
+                client_id=cfg["client_id"],
+                nonce=str(state_data.get("nonce") or ""),
+                jwks=jwks_resp.json(),
+            )
+            profile = _okta_merge_profile(id_claims, profile if isinstance(profile, dict) else {})
+            okta_account = _okta_mapped_account(profile)
+        except (OktaSignInError, Exception) as e:
+            log.error("Okta ID token or profile failed: %s", e)
+            return RedirectResponse("/login?error=oauth_profile_failed")
+
     # Extract email and name by provider
     if provider == "google":
         email = profile.get("email", "")
@@ -3464,9 +3526,12 @@ def api_auth_oauth_callback(provider: str, request: Request):
                             break
             except Exception as e:
                 log.debug("GitHub email extraction failed: %s", e)
-    elif provider in ("huggingface", "okta"):
+    elif provider == "huggingface":
         email = profile.get("email", "")
         name = profile.get("name") or profile.get("preferred_username", "")
+    elif provider == "okta":
+        email = (okta_account or {}).get("email", "")
+        name = (okta_account or {}).get("name", "")
     elif provider == "facebook":
         email = profile.get("email", "")
         name = profile.get("name", "")
@@ -3484,6 +3549,8 @@ def api_auth_oauth_callback(provider: str, request: Request):
         provider_login = str(profile.get("login") or "")
     elif provider == "huggingface":
         provider_login = str(profile.get("preferred_username") or "")
+    elif provider == "okta":
+        provider_login = str((okta_account or {}).get("preferred_username") or "")
     provider_login = provider_login.strip()[:64]
 
     if not email:
@@ -3495,8 +3562,17 @@ def api_auth_oauth_callback(provider: str, request: Request):
     # attached to an account that already exists.
     email_is_verified = _social_email_is_verified(provider, profile)
 
-    # Find or create user
-    user = UserStore.get_user(email)
+    # Find or create user. Okta is matched by its subject first, so a later
+    # email change at Okta still returns the same Xcelsior account.
+    user = None
+    if provider == "okta" and okta_account:
+        found = UserStore.find_by_oauth_subject(str(okta_account.get("subject") or ""))
+        if found:
+            user = UserStore.get_user(found["email"])
+            if user:
+                email = str(user.get("email") or email)
+    if not user:
+        user = UserStore.get_user(email)
 
     if not user:
         user_id = f"user-{uuid.uuid4().hex[:12]}"
@@ -3514,7 +3590,11 @@ def api_auth_oauth_callback(provider: str, request: Request):
             "country": "",
             "province": "",
             "oauth_provider": provider,
-            "oauth_subject": facebook_subject,
+            "oauth_subject": (
+                str((okta_account or {}).get("subject") or "")
+                if provider == "okta"
+                else facebook_subject
+            ),
             "created_at": time.time(),
         }
         if email_is_verified is False:
@@ -3528,9 +3608,19 @@ def api_auth_oauth_callback(provider: str, request: Request):
             verified["email_verified"] = 1
         if facebook_subject:
             verified["oauth_subject"] = facebook_subject
+        prefs: dict[str, Any] = {}
         if provider_login:
-            verified["preferences"] = {_USERNAME_SEED_KEY: provider_login}
+            prefs[_USERNAME_SEED_KEY] = provider_login
+        if provider == "okta" and okta_account:
+            verified["oauth_subject"] = okta_account["subject"]
+            verified.update(_okta_empty_profile_updates(user, okta_account))
+            prefs = _okta_preference_patch(okta_account, prefs)
+            if _okta_grants_admin(list(okta_account.get("groups") or [])):
+                verified["is_admin"] = 1
+        if prefs:
+            verified["preferences"] = prefs
         UserStore.update_user(email, verified)
+        user = UserStore.get_user(email) or user
     else:
         # Update name if it was empty
         if not user.get("name") and name:
@@ -3541,6 +3631,10 @@ def api_auth_oauth_callback(provider: str, request: Request):
         same_provider = str(user.get("oauth_provider") or "") == provider
         if email_is_verified is not True and not (email_is_verified is None and same_provider):
             return RedirectResponse("/dashboard?error=oauth_email_unverified")
+        if provider == "okta" and okta_account:
+            held = str(user.get("oauth_subject") or "")
+            if held and held != okta_account["subject"]:
+                return RedirectResponse("/login?error=oauth_subject_mismatch")
         # `email_verified` is set when the provider asserted it. Without that
         # assertion an account that registered by password stays unverified,
         # and this sign-in does not flip the flag.
@@ -3551,8 +3645,16 @@ def api_auth_oauth_callback(provider: str, request: Request):
             updates["oauth_subject"] = facebook_subject
         prefs = _parse_user_preferences(user)
         if provider_login and not user.get("username") and not prefs.get(_USERNAME_SEED_KEY):
-            updates["preferences"] = {**prefs, _USERNAME_SEED_KEY: provider_login}
+            prefs = {**prefs, _USERNAME_SEED_KEY: provider_login}
+            updates["preferences"] = prefs
+        if provider == "okta" and okta_account:
+            updates["oauth_subject"] = okta_account["subject"]
+            updates.update(_okta_empty_profile_updates(user, okta_account))
+            updates["preferences"] = _okta_preference_patch(okta_account, prefs)
+            if _okta_grants_admin(list(okta_account.get("groups") or [])):
+                updates["is_admin"] = 1
         UserStore.update_user(email, updates)
+        user = UserStore.get_user(email) or user
 
     mfa_challenge_id = ""
     try:

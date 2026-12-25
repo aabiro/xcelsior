@@ -1,0 +1,48 @@
+---
+title: Okta
+subtitle: Sign in to Xcelsior with a company Okta org.
+slug: okta
+---
+
+People whose company uses Okta can sign in to Xcelsior with that Okta org. The **Continue with Okta** button appears on the login and register pages only when this server has an https Okta issuer and a website client.
+
+## What you need
+
+Xcelsior reads three server settings:
+
+| Setting | What it is |
+|---------|------------|
+| `OKTA_ISSUER` | The org authorization server, for example `https://example.okta.com/oauth2/default` |
+| `OKTA_CLIENT_ID` | The website app's client id |
+| `OKTA_CLIENT_SECRET` | The website app's client secret |
+
+Use the website app, not an MCP client. The issuer must start with `https://`.
+
+## How sign-in works
+
+1. The person chooses **Continue with Okta**, or opens the Xcelsior tile in the Okta dashboard.
+2. Xcelsior sends the browser to that org's `/v1/authorize` address with PKCE and a nonce.
+3. Okta returns to `https://xcelsior.ca/api/auth/oauth/okta/callback`.
+4. Xcelsior exchanges the code, checks the ID token, and reads the profile.
+5. A first verified sign-in creates the Xcelsior account. A later sign-in returns the same account.
+
+The dashboard tile should start at `https://xcelsior.ca/api/auth/oauth/okta/start`. That address begins Okta sign-in directly.
+
+## Profile
+
+On sign-in, Xcelsior copies Okta profile fields onto empty account fields:
+
+- name, from `name` or from given and family name
+- the handle suggestion, from `preferred_username`
+- country, province, city, street, and postal code, when Okta sends a usable address
+- locale, timezone, and picture address, kept on the account preferences
+
+A field the person already saved on Xcelsior is left alone.
+
+## Groups
+
+If the Okta authorization server includes a `groups` claim, Xcelsior stores those group names on the account. Set `OKTA_ADMIN_GROUP` to one group name if members of that group should become Xcelsior admins on sign-in. Leave it unset to store the groups and change no admin flag.
+
+## One org for now
+
+This version signs in people from the one org in `OKTA_ISSUER`. Serving many customer companies, each with its own Okta, needs a later per-company setting.
