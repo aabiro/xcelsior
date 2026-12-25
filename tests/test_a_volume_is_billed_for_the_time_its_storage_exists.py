@@ -55,6 +55,17 @@ def storage(monkeypatch):
     return engine
 
 
+@pytest.fixture(autouse=True)
+def one_storage_rate(monkeypatch):
+    """One rate all along. A charge is split at a publish that changed the rate, and another
+    test file may have published one in this database minutes ago."""
+
+    def steady(_conn, _start: float, end: float) -> tuple[int, float]:
+        return volumes.storage_rate_micros(), end
+
+    monkeypatch.setattr(volumes, "storage_rate_over", steady)
+
+
 @pytest.fixture
 def owner():
     customer = f"vol-life-{uuid.uuid4().hex[:10]}"
