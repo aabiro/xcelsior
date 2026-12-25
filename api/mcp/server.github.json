@@ -3,7 +3,7 @@
   "name": "ca.xcelsior/gpu-cloud",
   "title": "Xcelsior GPU Cloud",
   "description": "Rent GPUs by the second and run serverless inference on the Xcelsior marketplace.",
-  "version": "4.3.1",
+  "version": "4.4.0",
   "websiteUrl": "https://xcelsior.ca/mcp",
   "repository": {
     "url": "https://github.com/aabiro/xcelsior",
