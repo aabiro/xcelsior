@@ -209,6 +209,7 @@ function RegisterPageContent() {
               google: t("auth.google"),
               huggingface: t("auth.huggingface"),
               facebook: t("auth.facebook"),
+              okta: t("auth.okta"),
             };
             return (
               <button key={provider} type="button" className="site-auth-provider" onClick={() => handleOAuth(provider)}>

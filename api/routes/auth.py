@@ -125,6 +125,12 @@ def _validated_resource_indicator(body: dict) -> str:
 # OAuth configuration
 VALID_KEY_SCOPES = {"full-access", "read-only"}
 _OAUTH_BASE_URL = os.environ.get("XCELSIOR_BASE_URL", "https://xcelsior.ca")
+# Okta is one org's own sign-in server, so its addresses come from that org's
+# issuer (for example https://example.okta.com/oauth2/default) instead of being
+# fixed like Google's. Without an https issuer the provider stays unconfigured.
+_OKTA_ISSUER = os.environ.get("OKTA_ISSUER", "").strip().rstrip("/")
+if not _OKTA_ISSUER.startswith("https://"):
+    _OKTA_ISSUER = ""
 _OAUTH_PROVIDERS = {
     "google": {
         "client_id": os.environ.get("GOOGLE_CLIENT_ID", ""),
@@ -149,6 +155,14 @@ _OAUTH_PROVIDERS = {
         "token_url": "https://huggingface.co/oauth/token",
         "userinfo_url": "https://huggingface.co/oauth/userinfo",
         "scopes": "openid profile email",
+    },
+    "okta": {
+        "client_id": os.environ.get("OKTA_CLIENT_ID", "") if _OKTA_ISSUER else "",
+        "client_secret": os.environ.get("OKTA_CLIENT_SECRET", ""),
+        "authorize_url": f"{_OKTA_ISSUER}/v1/authorize",
+        "token_url": f"{_OKTA_ISSUER}/v1/token",
+        "userinfo_url": f"{_OKTA_ISSUER}/v1/userinfo",
+        "scopes": "openid email profile",
     },
     "facebook": {
         "client_id": os.environ.get("FACEBOOK_CLIENT_ID", ""),
@@ -3277,7 +3291,7 @@ def _social_email_is_verified(provider: str, profile: dict) -> bool | None:
         if "verified_email" in profile:
             return bool(profile.get("verified_email"))
         return bool(profile.get("email_verified"))
-    if provider == "huggingface":
+    if provider in ("huggingface", "okta"):
         if "email_verified" not in profile:
             return None
         return bool(profile.get("email_verified"))
@@ -3286,12 +3300,8 @@ def _social_email_is_verified(provider: str, profile: dict) -> bool | None:
     return True
 
 
-@router.post("/api/auth/oauth/{provider}", tags=["Auth"])
-def api_auth_oauth_initiate(provider: str, body: SocialOAuthInitBody | None = None):
-    """Initiate OAuth flow — returns the provider's authorization URL.
-
-    The frontend should redirect the user to the returned URL.
-    """
+def _oauth_authorization_url(provider: str, init: SocialOAuthInitBody) -> str:
+    """The provider's sign-in address for a new attempt, with its state stored."""
     if provider not in _OAUTH_PROVIDERS:
         raise HTTPException(400, f"Unsupported OAuth provider: {provider}")
 
@@ -3301,7 +3311,6 @@ def api_auth_oauth_initiate(provider: str, body: SocialOAuthInitBody | None = No
 
     # Generate CSRF state token — stored in shared auth cache (Redis in prod).
     state = secrets.token_urlsafe(32)
-    init = body or SocialOAuthInitBody()
     redirect_path = _sanitize_oauth_redirect(init.redirect)
     store_social_oauth_state(
         state,
@@ -3332,8 +3341,28 @@ def api_auth_oauth_initiate(provider: str, body: SocialOAuthInitBody | None = No
     elif provider == "facebook":
         params["auth_type"] = "reauthenticate"
 
-    auth_url = f"{cfg['authorize_url']}?{_urllib_parse.urlencode(params)}"
+    return f"{cfg['authorize_url']}?{_urllib_parse.urlencode(params)}"
+
+
+@router.post("/api/auth/oauth/{provider}", tags=["Auth"])
+def api_auth_oauth_initiate(provider: str, body: SocialOAuthInitBody | None = None):
+    """Initiate OAuth flow — returns the provider's authorization URL.
+
+    The frontend should redirect the user to the returned URL.
+    """
+    auth_url = _oauth_authorization_url(provider, body or SocialOAuthInitBody())
     return {"ok": True, "auth_url": auth_url}
+
+
+@router.get("/api/auth/oauth/okta/start", tags=["Auth"], include_in_schema=False)
+def api_auth_oauth_okta_start():
+    """Sign-in begun from Okta: the Xcelsior tile in a person's Okta dashboard.
+
+    Okta opens the app's initiate-login address, and this sends the browser
+    straight on to Okta's sign-in with a fresh state, so the person does not
+    land on the login page and have to choose Okta a second time.
+    """
+    return RedirectResponse(_oauth_authorization_url("okta", SocialOAuthInitBody()))
 
 
 @router.get("/api/auth/oauth/{provider}/callback", tags=["Auth"])
@@ -3435,7 +3464,7 @@ def api_auth_oauth_callback(provider: str, request: Request):
                             break
             except Exception as e:
                 log.debug("GitHub email extraction failed: %s", e)
-    elif provider == "huggingface":
+    elif provider in ("huggingface", "okta"):
         email = profile.get("email", "")
         name = profile.get("name") or profile.get("preferred_username", "")
     elif provider == "facebook":

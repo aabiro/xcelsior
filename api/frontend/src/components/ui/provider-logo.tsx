@@ -46,6 +46,7 @@ const LOGO_LABELS: Record<string, string> = {
   github: "GitHub",
   facebook: "Facebook",
   huggingface: "Hugging Face",
+  okta: "Okta",
   nvidia: "NVIDIA",
   runpod: "RunPod",
   vast: "Vast.ai",

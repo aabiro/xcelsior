@@ -506,6 +506,7 @@ const fr_public: Record<string, string> = {
   "auth.github": "Continuer avec GitHub",
   "auth.google": "Continuer avec Google",
   "auth.huggingface": "Continuer avec Hugging Face",
+  "auth.okta": "Continuer avec Okta",
   "auth.facebook": "Continuer avec Facebook",
   "auth.or": "ou",
   "auth.email": "Courriel",
