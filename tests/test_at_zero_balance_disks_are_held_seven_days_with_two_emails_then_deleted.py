@@ -248,10 +248,10 @@ def test_nothing_is_deleted_while_an_email_has_not_gone_out(
     volume_id = _volume(volumes, owner)
     zero = _to_zero(owner)
     outbox: list = []
-    for _ in range(hold.MAX_ATTEMPTS + 1):
-        counts = _sweep(volumes, zero + 8 * DAY, outbox, deliver=False)
+    for n in range(20):  # an hour more than the longest wait between two tries
+        counts = _sweep(volumes, zero + 8 * DAY + n * (DAY + 3600), outbox, deliver=False)
         assert counts["deleted"] == 0 and counts["waiting"] == 1
-    assert len(outbox) == 2 * hold.MAX_ATTEMPTS, "each email is tried, then left to an operator"
+    assert len(outbox) == 2 * 20, "each email is tried again every day"
     assert _held(job_id, disk_id, volume_id) == ("stopped", None, "available")
 
 

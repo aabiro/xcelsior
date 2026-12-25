@@ -144,9 +144,11 @@ def test_the_zero_balance_hold_and_its_second_email():
             deletes_at = hold.hold_view({"customer_id": owner, "zero_since": since}, conn)
             with conn.cursor(row_factory=dict_row) as cur:
                 _version, terms = hold.hold_terms(cur, owner, since)
-        first = hold.zero_email("Pat", stored, since, "https://example.test", terms)
-        second = hold.day5_email("Pat", stored, since, "https://example.test", terms)
-        return deletes_at["deletes_at"] - since, first, second, terms
+        ends, root = deletes_at["deletes_at"], "https://example.test"
+        first = hold.zero_email("Pat", stored, ends, since, root)
+        at_second = since + terms.zero_balance_second_email_s
+        second = hold.day5_email("Pat", stored, ends, at_second, root)
+        return ends - since, first, second, terms
 
     kept, first, _second, terms = now_and_emails()
     assert kept == 7 * DAY and "kept for 7 days" in first.subject
