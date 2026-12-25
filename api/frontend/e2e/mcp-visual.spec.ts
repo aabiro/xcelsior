@@ -91,7 +91,9 @@ test.describe("MCP marketing page", () => {
     await page.goto("/mcp", { waitUntil: "domcontentloaded" });
     await expect(page.getByRole("heading", { level: 1 })).toContainText(/GPUs for your AI agents/i);
     await expect(page.getByText(/missing backend for agentic AI/i)).toBeVisible();
-    await expect(page.getByRole("heading", { name: /Cost guardrails built in/i })).toBeVisible();
+    // The section's marker above the card is a heading with the same words.
+    const guardrails = page.locator(".mcp-guard");
+    await expect(guardrails.getByRole("heading", { name: /Cost guardrails built in/i })).toBeVisible();
   });
 
   test("hero shows a fixed stat, not a live free-GPU count", async ({ page }) => {
