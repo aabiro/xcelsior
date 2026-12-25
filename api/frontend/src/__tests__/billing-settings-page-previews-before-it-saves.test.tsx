@@ -110,6 +110,38 @@ describe("the billing settings page", () => {
     expect(calls.fetchPricingConfig).toHaveBeenCalledTimes(2);
   });
 
+  it("lists as moving only the prices a customer sees change, and counts the rest", async () => {
+    const at = (list_rate_micros: number, payout_topup_micros = 0) => ({
+      list_rate_micros,
+      base_rate_micros: list_rate_micros,
+      payout_topup_micros,
+      set_by_hand: false,
+      carried_over: false,
+      floor_micros: 1,
+      ceiling_micros: 9_000_000,
+    });
+    calls.previewPricingConfig.mockResolvedValue({
+      ok: true,
+      saved: false,
+      preview: {
+        ...preview,
+        price_rows: [
+          { gpu_type_id: 1, tier: "standard", in_force: at(500_000), new: at(550_000) },
+          { gpu_type_id: 2, tier: "standard", in_force: at(700_000), new: at(700_000, 20_000) },
+          { gpu_type_id: 3, tier: "standard", in_force: null, new: at(900_000) },
+        ],
+      },
+    });
+    await open();
+    fireEvent.change(row(PREVIEWED).getByLabelText(ITEM.label), { target: { value: TYPED } });
+    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    const shown = within(await screen.findByTestId("config-preview"));
+    expect(shown.getByText("GPU type 1").closest("tr")).toHaveTextContent("$0.55/hr");
+    expect(shown.getByText("GPU type 3").closest("tr")).toHaveTextContent("Not priced");
+    expect(shown.queryByText("GPU type 2")).toBeNull();
+    expect(shown.getByText("1 other price stays the same, with new limits or a new host payout.")).toBeInTheDocument();
+  });
+
   it("drops a preview the moment the change differs from it", async () => {
     await open();
     const field = row("payout_minimum_micros").getByLabelText("Smallest withdrawal");

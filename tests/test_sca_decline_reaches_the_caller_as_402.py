@@ -37,6 +37,7 @@ import pytest  # noqa: E402
 import stripe  # noqa: E402
 
 import routes.billing as rb  # noqa: E402
+from billing import AUTHENTICATION_DECLINES  # noqa: E402
 
 PENDING_INTENT_ID = "pi_test_needs_confirmation"
 
@@ -126,13 +127,13 @@ def test_the_route_maps_an_sca_decline_to_402_not_charged(monkeypatch) -> None:
 
 def test_every_authentication_decline_is_recognised_by_the_routes_predicate() -> None:
     """The predicate must cover all three, not just the obvious one."""
-    assert rb._AUTHENTICATION_DECLINES, "the decline set is empty"
+    assert AUTHENTICATION_DECLINES, "the decline set is empty"
     for decline in (
         "authentication_required",
         "authentication_not_handled",
         "mobile_device_authentication_required",
     ):
-        assert decline in rb._AUTHENTICATION_DECLINES, (
+        assert decline in AUTHENTICATION_DECLINES, (
             f"{decline} is not treated as recoverable; a user who simply has not "
             "confirmed yet is told something went wrong"
         )
@@ -141,4 +142,4 @@ def test_every_authentication_decline_is_recognised_by_the_routes_predicate() ->
 def test_an_ordinary_decline_is_not_treated_as_recoverable() -> None:
     """If everything looked like SCA, a real decline would offer a useless resume link."""
     for ordinary in ("insufficient_funds", "lost_card", "generic_decline"):
-        assert ordinary not in rb._AUTHENTICATION_DECLINES
+        assert ordinary not in AUTHENTICATION_DECLINES

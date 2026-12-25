@@ -14,7 +14,9 @@ from __future__ import annotations
 import importlib.util
 import os
 import uuid
+from dataclasses import replace
 from datetime import date, datetime, time, timedelta, timezone
+from fractions import Fraction
 from pathlib import Path
 
 import pytest
@@ -138,6 +140,84 @@ def test_a_move_up_is_capped_at_five_percent_and_rounded_half_up_to_the_cent():
 def test_a_move_down_is_capped_at_five_percent():
     book = compute_book(SETTINGS, [_inputs(previous=_previous(220 * CENT))], DAY)
     assert _base(book) == 209 * CENT
+
+
+def _walk(start_cents: int, reference_micros: int, *, days: int = 60, settings=SETTINGS):
+    """The base rate in cents at each daily publish, until ``days`` have passed."""
+    rates = [start_cents]
+    for _ in range(days):
+        book = compute_book(
+            settings,
+            [
+                _inputs(
+                    floor_micros=CENT,
+                    references=(Reference(reference_micros, DAY),),
+                    previous=_previous(rates[-1] * CENT),
+                )
+            ],
+            DAY,
+        )
+        rates.append(_base(book) // CENT)
+    return rates
+
+
+def test_a_rate_too_low_for_a_whole_cent_step_still_reaches_the_market_a_cent_a_day():
+    # 5% of 4 cents is a fifth of a cent, which used to round back to 4 every day.
+    # 90% of 10 cents is 9.
+    up = _walk(4, 10 * CENT, days=8)
+    assert up == [4, 5, 6, 7, 8, 9, 9, 9, 9]
+    # Down too: 10 cents less 5% is 9.5, which rounds half up to 10 again. The
+    # ceiling is out of the way here; it pulls a rate down at once.
+    high = replace(SETTINGS, ceiling_ratio_bp=50_000)
+    down = _walk(10, 5 * CENT, days=8, settings=high)
+    assert down == [10, 9, 8, 7, 6, 5, 5, 5, 5]
+
+
+def test_a_small_step_cap_does_not_freeze_a_rate_under_half_a_dollar():
+    careful = replace(SETTINGS, max_step_bp=100)
+    assert _walk(30, 50 * CENT, settings=careful, days=3) == [30, 31, 32, 33]
+
+
+def test_no_rate_stops_short_of_the_market_or_moves_past_it():
+    """From any start the rate walks one way, never past its target, and stays there."""
+    for start in (1, 2, 3, 7, 10, 11, 19, 45):
+        for reference in (15_000, 40_000, 55_000, 100_000, 330_000):
+            goal = price_book.round_to_cent(Fraction(reference * 9, 10)) // CENT
+            rates = _walk(start, reference)
+            low, high = sorted((start, goal))
+            assert all(low <= rate <= high for rate in rates), (start, reference, rates)
+            steps = [b - a for a, b in zip(rates, rates[1:])]
+            assert not (min(steps) < 0 < max(steps)), (start, reference, rates)
+            # The deadband may leave it near the target; the step cap may not.
+            near = abs(Fraction(reference * 9, 10) / (rates[-1] * CENT) - 1)
+            assert rates[-1] == goal or near < Fraction(3, 100), (start, reference, rates)
+
+
+def test_a_rate_whose_target_rounds_to_it_does_not_move():
+    # 90% of 2.8 cents is 2.52 cents: 16% under 3 cents, and 3 cents to the cent.
+    assert set(_walk(3, 28_000, days=5)) == {3}
+
+
+def test_the_floor_and_the_ceiling_still_hold_a_rate_that_moves_by_a_cent():
+    held = _inputs(
+        floor_micros=8 * CENT,
+        references=(Reference(5 * CENT, DAY),),
+        previous=_previous(9 * CENT),
+    )
+    # The ceiling, 1.2 times 5 cents, is under the 8 cent floor: the ceiling wins.
+    assert _base(compute_book(SETTINGS, [held], DAY)) == 6 * CENT
+    at_floor = _inputs(
+        floor_micros=8 * CENT,
+        references=(Reference(8 * CENT, DAY),),
+        previous=_previous(8 * CENT),
+    )
+    assert _base(compute_book(SETTINGS, [at_floor], DAY)) == 8 * CENT
+
+
+def test_a_rate_that_moves_by_a_cent_never_reaches_zero():
+    # 40% of one cent rounds to nothing. The floor is at least a cent, so the rate is too.
+    deep = replace(SETTINGS, target_discount_bp=6000, ceiling_ratio_bp=50_000)
+    assert _walk(3, CENT, settings=deep, days=5) == [3, 2, 1, 1, 1, 1]
 
 
 def test_the_floor_raises_a_base_rate_the_market_would_put_under_it():

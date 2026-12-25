@@ -592,7 +592,10 @@ function PreviewPanel({
     return gpu ? `${gpu.gpu_model} ${gpu.vram_gb} GB ${gpu.form_factor}${gpu.high_frequency ? " high frequency" : ""}` : `GPU type ${id}`;
   };
   const takeMoves = !sameValue(preview.take.in_force.by_level, preview.take.new.by_level);
-  const shownRows = preview.price_rows.slice(0, 50);
+  // The server sends every row that differs, one whose limits or host payout alone change too.
+  const moving = preview.price_rows.filter((row) => row.in_force?.list_rate_micros !== row.new?.list_rate_micros);
+  const unmoved = preview.price_rows.length - moving.length;
+  const shownRows = moving.slice(0, 50);
   const staleCopy = [
     !preview.take.copy.quotes_new && takeMoves ? "the take" : null,
     !preview.billing_copy.quotes_new ? "the billing settings" : null,
@@ -660,7 +663,7 @@ function PreviewPanel({
             Prices that move at the next publish{" "}
             <span className="font-normal text-text-muted">(from today&apos;s inputs)</span>
           </p>
-          {preview.price_rows.length === 0 ? (
+          {moving.length === 0 ? (
             <p className="text-text-muted">No price moves.</p>
           ) : (
             <div className="mt-1 overflow-x-auto">
@@ -686,11 +689,16 @@ function PreviewPanel({
                   ))}
                 </tbody>
               </table>
-              {preview.price_rows.length > shownRows.length ? (
-                <p className="mt-1 text-text-muted">And {preview.price_rows.length - shownRows.length} more.</p>
+              {moving.length > shownRows.length ? (
+                <p className="mt-1 text-text-muted">And {moving.length - shownRows.length} more.</p>
               ) : null}
             </div>
           )}
+          {unmoved ? (
+            <p className="mt-1 text-text-muted">
+              {`${unmoved} other ${unmoved === 1 ? "price stays" : "prices stay"} the same, with new limits or a new host payout.`}
+            </p>
+          ) : null}
           {Object.keys(preview.held).length ? (
             <p className="mt-1 text-text-muted">
               Not repriced: {Object.entries(preview.held).map(([id, why]) => `${gpuName(Number(id))} (${why})`).join("; ")}.

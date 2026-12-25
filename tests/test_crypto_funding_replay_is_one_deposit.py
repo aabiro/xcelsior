@@ -5,7 +5,8 @@ two — on-chain BTC and Lightning. Fixing only the first would have left the
 clause half met while reading as done.
 
 The clause names three rails — *"manual top-up, auto-top-up, and the crypto
-rails"*. Two were asserted by `test_funding_replay_is_one_charge.py`. The third
+rails"*. Two are asserted by `test_funding_replay_is_one_charge.py` and
+`test_automatic_top_up_survives_declines_outages_and_repeats.py`. The third
 was not, and it turned out not to be unasserted so much as **unimplemented**:
 `create_deposit` took no key and deduplicated nothing, so every call ran
 `get_new_address`, inserted a row and locked a fresh BTC/CAD rate.
@@ -311,78 +312,3 @@ def test_a_lightning_key_reused_for_a_different_amount_is_refused(ln_customer, _
             lightning.create_deposit(ln_customer, 21.0, "ln-conflict")
     finally:
         _ln_cleanup(ln_customer)
-
-
-# ── Auto-top-up: the third rail the clause names ──────────────────────
-
-
-def test_the_auto_topup_key_is_stable_inside_one_sweep_interval():
-    """Two sweeps in one interval must derive the *same* key.
-
-    Auto-top-up reaches the already-asserted `charge_saved_card`, so what is
-    unproven is not the charge — it is the **key derivation**, which is the
-    only thing that decides whether two sweeps are one charge or two. The
-    balance does not move until Stripe confirms, so a wallet stays eligible for
-    the whole interval between the charge and the confirmation; if the key
-    varied inside that window the sweep would charge again.
-
-    Derived from the source rather than by running a sweep, because running one
-    needs Stripe, a saved payment method and a funded wallet — none of which
-    make the key derivation any more or less true.
-    """
-    import inspect
-    import re
-
-    from billing import BillingEngine
-
-    source = inspect.getsource(BillingEngine.check_low_balance_and_topup)
-    match = re.search(r'f"autotopup:\{([^}]+)\}:\{([^}]+)\}:"', source)
-    assert match, (
-        "the auto-topup idempotency key is no longer derived as "
-        "autotopup:{customer}:{amount}; two sweeps in one interval may now "
-        "produce two charges"
-    )
-    assert "now // _TOPUP_INFLIGHT_SECONDS" in source, (
-        "the auto-topup key is no longer bucketed by the sweep interval. An "
-        "unbucketed timestamp makes every sweep a new key, which is exactly a "
-        "double charge; a constant key would make a genuinely later top-up "
-        "impossible."
-    )
-
-
-def test_the_auto_topup_bucket_changes_between_intervals_and_not_within_one():
-    """The arithmetic itself, not a claim about it.
-
-    A bucket that never changes blocks legitimate later top-ups; one that
-    changes every second is no bucket at all. Both read as "there is a key".
-    """
-    from billing import _TOPUP_INFLIGHT_SECONDS
-
-    assert _TOPUP_INFLIGHT_SECONDS > 0
-
-    def bucket(t):
-        return int(t // _TOPUP_INFLIGHT_SECONDS)
-
-    # Aligned to a boundary on purpose. The first draft of this test used an
-    # arbitrary timestamp and failed, which was the test being wrong and the
-    # scheme being worth stating precisely: the bucket is a **fixed grid**, not
-    # a window measured from the first charge.
-    base = 1_000_000_000 // _TOPUP_INFLIGHT_SECONDS * _TOPUP_INFLIGHT_SECONDS
-    assert bucket(base) == bucket(
-        base + _TOPUP_INFLIGHT_SECONDS - 1
-    ), "the key changes within a single bucket"
-    assert bucket(base) != bucket(base + _TOPUP_INFLIGHT_SECONDS), (
-        "the key never changes between buckets, so a genuinely later top-up "
-        "would be suppressed forever"
-    )
-
-    # And the consequence, asserted rather than assumed: two sweeps one second
-    # apart get *different* keys when they straddle a boundary. That is why the
-    # code calls in-flight suppression the primary guard and this key the last
-    # line of defence — the key alone does not close the window, and a comment
-    # claiming otherwise would be wrong.
-    edge = base + _TOPUP_INFLIGHT_SECONDS
-    assert bucket(edge - 1) != bucket(edge), (
-        "a boundary straddle no longer produces distinct keys; if that is now "
-        "intended, the in-flight suppression comment needs revisiting"
-    )

@@ -251,6 +251,44 @@ def test_only_the_hosts_owner_reads_or_sets_its_floor_in_whole_cents(paid_fleet)
     assert cleared.json()["payout_floor_micros"] is None and cleared.json()["offered"] is True
 
 
+def test_a_host_is_shown_the_next_publish_not_one_a_waiting_config_will_set(
+    paid_fleet,  # noqa: F811
+):
+    """A saved publish time is not the next one while its config waits out a take notice."""
+    from datetime import timedelta
+    from zoneinfo import ZoneInfo
+
+    from tests._db_helpers import config_back_to, new_test_config, newest_test_config
+    from tests._db_helpers import publish_test_book
+
+    owner = _register("next-publish")
+    host_id = paid_fleet["host"]
+    with _get_pg_pool().connection() as conn:
+        conn.execute(
+            "UPDATE hosts SET owner_user_id = %s WHERE host_id = %s", (owner["user_id"], host_id)
+        )
+    path = f"/api/hosts/{host_id}/payout-floor"
+    publish_test_book()  # nothing left waiting by another test
+    before = newest_test_config()
+    shown = client.get(path, headers=owner["headers"]).json()["next_publish_at"]
+    other_time = (
+        datetime.now(timezone.utc).astimezone(ZoneInfo(before["publish_time_zone"]))
+        + timedelta(minutes=30)
+    ).strftime("%H:%M")
+    try:
+        new_test_config(
+            {
+                "publish_local_time": other_time,
+                "take_ladder_on": False,
+                "take_rate_bp": 1_000 if before["take_rate_bp"] != 1_000 else 1_100,
+            },
+            reason="a publish time that waits with its take",
+        )
+        assert client.get(path, headers=owner["headers"]).json()["next_publish_at"] == shown
+    finally:
+        config_back_to(before, reason="the next publish a host is shown")
+
+
 def test_the_database_keeps_a_floor_in_positive_whole_cents(paid_fleet):  # noqa: F811
     for bad in (12_345, 0, -10_000):
         with pytest.raises(psycopg.errors.CheckViolation):

@@ -424,6 +424,12 @@
    "excluded": "counts against the per-IP sign-in limit the monitor's own sign-ins need"
   },
   {
+   "path": "/api/auth/oauth/okta/start",
+   "kind": "public",
+   "module": "auth",
+   "params": false
+  },
+  {
    "path": "/api/auth/oauth/providers",
    "kind": "public",
    "module": "auth",

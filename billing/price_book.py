@@ -18,8 +18,8 @@ Two halves, kept apart on purpose:
 
 The engine's settings are a ``pricing_configs`` row. A change is a new row
 (:func:`create_config`, previewed first by :func:`preview_config`), and the
-publish computes the next book with the newest one
-(:func:`settings_for_next_publish`). Everything that charges, pays or locks
+publish computes the next book with the newest one ready by its publish time
+(:func:`settings_to_publish`). Everything that charges, pays or locks
 reads the config in force (:func:`in_force`): the one the live book was
 published with, so a new config takes effect at the next publish for every
 reader at once.
@@ -220,7 +220,12 @@ def base_rate(
     previous_base_micros: int | None,
     busy_bp: int | None,
 ) -> tuple[int, int, bool]:
-    """``(base, ceiling, floor_over_ceiling)`` for one GPU type, in whole cents."""
+    """``(base, ceiling, floor_over_ceiling)`` for one GPU type, in whole cents.
+
+    A publish moves the base toward its target by at most ``max_step_bp``. Where
+    that step is too small to change a whole cent, the base moves one cent, or
+    a rate under about ten cents would stay where it is whatever the market does.
+    """
     target = (
         reference
         * Fraction(BP - settings.target_discount_bp, BP)
@@ -235,6 +240,11 @@ def base_rate(
             change = Fraction(0)
         step = Fraction(settings.max_step_bp, BP)
         moved = previous * (1 + max(-step, min(step, change)))
+        if change and round_to_cent(moved) == previous_base_micros:
+            goal = round_to_cent(target)
+            if goal != previous_base_micros:
+                one_cent = MICROS_PER_CENT if goal > previous_base_micros else -MICROS_PER_CENT
+                moved = previous + one_cent
     ceiling = cents_down(reference * Fraction(settings.ceiling_ratio_bp, BP))
     if floor_micros > ceiling:
         return ceiling, ceiling, True
@@ -461,11 +471,12 @@ def _one(conn, query: str, params: Sequence[Any] = ()) -> tuple | None:
 
 
 def settings_for_next_publish(conn) -> Settings:
-    """The newest config: the one the next publish computes its book with.
+    """The newest config: the one a new config is saved over.
 
-    Only the publish and the time of the next one read it. Everything that
-    charges, pays or locks reads :func:`settings_in_force` instead, so a new
-    config changes nothing until a book is published with it.
+    A publish uses it once it is ready (:func:`settings_to_publish`), and the
+    first one uses it whatever its age. Everything that charges, pays or locks
+    reads :func:`settings_in_force` instead, so a new config changes nothing
+    until a book is published with it.
     """
     row = _one(
         conn,
@@ -633,7 +644,22 @@ def _takes(settings: Settings) -> dict[str, int]:
     return _terms(settings).by_level()
 
 
-def _waiting(conn, current: Settings) -> list[tuple[Settings, datetime | None]]:
+@dataclass(frozen=True, slots=True)
+class Waiting:
+    """A config saved since the one in force."""
+
+    settings: Settings
+    saved_at: datetime
+    #: When the notice its take owes ends; None when it changes no take.
+    notice_ends: datetime | None
+
+    @property
+    def ready_at(self) -> datetime:
+        """The first moment a publish time may use it: once it is saved and its notice is over."""
+        return self.saved_at if self.notice_ends is None else max(self.saved_at, self.notice_ends)
+
+
+def _waiting(conn, current: Settings) -> list[Waiting]:
     """Every config newer than ``current`` (in force), newest first, with when its notice ends.
 
     None when its take is the one in force. Otherwise the notice runs from the
@@ -652,7 +678,7 @@ def _waiting(conn, current: Settings) -> list[tuple[Settings, datetime | None]]:
         ).fetchall()
     in_force_takes = _takes(current)
     previous, told_at = in_force_takes, None
-    waiting: list[tuple[Settings, datetime | None]] = []
+    waiting: list[Waiting] = []
     for row in rows:
         settings = _settings(row[1:])
         takes = _takes(settings)
@@ -661,26 +687,74 @@ def _waiting(conn, current: Settings) -> list[tuple[Settings, datetime | None]]:
         elif told_at is None or takes != previous:
             told_at = row[0]
         previous = takes
-        waiting.append((settings, None if told_at is None else told_at + TAKE_NOTICE))
+        waiting.append(
+            Waiting(settings, row[0], None if told_at is None else told_at + TAKE_NOTICE)
+        )
     return waiting[::-1]
 
 
-def settings_to_publish(conn, at: datetime) -> Settings:
-    """The config a book published at ``at`` is computed with.
+def _turns(conn) -> list[tuple[datetime | None, Settings]]:
+    """Which config the publish times use, over time: ``(from, config)``, oldest first.
 
-    The newest config whose take hosts have had :data:`TAKE_NOTICE` of by
-    ``at``: the newest one, unless it changes a take too recently, and at the
-    latest the config in force. Before any book is live nothing is in force
-    and nothing is owed notice, so the newest config is used.
+    The config in force to begin with (from None), then each newer one from
+    the moment it is ready (:attr:`Waiting.ready_at`) until a newer one is. A
+    config sets both what a book is computed with and the time of day it is
+    published at, so this is the one place that says when each takes over.
+    Before any book is live nothing is in force and nothing is owed notice, so
+    the newest config has every turn.
     """
     live, current = in_force(conn)
-    newest = settings_for_next_publish(conn)
-    if live is None or newest.config_version == current.config_version:
-        return newest
-    for settings, notice_ends in _waiting(conn, current):
-        if notice_ends is None or notice_ends <= at:
-            return settings
-    return current
+    if live is None:
+        return [(None, settings_for_next_publish(conn))]
+    turns: list[tuple[datetime | None, Settings]] = [(None, current)]
+    waiting = _waiting(conn, current)
+    for ready_at in sorted({w.ready_at for w in waiting}):
+        newest = next(w.settings for w in waiting if w.ready_at <= ready_at)
+        if newest.config_version != turns[-1][1].config_version:
+            turns.append((ready_at, newest))
+    return turns
+
+
+def settings_to_publish(conn, at: datetime) -> Settings:
+    """The config the book of the publish time ``at`` is computed with.
+
+    The newest config that was saved by ``at`` and whose take hosts had had
+    :data:`TAKE_NOTICE` of by then, and at the latest the config in force. A
+    config saved after a publish time waits for the next one, however late
+    that book is written, so it takes effect when its preview said.
+    """
+    return [settings for since, settings in _turns(conn) if since is None or since <= at][-1]
+
+
+def next_publish(conn, now: datetime) -> tuple[datetime, Settings]:
+    """The first publish time after ``now``, and the config its book will use."""
+    turns = _turns(conn)
+    for n, (since, settings) in enumerate(turns):
+        until = turns[n + 1][0] if n + 1 < len(turns) else None
+        if until is not None and until <= now:
+            continue
+        slot = next_slot_after(now if since is None else max(now, since), settings)
+        if until is None or slot < until:
+            return slot, settings
+    raise AssertionError("the last config's turn has no end")
+
+
+def due_slot(conn, now: datetime) -> datetime:
+    """The latest publish time that has come round by ``now``: the book that is due.
+
+    A new config's publish times count only from when it is ready. Counted
+    before that, a changed time of day would find yesterday's at the new time
+    without a book, and publish it at once.
+    """
+    before = now
+    for since, settings in reversed(_turns(conn)):
+        if since is not None and since > now:
+            continue
+        slot = slot_on_or_before(before, settings)
+        if since is None or slot >= since:
+            return slot
+        before = since
+    raise AssertionError("the config in force has the first turn")
 
 
 def _row(values: Sequence[Any]) -> Row:
@@ -842,9 +916,9 @@ def publish_slot(slot_at: datetime, *, published_by: str = "price_book_publish")
 
     One transaction: the live pointer is locked first, so two publishers run
     one after the other, and the book, its rows, the pointer and the alerts
-    commit together or not at all. The book is computed with
-    :func:`settings_to_publish`: the newest config, unless its take is still
-    within its notice.
+    commit together or not at all. The book is computed with the config that
+    was ready at ``slot_at`` (:func:`settings_to_publish`), however late it is
+    written.
     """
     from db import pg_transaction
 
@@ -855,9 +929,7 @@ def publish_slot(slot_at: datetime, *, published_by: str = "price_book_publish")
         ).fetchone()
         if existing is not None:
             return {"published": False, "book_version": int(existing[0]), "slot_at": slot_at}
-        # A take change waits out its notice: the later of the slot and now,
-        # so a slot published late never counts as earlier than it went live.
-        settings = settings_to_publish(conn, max(slot_at, datetime.now(timezone.utc)))
+        settings = settings_to_publish(conn, slot_at)
         local_day = slot_at.astimezone(ZoneInfo(settings.publish_time_zone)).date()
         inputs = gather_inputs(conn, slot_at, local_day, live)
         book = compute_book(settings, inputs, local_day)
@@ -946,7 +1018,8 @@ def publish_due(now: datetime | None = None) -> dict:
     now = now or datetime.now(timezone.utc)
     with pg_transaction() as conn:
         settings = settings_to_publish(conn, now)
-    result = publish_slot(slot_on_or_before(now, settings))
+        slot_at = due_slot(conn, now)
+    result = publish_slot(slot_at)
     with pg_transaction() as conn:
         live = conn.execute("""SELECT b.published_at FROM live_price_book l
                  JOIN price_books b ON b.book_version = l.book_version""").fetchone()
@@ -1367,8 +1440,8 @@ def _candidate_notice_ends(
         return None
     if base.config_version != current.config_version and takes == _takes(base):
         waiting = _waiting(conn, current)
-        if waiting and waiting[0][1] is not None:
-            return waiting[0][1]
+        if waiting and waiting[0].notice_ends is not None:
+            return waiting[0].notice_ends
     return now + TAKE_NOTICE
 
 
@@ -1551,18 +1624,18 @@ def config_view(conn) -> dict[str, Any]:
     now = datetime.now(timezone.utc)
     waiting = None
     if newest.config_version != current.config_version:
-        notice_ends = _waiting(conn, current)[0][1] if live is not None else None
+        notice_ends = _waiting(conn, current)[0].notice_ends if live is not None else None
         waiting = {
             "config_version": newest.config_version,
             **settings_view(newest),
             "take_notice_ends_at": None if notice_ends is None else utc_instant(notice_ends),
         }
-    upcoming = settings_to_publish(conn, now)
+    next_at, upcoming = next_publish(conn, now)
     return {
         "live_book": live,
         "in_force": {"config_version": current.config_version, **settings_view(current)},
         "waiting": waiting,
-        "next_publish_at": utc_instant(next_slot_after(now, upcoming)),
+        "next_publish_at": utc_instant(next_at),
         "next_publish_config_version": upcoming.config_version,
     }
 

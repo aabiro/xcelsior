@@ -382,6 +382,26 @@ def last_billed_period_end(job_id: str) -> float | None:
     return None
 
 
+def _waits_for_payment(conn, *, job_id: str, owner_id: str, period_end: float) -> bool:
+    """Whether a finished worker's last slice already failed and its wallet is still suspended.
+
+    A suspended wallet refuses every charge until a deposit reactivates it, so
+    another attempt could only record the same failure and tell the customer
+    again. A deposit, however small, brings the slice back.
+    """
+    return (
+        conn.execute(
+            """SELECT 1 FROM wallets w
+                WHERE w.customer_id=%s AND w.status='suspended'
+                  AND EXISTS (SELECT 1 FROM billing_cycles b
+                               WHERE b.job_id=%s AND b.resource_type='serverless_gpu'
+                                 AND b.status='failed' AND b.period_end>=%s)""",
+            (owner_id, job_id, period_end),
+        ).fetchone()
+        is not None
+    )
+
+
 def charge_serverless_execution(billing_engine, repo, worker, endpoint, **kwargs) -> dict:
     """Serialize a worker slice and commit debit, cycle and token consumption together."""
     from db import _get_pg_pool
@@ -558,21 +578,29 @@ def _charge_serverless_execution(
 
     rate = _quote["rate_per_gpu_micros"] / 1_000_000
     gpu_count = _quote["gpu_count"]
-    gpu_seconds = max(0, int(math.ceil(duration_sec)))
-    gpu_amount_cad = estimate_cost_cad(gpu_seconds, rate, gpu_count)
-    blended_cad = blended_period_amount(gpu_amount_cad, token_cost_cad)
     rate_micros = int(_quote["rate_per_gpu_micros"])
-    if endpoint.get("single_run"):
-        requested_micros = (gpu_seconds * rate_micros * gpu_count + 3599) // 3600
-    else:
-        # Half-up to the micro. Rounding the dollar amount to $0.0001 first
-        # moved a slice by up to a ten-thousandth of a dollar.
-        gpu_micros = (gpu_seconds * rate_micros * gpu_count + 1800) // 3600
-        if blended_on:
-            # The blended slice is the higher of GPU time and token cost.
-            requested_micros = max(gpu_micros, cad_to_micros(token_cost_cad or 0))
-        else:
-            requested_micros = gpu_micros
+    single_run = bool(endpoint.get("single_run"))
+
+    # The run so far is rounded up to a whole second, and to the micro, once.
+    # A slice is what that adds to the run as it stood at the last paid slice.
+    # Rounding each slice by itself charged up to a second more every time.
+    def seconds_run(until: float) -> int:
+        # Execution times are kept to the microsecond.
+        return max(0, math.ceil(round(until - _quote["execution_start"], 6)))
+
+    def gpu_owed_micros(seconds: int) -> int:
+        # A single run rounds up, as the price its owner approved did.
+        return (seconds * rate_micros * gpu_count + (3599 if single_run else 1800)) // 3600
+
+    ran, already_billed = seconds_run(period_end), seconds_run(period_start)
+    gpu_seconds = ran - already_billed
+    gpu_micros = gpu_owed_micros(ran) - gpu_owed_micros(already_billed)
+    gpu_amount_cad = micros_to_cad(gpu_micros)
+    blended_cad = blended_period_amount(gpu_amount_cad, token_cost_cad)
+    requested_micros = gpu_micros
+    if blended_on and not single_run:
+        # The blended slice is the higher of GPU time and token cost.
+        requested_micros = max(gpu_micros, cad_to_micros(token_cost_cad or 0))
     # The caller holds the endpoint row through debit and totals update. The
     # remaining budget is shared across its workers and cannot be spent twice.
     # Unbilled tokens do not shrink this debit: this slice is what bills them
@@ -599,6 +627,15 @@ def _charge_serverless_execution(
             "gpu_amount_cad": gpu_amount_cad,
             "token_cost_cad": round(float(token_cost_cad or 0.0), 6),
             "reason": "endpoint_budget_exhausted" if remaining_micros == 0 else "zero_amount",
+        }
+    if worker.get("released_at") is not None and _waits_for_payment(
+        _conn, job_id=job_id, owner_id=owner_id, period_end=period_end
+    ):
+        return {
+            "charged": False,
+            "gpu_seconds": gpu_seconds,
+            "amount_cad": 0.0,
+            "reason": "awaiting_payment",
         }
 
     desc = description or (

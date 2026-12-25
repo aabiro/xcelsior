@@ -292,7 +292,9 @@ def test_a_hold_a_release_before_224_began_keeps_the_dates_its_first_email_gave(
         shorter = {"zero_balance_hold_s": 3 * DAY, "zero_balance_second_email_s": DAY}
         with config_in_force(shorter, reason="a shorter hold, after the deploy") as later:
             with pg_transaction() as conn:
-                view = hold.hold_view({"customer_id": owner, "zero_since": since}, conn)
+                view = hold.hold_view(
+                    {"customer_id": owner, "zero_since": since}, conn, now=since + DAY
+                )
                 assert view["deletes_at"] == since + 7 * DAY, view
                 with conn.cursor(row_factory=dict_row) as cur:
                     kept, terms = hold.hold_terms(cur, owner, since)

@@ -68,6 +68,7 @@ def every_email() -> dict:
     import payout_emails
     import provider_expectations
     import support_tickets
+    import topup_emails
 
     return {
         "verify-email": a.verify_email(NAME, f"{ROOT}/verify-email?token=sample"),
@@ -116,6 +117,12 @@ def every_email() -> dict:
                 "shortfall_if_all_approved_micros": 140_000_000,
             },
             ROOT,
+        ),
+        "auto-topup-off": topup_emails.auto_topup_off(
+            NAME, declines=3, balance_micros=4_200_000, amount_micros=25_000_000, root=ROOT
+        ),
+        "auto-topup-off-at-zero": topup_emails.auto_topup_off(
+            NAME, declines=3, balance_micros=0, amount_micros=25_000_000, root=ROOT
         ),
         "product-update": _product_update(),
         "host-attention": _host_attention("en"),

@@ -46,14 +46,24 @@ def serialize_native_period(conn, job_id, *, wait=True):
     )
 
 
+#: Automatic top-up turned itself off after its last allowed decline.
+AUTO_TOPUP_OFF = "billing_auto_topup_off"
+WALLET_NOTICES = frozenset({"billing_low_balance", "billing_suspended", AUTO_TOPUP_OFF})
+#: The notices also sent by email. Whoever relies on automatic top-up is not
+#: watching their balance, so a notice only the app shows may come too late.
+EMAILED_NOTICES = frozenset({AUTO_TOPUP_OFF})
+_NOTICE_EVENT = "billing.v1.wallet_notice_requested"
+_EMAIL_EVENT = "billing.v1.wallet_email_requested"
+
+
 def queue_wallet_notice(conn, customer_id, kind, title, body, data):
-    if kind not in {"billing_low_balance", "billing_suspended"}:
+    if kind not in WALLET_NOTICES:
         raise ValueError("unsupported wallet notice")
     event_id = append_event(
         conn,
         aggregate_type="wallet",
         aggregate_id=customer_id,
-        event_type="billing.v1.wallet_notice_requested",
+        event_type=_NOTICE_EVENT,
         payload={
             "customer_id": customer_id,
             "kind": kind,
@@ -124,14 +134,23 @@ def queue_failed_cycle_stop(conn, job, result):
 
 
 def handle_wallet_notice(event: OutboxEvent):
+    """Show a queued notice in the app, and queue its email where it has one.
+
+    The email is an effect of its own, one per person, queued with the notice
+    in one transaction: a mail server that is down delays only that email, and
+    a notice delivered twice adds neither a second notice nor a second email.
+    """
     from db import _get_pg_pool, NotificationStore
 
     if current_service() != "api":
         raise RuntimeError("wallet notice consumer requires the API identity")
-    if event.event_type != "billing.v1.wallet_notice_requested":
+    if event.event_type == _EMAIL_EVENT:
+        _send_wallet_email(event)
+        return
+    if event.event_type != _NOTICE_EVENT:
         raise ValueError("unexpected billing notice event")
     p = event.payload
-    if p.get("kind") not in {"billing_low_balance", "billing_suspended"}:
+    if p.get("kind") not in WALLET_NOTICES:
         raise ValueError("unsupported wallet notice")
     base_id = "notif-billing-" + event.event_id
     delivered: list[str] = []
@@ -167,8 +186,53 @@ def handle_wallet_notice(event: OutboxEvent):
             ).fetchone()
             if inserted:
                 delivered.append(notification_id)
+                if p["kind"] in EMAILED_NOTICES:
+                    append_event(
+                        conn,
+                        aggregate_type="wallet",
+                        aggregate_id=p["customer_id"],
+                        event_type=_EMAIL_EVENT,
+                        payload={"user_id": user_id, "kind": p["kind"], "data": p["data"]},
+                        destination_class="billing_notice",
+                        idempotency_key="wallet_email:" + notification_id,
+                        tenant_id=p["customer_id"],
+                    )
     for notification_id in delivered:
         NotificationStore.deliver(notification_id)
+
+
+def _send_wallet_email(event: OutboxEvent) -> None:
+    """Email one person about their wallet. Raises when it was not taken, so it is retried."""
+    from ai_assistant_config import BASE_URL
+    from db import _get_pg_pool
+    from scheduler import ALERT_CONFIG, send_email
+    from synthetic_accounts import is_monitor_account
+    from topup_emails import auto_topup_off
+
+    p = event.payload
+    if p.get("kind") != AUTO_TOPUP_OFF:
+        raise ValueError("unsupported wallet email")
+    if not ALERT_CONFIG.get("email_enabled"):
+        log.warning("wallet email %s not sent: no mail server is configured", event.event_id)
+        return
+    with _get_pg_pool().connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        person = cur.execute(
+            "SELECT email, name FROM users WHERE user_id = %s", (p["user_id"],)
+        ).fetchone()
+    if person is None or not person["email"] or is_monitor_account(person):
+        return
+    data = p["data"]
+    message = auto_topup_off(
+        person["name"],
+        declines=int(data["declines"]),
+        balance_micros=int(data["balance_micros"]),
+        amount_micros=int(data["amount_micros"]),
+        root=BASE_URL,
+    )
+    if not send_email(
+        message.subject, message.text, to_email=person["email"], html_body=message.html
+    ):
+        raise RuntimeError("the mail server did not take the wallet email")
 
 
 def handle_failed_cycle_stop(event: OutboxEvent):

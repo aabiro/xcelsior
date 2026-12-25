@@ -601,7 +601,7 @@ class _Stripe:
         self.PaymentIntent = _Intents(answers)
 
 
-def _top_up(conn, *, customer_id: str, deposit: bool) -> str:
+def _top_up(conn, *, customer_id: str, deposit: bool, by_payment: bool = False) -> str:
     """One Stripe top-up the webhook recorded: a deposit, or a test-mode grant."""
 
     event_id = f"evt_fee_{uuid.uuid4().hex}"
@@ -623,7 +623,7 @@ def _top_up(conn, *, customer_id: str, deposit: bool) -> str:
             customer_id,
             20_000_000,
             description="Stripe deposit",
-            idempotency_key=f"stripe:{event_id}",
+            idempotency_key=f"stripe:{intent_id if by_payment else event_id}",
         )
     else:
         double_entry.post_credit(
@@ -632,9 +632,32 @@ def _top_up(conn, *, customer_id: str, deposit: bool) -> str:
             20_000_000,
             kind="unfunded",
             description="Stripe test-mode top-up",
-            idempotency_key=f"stripe:{event_id}",
+            idempotency_key=f"stripe:{intent_id if by_payment else event_id}",
         )
     return intent_id
+
+
+def test_a_top_up_keyed_by_its_payment_and_told_twice_has_its_fee_posted_once():
+    """The deposit's key is the payment (``stripe_connect._deposit_key``), not either event."""
+    customer = f"customer-fee-{uuid.uuid4().hex[:10]}"
+    with _pool().connection() as conn:
+        intent_id = _top_up(conn, customer_id=customer, deposit=True, by_payment=True)
+        conn.execute(
+            """
+            INSERT INTO stripe_event_inbox (event_id, event_type, created_unix, received_at,
+                                            payload, status, livemode)
+            SELECT event_id || '_again', event_type, created_unix, received_at, payload, status,
+                   livemode
+              FROM stripe_event_inbox WHERE payload->'data'->'object'->>'id' = %s
+            """,
+            (intent_id,),
+        )
+        conn.commit()
+    stripe = _Stripe(
+        {intent_id: {"latest_charge": {"balance_transaction": {"fee": 88, "currency": "cad"}}}}
+    )
+    assert card_fees.sweep_card_fees(limit=EVERY_HOST, stripe_mod=stripe)["posted"] == 1
+    assert stripe.PaymentIntent.asked.count(intent_id) == 1
 
 
 def test_what_stripe_kept_of_a_top_up_is_posted_once(monkeypatch):

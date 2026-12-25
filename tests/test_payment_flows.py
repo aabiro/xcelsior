@@ -184,7 +184,7 @@ class TestStripeWebhookDepositIdempotency:
                      FROM ledger_transactions t JOIN ledger_postings p USING (tx_id)
                     WHERE t.idempotency_key = %s
                     ORDER BY p.account""",
-                (f"stripe:{event_id}",),
+                (f"stripe:{stripe_intent_id}",),
             ).fetchall()
         assert [(r["account"], r["amount_micros"]) for r in postings] == [
             ("customer_paid", 5_000_000),

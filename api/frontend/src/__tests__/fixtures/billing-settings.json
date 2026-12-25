@@ -469,7 +469,7 @@
       "setting": "max_step_bp",
       "label": "Largest daily move",
       "group": "Daily prices",
-      "decides": "the most one publish moves a rate",
+      "decides": "the most one publish moves a rate, or one cent if that is more",
       "unit": "basis points",
       "edited_as": "percent",
       "column": "integer",

@@ -166,7 +166,11 @@ DECISIONS: tuple[Decision, ...] = (
         )
         for setting, decides, unit in (
             ("deadband_bp", "how far a rate may drift before a publish moves it", "basis points"),
-            ("max_step_bp", "the most one publish moves a rate", "basis points"),
+            (
+                "max_step_bp",
+                "the most one publish moves a rate, or one cent if that is more",
+                "basis points",
+            ),
             (
                 "target_discount_bp",
                 "how far under the market reference a rate aims",

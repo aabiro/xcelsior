@@ -4153,6 +4153,11 @@ export interface components {
              * @default false
              */
             trust_browser: boolean;
+            /**
+             * Login Hint
+             * @default
+             */
+            login_hint: string;
         };
         /**
          * SpendCapExtendIn

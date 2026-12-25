@@ -24,11 +24,12 @@ deletion date an email already promised.
 - **The sweep** (``bg_worker`` task ``zero_balance_hold``) walks the wallets at
   zero that hold something and does each step of their hold once
   (``zero_balance_hold_steps``): the email at zero, the second email (step
-  ``day5_email``) and, when the hold ends, the deletion. The deletion waits until both
-  emails were sent, or there was no one to send them to, so nothing is deleted
-  unannounced (an email that keeps failing keeps the data, uncharged, and is
-  logged for an operator); a top-up before it clears the clock and nothing
-  happens.
+  ``day5_email``) and, when the hold ends, the deletion. The deletion waits until the
+  second email was sent, or there was no one to send it to, so nothing is deleted
+  unannounced; the first is not sent after it, and a second email that went out late still gives its full warning
+  (:func:`deletion_time`). A step that fails is tried again, further and further
+  apart but never given up, and its data is kept, uncharged, until it works. A
+  top-up before the deletion clears the clock and nothing happens.
 - **The deletion** lets go of every stored disk (reason ``zero_balance``),
   terminates every stopped instance (a stopped instance is its disk), detaches
   and deletes every volume. A volume attached to an instance that is still
@@ -42,22 +43,33 @@ monitor's accounts.
 from __future__ import annotations
 
 import logging
+import math
 import time
 from dataclasses import dataclass
 from typing import Any, Callable
 
 from psycopg import sql
 
-from billing_terms import BillingTerms, days
+from billing_terms import DAY_S, BillingTerms
 from email_brand import Email, RenderedEmail, compose, greeting, human_date
 
 log = logging.getLogger("xcelsior.zero_balance_hold")
 
-MAX_ATTEMPTS = 3
+#: How long a failed step waits for each next try; the last wait repeats. A step
+#: is never given up: mail that was down for a day must not leave a customer
+#: untold, nor a deletion that could not finish keep their data for good.
+RETRY_WAITS_S = (300, 3600, 6 * 3600, DAY_S)
+#: Tries after which a failing step is logged as an error, for an operator.
+ALARM_AFTER = 3
+#: Emails that fail one after another before a sweep takes the mail server to be
+#: down and sends no more; each one can wait on it, and the other background
+#: jobs, billing among them, wait for the sweep.
+MAIL_DOWN_AFTER = 3
+#: A second email this much after its time went out late, and moves the deletion.
+LATE_S = 3600
 #: A claim left ``working`` by a sweep that died mid-step is stale after
 #: this: the step is claimable again instead of never being retried.
 CLAIM_STALE_S = 3600
-BATCH = 100
 SUPPORT = "support@xcelsior.ca"
 
 #: An account is at zero while its zero-balance clock runs, or when it holds nothing.
@@ -202,17 +214,17 @@ def _email(
     )
 
 
-def _days(seconds: int) -> str:
-    count = days(seconds)
-    return f"{count} day" if count == 1 else f"{count} days"
+def _days_left(deletes_at: float, now: float) -> str:
+    """The days from ``now`` to the deletion, a started day counting whole."""
+    count = max(1, math.ceil(round(deletes_at - now) / DAY_S))
+    return "1 day" if count == 1 else f"{count} days"
 
 
 def zero_email(
-    name: str | None, stored: Held, zero_since: float, root: str, terms: BillingTerms
+    name: str | None, stored: Held, deletes_at: float, now: float, root: str
 ) -> RenderedEmail:
-    """The email when the balance reaches zero, under the hold's ``terms``."""
-    deletes_at = zero_since + terms.zero_balance_hold_s
-    kept = _days(terms.zero_balance_hold_s)
+    """The email when the balance reaches zero, as it reads when sent at ``now``."""
+    kept = _days_left(deletes_at, now)
     return _email(
         subject=f"Your balance is at zero: your disks are kept for {kept}",
         preview=f"Add funds by {human_date(deletes_at)} to keep your data.",
@@ -231,11 +243,10 @@ def zero_email(
 
 
 def day5_email(
-    name: str | None, stored: Held, zero_since: float, root: str, terms: BillingTerms
+    name: str | None, stored: Held, deletes_at: float, now: float, root: str
 ) -> RenderedEmail:
-    """The second email of the hold (the start of day 5 under the seeded ``terms``)."""
-    deletes_at = zero_since + terms.zero_balance_hold_s
-    left = _days(terms.zero_balance_hold_s - terms.zero_balance_second_email_s)
+    """The second email of the hold (day 5 under the seeded config), sent at ``now``."""
+    left = _days_left(deletes_at, now)
     return _email(
         subject=f"Your disks will be deleted in {left}",
         preview=f"Add funds by {human_date(deletes_at)} to keep your data.",
@@ -292,52 +303,66 @@ def hold_terms(cur, owner: str, zero_since: float) -> tuple[int, BillingTerms]:
     return int(version), billing_terms_of_version(conn, int(version))
 
 
-def _claim(cur, owner: str, zero_since: float, step: str, config_version: int) -> bool:
+def _claim(
+    cur,
+    owner: str,
+    zero_since: float,
+    step: str,
+    config_version: int,
+    *,
+    now: float | None = None,
+) -> bool:
     """Take ``step`` of this hold; False when another sweep has it or it is not due.
 
     Every step of a hold records the config the hold follows
     (:data:`_HOLD_CONFIG`); ``config_version`` (the config the caller read) is
     recorded only by the first. The claim holds the wallet's lock until its
-    transaction ends, so two sweeps that read the config either side of a
-    publish cannot record two.
+    transaction ends, so two sweeps cannot both find a step due, nor two that
+    read the config either side of a publish record two.
     """
+    now = time.time() if now is None else now
     cur.execute("SELECT 1 FROM wallets WHERE customer_id = %s FOR UPDATE", (owner,))
-    row = cur.execute(
+    if not _due(cur, owner, zero_since, step, now):
+        return False
+    cur.execute(
         sql.SQL("""INSERT INTO zero_balance_hold_steps
-               (customer_id, zero_since, step, status, config_version)
+               (customer_id, zero_since, step, status, config_version, updated_at)
             VALUES (%(owner)s, %(zero_since)s, %(step)s, 'working',
-                    COALESCE({}, %(config_version)s))
+                    COALESCE({}, %(config_version)s), to_timestamp(%(now)s))
             ON CONFLICT (customer_id, zero_since, step) DO UPDATE
                SET status = 'working', attempts = zero_balance_hold_steps.attempts + 1,
-                   updated_at = clock_timestamp()
-             WHERE zero_balance_hold_steps.attempts < %(max_attempts)s
-               AND (zero_balance_hold_steps.status = 'failed'
-                    OR (zero_balance_hold_steps.status = 'working'
-                        AND zero_balance_hold_steps.updated_at
-                            < clock_timestamp() - make_interval(secs => %(stale_s)s)))
-            RETURNING step""").format(_HOLD_CONFIG),
+                   updated_at = EXCLUDED.updated_at""").format(_HOLD_CONFIG),
         {
             "owner": owner,
             "zero_since": zero_since,
             "step": step,
             "config_version": config_version,
-            "max_attempts": MAX_ATTEMPTS,
-            "stale_s": CLAIM_STALE_S,
+            "now": now,
         },
-    ).fetchone()
-    return row is not None
+    )
+    return True
 
 
-def _finish(cur, owner: str, zero_since: float, step: str, status: str, detail: str = ""):
+def _finish(
+    cur,
+    owner: str,
+    zero_since: float,
+    step: str,
+    status: str,
+    detail: str = "",
+    *,
+    now: float | None = None,
+):
     cur.execute(
         """UPDATE zero_balance_hold_steps
-              SET status = %s, detail = %s, updated_at = clock_timestamp()
+              SET status = %s, detail = %s, updated_at = to_timestamp(%s)
             WHERE customer_id = %s AND zero_since = %s AND step = %s""",
-        (status, detail[:500], owner, zero_since, step),
+        (status, detail[:500], time.time() if now is None else now, owner, zero_since, step),
     )
 
 
-def _status(cur, owner: str, zero_since: float, step: str) -> tuple[str | None, int, float | None]:
+def _status(cur, owner: str, zero_since: float, step: str) -> tuple[str | None, int, float]:
+    """``(status, tries, when it last changed)`` of a step; no status before its first try."""
     row = cur.execute(
         """SELECT status, attempts, extract(epoch FROM updated_at) AS updated
              FROM zero_balance_hold_steps
@@ -345,25 +370,48 @@ def _status(cur, owner: str, zero_since: float, step: str) -> tuple[str | None, 
         (owner, zero_since, step),
     ).fetchone()
     if row is None:
-        return (None, 0, None)
+        return (None, 0, 0.0)
     return (row["status"], int(row["attempts"]), float(row["updated"]))
 
 
-def _due(cur, owner: str, zero_since: float, step: str) -> bool:
-    """Whether ``step`` is still to do: never tried, failed with attempts
-    left, or claimed by a sweep that died before finishing it (stale)."""
+def _due(cur, owner: str, zero_since: float, step: str, now: float) -> bool:
+    """Whether ``step`` is still to do: never tried, failed long enough ago
+    (:data:`RETRY_WAITS_S`), or claimed by a sweep that died before finishing it."""
     status, attempts, updated = _status(cur, owner, zero_since, step)
     if status is None:
         return True
-    if attempts >= MAX_ATTEMPTS:
-        return False
     if status == "failed":
-        return True
-    return status == "working" and updated is not None and time.time() - updated >= CLAIM_STALE_S
+        return now - updated >= RETRY_WAITS_S[min(attempts, len(RETRY_WAITS_S)) - 1]
+    return status == "working" and now - updated >= CLAIM_STALE_S
+
+
+def deletion_time(cur, owner: str, zero_since: float, terms: BillingTerms, now: float) -> float:
+    """When this hold deletes its disks, as far as is known at ``now``.
+
+    The end of the hold, unless the second email went out late or, its time
+    past, has still to go out: then as long after that email as one sent on time
+    gives. With no one to warn (the email was skipped) it is the end of the hold.
+    """
+    ends = zero_since + terms.zero_balance_hold_s
+    status, _attempts, updated = _status(cur, owner, zero_since, "day5_email")
+    if status == "skipped":
+        return ends
+    sent = updated if status == "done" else now
+    if sent <= zero_since + terms.zero_balance_second_email_s + LATE_S:
+        return ends
+    return sent + terms.zero_balance_hold_s - terms.zero_balance_second_email_s
+
+
+def _announced(cur, owner: str, zero_since: float) -> bool:
+    """Whether the second email of this hold went out, or there was no one to send it to."""
+    return _status(cur, owner, zero_since, "day5_email")[0] in ("done", "skipped")
 
 
 def _still_at_zero(cur, owner: str, zero_since: float) -> bool:
-    row = cur.execute("SELECT zero_since FROM wallets WHERE customer_id = %s", (owner,)).fetchone()
+    """Whether the wallet's clock still reads ``zero_since``, holding the wallet's lock."""
+    row = cur.execute(
+        "SELECT zero_since FROM wallets WHERE customer_id = %s FOR UPDATE", (owner,)
+    ).fetchone()
     return row is not None and row["zero_since"] == zero_since
 
 
@@ -387,10 +435,12 @@ def _email_step(
     root: str,
     config_version: int,
     terms: BillingTerms,
+    now: float | None = None,
 ) -> str:
     from synthetic_accounts import is_monitor_account
 
-    if not _claim(cur, owner, zero_since, step, config_version):
+    now = time.time() if now is None else now
+    if not _claim(cur, owner, zero_since, step, config_version, now=now):
         conn.commit()
         return "settled"
     # The hold follows the config its first step recorded. On a hold's first
@@ -399,21 +449,33 @@ def _email_step(
     _version, terms = hold_terms(cur, owner, zero_since)
     account = _account(cur, owner)
     if account is None or not account.get("email"):
-        _finish(cur, owner, zero_since, step, "skipped", "no account for this wallet")
+        _finish(cur, owner, zero_since, step, "skipped", "no account for this wallet", now=now)
         conn.commit()
         return "skipped"
     if is_monitor_account(account):
-        _finish(cur, owner, zero_since, step, "skipped", "synthetic monitor's account")
+        _finish(cur, owner, zero_since, step, "skipped", "synthetic monitor's account", now=now)
         conn.commit()
         return "skipped"
+    deletes_at = deletion_time(cur, owner, zero_since, terms, now)
+    tries = _status(cur, owner, zero_since, step)[1]
     conn.commit()  # the claim is visible before the email goes out
     render = zero_email if step == "zero_email" else day5_email
     try:
-        ok = deliver(render(account.get("name"), stored, zero_since, root, terms), account["email"])
+        ok = deliver(render(account.get("name"), stored, deletes_at, now, root), account["email"])
     except Exception as exc:  # a mail outage must not stop the sweep
         log.warning("zero-balance %s for %s failed: %s", step, owner, exc)
         ok = False
-    _finish(cur, owner, zero_since, step, "done" if ok else "failed", "" if ok else "send failed")
+    if not ok and tries >= ALARM_AFTER:
+        log.error("zero-balance %s for %s has failed %d times", step, owner, tries)
+    _finish(
+        cur,
+        owner,
+        zero_since,
+        step,
+        "done" if ok else "failed",
+        "" if ok else "send failed",
+        now=now,
+    )
     conn.commit()
     return "sent" if ok else "failed"
 
@@ -447,7 +509,6 @@ def _delete_everything(owner: str, zero_since: float, *, billing, volumes) -> li
     problems: list[str] = []
     pool = _get_pg_pool()
     with pool.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
-        cur.execute("SELECT zero_since FROM wallets WHERE customer_id = %s FOR UPDATE", (owner,))
         if not _still_at_zero(cur, owner, zero_since):
             return ["topped up"]
         cur.execute(
@@ -479,7 +540,6 @@ def _delete_everything(owner: str, zero_since: float, *, billing, volumes) -> li
         except Exception as exc:
             problems.append(f"{job_id}: {exc}")
     with pool.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
-        cur.execute("SELECT zero_since FROM wallets WHERE customer_id = %s FOR UPDATE", (owner,))
         if not _still_at_zero(cur, owner, zero_since):
             problems.append("topped up")
             conn.commit()
@@ -533,9 +593,11 @@ def sweep(
     root: str | None = None,
     billing=None,
     volumes=None,
-    limit: int = BATCH,
 ) -> dict[str, int]:
     """Do the due steps of every zero-balance hold. Returns counts.
+
+    Every hold, on every sweep: one that waits on something stays at the front
+    by age, so a sweep of only the oldest would keep newer customers untold.
 
     ``send(subject, text, html, to)`` delivers an email; by default the
     scheduler's mailer, and with no mail server configured the sweep sends
@@ -573,8 +635,14 @@ def sweep(
         from volumes import get_volume_engine
 
         volumes = get_volume_engine()
-    now = time.time() if now is None else now
+    began, started = time.time() if now is None else now, time.monotonic()
+
+    def clock() -> float:
+        """The sweep's time: a sweep that sends many emails runs for minutes."""
+        return began + time.monotonic() - started
+
     counts = {"sent": 0, "failed": 0, "skipped": 0, "deleted": 0, "waiting": 0}
+    failed_in_a_row = 0
     with _get_pg_pool().connection() as conn, conn.cursor(row_factory=dict_row) as cur:
         holds = cur.execute(
             """SELECT customer_id, zero_since FROM wallets
@@ -585,8 +653,8 @@ def sweep(
                        OR EXISTS (SELECT 1 FROM volumes v
                                    WHERE v.owner_id = wallets.customer_id
                                      AND v.status = ANY(%s)))
-                ORDER BY zero_since LIMIT %s""",
-            (list(HELD_VOLUME_STATUSES), limit),
+                ORDER BY zero_since""",
+            (list(HELD_VOLUME_STATUSES),),
         ).fetchall()
         conn.commit()
         for hold in holds:
@@ -596,59 +664,79 @@ def sweep(
                 conn.commit()
                 if not stored:
                     continue
-                steps = ("zero_email", "day5_email")
-                for step in steps:
+                for step in ("zero_email", "day5_email"):
+                    if failed_in_a_row >= MAIL_DOWN_AFTER:
+                        break  # the mail server is down: the next sweep tries again
                     # Each decision reads the hold's terms afresh: another sweep
                     # may have recorded the hold's first step, under the config
                     # it read, since this sweep last looked.
                     version, terms = hold_terms(cur, owner, zero_since)
                     conn.commit()
                     after = 0 if step == "zero_email" else terms.zero_balance_second_email_s
-                    if now - zero_since >= after and _due(cur, owner, zero_since, step):
-                        outcome = _email_step(
-                            conn,
-                            cur,
-                            owner,
-                            zero_since,
-                            step,
-                            stored,
-                            deliver=deliver,
-                            root=root,
-                            config_version=version,
-                            terms=terms,
-                        )
-                        if outcome in counts:
-                            counts[outcome] += 1
-                # The deletion keeps the date the hold's emails gave.
+                    now = clock()
+                    if now - zero_since < after or not _due(cur, owner, zero_since, step, now):
+                        conn.commit()
+                        continue
+                    # The second email says all the first does, and the date it
+                    # gives is the one kept: the first has nothing left to say.
+                    if step == "zero_email" and _announced(cur, owner, zero_since):
+                        conn.commit()
+                        continue
+                    if not _still_at_zero(cur, owner, zero_since):
+                        conn.commit()
+                        break  # topped up since the sweep began
+                    outcome = _email_step(
+                        conn,
+                        cur,
+                        owner,
+                        zero_since,
+                        step,
+                        stored,
+                        deliver=deliver,
+                        root=root,
+                        config_version=version,
+                        terms=terms,
+                        now=now,
+                    )
+                    if outcome in counts:
+                        counts[outcome] += 1
+                    if outcome == "failed":
+                        failed_in_a_row += 1
+                        if failed_in_a_row == MAIL_DOWN_AFTER:
+                            log.error("zero-balance emails keep failing: no more in this sweep")
+                    elif outcome == "sent":
+                        failed_in_a_row = 0
                 version, terms = hold_terms(cur, owner, zero_since)
                 conn.commit()
+                now = clock()
                 if now - zero_since < terms.zero_balance_hold_s:
                     continue
-                # Nothing is deleted unannounced: both emails went out, or there
-                # was no one to send them to. A mail that keeps failing keeps the
-                # data (its storage is not charged) until an operator looks.
-                announced = [_status(cur, owner, zero_since, s)[0] for s in steps]
+                # Nothing is deleted unannounced. While the second email keeps
+                # failing the data is kept (its storage is not charged) and the
+                # email is tried again.
+                announced = _announced(cur, owner, zero_since)
+                deletes_at = deletion_time(cur, owner, zero_since, terms, now)
                 conn.commit()
-                if any(status not in ("done", "skipped") for status in announced):
+                if not announced:
                     counts["waiting"] += 1
-                    if all(not _due(cur, owner, zero_since, s) for s in steps):
-                        log.error(
-                            "zero-balance deletion for %s waits on an email that failed", owner
-                        )
-                    conn.commit()
                     continue
-                if not _claim(cur, owner, zero_since, "deleted", version):
+                # The deletion keeps the date the hold's emails gave.
+                if now < deletes_at:
+                    continue
+                if not _claim(cur, owner, zero_since, "deleted", version, now=now):
                     conn.commit()
                     continue
                 conn.commit()
                 problems = _delete_everything(owner, zero_since, billing=billing, volumes=volumes)
                 if problems == ["topped up"]:
-                    _finish(cur, owner, zero_since, "deleted", "skipped", "topped up")
+                    _finish(cur, owner, zero_since, "deleted", "skipped", "topped up", now=now)
                 elif problems:
-                    _finish(cur, owner, zero_since, "deleted", "failed", "; ".join(problems))
+                    _finish(
+                        cur, owner, zero_since, "deleted", "failed", "; ".join(problems), now=now
+                    )
                     log.error("zero-balance deletion for %s left: %s", owner, problems)
                 else:
-                    _finish(cur, owner, zero_since, "deleted", "done")
+                    _finish(cur, owner, zero_since, "deleted", "done", now=now)
                     counts["deleted"] += 1
                 conn.commit()
             except Exception as exc:
@@ -659,11 +747,13 @@ def sweep(
     return counts
 
 
-def hold_view(wallet: dict[str, Any] | None, conn) -> dict[str, Any] | None:
+def hold_view(
+    wallet: dict[str, Any] | None, conn, *, now: float | None = None
+) -> dict[str, Any] | None:
     """The hold an account is in, for the wallet page: when it started and ends.
 
-    Read in ``conn`` under the hold's own config (:func:`hold_terms`), so the
-    page gives the date the emails gave.
+    Read in ``conn`` under the hold's own config (:func:`hold_terms`) and from
+    the same :func:`deletion_time`, so the page gives the date the emails gave.
     """
     if not wallet or wallet.get("zero_since") is None:
         return None
@@ -671,5 +761,7 @@ def hold_view(wallet: dict[str, Any] | None, conn) -> dict[str, Any] | None:
 
     since = float(wallet["zero_since"])
     with conn.cursor(row_factory=dict_row) as cur:
-        _version, terms = hold_terms(cur, str(wallet["customer_id"]), since)
-    return {"zero_since": since, "deletes_at": since + terms.zero_balance_hold_s}
+        owner = str(wallet["customer_id"])
+        _version, terms = hold_terms(cur, owner, since)
+        deletes_at = deletion_time(cur, owner, since, terms, time.time() if now is None else now)
+    return {"zero_since": since, "deletes_at": deletes_at}

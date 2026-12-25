@@ -465,6 +465,24 @@ def _no_hold(provider_id: str) -> None:
 # ── Accrual ──────────────────────────────────────────────────────────
 
 
+def test_jobs_the_sweep_must_refuse_never_keep_a_later_job_from_being_paid(provider, caplog):
+    """A refused job stays in the sweep until a person decides it. The sweep took
+    the first 200 jobs by id, so 200 refused ones would have stopped the
+    earnings of every job after them, and nobody was told."""
+
+    provider.count = 1000  # job ids of one length sort in the order they are made
+    refused = [provider.job(10, legacy=True) for _ in range(200)]
+    paid = provider.job(10_000)
+    assert max(refused) < paid
+
+    with caplog.at_level("WARNING", logger="xcelsior.payouts"):
+        outcome = payouts.accrue_earnings()
+
+    assert outcome["no_frozen_host_rate"] >= 200
+    assert [row["job_id"] for row in _splits(provider.provider_id)] == [paid]
+    assert "no_frozen_host_rate" in caplog.text and refused[0] in caplog.text
+
+
 def test_a_finished_job_accrues_once_with_the_platform_fee(provider):
     job = provider.job(10_000)  # $100.00 charged
     assert _accrue(provider) == {"accrued": 1}

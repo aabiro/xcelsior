@@ -63,8 +63,20 @@ function scaled(text: string, scale: number, unit: string): Parsed {
   return { ok: true, value: value === 0 ? 0 : value };
 }
 
+/** Commas only where they group thousands: "1,234.50". */
+const GROUPED = /^\s*-?[1-9]\d{0,2}(,\d{3})+(\.\d*)?\s*$/;
+
+/**
+ * "20", "$1,234.50" or ".5" as micros. A comma anywhere but between groups of
+ * three digits is refused: "12,50" is how many people write 12.50, and dropping
+ * its comma would make it 1250.
+ */
 export function dollarsToMicros(text: string): Parsed {
-  return scaled(text.replace(/^\s*\$/, "").replace(/,/g, ""), MICROS_PER_DOLLAR, "millionths of a dollar");
+  const amount = text.replace(/^\s*\$/, "");
+  if (amount.includes(",") && !GROUPED.test(amount)) {
+    return { ok: false, error: "Write cents after a point, such as 12.50" };
+  }
+  return scaled(amount.replace(/,/g, ""), MICROS_PER_DOLLAR, "millionths of a dollar");
 }
 
 export function percentToBp(text: string): Parsed {

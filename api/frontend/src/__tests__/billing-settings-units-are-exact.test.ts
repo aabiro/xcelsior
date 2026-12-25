@@ -37,6 +37,7 @@ describe("text is read as the stored whole number, exactly or not at all", () =>
     expect(parsed(dollarsToMicros("20"))).toBe(20_000_000);
     expect(parsed(dollarsToMicros("0.025"))).toBe(25_000);
     expect(parsed(dollarsToMicros("$1,234.50"))).toBe(1_234_500_000);
+    expect(parsed(dollarsToMicros("1,234,567"))).toBe(1_234_567_000_000);
     expect(parsed(dollarsToMicros(".5"))).toBe(500_000);
     expect(parsed(dollarsToMicros("10000"))).toBe(10_000_000_000);
   });
@@ -44,6 +45,10 @@ describe("text is read as the stored whole number, exactly or not at all", () =>
   it("refuses what is not a whole number of micros instead of rounding it", () => {
     expect(parsed(dollarsToMicros("0.0000001"))).toBe("Not a whole number of millionths of a dollar");
     expect(parsed(dollarsToMicros("0.1 + 0.2"))).toBe("Enter a number");
+    // "12,50" is how many people write 12.50: it is never read as 1250.
+    for (const typed of ["12,50", "1,5", "0,025", "1,2345", "1234,567", ",500", "1,234,5", "1.234,50", "1.5,000"]) {
+      expect(parsed(dollarsToMicros(typed)), typed).toBe("Write cents after a point, such as 12.50");
+    }
     expect(parsed(dollarsToMicros(""))).toBe("Enter a number");
     expect(parsed(dollarsToMicros("."))).toBe("Enter a number");
     expect(parsed(dollarsToMicros("99999999999999999999"))).toBe("Too large");

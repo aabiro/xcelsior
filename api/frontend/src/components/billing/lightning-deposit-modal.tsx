@@ -143,7 +143,7 @@ export function LightningDepositModal({
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
-  const numericAmount = parseFloat(amount);
+  const numericAmount = Number(amount); // the whole text, or not a number: "10,000" is never 10
   const isValid = !isNaN(numericAmount) && numericAmount >= MIN_LIGHTNING_CAD && numericAmount <= MAX_LIGHTNING_CAD;
 
   // Generate QR code, violet/purple for Lightning

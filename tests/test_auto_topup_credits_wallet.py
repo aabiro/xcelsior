@@ -46,6 +46,7 @@ os.environ.setdefault("XCELSIOR_API_TOKEN", "")
 os.environ.setdefault("XCELSIOR_ENV", "test")
 
 from billing import BillingEngine, cad_to_micros
+from tests._stripe_payments import no_payments
 
 try:
     from db import _get_pg_pool
@@ -134,7 +135,9 @@ def _capture_stripe(monkeypatch, intent_id: str) -> dict:
 
     import stripe_connect
 
-    fake = types.SimpleNamespace(PaymentIntent=types.SimpleNamespace(create=_create))
+    fake = types.SimpleNamespace(
+        PaymentIntent=types.SimpleNamespace(create=_create, list=no_payments)
+    )
     monkeypatch.setattr(stripe_connect, "stripe", fake, raising=False)
     monkeypatch.setattr(stripe_connect, "STRIPE_ENABLED", True, raising=False)
     return captured
@@ -259,13 +262,22 @@ def test_a_declined_charge_credits_nothing(monkeypatch):
 
     import stripe_connect
 
+    import stripe
+
     def _decline(**kwargs):
-        raise RuntimeError("Your card was declined.")
+        raise stripe.CardError(
+            message="Your card was declined.",
+            param="payment_method",
+            code="card_declined",
+            http_status=402,
+        )
 
     monkeypatch.setattr(
         stripe_connect,
         "stripe",
-        types.SimpleNamespace(PaymentIntent=types.SimpleNamespace(create=_decline)),
+        types.SimpleNamespace(
+            PaymentIntent=types.SimpleNamespace(create=_decline, list=no_payments)
+        ),
         raising=False,
     )
     monkeypatch.setattr(stripe_connect, "STRIPE_ENABLED", True, raising=False)
@@ -313,7 +325,9 @@ def test_sweep_does_not_recharge_a_wallet_it_already_topped_up(monkeypatch):
     monkeypatch.setattr(
         stripe_connect,
         "stripe",
-        types.SimpleNamespace(PaymentIntent=types.SimpleNamespace(create=_create)),
+        types.SimpleNamespace(
+            PaymentIntent=types.SimpleNamespace(create=_create, list=no_payments)
+        ),
         raising=False,
     )
     monkeypatch.setattr(stripe_connect, "STRIPE_ENABLED", True, raising=False)

@@ -100,19 +100,19 @@ def test_all_three_authentication_declines_are_treated_as_recoverable():
     Read from the route's own constant rather than restated here, so the set
     cannot drift from what the code checks.
     """
-    from routes.billing import _AUTHENTICATION_DECLINES
+    from billing import AUTHENTICATION_DECLINES
 
-    assert "authentication_required" in _AUTHENTICATION_DECLINES
-    assert "authentication_not_handled" in _AUTHENTICATION_DECLINES, (
+    assert "authentication_required" in AUTHENTICATION_DECLINES
+    assert "authentication_not_handled" in AUTHENTICATION_DECLINES, (
         "a retry without completing the challenge would be reported as a "
         "failure rather than as 'still needs confirming'"
     )
-    assert "mobile_device_authentication_required" in _AUTHENTICATION_DECLINES
+    assert "mobile_device_authentication_required" in AUTHENTICATION_DECLINES
 
     # And the control: an ordinary decline is not in the set, or every failed
     # charge would tell the user to go and authenticate something.
     for ordinary in ("insufficient_funds", "expired_card", "generic_decline"):
-        assert ordinary not in _AUTHENTICATION_DECLINES
+        assert ordinary not in AUTHENTICATION_DECLINES
 
 
 def test_matching_only_on_code_would_miss_the_sca_decline():

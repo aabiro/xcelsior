@@ -130,6 +130,12 @@ CONTRACTS: tuple[EventContract, ...] = (
         },
     ),
     EventContract(
+        "billing.v1.wallet_email_requested",
+        1,
+        "financial",
+        {"user_id": "pii", "kind": "financial", "data": "financial"},
+    ),
+    EventContract(
         "billing.v1.failed_cycle_stop_requested",
         1,
         "financial",
