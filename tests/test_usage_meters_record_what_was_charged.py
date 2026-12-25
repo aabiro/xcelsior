@@ -109,7 +109,7 @@ def test_a_serverless_worker_is_metered_and_paid_on_what_it_charged(native, prov
     billing.deposit(native.owner, 50)
     allocated, started = _load_then_run(native, load_seconds=540, run_seconds=60)
 
-    bill_active_serverless_workers(billing)
+    bill_active_serverless_workers(billing, now=allocated + 570)
     running = _ledger(native)
     assert running["charged"] > 0
     assert running["meter"]["total_cost_micros"] == running["charged"]
