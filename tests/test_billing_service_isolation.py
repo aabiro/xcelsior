@@ -355,3 +355,63 @@ def test_suspension_sweep_rechecks_funding_after_its_snapshot(restricted_logins,
                 "SELECT count(*) FROM agent_commands WHERE job_id=%s AND command='stop_attempt'",
                 (native["job_id"],),
             ).fetchone() == (0,)
+
+
+def test_the_billing_login_tops_up_a_wallet_that_ran_out_and_the_api_tells_who_was_declined(
+    restricted_logins, monkeypatch
+):
+    """The sweep reads account holds and queues the notice with the billing login's rights."""
+    from types import SimpleNamespace
+
+    import scheduler
+    import stripe
+    import stripe_connect
+    from control_plane.outbox import OutboxDispatcher
+    from control_plane.outbox_runtime import default_handlers
+
+    owner = "billing-topup-" + uuid.uuid4().hex
+    _wallet_account(owner)
+    billing = get_billing_engine()
+    billing.get_wallet(owner)
+    billing.configure_auto_topup(owner, True, 25.0, 10.0, "pm_test_saved_card")
+    with _get_pg_pool().connection() as conn:
+        conn.execute("UPDATE wallets SET auto_topup_enabled=false WHERE customer_id<>%s", (owner,))
+        # Two declines so far, the last one long ago, and nothing left.
+        conn.execute(
+            "UPDATE wallets SET stripe_customer_id='cus_test', auto_topup_failures=2, "
+            "status='suspended', suspension_reason='low_balance' WHERE customer_id=%s",
+            (owner,),
+        )
+
+    def declined(**request):
+        raise stripe.CardError("Your card was declined.", "payment_method", "card_declined")
+
+    fake = SimpleNamespace(PaymentIntent=SimpleNamespace(create=declined))
+    monkeypatch.setattr(stripe_connect, "stripe", fake)
+    monkeypatch.setattr(stripe_connect, "STRIPE_ENABLED", True)
+    sent = []
+    monkeypatch.setitem(scheduler.ALERT_CONFIG, "email_enabled", True)
+    monkeypatch.setattr(
+        scheduler, "send_email", lambda *a, to_email, html_body: sent.append(to_email) or True
+    )
+    with service_scope("billing"):
+        billing.check_low_balance_and_topup()
+    with _get_pg_pool().connection() as conn:
+        assert conn.execute(
+            "SELECT auto_topup_enabled,auto_topup_failures FROM wallets WHERE customer_id=%s",
+            (owner,),
+        ).fetchone() == (False, 3)
+
+    dispatcher = OutboxDispatcher("billing-topup-" + uuid.uuid4().hex, default_handlers())
+    for _ in range(30):
+        dispatcher.run_once()
+        if sent:
+            break
+    assert sent == [f"{owner}@example.test"]
+    with _get_pg_pool().connection() as conn:
+        assert conn.execute(_NOTICES_FOR, (owner,)).fetchone() == (1,)
+        assert conn.execute(
+            "SELECT count(*) FROM outbox_events WHERE aggregate_id=%s "
+            "AND destination_class='billing_notice' AND published_at IS NULL",
+            (owner,),
+        ).fetchone() == (0,)

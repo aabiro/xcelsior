@@ -4552,31 +4552,57 @@ class BillingEngine:
 
         Not recorded when the customer changed the card while the old one was
         being charged: the old card's decline does not count against the new one.
+
+        The last allowed decline turns automatic top-up off and queues the
+        notice that says so, together or not at all. A wallet whose top-up is
+        already off (another sweep, or the customer) gets no notice.
         """
+        from control_plane.billing_effects import AUTO_TOPUP_OFF, queue_wallet_notice
+        from topup_emails import AUTO_TOPUP_OFF as TITLE, auto_topup_off_notice
+
+        customer_id = wallet["customer_id"]
         with self._conn() as conn:
+            current = conn.execute(
+                """SELECT auto_topup_enabled, auto_topup_amount_micros, balance_micros
+                     FROM wallets
+                    WHERE customer_id = %s AND stripe_payment_method_id = %s
+                      FOR UPDATE""",
+                (customer_id, wallet["stripe_payment_method_id"]),
+            ).fetchone()
+            if current is None:
+                return
+            stays_on = declines < _TOPUP_MAX_DECLINES
             conn.execute(
                 """UPDATE wallets
                       SET auto_topup_failures = %s,
                           auto_topup_enabled = auto_topup_enabled AND %s,
                           last_topup_attempt_at = %s
-                    WHERE customer_id = %s AND stripe_payment_method_id = %s""",
-                (
-                    declines,
-                    declines < _TOPUP_MAX_DECLINES,
-                    at,
-                    wallet["customer_id"],
-                    wallet["stripe_payment_method_id"],
-                ),
+                    WHERE customer_id = %s""",
+                (declines, stays_on, at, customer_id),
             )
+            if current["auto_topup_enabled"] and not stays_on:
+                balance = int(current["balance_micros"] or 0)
+                queue_wallet_notice(
+                    conn,
+                    customer_id,
+                    AUTO_TOPUP_OFF,
+                    TITLE,
+                    auto_topup_off_notice(declines=declines, balance_micros=balance),
+                    {
+                        "declines": declines,
+                        "balance_micros": balance,
+                        "amount_micros": int(current["auto_topup_amount_micros"]),
+                    },
+                )
 
     def check_low_balance_and_topup(self) -> dict:
         """Charge the saved card of each wallet that is low or ran out, and asked for it.
 
         Called periodically by the background scheduler. A decline is tried
         again after one minute, then after five; the third in a row turns
-        automatic top-up off, until the customer turns it on again. The card of
-        an account suspended for abuse is not charged: it cannot spend what the
-        charge would add.
+        automatic top-up off, until the customer turns it on again, and tells
+        them so. The card of an account suspended for abuse is not charged: it
+        cannot spend what the charge would add.
 
         Only a refusal counts as a decline. When Stripe gives no answer (an
         outage, a rate limit, a lost connection) or our own database fails, it
