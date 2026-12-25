@@ -33,6 +33,12 @@ function LoginPageContent() {
   const { t } = useLocale();
   const redirectTarget = normalizeAuthRedirectPath(searchParams.get("redirect"), "/dashboard");
   const oauthErrorCode = searchParams.get("error");
+  const oauthErrorText = (() => {
+    if (!oauthErrorCode?.startsWith("oauth_")) return "";
+    const specific = t(`auth.oauth_error.${oauthErrorCode}`);
+    if (specific !== `auth.oauth_error.${oauthErrorCode}`) return specific;
+    return t("auth.oauth_error.oauth_failed");
+  })();
   // An email address or a username: the server tells them apart by the "@".
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
@@ -42,12 +48,7 @@ function LoginPageContent() {
   // carry the choice to the step that finishes the sign-in.
   const [trustBrowser, setTrustBrowser] = useState(true);
   const ssoIdentifier = emailUsesSso(identifier, ssoDomains) && oauthProviders.includes("okta");
-  const [error, setError] = useState(() => {
-    if (oauthErrorCode?.startsWith("oauth_")) {
-      return "Sign-in was interrupted. Please try again, it should work on the first attempt now.";
-    }
-    return "";
-  });
+  const [error, setError] = useState(oauthErrorText);
   const [loading, setLoading] = useState(false);
 
   const mfaFromQuery = searchParams.get("mfa") === "1";
@@ -222,7 +223,10 @@ function LoginPageContent() {
       }
       if (err instanceof ApiError && err.status === 401) {
         // One answer for an unknown account and a wrong password, by design.
-        setError(t("auth.username.login_failed"));
+        // A company address may have been filled by a password manager with
+        // the Okta password, which is not the Xcelsior password.
+        setPassword("");
+        setError(ssoIdentifier ? t("auth.username.login_failed_sso") : t("auth.username.login_failed"));
         return;
       }
       posthog.captureException(err instanceof Error ? err : new Error(String(err)));

@@ -46,6 +46,11 @@ const translations: Record<string, string> = {
   "auth.username.identifier_label": "Email or username",
   "auth.username.identifier_placeholder": "you@example.com or your-handle",
   "auth.username.login_failed": "That email, username or password isn't right.",
+  "auth.username.login_failed_sso":
+    "That email, username or password isn't right. If this address uses company SSO, choose Sign in with SSO.",
+  "auth.oauth_error.oauth_token_failed": "Sign-in did not finish. Try again.",
+  "auth.oauth_error.oauth_missing_params": "That sign-in expired. Try again.",
+  "auth.oauth_error.oauth_failed": "Sign-in did not finish. Try again.",
   "auth.password": "Password",
   "auth.login_button": "Sign In",
   "auth.login_title": "Welcome back",
@@ -59,9 +64,13 @@ vi.mock("@/lib/locale", () => ({
 }));
 vi.mock("@/lib/sidebar-state", () => ({ resetSidebarState: vi.fn() }));
 vi.mock("posthog-js", () => ({ default: { capture: vi.fn(), captureException: vi.fn() } }));
+const navigationMocks = vi.hoisted(() => ({
+  search: "",
+}));
+
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace: vi.fn(), push: vi.fn() }),
-  useSearchParams: () => new URLSearchParams(),
+  useSearchParams: () => new URLSearchParams(navigationMocks.search),
 }));
 vi.mock("next/link", () => ({
   default: ({ children, href, ...rest }: React.AnchorHTMLAttributes<HTMLAnchorElement> & { href: string }) => (
@@ -77,6 +86,7 @@ describe("LoginPage identifier", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     apiMocks.getDemoCredentials.mockResolvedValue(null);
+    navigationMocks.search = "";
   });
 
   it("asks for an email or a username in one field the browser fills as the username", () => {
@@ -146,5 +156,37 @@ describe("LoginPage identifier", () => {
     await user.click(screen.getByRole("button", { name: "Sign In" }));
     expect(await screen.findByText("That email, username or password isn't right.")).toBeInTheDocument();
     expect(trustMocks.signIn).toHaveBeenCalledWith("someone@example.com", "WrongPass123!", true);
+  });
+
+  it("tells a company address to use SSO after a refused password", async () => {
+    apiMocks.fetchOAuthProviders.mockResolvedValue({
+      ok: true,
+      providers: ["okta"] as string[],
+      sso_domains: ["xcelsior.ca"] as string[],
+    });
+    trustMocks.signIn.mockRejectedValue(
+      new apiMocks.ApiError(401, "Invalid email, username or password", {
+        ok: false,
+        error: { code: "http_error", message: "Invalid email, username or password" },
+      }),
+    );
+    const user = userEvent.setup({ delay: null });
+    render(<LoginPage />);
+    await screen.findByRole("button", { name: "auth.okta" });
+    await user.type(screen.getByLabelText("Email or username"), "ada@xcelsior.ca");
+    await user.type(screen.getByLabelText(/^Password/), "OktaPass123!");
+    await user.click(screen.getByRole("button", { name: "Sign In" }));
+    expect(
+      await screen.findByText(
+        "That email, username or password isn't right. If this address uses company SSO, choose Sign in with SSO.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("shows why a provider sign-in returned to the login page", async () => {
+    navigationMocks.search = "error=oauth_missing_params";
+    render(<LoginPage />);
+    expect(await screen.findByText("That sign-in expired. Try again.")).toBeInTheDocument();
+    expect(screen.queryByText(/SSO sign-in/)).not.toBeInTheDocument();
   });
 });

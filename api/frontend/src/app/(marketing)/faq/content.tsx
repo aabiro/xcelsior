@@ -22,7 +22,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { m } from "@/components/marketing/motion";
-import { ObfuscationSafeMailto } from "@/components/marketing/ObfuscationSafeMailto";
+import { ObfuscationSafeMailto, TextWithSafeEmails } from "@/components/marketing/ObfuscationSafeMailto";
 import { CodeBlock } from "@/components/ui/code-block";
 import { TicketForm } from "@/components/support/ticket-form";
 import { useAuth } from "@/lib/auth";
@@ -66,11 +66,13 @@ function Highlighted({ text, terms }: { text: string; terms: string[] }) {
       {highlightPieces(text, terms).map((piece, index) =>
         piece.hit ? (
           <mark key={index} className="faq-mark">
-            {piece.text}
+            <TextWithSafeEmails text={piece.text} />
           </mark>
         ) : (
           // A text node, not a span: the words around a match keep their spaces in the button's accessible name.
-          <Fragment key={index}>{piece.text}</Fragment>
+          <Fragment key={index}>
+            <TextWithSafeEmails text={piece.text} />
+          </Fragment>
         ),
       )}
     </>
@@ -577,7 +579,9 @@ export function FaqContent() {
                   <Mail aria-hidden />
                   {t("faq.ask_email_title")}
                 </h3>
-                <p>{t("faq.ask_email_desc")}</p>
+                <p>
+                  <TextWithSafeEmails text={t("faq.ask_email_desc")} />
+                </p>
                 <ObfuscationSafeMailto href={`mailto:${SUPPORT_EMAIL}`} className="site-button site-button-ghost">
                   {t("faq.ask_email_action")}
                 </ObfuscationSafeMailto>

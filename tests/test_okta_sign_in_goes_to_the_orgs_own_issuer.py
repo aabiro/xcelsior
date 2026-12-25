@@ -257,5 +257,22 @@ def test_a_wrong_okta_nonce_does_not_sign_in(monkeypatch, okta, new_email):
     }
     response, _, _ = _callback(monkeypatch, okta, profile, nonce="not-the-nonce")
     assert response.status_code in (302, 307)
-    assert "error=oauth_profile_failed" in response.headers["location"]
+    assert response.headers["location"].startswith("/login?error=oauth_profile_failed")
     assert UserStore.get_user(new_email) is None
+
+
+def test_a_failed_okta_token_exchange_returns_to_login(monkeypatch, okta):
+    started = _start(okta)
+    state = started["state"]
+
+    def post(url, **kwargs):
+        raise RuntimeError("token exchange failed")
+
+    monkeypatch.setattr(okta._httpx, "post", post)
+    response = client.get(
+        "/api/auth/oauth/okta/callback",
+        params={"code": "test-code", "state": state},
+        follow_redirects=False,
+    )
+    assert response.status_code in (302, 307)
+    assert response.headers["location"].startswith("/login?error=oauth_token_failed")
