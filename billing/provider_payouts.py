@@ -573,8 +573,20 @@ def _accrue_job(conn, job_id: str) -> str:
     return results[0]
 
 
-def accrue_earnings(*, limit: int = 200, job_id: str | None = None) -> dict:
-    """Sweep billed jobs whose charge is not yet all in a provider balance."""
+#: What a sweep answers for a job whose earning was written, or that owes none yet.
+#: Any other answer is a refusal, and is logged.
+_SETTLES_BY_ITSELF = frozenset(
+    {"accrued", "held", "not_revenue", "nothing", "not_final", "billing_in_progress"}
+)
+
+
+def accrue_earnings(*, job_id: str | None = None) -> dict:
+    """Sweep billed jobs whose charge is not yet all in a provider balance.
+
+    Every such job, on every sweep. A refused job stays until its customer pays
+    or a person decides it, so a sweep of only the first few would in time hold
+    nothing but refused ones, and no host would be paid for anything after them.
+    """
 
     with _conn() as conn:
         candidates = conn.execute(
@@ -611,17 +623,16 @@ def accrue_earnings(*, limit: int = 200, job_id: str | None = None) -> dict:
                                    > a.customer_rate_micros
                         )))
              ORDER BY j.job_id
-             LIMIT %(limit)s
             """,
             {
                 "job_id": job_id,
                 "statuses": list(PAID_JOB_STATUSES),
                 "phases": list(PAID_JOB_PHASES),
                 "half_cent": MICROS_PER_CENT // 2,
-                "limit": max(1, min(int(limit), 1000)),
             },
         ).fetchall()
     outcome: dict[str, int] = {}
+    waiting: dict[str, list[str]] = {}
     for row in candidates:
         try:
             with _conn() as conn:
@@ -630,6 +641,15 @@ def accrue_earnings(*, limit: int = 200, job_id: str | None = None) -> dict:
             log.error("accrual failed job=%s: %s", row["job_id"], type(exc).__name__)
             result = "error"
         outcome[result] = outcome.get(result, 0) + 1
+        if result not in _SETTLES_BY_ITSELF:
+            waiting.setdefault(result, []).append(str(row["job_id"]))
+    for reason, jobs in waiting.items():
+        log.warning(
+            "host earnings not paid yet: %s on %d job(s), first %s",
+            reason,
+            len(jobs),
+            ", ".join(jobs[:5]),
+        )
     return outcome
 
 
