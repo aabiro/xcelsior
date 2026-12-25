@@ -99,7 +99,7 @@ The web dashboard at `https://xcelsior.ca/dashboard` uses HTTP-only session cook
 | Facebook | `public_profile`, `email` |
 | Okta | `openid`, `email`, `profile`, `address` |
 
-A company that uses Okta can sign in with SSO. An email whose domain is listed in `OKTA_SSO_DOMAINS` starts that same Okta sign-in. See [Okta](/okta).
+A company that uses Okta can sign in with SSO. An email whose domain is listed in `OKTA_SSO_DOMAINS` starts that same Okta sign-in when the password is left blank. A password still signs in an existing account. See [Okta](/okta).
 
 ## SDK Authentication
 

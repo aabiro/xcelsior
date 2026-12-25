@@ -533,6 +533,7 @@ const en: Record<string, string> = {
   "auth.google": "Continue with Google",
   "auth.huggingface": "Continue with Hugging Face",
   "auth.okta": "Sign in with SSO",
+  "auth.sso_password_hint": "This address uses company SSO. Leave the password blank to continue with SSO, or enter the account password.",
   "auth.facebook": "Continue with Facebook",
   "auth.or": "or",
   "auth.email": "Email",

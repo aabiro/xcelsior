@@ -20,7 +20,7 @@ Use the website app, not an MCP client. The issuer must start with `https://`.
 
 ## How sign-in works
 
-1. The person chooses **Sign in with SSO**, types an email whose domain is in `OKTA_SSO_DOMAINS`, or opens the Xcelsior tile in the Okta dashboard.
+1. The person chooses **Sign in with SSO**, types an email whose domain is in `OKTA_SSO_DOMAINS` and leaves the password blank, or opens the Xcelsior tile in the Okta dashboard. A company address with a password still signs in with that password.
 2. Xcelsior sends the browser to that org's `/v1/authorize` address with PKCE and a nonce.
 3. Okta returns to `https://xcelsior.ca/api/auth/oauth/okta/callback`.
 4. Xcelsior exchanges the code, checks the ID token, and reads the profile.

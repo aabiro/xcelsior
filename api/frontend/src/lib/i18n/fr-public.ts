@@ -507,6 +507,7 @@ const fr_public: Record<string, string> = {
   "auth.google": "Continuer avec Google",
   "auth.huggingface": "Continuer avec Hugging Face",
   "auth.okta": "Se connecter avec SSO",
+  "auth.sso_password_hint": "Cette adresse utilise le SSO de l'entreprise. Laissez le mot de passe vide pour continuer avec SSO, ou entrez le mot de passe du compte.",
   "auth.facebook": "Continuer avec Facebook",
   "auth.or": "ou",
   "auth.email": "Courriel",

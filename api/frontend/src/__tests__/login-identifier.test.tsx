@@ -99,7 +99,7 @@ describe("LoginPage identifier", () => {
     expect(authMocks.login).toHaveBeenCalled();
   });
 
-  it("sends a matching email domain to SSO instead of the password form", async () => {
+  it("sends a matching email domain with no password to SSO", async () => {
     apiMocks.fetchOAuthProviders.mockResolvedValue({
       ok: true,
       providers: ["okta"] as string[],
@@ -110,10 +110,26 @@ describe("LoginPage identifier", () => {
     render(<LoginPage />);
     await screen.findByRole("button", { name: "auth.okta" });
     await user.type(screen.getByLabelText("Email or username"), "ada@xcelsior.ca");
-    await user.type(screen.getByLabelText(/^Password/), "StrongPass123!");
     await user.click(screen.getByRole("button", { name: "Sign In" }));
     expect(trustMocks.startOAuthSignIn).toHaveBeenCalledWith("okta", "/dashboard", true, "ada@xcelsior.ca");
     expect(trustMocks.signIn).not.toHaveBeenCalled();
+  });
+
+  it("still signs in a matching email domain when a password is entered", async () => {
+    apiMocks.fetchOAuthProviders.mockResolvedValue({
+      ok: true,
+      providers: ["okta"] as string[],
+      sso_domains: ["xcelsior.ca"] as string[],
+    });
+    trustMocks.signIn.mockResolvedValue({ ok: true });
+    const user = userEvent.setup({ delay: null });
+    render(<LoginPage />);
+    await screen.findByRole("button", { name: "auth.okta" });
+    await user.type(screen.getByLabelText("Email or username"), "ada@xcelsior.ca");
+    await user.type(screen.getByLabelText(/^Password/), "StrongPass123!");
+    await user.click(screen.getByRole("button", { name: "Sign In" }));
+    expect(trustMocks.signIn).toHaveBeenCalledWith("ada@xcelsior.ca", "StrongPass123!", true);
+    expect(trustMocks.startOAuthSignIn).not.toHaveBeenCalled();
   });
 
   it("answers a refused sign-in with one sentence that does not say which part was wrong", async () => {

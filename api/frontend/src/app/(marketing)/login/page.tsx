@@ -41,6 +41,7 @@ function LoginPageContent() {
   // used up the account's password attempts. The second factor and OAuth
   // carry the choice to the step that finishes the sign-in.
   const [trustBrowser, setTrustBrowser] = useState(true);
+  const ssoIdentifier = emailUsesSso(identifier, ssoDomains) && oauthProviders.includes("okta");
   const [error, setError] = useState(() => {
     if (oauthErrorCode?.startsWith("oauth_")) {
       return "Sign-in was interrupted. Please try again, it should work on the first attempt now.";
@@ -182,7 +183,9 @@ function LoginPageContent() {
     setError("");
     setLoading(true);
     try {
-      if (emailUsesSso(identifier, ssoDomains) && oauthProviders.includes("okta")) {
+      // A company address with no password starts Okta. A filled password still
+      // signs in an existing account, including the standing monitor.
+      if (ssoIdentifier && !password) {
         await handleOAuth("okta", identifier);
         return;
       }
@@ -598,7 +601,7 @@ function LoginPageContent() {
                     autoComplete="current-password"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    required
+                    required={!ssoIdentifier}
                     className="site-field site-auth-field"
                   />
                   <button type="button" onClick={() => setShowPw(!showPw)} className="site-auth-input-action" tabIndex={-1}>
@@ -606,6 +609,9 @@ function LoginPageContent() {
                   </button>
                 </div>
               </label>
+              {ssoIdentifier ? (
+                <p className="site-auth-note">{t("auth.sso_password_hint")}</p>
+              ) : null}
               <label htmlFor="trust-browser" className="site-auth-checkbox-row">
                 <span className="site-auth-checkbox">
                   <input
