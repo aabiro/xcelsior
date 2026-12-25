@@ -10,6 +10,7 @@ import logging
 import math
 import os
 import time
+from datetime import datetime, timezone
 
 from money import (
     cad_to_micros,
@@ -33,6 +34,11 @@ log = logging.getLogger("xcelsior")
 #: How often the periodic biller charges running compute (the bg_worker
 #: ``billing_cycle`` task). One slice is this much time at the workload's rate.
 PERIODIC_BILLING_INTERVAL_SEC = 300
+
+#: A volume deleted from this moment on (25 December 2026, UTC) is billed to its
+#: deletion. Before, the time since its last slice was never billed, and it is
+#: not billed now: nobody is charged for a volume they deleted under the old rule.
+VOLUME_LAST_SLICE_SINCE = datetime(2026, 12, 25, tzinfo=timezone.utc).timestamp()
 
 
 class BillingInvariantError(RuntimeError):
@@ -3998,11 +4004,15 @@ class BillingEngine:
         errors += final_errors
 
         # ── Bill active volumes (real-time storage charges) ──────────
+        # Every volume there is, and every one deleted recently that still owes
+        # the time from its last slice to its deletion. One no tick ever billed
+        # owes nothing: it lived less than a tick, or its storage was never made.
         volume_billed = 0
         try:
             # An owner at zero (zero_balance_hold.AT_ZERO_SQL) is charged nothing
             # for its volumes, then or later: the slice is recorded as waived.
             # An owner suspended for another reason waits and is charged later.
+            from stored_disks import CLOSED_LOOKBACK
             from zero_balance_hold import AT_ZERO_SQL
 
             suspended_owners: set[str] = set()
@@ -4030,8 +4040,15 @@ class BillingEngine:
                 with pool.connection() as conn:
                     conn.row_factory = dict_row
                     active_volumes = conn.execute(
-                        """SELECT volume_id, owner_id, name, size_gb, created_at
-                           FROM volumes WHERE status IN ('available', 'attached')""",
+                        """SELECT volume_id, owner_id, size_gb
+                             FROM volumes WHERE status IN ('available', 'attached')
+                               OR (deleted_at >= %s
+                                   AND deleted_at > (
+                                         SELECT max(c.period_end) FROM billing_cycles c
+                                          WHERE c.job_id = volumes.volume_id
+                                            AND c.resource_type = 'volume'
+                                            AND c.status IN ('charged', 'waived')))""",
+                        (max(VOLUME_LAST_SLICE_SINCE, now - CLOSED_LOOKBACK.total_seconds()),),
                     ).fetchall()
 
             for vol in active_volumes:
@@ -4052,12 +4069,16 @@ class BillingEngine:
                         if not lock_period(conn, "volume", vid):
                             continue
                         locked = conn.execute(
-                            "SELECT volume_id,owner_id,name,size_gb,created_at FROM volumes WHERE volume_id = %s AND status IN ('available', 'attached') ",
+                            "SELECT volume_id,owner_id,name,size_gb,status,created_at,deleted_at"
+                            " FROM volumes WHERE volume_id = %s",
                             (vid,),
                         ).fetchone()
                         if not locked:
-                            continue  # Another tick already processing this volume
+                            continue
                         vol = dict(locked)
+                        exists = vol["status"] in ("available", "attached")
+                        if not exists and not vol["deleted_at"]:
+                            continue  # its storage is not made (yet, or again)
                         vol_owner, size_gb = vol["owner_id"], vol["size_gb"]
                         if size_gb <= 0:
                             continue
@@ -4070,12 +4091,17 @@ class BillingEngine:
                             (vid,),
                         ).fetchone()
 
-                        vperiod_start = (
-                            last_vc["period_end"] if last_vc else float(vol["created_at"])
-                        )
-                        vperiod_end = now
+                        # From the last slice, and never from before the storage
+                        # was made: a retry that makes it again moves
+                        # ``created_at`` (``volumes.retry_provision``).
+                        vperiod_start = float(vol["created_at"])
+                        if last_vc:
+                            vperiod_start = max(vperiod_start, float(last_vc["period_end"]))
+                        vperiod_end = now if exists else min(now, float(vol["deleted_at"]))
 
-                        if vperiod_end - vperiod_start < 60:
+                        # A slice under a minute waits for the next tick, except
+                        # a deleted volume's last one, which has none.
+                        if vperiod_end - vperiod_start < (60 if exists else 1e-6):
                             continue
 
                         # The GB-month rate in force when the span began, up to
@@ -4121,7 +4147,7 @@ class BillingEngine:
                         # cut the same slice and the volume would never be
                         # billed past it. An uncut slice grows until it is worth
                         # a micro.
-                        if vamount_micros <= 0 and vperiod_end >= now:
+                        if vamount_micros <= 0 and exists and vperiod_end >= now:
                             continue
 
                         if vwaived or vamount_micros <= 0:

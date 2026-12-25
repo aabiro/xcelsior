@@ -992,10 +992,15 @@ class VolumeEngine:
 
         Only the owner can retry. Transitions error → provisioning → available/error.
         For encrypted volumes, re-uses the existing key from the DB (or generates new).
+
+        The volume starts again from now: ``created_at`` is when its storage was
+        made, which is what billing starts from and what
+        ``cleanup_stale_volumes`` counts a stuck provisioning from. An earlier
+        deletion that got stuck is forgotten with it.
         """
         with self._conn() as conn:
             row = conn.execute(
-                "SELECT volume_id, owner_id, status, size_gb, encrypted, key_ciphertext FROM volumes WHERE volume_id = %s",
+                "SELECT volume_id, owner_id, status, size_gb, encrypted, key_ciphertext FROM volumes WHERE volume_id = %s FOR UPDATE",
                 (volume_id,),
             ).fetchone()
             if not row:
@@ -1006,6 +1011,10 @@ class VolumeEngine:
                 raise ValueError(f"Volume is '{row['status']}', not 'error' — cannot retry")
 
             self._transition_status(conn, volume_id, "provisioning", current="error")
+            conn.execute(
+                "UPDATE volumes SET created_at = %s, deleted_at = 0 WHERE volume_id = %s",
+                (time.time(), volume_id),
+            )
 
         # Prepare encryption key if needed
         raw_key = None
