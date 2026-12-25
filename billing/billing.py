@@ -56,6 +56,43 @@ class BillingInvariantError(RuntimeError):
 # disable top-up for the rest of the day.
 _TOPUP_INFLIGHT_SECONDS = 900
 
+#: Declines in a row that turn a wallet's automatic top-up off, and how long the
+#: sweep waits after each before it tries the card again. The last wait is for a
+#: wallet turned on again with its count still at the limit (saving the setting
+#: resets the count since 24 December 2026).
+_TOPUP_MAX_DECLINES = 3
+_TOPUP_BACKOFF_SECONDS = (60, 300, 1800)
+
+#: Sweeps stop after this many wallets in a row could not reach Stripe. Each
+#: waits out its own timeouts, and the billing cycle waits for the sweep.
+_TOPUP_UNREACHABLE_LIMIT = 2
+
+#: The declines that mean "the cardholder must verify this with their bank",
+#: from Stripe's decline code table. Stripe puts them in ``decline_code``
+#: (``code`` is then ``card_declined``) or in ``code``.
+#: ``authentication_not_handled`` is the one for a retry made without
+#: verifying. Every other decline is final.
+AUTHENTICATION_DECLINES = frozenset(
+    {
+        "authentication_required",
+        "authentication_not_handled",
+        "mobile_device_authentication_required",
+    }
+)
+
+
+def decline_needs_cardholder(exc: BaseException) -> bool:
+    """Whether a charge failed because the cardholder must verify it, and still can."""
+    err = getattr(exc, "error", None)
+    codes = {str(getattr(err, name, "") or "") for name in ("code", "decline_code")}
+    return bool(codes & AUTHENTICATION_DECLINES) or any(
+        code in str(exc) for code in AUTHENTICATION_DECLINES
+    )
+
+
+class ChargeNotAttempted(ValueError):
+    """A saved card charge that could never succeed, refused before asking Stripe."""
+
 
 def is_plausible_payment_method_id(value: str | None) -> bool:
     """Could this string be a Stripe payment method id at all?
@@ -3031,12 +3068,16 @@ class BillingEngine:
             conn.execute(
                 """UPDATE wallets
                    SET auto_topup_enabled = %s,
+                       auto_topup_failures = CASE WHEN %s THEN 0 ELSE auto_topup_failures END,
                        auto_topup_amount_micros = %s,
                        auto_topup_threshold_micros = %s,
                        stripe_payment_method_id = %s,
                        updated_at = %s
                    WHERE customer_id = %s""",
                 (
+                    enabled,
+                    # Turning it on is a fresh start: the declines that turned
+                    # it off were of the card and settings before this save.
                     enabled,
                     # Convert once, at the edge. Storing money as float lets
                     # rounding drift accumulate every time it is read back.
@@ -4222,6 +4263,11 @@ class BillingEngine:
         charged the card" from "I was handed the receipt for an earlier
         charge". Discarding it is how a second top-up can look successful while
         no second charge exists.
+
+        ``status`` is ``created`` (not settled yet), ``charged`` (Stripe said
+        the card was charged; the wallet is not credited yet) or
+        ``requires_action`` (waiting for the cardholder). Stripe's events move
+        it on to ``succeeded`` or ``failed``.
         """
         from db import _get_pg_pool
         from psycopg.rows import dict_row
@@ -4291,7 +4337,7 @@ class BillingEngine:
         # exact; float * 100 did not.
         amount_cents = int(amount_micros) // 10_000
         if amount_cents <= 0:
-            raise ValueError("amount must be greater than zero")
+            raise ChargeNotAttempted("amount must be greater than zero")
 
         # Refuse a stored payment method that cannot possibly be a Stripe id
         # before spending a network round trip on it.
@@ -4311,7 +4357,7 @@ class BillingEngine:
         # prefix: the defect is "this is not a payment method", not "this is a
         # fixture". Anything Stripe would recognise passes.
         if not is_plausible_payment_method_id(payment_method_id):
-            raise ValueError(
+            raise ChargeNotAttempted(
                 f"stored payment method {payment_method_id!r} is not a valid "
                 "Stripe payment method id — not attempting a charge"
             )
@@ -4353,7 +4399,16 @@ class BillingEngine:
             # Registered here rather than in either caller so the sweep gets it
             # too: §0.3 of the plan is about auto-top-up silently not working
             # for any card whose issuer demands SCA.
-            pending = getattr(getattr(exc, "error", None), "payment_intent", None)
+            #
+            # Only for that decline. Stripe attaches the intent to every one,
+            # and an ordinary decline (no funds, a lost card) is final: it used
+            # to be recorded here too, so the wallet page asked the customer to
+            # verify a payment their bank had refused.
+            pending = (
+                getattr(getattr(exc, "error", None), "payment_intent", None)
+                if decline_needs_cardholder(exc)
+                else None
+            )
             pending_id = ""
             if pending is not None:
                 pending_id = str(
@@ -4395,6 +4450,7 @@ class BillingEngine:
             stripe_intent_id=intent.id,
             description=description,
             created_at=time.time(),
+            status="charged" if getattr(intent, "status", "") == "succeeded" else "created",
         )
 
         return {
@@ -4410,65 +4466,106 @@ class BillingEngine:
             "replayed": not inserted,
         }
 
-    def check_low_balance_and_topup(self) -> dict:
-        """Check all wallets for low balance and trigger auto-top-up if configured.
+    def _wallets_due_for_topup(self, *, customer_id: str | None = None) -> list[dict]:
+        """Wallets at or under their threshold whose card may be charged now.
 
-        Called periodically by the background scheduler.
-        For wallets with auto_topup_enabled and balance below threshold,
-        creates a Stripe PaymentIntent to charge the saved payment method.
+        A charge does not raise the balance: only Stripe's confirmation does,
+        later. Until then the wallet still looks low, so one with a payment on
+        its way is left out. A payment Stripe said it took holds the wallet
+        back until its deposit is in the ledger, however long that takes: the
+        card is never charged a second time for money not credited yet
+        (``reconcile_uncredited_payment_intents`` alerts on one that never is).
+        Any other unsettled payment holds it back for
+        :data:`_TOPUP_INFLIGHT_SECONDS`, so one that was abandoned does not
+        stop top-up for good.
 
-        Retry schedule (Phase 1.4): 1min, 5min, 30min, then disable auto-topup.
+        ``customer_id`` asks about one wallet only.
         """
         from db import _get_pg_pool
         from psycopg.rows import dict_row
 
-        # Backoff schedule in seconds: attempt 1→60s, 2→300s, 3→1800s
-        TOPUP_BACKOFF_SCHEDULE = [60, 300, 1800]
-        inflight_cutoff = time.time() - _TOPUP_INFLIGHT_SECONDS
+        with _get_pg_pool().connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+            return cur.execute(
+                """SELECT w.* FROM wallets w
+                    WHERE w.status = 'active'
+                      AND w.auto_topup_enabled = true
+                      AND w.balance_micros <= w.auto_topup_threshold_micros
+                      AND w.stripe_payment_method_id != ''
+                      AND w.stripe_customer_id != ''
+                      AND (%(customer_id)s::text IS NULL OR w.customer_id = %(customer_id)s)
+                      AND NOT EXISTS (
+                            SELECT 1 FROM payment_intents p
+                             WHERE p.customer_id = w.customer_id
+                               AND (p.status = 'charged'
+                                    OR (p.status IN ('created', 'processing', 'requires_action')
+                                        AND p.created_at > %(cutoff)s))
+                               AND NOT EXISTS (
+                                     SELECT 1 FROM ledger_transactions t
+                                      WHERE t.idempotency_key = 'stripe:' || p.stripe_intent_id
+                                        AND t.idempotency_key <> ''
+                                   )
+                          )
+                    ORDER BY w.last_topup_attempt_at, w.customer_id""",
+                {"customer_id": customer_id, "cutoff": time.time() - _TOPUP_INFLIGHT_SECONDS},
+            ).fetchall()
+
+    def _record_topup_attempt(self, wallet: dict, *, at: float, declines: int) -> None:
+        """Record that an attempt on this wallet was answered, which gives the next a new key.
+
+        Not recorded when the customer changed the card while the old one was
+        being charged: the old card's decline does not count against the new one.
+        """
+        with self._conn() as conn:
+            conn.execute(
+                """UPDATE wallets
+                      SET auto_topup_failures = %s,
+                          auto_topup_enabled = auto_topup_enabled AND %s,
+                          last_topup_attempt_at = %s
+                    WHERE customer_id = %s AND stripe_payment_method_id = %s""",
+                (
+                    declines,
+                    declines < _TOPUP_MAX_DECLINES,
+                    at,
+                    wallet["customer_id"],
+                    wallet["stripe_payment_method_id"],
+                ),
+            )
+
+    def check_low_balance_and_topup(self) -> dict:
+        """Charge the saved card of each wallet that is low and asked for it.
+
+        Called periodically by the background scheduler. A decline is tried
+        again after one minute, then after five; the third in a row turns
+        automatic top-up off, until the customer turns it on again.
+
+        Only a refusal counts as a decline. When Stripe gives no answer (an
+        outage, a rate limit, a lost connection) or our own database fails, it
+        is not known whether the card was charged, so the next sweep sends the
+        same request under the same idempotency key: Stripe then charges at
+        most once. Each wallet is read again just before its card is charged,
+        because a sweep takes time and the customer may have paid, or turned
+        it off, since it began.
+        """
+        import stripe as stripe_errors
 
         topped_up = 0
         warnings = 0
         errors = 0
         skipped = 0
+        unreachable = 0
 
-        pool = _get_pg_pool()
-        with pool.connection() as conn:
-            conn.row_factory = dict_row
-            # A charge does not raise the balance — only Stripe's confirmation
-            # does, minutes later. So a wallet that was just topped up still
-            # satisfies every condition below, and the next sweep would charge
-            # the card again. At a 300s cadence that is 288 charges a day
-            # against one threshold breach. `NOT EXISTS` holds the wallet back
-            # while an intent is unresolved; the cutoff releases it if an intent
-            # is abandoned so a stuck row cannot disable top-up forever.
-            wallets = conn.execute(
-                """SELECT w.* FROM wallets w
-                   WHERE w.status = 'active'
-                     AND w.auto_topup_enabled = true
-                     AND w.balance_micros <= w.auto_topup_threshold_micros
-                     AND w.stripe_payment_method_id != ''
-                     AND w.stripe_customer_id != ''
-                     AND w.auto_topup_failures < 3
-                     AND NOT EXISTS (
-                           SELECT 1 FROM payment_intents p
-                            WHERE p.customer_id = w.customer_id
-                              AND p.status IN ('created', 'processing',
-                                               'requires_action')
-                              AND p.created_at > %s
-                         )""",
-                (inflight_cutoff,),
-            ).fetchall()
-
-        now = time.time()
-        for w in wallets:
-            customer_id = w["customer_id"]
-            failures = w.get("auto_topup_failures", 0) or 0
-            last_attempt = w.get("last_topup_attempt_at", 0) or 0
-
-            # Exponential backoff: wait required interval before retrying
-            if failures > 0 and failures <= len(TOPUP_BACKOFF_SCHEDULE):
-                required_wait = TOPUP_BACKOFF_SCHEDULE[failures - 1]
-                if now - last_attempt < required_wait:
+        for listed in self._wallets_due_for_topup():
+            customer_id = listed["customer_id"]
+            still_due = self._wallets_due_for_topup(customer_id=customer_id)
+            if not still_due:
+                continue
+            wallet = still_due[0]
+            now = time.time()
+            declines = int(wallet["auto_topup_failures"] or 0)
+            last_attempt = float(wallet["last_topup_attempt_at"] or 0)
+            if declines:
+                waits = _TOPUP_BACKOFF_SECONDS
+                if now - last_attempt < waits[min(declines, len(waits)) - 1]:
                     continue
 
             # A wallet whose stored payment method could never be a Stripe id
@@ -4482,106 +4579,102 @@ class BillingEngine:
             # actual problem — a fixture row in a production table — leaves no
             # distinguishable trace. Skipping keeps the wallet's real failure
             # history intact and leaves the data fault visible as itself.
-            if not is_plausible_payment_method_id(w.get("stripe_payment_method_id")):
+            if not is_plausible_payment_method_id(wallet["stripe_payment_method_id"]):
                 log.warning(
                     "Auto-topup skipped for %s: stored payment method %r cannot "
                     "be a Stripe id (data fault, not a payment failure)",
                     customer_id,
-                    w.get("stripe_payment_method_id"),
+                    wallet["stripe_payment_method_id"],
                 )
                 skipped += 1
                 continue
 
+            from stripe_connect import STRIPE_ENABLED
+
+            if not STRIPE_ENABLED:
+                continue
+
+            charge = None
             try:
-                from stripe_connect import STRIPE_ENABLED
-
-                if not STRIPE_ENABLED:
-                    continue
-
-                # The amount the customer saved, even below a minimum raised
-                # since: never more than they set (``routes.billing.min_topup_micros``).
-                amount_cents = int(w["auto_topup_amount_micros"]) // 10_000
-                # Off-session saved PM: do not hardcode payment_method_types.
-                #
-                # The idempotency key is the last line of defence against
-                # double-charging. The balance does not move until Stripe
-                # confirms, so a wallet stays eligible for the whole interval
-                # between the charge and the confirmation. In-flight suppression
-                # in the query above is the primary guard; this makes a
-                # duplicate impossible even if that guard is bypassed, because
-                # Stripe returns the *original* intent for a repeated key.
-                # Bucketed by sweep interval so a genuinely later top-up gets a
-                # new key.
-                # The shared charge, so a fix to the charge-and-register pair
-                # lands on both this sweep and the manual top-up route. The
-                # idempotency key is bucketed by sweep interval, so a genuinely
-                # later top-up gets a new key while a retry within the interval
-                # returns Stripe's original intent.
-                charge = self.charge_saved_card(
+                try:
+                    charge = self.charge_saved_card(
+                        customer_id,
+                        # The amount the customer saved, even below a minimum raised
+                        # since: never more than they set (``routes.billing.min_topup_micros``).
+                        int(wallet["auto_topup_amount_micros"]),
+                        stripe_customer_id=wallet["stripe_customer_id"],
+                        payment_method_id=wallet["stripe_payment_method_id"],
+                        # Named by the last answered attempt, so it is the same
+                        # until this one is answered and new after that. Stripe
+                        # answers a repeated key with the saved result: a repeat
+                        # cannot charge twice, and a retry after a decline needs
+                        # a key of its own to reach the bank.
+                        idempotency_key=f"autotopup:{customer_id}:{int(last_attempt)}",
+                        description="Automatic wallet top-up",
+                        metadata={"xcelsior_auto_topup": "true"},
+                    )
+                    declines = 0
+                except (
+                    stripe_errors.CardError,
+                    stripe_errors.InvalidRequestError,
+                    ChargeNotAttempted,
+                ) as exc:
+                    declines += 1
+                    log.error(
+                        "Auto-topup failed for %s (attempt %d/%d): %s",
+                        customer_id,
+                        declines,
+                        _TOPUP_MAX_DECLINES,
+                        exc,
+                    )
+                except stripe_errors.IdempotencyError as exc:
+                    # The card or amount was changed after an attempt that got
+                    # no answer. Nothing was charged now, and that attempt may
+                    # have been: the next sweep asks again under a new key, by
+                    # when its confirmation would have come.
+                    log.warning(
+                        "Auto-topup for %s changed since an unanswered attempt; "
+                        "the next sweep tries again: %s",
+                        customer_id,
+                        exc,
+                    )
+                self._record_topup_attempt(wallet, at=now, declines=declines)
+            except Exception as exc:
+                errors += 1
+                log.exception(
+                    "Auto-topup for %s got no answer; the next sweep repeats the same request",
                     customer_id,
-                    int(w["auto_topup_amount_micros"]),
-                    stripe_customer_id=w["stripe_customer_id"],
-                    payment_method_id=w["stripe_payment_method_id"],
-                    idempotency_key=(
-                        f"autotopup:{customer_id}:{amount_cents}:"
-                        f"{int(now // _TOPUP_INFLIGHT_SECONDS)}"
-                    ),
-                    description="Automatic wallet top-up",
-                    metadata={"xcelsior_auto_topup": "true"},
                 )
+                if isinstance(exc, stripe_errors.APIConnectionError):
+                    unreachable += 1
+                    if unreachable >= _TOPUP_UNREACHABLE_LIMIT:
+                        log.error("Auto-topup stopped: Stripe cannot be reached")
+                        break
+                continue
+
+            unreachable = 0
+            if charge is None:
+                errors += 1
+                if declines >= _TOPUP_MAX_DECLINES:
+                    # Unpaid native cycles persist their own fenced stop intent.
+                    # Funded work stays eligible.
+                    log.warning(
+                        "Auto-topup DISABLED for %s after %d failures", customer_id, declines
+                    )
+            elif charge["replayed"]:
+                log.info(
+                    "Auto-topup for %s: %s was already charged by an earlier sweep",
+                    customer_id,
+                    charge["stripe_intent_id"],
+                )
+            else:
+                topped_up += 1
                 log.info(
                     "Auto-topup PaymentIntent created for %s: %s ($%.2f)",
                     customer_id,
                     charge["stripe_intent_id"],
-                    micros_to_cad(w["auto_topup_amount_micros"]),
+                    micros_to_cad(wallet["auto_topup_amount_micros"]),
                 )
-                topped_up += 1
-
-                # The `payment_intents` row is written by `charge_saved_card`,
-                # which is what marks the charge in-flight so the next sweep
-                # leaves this wallet alone. Only the sweep's own bookkeeping
-                # remains here.
-                with pool.connection() as conn:
-                    conn.row_factory = dict_row
-                    conn.execute(
-                        "UPDATE wallets SET last_topup_attempt_at = %s, auto_topup_failures = 0 WHERE customer_id = %s",
-                        (now, customer_id),
-                    )
-                    conn.commit()
-
-            except Exception as e:
-                errors += 1
-                new_failures = failures + 1
-                log.error(
-                    "Auto-topup failed for %s (attempt %d/3): %s", customer_id, new_failures, e
-                )
-
-                with pool.connection() as conn:
-                    conn.row_factory = dict_row
-                    if new_failures >= 3:
-                        # Max retries exhausted — disable auto-topup; unpaid native cycles
-                        # persist their own fenced stop intent. Funded work stays eligible.
-                        conn.execute(
-                            """UPDATE wallets
-                               SET auto_topup_failures = %s,
-                                   auto_topup_enabled = false,
-                                   last_topup_attempt_at = %s
-                               WHERE customer_id = %s""",
-                            (new_failures, now, customer_id),
-                        )
-                        log.warning(
-                            "Auto-topup DISABLED for %s after 3 failures",
-                            customer_id,
-                        )
-                    else:
-                        conn.execute(
-                            """UPDATE wallets
-                               SET auto_topup_failures = %s,
-                                   last_topup_attempt_at = %s
-                               WHERE customer_id = %s""",
-                            (new_failures, now, customer_id),
-                        )
-                    conn.commit()
 
         if topped_up or errors:
             log.info(

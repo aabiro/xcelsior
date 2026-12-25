@@ -87,7 +87,8 @@ KIND_COLUMNS: dict[str, str] = {
 
 #: Idempotency-key prefixes of the payment rails. A deposit under one of these
 #: keys is money received; any other deposit is unfunded. The rails write the
-#: keys: Stripe webhooks ``stripe:{event}``, PayPal captures ``paypal-{id}``,
+#: keys: Stripe webhooks ``stripe:{payment intent}`` (``stripe:{event}`` before
+#: 24 December 2026), PayPal captures ``paypal-{id}``,
 #: Bitcoin ``btc-deposit:{id}`` and Lightning ``ln-deposit:{hash}``.
 PAID_DEPOSIT_KEY_PREFIXES: tuple[str, ...] = (
     "stripe:",

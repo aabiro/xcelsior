@@ -259,8 +259,15 @@ def test_a_declined_charge_credits_nothing(monkeypatch):
 
     import stripe_connect
 
+    import stripe
+
     def _decline(**kwargs):
-        raise RuntimeError("Your card was declined.")
+        raise stripe.CardError(
+            message="Your card was declined.",
+            param="payment_method",
+            code="card_declined",
+            http_status=402,
+        )
 
     monkeypatch.setattr(
         stripe_connect,

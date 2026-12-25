@@ -35,12 +35,17 @@ WINDOW_DAYS = 35
 MICROS_PER_CENT = 10_000
 
 #: Each Stripe deposit the customer ledger credited, by its payment intent,
-#: whose card fee is not in the platform ledger, oldest first.
+#: whose card fee is not in the platform ledger, oldest first. A deposit's key
+#: is its payment, or its event when it was made before 24 December 2026
+#: (``stripe_connect._deposit_key``). A payment two events report is one row.
 _UNPOSTED_SQL = """
-    SELECT i.payload->'data'->'object'->>'id' AS payment_intent_id, i.created_unix
+    SELECT i.payload->'data'->'object'->>'id' AS payment_intent_id,
+           min(i.created_unix) AS created_unix
       FROM stripe_event_inbox i
       JOIN ledger_transactions t
-        ON t.idempotency_key = 'stripe:' || i.event_id AND t.tx_type = 'deposit'
+        ON t.idempotency_key = ANY (ARRAY[
+               'stripe:' || (i.payload->'data'->'object'->>'id'), 'stripe:' || i.event_id])
+       AND t.idempotency_key <> '' AND t.tx_type = 'deposit'
      WHERE i.event_type = 'payment_intent.succeeded'
        AND i.created_unix >= %(since)s
        AND starts_with(i.payload->'data'->'object'->>'id', 'pi_')
@@ -48,7 +53,8 @@ _UNPOSTED_SQL = """
            SELECT 1 FROM platform_ledger_transactions f
             WHERE f.idempotency_key = 'card-fee:stripe:' || (i.payload->'data'->'object'->>'id')
        )
-     ORDER BY i.created_unix, i.event_id
+     GROUP BY 1
+     ORDER BY 2, 1
      LIMIT %(limit)s
 """
 

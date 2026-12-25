@@ -1805,15 +1805,16 @@ class StripeConnectManager:
         event itself carries everything needed — `metadata.customer_id` and the
         confirmed `amount` — so it is used whenever the row is absent.
 
-        Both paths share one idempotency key, derived from the event id, so a
-        redelivery credits once no matter which path handled the original.
+        The deposit's key is the payment, not the event: Stripe can send two
+        events for one payment, and says to tell them apart by the object. The
+        ledger refuses the second whichever path credited the first.
+
+        The row is marked ``succeeded`` only once its credit is in the wallet.
+        Marked before, a credit that then failed left a low wallet with no
+        payment on its way, and automatic top-up charged the card again.
         """
         si_id = data["id"]
         with self._conn() as conn:
-            conn.execute(
-                "UPDATE payment_intents SET status='succeeded' WHERE stripe_intent_id=%s",
-                (si_id,),
-            )
             row = conn.execute(
                 "SELECT customer_id, amount_cents FROM payment_intents WHERE stripe_intent_id=%s",
                 (si_id,),
@@ -1840,9 +1841,10 @@ class StripeConnectManager:
                 row["customer_id"],
                 amount_cad,
                 f"Stripe test-mode top-up {si_id} (synthetic monitor)",
-                idempotency_key=f"stripe:{event_id}",
+                idempotency_key=f"stripe:{si_id}",
                 kind="unfunded",
             )
+            self._mark_payment_credited(si_id)
             log.info(
                 "Synthetic account %s credited $%.2f in test mode", row["customer_id"], amount_cad
             )
@@ -1892,14 +1894,15 @@ class StripeConnectManager:
             )
             tax_cents = 0
         engine = get_billing_engine()
-        # Idempotent deposit using event_id as idempotency_key
+        description = f"Stripe deposit {si_id}"
         credited = engine.deposit(
             customer_id,
             amount_cad,
-            description=f"Stripe deposit {si_id}",
-            idempotency_key=f"stripe:{event_id}",
+            description=description,
+            idempotency_key=self._deposit_key(customer_id, si_id, description),
             tax_micros=tax_cents * 10_000,
         )
+        self._mark_payment_credited(si_id)
         log.info(
             "Wallet credited: %s +$%.2f from %s (via %s)",
             customer_id,
@@ -1955,15 +1958,54 @@ class StripeConnectManager:
         if wallet.get("status") == "suspended" and wallet.get("balance_cad", 0) > 0:
             engine.reactivate_wallet(customer_id)
 
-    def _handle_payment_failed(self, data: dict):
-        si_id = data["id"]
-        failure_code = data.get("last_payment_error", {}).get("code", "unknown")
+    def _deposit_key(self, customer_id: str, si_id: str, description: str) -> str:
+        """The ledger key of this payment's deposit, the same for every event about it.
+
+        ``stripe:{payment intent}``. Deposits made before 24 December 2026 are
+        keyed ``stripe:{event}``: when this payment has one, its key is
+        returned, so the ledger finds that deposit instead of adding another.
+        """
+        with self._conn() as conn:
+            earlier = conn.execute(
+                """SELECT idempotency_key FROM ledger_transactions
+                    WHERE customer_id = %s AND tx_type = 'deposit' AND description = %s
+                      AND starts_with(idempotency_key, 'stripe:')
+                    ORDER BY created_at, tx_id
+                    LIMIT 1""",
+                (customer_id, description),
+            ).fetchone()
+        return str(earlier["idempotency_key"]) if earlier else f"stripe:{si_id}"
+
+    def _mark_payment_credited(self, si_id: str) -> None:
         with self._conn() as conn:
             conn.execute(
-                "UPDATE payment_intents SET status='failed' WHERE stripe_intent_id=%s",
+                "UPDATE payment_intents SET status='succeeded' WHERE stripe_intent_id=%s",
                 (si_id,),
             )
-        log.warning("Payment failed: %s reason=%s", si_id, failure_code)
+
+    def _handle_payment_failed(self, data: dict):
+        """Mark a payment failed, unless it can still go through or already did.
+
+        A decline the cardholder must verify is not the end of the payment: it
+        stays ``requires_action``, which is what lets them finish it. Events
+        can arrive out of order, so a failure never undoes a success.
+        """
+        from billing import AUTHENTICATION_DECLINES
+
+        si_id = data["id"]
+        error = data.get("last_payment_error") or {}
+        reasons = {str(error.get(name) or "") for name in ("code", "decline_code")} - {""}
+        reason = "/".join(sorted(reasons)) or "unknown"
+        if reasons & AUTHENTICATION_DECLINES:
+            log.info("Payment %s waits for its cardholder: %s", si_id, reason)
+            return
+        with self._conn() as conn:
+            conn.execute(
+                """UPDATE payment_intents SET status='failed'
+                    WHERE stripe_intent_id=%s AND status NOT IN ('charged', 'succeeded')""",
+                (si_id,),
+            )
+        log.warning("Payment failed: %s reason=%s", si_id, reason)
 
     def _handle_transfer_created(self, data: dict):
         transfer_id = data["id"]

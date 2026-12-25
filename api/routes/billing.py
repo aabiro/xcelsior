@@ -43,7 +43,7 @@ from routes._deps import (
 from scheduler import log
 from db import UserStore
 from stripe_connect import get_stripe_manager
-from billing import get_billing_engine
+from billing import decline_needs_cardholder, get_billing_engine
 from pricing_reference import build_gpu_pricing_reference, build_reference_list
 
 router = APIRouter()
@@ -2300,20 +2300,6 @@ class AutoTopupConfig(BaseModel):
         return amount
 
 
-#: Stripe decline codes that mean "the cardholder must authenticate", as
-#: distinct from "the charge failed". Taken from Stripe's decline-code table;
-#: `authentication_not_handled` is the one returned when someone retries
-#: without completing the challenge, which is exactly what a user does after
-#: ignoring the first prompt.
-_AUTHENTICATION_DECLINES = frozenset(
-    {
-        "authentication_required",
-        "authentication_not_handled",
-        "mobile_device_authentication_required",
-    }
-)
-
-
 class ManualTopupRequest(BaseModel):
     """A one-off top-up on a card already saved to the account.
 
@@ -2637,8 +2623,6 @@ def api_billing_manual_topup(body: ManualTopupRequest, request: Request):
         # authentication_required *decline code*". Matching only on `code`
         # missed the case this branch exists for.
         err = getattr(exc, "error", None)
-        code = str(getattr(err, "code", "") or "")
-        decline_code = str(getattr(err, "decline_code", "") or "")
         # Three decline codes mean "the cardholder must authenticate", not
         # "this failed". Stripe's decline-code table lists them separately:
         #
@@ -2650,11 +2634,7 @@ def api_billing_manual_topup(body: ManualTopupRequest, request: Request):
         # Handling only the first sends the second down the generic failure
         # path, which tells a user who simply has not confirmed yet that
         # something went wrong.
-        if (
-            (code in _AUTHENTICATION_DECLINES)
-            or (decline_code in _AUTHENTICATION_DECLINES)
-            or (any(d in str(exc) for d in _AUTHENTICATION_DECLINES))
-        ):
+        if decline_needs_cardholder(exc):
             # The declined intent is the one the cardholder must confirm.
             # Stripe attaches it to the error, and `charge_saved_card` has
             # already registered it so the credit lands when they do. The link
