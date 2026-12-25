@@ -94,7 +94,7 @@ def test_auth_oauth_callback_missing_params():
         follow_redirects=False,
     )
     assert r.status_code in (302, 307)
-    assert "dashboard" in (r.headers.get("location") or "")
+    assert (r.headers.get("location") or "").startswith("/login?error=oauth_missing_params")
 
 
 def test_auth_oauth_callback_unsupported_provider():
