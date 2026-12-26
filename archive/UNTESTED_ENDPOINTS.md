@@ -1,8 +1,8 @@
 # Untested endpoints — coverage-gap worklist
 
-_Regenerated 2026-12-21 by `scripts/regenerate_untested_endpoints.py`: a route/CLI command counts as covered when **either** its path (prefix before `{…}`) **or** its handler function name appears anywhere under `tests/`._ CLI commands require a `test_cmd_*` smoke test in `tests/test_cli*.py`._
+_Regenerated 2026-12-25 by `scripts/regenerate_untested_endpoints.py`: a route/CLI command counts as covered when **either** its path (prefix before `{…}`) **or** its handler function name appears anywhere under `tests/`._ CLI commands require a `test_cmd_*` smoke test in `tests/test_cli*.py`._
 
-**10 of 682 routes (1%)** and **0 of 45 CLI commands** (0%) have no test signal.
+**10 of 685 routes (1%)** and **0 of 45 CLI commands** (0%) have no test signal.
 
 Workflow per item: write a `TestClient` (or CLI) test → if it works, tick the box; if it 500s/throws, fix-or-delete then tick. Caveat: a few may be exercised transitively; confirm with the test.
 
@@ -153,6 +153,7 @@ Workflow per item: write a `TestClient` (or CLI) test → if it works, tick the 
 - [x] `PUT /api/auth/me/username` — `api_auth_set_username`
 - [x] `POST /api/auth/oauth/facebook/deauthorize` — `facebook_deauthorize`
 - [x] `POST /api/auth/oauth/facebook/delete-data` — `facebook_delete_data`
+- [x] `GET /api/auth/oauth/okta/start` — `api_auth_oauth_okta_start`
 - [x] `GET /api/auth/oauth/providers` — `oauth_providers`
 - [x] `POST /api/auth/oauth/{provider}` — `api_auth_oauth_initiate`  ✓ test_auth_endpoints_coverage.py
 - [x] `GET /api/auth/oauth/{provider}/callback` — `api_auth_oauth_callback`  ✓ test_auth_endpoints_coverage.py
@@ -350,7 +351,7 @@ Workflow per item: write a `TestClient` (or CLI) test → if it works, tick the 
 - [x] `POST /build` — `api_build_image`  ✓ test_health_endpoints_coverage.py
 - [x] `POST /build/{model}/dockerfile` — `api_generate_dockerfile`  ✓ test_health_endpoints_coverage.py
 - [x] `GET /builds` — `api_list_builds`  ✓ test_health_endpoints_coverage.py
-- [x] `GET /dashboard` — `dashboard`  ✓ test_auth_endpoints_coverage.py
+- [x] `GET /dashboard` — `dashboard`  ✓ test_health_endpoints_coverage.py
 - [x] `GET /healthz` — `healthz`  ✓ test_health_endpoints_coverage.py
 - [x] `GET /legacy` — `legacy_dashboard`  ✓ test_health_endpoints_coverage.py
 - [x] `GET /legacy/{path:path}` — `_dashboard_html`  ✓ test_health_endpoints_coverage.py
@@ -559,6 +560,10 @@ Workflow per item: write a `TestClient` (or CLI) test → if it works, tick the 
 - [x] `PUT /api/profiles/{handle}/gpus/{gpu_id}/notify` — `api_profile_notify_when_free`
 - [x] `DELETE /api/profiles/{handle}/gpus/{gpu_id}/notify` — `api_profile_cancel_notify`
 - [x] `GET /api/profiles/{handle}/pod` — `api_profile_pod`
+
+### `routes/presence.py` (0 untested)
+- [x] `GET /api/admin/online` — `api_admin_online`
+- [x] `POST /api/presence/beat` — `api_presence_beat`
 
 ### `routes/price_book.py` (0 untested)
 - [x] `GET /api/admin/billing/snapshot` — `api_admin_billing_snapshot`

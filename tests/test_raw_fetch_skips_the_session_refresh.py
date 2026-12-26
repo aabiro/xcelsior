@@ -57,6 +57,10 @@ PUBLIC_UNAUTHENTICATED = {
     # The data-deletion receipt Facebook links to; `/api/privacy/deletion-status`
     # is in PUBLIC_PATHS and the visitor holding the code has no session.
     "api/frontend/src/components/marketing/account-removal.tsx",
+    # On every page, for visitors with no session. `/api/presence/beat` answers
+    # an empty 204 to everyone, so there is no 401 to recover from and no JSON
+    # for `apiFetch` to read.
+    "api/frontend/src/components/SitePresence.tsx",
 }
 
 EXEMPT = STREAMING | PUBLIC_UNAUTHENTICATED
