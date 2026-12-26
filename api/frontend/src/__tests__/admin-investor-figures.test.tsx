@@ -39,6 +39,11 @@ vi.mock("@/lib/api", () => ({
   setProviderPayoutMinimum: mocks.setProviderPayoutMinimum,
 }));
 
+// The live count keeps its own clock and has its own test.
+vi.mock("@/components/admin/people-online", () => ({
+  PeopleOnline: () => null,
+}));
+
 // The revenue page also holds the Wise payouts card, which has its own test;
 // these figures do not depend on it.
 vi.mock("@/components/admin/wise-payouts-admin-card", () => ({

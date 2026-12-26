@@ -30,6 +30,7 @@ from routes.platform import router as platform_router
 from routes.privacy import router as privacy_router
 from routes.profiles import router as profiles_router
 from routes.pod import router as pod_router
+from routes.presence import router as presence_router
 from routes.price_book import router as price_book_router
 from routes.providers import router as providers_router
 from routes.reputation import router as reputation_router
@@ -75,6 +76,7 @@ ALL_ROUTERS = [
     privacy_router,
     profiles_router,
     pod_router,
+    presence_router,
     price_book_router,
     providers_router,
     reputation_router,

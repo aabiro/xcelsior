@@ -258,6 +258,10 @@ PUBLIC_PATH_PREFIXES = (
     # Public profiles: a signed-out visitor reads `/@handle`. Every write
     # under the prefix calls `_require_user_grant` itself, and every read
     # answers not found for a private profile (routes/profiles.py).
+    # Every open page reports itself, signed in or not. The answer is always
+    # empty, and the count is read from an admin route. It is a prefix, not an
+    # exact path, so the general rate limiter still applies to it.
+    "/api/presence/",
     "/api/profiles/",
     "/api/receipt-pages/",
     "/legacy/",
