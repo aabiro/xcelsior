@@ -1,0 +1,18 @@
+# Addresses that may read the "People online" count — TEMPLATE. Do not commit real ones.
+#
+# xcelsior.conf answers 403 on /api/admin/online to every address not listed here.
+# The API still requires a signed-in admin, so this list only narrows who may ask.
+# With no file installed nobody sees the count.
+#
+# Find your address as the site sees it by opening, in the browser you use:
+#     https://xcelsior.ca/cdn-cgi/trace        (the line that starts with `ip=`)
+#
+# Install it on the host, one line for each address:
+#     sudoedit /etc/nginx/snippets/xcelsior-online-allow.conf
+#     sudo nginx -t && sudo systemctl reload nginx
+#
+# An address is compared as text, so a range is a regular expression. A home IPv6
+# address changes often while its first four groups stay, so list those.
+
+203.0.113.10 1;
+"~^2001:db8:1:2:" 1;

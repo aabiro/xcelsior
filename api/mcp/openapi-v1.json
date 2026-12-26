@@ -9253,6 +9253,11 @@
             "type": "boolean",
             "title": "Trust Browser",
             "default": false
+          },
+          "login_hint": {
+            "type": "string",
+            "title": "Login Hint",
+            "default": ""
           }
         },
         "type": "object",

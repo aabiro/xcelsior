@@ -5,6 +5,7 @@ import { Providers } from "./providers";
 import { MetaPixel } from "@/components/analytics/MetaPixel";
 import { CookieBanner } from "@/components/CookieBanner";
 import { AnalyticsConsent } from "@/components/analytics/AnalyticsConsent";
+import { SitePresence } from "@/components/SitePresence";
 import { RootClientWidgets } from "@/components/RootClientWidgets";
 import { ClientToaster } from "@/components/ClientToaster";
 import { BRAND_ASSET_ORIGIN, SITE_ASSETS } from "@/lib/brand-assets";
@@ -169,6 +170,7 @@ export default function RootLayout({
         <Providers>
           <MetaPixel pixelId={META_PIXEL_ID ?? ""} />
           <AnalyticsConsent />
+          <SitePresence />
           {children}
           <RootClientWidgets />
           <ClientToaster />

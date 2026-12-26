@@ -34,6 +34,7 @@ import { ChatWidget } from "@/components/ChatWidget";
 import { AiPanel } from "@/components/AiPanel";
 import { GlobalLaunchModal } from "@/components/instances/global-launch-modal";
 import { DesktopStatusStrip } from "@/components/DesktopStatusStrip";
+import { PeopleOnlineChip } from "@/components/admin/people-online";
 import { NotificationBell } from "@/components/NotificationBell";
 import { CreditsButton } from "@/components/CreditsButton";
 import { TeamSwitcher } from "@/components/team/team-switcher";
@@ -692,6 +693,7 @@ export function DashboardShell({ children, variant = "app" }: { children: React.
                   {/* On a profile the shell draws before the session check answers; the account's own controls follow it. */}
                   {user ? (
                   <>
+                  {user.is_admin || user.role === "admin" ? <PeopleOnlineChip /> : null}
                   <div className="h-6 w-px bg-[var(--line)] hidden sm:block" />
                   <div className="dashboard-site-control">
                     <NotificationBell />

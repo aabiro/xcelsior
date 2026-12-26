@@ -1039,6 +1039,7 @@ const en: Record<string, string> = {
   "dash.settings": "Settings",
   "dash.profile_photo": "Profile photo",
   "dash.admin": "Admin",
+  "dash.people_online": "People online",
   "dash.team": "Team",
   "dash.sign_out": "Sign out",
 

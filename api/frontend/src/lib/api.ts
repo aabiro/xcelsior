@@ -3631,6 +3631,15 @@ export async function fetchAdminUsers(days = 30) {
   }>(`/api/admin/users?days=${days}`);
 }
 
+export async function fetchAdminOnline() {
+  return apiFetch<{
+    ok: boolean;
+    status: "ok" | "unavailable";
+    online: number | null;
+    window_seconds: number;
+  }>("/api/admin/online");
+}
+
 export async function fetchAdminOverview(days = 30) {
   return apiFetch<{
     ok: boolean;

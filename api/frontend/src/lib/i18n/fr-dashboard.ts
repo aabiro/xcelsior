@@ -277,6 +277,7 @@ const fr_dashboard: Record<string, string> = {
   "dash.settings": "Paramètres",
   "dash.profile_photo": "Photo de profil",
   "dash.admin": "Admin",
+  "dash.people_online": "Personnes en ligne",
   "dash.team": "Équipe",
   "dash.sign_out": "Déconnexion",
   "dash.team.banner_title": "Espace {name}",

@@ -275,6 +275,10 @@
     "class": "internal",
     "notes": "platform admin console; operator surface, not the tool surface"
   },
+  "GET /api/admin/online": {
+    "class": "internal",
+    "notes": "platform admin console; operator surface, not the tool surface"
+  },
   "GET /api/admin/overview": {
     "class": "internal",
     "notes": "platform admin console; operator surface, not the tool surface"
@@ -418,6 +422,10 @@
   "GET /api/auth/mfa/pending": {
     "class": "internal",
     "notes": "account security enrolment (TOTP, SMS, passkeys, backup codes); the second-factor step of a first-party OAuth sign-in, never an agent capability"
+  },
+  "GET /api/auth/oauth/okta/start": {
+    "class": "internal",
+    "notes": "browser sign-in begun from the Xcelsior tile in a person's Okta dashboard; an agent has no browser session to start"
   },
   "GET /api/auth/oauth/providers": {
     "class": "internal",
@@ -2018,6 +2026,10 @@
   "POST /api/ops/synthetic/episodes": {
     "class": "internal",
     "notes": "The synthetic monitor's own ingest for the alert ledger, authenticated by XCELSIOR_SYNTHETIC_INGEST_TOKEN; never an agent tool."
+  },
+  "POST /api/presence/beat": {
+    "class": "internal",
+    "notes": "an open page of the website reporting that it is still open, for the admin's count of people online; an agent has no page to report"
   },
   "POST /api/pricing/estimate": {
     "class": "covered",
