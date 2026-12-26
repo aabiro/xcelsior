@@ -1,13 +1,14 @@
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BEAT_MS, SitePresence } from "@/components/SitePresence";
-import { PeopleOnline, POLL_MS } from "@/components/admin/people-online";
+import { PeopleOnline, PeopleOnlineChip, POLL_MS } from "@/components/admin/people-online";
 
 const mocks = vi.hoisted(() => ({
   auth: { user: null as null | Record<string, unknown>, loading: false },
   fetchAdminOnline: vi.fn(),
 }));
 vi.mock("@/lib/auth", () => ({ useAuth: () => mocks.auth }));
+vi.mock("@/lib/locale", () => ({ useLocale: () => ({ t: () => "People online" }) }));
 vi.mock("@/lib/api", () => ({ fetchAdminOnline: mocks.fetchAdminOnline }));
 
 let visibility: DocumentVisibilityState = "visible";
@@ -81,5 +82,21 @@ describe("the admin figure", () => {
     await settle(POLL_MS);
     expect(screen.getByText("Unavailable")).toBeInTheDocument();
     expect(screen.queryByText("0")).toBeNull();
+  });
+
+  it("shows the same number in the top bar from one request", async () => {
+    mocks.fetchAdminOnline.mockResolvedValue({ status: "ok", online: 4 });
+    render(<><PeopleOnlineChip /><PeopleOnline /></>);
+    await settle();
+    expect(screen.getByRole("status", { name: "People online: 4" })).toBeInTheDocument();
+    expect(screen.getAllByText("4")).toHaveLength(2);
+    expect(mocks.fetchAdminOnline).toHaveBeenCalledTimes(1);
+  });
+
+  it("draws nothing for an address that is not on the whitelist", async () => {
+    mocks.fetchAdminOnline.mockRejectedValue(Object.assign(new Error("Forbidden"), { status: 403 }));
+    const { container } = render(<><PeopleOnlineChip /><PeopleOnline /></>);
+    await settle();
+    expect(container).toBeEmptyDOMElement();
   });
 });
