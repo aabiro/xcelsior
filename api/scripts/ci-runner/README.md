@@ -40,6 +40,24 @@ of them, and `tests/test_no_fork_pr_can_reach_the_self_hosted_runner.py` fails. 
 between this and the twelve compromises in the internal
 `~/xcelsior-internal-docs/api/docs/review/workaround-elimination-plan.md`.
 
+**That closes the workflows as they are in this repository. It does not close a
+workflow that a pull request brings along.** A pull request from a fork can add
+a workflow file of its own that names `[self-hosted, sandboxed]`, and GitHub
+takes a pull request's workflows from the pull request. What stops that is a
+setting of the repository, not a file in it: Settings, Actions, General,
+"Approval for running fork pull request workflows from contributors", set to
+**Require approval for all external contributors**. Then no workflow from
+outside runs before the owner has approved it. It has been set so since
+2026-12-27. Read it back with:
+
+```bash
+gh api repos/aabiro/xcelsior/actions/permissions/fork-pr-contributor-approval
+```
+
+It must say `all_external_contributors`. Nothing checks this setting yet when
+the runner starts. If it is ever set back, section 2 is the only layer left for
+a pull request from outside.
+
 ## 2. The runner holds nothing worth stealing
 
 | Property | Why |
